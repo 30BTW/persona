@@ -1,35 +1,32 @@
 // The Inbox's History tab (`/inbox?view=history`, #22964; formerly the Notifications page at `/notifications`), lazy:
-// what Persona told you (notify_user alerts, scheduled-task pushes and runs, with the hub's handled / unhandled state)
-// and the cards and to-do decisions you already answered, newest first (lib/notifications-timeline.ts). Requests still
-// waiting are Needs you's and not drawn here; nothing is counted. Unhandled / Handled / All and the kind chips filter it,
-// All first; `focus` lands on one record.
+// what Persona told you (notify_user alerts, scheduled-task pushes and runs) and the cards and to-do decisions you
+// already answered, newest first (lib/notifications-timeline.ts), as one compact row each under the day it happened
+// (#23235, the design the owner approved on 2026-12-06). Requests still waiting are Needs you's and not drawn here;
+// nothing is counted, and History has no handled / unhandled state of its own. The kind chips filter it; `focus` lands
+// on one record.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { api, ApiError, credentialOwner, enc, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
+import { api, ApiError, credentialOwner, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
 import { useScopedAgentSessions, useScopedInteractions, useScopedMachines, useScopedTodos } from "../../lib/current-assistant";
 import { useCachedDirectionNames } from "../../lib/direction-names";
+import { when } from "../../lib/format";
+import { historyDays, mergeRoutineRuns, runHolding } from "../../lib/inbox-history";
 import { chosenManager, onManagerChoice, shownManager, stampedHeaders } from "../../lib/manager-choice";
 import {
   buildUnifiedNotifications,
   filterUnifiedNotifications,
-  notificationHeldReasonKey,
   runsToFallbackNotifications,
   type AssistantNotification,
   type InteractionHistoryRecord,
-  type UnifiedNotificationFilter,
   type UnifiedNotificationItem,
-  type UnifiedNotificationLink,
   type UnifiedNotificationTypeFilter,
 } from "../../lib/notifications-timeline";
 import { isResumed } from "../../lib/reconnect";
-import { href, onLinkClick } from "../../lib/router";
 import type { Run } from "../../lib/routines";
 import { onHubEvent, useStore } from "../../lib/store";
 import { userCards } from "../../lib/supervisor-held";
-import { Button, cx, Loading, toast } from "../../ui/atoms";
-import { Icon, type IconName } from "../../ui/icons";
-import { StatusMark } from "../../ui/StatusMark";
-import { When } from "../../ui/When";
+import { Button, cx, Loading } from "../../ui/atoms";
+import { HistoryRow, HistoryRunRow } from "./HistoryRow";
 
 let notificationsScope = 0;
 const currentNotificationsScope = () => notificationsScope;
@@ -42,241 +39,6 @@ function subscribeNotificationsScope(listener: () => void) {
   return () => {
     stop.forEach((off) => off());
   };
-}
-
-function linkLabel(link: UnifiedNotificationLink): string {
-  switch (link.kind) {
-    case "conversation":
-      return t("notifications.open_conversation");
-    case "session":
-      return t("notifications.open_session");
-    case "todo":
-      return t("notifications.open_todo");
-    case "request":
-      return t("notifications.open_request");
-  }
-}
-
-function itemTitle(item: UnifiedNotificationItem): string {
-  if (item.title) return item.title;
-  switch (item.kind) {
-    case "interaction":
-      return t("notifications.untitled_interaction");
-    case "routine_push":
-      return t("notifications.untitled_routine");
-    default:
-      return t("notifications.untitled_notification");
-  }
-}
-
-function itemTypeBadge(item: UnifiedNotificationItem): { label: string; icon: IconName } {
-  switch (item.kind) {
-    case "notify_user":
-      return { label: t("notifications.type_notify_user"), icon: "bell" };
-    case "needs_user":
-      return { label: t("notifications.type_needs_user"), icon: "todo" };
-    case "interaction":
-      return {
-        label: item.interactionKind === "question" ? t("notifications.badge_question") : t("notifications.badge_permission"),
-        icon: "chat",
-      };
-    case "routine_push":
-      return { label: t("notifications.type_routine_push"), icon: "clock" };
-  }
-}
-
-// Where a card was answered (answered_via, #22663): which device, extension or chat channel.
-function itemAnsweredViaText(item: UnifiedNotificationItem): string | undefined {
-  const via = item.answeredVia;
-  switch (via?.kind) {
-    case "device":
-      return via.device?.trim() ? t("notifications.answered_on_device", { device: via.device.trim() }) : t("notifications.answered_on_unnamed_device");
-    case "extension":
-      return t("notifications.answered_by_extension", { extension: via.extension?.trim() || "?" });
-    case "channel": {
-      const channel = via.channel === "lark" || via.channel === "feishu" ? t("notifications.channel_lark") : via.channel?.trim() || "?";
-      return t("notifications.answered_in_channel", { channel });
-    }
-    case "token":
-      return t("notifications.answered_without_device");
-    default:
-      return undefined;
-  }
-}
-
-function itemOutcomeText(item: UnifiedNotificationItem): string | undefined {
-  switch (item.outcomeKind) {
-    case "answered":
-      return item.outcomeText ? t("notifications.outcome_answered", { answer: item.outcomeText }) : t("notifications.outcome_resolved");
-    case "answered_by_assistant":
-      return item.outcomeText ? t("notifications.outcome_answered_by_assistant", { answer: item.outcomeText }) : t("notifications.outcome_resolved");
-    case "allowed":
-      return t("notifications.outcome_allowed");
-    case "declined":
-      return t("notifications.outcome_declined");
-    case "resolved":
-      return t("notifications.outcome_resolved");
-    case "expired":
-      return t("notifications.outcome_expired");
-    case "cancelled":
-      return t("notifications.outcome_cancelled");
-    case "dismissed":
-      return t("notifications.outcome_dismissed");
-    case "accepted":
-      return t("notifications.outcome_accepted");
-    case "done":
-      return t("notifications.outcome_done");
-    case "rework":
-      return t("notifications.outcome_rework");
-    case "ongoing":
-      return t("notifications.outcome_ongoing");
-    default:
-      return undefined;
-  }
-}
-
-function routineSummaryFallback(item: UnifiedNotificationItem): string | undefined {
-  if (item.summary) return item.summary;
-  if (item.kind !== "routine_push") return undefined;
-  if (item.runStatus === "ok") return t("notifications.routine_run_ok");
-  if (item.runStatus === "failed") return t("notifications.routine_run_failed");
-  if (item.runStatus === "skipped") return t("notifications.routine_run_skipped");
-  return undefined;
-}
-
-function NotificationRow({
-  item,
-  busy,
-  focused,
-  onToggleAck,
-}: {
-  item: UnifiedNotificationItem;
-  busy: boolean;
-  /** The record a link named (`focus`): scrolled to and outlined. */
-  focused: boolean;
-  onToggleAck: (id: string, handled: boolean) => void;
-}) {
-  const badge = itemTypeBadge(item);
-  const title = itemTitle(item);
-  const summary = routineSummaryFallback(item);
-  const heldReasonKey = notificationHeldReasonKey(item.held, item.heldReason);
-  const outcome = item.status === "handled" ? itemOutcomeText(item) : undefined;
-  const answeredVia = item.status === "handled" ? itemAnsweredViaText(item) : undefined;
-  const isUnhandled = item.status === "unhandled";
-
-  return (
-    <article
-      data-notification-row={item.id}
-      data-notification-kind={item.kind}
-      data-notification-status={item.status}
-      data-notification-focused={focused || undefined}
-      tabIndex={focused ? -1 : undefined}
-      className={cx(
-        "flex min-w-0 flex-col gap-2 rounded-card bg-surface px-3.5 py-3 shadow-card outline-none transition-colors duration-150 hover:bg-hover/40",
-        focused && "ring-2 ring-accent",
-      )}
-    >
-      <div className="flex min-w-0 items-start gap-2.5">
-        <span className="mt-1 flex w-4 shrink-0 justify-center">
-          <StatusMark state={isUnhandled ? "needs_you" : "idle"} finished={!isUnhandled} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-field px-2 text-submeta font-medium text-ink-2">
-              <Icon name={badge.icon} size={11} stroke={2.2} className="shrink-0 text-ink-3" />
-              {badge.label}
-            </span>
-            {item.sourceLabel && (
-              <span data-notification-source className="max-w-[240px] truncate rounded-full border border-line px-2 text-submeta font-medium text-ink-2" title={item.sourceLabel}>
-                {item.sourceLabel}
-              </span>
-            )}
-            {item.held && (
-              <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-field px-1.5 text-submeta font-medium text-ink-3">
-                {t("notifications.badge_held")}
-              </span>
-            )}
-            {heldReasonKey && (
-              <span data-notification-held-reason className="min-w-0 break-words text-submeta text-ink-3">
-                {t(`notifications.${heldReasonKey}`)}
-              </span>
-            )}
-            {item.runStatus === "failed" && (
-              <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-danger-wash px-1.5 text-submeta font-medium text-red">
-                {t("notifications.badge_failed")}
-              </span>
-            )}
-            {item.runStatus === "skipped" && (
-              <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-field px-1.5 text-submeta font-medium text-ink-3">
-                {t("notifications.badge_skipped")}
-              </span>
-            )}
-            <span className={cx("ml-auto shrink-0 text-submeta font-medium", isUnhandled ? "text-attention" : "text-green")}>
-              {isUnhandled ? t("notifications.status_unhandled") : t("notifications.status_handled")}
-            </span>
-            <When at={item.at} className="shrink-0 text-submeta text-ink-3" />
-          </div>
-
-          <h2 className="mt-1 break-words text-meta font-medium text-ink">{title}</h2>
-          {summary && <p className="mt-0.5 line-clamp-3 break-words text-label text-ink-2">{summary}</p>}
-          {outcome && (
-            // The outcome and where it was answered share a line; a decline is not a success, so it is not green.
-            <p data-notification-outcome className="mt-1 text-submeta">
-              <span className={`font-medium ${item.outcomeKind === "declined" ? "text-ink-2" : "text-green"}`}>{outcome}</span>
-              {answeredVia && (
-                <>
-                  <span className="text-ink-2" aria-hidden="true">
-                    {" · "}
-                  </span>
-                  <span data-notification-answered-via className="text-ink-2">
-                    {answeredVia}
-                  </span>
-                </>
-              )}
-            </p>
-          )}
-        </div>
-      </div>
-
-      {(item.primaryLink || item.secondaryLink || (item.ackId && item.canAck)) && (
-        <div className="flex flex-wrap items-center gap-2 pl-6.5">
-          {item.primaryLink && (
-            <a
-              data-notification-primary-link
-              href={href(item.primaryLink.route)}
-              onClick={(e) => onLinkClick(e, item.primaryLink!.route)}
-              className="inline-flex h-7 items-center gap-1 rounded-control bg-field px-2.5 text-label font-medium text-ink transition-colors hover:bg-hover"
-            >
-              <span>{linkLabel(item.primaryLink)}</span>
-              <Icon name="arrowRight" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
-            </a>
-          )}
-          {item.secondaryLink && (
-            <a
-              data-notification-secondary-link
-              href={href(item.secondaryLink.route)}
-              onClick={(e) => onLinkClick(e, item.secondaryLink!.route)}
-              className="inline-flex h-7 items-center gap-1 rounded-control border border-line px-2.5 text-label font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-            >
-              <span>{linkLabel(item.secondaryLink)}</span>
-              <Icon name="arrowRight" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
-            </a>
-          )}
-          {item.ackId && item.canAck && (
-            <Button
-              size="sm"
-              tone={isUnhandled ? "secondary" : "quiet"}
-              busy={busy}
-              disabled={busy}
-              onClick={() => onToggleAck(item.ackId!, isUnhandled)}
-            >
-              {isUnhandled ? t("notifications.mark_handled") : t("notifications.mark_unhandled")}
-            </Button>
-          )}
-        </div>
-      )}
-    </article>
-  );
 }
 
 /** The record `focus` names: a timeline id (`ntf:…`, `ix:…`, `todo:…`) or a notification record's own id (a link from the
@@ -332,9 +94,7 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [fallbackMode, setFallbackMode] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<UnifiedNotificationFilter>("all");
   const [typeFilter, setTypeFilter] = useState<UnifiedNotificationTypeFilter>("all");
-  const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -403,43 +163,6 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
     };
   }, [load]);
 
-  const toggleAck = useCallback(
-    async (id: string, handled: boolean) => {
-      if (!current() || fallbackMode) return;
-      const previous = notifications.find((n) => n.id === id);
-      if (!previous) return;
-      const nextState = handled ? "handled" : "unhandled";
-      const optimisticAck = handled ? { state: nextState, at: new Date().toISOString() } : { state: nextState };
-      setBusyIds((prev) => ({ ...prev, [id]: true }));
-      setNotifications((list) => list.map((item) => (item.id === id ? { ...item, ack: optimisticAck } : item)));
-      try {
-        const res = await api<{ notification?: AssistantNotification }>(`/assistant/notifications/${enc(id)}/ack`, {
-          ...readOptions,
-          method: "POST",
-          json: { state: nextState },
-        });
-        if (!current()) return;
-        if (res.notification) {
-          const updated = res.notification;
-          setNotifications((list) => list.map((item) => (item.id === id ? updated : item)));
-        }
-      } catch (err) {
-        if (!current()) return;
-        setNotifications((list) => list.map((item) => (item.id === id ? previous : item)));
-        toast(t("notifications.ack_failed", { error: errorText(err) }), "error");
-      } finally {
-        if (current()) {
-          setBusyIds((prev) => {
-            const next = { ...prev };
-            delete next[id];
-            return next;
-          });
-        }
-      }
-    },
-    [current, fallbackMode, notifications, readOptions],
-  );
-
   const items = useMemo(
     () =>
       buildUnifiedNotifications({
@@ -472,7 +195,7 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
     ],
   );
 
-  // A link naming a record lands on it once it is loaded: the filters open up to show it, the list scrolls to it and it
+  // A link naming a record lands on it once it is loaded: the filter opens up to show it, the list scrolls to it and it
   // is outlined. Once per record named, so a reload or a filter changed afterwards leaves the reader where they are.
   const target = focusedItem(items, focus);
   const landed = useRef<string | undefined>(undefined);
@@ -482,7 +205,6 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
     const row = [...(list.current?.querySelectorAll<HTMLElement>("[data-notification-row]") ?? [])].find((el) => el.dataset.notificationRow === target.id);
     if (!row) {
       // filtered out: show everything, and land on it when it is drawn
-      setStatusFilter("all");
       setTypeFilter("all");
       return;
     }
@@ -491,18 +213,15 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
     row.focus({ preventScroll: true });
   });
 
-  const visibleItems = useMemo(
-    () => filterUnifiedNotifications(items, statusFilter, typeFilter),
-    [items, statusFilter, typeFilter],
+  const visibleItems = useMemo(() => filterUnifiedNotifications(items, typeFilter), [items, typeFilter]);
+  // Consecutive routine successes of one task are one row; each day of records carries a heading of its own.
+  const days = useMemo(() => historyDays(mergeRoutineRuns(visibleItems), Date.now()), [visibleItems]);
+  const openRun = runHolding(
+    days.flatMap((d) => d.entries),
+    target?.id,
   );
 
-  // No counts on these filters (#22964): a count of what needs you comes from the hub, not from this list.
-  const statusTabs: { id: UnifiedNotificationFilter; label: string }[] = [
-    { id: "unhandled", label: t("notifications.filter_unhandled") },
-    { id: "handled", label: t("notifications.filter_handled") },
-    { id: "all", label: t("notifications.filter_all") },
-  ];
-
+  // No counts on this filter (#22964): a count of what needs you comes from the hub, not from this list.
   const typeTabs: { id: UnifiedNotificationTypeFilter; label: string }[] = [
     { id: "all", label: t("notifications.type_all") },
     { id: "notify_user", label: t("notifications.type_notify_user") },
@@ -511,96 +230,70 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
     { id: "routine_push", label: t("notifications.type_routine_push") },
   ];
 
-  const emptyCopy =
-    statusFilter === "unhandled"
-      ? { title: t("notifications.empty_unhandled_title"), body: t("notifications.empty_unhandled_body") }
-      : statusFilter === "handled"
-        ? { title: t("notifications.empty_handled_title"), body: t("notifications.empty_handled_body") }
-        : { title: t("notifications.empty_all_title"), body: t("notifications.empty_all_body") };
-
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" data-inbox-history>
-        <div className="mx-auto flex max-w-4xl flex-col gap-4 px-4 py-5 sm:px-8">
-          <p className="text-label text-ink-3">{t("notifications.subtitle")}</p>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div role="group" aria-label={t("notifications.filters")} className="inline-flex items-center gap-1 rounded-control bg-field p-1">
-              {statusTabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-filter-status={tab.id}
-                  aria-pressed={statusFilter === tab.id}
-                  onClick={() => setStatusFilter(tab.id)}
-                  className={cx(
-                    "inline-flex h-7 items-center gap-1.5 rounded-chip px-2.5 text-label font-medium transition-colors",
-                    statusFilter === tab.id ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:text-ink",
-                  )}
-                >
-                  <span>{tab.label}</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {typeTabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-filter-type={tab.id}
-                  aria-pressed={typeFilter === tab.id}
-                  onClick={() => setTypeFilter(tab.id)}
-                  className={cx(
-                    "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-submeta font-medium transition-colors",
-                    typeFilter === tab.id
-                      ? "border-accent/40 bg-field text-ink"
-                      : "border-line text-ink-3 hover:border-line-strong hover:text-ink-2",
-                  )}
-                >
-                  <span>{tab.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {fallbackMode && (
-            <div role="status" className="rounded-control border border-line bg-field px-3 py-2 text-label text-ink-2">
-              {t("notifications.fallback_notice")}
-            </div>
-          )}
-
-          {error && (
-            <div role="alert" className="flex items-center justify-between gap-3 rounded-control bg-danger-wash px-3.5 py-2.5 text-label text-red">
-              <span className="min-w-0 break-words">{t("notifications.load_failed", { error })}</span>
-              <Button size="sm" tone="secondary" onClick={() => void load()}>
-                {t("notifications.refresh")}
-              </Button>
-            </div>
-          )}
-
-          {loading && items.length === 0 ? (
-            <div className="flex justify-center py-12">
-              <Loading label={t("notifications.loading")} />
-            </div>
-          ) : visibleItems.length === 0 ? (
-            <div data-notifications-empty className="rounded-card bg-surface px-6 py-10 text-center shadow-card">
-              <p className="text-meta font-medium text-ink">{emptyCopy.title}</p>
-              <p className="mt-1 text-label text-ink-3">{emptyCopy.body}</p>
-            </div>
-          ) : (
-            <div ref={list} className="flex flex-col gap-2" data-notifications-list>
-              {visibleItems.map((item) => (
-                <NotificationRow
-                  key={item.id}
-                  item={item}
-                  busy={Boolean(item.ackId && busyIds[item.ackId])}
-                  focused={item.id === target?.id}
-                  onToggleAck={(id, handled) => void toggleAck(id, handled)}
-                />
-              ))}
-            </div>
-          )}
+      <div className="mx-auto flex max-w-4xl flex-col px-4 py-4 sm:px-8">
+        <div role="group" aria-label={t("notifications.filters")} className="flex flex-wrap items-center gap-1.5">
+          {typeTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              data-filter-type={tab.id}
+              aria-pressed={typeFilter === tab.id}
+              onClick={() => setTypeFilter(tab.id)}
+              className={cx(
+                "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-submeta font-medium transition-colors",
+                typeFilter === tab.id ? "border-accent/40 bg-field text-ink" : "border-line text-ink-3 hover:border-line-strong hover:text-ink-2",
+              )}
+            >
+              <span>{tab.label}</span>
+            </button>
+          ))}
         </div>
+
+        {fallbackMode && (
+          <div role="status" className="mt-3 rounded-control border border-line bg-field px-3 py-2 text-label text-ink-2">
+            {t("notifications.fallback_notice")}
+          </div>
+        )}
+
+        {error && (
+          <div role="alert" className="mt-3 flex items-center justify-between gap-3 rounded-control bg-danger-wash px-3.5 py-2.5 text-label text-red">
+            <span className="min-w-0 break-words">{t("notifications.load_failed", { error })}</span>
+            <Button size="sm" tone="secondary" onClick={() => void load()}>
+              {t("notifications.refresh")}
+            </Button>
+          </div>
+        )}
+
+        {loading && items.length === 0 ? (
+          <div className="flex justify-center py-12">
+            <Loading label={t("notifications.loading")} />
+          </div>
+        ) : visibleItems.length === 0 ? (
+          <div data-notifications-empty className="mt-3 rounded-card bg-surface px-6 py-10 text-center shadow-card">
+            <p className="text-meta font-medium text-ink">{t("notifications.empty_all_title")}</p>
+            <p className="mt-1 text-label text-ink-3">{t("notifications.empty_all_body")}</p>
+          </div>
+        ) : (
+          <div ref={list} data-notifications-list>
+            {days.map((day) => (
+              <section key={day.day} data-history-day={day.today ? "today" : day.day}>
+                <h2 className="px-1 pt-3.5 pb-1.5 text-label font-semibold text-ink-3">{day.today ? t("notifications.history_today") : when(day.at)}</h2>
+                <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
+                  {day.entries.map((entry) =>
+                    entry.kind === "row" ? (
+                      <HistoryRow key={entry.item.id} item={entry.item} focused={entry.item.id === target?.id} showTime={day.today} />
+                    ) : (
+                      <HistoryRunRow key={entry.id} id={entry.id} items={entry.items} focus={target?.id} showTime={day.today} defaultOpen={openRun === entry.id} />
+                    ),
+                  )}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

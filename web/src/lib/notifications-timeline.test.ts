@@ -237,14 +237,11 @@ describe("buildUnifiedNotifications", () => {
     expect(routePath(resolvedTodo.secondaryLink!.route)).toBe("/persona/dir-release?machine=mac-1");
     expect(resolvedTodo.outcomeKind).toBe("accepted");
 
-    // Filters
-    expect(filterUnifiedNotifications(result, "unhandled").map((x) => x.id)).toEqual(["ntf:ntf_1"]);
-    expect(filterUnifiedNotifications(result, "handled").map((x) => x.id)).toEqual([
-      "ix:ix_done",
-      "ntf:run:r1",
-      "todo:todo_resolved_decision",
-    ]);
-    expect(filterUnifiedNotifications(result, "all", "routine_push").map((x) => x.id)).toEqual(["ntf:run:r1"]);
+    // The kind filter, the only one History has (#23235): All keeps every record, in order.
+    expect(filterUnifiedNotifications(result, "all").map((x) => x.id)).toEqual(result.map((x) => x.id));
+    expect(filterUnifiedNotifications(result).map((x) => x.id)).toEqual(result.map((x) => x.id));
+    expect(filterUnifiedNotifications(result, "routine_push").map((x) => x.id)).toEqual(["ntf:run:r1"]);
+    expect(filterUnifiedNotifications(result, "notify_user").map((x) => x.id)).toEqual(["ntf:ntf_1"]);
   });
 });
 

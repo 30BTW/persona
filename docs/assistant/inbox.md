@@ -1219,8 +1219,17 @@ where something needs you.
 - **No counts**: History has no badge, the sidebar has no Notifications row, and its filters carry no numbers. The Inbox badge keeps
   counting unread Needs-you items only. A count of what needs you is the hub's to give (`docs/protocol/counts.md`); the iPhone's
   former Notifications badge and the main conversation's "Notifications N" capsule counted the list on the device, often 99+.
-- **Filters**: Unhandled · Handled · All, All first (the web adds the kind chips). A held push cannot be marked handled, so it is in All
-  only. Marking a record handled or reopening it stays.
+- **Rows (2026-12-06, #23235, iPhone #23228)**: one record is one compact row, about 44 px: an icon tile in a light tint of what
+  the record is and how it went (success green, failure red, a notice blue, the rest neutral), the title, a short state word, one line
+  of what it said, the time, ›. The whole row opens where the record came from; its exact time and the other ways there (the to-do, the
+  session) are in its ⋯ and right-click menu (iPhone: long press), not in buttons over every row. Consecutive routine successes of one
+  scheduled task are one row ("Evening review · all 2 runs done") that opens in place onto each run. Records sit under the day they
+  happened, every day with a heading of its own: today's is named Today and its rows say how long ago, an earlier day's is its date and
+  its rows leave the time to the heading and the menu (DESIGN_SYSTEM 5.8). Why a tint and not a solid fill: six solid marks down a list
+  read as six warnings, which a record that went fine is not. The owner approved this design in the Persona main chat on 2026-12-06.
+- **Filters**: the kind chips, All first. History has no handled / unhandled state of its own (the D8 decision): the Unhandled ·
+  Handled · All filter, the Handled word and Mark handled / Reopen are gone from it, and nothing on the page counts. The hub keeps
+  recording its own handled state for the records it already has (`docs/assistant/assistant.md`); stored records are not migrated.
 - **Ways in**: the switch; web `/inbox?view=history` (`&focus=<id>` lands on a record), `/notifications` and `/notifications/<id>`, the
   Overview's and Scheduled Tasks' "Notification history" links, and ⌘K "Notifications", in the app's language (**Inbox › History**); iPhone a link
   to any of those addresses (`HubPage.inboxHistory`, not yet in `spec/fixtures/deep-links`: Android follows in its own issue). A push

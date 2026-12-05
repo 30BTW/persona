@@ -77,7 +77,6 @@ export interface InteractionHistoryRecord {
 
 export type UnifiedNotificationKind = "notify_user" | "needs_user" | "interaction" | "routine_push";
 export type UnifiedNotificationStatus = "unhandled" | "handled";
-export type UnifiedNotificationFilter = "unhandled" | "handled" | "all";
 export type UnifiedNotificationTypeFilter = "all" | UnifiedNotificationKind;
 
 export type UnifiedNotificationLinkKind = "conversation" | "session" | "todo" | "request";
@@ -533,14 +532,10 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
   return items;
 }
 
+/** The records of one kind, or all of them. History has no handled / unhandled state to filter by (#23235). */
 export function filterUnifiedNotifications(
   items: readonly UnifiedNotificationItem[],
-  statusFilter: UnifiedNotificationFilter,
   typeFilter: UnifiedNotificationTypeFilter = "all",
 ): UnifiedNotificationItem[] {
-  return items.filter((item) => {
-    if (statusFilter !== "all" && item.status !== statusFilter) return false;
-    if (typeFilter !== "all" && item.kind !== typeFilter) return false;
-    return true;
-  });
+  return typeFilter === "all" ? [...items] : items.filter((item) => item.kind === typeFilter);
 }

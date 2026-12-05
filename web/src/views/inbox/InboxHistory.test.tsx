@@ -1,11 +1,23 @@
 // @vitest-environment jsdom
+// The History tab's list (#23235, the design the owner approved on 2026-12-06): one compact row per record under the
+// day it happened, today's rows saying how long ago and the days before it leaving their times to the heading and the
+// row's menu, and consecutive routine successes of one task as one row that opens in place.
+process.env.TZ = "Asia/Shanghai"; // which calendar day a record falls on is read in the device's zone
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t, type Lang } from "../../i18n";
+import { when, whenExact } from "../../lib/format";
 import type { AssistantNotification, InteractionHistoryRecord } from "../../lib/notifications-timeline";
 import type { Todo } from "../../lib/todos";
 import type { Interaction, Machine, Session } from "../../lib/types";
+
+const NOW = Date.parse("2026-12-06T12:00:00+08:00");
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+/** `ms` before the pinned now. */
+const ago = (ms: number) => new Date(NOW - ms).toISOString();
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -71,6 +83,8 @@ describe("Inbox History tab", () => {
   let root: Root;
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -85,30 +99,56 @@ describe("Inbox History tab", () => {
       root.unmount();
     });
     host.remove();
+    vi.useRealTimers();
   });
 
-  it("shows records and answered requests newest first, leaves waiting requests to Needs you, filters with no counts, and acks items", async () => {
+  it("draws every record as one row under its day, newest first, and leaves waiting requests to Needs you", async () => {
     const notifications: AssistantNotification[] = [
       {
         id: "ntf_alert",
         kind: "notify_user",
         title: "Canary finished",
         body: "All regions healthy",
-        at: "2026-12-01T12:00:00Z",
+        at: ago(10 * MIN),
         machine_id: "mac-1",
         session_id: "sched-canary",
         task_title: "Canary Watch",
         ack: { state: "unhandled" },
       },
       {
-        id: "run:r_done",
+        id: "run_failed",
         kind: "routine_push",
-        title: "Daily summary",
-        at: "2026-12-01T08:00:00Z",
+        title: "Backup check",
+        body: "Connection timed out",
+        at: ago(DAY + 2 * HOUR),
         machine_id: "mac-1",
-        session_id: "sched-daily",
+        session_id: "sched-backup",
+        task_title: "Backup check",
+        run_status: "failed",
+        ack: { state: "unhandled" },
+      },
+      {
+        // the newest of the two says what that run found; the row over them is the task, not this sentence
+        id: "run_a",
+        kind: "routine_push",
+        title: "3 things done today, 2 meetings tomorrow",
+        at: ago(2 * DAY + HOUR),
+        machine_id: "mac-1",
+        session_id: "sched-evening",
+        task_title: "Evening review",
         run_status: "ok",
-        ack: { state: "handled", at: "2026-12-01T08:10:00Z" },
+        ack: { state: "handled", at: ago(2 * DAY) },
+      },
+      {
+        id: "run_b",
+        kind: "routine_push",
+        title: "Evening review",
+        at: ago(2 * DAY + 2 * HOUR),
+        machine_id: "mac-1",
+        session_id: "sched-evening",
+        task_title: "Evening review",
+        run_status: "ok",
+        ack: { state: "handled", at: ago(2 * DAY) },
       },
     ];
     const history: InteractionHistoryRecord[] = [
@@ -119,10 +159,10 @@ describe("Inbox History tab", () => {
           machine_id: "mac-1",
           session_id: "chat-main",
           questions: [{ header: "Target branch", question: "Merge to main?" }],
-          created_at: "2026-12-01T09:00:00Z",
+          created_at: ago(3 * HOUR + 5 * MIN),
         },
         status: "resolved",
-        resolved_at: "2026-12-01T09:05:00Z",
+        resolved_at: ago(3 * HOUR),
         resolution: { option: "Yes", answered_by: "user" },
         ended_by: "device",
         answered_via: { kind: "device", device_id: "dev_web", device: "Work browser", platform: "web", role: "full", owner: true },
@@ -136,7 +176,7 @@ describe("Inbox History tab", () => {
         session_id: "agent-1",
         tool_name: "Bash",
         tool_input: { command: "npm test" },
-        created_at: "2026-12-01T13:00:00Z",
+        created_at: ago(5 * MIN),
       },
     ];
     fakeStore.todos = [
@@ -144,32 +184,17 @@ describe("Inbox History tab", () => {
         id: "todo_need",
         title: "Approve schema rollout",
         effective_direction_name: "Storage",
-        created_at: "2026-12-01T11:00:00Z",
-        updated_at: "2026-12-01T11:30:00Z",
-        supervision: { supervisor: "dir-storage", state: "needs_user", reviews: [{ at: "2026-12-01T11:30:00Z", verdict: "needs_user", reason: "Confirm window" }] },
-        ask: { outcome: "decide", asked_at: "2026-12-01T11:30:00Z", verdict: "Confirm window", options: [{ label: "Now", leads_to: "" }, { label: "Tonight", leads_to: "" }] },
+        created_at: ago(2 * HOUR),
+        updated_at: ago(90 * MIN),
+        supervision: { supervisor: "dir-storage", state: "needs_user", reviews: [{ at: ago(90 * MIN), verdict: "needs_user", reason: "Confirm window" }] },
+        ask: { outcome: "decide", asked_at: ago(90 * MIN), verdict: "Confirm window", options: [{ label: "Now", leads_to: "" }, { label: "Tonight", leads_to: "" }] },
         view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
       },
     ];
 
-    apiMock.mockImplementation(async (path: string, opts?: { method?: string; json?: { state?: "handled" | "unhandled" } }) => {
-      if (path.startsWith("/assistant/notifications?") || path === "/assistant/notifications") {
-        return { notifications };
-      }
-      if (path.startsWith("/interactions/history")) {
-        return { interactions: history };
-      }
-      if (path === "/assistant/notifications/ntf_alert/ack" && opts?.method === "POST") {
-        return {
-          notification: {
-            ...notifications[0],
-            ack:
-              opts.json?.state === "unhandled"
-                ? { state: "unhandled" }
-                : { state: "handled", at: "2026-12-01T13:05:00Z" },
-          },
-        };
-      }
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/assistant/notifications")) return { notifications };
+      if (path.startsWith("/interactions/history")) return { interactions: history };
       throw new Error(`unexpected api call: ${path}`);
     });
 
@@ -178,48 +203,78 @@ describe("Inbox History tab", () => {
     });
     await flush();
 
-    // Default filter is All, newest first. The waiting card (ix_live) and the open decision (todo_need) are Needs
-    // you's: not here (#22964).
+    // Newest first. The waiting card (ix_live) and the open decision (todo_need) are Needs you's: not here (#22964).
     const rows = () => [...host.querySelectorAll<HTMLElement>("[data-notification-row]")].map((el) => el.dataset.notificationRow);
-    expect(rows()).toEqual(["ntf:ntf_alert", "ix:ix_replied", "ntf:run:r_done"]);
-    expect(host.querySelector('[data-filter-status="all"]')?.getAttribute("aria-pressed")).toBe("true");
-    // No counts on the filters: each says only its name.
-    for (const el of host.querySelectorAll<HTMLElement>("[data-filter-status], [data-filter-type]")) expect(el.textContent).not.toMatch(/\d/);
+    expect(rows()).toEqual(["ntf:ntf_alert", "ix:ix_replied", "ntf:run_failed"]);
+    // No handled state and no filter for it any more (#23235), and no counts on the kind chips (#22964).
+    expect(host.querySelector("[data-filter-status]")).toBeNull();
+    for (const el of host.querySelectorAll<HTMLElement>("[data-filter-type]")) expect(el.textContent).not.toMatch(/\d/);
 
-    // Verify direct link to scheduled-task conversation outside sidebar Recent.
-    const alertRow = host.querySelector<HTMLElement>('[data-notification-row="ntf:ntf_alert"]')!;
-    const alertLink = alertRow.querySelector<HTMLAnchorElement>("[data-notification-primary-link]")!;
-    expect(alertLink.getAttribute("href")).toBe("/persona/sched-canary?machine=mac-1");
-    // Where the card was answered (#22663).
-    const repliedRow = host.querySelector<HTMLElement>('[data-notification-row="ix:ix_replied"]')!;
-    expect(repliedRow.querySelector("[data-notification-answered-via]")?.textContent).toBe("在「Work browser」上");
-    expect(host.querySelector('[data-notification-row="ntf:run:r_done"] [data-notification-answered-via]')).toBeNull();
+    // Every day has a heading: today's is named, an earlier day's is its date by the one time rule.
+    const days = [...host.querySelectorAll<HTMLElement>("[data-history-day]")];
+    expect(days.map((el) => el.dataset.historyDay)).toEqual(["today", "2026-12-5", "2026-12-4"]);
+    expect(days.map((el) => el.querySelector("h2")?.textContent)).toEqual([t("notifications.history_today"), when(ago(DAY + 2 * HOUR)), when(ago(2 * DAY + HOUR))]);
 
-    // Unhandled: only the alert.
+    // Today's rows say how long ago; an earlier day's leave the time to the heading and keep the exact time for its menu.
+    const row = (id: string) => host.querySelector<HTMLElement>(`[data-notification-row="${id}"]`)!;
+    const words = (id: string) => row(id).querySelector("time")!.firstChild?.textContent;
+    expect(words("ntf:ntf_alert")).toBe(when(ago(10 * MIN)));
+    expect(row("ntf:ntf_alert").querySelector("time")!.title).toBe(whenExact(ago(10 * MIN)));
+    expect(words("ix:ix_replied")).toBe(when(ago(3 * HOUR)));
+    expect(row("ntf:run_failed").querySelector("time")).toBeNull();
+
+    // The tile's tone says the type and how it went; the word after the title says where it stands.
+    expect(days[0].querySelectorAll("[data-notification-tone]").length).toBe(2);
+    expect(row("ntf:ntf_alert").dataset.notificationTone).toBe("notice");
+    expect(row("ntf:ntf_alert").querySelector("[data-notification-state]")).toBeNull();
+    expect(row("ix:ix_replied").dataset.notificationTone).toBe("ok");
+    expect(row("ix:ix_replied").querySelector("[data-notification-state]")?.textContent).toBe(t("notifications.state_answered"));
+    expect(row("ix:ix_replied").querySelector("[data-notification-answered-via]")?.textContent).toBe("在「Work browser」上");
+    expect(row("ntf:run_failed").dataset.notificationTone).toBe("failed");
+    expect(row("ntf:run_failed").querySelector("[data-notification-state]")?.textContent).toBe(t("notifications.routine_run_failed"));
+
+    // The whole row is the way to where the record came from.
+    expect(row("ntf:ntf_alert").querySelector<HTMLAnchorElement>("[data-notification-primary-link]")?.getAttribute("href")).toBe("/persona/sched-canary?machine=mac-1");
+
+    // The two successes of one task are one row that opens in place.
+    const runRow = host.querySelector<HTMLElement>("[data-notification-run]")!;
+    expect(runRow.dataset.notificationRun).toBe("run:ntf:run_a");
+    expect(runRow.querySelector("button")?.textContent).toContain("Evening review");
+    expect(runRow.querySelector("button")?.textContent).not.toContain("3 things done today");
+    expect(runRow.querySelector("[data-notification-state]")?.textContent).toBe(t("notifications.run_all_done", { count: 2 }));
+    const toggle = runRow.querySelector<HTMLButtonElement>("button")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-filter-status="unhandled"]')!.click();
+      toggle.click();
     });
-    expect(rows()).toEqual(["ntf:ntf_alert"]);
+    expect(rows()).toEqual(["ntf:ntf_alert", "ix:ix_replied", "ntf:run_failed", "ntf:run_a", "ntf:run_b"]);
+    expect(row("ntf:run_a").textContent).toContain("3 things done today, 2 meetings tomorrow");
 
-    // Mark ntf_alert handled -> it leaves Unhandled at once.
-    const ackBtn = host.querySelector<HTMLElement>('[data-notification-row="ntf:ntf_alert"]')!.querySelector<HTMLButtonElement>("button")!;
+    // The exact time and the other ways there are in the row's ⋯ menu, not in buttons over the list.
     await act(async () => {
-      ackBtn.click();
+      row("ntf:run_failed").querySelector<HTMLButtonElement>(`button[aria-label="${t("notifications.more_actions")}"]`)!.click();
+    });
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu.textContent).toContain(whenExact(ago(DAY + 2 * HOUR)));
+    expect([...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)).toEqual([t("notifications.open_conversation")]);
+  });
+
+  it("opens the merged row that holds the record a link names", async () => {
+    const notifications: AssistantNotification[] = [
+      { id: "run_a", kind: "routine_push", title: "Evening review", at: ago(2 * DAY + HOUR), task_title: "Evening review", run_status: "ok", ack: { state: "handled", at: ago(2 * DAY) } },
+      { id: "run_b", kind: "routine_push", title: "Evening review", at: ago(2 * DAY + 2 * HOUR), task_title: "Evening review", run_status: "ok", ack: { state: "handled", at: ago(2 * DAY) } },
+    ];
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/assistant/notifications")) return { notifications };
+      if (path.startsWith("/interactions/history")) return { interactions: [] };
+      throw new Error(`unexpected api call: ${path}`);
+    });
+    await act(async () => {
+      root.render(<InboxHistory focus="run_b" />);
     });
     await flush();
-
-    expect(apiMock).toHaveBeenCalledWith(
-      "/assistant/notifications/ntf_alert/ack",
-      expect.objectContaining({ method: "POST", json: { state: "handled" } }),
-    );
-    expect(rows()).toEqual([]);
-    expect(host.querySelector("[data-notifications-empty]")).not.toBeNull();
-
-    // Handled -> the alert, the answered card and the run.
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-filter-status="handled"]')!.click();
-    });
-    expect(rows()).toEqual(["ntf:ntf_alert", "ix:ix_replied", "ntf:run:r_done"]);
+    expect(host.querySelector("[data-notification-run]")?.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector<HTMLElement>('[data-notification-row="ntf:run_b"]')?.dataset.notificationFocused).toBe("true");
   });
 
   it("lands on the record a link names: filters opened up, scrolled to and outlined", async () => {
