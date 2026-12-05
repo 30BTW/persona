@@ -180,15 +180,15 @@ func relayTestHub(t *testing.T) (*Hub, *relayedManager, *fakeExt, *httptest.Serv
 }
 
 // relayTestHubServing is relayTestHub with the manager serving what the hub relays to it with serve.
-func relayTestHubServing(t *testing.T, serve http.Handler) (*Hub, *fakeExt, *httptest.Server) {
+func relayTestHubServing(t *testing.T, serve http.Handler, prefs ...assistant.Store) (*Hub, *fakeExt, *httptest.Server) {
 	t.Helper()
-	h, x, srv := relayTestHubVia(t, serve, nil)
+	h, x, srv := relayTestHubVia(t, serve, nil, prefs...)
 	return h, x.fakeExt, srv
 }
 
 // relayTestHubVia is relayTestHubServing with the manager reaching the hub (its bus and its relay streams) at the
 // address via makes of the hub's (nil: directly), and the manager's extensions returned.
-func relayTestHubVia(t *testing.T, serve http.Handler, via func(hubURL string) string) (*Hub, *relayingExt, *httptest.Server) {
+func relayTestHubVia(t *testing.T, serve http.Handler, via func(hubURL string) string, prefs ...assistant.Store) (*Hub, *relayingExt, *httptest.Server) {
 	t.Helper()
 	h := newTestHub(t)
 	h.store = &pairStore{tokenStore: tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}},
@@ -208,7 +208,11 @@ func relayTestHubVia(t *testing.T, serve http.Handler, via func(hubURL string) s
 	x := &relayingExt{fakeExt: fakeExtOf(h), serve: serve, dial: func(ctx context.Context, query string) (*websocket.Conn, error) {
 		return bus.DialAt(ctx, hubURL, token, busSrv.Client(), devicewire.RelayPath, query)
 	}}
-	a := dialAssistant(t, h, hubURL, false, func(o *assistant.BusOptions) { o.Extensions = x })
+	var prefStore assistant.Store
+	if len(prefs) != 0 {
+		prefStore = prefs[0]
+	}
+	a := dialAssistantWithStore(t, h, hubURL, false, prefStore, func(o *assistant.BusOptions) { o.Extensions = x })
 	token = a.token
 	srv := httptest.NewServer(h.routes())
 	t.Cleanup(srv.Close)

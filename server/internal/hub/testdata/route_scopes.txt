@@ -319,11 +319,13 @@ machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/extensions/-/operations/{op}
 -                    GET /api/v1/extensions/-/prompts
 -                    GET /api/v1/extensions/-/shortcuts
+-                    GET /api/v1/extensions/-/theme-tokens
 -                    GET /api/v1/extensions/-/themes
 -                    GET /api/v1/extensions/-/triage-templates
 -                    GET /api/v1/extensions/-/ui
 -                    GET /api/v1/extensions/-/upgrades
 -                    GET /api/v1/extensions/-/web-shells
+-                    GET /api/v1/extensions/-/web-surfaces
 -                    GET /api/v1/extensions/-/widgets
 -                    GET /api/v1/extensions/{id}/-/assistant-data
 -                    GET /api/v1/extensions/{id}/-/auth
@@ -336,6 +338,7 @@ machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/extensions/{id}/-/offload/{cid}/jobs/{job}
 -                    GET /api/v1/extensions/{id}/-/storage/retained
 -                    GET /api/v1/extensions/{id}/-/web-bundles/{page}
+-                    GET /api/v1/extensions/{id}/-/web-surfaces/{surface}
 -                    GET /api/v1/extensions/{id}/-/{$}
 -                    GET /api/v1/extensions/{id}/web-bundles/{page}/payload
 -                    GET /api/v1/fleet

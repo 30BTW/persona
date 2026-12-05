@@ -16,28 +16,34 @@ func (s *WebBundleSnapshot) Payload(use extwire.WebBundleInstance) extwire.WebBu
 	}
 	for i, file := range s.contract.Files {
 		data := s.data[i]
-		switch {
-		case file.Path == out.Entry:
+		if file.Path == out.Entry {
 			out.HTML = data
-		case webKindByName(file.Path) == webJS:
-			if out.Resources.Scripts == nil {
-				out.Resources.Scripts = map[string]string{}
-			}
-			out.Resources.Scripts[file.Path] = data
-		case webKindByName(file.Path) == webCSS:
-			if out.Resources.Styles == nil {
-				out.Resources.Styles = map[string]string{}
-			}
-			out.Resources.Styles[file.Path] = data
-		default:
-			kind := http.DetectContentType([]byte(data[:min(len(data), 512)]))
-			switch kind {
-			case "image/png", "image/jpeg", "image/webp":
-				out.Assets[file.Path] = "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString([]byte(data))
-			}
+		} else {
+			addWebResource(out.Assets, &out.Resources, file.Path, data)
 		}
 	}
 	return out
+}
+
+func addWebResource(assets map[string]string, resources *extwire.WebBundleResources, name, data string) {
+	switch webKindByName(name) {
+	case webJS:
+		if resources.Scripts == nil {
+			resources.Scripts = map[string]string{}
+		}
+		resources.Scripts[name] = data
+	case webCSS:
+		if resources.Styles == nil {
+			resources.Styles = map[string]string{}
+		}
+		resources.Styles[name] = data
+	default:
+		kind := http.DetectContentType([]byte(data[:min(len(data), 512)]))
+		switch kind {
+		case "image/png", "image/jpeg", "image/webp":
+			assets[name] = "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString([]byte(data))
+		}
+	}
 }
 
 func (s *WebBundleSnapshot) Action(name string) (wire.WebBundleActionMetadata, bool) {

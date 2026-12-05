@@ -1005,13 +1005,14 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
     public var memorySources: [ExtensionMemorySourceItem]?
     public var diskOffload: [ExtensionDiskOffloadItem]?
     public var webShells: [ExtensionWebShellItem]?
+    public var webSurfaces: [ExtensionWebSurfaceItem]?
     public var cloudHosts: [ExtensionCloudHostItem]?
     public var codeIntelligence: [ExtensionCodeIntelligenceItem]?
     public var messaging: [ExtensionMessagingItem]?
     /// Extra keys stay at this object's level on the wire; declared fields always win.
     public var additionalProperties: [String: JSONValue]
 
-    public init(connectors: [ExtensionConnectorItem]? = nil, voice: [ExtensionNamedItem]? = nil, transcription: [ExtensionNamedItem]? = nil, speech: [ExtensionNamedItem]? = nil, computer: [ExtensionNamedItem]? = nil, browser: [ExtensionNamedItem]? = nil, iphone: [ExtensionNamedItem]? = nil, quota: [ExtensionQuotaItem]? = nil, usage: [ExtensionUsageItem]? = nil, providers: [ExtensionProviderItem]? = nil, modelChannels: [ExtensionModelChannelItem]? = nil, api: [ExtensionAPIItem]? = nil, assistant: [ExtensionAssistantItem]? = nil, mcpServers: [ExtensionMCPServerItem]? = nil, mcpTools: [ExtensionMCPToolItem]? = nil, promptSections: [ExtensionPromptSectionItem]? = nil, ui: [ExtensionUIItem]? = nil, trackKinds: [ExtensionTrackKindItem]? = nil, agentSources: [ExtensionAgentSourceItem]? = nil, channel: [ExtensionChannelItem]? = nil, events: [ExtensionEventsItem]? = nil, shortcuts: [ExtensionShortcutItem]? = nil, skills: [ExtensionSkillItem]? = nil, prompts: [ExtensionPromptItem]? = nil, themes: [ExtensionThemeItem]? = nil, looks: [ExtensionLookItem]? = nil, triageTemplates: [ExtensionTriageTemplateItem]? = nil, agentFilters: [ExtensionAgentFilterItem]? = nil, tunnels: [ExtensionTunnelItem]? = nil, routineFacts: [ExtensionRoutineFactsItem]? = nil, schedules: [ExtensionScheduleItem]? = nil, notificationCategories: [ExtensionNotificationCategoryItem]? = nil, inboxScopes: [ExtensionInboxScopeItem]? = nil, errorReports: [ExtensionErrorReportsItem]? = nil, authRelay: [ExtensionAuthRelayItem]? = nil, secretProviders: [ExtensionSecretProviderItem]? = nil, repositoryProviders: [ExtensionRepositoryProviderItem]? = nil, textLookup: [ExtensionTextLookupItem]? = nil, memorySources: [ExtensionMemorySourceItem]? = nil, diskOffload: [ExtensionDiskOffloadItem]? = nil, webShells: [ExtensionWebShellItem]? = nil, cloudHosts: [ExtensionCloudHostItem]? = nil, codeIntelligence: [ExtensionCodeIntelligenceItem]? = nil, messaging: [ExtensionMessagingItem]? = nil, additionalProperties: [String: JSONValue] = [:]) {
+    public init(connectors: [ExtensionConnectorItem]? = nil, voice: [ExtensionNamedItem]? = nil, transcription: [ExtensionNamedItem]? = nil, speech: [ExtensionNamedItem]? = nil, computer: [ExtensionNamedItem]? = nil, browser: [ExtensionNamedItem]? = nil, iphone: [ExtensionNamedItem]? = nil, quota: [ExtensionQuotaItem]? = nil, usage: [ExtensionUsageItem]? = nil, providers: [ExtensionProviderItem]? = nil, modelChannels: [ExtensionModelChannelItem]? = nil, api: [ExtensionAPIItem]? = nil, assistant: [ExtensionAssistantItem]? = nil, mcpServers: [ExtensionMCPServerItem]? = nil, mcpTools: [ExtensionMCPToolItem]? = nil, promptSections: [ExtensionPromptSectionItem]? = nil, ui: [ExtensionUIItem]? = nil, trackKinds: [ExtensionTrackKindItem]? = nil, agentSources: [ExtensionAgentSourceItem]? = nil, channel: [ExtensionChannelItem]? = nil, events: [ExtensionEventsItem]? = nil, shortcuts: [ExtensionShortcutItem]? = nil, skills: [ExtensionSkillItem]? = nil, prompts: [ExtensionPromptItem]? = nil, themes: [ExtensionThemeItem]? = nil, looks: [ExtensionLookItem]? = nil, triageTemplates: [ExtensionTriageTemplateItem]? = nil, agentFilters: [ExtensionAgentFilterItem]? = nil, tunnels: [ExtensionTunnelItem]? = nil, routineFacts: [ExtensionRoutineFactsItem]? = nil, schedules: [ExtensionScheduleItem]? = nil, notificationCategories: [ExtensionNotificationCategoryItem]? = nil, inboxScopes: [ExtensionInboxScopeItem]? = nil, errorReports: [ExtensionErrorReportsItem]? = nil, authRelay: [ExtensionAuthRelayItem]? = nil, secretProviders: [ExtensionSecretProviderItem]? = nil, repositoryProviders: [ExtensionRepositoryProviderItem]? = nil, textLookup: [ExtensionTextLookupItem]? = nil, memorySources: [ExtensionMemorySourceItem]? = nil, diskOffload: [ExtensionDiskOffloadItem]? = nil, webShells: [ExtensionWebShellItem]? = nil, webSurfaces: [ExtensionWebSurfaceItem]? = nil, cloudHosts: [ExtensionCloudHostItem]? = nil, codeIntelligence: [ExtensionCodeIntelligenceItem]? = nil, messaging: [ExtensionMessagingItem]? = nil, additionalProperties: [String: JSONValue] = [:]) {
         self.connectors = connectors
         self.voice = voice
         self.transcription = transcription
@@ -1053,6 +1054,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.memorySources = memorySources
         self.diskOffload = diskOffload
         self.webShells = webShells
+        self.webSurfaces = webSurfaces
         self.cloudHosts = cloudHosts
         self.codeIntelligence = codeIntelligence
         self.messaging = messaging
@@ -1101,6 +1103,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         case memorySources = "memory_sources"
         case diskOffload = "disk_offload"
         case webShells = "web_shells"
+        case webSurfaces = "web_surfaces"
         case cloudHosts = "cloud_hosts"
         case codeIntelligence = "code_intelligence"
         case messaging
@@ -1149,15 +1152,16 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.memorySources = ExtensionWireJSON.decode([ExtensionMemorySourceItem].self, from: raw["memory_sources"])
         self.diskOffload = ExtensionWireJSON.decode([ExtensionDiskOffloadItem].self, from: raw["disk_offload"])
         self.webShells = ExtensionWireJSON.decode([ExtensionWebShellItem].self, from: raw["web_shells"])
+        self.webSurfaces = ExtensionWireJSON.decode([ExtensionWebSurfaceItem].self, from: raw["web_surfaces"])
         self.cloudHosts = ExtensionWireJSON.decode([ExtensionCloudHostItem].self, from: raw["cloud_hosts"])
         self.codeIntelligence = ExtensionWireJSON.decode([ExtensionCodeIntelligenceItem].self, from: raw["code_intelligence"])
         self.messaging = ExtensionWireJSON.decode([ExtensionMessagingItem].self, from: raw["messaging"])
-        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
+        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "messaging"]
         additionalProperties = raw.filter { !known.contains($0.key) }
     }
 
     public func encode(to encoder: Encoder) throws {
-        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
+        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "messaging"]
         var fields = additionalProperties.filter { !known.contains($0.key) }
         if let value = connectors { fields["connectors"] = try ExtensionWireJSON.encode(value) }
         if let value = voice { fields["voice"] = try ExtensionWireJSON.encode(value) }
@@ -1200,6 +1204,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         if let value = memorySources { fields["memory_sources"] = try ExtensionWireJSON.encode(value) }
         if let value = diskOffload { fields["disk_offload"] = try ExtensionWireJSON.encode(value) }
         if let value = webShells { fields["web_shells"] = try ExtensionWireJSON.encode(value) }
+        if let value = webSurfaces { fields["web_surfaces"] = try ExtensionWireJSON.encode(value) }
         if let value = cloudHosts { fields["cloud_hosts"] = try ExtensionWireJSON.encode(value) }
         if let value = codeIntelligence { fields["code_intelligence"] = try ExtensionWireJSON.encode(value) }
         if let value = messaging { fields["messaging"] = try ExtensionWireJSON.encode(value) }
@@ -1319,6 +1324,62 @@ public nonisolated struct ExtensionWebShellItem: Codable, Hashable, Sendable {
     }
 }
 
+/// Identifies one web_surfaces contribution within its extension.
+/// It encodes as the bare string.
+public nonisolated struct ExtensionWebSurfaceID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// A read-only Web surface for the credential-free HTML runtime. Settings v2 must be enabled on the owning manager.
+public nonisolated struct ExtensionWebSurfaceItem: Codable, Hashable, Sendable {
+    public var id: ExtensionWebSurfaceID
+    public var name: String
+    public var description: String?
+    /// A package-relative directory of local files, including index.html.
+    public var dir: String
+
+    public init(id: ExtensionWebSurfaceID = ExtensionWebSurfaceID(""), name: String = "", description: String? = nil, dir: String = "") {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.dir = dir
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case description
+        case dir
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(ExtensionWebSurfaceID.self, forKey: .id)) ?? ExtensionWebSurfaceID("")
+        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
+        self.dir = (try? c.decodeIfPresent(String.self, forKey: .dir)) ?? ""
+    }
+}
+
 /// Where a skill's or a prompt's files are: package (the default) or data, the extension's data directory, which its
 /// program writes and upgrades keep.
 public nonisolated enum ExtensionContentSource {
@@ -1426,19 +1487,21 @@ public nonisolated struct ExtensionThemeColors: Codable, Hashable, Sendable {
     }
 }
 
-/// A theme (Theme Color): the design system's role colors for light and dark; the apps check the contrast and do not
-/// offer one that fails.
+/// A theme with role colors for light and dark. Themes declaring static content tokens are offered only in Settings
+/// v2.
 public nonisolated struct ExtensionThemeItem: Codable, Hashable, Sendable {
     public var id: String
     public var name: String
     public var light: ExtensionThemeColors
     public var dark: ExtensionThemeColors
+    public var tokens: ExtensionThemeTokens?
 
-    public init(id: String = "", name: String = "", light: ExtensionThemeColors = ExtensionThemeColors(), dark: ExtensionThemeColors = ExtensionThemeColors()) {
+    public init(id: String = "", name: String = "", light: ExtensionThemeColors = ExtensionThemeColors(), dark: ExtensionThemeColors = ExtensionThemeColors(), tokens: ExtensionThemeTokens? = nil) {
         self.id = id
         self.name = name
         self.light = light
         self.dark = dark
+        self.tokens = tokens
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1446,6 +1509,7 @@ public nonisolated struct ExtensionThemeItem: Codable, Hashable, Sendable {
         case name
         case light
         case dark
+        case tokens
     }
 
     public init(from decoder: Decoder) throws {
@@ -1454,7 +1518,182 @@ public nonisolated struct ExtensionThemeItem: Codable, Hashable, Sendable {
         self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
         self.light = (try? c.decodeIfPresent(ExtensionThemeColors.self, forKey: .light)) ?? ExtensionThemeColors()
         self.dark = (try? c.decodeIfPresent(ExtensionThemeColors.self, forKey: .dark)) ?? ExtensionThemeColors()
+        self.tokens = try? c.decodeIfPresent(ExtensionThemeTokens.self, forKey: .tokens)
     }
+}
+
+/// Settings v2 tokens for ordinary content and message bubbles. Persona owns the appearance and placement of approval
+/// cards, identity chrome, and recovery controls.
+public nonisolated struct ExtensionThemeTokens: Codable, Hashable, Sendable {
+    public var colors: ExtensionThemeTokenColors?
+    public var radii: ExtensionThemeTokenRadii?
+    public var shadow: String?
+    public var borderStrength: String?
+    public var density: String?
+    public var typography: String?
+    public var bubbleStyle: String?
+
+    public init(colors: ExtensionThemeTokenColors? = nil, radii: ExtensionThemeTokenRadii? = nil, shadow: String? = nil, borderStrength: String? = nil, density: String? = nil, typography: String? = nil, bubbleStyle: String? = nil) {
+        self.colors = colors
+        self.radii = radii
+        self.shadow = shadow
+        self.borderStrength = borderStrength
+        self.density = density
+        self.typography = typography
+        self.bubbleStyle = bubbleStyle
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case colors
+        case radii
+        case shadow
+        case borderStrength = "border_strength"
+        case density
+        case typography
+        case bubbleStyle = "bubble_style"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.colors = try? c.decodeIfPresent(ExtensionThemeTokenColors.self, forKey: .colors)
+        self.radii = try? c.decodeIfPresent(ExtensionThemeTokenRadii.self, forKey: .radii)
+        self.shadow = try? c.decodeIfPresent(String.self, forKey: .shadow)
+        self.borderStrength = try? c.decodeIfPresent(String.self, forKey: .borderStrength)
+        self.density = try? c.decodeIfPresent(String.self, forKey: .density)
+        self.typography = try? c.decodeIfPresent(String.self, forKey: .typography)
+        self.bubbleStyle = try? c.decodeIfPresent(String.self, forKey: .bubbleStyle)
+    }
+}
+
+public nonisolated struct ExtensionThemeTokenColors: Codable, Hashable, Sendable {
+    public var light: ExtensionThemeTokenPalette
+    public var dark: ExtensionThemeTokenPalette
+
+    public init(light: ExtensionThemeTokenPalette = ExtensionThemeTokenPalette(), dark: ExtensionThemeTokenPalette = ExtensionThemeTokenPalette()) {
+        self.light = light
+        self.dark = dark
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case light
+        case dark
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.light = (try? c.decodeIfPresent(ExtensionThemeTokenPalette.self, forKey: .light)) ?? ExtensionThemeTokenPalette()
+        self.dark = (try? c.decodeIfPresent(ExtensionThemeTokenPalette.self, forKey: .dark)) ?? ExtensionThemeTokenPalette()
+    }
+}
+
+public nonisolated struct ExtensionThemeTokenPalette: Codable, Hashable, Sendable {
+    public var content: ExtensionThemeTextSurface
+    public var bubble: ExtensionThemeTextSurface?
+
+    public init(content: ExtensionThemeTextSurface = ExtensionThemeTextSurface(), bubble: ExtensionThemeTextSurface? = nil) {
+        self.content = content
+        self.bubble = bubble
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case content
+        case bubble
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.content = (try? c.decodeIfPresent(ExtensionThemeTextSurface.self, forKey: .content)) ?? ExtensionThemeTextSurface()
+        self.bubble = try? c.decodeIfPresent(ExtensionThemeTextSurface.self, forKey: .bubble)
+    }
+}
+
+/// An opaque surface and its text colors. The hub requires each text color to have at least 4.5:1 contrast against
+/// this surface.
+public nonisolated struct ExtensionThemeTextSurface: Codable, Hashable, Sendable {
+    public var surface: String
+    public var text: String
+    public var mutedText: String?
+
+    public init(surface: String = "", text: String = "", mutedText: String? = nil) {
+        self.surface = surface
+        self.text = text
+        self.mutedText = mutedText
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case surface
+        case text
+        case mutedText = "muted_text"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.surface = (try? c.decodeIfPresent(String.self, forKey: .surface)) ?? ""
+        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        self.mutedText = try? c.decodeIfPresent(String.self, forKey: .mutedText)
+    }
+}
+
+/// Panel and message-bubble corner radii in logical pixels.
+public nonisolated struct ExtensionThemeTokenRadii: Codable, Hashable, Sendable {
+    public var panel: Int
+    public var bubble: Int
+
+    public init(panel: Int = 0, bubble: Int = 0) {
+        self.panel = panel
+        self.bubble = bubble
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case panel
+        case bubble
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.panel = (try? c.decodeIfPresent(Int.self, forKey: .panel)) ?? 0
+        self.bubble = (try? c.decodeIfPresent(Int.self, forKey: .bubble)) ?? 0
+    }
+}
+
+/// Values of ThemeShadow.
+public nonisolated enum ExtensionThemeShadow {
+    public static let none = "none"
+    public static let subtle = "subtle"
+    public static let raised = "raised"
+    public static let all = ["none", "subtle", "raised"]
+}
+
+/// Values of ThemeBorderStrength.
+public nonisolated enum ExtensionThemeBorderStrength {
+    public static let subtle = "subtle"
+    public static let standard = "standard"
+    public static let strong = "strong"
+    public static let all = ["subtle", "standard", "strong"]
+}
+
+/// Values of ThemeDensity.
+public nonisolated enum ExtensionThemeDensity {
+    public static let compact = "compact"
+    public static let comfortable = "comfortable"
+    public static let spacious = "spacious"
+    public static let all = ["compact", "comfortable", "spacious"]
+}
+
+/// Values of ThemeTypography.
+public nonisolated enum ExtensionThemeTypography {
+    public static let system = "system"
+    public static let sans = "sans"
+    public static let serif = "serif"
+    public static let all = ["system", "sans", "serif"]
+}
+
+/// Values of ThemeBubbleStyle.
+public nonisolated enum ExtensionThemeBubbleStyle {
+    public static let filled = "filled"
+    public static let outlined = "outlined"
+    public static let plain = "plain"
+    public static let all = ["filled", "outlined", "plain"]
 }
 
 /// The look every app draws itself: Mochi (the default).

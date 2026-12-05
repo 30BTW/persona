@@ -438,6 +438,7 @@ export interface Contributes {
   memory_sources?: MemorySourceItem[];
   disk_offload?: DiskOffloadItem[];
   web_shells?: WebShellItem[];
+  web_surfaces?: WebSurfaceItem[];
   cloud_hosts?: CloudHostItem[];
   code_intelligence?: CodeIntelligenceItem[];
   messaging?: MessagingItem[];
@@ -498,6 +499,26 @@ export interface WebShellItem {
 }
 
 /**
+ * Identifies one web_surfaces contribution within its extension.
+ */
+export type WebSurfaceID = string & { readonly __brand: "WebSurfaceID" };
+/** A WebSurfaceID from its raw string. */
+export function webSurfaceID(raw: string): WebSurfaceID {
+  return raw as WebSurfaceID;
+}
+
+/**
+ * A read-only Web surface for the credential-free HTML runtime. Settings v2 must be enabled on the owning manager.
+ */
+export interface WebSurfaceItem {
+  id: WebSurfaceID;
+  name: string;
+  description?: string;
+  /** A package-relative directory of local files, including index.html. */
+  dir: string;
+}
+
+/**
  * Where a skill's or a prompt's files are: package (the default) or data, the extension's data directory, which its
  * program writes and upgrades keep.
  */
@@ -547,15 +568,73 @@ export interface ThemeColors {
 }
 
 /**
- * A theme (Theme Color): the design system's role colors for light and dark; the apps check the contrast and do not
- * offer one that fails.
+ * A theme with role colors for light and dark. Themes declaring static content tokens are offered only in Settings
+ * v2.
  */
 export interface ThemeItem {
   id: string;
   name: string;
   light: ThemeColors;
   dark: ThemeColors;
+  tokens?: ThemeTokens;
 }
+
+/**
+ * Settings v2 tokens for ordinary content and message bubbles. Persona owns the appearance and placement of approval
+ * cards, identity chrome, and recovery controls.
+ */
+export interface ThemeTokens {
+  colors?: ThemeTokenColors;
+  radii?: ThemeTokenRadii;
+  shadow?: ThemeShadow;
+  border_strength?: ThemeBorderStrength;
+  density?: ThemeDensity;
+  typography?: ThemeTypography;
+  bubble_style?: ThemeBubbleStyle;
+}
+
+export interface ThemeTokenColors {
+  light: ThemeTokenPalette;
+  dark: ThemeTokenPalette;
+}
+
+export interface ThemeTokenPalette {
+  content: ThemeTextSurface;
+  bubble?: ThemeTextSurface;
+}
+
+/**
+ * An opaque surface and its text colors. The hub requires each text color to have at least 4.5:1 contrast against
+ * this surface.
+ */
+export interface ThemeTextSurface {
+  surface: string;
+  text: string;
+  muted_text?: string;
+}
+
+/**
+ * Panel and message-bubble corner radii in logical pixels.
+ */
+export interface ThemeTokenRadii {
+  panel: number;
+  bubble: number;
+}
+
+export type ThemeShadow = "none" | "subtle" | "raised" | (string & {});
+export const THEME_SHADOWS = ["none", "subtle", "raised"] as const;
+
+export type ThemeBorderStrength = "subtle" | "standard" | "strong" | (string & {});
+export const THEME_BORDER_STRENGTHS = ["subtle", "standard", "strong"] as const;
+
+export type ThemeDensity = "compact" | "comfortable" | "spacious" | (string & {});
+export const THEME_DENSITIES = ["compact", "comfortable", "spacious"] as const;
+
+export type ThemeTypography = "system" | "sans" | "serif" | (string & {});
+export const THEME_TYPOGRAPHIES = ["system", "sans", "serif"] as const;
+
+export type ThemeBubbleStyle = "filled" | "outlined" | "plain" | (string & {});
+export const THEME_BUBBLE_STYLES = ["filled", "outlined", "plain"] as const;
 
 /**
  * The look every app draws itself: Mochi (the default).

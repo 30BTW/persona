@@ -224,15 +224,15 @@ func diffWebBundles(prior, next *WebBundleSnapshot) webBundleDiff {
 }
 
 func verifyWebPackage(ctx context.Context, m *Manifest, root, platform string) (webBundleSnapshots, error) {
-	shells, err := checkedWebShellDirs(m, root)
+	dirs, err := checkedWebDirs(m, root)
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := sealWebBundles(ctx, m, root, platform, shells)
+	sealed, err := sealWebBundles(ctx, m, root, platform, dirs)
 	if err != nil {
 		return nil, err
 	}
-	if err := scanUndeclaredWebAssets(ctx, m, root, shells, sealed); err != nil {
+	if err := scanUndeclaredWebAssets(ctx, m, root, dirs, sealed); err != nil {
 		return nil, err
 	}
 	return sealed, nil

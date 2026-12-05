@@ -2,6 +2,7 @@ package extension
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -54,6 +55,30 @@ const (
 )
 
 const webProbeBytes = 4096
+
+// checkedWebDirs finds directories handled by the standalone shell and surface
+// contracts. A surface cannot alias a shell, another surface or a Deno backend.
+func checkedWebDirs(m *Manifest, root string) ([]string, error) {
+	dirs, err := checkedWebShellDirs(m, root)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range m.WebSurfaces() {
+		if err := CheckWebSurfaceFiles(item, root); err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(dirs, func(dir string) bool {
+			return underFoldedPath(item.Dir, dir) || underFoldedPath(dir, item.Dir)
+		}) {
+			return nil, fmt.Errorf("web_surface %s: dir %s overlaps another contribution", item.ID, item.Dir)
+		}
+		if m.Runtime.IsDeno() && underFoldedPath(m.Runtime.Source.Bundle, item.Dir) {
+			return nil, webPackageError("overlapping_backend", item.Dir)
+		}
+		dirs = append(dirs, item.Dir)
+	}
+	return dirs, nil
+}
 
 // checkedWebShellDirs verifies and resolves the directories owned by the existing Web Shell contribution.
 func checkedWebShellDirs(m *Manifest, root string) ([]string, error) {

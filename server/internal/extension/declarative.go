@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
@@ -185,16 +186,16 @@ func checkSource(s string) error {
 	return nil
 }
 
-// ThemeRoles are the colors a theme may give: the design system's role colors, nothing else (no sizes, fonts or
-// arbitrary colors).
+// ThemeRoles are the allowed role colors of a legacy Theme Color.
 var ThemeRoles = []string{"accent", "positive", "caution", "danger", "ai"}
 
-// ThemeItem is a contribution to themes: one more theme color, each role a #RRGGBB for light and dark.
+// ThemeItem is a legacy Theme Color or a Settings v2 design-token declaration.
 type ThemeItem struct {
-	ID    string            `json:"id"`
-	Name  string            `json:"name"`
-	Light map[string]string `json:"light"`
-	Dark  map[string]string `json:"dark"`
+	ID     string            `json:"id"`
+	Name   string            `json:"name"`
+	Light  map[string]string `json:"light"`
+	Dark   map[string]string `json:"dark"`
+	Tokens *wire.ThemeTokens `json:"tokens,omitempty"`
 }
 
 // TriageTemplateItem is a contribution to triage_templates: a ready text for an inbox source's triage rules.
@@ -288,32 +289,7 @@ func init() {
 		}
 		return p.ID, nil
 	}}
-	Points["themes"] = Point{Name: "themes", Namespace: "themes", Version: 1, Item: func(raw json.RawMessage) (string, error) {
-		var th ThemeItem
-		if err := strict(raw, &th); err != nil {
-			return "", err
-		}
-		if !idPattern.MatchString(th.ID) {
-			return th.ID, fmt.Errorf("theme id %q: a-z0-9_-", th.ID)
-		}
-		if n := utf8.RuneCountInString(strings.TrimSpace(th.Name)); n == 0 || n > 20 {
-			return th.ID, fmt.Errorf("theme %s: name: 1 to 20 characters", th.ID)
-		}
-		for scheme, colors := range map[string]map[string]string{"light": th.Light, "dark": th.Dark} {
-			if colors["accent"] == "" {
-				return th.ID, fmt.Errorf("theme %s: %s.accent is required", th.ID, scheme)
-			}
-			for role, c := range colors {
-				if !strings.Contains(" "+strings.Join(ThemeRoles, " ")+" ", " "+role+" ") {
-					return th.ID, fmt.Errorf("theme %s: %s.%s: only %s", th.ID, scheme, role, strings.Join(ThemeRoles, ", "))
-				}
-				if !hexColor.MatchString(c) {
-					return th.ID, fmt.Errorf("theme %s: %s.%s %q: #RRGGBB", th.ID, scheme, role, c)
-				}
-			}
-		}
-		return th.ID, nil
-	}}
+	Points["themes"] = Point{Name: "themes", Namespace: "themes", Version: 1, Item: checkTheme}
 	Points["triage_templates"] = Point{Name: "triage_templates", Namespace: "triage_templates", Version: 1, Item: func(raw json.RawMessage) (string, error) {
 		var tt TriageTemplateItem
 		if err := strict(raw, &tt); err != nil {
@@ -453,7 +429,7 @@ func luminance(hex string) float64 {
 	ch := func(i int) float64 {
 		v, _ := strconv.ParseUint(hex[i:i+2], 16, 8)
 		c := float64(v) / 255
-		if c <= 0.03928 {
+		if c <= 0.04045 {
 			return c / 12.92
 		}
 		return math.Pow((c+0.055)/1.055, 2.4)

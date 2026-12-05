@@ -68,6 +68,9 @@
 - Use the manager's full discovery list to resolve a pushed Web bundle by extension and page ID. The sidebar
   projection only has `nav_page` places. Handle the push in both Web renderers so a custom subpage opens with the
   review and authorization gate.
+- A local surface directory can be a link even if every file under it is regular (#23336). Check the package root and
+  the declared directory's components before discovery. Open files without following links when reading the payload
+  because a development folder can change between discovery and opening.
 
 ## Settings recovery and connector identity
 

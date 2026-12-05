@@ -36,11 +36,11 @@ func (r *Registry) AddDevContext(ctx context.Context, dir string, config json.Ra
 	if err := r.checkPackageContext(ctx, m, dir); err != nil {
 		return nil, err
 	}
-	shells, err := checkedWebShellDirs(m, dir)
+	webDirs, err := checkedWebDirs(m, dir)
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := sealWebBundles(ctx, m, dir, r.platform, shells)
+	sealed, err := sealWebBundles(ctx, m, dir, r.platform, webDirs)
 	if err != nil {
 		return nil, err
 	}
@@ -123,11 +123,11 @@ func (r *Registry) RestartDevContext(ctx context.Context, id string) error {
 	id = prior.Record.ID
 	var old *Extension
 	if len(prior.Full.WebBundleItems()) != 0 {
-		shells, err := checkedWebShellDirs(prior.Full, prior.Dir)
+		webDirs, err := checkedWebDirs(prior.Full, prior.Dir)
 		if err != nil {
 			return err
 		}
-		sealed, err := sealWebBundles(ctx, prior.Full, prior.Dir, r.platform, shells)
+		sealed, err := sealWebBundles(ctx, prior.Full, prior.Dir, r.platform, webDirs)
 		if err != nil {
 			return err
 		}

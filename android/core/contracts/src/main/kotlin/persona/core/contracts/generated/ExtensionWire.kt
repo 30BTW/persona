@@ -544,6 +544,7 @@ data class ExtensionContributes(
     @SerialName("memory_sources") val memorySources: List<ExtensionMemorySourceItem>? = null,
     @SerialName("disk_offload") val diskOffload: List<ExtensionDiskOffloadItem>? = null,
     @SerialName("web_shells") val webShells: List<ExtensionWebShellItem>? = null,
+    @SerialName("web_surfaces") val webSurfaces: List<ExtensionWebSurfaceItem>? = null,
     @SerialName("cloud_hosts") val cloudHosts: List<ExtensionCloudHostItem>? = null,
     @SerialName("code_intelligence") val codeIntelligence: List<ExtensionCodeIntelligenceItem>? = null,
     val messaging: List<ExtensionMessagingItem>? = null,
@@ -594,6 +595,7 @@ private data class ExtensionContributesKnown(
     @SerialName("memory_sources") val memorySources: List<ExtensionMemorySourceItem>? = null,
     @SerialName("disk_offload") val diskOffload: List<ExtensionDiskOffloadItem>? = null,
     @SerialName("web_shells") val webShells: List<ExtensionWebShellItem>? = null,
+    @SerialName("web_surfaces") val webSurfaces: List<ExtensionWebSurfaceItem>? = null,
     @SerialName("cloud_hosts") val cloudHosts: List<ExtensionCloudHostItem>? = null,
     @SerialName("code_intelligence") val codeIntelligence: List<ExtensionCodeIntelligenceItem>? = null,
     val messaging: List<ExtensionMessagingItem>? = null,
@@ -601,7 +603,7 @@ private data class ExtensionContributesKnown(
 
 object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
     private val known = ExtensionContributesKnown.serializer()
-    private val keys = setOf<String>("connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging")
+    private val keys = setOf<String>("connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "messaging")
     override val descriptor: SerialDescriptor = known.descriptor
 
     override fun deserialize(decoder: Decoder): ExtensionContributes {
@@ -651,6 +653,7 @@ object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
             memorySources = fields.memorySources,
             diskOffload = fields.diskOffload,
             webShells = fields.webShells,
+            webSurfaces = fields.webSurfaces,
             cloudHosts = fields.cloudHosts,
             codeIntelligence = fields.codeIntelligence,
             messaging = fields.messaging,
@@ -702,6 +705,7 @@ object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
             memorySources = value.memorySources,
             diskOffload = value.diskOffload,
             webShells = value.webShells,
+            webSurfaces = value.webSurfaces,
             cloudHosts = value.cloudHosts,
             codeIntelligence = value.codeIntelligence,
             messaging = value.messaging,
@@ -776,6 +780,29 @@ data class ExtensionWebShellItem(
 )
 
 /**
+ * Identifies one web_surfaces contribution within its extension. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionWebSurfaceID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * A read-only Web surface for the credential-free HTML runtime. Settings v2 must be enabled on the owning manager.
+ */
+@Serializable
+data class ExtensionWebSurfaceItem(
+    val id: ExtensionWebSurfaceID = ExtensionWebSurfaceID(""),
+    val name: String = "",
+    val description: String? = null,
+    /**
+     * A package-relative directory of local files, including index.html.
+     */
+    val dir: String = "",
+)
+
+/**
  * Where a skill's or a prompt's files are: package (the default) or data, the extension's data directory, which its
  * program writes and upgrades keep.
  */
@@ -844,8 +871,8 @@ data class ExtensionThemeColors(
 )
 
 /**
- * A theme (Theme Color): the design system's role colors for light and dark; the apps check the contrast and do not
- * offer one that fails.
+ * A theme with role colors for light and dark. Themes declaring static content tokens are offered only in Settings
+ * v2.
  */
 @Serializable
 data class ExtensionThemeItem(
@@ -853,7 +880,105 @@ data class ExtensionThemeItem(
     val name: String = "",
     val light: ExtensionThemeColors = ExtensionThemeColors(),
     val dark: ExtensionThemeColors = ExtensionThemeColors(),
+    val tokens: ExtensionThemeTokens? = null,
 )
+
+/**
+ * Settings v2 tokens for ordinary content and message bubbles. Persona owns the appearance and placement of approval
+ * cards, identity chrome, and recovery controls.
+ */
+@Serializable
+data class ExtensionThemeTokens(
+    val colors: ExtensionThemeTokenColors? = null,
+    val radii: ExtensionThemeTokenRadii? = null,
+    val shadow: String? = null,
+    @SerialName("border_strength") val borderStrength: String? = null,
+    val density: String? = null,
+    val typography: String? = null,
+    @SerialName("bubble_style") val bubbleStyle: String? = null,
+)
+
+@Serializable
+data class ExtensionThemeTokenColors(
+    val light: ExtensionThemeTokenPalette = ExtensionThemeTokenPalette(),
+    val dark: ExtensionThemeTokenPalette = ExtensionThemeTokenPalette(),
+)
+
+@Serializable
+data class ExtensionThemeTokenPalette(
+    val content: ExtensionThemeTextSurface = ExtensionThemeTextSurface(),
+    val bubble: ExtensionThemeTextSurface? = null,
+)
+
+/**
+ * An opaque surface and its text colors. The hub requires each text color to have at least 4.5:1 contrast against
+ * this surface.
+ */
+@Serializable
+data class ExtensionThemeTextSurface(
+    val surface: String = "",
+    val text: String = "",
+    @SerialName("muted_text") val mutedText: String? = null,
+)
+
+/**
+ * Panel and message-bubble corner radii in logical pixels.
+ */
+@Serializable
+data class ExtensionThemeTokenRadii(
+    val panel: Int = 0,
+    val bubble: Int = 0,
+)
+
+/**
+ * Values of ThemeShadow.
+ */
+object ExtensionThemeShadow {
+    const val NONE = "none"
+    const val SUBTLE = "subtle"
+    const val RAISED = "raised"
+    val ALL = listOf("none", "subtle", "raised")
+}
+
+/**
+ * Values of ThemeBorderStrength.
+ */
+object ExtensionThemeBorderStrength {
+    const val SUBTLE = "subtle"
+    const val STANDARD = "standard"
+    const val STRONG = "strong"
+    val ALL = listOf("subtle", "standard", "strong")
+}
+
+/**
+ * Values of ThemeDensity.
+ */
+object ExtensionThemeDensity {
+    const val COMPACT = "compact"
+    const val COMFORTABLE = "comfortable"
+    const val SPACIOUS = "spacious"
+    val ALL = listOf("compact", "comfortable", "spacious")
+}
+
+/**
+ * Values of ThemeTypography.
+ */
+object ExtensionThemeTypography {
+    const val SYSTEM = "system"
+    const val SANS = "sans"
+    const val SERIF = "serif"
+    val ALL = listOf("system", "sans", "serif")
+}
+
+/**
+ * Values of ThemeBubbleStyle.
+ */
+object ExtensionThemeBubbleStyle {
+    const val FILLED = "filled"
+    const val OUTLINED = "outlined"
+    const val PLAIN = "plain"
+    val ALL = listOf("filled", "outlined", "plain")
+}
 
 /**
  * The look every app draws itself: Mochi (the default).

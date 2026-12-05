@@ -767,6 +767,23 @@ func (p *devProject) tarball(platforms []string) ([]byte, error) {
 			paths = append(paths, filepath.FromSlash(u.WebBundleDir()+"/"+f.Path))
 		}
 	}
+	surfaceFiles := map[string][]byte{}
+	var surfaceBytes int
+	for _, item := range p.manifest.WebSurfaces() {
+		files, err := extension.ReadWebSurfaceFiles(item, p.dir)
+		if err != nil {
+			return nil, err
+		}
+		for name, data := range files {
+			rel := filepath.FromSlash(item.Dir + "/" + name)
+			surfaceBytes += len(data) - len(surfaceFiles[rel])
+			if surfaceBytes > extension.PackageMost {
+				return nil, i18n.Err("extension-source.package_too_big")
+			}
+			surfaceFiles[rel] = data
+			paths = append(paths, rel)
+		}
+	}
 	slices.Sort(paths)
 	paths = slices.Compact(paths)
 	var buf bytes.Buffer
@@ -791,8 +808,19 @@ func (p *devProject) tarball(platforms []string) ([]byte, error) {
 		if st.Mode()&0o111 != 0 {
 			mode = 0o755
 		}
-		if err := tw.WriteHeader(&tar.Header{Name: top + filepath.ToSlash(rel), Mode: mode, Size: st.Size(), ModTime: time.Unix(0, 0), Typeflag: tar.TypeReg}); err != nil {
+		size := st.Size()
+		data, surface := surfaceFiles[rel]
+		if surface {
+			size = int64(len(data))
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: top + filepath.ToSlash(rel), Mode: mode, Size: size, ModTime: time.Unix(0, 0), Typeflag: tar.TypeReg}); err != nil {
 			return nil, err
+		}
+		if surface {
+			if _, err := tw.Write(data); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		f, err := os.Open(full)
 		if err != nil {

@@ -156,6 +156,7 @@ var catalogItemTypes = map[string]reflect.Type{
 	"repository_providers": reflect.TypeFor[RepositoryProviderItem](),
 	"disk_offload":         reflect.TypeFor[DiskOffloadItem](),
 	"web_shells":           reflect.TypeFor[WebShellItem](),
+	"web_surfaces":         reflect.TypeFor[WebSurfaceItem](),
 	"cloud_hosts":          reflect.TypeFor[CloudHostItem](),
 	"text_lookup":          reflect.TypeFor[TextLookupItem](),
 	"code_intelligence":    reflect.TypeFor[CodeIntelligenceItem](),

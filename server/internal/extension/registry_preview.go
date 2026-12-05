@@ -301,7 +301,7 @@ func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, ren
 		if err := m.Validate(); err != nil {
 			return nil, err
 		}
-		if len(m.WebBundleItems()) > 0 {
+		if len(m.WebBundleItems()) > 0 || len(m.WebSurfaces()) > 0 {
 			return nil, i18n.Err("extension-web.package_required")
 		}
 		if err := CheckTriageRules(m); err != nil {
