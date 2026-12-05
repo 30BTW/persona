@@ -1043,7 +1043,7 @@ struct AssistantActionBar: View {
             open = nil
             store.showBoard = true
         } label: {
-            line(title: String(localized: "Shelved"), detail: "\(count)", trail: .none) {
+            line(title: StateName.todoInactive, detail: "\(count)", trail: .none) {
                 ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
             }
             .foregroundStyle(.secondary)

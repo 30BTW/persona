@@ -208,6 +208,19 @@ struct TodoTriageTests {
         #expect(TodoSection.justDone.title(rules: []) == justFinished)
     }
 
+    /// The 48-hour section takes the web's words (#21668): Inactive / 「暂无进展」 / 「動きなし」, never 「搁置」 or 「保留」, which the
+    /// web uses for Parked; the tray's line says the same.
+    @Test func theInactiveSectionHasTheWebsName() {
+        #expect(TodoSection.shelved.title == StateName.todoInactive)
+        #expect(TodoSection.shelved.title(rules: [.stale]) == StateName.todoInactive)
+        let words = ["en": "Inactive", "zh-Hans": "暂无进展", "ja": "動きなし"]
+        for (language, expected) in words {
+            let bundle = Bundle.main.path(forResource: language, ofType: "lproj").flatMap(Bundle.init(path:))
+            #expect(bundle?.localizedString(forKey: "Inactive [State Names]", value: nil, table: nil) == expected, "\(language)")
+        }
+        #expect(!["搁置", "保留", "保留中", "Shelved"].contains(TodoSection.shelved.title))
+    }
+
     @Test func acceptedTaskReopenedByMoreWorkIsFinishedNotFollowUp() {
         let td = todo("t", agents: ["idle"]) {
             $0.reopenedAt = ago(4)

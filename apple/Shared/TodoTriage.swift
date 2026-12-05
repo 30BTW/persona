@@ -23,7 +23,7 @@ nonisolated enum TodoSection: String, CaseIterable, Sendable {
     /// An unsupervised finished turn the owner has seen since it moved, on a to-do nobody closed: open, drawn with the
     /// ordinary empty tick for the owner to check and close (rule 9a, #19378).
     case check
-    /// A task with no activity for 48 hours and nothing running.
+    /// A task with no activity for 48 hours and nothing running: titled Inactive, as on the web (#21668).
     case shelved
     /// Closed, accepted or superseded immediately; nothing open (a seen finished turn is in Check and Close, #19378).
     case done
@@ -42,7 +42,7 @@ nonisolated enum TodoSection: String, CaseIterable, Sendable {
         case .check: String(localized: "Check and Close [To-do Sections]")
         case .pr: String(localized: "PR to Merge")
         case .other: String(localized: "Other Open")
-        case .shelved: String(localized: "Shelved")
+        case .shelved: StateName.todoInactive
         case .done: String(localized: "Done [To-do Sections]")
         case .cancelled: String(localized: "Canceled")
         }

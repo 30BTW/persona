@@ -18302,29 +18302,6 @@
         }
       }
     },
-    "%lld open · %lld shelved · %lld done": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld open · %2$lld shelved · %3$lld done"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没完成 %1$lld · 搁置 %2$lld · 已完成 %3$lld"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未完了%1$lld · 保留%2$lld · 完了%3$lld"
-          }
-        }
-      }
-    },
     "%lld out of bounds": {
       "extractionState": "manual",
       "localizations": {
@@ -178621,29 +178598,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作表「%1$@」"
-          }
-        }
-      }
-    },
-    "Shelved": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shelved"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搁置"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保留"
           }
         }
       }

@@ -34,7 +34,7 @@ then the folded ones, Done and Cancelled last. The same order decides which memb
 | Other open | open | Open, recently active, none of the above (an agent stopped and seen, a reminder of the user's own) |
 | Delivered · awaiting review | open | Worth a look: an unaccepted delivery, unseen turn, pending review or done / please-verify ask, or a closed concern whose completion is less than 24 hours old and unseen. An unaccepted `live` delivery stays here and open indefinitely, even after being seen; it never ages into Done or Shelved |
 | Check and close | open | A finished turn the owner has seen on a to-do nobody closed (rule 9a, #19378): drawn with the ordinary empty tick, so the owner ticks it when the work really is done; counted open |
-| Inactive (web; Shelved on native clients) | folded | No activity for 48 hours and nothing running (see "Shelving"); not an explicit parked verdict |
+| Inactive | folded | No activity for 48 hours and nothing running (see "Shelving"); not an explicit parked verdict |
 | Done | folded by default | Non-cancelled closed (apart from that fresh unseen closed concern), accepted or superseded work immediately. Nothing open enters it through Seen: a finished turn the owner has seen waits in Check and close (#19378), and unaccepted `live` work never enters it merely through age or Seen |
 | Cancelled | folded by default | Cancelled work, with its cancellation reason; never counted as Done |
 
@@ -285,7 +285,7 @@ ahead. The user's own to-dos without agents (reminders, errands), ones due later
 shelve themselves. The last case remains open under Delivered · awaiting review until it is accepted or explicitly closed.
 An open concern never shelves either: it waits for its report, however long.
 
-- Shelved to-dos are folded under **Inactive** on web (**Shelved** on native clients), not counted as open, and not changed on the hub: nothing is deleted, closed
+- Shelved to-dos are folded under **Inactive** (the web and iOS since #21668; Android until #23483), not counted as open, and not changed on the hub: nothing is deleted, closed
   or released. Any new activity (an agent working, a report, a review, an edit) takes it out again at once.
 - **Restore** on a shelved row counts as activity now: the to-do goes back to its section and shelves again only after
   another 48 hours without a move. The restore is kept in this browser (`localStorage`, `persona.todos.restored`);
