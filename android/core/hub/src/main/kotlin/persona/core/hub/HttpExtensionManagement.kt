@@ -31,7 +31,9 @@ import persona.core.contracts.api.ExtensionView
 import persona.core.contracts.api.ExtensionQuickPrompt
 import persona.core.contracts.api.ExtensionTheme
 import persona.core.contracts.api.ExtensionTriageTemplate
+import persona.core.contracts.generated.ExtensionAlertCategories
 import kotlinx.serialization.KSerializer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -423,6 +425,67 @@ class HttpExtensionManagement internal constructor(
         val lines = body["connectors"] as? JsonArray ?: return emptyList()
         return lines.mapNotNull { runCatching { JsonCodec.decodeFromJsonElement(SubscriptionSummaryLine.serializer(), it) }.getOrNull() }
     }
+
+    /**
+     * The extension alert category list (#13402) at the hub-wide `-` route. The route is new, so an older hub or
+     * manager answers 404; a transport failure or a malformed body is likewise "no list". Returning null lets the
+     * channel sync skip reconciliation entirely: it must never delete channels from a failed or untrustworthy answer.
+     *
+     * The body is validated on the raw JSON tree before the lenient [JsonCodec] decodes it: that codec sets
+     * `coerceInputValues` and every generated row field has a default, so `{}`, `{"categories":null}` and
+     * `{"categories":[{}]}` would otherwise decode into an authoritative empty/default list and reconciliation would
+     * delete every existing `ext.*` channel. [parseNotificationCategories] rejects any shape that is not a complete,
+     * schema-typed list with non-blank channel-safe ids, and the caller maps every failure to null.
+     */
+    override suspend fun notificationCategories(): ExtensionAlertCategories? =
+        try {
+            parseNotificationCategories(call(hubPath("notification-categories"), "GET"))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+
+    /**
+     * Strictly parses the category list, returning null for any malformed successful body. The root must be an object
+     * with a `categories` array, and every row must carry all schema-required fields with their JSON types and
+     * non-blank ids that form a safe `ext.<extension>.<category>` channel segment (the same rule Notifier applies
+     * before routing an alert). One bad row rejects the whole answer: reconciling a partial list could delete the
+     * channels of the rows that were dropped. Unknown priority strings are still accepted (the generated serializer
+     * keeps them as [ExtensionAlertPriority.Unknown], matching the closed-enum forward-compat contract).
+     */
+    internal fun parseNotificationCategories(body: String): ExtensionAlertCategories? {
+        val root = runCatching { JsonCodec.parseToJsonElement(body) }.getOrNull() as? JsonObject ?: return null
+        val categories = root["categories"] as? JsonArray ?: return null
+        if (categories.any { !validNotificationCategoryRow(it) }) return null
+        return runCatching {
+            JsonCodec.decodeFromJsonElement(ExtensionAlertCategories.serializer(), root)
+        }.getOrNull()
+    }
+
+    private fun validNotificationCategoryRow(element: JsonElement): Boolean {
+        val row = element as? JsonObject ?: return false
+        // Non-blank ids must be channel-safe segments (the server's manifest slug is a stricter lowercase subset).
+        if (row.stringField("extension")?.let { ExtensionId.matches(it) } != true) return false
+        if (row.stringField("id")?.let { ExtensionId.matches(it) } != true) return false
+        // Required localized text: present JSON strings (the plan falls back to the id only for a blank title).
+        if (row.stringField("extension_name") == null || row.stringField("title") == null) return false
+        // Priority is a string; P0/P1/P2 and a newer unknown value all decode safely.
+        if (row.stringField("priority") == null) return false
+        // Booleans must be real JSON booleans. kotlinx-serialization 1.12's JsonPrimitive.booleanOrNull parses
+        // the *strings* "true"/"false" too (its content check does not reject isString), so a quoted boolean would
+        // pass here and decode as a Boolean through the lenient codec; reject string primitives explicitly.
+        if ((row["enabled"] as? JsonPrimitive)?.strictBooleanOrNull() == null) return false
+        if ((row["can_disable"] as? JsonPrimitive)?.strictBooleanOrNull() == null) return false
+        return true
+    }
+
+    /** A real JSON boolean only: unlike [JsonPrimitive.booleanOrNull], the quoted strings `"true"`/`"false"` fail. */
+    private fun JsonPrimitive.strictBooleanOrNull(): Boolean? = if (isString) null else booleanOrNull
+
+    /** A required JSON string field: missing, non-string or JSON-null all yield null (never the lenient default). */
+    private fun JsonObject.stringField(key: String): String? =
+        (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
     private suspend fun call(path: String, method: String, body: JsonObject? = null, readTimeoutSeconds: Long? = null): String = try {
         request(path, method, body?.toString()?.toRequestBody(json), readTimeoutSeconds).use { response ->

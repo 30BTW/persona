@@ -1,6 +1,7 @@
 package persona.core.contracts.api
 
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.generated.ExtensionAlertCategories
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -56,6 +57,16 @@ interface ExtensionManagement : ExtensionUi, ExtensionMarkets {
 
     /** `GET /api/v1/subscriptions/summary`: each connector's counts, for the entry rows. */
     suspend fun subscriptionSummary(): List<SubscriptionSummaryLine> = emptyList()
+
+    /**
+     * `GET /api/v1/extensions/-/notification-categories` (#13402): the alert categories every enabled extension
+     * declares with `contributes.notification_categories[]`, with localized titles, priority and switch state.
+     * Null when the hub or its manager does not answer the new route (an older hub answers 404) or the call fails:
+     * the Android per-category channel sync then creates and deletes nothing, and categorized alerts fall back to
+     * the shared alert channel until a list succeeds. The production Hilt delegation overrides this default
+     * (guarded by `ExtensionAlertCategoriesWiringTest`); the default keeps test fakes and other delegations compiling.
+     */
+    suspend fun notificationCategories(): ExtensionAlertCategories? = null
 
     /** `GET /api/v1/extensions`. */
     suspend fun extensions(): List<HubExtension>

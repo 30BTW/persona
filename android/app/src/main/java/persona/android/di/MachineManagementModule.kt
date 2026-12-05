@@ -35,11 +35,14 @@ import persona.core.hub.OkHttpHubConnection
 import persona.core.hub.extensionStreamBindings
 import android.app.Application
 import persona.android.PersonaApp
+import persona.platform.notify.ExtensionChannelConnection
+import persona.platform.notify.ExtensionChannelSyncSource
 import persona.platform.notify.ExtensionNotificationEnvironment
 import persona.platform.notify.forExtensionNotification
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterIsInstance
@@ -290,6 +293,9 @@ object MachineManagementModule {
         override val subscriptionsAvailable: Flow<Boolean> = features.map { "source_subscriptions" in it }.distinctUntilChanged()
         override val inboxSourcesAvailable: Flow<Boolean> = features.map { "inbox_sources" in it }.distinctUntilChanged()
         override suspend fun subscriptionSummary() = api().subscriptionSummary()
+        // #13402: the per-extension alert category list drives the Android notification channels; the guard
+        // ExtensionAlertCategoriesWiringTest pins this override so the interface's null default cannot ship dead.
+        override suspend fun notificationCategories() = api().notificationCategories()
         // A hub without the `extensions` feature (before #1844, or no hello yet) answers under /api/v1/plugins only;
         // a newer one under both.
         private fun api() = runtime.connection().let { HttpExtensionManagement(it, available, legacy = "extensions" !in it.serverFeatures.value) }
@@ -380,6 +386,59 @@ object MachineManagementModule {
                 }
             }
         }
+
+    /**
+     * #13402 multi-hub channel reconciliation source: one hello-generation key per OPEN GROUP (every connected hub,
+     * not only the selected one), and each group's category list is fetched on that group's own connection. The
+     * notify coordinator keeps the last good snapshot per connection and reconciles their union, so selecting a
+     * category-empty Hub A cannot delete Hub B's `ext.*` channels while B remains connected and emits alerts.
+     */
+    @Provides @Singleton
+    fun extensionChannelSyncSource(runtime: ConnectionRuntime): ExtensionChannelSyncSource =
+        object : ExtensionChannelSyncSource {
+            override val connections: Flow<List<ExtensionChannelConnection>> =
+                runtime.groups
+                    .flatMapLatest { groups ->
+                        if (groups.isEmpty()) {
+                            flowOf(emptyList())
+                        } else {
+                            combine(groups.map { group -> group.channelConnectionFlow() }) { keys -> keys.toList() }
+                        }
+                    }
+                    .distinctUntilChanged()
+
+            override suspend fun fetchCategories(key: ExtensionChannelConnection) =
+                runtime.groups.value.firstOrNull { it.id == key.connectionId }
+                    ?.connectionOrNull
+                    ?.let { connection ->
+                        // Same legacy-base rule as the selected-hub facade: a hello without the extensions feature
+                        // answers only under /api/v1/plugins; notificationCategories() maps 404/failure to null.
+                        HttpExtensionManagement(
+                            connection,
+                            flowOf(true),
+                            legacy = "extensions" !in connection.serverFeatures.value,
+                        ).notificationCategories()
+                    }
+        }
+
+    /** One group's current hello as a channel-sync key; a missing hello is a live-but-pending key (blocks authority). */
+    private fun GroupRuntime.channelConnectionFlow(): Flow<ExtensionChannelConnection> {
+        val connection = connectionOrNull ?: return flowOf(
+            ExtensionChannelConnection(connectionId = id, socketGeneration = 0L, features = emptySet(), helloKnown = false),
+        )
+        return connection.currentHello.map { socket ->
+            if (socket == null) {
+                ExtensionChannelConnection(connectionId = id, socketGeneration = 0L, features = emptySet(), helloKnown = false)
+            } else {
+                ExtensionChannelConnection(
+                    connectionId = id,
+                    socketGeneration = socket.generation,
+                    features = socket.hello.features.toSet(),
+                    helloKnown = true,
+                )
+            }
+        }
+    }
 
     // Settings › Hub version (docs/operations/hub-update.md "In the app"): the selected group's hub, following its `hub_update` pushes.
     @OptIn(ExperimentalCoroutinesApi::class)

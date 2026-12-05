@@ -262,6 +262,11 @@ internal class NotifyRestoreApplication : Application(), GeneratedComponent, Not
         preferences.preferences.value = DeviceNotificationPreferences(input = true)
         notificationManager.postInteraction(request)
     }
+
+    /** Lets a Notifier channel-selection test drive the same preference flow the service collects. */
+    internal fun setNotificationPreferences(value: DeviceNotificationPreferences?) {
+        preferences.preferences.value = value
+    }
 }
 
 internal class RecordingConnection : HubConnection {
