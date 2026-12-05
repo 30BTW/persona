@@ -184,7 +184,7 @@ func NewBusHub(o BusOptions) *BusHub {
 		// The hub's own manager (its child, or the built-in one's service dialing the hub's local address) is on the
 		// hub's machine: compressing its messages saves no network, and costs both ends the compressor's state.
 		Uncompressed: o.Deploy == "child" || o.Deploy == DeployService && id == assistantwire.AssistantID && loopbackHub(o.Hub),
-		HelloMethod:  assistantwire.MethodHello,
+		HelloMethod:  assistantwire.MethodHello, ManagerLanes: true,
 		HelloParams: func() any {
 			capabilities := []string{assistantwire.CapabilityConfigOwn, assistantwire.CapabilitySettingsCopy, assistantwire.CapabilityAgentSessionArchives,
 				assistantwire.CapabilityAgentSessionArchiveClose, assistantwire.CapabilityAgentSessionIdleArchive, assistantwire.CapabilityAgentNaming, assistantwire.CapabilityAgentAutoname, assistantwire.CapabilityMachinesOwn,
@@ -194,7 +194,7 @@ func NewBusHub(o BusOptions) *BusHub {
 				assistantwire.CapabilityTaskInput, assistantwire.CapabilityRecordingDay, assistantwire.CapabilityAssistantSearch, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityHealthItems, assistantwire.CapabilityHealthStrength, assistantwire.CapabilityHealthTell, assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantDirectionClear, assistantwire.CapabilityDirectionSessions, assistantwire.CapabilityExternalQuietMessages, assistantwire.CapabilityHTTPBodyStream, assistantwire.CapabilityAssistantStartServiceTier,
 				assistantwire.CapabilityMCPWait, assistantwire.CapabilitySessionsSideFold, assistantwire.CapabilitySessionsSpaceOrder, assistantwire.CapabilityCountsView, assistantwire.CapabilityRemoteImages, assistantwire.CapabilityTodoView,
 				assistantwire.CapabilityTodoRevision, assistantwire.CapabilityTodoPlaces, assistantwire.CapabilityTodoAsks, assistantwire.CapabilityCriterionReview, assistantwire.CapabilityTodoTimeline, assistantwire.CapabilityTodoImages, devicewire.SharingCapability, devicewire.DevelopmentPackagesCapability, devicewire.PublishedPackagesCapability,
-				assistantwire.CapabilityExtensionInfoAccessScoped, assistantwire.CapabilityConversationTopics, assistantwire.CapabilityManagerRestart, devicewire.SSHProbeCapability}
+				assistantwire.CapabilityExtensionInfoAccessScoped, assistantwire.CapabilityConversationTopics, assistantwire.CapabilityManagerRestart, devicewire.SSHProbeCapability, assistantwire.CapabilityBusLanes}
 			capabilities = append(capabilities, taskCapabilities()...)
 			if reviewEnabled {
 				capabilities = append(capabilities, assistantwire.CapabilityProjectReview)

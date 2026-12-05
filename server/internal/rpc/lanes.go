@@ -253,7 +253,8 @@ func (p *Peer) LaneStats() LaneStats {
 
 func (p *Peer) answerLanes(m message) {
 	var req lanesRequest
-	if json.Unmarshal(m.Params, &req) == nil && slices.Contains(req.Versions, lanesVersion) && p.switchOutput(m.ID, req.Resume == 1) {
+	if (p.AcceptLanes == nil || p.AcceptLanes()) && json.Unmarshal(m.Params, &req) == nil &&
+		slices.Contains(req.Versions, lanesVersion) && p.switchOutput(m.ID, req.Resume == 1) {
 		return
 	}
 	refusal := message{ID: m.ID, Error: &Error{Message: "rpc: lanes refused", Code: CodeLanesRefused}}
@@ -278,7 +279,11 @@ func (p *Peer) frameWriter() *laneWriter {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.lw == nil {
-		p.lw = newLaneWriter(p.w, p.closed, p.Close, p.LineFilter)
+		w := p.w
+		if transport, ok := w.(interface{ RPCFrameWriter() io.Writer }); ok {
+			w = transport.RPCFrameWriter()
+		}
+		p.lw = newLaneWriter(w, p.closed, p.Close, p.LineFilter)
 		p.lw.writeLimit = p.writeLimit
 		p.lw.wrote = &p.lastWrite
 		p.lw.keep = p.resume != nil && p.resume.on // resume.go: agreed before either side's first frame
@@ -366,6 +371,9 @@ func (p *Peer) switchOutput(id MessageID, wantResume bool) bool {
 
 // framedInput is the reader for what follows the other side's last line: the bytes lr read past it, then the rest.
 func (p *Peer) framedInput(lr *lineReader, act *readActivity) *frameReader {
+	if transport, ok := act.r.(interface{ RPCFrameReader(int) io.Reader }); ok {
+		act.r = transport.RPCFrameReader(frameMax)
+	}
 	var rest io.Reader = act
 	if lr.err != nil { // lr read to the end already: what is left is what it buffered, then its error
 		rest = errReader{lr.err}

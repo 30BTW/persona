@@ -9,6 +9,8 @@ const AssistantID = "assistant"
 
 // Capabilities a manager names in manager.hello's capabilities (stable names: never renamed or reused).
 const (
+	// CapabilityBusLanes: the manager can switch the bus to RPC lanes after the hub confirms it.
+	CapabilityBusLanes = "bus_lanes"
 	// CapabilityConfigOwn: the manager reads its own sections of the configuration from its manager.json (owner,
 	// notes, Agents, the knowledge base, the models, a card's wait): the hello does not carry them any more, and a
 	// manager without it runs on its built-in defaults (docs/assistant/managers.md "Configuration").
@@ -151,6 +153,11 @@ const (
 	// image create it would silently drop. Existing image metadata and byte reads remain available on capable managers.
 	CapabilityTodoImages = "todo_images"
 )
+
+// BusLanesHello is the hub's matching opt-in, returned only to a manager that offered lanes.
+type BusLanesHello struct {
+	BusLanes bool `json:"bus_lanes,omitempty"`
+}
 
 // ManagerStatus is EventManagerStatus's params: live runtime status a connected manager reports to the hub's roster.
 type ManagerStatus struct {

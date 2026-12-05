@@ -5806,7 +5806,7 @@ One connection carries everything between a manager and a node, and until #10660
 → {"event":"rpc.lanes","params":{"version":1}}                    the manager's last line: frames follow
 ```
 
-Each side switches its output under its writer's lock right after the line that announces it, and its input in its read loop right after the other side's announcing line, so a line in flight on either side is read the way it was written. A peer that does not know the method answers an error (`unknown method rpc.lanes`, or `lanes_refused` from one that will not switch now), and both sides keep lines. The answer switches the manager whether or not its call still waits for it; a manager that gave up waiting (10 s) still frames its own output, and logs that lanes are on after all. A machine whose connections broke on frames three times in ten minutes (`rpc.ErrFrame`: something in between that does not carry the bytes as they are) is not asked for an hour, which the manager logs. Extensions, connectors, runtimes and every other user of `rpc` never enable lanes, so `rpc.lanes` is an ordinary (unknown) request there.
+Each side switches its output under its writer's lock right after the line that announces it, and its input in its read loop right after the other side's announcing line, so a line in flight on either side is read the way it was written. A peer that does not know the method answers an error (`unknown method rpc.lanes`, or `lanes_refused` from one that will not switch now), and both sides keep lines. The answer switches the manager whether or not its call still waits for it; a manager that gave up waiting (10 s) still frames its own output, and logs that lanes are on after all. A machine whose connections broke on frames three times in ten minutes (`rpc.ErrFrame`: something in between that does not carry the bytes as they are) is not asked for an hour, which the manager logs. The manager bus also negotiates lanes as described in "Bus" below. Where lanes are disabled, including on extension, connector and runtime connections, `rpc.lanes` is an ordinary (unknown) request.
 
 **Frames.** A 16-byte header, then up to 32 KiB − 16 bytes of one line (its newline left out); a frame with its header is at most 32 KiB:
 
@@ -6270,6 +6270,16 @@ A manager names `tasks_contracts_v1` in `manager.hello.capabilities` when it sup
 It names `tasks_read_routes_v1` and `tasks_write_routes_v1` when it serves the respective HTTP routes.
 It sends its saved opt-in as `tasks_kernel: true` in `manager.snapshot`. Omission in a later snapshot clears the
 opt-in for that connection. A new connection needs its own snapshot before the hub publishes the flag for it.
+
+A manager that names `bus_lanes` can switch to RPC frames. A supporting hub replies with `bus_lanes: true` only
+when the manager named it. The manager then asks for `rpc.lanes` version 1 using the exchange in "Lanes" above.
+Each direction sends WebSocket text messages up to its final JSON line and then sends RPC frame batches in
+binary messages of at most 32 KiB before compression. A missing capability or confirmation keeps JSON lines
+and WebSocket ping/pong. A late upgrade grant still switches both ends.
+After the switch, both ends send RPC pings on the control lane alongside cancellation and credit traffic.
+Large replies such as `http.request` and `http.request_streamed` use credit on the interactive lane, so they
+leave room for heartbeats and small calls. Reply bytes still arriving during a probe count as activity.
+HTTP body relays and other separate streams keep their own sockets.
 
 An independent manager advertises `devices.development_packages` to receive the Hub's confirmed
 `devices.development_target` in this handshake and later `devices.config` events. The target carries

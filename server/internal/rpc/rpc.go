@@ -176,6 +176,8 @@ type Peer struct {
 	LineWritten func([]byte)
 	// OnLanes runs when output switches, including after a late negotiation reply.
 	OnLanes func()
+	// AcceptLanes optionally gates incoming upgrade offers. A nil gate accepts offers when lanes are enabled.
+	AcceptLanes func() bool
 
 	lanes laneTable
 	// creditReplies: methods whose answers this side writes with credit (CreditReplies).

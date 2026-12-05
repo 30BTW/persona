@@ -124,6 +124,10 @@ type busPipeTransport http.HandlerFunc
 
 func (h busPipeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	client, server := net.Pipe()
+	return h.roundTripPipe(r, client, server)
+}
+
+func (h busPipeTransport) roundTripPipe(r *http.Request, client, server net.Conn) (*http.Response, error) {
 	w := &busPipeWriter{ResponseRecorder: httptest.NewRecorder(), conn: server, ready: make(chan struct{})}
 	done := make(chan struct{})
 	go func() {

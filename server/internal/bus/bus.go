@@ -1,4 +1,4 @@
-// Package bus carries bidirectional RPC between services and the hub as JSON lines over WebSocket.
+// Package bus carries bidirectional RPC between services and the hub over WebSocket.
 package bus
 
 import (
@@ -74,7 +74,7 @@ var ErrRejected = errors.New("the hub rejected the token")
 // ErrRevoked wraps ErrRejected when the hub explicitly revokes or replaces the token.
 var ErrRevoked = fmt.Errorf("%w: it was revoked or replaced", ErrRejected)
 
-// Conn streams complete RPC lines as individual WebSocket text messages.
+// Conn streams legacy RPC lines as WebSocket text messages and negotiated frames as binary messages.
 type Conn struct {
 	ws  *websocket.Conn
 	ctx context.Context
@@ -293,6 +293,10 @@ func Keepalive(ctx context.Context, ws *websocket.Conn, every, timeout time.Dura
 
 // KeepaliveWithRTT runs Keepalive and reports the round trip of each successful ping. onPong must return promptly.
 func KeepaliveWithRTT(ctx context.Context, ws *websocket.Conn, every, timeout time.Duration, onPong func(time.Duration)) error {
+	return keepalive(ctx, ws.Ping, every, timeout, onPong)
+}
+
+func keepalive(ctx context.Context, ping func(context.Context) error, every, timeout time.Duration, onPong func(time.Duration)) error {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -308,7 +312,7 @@ func KeepaliveWithRTT(ctx context.Context, ws *websocket.Conn, every, timeout ti
 			}
 			pctx, cancel := context.WithTimeout(ctx, timeout)
 			start := time.Now()
-			err := ws.Ping(pctx)
+			err := ping(pctx)
 			cancel()
 			if ctx.Err() != nil {
 				return ctx.Err()

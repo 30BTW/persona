@@ -57,6 +57,8 @@ type Client struct {
 	StopWhenRejected bool
 	// Uncompressed skips permessage-deflate for local services.
 	Uncompressed bool
+	// ManagerLanes enables framing for a manager that offers assistantwire.CapabilityBusLanes in HelloParams.
+	ManagerLanes bool
 
 	// probeOver, probeEvery, maxMessage replace the constants of the same names (tests).
 	probeOver, probeEvery time.Duration
@@ -202,24 +204,40 @@ func (c *Client) session(ctx context.Context) (helloed bool, err error) {
 	defer ws.CloseNow()
 	limit := orDefault(c.maxMessage, MaxMessage)
 	conn := newConn(sctx, ws, int64(limit))
-	go func() {
-		err := Keepalive(sctx, ws, orDefault(c.PingEvery, PingEvery), orDefault(c.PingTimeout, PingTimeout))
-		if sctx.Err() == nil {
-			c.logf("bus: %v: hanging up", err)
-			_ = ws.CloseNow()
-		}
-	}()
 	p := rpc.New("s", conn)
 	p.ReadLimit, p.WriteLimit = limit, limit
 	p.OnWriteRejected = func(kind, op string, size, max int) {
 		c.logf("bus: rejected outgoing %s %s: %d bytes (limit %d)", kind, op, size, max)
 	}
 	p.OnRequest, p.OnEvent, p.Cancels = c.OnRequest, c.OnEvent, c.Cancels
+	if c.ManagerLanes {
+		EnableManagerLanes(p)
+		enableManagerReplies(p)
+		// The manager is the sole initiator of an upgrade, after reading the hub's hello.
+		p.AcceptLanes = func() bool { return false }
+		answer := p.OnRequest
+		p.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+			if method == MethodPing {
+				return struct{}{}, nil
+			}
+			if answer == nil {
+				return nil, fmt.Errorf("no handler for %s", method)
+			}
+			return answer(ctx, method, params)
+		}
+	}
 	if c.OnConnecting != nil {
 		p.OnEvent = c.OnConnecting()
 	}
 	served := make(chan error, 1)
 	go func() { served <- p.Serve(sctx, conn) }()
+	go func() {
+		err := conn.Keepalive(sctx, p, orDefault(c.PingEvery, PingEvery), orDefault(c.PingTimeout, PingTimeout))
+		if sctx.Err() == nil {
+			c.logf("bus: %v: hanging up", err)
+			_ = ws.CloseNow()
+		}
+	}()
 
 	var params any = map[string]any{}
 	if c.HelloParams != nil {
@@ -234,6 +252,9 @@ func (c *Client) session(ctx context.Context) (helloed bool, err error) {
 		return false, fmt.Errorf("%s: %w", c.HelloMethod, err)
 	}
 	hcancel()
+	if c.ManagerLanes {
+		c.upgradeManagerLanes(sctx, p, res)
+	}
 	if c.OnHello != nil {
 		if err := c.OnHello(res); err != nil {
 			return false, err
