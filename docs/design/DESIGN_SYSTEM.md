@@ -3421,9 +3421,10 @@ catalogs and `Localizable.xcstrings`.
 
 When something happened reads one way on every screen and client (the card audit's D12, decided 2026-12-05):
 
-- Within today: "Just now" under 45 seconds, then whole minutes ("18 min. ago", 18分钟前), then whole hours ("3 hr. ago",
-  3小时前), each rounded to the nearest; a rounding that reaches 60 minutes reads 1 hour, and today's hours stop at 23.
-- Before today: the date ("Dec 4", 12月4日), with the year when it is not this year ("Dec 30, 2025", 2025年12月30日).
+- Within today: "Just now" under 45 seconds, then whole minutes ("18 min. ago"), then whole hours ("3 hr. ago"), each
+  rounded to the nearest; a rounding that reaches 60 minutes reads 1 hour, and today's hours stop at 23.
+- Before today: the date ("Dec 4"), with the year when it is not this year ("Dec 30, 2025"); each language writes them
+  its own way (`PersonaTests/WhenTextTests` holds the zh-Hans and ja texts).
   Never "Yesterday", a weekday or a clock time.
 - Days split by the calendar in the device's time zone, never by 24 hours: yesterday afternoon is a date even 19 hours
   later, so all the records of one day read alike instead of "19 hr. ago" beside "12/4/26, 2:09 AM".
