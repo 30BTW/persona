@@ -400,3 +400,296 @@ func TestOwnerOKInDoubtTakesNoDefaultAtTheDeadline(t *testing.T) {
 		})
 	}
 }
+
+// Taking the recommended option keeps the open ask visible (with selectable options) while sending to the Agent and
+// after a failed/uncertain send, hiding it only once delivery settles.
+func TestAcceptRecommendationKeepsAskVisibleWhileSendingAndOnFailure(t *testing.T) {
+	s, f, todo, _, _ := conclusionService(t, false)
+	waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
+	reviewTask(t, s, todo.ID, ryokanDecision())
+
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	f.mu.Lock()
+	f.beforeSend = func() {
+		close(inFlight)
+		<-release
+	}
+	f.failSend = context.DeadlineExceeded
+	f.mu.Unlock()
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- answerAsk(s, todo.ID, map[string]string{})
+	}()
+
+	<-inFlight
+	inFlightAsk := listedAsk(t, s, todo.ID)
+	if opts, _ := inFlightAsk["options"].([]any); inFlightAsk == nil || len(opts) == 0 {
+		close(release)
+		t.Fatalf("ask hidden or missing options while send is in flight: %+v", inFlightAsk)
+	}
+	if a := askOf(s, todo.ID); a == nil || !a.AcceptedAt.IsZero() {
+		close(release)
+		t.Fatalf("ask marked accepted while send is in flight: %+v", a)
+	}
+	if state := todoNow(s, todo.ID).Supervision.State; state != reviewNeedsUser {
+		close(release)
+		t.Fatalf("supervision state changed while send is in flight: %q", state)
+	}
+
+	close(release)
+	rec := <-done
+	var reply map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil || rec.Code != http.StatusBadGateway ||
+		reply["code"] != codeSendInDoubt || reply["delivered"] != "unknown" {
+		t.Fatalf("expected 502 send_in_doubt after failed send, got %d %s", rec.Code, rec.Body)
+	}
+	afterFailAsk := listedAsk(t, s, todo.ID)
+	if opts, _ := afterFailAsk["options"].([]any); afterFailAsk == nil || len(opts) == 0 {
+		t.Fatalf("ask missing options after failed send: %+v", afterFailAsk)
+	}
+	if a := askOf(s, todo.ID); a == nil || !a.AcceptedAt.IsZero() {
+		t.Fatalf("ask marked accepted after failed send: %+v", a)
+	}
+
+	failSends(f, nil)
+	retry := answerAsk(s, todo.ID, map[string]string{})
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry after cleared failure failed: %d %s", retry.Code, retry.Body)
+	}
+	if got := listedAsk(t, s, todo.ID); got != nil {
+		t.Fatalf("ask still listed after successful delivery: %+v", got)
+	}
+	if a := askOf(s, todo.ID); a == nil || a.AcceptedAt.IsZero() {
+		t.Fatalf("ask not marked accepted after success: %+v", a)
+	}
+	if state := todoNow(s, todo.ID).Supervision.State; state == reviewNeedsUser {
+		t.Fatalf("supervision still needs_user after success")
+	}
+	s.waitWorkEvents()
+}
+
+// Decision relays attach a deterministic client_msg_id per ask round and answer text, reconcile unknown delivery errors
+// when session.echo_status reports EchoSeen, and skip probing on clear delivered="none" refusals.
+func TestDecisionRelaySendsStableClientMsgIDAndReconcilesEchoSeen(t *testing.T) {
+	t.Run("stable_client_msg_id_across_retries", func(t *testing.T) {
+		for _, mode := range []string{"recommended_accept", "alternative_option"} {
+			t.Run(mode, func(t *testing.T) {
+				s, f, todo, _, _ := conclusionService(t, false)
+				waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
+				reviewTask(t, s, todo.ID, ryokanDecision())
+
+				var sentIDs []string
+				failNext := true
+				f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
+					var p struct {
+						ClientMsgID string `json:"client_msg_id"`
+					}
+					_ = json.Unmarshal(raw, &p)
+					sentIDs = append(sentIDs, p.ClientMsgID)
+					if failNext {
+						failNext = false
+						return nil, context.DeadlineExceeded
+					}
+					return map[string]any{"ok": true}, nil
+				})
+
+				send := func() *httptest.ResponseRecorder {
+					if mode == "recommended_accept" {
+						return answerAsk(s, todo.ID, map[string]string{})
+					}
+					round := viewRound(t, s, todo.ID, askDecisionPrefix)
+					rec := httptest.NewRecorder()
+					s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+todo.ID+"/asks/"+askDecisionPrefix+round+"/answer",
+						strings.NewReader(`{"option":"Kaede"}`)))
+					return rec
+				}
+
+				if rec := send(); rec.Code != http.StatusBadGateway {
+					t.Fatalf("first attempt: %d %s", rec.Code, rec.Body)
+				}
+				if rec := send(); rec.Code != http.StatusOK {
+					t.Fatalf("retry attempt: %d %s", rec.Code, rec.Body)
+				}
+				if len(sentIDs) != 2 || !strings.HasPrefix(sentIDs[0], "task-decision:") ||
+					!strings.Contains(sentIDs[0], ":s1:") || sentIDs[0] != sentIDs[1] {
+					t.Fatalf("client_msg_ids = %q, want two identical session-scoped task-decision IDs", sentIDs)
+				}
+				s.waitWorkEvents()
+			})
+		}
+	})
+
+	t.Run("echo_seen_reconciles_ambiguous_send", func(t *testing.T) {
+		s, f, todo, _, _ := conclusionService(t, false)
+		waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
+		reviewTask(t, s, todo.ID, ryokanDecision())
+		failSends(f, context.DeadlineExceeded)
+
+		var echoCalls atomic.Int32
+		f.answerNode(proto.MethodSessionEchoStatus, func(_ string, raw json.RawMessage) (any, error) {
+			var p proto.SessionEchoParams
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, err
+			}
+			if string(p.SessionID) != todo.Agents[0].SessionID || !strings.HasPrefix(string(p.ClientMsgID), "task-decision:") {
+				return nil, fmt.Errorf("unexpected echo params: %+v", p)
+			}
+			echoCalls.Add(1)
+			return proto.SessionEchoStatus{State: proto.EchoSeen}, nil
+		})
+
+		rec := answerAsk(s, todo.ID, map[string]string{})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected EchoSeen reconciliation to succeed, got %d %s", rec.Code, rec.Body)
+		}
+		if echoCalls.Load() != 1 {
+			t.Fatalf("echoCalls = %d, want 1", echoCalls.Load())
+		}
+		if got := listedAsk(t, s, todo.ID); got != nil {
+			t.Fatalf("ask still open after EchoSeen reconciliation: %+v", got)
+		}
+		if a := askOf(s, todo.ID); a == nil || a.AcceptedAt.IsZero() {
+			t.Fatalf("ask not accepted after EchoSeen reconciliation: %+v", a)
+		}
+		if state := todoNow(s, todo.ID).Supervision.State; state == reviewNeedsUser {
+			t.Fatalf("supervision still needs_user after EchoSeen reconciliation")
+		}
+		s.waitWorkEvents()
+	})
+
+	t.Run("refusal_skips_echo_probe", func(t *testing.T) {
+		s, f, todo, _, _ := conclusionService(t, false)
+		waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
+		reviewTask(t, s, todo.ID, ryokanDecision())
+		failSends(f, &rpc.Error{Code: "dialog_open", Message: "a dialog is open"})
+
+		var echoCalls atomic.Int32
+		f.answerNode(proto.MethodSessionEchoStatus, func(string, json.RawMessage) (any, error) {
+			echoCalls.Add(1)
+			return proto.SessionEchoStatus{State: proto.EchoSeen}, nil
+		})
+
+		rec := answerAsk(s, todo.ID, map[string]string{})
+		if rec.Code != http.StatusLocked {
+			t.Fatalf("expected 423 dialog_open, got %d %s", rec.Code, rec.Body)
+		}
+		if echoCalls.Load() != 0 {
+			t.Fatalf("echoCalls = %d on delivered=none refusal, want 0", echoCalls.Load())
+		}
+		if listedAsk(t, s, todo.ID) == nil {
+			t.Fatal("ask disappeared on dialog_open refusal")
+		}
+		s.waitWorkEvents()
+	})
+
+	t.Run("echo_unknown_keeps_send_in_doubt_and_deadline_handled", func(t *testing.T) {
+		s, f, todo, _, _ := conclusionService(t, false)
+		waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
+		reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "Which ryokan?", "recommend": "Ryokan Hanami",
+			"deadline": "2h", "reversible": true})
+		failSends(f, context.DeadlineExceeded)
+		f.answerNode(proto.MethodSessionEchoStatus, func(string, json.RawMessage) (any, error) {
+			return proto.SessionEchoStatus{State: proto.EchoUnknown}, nil
+		})
+
+		rec := answerAsk(s, todo.ID, map[string]string{})
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("expected 502 send_in_doubt, got %d %s", rec.Code, rec.Body)
+		}
+		a := askOf(s, todo.ID)
+		if a == nil || !a.AcceptedAt.IsZero() || a.DueAt.IsZero() {
+			t.Fatalf("unexpected ask state after EchoUnknown: %+v", a)
+		}
+		s.waitWorkEvents()
+	})
+
+	t.Run("free_text_route_db_reconciles_echo_seen", func(t *testing.T) {
+		st := todoTestDB(t)
+		s, f, todo := newDecisionAnswerServiceOn(t, st)
+		waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
+		if _, err := reviewErr(s, todo.ID, ryokanDecision()); err != nil {
+			t.Fatal(err)
+		}
+		failSends(f, context.DeadlineExceeded)
+		f.answerNode(proto.MethodSessionEchoStatus, func(_ string, raw json.RawMessage) (any, error) {
+			var p proto.SessionEchoParams
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, err
+			}
+			if !strings.HasPrefix(string(p.ClientMsgID), "task-decision:") {
+				return nil, fmt.Errorf("unexpected client_msg_id %q", p.ClientMsgID)
+			}
+			return proto.SessionEchoStatus{State: proto.EchoSeen}, nil
+		})
+
+		round := viewRound(t, s, todo.ID, askDecisionPrefix)
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations/conv1/route",
+			strings.NewReader(`{"todo_id":"`+todo.ID+`","text":"Book Ryokan Hanami cleanly","asked_at":"`+round+`"}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("free-text route EchoSeen failed: %d %s", rec.Code, rec.Body)
+		}
+		if listedAsk(t, s, todo.ID) != nil {
+			t.Fatal("ask still listed after free-text EchoSeen reconciliation")
+		}
+		s.waitWorkEvents()
+	})
+
+	t.Run("switched_session_gets_distinct_client_msg_id", func(t *testing.T) {
+		s, f, todo, _, _ := conclusionService(t, false)
+		waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
+		reviewTask(t, s, todo.ID, ryokanDecision())
+		if err := s.linkTodoAgent(context.Background(), todo.ID, "box", "s2", "Backup", "/code/app", "claude"); err != nil {
+			t.Fatal(err)
+		}
+
+		type sendAttempt struct {
+			sessionID   string
+			clientMsgID string
+		}
+		var attempts []sendAttempt
+		failNext := true
+		f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
+			var p struct {
+				SessionID   string `json:"session_id"`
+				ClientMsgID string `json:"client_msg_id"`
+			}
+			_ = json.Unmarshal(raw, &p)
+			attempts = append(attempts, sendAttempt{sessionID: p.SessionID, clientMsgID: p.ClientMsgID})
+			if failNext {
+				failNext = false
+				return nil, context.DeadlineExceeded
+			}
+			return map[string]any{"ok": true}, nil
+		})
+
+		if rec := answerAsk(s, todo.ID, map[string]string{}); rec.Code != http.StatusBadGateway {
+			t.Fatalf("first attempt to s1: %d %s", rec.Code, rec.Body)
+		}
+		f.setSessions("box", proto.Session{
+			SessionID: "s2", MachineID: "box", Cwd: "/code/app", Agent: "claude",
+			Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now(),
+			Capabilities: &proto.SessionCapabilities{Send: true, Read: true},
+		})
+		if rec := answerAsk(s, todo.ID, map[string]string{}); rec.Code != http.StatusOK {
+			t.Fatalf("retry attempt to s2: %d %s", rec.Code, rec.Body)
+		}
+		if len(attempts) != 2 {
+			t.Fatalf("attempts = %+v, want 2", attempts)
+		}
+		if attempts[0].sessionID != "s1" || attempts[1].sessionID != "s2" {
+			t.Fatalf("target sessions = %+v, want s1 then s2", attempts)
+		}
+		if attempts[0].clientMsgID == attempts[1].clientMsgID ||
+			!strings.Contains(attempts[0].clientMsgID, ":s1:") ||
+			!strings.Contains(attempts[1].clientMsgID, ":s2:") {
+			t.Fatalf("client_msg_ids across session switch = %+v, want distinct session-scoped IDs", attempts)
+		}
+		if got := listedAsk(t, s, todo.ID); got != nil {
+			t.Fatalf("ask still open after s2 delivery: %+v", got)
+		}
+		s.waitWorkEvents()
+	})
+}

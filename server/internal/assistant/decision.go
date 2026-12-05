@@ -751,7 +751,8 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 	msg := i18n.T(l, "assistant-reports.decision_chosen_to_agent", i18n.Args{"option": label, "leads_to": fullOptionLeadsTo(a, i)})
 	var sendErr error
 	if a.Check == "" { // a recurring check's decision goes to the supervisor instead (checkDecided)
-		if _, err := s.relayToTask(ctx, t.Origin, id, msg, label, func(cur Todo) bool {
+		sendCtx := withTaskDecisionSend(ctx, a.AskedAt)
+		if _, err := s.relayToTask(sendCtx, t.Origin, id, msg, label, func(cur Todo) bool {
 			return cur.DoneAt == nil && !acceptAskStale(a, cur)
 		}); err != nil {
 			s.logf("task %s: decision to agent: %v", id, err)
@@ -914,7 +915,8 @@ func (s *Service) answerDecisionTextLocked(ctx context.Context, st todoStore, t 
 	var item FeedItem
 	var sendErr error
 	if a.Check == "" {
-		item, sendErr = s.routeToTaskChecked(ctx, t.Origin, id, text, func(cur Todo) bool {
+		sendCtx := withTaskDecisionSend(ctx, a.AskedAt)
+		item, sendErr = s.routeToTaskChecked(sendCtx, t.Origin, id, text, func(cur Todo) bool {
 			return cur.DoneAt == nil && !acceptAskStale(a, cur)
 		})
 		if sendErr != nil {

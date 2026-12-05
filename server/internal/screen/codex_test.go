@@ -648,3 +648,129 @@ func TestReadCodex0174NegativesAndDialogs(t *testing.T) {
 		t.Fatalf("ReadCodex(mdScreen) = %+v, want empty composer", s)
 	}
 }
+
+// Codex /goal turns the composer prompt from › into » while keeping the rest of the compact and ruled layouts.
+func TestReadCodexGoalPrompt(t *testing.T) {
+	const rule = "──────────────────────────────────────────────────────\n"
+	unruledFooters := []struct {
+		name   string
+		footer string
+	}{
+		{
+			name: "wrapped_status_pursuing_goal",
+			footer: "  GPT-6.2-Sol ultra · ~/.persona/scratch/todo_example · Verify build coverage · Full Access ·\n" +
+				"  Context 14% left · Main [default]\n" +
+				"  ← for agents · ? for shortcuts                                           Pursuing goal (51m)\n",
+		},
+		{
+			name: "wrapped_status_goal_achieved_with_warning",
+			footer: "  GPT-6.2-Sol ultra · ~/workspace/example-task · Finish refactor · Full Access · Context 7% left ·\n" +
+				"  Main [default]\n" +
+				"  ← for agents · ? for shortcuts                     Goal achieved (1h 33m) · ⚠ 1 warning · f2 to view\n",
+		},
+		{
+			name: "wrapped_status_standalone_goal_hint",
+			footer: "  GPT-6.2-Sol ultra · ~/workspace/example-task · Main [default]\n" +
+				"  Pursuing goal (12m)\n",
+		},
+		{
+			name: "wrapped_status_goal_achieved_only",
+			footer: "  GPT-6.2-Sol ultra · ~/workspace/example-task\n" +
+				"  Goal achieved (16m)\n",
+		},
+		{
+			name: "wrapped_status_goal_paused",
+			footer: "  GPT-6.2-Sol xhigh · ~/workspace/example-task\n" +
+				"  Goal paused (/goal resume)\n",
+		},
+	}
+
+	for _, f := range unruledFooters {
+		for _, tc := range []struct {
+			name     string
+			composer string
+			want     string
+		}{
+			{"empty_placeholder", "» Ask Codex to do anything\n", ""},
+			{"empty_bare", "»\n", ""},
+			{"empty_dim_ansi", "\x1b[1;36m»\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m\n", ""},
+			{"empty_all_dim_ansi", "\x1b[2m» Ask Codex to do anything\x1b[0m\n", ""},
+			{"typed_placeholder_colored", "\x1b[1m»\x1b[0m \x1b[37mAsk Codex to do anything\x1b[0m\n", CodexPlaceholder},
+			{"single_line_draft", "» check the build\n", "check the build"},
+			{"multiline_draft", "» check the build\n  and run tests\n", "check the build\nand run tests"},
+			{"leading_glyph_draft", "» » quoted\n", "» quoted"},
+		} {
+			t.Run("unruled/"+f.name+"/"+tc.name, func(t *testing.T) {
+				s := ReadCodex("  Worked for 17m 59s • 11:51 AM\n" + tc.composer + f.footer)
+				if s.View != CodexComposer || s.Draft != tc.want {
+					t.Fatalf("view=%q draft=%q, want view=%q draft=%q", s.View, s.Draft, CodexComposer, tc.want)
+				}
+			})
+		}
+	}
+
+	t.Run("unruled/working_active_goal", func(t *testing.T) {
+		screen := "• Working (12s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close\n" +
+			"  └ Tip: Use /hooks to view and manage lifecycle hooks.\n" +
+			"» Ask Codex to do anything\n" +
+			"  GPT-6.2-Sol ultra · ~/workspace/example-task · Full Access ·\n" +
+			"  Context 14% left · Main [default]\n" +
+			"  ← for agents · ? for shortcuts                                           Pursuing goal (51m)\n"
+		s := ReadCodex(screen)
+		if s.View != CodexComposer || s.Draft != "" || !s.Working {
+			t.Fatalf("got %+v, want working empty composer", s)
+		}
+	})
+
+	t.Run("unruled/footer_like_draft_stays_protected", func(t *testing.T) {
+		screen := "• Done.\n\n" +
+			"» keep this text\n" +
+			"  GPT-6.2-Sol ultra · ~/workspace/example-task\n" +
+			"  Pursuing goal (5m)\n" +
+			"  and this final line\n" +
+			"  GPT-6.2-Sol ultra · ~/workspace/example-task\n" +
+			"  Pursuing goal (51m)\n"
+		want := "keep this text\nGPT-6.2-Sol ultra · ~/workspace/example-task\nPursuing goal (5m)\nand this final line"
+		s := ReadCodex(screen)
+		if s.View != CodexComposer || s.Draft != want {
+			t.Fatalf("view=%q draft=%q, want %q", s.View, s.Draft, want)
+		}
+	})
+
+	t.Run("ruled_0174_goal_composer", func(t *testing.T) {
+		footer := "GPT-6.2-Sol ultra · ~/workspace/example-task\nPursuing goal (12m)\n"
+		for _, tc := range []struct {
+			name     string
+			composer string
+			want     string
+		}{
+			{"empty_placeholder", "» Ask Codex to do anything\n", ""},
+			{"empty_dim_ansi", "\x1b[1m»\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m\n", ""},
+			{"single_line_draft", "» check the build\n", "check the build"},
+			{"multiline_draft", "» check the build\n  and run tests\n", "check the build\nand run tests"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s := ReadCodex("• Done.\n\n" + rule + tc.composer + rule + footer)
+				if s.View != CodexComposer || s.Draft != tc.want {
+					t.Fatalf("view=%q draft=%q, want view=%q draft=%q", s.View, s.Draft, CodexComposer, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("status_and_dialog_guards", func(t *testing.T) {
+		if CodexStatusRow("» check foo · ~/proj") {
+			t.Fatal("CodexStatusRow matched a » composer prompt row")
+		}
+		quotedPlan := "• Should we proceed?\n  Implement this plan?\n  Press enter to confirm or esc to cancel\n\n" +
+			"» Ask Codex to do anything\n" +
+			"  GPT-6.2-Sol ultra · ~/workspace/example-task\n" +
+			"  Goal achieved (16m)\n"
+		if s := ReadCodex(quotedPlan); s.View != CodexComposer || s.Draft != "" {
+			t.Fatalf("quoted dialog text above » composer returned %+v", s)
+		}
+		if NoticeOnly("────────\n Notice header\n  » Wait\n\n Enter to continue · Esc to cancel\n") {
+			t.Fatal("NoticeOnly matched a screen with an indented » row")
+		}
+	})
+}

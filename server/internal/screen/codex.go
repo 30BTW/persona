@@ -161,8 +161,9 @@ var (
 	codexQuestionRE     = lazyre.New(`^\s*Question (\d+)/(\d+)\b`)
 	codexColumnsRE      = lazyre.New(`^(.*?\S)\s{2,}(\S.*)$`)
 	codexNumberedRE     = lazyre.New(`^›\s*\d+\.\s`)
-	codexStatusRE       = lazyre.New(`^\s*[^\s›❯•◦◆✔✗■>─━·].*\s·\s(?:~(?:[/\\]|\s|$)|/|[A-Za-z]:[/\\])`)
+	codexStatusRE       = lazyre.New(`^\s*[^\s›»❯•◦◆✔✗■>─━·].*\s·\s(?:~(?:[/\\]|\s|$)|/|[A-Za-z]:[/\\])`)
 	codexWarningRE      = lazyre.New(`(?:^|\s)⚠\s+\d+\s+warnings?\s+·\s+f2 to view$`)
+	codexGoalHintRE     = lazyre.New(`^(?:pursuing goal|goal achieved|goal paused)\s+\([^)]+\)(?:\s+·.*)?$`)
 	codexDialogFooterRE = lazyre.New(`\b(?:to (?:confirm|cancel)|esc cancel|enter (?:to )?(?:confirm|submit))\b`)
 )
 
@@ -279,24 +280,40 @@ func lastText(lines []string, n int) string {
 	return strings.Join(out, "\n")
 }
 
-// codexBox finds the input box: the last row starting with "› " under which every row is indented (footer, popup,
-// the draft's own rows) and none is a picker's selected option, or Codex 0.174+'s ruled composer framed by column-0
-// solid rules above an indented or column-0 status/footer. History rows start at the edge ("› " a sent message,
-// "• " the agent), so an older one does not pass for the box.
+// codexBox finds the input box: the last row starting with "› " (or "» " when /goal is active) under which every row is
+// indented (footer, popup, the draft's own rows) and none is a picker's selected option, or Codex 0.174+'s ruled
+// composer framed by column-0 solid rules above an indented or column-0 status/footer. History rows start at the edge
+// ("› " a sent message, "• " the agent), so an older one does not pass for the box.
 func codexBox(plain []string) int {
 	i, _ := codexBoxBounds(plain)
 	return i
 }
 
-// codexBoxBounds returns the composer's › row and the exclusive end of its draft rows:
+// isCodexPromptRow reports whether l starts with Codex's composer prompt glyph (› or /goal mode's »).
+func isCodexPromptRow(l string) bool {
+	return strings.HasPrefix(l, "› ") || l == "›" || strings.HasPrefix(l, "» ") || l == "»"
+}
+
+// trimCodexPrompt strips a single leading Codex composer prompt glyph (› or »).
+func trimCodexPrompt(s string) string {
+	if rest, ok := strings.CutPrefix(s, "›"); ok {
+		return rest
+	}
+	if rest, ok := strings.CutPrefix(s, "»"); ok {
+		return rest
+	}
+	return s
+}
+
+// codexBoxBounds returns the composer's ›/» row and the exclusive end of its draft rows:
 // len(plain) for unruled layouts (0.153–0.172), or the bottom rule index for Codex 0.174+'s ruled layout.
 func codexBoxBounds(plain []string) (prompt, draftEnd int) {
 	for i := len(plain) - 1; i >= 0; i-- {
 		l := plain[i]
-		if (l != "" && l[0] != ' ' && !strings.HasPrefix(l, "›")) || selectedRE.MatchString(l) {
+		if (l != "" && l[0] != ' ' && !isCodexPromptRow(l)) || selectedRE.MatchString(l) {
 			break // history, a picker, or a 0.174+ bottom rule / unindented status row
 		}
-		if strings.HasPrefix(l, "› ") || l == "›" {
+		if isCodexPromptRow(l) {
 			if codexNumberedRE.MatchString(l) {
 				return -1, -1
 			}
@@ -307,7 +324,7 @@ func codexBoxBounds(plain []string) (prompt, draftEnd int) {
 }
 
 // codexRuledBox recognizes Codex 0.174+'s composer framed by column-0 horizontal rules
-// (──── above › and ──── below the draft) followed by an optional indented or column-0 status/footer.
+// (──── above ›/» and ──── below the draft) followed by an optional indented or column-0 status/footer.
 func codexRuledBox(plain []string) (prompt, draftEnd int) {
 	minRule := max(0, len(plain)-1-(codexStatusWrapRows+1))
 	bottom := -1
@@ -329,10 +346,10 @@ func codexRuledBox(plain []string) (prompt, draftEnd int) {
 	}
 	for i := bottom - 1; i >= 0; i-- {
 		l := plain[i]
-		if (l != "" && l[0] != ' ' && !strings.HasPrefix(l, "›")) || selectedRE.MatchString(l) {
+		if (l != "" && l[0] != ' ' && !isCodexPromptRow(l)) || selectedRE.MatchString(l) {
 			return -1, -1
 		}
-		if strings.HasPrefix(l, "› ") || l == "›" {
+		if isCodexPromptRow(l) {
 			if codexNumberedRE.MatchString(l) {
 				return -1, -1
 			}
@@ -406,6 +423,7 @@ func codexFooterHint(line string) bool {
 		strings.HasPrefix(last, "← for agents · ? for shortcuts") ||
 		strings.HasPrefix(last, "tab to queue message") ||
 		strings.HasPrefix(last, "← for agents · tab to queue message") ||
+		codexGoalHintRE.MatchString(last) ||
 		codexWarningRE.MatchString(line)
 }
 
@@ -436,7 +454,7 @@ func codexFooterStart(plain []string, i, draftEnd int) int {
 	return end
 }
 
-// codexDraft is the box's text that is not its dim placeholder: the › row and the rows right under it (a draft of
+// codexDraft is the box's text that is not its dim placeholder: the ›/» row and the rows right under it (a draft of
 // several lines), up to the bottom rule or recognized footer. With an unrecognized footer, stop at the first blank row.
 func codexDraft(raw, plain []string, i, draftEnd, footerStart int, noColor bool) string {
 	var rows []string
@@ -459,12 +477,12 @@ func codexDraft(raw, plain []string, i, draftEnd, footerStart int, noColor bool)
 		}
 		text := plain[k]
 		if k == i {
-			text = strings.TrimPrefix(text, "›")
+			text = trimCodexPrompt(text)
 		}
 		if !noColor {
 			text = undimmed(raw[k])
 			if k == i {
-				text = strings.TrimPrefix(strings.TrimLeft(text, " "), "›")
+				text = trimCodexPrompt(strings.TrimLeft(text, " "))
 			}
 		}
 		if t := strings.TrimSpace(text); t != "" {

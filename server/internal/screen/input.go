@@ -439,10 +439,10 @@ var historyRE = lazyre.New(`^(?:❯(?: |$)|\s*[⏺⎿✻])`)
 var workedForRE = lazyre.New(`^\s*(?:─{2,}\s*)?Worked for \d`)
 
 // codexHistoryRE is the same on a Codex or TRAE CLI screen (#3214), which may have no rule under its conversation: a
-// row at the left edge with the agent's or a status's • / ◆ (`• Ran …`, `◆ Summary`), the user's › (the input box is
-// one too: no dialog is open while it shows), or an event's ✔ ✗ ■. Codex indents its dialogs under them; the › / ❯ at
-// the edge on an approval's option is the cursor (selectedRE).
-var codexHistoryRE = lazyre.New(`^(?:[•◆✔✗■] |›(?: |$))`)
+// row at the left edge with the agent's or a status's • / ◆ (`• Ran …`, `◆ Summary`), the user's › or /goal mode's »
+// (the input box is one too: no dialog is open while it shows), or an event's ✔ ✗ ■. Codex indents its dialogs under
+// them; the › / ❯ at the edge on an approval's option is the cursor (selectedRE).
+var codexHistoryRE = lazyre.New(`^(?:[•◆✔✗■] |[›»](?: |$))`)
 
 // isHistory leaves out the dialog's own cursor rows: a numbered choice (selectedRE) and a multi-select question's
 // Submit / Next row, which a ❯ puts at the left edge too (`❯    Submit`).
@@ -543,7 +543,7 @@ func NoticeOnly(plain string) bool {
 		}
 		t := strings.TrimSpace(lines[i])
 		if selectedRE.MatchString(lines[i]) || numberedRE.MatchString(lines[i]) || cursorRE.MatchString(lines[i]) ||
-			boxRE.MatchString(t) || strings.HasPrefix(t, "❯") || strings.HasPrefix(t, "›") {
+			boxRE.MatchString(t) || strings.HasPrefix(t, "❯") || strings.HasPrefix(t, "›") || strings.HasPrefix(t, "»") {
 			return false
 		}
 	}
