@@ -89,7 +89,7 @@ export function useScopedAgentSessions(): Session[] {
 export function useScopedCounts(): ReturnType<typeof useCounts> {
   const scope = useScope();
   const whole = useCounts();
-  const { sessions } = useFullAgentSessions(scope.several);
+  const { sessions } = useFullAgentSessions(scope.several, true);
   const allInteractions = useStore((s) => s.interactions);
   const grading = useStore((s) => s.pushGrading);
   const hideAgentIntroducedUnread = useHideAgentIntroducedUnread();

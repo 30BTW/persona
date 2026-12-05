@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { credentialOwner, errorText } from "./api";
 import { CompleteSessions } from "./complete-sessions";
+import { afterFirstMessages, isMainFirstScreenPending } from "./first-screen-gate";
 import { heldOnlyNeeds } from "./attention";
 import { supervisorHeldOnly, userCards } from "./supervisor-held";
 import { activityOf, backgroundWaiting, stateOf } from "./format";
@@ -108,6 +109,7 @@ let fullCache: ReturnType<typeof createFullCache> | undefined;
 
 function createFullCache(owner: string) {
   let stopped = false, consumers = 0, pending = false, dirty = false, urgent = false;
+  let waiting = false, started = false;
   let nextReadAt = 0;
   let controller: AbortController | undefined;
   const complete = new CompleteSessions();
@@ -117,7 +119,7 @@ function createFullCache(owner: string) {
   const hidden = () => document.visibilityState === "hidden";
   const valid = () => !stopped && credentialOwner() === owner && getState().features.includes(SESSIONS_LIST_FEATURE);
   const read = async (immediate = false) => {
-    if (!valid()) return;
+    if (!started || !valid()) return;
     if (!consumers || pending || (!immediate && hidden())) { dirty = true; urgent ||= immediate; return; }
     const delay = nextReadAt - Date.now();
     if (!immediate && delay > 0) {
@@ -166,6 +168,12 @@ function createFullCache(owner: string) {
       if (valid() && consumers && dirty && retry === undefined) void read(urgent);
     }
   };
+  const start = () => {
+    // An immediate reader may have started while the sidebar was waiting.
+    if (started) return;
+    started = true;
+    void read(true);
+  };
   const off = ["sessions_list", "session", "sessions", "sessions_delta", "hello"].map((event) => onHubEvent(event, (msg) => {
     // A hint for the revision this copy already holds (the one on connect, a burst's repeat) needs no read.
     if (event === "sessions_list" && complete.holds(msg?.revision)) return;
@@ -193,11 +201,17 @@ function createFullCache(owner: string) {
   off.push(subscribe(() => { if (!valid()) dispose(); }));
   return {
     owner,
-    retain() {
+    retain(defer: boolean) {
       consumers++;
       clearTimeout(expiry);
       expiry = undefined;
-      if (!pending && (dirty || !fullSnapshot.loaded) && retry === undefined) void read(urgent || !fullSnapshot.loaded);
+      if (!started) {
+        if (!defer || !isMainFirstScreenPending()) start();
+        else if (!waiting) {
+          waiting = true;
+          void afterFirstMessages().then(start);
+        }
+      } else if (!pending && (dirty || !fullSnapshot.loaded) && retry === undefined) void read(urgent || !fullSnapshot.loaded);
       return () => {
         if (stopped || --consumers) return;
         clearTimeout(retry);
@@ -229,10 +243,11 @@ export function retryFullAgentSessions() {
 }
 
 /** Pins, grouping and the per-assistant lists need complete rows, including agents outside the bounded first page.
- * Consumers share a scoped snapshot and request, released shortly after the last one leaves. Folded like
+ * Consumers share a scoped snapshot and request, released shortly after the last one leaves. Passive shell readers
+ * can defer the initial request until the main conversation's first screen. Folded like
  * useAgentSessions: no child session folded under a listed one, each parent in its folded state. */
-export function useFullAgentSessions(on = true): FullAgentSessions {
-  const full = useCompleteAgentSessions(on);
+export function useFullAgentSessions(on = true, defer = false): FullAgentSessions {
+  const full = useCompleteAgentSessions(on, defer);
   const cards = useStore((s) => s.interactions);
   const mutes = useStore((s) => s.mutes);
   return useMemo(() => {
@@ -242,8 +257,8 @@ export function useFullAgentSessions(on = true): FullAgentSessions {
 }
 
 /** The complete roster before folding or hiding rows, for pickers that apply their own eligibility rules. */
-export function useCompleteAgentSessions(on: boolean): FullAgentSessions {
-  const full = useHubCompleteAgentSessions(on);
+export function useCompleteAgentSessions(on: boolean, defer = false): FullAgentSessions {
+  const full = useHubCompleteAgentSessions(on, defer);
   // the agents seen on this page that the complete list's last read still has Unread: seen in every reader of it (the
   // row, the quick filters' counts, the groups' unread counts) at once, not when it is read again (lib/seen-outbox.ts)
   const marks = useStore((s) => s.seen);
@@ -253,7 +268,7 @@ export function useCompleteAgentSessions(on: boolean): FullAgentSessions {
   }, [full, marks]);
 }
 
-function useHubCompleteAgentSessions(on: boolean): FullAgentSessions {
+function useHubCompleteAgentSessions(on: boolean, defer: boolean): FullAgentSessions {
   const by = useStore((s) => s.sessions);
   const launches = useStore((s) => s.launches);
   const bounded = useStore((s) => s.features.includes(SESSIONS_LIST_FEATURE));
@@ -262,12 +277,12 @@ function useHubCompleteAgentSessions(on: boolean): FullAgentSessions {
   const owner = on ? credentialOwner() : "";
   const full = fullCache?.owner === owner ? snapshot : EMPTY_FULL_LIST;
   useEffect(() => {
-    // Hello confirms paging support. Fetch the complete list while the rest of the first refresh is in flight.
+    // Hello confirms paging support. A main-screen sidebar can wait; a page or an active filter can start it now.
     if (!on || !bounded) return;
     if (fullCache && fullCache.owner !== owner) fullCache.dispose();
     fullCache ??= createFullCache(owner);
-    return fullCache.retain();
-  }, [on, bounded, owner, snapshot.epoch]);
+    return fullCache.retain(defer);
+  }, [on, bounded, owner, snapshot.epoch, defer]);
   return useMemo(() => {
     // `on` false: the caller has no use for the list now and asks the hub for nothing
     if (!on) return EMPTY_FULL_LIST;
@@ -358,7 +373,7 @@ export function useCounts() {
   const serverBadge = useServerAgentsBadge();
   const all = useAgentSessions();
   const typed = useStore(hasAgentViews);
-  const complete = useFullAgentSessions(typed);
+  const complete = useFullAgentSessions(typed, true);
   const allInteractions = useStore((s) => s.interactions);
   const grading = useStore((s) => s.pushGrading);
   const hideAgentIntroducedUnread = useHideAgentIntroducedUnread();

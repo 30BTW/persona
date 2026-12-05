@@ -89,8 +89,8 @@ const NONE: Record<string, number> = {};
 export function useManagerBadges(): Record<string, number> {
   const roster = useRoster();
   const several = multiManager(roster);
-  const { sessions } = useFullAgentSessions(several);
-  const complete = useCompleteAgentSessions(several).sessions;
+  const { sessions } = useFullAgentSessions(several, true);
+  const complete = useCompleteAgentSessions(several, true).sessions;
   const interactions = useStore((s) => directoryVisibleCards(s.interactions));
   const mutes = useStore((s) => s.mutes);
   const counts = useStore((s) => ({ views: s.countsViews, features: s.features }));

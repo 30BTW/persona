@@ -154,6 +154,7 @@ describe("dragging a pinned Agent", () => {
     act(() => drag("dragover", last, 10));
     expect(last.querySelector("[data-pin-line]")).not.toBeNull();
     await act(async () => drag("drop", last, 10));
+    await act(async () => { await vi.dynamicImportSettled(); });
     await flush();
     expect(puts).toEqual([{ spaces: [], sessions: ["studio/s3", "studio/s4", "mac/s1"] }]);
     expect(pinRows().map((r) => r.dataset.pinRow)).toEqual(["studio/s3", "studio/s4", "mac/s1"]);

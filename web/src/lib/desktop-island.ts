@@ -94,7 +94,7 @@ export function DesktopIslandSignals(): null {
   // The counts and the rows are the whole hub's: a hub with the paged Agents list pushes only its first page, so while the
   // island is on (it is off by default) they come from the complete list, the pushed page until it has loaded.
   const pushed = useAgentSessions();
-  const complete = useFullAgentSessions(on);
+  const complete = useFullAgentSessions(on, true);
   const sessions = complete.loaded ? complete.sessions : pushed;
   const interactions = useStore((s) => s.interactions);
   // No language among the inputs: a page shows one, and choosing another reloads it (i18n setLanguagePreference).

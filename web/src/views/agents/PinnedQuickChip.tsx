@@ -11,7 +11,7 @@ import { activityOf, sessionTitle, shortTime } from "../../lib/format";
 import { agentKey, pinnedSessions } from "../../lib/pins";
 import { navigate, useRoute } from "../../lib/router";
 import { holdSidebarScroll } from "../../lib/sidebar-api";
-import { useAgentSessions } from "../../lib/sessions";
+import { useAgentSessions, useFullAgentSessions } from "../../lib/sessions";
 import { useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { rowKey, useActiveKey } from "../SidebarParts";
@@ -28,6 +28,7 @@ export default function PinnedQuickChip({ onNavigate, sessions: complete, classN
   const pins = useStore((s) => s.pins);
   const pinned = useMemo(() => (pins ? pinnedSessions(sessions, pins) : []), [sessions, pins]);
   const menu = useMenu();
+  useFullAgentSessions(Boolean(complete && menu.anchor));
   // the one on screen is marked, as the list marks its row (a tab's address resolves to its pane, useActiveKey)
   const activeKey = useActiveKey(useRoute());
   if (!pinned.length) return null;
