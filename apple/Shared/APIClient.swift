@@ -1924,6 +1924,9 @@ nonisolated struct APIClient: Sendable {
         /// supervisor started are listed there too. The value in effect, one for all of the user's devices; nil from a
         /// hub without the setting, which hides the switch and keeps them out of Recent, as before.
         var recentTaskChats: Bool?
+        /// The user's own order of the Assistant's conversations (#12017, #23285; `ConversationOrder`): ids, the named ones
+        /// first in this order. nil (empty: the hub leaves it out) is activity time, as from a hub without it.
+        var conversationOrder: [String]?
         /// The role a meeting recording starts with (#2981, docs/assistant/meeting-minutes.md「Attendance fields」): `off`,
         /// `listener` or `participant`; nil from a hub without attending.
         var meetingAttendanceDefault: String?
@@ -2005,6 +2008,7 @@ nonisolated struct APIClient: Sendable {
             case machineID = "machine_id", mainMachineID = "main_machine_id", notes = "notes_effective", mainTasksQuiet = "main_tasks_quiet"
             case foldRoutineRelayReplies = "fold_routine_relay_replies"
             case mainBackgroundFolded = "main_background_folded", recentTaskChats = "recent_task_chats"
+            case conversationOrder = "conversation_order"
             case meetingAttendanceDefault = "meeting_attendance_default", timezonePicked = "timezone_picked"
             case mainSupervisesOwnTasks = "main_supervises_own_tasks", backgroundSupervisor = "background_supervisor"
             case meetingTranscriptionDefault = "meeting_transcription_default", meetingGlossary = "meeting_glossary"
@@ -2157,6 +2161,8 @@ nonisolated struct APIClient: Sendable {
         var mainBackgroundFolded: Bool?
         var foldRoutineRelayReplies: Bool?
         var recentTaskChats: Bool?
+        /// The whole conversation order (#23285): `[]` goes back to activity time; nil leaves it as it is.
+        var conversationOrder: [String]?
         var meetingAttendanceDefault: String?
         var mainSupervisesOwnTasks: Bool?
         /// Hub transcription's settings (phase 5); `[]` clears the glossary. `meeting_transcription_ready` is read-only.
@@ -2198,7 +2204,7 @@ nonisolated struct APIClient: Sendable {
             case machineID = "machine_id", mainTasksQuiet = "main_tasks_quiet", meetingAttendanceDefault = "meeting_attendance_default"
             case foldRoutineRelayReplies = "fold_routine_relay_replies"
             case mainBackgroundFolded = "main_background_folded", mainSupervisesOwnTasks = "main_supervises_own_tasks"
-            case recentTaskChats = "recent_task_chats"
+            case recentTaskChats = "recent_task_chats", conversationOrder = "conversation_order"
             case meetingTranscriptionDefault = "meeting_transcription_default", meetingGlossary = "meeting_glossary"
             case meetingTranscriptionExtension = "meeting_transcription_extension"
             case defaultPermissionMode = "default_permission_mode"

@@ -275,6 +275,30 @@
       },
       "extractionState": "manual"
     },
+    "A newer chat order is already in place": {
+      "comment": "Toast when Undo after Use Activity Time comes after a newer order was saved (#23285)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A newer chat order is already in place"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい並べ替えがあるため、元に戻しませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排序已有更新，本次撤销未生效"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "After each finished Agent reply, a card lists the files it changed, with Review. Syncs across your devices.": {
       "comment": "Settings › Agent: footer of the Changed files switch",
       "extractionState": "manual",
@@ -395,6 +419,30 @@
         }
       }
     },
+    "Chats are ordered by activity time again": {
+      "comment": "Toast after Use Activity Time, with Undo (#23285)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chats are ordered by activity time again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクティビティ時刻順に戻しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已恢复按活动时间排序"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Complete [To-dos Select]": {
       "comment": "Selecting several to-dos in the To-dos list (#23288): The bar while selecting to-dos: close the picked ones.",
       "localizations": {
@@ -438,6 +486,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "关注点要汇报后才会关闭。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Couldn't save the chat order: %@": {
+      "comment": "Toast when moving a chat in the Assistant's list failed; the argument is why (#23285)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save the chat order: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャットの順序を保存できませんでした：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存对话排序：%1$@"
           }
         }
       },
@@ -1203,6 +1275,30 @@
           }
         }
       }
+    },
+    "The hub is too old to keep a chat order. Update the hub and try again.": {
+      "comment": "Toast when the hub answers a chat move without keeping the order (#23285)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The hub is too old to keep a chat order. Update the hub and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブのバージョンが古いため、チャットの順序を保存できません。ハブを更新してからもう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hub 版本太旧，还不能保存对话顺序：更新 hub 后再试"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "The turn changed. Check the latest activity before trying again.": {
       "extractionState": "manual",
@@ -2529,6 +2625,30 @@
           }
         }
       }
+    },
+    "Use Activity Time": {
+      "comment": "A conversation row's menu (#23285): lists the Assistant's chats by last activity again instead of the user's own order",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Activity Time"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクティビティ時刻順に戻す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复按时间排序"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Weekly Review Meeting": {
       "comment": "Weekly review meeting call (#19127, docs/assistant/weekly-review.md \"On the iPhone\").",

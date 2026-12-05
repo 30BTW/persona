@@ -123,6 +123,7 @@ DOMAINS = [
     "answered_via_mock",  # answered cards saying where each was answered, in the card history (#22663), MOCK_ANSWERED_VIA
     "turn_changes_mock",  # the Changed files card's switch, GET / PUT /api/v1/agents/turn-changes/settings (#23287), MOCK_TURN_CHANGES
     "message_pictures_mock",  # a message of yours with n pictures, drawn as one block (#23286), MOCK_MESSAGE_PICTURES
+    "conversation_order_mock",  # the Assistant's own conversation order on GET / PUT /api/v1/assistant (#23285), MOCK_CONVERSATION_ORDER
 ]
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")

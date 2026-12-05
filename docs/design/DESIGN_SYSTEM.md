@@ -4061,8 +4061,10 @@ opening the row's menu, where **Move up / Move down** (with "Or press and hold a
 do the same for touch and keyboard users, and **Use activity time** (Reset with Undo) appears once the order is the
 user's own: in the row menu in Recent, in the display options in All chats. The main conversation, the built-in
 supervisor and the Directions group stay fixed; a new or not-yet-loaded conversation remains visible in a deterministic place rather than
-being discarded. Android uses its native long-press drag pattern. With no saved
-choice, the existing activity-time groups and rows are exactly as before. This is presentation only: it neither pins a
+being discarded. Android uses its native long-press drag pattern; the iPhone and iPad use the system list's (#23285):
+the long press opens the row's menu as before, and a finger that moves on lifts the row instead, the list opening a gap
+where it will land (`docs/apple/ios.md`, "The user's own order"); there Use activity time is in the row menu of All
+Chats too. With no saved choice, the existing activity-time groups and rows are exactly as before. This is presentation only: it neither pins a
 conversation nor changes supervision. The lifted row and the drop line add no color, spacing or elevation tokens.
 
 ## Choosing conversation tag filters (#12018)

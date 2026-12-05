@@ -2404,6 +2404,14 @@ final class AppModel {
         }
     }
 
+    /// The hub's answer to a conversation-order write (#23285, `ConversationArrange`), kept in the held settings of the
+    /// hub and assistant it was written to only.
+    func keepConversationOrder(_ order: [String], from api: APIClient) {
+        guard showsPage(of: api), assistantConfig != nil else { return }
+        let kept = order.isEmpty ? nil : order
+        if assistantConfig?.conversationOrder != kept { assistantConfig?.conversationOrder = kept }
+    }
+
     /// The places changed on the hub (`assistant_pages`, the Dashboards switch): read them again. A change that comes while
     /// a read is under way makes one more read after it, so a burst costs two reads and the last answer is the newest.
     func extensionPlacesChanged() {

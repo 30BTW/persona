@@ -3481,3 +3481,17 @@ was unfiltered. #8581 left the list unbuilt until seen, and the filtered landing
 A filtered landing now keeps the held chat's space-mates of its manager too (`keepSpaceMates`). When something is kept
 across a filtered landing for a view, keep everything that view reads around it, and test the landing itself
 (`SessionListTests.aFilteredCompleteLandingKeepsTheOpenChatsSpaceMates`), not only the order it happened to come in.
+
+## A held list row drags only with the menu's own preview (2026-12-06, #23285)
+
+A SwiftUI `List` row with `.onMove` drags on a long press outside edit mode (iOS 18), and its `.contextMenu` can share
+that press: the menu opens, and a finger that moves on drags the row instead. That handoff holds only when the menu
+lifts the row itself. With a custom `preview:` (the sidebar's last-message card), a move after the menu opened stayed in
+the menu, the release left it open and the row never moved; a probe of four setups at two hold times showed it
+(`SidebarRowMenu` drops the preview on rows the user can arrange). Two traps in the UI tests that check it: XCUITest's
+`press(forDuration:thenDragTo:)` at `.slow` moves once and then holds still, and when that move falls inside the menu's
+opening animation it is swallowed (4 of 4 failed at one hold time, the same tries passed in another run); a steady
+80 pt/s drag, which keeps moving as a finger does, moved the row 9 of 9 times at every hold. And a drag towards an open
+menu (a row high on the screen opens its menu below it) slides over the menu's items, as any iOS menu does: drag away
+from the menu. To see what a drag did, record it (`simctl io recordVideo` from a marker file the test writes, frames
+with ffmpeg) or export the failing test's screen recording from its `.xcresult`.
