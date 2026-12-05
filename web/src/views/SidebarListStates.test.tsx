@@ -5,7 +5,7 @@
 // under one name; a hub not reached since the page opened is said, not "Loading…" for good.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { seedAgentsDisplay } from "../lib/agents-display";
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -16,6 +16,7 @@ import { connect, getState, reconnectNow, reset } from "../lib/store";
 import type { Todo } from "../lib/todos";
 import type { Machine, Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
+import { chatListParts } from "./agents/AgentFilterEntry";
 import { checkedGrouping, openGroupingMenu } from "./sidebar-grouping.testkit";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -235,6 +236,9 @@ describe("the paged Agents list's read fails (audit item 4)", () => {
 
 describe("the chat list needs no to-dos (the Filter menu's chat rows)", () => {
   const chatRows = () => host.querySelector('[data-testid="agent-chatlist-section"]');
+  // the chat list's rows are a chunk of their own (chatListParts, #22818): in before these tests, which are about
+  // GET /todos, not about that chunk
+  beforeAll(() => chatListParts.load());
 
   it("draws its rows at once, while GET /todos has not answered", async () => {
     localStorage.setItem("persona.agentChatList", "1");

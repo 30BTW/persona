@@ -213,10 +213,11 @@ describe("FeedLineView in the main chat", () => {
     todos.list = [todo("修登录")];
     await act(() => refreshTodos());
     act(() => root.render(<Chat items={[item({ id: "f3", kind: "task", ref: "t1" })]} />));
-    expect(host.textContent).toContain("修登录");
+    // a task's hand-off card comes in its own chunk (HandoffGroup, #23126): wait for it, not one render
+    await vi.waitFor(() => expect(host.textContent).toContain("修登录"), { timeout: 15_000 });
     act(() => bump());
     todos.list = [todo("修登录和注册")];
     await act(() => refreshTodos());
-    expect(host.textContent).toContain("修登录和注册");
+    await vi.waitFor(() => expect(host.textContent).toContain("修登录和注册"), { timeout: 15_000 });
   });
 });

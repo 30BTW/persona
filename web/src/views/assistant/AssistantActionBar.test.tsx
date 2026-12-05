@@ -1876,7 +1876,10 @@ describe("Assistant Needs you / In progress trays", () => {
     });
     const card = host.querySelector<HTMLElement>(`[data-card="${permID}"]`)!;
     expect(card).not.toBeNull();
-    expect(card.textContent).toContain("gh pr comment 12 --body done");
+    // the card says the action in plain words; the command is under its raw details (#23300)
+    expect(card.textContent).toContain(t("approval-action.action_send"));
+    act(() => card.querySelector<HTMLButtonElement>("button[aria-controls]")!.click());
+    expect(card.querySelector("[data-approval-command]")?.textContent).toContain("gh pr comment 12 --body done");
     const allow = [...card.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("chat-interactions.allow"))!;
     expect(allow).toBeDefined();
     const before = writes.length;

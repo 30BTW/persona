@@ -83,9 +83,10 @@ async function show(item: FeedItem, todos: Todo[], sessions: Session[]) {
 
 describe("hand-off cards", () => {
   it.each([
-    ["en", "Carried over 4 tasks from last main chat", "Waiting", "Needs your attention"],
-    ["zh-Hans", "已承接旧主对话的 4 个任务", "等待中", "待处理"],
-    ["ja", "前のメインチャットから4件を引き継ぎました", "待機中", "対応待ち"],
+    // a task waiting on its owner says the needs-you state's one name (lib/state-labels.ts, #23160)
+    ["en", "Carried over 4 tasks from last main chat", "Waiting", "Needs you"],
+    ["zh-Hans", "已承接旧主对话的 4 个任务", "等待中", "需要你"],
+    ["ja", "前のメインチャットから4件を引き継ぎました", "待機中", "要対応"],
   ] as const)("folds carried tasks into one row in %s and shows their actual states", async (lang, summary, parked, pending) => {
     const previous = currentLanguage();
     await initI18n(lang);
