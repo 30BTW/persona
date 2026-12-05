@@ -42,13 +42,13 @@ const scrollTo = (top: number) => act(() => {
 
 it("fades the bottom at its top, both in the middle, the top at its end", () => {
   act(() => root.render(<Fold />));
-  expect(fold().style.maskImage).toBe("linear-gradient(180deg,#000 calc(100% - 28px),transparent)");
+  expect(fold().style.maskImage).toBe("linear-gradient(180deg,black calc(100% - 28px),transparent)");
   scrollTo(120);
-  expect(fold().style.maskImage).toBe("linear-gradient(180deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)");
+  expect(fold().style.maskImage).toBe("linear-gradient(180deg,transparent,black 28px,black calc(100% - 28px),transparent)");
   scrollTo(240);
-  expect(fold().style.maskImage).toBe("linear-gradient(180deg,transparent,#000 28px)");
+  expect(fold().style.maskImage).toBe("linear-gradient(180deg,transparent,black 28px)");
   scrollTo(0);
-  expect(fold().style.maskImage).toBe("linear-gradient(180deg,#000 calc(100% - 28px),transparent)");
+  expect(fold().style.maskImage).toBe("linear-gradient(180deg,black calc(100% - 28px),transparent)");
 });
 
 it("has no fade when it does not scroll", () => {

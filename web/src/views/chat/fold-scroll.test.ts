@@ -17,9 +17,9 @@ describe("a fold that scrolls", () => {
   // end only the top, and none for a block that does not scroll
   it("fades the edges with more past them, and none when it does not scroll", () => {
     const fade = (b: typeof top) => foldFade(moreAbove(b), moreBelow(b));
-    expect(fade(top)).toBe("linear-gradient(180deg,#000 calc(100% - 28px),transparent)");
-    expect(fade(middle)).toBe("linear-gradient(180deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)");
-    expect(fade(end)).toBe("linear-gradient(180deg,transparent,#000 28px)");
+    expect(fade(top)).toBe("linear-gradient(180deg,black calc(100% - 28px),transparent)");
+    expect(fade(middle)).toBe("linear-gradient(180deg,transparent,black 28px,black calc(100% - 28px),transparent)");
+    expect(fade(end)).toBe("linear-gradient(180deg,transparent,black 28px)");
     expect(fade({ scrollTop: 0, clientHeight: 240, scrollHeight: 240 })).toBeUndefined();
     expect(moreAbove(top)).toBe(false);
     expect(moreAbove(middle)).toBe(true);

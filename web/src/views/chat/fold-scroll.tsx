@@ -10,11 +10,14 @@ import { cx } from "../../ui/atoms";
  *  the reader leaving the end. */
 export const FOLD_SCROLL = "data-fold-scroll";
 
+/** A mask reads only alpha: its opaque stop, never a color drawn on screen (so no color token applies). */
+const OPAQUE = "black";
+
 /** The fade at the edges of a fold that have more past them, 28 px each (as the bubble's was); none when neither has. */
 export function foldFade(above: boolean, below: boolean): string | undefined {
-  if (above && below) return "linear-gradient(180deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)";
-  if (below) return "linear-gradient(180deg,#000 calc(100% - 28px),transparent)";
-  if (above) return "linear-gradient(180deg,transparent,#000 28px)";
+  if (above && below) return `linear-gradient(180deg,transparent,${OPAQUE} 28px,${OPAQUE} calc(100% - 28px),transparent)`;
+  if (below) return `linear-gradient(180deg,${OPAQUE} calc(100% - 28px),transparent)`;
+  if (above) return `linear-gradient(180deg,transparent,${OPAQUE} 28px)`;
   return undefined;
 }
 
