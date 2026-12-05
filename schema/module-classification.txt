@@ -128,6 +128,7 @@ go server/internal/assistant/launch core
 go server/internal/assistant/launcherlist core
 go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core
+go server/internal/assistant/memrecall core
 go server/internal/assistant/ownercard core
 go server/internal/assistant/ownerwords core
 go server/internal/assistant/ownerwords/ownerwordstest core

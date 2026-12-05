@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -24,22 +25,19 @@ const (
 // to its snapshot. Because the node sends full snapshot sections on start, resume, and after compaction (and only
 // changed sections between turns), leaders deterministically receive these blocks without restarting their process.
 func (s *Service) withLeaderMemory(ctx context.Context, machine, session, snapshot string) string {
+	return s.withLeaderMemoryWith(ctx, machine, session, snapshot, nil)
+}
+
+func (s *Service) withLeaderMemoryWith(ctx context.Context, machine, session, snapshot string, dedup *memrecall.TurnDedup) string {
 	if !s.isLeader(ctx, session) {
 		return snapshot
 	}
-	// The managed rulebooks written for this leader (leader_rulebooks.go): their own audience check, and personal
-	// rules only where the owner's personal memory may go.
-	snapshot = appendSnapshotSection(snapshot, s.leaderRulebooksSection(ctx, machine, session))
+	snapshot = appendSnapshotSection(snapshot, s.leaderRulebooksSectionWith(ctx, machine, session, dedup))
 	if !s.ownersPersonal(ctx, machine, session) {
 		return snapshot
 	}
-	if section := s.leaderProjectMemorySection(ctx, machine, session); section != "" {
-		snapshot = appendSnapshotSection(snapshot, section)
-	}
-	if section := s.leaderDecisionsSection(ctx, machine, session); section != "" {
-		snapshot = appendSnapshotSection(snapshot, section)
-	}
-	return snapshot
+	snapshot = appendSnapshotSection(snapshot, s.leaderProjectMemorySectionWith(ctx, machine, session, dedup))
+	return appendSnapshotSection(snapshot, s.leaderDecisionsSection(ctx, machine, session))
 }
 
 // leaderBoundProject returns the active direction's bound KB project slug and display name (falling back to slug).
@@ -61,7 +59,11 @@ func (s *Service) leaderBoundProject(ctx context.Context, session string) (slug,
 // prompts/projects/<slug>.md (via projectExtensionContext, for non-memory_sources extensions) and memory_sources
 // entries matching the bound project's slug or name (non-sensitive, deduplicated against standing), capped at
 // leaderProjectMemoryMax bytes.
-func (s *Service) leaderProjectMemoryEntries(ctx context.Context, machine, session string) (projectName string, entries []prompts.RecoveryEntry) {
+func (s *Service) leaderProjectMemoryEntries(ctx context.Context, machine, session string) (string, []prompts.RecoveryEntry) {
+	return s.leaderProjectMemoryEntriesWith(ctx, machine, session, nil)
+}
+
+func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, session string, dedup *memrecall.TurnDedup) (projectName string, entries []prompts.RecoveryEntry) {
 	if !s.isLeader(ctx, session) || !s.ownersPersonal(ctx, machine, session) {
 		return "", nil
 	}
@@ -71,27 +73,28 @@ func (s *Service) leaderProjectMemoryEntries(ctx context.Context, machine, sessi
 	}
 	left := leaderProjectMemoryMax
 	seenNorm := map[string]bool{}
-	addLine := func(source, raw string) {
+	addLine := func(source, raw string) bool {
 		line := oneLine(prompts.ContextBody(raw))
 		if line == "" || left <= 0 {
-			return
+			return false
 		}
 		norm := normalizeMemoryLine(line)
 		if norm == "" || seenNorm[norm] {
-			return
+			return false
 		}
 		if len(line) > left {
 			if left < 32 {
-				return
+				return false
 			}
 			line = clipUTF8Bytes(line, left)
 			if line == "" {
-				return
+				return false
 			}
 		}
 		seenNorm[norm] = true
 		left -= len(line)
 		entries = append(entries, prompts.RecoveryEntry{Source: source, Text: line})
+		return true
 	}
 
 	// 1. Extension prompts/projects blocks.
@@ -106,7 +109,9 @@ func (s *Service) leaderProjectMemoryEntries(ctx context.Context, machine, sessi
 				if ln == "" {
 					continue
 				}
-				addLine(src, ln)
+				if addLine(src, ln) {
+					dedup.Add("", normalizeMemoryLine(ln))
+				}
 				if left == 0 {
 					return name, entries
 				}
@@ -114,61 +119,39 @@ func (s *Service) leaderProjectMemoryEntries(ctx context.Context, machine, sessi
 		}
 	}
 
-	// 2. memory_sources entries bound to this project (slug or KB project name), non-sensitive and not already standing.
+	// 2. memory_sources entries bound to this project via unified memrecall.EntryProjectMatch.
 	b := s.cachedExtensionMemoryBatch(ctx)
 	if len(b.Entries) == 0 || left <= 0 {
 		return name, entries
 	}
-	standingIDs, standingTexts := s.standingMemoryIDsAndTexts(ctx, session, b)
+	checkDedup := dedup
+	if checkDedup == nil {
+		checkDedup = s.standingTurnDedup(ctx, session, b)
+	}
 	visible := s.nonSensitiveExtensionEntries(ctx, session, b)
-	slugLower := strings.ToLower(strings.TrimSpace(slug))
-	nameLower := strings.ToLower(strings.TrimSpace(name))
-	queryLower := strings.TrimSpace(slugLower + " " + nameLower)
 	type matched struct {
 		entry memoryExtensionEntry
-		exact bool
 		order int
 	}
 	var hits []matched
 	for idx, e := range visible {
-		if standingIDs[memoryExtensionIDPrefix+e.ID] {
+		if checkDedup.Has(memoryExtensionIDPrefix+e.ID, normalizeMemoryLine(e.Text)) {
 			continue
 		}
-		if standingTexts[normalizeMemoryLine(e.Text)] {
-			continue
-		}
-		matchedProject, exact := false, false
-		for _, subj := range e.Tags {
-			subjLower := strings.ToLower(strings.TrimSpace(subj))
-			if subjLower == "" {
-				continue
-			}
-			if subjLower == slugLower || (nameLower != "" && subjLower == nameLower) {
-				matchedProject, exact = true, true
-				break
-			}
-			if _, ok := matchEntityInQuery(queryLower, subj); ok {
-				matchedProject = true
-			}
-		}
-		if matchedProject {
-			hits = append(hits, matched{entry: e, exact: exact, order: idx})
+		if _, ok := memrecall.EntryProjectMatch(e.Tags, slug, name); ok {
+			hits = append(hits, matched{entry: e, order: idx})
 		}
 	}
 	slices.SortStableFunc(hits, func(x, y matched) int {
-		if x.exact != y.exact {
-			if x.exact {
-				return -1
-			}
-			return 1
-		}
 		if c := cmp.Compare(y.entry.Rank, x.entry.Rank); c != 0 {
 			return c
 		}
 		return cmp.Compare(y.order, x.order)
 	})
 	for _, h := range hits {
-		addLine("project/"+slug+"/memory/"+h.entry.ID, h.entry.Text)
+		if addLine("project/"+slug+"/memory/"+h.entry.ID, h.entry.Text) {
+			dedup.Add(memoryExtensionIDPrefix+h.entry.ID, normalizeMemoryLine(h.entry.Text))
+		}
 		if left == 0 {
 			break
 		}
@@ -177,7 +160,11 @@ func (s *Service) leaderProjectMemoryEntries(ctx context.Context, machine, sessi
 }
 
 func (s *Service) leaderProjectMemorySection(ctx context.Context, machine, session string) string {
-	projectName, entries := s.leaderProjectMemoryEntries(ctx, machine, session)
+	return s.leaderProjectMemorySectionWith(ctx, machine, session, nil)
+}
+
+func (s *Service) leaderProjectMemorySectionWith(ctx context.Context, machine, session string, dedup *memrecall.TurnDedup) string {
+	projectName, entries := s.leaderProjectMemoryEntriesWith(ctx, machine, session, dedup)
 	if len(entries) == 0 {
 		return ""
 	}

@@ -27,7 +27,7 @@ const (
 	memoryExtensionReadTimeout = 2 * time.Minute
 	memoryExtensionTotalMost   = 128 << 20
 	// memoryExtensionCallTimeout bounds one memory.entries call; a call that runs past it counts as failed.
-	memoryExtensionCallTimeout = 5 * time.Second
+	memoryExtensionCallTimeout = 10 * time.Second
 	// memoryExtensionAnswerMost is the most bytes one answer may hold; a longer one counts as failed. limit only caps
 	// the entries on a page: the extension ends a page early (has_more, after) to stay within it.
 	memoryExtensionAnswerMost = 1 << 20

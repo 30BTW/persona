@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -28,6 +29,10 @@ const (
 // rulebook whose audience names it (leader, or leader:<its id or direction project>), whose audience project, when
 // set, is the direction's project, and that asks for the snapshot (inject_snapshot). "" when there are none.
 func (s *Service) leaderRulebooksSection(ctx context.Context, machine, session string) string {
+	return s.leaderRulebooksSectionWith(ctx, machine, session, nil)
+}
+
+func (s *Service) leaderRulebooksSectionWith(ctx context.Context, machine, session string, dedup *memrecall.TurnDedup) string {
 	if !s.isLeader(ctx, session) {
 		return ""
 	}
@@ -51,9 +56,15 @@ func (s *Service) leaderRulebooksSection(ctx context.Context, machine, session s
 			s.logf("rulebooks: %s left out of a leader's context: %v", cfg.Slug, err)
 			continue
 		}
-		md, omitted, count := fitRulebookSnapshot(cfg, entries, now)
+		md, omitted, count, kept := fitRulebookSnapshotEntries(cfg, entries, now)
 		if count == 0 {
 			continue // no active rule: nothing to follow
+		}
+		for _, e := range kept {
+			dedup.Add(string(e.ID), normalizeMemoryLine(e.Text))
+			if e.Rule != nil && e.Rule.CompactText != "" {
+				dedup.Add("", normalizeMemoryLine(e.Rule.CompactText))
+			}
 		}
 		d.Books = append(d.Books, prompts.LeaderRulebook{Slug: cfg.Slug, Markdown: md, Omitted: omitted})
 	}
@@ -81,21 +92,27 @@ func rulebookForLeader(a assistantwire.RulebookAudience, session, project string
 // line (priority rulebookHardPriority and up) stays, even when they alone go past it; the other rules join by priority,
 // highest first, while they fit. Nothing is left out silently: the count goes with the section.
 func fitRulebookSnapshot(cfg assistantwire.RulebookConfig, entries []proto.AssistantEntry, now time.Time) (string, int, int) {
+	md, omitted, count, _ := fitRulebookSnapshotEntries(cfg, entries, now)
+	return md, omitted, count
+}
+
+func fitRulebookSnapshotEntries(cfg assistantwire.RulebookConfig, entries []proto.AssistantEntry, now time.Time) (string, int, int, []proto.AssistantEntry) {
 	full := RenderRulebook(cfg, entries, now)
 	limit := cmp.Or(cfg.SnapshotMaxBytes, rulebookSnapshotMaxBytes)
-	if full.ActiveBytes <= limit {
-		return full.ActiveMarkdown, 0, full.ActiveCount
-	}
-	var keep, rest []proto.AssistantEntry
+	var active, keep, rest []proto.AssistantEntry
 	for _, e := range entries {
 		if e.Rule == nil || e.Rule.Rulebook != cfg.Slug || !rulebookActive(e, now) {
 			continue
 		}
+		active = append(active, e)
 		if e.Rule.Priority >= rulebookHardPriority {
 			keep = append(keep, e)
 		} else {
 			rest = append(rest, e)
 		}
+	}
+	if full.ActiveBytes <= limit {
+		return full.ActiveMarkdown, 0, full.ActiveCount, active
 	}
 	slices.SortStableFunc(rest, func(a, b proto.AssistantEntry) int {
 		return cmp.Or(cmp.Compare(b.Rule.Priority, a.Rule.Priority), cmp.Compare(a.Rule.Key, b.Rule.Key), cmp.Compare(a.ID, b.ID))
@@ -107,5 +124,5 @@ func fitRulebookSnapshot(cfg assistantwire.RulebookConfig, entries []proto.Assis
 		}
 	}
 	fit := RenderRulebook(cfg, keep, now)
-	return fit.ActiveMarkdown, full.ActiveCount - fit.ActiveCount, full.ActiveCount
+	return fit.ActiveMarkdown, full.ActiveCount - fit.ActiveCount, full.ActiveCount, keep
 }

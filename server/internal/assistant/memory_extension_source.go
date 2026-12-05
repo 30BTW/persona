@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -32,37 +33,23 @@ type memorySourceReader interface {
 var _ memorySourceReader = (*extmgr.Manager)(nil)
 
 const (
-	// memoryExtensionFresh is how long what the memory sources answered is used; a change to any extension (its
-	// generation) reads them again before.
-	memoryExtensionFresh = time.Minute
-	// memoryExtensionRetry is how long a read in which a source failed is used: the next assembly after it asks
-	// again, without each message of a burst waiting out a source that does not answer.
-	memoryExtensionRetry = 10 * time.Second
+	memoryExtensionFresh = memrecall.CacheFresh
+	memoryExtensionRetry = memrecall.CacheRetryBase
 	// memoryRecallMax is the most bytes of the memory extension's entries one recall returns, the most important
 	// first; memoryInboxMax the most the Inbox's helper is given, as much as an extension's Inbox context was.
 	memoryRecallMax = 3072
 	memoryInboxMax  = 1 << 10
-	// memoryProjectScopePrefix marks project-scoped tags ("scope:project:<project>") on extension memory entries.
-	memoryProjectScopePrefix = "scope:project:"
 	// memoryProjectRecallBoost is added to the recall score of entries matching the active project scope.
 	memoryProjectRecallBoost = 200
 )
 
-// memoryExtensionCache is the memoryExtensionSource of the extensions' manager: the merged batch of every memory
-// source, read at most once per memoryExtensionFresh (memoryExtensionRetry after a failure) and generation, one read
-// at a time, in the background. An assembly never waits for a read while a batch of the same generation is there: it
-// takes that one, and the read is for the next. Without one (the first read, or an extension changed) a recall, a
-// hand-off or the Inbox waits at most memoryExtensionWait, so its context is never held up by a source that does not
-// answer; the standing context of an owner's message never waits (CachedMemoryExtensionEntries).
+// memoryExtensionCache is the memoryExtensionSource of the extensions' manager, delegating stale-while-revalidate
+// caching and bounded retry backoff (10s -> 20s -> 30s, 15m stale cap) to memrecall.BatchCache.
 type memoryExtensionCache struct {
-	r memorySourceReader
-
-	mu      sync.Mutex
-	at      time.Time
-	gen     uint64
-	failed  bool
-	batch   memoryExtensionBatch
-	reading chan struct{}
+	r    memorySourceReader
+	now  func() time.Time
+	once sync.Once
+	bc   *memrecall.BatchCache[memoryExtensionBatch]
 }
 
 // memoryExtensionWait is the longest an assembly waits for a read when it has no batch of the current generation.
@@ -79,68 +66,28 @@ func (s *Service) setMemorySources(e any) {
 	}
 }
 
-// MemoryExtensionEntries is the merged batch: the one kept when it is fresh, the one kept while a newer is read when
-// it is of the current generation, else the one read now (within memoryExtensionWait). A read that ends on an older
-// generation (an extension changed while it ran) is followed by one of the current generation within the same wait.
-// personal is checked by the caller (memoryExtensionEntries).
+func (c *memoryExtensionCache) cache() *memrecall.BatchCache[memoryExtensionBatch] {
+	c.once.Do(func() {
+		c.bc = memrecall.NewBatchCache(
+			func(ctx context.Context) (memoryExtensionBatch, bool) {
+				return memoryExtensionMerge(c.r.MemorySourceReads(ctx, memoryReadBounds()))
+			},
+			c.r.MemorySourcesGeneration,
+			func(b memoryExtensionBatch) bool { return len(b.Entries) > 0 },
+			c.now,
+		)
+	})
+	return c.bc
+}
+
+// MemoryExtensionEntries is the merged batch for the current generation, waiting at most memoryExtensionWait on cold start.
 func (c *memoryExtensionCache) MemoryExtensionEntries(ctx context.Context, _ bool) (memoryExtensionBatch, error) {
-	timer := time.NewTimer(memoryExtensionWait)
-	defer timer.Stop()
-	for {
-		b, have, reading := c.current(ctx)
-		if have {
-			return b, nil
-		}
-		select {
-		case <-reading: // the next round takes its batch, or starts a read of the current generation
-		case <-timer.C:
-			return memoryExtensionBatch{}, errMemorySourcesSlow
-		case <-ctx.Done():
-			return memoryExtensionBatch{}, ctx.Err()
-		}
-	}
+	return c.cache().Get(ctx, memoryExtensionWait, errMemorySourcesSlow)
 }
 
-// CachedMemoryExtensionEntries is the batch kept for the current generation, never waiting: none while there is none
-// (the first read, or an extension changed), and the read it starts fills it for the next message. The standing
-// context of each owner's message takes it, so a message's feedback never waits on a memory source (principle 7).
+// CachedMemoryExtensionEntries returns the current generation's cached batch without waiting (principle 7).
 func (c *memoryExtensionCache) CachedMemoryExtensionEntries(ctx context.Context) memoryExtensionBatch {
-	b, _, _ := c.current(ctx)
-	return b
-}
-
-// current is the batch of the current generation when one is kept (have), starting a read in the background when it
-// is not fresh; without one, the read to wait for (started here when none runs).
-func (c *memoryExtensionCache) current(ctx context.Context) (b memoryExtensionBatch, have bool, reading chan struct{}) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	gen := c.r.MemorySourcesGeneration()
-	fresh := memoryExtensionFresh
-	if c.failed {
-		fresh = memoryExtensionRetry
-	}
-	have = !c.at.IsZero() && c.gen == gen
-	if have && time.Since(c.at) < fresh {
-		return c.batch, true, nil
-	}
-	if c.reading == nil {
-		c.reading = make(chan struct{})
-		// The read is shared and outlives its caller (each call has its own bound).
-		go c.read(context.WithoutCancel(ctx), gen, c.reading)
-	}
-	if have {
-		return c.batch, true, c.reading
-	}
-	return memoryExtensionBatch{}, false, c.reading
-}
-
-// read reads the memory sources for generation gen, keeps what they answered and closes done.
-func (c *memoryExtensionCache) read(ctx context.Context, gen uint64, done chan struct{}) {
-	b, failed := memoryExtensionMerge(c.r.MemorySourceReads(ctx, memoryReadBounds()))
-	c.mu.Lock()
-	c.batch, c.failed, c.at, c.gen, c.reading = b, failed, time.Now(), gen, nil
-	c.mu.Unlock()
-	close(done)
+	return c.cache().Cached(ctx)
 }
 
 // memoryReadBounds are the bounds of memory_extension_wire.go, for the extensions' manager.
@@ -292,6 +239,10 @@ func (s *Service) ownersPersonal(ctx context.Context, machine, session string) b
 // conversation session on machine may use (its standing channel): "" when there are none, or it may not see the
 // owner's personal entries.
 func (s *Service) standingMemorySection(ctx context.Context, machine, session string) string {
+	return s.standingMemorySectionWith(ctx, machine, session, nil)
+}
+
+func (s *Service) standingMemorySectionWith(ctx context.Context, machine, session string, dedup *memrecall.TurnDedup) string {
 	// The cheap checks first: a guest's conversation or a work computer never takes the batch.
 	if !s.ownersPersonal(ctx, machine, session) {
 		return ""
@@ -306,6 +257,7 @@ func (s *Service) standingMemorySection(ctx context.Context, machine, session st
 	}
 	d := prompts.StandingMemory{Language: answerLanguage(s.hello(ctx).Locale)}
 	for _, e := range a.Entries {
+		dedup.Add(string(e.ID), normalizeMemoryLine(e.Text))
 		d.Entries = append(d.Entries, prompts.MemoryEntry{Text: oneLine(prompts.ContextBody(e.Text))})
 	}
 	return prompts.RenderStandingMemory(d)
@@ -313,14 +265,11 @@ func (s *Service) standingMemorySection(ctx context.Context, machine, session st
 
 // withStandingMemory is snapshot with the standing memory section after it (standingMemorySection).
 func (s *Service) withStandingMemory(ctx context.Context, machine, session, snapshot string) string {
-	section := s.standingMemorySection(ctx, machine, session)
-	if section == "" {
-		return snapshot
-	}
-	if snapshot != "" && !strings.HasSuffix(snapshot, "\n") {
-		snapshot += "\n"
-	}
-	return snapshot + section + "\n"
+	return s.withStandingMemoryWith(ctx, machine, session, snapshot, nil)
+}
+
+func (s *Service) withStandingMemoryWith(ctx context.Context, machine, session, snapshot string, dedup *memrecall.TurnDedup) string {
+	return appendSnapshotSection(snapshot, s.standingMemorySectionWith(ctx, machine, session, dedup))
 }
 
 // agentStartMemory is the context block of the memory extension's entries an Agent started outside a plan carries
@@ -366,46 +315,27 @@ type recalledMemory struct {
 	Text string `json:"text"`
 }
 
-// normalizeRecallProject canonicalizes a project identifier for case- and whitespace-insensitive matching.
-func normalizeRecallProject(project string) string {
-	return strings.ToLower(strings.TrimSpace(project))
-}
-
-// resolveRecallProject determines the effective project filter for a recall call. Today it uses the
-// caller-supplied explicit project; future space-to-project bindings can supply a fallback here without
-// coupling tool dispatch or recall scoring to the project's source.
-func (s *Service) resolveRecallProject(_ context.Context, _ string, explicitProject string) string {
-	return normalizeRecallProject(explicitProject)
-}
-
-// projectScopeMatch inspects an entry's tags for "scope:project:<X>" markers (case-insensitive, ignoring
-// empty <X>) and reports whether the entry carries any project scope tag and whether one of them matches
-// normProject (already normalized via normalizeRecallProject).
-func projectScopeMatch(tags []string, normProject string) (hasProjectScope, matchesProject bool) {
-	for _, raw := range tags {
-		trimmed := strings.TrimSpace(raw)
-		if len(trimmed) <= len(memoryProjectScopePrefix) || !strings.EqualFold(trimmed[:len(memoryProjectScopePrefix)], memoryProjectScopePrefix) {
-			continue
-		}
-		scoped := normalizeRecallProject(trimmed[len(memoryProjectScopePrefix):])
-		if scoped == "" {
-			continue
-		}
-		hasProjectScope = true
-		if normProject != "" && scoped == normProject {
-			matchesProject = true
-		}
+// resolveRecallProject determines the effective project filter (slug and optional KB display name) for a recall call:
+// explicitProject always wins; when empty, a leader conversation falls back to its bound direction project while main
+// chat and unbound sessions stay empty.
+func (s *Service) resolveRecallProject(ctx context.Context, session, explicitProject string) (string, string) {
+	var boundSlug, boundName string
+	isLeader := s.isLeader(ctx, session)
+	if isLeader {
+		boundSlug, boundName = s.leaderBoundProject(ctx, session)
 	}
-	return hasProjectScope, matchesProject
+	return memrecall.ResolveProject(explicitProject, isLeader, boundSlug, boundName)
 }
 
-// recallExtensionMemory is the memory extension's entries a recall in conversation session returns (scene 2): its own
-// track's, general ones from elsewhere and sensitive ones from elsewhere only when the conversation carries their
-// categories; with tag, full-term matches come first and remaining budget is backfilled by multi-term hit count and
-// subject/rank relevance; when project is non-empty, entries tagged with another scope:project:<other> are excluded
-// and entries tagged with matching scope:project:<project> receive +200 score while global entries stay unchanged;
-// at most memoryRecallMax bytes.
+// recallExtensionMemory recalls extension memory entries for session with an optional explicit project slug.
 func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, project string) []recalledMemory {
+	return s.recallExtensionMemoryFor(ctx, session, tag, project, "")
+}
+
+// recallExtensionMemoryFor recalls extension memory entries for session (scene 2), applying visibility checks, unified
+// project-scope filtering/boost (memrecall.EntryProjectMatch), existing recall sort keys, unchanged memoryRecallMax
+// byte budget, and atomic per-turn deduplication via TurnRecallLedger.
+func (s *Service) recallExtensionMemoryFor(ctx context.Context, session, tag, projectSlug, projectName string) []recalledMemory {
 	b := s.extensionMemoryBatch(ctx)
 	if len(b.Entries) == 0 {
 		return nil
@@ -415,13 +345,23 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, proje
 	if len(a.Entries) == 0 {
 		return nil
 	}
-	terms := uniqueQueryTerms(tag)
-	normProject := normalizeRecallProject(project)
-	if len(terms) == 0 && normProject == "" {
+	terms := memrecall.UniqueQueryTerms(tag)
+	normSlug := memrecall.NormalizeProject(projectSlug)
+	hasActiveProject := normSlug != "" || strings.TrimSpace(projectName) != ""
+	if len(terms) == 0 && !hasActiveProject {
 		var out []recalledMemory
-		for _, e := range mostImportantWithin(a.Entries, memoryRecallMax) {
-			out = append(out, recalledMemory{ID: string(e.ID), Text: e.Text})
-		}
+		s.live.turnRecall.SelectAndCommit(session, func(delivered func(string, string) bool, commit func(string, string)) {
+			elig := make([]proto.AssistantEntry, 0, len(a.Entries))
+			for _, e := range a.Entries {
+				if !delivered(string(e.ID), normalizeMemoryLine(e.Text)) {
+					elig = append(elig, e)
+				}
+			}
+			for _, e := range mostImportantWithin(elig, memoryRecallMax) {
+				commit(string(e.ID), normalizeMemoryLine(e.Text))
+				out = append(out, recalledMemory{ID: string(e.ID), Text: e.Text})
+			}
+		})
 		return out
 	}
 	byID := make(map[string]memoryExtensionEntry, len(b.Entries))
@@ -440,8 +380,8 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, proje
 	for idx, e := range a.Entries {
 		orig := byID[string(e.ID)]
 		matchesProject := false
-		if normProject != "" {
-			hasProjectScope, matchedProj := projectScopeMatch(orig.Tags, normProject)
+		if hasActiveProject {
+			hasProjectScope, matchedProj := memrecall.EntryProjectMatch(orig.Tags, normSlug, projectName)
 			if hasProjectScope && !matchedProj {
 				continue
 			}
@@ -461,7 +401,7 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, proje
 			})
 			continue
 		}
-		matched, subjectHits, exactSubjectHits := scoreRecallEntry(orig, terms)
+		matched, subjectHits, exactSubjectHits := memrecall.ScoreEntry(orig.Text, orig.Facet, orig.Tags, orig.Categories, terms)
 		if matched == 0 {
 			continue
 		}
@@ -497,69 +437,19 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, proje
 	})
 	left := memoryRecallMax
 	var out []recalledMemory
-	for _, c := range candidates {
-		if len(c.entry.Text) > left {
-			continue
-		}
-		left -= len(c.entry.Text)
-		out = append(out, recalledMemory{ID: string(c.entry.ID), Text: c.entry.Text})
-		if left == 0 {
-			break
-		}
-	}
-	return out
-}
-
-func uniqueQueryTerms(tag string) []string {
-	var out []string
-	for _, t := range strings.Fields(strings.ToLower(tag)) {
-		if t != "" && !slices.Contains(out, t) {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-func scoreRecallEntry(e memoryExtensionEntry, terms []string) (matched, subjectHits, exactSubjectHits int) {
-	textLower := strings.ToLower(e.Text)
-	facetLower := strings.ToLower(e.Facet)
-	tagsLower := make([]string, len(e.Tags))
-	for i, v := range e.Tags {
-		tagsLower[i] = strings.ToLower(v)
-	}
-	catsLower := make([]string, len(e.Categories))
-	for i, v := range e.Categories {
-		catsLower[i] = strings.ToLower(v)
-	}
-	for _, term := range terms {
-		inTag := false
-		exactTag := false
-		for _, v := range tagsLower {
-			if strings.Contains(v, term) {
-				inTag = true
-				if v == term {
-					exactTag = true
-				}
+	s.live.turnRecall.SelectAndCommit(session, func(delivered func(string, string) bool, commit func(string, string)) {
+		for _, c := range candidates {
+			id, norm := string(c.entry.ID), normalizeMemoryLine(c.entry.Text)
+			if delivered(id, norm) || len(c.entry.Text) > left {
+				continue
 			}
-		}
-		inFacet := facetLower != "" && strings.Contains(facetLower, term)
-		inText := strings.Contains(textLower, term)
-		inCat := false
-		for _, v := range catsLower {
-			if strings.Contains(v, term) {
-				inCat = true
+			left -= len(c.entry.Text)
+			commit(id, norm)
+			out = append(out, recalledMemory{ID: id, Text: c.entry.Text})
+			if left == 0 {
 				break
 			}
 		}
-		if inTag || inFacet || inText || inCat {
-			matched++
-			if inTag || inFacet {
-				subjectHits++
-			}
-			if exactTag || facetLower == term {
-				exactSubjectHits++
-			}
-		}
-	}
-	return matched, subjectHits, exactSubjectHits
+	})
+	return out
 }

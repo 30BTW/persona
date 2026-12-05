@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -180,29 +181,29 @@ func normalizeMemoryLine(text string) string {
 	return strings.ToLower(strings.Join(strings.Fields(oneLine(prompts.ContextBody(text))), " "))
 }
 
-// standingMemoryIDsAndTexts returns the IDs and normalized lines already carried by the standing section for session,
-// so entity-triggered or leader project sections never repeat standing entries.
-func (s *Service) standingMemoryIDsAndTexts(ctx context.Context, session string, b memoryExtensionBatch) (map[string]bool, map[string]bool) {
-	ids := map[string]bool{}
-	texts := map[string]bool{}
+// standingTurnDedup returns a TurnDedup seeded with the standing entries for session,
+// used when entity or leader project sections are invoked outside a Context() pass.
+func (s *Service) standingTurnDedup(ctx context.Context, session string, b memoryExtensionBatch) *memrecall.TurnDedup {
+	d := memrecall.NewTurnDedup()
 	standing := b.standingOnly()
 	if len(standing.Entries) == 0 {
-		return ids, texts
+		return d
 	}
 	a := s.assembleExtension(ctx, s.assembleForConversation(ctx, session, assembleStanding), standing)
 	for _, e := range a.Entries {
-		ids[string(e.ID)] = true
-		if norm := normalizeMemoryLine(e.Text); norm != "" {
-			texts[norm] = true
-		}
+		d.Add(string(e.ID), normalizeMemoryLine(e.Text))
 	}
-	return ids, texts
+	return d
 }
 
 // mainEntityMemorySection deterministically attaches up to memoryMainEntityMax bytes of relevant non-sensitive
 // extension memory entries (and compact KB contact/chat communication_style notes) when the current main-chat
 // user turn mentions high-discriminability entities.
 func (s *Service) mainEntityMemorySection(ctx context.Context, machine, session, query string) string {
+	return s.mainEntityMemorySectionWith(ctx, machine, session, query, nil)
+}
+
+func (s *Service) mainEntityMemorySectionWith(ctx context.Context, machine, session, query string, dedup *memrecall.TurnDedup) string {
 	if strings.TrimSpace(query) == "" || !s.isMain(ctx, session) || !s.ownersPersonal(ctx, machine, session) {
 		return ""
 	}
@@ -231,7 +232,10 @@ func (s *Service) mainEntityMemorySection(ctx context.Context, machine, session,
 
 	b := s.cachedExtensionMemoryBatch(ctx)
 	if len(b.Entries) > 0 {
-		standingIDs, standingTexts := s.standingMemoryIDsAndTexts(ctx, session, b)
+		checkDedup := dedup
+		if checkDedup == nil {
+			checkDedup = s.standingTurnDedup(ctx, session, b)
+		}
 		visible := s.nonSensitiveExtensionEntries(ctx, session, b)
 		type matchedEntry struct {
 			entry      memoryExtensionEntry
@@ -241,11 +245,8 @@ func (s *Service) mainEntityMemorySection(ctx context.Context, machine, session,
 		}
 		var matches []matchedEntry
 		for idx, e := range visible {
-			if standingIDs[memoryExtensionIDPrefix+e.ID] {
-				continue
-			}
 			normText := normalizeMemoryLine(e.Text)
-			if normText == "" || standingTexts[normText] {
+			if normText == "" || checkDedup.Has(memoryExtensionIDPrefix+e.ID, normText) {
 				continue
 			}
 			hits, longest := 0, 0
@@ -283,7 +284,9 @@ func (s *Service) mainEntityMemorySection(ctx context.Context, machine, session,
 			if left == 0 {
 				break
 			}
-			appendLine(m.entry.Text)
+			if appendLine(m.entry.Text) {
+				dedup.Add(memoryExtensionIDPrefix+m.entry.ID, normalizeMemoryLine(m.entry.Text))
+			}
 		}
 	}
 
