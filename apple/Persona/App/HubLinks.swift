@@ -27,6 +27,23 @@ final class HubLink: Identifiable {
     @ObservationIgnored let agentsDisplay: AgentsDisplayStore
     /// The last good workspace snapshot for this group's @ menus; replaced, never accumulated, and dropped with the link.
     @ObservationIgnored let workspaceMentions = MentionWorkspaceCache()
+    #if os(iOS)
+    private(set) var questionReads: ChatQuestionReads?
+    @ObservationIgnored private var questionReadPairings: [QuestionReadPairing] = []
+
+    private struct QuestionReadPairing: Equatable {
+        let id: String
+        let config: ServerConfig
+    }
+
+    func updateQuestionReadPairings(_ members: [PairedHub]) {
+        let pairings = members.map { QuestionReadPairing(id: $0.id, config: $0.config) }
+        guard pairings != questionReadPairings else { return }
+        questionReadPairings = pairings
+        questionReads?.retire()
+        questionReads = pairings.isEmpty ? nil : ChatQuestionReads { [weak self] in self?.api }
+    }
+    #endif
     /// Where requests go when the socket has not picked a hub yet: the group's first hub.
     @ObservationIgnored var fallback: ServerConfig
     @ObservationIgnored var countsHello: (generation: Int, key: String)?

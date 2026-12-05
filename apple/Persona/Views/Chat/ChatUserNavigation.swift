@@ -22,13 +22,17 @@ import PersonaWire
 
     /// Image-only inputs use an image-group line id rather than the hub's item id.
     static func lineID(for mark: EdgeMark, lines: [ChatLine]) -> String? {
+        line(for: mark, lines: lines)?.id
+    }
+
+    static func line(for mark: EdgeMark, lines: [ChatLine]) -> ChatLine? {
         lines.first { line in
             if line.id == mark.id || line.holds(mark.id) { return true }
             if case .userImages(_, let images) = line.content {
                 return images.contains { $0.seq == mark.seq }
             }
             return false
-        }?.id
+        }
     }
 }
 

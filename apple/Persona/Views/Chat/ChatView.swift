@@ -867,6 +867,9 @@ struct ChatView: View {
         // Going to the background is the last chance before iOS may end the app: a cold relaunch (the dev chat is
         // restored, AppModel.rememberChat) then opens at the same line, not only after leaving the chat.
         .onChange(of: scenePhase) { _, phase in if !backgroundActivity, phase == .background { rememberReadPosition() } }
+        #if os(iOS)
+        .onChange(of: questionReadRoute) { _, _ in updateQuestionReads() }
+        #endif
         .onDisappear {
             scratch.startMendTask?.cancel()
             scratch.startMendTask = nil
@@ -889,6 +892,7 @@ struct ChatView: View {
                 model.markSeen(key)
             }
             #if os(iOS)
+            updateQuestionReads(shown: true)
             if !backgroundActivity {
                 fullPage.document = { fullPageDocument() }
                 fullPage.setShown(true)
@@ -901,6 +905,7 @@ struct ChatView: View {
             scratch.missingRowTask = nil
             if !backgroundActivity { rememberReadPosition() }
             #if os(iOS)
+            updateQuestionReads(shown: false)
             earlierHistoryRequest = 0
             directionLinkRequest = nil
             store.hideEarlierHistory()
@@ -936,6 +941,31 @@ struct ChatView: View {
         }
         .stackSegment()
     }
+
+    private var questionReadOpening: ChatQuestionReadDisplay.Opening? {
+        #if os(iOS)
+        scratch.questionReadDisplay.opening(for: shownKey)
+        #else
+        nil
+        #endif
+    }
+
+    #if os(iOS)
+    private var questionReadsHub: ChatQuestionReads? {
+        guard pane == .chat, !backgroundActivity else { return nil }
+        return model.link(shownKey.group)?.questionReads
+    }
+
+    private var questionReadRoute: ChatQuestionReadRoute {
+        .init(key: shownKey, hub: questionReadsHub?.id, isActive: scenePhase == .active)
+    }
+
+    private func updateQuestionReads(shown: Bool? = nil) {
+        let key = shownKey
+        scratch.questionReadDisplay.update(shown: shown, key: key, hub: questionReadsHub, isActive: scenePhase == .active)
+        if let layout = scratch.questionReadList?.layout { scratch.observeQuestionReads(layout) }
+    }
+    #endif
 
     #if os(iOS)
     /// What Full Page draws (#1609): the loaded lines, oldest first, as the list draws them; where the screen was.
@@ -1809,7 +1839,7 @@ struct ChatView: View {
             // A hub link's or a search result's message (#6284): brought to the middle and lit up as a quote's is, a
             // little longer, as the chat has just opened (`landingHold`); further up than what is loaded, older pages
             // the same way as for a saved place; not found, the chat stays at the newest.
-            if jumpToMessage(item, hold: Theme.Quote.landingHold) {
+            if jumpToMessage(item, hold: Theme.Quote.landingHold, opening: questionReadOpening) {
                 entry = nil
             } else if store.backlogBuilt {
                 #if os(iOS)
@@ -1848,7 +1878,7 @@ struct ChatView: View {
                     model.toast = Toast(String(localized: "The original message is unavailable."))
                     return
                 }
-                if jumpToMessage(source.item, hold: Theme.Quote.landingHold, stillMatches: {
+                if jumpToMessage(source.item, hold: Theme.Quote.landingHold, opening: questionReadOpening, stillMatches: {
                     shownKey == jump.key && store.items.contains(where: source.matches)
                 }) { entry = nil; return }
             }
@@ -2884,6 +2914,7 @@ struct ChatView: View {
     private func jumpToInput(_ mark: EdgeMark) async {
         let key = shownKey, store = store, history = store.history
         guard let api = model.api(key.group) else { return }
+        let opening = questionReadOpening
         defer { if navigationJump == mark { navigationJump = nil } }
         let deadline = ContinuousClock.now + .seconds(60)
         for _ in 0...Self.entryPageLimit {
@@ -2893,8 +2924,11 @@ struct ChatView: View {
                 try? await Task.sleep(for: .milliseconds(20))
             }
             guard !Task.isCancelled, shownKey == key, store.history == history, ContinuousClock.now < deadline else { return }
-            if let line = ChatUserNavigation.lineID(for: mark, lines: currentLines()) {
-                jumpToLine(line)
+            if let line = ChatUserNavigation.line(for: mark, lines: currentLines()) {
+                #if os(iOS)
+                if let receipt = line.questionRead, let (hub, conversation) = opening { hub.jump(receipt, in: conversation) }
+                #endif
+                jumpToLine(line.id)
                 return
             }
             #if os(iOS)
@@ -2963,7 +2997,8 @@ struct ChatView: View {
         if ref.isForward { return openForwarded(ref) }
         if openContextLink(ref) { return true }
         guard ref.kind == "quote", !ref.msg.isEmpty else { return false }
-        if jumpToMessage(ref.msg, hold: hold) { return true }
+        let opening = questionReadOpening
+        if jumpToMessage(ref.msg, hold: hold, opening: opening) { return true }
         #if os(iOS)
         if store.clearFloorSeq != nil {
             directionLinkRequest = ref.msg
@@ -2974,7 +3009,7 @@ struct ChatView: View {
         Task { @MainActor in
             if await editBranches.openArchivedItemIfFound(key: shownKey, itemID: msgID, model: model) {
                 try? await Task.sleep(for: .milliseconds(120))
-                _ = jumpToMessage(msgID, hold: hold)
+                _ = jumpToMessage(msgID, hold: hold, opening: opening)
             }
         }
         return false
@@ -2991,21 +3026,30 @@ struct ChatView: View {
         // After the card has folded (`InteractionPanel`): the list's new height first, then the jump, which lands where
         // the list measured it.
         cardSources.open = { id in
+            let opening = questionReadOpening
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(400))
-                _ = jumpToMessage(id)
+                _ = jumpToMessage(id, opening: opening)
             }
         }
     }
 
     /// Brings message `msg` (an item's id) of the loaded chat to the middle of the list and lights it up for `hold`, opening
     /// the work line it is folded in; the list stops following the newest. False when it is not in the loaded chat.
-    private func jumpToMessage(_ msg: String, hold: Duration = Theme.Quote.flashHold, stillMatches: (() -> Bool)? = nil) -> Bool {
+    private func jumpToMessage(_ msg: String, hold: Duration = Theme.Quote.flashHold,
+                               opening: ChatQuestionReadDisplay.Opening?, stillMatches: (() -> Bool)? = nil) -> Bool {
         var target: String?
         for line in currentLines() {
             switch line.content {
             case .row, .recaps, .answerPart:
-                if line.holds(msg) { target = line.id }
+                if line.holds(msg) {
+                    target = line.id
+                    #if os(iOS)
+                    if let receipt = line.questionReadPart?.target, let (hub, conversation) = opening, stillMatches?() != false {
+                        hub.jump(receipt, in: conversation)
+                    }
+                    #endif
+                }
             case .work(let wid, let items, let live, _, _):
                 // The agent's words before its last ones are in the work line: open it, go to that step.
                 if let item = items.first(where: { if case .text(let i) = $0 { i.id == msg } else { false } }) {
@@ -3584,7 +3628,8 @@ struct ChatView: View {
     }
 
     /// The list's rows, newest first: apart from `chatScroll`, which as one expression Swift 6.2 could not type-check in time.
-    private func chatRows(store: ChatStore, lines: [ChatLine], pending: [PendingMessage]) -> some View {
+    private func chatRows(store: ChatStore, lines: [ChatLine], pending: [PendingMessage],
+                          questionLayout: ChatQuestionReadLayout?) -> some View {
         let rows = store.rows
         let newestID = lines.last?.id
         return LazyVStack(alignment: .leading, spacing: Theme.Space.l) {
@@ -3656,7 +3701,8 @@ struct ChatView: View {
             // hundreds of steps; one stack of them froze the page).
             let openRecap = ChatLines.openRecap(lines, pending: viewing == nil ? pendingRecap : nil)
             ForEach(stackRows) { row in
-                stackRowView(row, openRecap: openRecap, newestID: newestID, beforeNewestID: beforeNewestID)
+                stackRowView(row, openRecap: openRecap, newestID: newestID, beforeNewestID: beforeNewestID,
+                             questionLayout: questionLayout)
             }
             // The first message of a conversation, not in the transcript yet: its day over it, as the new-conversation
             // page drew it (`FirstMessagePending`) and the transcript's lines will (#1911).
@@ -3723,7 +3769,8 @@ struct ChatView: View {
         _ row: ChatStackRow,
         openRecap: ChatLines.OpenRecap?,
         newestID: String?,
-        beforeNewestID: String?
+        beforeNewestID: String?,
+        questionLayout: ChatQuestionReadLayout?
     ) -> some View {
         switch row {
         case .pending(let msg):
@@ -3762,6 +3809,13 @@ struct ChatView: View {
                         rowSpanProbe(id: line.id, onSpan: newestPlaced)
                     }
                 }
+                #if os(iOS)
+                .background {
+                    if let questionLayout, let part = line.questionReadPart {
+                        ChatQuestionReadBounds(layout: questionLayout, id: line.id, part: part)
+                    }
+                }
+                #endif
                 .landingFrame(line.id == landing, scratch)
                 .zIndex(menu.selected != nil && line.holds(menu.selected) ? 1 : 0)
         }
@@ -3813,9 +3867,16 @@ struct ChatView: View {
         let lines = currentLines()
         let pending = shownPending
         let under = underFooter
+        #if os(iOS)
+        let questionLayout = scratch.questionReadLayout(for: shownKey, build: listBuild)
+        let drawnThreshold = Double.ulpOfOne
+        #else
+        let questionLayout: ChatQuestionReadLayout? = nil
+        let drawnThreshold = 0.01
+        #endif
         // Two statements: as one expression Swift 6.2 could not type-check it in time.
         let list = ScrollView {
-            chatRows(store: store, lines: lines, pending: pending)
+            chatRows(store: store, lines: lines, pending: pending, questionLayout: questionLayout)
         }
         .id(listBuild) // built again after a fold that left it drawing nothing (`listBuild`)
         // Side margins as scroll content margins, not padding: jumping to a row aligns its leading edge with the
@@ -3828,13 +3889,16 @@ struct ChatView: View {
         }
         // Any part of a row on screen: `visibleLines` counts a row once half of it is, and a line taller than two
         // screens never is. None at all after a landing is a blank page (`mendBlankLanding`).
-        .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
+        .onScrollTargetVisibilityChange(idType: String.self, threshold: drawnThreshold) { ids in
             scratch.drawnLines = ids
             // The oldest dozen lines start loading the page before them: by the time you reach the top it is usually
             // there (pages with screenshots run to megabytes and take seconds). Here, not an `onAppear` on every row:
             // each row the lazy list made while scrolling then ran an action and an update of the page for nothing.
             if lines.prefix(12).contains(where: { ids.contains($0.id) }) { prefetchOlder() }
             mendMissingRowSoon()
+            #if os(iOS)
+            scratch.observeQuestionReads(questionLayout)
+            #endif
         }
         .flippedBack() // the scroll view itself upside down; every row above is flipped back
         // Safe areas would land on the wrong ends of a flipped scroll view: ignore them and add the room ourselves.
@@ -3866,11 +3930,17 @@ struct ChatView: View {
             // it, and going by the list's height the pin moved a work line's header 40 pt by itself (`UnfoldTests`).
             // Not for the keyboard: the newest stays above it, as it always has.
             if old.height > 0, !KeyboardState.shared.isUp { pin.resized(by: rect.maxY - old.maxY) }
+            #if os(iOS)
+            scratch.observeQuestionReads(questionLayout)
+            #endif
         }
         .scrollDismissesKeyboard(.interactively)
         .simultaneousGesture(TapGesture().onEnded { menu.dismiss(); Keyboard.dismiss() })
         // Only the user's own scrolling closes the bar; content streaming in also moves the offset (.animating).
         .onScrollGeometryChange(for: ListScroll.self, of: { ListScroll(offset: $0.contentOffset.y, height: $0.containerSize.height - under, x: $0.contentOffset.x, top: $0.contentInsets.top, content: $0.contentSize.height) }) { old, new in
+            #if os(iOS)
+            scratch.observeQuestionReads(questionLayout)
+            #endif
             scratch.offsetX = new.x
             #if DEBUG
             scratch.scrollY = new.offset
@@ -8091,6 +8161,9 @@ struct ChatLine: Identifiable {
     var startsExchange = false
     /// A child revealed from a folded supervision/background round; still not a visible reply for model comparison.
     var inFoldedRound = false
+    #if os(iOS)
+    var questionRead: ChatQuestionReadTarget?
+    #endif
 
     indirect enum Content {
         /// One compact header for the entire quiet round; children are flattened only when it is opened. `source`: the
@@ -8158,7 +8231,7 @@ struct ChatLine: Identifiable {
             case .viewed(let id, _): id
             case .turnChanges(let id, _): id
             case .toolViews(let id, _): id
-            case .answerPart(let item, _, let index, _): index == 0 ? item.id : item.id + "/part-\(index)"
+            case .answerPart(let item, _, let index, _): ChatLine.answerPartID(item.id, index: index)
             case .modeChange(let id, _): id
             case .modelChange(let id, _, _): id
             }
@@ -8176,7 +8249,13 @@ struct ChatLine: Identifiable {
     }
 
     /// `line` drawn as `row` under its own id: the list keeps its place (`ChatLines.hidingCloseout`).
-    static func replacing(_ line: ChatLine, with row: ChatRow) -> Self { Self(id: line.id, content: .row(row)) }
+    static func replacing(_ line: ChatLine, with row: ChatRow) -> Self {
+        var replaced = Self(id: line.id, content: .row(row))
+        #if os(iOS)
+        replaced.questionRead = line.questionRead
+        #endif
+        return replaced
+    }
 
     static func supervision(id: String, lines: [ChatLine], live: Bool, source: MessageSource? = nil) -> Self {
         Self(.supervision(id: id, lines: lines, live: live, source: source))
@@ -8214,6 +8293,9 @@ struct ChatLine: Identifiable {
     static func toolViews(id: String, views: [ExtensionView]) -> Self { Self(.toolViews(id: id, views: views)) }
     static func answerPart(item: Item, part: AnswerParts.Part, index: Int, count: Int) -> Self {
         Self(.answerPart(item: item, part: part, index: index, count: count))
+    }
+    static func answerPartID(_ id: String, index: Int) -> String {
+        index == 0 ? id : id + "/part-\(index)"
     }
     static func toolRun(id: String, calls: [ToolCall], open: Bool, first: Bool) -> Self {
         Self(.toolRun(id: id, calls: calls, open: open, first: first))
@@ -9197,6 +9279,26 @@ final class ChatScratch {
     var visibleLines: [String] = []
     /// Rows with any part on screen (`ChatView.mendBlankLanding`).
     var drawnLines: [String] = []
+    #if os(iOS)
+    let questionReadDisplay = ChatQuestionReadDisplay()
+    private(set) var questionReadList: (key: SessionKey, build: Int, layout: ChatQuestionReadLayout)?
+
+    func questionReadLayout(for key: SessionKey, build: Int) -> ChatQuestionReadLayout {
+        if let list = questionReadList, list.key == key, list.build == build { return list.layout }
+        let layout = ChatQuestionReadLayout { [weak self] in self?.observeQuestionReads($0) }
+        questionReadList = (key, build, layout)
+        return layout
+    }
+
+    func observeQuestionReads(_ layout: ChatQuestionReadLayout) {
+        guard let list = questionReadList, list.layout === layout,
+              let (hub, opening) = questionReadDisplay.opening(for: list.key) else { return }
+        layout.observe(drawnLines, hub: hub, in: opening) { [weak self, weak layout] in
+            guard let self, let layout, questionReadList?.layout === layout else { return nil }
+            return (drawnLines, listFrame)
+        }
+    }
+    #endif
     /// When a work line was last folded (the list may follow again if that leaves it at the newest end).
     var foldedAt = Date.distantPast
     /// Where the lazy stack last placed its first row, the end sentinel, from the stack's top (0 when laid out right;

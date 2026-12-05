@@ -55,7 +55,11 @@ extension ChatLines {
             }
             if out == nil { out = Array(lines[..<n]) }
             for (index, part) in parts.enumerated() {
-                out?.append(.answerPart(item: item, part: part, index: index, count: parts.count))
+                var row = ChatLine.answerPart(item: item, part: part, index: index, count: parts.count)
+                #if os(iOS)
+                row.questionRead = line.questionRead
+                #endif
+                out?.append(row)
             }
         }
         return out ?? lines

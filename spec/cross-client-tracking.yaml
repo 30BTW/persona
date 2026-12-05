@@ -186,7 +186,7 @@ items:
     client_changes:
       - Read and advance per-question read receipts through the server `question-reads` API alongside existing session `/seen` updates.
       - Reconcile live `question_reads` updates so viewing a question on mobile clears unread question markers on Web and vice versa.
-    impact: Opening a conversation on iOS, Android, or Harmony posts session `/seen` without advancing per-question read state, leaving stale unread question badges on Web and other devices.
+    impact: Opening a conversation on Android posts session `/seen` without advancing per-question read state, leaving stale unread question badges on Web and other devices.
     rollout: Additive manager `question-reads` endpoints and persistence; older hubs omitting the route degrade safely to session-level `/seen`.
     clients:
       server:
@@ -196,8 +196,8 @@ items:
         status: shipped
         note: Tracks and syncs per-question read receipts via `web/src/lib/question-reads.ts` and `useQuestionMarks`.
       ios:
-        status: gap
-        note: Posts session `/seen` on view but does not read or update the `question-reads` API.
+        status: shipped
+        note: Chat loads Hub marks on a foreground opening and reports completed answers through the paired Hub client when sufficiently visible or selected in question navigation. Session `/seen` remains independent, and HTTP 404 or 405 keeps receipts local.
       android:
         status: gap
         note: Posts session and to-do `/seen` endpoints but does not integrate per-question `question-reads` sync.
@@ -206,13 +206,17 @@ items:
         note: "`QuestionReads.ts`, `ClientModel.ets`, and `Conversation.ets` read and advance per-question read state through the server `question-reads` API alongside session `/seen`."
     exit_bar: Viewing a question on iOS, Android, or Harmony updates `question-reads` on the hub and clears the matching unread marker on Web (and the reverse) across reconnects.
     evidence:
-      issues: [18592]
+      issues: [18592, 23394]
       paths:
         - server/internal/assistant/question_reads.go
         - server/internal/assistantwire/question_reads.go
         - web/src/lib/question-reads.ts
         - web/src/views/chat/useQuestionMarks.ts
-        - apple/Persona/App/AppModel.swift
+        - apple/Persona/App/HubLinks.swift
+        - apple/Persona/Views/Chat/ChatQuestionReads.swift
+        - apple/Persona/Views/Chat/ChatView.swift
+        - apple/PersonaTests/ChatQuestionReadsTests.swift
+        - apple/PersonaTests/ChatQuestionReadLayoutTests.swift
         - android/core/contracts/src/main/kotlin/persona/core/contracts/api/TasksApi.kt
         - harmony/entry/src/main/ets/core/QuestionReads.ts
         - harmony/entry/src/main/ets/models/ClientModel.ets

@@ -40,7 +40,12 @@ final class AppModel {
     var hubSignOut: HubSignOutScope?
     /// One per group, in the registry's order; the demo's alone in Demo Mode.
     private(set) var links: [HubLink] = [] {
-        didSet { syncHerdrTabNameGroups() }
+        didSet {
+            #if os(iOS)
+            for gone in oldValue where !links.contains(where: { $0 === gone }) { gone.updateQuestionReadPairings([]) }
+            #endif
+            syncHerdrTabNameGroups()
+        }
     }
     /// Hub groups whose `use_herdr_tab_name` setting is enabled (#13899). Only mutates when the set changes,
     /// so ordinary session pushes and heartbeats never redraw views that read it.
@@ -1143,12 +1148,17 @@ final class AppModel {
         var out: [HubLink] = []
         for g in wanted {
             guard let primary = registry.primary(g) else { continue }
+            let link: HubLink
             if let had = links.first(where: { $0.group == g && !$0.isDemo }) {
                 had.fallback = primary.config
-                out.append(had)
+                link = had
             } else {
-                out.append(makeLink(g, primary.config))
+                link = makeLink(g, primary.config)
             }
+            #if os(iOS)
+            link.updateQuestionReadPairings(registry.members(g))
+            #endif
+            out.append(link)
         }
         for gone in links where !out.contains(where: { $0 === gone }) { gone.live.disconnect() }
         links = out

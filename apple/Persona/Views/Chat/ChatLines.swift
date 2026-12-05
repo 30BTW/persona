@@ -441,6 +441,9 @@ struct ChatLines {
                     // Photos sent with the message (Claude inlines a pasted image path as an image block) sit above
                     // its text, as they did while it was being sent — not in the agent's work.
                     let photos = Self.photos(seg.rows)
+                    #if os(iOS)
+                    let inputLine = firstLine + (seg.user != nil && !photos.isEmpty ? 1 : 0)
+                    #endif
                     if !photos.isEmpty {
                         var line = ChatLine.userImages(id: "img-" + photos[0].id, items: photos)
                         // A photo with no text is an input of its own; photos beside text stay before its divider.
@@ -491,6 +494,14 @@ struct ChatLines {
                     out += Self.toolViews("tv-" + anchor, items)
                     if let tail {
                         out.append(.row(seg.rows[tail]))
+                        #if os(iOS)
+                        if idleCompaction, case .assistant(let answer) = seg.rows[tail],
+                           let input = seg.user?.userInput ?? photos.first,
+                           let receipt = ChatQuestionReadTarget(inputID: input.id, answeredAt: answer.ts) {
+                            out[inputLine].questionRead = receipt
+                            out[out.count - 1].questionRead = receipt
+                        }
+                        #endif
                         if includeTurnChanges, !live, idleCompaction,
                            seg.user != nil || seg.rows.first?.userInput != nil,
                            !(k == segments.count - 1 && !t.trailing.isEmpty),
@@ -576,11 +587,24 @@ struct ChatLines {
     static func foldAPIErrors(_ lines: [ChatLine]) -> [ChatLine] {
         var out: [ChatLine] = []
         out.reserveCapacity(lines.count)
+        #if os(iOS)
+        var receiptInput: Int?
+        #endif
         for line in lines {
             guard case .row(let r) = line.content, let item = r.errorCandidate, let info = APIErrorInfo.parse(item.text) else {
+                #if os(iOS)
+                if line.questionRead != nil, line.questionReadPart == nil { receiptInput = out.count }
+                #endif
                 out.append(line)
                 continue
             }
+            #if os(iOS)
+            // A model error replaces the answer. Its input is no longer an eligible jump target.
+            if let receipt = line.questionRead, let receiptInput, out.indices.contains(receiptInput),
+               out[receiptInput].questionRead == receipt {
+                out[receiptInput].questionRead = nil
+            }
+            #endif
             if let last = out.lastIndex(where: { if case .apiError = $0.content { true } else { false } }),
                case .apiError(let first, let prev, let n) = out[last].content, prev.signature == info.signature,
                out[(last + 1)...].allSatisfy(isRetry) {
