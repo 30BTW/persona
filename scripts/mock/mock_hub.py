@@ -857,15 +857,15 @@ def usage_projects():
         projects.sort(key=lambda x: -mock_tokens_total(x["tokens"]))
         ranges.append({"days": n, "total": total, "projects": projects, "not_split": not_split})
     out = {"zone": time.strftime("%Z") or "UTC", "ranges": ranges, "stored": True}
-    if MOCK_USAGE_MODELS != "none":
+    if USAGE_MODELS:
         usage_models(out, days)
     return out
 
 
 # Token usage by model (#23284): the same days split into made-up models, the work moving from one model to another
 # over the week; the week's five largest named models have a slot (1-5), the rest and "" are Other (0).
-# MOCK_USAGE_MODELS=none: a hub before them (By project alone).
-MOCK_USAGE_MODELS = os.environ.get("MOCK_USAGE_MODELS", "")
+# usage_models_mock.py turns this off for a hub before them (By project alone).
+USAGE_MODELS = True
 MOCK_MODELS = [  # key, share of a day at the week's start, at its end
     ("claude-opus-5-5", 0.62, 0.36),
     ("gpt-5.5-codex", 0.14, 0.44),
@@ -10462,26 +10462,9 @@ INTERACTION_HISTORY = [  # GET /api/v1/interactions/history: requests already an
      "cwd": "/Users/me/code/blog", "kind": "permission", "created_at": ago(hours=6), "tool_name": "Bash",
      "tool_input": {"command": "npm run build", "description": "构建站点"}, "resolution": "allow", "resolved_at": ago(hours=6)},
 ]
-# MOCK_ANSWERED_VIA=1 (#22663): answered cards in the history's record shape, each saying where it was answered (a device,
-# a chat channel, an extension, no device), for the web's Notifications card history.
-ANSWERED_VIA_HISTORY = [
-    {"interaction": {"id": "ix_via_web", "machine_id": "studio", "session_id": BLOG, "kind": "permission", "created_at": ago(minutes=40),
-                     "tool_name": "Bash", "tool_input": {"command": "ol POST /calendar/events '{\"summary\":\"周会\"}'"}},
-     "status": "resolved", "resolved_at": ago(minutes=39), "resolution": {"allow": True}, "ended_by": "device",
-     "answered_via": {"kind": "device", "device_id": "dev_web", "device": "工作电脑上的浏览器", "platform": "web", "role": "full", "owner": True}},
-    {"interaction": {"id": "ix_via_watch", "machine_id": "studio", "session_id": BLOG, "kind": "permission", "created_at": ago(minutes=55),
-                     "tool_name": "Bash", "tool_input": {"command": "ol POST /conversations/oc_example/messages '{\"text\":\"今晚发版\"}'"}},
-     "status": "resolved", "resolved_at": ago(minutes=54), "resolution": {"allow": False}, "ended_by": "device",
-     "answered_via": {"kind": "device", "device_id": "dev_watch", "device": "Apple Watch", "platform": "watchos", "role": "answer", "owner": True}},
-    {"interaction": {"id": "ix_via_lark", "machine_id": "studio", "session_id": BLOG, "kind": "permission", "created_at": ago(hours=2),
-                     "tool_name": "Bash", "tool_input": {"command": "ol PATCH /todos/example '{\"done\":true}'"}},
-     "status": "resolved", "resolved_at": ago(hours=2), "resolution": {"allow": True},
-     "answered_via": {"kind": "channel", "channel": "lark"}},
-    {"interaction": {"id": "ix_via_ext", "machine_id": "studio", "session_id": BLOG, "kind": "permission", "created_at": ago(hours=3),
-                     "tool_name": "Bash", "tool_input": {"command": "npm run deploy"}},
-     "status": "resolved", "resolved_at": ago(hours=3), "resolution": {"allow": False}, "ended_by": "extension",
-     "answered_via": {"kind": "extension", "extension": "example-reviewer", "role": "extension"}},
-] if os.environ.get("MOCK_ANSWERED_VIA") == "1" else []
+# Answered cards saying where each was answered (#22663): answered_via_mock.py fills this for MOCK_ANSWERED_VIA=1;
+# GET /api/v1/interactions/history appends it.
+ANSWERED_VIA_HISTORY = []
 INTERACTIONS = [
     {"id": "ix_tests", "machine_id": "macbook", "session_id": TESTS, "session_title": "补齐网络层的单元测试",
      "cwd": "/Users/me/code/weather", "kind": "question", "created_at": ago(minutes=2), "expires_at": later(minutes=28),
