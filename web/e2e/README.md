@@ -12,6 +12,33 @@ Two kinds of check live here:
 
 The sections below are the scripts' own notes.
 
+## Before and after, in one command (#23922)
+
+A reviewer asks what a change looks like, not only that it passes. `capture/` builds both sides of a change and shoots
+the same moments on each:
+
+```sh
+MOCK_NOTIFICATIONS=1 web/e2e/capture/before-after.sh <before worktree> <after worktree> web/e2e/<script>.mjs <out directory>
+```
+
+It builds each worktree's web (`--skip-build` as a fifth argument reuses the last builds), starts the mock hub and a
+preview of each build on free ports it owns, runs the script against each side, and prints both builds' first-screen
+weight next to the shots. The script is called as `node <script> <origin> <out directory> before|after`, so one script
+draws both sides and the names say which is which. `MOCK_*` and `PERSONA_*` switches pass through to the mock hub.
+
+`capture/browser.mjs` is what a script imports: `shoot()` takes one screenshot in its own browser with three tries,
+`open()` gives a page already signed in to the mock hub in a theme and a language, `crop()` cuts to one element, and
+`outDir()` makes the directory. Two habits of a Mac with no display session live in there, so nobody rediscovers them:
+a context over about 1200×1000 device pixels takes the browser down (shots are at `deviceScaleFactor: 1`), and the
+second context of a run dies, which is why each shot gets its own browser. `PERSONA_SHOTS_CHROMIUM` overrides the
+executable; without it Playwright's own is used, and when that build is not downloaded (playwright-core moved on
+without `npx playwright install`) the newest Chromium in the same cache is, with a line saying which.
+
+Builds go under `TMPDIR` (`PERSONA_SHOTS_WORK` moves them) and the shots where you say. Neither belongs in the
+repository: review evidence goes in the pull request (`CLAUDE.md`, "Screenshots go in the PR, never in the repository").
+
+`inbox-history-keys.mjs` is the first script written this way, and its section below says what it shows.
+
 ## Paseo workspace pins
 
 ```sh
@@ -709,3 +736,13 @@ phone widths, light and dark, and standard and large text. Save the output outsi
 ```sh
 node web/e2e/extension-web-bundle.mjs http://127.0.0.1:5173 /tmp/persona-web-bundle chromium
 ```
+
+## The Inbox History list under the keyboard (#23907)
+
+```sh
+MOCK_NOTIFICATIONS=1 MOCK_ANSWERED_VIA=1 web/e2e/capture/before-after.sh <before worktree> <after worktree> web/e2e/inbox-history-keys.mjs <out directory>
+```
+
+Three moments on each side, from the first row with the hands on the keyboard: ↓ ↓ (the row that takes focus), Enter
+(the record's details), Esc (the details closed and the focus back on the row). Before the change the arrows move
+nothing and Esc leaves the panel open, which is what the pair of each shot shows.
