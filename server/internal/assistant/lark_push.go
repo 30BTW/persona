@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/feishutier"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -17,15 +18,12 @@ func (s *Service) feishuPush(machine, session, title, body string) {
 	defer cancel()
 	_ = s.feishuPushKeyed(ctx, machine, session, title, body, "")
 }
-
 func (s *Service) feishuPushKeyed(ctx context.Context, machine, session, title, body, key string) error {
 	return s.feishuPushTold(ctx, machine, session, title, body, key, nil)
 }
-
 func (s *Service) feishuPushTold(ctx context.Context, machine, session, title, body, key string, r *copyReport) error {
 	return s.feishuPushToldFor(ctx, "", machine, session, title, body, key, r)
 }
-
 func (s *Service) feishuPushToldFor(ctx context.Context, notifID, machine, session, title, body, key string, r *copyReport) error {
 	if s.larkAbsent() {
 		r.skipped(channel.Feishu)
@@ -34,10 +32,7 @@ func (s *Service) feishuPushToldFor(ctx context.Context, notifID, machine, sessi
 	started := false
 	to := assistantwire.SessionRef{MachineID: machine, SessionID: session}
 	receipt := assistantwire.LarkPushCopy{
-		Started: func() {
-			started = true
-			r.going(pushCopy{channel: channel.Feishu})
-		},
+		Started: func() { started = true; r.going(pushCopy{channel: channel.Feishu}) },
 		Delivered: func() {
 			s.markPushed(channel.Feishu, machine, session)
 			s.markNotificationFeishuCopied(notifID)
@@ -53,8 +48,7 @@ func (s *Service) feishuPushToldFor(ctx context.Context, notifID, machine, sessi
 	return err
 }
 
-// larkReminder binds one claimed occurrence to Core's privacy policy and validity check. Once it
-// uses a generic notice, the same notice is kept for the remaining attempts.
+// larkReminder binds one claimed occurrence to Core's privacy policy and validity check; a generic notice stays for retries.
 func (s *Service) larkReminder(ctx context.Context, to assistantwire.SessionRef, todo Todo, title, body string, private, known bool, space string) assistantwire.LarkReminder {
 	var noticeTitle, noticeBody string
 	if !private && !known {
@@ -89,12 +83,10 @@ func (s *Service) larkReminder(ctx context.Context, to assistantwire.SessionRef,
 	return reminder
 }
 
-// feishuMirror selects a turn the Lark module may mirror. Core owns the conversation and privacy rules,
-// the live push ledger, the transcript and the claim that keeps a briefing to one card set.
+// feishuMirror selects a turn the Lark module may mirror; Core owns privacy, the push ledger and the briefing claim.
 func (s *Service) feishuMirror(ctx context.Context, machine, session string) {
 	s.feishuMirrorChecked(ctx, machine, session, false)
 }
-
 func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session string, quietCleared bool) {
 	if s.justMeNow(machine, session) {
 		return
@@ -149,9 +141,17 @@ func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session stri
 		}
 	}
 	to := s.larkMirror(machine, session, label, main, answer, turn, delivery)
-	layer.Mirror(ctx, to, lang, assistantwire.LarkMirrorTurn{
-		Asked: asked, Question: clip(oneLine(stripContext(asked)), 80), Answer: answer, Turn: turn,
-	})
+	mt := assistantwire.LarkMirrorTurn{Asked: asked, Question: clip(oneLine(stripContext(asked)), 80), Answer: answer, Turn: turn}
+	// Feishu-PR1: routine task results coalesce; decisions/errors and the kill switch stay on Mirror.
+	if !main && !isFeishuThreadDelivery(delivery) && s.taskDigestTier(ctx, sess, answer).Coalesce() {
+		layer.TaskDigestMirror(ctx, to, mt)
+		return
+	}
+	layer.Mirror(ctx, to, lang, mt)
+}
+func (s *Service) taskDigestTier(ctx context.Context, sess proto.Session, answer string) feishutier.Decision {
+	failed, blocked := doneAlertState(sess)
+	return feishutier.Classify(feishutier.WithEnabled(feishutier.Enabled(ctx, s.store())), feishutier.WithFailed(failed || cutOff(answer)), feishutier.WithBlocked(blocked), feishutier.WithAwaitingReply(sess.AwaitsReply), feishutier.WithAsk(sess.AwaitsReply))
 }
 
 // larkMirror carries the latest-turn and push-ledger checks into a retry without exposing either ledger to the module.

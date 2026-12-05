@@ -120,6 +120,10 @@ type Push interface {
 	AgentDone(to assistantwire.SessionRef, view func(context.Context) (assistantwire.LarkAgentDone, bool))
 	Mirror(ctx context.Context, to assistantwire.LarkMirror, lang i18n.Lang, turn assistantwire.LarkMirrorTurn)
 	MirrorPost(ctx context.Context, to assistantwire.LarkMirror, lang i18n.Lang, cards []*botcard.Card, fallbacks []string, key string, sent func())
+	// TaskDigestMirror coalesces a routine scheduled-task result turn (the feishutier Digest route,
+	// kill switch already honored by Core) into the per-conversation 30-minute digest window. The
+	// immediate routes and the kill-switch-off path keep calling Mirror.
+	TaskDigestMirror(ctx context.Context, to assistantwire.LarkMirror, turn assistantwire.LarkMirrorTurn)
 }
 
 // Asks is the interaction port: what the core tells the chat of what Persona and the agents ask (a question, a
@@ -513,6 +517,8 @@ func (None) AgentDone(assistantwire.SessionRef, func(context.Context) (assistant
 func (None) Mirror(context.Context, assistantwire.LarkMirror, i18n.Lang, assistantwire.LarkMirrorTurn) {
 }
 func (None) MirrorPost(context.Context, assistantwire.LarkMirror, i18n.Lang, []*botcard.Card, []string, string, func()) {
+}
+func (None) TaskDigestMirror(context.Context, assistantwire.LarkMirror, assistantwire.LarkMirrorTurn) {
 }
 
 // No board without a channel: nothing is edited, no card carries the workbench button, no companion takes a notice.

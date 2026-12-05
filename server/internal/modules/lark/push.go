@@ -359,7 +359,7 @@ func (l *Layer) AgentDone(to assistantwire.SessionRef, view func(context.Context
 		if !f.AgentDone {
 			return
 		}
-		l.digestAgentDone(ctx, s, to, v)
+		l.digestAgentDone(ctx, to, v)
 		return
 	}
 	card, fallback := agentDoneCard(s.botLang(ctx), v, s.openButton(ctx, to.MachineID, to.SessionID))

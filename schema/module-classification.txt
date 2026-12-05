@@ -107,6 +107,7 @@ go server/internal/assistant/externalbinding/externalbindingadapt core
 go server/internal/assistant/externalsourcestore core
 go server/internal/assistant/exttools core
 go server/internal/assistant/feedwindow core
+go server/internal/assistant/feishutier core
 go server/internal/assistant/fleetcount core
 go server/internal/assistant/fleetcount/fleetcountadapt core
 go server/internal/assistant/fleetcount/fleetcounttest core
