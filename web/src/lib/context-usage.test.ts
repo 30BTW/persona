@@ -62,6 +62,8 @@ describe("rowDetail", () => {
     expect(rowDetail(s, now).map((p) => p.text)).toEqual(["上下文 39%", "Opus 5.5", "5分钟前", "weather"]);
     expect(rowDetail(s, now)[0]).toMatchObject({ text: "上下文 39%", warn: false, title: "上下文已用 39%，剩余 61%" });
     expect(rowDetail(base, now).map((p) => p.text)).toEqual(["weather"]);
+    // a row whose end already says when it moved (#23321)
+    expect(rowDetail(s, now, { age: false }).map((p) => p.text)).toEqual(["上下文 39%", "Opus 5.5", "weather"]);
   });
   it("marks a nearly full window", () => {
     const s = { ...base, context_tokens: 190000, context_window: 200000 };

@@ -6,7 +6,7 @@ import { awaitsReply, justFinished, sessionSource, sourceName } from "../lib/age
 import { addSection, arrangeSessions, assignSection, GROUP_LABEL, isDefaultView, providerLabel, refreshAgentSessions, removeSection, resetView, setView, SHOW_LABEL, SORT_LABEL, toggleProvider, togglePin, totalUnread, updateAgentPrefs, useAgentList, useAgentPrefs, viewOf, type AgentPrefs, type AgentSession, type GroupBy, type ShowMode, type SortBy } from "../lib/agents";
 import { stateCount, stateName } from "../lib/state-labels";
 import { useAgentRowStyle } from "../lib/agents-display";
-import { activityOf, backgroundWaiting, baseName, externalLink, sessionDisplayTab, sessionTitle, sessionTitleDetail, shortTime, stateOf, tabLabel } from "../lib/format";
+import { activityOf, backgroundWaiting, baseName, externalLink, sessionDisplayTab, sessionTitle, sessionTitleDetail, stateOf, tabLabel } from "../lib/format";
 import { useHerdrTabName } from "../lib/agents-display";
 import { firstAndCurrent } from "../lib/persona-nav";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../lib/mesh";
@@ -23,6 +23,7 @@ import type { AgentState, Session } from "../lib/types";
 import { cx, EASE, Menu, sidebarFoldMotion, useMenu, useNow, type MenuItem } from "../ui/atoms";
 import { askConfirm } from "../ui/confirm";
 import { StatusMark } from "../ui/StatusMark";
+import { When } from "../ui/When";
 import { runningWorkflows, workflowLine, workflowShortLine } from "../lib/workflows";
 import { ultracodeMarkShown } from "../lib/ultracode";
 import { Rolling } from "../ui/Rolling";
@@ -554,8 +555,11 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   // Settings › Appearance › show details on agent rows (#2430): a second line under an agent's title — folder · model · context · age
   const details = useAgentDetails();
   const withDetail = details && showState && !s.assistant;
+  // The row ends in when it last moved (<When>, which keeps its own clock) unless something waits on you there; the
+  // detail line then leaves its age out rather than say the same thing twice.
+  const endsInTime = showState && !s.assistant && pendingCount === 0 && !awaiting && !!s.updated_at;
   // The clock only updates rows with time-sensitive inline details or active work.
-  const showsAge = withDetail && !!s.updated_at;
+  const showsAge = withDetail && !!s.updated_at && !endsInTime;
   const now = useNow(60_000, showsAge || runningWorkflows(s).length > 0 || s.turn_error_kind === "usage_limit" || Boolean(s.background_stalled_since));
   // background commands that look stuck (#13744): it is still Working, the row says they are quiet
   const stall = showState && !s.assistant ? backgroundStall(s, now) : null;
@@ -564,7 +568,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   const undelivered = delivery.expired.length
     ? { expired: true, text: t("sidebar.undelivered_expired", { count: delivery.expired.length }) }
     : delivery.waiting ? { expired: false, text: t("sidebar.undelivered_waiting", { count: delivery.waiting }) } : null;
-  const detail = withDetail ? rowDetail(s, now) : [];
+  const detail = withDetail ? rowDetail(s, now, { age: !endsInTime }) : [];
   const workflow = showState && !s.assistant && st !== "offline" ? workflowShortLine(s) : "";
   const workflowTitle = workflow ? workflowLine(s, now) : "";
   // its own task list (#5302): 3/5 · the step in progress
@@ -847,18 +851,19 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       {/* the row's ⋯ takes the end on hover: what is there steps aside instead of showing half under it */}
       {tail && <span className={cx(hintFull ? "min-w-0 shrink-[20] truncate tabular-nums" : "max-w-[72px] min-w-6 shrink-[20] truncate", "text-[11px] text-ink-3", hintAside)}>{tail}</span>}
       {/* the row's end says one thing (S-D4): what waits on you when something does (a count, or Awaiting reply, its mark the
-          same green), else when it last moved (as the phone's list does);
+          same green), else when it last moved, by the one time rule (<When>, DESIGN_SYSTEM.md "5.8 Times": "Just now",
+          minutes, hours within today, the date before it; the exact time on hover), as the phone's list does;
           a Lark group or desktop app keeps its mark, which opens where it came from, while a terminal (most rows) needs none */}
       {source && source !== "terminal" && pendingCount === 0 && <SourceTag s={s} className={aside} />}
       {thin && awaiting && pendingCount === 0 && <span className={cx("shrink-0 whitespace-nowrap text-submeta font-medium text-green", aside)}>{stateName("awaits_reply")}</span>}
-      {showState && !s.assistant && pendingCount === 0 && !(thin && awaiting) && s.updated_at && <time dateTime={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3 tabular-nums", aside)}>{shortTime(s.updated_at)}</time>}
+      {endsInTime && <When at={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3", aside)} />}
       {!chatRow && result ? (
         <span className={cx("inline-flex shrink-0 items-center gap-1", aside)}>
           <UnseenResultMark small />
           {pendingBadge}
         </span>
       ) : pendingBadge}
-      {chatRow && !tail && s.updated_at && <time dateTime={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3 tabular-nums", aside)}>{shortTime(s.updated_at)}</time>}
+      {chatRow && !tail && s.updated_at && <When at={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3", aside)} />}
     </RowTag>
   );
   // 常驻 rows keep their counts on hover (#6214): the ⋯ lives in a reserved end slot that fades in instead of an
