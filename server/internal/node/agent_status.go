@@ -155,7 +155,7 @@ const claudeBlockedStaleGrace = 10 * time.Second
 const claudeFreshWorking = 45 * time.Second
 
 // claudeTranscriptWorkingOverBlocked heals a stale host status only while the transcript advances without a request.
-func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id, pane, path string, m quickMeta, blockedSince, now time.Time) bool {
+func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id string, a host.Agent, path string, m quickMeta, blockedSince, now time.Time) bool {
 	if blockedSince.IsZero() || !m.turnOpen || m.turnClosed {
 		return false
 	}
@@ -169,11 +169,11 @@ func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id, pane,
 	if n.activeAsks.active(id) || n.ccPlugins.hasActivePermission(id) || n.allowDialog(id) != "" {
 		return false
 	}
-	if pane != "" && n.hosts != nil {
+	if a.PaneID != "" && n.hosts != nil {
 		rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		text, err := n.dialogScreen(rctx, pane)
-		if err != nil || screen.ParseDialog(text) != nil || screen.Choosing(text) || n.dialogOn(id, pane) != "" {
+		text, err := n.dialogScreen(rctx, a.PaneID)
+		if err != nil || screen.ParseDialog(text) != nil || screen.Choosing(text) || n.claudeDialogOn(id, a, true) != "" {
 			return false
 		}
 	}

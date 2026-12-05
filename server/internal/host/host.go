@@ -388,7 +388,9 @@ type Agent struct {
 	// Name is the agent's name in the host (NameAgent).
 	Name string
 	// AgentStatus is the host's state for the agent (proto.Status*), "" when it has none.
-	AgentStatus    string
+	AgentStatus string
+	// OSC7501 is the host's copy of the program's immutable status report, nil when absent.
+	OSC7501        *OSC7501Status
 	Cwd            string
 	ForegroundCwd  string
 	ForegroundPID  int
@@ -432,6 +434,38 @@ type Agent struct {
 	// LastTextAt is when the host recorded LastText, zero when it does not say.
 	LastTextAt time.Time
 }
+
+// OSC7501Status is a program's report relayed by a terminal host.
+type OSC7501Status struct {
+	App     string
+	State   OSC7501State
+	Kind    OSC7501Kind
+	Message string
+	// Authoritative means the host can attribute a usable state to the foreground agent.
+	Authoritative bool
+}
+
+// OSC7501State is a state in the Program Status Protocol.
+type OSC7501State string
+
+const (
+	OSC7501Unknown OSC7501State = ""
+	OSC7501Idle    OSC7501State = "idle"
+	OSC7501Working OSC7501State = "working"
+	OSC7501Done    OSC7501State = "done"
+	OSC7501Blocked OSC7501State = "blocked"
+	OSC7501Error   OSC7501State = "error"
+)
+
+// OSC7501Kind is the reason a program reports that it is blocked.
+type OSC7501Kind string
+
+const (
+	OSC7501KindUnknown OSC7501Kind = ""
+	OSC7501Permission  OSC7501Kind = "permission"
+	OSC7501Question    OSC7501Kind = "question"
+	OSC7501Auth        OSC7501Kind = "auth"
+)
 
 // SessionID is the session id the host reported, "" when none. A reported file names its session: pi's are
 // <time>_<session id>.jsonl, so the id is what follows the last "_" of the file's name (the whole name without one).

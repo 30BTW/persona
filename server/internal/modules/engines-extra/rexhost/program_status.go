@@ -49,10 +49,18 @@ func (h *Host) applyProgramStatus(ctx context.Context, sessionID, blockID string
 	if agent == "" {
 		return
 	}
-	a.Agent, a.AgentStatus = agent, rexProgramState(selected.State())
+	state, status := rexProgramState(selected.State())
+	kind := host.OSC7501Kind(selected.Kind().String())
+	message := rexStatusMessage(selected.Message())
+	a.Agent, a.AgentStatus = agent, status
 	a.ForegroundPID = fg.Pid()
+	a.OSC7501 = &host.OSC7501Status{
+		App: selected.App(), State: state, Kind: kind, Message: message,
+		Authoritative: (agent == "claude" || agent == "codex") && status != proto.StatusUnknown &&
+			(state == host.OSC7501Blocked || kind == host.OSC7501KindUnknown),
+	}
 	if selected.State().Blocked() {
-		a.Attention = rexStatusMessage(selected.Message())
+		a.Attention = message
 		if a.Attention == "" {
 			a.Attention = selected.Kind().String()
 		}
@@ -86,18 +94,20 @@ func rexReportedAgent(app, foreground string) string {
 	return ""
 }
 
-func rexProgramState(state rexcli.ProgramState) string {
+func rexProgramState(state rexcli.ProgramState) (host.OSC7501State, string) {
 	switch {
 	case state.Idle():
-		return proto.StatusIdle
+		return host.OSC7501Idle, proto.StatusIdle
 	case state.Working():
-		return proto.StatusWorking
+		return host.OSC7501Working, proto.StatusWorking
 	case state.Blocked():
-		return proto.StatusBlocked
+		return host.OSC7501Blocked, proto.StatusBlocked
 	case state.Done():
-		return proto.StatusDone
+		return host.OSC7501Done, proto.StatusDone
+	case state.Failed():
+		return host.OSC7501Error, proto.StatusUnknown
 	default:
-		return proto.StatusUnknown // An error report says nothing about whether the program is still busy.
+		return host.OSC7501Unknown, proto.StatusUnknown
 	}
 }
 

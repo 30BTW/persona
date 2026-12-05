@@ -517,9 +517,10 @@ unexpectedly.
 - **Agents**: Each refresh reads `block call process` (up to four blocks in parallel). With a live non-shell foreground
   outside nested classic `herdr`, `block call program_status` supplies [OSC 7501 program reports](https://www.superlogical.com/rex/docs/build/program-status).
   A report must match the foreground's PID and process name. Rex can retain a finished program's report at the shell
-  prompt. A blocked child record for the same Agent can take priority over its root record. When no usable record is
-  available, Persona identifies the Agent from the foreground and uses the same Claude Code session file, transcript,
-  hook and screen checks as Tern.
+  prompt. A blocked child record for the same Agent can take priority over its root record. The node keeps the
+  selected record's kind and uses a matched Claude Code or Codex report to decide when to read the screen for a
+  dialog. When no usable record is available, Persona identifies the Agent from the foreground and uses the same
+  Claude Code session file, transcript, hook and screen checks as Tern.
 - **Changes**: `rex --autostart=false events --all --json` streams server, session and block events (block events
   come only with `--all`). Every `rex` command is a client of its own, so the `client_*` server events and the
   `client_connected` / `client_disconnected` session events the node's own calls raise are ignored, or each refresh

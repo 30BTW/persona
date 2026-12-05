@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -15,14 +16,19 @@ import (
 // (#2553). So the node looks at a resting Claude's screen now and then (paneDialogEvery, in the background: the list
 // never waits for a read) and lists one with a dialog at the bottom as blocked, the dialog's first line its reason.
 
-// paneDialogEvery is how often a resting Claude's screen is read for a dialog. Tests shorten it.
+// paneDialogEvery is the normal interval between dialog reads. Tests shorten it.
 var paneDialogEvery = 5 * time.Second
+
+// oscRestingDialogEvery catches terminal-only dialogs and rewinds that Claude has no OSC 7501 report for.
+const oscRestingDialogEvery = 30 * time.Second
 
 type paneDialog struct {
 	at      time.Time // when the last read was started
 	head    string    // the dialog's first line on the last read, "" when none
 	reading bool
 	session string // the session in the pane, for terminalrewind.go
+	report  host.OSC7501Status
+	pid     int
 	// rewindLooked: what the last look for a rewind in the terminal was made on (terminalrewind.go): the same is not
 	// looked at again.
 	rewindLooked string
@@ -38,20 +44,58 @@ type paneDialogs struct {
 // read comes once the pane has rested paneDialogEvery (a turn that just ended is not read at once), then each read
 // older than that starts a new one in the background; a change it finds pushes the list again.
 func (n *Node) dialogOn(id, pane string) string {
+	return n.pollDialog(id, pane, 0, host.OSC7501Status{}, true)
+}
+
+// claudeDialogOn reads promptly when a foreground Claude reports blocked. Resting panes without a usable report
+// keep their normal interval. Resting reporters still get an occasional read for dialogs that emit no status.
+func (n *Node) claudeDialogOn(id string, a host.Agent, resting bool) string {
+	if a.OSC7501 != nil && a.OSC7501.Authoritative {
+		return n.pollDialog(id, a.PaneID, a.ForegroundPID, *a.OSC7501, resting)
+	}
+	return n.pollDialog(id, a.PaneID, 0, host.OSC7501Status{}, resting)
+}
+
+// codexDialogDue uses the program's state for screen cards, with the legacy host status as fallback.
+// Rollout and app-server questions do not depend on the screen.
+func codexDialogDue(a host.Agent) bool {
+	if a.OSC7501 != nil && a.OSC7501.Authoritative {
+		return a.OSC7501.State == host.OSC7501Blocked
+	}
+	return a.AgentStatus == proto.StatusBlocked
+}
+
+func (n *Node) pollDialog(id, pane string, pid int, report host.OSC7501Status, resting bool) string {
 	d := &n.dialogs
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	blocked := report.State == host.OSC7501Blocked
+	if report.State == host.OSC7501Working || !resting && !blocked {
+		delete(d.m, pane)
+		return ""
+	}
 	if d.m == nil {
 		d.m = map[string]*paneDialog{}
 	}
+	now := time.Now()
 	p := d.m[pane]
-	if p == nil {
-		p = &paneDialog{at: time.Now()}
+	if p == nil || p.session != "" && p.session != id || p.pid != pid ||
+		p.report.State != report.State || p.report.Kind != report.Kind {
+		p = &paneDialog{at: now, session: id, report: report, pid: pid}
+		if blocked {
+			p.at = time.Time{} // the report can arrive before the choices are drawn, so retry on the regular cadence
+		}
 		d.m[pane] = p
 	}
-	p.session = id
-	if !p.reading && time.Since(p.at) >= paneDialogEvery {
-		p.reading, p.at = true, time.Now()
+	if p.session == "" {
+		p.session = id
+	}
+	every := paneDialogEvery
+	if report.Authoritative && !blocked && p.head == "" {
+		every = oscRestingDialogEvery
+	}
+	if !p.reading && now.Sub(p.at) >= every {
+		p.reading, p.at = true, now
 		go n.readDialog(pane, p)
 	}
 	return p.head
@@ -63,20 +107,34 @@ func (n *Node) readDialog(pane string, p *paneDialog) {
 	cancel()
 	head := ""
 	if err == nil {
-		head = screen.DialogHead(text)
+		if p.report.State == host.OSC7501Blocked &&
+			(p.report.Kind == host.OSC7501Permission || p.report.Kind == host.OSC7501Question) {
+			if dialog := screen.ParseDialog(text); dialog != nil && len(dialog.Options) > 0 {
+				head = dialog.Question
+			}
+		}
+		if head == "" {
+			head = screen.DialogHead(text)
+		}
 	}
-	if err == nil && head == "" {
+	if err == nil && head == "" && p.report.State != host.OSC7501Blocked {
 		n.dialogs.mu.Lock()
-		id := p.session
+		current := n.dialogs.m[pane] == p
 		n.dialogs.mu.Unlock()
-		n.seeTerminalRewind(id, pane, text, p) // a rewind done in the terminal leaves its prompt in the box
+		if current {
+			n.seeTerminalRewind(p.session, pane, text, p) // a rewind done in the terminal leaves its prompt in the box
+		}
 	}
 	n.dialogs.mu.Lock()
+	p.reading = false
+	if n.dialogs.m[pane] != p {
+		n.dialogs.mu.Unlock()
+		return // the report or occupant changed while the read was in flight
+	}
 	changed := err == nil && head != p.head
 	if err == nil {
 		p.head = head
 	}
-	p.reading = false
 	n.dialogs.mu.Unlock()
 	if changed && n.events != nil {
 		n.events.poke(true) // a list rebuild carries it to the hub
@@ -95,7 +153,7 @@ func (n *Node) forgetDialog(pane string) {
 func (n *Node) forgetDialogs(live map[string]bool) {
 	n.dialogs.mu.Lock()
 	for pane, p := range n.dialogs.m {
-		if !live[pane] && !p.reading {
+		if !live[pane] && (!p.reading || p.report.Authoritative) {
 			delete(n.dialogs.m, pane)
 		}
 	}

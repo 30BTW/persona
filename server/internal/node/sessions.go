@@ -105,7 +105,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	size := int(n.listRows.Load())
 	out := make([]proto.Session, 0, size+4) // room for a few new sessions; more regrow it once
 	seen := make(map[string]bool, size)
-	livePanes := map[string]bool{} // the resting Claudes' panes, whose screens are read for a dialog
+	livePanes := map[string]bool{} // panes whose screens are read for a dialog
 	liveBusyAgy := map[string]bool{}
 	now := time.Now()
 	paneDeadline := now.Add(n.codexHomeListBudget())
@@ -229,9 +229,11 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		if why := n.lostFirstPrompt(id, s.Status); why != "" { // its first message did not go in (firstprompt.go)
 			s.Status, s.AttentionReason = proto.StatusBlocked, why
 		}
-		if resting && !onList[id] && !n.isDriving(id) {
+		oscBlocked := a.Agent == "claude" && a.OSC7501 != nil && a.OSC7501.Authoritative &&
+			a.OSC7501.State == host.OSC7501Blocked
+		if (resting || oscBlocked) && !onList[id] && !n.isDriving(id) {
 			livePanes[a.PaneID] = true
-			if head := n.dialogOn(id, a.PaneID); head != "" { // a dialog holds its terminal (dialogstatus.go)
+			if head := n.claudeDialogOn(id, a, resting); head != "" {
 				s.Status, s.AttentionReason = proto.StatusBlocked, head
 			}
 		}
@@ -325,7 +327,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			s.AttentionReason = ""
 		}
 		if a.Agent == "claude" && host.ParsePane(a.PaneID).Kind != host.Botmux && s.Status == proto.StatusBlocked &&
-			n.claudeTranscriptWorkingOverBlocked(ctx, id, a.PaneID, rolloutPath, rollout, blockedSince, now) {
+			n.claudeTranscriptWorkingOverBlocked(ctx, id, a, rolloutPath, rollout, blockedSince, now) {
 			s.Status = proto.StatusWorking
 			s.AttentionReason = ""
 		}

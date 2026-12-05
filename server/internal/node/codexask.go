@@ -247,7 +247,7 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 		// botmux's sessions are answered in Feishu, as its Claude Code ones: their screens are botmux's.
 		if (a.Agent == "codex" || a.Agent == traexAgent) && a.PaneID != "" && host.ParsePane(a.PaneID).Kind != host.Botmux &&
 			(only == "" || id == only) {
-			agents[id] = codexAgent{kind: a.Agent, pane: a.PaneID, cwd: a.Cwd, status: a.AgentStatus}
+			agents[id] = codexAgent{kind: a.Agent, pane: a.PaneID, cwd: a.Cwd, readDialog: codexDialogDue(a)}
 		}
 	}
 	n.mu.Unlock()
@@ -282,10 +282,10 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 			ix.CanInterruptAnswer = ix.CanQueueAnswer
 			out = append(out, codexCard{ix: ix, pane: a.pane, ask: &ask})
 		}
-		if waiting || a.joined || a.status != proto.StatusBlocked {
+		if waiting || a.joined || !a.readDialog {
 			// Only clear the cached approval bit without reading the screen when the host is no longer blocked or
 			// the thread is joined on its app-server; an open rollout question alone must not drop a visible TUI approval.
-			if only == "" && (a.joined || a.status != proto.StatusBlocked) {
+			if only == "" && (a.joined || !a.readDialog) {
 				n.cx.setApproval(id, false)
 			}
 			continue
@@ -342,8 +342,9 @@ func (n *Node) desktopCodexAskSources(only string) map[string]codexSource {
 }
 
 type codexAgent struct {
-	kind, pane, cwd, status string
-	joined                  bool // on its app-server (codex_daemon.go)
+	kind, pane, cwd string
+	readDialog      bool
+	joined          bool // on its app-server (codex_daemon.go)
 }
 
 // codexJoined: Persona has joined the session's thread on the app-server that runs it (codex_remote.go,

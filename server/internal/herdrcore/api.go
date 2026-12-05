@@ -40,6 +40,7 @@ type Status struct {
 	App   string `json:"app"`
 	State string `json:"state"` // idle | working | done | blocked | error
 	Kind  string `json:"kind"`  // permission | question | auth (blocked only)
+	Msg   string `json:"msg,omitempty"`
 }
 
 // Foreground is what runs in a terminal right now.

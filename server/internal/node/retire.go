@@ -243,7 +243,7 @@ func (n *Node) verifyRetireActivityGuardLocked(ctx context.Context, id string, g
 	if guard.ExpectedPane != "" && a.PaneID != guard.ExpectedPane {
 		return false, refusal(notRetirable, "session pane changed", nil)
 	}
-	if head := n.dialogOn(id, a.PaneID); head != "" {
+	if n.retireDialogOpen(ctx, id, a) {
 		return false, refusal(notRetirable, "session has an open dialog", nil)
 	}
 	if head := n.allowDialog(id); head != "" {
@@ -273,6 +273,14 @@ func (n *Node) verifyRetireActivityGuardLocked(ctx context.Context, id string, g
 		return false, refusal(notRetirable, "session activity timestamp changed", nil)
 	}
 	return true, nil
+}
+
+// retireDialogOpen checks a reporting pane directly because a terminal-only dialog may be between background reads.
+func (n *Node) retireDialogOpen(ctx context.Context, id string, a host.Agent) bool {
+	if a.OSC7501 != nil && a.OSC7501.Authoritative {
+		return n.dialogShown(ctx, a.PaneID)
+	}
+	return n.dialogOn(id, a.PaneID) != ""
 }
 
 func (n *Node) currentSessionActivity(id string, a host.Agent) (rev int64, updatedAt time.Time, hasTranscript bool) {

@@ -398,8 +398,27 @@ var hcAgents = map[string]string{
 
 // hcStatus maps OSC 7501 states to the node's; error has no counterpart (the program said something failed, not what
 // it does now). Keep blocked here: liveStatus cross-checks AGY hooks, summary and screen before healing it.
-var hcStatus = map[string]string{
-	"idle": proto.StatusIdle, "working": proto.StatusWorking, "blocked": proto.StatusBlocked, "done": proto.StatusDone,
+var hcStatus = map[host.OSC7501State]string{
+	host.OSC7501Idle: proto.StatusIdle, host.OSC7501Working: proto.StatusWorking,
+	host.OSC7501Blocked: proto.StatusBlocked, host.OSC7501Done: proto.StatusDone,
+}
+
+// hcProgramStatus keeps the protocol's closed values and maps newer ones to unknown.
+func hcProgramStatus(s *herdrcore.Status) *host.OSC7501Status {
+	if s == nil {
+		return nil
+	}
+	state := host.OSC7501State(s.State)
+	if hcStatus[state] == "" && state != host.OSC7501Error {
+		state = host.OSC7501Unknown
+	}
+	kind := host.OSC7501Kind(s.Kind)
+	switch kind {
+	case host.OSC7501Permission, host.OSC7501Question, host.OSC7501Auth:
+	default:
+		kind = host.OSC7501KindUnknown
+	}
+	return &host.OSC7501Status{App: s.App, State: state, Kind: kind, Message: s.Msg}
 }
 
 // fromTerminal is a terminal as an agent pane. Its agent is what its status names (claude, codex, agy, or traex), else
@@ -417,7 +436,7 @@ func fromTerminal(t herdrcore.Terminal) host.Agent {
 	if a.WorkspaceID == "" {
 		a.WorkspaceID, a.TabID = dirSpace+t.Cwd, ""
 	}
-	if t.Foreground == nil {
+	if t.State == "finished" || t.Foreground == nil {
 		return a // nothing runs (finished): a status left behind is not an agent
 	}
 	a.ForegroundCwd = t.Foreground.Cwd
@@ -437,6 +456,7 @@ func fromTerminal(t herdrcore.Terminal) host.Agent {
 	if fgAgent == "" && t.Foreground.Name != "" {
 		fgAgent = hcAgentProgram(t.Foreground.Name)
 	}
+	a.OSC7501 = hcProgramStatus(t.Status)
 	if t.Status != nil && t.Status.App != "" {
 		app := strings.ToLower(t.Status.App)
 		k, ok := hcAgents[app]
@@ -451,8 +471,17 @@ func fromTerminal(t herdrcore.Terminal) host.Agent {
 		if k == "codex" && fgAgent == traexAgent {
 			k = traexAgent
 		}
+		state := a.OSC7501.State
+		status := hcStatus[state]
+		a.OSC7501.Authoritative = t.Foreground.Pid > 0 && k == fgAgent && (k == "claude" || k == "codex") &&
+			status != "" && (state == host.OSC7501Blocked || t.Status.Kind == "")
+		if fgAgent != "" && fgAgent != k {
+			// A report can survive the program that emitted it while the pane's foreground changes.
+			a.Agent, a.AgentStatus = fgAgent, proto.StatusUnknown
+			return withAgyPresence(a, t.Foreground)
+		}
 		a.Agent = k
-		a.AgentStatus = hcStatus[t.Status.State]
+		a.AgentStatus = status
 		if a.AgentStatus == "" {
 			a.AgentStatus = proto.StatusUnknown
 		}

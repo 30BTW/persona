@@ -23,6 +23,9 @@ func (s ProgramState) Working() bool { return s.value == stateWorking }
 func (s ProgramState) Blocked() bool { return s.value == stateBlocked }
 func (s ProgramState) Done() bool    { return s.value == stateDone }
 
+// Failed reports whether the program emitted the OSC 7501 error state.
+func (s ProgramState) Failed() bool { return s.value == stateError }
+
 func (s *ProgramState) UnmarshalJSON(data []byte) error {
 	var value string
 	if err := json.Unmarshal(data, &value); err != nil {

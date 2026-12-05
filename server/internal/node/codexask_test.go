@@ -162,6 +162,40 @@ func TestCodexCardsListed(t *testing.T) {
 	}
 }
 
+func TestOSC7501GatesPeriodicCodexApprovalReads(t *testing.T) {
+	n, f, _ := codexNode(t, proto.StatusBlocked, cxAsyncCall, cxAsyncOut)
+	f.setScreen(cxPane, screenFixture(t, "codex-0.163.0-exec-approval-120.txt"))
+	for _, tc := range []struct {
+		name    string
+		report  *host.OSC7501Status
+		approve bool
+	}{
+		{"working", &host.OSC7501Status{State: host.OSC7501Working, Authoritative: true}, false},
+		{"idle", &host.OSC7501Status{State: host.OSC7501Idle, Authoritative: true}, false},
+		{"permission", &host.OSC7501Status{State: host.OSC7501Blocked, Kind: host.OSC7501Permission, Authoritative: true}, true},
+		{"unverified", &host.OSC7501Status{State: host.OSC7501Idle}, true},
+		{"cleared", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := n.agents[cxID]
+			a.OSC7501 = tc.report
+			n.agents[cxID] = a
+			f.reset()
+			cards := n.codexCardsNow(t.Context(), "")
+			if len(cards) == 0 || len(cards[0].ix.Questions) != 1 {
+				t.Fatalf("lost rollout question: %+v", cards)
+			}
+			if tc.approve {
+				if len(cards) != 2 || cards[1].approval == nil || len(cards[1].approval.Options) < 2 {
+					t.Fatalf("missing screen approval options: %+v", cards)
+				}
+			} else if reads := f.trace("pane.read"); len(cards) != 1 || len(reads) != 0 {
+				t.Fatalf("non-blocked report: cards = %+v, reads = %v", cards, reads)
+			}
+		})
+	}
+}
+
 func TestCodexAnswerAsync(t *testing.T) {
 	n, f, path := codexNode(t, proto.StatusIdle, cxAsyncCall, cxAsyncOut)
 	f.setScreen(cxPane, cxEmpty)

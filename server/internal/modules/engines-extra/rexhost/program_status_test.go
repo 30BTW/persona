@@ -18,15 +18,18 @@ import (
 func TestRexNativeProgramStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name, program, argv0, record, agent, state, attention string
+		reportState                                           host.OSC7501State
+		reportKind                                            host.OSC7501Kind
+		authoritative                                         bool
 	}{
-		{"idle", "2.1.329", "claude", `"app":"claude-code","state":"idle"`, "claude", proto.StatusIdle, ""},
-		{"working", "node", "node", `"app":"pi","state":"working"`, "pi", proto.StatusWorking, ""},
-		{"blocked message", "opencode", "opencode", `"app":"opencode","state":"blocked","kind":"permission","msg":"Approve?\nAnother line"`, "opencode", proto.StatusBlocked, "Approve?"},
-		{"blocked kind", "amp", "amp", `"app":"amp","state":"blocked","kind":"auth"`, "amp", proto.StatusBlocked, "auth"},
-		{"done", "droid", "droid", `"app":"droid","state":"done"`, "droid", proto.StatusDone, ""},
-		{"error", "claude", "claude", `"app":"claude-code","state":"error","msg":"failed"`, "claude", proto.StatusUnknown, ""},
-		{"TRAE reports as Codex", "traex", "traex", `"app":"codex","state":"working"`, "traex", proto.StatusWorking, ""},
-		{"app omitted", "codex", "codex", `"state":"done"`, "codex", proto.StatusDone, ""},
+		{"idle", "2.1.329", "claude", `"app":"claude-code","state":"idle"`, "claude", proto.StatusIdle, "", host.OSC7501Idle, host.OSC7501KindUnknown, true},
+		{"working", "node", "node", `"app":"pi","state":"working"`, "pi", proto.StatusWorking, "", host.OSC7501Working, host.OSC7501KindUnknown, false},
+		{"blocked message", "opencode", "opencode", `"app":"opencode","state":"blocked","kind":"permission","msg":"Approve?\nAnother line"`, "opencode", proto.StatusBlocked, "Approve?", host.OSC7501Blocked, host.OSC7501Permission, false},
+		{"blocked kind", "amp", "amp", `"app":"amp","state":"blocked","kind":"auth"`, "amp", proto.StatusBlocked, "auth", host.OSC7501Blocked, host.OSC7501Auth, false},
+		{"done", "droid", "droid", `"app":"droid","state":"done"`, "droid", proto.StatusDone, "", host.OSC7501Done, host.OSC7501KindUnknown, false},
+		{"error", "claude", "claude", `"app":"claude-code","state":"error","msg":"failed"`, "claude", proto.StatusUnknown, "", host.OSC7501Error, host.OSC7501KindUnknown, false},
+		{"TRAE reports as Codex", "traex", "traex", `"app":"codex","state":"working"`, "traex", proto.StatusWorking, "", host.OSC7501Working, host.OSC7501KindUnknown, false},
+		{"app omitted", "codex", "codex", `"state":"done"`, "codex", proto.StatusDone, "", host.OSC7501Done, host.OSC7501KindUnknown, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := sampleRex()
@@ -47,6 +50,10 @@ func TestRexNativeProgramStatus(t *testing.T) {
 			for _, a := range []host.Agent{layout.Panes[0], *one} {
 				if a.Agent != tc.agent || a.AgentStatus != tc.state || a.Attention != tc.attention || a.ForegroundPID != 42 {
 					t.Errorf("agent = %+v, want %s/%s (%q)", a, tc.agent, tc.state, tc.attention)
+				}
+				if report := a.OSC7501; report == nil || report.State != tc.reportState ||
+					report.Kind != tc.reportKind || report.Authoritative != tc.authoritative {
+					t.Errorf("OSC report = %+v, want %q/%q, authoritative=%v", report, tc.reportState, tc.reportKind, tc.authoritative)
 				}
 			}
 		})
@@ -93,7 +100,7 @@ func TestRexNativeProgramStatusGuardsAndFallback(t *testing.T) {
 			if tc.agent != "" {
 				wantState = proto.StatusUnknown
 			}
-			if a.Agent != tc.agent || a.AgentStatus != wantState || a.Attention != "" || a.ForegroundPID != 0 {
+			if a.Agent != tc.agent || a.AgentStatus != wantState || a.Attention != "" || a.ForegroundPID != 0 || a.OSC7501 != nil {
 				t.Errorf("agent = %+v, want fallback %q/%q", a, tc.agent, wantState)
 			}
 			calls := f.calledMethod("program_status")
@@ -116,6 +123,10 @@ func TestRexBlockedChildProgramStatus(t *testing.T) {
 	a, err := New(f.client()).Agent(t.Context(), host.PaneRef{Kind: host.Rex, ID: "block:b1"})
 	if err != nil || a.Agent != "claude" || a.AgentStatus != proto.StatusBlocked || a.Attention != "question" {
 		t.Fatalf("agent = %+v, %v", a, err)
+	}
+	want := host.OSC7501Status{App: "claude-code", State: host.OSC7501Blocked, Kind: host.OSC7501Question, Authoritative: true}
+	if a.OSC7501 == nil || *a.OSC7501 != want {
+		t.Fatalf("OSC report = %+v, want %+v", a.OSC7501, want)
 	}
 }
 

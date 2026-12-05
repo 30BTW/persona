@@ -148,6 +148,59 @@ func TestHerdrCoreStatusAndAgent(t *testing.T) {
 	}
 }
 
+func TestHerdrCoreOSC7501Metadata(t *testing.T) {
+	hc := newFakeHC(t)
+	h := hcHost(hc)
+	for _, tc := range []struct {
+		state, kind, foreground string
+		wantState               host.OSC7501State
+		wantKind                host.OSC7501Kind
+		authoritative           bool
+	}{
+		{"blocked", "permission", "claude", host.OSC7501Blocked, host.OSC7501Permission, true},
+		{"blocked", "question", "claude", host.OSC7501Blocked, host.OSC7501Question, true},
+		{"blocked", "auth", "claude", host.OSC7501Blocked, host.OSC7501Auth, true},
+		{"blocked", "future", "claude", host.OSC7501Blocked, host.OSC7501KindUnknown, true},
+		{"future", "", "claude", host.OSC7501Unknown, host.OSC7501KindUnknown, false},
+		{"working", "permission", "claude", host.OSC7501Working, host.OSC7501Permission, false},
+		{"error", "", "claude", host.OSC7501Error, host.OSC7501KindUnknown, false},
+		{"idle", "", "codex", host.OSC7501Idle, host.OSC7501KindUnknown, false},
+	} {
+		t.Run(tc.state+"/"+tc.kind+"/"+tc.foreground, func(t *testing.T) {
+			terminal := hcTerminal("t1", "claude-code", tc.state, 4242, tc.foreground, hcCwd, "", "", "")
+			const message = "Please review this request"
+			terminal["status"] = map[string]any{"app": "claude-code", "state": tc.state, "kind": tc.kind, "msg": message}
+			hc.setTerminals(terminal)
+			agents, err := h.Agents(t.Context())
+			if err != nil || len(agents) != 1 {
+				t.Fatalf("agents: %+v, %v", agents, err)
+			}
+			want := host.OSC7501Status{App: "claude-code", State: tc.wantState, Kind: tc.wantKind,
+				Message: message, Authoritative: tc.authoritative}
+			if got := agents[0].OSC7501; got == nil || *got != want {
+				t.Fatalf("OSC 7501 = %+v, want %+v", got, want)
+			}
+			if tc.foreground != "claude" && (agents[0].Agent != tc.foreground || agents[0].AgentStatus != proto.StatusUnknown) {
+				t.Fatalf("an old report overrode the new foreground: %+v", agents[0])
+			}
+		})
+	}
+	for _, foreground := range []string{"claude", "zsh", "herdr", ""} {
+		terminal := hcTerminal("t1", "claude-code", "blocked", 4242, foreground, hcCwd, "", "", "")
+		switch foreground {
+		case "claude":
+			terminal["status"] = nil // cleared while the agent is still in the foreground
+		case "":
+			delete(terminal, "foreground")
+		}
+		hc.setTerminals(terminal)
+		layout, err := h.Snapshot(t.Context())
+		if err != nil || len(layout.Panes) != 1 || layout.Panes[0].OSC7501 != nil {
+			t.Fatalf("foreground %q: stale report in layout %+v, err %v", foreground, layout, err)
+		}
+	}
+}
+
 // hcSession is a node with one claude session in herdr-core terminal t1.
 func hcSession(t *testing.T) (*Node, *fakeHC) {
 	t.Helper()

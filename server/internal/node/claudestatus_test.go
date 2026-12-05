@@ -69,7 +69,7 @@ func TestClaudeStatusTranscriptWorkingOverBlocked(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := quickMeta{turnOpen: tc.open, turnClosed: tc.closed, turnActivityAt: tc.activity, lastTextAt: tc.text}
-			if got := new(Node).claudeTranscriptWorkingOverBlocked(context.Background(), sidA, "", "", m, tc.since, now); got != tc.want {
+			if got := new(Node).claudeTranscriptWorkingOverBlocked(context.Background(), sidA, host.Agent{}, "", m, tc.since, now); got != tc.want {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
@@ -99,11 +99,11 @@ func TestClaudeStatusBlockedRequestsPreventRecovery(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := &Node{hosts: host.NewRegistry(&screenHost{bareHost: bareHost{kind: host.Herdr}, screen: boxed("Working")})}
-			if !n.claudeTranscriptWorkingOverBlocked(context.Background(), sidA, "w1:p1", "", m, now.Add(-30*time.Second), now) {
+			if !n.claudeTranscriptWorkingOverBlocked(context.Background(), sidA, host.Agent{PaneID: "w1:p1"}, "", m, now.Add(-30*time.Second), now) {
 				t.Fatal("clear screen must allow recovery")
 			}
 			setup(n)
-			if n.claudeTranscriptWorkingOverBlocked(context.Background(), sidA, "w1:p1", "", m, now.Add(-30*time.Second), now) {
+			if n.claudeTranscriptWorkingOverBlocked(context.Background(), sidA, host.Agent{PaneID: "w1:p1"}, "", m, now.Add(-30*time.Second), now) {
 				t.Fatal("unanswered request or unreadable screen must keep blocked")
 			}
 		})
