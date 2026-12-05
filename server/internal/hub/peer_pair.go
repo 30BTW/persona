@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -224,11 +226,7 @@ func (h *Hub) joinPeer(ctx context.Context, raw string) (*db.Peer, error) {
 	if center == "" {
 		center = got.HubID
 	}
-	// Using its code joins this hub, and its group with it, to that hub's group (plan-hub-center.md 2):
-	// only after SavePeer persists the pairing, and before the link comes up so the records it brings agree.
-	if err := h.savePeer(ctx, p, func() {
-		h.setGroup(center, got.Term, "joined the group of "+clip(oneLine(got.Name), 40))
-	}); err != nil {
+	if err := h.savePeer(ctx, p, meshGroup{center, got.Term}); err != nil {
 		return nil, err
 	}
 	saved = true
@@ -243,15 +241,19 @@ func peerCredName(name, hubID string) string {
 	return "互联：" + clip(oneLine(name), 60)
 }
 
-// savePeer keeps a new pairing (replacing an earlier one with the same hub, whose credential is revoked) and starts
-// dialing it. beforeDial runs after the peer is persisted and before dialing begins.
-func (h *Hub) savePeer(ctx context.Context, p db.Peer, beforeDial func()) error {
-	ps := h.peerStore()
+// Commit the pairing and its election together. After a crash, the first link
+// must advertise the selected primary even if neither hub saw a record yet.
+func (h *Hub) savePeer(ctx context.Context, p db.Peer, group meshGroup) error {
 	ms := &h.mesh
-	ms.mu.Lock()
-	old, had := ms.peers[p.HubID]
-	ms.mu.Unlock()
-	if err := ps.SavePeer(ctx, p); err != nil {
+	ms.groupMu.Lock()
+	cur := h.group()
+	old, had := h.pairedWith(p.HubID)
+	group, err := h.proposeGroupLocked(cur, group, true)
+	if err == nil {
+		group, err = h.persistJoinedPeer(ctx, p, cur, group)
+	}
+	if err != nil {
+		ms.groupMu.Unlock()
 		return err
 	}
 	if had && old.CredentialID != "" && old.CredentialID != p.CredentialID {
@@ -261,15 +263,56 @@ func (h *Hub) savePeer(ctx context.Context, p db.Peer, beforeDial func()) error 
 		h.forgetToken(old.CredentialID)
 		h.closePeerLinksOf(old.CredentialID)
 	}
-	if beforeDial != nil {
-		beforeDial()
-	}
-	h.peerSaved(p)
+	ms.pendingLocal = meshGroup{}
+	h.installGroup(cur, group, "joined the group of "+clip(oneLine(p.Name), 40))
+	h.publishPeer(p)
+	ms.groupMu.Unlock()
+	h.startDialer(p.HubID)
 	return nil
+}
+
+func (h *Hub) persistJoinedPeer(ctx context.Context, p db.Peer, cur, group meshGroup) (meshGroup, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	self := h.hubID()
+	if pg, ok := h.store.(*db.DB); ok {
+		err := pg.Transaction(ctx, func(tx pgx.Tx) error {
+			endpoints, _ := json.Marshal(nonNilSlice(p.Endpoints))
+			_, err := tx.Exec(ctx, `INSERT INTO peers (hub_id, name, fp, endpoints, token, credential_id) VALUES ($1,$2,$3,$4,$5,$6)
+				ON CONFLICT (hub_id) DO UPDATE SET name=$2, fp=$3, endpoints=$4, token=$5, credential_id=$6, updated_at=now()`,
+				p.HubID, p.Name, p.FP, endpoints, p.Token, p.CredentialID)
+			if err != nil {
+				return err
+			}
+			group, err = persistGroup(ctx, tx.QueryRow, self, group, true)
+			return err
+		})
+		return group, err
+	}
+	// Stores without transactions must finish the election before saving the
+	// peer. Restore the previous election if the pairing itself is refused.
+	cs := h.centerStore()
+	if cs == nil {
+		return cur, errMeshElection
+	}
+	if err := cs.SaveMeshGroup(ctx, self, group.Center, group.Term); err != nil {
+		return cur, err
+	}
+	if err := h.peerStore().SavePeer(ctx, p); err != nil {
+		undo, stopUndo := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stopUndo()
+		return cur, errors.Join(err, cs.SaveMeshGroup(undo, self, cur.Center, cur.Term))
+	}
+	return group, nil
 }
 
 // peerSaved puts a pairing into the running mesh: the old link (other credentials) goes, the dialer starts.
 func (h *Hub) peerSaved(p db.Peer) {
+	h.publishPeer(p)
+	h.startDialer(p.HubID)
+}
+
+func (h *Hub) publishPeer(p db.Peer) {
 	ms := &h.mesh
 	ms.mu.Lock()
 	if ms.peers == nil {
@@ -282,7 +325,6 @@ func (h *Hub) peerSaved(p db.Peer) {
 	if old != nil {
 		old.close(peerCloseDuplicate, "paired again")
 	}
-	h.startDialer(p.HubID)
 	h.meshTouch()
 }
 
@@ -363,8 +405,11 @@ func (h *Hub) unpairPeer(ctx context.Context, hubID string, tell bool) (bool, er
 	if tell {
 		if l := h.peerLinkTo(hubID); l != nil {
 			cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			_, _ = buswire.Call(cctx, l.rpc, peerUnpairMethod, buswire.None{})
+			_, err := buswire.Call(cctx, l.rpc, peerUnpairMethod, buswire.None{})
 			cancel()
+			if err != nil {
+				return false, err
+			}
 		}
 	}
 	if ps := h.peerStore(); ps != nil {

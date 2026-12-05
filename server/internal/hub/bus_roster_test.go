@@ -15,8 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// fullSendBuffer is a manager whose connection takes no more writes (a sleeping laptop with its TCP send buffer full):
-// a write returns only once hangUp is closed.
+// fullSendBuffer stops accepting writes until the test releases it.
 type fullSendBuffer struct{ hangUp chan struct{} }
 
 func (w fullSendBuffer) Write([]byte) (int, error) {
@@ -24,8 +23,7 @@ func (w fullSendBuffer) Write([]byte) (int, error) {
 	return 0, errors.New("connection closed")
 }
 
-// rosterLog is a manager that keeps the managers events it got. With a gate, a write first says it started (started)
-// and then returns only once the gate is closed: a slow connection the test lets through when it chooses.
+// rosterLog can hold a manager's first write while recording later snapshots.
 type rosterLog struct {
 	gate    chan struct{}
 	started chan struct{}
@@ -81,8 +79,7 @@ func rosterIdle(c *busConn) bool {
 	return !c.roster.sending
 }
 
-// A manager whose connection stopped taking writes holds up neither the roster for the others nor the caller: the
-// handshake of a manager that just connected (busAccept) and the teardown of one that left (busEnded) run it.
+// A stalled manager must not delay another manager's roster.
 func TestRosterReachesTheOthersPastAStalledManager(t *testing.T) {
 	h := newTestHub(t)
 	h.bus.idents = &memIdents{}
@@ -99,20 +96,12 @@ func TestRosterReachesTheOthersPastAStalledManager(t *testing.T) {
 		h.busRosterChanged(context.Background(), nil)
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("busRosterChanged waited on a manager whose connection takes no writes")
-	}
+	receiveWithin(t, done, time.Second, "busRosterChanged waited on a manager whose connection takes no writes")
 	eventually(t, 2*time.Second, "the healthy manager's roster sender ended", func() bool { return rosterIdle(hc) })
-	if n := len(healthy.got()); n != 1 {
-		t.Fatalf("the healthy manager got %d managers events, want 1", n)
-	}
+	requireEqual(t, len(healthy.got()), 1, "the healthy manager got")
 }
 
-// Roster changes made while a slow manager's first list is still being written do not wait for it. Once that write
-// returns, the manager gets the newest list only, never an older one after a newer one. Each change here adds an
-// identity, so a newer list is a longer one.
+// Coalesce overlapping changes without sending a stale roster.
 func TestRosterChangesReachASlowManagerInOrder(t *testing.T) {
 	h := newTestHub(t)
 	idents := &memIdents{}

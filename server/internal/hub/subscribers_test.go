@@ -55,6 +55,52 @@ func (u unencodable) MarshalJSON() ([]byte, error) {
 	return []byte("null"), nil
 }
 
+type pausedDelta struct {
+	deltaPush
+	encoding, resume chan struct{}
+}
+
+func (d pausedDelta) MarshalJSON() ([]byte, error) {
+	close(d.encoding)
+	<-d.resume
+	return json.Marshal(d.deltaPush)
+}
+
+func TestDropClientPreservesConcurrentSubscriberDelivery(t *testing.T) {
+	key := [2]string{"m1", "s1"}
+	follower := &client{out: make(chan []byte, 2), subs: map[[2]string]bool{key: true}}
+	other := &client{role: roleReadOnly, uiConnection: "leaving", subs: map[[2]string]bool{{"m1", "s2"}: true}}
+	h := &Hub{clients: map[*client]struct{}{follower: {}, other: {}}}
+	h.mu.Lock()
+	group := h.audienceLocked().subs[key]
+	h.mu.Unlock()
+
+	delta := pausedDelta{deltaPush{"m1", "s1", "live", "delta"}, make(chan struct{}), make(chan struct{})}
+	go h.toSubscribers("m1", "s1", delta)
+	receiveWithin(t, delta.encoding, time.Second, "delta encoding")
+	done := make(chan struct{})
+	go func() {
+		h.itemsToSubscribers("m1", "s1", []proto.Item{{ID: "i1", Kind: proto.KindText}}, itemSpan{}, false)
+		close(done)
+	}()
+	h.dropClient(other)
+	h.mu.Lock()
+	a := h.audienceLocked()
+	if a.subs[key] != group || a.ui[other.uiConnection] != nil || len(other.indexedSubs) != 0 {
+		t.Error("disconnect replaced the live subscriber group or retained the departed client")
+	}
+	h.mu.Unlock()
+	close(delta.resume)
+	receiveWithin(t, done, time.Second, "items delivery")
+	for _, want := range []string{"delta", "items"} {
+		var frame struct{ Type string }
+		b := receiveWithin(t, follower.out, time.Second, want)
+		if err := json.Unmarshal(b, &frame); err != nil || frame.Type != want {
+			t.Fatalf("got %s, want %s frame", b, want)
+		}
+	}
+}
+
 // A delta for a session no app follows queues nothing and is never encoded; one that an app follows reaches only it.
 func TestDeltaToUnsubscribedSessionQueuesNothing(t *testing.T) {
 	follower := &client{out: make(chan []byte, 4), subs: map[[2]string]bool{{"m1", "s1"}: true}}

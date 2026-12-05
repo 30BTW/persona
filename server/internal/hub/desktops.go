@@ -324,6 +324,7 @@ func (h *Hub) unregisterDesktop(c *client) {
 func (h *Hub) dropClient(c *client) {
 	h.mu.Lock()
 	delete(h.clients, c)
+	h.forgetAudienceLocked(c)
 	delete(h.wsConnections, c)
 	desktop := c.desktop
 	if desktop {

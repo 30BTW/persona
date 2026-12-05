@@ -18,36 +18,34 @@ import (
 	"github.com/nwverse/persona/server/internal/clitext"
 )
 
-// silentHub is a loopback listener that takes connections and never answers (a stuck hub, or another program on
-// hub.json's port), with HOME's hub.json pointing at it. It returns the port.
+// A silent listener accepts arbitrary TCP input without replying, including incomplete HTTP requests.
 func silentHub(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	var conns []net.Conn
+	meshNoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	ctx := t.Context()
 	go func() {
 		for {
-			c, err := ln.Accept()
+			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			mu.Lock()
-			conns = append(conns, c)
-			mu.Unlock()
+			context.AfterFunc(ctx, func() { _ = conn.Close() })
 		}
 	}()
-	t.Cleanup(func() {
-		ln.Close()
-		mu.Lock()
-		defer mu.Unlock()
-		for _, c := range conns {
-			c.Close()
-		}
-	})
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	peerCLIHubAt(t, port)
+	return port
+}
+
+func servePeerCLI(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	t.Cleanup(srv.CloseClientConnections)
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	meshNoError(t, err)
 	peerCLIHubAt(t, port)
 	return port
 }
@@ -56,13 +54,9 @@ func silentHub(t *testing.T) string {
 func peerCLIHubAt(t *testing.T, port string) {
 	t.Helper()
 	home := peerCLIHome(t)
-	if err := os.MkdirAll(filepath.Join(home, ".persona"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	meshNoError(t, os.MkdirAll(filepath.Join(home, ".persona"), 0o700))
 	hubJSON := `{"listen":"127.0.0.1:` + port + `","token":"t"}`
-	if err := os.WriteFile(filepath.Join(home, ".persona", "hub.json"), []byte(hubJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	meshNoError(t, os.WriteFile(filepath.Join(home, ".persona", "hub.json"), []byte(hubJSON), 0o600))
 }
 
 // peerCLIHome is an empty HOME for LoadConfig.
@@ -96,19 +90,13 @@ func within(t *testing.T, limit time.Duration, name string, f func() error) erro
 // context) ends them at once, and without it they end after adminCallLimit instead of waiting forever.
 func TestPeerCommandsOnAHubThatNeverAnswers(t *testing.T) {
 	port := silentHub(t)
-	commands := map[string]func(ctx context.Context) error{
-		"pair --peer": PairPeer,
-		"peer list": func(ctx context.Context) error {
-			return PeerCommand(ctx, []string{"list"}, strings.NewReader(""), io.Discard)
-		},
-		"peer center": func(ctx context.Context) error {
-			return PeerCommand(ctx, []string{"center", "--confirm"}, strings.NewReader(""), io.Discard)
-		},
-		"peer add -": func(ctx context.Context) error {
-			return PeerCommand(ctx, []string{"add", "-"}, strings.NewReader("persona://peer?code=x\n"), io.Discard)
-		},
+	peer := func(input string, args ...string) func(context.Context) error {
+		return func(ctx context.Context) error { return PeerCommand(ctx, args, strings.NewReader(input), io.Discard) }
 	}
-	for name, run := range commands {
+	for name, run := range map[string]func(context.Context) error{
+		"pair --peer": PairPeer, "peer list": peer("", "list"), "peer center": peer("", "center", "--confirm"),
+		"peer add -": peer("persona://peer?code=x\n", "add", "-"),
+	} {
 		t.Run(name+" stopped", func(t *testing.T) {
 			saved := adminCallLimit
 			adminCallLimit = time.Minute
@@ -139,7 +127,7 @@ func TestPeerListPrintsOtherHubsTextInert(t *testing.T) {
 	const hostile = `Office\u001b]0;pwned\u0007\r\nfake line`
 	var mu sync.Mutex
 	var accept string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	servePeerCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		accept = r.Header.Get("Accept-Language")
 		mu.Unlock()
@@ -152,10 +140,7 @@ func TestPeerListPrintsOtherHubsTextInert(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	t.Cleanup(srv.Close)
-	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
-	peerCLIHubAt(t, port)
+	})
 	const name = "Office<ESC>]0;pwned<U+0007><U+000D><U+000A>fake line"
 	for _, tt := range []struct {
 		lang string // PERSONA_LANG: the terminal's language (#5520)
@@ -171,9 +156,7 @@ func TestPeerListPrintsOtherHubsTextInert(t *testing.T) {
 		t.Run(tt.lang, func(t *testing.T) {
 			t.Setenv("PERSONA_LANG", tt.lang)
 			var out strings.Builder
-			if err := PeerCommand(context.Background(), []string{"list"}, strings.NewReader(""), &out); err != nil {
-				t.Fatal(err)
-			}
+			meshNoError(t, PeerCommand(context.Background(), []string{"list"}, strings.NewReader(""), &out))
 			got := out.String()
 			if strings.ContainsFunc(got, func(r rune) bool { return r != '\n' && unicode.Is(unicode.Cc, r) }) {
 				t.Errorf("raw control characters in %q", got)
@@ -197,7 +180,7 @@ func TestPeerListPrintsOtherHubsTextInert(t *testing.T) {
 
 // `peer center` adds the --confirm hint by the hub's code, not by its text, so it still does in any language (#5520).
 func TestPeerCenterAsksForConfirmByCode(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	servePeerCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
 		if strings.HasSuffix(r.URL.Path, "/h-confirm/center") {
@@ -205,10 +188,7 @@ func TestPeerCenterAsksForConfirmByCode(t *testing.T) {
 		} else {
 			io.WriteString(w, `{"error":"Can’t reach that hub","code":"unreachable"}`)
 		}
-	}))
-	t.Cleanup(srv.Close)
-	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
-	peerCLIHubAt(t, port)
+	})
 	t.Setenv("PERSONA_LANG", "en")
 	err := PeerCommand(context.Background(), []string{"center", "h-confirm"}, strings.NewReader(""), io.Discard)
 	if err == nil || err.Error() != "The hub answered 409: The current primary hub can’t be reached (add --confirm to go ahead)" {

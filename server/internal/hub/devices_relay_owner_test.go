@@ -3,6 +3,7 @@ package hub
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"log"
 	"net"
@@ -10,7 +11,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -394,4 +397,78 @@ func TestServeRelayPendingRejectsCutManagerAfterAuth(t *testing.T) {
 		}
 	default:
 	}
+}
+
+type observedSocket struct {
+	net.Conn
+	closed *atomic.Bool
+}
+
+func (c observedSocket) Close() error {
+	c.closed.Store(true)
+	return c.Conn.Close()
+}
+
+// Observe the server's hijacked socket separately from the client's half.
+func watchUpgrade(handler http.HandlerFunc) (*http.Client, <-chan struct{}, *atomic.Bool) {
+	done, closed := make(chan struct{}), new(atomic.Bool)
+	tr := relayPipeTransport{ended: done, handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pw := w.(*relayPipeWriter)
+		pw.conn = observedSocket{pw.conn, closed}
+		r.RemoteAddr = "[::1]:1234"
+		handler(w, r)
+	})}
+	return &http.Client{Transport: tr}, done, closed
+}
+
+func TestBusAndRelayCloseHijackedSockets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(t)
+		h.bus.idents = &memIdents{}
+		token := busToken(t, h, devicesOwner, "fixture")
+		const base = "http://hub.example.test"
+		client, ended, closed := watchUpgrade(h.serveBus)
+		ws, err := bus.Dial(t.Context(), base, token, client)
+		requireNoError(t, err)
+		ws.CloseNow()
+		<-ended
+		requireThat(t, closed.Load(), "manager bus kept its hijacked socket")
+
+		client, ended, closed = watchUpgrade(h.serveRelay)
+		id, taken, drop := h.offerRelay(relayFor{manager: devicesOwner})
+		defer drop()
+		ws, err = bus.DialAt(t.Context(), base, token, client, devicewire.RelayPath, "id="+id)
+		requireNoError(t, err)
+		close((<-taken).done) // the borrower is finished without a close handshake
+		<-ended
+		requireThat(t, closed.Load(), "returned relay kept its hijacked socket")
+		ws.CloseNow()
+
+		manager, managerDone, managerClosed := watchUpgrade(h.serveRelay)
+		other := make(chan *websocket.Conn, 1)
+		peer, _ := testRPCPair(t, nil, func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+			var a devicewire.Accept
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return nil, err
+			}
+			c, err := bus.DialAt(ctx, base, token, manager, devicewire.RelayPath, "id="+a.ID)
+			if err == nil {
+				other <- c
+			}
+			return struct{}{}, err
+		}, nil)
+		h.bus.current = map[string]*busConn{devicesOwner: {peer: peer}}
+		setBusNodeReady(h)
+		outside, outsideDone, outsideClosed := watchUpgrade(func(w http.ResponseWriter, r *http.Request) {
+			h.relayLinkConn(w, r, devicewire.Accept{MachineID: "machine", Kind: devicewire.AcceptLinkStream}, nil, bus.MaxMessage)
+		})
+		c, _, err := websocket.Dial(t.Context(), "ws://hub.example.test/link", &websocket.DialOptions{HTTPClient: outside})
+		requireNoError(t, err)
+		m := <-other
+		c.CloseNow()
+		m.CloseNow()
+		<-outsideDone
+		<-managerDone
+		requireThat(t, outsideClosed.Load() && managerClosed.Load(), "splice left a hijacked socket open")
+	})
 }

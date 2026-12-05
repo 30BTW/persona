@@ -61,20 +61,6 @@ var (
 	voiceSpeakHeaderTimeout   = 20 * time.Second
 )
 
-// peerHubKey carries the authenticated peer hub's ID from acceptPeerStream into servePeerHTTP.
-type peerHubKey struct{}
-
-// peerConn tags a peer stream pipe with the authenticated remote hub ID that opened it.
-type peerConn struct {
-	net.Conn
-	hubID string
-}
-
-func peerHubOf(ctx context.Context) string {
-	id, _ := ctx.Value(peerHubKey{}).(string)
-	return id
-}
-
 // forwardedLocalKey marks a peer-forwarded request that originated on a member hub's own loopback with its master token.
 type forwardedLocalKey struct{}
 

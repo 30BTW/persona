@@ -23,13 +23,9 @@ var bigJSON = `{"messages":[` + strings.Repeat(`{"kind":"card","text":"the same 
 func gunzip(t *testing.T, b []byte) string {
 	t.Helper()
 	zr, err := gzip.NewReader(bytes.NewReader(b))
-	if err != nil {
-		t.Fatalf("not gzip: %v", err)
-	}
+	requireThat(t, err == nil, "not gzip: %v", err)
 	out, err := io.ReadAll(zr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	return string(out)
 }
 
@@ -65,9 +61,7 @@ func TestGzipCompressesALargeJSONAnswer(t *testing.T) {
 	if w.Code != 200 || h.Get("Content-Encoding") != "gzip" || h.Get("Vary") != "Accept-Encoding" || h.Get("Content-Length") != "" {
 		t.Fatalf("%d %v", w.Code, h)
 	}
-	if gunzip(t, w.Body.Bytes()) != bigJSON {
-		t.Fatal("the body changed")
-	}
+	requireThat(t, gunzip(t, w.Body.Bytes()) == bigJSON, "the body changed")
 	if w.Body.Len() > len(bigJSON)/10 {
 		t.Fatalf("%d bytes for %d", w.Body.Len(), len(bigJSON))
 	}
@@ -155,9 +149,7 @@ func TestGzipPassesAnUpgradeThrough(t *testing.T) {
 	r.Header.Set("Connection", "Upgrade")
 	r.Header.Set("Upgrade", "websocket")
 	serveGzip(h, r)
-	if wrapped {
-		t.Fatal("an upgrade went through the gzip writer")
-	}
+	requireThat(t, !wrapped, "an upgrade went through the gzip writer")
 }
 
 // What a handler flushes reaches the client at once, compressed: a stream is not held for the rest.
@@ -173,13 +165,9 @@ func TestGzipStreamsWhatIsFlushed(t *testing.T) {
 	defer srv.Close()
 	defer close(more)
 	resp, err := srv.Client().Get(srv.URL + "/api/v1/stream") // Go's client asks for gzip and undoes it
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer resp.Body.Close()
-	if !resp.Uncompressed {
-		t.Fatal("the stream did not come gzipped")
-	}
+	requireThat(t, resp.Uncompressed, "the stream did not come gzipped")
 	lines := bufio.NewReader(resp.Body)
 	got := make(chan string, 1)
 	go func() {
@@ -188,9 +176,7 @@ func TestGzipStreamsWhatIsFlushed(t *testing.T) {
 	}()
 	select {
 	case line := <-got:
-		if line != "{\"n\":1}\n" {
-			t.Fatalf("first line %q", line)
-		}
+		requireThat(t, line == "{\"n\":1}\n", "first line %q", line)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the flushed line did not arrive before the handler went on")
 	}
@@ -201,9 +187,7 @@ func TestAcceptsGzip(t *testing.T) {
 		"gzip": true, "deflate, gzip;q=0.5": true, "GZIP": true, "*": true, "br;q=1, *;q=0.1": true,
 		"": false, "identity": false, "gzip;q=0": false, "gzip; q=0.0, *": false, "br": false, "*;q=0": false,
 	} {
-		if got := acceptsGzip([]string{v}); got != want {
-			t.Errorf("acceptsGzip(%q) = %v, want %v", v, got, want)
-		}
+		checkEqual(t, acceptsGzip([]string{v}), want, "acceptsGzip")
 	}
 }
 
@@ -215,9 +199,7 @@ func TestRoutesGzipTheWebAppAndKeepTheRequestLog(t *testing.T) {
 	var logs bytes.Buffer
 	h.logger = log.New(lockedWriter{&mu, &logs}, "", 0)
 	web := filepath.Join(h.cfg.dir, "web")
-	if err := os.MkdirAll(filepath.Join(web, "assets"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.MkdirAll(filepath.Join(web, "assets"), 0o755))
 	js := "console.log(1);\n" + strings.Repeat("export const a = 'persona';\n", 300)
 	_ = os.WriteFile(filepath.Join(web, "index.html"), []byte("<html>app</html>"), 0o644)
 	_ = os.WriteFile(filepath.Join(web, "assets", "main-1.js"), []byte(js), 0o644)
@@ -235,9 +217,7 @@ func TestRoutesGzipTheWebAppAndKeepTheRequestLog(t *testing.T) {
 	}
 	r := gzipRequest("/api/v1/machines", "gzip")
 	r.Header.Set("Authorization", "Bearer not-a-token")
-	if w := serve(r); w.Code != http.StatusUnauthorized {
-		t.Fatalf("%d", w.Code)
-	}
+	requireEqual(t, serve(r).Code, http.StatusUnauthorized, "response")
 	mu.Lock()
 	defer mu.Unlock()
 	if strings.Contains(logs.String(), "/api/v1/machines -> 401") {
@@ -287,13 +267,9 @@ func TestGzipAbortsABodyShorterThanItsContentLength(t *testing.T) {
 			})))
 			defer srv.Close()
 			resp, err := srv.Client().Get(srv.URL + "/api/v1/machines/m/files/download")
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			defer resp.Body.Close()
-			if !resp.Uncompressed {
-				t.Fatal("the response did not come gzipped")
-			}
+			requireThat(t, resp.Uncompressed, "the response did not come gzipped")
 			got, err := io.ReadAll(resp.Body)
 			mu.Lock()
 			defer mu.Unlock()
@@ -301,17 +277,26 @@ func TestGzipAbortsABodyShorterThanItsContentLength(t *testing.T) {
 				if err == nil {
 					t.Fatalf("a %d-byte body declared as 2048 was read without an error", len(got))
 				}
-				if len(logs) != 1 || !strings.Contains(logs[0], "1500 of 2048") {
-					t.Fatalf("logs %q", logs)
-				}
+				requireThat(t, len(logs) == 1 && strings.Contains(logs[0], "1500 of 2048"), "logs %q", logs)
 				return
 			}
 			if err != nil || string(got) != body {
 				t.Fatalf("%d bytes, %v", len(got), err)
 			}
-			if len(logs) != 0 {
-				t.Fatalf("logs %q", logs)
-			}
+			requireThat(t, len(logs) == 0, "logs %q", logs)
 		})
 	}
+}
+
+func TestGzipAbortsWithTransportCause(t *testing.T) {
+	w := &shortGzipSink{httptest.NewRecorder()}
+	var logText string
+	defer func() {
+		requireEqual(t, recover(), any(http.ErrAbortHandler), "abort")
+		requireThat(t, strings.Contains(logText, io.ErrClosedPipe.Error()) && !strings.Contains(logText, "declared bytes"), "transport failure log: %s", logText)
+	}()
+	gzipResponses(func(format string, args ...any) { logText = fmt.Sprintf(format, args...) }, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, strings.Repeat("body", gzipMinSize))
+	})).ServeHTTP(w, gzipRequest("/text", "gzip"))
 }

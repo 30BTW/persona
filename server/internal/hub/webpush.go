@@ -65,6 +65,16 @@ func (s webSub) subscription() webpush.Subscription {
 	return webpush.Subscription{Endpoint: s.Endpoint, P256DH: s.P256DH, Auth: s.Auth}
 }
 
+func (s webSub) sameRegistration(other webSub) bool {
+	return s.UpdatedAt.Equal(other.UpdatedAt) && s.Credential == other.Credential &&
+		s.subscription() == other.subscription() && s.Key == other.Key
+}
+
+func (w *webPusher) currentLocked(s webSub) bool {
+	cur, ok := w.subs[s.Device]
+	return ok && cur.sameRegistration(s) && !w.isRevoked(s.Credential)
+}
+
 // webDelivery is how the last push to a browser went; in memory, as a phone's pushFailure is.
 type webDelivery struct {
 	OKAt     *time.Time `json:"last_ok_at,omitempty"`
@@ -423,7 +433,7 @@ func (w *webPusher) forgetIfCurrent(s webSub) {
 	dropped := false
 	_ = w.save(func(next map[string]webSub) bool {
 		cur, ok := next[s.Device]
-		if dropped = ok && cur.Endpoint == s.Endpoint; dropped {
+		if dropped = ok && cur.sameRegistration(s); dropped {
 			delete(next, s.Device)
 		}
 		return dropped
@@ -447,7 +457,7 @@ func (w *webPusher) delivery(device string) webDelivery {
 func (w *webPusher) noted(s webSub, status int, err error) {
 	at := w.now().UTC()
 	w.mu.Lock()
-	if cur, ok := w.subs[s.Device]; ok && cur.Endpoint == s.Endpoint {
+	if cur, ok := w.subs[s.Device]; ok && cur.sameRegistration(s) {
 		d := w.last[s.Device]
 		if err == nil {
 			d.OKAt, d.FailedAt, d.Status, d.Error = &at, nil, status, ""
@@ -506,6 +516,8 @@ func (w *webPusher) deliver(ctx context.Context, s webSub, plaintext []byte, m w
 	return status, false, err
 }
 
+var errWebPushRetired = errors.New("web push subscription is no longer current")
+
 func (w *webPusher) postOnce(ctx context.Context, s webSub, keys webpush.Keys, plaintext []byte, m webpush.Message) (int, error) {
 	if _, err := w.check(s.Endpoint); err != nil {
 		return -1, err // not a status: an endpoint refused is not tried again
@@ -513,6 +525,13 @@ func (w *webPusher) postOnce(ctx context.Context, s webSub, keys webpush.Keys, p
 	req, err := webpush.NewRequest(ctx, s.subscription(), keys, webPushSubject, plaintext, m, w.now())
 	if err != nil {
 		return -1, err
+	}
+	// The FIFO wait and retry delays can outlive the signed-in browser.
+	w.mu.Lock()
+	current := w.currentLocked(s)
+	w.mu.Unlock()
+	if !current {
+		return -1, errWebPushRetired
 	}
 	resp, err := w.client.Do(req)
 	if err != nil {

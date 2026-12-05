@@ -63,11 +63,12 @@ func (s *heldStateStore) NodeSessions(context.Context, string) (map[string]db.No
 // stateLoadWorld is a serving Machine and the node end of its connection, wired the way conn.go wires a node:
 // events through eventRetire on the read loop, requests on their own goroutine.
 type stateLoadWorld struct {
-	m     *Machine
-	st    *heldStateStore
-	node  *rpc.Peer
-	ctx   context.Context
-	loads chan struct{} // a state.load reached the Machine: every event sent before it was admitted
+	m       *Machine
+	st      *heldStateStore
+	node    *rpc.Peer
+	manager *rpc.Peer
+	ctx     context.Context
+	loads   chan struct{} // a state.load reached the Machine: every event sent before it was admitted
 }
 
 func newStateLoadWorld(t *testing.T, storeWait time.Duration) *stateLoadWorld {
@@ -103,7 +104,7 @@ func newStateLoadWorld(t *testing.T, storeWait time.Duration) *stateLoadWorld {
 			t.Error("node-state writer did not stop")
 		}
 	})
-	return &stateLoadWorld{m: m, st: st, node: nodePeer, ctx: ctx, loads: loads}
+	return &stateLoadWorld{m: m, st: st, node: nodePeer, manager: hubPeer, ctx: ctx, loads: loads}
 }
 
 func (w *stateLoadWorld) put(t *testing.T, session string, state map[string]any) {

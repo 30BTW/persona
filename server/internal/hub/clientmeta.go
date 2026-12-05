@@ -111,7 +111,6 @@ func (h *Hub) onClientHello(c *client, data []byte) {
 	}
 	c.canonicalContracts.Store(msg.features[compat.Feature])
 	c.meta = msg.clientMeta
-	updates, done := c.meta.updates, c.meta.done
 	c.mu.Unlock()
 	if osName := strings.TrimSpace(msg.OS.Name); osName != "" && c.device != "" && !strings.HasPrefix(c.device, "pair_") {
 		h.mu.Lock()
@@ -151,18 +150,28 @@ func (h *Hub) onClientHello(c *client, data []byte) {
 	if !wasCounts && c.wants(proto.FeatureCountsView) {
 		defer h.sendCountsViews(c) // the views kept so far; the new ones follow (counts_view.go)
 	}
-	if updates == nil {
-		c.helloAck(hb)
-		return
-	}
-	select {
-	case updates <- hb:
-	case <-done:
-	}
+	c.helloAck(hb)
 }
 
 func (c *client) helloAck(hb heartbeatConfig) {
-	c.sendJSON(map[string]any{"type": "client_hello_ack", "heartbeat": hb})
+	c.mu.Lock()
+	updates, done := c.meta.updates, c.meta.done
+	c.mu.Unlock()
+	if updates == nil {
+		c.sendJSON(heartbeatAck{Heartbeat: hb, Type: "client_hello_ack"})
+		return
+	}
+	// Only the app reader negotiates. Reserve the ack's place among ordinary
+	// frames so the writer applies these settings at that point.
+	select {
+	case updates <- hb:
+	case <-done:
+		return
+	}
+	select {
+	case c.out <- heartbeatMarker[:]:
+	case <-done:
+	}
 }
 
 // onAppPing echoes a string id, including an empty string, without interpreting it.

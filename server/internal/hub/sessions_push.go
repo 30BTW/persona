@@ -522,9 +522,20 @@ func (c *client) queueProjected(b []byte) bool {
 	case c.out <- b:
 		return true
 	default:
-		c.dropSlow()
-		return false
 	}
+	if c.bootstrap != nil {
+		if c.makeBootstrapRoom(b) {
+			return true
+		}
+		// The final batch may have drained the channel while we waited for it.
+		select {
+		case c.out <- b:
+			return true
+		default:
+		}
+	}
+	c.dropSlow()
+	return false
 }
 
 // dropSlow closes a client too slow to take what it is sent, in the background and once: the close waits on its stuck

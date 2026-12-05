@@ -2,7 +2,9 @@ package devices
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"net"
 	"testing"
 	"time"
 
@@ -12,6 +14,55 @@ import (
 
 func replayDevices(st *memStore) *Devices {
 	return &Devices{opts: Options{Store: st}, logf: func(string, ...any) {}}
+}
+
+func TestResumePointSurvivesManagerShutdown(t *testing.T) {
+	old := newTestDevices(t)
+	node := &residentNode{}
+	old.opts.DialNode = func(string) func(context.Context) (net.Conn, error) { return node.dial }
+	old.cfg.Machines = []json.RawMessage{json.RawMessage(`{"id":"box","name":"box","kind":"ssh"}`)}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = old.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("manager did not stop")
+		}
+	})
+
+	var token string
+	var read uint64
+	eventually(t, 10*time.Second, "manager read framed traffic", func() bool {
+		m := old.cfgMachine("box")
+		if m == nil {
+			return false
+		}
+		m.mu.Lock()
+		peer := m.peer
+		m.mu.Unlock()
+		if peer == nil {
+			return false
+		}
+		token, read, _ = peer.ResumePoint()
+		return token != "" && read > 0
+	})
+	stop()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("manager did not save its handover")
+	}
+	next := replayDevices(old.opts.Store.(*memStore))
+	point := next.takeReplay(t.Context(), "box")
+	if point == nil || point.Token != token || point.Read < read {
+		t.Fatal("the next manager could not recover the stopped connection's replay point")
+	}
 }
 
 // A stopping manager hands the next one where it read each machine's connection; the next one's connection to each

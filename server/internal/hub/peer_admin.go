@@ -146,6 +146,10 @@ func (h *Hub) registerPeerAdmin(mux *http.ServeMux) {
 			return
 		}
 		if _, err := h.setCenter(r.Context(), target, req.Confirm); err != nil {
+			if errors.Is(err, errMeshElection) {
+				writeErrCode(w, http.StatusInternalServerError, "election_failed", err)
+				return
+			}
 			code := "unreachable"
 			if errors.Is(err, errCenterOffline) {
 				code = "confirm_required"

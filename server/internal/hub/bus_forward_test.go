@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"runtime/debug"
@@ -19,10 +21,13 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -37,34 +42,7 @@ func TestBusForwardsTrustedDeviceActor(t *testing.T) {
 		hashToken(token):   {ID: "device-1", Name: "Trusted device", Role: roleFull},
 		hashToken(limited): {ID: "device-2", Role: roleAnswer},
 	}, rev: map[string]bool{}}
-	hubIn, assistantOut := io.Pipe()
-	assistantIn, hubOut := io.Pipe()
-	hp, ap := rpc.New("h", hubOut), rpc.New("a", assistantOut)
-	got := make(chan assistantwire.HTTPRequest, 1)
-	ap.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
-		var req assistantwire.HTTPRequest
-		if method != assistantwire.MethodHTTP {
-			return nil, errors.New("unexpected " + method)
-		}
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, err
-		}
-		got <- req
-		return assistantwire.HTTPResponse{Status: http.StatusOK, Body: []byte(`{"ok":true}`)}, nil
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	go hp.Serve(ctx, hubIn)
-	go ap.Serve(ctx, assistantIn)
-	t.Cleanup(func() {
-		cancel()
-		hp.Close(io.EOF)
-		ap.Close(io.EOF)
-		_ = hubIn.Close()
-		_ = assistantIn.Close()
-		_ = hubOut.Close()
-		_ = assistantOut.Close()
-	})
-	h.bus.current = map[string]*busConn{busAssistant: {peer: hp}}
+	got := mirrorManagerRequests(t, h)
 	routes := h.routes()
 	for _, tt := range []struct{ name, forged string }{{"device name", ""}, {"forged header", "Forged device"}} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -84,27 +62,22 @@ func TestBusForwardsTrustedDeviceActor(t *testing.T) {
 			if w.Code != http.StatusOK || w.Body.String() != `{"ok":true}` {
 				t.Fatalf("forward: %d %s", w.Code, w.Body)
 			}
-			select {
-			case req := <-got:
-				if req.Method != http.MethodPost || req.Path != r.URL.Path || string(req.Body) != `{}` {
-					t.Fatalf("forwarded request: %+v", req)
-				}
-				if req.ModeActor == nil || req.ModeActor.Kind != "device" || req.ModeActor.DeviceName != "Trusted device" {
-					t.Errorf("trusted mode actor: %+v", req.ModeActor)
-				}
-				for name, want := range map[string]string{assistantwire.DeviceNameHeader: "Trusted device", assistantwire.RoleHeader: roleFull} {
-					if values := req.Header[name]; len(values) != 1 || values[0] != want {
-						t.Errorf("forwarded %s=%v want [%s]", name, values, want)
-					}
-				}
-				for _, name := range []string{"Authorization", "Cookie", assistantwire.ExtensionHeader, assistantwire.AdminHeader} {
-					if _, ok := req.Header[name]; ok {
-						t.Errorf("forwarded untrusted or private header %s", name)
-					}
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("no request reached the assistant")
+			req := soon(t, got, "assistant request")
+			requireThat(t, req.Method == http.MethodPost && req.Path == r.URL.Path && string(req.Body) == `{}`, "forwarded request: %+v", req)
+			if req.ModeActor == nil || req.ModeActor.Kind != "device" || req.ModeActor.DeviceName != "Trusted device" {
+				t.Errorf("trusted mode actor: %+v", req.ModeActor)
 			}
+			for name, want := range map[string]string{assistantwire.DeviceNameHeader: "Trusted device", assistantwire.RoleHeader: roleFull} {
+				if values := req.Header[name]; len(values) != 1 || values[0] != want {
+					t.Errorf("forwarded %s=%v want [%s]", name, values, want)
+				}
+			}
+			for _, name := range []string{"Authorization", "Cookie", assistantwire.ExtensionHeader, assistantwire.AdminHeader} {
+				if _, ok := req.Header[name]; ok {
+					t.Errorf("forwarded untrusted or private header %s", name)
+				}
+			}
+
 		})
 	}
 	for _, tt := range []struct {
@@ -125,16 +98,14 @@ func TestBusForwardsTrustedDeviceActor(t *testing.T) {
 			if w.Code != http.StatusOK {
 				t.Fatalf("resolve: %d %s", w.Code, w.Body)
 			}
-			if req := <-got; req.OwnerAnswer != tt.want {
-				t.Errorf("typed owner provenance = %v, want %v", req.OwnerAnswer, tt.want)
-			}
+			req := soon(t, got, "owner answer request")
+			checkEqual(t, req.OwnerAnswer, tt.want, "typed owner provenance")
 		})
 	}
 
 }
 
-// The assistant's routes (assistantwire.Routes) are its to answer, unchanged; the hub's own stay the hub's; while the
-// assistant is not connected they answer 503 assistant_offline.
+// Exercise routed manager requests, local hub routes and the offline response.
 func TestBusForwardsTheAssistantRoutes(t *testing.T) {
 	h, srv, _ := newBusHub(t)
 	got := make(chan assistantwire.HTTPRequest, 4)
@@ -160,9 +131,7 @@ func TestBusForwardsTheAssistantRoutes(t *testing.T) {
 		req.Header.Set(assistantwire.ExtensionHeader, "forged")
 		req.Header.Set(assistantwire.DeviceNameHeader, "forged")
 		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
 		return resp, string(b)
@@ -246,15 +215,11 @@ func TestBusForwardWorkspaceTimeouts(t *testing.T) {
 		if pattern == "" {
 			t.Fatalf("no route registered for %s", tc.path)
 		}
-		if got := relayHTTPTimeout(pattern); got != tc.want {
-			t.Errorf("%s relay timeout = %v, want %v", tc.path, got, tc.want)
-		}
+		checkEqual(t, relayHTTPTimeout(pattern), tc.want, "response")
 	}
 }
 
-// A manager is third-party code over the bus: an answer whose status is not a final HTTP status (outside 200-599)
-// reaches the app as a 502 with a JSON error and none of the manager's headers or body, where net/http would panic or
-// leave the connection unusable. Valid statuses pass through unchanged.
+// Only final HTTP statuses in range may carry the manager's headers and body.
 func TestBusForwardRefusesAnImpossibleStatus(t *testing.T) {
 	h, srv, _ := newBusHub(t)
 	logs := &syncBuffer{}
@@ -284,14 +249,10 @@ func TestBusForwardRefusesAnImpossibleStatus(t *testing.T) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+path+"?s="+strconv.Itoa(status), nil)
 		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
 		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatalf("status %d: %v", status, err)
-		}
+		requireThat(t, err == nil, "status %d: %v", status, err)
 		defer resp.Body.Close()
 		b, err := io.ReadAll(resp.Body)
-		if err != nil {
-			t.Fatalf("status %d: reading the body: %v", status, err)
-		}
+		requireThat(t, err == nil, "status %d: reading the body: %v", status, err)
 		return resp, string(b)
 	}
 	// One route the hub passes on, one whose answers it merges over the managers (mergedLists).
@@ -328,8 +289,7 @@ func TestBusForwardRefusesAnImpossibleStatus(t *testing.T) {
 	}
 }
 
-// A relayed body is read as io.ReadAll read it, whatever its Content-Length says: the same bytes, or the same error
-// (413 too_large past the limit, 400 for one that broke off).
+// Read actual bytes and propagate the same faults as the original bounded reader.
 func TestReadRelayedIsReadAll(t *testing.T) {
 	body := `{"prompt":"<a long message>"}`
 	broken := func() io.Reader {
@@ -375,8 +335,7 @@ func TestReadRelayedIsReadAll(t *testing.T) {
 	}
 }
 
-// callLineOf is the line a Call of http.request with params writes on a peer with the frame budget given, or the
-// Call's error.
+// callLineOf captures the actual encoded RPC request at the specified write limit.
 func callLineOf(params any, budget int) ([]byte, error) {
 	w := &lineThenClose{}
 	w.p = rpc.New("h", w)
@@ -400,9 +359,7 @@ func (c *lineThenClose) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// A relayed request goes out in the line json.Marshal writes for it: header and query with HTML characters, U+2028
-// and U+2029, other non-ASCII and invalid UTF-8; bodies of 0 to 3 bytes (base64's padding) and longer; and the frame
-// budget the same at the line's size and one byte under it.
+// Pin appended and ordinary encodings byte-for-byte, including at the frame budget.
 func TestHTTPParamsAreJSONMarshals(t *testing.T) {
 	long := make([]byte, 1000)
 	for i := range long {
@@ -421,13 +378,13 @@ func TestHTTPParamsAreJSONMarshals(t *testing.T) {
 		{Body: []byte("x")}, // no method or path: written all the same, before the body
 	} {
 		want, werr := callLineOf(req, 0)
-		got, err := callLineOf(httpParams(req), 0)
+		got, err := callLineOf(encodedHTTPBody(req, nil), 0)
 		if err != nil || werr != nil || !bytes.Equal(got, want) {
 			t.Errorf("%s %s with %d body bytes:\n%q, %v\nwas %q, %v", req.Method, req.Path, len(req.Body), got, err, want, werr)
 			continue
 		}
 		for _, budget := range []int{len(want), len(want) - 1} {
-			got, err := callLineOf(httpParams(req), budget)
+			got, err := callLineOf(encodedHTTPBody(req, nil), budget)
 			want, werr := callLineOf(req, budget)
 			if !bytes.Equal(got, want) || err != werr {
 				t.Errorf("%s %s, frame budget %d: wrote %d bytes, %v; was %d, %v", req.Method, req.Path, budget, len(got), err, len(want), werr)
@@ -442,13 +399,12 @@ func TestCallHTTPInlineUsesAppendedParams(t *testing.T) {
 		Body: bytes.Repeat([]byte{0, 0xff, 0x1f}, bodyStreamMin/3+1),
 	}
 	wantLine, err := callLineOf(req, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	caller := managerBusCaller{call: func(_ context.Context, _, method string, params, out any) error {
-		if method != "http.request" {
-			t.Fatalf("method = %q, want http.request", method)
+		if method == assistantwire.MethodHTTPStreamed {
+			return &rpc.Error{Code: bus.CodeUnknownMethod}
 		}
+		requireThat(t, method == "http.request", "method = %q, want http.request", method)
 		if _, ok := params.(rpc.Appended); !ok {
 			t.Fatalf("large body sent as %T, want rpc.Appended", params)
 		}
@@ -460,13 +416,13 @@ func TestCallHTTPInlineUsesAppendedParams(t *testing.T) {
 		return nil
 	}}
 	var res assistantwire.HTTPResponse
-	if err := callHTTPInline(t.Context(), caller, assistantwire.HTTPMethod, req, &res); err != nil || res.Status != http.StatusCreated {
-		t.Fatalf("callHTTPInline = %+v, %v, want HTTP 201", res, err)
-	}
+	r := httptest.NewRequest(req.Method, req.Path, bytes.NewReader(req.Body))
+	err, bodyErr := newTestHub(t).relayUpload(t.Context(), caller, busAssistant, req, &res, httptest.NewRecorder(), r)
+	requireNoError(t, bodyErr)
+	requireThat(t, err == nil && res.Status == http.StatusCreated, "inline fallback: response %+v, error %v", res, err)
 }
 
-// httpParams appends the body after the rest of the request: it is HTTPRequest's last field, left out when empty,
-// and method and path, always written, come before it.
+// The appended base64 body must remain the final optional request field.
 func TestHTTPRequestBodyIsLast(t *testing.T) {
 	typ := reflect.TypeFor[assistantwire.HTTPRequest]()
 	last := typ.Field(typ.NumField() - 1)
@@ -478,8 +434,7 @@ func TestHTTPRequestBodyIsLast(t *testing.T) {
 	}
 }
 
-// A relayed upload costs the hub its body and the request's line, once each: no buffers grown and copied to read it,
-// no copy of its base64 encoded and copied out, and none of it kept in an encoder's buffer past a collection.
+// Budget both peak allocations and retained heap for a large inline upload.
 func TestRelayCopiesALargeBodyOnce(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates on its own")
@@ -521,9 +476,7 @@ func TestBusBroadcast(t *testing.T) {
 	_ = r.peer.Notify("ws.broadcast", map[string]any{"message": msg})
 	select {
 	case raw := <-app.out:
-		if !jsonEqual(withoutSeq(raw), withoutSeq(msg)) {
-			t.Fatalf("the apps got %s, want %s (and the hub's event_seq)", raw, msg)
-		}
+		requireThat(t, jsonEqual(withoutSeq(raw), withoutSeq(msg)), "the apps got %s, want %s (and the hub's event_seq)", raw, msg)
 	case <-time.After(5 * time.Second):
 		t.Fatal("nothing reached the apps")
 	}
@@ -546,9 +499,7 @@ func helloAssistant(t *testing.T, h *Hub, srv *httptest.Server, handle rpc.Handl
 	t.Helper()
 	tok := busToken(t, h, busAssistant, "助手")
 	r := dialRawBusWith(t, srv, tok, handle)
-	if err := r.call("manager.hello", map[string]any{"id": busAssistant}, nil); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, r.call("manager.hello", map[string]any{"id": busAssistant}, nil))
 	return r
 }
 
@@ -563,16 +514,11 @@ func withoutSeq(b []byte) json.RawMessage {
 	return out
 }
 
-// A client that cancels a forwarded bus request before an answer arrives gets 499 (client closed)
-// instead of a server 502, while forwardSend keeps its 502 write-in-doubt semantics intact (#22224).
+// A canceled read returns 499; an uncertain send retains its 502 delivery state (#22224).
 func TestBusForwardClientCancelIs499AndSendStays502(t *testing.T) {
 	h := newTestHub(t)
-	hubIn, assistantOut := io.Pipe()
-	assistantIn, hubOut := io.Pipe()
-	hp, ap := rpc.New("h", hubOut), rpc.New("a", assistantOut)
-	reached := make(chan struct{}, 2)
-	release := make(chan struct{})
-	ap.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	reached, release := make(chan struct{}, 2), make(chan struct{})
+	hp, _ := testRPCPair(t, nil, func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
 		reached <- struct{}{}
 		select {
 		case <-ctx.Done():
@@ -580,95 +526,238 @@ func TestBusForwardClientCancelIs499AndSendStays502(t *testing.T) {
 		case <-release:
 			return assistantwire.HTTPResponse{Status: http.StatusOK, Body: []byte(`{"ok":true}`)}, nil
 		}
-	}
-	busCtx, cancelBus := context.WithCancel(context.Background())
-	go hp.Serve(busCtx, hubIn)
-	go ap.Serve(busCtx, assistantIn)
-	t.Cleanup(func() {
-		close(release)
-		cancelBus()
-		hp.Close(io.EOF)
-		ap.Close(io.EOF)
-		_ = hubIn.Close()
-		_ = assistantIn.Close()
-		_ = hubOut.Close()
-		_ = assistantOut.Close()
-	})
+	}, nil)
+	t.Cleanup(func() { close(release) })
 	h.bus.current = map[string]*busConn{busAssistant: {peer: hp}}
+	for _, tc := range []struct {
+		name, method, path, body string
+		handle                   func(http.ResponseWriter, *http.Request, string)
+		status                   int
+		drop                     bool
+	}{
+		{"cancel read", "GET", "/api/v1/assistant/runs", "", h.forwardHTTP, statusClientClosedRequest, false},
+		{"cancel send", "POST", "/api/v1/inbox/m1/reply", `{"text":"hi"}`, h.forwardSend, http.StatusBadGateway, false},
+		{"drop send", "POST", "/api/v1/inbox/m1/reply", `{"text":"hi"}`, h.forwardSend, http.StatusBadGateway, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			r := httptest.NewRequestWithContext(ctx, tc.method, tc.path, strings.NewReader(tc.body))
+			w, done := httptest.NewRecorder(), make(chan struct{})
+			go func() { defer close(done); tc.handle(w, r, busAssistant) }()
+			soon(t, reached, "request to reach manager")
+			if tc.drop {
+				hp.Close(io.EOF)
+			} else {
+				cancel()
+			}
+			soon(t, done, "response after interruption")
+			requireEqual(t, w.Code, tc.status, "HTTP status")
+			if tc.status == statusClientClosedRequest {
+				requireEqual(t, w.Body.Len(), 0, "canceled response bytes")
+			}
+			if tc.drop {
+				var body map[string]any
+				requireNoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+				requireThat(t, body["code"] == assistantwire.CodeAssistantInDoubt && body["delivered"] == "unknown", "dropped send response %v", body)
+			}
+		})
+	}
+}
 
-	// 1. Non-send forwardHTTP: client cancel -> bare 499.
-	reqCtx, cancelReq := context.WithCancel(context.Background())
-	r := httptest.NewRequest(http.MethodGet, "/api/v1/assistant/runs", nil).WithContext(reqCtx)
-	w := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+func TestUploadExecutionBudgetStartsAfterIngress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(t)
+		h.bus.idents = &memIdents{}
+		token := busToken(t, h, busAssistant, "fixture")
+		client, done, _ := watchUpgrade(h.serveRelay)
+		r := httptest.NewRequest(http.MethodPost, "/upload", nil)
+		body, writer := io.Pipe()
+		r.Body, r.ContentLength = body, bodyStreamMin
+		sourceDone := make(chan struct{})
+		go func() {
+			defer close(sourceDone)
+			defer writer.Close()
+			chunk := make([]byte, bodyStreamMin/8)
+			for range 8 {
+				synctest.Sleep(time.Minute)
+				if _, err := writer.Write(chunk); err != nil {
+					return
+				}
+			}
+		}()
+		defer func() { body.Close(); <-sourceDone }()
+		peer, _ := testRPCPair(t, nil, func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+			var req assistantwire.HTTPRequest
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			ws, err := bus.DialAt(ctx, "http://hub.example.test", token, client, devicewire.RelayPath, "id="+req.BodyStream.ID)
+			if err != nil {
+				return nil, err
+			}
+			got, err := bus.ReadBody(ctx, ws, req.BodyStream.Size)
+			if err != nil || int64(len(got)) != req.BodyStream.Size {
+				return nil, fmt.Errorf("slow ingress received %d bytes: %w", len(got), err)
+			}
+			synctest.Sleep(relayHTTPTimeout(r.Pattern) - time.Second)
+			return assistantwire.HTTPResponse{Status: http.StatusCreated}, nil
+		}, nil)
+		h.bus.current = map[string]*busConn{busAssistant: {peer: peer, presence: busPresence{Capabilities: []string{assistantwire.CapabilityHTTPBodyStream}}}}
+		w := httptest.NewRecorder()
 		h.forwardHTTP(w, r, busAssistant)
-	}()
-	select {
-	case <-reached:
-	case <-time.After(5 * time.Second):
-		t.Fatal("request did not reach assistant")
-	}
-	cancelReq()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("forwardHTTP did not finish after client cancel")
-	}
-	if w.Code != statusClientClosedRequest || w.Body.Len() != 0 {
-		t.Fatalf("client-cancelled forwardHTTP: code=%d body=%q, want bare 499", w.Code, w.Body.String())
-	}
+		meshEqual(t, "response after ingress and execution", w.Code, http.StatusCreated)
+		<-done
+	})
+}
 
-	// 2. forwardSend: client cancel keeps 502 (never silently mapped to 499).
-	sendCtx, cancelSend := context.WithCancel(context.Background())
-	sr := httptest.NewRequest(http.MethodPost, "/api/v1/inbox/m1/reply", strings.NewReader(`{"text":"hi"}`)).WithContext(sendCtx)
-	sw := httptest.NewRecorder()
-	sendDone := make(chan struct{})
-	go func() {
-		defer close(sendDone)
-		h.forwardSend(sw, sr, busAssistant)
-	}()
-	select {
-	case <-reached:
-	case <-time.After(5 * time.Second):
-		t.Fatal("send request did not reach assistant")
-	}
-	cancelSend()
-	select {
-	case <-sendDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("forwardSend did not finish after client cancel")
-	}
-	if sw.Code != http.StatusBadGateway {
-		t.Fatalf("client-cancelled forwardSend: code=%d body=%q, want 502", sw.Code, sw.Body.String())
-	}
+func TestUploadDroppedOfferIsRetryable(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/send", nil)
+	r.ContentLength = bodyStreamMin
+	caller := historyCaller(func(context.Context, string, any, any) error { return errBusDropped })
+	err, bodyErr := newTestHub(t).relayUpload(t.Context(), caller, busAssistant, assistantwire.HTTPRequest{}, &assistantwire.HTTPResponse{}, httptest.NewRecorder(), r)
+	requireNoError(t, bodyErr)
+	requireErrorIs(t, err, rpc.ErrNotSent)
+}
 
-	// 3. forwardSend on bus drop still returns 502 assistant_in_doubt with delivered=unknown.
-	dropCtx := context.Background()
-	dr := httptest.NewRequest(http.MethodPost, "/api/v1/inbox/m1/reply", strings.NewReader(`{"text":"hi"}`)).WithContext(dropCtx)
-	dw := httptest.NewRecorder()
-	dropDone := make(chan struct{})
+func TestBusLegacyPooledRequestWire(t *testing.T) {
+	data := bytes.Repeat([]byte{0xa5}, 4*inlineBlock+1)
+	req := assistantwire.HTTPRequest{Method: http.MethodPut, Path: "/recording", Header: map[string][]string{assistantwire.RoleHeader: {roleFull}}, ModeActor: &devicewire.Actor{Kind: "hub"}, Body: data}
+	want, err := callLineOf(req, 0)
+	requireNoError(t, err)
+	h := newTestHub(t)
+	replies, reply := io.Pipe()
+	peer := rpc.New("h", writerFunc(func(line []byte) (int, error) {
+		if !bytes.Equal(line, want) {
+			t.Error("legacy request differs from the typed RPC line")
+		}
+		var envelope struct{ ID string }
+		if err := json.Unmarshal(line, &envelope); err != nil {
+			return 0, err
+		}
+		_, err := fmt.Fprintf(reply, "{\"id\":%q,\"result\":{\"status\":201}}\n", envelope.ID)
+		return len(line), err
+	}))
+	h.bus.current = map[string]*busConn{busAssistant: {peer: peer}}
+	go peer.Serve(t.Context(), replies)
+	defer replies.Close()
+	defer reply.Close()
+	w := httptest.NewRecorder()
+	h.forwardHTTP(w, httptest.NewRequest(req.Method, req.Path, bytes.NewReader(data)), busAssistant)
+	meshEqual(t, "legacy response", w.Code, http.StatusCreated)
+	var blocks inlineRelayBody
+	defer blocks.release()
+	requireNoError(t, blocks.read(bytes.NewReader(data)))
+	if _, ok := encodedHTTPBody(req, &blocks).(rpc.Appended); !ok {
+		t.Fatal("pooled body lost appended encoding")
+	}
+}
+
+func TestUploadRedispatchAfterManagerReplacement(t *testing.T) {
+	h := newTestHub(t)
+	var methods []string
+	inline, _ := testRPCPair(t, nil, func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+		methods = append(methods, method)
+		return assistantwire.HTTPResponse{Status: http.StatusCreated}, nil
+	}, nil)
+	stream, _ := testRPCPair(t, nil, func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+		methods = append(methods, method)
+		h.bus.mu.Lock()
+		h.bus.current[busAssistant] = &busConn{peer: inline}
+		h.bus.mu.Unlock()
+		return nil, &rpc.Error{Code: bus.CodeUnknownMethod}
+	}, nil)
+	h.bus.current = map[string]*busConn{busAssistant: {peer: inline}}
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	defer pw.Close()
+	r := httptest.NewRequest(http.MethodPost, "/send", nil)
+	src := &historyGateReader{ReadCloser: pr, entered: make(chan struct{})}
+	r.Body, r.ContentLength = src, bodyStreamMin
+	done := make(chan int, 1)
 	go func() {
-		defer close(dropDone)
-		h.forwardSend(dw, dr, busAssistant)
+		w := httptest.NewRecorder()
+		h.forwardSend(w, r, busAssistant)
+		done <- w.Code
 	}()
-	select {
-	case <-reached:
-	case <-time.After(5 * time.Second):
-		t.Fatal("drop send request did not reach assistant")
+	<-src.entered
+	h.bus.mu.Lock()
+	h.bus.current[busAssistant] = &busConn{peer: stream, presence: busPresence{Capabilities: []string{assistantwire.CapabilityHTTPBodyStream}}}
+	h.bus.mu.Unlock()
+	_, err := pw.Write(make([]byte, r.ContentLength))
+	requireNoError(t, err)
+	pw.Close()
+	meshEqual(t, "new manager response", <-done, http.StatusCreated)
+	if !reflect.DeepEqual(methods, []string{assistantwire.MethodHTTPStreamed, assistantwire.MethodHTTP}) {
+		t.Fatalf("dispatch sequence %v", methods)
 	}
-	hp.Close(io.EOF)
-	select {
-	case <-dropDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("forwardSend did not finish after bus drop")
+}
+
+func TestUploadReplayAfterSpoolWriteFailure(t *testing.T) {
+	f, err := openRelaySpool()
+	requireNoError(t, err)
+	name := f.Name()
+	r := httptest.NewRequest(http.MethodPut, "/upload", strings.NewReader("tail"))
+	u := relayUpload{file: f, body: r.Body, size: 10}
+	u.retain([]byte("prefix"))
+	// Read-only handles let the existing prefix be read after a failed write.
+	// Use a separate read-only fixture because Unix spools are already unlinked.
+	requireNoError(t, f.Close())
+	if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("spool survived close: %v", err)
 	}
-	var body map[string]any
-	if err := json.Unmarshal(dw.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode body: %v (%q)", err, dw.Body.String())
+	file := filepath.Join(t.TempDir(), "prefix")
+	requireNoError(t, os.WriteFile(file, []byte("prefix"), 0600))
+	u.file, err = os.Open(file)
+	requireNoError(t, err)
+	defer u.file.Close()
+	u.retain([]byte("middle"))
+	b, err := u.replay(t.Context(), httptest.NewRecorder(), r)
+	requireNoError(t, err)
+	meshEqual(t, "replayed prefix, fallback and unread tail", string(b), "prefixmiddletail")
+}
+
+func TestBusDefaultDeadlineOnBufferedStream(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(t)
+		peer := rpc.New("h", io.Discard)
+		h.bus.current = map[string]*busConn{busAssistant: {peer: peer, presence: busPresence{Capabilities: []string{assistantwire.CapabilityHTTPBodyStream}}}}
+		start := time.Now()
+		err := h.callHTTP(t.Context(), busAssistant, assistantwire.HTTPRequest{Body: make([]byte, bodyStreamMin)}, &assistantwire.HTTPResponse{})
+		requireErrorIs(t, err, context.DeadlineExceeded)
+		meshEqual(t, "stream attempt timeout", time.Since(start), busCallTimeout)
+	})
+}
+
+func TestUploadWithoutTemporaryStorageStillStreams(t *testing.T) {
+	h, srv := bodyHub(t)
+	m := &bodyManager{}
+	connectBodyManager(t, h, srv, nil, true, m)
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, missing)
 	}
-	if dw.Code != http.StatusBadGateway || body["code"] != assistantwire.CodeAssistantInDoubt || body["delivered"] != "unknown" {
-		t.Fatalf("bus-dropped forwardSend: code=%d body=%v", dw.Code, body)
+	body := bodyOf(t, bodyStreamMin+7)
+	code, _ := putRecording(t, h, srv, "recording", body)
+	meshEqual(t, "healthy stream status", code, http.StatusOK)
+	how, got := m.requests()
+	if len(how) != 1 || how[0] != assistantwire.MethodHTTPStreamed || !bytes.Equal(got[0].Body, body) {
+		t.Fatalf("upload left the data connection: %v", how)
 	}
+}
+
+func TestBusImportDiscardsAboveLimitReservationHint(t *testing.T) {
+	read := 0
+	src := io.TeeReader(io.LimitReader(zerosReader{}, inlineBlock+1), writerFunc(func(b []byte) (int, error) {
+		if read >= inlineBlock && len(relayReservations) != 0 {
+			t.Error("above-limit length hint reserved a large buffer")
+		}
+		read += len(b)
+		return len(b), nil
+	}))
+	r := httptest.NewRequest(http.MethodPost, assistantwire.StarredImportPath, src)
+	r.ContentLength = busHTTPLimit
+	got, err := readRelayed(httptest.NewRecorder(), r)
+	requireNoError(t, err)
+	meshEqual(t, "actual body length", len(got), inlineBlock+1)
 }

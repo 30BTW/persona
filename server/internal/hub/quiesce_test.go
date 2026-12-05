@@ -1738,6 +1738,7 @@ func TestWebPushDefersFirstKeyCreationAndDispatchUntilResume(t *testing.T) {
 			if err := w.subscribe(sub); err != nil {
 				t.Fatal(err)
 			}
+			sub, _ = w.get(sub.Device)
 
 			var sentMu sync.Mutex
 			var sentErrs []error
@@ -1844,6 +1845,7 @@ func TestWebPushDeferredPushNotOvertakenByPostResumeDispatch(t *testing.T) {
 	if err := w.subscribe(sub); err != nil {
 		t.Fatal(err)
 	}
+	sub, _ = w.get(sub.Device)
 
 	if err := h.quiesce.pause(context.Background()); err != nil {
 		t.Fatal(err)

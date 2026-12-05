@@ -39,9 +39,7 @@ func TestMachineNetworkRouteNeedsFullDeviceAndIgnoresCallerParams(t *testing.T) 
 
 	// Query parameters and request body must never be forwarded to the node (no SSRF targets).
 	w := callMachineNetworkRoute(h, roleFull, "/api/v1/machines/m1/network?target=https://custom.example.com", `{"target":"http://evil.example"}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("full device status = %d: %s", w.Code, w.Body.String())
-	}
+	meshEqual(t, "full-device status", w.Code, http.StatusOK)
 	if w.Body.String() != sampleReport {
 		t.Errorf("body = %s, want %s", w.Body.String(), sampleReport)
 	}
@@ -59,9 +57,7 @@ func TestMachineNetworkRouteNeedsFullDeviceAndIgnoresCallerParams(t *testing.T) 
 
 func TestMachineNetworkRouteIsFullCredentialsOnly(t *testing.T) {
 	data, err := os.ReadFile("testdata/route_scopes.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	meshNoError(t, err)
 	const urlPath = "/api/v1/machines/m1/network"
 	for _, p := range []principal{{ID: "dev_watch", Role: roleAnswer}, {ID: "dev_link", Role: roleLink}} {
 		if allowed(p, http.MethodGet, urlPath) {
