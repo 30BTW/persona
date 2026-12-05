@@ -268,6 +268,7 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 	statusEnds := make(map[string][]agyReconcileEvent)
 	var subagentKillAlls []agyReconcileEvent
 	subagentKills := make(map[string][]agyReconcileEvent)
+	subagentIdles := make(map[string][]agyReconcileEvent)
 	var subagentEmptyLists []agyReconcileEvent
 	recordMapSeen := func(m map[string]agyReconcileEvent, id string, ev agyReconcileEvent) {
 		if prev, exists := m[id]; !exists || compareAgyReconcileEvents(ev, prev) > 0 {
@@ -357,7 +358,11 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 					if end == nil && subID == "" && (sender == "system" || strings.HasPrefix(message, "[Notice]")) {
 						continue
 					}
-					messages = append(messages, agyReconcileEvent{at: msgAt, order: i, sender: sender, subagentID: subID})
+					ev := agyReconcileEvent{at: msgAt, order: i, sender: sender, subagentID: subID}
+					messages = append(messages, ev)
+					if subID != "" {
+						subagentIdles[subID] = append(subagentIdles[subID], ev)
+					}
 				}
 			}
 		case "GENERIC":
@@ -511,6 +516,11 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 					for _, ev := range subagentKills[record.subagentID] {
 						if agyEventAfterTask(ev, lastSeen, lastSeenOrder) {
 							best = pickEarliest(best, ev, "")
+						}
+					}
+					for _, ev := range subagentIdles[record.subagentID] {
+						if agyEventAfterTask(ev, lastSeen, lastSeenOrder) {
+							best = pickEarliest(best, ev, proto.BackgroundTaskStatusCompleted)
 						}
 					}
 				}
