@@ -220,19 +220,21 @@ private struct ReplyUsageTokens: View {
     var body: some View {
         let total = max(1, tokens.kinds.reduce(Int64(0)) { $0 + $1.count })
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            HStack(spacing: Theme.Space.s) {
-                Text("Tokens · \(tokens.total)").monospacedDigit()
-                Spacer(minLength: Theme.Space.s)
-                if let rate = tokens.rate {
-                    HStack(spacing: Theme.Space.xs) {
-                        CacheHitRing(share: tokens.hit)
-                        Text("\(rate) cache hits").monospacedDigit()
-                    }
+            // The total and the cache hits side by side while both fit whole, else one under the other (the largest
+            // text sizes): never cut short or made smaller (as `StackingButtonRow` stacks its buttons).
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Theme.Space.s) {
+                    totalText.lineLimit(1)
+                    Spacer(minLength: Theme.Space.s)
+                    hits.lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    totalText
+                    hits
                 }
             }
             .font(Theme.Font.caption)
             .foregroundStyle(.secondary)
-            .lineLimit(1)
             SegmentedShareBar(shares: tokens.kinds.enumerated().map { i, k in
                 SegmentedShareBar.Share(id: i, color: k.kind.color, ratio: Double(k.count) / Double(total))
             }, least: Theme.Size.bar)
@@ -247,6 +249,20 @@ private struct ReplyUsageTokens: View {
                     }
                     .font(Theme.Font.caption)
                 }
+            }
+        }
+    }
+}
+
+extension ReplyUsageTokens {
+    private var totalText: some View { Text("Tokens · \(tokens.total)").monospacedDigit() }
+
+    /// The ring and "99.3% cache hits", when there was input.
+    @ViewBuilder private var hits: some View {
+        if let rate = tokens.rate {
+            HStack(spacing: Theme.Space.xs) {
+                CacheHitRing(share: tokens.hit)
+                Text("\(rate) cache hits").monospacedDigit()
             }
         }
     }
