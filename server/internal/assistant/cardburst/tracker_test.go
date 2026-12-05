@@ -382,3 +382,50 @@ func TestTrackerTrackedIDsBoundedAndPruned(t *testing.T) {
 		t.Fatalf("expected stale byID entries pruned leaving only fresh card, got %d", countAfterPrune)
 	}
 }
+
+// A card only the owner may allow is never refused on their behalf (#23403): past the breaker threshold it stays
+// coalesced and shown with its repeat note, while an ordinary storm in the same scope still trips.
+func TestTrackerNeverRefusesCardsOnlyTheOwnerMayDecide(t *testing.T) {
+	now := time.Date(2026, 12, 5, 1, 0, 0, 0, time.UTC)
+	tr := NewWith(5*time.Minute, 3*time.Minute, 3, 6, func() time.Time { return now })
+	const scope = "session:host-a\x00s1"
+	owners := map[string]func(i int) proto.Interaction{
+		"assistant message to a different chat each time": func(i int) proto.Interaction {
+			return proto.Interaction{ID: fmt.Sprintf("msg-%d", i), MachineID: "host-a", SessionID: "s1", Kind: proto.IxPermission,
+				ToolName: "message_send", OutwardWrite: true, DecisionClass: proto.DecisionOutward,
+				ToolInput: []byte(fmt.Sprintf(`{"channel":"chat","target":"oc_example_%d","text":"Hello %d"}`, i, i))}
+		},
+		"the same connector mail again and again": func(i int) proto.Interaction {
+			return proto.Interaction{ID: fmt.Sprintf("mail-%d", i), MachineID: "host-a", SessionID: "s1", Kind: proto.IxPermission,
+				ToolName: "mail_send", ToolInput: []byte(`{"to":"a@example.test","body":"once"}`)}
+		},
+		"an Agent plan that deletes": func(i int) proto.Interaction {
+			return proto.Interaction{ID: fmt.Sprintf("plan-%d", i), MachineID: "host-a", SessionID: "s1", Kind: proto.IxPlan,
+				Plan: fmt.Sprintf("Delete the stale release branch %d", i)}
+		},
+	}
+	for name, card := range owners {
+		for i := 1; i <= 8; i++ {
+			now = now.Add(time.Second)
+			ix := card(i)
+			if !ownerDecides(ix) {
+				t.Fatalf("%s: ownercard.Approval does not reserve card %d for the owner", name, i)
+			}
+			v := tr.Observe(scope, ix)
+			if res, ok := v.FailClosedResolution(ix); v.Tripped() || ok {
+				t.Fatalf("%s card %d: refused on the owner's behalf: tripped=%v resolution=%+v", name, i, v.Tripped(), res)
+			}
+			if i >= 3 && (!v.Coalesced() || !strings.Contains(v.CoalesceNote(), fmt.Sprintf("%dx", i))) {
+				t.Fatalf("%s card %d: want a coalesced card with its repeat note, got coalesced=%v note=%q", name, i, v.Coalesced(), v.CoalesceNote())
+			}
+		}
+	}
+	for i := 1; i <= 6; i++ {
+		now = now.Add(time.Second)
+		ix := bashPermission(fmt.Sprintf("curl-%d", i), "s1", fmt.Sprintf("curl -sL https://example.com/item/%d -o /tmp/item-%d.dat", i, i))
+		v := tr.Observe(scope, ix)
+		if res, ok := v.FailClosedResolution(ix); i == 6 && (!ok || res.Allow == nil || *res.Allow) {
+			t.Fatalf("ordinary storm beside owner cards: card 6 must still fail closed, got ok=%v resolution=%+v", ok, res)
+		}
+	}
+}

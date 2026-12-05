@@ -253,9 +253,9 @@ func TestElicitationNeedsAnApp(t *testing.T) {
 	if r, err := s.waitInteraction(context.Background(), ix); err != nil || !r.Dismiss || len(s.pendingInteractions()) != 0 {
 		t.Fatalf("no app takes it: back to the terminal: %+v %v", r, err)
 	}
-	b, _ := json.Marshal(assistantwire.Clients{Elicitation: true})
-	s.FleetEvent(context.Background(), assistantwire.EventClients, b)
+	s.FleetEvent(context.Background(), assistantwire.EventClients, json.RawMessage(`{"elicitation":true}`))
 	for _, action := range []string{"accept", "decline", "cancel", "dismiss"} {
+		ix.SessionID = "test-session-" + action // four forms of their own, not one session's burst (cardburst coalesces those)
 		done := make(chan proto.Resolution, 1)
 		go func() { r, _ := s.waitInteraction(context.Background(), ix); done <- r }()
 		ft.waitPending(1)

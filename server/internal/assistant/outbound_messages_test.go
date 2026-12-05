@@ -1587,8 +1587,8 @@ func TestOutboundStandingBotGroupReplyVerificationAndFailClosed(t *testing.T) {
 					done <- err
 				}()
 				card, ok := awaitCard(h.Service)
-				if !ok || card.ToolName != "message_send" {
-					t.Fatalf("%s bypassed manual approval card", tc.name)
+				if sent := len(botConn.sentList()); !ok || card.ToolName != "message_send" || sent != 0 {
+					t.Fatalf("%s: one pending message_send card=%v (tool %q), messages sent=%d; want the card and nothing sent", tc.name, ok, card.ToolName, sent)
 				}
 				if card.Suggestion != nil {
 					t.Fatalf("%s unexpectedly attached rule suggestion: %+v", tc.name, card.Suggestion)
@@ -1691,7 +1691,7 @@ func TestOutboundStandingBotGroupReplyVerificationAndFailClosed(t *testing.T) {
 				}()
 				card, ok := awaitCard(h.Service)
 				if !ok || card.ToolName != "message_send" {
-					t.Fatalf("%s bypassed manual approval card", tc.name)
+					t.Fatalf("%s: one pending message_send card=%v (tool %q); want the card", tc.name, ok, card.ToolName)
 				}
 				if !strings.Contains(card.Summary, "om_example_parent_1") {
 					t.Fatalf("%s dropped reply_to on fallback card:\n%s", tc.name, card.Summary)
@@ -1893,8 +1893,8 @@ func TestOutboundStandingBotGroupReplyVerificationAndFailClosed(t *testing.T) {
 					done <- err
 				}()
 				card, ok := awaitCard(h.Service)
-				if !ok || card.ToolName != "message_send" {
-					t.Fatalf("%s bypassed manual approval card", tc.name)
+				if sent := len(botConn.sentList()) + len(extPlug.sentList()) - beforeSends; !ok || card.ToolName != "message_send" || sent != 0 {
+					t.Fatalf("%s: one pending message_send card=%v (tool %q), messages sent=%d; want the card and nothing sent", tc.name, ok, card.ToolName, sent)
 				}
 				if tc.wantPrivate && !card.Private {
 					t.Fatalf("%s expected Private=true on privacy card", tc.name)
@@ -2105,8 +2105,8 @@ func TestOutboundStandingBotGroupReplyVerificationAndFailClosed(t *testing.T) {
 		}()
 
 		card, ok := awaitCard(h.Service)
-		if !ok || card.ToolName != "message_send" {
-			t.Fatal("bot missing_scope + user not_logged_in bypassed manual approval card")
+		if sent := len(botConn.sentList()); !ok || card.ToolName != "message_send" || sent != 0 {
+			t.Fatalf("bot missing_scope + user not_logged_in: one pending message_send card=%v (tool %q), messages sent=%d; want the card and nothing sent", ok, card.ToolName, sent)
 		}
 		if card.Suggestion != nil {
 			t.Fatalf("fallback card unexpectedly carried Always-allow suggestion: %+v", card.Suggestion)

@@ -27,7 +27,7 @@ func waitOwnerActionCards(t *testing.T, s *Service, count int) []proto.Interacti
 	return nil
 }
 
-func waitOrdinaryOwnerActionCards(t *testing.T, s *Service, count int) []proto.Interaction {
+func waitOrdinaryOwnerActionCards(t *testing.T, s *Service, count int, executions func() []string) []proto.Interaction {
 	t.Helper()
 	var ordinary []proto.Interaction
 	if ownerActionPoll(t, 3*time.Second, func() bool {
@@ -41,7 +41,7 @@ func waitOrdinaryOwnerActionCards(t *testing.T, s *Service, count int) []proto.I
 	}) {
 		return ordinary
 	}
-	t.Fatalf("ordinary pending cards = %+v, want %d", s.pendingInteractions(), count)
+	t.Fatalf("ordinary pending cards = %+v, want %d (connector executions so far: %d)", s.pendingInteractions(), count, len(executions()))
 	return nil
 }
 
@@ -286,7 +286,7 @@ func TestOwnerActionNegativeCasesGetFreshCardAndExecuteNothing(t *testing.T) {
 				defer close(called)
 				_, _ = ext.CallTool(context.Background(), "machine-1", "session-1", "mail_send", json.RawMessage(tc.callInput), true)
 			}()
-			fresh := waitOrdinaryOwnerActionCards(t, s, 1)[0]
+			fresh := waitOrdinaryOwnerActionCards(t, s, 1, ext.executions)[0]
 			if fresh.OwnerProposal || fresh.ToolName != "mail_send" {
 				t.Fatalf("negative case did not get an ordinary fresh card: %+v", fresh)
 			}
@@ -347,7 +347,7 @@ func TestOwnerActionConcurrentConnectorCallsExecuteOnce(t *testing.T) {
 			_, _ = ext.CallTool(context.Background(), "machine-1", "session-1", "mail_send", json.RawMessage(`{"to":"a@example.test","body":"once"}`), true)
 		}()
 	}
-	fresh := waitOrdinaryOwnerActionCards(t, s, callers-1)
+	fresh := waitOrdinaryOwnerActionCards(t, s, callers-1, ext.executions)
 	if got := len(ext.executions()); got != 1 {
 		t.Fatalf("concurrent calls executed %d times before fresh decisions, want 1", got)
 	}

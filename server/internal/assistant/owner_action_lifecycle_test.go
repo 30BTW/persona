@@ -237,7 +237,7 @@ func TestPersistentOwnerActionSurvivesFormerDeadlineCallerAndRestart(t *testing.
 					_, _ = ext.CallTool(context.Background(), "machine-1", "session-1", "mail_send", json.RawMessage(`{"to":"a@example.test","body":"unchanged"}`), true)
 				}()
 			}
-			fresh := waitOrdinaryOwnerActionCards(t, restarted, 1)[0]
+			fresh := waitOrdinaryOwnerActionCards(t, restarted, 1, ext.executions)[0]
 			if got := len(ext.executions()); got != wantExecutions {
 				t.Fatalf("executions before the fresh ordinary decision = %d, want %d", got, wantExecutions)
 			}

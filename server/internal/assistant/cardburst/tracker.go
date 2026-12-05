@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -224,6 +225,14 @@ func NewWith(window, cooldown time.Duration, coalesceAt, breakerAt int, now func
 	}
 }
 
+// ownerDecides reports whether ix is a permission or plan card only the owner may allow (ownercard.Approval: it
+// sends, replies or comments in their name, spends money, deletes, is an owner action or asks for a form or a
+// secret). The breaker never refuses such a card on the owner's behalf; past the breaker threshold it stays
+// coalesced, shown with its repeat note while duplicate alerts are folded (#23403).
+func ownerDecides(ix proto.Interaction) bool {
+	return (ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan) && ownercard.Approval(ix) != ""
+}
+
 // Observe records a newly arriving interaction in scope and returns its coalescing/breaker verdict.
 // Observing the exact same interaction ID a second time is idempotent and returns its stored verdict
 // without double-counting (so resumable reconnects and multi-stage announce hooks never inflate counts).
@@ -232,6 +241,7 @@ func (t *Tracker) Observe(scope string, ix proto.Interaction) Verdict {
 		return Verdict{}
 	}
 	fp, label, sample := Pattern(ix)
+	owner := ownerDecides(ix)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.ensureMapsLocked()
@@ -263,8 +273,9 @@ func (t *Tracker) Observe(scope string, ix proto.Interaction) Verdict {
 		b.suppressed = 0
 	}
 
-	// Breaker is already open: fail-closed immediately without extending cooldown indefinitely.
-	if !b.openUntil.IsZero() && now.Before(b.openUntil) {
+	// Breaker is already open: fail-closed immediately without extending cooldown indefinitely. A card only the owner
+	// may decide is never refused on their behalf: it is counted below and stays coalesced.
+	if !owner && !b.openUntil.IsZero() && now.Before(b.openUntil) {
 		b.totalInCycle++
 		b.suppressed++
 		v := Verdict{
@@ -300,7 +311,7 @@ func (t *Tracker) Observe(scope string, ix proto.Interaction) Verdict {
 		b.totalInCycle = len(b.hits)
 	}
 
-	if len(b.hits) >= t.breakerAt {
+	if !owner && len(b.hits) >= t.breakerAt {
 		b.openUntil = now.Add(t.cooldown)
 		b.suppressed++
 		v := Verdict{

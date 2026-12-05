@@ -1462,6 +1462,11 @@ method flags (`-X DELETE`, `-rf`, `--force`, redirections, command substitutions
   ever granting permission. Announce-only permission or plan ingresses (such as node-listed Codex cards) and question,
   screen, or elicitation bursts keep notifications and supervisor wakes suppressed while remaining manually answerable
   (never auto-allowed).
+- **Never refused on the owner's behalf (#23403)**: a permission or plan card only the owner may allow
+  (`ownercard.Approval`: it sends, replies or comments in their name, spends money, deletes, is an owner action, or asks
+  for a form or a secret) never trips the breaker. Past the threshold it stays coalesced: the card is shown with its
+  repeat note and duplicate alerts are folded, so the owner still decides it. Outward-send fingerprints drop the
+  recipient for now, so sends to different people coalesce together (#23404).
 - **Clean reset and non-interference**: different tools, different risk classes, different interaction kinds, and
   different tasks or sessions are unaffected. Explicit approval or answering a card resets that pattern's burst state
   immediately, and open breakers reset automatically once the cooldown window expires; denials, cancellations, and

@@ -798,8 +798,8 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 					done <- err
 				}()
 				card, ok := awaitCard(h.Service)
-				if !ok || card.ToolName != "message_send" {
-					t.Fatalf("%s bypassed manual approval card", tc.name)
+				if sent := len(botConn.sentList()) + len(extPlug.sentList()) - beforeSends; !ok || card.ToolName != "message_send" || sent != 0 {
+					t.Fatalf("%s: one pending message_send card=%v (tool %q), messages sent=%d; want the card and nothing sent", tc.name, ok, card.ToolName, sent)
 				}
 				if gotSends := len(botConn.sentList()) + len(extPlug.sentList()); gotSends != beforeSends {
 					t.Fatalf("%s sent without owner approval", tc.name)
@@ -1081,8 +1081,8 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 				done <- err
 			}(payload)
 			card, ok := awaitCard(h.Service)
-			if !ok {
-				t.Fatalf("case %d: composite one-shot unexpectedly auto-sent", i)
+			if sent := len(botConn.sentList()) + len(extPlug.sentList()); !ok || sent != 0 {
+				t.Fatalf("case %d: one pending card=%v, messages sent=%d; want the card and nothing sent", i, ok, sent)
 			}
 			no := false
 			_, _ = h.Action(context.Background(), Action{
@@ -1352,8 +1352,8 @@ func TestMessageSendM5Pass1SecurityReviewRegressions(t *testing.T) {
 			done <- err
 		}()
 		card, ok := awaitCard(s)
-		if !ok {
-			t.Fatal("standing auth with botPrepErr bypassed manual approval card")
+		if !ok || replyCalls.Load() != 0 {
+			t.Fatalf("standing auth with botPrepErr: one pending card=%v, connector replies=%d; want the card and no reply", ok, replyCalls.Load())
 		}
 		if replyCalls.Load() != 0 {
 			t.Fatalf("standing auth auto-sent via connectorReply on botPrepErr: calls=%d", replyCalls.Load())
@@ -1422,8 +1422,8 @@ func TestMessageSendM5Pass1SecurityReviewRegressions(t *testing.T) {
 			doneC <- err
 		}()
 		cardC, ok := awaitCard(h.Service)
-		if !ok {
-			t.Fatal("CapOutboundSend returning empty Options bypassed manual approval card")
+		if sent := len(legacyC.got) + len(capEmptyConn.sentList()); !ok || sent != 0 {
+			t.Fatalf("CapOutboundSend returning empty Options: one pending card=%v, messages sent=%d; want the card and nothing sent", ok, sent)
 		}
 		if len(legacyC.got) != 0 || len(capEmptyConn.sentList()) != 0 {
 			t.Fatalf("empty options standing grant sent unexpectedly")
