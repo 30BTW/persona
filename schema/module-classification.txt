@@ -101,6 +101,7 @@ go server/internal/assistant/cardanswer core
 go server/internal/assistant/cardburst core
 go server/internal/assistant/cardpolicy core
 go server/internal/assistant/chatsearch core
+go server/internal/assistant/closedtasks core
 go server/internal/assistant/commandgate core
 go server/internal/assistant/conversationtopics core
 go server/internal/assistant/conversationtopics/conversationtopicsadapt core
@@ -513,6 +514,7 @@ web web/src/lib core
 web web/src/lib/configuration core
 web web/src/lib/configuration/fixtures core
 web web/src/lib/html-runtime core
+web web/src/lib/settings core
 web web/src/lib/testdata core
 web web/src/modules core
 web web/src/sharing core

@@ -134,9 +134,9 @@ func (s *instrumentedLaterStore) CompareSettingRevision(_ context.Context, key s
 }
 
 // Unused platform.Store stubs (plans/feed/placements are not exercised by relay-later tests).
-func (*instrumentedLaterStore) PutPlacement(context.Context, db.PlacementRow) error     { return nil }
+func (*instrumentedLaterStore) PutPlacement(context.Context, db.PlacementRow) error       { return nil }
 func (*instrumentedLaterStore) PutModelRouting(context.Context, db.ModelRoutingRow) error { return nil }
-func (*instrumentedLaterStore) CreateTaskPlan(context.Context, db.TaskPlanRow) error  { return nil }
+func (*instrumentedLaterStore) CreateTaskPlan(context.Context, db.TaskPlanRow) error      { return nil }
 func (*instrumentedLaterStore) TaskPlan(context.Context, string) (*db.TaskPlanRow, error) {
 	return nil, db.ErrTaskPlanNotFound
 }
@@ -153,7 +153,9 @@ func (*instrumentedLaterStore) AppendFeed(context.Context, db.FeedRow) error { r
 func (*instrumentedLaterStore) Feed(context.Context, string, time.Time, int) ([]db.FeedRow, error) {
 	return nil, nil
 }
-func (*instrumentedLaterStore) FeedItem(context.Context, string) (*db.FeedRow, error) { return nil, nil }
+func (*instrumentedLaterStore) FeedItem(context.Context, string) (*db.FeedRow, error) {
+	return nil, nil
+}
 func (*instrumentedLaterStore) MarkFeedSent(context.Context, string, string, time.Time, json.RawMessage) ([]db.FeedRow, error) {
 	return nil, nil
 }
