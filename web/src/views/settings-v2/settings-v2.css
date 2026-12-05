@@ -620,3 +620,89 @@
 .sv2-select-field:focus {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+
+/* Segmented radio group for compact inline choices (Notifications › When an agent finishes). */
+.sv2-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  padding: 2px;
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-segment-btn {
+  display: inline-flex;
+  min-height: 28px;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  border-radius: var(--radius-chip);
+  padding: 4px 10px;
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--ink-2);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.sv2-segment-btn:hover {
+  color: var(--ink);
+}
+
+.sv2-segment-btn[aria-checked="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-hairline);
+}
+
+@media (pointer: coarse) {
+  .sv2-segment-btn {
+    min-height: 36px;
+  }
+}
+
+.sv2-time-field {
+  min-width: 7.5rem;
+  width: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.sv2-picker-search {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--radius-control);
+  background: var(--field);
+  padding: 0 10px;
+  box-shadow: var(--shadow-inset-field);
+}
+
+.sv2-picker-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.sv2-check-dot {
+  display: flex;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  box-shadow: inset 0 0 0 1.5px var(--line-strong);
+}
+
+.sv2-check-dot[data-checked="true"] {
+  background: var(--accent);
+  color: white;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sv2-segment-btn {
+    transition: none;
+  }
+}

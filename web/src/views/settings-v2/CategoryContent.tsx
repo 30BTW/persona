@@ -7,25 +7,18 @@ import { ModuleSettingsPage } from "../../core/ModuleSettingsPage";
 import { t } from "../../i18n";
 import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { lazyPage } from "../../lib/lazy-page";
-import { setMainChatReturnPosition, useMainChatReturnPosition } from "../../lib/main-chat-return";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
-import { setNeedsYouAutoOpen, useNeedsYouAutoOpen } from "../../lib/needs-you-auto-open";
 import type { IntegrationsRoute, IntegrationView } from "../../lib/settings-href";
 import { settingsPrefill } from "../../lib/settings-prefill";
-import { showTurnedOnPage } from "../../lib/sidebar-pages";
-import { setStarredEnabled, useStarredSetting } from "../../lib/starred-summary";
 import { Loading } from "../../ui/atoms";
-import { setReplyMotionEnabled, useReplyMotionSetting } from "../../ui/stream/motion";
 import { PersonaPicker } from "../assistant/PersonaPicker";
 import { HubList } from "../Hubs";
 import { PageBoundary } from "../PageBoundary";
 import { About, AgentPreferences, AgentSections, Devices, LocalApprovalSettings, Models } from "../SettingsLegacy";
-import { AccountLanguageRow } from "../settings/AccountLanguageRow";
 import { AgentGroup } from "../settings/AgentGroup";
 import { AgentsDisplayRow } from "../settings/AgentsDisplayRow";
 import { AssistantSettings } from "../settings/AssistantSettings";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
-import { DesktopSettings } from "../settings/DesktopSettings";
 import { DevModeRows } from "../settings/DevModeSettings";
 import { DirectionNotes, directionNotesDeps } from "../settings/DirectionNotes";
 import { HerdrSessions } from "../settings/HerdrSessions";
@@ -33,27 +26,24 @@ import { HiddenAgentDirs } from "../settings/HiddenAgentDirs";
 import { HubSettings } from "../settings/HubSettings";
 import { decodeIntegrationsRoute } from "../settings/integrations/compat/legacy-routes";
 import { KnowledgeSelection } from "../settings/KnowledgeSelection";
-import { LanguageRow } from "../settings/LanguageRow";
 import { ManagersSettings } from "../settings/ManagersSettings";
 import type { ModelsPage } from "../settings/models-pages";
 import { ModelsSettings } from "../settings/ModelsSettings";
 import { AGENT_KINDS, type AgentTab, type SettingsSection } from "../settings/nav";
-import { NotificationSettings } from "../settings/NotificationSettings";
 import { RecoverySettings } from "../settings/RecoverySettings";
 import { SafetyApprovalsSettings } from "../settings/SafetyApprovalsSettings";
 import { SavedPrompts } from "../settings/SavedPrompts";
-import { Group, Row, Switch } from "../settings/SettingsParts";
+import { Group, Row } from "../settings/SettingsParts";
 import { ShortcutSettings } from "../settings/ShortcutSettings";
 import { SkillsGroup } from "../settings/Skills";
-import { StartPageGroup } from "../settings/StartPage";
-import { TranslationSettings } from "../settings/TranslationSettings";
 import { TriageSettings } from "../settings/TriageSettings";
 import { AppearancePage } from "./AppearancePage";
+import { GeneralPage } from "./GeneralPage";
+import { NotificationsPage } from "./NotificationsPage";
 import { enabledModuleSubpages, type V2CategoryId, type V2ModuleSubpageMeta } from "./registry";
 
 const Integrations = lazyPage(() => import("../settings/Integrations").then((m) => m.Integrations));
 const LabsSettings = lazyPage(() => import("../settings/Labs").then((m) => m.LabsSettings));
-const MessagesSettings = lazyPage(() => import("../settings/MessagesSettings").then((m) => m.MessagesSettings));
 const ModuleFeaturesForm = lazyPage(() => import("../settings/configuration/ConfigurationForm").then((m) => m.ConfigurationForm));
 const Repositories = lazyPage(() => import("../settings/Repositories").then((m) => m.Repositories));
 const InboxTwinSettings = lazyPage(() => import("../settings/InboxTwinSettings").then((m) => m.InboxTwinSettings));
@@ -105,18 +95,11 @@ export function CategoryContent({
 }: CategoryContentProps) {
   switch (category) {
     case "general":
-      return <GeneralV2 onModel={() => onNavigate("models", { sub: "translate", view: "uses" })} />;
+      return <GeneralPage onModel={() => onNavigate("models", { sub: "translate", view: "uses" })} />;
     case "appearance":
       return <AppearancePage />;
     case "notifications":
-      return (
-        <>
-          <NotificationSettings />
-          <Suspense fallback={<Loading />}>
-            <MessagesSettings />
-          </Suspense>
-        </>
-      );
+      return <NotificationsPage />;
     case "shortcuts":
       return <ShortcutSettings />;
     case "assistant":
@@ -233,60 +216,6 @@ export function CategoryContent({
     default:
       return null;
   }
-}
-
-function GeneralV2({ onModel }: { onModel: () => void }) {
-  const starred = useStarredSetting();
-  const autoOpenNeedsYou = useNeedsYouAutoOpen();
-  const replyMotion = useReplyMotionSetting();
-  const returnPosition = useMainChatReturnPosition();
-
-  return (
-    <>
-      <Group title={t("settings-v2.section_language")} anchor="general-basics">
-        <LanguageRow />
-        <AccountLanguageRow />
-      </Group>
-
-      <section id="settings-translation" className="scroll-mt-4">
-        <TranslationSettings onConfigure={onModel} />
-      </section>
-
-      <StartPageGroup />
-
-      <Group title={t("settings-v2.section_main_chat")} anchor="chat-behavior">
-        <Row label={t("settings.reply_motion")} hint={t("settings.reply_motion_hint")} wrapHint anchor="reply-motion">
-          <Switch on={replyMotion} onChange={setReplyMotionEnabled} label={t("settings.reply_motion")} />
-        </Row>
-        <Row label={t("settings.starred_messages")} hint={t("settings.starred_messages_hint")} wrapHint anchor="starred-messages">
-          <Switch
-            on={starred}
-            onChange={(on) => {
-              setStarredEnabled(on);
-              if (on) showTurnedOnPage("starred");
-            }}
-            label={t("settings.starred_messages")}
-          />
-        </Row>
-        <Row label={t("settings.needs_you_auto_open")} hint={t("settings.needs_you_auto_open_hint")} wrapHint stackOnNarrow anchor="needs-you-auto-open">
-          <Switch on={autoOpenNeedsYou} onChange={setNeedsYouAutoOpen} label={t("settings.needs_you_auto_open")} />
-        </Row>
-        <Row label={t("settings.main_chat_return_position")} hint={t("settings.main_chat_return_position_hint")} wrapHint stackOnNarrow anchor="main-chat-return-position">
-          <select
-            value={returnPosition}
-            onChange={(e) => setMainChatReturnPosition(e.target.value === "restore" ? "restore" : "latest")}
-            aria-label={t("settings.main_chat_return_position")}
-            className="sv2-select-field max-sm:w-full"
-          >
-            <option value="latest">{t("settings.main_chat_return_latest")}</option>
-            <option value="restore">{t("settings.main_chat_return_restore")}</option>
-          </select>
-        </Row>
-      </Group>
-
-      <DesktopSettings />
-    </>
-  );
 }
 
 function MemoryV2({ manager }: { manager?: string }) {
