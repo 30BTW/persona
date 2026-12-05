@@ -52,6 +52,8 @@ struct RecordingsSection: View {
         // The hub's recording module (#15214): off, nothing here starts or renames a recording; what is listed stays.
         let recording = RecordingModule.allowance
         #if os(iOS)
+        // Meetings other devices record now, each with End (#22604), above everything that starts one here.
+        if recording.offersWrites { MeetingElsewhereSection() }
         // Today's calendar meetings, each a tap from starting (#8731 v2), above the quick start.
         if capture.state == .idle, recording.offersWrites { MeetingUpcomingSection(form: form ?? ownForm) }
         #endif
@@ -83,6 +85,8 @@ struct RecordingsSection: View {
             }
         }
         #if os(iOS)
+        // The meetings other devices record now, read while the page shows (#22604): on this section, which is always there.
+        .modifier(MeetingElsewhereReads(enabled: recording.offersWrites))
         // Whether the hub's voice extension takes meeting calls, for the line under Record (#3862 phase 4).
         .task(id: MeetingAttendees.conversation(model)) {
             guard MeetingAttendees.conversation(model), let hub = model.hub else { return }

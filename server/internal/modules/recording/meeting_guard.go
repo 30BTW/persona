@@ -148,7 +148,7 @@ func (s *Recordings) remindPush(ctx context.Context, id string, d reminder) {
 	}
 	n := Notification{ID: "ntf_meeting_" + d.reason + "_" + id + "_" + strconv.FormatInt(time.Now().Unix(), 10), Kind: NotifyPush,
 		Title: i18n.T(l, "assistant-meeting.reminder_title"), Body: body, DeviceID: set.MachineID, SessionID: set.Main,
-		RecordingID: id, Link: "/meetings", Level: assistantwire.LevelP1, RelatedKey: "meeting-reminder:" + id + ":" + d.reason}
+		RecordingID: id, Link: "/meetings", Level: assistantwire.LevelP1, RelatedKey: assistantwire.MeetingReminderKeyPrefix + id + ":" + d.reason}
 	if err := s.h.Notify(ctx, n); err != nil {
 		s.logf("recording %s: reminder push: %v", id, err)
 	}

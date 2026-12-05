@@ -1032,6 +1032,44 @@ Settings › Meetings, the meeting page, the Live Activity, the recording's page
   too) the card holds no line and no Live box, Full Transcript shows the hub's lines, then on `{"upstream": "failed"}`
   the phone's own under the notice, and back on the page the notice under the card's title.
 
+#### Stopping from the hub (#22604)
+
+Any of the owner's devices can stop a meeting through the hub, and the hub reminds the owner of a meeting that went
+quiet or ran long ([meeting-minutes.md](../assistant/meeting-minutes.md) "Stopping a meeting from anywhere",
+"Reminders while a meeting records"). The iPhone's side is `MeetingHubStop.swift` and `MeetingHubStopViews.swift`:
+
+- **The hub's stop ends the meeting here** as the page's End does (`MeetingRecorder.stopFromHub`): the microphone off,
+  the audio still held sent, `end`, the complete upload; the Live Activity and the Dynamic Island end with the
+  recording, and in front a toast says it was ended elsewhere. Three ways bring it: the audio socket's `stop` (the
+  owner ended it on another device; its `end` goes on that socket), the socket's fatal `recording_stopped` (the hub
+  ended it itself: no socket opens for it again, `RecordingAttendance.stopHub`) and an upload `200` with `"stop": true`
+  (`RecordingSync.onHubStopped`: a device-mode meeting, or a socket that missed the frame). Only the recording running
+  here ends (`MeetingHubStopRule`); a late stop for one that already ended changes nothing.
+- **Meetings other devices record** (`GET /api/v1/recordings?now=1`) are listed atop the Recordings page under
+  Recording on Other Devices: the name, the device and the running time, and End, which asks "End the Meeting?" as the
+  page's own End does, then `POST /api/v1/recordings/{id}/stop`. The row says Ending until the hub no longer lists it
+  (or goes at once when the hub answers `ended`); a refusal says why in a toast (`403`: this device may only answer; a
+  hub without the route: end it on the device that records). The list is read as the page shows and every 30 seconds
+  while it does and the app is in front; this phone's own recording is never one of them.
+- **The reminder** (`{"type": "reminder"}`) stands above the meeting page's bar (`MeetingGuardReminderBanner`), in
+  `MeetingTranscription.reminders`, kept apart from the per-caption store: End asks the bar's question, Keep Recording
+  takes it away at once and sends `POST …/keep {"reason"}`. The meeting's end takes it away too.
+- **The reminder's push** carries the category `MEETING_GUARD` (the hub names it for a push whose related key is
+  `meeting-reminder:…`, `server/internal/hub/notifyws.go`); its one button, End Meeting (unlocked first), ends the
+  meeting: here when this phone records it, else through the hub of the push's group. An older hub sends the push
+  without it, and it shows with no button.
+
+Tests: `MeetingHubStopTests` (the frames, the rule, the reminder's words, the push's End, the list read leniently,
+End's states and refusals, an upload answered `"stop": true`), `MeetingTranscriptionStoreTests` (the stop, no socket
+after `recording_stopped`, a reminder until Keep Recording or the end), and the hub's
+`TestManagerPushCarriesItsRecording` (the category). `MeetingHubStopUITests` runs it end to end against the mock hub
+(`TEST_RUNNER_PERSONA_MOCK_HUB`, `recording_stop_mock.py`) with `-showMeetingSample room-hub`: the Live Activity on the
+Lock Screen, the quiet and long reminders (`POST /mock/meeting_reminder`), Keep Recording, End asking, another
+device's End (`POST …/stop`) ending the meeting here with its toast, the Live Activity gone and the upload complete;
+and a meeting a computer uploads listed under Recording on Other Devices and ended from there. It needs the full build
+(the widgets, `ios-build.sh --full`); `TEST_RUNNER_PERSONA_SHOTS` keeps `meeting-stop-<appearance>-*.png`. Without a
+mock hub, `-showMeetingElsewhere YES` shows a made-up row for screenshots.
+
 ## A meeting's tape and its replay
 
 For development and tests (#9417). Tuning how the live transcript, the highlights and the map work together needs the

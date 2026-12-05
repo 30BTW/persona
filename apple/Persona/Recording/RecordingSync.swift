@@ -233,6 +233,9 @@ final class RecordingSync {
     /// The `transcription` (and `transcription_problem`) of every upload `200` of a meeting that named a mode (#3862 phase
     /// 5, `MeetingTranscription.start`), before the attendance it carried counts as stored: in hub mode no live line goes.
     @ObservationIgnored var onTranscription: ((RecordingEntry, MeetingTranscriptionRule.Answer) -> Void)?
+    /// An upload `200` said `"stop": true` (#22551): the hub ended the meeting, so the recorder ends it too if it still
+    /// records it (`MeetingRecorder.stopFromHub`, #22604).
+    @ObservationIgnored var onHubStopped: ((UUID) -> Void)?
     /// Every save of a recording, after this sync's own reaction to it (the live log of a meeting Persona attends).
     @ObservationIgnored var onChange: ((UUID) -> Void)?
     /// What a recording may send changed: a save (its role, Meeting / Note, the phone stopping attending: `stopped`) or
@@ -665,6 +668,14 @@ final class RecordingSync {
                 source = try? c.decodeIfPresent(String.self, forKey: .source)
             }
         }
+        /// The hub ended the meeting (#22551), read on its own: a field of another shape reads as absent.
+        struct StopAnswer: Decodable {
+            var stop: Bool?
+            init(from decoder: Decoder) throws {
+                stop = try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Bool.self, forKey: .stop)
+            }
+            enum CodingKeys: String, CodingKey { case stop }
+        }
         /// The mode in effect (#3862 phase 5), read on its own: a field of another shape reads as absent.
         struct TranscriptionAnswer: Decodable {
             var transcription: String?; var problem: String?
@@ -710,6 +721,7 @@ final class RecordingSync {
                 onTranscription?(library.entry(entry.id) ?? entry,
                                  MeetingTranscriptionRule.Answer(mode: mode?.transcription, problem: mode?.problem))
             }
+            if (try? JSON.decoder.decode(StopAnswer.self, from: data))?.stop == true { onHubStopped?(entry.id) }
             if body.room != nil {
                 let room = try? JSON.decoder.decode(RoomAnswer.self, from: data)
                 roomAnswered(entry, sent: body, answer?.attendance, problem: answer?.attendanceProblem, room: room?.room,

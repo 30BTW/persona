@@ -138,6 +138,8 @@ struct MeetingPage: View {
         liveLayout(entry)
             .safeAreaInset(edge: .bottom, spacing: Theme.Space.flush) {
                 VStack(spacing: Theme.Space.flush) {
+                    // The hub's reminder (#22603): above the bar, beside the End it asks about (#22604).
+                    MeetingGuardReminderBanner(id: entry.id)
                     if showsStopSpeaking { stopSpeaking }
                     MeetingPageBar(entry: entry, mode: .live, paused: paused, offers: offers, justMe: $justMe, focus: $writing)
                 }

@@ -67,6 +67,8 @@ nonisolated enum NotificationActions {
         #if os(iOS)
         // A calendar meeting's reminder (#8731 G2): Start (MeetingReminders).
         all.insert(MeetingReminders.notificationCategory)
+        // The hub's reminder while a meeting records (#22604): End (MeetingGuardPush).
+        all.insert(MeetingGuardPush.notificationCategory)
         #endif
         return all
     }

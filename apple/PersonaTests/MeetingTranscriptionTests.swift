@@ -794,6 +794,8 @@ struct MeetingGapUploadTests {
         /// cellular (`Deps.meteredUntil`).
         var tunnel: Date?
         var meteredUntil: Date?
+        /// The meetings the hub's stop ended (`Deps.endMeeting`).
+        var ended: [UUID] = []
     }
 
     private func make(_ rig: Rig) -> MeetingTranscription {
@@ -819,6 +821,7 @@ struct MeetingGapUploadTests {
             store: rig.store,
             audio: { _, piece in rig.audio.map { (piece.at, $0.data) } },
             position: { _ in rig.position },
+            endMeeting: { rig.ended.append($0) },
             linesAdded: { rig.linesAdded.append($0) },
             background: { _, expired in
                 rig.backgroundBegun += 1
@@ -935,6 +938,47 @@ struct MeetingGapUploadTests {
         #expect(shown.phoneLines && shown.fellBack, "the phone's own lines, with the notice")
         t.follow(e.id, paused: false, entry: e)
         #expect(rig.sockets.count == 1, "no other socket for this meeting")
+    }
+
+    /// The hub's stop (#22604): its `stop` frame ends the meeting as the page's End does (the recorder's Stop, whose `end`
+    /// goes on this socket); its fatal `recording_stopped` ends it too, and no socket opens for it again.
+    @Test func theHubsStopEndsTheMeetingAndRecordingStoppedNeverReconnects() throws {
+        let rig = Rig(), t = make(rig)
+        let e = try meeting(rig)
+        t.uploaded(e, answer: .init(mode: "hub"))
+        t.follow(e.id, paused: false, entry: e)
+        let socket = try #require(rig.sockets.last)
+        socket.deliver(#"{"type":"ready","from":0,"gaps":[],"next":0}"#)
+        socket.deliver(#"{"type":"stop"}"#)
+        #expect(rig.ended == [e.id] && t.meeting(e.id).socket == .ready && !socket.closed, "the End's own `end` closes it")
+        socket.deliver(#"{"type":"error","code":"recording_stopped","fatal":true}"#)
+        #expect(rig.ended == [e.id, e.id] && t.meeting(e.id).stopped == "recording_stopped")
+        #expect(socket.closed && !rig.listening)
+        t.follow(e.id, paused: false, entry: e)
+        #expect(rig.sockets.count == 1, "the hub ended it: no other socket")
+    }
+
+    /// The hub's reminder (#22603) stands until Keep Recording, which takes it away at once and tells the hub; the
+    /// meeting's end takes it away too.
+    @Test func aReminderStandsUntilKeepRecordingOrTheEnd() async throws {
+        let rig = Rig(), t = make(rig)
+        let e = try meeting(rig)
+        let keep = "/api/v1/recordings/\(e.id.uuidString.lowercased())/keep"
+        rig.hub.on("POST", keep, json: #"{"kept":true}"#)
+        t.uploaded(e, answer: .init(mode: "hub"))
+        t.follow(e.id, paused: false, entry: e)
+        let socket = try #require(rig.sockets.last)
+        socket.deliver(#"{"type":"ready","from":0,"gaps":[],"next":0}"#)
+        socket.deliver(#"{"type":"reminder","reason":"quiet","minutes":20}"#)
+        #expect(t.reminders[e.id] == MeetingGuardReminder(reason: .quiet, minutes: 20))
+        t.keep(e.id)
+        #expect(t.reminders[e.id] == nil)
+        await until("Keep Recording reaches the hub") { rig.hub.sent("POST", keep).count == 1 }
+        let body = try JSONSerialization.jsonObject(with: rig.hub.sent("POST", keep).first?.body ?? Data()) as? [String: String]
+        #expect(body == ["reason": "quiet"])
+        socket.deliver(#"{"type":"reminder","reason":"long","minutes":180}"#)
+        t.ended(e.id)
+        #expect(t.reminders[e.id] == nil, "the meeting ended: no reminder")
     }
 
     @Test func aDropIsTriedAgainAndANotFoundUploadsFirst() async throws {
