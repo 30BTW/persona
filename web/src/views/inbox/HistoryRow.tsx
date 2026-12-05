@@ -181,6 +181,7 @@ function RowFrame({ item, tone, focused, selected, indent, onOpen, children }: {
       <button
         type="button"
         data-notification-open
+        data-history-row-button
         aria-current={selected ? "true" : undefined}
         onClick={() => onOpen(item)}
         className={cx(ROW, indent ? "pl-13" : "pl-3", "text-left focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset")}
@@ -263,6 +264,7 @@ export function HistoryRunRow({ id, items, focus, selected, showTime, defaultOpe
     <div data-notification-run={id}>
       <button
         type="button"
+        data-history-row-button
         aria-expanded={open}
         aria-controls={panel}
         onClick={() => setOpen((o) => !o)}

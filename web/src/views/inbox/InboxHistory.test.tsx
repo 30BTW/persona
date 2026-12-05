@@ -297,6 +297,59 @@ describe("Inbox History tab", () => {
     expect([...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)).toEqual([t("notifications.open_conversation")]);
   });
 
+  it("walks the rows with the arrow keys, opens a record with Enter and closes it with Esc (#23907)", async () => {
+    const notifications: AssistantNotification[] = [
+      { id: "ntf_a", kind: "notify_user", title: "Canary finished", body: "All regions healthy", at: ago(10 * MIN), ack: { state: "unhandled" } },
+      { id: "ntf_b", kind: "notify_user", title: "Backup done", at: ago(30 * MIN), ack: { state: "unhandled" } },
+      { id: "ntf_c", kind: "notify_user", title: "Flight soon", at: ago(DAY + HOUR), ack: { state: "unhandled" } },
+    ];
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/assistant/notifications")) return { notifications };
+      if (path.startsWith("/interactions/history")) return { interactions: [] };
+      throw new Error(`unexpected api call: ${path}`);
+    });
+    await act(async () => {
+      root.render(<InboxHistory />);
+    });
+    await flush();
+
+    const rowButton = (id: string) => host.querySelector<HTMLButtonElement>(`[data-notification-row="ntf:${id}"] [data-history-row-button]`)!;
+    const press = async (key: string, on: HTMLElement) => {
+      await act(async () => {
+        on.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      });
+    };
+
+    // ↓ and ↑ move one row at a time, and across the day headings
+    rowButton("ntf_a").focus();
+    await press("ArrowDown", rowButton("ntf_a"));
+    expect(document.activeElement).toBe(rowButton("ntf_b"));
+    await press("ArrowDown", rowButton("ntf_b"));
+    expect(document.activeElement).toBe(rowButton("ntf_c"));
+    await press("ArrowUp", rowButton("ntf_c"));
+    expect(document.activeElement).toBe(rowButton("ntf_b"));
+    // neither end wraps
+    await press("ArrowUp", rowButton("ntf_b"));
+    await press("ArrowUp", rowButton("ntf_a"));
+    expect(document.activeElement).toBe(rowButton("ntf_a"));
+
+    // Enter opens the record: the row is a button, so the browser activates it; what this pins is that it stays one
+    expect(rowButton("ntf_b").tagName).toBe("BUTTON");
+    expect(rowButton("ntf_b").type).toBe("button");
+
+    await act(async () => {
+      rowButton("ntf_b").click();
+    });
+    expect(host.querySelector("[data-history-details]")?.getAttribute("data-history-details")).toBe("ntf:ntf_b");
+
+    // Esc closes the details and gives the row its focus back, so the arrows carry on from there
+    await press("Escape", document.body);
+    expect(host.querySelector("[data-history-details]")).toBeNull();
+    expect(document.activeElement).toBe(rowButton("ntf_b"));
+    await press("ArrowDown", rowButton("ntf_b"));
+    expect(document.activeElement).toBe(rowButton("ntf_c"));
+  });
+
   it("filters by kind through one menu whose trigger says the kind on show, with no counts", async () => {
     const notifications: AssistantNotification[] = [
       { id: "ntf_alert", kind: "notify_user", title: "Canary finished", at: ago(10 * MIN), ack: { state: "unhandled" } },

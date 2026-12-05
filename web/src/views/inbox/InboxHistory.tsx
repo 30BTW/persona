@@ -4,7 +4,7 @@
 // (#23235, the design the owner approved on 2026-12-06). Requests still waiting are Needs you's and not drawn here;
 // nothing is counted, and History has no handled / unhandled state of its own. The kind chips filter it; `focus` lands
 // on one record.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, credentialOwner, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
 import { useScopedAgentSessions, useScopedInteractions, useScopedMachines, useScopedTodos } from "../../lib/current-assistant";
@@ -28,7 +28,10 @@ import { userCards } from "../../lib/supervisor-held";
 import { Button, cx, Loading, Menu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import type { MenuAt } from "../../ui/menu-model";
+import { useEscapeClose } from "../../ui/overlay";
+import { scrollBehavior } from "../../ui/stream/motion";
 import { HistoryDetails } from "./HistoryDetails";
+import { nextRow, ROW_BUTTON } from "./history-keys";
 import { HistoryRow, HistoryRunRow } from "./HistoryRow";
 
 let notificationsScope = 0;
@@ -228,6 +231,28 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
   // the record whose details are on show; a reload or a filter that drops it closes the panel
   const shown = openId ? visibleItems.find((i) => i.id === openId) : undefined;
 
+  // The keyboard walks the list (#23907): the details go back to the row they came from, so ↑ / ↓ carry on from
+  // where the reader was, and Esc closes them through the shared escape stack (an open menu closes first).
+  const closeDetails = useCallback(() => {
+    const rows = list.current ? [...list.current.querySelectorAll<HTMLElement>("[data-notification-row]")] : [];
+    const row = rows.find((el) => el.dataset.notificationRow === openId)?.querySelector<HTMLElement>(ROW_BUTTON);
+    setOpenId(undefined);
+    row?.focus();
+  }, [openId]);
+  useEscapeClose(Boolean(openId), closeDetails);
+  const walk = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.nativeEvent.isComposing) return;
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const box = list.current;
+    const rows = box ? [...box.querySelectorAll<HTMLElement>(ROW_BUTTON)] : [];
+    const from = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>(ROW_BUTTON) : null;
+    const to = nextRow(rows, from, e.key);
+    if (!to) return;
+    e.preventDefault();
+    to.focus();
+    to.scrollIntoView?.({ behavior: scrollBehavior(), block: "nearest" });
+  };
+
   // One menu rather than a row of chips (#23839): the trigger says the kind on show, and no choice carries a count
   // (#22964) - a count of what needs you is the hub's to give, not this list's.
   const typeTabs: { id: UnifiedNotificationTypeFilter; label: string }[] = [
@@ -240,7 +265,7 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
   const chosenTab = typeTabs.find((tab) => tab.id === typeFilter) ?? typeTabs[0];
 
   return (
-    <div className="relative flex min-h-0 flex-1">
+    <div className="relative flex min-h-0 flex-1" onKeyDown={walk}>
       <div className="min-h-0 flex-1 overflow-y-auto" data-inbox-history>
       <div className="mx-auto flex max-w-4xl flex-col px-4 py-4 sm:px-8">
         <div className="flex items-center justify-end">
@@ -317,7 +342,7 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
         )}
         </div>
       </div>
-      {shown && <HistoryDetails item={shown} onClose={() => setOpenId(undefined)} />}
+      {shown && <HistoryDetails item={shown} onClose={closeDetails} />}
     </div>
   );
 }
