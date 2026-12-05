@@ -52,6 +52,14 @@ export function standalonePages(dir = fileURLToPath(new URL("./modules/", import
     });
 }
 
+/** Keep the hub's <base> verbatim and run the classic script before any stylesheet can block it. */
+export function preloadAfterBase(html: string, script: string): string {
+  const base = /<base(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/i.exec(html);
+  if (!base) throw new Error("startup-preload: index.html is missing a <base> tag");
+  const end = base.index + base[0].length;
+  return `${html.slice(0, end)}\n    <script>${script}</script>${html.slice(end)}`;
+}
+
 /** The script: it adds a modulepreload (or style preload) link for the preferred language's catalog and the page's files. */
 export function preloadScript(files: PreloadFiles): string {
   return `(function () {

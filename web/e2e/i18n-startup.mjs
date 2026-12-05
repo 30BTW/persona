@@ -9,17 +9,46 @@
 //   PORT=<hub port> python3 scripts/mock/mock_hub.py &
 //   (cd web && npm run build && PERSONA_HUB_URL=http://127.0.0.1:<hub port> npx vite preview --port <web port> --strictPort &)
 //   node web/e2e/i18n-startup.mjs http://127.0.0.1:<web port> [--hold <ms>]
+//   node web/e2e/i18n-startup.mjs --html-only  # check web/dist/index.html without a server or browser
 //
 // The runner starts and stops neither. Prints one line per language and page and a verdict; exits 1 on a failure.
+import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 
+// The startup catalogs are the ones index.html preloads; any other client catalog is a rest one.
+function startupCatalogs(html) {
+  const head = /<head>([\s\S]*?)<\/head>/.exec(html)?.[1] ?? "";
+  // Vite's minifier can unquote the catalog property and language keys.
+  const catalogProperty = /\bcatalogs"?\s*:\s*\{([^}]*)\}/;
+  const preload = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .find(([, script]) => catalogProperty.test(script));
+  assert.ok(preload, "no startup preload script in index.html: serve the built page with vite preview");
+  const base = /<base\s+href="[^"]+"[^>]*>/.exec(head);
+  const stylesheet = head.search(/<link\b[^>]*\brel="stylesheet"/);
+  const entry = head.search(/<script\b[^>]*\btype="module"/);
+  assert.ok(
+    base && head.slice(base.index + base[0].length).trimStart().startsWith(preload[0]) &&
+    preload.index < stylesheet && preload.index < entry,
+    "startup preload must immediately follow <base> and precede the stylesheet and entry module",
+  );
+  const catalogEntries = catalogProperty.exec(preload[1])[1];
+  const catalogs = new Set(Array.from(catalogEntries.matchAll(/:\s*"([^"]+)"/g), ([, asset]) => asset));
+  assert.ok(catalogs.size, "no startup catalogs in index.html");
+  return catalogs;
+}
+
 const args = process.argv.slice(2);
+if (args[0] === "--html-only") {
+  startupCatalogs(readFileSync(new URL("../dist/index.html", import.meta.url), "utf8"));
+  console.log("PASS: startup preload follows <base> and precedes the stylesheet and entry module");
+  process.exit(0);
+}
 const base = new URL(args[0] ?? "http://invalid");
 const holdAt = args.indexOf("--hold");
 const HOLD_MS = holdAt >= 0 ? Number(args[holdAt + 1]) : 3000;
 if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname) || base.pathname !== "/" || !(HOLD_MS >= 0)) {
-  console.error("usage: node web/e2e/i18n-startup.mjs <loopback web origin> [--hold <ms>]");
+  console.error("usage: node web/e2e/i18n-startup.mjs <loopback web origin> [--hold <ms>] | --html-only");
   process.exit(2);
 }
 const LANGS = ["en", "zh-Hans", "ja"];
@@ -36,13 +65,7 @@ for (const file of readdirSync(locales).filter((n) => n.endsWith(".json") && !n.
   }
 }
 
-// The startup catalogs are the ones index.html preloads; any other client catalog is a rest one.
-const html = await (await fetch(base)).text();
-const startup = new Set(Object.values(JSON.parse(/"catalogs":(\{[^}]*\})/.exec(html)?.[1] ?? "{}")));
-if (!startup.size) {
-  console.error("no startup catalogs in index.html: is this the built page (vite preview), not the dev server?");
-  process.exit(2);
-}
+const startup = startupCatalogs(await (await fetch(base)).text());
 
 // Records every catalog key that ever shows, in text or in the attributes people read, from the first node on.
 function watch(keyList) {

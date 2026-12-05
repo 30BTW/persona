@@ -9,7 +9,7 @@ import { LANG_MATCHES, LANGS, preferredLanguage } from "./i18n";
 import { rememberHubModules } from "./core/module-hub-storage";
 import {
   brotliCopies, BROTLI_MIN_SIZE, EXPORT_NAME_PLACEHOLDER, FIRST_SCREEN_LOW_ROOM, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes,
-  HASH_PLACEHOLDER, idleImports, localeDirs, nameHashes, placeholderExportNames, placeholderHashes, preloadScript, standalonePages, startupGaps, startupSurplus,
+  HASH_PLACEHOLDER, idleImports, localeDirs, nameHashes, placeholderExportNames, placeholderHashes, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus,
 } from "./startup-preload";
 
 const langs = localeDirs(join(__dirname, "i18n/locales"));
@@ -34,6 +34,32 @@ afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
   document.head.innerHTML = "";
+});
+
+describe("preload insertion", () => {
+  it("places the classic script directly after the base and ahead of all stylesheets and modules", () => {
+    const headStart = "<head>\n    <base href='/persona/' />";
+    const headEnd = [
+      "",
+      '<link rel="stylesheet" href="one.css">',
+      '<script type="module" src="one.js"></script>',
+      '<script type="module" src="two.js"></script>',
+      '<link rel="stylesheet" href="two.css">',
+      "</head>",
+    ].join("\n");
+    expect(preloadAfterBase(headStart + headEnd, "preload();"))
+      .toBe(`${headStart}\n    <script>preload();</script>${headEnd}`);
+  });
+
+  it("reports a missing base tag", () => {
+    expect(() => preloadAfterBase("<head><basefont></head>", "preload();"))
+      .toThrow("startup-preload: index.html is missing a <base> tag");
+  });
+
+  it("preserves the script source verbatim", () => {
+    const script = "\nconst substitutions = \"$& $$ $1 $` $'\";\n";
+    expect(preloadAfterBase('<head><base href="/">\n</head>', script)).toContain(`<script>${script}</script>`);
+  });
 });
 
 describe("startup preload script", () => {

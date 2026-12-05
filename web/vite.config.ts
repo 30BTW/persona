@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, normalizePath, transformWithEsbuild, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { brotliCopies, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, localeDirs, preloadScript, standalonePages, startupGaps, startupSurplus } from "./src/startup-preload";
+import { brotliCopies, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, localeDirs, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus } from "./src/startup-preload";
 import { textScale } from "./src/lib/text-scale";
 import { classicWorkerProblem } from "./src/sw-entry-check";
 import { clientKeys, i18nCatalogs, i18nTestCatalogs, moduleIds, namespaceModule, startupEntries } from "./i18n-catalogs";
@@ -208,10 +208,10 @@ function startupPreload(): Plugin {
         for (const [tag, source] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
           html = html.replace(tag, `<script>${await compact(source)}</script>`);
         }
-        return { html, tags: [
-          { tag: "script", children: await compact(script), injectTo: "head" },
-          fontTag(await compact(fontStartupScript(fonts.fileName))),
-        ] };
+        return {
+          html: preloadAfterBase(html, await compact(script)),
+          tags: [fontTag(await compact(fontStartupScript(fonts.fileName)))],
+        };
       },
     },
   };
