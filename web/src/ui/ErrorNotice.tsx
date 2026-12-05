@@ -1,9 +1,10 @@
 // A failure said quietly (cindy's ErrorNotice, at the owner's request, 2026-11-12; docs/design/DESIGN_SYSTEM.md 3.10): a
 // neutral raised card with a hairline border, a small red mark, what happened in body text, what helps under it, the
-// caller's actions, and the raw error folded under "Error details". No red fill and no red ring: red marks only the
-// state. The caller keeps every decision about recovering and dismissing; this only lays it out.
+// caller's actions, and the raw error folded under "Details" (the shared Disclosure, 3.10.1). No red fill and no red
+// ring: red marks only the state. The caller keeps every decision about recovering and dismissing; this only lays it out.
 import { useState, type HTMLAttributes, type ReactNode } from "react";
-import { Button, cx } from "./atoms";
+import { copyText, cx } from "./atoms";
+import { DisclosureButton, DisclosurePanel } from "./Disclosure";
 import { Icon } from "./icons";
 import { t } from "../i18n";
 
@@ -24,7 +25,7 @@ export function ErrorNotice({
   description?: ReactNode;
   /** Buttons, in order; the row is not drawn when there are none and no details. */
   actions?: ReactNode;
-  /** What only someone digging needs (the raw error, ids): folded until "Error details" is pressed. */
+  /** What only someone digging needs (the raw error, ids): folded until "Details" is pressed. */
   details?: ReactNode;
   /** Replaces the red mark (a caller whose state is not a failure). */
   icon?: ReactNode;
@@ -47,14 +48,13 @@ export function ErrorNotice({
         {description && <div className="mt-1 text-[12px] leading-5 text-ink-2">{description}</div>}
         <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">
           {actions}
-          {details && (
-            <Button tone="quiet" size="sm" className="touch-hit" expanded={open} onClick={() => setOpen((o) => !o)}>
-              <Icon name={open ? "chevron" : "chevronRight"} size={12} stroke={2.2} />
-              {t(open ? "ui-errornotice.hide_details" : "ui-errornotice.details")}
-            </Button>
-          )}
+          {details && <DisclosureButton open={open} onToggle={() => setOpen((o) => !o)} />}
         </div>
-        {details && open && <div className="mt-2" data-error-details>{details}</div>}
+        {details && (
+          <DisclosurePanel open={open}>
+            <div data-error-details>{details}</div>
+          </DisclosurePanel>
+        )}
       </div>
       {onDismiss && (
         // cindy's 28 px round ✕, pulled into the card's corner so it lines up with the first line of text
@@ -73,7 +73,23 @@ export function ErrorNotice({
   );
 }
 
-/** The raw error inside a notice's details: its own scrolling well, every character kept. */
+/** The raw text inside a notice's details: its own scrolling well, every character kept, and a copy button in its top
+ *  end corner (the "Original" fold of 3.10.1). */
 export function ErrorDetailsText({ text }: { text: string }) {
-  return <pre className="max-h-40 overflow-auto rounded-control bg-inset p-2 font-mono text-[12px] leading-5 break-all whitespace-pre-wrap text-ink-2">{text}</pre>;
+  const copy = t("ui-disclosure.copy");
+  return (
+    <div className="relative">
+      <pre className="max-h-40 overflow-auto rounded-control bg-inset p-2 pr-8 font-mono text-[12px] leading-5 break-all whitespace-pre-wrap text-ink-2">{text}</pre>
+      <button
+        type="button"
+        onClick={() => void copyText(text)}
+        aria-label={copy}
+        title={copy}
+        data-copy-original
+        className="touch-hit absolute top-1 right-1 flex size-6 items-center justify-center rounded-[6px] text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+      >
+        <Icon name="copy" size={13} />
+      </button>
+    </div>
+  );
 }

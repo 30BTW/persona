@@ -74,7 +74,7 @@ describe("the card", () => {
     expect(buttons()).toEqual([t("shellquestioncard.update_yes", { key: "y" }), t("shellquestioncard.update_no", { key: "n" }), t("shellquestioncard.enter_yes")]);
     expect(card()!.textContent).toContain(t("shellquestioncard.kept_until", { time: clock(a.kept_until) }));
     expect(card()!.textContent).not.toContain("Last login");
-    const details = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("ui-errornotice.details")))!;
+    const details = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("ui-disclosure.details")))!;
     act(() => details.click());
     expect(card()!.textContent).toContain("Last login");
   });

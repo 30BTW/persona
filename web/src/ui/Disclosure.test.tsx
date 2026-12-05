@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+// The one fold of the web (docs/design/DESIGN_SYSTEM.md 3.10.1): four kinds of words and no others, a quiet button that
+// says whether it is open, and what it holds mounted only once it opens. ErrorNotice's details and its original text
+// (with Copy) are the same fold.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../i18n";
+
+const copied = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("./atoms", async (original) => ({ ...(await original<typeof import("./atoms")>()), copyText: copied }));
+
+import { Disclosure, disclosureLabel } from "./Disclosure";
+import { ErrorDetailsText, ErrorNotice } from "./ErrorNotice";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  copied.mockClear();
+});
+
+const button = () => host.querySelector("button")!;
+
+describe("disclosureLabel", () => {
+  it("has four kinds of words, each folding back to Hide / Show less; the original keeps its name", () => {
+    expect(disclosureLabel("details", false)).toBe(t("ui-disclosure.details"));
+    expect(disclosureLabel("details", true)).toBe(t("ui-disclosure.hide"));
+    expect(disclosureLabel("full", false)).toBe(t("ui-disclosure.full_text"));
+    expect(disclosureLabel("full", true)).toBe(t("ui-disclosure.show_less"));
+    expect(disclosureLabel("all", false, 7)).toBe(t("ui-disclosure.show_all", { count: 7 }));
+    expect(disclosureLabel("all", false, 7)).toContain("7");
+    expect(disclosureLabel("all", true, 7)).toBe(t("ui-disclosure.show_less"));
+    expect(disclosureLabel("raw", false)).toBe(t("ui-disclosure.raw"));
+    expect(disclosureLabel("raw", true)).toBe(t("ui-disclosure.raw"));
+  });
+});
+
+describe("Disclosure", () => {
+  it("is a button, not the browser's <details>; it mounts what it holds when it opens and says so", () => {
+    act(() => root.render(<Disclosure><p data-inside>facts</p></Disclosure>));
+    expect(host.querySelector("details, summary")).toBeNull();
+    expect(button().getAttribute("aria-expanded")).toBe("false");
+    expect(button().textContent).toBe(t("ui-disclosure.details"));
+    expect(host.querySelector("[data-inside]")).toBeNull();
+    act(() => button().click());
+    expect(button().getAttribute("aria-expanded")).toBe("true");
+    expect(button().textContent).toBe(t("ui-disclosure.hide"));
+    expect(host.querySelector("[data-inside]")?.textContent).toBe("facts");
+  });
+
+  it("nests: the original under the details", () => {
+    act(() =>
+      root.render(
+        <Disclosure>
+          <p>facts</p>
+          <Disclosure kind="raw">
+            <ErrorDetailsText text="raw words" />
+          </Disclosure>
+        </Disclosure>,
+      ),
+    );
+    act(() => button().click());
+    const raw = [...host.querySelectorAll("button")].find((b) => b.textContent === t("ui-disclosure.raw"))!;
+    expect(raw.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("pre")).toBeNull();
+    act(() => raw.click());
+    expect(raw.textContent).toBe(t("ui-disclosure.raw"));
+    expect(host.querySelector("pre")?.textContent).toBe("raw words");
+  });
+});
+
+describe("ErrorDetailsText", () => {
+  it("copies every character of the original", () => {
+    act(() => root.render(<ErrorDetailsText text={"line 1\n  line 2"} />));
+    const copy = host.querySelector<HTMLButtonElement>("[data-copy-original]")!;
+    expect(copy.getAttribute("aria-label")).toBe(t("ui-disclosure.copy"));
+    act(() => copy.click());
+    expect(copied).toHaveBeenCalledWith("line 1\n  line 2");
+  });
+});
+
+describe("ErrorNotice", () => {
+  it("folds its details with the shared Details / Hide button", () => {
+    act(() => root.render(<ErrorNotice message="It stopped" details={<ErrorDetailsText text="HTTP 500" />} />));
+    expect(button().textContent).toBe(t("ui-disclosure.details"));
+    expect(host.querySelector("[data-error-details]")).toBeNull();
+    act(() => button().click());
+    expect(button().textContent).toBe(t("ui-disclosure.hide"));
+    expect(host.querySelector("[data-error-details] pre")?.textContent).toBe("HTTP 500");
+  });
+});

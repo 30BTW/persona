@@ -21,10 +21,6 @@ export function APIErrorDetails({ info, count, at, exhausted }: { info: APIError
         </div>
       )}
       <ErrorDetailsText text={info.raw} />
-      <button type="button" onClick={() => copyText(info.raw)} className="touch-hit flex w-fit items-center gap-1 text-label font-medium whitespace-nowrap text-accent-ink hover:underline">
-        <Icon name="copy" size={12} />
-        {t("chat-api-error-details.copy_raw")}
-      </button>
     </div>
   );
 }

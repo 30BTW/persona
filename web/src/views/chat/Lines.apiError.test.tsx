@@ -143,7 +143,7 @@ describe("a model the chat can't run (model_route)", () => {
 describe("a model error is cindy's error notice (#5157)", () => {
   const gpu = "API Error: 502 upstream error: Req 202610302115A1B2C3D4E5F6 Session 1ebd0000:7e470000 no available GPU pod";
 
-  it("is a neutral card: the red mark only, what happened, what helps, then Retry and Error details", () => {
+  it("is a neutral card: the red mark only, what happened, what helps, then Retry and Details", () => {
     const html = banner(gpu, false);
     expect(html).toContain("data-error-notice");
     expect(html).toContain("bg-surface p-3 shadow-card");
@@ -156,29 +156,30 @@ describe("a model error is cindy's error notice (#5157)", () => {
     expect(html).toMatch(/<button[^>]*class="[^"]*touch-hit[^"]*"[^>]*>(?:(?!<\/button>).)*重试<\/button>/);
     expect(html).toContain('title="继续当前任务"');
     expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain("错误详情");
-    // the head stays quiet: the status code, the ids and the original wait under Error details
+    expect(html).toContain("详情");
+    // the head stays quiet: the status code, the ids and the original wait under Details
     expect(html).not.toContain(">502<");
     expect(html).not.toContain("1ebd0000:7e470000");
   });
 
-  it("holds the ids, the status code, how many times and the original under Error details", () => {
+  it("holds the ids, the status code, how many times and the original under Details", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
     const l = { ...line(gpu), count: 3 };
     act(() => root.render(<ChatLineView line={l} mid="m" sid="s" expandFold={async () => {}} />));
-    const toggle = [...host.querySelectorAll("button")].find((b) => b.textContent === "错误详情")!;
+    const toggle = [...host.querySelectorAll("button")].find((b) => b.textContent === "详情")!;
     act(() => toggle.click());
     const details = host.querySelector("[data-error-details]")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(toggle.textContent).toBe("收起详情");
+    expect(toggle.textContent).toBe("收起");
     expect(details.textContent).toContain("202610302115A1B2C3D4E5F6");
     expect(details.textContent).toContain("1ebd0000:7e470000");
     expect(details.textContent).toContain("502");
     expect(details.textContent).toContain("连续 3 次");
     expect(details.querySelector("pre")!.textContent).toBe(gpu);
-    expect(details.textContent).toContain("复制原文");
+    // the original's well copies it (one Copy, in its corner)
+    expect(details.querySelectorAll("[data-copy-original]")).toHaveLength(1);
     act(() => root.unmount());
     host.remove();
   });
@@ -188,7 +189,7 @@ describe("a model error is cindy's error notice (#5157)", () => {
     expect(html).toContain("data-error-notice");
     expect(html).toContain('role="status"');
     expect(html).toContain("用量上限 · 15:00 重置");
-    expect(html).not.toContain("错误详情");
+    expect(html).not.toContain("详情");
     expect(html).not.toContain("重试");
   });
 });
@@ -277,7 +278,7 @@ describe("an exhausted recovery chain's failure card", () => {
     // before the fold opens, the card's face names the cause but not the tried models
     expect(host.textContent).toContain("模型拒绝了此请求");
     expect(host.textContent).not.toContain("已尝试的模型");
-    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "错误详情")!.click());
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "详情")!.click());
     const details = host.querySelector("[data-error-details]")!;
     expect(details.textContent).toContain("已尝试的模型：model-a -> model-b");
     act(() => root.unmount());
@@ -344,7 +345,7 @@ describe("image-limit turn failures (#13045)", () => {
         act(() => compactBtn!.click());
         expect(onCompactAndResend).toHaveBeenCalledTimes(1);
         // Raw error text is kept under Details.
-        act(() => buttons.find((b) => b.textContent === "错误详情")!.click());
+        act(() => buttons.find((b) => b.textContent === "详情")!.click());
         expect(host.querySelector("[data-error-details] pre")!.textContent).toBe(raw);
         act(() => root.unmount());
         host.remove();

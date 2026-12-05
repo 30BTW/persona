@@ -443,6 +443,7 @@
   "ui-assistantcard.from_card",
   "ui-atoms",
   "ui-attachmenttray",
+  "ui-disclosure",
   "ui-errornotice",
   "ui-markdown",
   "ui-modelpanel.speed_ultrafast",
