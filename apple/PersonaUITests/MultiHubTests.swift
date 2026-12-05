@@ -1,9 +1,9 @@
+import Synchronization
 import XCTest
 
-/// Several groups of hubs on one phone (docs/protocol/multi-hub.md), against three scripts/mock_hub.py: A alone (Home), B and C one
-/// group (Work and Work 2, each lists the other in its hello's mesh; C owns the MacBook). Both groups have a MacBook with the same
-/// machine and session ids and the same interaction ids, so a request sent to the wrong group's hub shows. Start them
-/// as docs/operations/testing.md「Multiple hubs」 says and pass TEST_RUNNER_PERSONA_HUB_A / _B / _C (http://127.0.0.1:<port>).
+/// Several groups of hubs on one phone (docs/protocol/multi-hub.md), against three scripts/mock/mock_hub.py: A alone (Home),
+/// B and C one group (Work and Work 2, each lists the other in its hello's mesh). Both groups reuse machine and session ids.
+/// Start them as docs/operations/testing.md「Multiple hubs」 says and pass TEST_RUNNER_PERSONA_HUB_A / _B / _C.
 final class MultiHubTests: XCTestCase {
     private struct Hubs { var a: String; var b: String; var c: String }
 
@@ -44,8 +44,52 @@ final class MultiHubTests: XCTestCase {
         return obj
     }
 
-    private func resolved(_ hub: String) -> [String] {
-        (mock(hub, "/mock/resolved")["resolved"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+    private static func fixtureRequest(_ hub: String, _ path: String, body: [String: Any]?) throws -> URLRequest {
+        let url = try XCTUnwrap(URL(string: hub + path))
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        if let body {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        return request
+    }
+
+    private static func fixtureResponse(_ data: Data, _ response: URLResponse, endpoint: String) throws -> [String: Any] {
+        _ = try XCTUnwrap((response as? HTTPURLResponse).flatMap { $0.statusCode == 200 ? $0 : nil },
+                          "\(endpoint): \(String(decoding: data, as: UTF8.self))")
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any], "no JSON from \(endpoint)")
+    }
+
+    private static func fixture(_ hub: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+        let request = try fixtureRequest(hub, path, body: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return try fixtureResponse(data, response, endpoint: hub + path)
+    }
+
+    /// XCTest runs synchronous teardown on the main thread. URLSession completes on its own queue.
+    private static func teardownFixture(_ hub: String, _ path: String, body: [String: Any]? = nil) throws -> [String: Any] {
+        let request = try fixtureRequest(hub, path, body: body)
+        let completed = DispatchSemaphore(value: 0)
+        let result = Mutex<(Data?, URLResponse?, Error?)>((nil, nil, nil))
+        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+            result.withLock { $0 = (data, response, error) }
+            completed.signal()
+        }
+        task.resume()
+        guard completed.wait(timeout: .now() + request.timeoutInterval) == .success else {
+            task.cancel()
+            throw URLError(.timedOut)
+        }
+        let (data, response, error) = result.withLock { $0 }
+        if let error { throw error }
+        guard let data, let response else { throw URLError(.badServerResponse) }
+        return try fixtureResponse(data, response, endpoint: hub + path)
+    }
+
+    private struct MockAnswer: Equatable {
+        let id: String
+        let allow: Bool?
     }
 
     private func shot(_ name: String) {
@@ -63,6 +107,16 @@ final class MultiHubTests: XCTestCase {
 
     private func text(_ app: XCUIApplication, containing s: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
+    }
+
+    @MainActor private func waitForHittable(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let deadline = Date.now + timeout
+        while !(element.exists && element.isHittable) {
+            let now = Date.now
+            guard now < deadline else { return false }
+            RunLoop.current.run(until: min(now + 0.2, deadline))
+        }
+        return true
     }
 
     private func port(_ hub: String) -> String { URL(string: hub)?.port.map(String.init) ?? hub }
@@ -106,13 +160,17 @@ final class MultiHubTests: XCTestCase {
         return groups
     }
 
-    /// The Agents list's ⋯ menu: show one group only (All Hubs: every group).
-    private func showOnly(_ app: XCUIApplication, _ group: String) {
-        let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '分组' OR label BEGINSWITH '当前'")).firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 5), "no ⋯ menu:\n\(app.debugDescription)")
-        menu.tap()
+    /// The selected Agents side of the shell switch opens the list's options on iPhone.
+    @MainActor private func pickHubFilter(_ app: XCUIApplication, _ group: String) {
+        let menu = app.buttons["shell-agents"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "no Agents menu:\n\(app.debugDescription)")
+        menu.tapCenter()
         let item = app.buttons[group].firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "no \(group) in the menu:\n\(app.debugDescription)")
+        let picker = app.collectionViews.firstMatch
+        for _ in 0..<6 where !(item.exists && item.isHittable) {
+            if picker.exists { picker.swipeUp(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+        }
+        XCTAssertTrue(item.exists && item.isHittable, "no \(group) in the Agents menu:\n\(app.debugDescription)")
         item.tap()
     }
 
@@ -148,42 +206,120 @@ final class MultiHubTests: XCTestCase {
 
     /// The Agents list shows both groups' requests, each saying its group, and can show one group only; Allow on each
     /// goes to that group's hub only (both groups have the same interaction id on the same machine and session ids).
-    @MainActor func testMergedListAndAnswersGoToTheirOwnHub() throws {
+    @MainActor func testMergedListAndAnswersGoToTheirOwnHub() async throws {
+        continueAfterFailure = false
         let h = try hubs()
-        let app = launch(h, ["-tab", "dev"])
-        // The cards that need you; not by their section's title, 「需要你」, which the filter chip says too.
-        let needs = app.descendants(matching: .any).matching(identifier: "agents.interaction").firstMatch
-        XCTAssertTrue(needs.waitForExistence(timeout: 20), "no cards that need you")
-        let home = text(app, containing: "MacBook · 家里")
-        XCTAssertTrue(home.waitForExistence(timeout: 10), "the first group's MacBook does not say its group:\n\(app.debugDescription)")
+        let endpoints = [h.a, h.b, h.c]
+        // Seed the same permission on the default assistant's Orders session on each mock. The built-in MacBook's
+        // requests belong to another assistant, and Work can read and answer through either of its hubs.
+        let session = "a1f3c2d4-0000-4000-8000-000000000004"
+        var ids: [String] = []
+        for hub in endpoints {
+            let seeded = try await Self.fixture(hub, "/mock/sync/card", body: ["session": session])
+            let id = try XCTUnwrap(seeded["id"] as? String, "could not seed approval on \(hub)")
+            ids.append(id)
+            addTeardownBlock {
+                do {
+                    let state = try Self.teardownFixture(hub, "/api/v1/interactions")
+                    let pending = try XCTUnwrap(state["interactions"] as? [[String: Any]])
+                    if pending.contains(where: { $0["id"] as? String == id }) {
+                        _ = try Self.teardownFixture(hub, "/api/v1/interactions/\(id)/resolve", body: ["allow": false])
+                    }
+                } catch {
+                    XCTFail("Could not clean up interaction \(id) on \(hub): \(error)")
+                }
+            }
+        }
+        XCTAssertEqual(Set(ids).count, 1, "start all three mocks fresh to give their approvals the same id: \(ids)")
+        let approval = MockAnswer(id: ids[0], allow: true)
+
+        func answers() async throws -> [[MockAnswer]] {
+            var logs: [[MockAnswer]] = []
+            for hub in endpoints {
+                let result = try await Self.fixture(hub, "/mock/resolved")
+                let rows = try XCTUnwrap(result["resolved"] as? [[String: Any]], "no resolution log from \(hub)")
+                try logs.append(rows.map { row in
+                    let id = try XCTUnwrap(row["id"] as? String)
+                    let resolution = try XCTUnwrap(row["resolution"] as? [String: Any])
+                    return MockAnswer(id: id, allow: resolution["allow"] as? Bool)
+                })
+            }
+            return logs
+        }
+
+        func answers(after baseline: [[MockAnswer]]) async throws -> [[MockAnswer]] {
+            let deadline = ContinuousClock.now + .seconds(10)
+            var result = try await answers()
+            while result == baseline, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(200))
+                result = try await answers()
+            }
+            return result
+        }
+
+        let app = launch(h, ["-tab", "dev", "-openHub", "1"])
+        let needs = app.buttons["agents.filter.needsYou"].firstMatch
+        XCTAssertTrue(needs.waitForExistence(timeout: 20), "no Needs You filter:\n\(app.debugDescription)")
+        needs.tap()
+
+        func approvalCell(_ machine: String) -> XCUIElement {
+            app.cells.containing(NSPredicate(format: "label ENDSWITH %@", " · \(machine)"))
+                .containing(NSPredicate(format: "label == %@", "允许")).firstMatch
+        }
+
+        func revealApproval(_ button: XCUIElement, on machine: String) {
+            var hittable = button.exists && button.isHittable
+            for _ in 0..<6 where !hittable {
+                app.swipeUp(velocity: .slow)
+                hittable = waitForHittable(button, timeout: 1.5)
+            }
+            for _ in 0..<6 where !hittable {
+                app.swipeDown(velocity: .slow)
+                hittable = waitForHittable(button, timeout: 1.5)
+            }
+            XCTAssertTrue(waitForHittable(button, timeout: 3) && button.isEnabled,
+                          "no reachable Allow on \(machine)'s approval card:\n\(app.debugDescription)")
+        }
+
+        let home = approvalCell("服务器 · Home")
+        let work = approvalCell("Work server · Work")
+        let allowHome = home.buttons["允许"].firstMatch
+        let allowWork = work.buttons["允许"].firstMatch
+        revealApproval(allowHome, on: "服务器 · Home")
+        revealApproval(allowWork, on: "Work server · Work")
         shot("merged")
 
-        // Only the second group: its request shows, the first group's do not.
-        showOnly(app, "公司")
-        let work = text(app, containing: "工作 MacBook · 公司")
-        XCTAssertTrue(work.waitForExistence(timeout: 10), "no request from the second group:\n\(app.debugDescription)")
-        XCTAssertFalse(text(app, containing: "· 家里").exists, "the hub filter left the first group's rows")
+        pickHubFilter(app, "Work")
+        let homeRow = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " · Home")).firstMatch
+        XCTAssertTrue(homeRow.waitForNonExistence(timeout: 5), "the Work filter left Home's rows on the list")
+        // A row just off screen may not be realized by the list. Check around Work's approval as well.
+        for _ in 0..<3 {
+            app.swipeDown(velocity: .slow)
+            XCTAssertFalse(homeRow.exists, "the Work filter left Home's rows above the visible rows")
+        }
+        for _ in 0..<3 {
+            app.swipeUp(velocity: .slow)
+            XCTAssertFalse(homeRow.exists, "the Work filter left Home's rows below the visible rows")
+        }
+        revealApproval(allowWork, on: "Work server · Work")
         shot("second group only")
 
-        let beforeA = resolved(h.a), beforeWork = resolved(h.b) + resolved(h.c)
-        let workCard = app.cells.containing(NSPredicate(format: "label CONTAINS %@", "工作 MacBook · 公司")).firstMatch
-        XCTAssertTrue(workCard.buttons["允许"].waitForExistence(timeout: 5), "no 允许 on the second group's card")
-        workCard.buttons["允许"].tap()
-        let deadline = Date.now.addingTimeInterval(10)
-        while Date.now < deadline, resolved(h.b).count + resolved(h.c).count == beforeWork.count { usleep(200_000) }
-        let work2 = resolved(h.b) + resolved(h.c)
-        XCTAssertEqual(work2.count, beforeWork.count + 1, "the second group's hubs did not get the answer")
-        XCTAssertEqual(resolved(h.a), beforeA, "the first group's hub got the second group's answer")
+        let before = try await answers()
+        allowWork.tap()
+        let afterWork = try await answers(after: before)
+        XCTAssertEqual(afterWork[0], before[0], "Home got Work's answer")
+        let workAnswers = (1...2).flatMap { afterWork[$0].dropFirst(before[$0].count) }
+        XCTAssertEqual(workAnswers, [approval], "Work must get exactly one Allow for \(approval.id) across B and C")
+        XCTAssertTrue(work.waitForNonExistence(timeout: 10), "Work's answered approval is still on the list")
 
-        // Every group again, and the first group's own (the same interaction id, at the other hub).
-        showOnly(app, "全部 hub")
-        let homeCard = app.cells.containing(NSPredicate(format: "label CONTAINS %@", "MacBook · 家里")).firstMatch
-        XCTAssertTrue(homeCard.buttons["允许"].waitForExistence(timeout: 10), "no 允许 on the first group's card")
-        homeCard.buttons["允许"].tap()
-        let d2 = Date.now.addingTimeInterval(10)
-        while Date.now < d2, resolved(h.a).count == beforeA.count { usleep(200_000) }
-        XCTAssertEqual(resolved(h.a).count, beforeA.count + 1, "the first group's hub did not get its answer")
-        XCTAssertEqual((resolved(h.b) + resolved(h.c)).count, work2.count, "the second group got the first group's answer")
+        // All Hubs keeps Work current. Home's answer must still take Home's route.
+        pickHubFilter(app, "全部 hub")
+        revealApproval(allowHome, on: "服务器 · Home")
+        allowHome.tap()
+        let afterHome = try await answers(after: afterWork)
+        XCTAssertEqual(afterHome[1...2], afterWork[1...2], "Work got Home's answer")
+        XCTAssertEqual(afterHome[0], before[0] + [approval], "Home must get exactly one Allow for \(approval.id)")
+        XCTAssertTrue(home.waitForNonExistence(timeout: 10), "Home's answered approval is still on the list")
         shot("answered")
     }
 
@@ -229,56 +365,130 @@ final class MultiHubTests: XCTestCase {
         }
     }
 
-    /// New Chat, switching to the other group's MacBook: the first MacBook's directories go as soon as it is picked, not
-    /// when the other hub answers, and a hub that does not answer says so (they stayed under the second card, and the
-    /// directory browser showed only "Can't open" with an empty path).
-    @MainActor func testNewChatOnTheOtherGroupsMachine() throws {
+    /// Switching from Home's server to Work's server clears Home's directories before Work answers. If neither of
+    /// Work's hubs answers, the form and the directory browser explain why, and the browser offers Retry.
+    @MainActor func testNewChatOnTheOtherGroupsMachine() async throws {
+        continueAfterFailure = false
         let h = try hubs()
         // No -newChat.machine: a launch argument outranks what the sheet saves, so the picked card would never change.
-        let app = launch(h, ["-tab", "dev"])
-        defer { for hub in [h.b, h.c] { _ = mock(hub, "/mock/delay?s=0"); _ = mock(hub, "/mock/down?s=0") } }
-        let newChat = app.buttons["新建会话"]
-        XCTAssertTrue(newChat.waitForExistence(timeout: 20), "no 新建会话:\n\(app.debugDescription)")
+        let app = launch(h, ["-tab", "dev", "-openHub", "1"])
+        let workHubs = [h.b, h.c]
+        for hub in workHubs {
+            addTeardownBlock {
+                do {
+                    _ = try Self.teardownFixture(hub, "/mock/delay?s=0")
+                } catch {
+                    XCTFail("Could not reset the mock delay on \(hub): \(error)")
+                }
+                do {
+                    _ = try Self.teardownFixture(hub, "/mock/down?s=0")
+                } catch {
+                    XCTFail("Could not bring the mock back up on \(hub): \(error)")
+                }
+            }
+        }
+        let newChat = app.buttons["agents-new"].firstMatch
+        XCTAssertTrue(newChat.waitForExistence(timeout: 20), "no New Session button:\n\(app.debugDescription)")
         newChat.tap()
-        // The machine cards (labelled name, then group), not the Agents rows under the sheet that name the machine too.
-        let home = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "MacBook")).firstMatch
-        let work = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "工作 MacBook")).firstMatch
-        let recent = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "weather")).firstMatch
-        XCTAssertTrue(home.waitForExistence(timeout: 15), "no MacBook card:\n\(app.debugDescription)")
+
+        let machineCardPredicate = NSPredicate(format: "identifier BEGINSWITH %@", "newChat.machine.")
+        let machineCards = app.buttons.matching(machineCardPredicate)
+        func machine(_ name: String, group: String) -> XCUIElement {
+            machineCards.matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", name, group)).firstMatch
+        }
+        func revealMachine(_ target: XCUIElement, toRight: Bool) throws {
+            var hittable = target.isHittable
+            for _ in 0..<5 where !hittable {
+                let windowMaxX = app.windows.firstMatch.frame.maxX
+                // A clipped or disabled card can still report that it is hittable.
+                let visible = machineCards.allElementsBoundByIndex.first { card in
+                    guard card.isEnabled else { return false }
+                    let frame = card.frame
+                    return frame.minX >= 0 && frame.maxX <= windowMaxX && card.isHittable
+                }
+                let swipeOrigin = try visible ?? XCTUnwrap(
+                    app.scrollViews.containing(machineCardPredicate).allElementsBoundByIndex.first,
+                    "no scroll view containing machine cards"
+                )
+                if toRight { swipeOrigin.swipeLeft() } else { swipeOrigin.swipeRight() }
+                hittable = waitForHittable(target, timeout: 1.5)
+            }
+            XCTAssertTrue(waitForHittable(target, timeout: 3) && target.isEnabled,
+                          "machine card cannot be picked:\n\(app.debugDescription)")
+        }
+
+        func recent(_ name: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@ AND NOT (identifier BEGINSWITH %@)",
+                                             name, "newChat.directory", "newChat.recent.")).firstMatch
+        }
+        let home = machine("服务器", group: "Home")
+        let work = machine("Work server", group: "Work")
+        let weather = recent("weather"), blog = recent("blog")
+        let directory = app.buttons["newChat.directory"].firstMatch
+        let chooseDirectory = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
+                                                               "newChat.directory", "选择目录")).firstMatch
+        let start = app.buttons["开始对话"].firstMatch
+        let loadingMessage = NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
+                                         "newChat.notReady", "正在载入这台电脑的目录和启动器")
+        let loading = app.descendants(matching: .any).matching(loadingMessage).firstMatch
+
+        func folderReads(_ hub: String) async throws -> Int {
+            let response = try await Self.fixture(hub, "/mock/hits")
+            let hits = try XCTUnwrap(response["hits"] as? [String: Int], "no request log from \(hub)")
+            return hits["GET /api/v1/machines/server/dirs", default: 0]
+        }
+
+        XCTAssertTrue(home.waitForExistence(timeout: 15), "no 服务器 card for Home:\n\(app.debugDescription)")
+        try revealMachine(home, toRight: false)
         home.tap()
-        XCTAssertTrue(recent.waitForExistence(timeout: 15), "the first group's MacBook lists no recent directory:\n\(app.debugDescription)")
-        XCTAssertTrue(work.exists, "no MacBook from the second group")
+        XCTAssertTrue(weather.waitForExistence(timeout: 15) && blog.waitForExistence(timeout: 5),
+                      "Home's server did not list weather and blog:\n\(app.debugDescription)")
+        XCTAssertTrue(start.wait(for: \.isEnabled, toEqual: true, timeout: 5),
+                      "Home's server never became ready to start a chat:\n\(app.debugDescription)")
         shot("first group")
 
-        // The second group's hubs answer slowly: picking its MacBook empties the list at once, then fills it with its own.
-        for hub in [h.b, h.c] { _ = mock(hub, "/mock/delay?s=6") }
+        try revealMachine(work, toRight: true)
+        let homeBefore = try await folderReads(h.a)
+        XCTAssertGreaterThan(homeBefore, 0, "Home was never asked for its server's folders")
+        let workBefore = try await folderReads(h.b) + folderReads(h.c)
+        // Keep both Work routes waiting long enough to check the form before either can return folders.
+        for hub in workHubs { _ = try await Self.fixture(hub, "/mock/delay?s=12") }
         work.tap()
-        let gone = NSPredicate(format: "exists == false")
-        expectation(for: gone, evaluatedWith: recent)
-        waitForExpectations(timeout: 2)
-        XCTAssertTrue(app.buttons["newChat.directory"].label.contains("选择目录"), app.buttons["newChat.directory"].label)
-        XCTAssertFalse(app.buttons["开始对话"].isEnabled, "Start Chat with the other machine's directory")
+        XCTAssertTrue(loading.waitForExistence(timeout: 5), "no folder loading message after switching to Work:\n\(app.debugDescription)")
+        XCTAssertFalse(weather.exists || blog.exists, "Home's recent folders are still shown while Work loads")
+        XCTAssertTrue(chooseDirectory.exists, "Home's selected folder is still set while Work loads")
+        XCTAssertTrue(start.exists && !start.isEnabled, "Start Chat must be disabled while Work loads")
         shot("second group loading")
-        XCTAssertTrue(recent.waitForExistence(timeout: 30), "the second group's MacBook never listed its own directories")
-        for hub in [h.b, h.c] { _ = mock(hub, "/mock/delay?s=0") }
+        XCTAssertTrue(weather.waitForExistence(timeout: 30) && blog.waitForExistence(timeout: 5),
+                      "Work's server did not list weather and blog:\n\(app.debugDescription)")
+        for hub in workHubs { _ = try await Self.fixture(hub, "/mock/delay?s=0") }
+        // Both servers return the same paths. The request logs tell which group actually supplied them.
+        let homeAfter = try await folderReads(h.a)
+        let workAfter = try await folderReads(h.b) + folderReads(h.c)
+        XCTAssertEqual(homeAfter, homeBefore, "Work's server asked Home for folders")
+        XCTAssertGreaterThan(workAfter, workBefore, "neither Work hub was asked for the server's folders")
 
-        // Back to the first, then the second while its hubs are gone: nothing of the first stays, and it says why.
+        try revealMachine(home, toRight: false)
         home.tap()
-        XCTAssertTrue(recent.waitForExistence(timeout: 15))
-        for hub in [h.b, h.c] { _ = mock(hub, "/mock/down?s=120") }
+        XCTAssertTrue(weather.waitForExistence(timeout: 15) && blog.waitForExistence(timeout: 5), "Home's folders did not return")
+        try revealMachine(work, toRight: true)
+        for hub in workHubs { _ = try await Self.fixture(hub, "/mock/down?s=120") }
         work.tap()
-        expectation(for: gone, evaluatedWith: recent)
-        waitForExpectations(timeout: 2)
-        let error = app.descendants(matching: .any).matching(identifier: "newChat.error").firstMatch
-        XCTAssertTrue(error.waitForExistence(timeout: 45), "no word on the hub out of reach:\n\(app.debugDescription)")
-        XCTAssertTrue(error.label.contains("连不上这台电脑所在的 hub"), error.label)
-        XCTAssertFalse(app.buttons["开始对话"].isEnabled)
+        let unreachable = "连不上这台电脑所在的 hub"
+        let error = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
+                                                                        "newChat.error", unreachable)).firstMatch
+        XCTAssertTrue(error.waitForExistence(timeout: 45), "New Chat did not say Work's hub was unreachable:\n\(app.debugDescription)")
+        XCTAssertFalse(weather.exists || blog.exists, "Home's recent folders are still shown after Work fails to load")
+        XCTAssertTrue(chooseDirectory.exists, "Home's selected folder is still set after Work fails to load")
+        XCTAssertTrue(start.exists && !start.isEnabled, "Start Chat must be disabled when Work is unreachable")
         shot("second group out of reach")
 
-        app.buttons["newChat.directory"].tap()
-        let retry = app.buttons["dirBrowser.retry"]
+        directory.tap()
+        XCTAssertTrue(app.navigationBars["目录"].waitForExistence(timeout: 10), "the directory browser did not open")
+        let retry = app.buttons["dirBrowser.retry"].firstMatch
         XCTAssertTrue(retry.waitForExistence(timeout: 45), "the directory browser did not offer Retry:\n\(app.debugDescription)")
-        XCTAssertTrue(text(app, containing: "连不上这台电脑所在的 hub").exists, "the directory browser does not say the hub is out of reach")
+        XCTAssertTrue(retry.isHittable && retry.isEnabled, "Retry is unavailable in the directory browser")
+        XCTAssertTrue(text(app, containing: unreachable).isHittable, "the directory browser does not say the hub is unreachable")
         shot("directory browser out of reach")
     }
 
