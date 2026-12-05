@@ -759,6 +759,13 @@ button:disabled { cursor: default; }
 .prose-j code[data-gap*=e] { margin-right: .12em; }
 .prose-j code[data-copy-code] { cursor: pointer; }
 .prose-j code[data-copy-code]:hover { background: var(--hover-2); }
+/* Keep inline code in narration at regular weight. The low specificity preserves the copy hover wash. */
+:where([data-work-detail] [data-answer]) .prose-j code:not(:where(pre code)) {
+  font-weight: 400;
+  background: var(--field);
+  padding: .08em .35em;
+  border-radius: var(--radius-chip);
+}
 .prose-j table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: separate; border-spacing: 0; margin: .8em 0; font-size: 13px; border-radius: 10px; box-shadow: var(--shadow-hairline); }
 /* The copy button's wrap is what the edge rule above sees, so pass that rule through to the table. The wrap
    adds no margin, padding or border; the table keeps its own box, scroll and margin collapse. */

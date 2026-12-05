@@ -152,13 +152,13 @@ try {
         assert.deepEqual(await metrics(d), await metrics(b), `${state}: latest narration matches earlier narration`);
         const ink = await detail.evaluate(el => {
           const sample = document.createElement("span");
-          sample.style.color = "var(--ink-2)";
+          sample.style.color = "var(--ink-3)";
           el.append(sample);
           const color = getComputedStyle(sample).color;
           sample.remove();
           return color;
         });
-        assert.equal((await metrics(d)).color, ink, `${state}: narration uses secondary ink`);
+        assert.equal((await metrics(d)).color, ink, `${state}: narration uses the timeline's muted prose ink`);
       }
       const actual = await detail.innerText();
       const expected = ["A: I’ll inspect", "echo first-check", "B: I found", laterLabel];

@@ -275,7 +275,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, limit, liveAnswerTarget
           className={cx("flex w-full min-w-0 items-center gap-1.5 py-[2px] text-left select-none [@media(pointer:coarse)]:-my-[7.5px] [@media(pointer:coarse)]:min-h-10", compactHeader && "motion-safe:animate-[fade-in_220ms_var(--ease-out-strong)_both]", opens ? "cursor-pointer transition-opacity hover:opacity-80" : "cursor-default")}
         >
           {!compactHeader && leadingIcon && <span className="inline-flex h-[1lh] shrink-0 items-center text-tool-ink">{leadingIcon}</span>}
-          <span className={cx("translate-y-[1px] text-[length:var(--chat-secondary)]", p.nested ? "shrink-0 font-medium text-work-step-ink" : compactHeader ? "min-w-0 truncate text-tool-ink" : "shrink-0 text-tool-ink")}>{heading}</span>
+          <span className={cx("min-w-0 translate-y-[1px] truncate text-[length:var(--chat-secondary)]", p.nested ? "font-medium text-work-step-ink" : "text-tool-ink")}>{heading}</span>
           {compactHeader && disclosure}
           {loading && <Spinner size={11} />}
           {!compactHeader && disclosure}
