@@ -18,6 +18,53 @@ A resident node (Persona Link, the Mac's launchd node, a service node) still ans
 `ask` is told to retry during the hold (10 minutes after the manager was last connected) and gets its card if the manager is back within `nodeclient.ResumeWait` (2 minutes);
 past either, the phone counts as unreachable (exit code 4). Details: `../protocol/protocol.md` ("When the manager is away (resident nodes)").
 
+### Deployment failure wake
+
+Audience: deployment operators and task Agents. A deployment script can attach a structured failure to its existing
+notification, using the node socket without a hub/device token:
+
+```sh
+personad notify 'Deployment failed' 'Verification exited 1' --error --strict \
+  --deployment-failure '{"todo_id":"todo_deployment","batch":"batch-1","stage":"verify","log":"/tmp/deployment.log","prs":["https://github.com/example/app/pull/42"],"fingerprint":"verify-exit-1","summary":"Verification exited 1"}'
+```
+
+The batch runner must obtain `todo_id` from optional local configuration, never a task literal in its script.
+For example, read `PERSONA_DEPLOY_FAILURE_WAKE_TODO_ID` from the runner's configured environment, trim it, and skip
+failure reporting when unset or empty. That default retains phone-only notifications. An operator can pass the
+variable for one validation invocation without changing the service timer. Keep actual local task IDs out of the
+repository. A closed task returns `unowned`; continuous deployment supervision therefore needs an open deployment
+task with an active Agent binding, rather than reusing a completed task.
+
+`todo_id` is the registered deployment task, not a PR author's task or an arbitrary recipient. The manager requires an
+active Agent binding on the authenticated reporting node's machine. A missing, closed, released or cross-machine task
+keeps the device notification and does not wake anyone. A matched task wakes its recorded supervisor (the main
+conversation for tasks without an explicit supervisor), through the existing persistent conversation relay. The
+supervisor arranges investigation by the responsible Agent under the existing deployment permissions. Busy or offline
+supervisors retain the message in that relay rather than interrupting their current turn.
+
+The report requires nonempty batch, stage, log, fingerprint and summary. The log is a path for investigation, never
+read or uploaded by this command. Keep summaries bounded and free of secrets. `prs` lists affected PR references.
+Use a stable failure fingerprint across retries; do not include batch timestamps or changing log paths. Fingerprints
+are scoped to reporting machine and task and deduplicated for 24 hours. A different fingerprint can wake immediately.
+The fingerprint receipt and relay are committed together, so failed storage does not suppress a retry. Device push
+behavior and any script-side notification cooldown are unchanged.
+
+With this option stdout contains the node receipt, including `deployment_wake`: `queued`, `duplicate`, or `unowned`.
+`queued` proves durable relay admission, not that the supervisor has already run. Confirm the supervisor's injected
+message and subsequent turn separately. `--strict` fails when either failure reporting errors or the device notice is
+not sent. A device notification is still attempted after failure reporting errors. Older managers cannot accept the
+new report; deploy the manager and node support before opting the script in. An older node ignores unknown optional
+fields, so a missing `deployment_wake` receipt is not evidence of a wake.
+
+When integrating a batch runner, emit the structured report before its existing phone-only cooldown returns, or use
+`--deployment-only` with the same report for suppressed phone notices. This flag requires `--deployment-failure`,
+reports through the same node/manager path, and sends no device notification (`sent` remains false). `--strict`
+then confirms report admission rather than device delivery. Otherwise a phone cooldown recorded before upgrading can
+hide the first wake. Do not change the service timer, pause state or deployment policy to test notification delivery.
+A safe verification failure is a deliberately failing check in a temporary candidate workspace before activation;
+run it through the runner's normal failure handler. Repeat the same fingerprint and then an unowned task to verify
+one wake, deduplication and the device-only fallback. Never fail a serving health check to test this feature.
+
 ## Commands and exit codes
 
 ```

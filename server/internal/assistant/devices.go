@@ -146,6 +146,13 @@ func (s *Service) nodeAnswer(ctx context.Context, machine, method string, params
 		Ack             []assistantwire.ViewErrorReceipt `json:"ack"`
 	}
 	switch method {
+	case assistantwire.MethodDeploymentFailure:
+		var failure assistantwire.DeploymentFailure
+		if err := json.Unmarshal(params, &failure); err != nil {
+			return nil, true, err
+		}
+		status, err := s.reportDeploymentFailure(ctx, machine, failure, time.Now().UTC())
+		return map[string]string{"status": status}, true, err
 	case assistantwire.DecisionRaiseMethod.Name:
 		var p assistantwire.OutsideDecisionRaiseParams
 		if err := json.Unmarshal(params, &p); err != nil {

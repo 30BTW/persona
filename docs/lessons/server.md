@@ -3515,6 +3515,14 @@ message. A damaged journal blocks the restore too. Keep the independent recovery
 material. The ordinary case is an absent journal. It takes a local existence check and follows the existing
 rollback path.
 
+## Deployment wake receipts and notification cooldowns (#22488)
+
+A phone notification cooldown can hide a task wake before the manager sees it. Report structured deployment failures
+before that early return, using the same local node socket with `--deployment-only` during the phone cooldown.
+Admit the task-scoped fingerprint and wake relay in one durable write; include the new map in relay CAS merging.
+A `queued` receipt proves admission, not execution: serving acceptance must also observe the supervisor's message and
+turn. A phone `sent` receipt from an older node cannot stand in for a missing deployment-wake receipt.
+
 ## Relay head identity across CAS snapshots (#22713)
 
 A successful revision-CAS save JSON-clones relay state, including quoted requests and chat payloads. Compare relay

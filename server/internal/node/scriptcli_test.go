@@ -87,6 +87,14 @@ func newScriptHub(t *testing.T, create func(ctx context.Context, ix proto.Intera
 				return h.direction(ctx, method, params)
 			}
 			return nil, nil
+		case assistantwire.MethodDeploymentFailure:
+			var p map[string]any
+			_ = json.Unmarshal(params, &p)
+			h.mu.Lock()
+			h.decisions = append(h.decisions, p)
+			h.decisionNames = append(h.decisionNames, method)
+			h.mu.Unlock()
+			return map[string]string{"status": "unowned"}, nil
 		case assistantwire.MethodDecisionRaise, assistantwire.MethodDecisionGet, assistantwire.MethodDecisionWithdraw:
 			var p map[string]any
 			_ = json.Unmarshal(params, &p)
@@ -774,5 +782,38 @@ func TestScriptDirectionFileFillsLocalMachineAndForwardsOnce(t *testing.T) {
 	})
 	if err != nil || rep3.Status != assistantwire.DirectionFileUnavailable || rep3.Message == "" {
 		t.Fatalf("no hub reply: %+v err=%v", rep3, err)
+	}
+}
+
+func TestScriptDeploymentFailureReportsThroughManagerAndKeepsPhoneFallback(t *testing.T) {
+	h := newScriptHub(t, answerWith(proto.Resolution{}), notifyOK)
+
+	f := &assistantwire.DeploymentFailure{TodoID: "todo_deploy", Batch: "b1", Stage: "verify", Log: "/tmp/deploy.log", Fingerprint: "verify-1", Summary: "Checks exited 1"}
+	rep, err := nodeclient.NotifyNode(context.Background(), h.dial, nodeclient.NotifyRequest{Title: "Deployment failed", Error: true, DeploymentFailure: f}, "")
+	if err != nil || !rep.Sent || rep.DeploymentWake != "unowned" {
+		t.Fatalf("reply=%+v %v", rep, err)
+	}
+	h.mu.Lock()
+	if len(h.decisionNames) != 1 || h.decisionNames[0] != assistantwire.MethodDeploymentFailure || h.decisions[0]["todo_id"] != string(f.TodoID) || len(h.notified) != 1 {
+		t.Fatalf("calls=%v reports=%v phone=%v", h.decisionNames, h.decisions, h.notified)
+	}
+
+	h.mu.Unlock()
+	rep, err = nodeclient.NotifyNode(context.Background(), h.dial, nodeclient.NotifyRequest{Title: "Deployment failed", DeploymentFailure: f}, "")
+	if err != nil || !rep.Sent || rep.DeploymentWake != "unowned" {
+		t.Fatalf("fallback=%+v %v", rep, err)
+	}
+}
+
+func TestScriptDeploymentOnlyDoesNotPushPhone(t *testing.T) {
+	h := newScriptHub(t, answerWith(proto.Resolution{}), notifyOK)
+	rep, err := nodeclient.NotifyNode(t.Context(), h.dial, nodeclient.NotifyRequest{Title: "Deployment failed", DeploymentOnly: true, DeploymentFailure: &assistantwire.DeploymentFailure{TodoID: "todo_deploy"}}, "")
+	if err != nil || rep.Sent || rep.Error != "" || rep.DeploymentWake != "unowned" {
+		t.Fatalf("reply=%+v %v", rep, err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.notified) != 0 || len(h.decisions) != 1 {
+		t.Fatalf("phone=%v reports=%v", h.notified, h.decisions)
 	}
 }

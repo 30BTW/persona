@@ -15,6 +15,7 @@ package scriptcli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -42,7 +43,7 @@ const (
 const askUsage = `usage: personad ask "question" [--options a,b,c] [--timeout 10m] [--require-remote]
   exit: 0 allowed / option chosen (printed), 1 denied, 2 usage, 3 timeout, 4 phone unreachable`
 
-const notifyUsage = `usage: personad notify "title" [body] [--silent] [--error] [--strict]
+const notifyUsage = `usage: personad notify "title" [body] [--silent] [--error] [--strict] [--deployment-failure JSON] [--deployment-only]
   exit: 0 always (best effort), with --strict 1 when the hub did not take it, 2 usage`
 
 // Runner is what the commands need from the machine they run on (replaced by tests).
@@ -270,6 +271,8 @@ func (r Runner) Notify(ctx context.Context, args []string, stdout, stderr io.Wri
 	silent := fs.Bool("silent", false, "")
 	isErr := fs.Bool("error", false, "")
 	strict := fs.Bool("strict", false, "")
+	deployment := fs.String("deployment-failure", "", "")
+	deploymentOnly := fs.Bool("deployment-only", false, "")
 	pos, err := split(fs, args)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(stdout, notifyUsage)
@@ -283,14 +286,30 @@ func (r Runner) Notify(ctx context.Context, args []string, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "personad notify: a title and at most one body, each quoted\n%s\n", notifyUsage)
 		return ExitUsage
 	}
-	req := nodeclient.NotifyRequest{Title: pos[0], Silent: *silent, Error: *isErr}
+	if *deploymentOnly && *deployment == "" {
+		fmt.Fprintln(stderr, "personad notify: --deployment-only requires --deployment-failure")
+		return ExitUsage
+	}
+	req := nodeclient.NotifyRequest{Title: pos[0], Silent: *silent, Error: *isErr, DeploymentOnly: *deploymentOnly}
 	if len(pos) == 2 {
 		req.Body = pos[1]
 	}
 
+	if *deployment != "" {
+		if err := json.Unmarshal([]byte(*deployment), &req.DeploymentFailure); err != nil || req.DeploymentFailure == nil {
+			fmt.Fprintln(stderr, "personad notify: invalid deployment-failure JSON")
+			return ExitUsage
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	rep, err := nodeclient.NotifyNode(ctx, r.Dial, req, nodeclient.HookPane(r.Getenv))
+	if req.DeploymentFailure != nil && err == nil {
+		if rep.DeploymentWake == "" && rep.Error == "" && !rep.Queued {
+			rep.Error = "deployment failure reporting is unavailable on this node"
+		}
+		_ = json.NewEncoder(stdout).Encode(rep)
+	}
 	lang := i18n.Terminal()
 	why := ""
 	switch {
@@ -305,7 +324,7 @@ func (r Runner) Notify(ctx context.Context, args []string, stdout, stderr io.Wri
 			return ExitOK
 		}
 		why = i18n.T(lang, "scriptcli-notify.queued")
-	case !rep.Sent:
+	case !rep.Sent && !*deploymentOnly:
 		switch rep.Reason {
 		case "no_device":
 			why = i18n.T(lang, "scriptcli-notify.no_device")

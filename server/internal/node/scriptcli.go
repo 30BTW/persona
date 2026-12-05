@@ -204,6 +204,9 @@ func (n *Node) notifyCall(ctx context.Context, req sockRequest, spoolID string) 
 	if err := json.Unmarshal(req.Input, &nr); err != nil {
 		return nodeclient.NotifyReply{Error: "bad request"}, nil
 	}
+	if nr.DeploymentOnly && nr.DeploymentFailure == nil {
+		return nodeclient.NotifyReply{Error: "deployment-only requires a failure report"}, nil
+	}
 	nr.Title, nr.Body = strings.TrimSpace(nr.Title), strings.TrimSpace(nr.Body)
 	if nr.Title == "" && nr.Body == "" {
 		return nodeclient.NotifyReply{Error: "the notification is empty"}, nil
@@ -231,6 +234,20 @@ func (n *Node) notifyCall(ctx context.Context, req sockRequest, spoolID string) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, notifyTimeout)
 	defer cancel()
+	var wake struct {
+		Status string `json:"status"`
+	}
+	var wakeErr error
+	if nr.DeploymentFailure != nil {
+		wakeErr = n.peer.Call(ctx, assistantwire.MethodDeploymentFailure, nr.DeploymentFailure, &wake)
+	}
+	if nr.DeploymentOnly {
+		reply := nodeclient.NotifyReply{DeploymentWake: wake.Status}
+		if wakeErr != nil {
+			reply.Error = wakeErr.Error()
+		}
+		return reply, wakeErr
+	}
 	var res struct {
 		Sent   bool   `json:"sent"`
 		Reason string `json:"reason"`
@@ -238,7 +255,11 @@ func (n *Node) notifyCall(ctx context.Context, req sockRequest, spoolID string) 
 	if err := n.peer.Call(ctx, "notify", params, &res); err != nil {
 		return nodeclient.NotifyReply{Error: err.Error()}, err
 	}
-	return nodeclient.NotifyReply{Sent: res.Sent, Reason: res.Reason}, nil
+	reply := nodeclient.NotifyReply{Sent: res.Sent, Reason: res.Reason, DeploymentWake: wake.Status}
+	if wakeErr != nil {
+		reply.Error = wakeErr.Error()
+	}
+	return reply, wakeErr
 }
 
 // handleDirectionFile forwards `personad file-session` to the manager once. When machine_id is omitted or blank, the

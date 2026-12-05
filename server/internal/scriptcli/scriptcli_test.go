@@ -350,3 +350,37 @@ func TestNotifyUsage(t *testing.T) {
 		t.Fatalf("help: %+v", r)
 	}
 }
+
+func TestNotifyDeploymentFailureUsesLocalSocketAndPrintsReceipt(t *testing.T) {
+	f := &fake{reply: `{"sent":true,"deployment_wake":"queued"}`}
+	r := notify(f, "Deployment failed", "Checks exited 1", "--strict", "--deployment-failure", `{"todo_id":"todo_deploy","batch":"b1","stage":"verify","log":"/tmp/deploy.log","fingerprint":"verify-1","summary":"Checks exited 1"}`)
+	if r.code != 0 || !strings.Contains(r.out, `"deployment_wake":"queued"`) {
+		t.Fatalf("result=%+v", r)
+	}
+	in := f.reqs[0]["input"].(map[string]any)
+	if in["deployment_failure"].(map[string]any)["todo_id"] != "todo_deploy" {
+		t.Fatalf("request=%v", in)
+	}
+	if r = notify(&fake{}, "failed", "--deployment-failure", "null"); r.code != ExitUsage {
+		t.Fatalf("null accepted: %+v", r)
+	}
+}
+
+func TestNotifyDeploymentFailureOldNodeCannotClaimWake(t *testing.T) {
+	f := &fake{reply: `{"sent":true}`}
+	r := notify(f, "failed", "--strict", "--deployment-failure", `{"todo_id":"todo_deploy"}`)
+	if r.code != ExitDenied || !strings.Contains(r.errOut, "deployment failure reporting is unavailable") {
+		t.Fatalf("old node: %+v", r)
+	}
+}
+
+func TestNotifyDeploymentOnlyConfirmsReportWithoutPhone(t *testing.T) {
+	f := &fake{reply: `{"sent":false,"deployment_wake":"duplicate"}`}
+	r := notify(f, "failed", "--strict", "--deployment-only", "--deployment-failure", `{"todo_id":"todo_deploy"}`)
+	if r.code != ExitOK {
+		t.Fatalf("report only: %+v", r)
+	}
+	if r = notify(&fake{}, "failed", "--deployment-only"); r.code != ExitUsage {
+		t.Fatalf("report only without report: %+v", r)
+	}
+}

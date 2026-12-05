@@ -100,16 +100,19 @@ type AskReply struct {
 
 // NotifyRequest is `personad notify`'s notification.
 type NotifyRequest struct {
-	Title  string `json:"title"`
-	Body   string `json:"body,omitempty"`
-	Silent bool   `json:"silent,omitempty"` // no sound
-	Error  bool   `json:"error,omitempty"`  // time-sensitive, marked ⚠️
+	DeploymentOnly    bool                             `json:"deployment_only,omitempty"`
+	DeploymentFailure *assistantwire.DeploymentFailure `json:"deployment_failure,omitempty"`
+	Title             string                           `json:"title"`
+	Body              string                           `json:"body,omitempty"`
+	Silent            bool                             `json:"silent,omitempty"` // no sound
+	Error             bool                             `json:"error,omitempty"`  // time-sensitive, marked ⚠️
 }
 
 // NotifyReply is the node's answer to a notification: Sent is the hub having taken it (not the phone showing it).
 type NotifyReply struct {
-	Sent   bool   `json:"sent"`
-	Reason string `json:"reason,omitempty"` // why not, when the hub did not send it (muted)
+	DeploymentWake string `json:"deployment_wake,omitempty"`
+	Sent           bool   `json:"sent"`
+	Reason         string `json:"reason,omitempty"` // why not, when the hub did not send it (muted)
 	// Queued: the manager is away; the node keeps it and hands it over when the manager is back (standby).
 	Queued bool   `json:"queued,omitempty"`
 	Error  string `json:"error,omitempty"` // why the hub could not be asked
