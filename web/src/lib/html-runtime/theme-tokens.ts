@@ -37,77 +37,6 @@ export type SemanticThemeTokens = Record<PTokenName, string>;
 
 export const P_TOKEN_NAMES: readonly PTokenName[] = Object.keys(P_TOKEN_MAP) as PTokenName[];
 
-const DEFAULT_LIGHT: SemanticThemeTokens = {
-  "--p-page": "#ffffff",
-  "--p-canvas": "#f6f6f4",
-  "--p-surface": "#f6f6f4",
-  "--p-inset": "#ecece8",
-  "--p-hover": "#e4e4df",
-  "--p-ink": "#18181b",
-  "--p-ink-2": "#6e6e75",
-  "--p-ink-3": "#9a9aa2",
-  "--p-border": "rgba(24, 24, 27, 0.07)",
-  "--p-border-strong": "rgba(24, 24, 27, 0.14)",
-  "--p-accent": "#3b6399",
-  "--p-accent-ink": "#33578a",
-  "--p-accent-tint": "rgba(59, 99, 153, 0.1)",
-  "--p-green": "#397867",
-  "--p-green-tint": "rgba(57, 120, 103, 0.09)",
-  "--p-orange": "#c98a55",
-  "--p-orange-tint": "rgba(201, 138, 85, 0.12)",
-  "--p-red": "#bf6550",
-  "--p-red-tint": "rgba(191, 101, 80, 0.1)",
-  "--p-ai": "#6d62a6",
-  "--p-ai-tint": "rgba(109, 98, 166, 0.1)",
-  "--p-font-sans": 'Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui, sans-serif',
-  "--p-font-mono": '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace',
-  "--p-radius-card": "20px",
-  "--p-radius-control": "12px",
-};
-
-const DEFAULT_DARK: SemanticThemeTokens = {
-  "--p-page": "#0f0f11",
-  "--p-canvas": "#0f0f11",
-  "--p-surface": "#18181b",
-  "--p-inset": "#222226",
-  "--p-hover": "#27272b",
-  "--p-ink": "#f0f0f2",
-  "--p-ink-2": "#a1a1aa",
-  "--p-ink-3": "#6c6c74",
-  "--p-border": "rgba(255, 255, 255, 0.08)",
-  "--p-border-strong": "rgba(255, 255, 255, 0.15)",
-  "--p-accent": "#729ad1",
-  "--p-accent-ink": "#84a8dc",
-  "--p-accent-tint": "rgba(114, 154, 209, 0.14)",
-  "--p-green": "#5da590",
-  "--p-green-tint": "rgba(93, 165, 144, 0.13)",
-  "--p-orange": "#d89f6e",
-  "--p-orange-tint": "rgba(216, 159, 110, 0.14)",
-  "--p-red": "#dc8671",
-  "--p-red-tint": "rgba(220, 134, 113, 0.14)",
-  "--p-ai": "#9c92d4",
-  "--p-ai-tint": "rgba(156, 146, 212, 0.14)",
-  "--p-font-sans": 'Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui, sans-serif',
-  "--p-font-mono": '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace',
-  "--p-radius-card": "20px",
-  "--p-radius-control": "12px",
-};
-
-/** Semantic color roles kept in the v3.5 muted editorial palette unless the user selects a custom accent or extension theme. */
-const EDITORIAL_SEMANTIC_KEYS: ReadonlySet<PTokenName> = new Set([
-  "--p-accent",
-  "--p-accent-ink",
-  "--p-accent-tint",
-  "--p-green",
-  "--p-green-tint",
-  "--p-orange",
-  "--p-orange-tint",
-  "--p-red",
-  "--p-red-tint",
-  "--p-ai",
-  "--p-ai-tint",
-]);
-
 /** Safe CSS custom-property value: strips any CSS escape, URL loader, rule delimiter or HTML tag breaker. */
 export function sanitizeThemeValue(raw: string): string {
   const v = raw.trim();
@@ -116,15 +45,11 @@ export function sanitizeThemeValue(raw: string): string {
   return v;
 }
 
-/** Default semantic tokens for a light or dark scheme (used as fallback when stylesheets are absent). */
-export function defaultThemeTokens(dark: boolean): SemanticThemeTokens {
-  return { ...(dark ? DEFAULT_DARK : DEFAULT_LIGHT) };
-}
-
-/** Snapshot of the page's current scheme and all 25 `--p-*` semantic tokens. */
+/** Snapshot of the page's current scheme and its `--p-*` semantic tokens (all 25 in a browser: styles.css defines every
+ *  source; none outside one, where there is no page to read). */
 export interface ThemeSnapshot {
   dark: boolean;
-  vars: SemanticThemeTokens;
+  vars: Partial<SemanticThemeTokens>;
 }
 
 /**
@@ -135,30 +60,22 @@ export function readPageThemeTokens(doc?: Document): ThemeSnapshot {
   const targetDoc = doc ?? (typeof document !== "undefined" ? document : undefined);
   const root = targetDoc?.documentElement;
   const dark = Boolean(root?.classList.contains("dark"));
-  const fallback = defaultThemeTokens(dark);
-  if (!root || typeof getComputedStyle !== "function") {
-    return { dark, vars: fallback };
-  }
+  const vars: Partial<SemanticThemeTokens> = {};
+  if (!root || typeof getComputedStyle !== "function") return { dark, vars };
   const computed = getComputedStyle(root);
-  const customSemanticTheme = Boolean(root.hasAttribute("data-accent") || root.hasAttribute("data-extension-theme"));
-  const vars = { ...fallback };
   for (const pName of P_TOKEN_NAMES) {
     const cssVar = P_TOKEN_MAP[pName];
-    const inlineVal = sanitizeThemeValue(root.style.getPropertyValue(cssVar));
-    if (inlineVal) {
-      vars[pName] = inlineVal;
-      continue;
-    }
-    if (!customSemanticTheme && EDITORIAL_SEMANTIC_KEYS.has(pName)) continue;
-    const computedVal = sanitizeThemeValue(computed.getPropertyValue(cssVar));
-    if (computedVal) vars[pName] = computedVal;
+    const value = sanitizeThemeValue(root.style.getPropertyValue(cssVar)) || sanitizeThemeValue(computed.getPropertyValue(cssVar));
+    if (value) vars[pName] = value;
   }
   return { dark, vars };
 }
 
 /** Builds the inline `:root{...}` CSS declaration block for `frameShell` and native Tier 1 / Lane 2B documents. */
 export function serializeThemeVarsCss(dark: boolean, vars?: Readonly<Record<string, string>>): string {
-  const merged: Record<string, string> = { ...defaultThemeTokens(dark) };
+  // A sandboxed frame cannot read the page's custom properties, so it gets their values: the page's own, read now, under
+  // what the caller passed. A frame built without a theme still draws in the app's colors.
+  const merged: Record<string, string> = { ...readPageThemeTokens().vars };
   if (vars) {
     for (const [k, raw] of Object.entries(vars)) {
       if (!/^--p-[a-z0-9-]+$/.test(k)) continue;

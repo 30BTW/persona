@@ -1,53 +1,53 @@
 /* v3.5 Editorial Semantic Color Polish on v3 borderless flat architecture (90% borderless neutral
- * structure, 8% harmonized muted semantic palette, 2% terracotta threshold marker) for UI v14 cards,
+ * structure, 8% semantic color, 2% threshold marker) for UI v14 cards,
  * AssistantCardBody unified containers, seamless HtmlCard, and frosted Side Panel / Modal overlays.
  * Imported only by lazy card chunks (AssistantCardBody, ViewBody14, HtmlCard, HtmlCardOverlay,
  * CardDisplayModal), keeping FIRST_SCREEN_BUDGET and IDLE_TIER_BUDGET untouched. */
 
+/* The cards draw with the app's design tokens (web/src/styles.css): its surfaces and inks, the accent, and the green,
+ * orange, red and AI colors, so they follow the light and dark themes, the tones, accent presets and extension themes
+ * like the rest of the app. The washes are those colors mixed with transparency; only their strength differs in dark. */
 :root {
-  --v14-card-bg: #f6f6f4;
-  --v14-inset: #ecece8;
-  --v14-ink: #18181b;
-  --v14-ink-inverse: #ffffff;
-  --v14-ink-2: #6e6e75;
-  --v14-ink-3: #9a9aa2;
-  --v14-groove-bg: #ecece8;
-  --v14-pill-active-bg: #18181b;
-  --v14-pill-active-fg: #ffffff;
-  --v14-wash: #ecece8;
-  --v14-wash-soft: rgba(24, 24, 27, 0.028);
-  --v14-btn-bg: rgba(24, 24, 27, 0.06);
-  --v14-btn-bg-hover: rgba(24, 24, 27, 0.11);
+  --v14-card-bg: var(--surface);
+  --v14-inset: var(--field);
+  --v14-ink: var(--ink);
+  --v14-ink-inverse: var(--surface);
+  --v14-ink-2: var(--ink-2);
+  --v14-ink-3: var(--ink-3);
+  --v14-groove-bg: var(--field);
+  --v14-pill-active-bg: var(--ink);
+  --v14-pill-active-fg: var(--surface);
+  --v14-wash: var(--field);
+  --v14-wash-soft: color-mix(in srgb, var(--ink) 2.8%, transparent);
+  --v14-btn-bg: color-mix(in srgb, var(--ink) 6%, transparent);
+  --v14-btn-bg-hover: color-mix(in srgb, var(--ink) 11%, transparent);
 
-  /* 8% Harmonized Muted Semantic Palette */
-  --v14-indigo: #3b6399;
-  --v14-indigo-ink: #33578a;
-  --v14-indigo-tile-sub: #355786;
-  --v14-indigo-wash: rgba(59, 99, 153, 0.09);
-  --v14-ochre: #c98a55;
-  --v14-ochre-ink: #9f6634;
-  --v14-ochre-wash: rgba(201, 138, 85, 0.11);
-  --v14-sage: #397867;
-  --v14-sage-ink: #2d6455;
-  --v14-sage-wash: rgba(57, 120, 103, 0.09);
-  --v14-iris: #6d62a6;
+  --v14-indigo: var(--accent);
+  --v14-indigo-ink: var(--accent-ink);
+  --v14-indigo-tile-sub: var(--accent-ink);
+  --v14-indigo-wash: color-mix(in srgb, var(--accent) 9%, transparent);
+  --v14-ochre: var(--orange);
+  --v14-ochre-ink: var(--orange);
+  --v14-ochre-wash: var(--orange-tint);
+  --v14-sage: var(--green);
+  --v14-sage-ink: var(--green);
+  --v14-sage-wash: var(--green-tint);
+  --v14-iris: var(--ai);
+  --v14-terracotta: var(--red);
+  --v14-terracotta-wash: var(--danger-wash);
 
-  /* 2% Threshold Marker */
-  --v14-terracotta: #bf6550;
-  --v14-terracotta-wash: rgba(191, 101, 80, 0.09);
-
-  /* Stepped Borderless Matrix Active Washes (Slate-Indigo 0.085..0.145) */
-  --v14-tile-active-0: rgba(59, 99, 153, 0.085);
-  --v14-tile-active-1: rgba(59, 99, 153, 0.105);
-  --v14-tile-active-2: rgba(59, 99, 153, 0.125);
-  --v14-tile-active-3: rgba(59, 99, 153, 0.145);
+  /* The matrix's active tiles: the accent in four steps. */
+  --v14-tile-active-0: color-mix(in srgb, var(--accent) 8.5%, transparent);
+  --v14-tile-active-1: color-mix(in srgb, var(--accent) 10.5%, transparent);
+  --v14-tile-active-2: color-mix(in srgb, var(--accent) 12.5%, transparent);
+  --v14-tile-active-3: color-mix(in srgb, var(--accent) 14.5%, transparent);
   --v14-tile-active: var(--v14-tile-active-1);
-  --v14-tile-idle: rgba(24, 24, 27, 0.028);
+  --v14-tile-idle: color-mix(in srgb, var(--ink) 2.8%, transparent);
 
-  --v14-slider-track: rgba(24, 24, 27, 0.09);
+  --v14-slider-track: color-mix(in srgb, var(--ink) 9%, transparent);
   --v14-slider-fill: var(--v14-indigo);
-  --v14-fraction-line: rgba(24, 24, 27, 0.22);
-  --v14-bar-track: rgba(24, 24, 27, 0.065);
+  --v14-fraction-line: color-mix(in srgb, var(--ink) 22%, transparent);
+  --v14-bar-track: color-mix(in srgb, var(--ink) 6.5%, transparent);
   --v14-bar-primary: var(--v14-indigo);
   --v14-bar-secondary: var(--v14-ochre);
   --v14-bar-tertiary: var(--v14-sage);
@@ -55,62 +55,21 @@
   --v14-caution-dot: var(--v14-ochre);
   --v14-danger-dot: var(--v14-terracotta);
   --v14-ridge: var(--v14-terracotta);
-  --v14-panel-bg: rgba(252, 252, 251, 0.92);
+  --v14-panel-bg: color-mix(in srgb, var(--surface) 92%, transparent);
   --v14-panel-shadow: 0 12px 48px -12px rgba(0, 0, 0, 0.14), 0 2px 10px -2px rgba(0, 0, 0, 0.05);
 }
 
 .dark {
-  --v14-card-bg: #18181b;
-  --v14-inset: #222226;
-  --v14-ink: #f0f0f2;
-  --v14-ink-inverse: #111113;
-  --v14-ink-2: #a1a1aa;
-  --v14-ink-3: #6c6c74;
-  --v14-groove-bg: #222226;
-  --v14-pill-active-bg: #f0f0f2;
-  --v14-pill-active-fg: #111113;
-  --v14-wash: #222226;
-  --v14-wash-soft: rgba(255, 255, 255, 0.032);
-  --v14-btn-bg: rgba(255, 255, 255, 0.09);
-  --v14-btn-bg-hover: rgba(255, 255, 255, 0.15);
-
-  /* 8% Harmonized Muted Semantic Palette */
-  --v14-indigo: #729ad1;
-  --v14-indigo-ink: #84a8dc;
-  --v14-indigo-tile-sub: #98b8e3;
-  --v14-indigo-wash: rgba(114, 154, 209, 0.14);
-  --v14-ochre: #d89f6e;
-  --v14-ochre-ink: #e2b287;
-  --v14-ochre-wash: rgba(216, 159, 110, 0.13);
-  --v14-sage: #5da590;
-  --v14-sage-ink: #7ac0ab;
-  --v14-sage-wash: rgba(93, 165, 144, 0.13);
-  --v14-iris: #9c92d4;
-
-  /* 2% Threshold Marker */
-  --v14-terracotta: #dc8671;
-  --v14-terracotta-wash: rgba(220, 134, 113, 0.13);
-
-  /* Stepped Borderless Matrix Active Washes (Slate-Indigo 0.12..0.20) */
-  --v14-tile-active-0: rgba(114, 154, 209, 0.12);
-  --v14-tile-active-1: rgba(114, 154, 209, 0.147);
-  --v14-tile-active-2: rgba(114, 154, 209, 0.173);
-  --v14-tile-active-3: rgba(114, 154, 209, 0.2);
-  --v14-tile-active: var(--v14-tile-active-1);
-  --v14-tile-idle: rgba(255, 255, 255, 0.028);
-
-  --v14-slider-track: rgba(255, 255, 255, 0.12);
-  --v14-slider-fill: var(--v14-indigo);
-  --v14-fraction-line: rgba(255, 255, 255, 0.22);
-  --v14-bar-track: rgba(255, 255, 255, 0.08);
-  --v14-bar-primary: var(--v14-indigo);
-  --v14-bar-secondary: var(--v14-ochre);
-  --v14-bar-tertiary: var(--v14-sage);
-  --v14-positive-dot: var(--v14-sage);
-  --v14-caution-dot: var(--v14-ochre);
-  --v14-danger-dot: var(--v14-terracotta);
-  --v14-ridge: var(--v14-terracotta);
-  --v14-panel-bg: rgba(24, 24, 27, 0.92);
+  --v14-wash-soft: color-mix(in srgb, var(--ink) 3.2%, transparent);
+  --v14-btn-bg: color-mix(in srgb, var(--ink) 9%, transparent);
+  --v14-btn-bg-hover: color-mix(in srgb, var(--ink) 15%, transparent);
+  --v14-indigo-wash: color-mix(in srgb, var(--accent) 14%, transparent);
+  --v14-tile-active-0: color-mix(in srgb, var(--accent) 12%, transparent);
+  --v14-tile-active-1: color-mix(in srgb, var(--accent) 14.7%, transparent);
+  --v14-tile-active-2: color-mix(in srgb, var(--accent) 17.3%, transparent);
+  --v14-tile-active-3: color-mix(in srgb, var(--accent) 20%, transparent);
+  --v14-slider-track: color-mix(in srgb, var(--ink) 12%, transparent);
+  --v14-bar-track: color-mix(in srgb, var(--ink) 8%, transparent);
   --v14-panel-shadow: 0 20px 60px -14px rgba(0, 0, 0, 0.68), 0 4px 16px -4px rgba(0, 0, 0, 0.36);
 }
 
@@ -129,17 +88,12 @@
   --v14-panel-bg: color-mix(in srgb, var(--surface) 92%, transparent);
 }
 
-/* Inside the Persona Web chat shell (--page: #f7f7f9 in light mode), lift cards onto crisp
- * --surface (#ffffff) with subtle tonal edge definition so they separate cleanly from the chat
- * canvas while standalone pure-white surfaces retain the #f6f6f4 warm alabaster fill. */
+/* Inside the chat shell the cards sit on --surface over the page with a faint edge (the rule below), and the idle tiles
+ * and buttons are a touch stronger against it. */
 :root:not(.dark):not([data-light-theme]) [data-app-shell] {
-  --v14-card-bg: #ffffff;
-  --v14-inset: #f2f2f5;
-  --v14-groove-bg: #f1f1f4;
-  --v14-wash: #f2f2f5;
-  --v14-tile-idle: rgba(24, 24, 27, 0.036);
-  --v14-btn-bg: rgba(24, 24, 27, 0.055);
-  --v14-btn-bg-hover: rgba(24, 24, 27, 0.1);
+  --v14-tile-idle: color-mix(in srgb, var(--ink) 3.6%, transparent);
+  --v14-btn-bg: color-mix(in srgb, var(--ink) 5.5%, transparent);
+  --v14-btn-bg-hover: color-mix(in srgb, var(--ink) 10%, transparent);
 }
 
 @layer components {

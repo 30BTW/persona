@@ -522,7 +522,7 @@ export function CardBody({
           )
         ) : (
           <>
-            <div className="flex items-center justify-between gap-2 rounded-[16px] px-5 py-3.5 text-tree-row text-ink-3" style={{ backgroundColor: "var(--v14-card-bg)" }}>
+            <div className="flex items-center justify-between gap-2 rounded-card px-5 py-3.5 text-tree-row text-ink-3" style={{ backgroundColor: "var(--v14-card-bg)" }}>
               <span className="truncate">{title || t("ui-htmlcard.badge_short")} · {t(displayMode === "fullscreen" ? "ui-htmlcard.mode_fullscreen" : "ui-htmlcard.mode_side_panel")}</span>
               <button type="button" onClick={() => setRequestedMode("inline")} className="p-v14-mode-btn shrink-0">
                 {t("ui-htmlcard.mode_inline")}

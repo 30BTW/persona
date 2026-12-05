@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMcpAppsHostBridge, sanitizeToolInput, SEP_1865_PROTOCOL_VERSION } from "./mcp-apps-bridge";
 import { createThrottledHtmlMorpher, extractStreamingHtmlParts } from "./morphdom";
 import { buildLane2CProxyUrl, buildNativeSandboxDocument, NATIVE_SANDBOX_CSP } from "./native-frame";
 import { frameShell } from "./sanitize";
 import {
-  defaultThemeTokens,
   observePageThemeTokens,
+  P_TOKEN_MAP,
   P_TOKEN_NAMES,
   readPageThemeTokens,
   sanitizeThemeValue,
@@ -21,6 +23,14 @@ import {
 import { visualAnswersLabsSource } from "../labs-visual-answers";
 import { parseDocument } from "../configuration/contract";
 
+/** A value for each of the 25 `--p-*` tokens, as a caller passes them. */
+const THEME_VARS: Record<string, string> = Object.fromEntries(P_TOKEN_NAMES.map((name, i) => [name, `rgb(${i} 1 2)`]));
+
+/** The page's tokens as styles.css would set them: each `--p-*` token's source on the root element. */
+function setPageTokens(): void {
+  P_TOKEN_NAMES.forEach((name, i) => document.documentElement.style.setProperty(P_TOKEN_MAP[name], `rgb(${i} 3 4)`));
+}
+
 describe("Phase 1: --p-* semantic theme tokens & hot-updates", () => {
   beforeEach(() => {
     document.documentElement.className = "";
@@ -31,13 +41,44 @@ describe("Phase 1: --p-* semantic theme tokens & hot-updates", () => {
 
   it("injects all 25 --p-* semantic variables into frameShell while preserving frameShell invariants", () => {
     expect(P_TOKEN_NAMES).toHaveLength(25);
-    const vars = defaultThemeTokens(true);
-    const html = frameShell(true, "N0nceN0nceN0nce0", "/*script*/", vars);
+    const html = frameShell(true, "N0nceN0nceN0nce0", "/*script*/", THEME_VARS);
     expect(frameShell.length).toBe(3);
     for (const token of P_TOKEN_NAMES) {
       expect(html, token).toContain(`${token}:`);
     }
     expect(html.endsWith('</style></head><body><script nonce="N0nceN0nceN0nce0">/*script*/</script></body></html>')).toBe(true);
+  });
+
+  // A sandboxed frame cannot read the page's custom properties: it draws only with the values it is given. The app's
+  // frames always have them: styles.css defines every token's source, and a frame built without a theme reads the page.
+  it("the page defines every token a frame reads", () => {
+    const css = readFileSync(join(__dirname, "../../styles.css"), "utf8");
+    for (const name of P_TOKEN_NAMES) {
+      expect(new RegExp(`(^|[\\s;{])${P_TOKEN_MAP[name]}\\s*:`, "m").test(css), `${P_TOKEN_MAP[name]} for ${name}`).toBe(true);
+    }
+  });
+
+  it("a frame built without a theme takes the page's colors; one without a page has none", () => {
+    const empty = frameShell(false, "N0nceN0nceN0nce0", "/*script*/");
+    for (const name of P_TOKEN_NAMES) expect(empty, name).not.toContain(`${name}:`);
+
+    setPageTokens();
+    const shell = frameShell(false, "N0nceN0nceN0nce0", "/*script*/");
+    const native = buildNativeSandboxDocument({ html: "", nonce: "N0nceN0nceN0nce0", tier: "lane2b", dark: false });
+    P_TOKEN_NAMES.forEach((name, i) => {
+      expect(shell, name).toContain(`${name}:rgb(${i} 3 4)`);
+      expect(native, name).toContain(`${name}:rgb(${i} 3 4)`);
+    });
+    // what the caller passes wins over the page
+    expect(frameShell(false, "N0nceN0nceN0nce0", "/*script*/", { "--p-accent": "rgb(9 9 9)" })).toContain("--p-accent:rgb(9 9 9)");
+  });
+
+  it("semantic colors follow the page without a custom accent or extension theme", () => {
+    document.documentElement.style.setProperty("--green", "rgb(1 160 80)");
+    document.documentElement.style.setProperty("--ai", "rgb(80 70 200)");
+    const { vars } = readPageThemeTokens();
+    expect(vars["--p-green"]).toBe("rgb(1 160 80)");
+    expect(vars["--p-ai"]).toBe("rgb(80 70 200)");
   });
 
   it("strips unsafe CSS values and observes live theme changes without reloading", async () => {
@@ -185,7 +226,7 @@ describe("Phase 3: SEP-1865 JSON-RPC 2.0 Host Bridge Adapter", () => {
       nonce: "nonce-abc",
       getContext: () => ({
         theme: "dark",
-        themeVars: defaultThemeTokens(true),
+        themeVars: THEME_VARS,
         locale: "en",
         containerWidth: 480,
         displayMode: mode,
