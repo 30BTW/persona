@@ -157,6 +157,7 @@ go server/internal/assistant/repository core
 go server/internal/assistant/repositorystore core
 go server/internal/assistant/routinecheck core
 go server/internal/assistant/saved core
+go server/internal/assistant/schedulebackoff core
 go server/internal/assistant/screencard core
 go server/internal/assistant/segmentrotate core
 go server/internal/assistant/settingcard core

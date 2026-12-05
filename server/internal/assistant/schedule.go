@@ -21,6 +21,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
+	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -186,7 +187,9 @@ type Task struct {
 	NextRuns []time.Time `json:"next_runs,omitempty"`
 	// ArmedAt records the owner's schedule changes. A daily or cron run due before it was never missed (#3816).
 	// For interval tasks it distinguishes an explicit start edit from the scheduler advancing At.
-	ArmedAt time.Time `json:"armed_at,omitempty"`
+	ArmedAt             time.Time `json:"armed_at,omitempty"`
+	DeterministicFails  int       `json:"deterministic_fails,omitempty"`
+	FailureBackoffUntil time.Time `json:"failure_backoff_until,omitempty"`
 }
 
 // disabledTransition keeps the actual off/on transition. A zero old ID is a newly created routine; the POST route's
@@ -194,6 +197,9 @@ type Task struct {
 func disabledTransition(old Task, t *Task, now time.Time) {
 	if t.Enabled {
 		t.DisabledAt = time.Time{}
+		if !old.Enabled {
+			schedulebackoff.Reset(&t.DeterministicFails, &t.FailureBackoffUntil)
+		}
 		return
 	}
 	created := old.ID == "" || (!old.CreatedAt.IsZero() && old.CreatedAt.Equal(now) && old.LastRun.IsZero())
@@ -208,6 +214,7 @@ func disabledTransition(old Task, t *Task, now time.Time) {
 func rearm(old Task, t *Task, now time.Time) {
 	disabledTransition(old, t, now)
 	t.keepSkipFrom(old)
+	schedulebackoff.Reset(&t.DeterministicFails, &t.FailureBackoffUntil)
 	if !t.calendar() || !t.Enabled {
 		return
 	}
@@ -305,7 +312,7 @@ func (t Task) next(after time.Time, loc *time.Location) time.Time {
 	}
 	switch t.Repeat {
 	case repeatDaily:
-		return nextRun(t, after, loc)
+		return schedulebackoff.NextDailyRun(t.Time, t.Weekdays, after, loc)
 	case repeatCron:
 		return cronNext(t.Cron, after, loc)
 	}
@@ -381,7 +388,8 @@ type ScheduleRun struct {
 	QuietAt  time.Time `json:"quiet_at,omitzero"`
 	// of is when the scheduler started this run (the task's LastRun then; "Run now"'s tap): a run that finishes after a
 	// newer one started is history only, it does not overwrite the newer one's status (recordRun).
-	of time.Time
+	of          time.Time
+	backoffCode string // failure-site deterministic code carried to the record path; unexported, never serialized
 	// noticeOrigin is the task's source conversation before runTask changes the task's destination.
 	noticeOrigin    failureNoticeOrigin
 	noticeOriginSet bool
@@ -810,32 +818,6 @@ func (sc *schedule) indexLocked(id string) int {
 }
 
 var hhmm = lazyre.New(`^([01]?\d|2[0-3]):([0-5]\d)$`)
-
-// nextRun is a daily task's first run strictly after `after`.
-func nextRun(t Task, after time.Time, loc *time.Location) time.Time {
-	m := hhmm.FindStringSubmatch(t.Time)
-	if m == nil {
-		return time.Time{}
-	}
-	hh, _ := strconv.Atoi(m[1])
-	mm, _ := strconv.Atoi(m[2])
-	at := after.In(loc)
-	for i := 0; i < 8; i++ {
-		wall := time.Date(at.Year(), at.Month(), at.Day()+i, hh, mm, 0, 0, time.UTC)
-		d := cronrule.WallInstant(wall, loc)
-		if !d.After(after) {
-			continue
-		}
-		wd := int(wall.Weekday())
-		if wd == 0 {
-			wd = 7
-		}
-		if len(t.Weekdays) == 0 || slices.Contains(t.Weekdays, wd) {
-			return d
-		}
-	}
-	return time.Time{}
-}
 
 // relative reads "30m" / "2h" / "1d". A negative day count, or one too large for a time.Duration (it wrapped around:
 // 213504d came out as 25 minutes), is not one.
@@ -2532,6 +2514,7 @@ func (s *Service) nextDue(ctx context.Context, now time.Time) time.Time {
 	var next time.Time
 	for _, t := range sc.tasks {
 		n := t.next(now, loc)
+		n = schedulebackoff.ClampNext(t.Enabled, n, t.FailureBackoffUntil, now)
 		if until, ok := sc.held[t.ID]; ok && until.After(now) {
 			n = until // held for the owner (runDue): looked at again when the hold ends
 		}
@@ -2608,12 +2591,17 @@ func (s *Service) runDue(ctx context.Context, now time.Time) {
 			changed = true
 			continue
 		}
+		if schedulebackoff.Active(t.FailureBackoffUntil, now) {
+			continue
+		} // deterministic config/auth backoff; manual Run-now bypasses
 		switch t.Repeat {
 		case repeatDaily, repeatCron:
 			lookback := 24 * time.Hour
 			var nextFn func(time.Time) time.Time
 			if t.Repeat == repeatDaily {
-				nextFn = func(after time.Time) time.Time { return nextRun(*t, after, loc) }
+				nextFn = func(after time.Time) time.Time {
+					return schedulebackoff.NextDailyRun(t.Time, t.Weekdays, after, loc)
+				}
 			} else {
 				rule, err := parseCron(t.Cron)
 				if err != nil {
@@ -2835,6 +2823,7 @@ func (s *Service) updateRunResultMissing(r ScheduleRun, status, errText string, 
 	}
 	if j := sc.indexLocked(r.RefID); j >= 0 && (r.of.IsZero() || !sc.tasks[j].LastRun.After(r.of)) {
 		sc.tasks[j].ended(status, errText, r.of)
+		schedulebackoff.Apply(&sc.tasks[j].DeterministicFails, &sc.tasks[j].FailureBackoffUntil, status, r.backoffCode, time.Now())
 	}
 	streakTask, streakN, streak := streakToldLocked(sc, i, wasOK) // a turn that ends in an error is a failed run too (schedule_streak.go)
 	streakRun := sc.runs[i]
@@ -3620,6 +3609,7 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 		}
 	}
 	if text == "" {
+		s.updateRun(run, runOK, "") // terminal success: the record path resets the deterministic backoff
 		if t.PageID != "" {
 			s.pageChanged(t.PageID, pageStatus)
 		}
@@ -3651,6 +3641,10 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 	s.endRound(m.ID, run.SessionID, t.ID)
 	full := text
 	text = clip(oneLine(text), 300)
+	if hasSession && failedSession.TurnError == "" {
+		failedSession.TurnError = full
+	}
+	run.backoffCode = schedulebackoff.Code(sessionTurnErrorCode(failedSession), turnErrorCode(full))
 	s.logf("task %s run %s failed: %s", t.ID, run.ID, text)
 	briefing := (t.Facts || t.Report) && s.briefingOn()
 	streak := s.updateRun(run, runFailed, text, briefing || t.PageID != "")
@@ -3674,13 +3668,9 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 	if s.hasPendingTransientWake(m.ID, run.SessionID) {
 		return // never schedule a second prompt while in-conversation transient recovery is still pending
 	}
-	if hasSession {
-		if failedSession.TurnError == "" {
-			failedSession.TurnError = full
-		}
-		if sessionTurnErrorCode(failedSession) == proto.TurnErrorModelFallbackUnavailable {
-			return // the unavailable refusal fallback needs the user's recovery, never an automatic replay
-		}
+	if run.backoffCode != "" {
+		s.logf("task %s run %s: deterministic code %s; skipping the fixed replay and backing off", t.ID, run.ID, run.backoffCode)
+		return
 	}
 	now := time.Now()
 	if rec := s.runRecovery(ctx, m.ID, run.SessionID, failedSession, hasSession, full, now); rec.ok {
@@ -4314,6 +4304,7 @@ func (s *Service) tasksView(ctx context.Context, keep func(Task) bool) []Task {
 			continue
 		}
 		t.NextRun = t.next(now, loc)
+		t.NextRun = schedulebackoff.ClampNext(t.Enabled, t.NextRun, t.FailureBackoffUntil, now)
 		if !t.skipMatches(loc) {
 			t.clearSkip()
 		}
@@ -4875,6 +4866,7 @@ func (s *Service) runTaskNow(ctx context.Context, id string, now time.Time) (pro
 	if i >= 0 {
 		t = sc.tasks[i]
 		tasks := slices.Clone(sc.tasks)
+		schedulebackoff.Reset(&tasks[i].DeterministicFails, &tasks[i].FailureBackoffUntil) // Run-now clears the backoff
 		// A manual run is admitted durably too, including repeating tasks: its result must own the latest
 		// status, and a storage outage must not dispatch work from an unpersisted run marker.
 		tasks[i].started(now)

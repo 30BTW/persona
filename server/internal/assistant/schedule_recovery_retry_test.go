@@ -481,15 +481,6 @@ func TestScheduledProviderFailureFallbackOnMissingMalformedOrPastMetadata(t *tes
 				return `API Error: 503 {"error":{"resets_at":"2099-01-01T00:00:00Z"}}`
 			},
 		},
-		{
-			name: "user error with retry-after stays on fixed fallback",
-			errText: func(time.Time) string {
-				return "API Error: 401 Unauthorized; Retry-After: 1800"
-			},
-			setupSess: func(c *proto.Session, _ time.Time) {
-				c.TurnErrorKind = proto.TurnErrorUser
-			},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

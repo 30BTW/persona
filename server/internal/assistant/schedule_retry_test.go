@@ -122,3 +122,11 @@ func moveTask(h *Service, id string, at time.Time) {
 		sc.tasks[i].At, sc.tasks[i].Enabled = at.UTC(), true
 	}
 }
+func TestDisabledTransitionResetsBackoffOnEnable(t *testing.T) {
+	old := Task{Enabled: false}
+	got := Task{Enabled: true, DeterministicFails: 2, FailureBackoffUntil: time.Now().Add(time.Hour)}
+	disabledTransition(old, &got, time.Now())
+	if got.DeterministicFails != 0 || !got.FailureBackoffUntil.IsZero() {
+		t.Fatalf("re-enable must reset the deterministic backoff: %+v", got)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -24,18 +25,18 @@ func TestNextRun(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	weekdays := Task{Repeat: repeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true}
 	fri := time.Date(2026, 10, 30, 10, 0, 0, 0, loc) // Friday after the run
-	if got := nextRun(weekdays, fri, loc); !got.Equal(time.Date(2026, 11, 2, 9, 0, 0, 0, loc)) {
+	if got := schedulebackoff.NextDailyRun(weekdays.Time, weekdays.Weekdays, fri, loc); !got.Equal(time.Date(2026, 11, 2, 9, 0, 0, 0, loc)) {
 		t.Fatalf("after Friday 10:00 the next weekday run is Monday 09:00, got %v", got)
 	}
 	before := time.Date(2026, 10, 26, 8, 59, 0, 0, loc)
-	if got := nextRun(weekdays, before, loc); !got.Equal(time.Date(2026, 10, 26, 9, 0, 0, 0, loc)) {
+	if got := schedulebackoff.NextDailyRun(weekdays.Time, weekdays.Weekdays, before, loc); !got.Equal(time.Date(2026, 10, 26, 9, 0, 0, 0, loc)) {
 		t.Fatalf("same day, got %v", got)
 	}
 	every := Task{Repeat: repeatDaily, Time: "21:30"}
-	if got := nextRun(every, time.Date(2026, 10, 31, 22, 0, 0, 0, loc), loc); !got.Equal(time.Date(2026, 11, 1, 21, 30, 0, 0, loc)) {
+	if got := schedulebackoff.NextDailyRun(every.Time, every.Weekdays, time.Date(2026, 10, 31, 22, 0, 0, 0, loc), loc); !got.Equal(time.Date(2026, 11, 1, 21, 30, 0, 0, loc)) {
 		t.Fatalf("every day, got %v", got)
 	}
-	if got := nextRun(Task{Time: "9am"}, before, loc); !got.IsZero() {
+	if got := schedulebackoff.NextDailyRun("9am", nil, before, loc); !got.IsZero() {
 		t.Fatalf("bad time should never run, got %v", got)
 	}
 	at := before.Add(time.Hour)
@@ -63,11 +64,11 @@ func TestNextRunAcrossClockChanges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			loc := mustZone(t, tc.zone)
-			first := nextRun(daily, tc.after, loc)
+			first := schedulebackoff.NextDailyRun(daily.Time, daily.Weekdays, tc.after, loc)
 			if !first.Equal(tc.first) {
 				t.Fatalf("first run = %v (%v), want %v", first, first.In(loc), tc.first)
 			}
-			if following := nextRun(daily, first, loc); !following.Equal(tc.following) {
+			if following := schedulebackoff.NextDailyRun(daily.Time, daily.Weekdays, first, loc); !following.Equal(tc.following) {
 				t.Fatalf("following run = %v (%v), want %v", following, following.In(loc), tc.following)
 			}
 		})
@@ -1126,7 +1127,7 @@ func TestTaskArmedDuringItsMinuteRunsToday(t *testing.T) {
 	if a.ArmedAt.IsZero() || !a.ArmedAt.Before(now.Truncate(time.Minute)) {
 		t.Fatalf("armed from the start of the minute: %v (now %v)", a.ArmedAt, now)
 	}
-	if next := nextRun(a, a.ArmedAt, time.Local); next.After(now) {
+	if next := schedulebackoff.NextDailyRun(a.Time, a.Weekdays, a.ArmedAt, time.Local); next.After(now) {
 		t.Fatalf("switched on during its minute, its run is due now, not %v", next)
 	}
 }

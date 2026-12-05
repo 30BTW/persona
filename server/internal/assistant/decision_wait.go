@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
 )
 
 // Decisions that can wait (#4930, docs/assistant/todos.md "Decisions that can wait"): a supervisor's needs_user review
@@ -83,7 +85,7 @@ func (s *Service) briefingDue(ctx context.Context, now time.Time) time.Time {
 		if !t.Enabled || !t.Facts || t.Repeat != repeatDaily {
 			continue
 		}
-		if at := nextRun(t, now, loc); !at.IsZero() && (due.IsZero() || at.Before(due)) {
+		if at := schedulebackoff.NextDailyRun(t.Time, t.Weekdays, now, loc); !at.IsZero() && (due.IsZero() || at.Before(due)) {
 			due = at
 		}
 	}

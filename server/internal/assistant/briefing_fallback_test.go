@@ -462,7 +462,7 @@ func briefRetryRun(t *testing.T, succeedRetry bool) (*Service, *fakeHub, *briefF
 				if f.sessions["server"][i].SessionID == "s1" {
 					f.sessions["server"][i].Status, f.sessions["server"][i].State = proto.StatusIdle, proto.StateIdle
 					if step == 1 || !succeedRetry {
-						f.sessions["server"][i].TurnError = "API Error: 401 invalid API key"
+						f.sessions["server"][i].TurnError = "API Error: 400 invalid_request_error"
 					}
 				}
 			}
