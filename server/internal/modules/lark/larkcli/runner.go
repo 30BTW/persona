@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -611,6 +613,186 @@ func (r *Runner) GetChatAs(ctx context.Context, identity, chatID string) (Chat, 
 	return chat, nil
 }
 
+const (
+	chatMembersPageLimit = 10
+	chatMembersTimeout   = 8 * time.Second
+)
+
+// ValidOpenID reports whether id is a strict Lark Open Platform open_id
+// ("ou_" followed by 1..125 ASCII letters, digits, underscores, or hyphens,
+// with no leading or trailing whitespace).
+func ValidOpenID(id string) bool {
+	if !strings.HasPrefix(id, "ou_") || len(id) < 4 || len(id) > 128 || strings.TrimSpace(id) != id {
+		return false
+	}
+	for i := 3; i < len(id); i++ {
+		ch := id[i]
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// ListChatMembersAs reads the member roster (`users[]` and `bots[]`) of an
+// exact `oc_...` chat under the explicit identity ("bot" or "user") using
+// read-only `im +chat-members-list --member-id-type open_id --page-all`.
+// Results are cached briefly per (profile, identity, chatID); identities never
+// share cache entries and errors are never cached.
+func (r *Runner) ListChatMembersAs(ctx context.Context, identity, chatID string) (ChatMembers, error) {
+	if r == nil {
+		return ChatMembers{}, &Error{Kind: KindNotInstalled}
+	}
+	if identity != "bot" && identity != "user" {
+		return ChatMembers{}, ErrInvalidIdentity
+	}
+	if !strings.HasPrefix(chatID, "oc_") || len(chatID) < 4 || !ValidChatID(chatID) {
+		return ChatMembers{}, ErrInvalidChatID
+	}
+	if err := ctx.Err(); err != nil {
+		return ChatMembers{}, cliError(KindTimeout, err)
+	}
+	profile, err := r.resolveProfile(ctx)
+	if err != nil {
+		return ChatMembers{}, err
+	}
+	cacheKey := profile + "\x00" + identity + "\x00" + chatID
+	if cached, ok := r.cachedChatMembers(cacheKey, r.cacheNow()); ok {
+		return cached, nil
+	}
+	r.cache.mu.Lock()
+	gen := r.cache.authGen
+	r.cache.mu.Unlock()
+	flightKey := "chat_members\x00" + cacheKey + "\x00" + strconv.FormatUint(gen, 10)
+	v, err := r.shared(ctx, flightKey, func(loadCtx context.Context) (any, error) {
+		if cached, ok := r.cachedChatMembers(cacheKey, r.cacheNow()); ok {
+			return cached, nil
+		}
+		lookupCtx, cancel := context.WithTimeout(loadCtx, chatMembersTimeout)
+		defer cancel()
+		args := []string{
+			"im", "+chat-members-list",
+			"--chat-id", chatID,
+			"--member-id-type", "open_id",
+			"--page-all",
+			"--page-limit", strconv.Itoa(chatMembersPageLimit),
+			"--page-delay", "0",
+		}
+		out, execErr := r.executeAs(lookupCtx, args, outputJSON, identity)
+		if execErr != nil {
+			return ChatMembers{}, execErr
+		}
+		members, parseErr := parseChatMembersOutput(out, chatID)
+		if parseErr != nil {
+			if identity == "user" && signedOut(KindOf(parseErr)) {
+				r.invalidateAuth()
+			}
+			return ChatMembers{}, parseErr
+		}
+		r.storeChatMembers(cacheKey, gen, members, r.cacheNow())
+		return members, nil
+	})
+	if err != nil {
+		return ChatMembers{}, err
+	}
+	return cloneChatMembers(v.(ChatMembers)), nil
+}
+
+func parseChatMembersOutput(out []byte, chatID string) (ChatMembers, error) {
+	trimmed := bytes.TrimSpace(out)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return ChatMembers{}, cliError(KindOther, errors.New("invalid chat members JSON"))
+	}
+	var env struct {
+		OK    *bool           `json:"ok"`
+		Code  json.RawMessage `json:"code"`
+		Error json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(trimmed, &env); err != nil {
+		return ChatMembers{}, cliError(KindOther, errors.New("invalid chat members JSON"))
+	}
+	code := parseErrorCode(env.Code)
+	if (env.OK != nil && !*env.OK) || (code != "" && code != "0") || hasJSONError(env.Error) {
+		classified := classifyFailure(commandResult{stdout: trimmed})
+		if classified == nil {
+			classified = cliError(KindOther, errors.New("chat members query failed"))
+		}
+		return ChatMembers{}, classified
+	}
+	type rawChatMember struct {
+		MemberID  string `json:"member_id"`
+		OpenID    string `json:"open_id"`
+		Name      string `json:"name"`
+		AppID     string `json:"app_id"`
+		TenantKey string `json:"tenant_key"`
+	}
+	var raw struct {
+		ChatID      string                 `json:"chat_id"`
+		Users       *[]rawChatMember       `json:"users"`
+		Bots        *[]rawChatMember       `json:"bots"`
+		UserTotal   int                    `json:"user_total"`
+		BotTotal    int                    `json:"bot_total"`
+		Truncations []ChatMemberTruncation `json:"truncations"`
+		HasMore     bool                   `json:"has_more"`
+	}
+	if err := decodeData(trimmed, &raw); err != nil {
+		return ChatMembers{}, cliError(KindOther, errors.New("invalid chat members JSON"))
+	}
+	if raw.Users == nil && raw.Bots == nil {
+		return ChatMembers{}, cliError(KindOther, errors.New("invalid chat members JSON"))
+	}
+	if raw.ChatID != "" && raw.ChatID != chatID {
+		return ChatMembers{}, cliError(KindOther, errors.New("chat members chat_id mismatch"))
+	}
+	extractOpenID := func(m rawChatMember) string {
+		if ValidOpenID(m.MemberID) {
+			return m.MemberID
+		}
+		if ValidOpenID(m.OpenID) {
+			return m.OpenID
+		}
+		return ""
+	}
+	var users []ChatMember
+	if raw.Users != nil {
+		users = make([]ChatMember, 0, len(*raw.Users))
+		for _, m := range *raw.Users {
+			users = append(users, ChatMember{
+				OpenID:    MemberOpenID(extractOpenID(m)),
+				Name:      strings.TrimSpace(m.Name),
+				TenantKey: strings.TrimSpace(m.TenantKey),
+				IsBot:     false,
+			})
+		}
+	}
+	var bots []ChatMember
+	if raw.Bots != nil {
+		bots = make([]ChatMember, 0, len(*raw.Bots))
+		for _, m := range *raw.Bots {
+			bots = append(bots, ChatMember{
+				OpenID: MemberOpenID(extractOpenID(m)),
+				Name:   strings.TrimSpace(m.Name),
+				AppID:  BotAppID(strings.TrimSpace(m.AppID)),
+				IsBot:  true,
+			})
+		}
+	}
+	incomplete := raw.HasMore || len(raw.Truncations) > 0 ||
+		raw.UserTotal < 0 || raw.BotTotal < 0 ||
+		(raw.UserTotal > 0 && len(users) < raw.UserTotal) ||
+		(raw.BotTotal > 0 && len(bots) < raw.BotTotal)
+	return ChatMembers{
+		ChatID:      MemberChatID(chatID),
+		Users:       users,
+		Bots:        bots,
+		UserTotal:   raw.UserTotal,
+		BotTotal:    raw.BotTotal,
+		Truncations: slices.Clone(raw.Truncations),
+		HasMore:     raw.HasMore,
+		Incomplete:  incomplete,
+	}, nil
+}
+
 // MessageChatIDAs looks up the chat_id that owns messageID via read-only
 // `im +messages-mget` under the explicit identity ("bot" or "user").
 // Returns ("", false, nil) when the command returned a valid response without
@@ -1161,6 +1343,21 @@ func (r *Runner) SearchLimit(ctx context.Context, kind, query string, limit int)
 	return r.rawSearch(ctx, args)
 }
 
+// marshalTextMessageContent encodes a Lark text message body as JSON so
+// SendTextAs and ReplyTextAs pass --msg-type text --content '{"text":...}'
+// instead of --text <value>. Real lark-cli treats a --text value starting with
+// "@" as a local file path (@file) and "-" as stdin, which both crashes on
+// leading plain-text @mentions and risks local file disclosure.
+func marshalTextMessageContent(text string) (string, error) {
+	b, err := json.Marshal(struct {
+		Text string `json:"text"`
+	}{Text: text})
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
 // SendText sends a plain text message as the bot identity. The idempotency key
 // is optional and is passed through to lark-cli when supplied.
 func (r *Runner) SendText(ctx context.Context, chatID, text, idempotencyKey string) (json.RawMessage, error) {
@@ -1177,7 +1374,11 @@ func (r *Runner) SendTextAs(ctx context.Context, identity, chatID, text, idempot
 	if text == "" {
 		return nil, errors.New("text is required")
 	}
-	args := []string{"im", "+messages-send", "--chat-id", chatID, "--text", text}
+	content, err := marshalTextMessageContent(text)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"im", "+messages-send", "--chat-id", chatID, "--msg-type", "text", "--content", content}
 	if idempotencyKey != "" {
 		args = append(args, "--idempotency-key", idempotencyKey)
 	}
@@ -1200,7 +1401,11 @@ func (r *Runner) ReplyTextAs(ctx context.Context, identity, messageID, text, ide
 	if text == "" {
 		return nil, errors.New("text is required")
 	}
-	args := []string{"im", "+messages-reply", "--message-id", messageID, "--text", text}
+	content, err := marshalTextMessageContent(text)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"im", "+messages-reply", "--message-id", messageID, "--msg-type", "text", "--content", content}
 	if idempotencyKey != "" {
 		args = append(args, "--idempotency-key", idempotencyKey)
 	}

@@ -565,7 +565,7 @@ func TestInboxReplyUsesBot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "+messages-reply --message-id om_example_mention_one --text Received --idempotency-key reply-1 --reply-in-thread --as bot --format json") {
+	if !strings.Contains(string(b), `+messages-reply --message-id om_example_mention_one --msg-type text --content {"text":"Received"} --idempotency-key reply-1 --reply-in-thread --as bot --format json`) {
 		t.Fatalf("reply command = %q", b)
 	}
 }

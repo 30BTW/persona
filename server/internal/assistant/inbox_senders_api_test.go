@@ -116,25 +116,25 @@ func makeLarkDualConnectors(t *testing.T) (larkPlug, larkCLI *stubSenderConnecto
 			if !strings.HasPrefix(req.Target, "oc_") {
 				return connector.OutboundPrepareResult{Supported: true}, nil
 			}
+			var degraded []string
+			for _, m := range req.Mentions {
+				if !strings.HasPrefix(m.Ref, "ou_") && !strings.EqualFold(m.Ref, "all") {
+					degraded = append(degraded, "@"+m.Name)
+				}
+			}
+			hint := ""
+			if len(degraded) > 0 {
+				hint = "Sent as plain text via lark-cli (no real mention): " + strings.Join(degraded, ", ") + "."
+			}
+			botHint := hint
+			if botOff {
+				botHint = ""
+			}
 			return connector.OutboundPrepareResult{
 				Supported: true,
 				Options: []connector.OutboundOption{
-					{
-						OptionKey:         "bot",
-						Label:             "Bot (lark-cli)",
-						Identity:          connector.OutboundIdentityBot,
-						ChatScope:         connector.OutboundChatScopeGroup,
-						ResolvedTarget:    req.Target,
-						Disabled:          botOff,
-						UnavailableReason: "bot not in chat",
-					},
-					{
-						OptionKey:      "user",
-						Label:          "Me (lark-cli)",
-						Identity:       connector.OutboundIdentityUser,
-						ChatScope:      connector.OutboundChatScopeGroup,
-						ResolvedTarget: req.Target,
-					},
+					{OptionKey: "bot", Label: "Bot (lark-cli)", Identity: connector.OutboundIdentityBot, ChatScope: connector.OutboundChatScopeGroup, ResolvedTarget: req.Target, Disabled: botOff, UnavailableReason: "bot not in chat", Hint: botHint},
+					{OptionKey: "user", Label: "Me (lark-cli)", Identity: connector.OutboundIdentityUser, ChatScope: connector.OutboundChatScopeGroup, ResolvedTarget: req.Target, Hint: hint},
 				},
 			}, nil
 		},
@@ -1347,8 +1347,8 @@ func TestInboxSendersHintAndNumericMentionParity(t *testing.T) {
 	if cliSent.Text != wantCLI || strings.Contains(cliSent.Text, "7000000000000000001") {
 		t.Fatalf("cli text = %q, want %q", cliSent.Text, wantCLI)
 	}
-	if len(cliSent.Mentions) != 1 || cliSent.Mentions[0].Ref != "ou_synthetic_bob" {
-		t.Fatalf("cli mentions = %+v, want only ou_synthetic_bob", cliSent.Mentions)
+	if len(cliSent.Mentions) != 2 || cliSent.Mentions[0].Ref != "7000000000000000001" || cliSent.Mentions[1].Ref != "ou_synthetic_bob" {
+		t.Fatalf("cli mentions = %+v, want numeric Alice Chen + ou_synthetic_bob", cliSent.Mentions)
 	}
 
 	// Legacy/unmatched boundary mentions in stored suggestion surface mentions_boundary_plain_text hint on enabled options.

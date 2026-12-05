@@ -523,41 +523,58 @@ type outboundSendCardContext struct {
 	plainTextMentions []string
 }
 
+func larkCLIOptionPreviewMentions(opt assistantwire.InboxOutboundOption, bindings []outboundMentionBinding) (boundLabels, plainLabels []string) {
+	list, hasHint, truncated := parseLarkCLIDegradedHint(opt.Hint)
+	if !hasHint {
+		return outboundMentionPreviewLabels(bindings, false)
+	}
+	isDM := opt.ChatScope == connectorwire.OutboundChatScopeOwnerDM || opt.ChatScope == connectorwire.OutboundChatScopeBotDM
+	for _, b := range bindings {
+		label := "@" + b.token
+		sanitized := "@" + strings.TrimPrefix(sanitizeOutboundDisplay(b.token, maxOutboundMentionNameRunes), "@")
+		if mentionListContainsLabel(list, label) || mentionListContainsLabel(list, sanitized) ||
+			(truncated && (!b.supportsLarkAt || (isDM && b.isAll))) {
+			plainLabels = append(plainLabels, label)
+		} else {
+			boundLabels = append(boundLabels, label)
+		}
+	}
+	return boundLabels, plainLabels
+}
+
 func effectiveOutboundPreviewMentions(channel string, options []assistantwire.InboxOutboundOption, defaultSender proto.SenderKey, bindings []outboundMentionBinding) (boundLabels, plainLabels []string) {
 	if len(bindings) == 0 {
 		return nil, nil
 	}
-	larkCLIOnly := false
 	if len(options) == 0 {
-		larkCLIOnly = channel == "larkcli"
-	} else {
-		matchedDefault := false
-		if defaultSender != "" {
-			for _, opt := range options {
-				if opt.Key == defaultSender && !opt.Disabled {
-					larkCLIOnly = opt.Connector == "larkcli"
-					matchedDefault = true
-					break
+		return outboundMentionPreviewLabels(bindings, channel == "larkcli")
+	}
+	if defaultSender != "" {
+		for _, opt := range options {
+			if opt.Key == defaultSender && !opt.Disabled {
+				if opt.Connector == "larkcli" {
+					return larkCLIOptionPreviewMentions(opt, bindings)
 				}
+				return outboundMentionPreviewLabels(bindings, false)
 			}
-		}
-		if !matchedDefault {
-			hasEnabled := false
-			allLarkCLI := true
-			for _, opt := range options {
-				if opt.Disabled {
-					continue
-				}
-				hasEnabled = true
-				if opt.Connector != "larkcli" {
-					allLarkCLI = false
-					break
-				}
-			}
-			larkCLIOnly = hasEnabled && allLarkCLI
 		}
 	}
-	return outboundMentionPreviewLabels(bindings, larkCLIOnly)
+	var firstLarkCLI *assistantwire.InboxOutboundOption
+	for i := range options {
+		if options[i].Disabled {
+			continue
+		}
+		if options[i].Connector != "larkcli" {
+			return outboundMentionPreviewLabels(bindings, false)
+		}
+		if firstLarkCLI == nil {
+			firstLarkCLI = &options[i]
+		}
+	}
+	if firstLarkCLI != nil {
+		return larkCLIOptionPreviewMentions(*firstLarkCLI, bindings)
+	}
+	return outboundMentionPreviewLabels(bindings, false)
 }
 
 func formatOutboundSendSummary(l i18n.Lang, cardCtx outboundSendCardContext, msg parsedOutboundMessage) string {
@@ -1246,7 +1263,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 					if dispatchTarget == "" {
 						dispatchTarget = in.Target
 					}
-					already, sendErr := s.sendPreparedOutbound(ctx, chosenBot, in.Channel, dispatchTarget, prepared.wireText, prepared.wireText, sendID, preparedOutboundMentionsForConnector(prepared.bindings, "larkcli"), in.ReplyTo, in.ReplyInThread, sendApproval)
+					already, sendErr := s.sendPreparedOutbound(ctx, chosenBot, in.Channel, dispatchTarget, prepared.wireText, prepared.wireText, sendID, preparedOutboundMentions(prepared.bindings), in.ReplyTo, in.ReplyInThread, sendApproval)
 					s.standingMu.Unlock()
 					if sendErr != nil {
 						return "", sendErr
@@ -1339,7 +1356,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 						if dispatchTarget == "" {
 							dispatchTarget = in.Target
 						}
-						already, sendErr := s.sendPreparedOutbound(ctx, chosenBot, in.Channel, dispatchTarget, prepared.wireText, prepared.wireText, sendID, preparedOutboundMentionsForConnector(prepared.bindings, "larkcli"), "", false, sendApproval)
+						already, sendErr := s.sendPreparedOutbound(ctx, chosenBot, in.Channel, dispatchTarget, prepared.wireText, prepared.wireText, sendID, preparedOutboundMentions(prepared.bindings), "", false, sendApproval)
 						if sendErr != nil {
 							return "", sendErr
 						}
@@ -1468,7 +1485,6 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		return "", i18n.Err("assistant-outbound.no_sender_available")
 	}
 
-	annotateOutboundMentionHints(lang, prepOptions, preparedOutboundMentions(prepared.bindings), nil)
 	defaultSender := chooseMessageSendDefaultSender(prepOptions, in.Channel, in.Target, in.ReplyTo, in.SourceAccount, identity)
 	chatTitle := preparedOutboundChatTitle(prepOptions, defaultSender)
 	if chatTitle == "" && validMessageChat(in.Target) {

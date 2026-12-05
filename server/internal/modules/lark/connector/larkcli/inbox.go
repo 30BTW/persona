@@ -508,11 +508,25 @@ func (c *Connector) ReplyRef(ctx context.Context, r connectorwire.InboxReply) (s
 	if identity != "bot" && identity != "user" {
 		return "", errors.New("unsupported message sender identity")
 	}
+	if c.outboundChatExcluded(ctx, identity, chatID) {
+		return "", fmt.Errorf("%w: %s", connectorwire.ErrCannotReply, i18n.T(c.lang(ctx), "assistant-outbound.larkcli_chat_excluded"))
+	}
+	sendText := r.Text
+	if len(r.Mentions) > 0 || strings.ContainsRune(r.Text, '@') || hasAtTagPrefix(r.Text) {
+		mentions := make([]connectorwire.OutboundMention, 0, len(r.Mentions))
+		for _, m := range r.Mentions {
+			mentions = append(mentions, connectorwire.OutboundMention{
+				Ref:  string(m.ID),
+				Name: m.Name,
+			})
+		}
+		sendText = c.resolveOutboundTextMentions(ctx, identity, chatID, r.Text, mentions)
+	}
 	if strings.TrimSpace(r.Last) != "" && (strings.Contains(r.Thread, ":thread:") || strings.Contains(r.Thread, ":handoff:")) {
 		repliedTo = strings.TrimSpace(r.Last)
-		raw, err = c.runner.ReplyTextAs(ctx, identity, r.Last, r.Text, r.ClientID, true)
+		raw, err = c.runner.ReplyTextAs(ctx, identity, r.Last, sendText, r.ClientID, true)
 	} else {
-		raw, err = c.runner.SendTextAs(ctx, identity, chatID, r.Text, r.ClientID)
+		raw, err = c.runner.SendTextAs(ctx, identity, chatID, sendText, r.ClientID)
 	}
 	if err != nil {
 		return "", err

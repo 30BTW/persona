@@ -152,9 +152,51 @@ func TestRunnerWritesUseBotIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(b)
-	if !strings.Contains(got, "--as bot --format json") || !strings.Contains(got, "+messages-send --chat-id oc_example_dm --text hello --idempotency-key send-1") ||
-		!strings.Contains(got, "+messages-reply --message-id om_example_direct --text reply --idempotency-key send-2 --reply-in-thread") {
+	if !strings.Contains(got, "--as bot --format json") ||
+		!strings.Contains(got, `+messages-send --chat-id oc_example_dm --msg-type text --content {"text":"hello"} --idempotency-key send-1`) ||
+		!strings.Contains(got, `+messages-reply --message-id om_example_direct --msg-type text --content {"text":"reply"} --idempotency-key send-2 --reply-in-thread`) ||
+		strings.Contains(got, " --text ") {
 		t.Fatalf("write args = %q", got)
+	}
+}
+
+func TestSendAndReplyTextAsAvoidAtFileAndStdinInjection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake lark-cli script requires /bin/sh")
+	}
+	logPath := filepath.Join(t.TempDir(), "args.log")
+	t.Setenv("LARKCLI_FAKE_LOG", logPath)
+	r := New(fakeConfig(t, "inbox"))
+	for i, text := range []string{
+		"@Alice Chen please check",
+		"@.gitignore",
+		"-",
+		`<at user_id="ou_synthetic_1">Alice &amp; Bob</at> hi`,
+	} {
+		wantContent, err := marshalTextMessageContent(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(wantContent, `{"text":`) {
+			t.Fatalf("content %q must start with JSON object", wantContent)
+		}
+		if _, err := r.SendTextAs(context.Background(), "bot", "oc_example_dm", text, "send-safe-"+strconv.Itoa(i)); err != nil {
+			t.Fatalf("SendTextAs(%q) err = %v", text, err)
+		}
+		if _, err := r.ReplyTextAs(context.Background(), "user", "om_example_direct", text, "reply-safe-"+strconv.Itoa(i), false); err != nil {
+			t.Fatalf("ReplyTextAs(%q) err = %v", text, err)
+		}
+		raw, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logText := string(raw)
+		if strings.Contains(logText, " --text ") {
+			t.Fatalf("unexpected --text flag in log: %q", logText)
+		}
+		if !strings.Contains(logText, "--msg-type text --content "+wantContent) {
+			t.Fatalf("log missing expected JSON content %q:\n%s", wantContent, logText)
+		}
 	}
 }
 

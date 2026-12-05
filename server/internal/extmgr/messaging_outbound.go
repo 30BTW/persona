@@ -762,6 +762,10 @@ func scanMessagingProseMentions(text string, mentions []validatedMessagingMentio
 								}
 							} else {
 								b.WriteString(text[i : i+1+len(c.name)])
+								if _, dup := seen[c.ref]; !dup {
+									seen[c.ref] = struct{}{}
+									matched = append(matched, connectorwire.OutboundMention{Ref: c.ref, Name: c.name})
+								}
 							}
 						} else {
 							b.WriteString(text[i : i+1+len(c.name)])

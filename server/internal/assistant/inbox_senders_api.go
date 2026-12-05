@@ -321,7 +321,7 @@ func (s *Service) inboxSendersRoutes() {
 			return
 		}
 		enforceCrossChannelThreadGuard(opts, spec.channel, spec.replyInThread, lang)
-		annotateOutboundMentionHints(lang, opts, wireMentions, unmatchedPlain)
+		annotateOutboundMentionHints(lang, opts, unmatchedPlain)
 		defaultSender := chooseInboxDefaultSender(opts, spec, ownerIdentity)
 		protoOpts := toProtoSenderOptions(opts)
 		if protoOpts == nil {
@@ -516,6 +516,10 @@ func scanInboxProseMentions(rawText string, validated []validatedInboxMention, e
 				}
 			} else {
 				b.WriteString(rawText[h.start:h.end])
+				if _, dup := seen[c.ref]; !dup {
+					seen[c.ref] = struct{}{}
+					matched = append(matched, connectorwire.OutboundMention{Ref: c.ref, Name: c.name})
+				}
 			}
 		} else {
 			b.WriteString(rawText[h.start:h.end])

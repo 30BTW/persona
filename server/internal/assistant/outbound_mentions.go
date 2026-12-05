@@ -1167,46 +1167,9 @@ func preparedOutboundMentions(bindings []outboundMentionBinding) []connectorwire
 	return out
 }
 
-// preparedOutboundMentionsForConnector returns the mentions that targetConnector
-// can bind natively. For larkcli, numeric user_id mentions degrade to plain text
-// and are omitted; external connectors (such as lark) receive all bindings.
-func preparedOutboundMentionsForConnector(bindings []outboundMentionBinding, targetConnector string) []connectorwire.OutboundMention {
-	if len(bindings) == 0 {
-		return nil
-	}
-	out := make([]connectorwire.OutboundMention, 0, len(bindings))
-	for _, b := range bindings {
-		if targetConnector == "larkcli" && !b.supportsLarkAt {
-			continue
-		}
-		out = append(out, connectorwire.OutboundMention{
-			Ref:  b.userID,
-			Name: b.token,
-		})
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-// filterLarkCLIOutboundMentions retains only those surviving mentions that
-// lark-cli can natively bind as <at user_id="..."> tags ("ou_..." and "all").
-func filterLarkCLIOutboundMentions(mentions []connectorwire.OutboundMention) []connectorwire.OutboundMention {
-	if len(mentions) == 0 {
-		return nil
-	}
-	var out []connectorwire.OutboundMention
-	for _, m := range mentions {
-		if canon, _, ok := normalizeLarkCLIAtUserID(m.Ref); ok {
-			out = append(out, connectorwire.OutboundMention{Ref: canon, Name: m.Name})
-		}
-	}
-	return out
-}
-
 // outboundMentionPreviewLabels splits validated mention bindings into genuinely
-// bound @labels and plain-text degraded @labels for approval previews.
+// bound @labels and plain-text degraded @labels for approval previews when no
+// live connector prepare result is available.
 func outboundMentionPreviewLabels(bindings []outboundMentionBinding, larkCLIOnly bool) (boundLabels, plainLabels []string) {
 	if len(bindings) == 0 {
 		return nil, nil
@@ -1222,34 +1185,70 @@ func outboundMentionPreviewLabels(bindings []outboundMentionBinding, larkCLIOnly
 	return boundLabels, plainLabels
 }
 
-// larkCLIDegradedMentionLabels returns deduplicated display labels ("@Name")
-// for mentions whose Ref cannot be bound as a lark-cli <at> XML tag (such as
-// pure numeric user_id values).
-func larkCLIDegradedMentionLabels(mentions []connectorwire.OutboundMention) []string {
-	if len(mentions) == 0 {
-		return nil
+// parseLarkCLIDegradedHint extracts the degraded mention list emitted by
+// larkcli.PrepareOutbound in any supported locale so approval card previews
+// show plain-text warnings only for mentions that truly failed resolution.
+func parseLarkCLIDegradedHint(hint string) (list string, hasHint, truncated bool) {
+	if hint == "" {
+		return "", false, false
 	}
-	seen := make(map[string]struct{}, len(mentions))
-	var out []string
-	for _, m := range mentions {
-		if _, _, ok := normalizeLarkCLIAtUserID(m.Ref); ok {
+	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		tpl := i18n.T(l, "assistant-outbound.larkcli_mentions_plain_text", i18n.Args{"mentions": "\x00"})
+		prefix, suffix, ok := strings.Cut(tpl, "\x00")
+		if !ok || prefix == "" {
 			continue
 		}
-		name := sanitizeOutboundDisplay(m.Name, maxOutboundMentionNameRunes)
-		if name == "" {
-			name = sanitizeOutboundDisplay(m.Ref, maxOutboundMentionNameRunes)
-		}
-		if name == "" {
+		idx := strings.Index(hint, prefix)
+		if idx < 0 {
 			continue
 		}
-		label := "@" + strings.TrimPrefix(name, "@")
-		if _, dup := seen[label]; dup {
-			continue
+		rest := strings.TrimSpace(hint[idx+len(prefix):])
+		for _, bl := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+			btpl := i18n.T(bl, "assistant-outbound.mentions_boundary_plain_text", i18n.Args{"mentions": "\x00"})
+			bpre, bsuf, bok := strings.Cut(btpl, "\x00")
+			if !bok {
+				continue
+			}
+			if bpre != "" {
+				if bi := strings.Index(rest, " "+bpre); bi >= 0 {
+					rest = strings.TrimSpace(rest[:bi])
+					break
+				}
+			} else if bsuf != "" && suffix != "" && strings.Contains(rest, bsuf) {
+				if bi := strings.Index(rest, suffix+" @"); bi >= 0 {
+					rest = rest[:bi+len(suffix)]
+					break
+				}
+			}
 		}
-		seen[label] = struct{}{}
-		out = append(out, label)
+		if suffix != "" {
+			if strings.HasSuffix(rest, suffix) {
+				rest = strings.TrimSuffix(rest, suffix)
+			} else {
+				truncated = true
+			}
+		}
+		rest = strings.TrimSpace(rest)
+		if plus := strings.LastIndex(rest, " +"); plus >= 0 {
+			head, digits := strings.TrimSpace(rest[:plus]), rest[plus+2:]
+			if strings.Count(head, ", @") >= 2 && isNumericMentionUserID(digits) && digits != "0" && digits != "1" {
+				rest = head
+				truncated = true
+			}
+		}
+		return rest, true, truncated
 	}
-	return out
+	return "", false, false
+}
+
+func mentionListContainsLabel(list, label string) bool {
+	if list == "" || label == "" {
+		return false
+	}
+	return list == label ||
+		strings.HasPrefix(list, label+", @") ||
+		strings.HasSuffix(list, ", "+label) ||
+		strings.Contains(list, ", "+label+", @")
 }
 
 func formatMentionHintList(labels []string) string {
@@ -1280,8 +1279,7 @@ func appendOutboundHint(existing, addition string) string {
 
 // hintContainsMentionTemplate reports whether existing already contains the
 // static prefix of the localized hint template key in any supported locale, so
-// hints already emitted by a connector (even after 200-rune display truncation
-// when combined with reply_as_new) are never appended a second time.
+// hints already emitted by a connector are never appended a second time.
 func hintContainsMentionTemplate(existing, key string) bool {
 	if existing == "" {
 		return false
@@ -1302,43 +1300,22 @@ func hintContainsMentionTemplate(existing, key string) bool {
 	return false
 }
 
-// annotateOutboundMentionHints attaches localized plain-text degradation hints
-// to enabled sender options without modifying disabled or excluded options:
-//   - For larkcli options: marks mentions whose Ref (e.g. numeric user_id)
-//     degrades to plain text via lark-cli (skipped if the connector already
-//     attached the hint, preventing bilingual or truncation-induced duplicates).
-//   - For any enabled option: marks draft mentions that failed prose/boundary
-//     matching and will therefore be sent as plain text.
-func annotateOutboundMentionHints(lang i18n.Lang, options []assistantwire.InboxOutboundOption, surviving []connectorwire.OutboundMention, unmatchedPlain []string) {
-	if len(options) == 0 {
+// annotateOutboundMentionHints attaches localized boundary-mismatch hints
+// (unmatchedPlain) to enabled sender options without modifying disabled or
+// excluded options. larkcli plain-text mention degradation hints are emitted
+// authoritatively by larkcli.PrepareOutbound after target-chat resolution.
+func annotateOutboundMentionHints(lang i18n.Lang, options []assistantwire.InboxOutboundOption, unmatchedPlain []string) {
+	if len(options) == 0 || len(unmatchedPlain) == 0 {
 		return
 	}
-	larkCLIDegraded := larkCLIDegradedMentionLabels(surviving)
-	larkCLIHint := ""
-	if len(larkCLIDegraded) > 0 {
-		larkCLIHint = i18n.T(lang, "assistant-outbound.larkcli_mentions_plain_text", i18n.Args{
-			"mentions": formatMentionHintList(larkCLIDegraded),
-		})
-	}
-	boundaryHint := ""
-	if len(unmatchedPlain) > 0 {
-		boundaryHint = i18n.T(lang, "assistant-outbound.mentions_boundary_plain_text", i18n.Args{
-			"mentions": formatMentionHintList(unmatchedPlain),
-		})
-	}
-	if larkCLIHint == "" && boundaryHint == "" {
-		return
-	}
+	boundaryHint := i18n.T(lang, "assistant-outbound.mentions_boundary_plain_text", i18n.Args{
+		"mentions": formatMentionHintList(unmatchedPlain),
+	})
 	for i := range options {
 		if options[i].Disabled {
 			continue
 		}
-		if options[i].Connector == "larkcli" && larkCLIHint != "" &&
-			!hintContainsMentionTemplate(options[i].Hint, "assistant-outbound.larkcli_mentions_plain_text") {
-			options[i].Hint = appendOutboundHint(options[i].Hint, larkCLIHint)
-		}
-		if boundaryHint != "" &&
-			!hintContainsMentionTemplate(options[i].Hint, "assistant-outbound.mentions_boundary_plain_text") {
+		if !hintContainsMentionTemplate(options[i].Hint, "assistant-outbound.mentions_boundary_plain_text") {
 			options[i].Hint = appendOutboundHint(options[i].Hint, boundaryHint)
 		}
 	}

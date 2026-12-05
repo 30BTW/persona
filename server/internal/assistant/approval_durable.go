@@ -1131,7 +1131,6 @@ func (s *Service) applyPreparedMessageSend(
 			sendText = finalWireText
 			auditText = finalWireText
 			editedFrom = prepared.wireText
-			sendMentions = filterLarkCLIOutboundMentions(survivingMentions)
 		}
 		sendApproval := a
 		sendApproval.Identity = string(chosen.Identity)

@@ -335,3 +335,50 @@ func (o SearchOptions) NormalizedLimit() int {
 	}
 	return o.Limit
 }
+
+// MemberOpenID is a validated Lark Open Platform "ou_..." open_id for a chat member.
+type MemberOpenID string
+
+// BotAppID is a Lark Open Platform application ID for a bot chat member.
+type BotAppID string
+
+// MemberChatID is an exact Lark "oc_..." chat ID for a chat-member roster.
+type MemberChatID string
+
+// ChatMemberType identifies the bucket name reported in a chat-members truncation entry.
+type ChatMemberType string
+
+// ChatMember is one normalized user or bot member returned by
+// `lark-cli im +chat-members-list --member-id-type open_id`.
+// OpenID is populated only when the member carries a valid "ou_..." open_id;
+// entries without a valid open_id are retained so callers still detect name
+// collisions across users[] and bots[].
+type ChatMember struct {
+	OpenID    MemberOpenID
+	Name      string
+	AppID     BotAppID
+	TenantKey string
+	IsBot     bool
+}
+
+// ChatMemberTruncation records one server-capped bucket reported by
+// `lark-cli im +chat-members-list`.
+type ChatMemberTruncation struct {
+	MemberType ChatMemberType `json:"member_type,omitempty"`
+	Limit      int            `json:"limit,omitempty"`
+}
+
+// ChatMembers is the normalized result of read-only `im +chat-members-list`.
+// Incomplete is true whenever the server capped any bucket (Truncations non-empty),
+// pagination stopped early (HasMore true), or reported bucket totals exceed the
+// returned items, so callers fail closed instead of matching on a partial roster.
+type ChatMembers struct {
+	ChatID      MemberChatID
+	Users       []ChatMember
+	Bots        []ChatMember
+	UserTotal   int
+	BotTotal    int
+	Truncations []ChatMemberTruncation
+	HasMore     bool
+	Incomplete  bool
+}

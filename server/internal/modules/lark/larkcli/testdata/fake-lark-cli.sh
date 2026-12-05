@@ -115,6 +115,18 @@ JSON
     esac
     ;;
   im)
+    if [ "${2:-}" = +messages-send ] || [ "${2:-}" = +messages-reply ]; then
+      prev=""
+      for arg in "$@"; do
+        if [ "$prev" = "--text" ]; then
+          case "$arg" in
+            @*) printf 'cannot read file "%s"\n' "${arg#@}" >&2; exit 2 ;;
+            -) printf '%s\n' 'cannot read stdin' >&2; exit 2 ;;
+          esac
+        fi
+        prev="$arg"
+      done
+    fi
     if [ "${2:-}" = +messages-mget ] && [ -n "${LARKCLI_FAKE_ROOT:-}" ]; then
       cat "$LARKCLI_FAKE_ROOT"
       exit 0

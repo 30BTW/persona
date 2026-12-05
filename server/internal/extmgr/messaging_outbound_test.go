@@ -914,8 +914,8 @@ func TestMessagingOutboundMentionSmugglingProseOnlyAndCrossChannelThreadGuard(t 
 		if strings.Contains(gotCLI.Text, `7000000000000000001`) {
 			t.Fatalf("larkcli must NEVER emit numeric user_id in <at> tag: %q", gotCLI.Text)
 		}
-		if len(gotCLI.Mentions) != 1 || gotCLI.Mentions[0].Ref != "ou_synthetic_3" {
-			t.Fatalf("larkcli surviving mentions = %+v, want only Carol", gotCLI.Mentions)
+		if len(gotCLI.Mentions) != 2 || gotCLI.Mentions[0].Ref != "7000000000000000001" || gotCLI.Mentions[1].Ref != "ou_synthetic_3" {
+			t.Fatalf("larkcli surviving mentions = %+v, want numeric Bob (for target-group lookup/guard) + ou Carol", gotCLI.Mentions)
 		}
 
 		// lark connector: Alice rejected (cc@/café@), Bob numeric AND Carol open_id both pass through with XML-free text.

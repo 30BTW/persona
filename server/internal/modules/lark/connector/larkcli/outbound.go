@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -272,12 +273,25 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		}
 	}
 
-	if degraded := larkCLIDegradedMentionLabels(req.Mentions); len(degraded) > 0 {
-		mentionHint := i18n.T(lang, "assistant-outbound.larkcli_mentions_plain_text", i18n.Args{
-			"mentions": formatLarkCLIMentionHintList(degraded),
-		})
+	if len(req.Mentions) > 0 {
+		degradedByIdx := make([][]string, len(options))
+		var wg sync.WaitGroup
 		for i := range options {
-			if !options[i].Disabled {
+			if options[i].Disabled {
+				continue
+			}
+			wg.Add(1)
+			go func(idx int, opt connectorwire.OutboundOption) {
+				defer wg.Done()
+				degradedByIdx[idx] = c.prepareOptionDegradedMentions(ctx, opt, target, req.Mentions)
+			}(i, options[i])
+		}
+		wg.Wait()
+		for i := range options {
+			if degraded := degradedByIdx[i]; len(degraded) > 0 {
+				mentionHint := i18n.T(lang, "assistant-outbound.larkcli_mentions_plain_text", i18n.Args{
+					"mentions": formatLarkCLIMentionHintList(degraded),
+				})
 				options[i].Hint = appendLarkCLIHint(options[i].Hint, mentionHint)
 			}
 		}
@@ -352,14 +366,16 @@ func (c *Connector) SendOutbound(ctx context.Context, req connectorwire.Outbound
 		}
 	}
 
+	sendText := c.resolveOutboundTextMentions(ctx, identity, target, req.Text, req.Mentions)
+
 	var (
 		raw json.RawMessage
 		err error
 	)
 	if useReply {
-		raw, err = c.runner.ReplyTextAs(ctx, identity, replyTo, req.Text, requestKey, req.ReplyInThread)
+		raw, err = c.runner.ReplyTextAs(ctx, identity, replyTo, sendText, requestKey, req.ReplyInThread)
 	} else {
-		raw, err = c.runner.SendTextAs(ctx, identity, target, req.Text, requestKey)
+		raw, err = c.runner.SendTextAs(ctx, identity, target, sendText, requestKey)
 	}
 	if err != nil {
 		return mapOutboundSendError(lang, err), nil
@@ -740,21 +756,10 @@ func mapOutboundSendError(lang i18n.Lang, err error) connectorwire.OutboundSendR
 // Pure numeric user IDs, whitespace-padded refs, and other non-open_id refs
 // cannot be emitted as <at> tags and degrade to plain text on lark-cli.
 func isLarkCLIAtTagRef(ref string) bool {
-	if ref == "" || strings.TrimSpace(ref) != ref || len(ref) > 128 {
-		return false
-	}
-	if strings.EqualFold(ref, "all") {
+	if isAllMentionRef(ref) {
 		return true
 	}
-	if !strings.HasPrefix(ref, "ou_") || len(ref) < 4 {
-		return false
-	}
-	for _, ch := range ref[3:] {
-		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-') {
-			return false
-		}
-	}
-	return true
+	return adapter.ValidOpenID(ref)
 }
 
 func sanitizeLarkCLIMentionLabel(raw string) string {
@@ -772,33 +777,6 @@ func sanitizeLarkCLIMentionLabel(raw string) string {
 		return string(runes[:80]) + "…"
 	}
 	return clean
-}
-
-func larkCLIDegradedMentionLabels(mentions []connectorwire.OutboundMention) []string {
-	if len(mentions) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(mentions))
-	var out []string
-	for _, m := range mentions {
-		if isLarkCLIAtTagRef(m.Ref) {
-			continue
-		}
-		name := sanitizeLarkCLIMentionLabel(m.Name)
-		if name == "" {
-			name = sanitizeLarkCLIMentionLabel(m.Ref)
-		}
-		if name == "" {
-			continue
-		}
-		label := "@" + strings.TrimPrefix(name, "@")
-		if _, dup := seen[label]; dup {
-			continue
-		}
-		seen[label] = struct{}{}
-		out = append(out, label)
-	}
-	return out
 }
 
 func formatLarkCLIMentionHintList(labels []string) string {

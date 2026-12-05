@@ -365,7 +365,8 @@ func TestInboxSuggestAndSendBoundaryParity(t *testing.T) {
 				if plugErr != nil || plugText != stored.Text || len(plugMentions) != len(stored.Mentions) {
 					t.Fatalf("send path dropped accepted mentions: got %+v err=%v (text=%q), want %d mentions", plugMentions, plugErr, plugText, len(stored.Mentions))
 				}
-				// larkcli path: numeric user_id MUST NEVER produce <at user_id="700..."> XML.
+				// larkcli path: numeric user_id MUST NEVER produce <at user_id="700..."> XML,
+				// while surviving numeric refs are forwarded to larkcli for exact-unique group lookup.
 				cliText, cliMentions, cliErr := scanInboxProseMentions(stored.Text, validated, true)
 				if cliErr != nil {
 					t.Fatalf("larkcli scanInboxProseMentions err=%v", cliErr)
@@ -376,10 +377,8 @@ func TestInboxSuggestAndSendBoundaryParity(t *testing.T) {
 						if gotTag := `<at user_id="` + idStr + `">`; strings.Contains(cliText, gotTag) {
 							t.Fatalf("larkcli emitted illegal numeric <at> XML %q in %q", gotTag, cliText)
 						}
-						for _, cm := range cliMentions {
-							if cm.Ref == idStr {
-								t.Fatalf("larkcli bound mentions unexpectedly retained numeric Ref %q", idStr)
-							}
+						if !slices.ContainsFunc(cliMentions, func(cm connector.OutboundMention) bool { return cm.Ref == idStr }) {
+							t.Fatalf("larkcli bound mentions dropped surviving numeric Ref %q: %+v", idStr, cliMentions)
 						}
 					}
 				}
