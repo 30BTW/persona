@@ -61,8 +61,10 @@ func (n *Node) worktreeLocalFiles(ctx context.Context, root, dest string) {
 	n.copyLocalFiles(ctx, worktreeIncludeSource(ctx, root), dest)
 }
 
-// copyLocalFiles is worktreeLocalFiles from the checkout src.
+// copyLocalFiles is worktreeLocalFiles from the checkout src: first the copy-on-write clones .worktreeclone names
+// (worktree_clone.go), then the files .worktreeinclude names, which keep whatever a clone already brought.
 func (n *Node) copyLocalFiles(ctx context.Context, src, dest string) {
+	n.cloneLocalCaches(ctx, src, dest)
 	rep, err := copyWorktreeIncludes(ctx, src, dest)
 	if err != nil {
 		n.logf("worktree %s: local files from %s: %v", dest, src, err)
@@ -383,21 +385,8 @@ func copyIncludedFile(srcRoot, destRoot *os.Root, rel string, budget int64) (int
 	if !st.Mode().IsRegular() || st.Size() > budget {
 		return 0, errIncludeSkip
 	}
-	if dir := path.Dir(rel); dir != "." {
-		parts := strings.Split(dir, "/")
-		for i := range parts {
-			d := filepath.FromSlash(strings.Join(parts[:i+1], "/"))
-			perm := fs.FileMode(0o755)
-			if fi, err := srcRoot.Lstat(d); err == nil && fi.IsDir() {
-				perm = fi.Mode().Perm() | 0o700 // the owner can still write the next file in
-			}
-			if err := destRoot.Mkdir(d, perm); err != nil && !errors.Is(err, fs.ErrExist) {
-				return 0, err
-			}
-			if fi, err := destRoot.Lstat(d); err != nil || !fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
-				return 0, errIncludeSkip // replaced by something else meanwhile
-			}
-		}
+	if err := includeMkdirs(srcRoot, destRoot, path.Dir(rel)); err != nil {
+		return 0, err
 	}
 	out, err := destRoot.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, st.Mode().Perm())
 	if err != nil {
@@ -412,4 +401,28 @@ func copyIncludedFile(srcRoot, destRoot *os.Root, rel string, budget int64) (int
 		return 0, err
 	}
 	return n, nil
+}
+
+// includeMkdirs makes the folder dir (slash-separated, "." for the top) and its parents in destRoot, each with the
+// permissions of the same folder in srcRoot (and the owner's write bit). A component that is there as something other
+// than a real folder, or is replaced by one meanwhile, is errIncludeSkip.
+func includeMkdirs(srcRoot, destRoot *os.Root, dir string) error {
+	if dir == "." || dir == "" {
+		return nil
+	}
+	parts := strings.Split(dir, "/")
+	for i := range parts {
+		d := filepath.FromSlash(strings.Join(parts[:i+1], "/"))
+		perm := fs.FileMode(0o755)
+		if fi, err := srcRoot.Lstat(d); err == nil && fi.IsDir() {
+			perm = fi.Mode().Perm() | 0o700 // the owner can still write the next file in
+		}
+		if err := destRoot.Mkdir(d, perm); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		if fi, err := destRoot.Lstat(d); err != nil || !fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
+			return errIncludeSkip // replaced by something else meanwhile
+		}
+	}
+	return nil
 }

@@ -772,6 +772,46 @@ A new agent can start in a Git worktree of its own, so agents on the same reposi
   that project (`repo.rm`, which keeps files; `orcaProjectRootAt` in `node/hostorca_agentworktree.go`).
 - All three are full-device routes like section 23's, and extension tokens never reach them. The body is read field by field, plus the two switches (`flags`, booleans only).
 
+### Cached folders in a new worktree (#23207)
+
+A new worktree also lacks the repository's ignored dependency and build caches (`node_modules`, `.venv`, `target`), so
+its first install or build starts from nothing and every finished task leaves one more full copy on the disk.
+`.worktreeinclude` (next section) copies small files byte for byte and is no way to carry them. A `.worktreeclone` file
+at the top of the main checkout names what to bring along as copy-on-write clones instead, an idea taken from
+Worktrunk's `copy-ignored` step:
+
+```text
+# one path per line, relative to the top of the main checkout
+.venv
+web/node_modules
+packages/*/node_modules
+target
+```
+
+- **Where**: every worktree that gets the `.worktreeinclude` files below, at the same moment and just before them, so a
+  file both name comes with the clone (`node/worktree_clone.go`, called from `copyLocalFiles`).
+- **How**: macOS clones each entry with `clonefile(2)`: on APFS a whole tree in milliseconds, with no extra blocks until
+  either side writes. Linux runs `cp -a --reflink=auto` only after a clone ioctl from one of the entry's files into
+  the new checkout has worked (Btrfs, XFS with reflink, bcachefs, OpenZFS with block cloning). Another volume, a file
+  system without clones (HFS+, ext4) or another system leaves the entry out: never a full copy.
+- **What**: a line is a literal path whose components may hold `*`, `?` and `[…]`; `**`, `..`, `.git`, a backslash,
+  a negation and an absolute path that leaves the checkout are refused. An entry is cloned only when it is a real
+  folder or regular file in the main checkout, no component of its path is a symbolic link on either side, Git tracks
+  nothing at or under it, Git ignores it in both checkouts, and the new checkout has nothing there yet. At most 64
+  entries, within two minutes; links inside a cloned tree stay links, as in the source.
+- **Lock files**: what a running tool keeps while it works is removed from the clone, never from the source: Cargo's
+  `.cargo-lock`, `.lock`, `LOCK`, `index.lock`, `*.lck`, `*.pid`, and sockets, named pipes and devices.
+- **Caveats**: a clone is a snapshot of the main checkout's cache, made while a build there may be running. Tools that
+  write absolute paths into their cache (a Python virtual environment's scripts and `pyvenv.cfg`) still point at the
+  main checkout's copy; recreate such an environment in the worktree when that matters.
+- **Failures**: what was cloned, kept or left out, and whether the file system cannot clone, goes to the node's log
+  (`worktree <path>: cloned …`). The worktree and the Agent's start go on without the missing entries.
+- **Tests**: `node/worktree_clone_test.go`: parsing and refused lines, cloning at listed depths and through globs,
+  links kept as links, lock files removed, tracked, unignored and differently ignored entries left out, links on
+  either side refused, existing entries kept, the entry limit, an unsupported file system leaving nothing behind, the
+  order against `.worktreeinclude`, and the real clone of the system the test runs on (clonefile on macOS; a reflink
+  where Linux has one, skipped otherwise).
+
 ### Local files in a new worktree (#20492)
 
 A checkout holds only tracked files, so a new worktree lacks what the repository keeps out of Git: `.env`, signing
