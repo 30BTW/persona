@@ -44,6 +44,10 @@ func (*catalogHost) RunHubSetting(context.Context, assistantwire.ToolCall) proto
 	return proto.TextResult("hub action", false)
 }
 
+func (*catalogHost) AskSetting(context.Context, proto.Interaction) (proto.Resolution, error) {
+	return proto.Resolution{}, errors.New("unexpected approval")
+}
+
 func runList(t *testing.T, h toolHost, args string) proto.ToolResult {
 	t.Helper()
 	return Tool(t.Context(), h, assistantwire.ToolCall{Name: ToolName, Arguments: json.RawMessage(args)}, "list", func() (proto.ToolResult, bool) {

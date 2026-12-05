@@ -346,7 +346,7 @@ For trusted sources the health check also returns `channel` (`release` / `docker
 
 When a hub is a **member** of a linked-hub group ([mesh.md](../server/mesh.md)), `GET /api/v1/health` also reports its primary hub on both public and trusted sources: `"center": {"hub_id": "<primary hub UUID>"}` (the same `center.hub_id` shape used by `503 center_unreachable`, without `name`). Primary hubs and standalone hubs omit `center`. `center.hub_id` is only a routing hint during pairing: identity is still established by exchanging the pairing token and the authenticated WebSocket `hello`, whose `hub_id` must match the link's `hub`.
 
-The authenticated WS `hello.features` always lists server capabilities; trusted `/health` returns the same list. The hub builds it in `features()` (`server/internal/hub/extensions_link.go`): `proto.Features` (`server/internal/proto/proto.go`), then the flags the hub adds from its own state, then those the manager reports for the extensions. The full list:
+The authenticated WS `hello.features` lists server capabilities. Trusted `/health` returns the shared capabilities from `features()` (`server/internal/hub/extensions_link.go`): `proto.Features` (`server/internal/proto/proto.go`), then the flags the hub adds from its own state, then those the manager reports for the extensions. A full app socket also receives `device_prefs_v1` in its authenticated hello (see "Live device preferences").
 
 - `ws_snapshot_pages_v1`: clients request this feature in the WebSocket upgrade URL. The hub caps each outgoing text frame at 4 MiB of UTF-8 and directs clients to HTTP pages for oversized item and session snapshots.
 
@@ -3861,6 +3861,7 @@ Server → client:
 | `push_grading` | `enabled` (boolean): hub push-grading switch toggled; open web and desktop clients update notifications, sounds, and alert badges immediately |
 | `endpoints` | `endpoints` (the full candidate list, only sent to connections that declared the capability of the same name) |
 | `client_hello_ack` | `heartbeat: {interval, pong_timeout}` (the seconds actually used after this negotiation) |
+| `device_pref_request` | `call_id`, `query: {key, change?: {before, after}}`. One live preference request addressed to the registered socket. An absent `change` reads the current choice and its default. |
 | `resources` | `resources`: registered runner definitions, last mirror with `observed_at` / `attempted_at` / `unknown`, versioned queue tickets and durable CI leases; emitted after each mirror refresh. Read once with `GET /api/v1/resources`. |
 | `machines` | `machines` (also after a rename: the whole list, with the new `name`) |
 | `file_transfer` | `transfer` (`FileTransfer`): a computer-to-computer transfer started, progressed (at most once a second) or ended; `manager` identifies a non-default manager. Only full devices that declared `file_transfer` receive it; not in the event log, so clients `GET` the current transfers after reconnecting ([file-transfer.md](file-transfer.md)) |
@@ -3972,10 +3973,31 @@ Client → server:
 | `extension_ui_stream` | `manager?` (the manager to route it to; default the default manager), `request` (`UIStreamRequest`: `request` is `open` / `close` / `suspend` / `resume` / `event` / `snapshot`, with `request_id` and the fields that request needs): a native extension page stream request. The hub forwards it with this connection's authenticated identity to that manager, whose frames come back to this connection only (`extension_ui_stream` above). Only from full devices on a connection that declared `extension_ui_stream_v1`, at most 64 KiB and at most 16 managers per connection; anything else is dropped without a reply, and a ninth request while eight still wait for their manager closes the connection ([schema/extension/README.md](../../schema/extension/README.md) "Native UI stream protocol 1") |
 | `ping` | Must carry a string `id`; an empty string is allowed; no reply if it's missing, null or not a string |
 | `notify_ack` | `delivery_id` from a handled `notify` frame, scoped to the authenticated device. Requires `ws_notify_replay_v1`. |
+| `device_pref_ready` | `kind` (`browser` or `desktop`), sent by a full Web client after its receiver is available and the hub advertises `device_prefs_v1`. |
+| `device_pref_receipt` | `call_id`, `result: {status, value?, default?}` from the same socket that received `device_pref_request`. |
+
+### Live device preferences
+
+When the calling assistant has Labs Settings v2 enabled, `persona_settings` with `action: "list", scope: "device"`
+lists supported keys and live browser and desktop targets. A subsequent `get`, `set` or one-key `reset` names the
+selected `target` and `key`. `set` accepts one of the values listed for that key. `reset` takes the default read from
+the client. The owner's existing private phone card names the target and previews the change. After an explicit
+allow, the assistant checks the Labs setting again. The client applies the change only if it still reads the value
+shown on the card.
+
+The assistant uses `app.call` on `settings` with `settings.device_pref_targets` or `settings.device_pref`. The hub
+keeps a live address per registered socket and relays the typed frames from `schema/wire/device-prefs.schema.json`.
+Preference values live in the client's local settings. The hub sends one request to its target, and accepts a
+receipt only from that socket. Requests have no event sequence, and reconnect does not replay them or reuse the
+target address. A confirmed read or write returns `ok` with the client's effective choice. `offline` means no
+dispatch, `user_gesture_required` means the owner needs to install the app or change notification permission on
+that device, and `conflict` means the previewed value changed. `unconfirmed` means the result could not be verified.
+Read back before retrying an unconfirmed write. Credentials, standing authorizations and paths are outside the device
+allowlist.
 
 ### Event resume (`event_seq`, 2026-11-04)
 
-Broadcasts the hub sends to all clients (everything in this table except `hello`, connection snapshots, `sessions_delta`, `sessions_list`, `managers`, `extension_operation`, `extension_ui_stream`, `items`, `delta`, `terminal*`, `tool_call`, `notify`, `lock_test`, `pong`, `error`,
+Broadcasts the hub sends to all clients (everything in this table except `hello`, connection snapshots, `sessions_delta`, `sessions_list`, `managers`, `extension_operation`, `extension_ui_stream`, `device_pref_request`, `items`, `delta`, `terminal*`, `tool_call`, `notify`, `lock_test`, `pong`, `error`,
 `client_hello_ack`, `hub_restarting`) carry `event_seq`: it increments by one per event within a stream (`hello.event_stream`), and numbering continues after a hub restart.
 
 - The client remembers `event_stream` and the highest `event_seq` it received, and passes them when reconnecting: `/api/v1/ws?event_stream=<stream>&event_seq=<n>` (both are required).

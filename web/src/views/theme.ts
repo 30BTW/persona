@@ -6,13 +6,13 @@ export type Theme = "system" | "light" | "dark";
 const listeners = new Set<() => void>();
 const media = matchMedia("(prefers-color-scheme: dark)");
 
-function current(): Theme {
+export function themePreference(): Theme {
   const v = storedValue("persona.theme");
   return v === "light" || v === "dark" ? v : "system";
 }
 
 function apply(syncDesktop = false) {
-  const t = current();
+  const t = themePreference();
   document.documentElement.classList.toggle("dark", t === "dark" || (t === "system" && media.matches));
   // The browser's / installed app's bar (index.html's theme-color metas): the system's scheme, or the one picked here.
   document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => {
@@ -44,6 +44,6 @@ export function useTheme(): Theme {
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    current,
+    themePreference,
   );
 }

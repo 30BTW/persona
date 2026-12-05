@@ -173,15 +173,21 @@ func TestMCPSettingsV2Golden(t *testing.T) {
 			t.Fatal(err)
 		}
 		added[lang] = make(map[string]json.RawMessage)
-		for _, name := range []string{"category", "query"} {
+		for _, name := range []string{"category", "query", "scope", "target"} {
 			raw := on.Properties[name]
-			if !strings.Contains(string(raw), `"type":"string"`) || strings.Contains(string(raw), `"enum"`) {
+			if !strings.Contains(string(raw), `"type":"string"`) || (name != "scope" && strings.Contains(string(raw), `"enum"`)) {
 				t.Fatalf("%s %s must be an open string: %s", lang, name, raw)
 			}
 			added[lang][name] = raw
 			delete(on.Properties, name)
 		}
-		if enabled.Name != legacy.Name || enabled.Description != legacy.Description || !reflect.DeepEqual(on, off) {
+		added[lang]["action"] = on.Properties["action"]
+		withoutReset := strings.Replace(string(on.Properties["action"]), `,"reset"`, "", 1)
+		if withoutReset == string(on.Properties["action"]) || withoutReset != string(off.Properties["action"]) {
+			t.Fatalf("%s: unexpected change to the Settings v2 actions", lang)
+		}
+		on.Properties["action"] = off.Properties["action"]
+		if enabled.Name != legacy.Name || enabled.Description == legacy.Description || !reflect.DeepEqual(on, off) {
 			t.Fatalf("%s: changes outside the optional Settings v2 properties", lang)
 		}
 	}

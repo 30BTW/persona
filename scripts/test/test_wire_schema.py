@@ -256,6 +256,12 @@ def urgent_call_values():
     for where, c in domain_cases("urgent-call"):
         yield c["expected"]["definition"], f"{where}.expected.value", c["expected"]["value"]
 
+
+def device_pref_frames():
+    for where, case in domain_cases("device-prefs"):
+        yield case["expected"]["definition"], f"{where}.expected.value", case["expected"]["value"]
+
+
 def live_calls_values():
     """(definition, sample) of every value of the calls going on now (#21320)."""
     for where, c in domain_cases("live-calls"):
@@ -301,6 +307,7 @@ def criterion_evidence():
 
 SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "criterion-evidence.schema.json": criterion_evidence,
+           "device-prefs.schema.json": device_pref_frames,
            "extension-notifications.schema.json": extension_notifications,
            "extension-schedules.schema.json": extension_schedules,
            "agent-view.schema.json": agent_views, "collab.schema.json": collab_values, "counts.schema.json": counts_views, "ids.schema.json": wire_ids,

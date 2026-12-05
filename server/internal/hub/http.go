@@ -1695,6 +1695,7 @@ type client struct {
 	desktop bool
 	// device, role and kind: whose credential opened the connection (devicetokens.go); device is empty for the pairing token.
 	device, role, kind string
+	devicePrefs        devicePrefSocket
 	scopes             []string
 	expiresAt          time.Time
 	uiConnection       string // hub-owned identity for targeted extension page transport
@@ -2279,6 +2280,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		delta:    who.Role != roleScoped && who.Role != roleReadOnly && wantsFeature(r, featureSessionsDelta),
 		listMode: who.Role != roleScoped && wantsFeature(r, featureSessionsList), have: map[string]map[string][]byte{},
 		urlFeatures: urlFeatures(r), acceptLang: i18n.FromRequest(r), meta: clientMeta{updates: make(chan heartbeatConfig, 1), done: ctx.Done()}}
+	c.devicePrefs.target.Name = clip(who.Name, 80)
 	appCtx := ctx
 	if c.role == roleReadOnly {
 		// A 4001 handshake owns the transport until its close frame goes out.
@@ -2486,6 +2488,10 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 	c.activeAt = time.Now()
 	h.mu.Unlock()
 	switch msg.Type {
+	case string(devicewire.DevicePrefFrameDevicePrefReady):
+		c.readyDevicePrefs(data)
+	case string(devicewire.DevicePrefFrameDevicePrefReceipt):
+		c.receiveDevicePref(data)
 	case "extension_ui_stream":
 		h.forwardUIStream(ctx, c, data)
 	case "client_hello":

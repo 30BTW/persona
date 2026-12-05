@@ -124,6 +124,9 @@ func (h *Hub) hello() wsHello {
 // helloFor returns hello populated with optional read-only session metadata for roleReadOnly connections.
 func (h *Hub) helloFor(who principal) wsHello {
 	out := h.hello()
+	if who.Role == roleFull {
+		out.Features = append(out.Features, featureDevicePrefs)
+	}
 	out.NotifyReplay = ringable(who.ID) && who.Role != roleScoped && who.Role != roleReadOnly && !h.push.routed(who.ID)
 	if who.Role == roleReadOnly {
 		out.ReadOnly = true

@@ -69,7 +69,7 @@ try {
       import("./lib/error-reports-start").catch(() => {}),
     ]);
     root.render(await wrapRoot(createElement(ExtensionThemeProvider, null, createElement(App))));
-    void import("./lib/app-after-render").catch(() => {});
+    void import("./app-after-render").catch(() => {});
   }
 } catch (error) {
   recoverStartup(mount, error);

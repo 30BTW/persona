@@ -31,6 +31,9 @@ func DescribeFilteredTool(tools []proto.Tool, lang string) {
 // Tool lists the owner catalogs or gives an action to its owner. The manager applies its own actions, including
 // exact-grant handling, before the remaining actions are handed to the hub's original tool route.
 func Tool(ctx context.Context, h toolHost, call assistantwire.ToolCall, action string, runManaged func() (proto.ToolResult, bool)) proto.ToolResult {
+	if result, handled := devicePrefsTool(ctx, h, call, action); handled {
+		return result
+	}
 	if action != "" && action != "list" {
 		if result, handled := runManaged(); handled {
 			return result

@@ -175,14 +175,14 @@ export async function addCatalogs(loaders: CatalogLoaders): Promise<void> {
 (globalThis as { __personaI18nRest?: typeof i18nRest }).__personaI18nRest = i18nRest;
 
 /** Saves the choice; when it changes the language the page reloads in it (no t() result is cached past a reload). */
-export function setLanguagePreference(pref: LangPreference) {
+export function setLanguagePreference(pref: LangPreference, reload = () => location.reload()) {
   try {
     if (pref === "system") localStorage.removeItem(PREF_KEY);
     else localStorage.setItem(PREF_KEY, pref);
   } catch {
     // storage refused (private mode): the choice lasts this page only
   }
-  if (preferredLanguage(pref) !== lang && typeof location !== "undefined") location.reload();
+  if (preferredLanguage(pref) !== lang && typeof location !== "undefined") reload();
 }
 
 export function currentLanguage(): Lang {

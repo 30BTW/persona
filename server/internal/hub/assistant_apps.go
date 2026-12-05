@@ -61,6 +61,10 @@ func (h *Hub) assistantAppCall(ctx context.Context, from string, p assistantwire
 			return nil, true, fmt.Errorf("Agents display settings returned HTTP %d", res.Status)
 		}
 		return res.Body, true, nil
+	case assistantwire.AppSettings + " " + assistantwire.SettingsDevicePrefTargets:
+		out = h.devicePrefTargets()
+	case assistantwire.AppSettings + " " + assistantwire.SettingsDevicePref:
+		out, err = h.relayDevicePref(ctx, p.Params)
 	default:
 		return nil, false, nil
 	}

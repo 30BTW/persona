@@ -23,6 +23,7 @@ type Host interface {
 
 type toolHost interface {
 	platform.Base
+	AskSetting(context.Context, proto.Interaction) (proto.Resolution, error)
 	SettingsV2Enabled(context.Context) bool
 	ManagerSettings(context.Context) iter.Seq[assistantwire.Setting]
 	ListExtensionSettings(context.Context, assistantwire.SettingsFilter) (assistantwire.SettingsCatalog, error)
