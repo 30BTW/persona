@@ -12,6 +12,7 @@
 # English (scripts/hooks/pr_text_check.py, #22564), and a merge that raises any ratchet baseline (changed_ratchets.py)
 # or adds assistant root package files or Service fields without allowance rows (scripts/ci/merge_assistant_root.py).
 # A PR that changes a doc also gets the docs checks on its merge (scripts/ci/merge_docs_checks.py, #23256).
+# The Go files it changes must be gofmt-formatted (scripts/ci/merge_gofmt.py).
 set -euo pipefail
 expect_head="${PR_WATCH_EXPECT_HEAD:-}"
 expect_base="${PR_WATCH_EXPECT_BASE:-}"
@@ -123,6 +124,10 @@ python3 "$root/scripts/ci/changed_ratchets.py" --root "$root" --base "$base_sha"
 # A PR that changes a doc gets the docs checks on its merge (#23256): quoted paths and sections, Go paths, CLAUDE.md size.
 python3 "$root/scripts/ci/merge_docs_checks.py" --root "$root" --base "$base_sha" --head "$head" \
   || { echo "merge-pr: #$pr not merged: fix the docs check failures above in the PR first" >&2; exit 1; }
+# The Go files the PR changes are gofmt-formatted (scripts/ci/merge_gofmt.py): only CI's server lane checked formatting,
+# after the merge, and main collected unformatted files (#23824). Seconds; gofmt comes with Go, as the checks below need.
+python3 "$root/scripts/ci/merge_gofmt.py" --root "$root" --base "$base_sha" --head "$head" \
+  || { echo "merge-pr: #$pr not merged: run gofmt -w on the files above in the PR first" >&2; exit 1; }
 # A PR that changes Persona Core gets strict Core review instead of a required label (#17195). The core-change check
 # is advisory: it reports which core files changed and whether a label / reason section is present, but does not block
 # the merge. The label and description come from the snapshot above; the changed files from the diff of the verified

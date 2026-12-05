@@ -37,7 +37,7 @@ from fake_gh import FAKE_GH, rows  # noqa: E402
 sys.path.insert(0, str(SCRIPTS / "hooks"))
 import pr_text_check  # noqa: E402
 
-RATCHET_SCRIPTS = ("changed_ratchets.py", "sleep_ratchet.py", "web_font_ratchet.py", "everyday_copy_ratchet.py", "wire_types_ratchet.py", "merge_wire_types.py", "merge_assistant_root.py", "docs_english_ratchet.py", "merge_docs_checks.py", "ratchet_base.py")  # scripts/ci
+RATCHET_SCRIPTS = ("changed_ratchets.py", "sleep_ratchet.py", "web_font_ratchet.py", "everyday_copy_ratchet.py", "wire_types_ratchet.py", "merge_wire_types.py", "merge_assistant_root.py", "docs_english_ratchet.py", "merge_docs_checks.py", "merge_gofmt.py", "ratchet_base.py")  # scripts/ci
 GO_TEST = "server/internal/demo/demo_test.go"
 
 class MergePrTests(unittest.TestCase):
@@ -117,7 +117,7 @@ class MergePrTests(unittest.TestCase):
     def merge_with_files(self, files, labels=(), body="Adds notes.\n\nFixes #6", api_files=None):
         """Merge a PR whose commit adds `files` (paths). The fake files API answers `api_files` (default: nothing at all):
         the check reads the verified head's diff, so what the API says must not matter."""
-        head = self.open_pr(files={f: "x\n" for f in files})
+        head = self.open_pr(files={f: ("package x\n" if f.endswith(".go") else "x\n") for f in files})
         pr = self.view(head, body=body, labels=[{"name": n} for n in labels])
         self.state.write_text(json.dumps({"pr": pr, "files": rows(*(api_files or []))}))
         result = subprocess.run(["bash", str(self.repo / "scripts/hooks/merge-pr.sh"), "7"], cwd=self.repo, env=self.env,
@@ -286,6 +286,17 @@ class MergePrTests(unittest.TestCase):
         self.assertEqual(self.merges(calls), [])
         self.log.unlink()
         result, calls = self.merge_pr(self.view(self.open_pr(files={GO_TEST: wait % " // sleep-ok: the child exits"})))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.merges(calls)), 1)
+
+    def test_an_unformatted_go_file_blocks_the_merge(self):
+        """The Go files the PR changes under server/ must be gofmt-formatted (merge_gofmt.py); formatted, it merges."""
+        path = "server/internal/demo/demo.go"
+        result, calls = self.merge_pr(self.view(self.open_pr(files={path: "package demo\nfunc  F() {}\n"})))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs formatting (run gofmt -w): " + path, result.stderr)
+        self.assertEqual(self.merges(calls), [])
+        result, calls = self.merge_pr(self.view(self.open_pr(files={path: "package demo\n\nfunc F() {}\n"})))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(self.merges(calls)), 1)
 
