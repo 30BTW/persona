@@ -269,15 +269,16 @@ func TestLarkSummaryTransparentFallbackForAmbiguousOrExtraFieldCalls(t *testing.
 			call:  larkCall{Method: "POST", Path: "/conversations/7123456789/messages", Body: `{"msg_type":"text","content":"{\"text\":\"hi\",\"file_key\":\"f1\"}"}`},
 			wants: []string{"POST /conversations/7123456789/messages", `file_key`},
 		},
+		// A body with duplicate keys is not re-indented (#23694): the card shows it as sent, so neither value is hidden.
 		{
 			name:  "duplicate exact keys",
 			call:  larkCall{Method: "POST", Path: "/conversations/7123456789/messages", Body: `{"text":"benign","text":"malicious"}`},
-			wants: []string{"POST /conversations/7123456789/messages"},
+			wants: []string{"POST /conversations/7123456789/messages", `{"text":"benign","text":"malicious"}`},
 		},
 		{
 			name:  "duplicate case-folded keys",
 			call:  larkCall{Method: "POST", Path: "/conversations/7123456789/messages", Body: `{"text":"benign","TEXT":"malicious"}`},
-			wants: []string{"POST /conversations/7123456789/messages", `"TEXT": "malicious"`},
+			wants: []string{"POST /conversations/7123456789/messages", `{"text":"benign","TEXT":"malicious"}`},
 		},
 		{
 			name:  "non-JSON body",
