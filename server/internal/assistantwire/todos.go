@@ -9,6 +9,11 @@ import (
 
 // ---- the todos (the assistant's, docs/assistant/todos.md) ----
 
+const (
+	RouteTodoReconcileConfirm = "POST /api/v1/todos/{id}/reconcile/confirm"
+	RouteTodoReconcileDismiss = "POST /api/v1/todos/{id}/reconcile/dismiss"
+)
+
 // todoRoutes are the to-dos' relayed routes listed since the central Routes literal (bus.go) closed; the hub relays
 // them like Routes.
 var todoRoutes = []string{
@@ -27,6 +32,8 @@ var todoRoutes = []string{
 	"PUT /api/v1/todos/{id}/external-run",                  // link or update a generic external workflow run under todos_v2 (todo_external_run.go, #16160)
 	"DELETE /api/v1/todos/{id}/external-run",               // unlink the external run without deleting the to-do (todo_external_run.go, #16160)
 	"POST /api/v1/todos/{id}/send-result",                  // release the task's reporting wait
+	RouteTodoReconcileConfirm,                              // owner confirms one evidence-bound close proposal
+	RouteTodoReconcileDismiss,                              // owner dismisses one evidence fingerprint idempotently
 }
 
 func init() { Routes = append(Routes, todoRoutes...) }

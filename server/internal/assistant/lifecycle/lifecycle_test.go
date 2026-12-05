@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -424,6 +425,29 @@ func TestSweepObserveModeDoesNotReDrive(t *testing.T) {
 	}
 	if result.decisionBacklog != 1 || result.repairSignals != 0 || called {
 		t.Fatalf("observe result=%+v called=%v", result, called)
+	}
+}
+
+func TestSweepRunsExternalReconcilerAfterCAS(t *testing.T) {
+	store := newFakeStore(dueAsk("todo_ask_external"))
+	store.hasPolicy, store.policy = true, func() policy { p := defaultPolicy(); p.Mode, p.AutoCloseGradeA = ModeAuto, true; return p }()
+	called := 0
+	runner := NewRunner(store, store, WithNow(func() time.Time { return testNow }),
+		WithReconciler(func(_ context.Context, row db.TodoRow, mode string, autoCloseGradeA bool) error {
+			called++
+			if row.ID != "todo_ask_external" || mode != ModeAuto || !autoCloseGradeA || !slices.Contains(store.completedIDs(), row.ID) {
+				t.Fatalf("row=%+v mode=%q auto=%v completed=%v", row, mode, autoCloseGradeA, store.completedIDs())
+			}
+			return nil
+		}))
+	if _, err := runner.Sweep(context.Background(), testNow); err != nil {
+		t.Fatal(err)
+	}
+	if called != 1 || store.row("todo_ask_external").DoneAt != nil {
+		t.Fatalf("reconciler calls=%d, lifecycle closed=%v", called, store.row("todo_ask_external").DoneAt)
+	}
+	if defaultPolicy().AutoCloseGradeA {
+		t.Fatal("auto_close_grade_a must default to false")
 	}
 }
 

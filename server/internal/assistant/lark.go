@@ -178,7 +178,10 @@ func (h larkHost) DeliverTopicLine(ctx context.Context, todoID, chatID, threadID
 	return h.s.deliverOutbound(ctx, reply, send)
 }
 
-func (h larkHost) TodoLink(web, todoID string) string  { return todoLink(web, todoID) }
+func (h larkHost) TodoLink(web, todoID string) string { return todoLink(web, todoID) }
+func (h larkHost) ReportTodoRecipientInvalid(ctx context.Context, todoID string, code int) {
+	h.s.reportTodoRecipientInvalid(ctx, todoID, code)
+}
 func (h larkHost) PostNow() time.Time                  { return h.s.tposts.clock() }
 func (h larkHost) PostLater(d time.Duration, f func()) { h.s.tposts.later(d, f) }
 

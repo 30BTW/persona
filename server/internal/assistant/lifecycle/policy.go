@@ -32,6 +32,8 @@ type policy struct {
 	AskExpiryDays   int    `json:"ask_expiry_days"`
 	WorkReviewHours int    `json:"work_review_hours"`
 	Batch           int    `json:"batch"`
+	// AutoCloseGradeA is the second, independently explicit switch required for reconcile's DoneByAuto path.
+	AutoCloseGradeA bool `json:"auto_close_grade_a"`
 }
 
 // defaultPolicy is enabled and repairs only lifecycle bookkeeping.
@@ -43,6 +45,7 @@ func defaultPolicy() policy {
 		AskExpiryDays:   7,
 		WorkReviewHours: 24,
 		Batch:           db.ItemLifecycleBatchMax,
+		AutoCloseGradeA: false,
 	}
 }
 
@@ -76,4 +79,17 @@ func loadPolicy(ctx context.Context, settings SettingsReader) (policy, error) {
 
 func (p policy) inactive() bool {
 	return !p.Enabled || p.Mode == ModeOff
+}
+
+// ReadReconcilePolicy exposes only the already validated mode and opt-in sub-switch to event-driven evidence sources.
+// It reads the same policy book as the sweep; observe/off suppress recipient writes and all reconcile actions.
+func ReadReconcilePolicy(ctx context.Context, settings SettingsReader) (mode string, autoCloseGradeA bool, err error) {
+	p, err := loadPolicy(ctx, settings)
+	if err != nil {
+		return ModeOff, false, err
+	}
+	if p.inactive() {
+		return ModeOff, false, nil
+	}
+	return p.Mode, p.AutoCloseGradeA, nil
 }

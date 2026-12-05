@@ -38,6 +38,18 @@ func WriteJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// WriteNotFoundOrConflict maps a missing object and an already-settled object to their usual API statuses.
+func WriteNotFoundOrConflict(w http.ResponseWriter, err, notFound, conflict error) {
+	switch {
+	case errors.Is(err, notFound):
+		Write(w, http.StatusNotFound, err)
+	case errors.Is(err, conflict):
+		Write(w, http.StatusConflict, err)
+	default:
+		Write(w, http.StatusInternalServerError, err)
+	}
+}
+
 // Write writes err with the code its status stands for.
 func Write(w http.ResponseWriter, status int, err error) {
 	WriteCode(w, status, "", err)

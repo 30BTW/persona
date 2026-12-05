@@ -120,6 +120,8 @@ type Host interface {
 	AnswerLanguage(locale string) string
 	// ReminderTodo is the to-do a reply to its reminder carries (nil: gone, unreadable or kept private).
 	ReminderTodo(ctx context.Context, todoID string) *prompts.BotTodo
+	// ReportTodoRecipientInvalid records a permanent recipient failure attributed to this bound todo; it never closes it.
+	ReportTodoRecipientInvalid(ctx context.Context, todoID string, code int)
 
 	// What the owner's message may be besides a message to its target (message.go): "don't report back" for a
 	// to-do taken in the chat, an answer to a conclusion's question or a "Please verify" card, the exact approval of

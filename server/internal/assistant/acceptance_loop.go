@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/lifecycle"
+	"github.com/nwverse/persona/server/internal/assistant/reconcile"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -27,7 +30,8 @@ func (s *Service) acceptLoop(ctx context.Context) {
 	deploys := time.NewTicker(time.Minute)
 	defer deploys.Stop()
 	s.verifySupervisedAsks(ctx) // the asks its supervisor passed while this hub was older (#3240)
-	go lifecycle.RunRootLoop(ctx, s.store(), func(ctx context.Context) bool { return s.hello(ctx).Assistant.Standby }, s.askTodoDecided, s.logf)
+	go lifecycle.RunRootLoop(ctx, s.store(), func(ctx context.Context) bool { return s.hello(ctx).Assistant.Standby }, s.askTodoDecided, s.logf,
+		lifecycle.WithReconciler(s.reconciler().Reconcile))
 	for {
 		select {
 		case <-ctx.Done():
@@ -43,6 +47,79 @@ func (s *Service) acceptLoop(ctx context.Context) {
 			s.remindAcceptance(now)
 			s.reportCardLedger(ctx, now) // yesterday's pushes to the owner, told to the main conversation once (card_layers.go)
 		}
+	}
+}
+
+func (s *Service) reconciler() *reconcile.Reconciler {
+	return reconcile.NewRoot(s.store(), s.reconcileSnapshot, func(ctx context.Context, id, reason string, work time.Time) (bool, error) {
+		return s.autoDoneTodo(ctx, id, reason, work)
+	})
+}
+
+// reconcileSnapshot only copies existing state. Merge/dedup and every close/protection decision live in reconcile.
+func (s *Service) reconcileSnapshot(ctx context.Context, row db.TodoRow) (reconcile.Snapshot, error) {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return reconcile.Snapshot{}, err
+	}
+	t, ok := s.todoNow(row.ID)
+	if !ok {
+		return reconcile.Snapshot{}, db.ErrTodoNotFound
+	}
+	out := reconcile.Snapshot{LifecycleProtected: row.LifecycleProtected}
+	if v := t.Supervision; v != nil {
+		out.ReviewState = assistantwire.ReconcileReviewState(v.State)
+		out.UnverifiedCriteria = len(v.Criteria) != len(v.DoneWhen) || slices.ContainsFunc(v.Criteria, func(c db.TodoCriterion) bool {
+			return c.State != "met" || slices.ContainsFunc(c.Artifacts, func(a assistantwire.CriterionArtifact) bool { return a.Stale })
+		})
+	}
+	ask, readable, ok := s.askCopyReadable(row.ID)
+	if !readable {
+		return reconcile.Snapshot{}, errAcceptStore
+	}
+	out.WhyOwner = ask.WhyOwner
+	out.PendingAccept = ok && ask.AcceptedAt.IsZero()
+	out.OutsidePending = ok && ask.OutsideID != "" && ask.AcceptedAt.IsZero() && ask.WithdrawnAt.IsZero()
+	s.todos.mu.RLock()
+	for id := range s.todos.childrenByTodo[row.ID] {
+		if child := s.todos.todos[id]; child != nil && child.DoneAt == nil {
+			out.OpenChildren = true
+			break
+		}
+	}
+	s.todos.mu.RUnlock()
+	statuses := slices.Clone(t.OtherPRs)
+	if t.PRStatus != nil {
+		statuses = append(statuses, *t.PRStatus)
+	}
+	for _, status := range statuses {
+		out.PR = append(out.PR, reconcile.PRFact{URL: status.URL, State: assistantwire.ReconcilePRState(status.State), Merged: status.State == "merged", ObservedAt: status.CheckedAt})
+	}
+	for _, ref := range append(slices.Clone(t.PRs), t.PRURL) {
+		fact := reconcile.PRFact{URL: ref}
+		if cached, found := s.blockerReconcile.prs.lookup(normalizeTodoBlockerPRRef(ref), time.Now()); found {
+			fact.State, fact.Merged, fact.ObservedAt = assistantwire.ReconcilePRState(cached.State), cached.merged(), cached.CheckedAt
+		}
+		out.PR = append(out.PR, fact)
+	}
+	return out, nil
+}
+
+// ReconcileExternalAttestation is the generic internal adapter seam; the server reads the policy, not the caller.
+func (s *Service) ReconcileExternalAttestation(ctx context.Context, in reconcile.ExternalAttestation) (*reconcile.Proposal, error) {
+	mode, auto, err := lifecycle.ReadReconcilePolicy(ctx, s.store())
+	if err != nil {
+		return nil, err
+	}
+	return s.reconciler().ExternalAttestation(ctx, mode, auto, in)
+}
+
+func (s *Service) reportTodoRecipientInvalid(ctx context.Context, todoID string, code int) {
+	mode, _, err := lifecycle.ReadReconcilePolicy(ctx, s.store())
+	if err == nil {
+		err = s.reconciler().RecipientInvalid(ctx, todoID, mode, code)
+	}
+	if err != nil {
+		s.logf("todo %s: recipient_invalid report: %v", todoID, err)
 	}
 }
 

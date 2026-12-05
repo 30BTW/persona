@@ -154,6 +154,17 @@ func TestRouteScopes(t *testing.T) {
 	}
 }
 
+func TestReconcileDecisionsRequireFullCredentials(t *testing.T) {
+	for _, pattern := range []string{assistantwire.RouteTodoReconcileConfirm, assistantwire.RouteTodoReconcileDismiss} {
+		if !slices.Contains(routePatterns(t), pattern) {
+			t.Errorf("missing reconcile decision route %s", pattern)
+		}
+		if scope := extwire.RouteScopes[pattern]; scope != "" {
+			t.Errorf("reconcile decision %s grants extension scope %q", pattern, scope)
+		}
+	}
+}
+
 func TestTakeoverRequiresFullCredentials(t *testing.T) {
 	patterns := routePatterns(t)
 	for _, agent := range []string{"codex", "claude"} {

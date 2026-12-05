@@ -18,13 +18,22 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/larkhost"
-	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+)
+
+var (
+	cleanPromptTitle = prompts.CleanPromptTitle
+	questionLine     = prompts.QuestionLine
+	spaceKey         = db.TodoSpaceKey
+	sessionSpaceKey  = db.SessionSpaceKey
+	todoErr          = func(w http.ResponseWriter, err error) {
+		apierr.WriteNotFoundOrConflict(w, err, db.ErrTodoNotFound, db.ErrTodoCompleted)
+	}
 )
 
 // The todos (docs/assistant/todos.md): something to do, handed to one or more agents; a task the assistant hands out is a todo
@@ -315,23 +324,6 @@ type todoBook struct {
 	parentCloseoutMu          sync.Mutex
 	parentCloseoutWakes       map[string]parentCloseoutWakeMarker
 	parentCloseoutWakesLoaded bool
-}
-
-// spaceKey computes the unified space key string ("machineID/space").
-func spaceKey(machineID, space string) string {
-	if machineID == "" || space == "" {
-		return ""
-	}
-	return machineID + "/" + space
-}
-
-// sessionSpaceKey computes the unified space key string for a session.
-func sessionSpaceKey(machineID string, c proto.Session) string {
-	space := c.SpaceName
-	if space == "" {
-		space = c.SpaceID
-	}
-	return spaceKey(machineID, space)
 }
 
 // ensureTodosLoaded reads the todos from the store the first time; an error says why they can't be read.
@@ -1963,18 +1955,6 @@ func (s *Service) todoRoutes() {
 	})
 }
 
-// todoErr answers a todo write that failed: no such todo 404, a done one 409, anything else 500.
-func todoErr(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, db.ErrTodoNotFound):
-		apierr.Write(w, http.StatusNotFound, err)
-	case errors.Is(err, db.ErrTodoCompleted):
-		apierr.Write(w, http.StatusConflict, err)
-	default:
-		apierr.Write(w, http.StatusInternalServerError, err)
-	}
-}
-
 // ---- writing them ----
 
 // linkTodoSpace links a space to todoID and attaches all current online agents in that space.
@@ -2163,7 +2143,7 @@ func (s *Service) setTodoRowLocked(id string, row db.TodoRow, guard func(*Todo) 
 		}
 	}
 	out := formatOwnedTodo(copyTodoLocked(t))
-	closing := threadClosing(becameDone, t.StartError, t.DoneReason)
+	closing := larkhost.ThreadClosing(becameDone, t.StartError, t.DoneReason)
 	if !reopened && !becameDone && closing == nil {
 		return out, doneKeys, nil, true
 	}
@@ -2625,7 +2605,7 @@ func (s *Service) failTodoIf(ctx context.Context, id, reason string, keep func(T
 	var closing *larkhost.ThreadEvent
 	if t != nil {
 		before = copyTodoLocked(t)
-		closing = threadClosing(t.DoneAt == nil, reason, "")
+		closing = larkhost.ThreadClosing(t.DoneAt == nil, reason, "")
 		s.todos.indexTodoLocked(t, false)
 		t.DoneAt, t.StartError, t.UpdatedAt = row.DoneAt, row.StartError, row.UpdatedAt
 		s.todos.indexTodoLocked(t, true)
@@ -2904,46 +2884,4 @@ func (s *Service) TodoLink(ctx context.Context, p TodoLinkParams) (TodoLinkResul
 		res.Title = t.Title
 	}
 	return res, nil
-}
-
-// contextLeadRe and contextCloseRe are where a prompt's context block starts and ends (contextOpenRe: channels_plugin.go).
-var (
-	contextLeadRe  = lazyre.New(`^<` + compat.ContextPattern() + `\b`)
-	contextCloseRe = lazyre.New(`</` + compat.ContextPattern() + `>`)
-)
-
-// cleanPromptTitle is a title for an agent from the prompt it was started with: its first line past a
-// context block (<persona-context>, as older ones were, #3182).
-func cleanPromptTitle(prompt string) string {
-	s := strings.TrimSpace(prompt)
-	if _, end := compat.FindLeadingContextBlocks(s); end > 0 {
-		s = s[end:]
-	} else if contextLeadRe.MatchString(s) {
-		if loc := contextCloseRe.FindStringIndex(s); loc != nil {
-			s = s[loc[1]:]
-		} else if endTagIdx := strings.Index(s, ">"); endTagIdx != -1 {
-			s = s[endTagIdx+1:]
-		} else {
-			s = ""
-		}
-	}
-	for _, line := range strings.Split(s, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !contextLeadRe.MatchString(trimmed) {
-			return trimmed
-		}
-	}
-	return ""
-}
-
-// threadClosing is what the topic is told when a todo became done (nil when it did not): why, when the hub's judge
-// closed it or its agent never started.
-func threadClosing(becameDone bool, startError, doneReason string) *larkhost.ThreadEvent {
-	switch {
-	case !becameDone:
-		return nil
-	case startError != "":
-		return &larkhost.ThreadEvent{Kind: larkhost.ThreadTodoFailed, Text: clip(oneLine(startError), 80)}
-	}
-	return &larkhost.ThreadEvent{Kind: larkhost.ThreadTodoDone, Text: clip(oneLine(doneReason), 80)}
 }

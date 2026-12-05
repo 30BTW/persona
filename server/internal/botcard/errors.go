@@ -27,8 +27,11 @@ func TokenGone(code int) bool { return code == 99991663 || code == 99991664 || c
 // Refused: Feishu will not take this message however often it is sent (the card's content refused, the bot not in
 // the chat or not allowed to reach the user, the app missing a permission); sending it again cannot help.
 func Refused(err error) bool {
+	if RecipientInvalid(err) {
+		return true
+	}
 	switch ErrorCode(err) {
-	case 230099, 230025, 200621, 200830, 230002, 230006, 230013, 99991672, 99991679, codeSensitiveAudit:
+	case 230099, 230025, 200621, 200830, 230002, 230006, 230013, 311176, 99991672, 99991679, codeSensitiveAudit:
 		return true
 	}
 	return false
@@ -55,7 +58,7 @@ func MessageGone(err error) bool {
 // renewed. Any other answer is Feishu's word on that message or chat (deleted, past its edit period, not a card, not
 // allowed) and will not change.
 func Transient(err error) bool {
-	if err == nil {
+	if err == nil || RecipientInvalid(err) {
 		return false
 	}
 	c := ErrorCode(err)
@@ -67,6 +70,32 @@ func Transient(err error) bool {
 func ChatRefused(err error) bool {
 	c := ErrorCode(err)
 	return c == 230002 || c == 232009
+}
+
+// recipientInvalidCodeBoundary recognizes only permanent person-recipient failures in non-canonical wrappers. Word
+// boundaries keep request/message ids containing these digits from becoming evidence; chat-wide 230002/232009 are not
+// included because they do not prove that a person is gone or unreachable.
+var recipientInvalidCodeBoundary = lazyre.New(`\b(?:311176|230006|230013)\b`)
+
+// RecipientInvalid reports a permanent Feishu person-recipient failure: 311176 (the recipient is no longer active),
+// 230006 or 230013 (the recipient cannot receive this message). Rate limits, 5xx, timeouts and unknown errors are never
+// in this class. The classifier has no todo side effects; only the todo-bound Lark delivery path reports it upstream.
+func RecipientInvalid(err error) bool { return RecipientInvalidCode(err) != 0 }
+
+// RecipientInvalidCode is the exact permanent recipient code, including one recognized in a non-canonical wrapper.
+func RecipientInvalidCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	if code := ErrorCode(err); code != 0 {
+		if code == 311176 || code == 230006 || code == 230013 {
+			return code
+		}
+		return 0 // a structured non-recipient code wins over digits that happen to occur in its message
+	}
+	match := recipientInvalidCodeBoundary.FindString(err.Error())
+	code, _ := strconv.Atoi(match)
+	return code
 }
 
 // ErrorCode is an APIError's code, also when it came over the bus as text ("feishu <op>: <code> <msg>"); 0 if none.
@@ -103,7 +132,7 @@ func nonContentAPIError(e *APIError) bool {
 		return true
 	}
 	switch e.Code {
-	case 230006, 230013, 230027, 99991672, 99991679, codeSensitiveAudit:
+	case 230006, 230013, 311176, 230027, 99991672, 99991679, codeSensitiveAudit:
 		return true
 	}
 	return false

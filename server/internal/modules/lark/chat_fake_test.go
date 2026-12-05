@@ -226,6 +226,14 @@ func (s *Service) AnswerLanguage(locale string) string {
 }
 
 func (s *Service) ReminderTodo(context.Context, string) *prompts.BotTodo { return nil }
+func (s *Service) ReportTodoRecipientInvalid(_ context.Context, todo string, code int) {
+	s.tmu.Lock()
+	s.recipientInvalid = append(s.recipientInvalid, struct {
+		todo string
+		code int
+	}{todo: todo, code: code})
+	s.tmu.Unlock()
+}
 
 // NoReplyCommand is the core's noReplyCommand.
 func (s *Service) NoReplyCommand(text string) bool {

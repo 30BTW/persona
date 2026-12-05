@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -164,52 +163,17 @@ func (s *Service) questionTodo(ctx context.Context, ix proto.Interaction, notes 
 	if err != nil {
 		return Todo{}, err
 	}
-	if _, queued, _ := s.laterQueue(ctx, id, ix.MachineID, ix.SessionID, questionLine(ix), time.Now()); !queued {
+	if _, queued, _ := s.laterQueue(ctx, id, ix.MachineID, ix.SessionID, prompts.QuestionLine(ix), time.Now()); !queued {
 		s.logf("ask_user %s: to-do %s is not in the briefing's queue (it is full or can't be written)", ix.ID, id)
 	}
 	s.logf("ask_user %s: now to-do %s", ix.ID, id)
 	return t, nil
 }
 
-// questionLine is what a briefing row quotes of ix: its questions.
-func questionLine(ix proto.Interaction) string {
-	var qs []string
-	for _, q := range ix.Questions {
-		qs = append(qs, strings.TrimSpace(q.Question))
-	}
-	return strings.Join(qs, " / ")
-}
-
 // askTodoNotes are the notes of the to-do ix becomes, in the owner's language: where and when it was asked, each question
 // with its options as written (so a "(Recommended)" stays), and how to answer.
 func (s *Service) askTodoNotes(ctx context.Context, ix proto.Interaction) string {
-	l := s.lang(ctx)
-	var b strings.Builder
-	b.WriteString(i18n.T(l, "assistant-ask_todo.notes_asked", i18n.Args{"conversation": ix.SessionTitle,
-		"when": ix.CreatedAt.In(s.location(ctx)).Format("01-02 15:04")}))
-	for _, q := range ix.Questions {
-		b.WriteString("\n\n")
-		if len(ix.Questions) > 1 {
-			b.WriteString(i18n.T(l, "assistant-ask_todo.notes_question", i18n.Args{"question": strings.TrimSpace(q.Question)}))
-			b.WriteString("\n")
-		}
-		key := "assistant-ask_todo.notes_options"
-		if q.MultiSelect {
-			key = "assistant-ask_todo.notes_options_multi"
-		}
-		b.WriteString(i18n.T(l, key))
-		for _, o := range q.Options {
-			b.WriteString("\n")
-			if d := strings.TrimSpace(o.Description); d != "" {
-				b.WriteString(i18n.T(l, "assistant-ask_todo.notes_option_described", i18n.Args{"label": strings.TrimSpace(o.Label), "description": d}))
-			} else {
-				b.WriteString(i18n.T(l, "assistant-ask_todo.notes_option", i18n.Args{"label": strings.TrimSpace(o.Label)}))
-			}
-		}
-	}
-	b.WriteString("\n\n")
-	b.WriteString(i18n.T(l, "assistant-ask_todo.notes_how"))
-	return b.String()
+	return prompts.AskTodoNotes(s.lang(ctx), s.location(ctx), ix)
 }
 
 // ---- the records ----
@@ -509,33 +473,20 @@ func (s *Service) askTodoClosed(ctx context.Context, id, title string) {
 	}()
 }
 
+// ownerDoneTodo closes through the normal owner edit path and returns store/validation failures to confirm retries.
+func (s *Service) ownerDoneTodo(ctx context.Context, id, reason string) error {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return err
+	}
+	done := true
+	_, err := s.editTodo(ctx, id, db.TodoEdit{Done: &done, DoneReason: &reason})
+	return err
+}
+
 // closeAskTodo closes to-do id once its question's answer went to the conversation, as the owner's PATCH done would.
 func (s *Service) closeAskTodo(ctx context.Context, id string) {
-	s.todos.writing.Lock()
-	cur, ok := s.todoNow(id)
-	if !ok || cur.DoneAt != nil {
-		s.todos.writing.Unlock()
-		return
-	}
-	now := time.Now().UTC()
-	var row *db.TodoRow
-	if st := s.todoDB(); st != nil {
-		done := true
-		var err error
-		if row, err = st.UpdateTodo(ctx, id, nil, nil, &done, now); err != nil {
-			s.todos.writing.Unlock()
-			s.logf("ask_user to-do %s: close: %v", id, err)
-			return
-		}
-	} else {
-		row = &db.TodoRow{ID: cur.ID, Title: cur.Title, Notes: cur.Notes, DoneAt: &now, CreatedAt: cur.CreatedAt, UpdatedAt: now,
-			Origin: cur.Origin, PlanID: cur.PlanID, Quiet: cur.Quiet, ReopenedAt: cur.ReopenedAt}
-		cur.keepPlan(row)
-	}
-	_, doneKeys, applied := s.setTodoRow(id, *row, nil)
-	s.todos.writing.Unlock()
-	if applied {
-		s.todoRowSet(ctx, doneKeys)
+	if err := s.ownerDoneTodo(ctx, id, ""); err != nil {
+		s.logf("ask_user to-do %s: close: %v", id, err)
 	}
 }
 

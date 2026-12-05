@@ -23,6 +23,7 @@ type runnerDeps struct {
 	settings                SettingsReader
 	standby                 func(ctx context.Context) bool
 	reconcileManualDecision func(ctx context.Context, row db.TodoDecisionRow)
+	reconcile               func(ctx context.Context, row db.TodoRow, mode string, autoCloseGradeA bool) error
 	logf                    func(format string, args ...any)
 }
 
@@ -45,6 +46,12 @@ func WithStandby(standby func(ctx context.Context) bool) RunnerOption {
 // eventual close.
 func WithManualDecisionReconciler(reconcile func(ctx context.Context, row db.TodoDecisionRow)) RunnerOption {
 	return func(r *Runner) { r.deps.reconcileManualDecision = reconcile }
+}
+
+// WithReconciler installs deterministic external-evidence reconciliation after a successful lifecycle CAS renewal.
+// The callback owns all close-safety policy; lifecycle continues to write no completion fields itself.
+func WithReconciler(reconcile func(ctx context.Context, row db.TodoRow, mode string, autoCloseGradeA bool) error) RunnerOption {
+	return func(r *Runner) { r.deps.reconcile = reconcile }
 }
 
 // WithLogger supplies best-effort diagnostics.
@@ -195,6 +202,8 @@ func (r *Runner) processClaim(ctx context.Context, policy policy, now time.Time,
 		}
 		if updated {
 			result.completed++
+			row.LifecycleState = db.ItemLifecycleActive
+			r.runReconciler(ctx, *row, policy)
 		}
 		return
 	}
@@ -235,6 +244,17 @@ func (r *Runner) processClaim(ctx context.Context, policy policy, now time.Time,
 	}
 	if updated {
 		result.completed++
+		row.LifecycleState = state
+		r.runReconciler(ctx, *row, policy)
+	}
+}
+
+func (r *Runner) runReconciler(ctx context.Context, row db.TodoRow, policy policy) {
+	if r.deps.reconcile == nil {
+		return
+	}
+	if err := r.deps.reconcile(ctx, row, policy.Mode, policy.AutoCloseGradeA); err != nil {
+		r.logf("todo %s: reconcile: %v", row.ID, err)
 	}
 }
 
