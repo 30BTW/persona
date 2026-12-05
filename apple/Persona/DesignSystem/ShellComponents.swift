@@ -414,13 +414,12 @@ private struct WaitingBadge: View {
     }
 
     var body: some View {
-        let waiting = model.agentsWaiting
-        if AppStyle.current.usesBeautifulUI, let text = CountBadge.text(waiting) {
+        if AppStyle.current.usesBeautifulUI, let waiting = model.agentsWaiting, let text = CountBadge.text(waiting) {
             BUIPill(text, tone: .custom(ink: StatusPalette.needsYou.text, fill: StatusPalette.needsYou.tint))
                 .offset(offset)
                 .allowsHitTesting(false)
                 .accessibilityLabel(StateName.count(.needsYou, waiting))
-        } else if waiting > 0 {
+        } else if let waiting = model.agentsWaiting, waiting > 0 {
             CountBadge(count: waiting, look: .needs, label: StateName.count(.needsYou, waiting))
                 .offset(offset)
                 .allowsHitTesting(false)
@@ -605,12 +604,12 @@ private struct TabBarBadge: View {
     let tab: AppTab
 
     var body: some View {
-        let waiting = switch tab {
+        let waiting: Int? = switch tab {
         case .chats: model.agentsWaiting
         case .assistant: model.badges.assistant
-        default: 0
+        default: nil
         }
-        if waiting > 0 {
+        if let waiting, waiting > 0 {
             TabBarCount(count: waiting, label: StateName.count(.needsYou, waiting))
                 .tabBarBadgeSpot()
                 .allowsHitTesting(false)

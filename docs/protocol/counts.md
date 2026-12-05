@@ -262,6 +262,11 @@ On a hub that advertises the feature, an absent manager or count ID leaves its s
 number needs every requested ID, including Inbox IDs once the manager publishes them. Counts outside the current
 view, such as the Inbox's own number, keep their existing carrier.
 
+On iPhone and iPad, the Agents and Persona navigation badges follow the current assistant and include the other
+paired groups, as the app's shell does. The To-dos drawer and sidebar follow the current hub and assistant. The
+app icon needs the three IDs across its paired hubs. The assistant switcher needs the same three IDs for each
+assistant it shows. Both hide the total on a counts-capable hub until the Inbox ID is available.
+
 ## Checks
 
 ```sh

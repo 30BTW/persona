@@ -141,8 +141,7 @@ struct SidebarWaitingBadge: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let waiting = model.agentsWaiting
-        if waiting > 0 {
+        if let waiting = model.agentsWaiting, waiting > 0 {
             CountBadge(count: waiting, look: .needs, label: StateName.count(.needsYou, waiting))
                 .offset(x: Theme.Space.xs, y: -Theme.Space.xs)
                 .allowsHitTesting(false)
@@ -296,8 +295,7 @@ struct SidebarNeedsJump: View {
     let state: UnifiedSidebar
 
     var body: some View {
-        let waiting = model.agentsWaiting
-        if waiting > 0 {
+        if let waiting = model.agentsWaiting, waiting > 0 {
             Button {
                 Haptics.tap()
                 state.scrollToNeeds?()

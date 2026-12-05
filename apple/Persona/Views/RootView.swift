@@ -772,7 +772,7 @@ private struct TabPage<Page: View>: View, Equatable {
             }
             .equatable()
         }
-        .badge(model.badges.assistant)
+        .badge(model.badges.assistant ?? 0)
     }
 }
 
@@ -801,7 +801,7 @@ private struct TabPage<Page: View>: View, Equatable {
             }
             .equatable()
         }
-        .badge(model.badges.agents)
+        .badge(model.badges.agents ?? 0)
     }
 }
 

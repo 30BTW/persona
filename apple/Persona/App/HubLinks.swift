@@ -29,6 +29,7 @@ final class HubLink: Identifiable {
     @ObservationIgnored let workspaceMentions = MentionWorkspaceCache()
     /// Where requests go when the socket has not picked a hub yet: the group's first hub.
     @ObservationIgnored var fallback: ServerConfig
+    @ObservationIgnored var countsHello: (generation: Int, key: String)?
     #if DEBUG
     /// Unit tests: what answers this link's requests instead of the network or `APIClient.local`
     /// (`AppModel.linkHooksForTests`).

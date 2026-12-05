@@ -26,8 +26,7 @@ final class TodoWorkspace {
     /// The sidebar's To-dos row itself was picked, not one of its places: the opening that follows decides (`opening`).
     @ObservationIgnored private var rowPicked = false
     /// To-dos pages that still draw today's list though the gate is on now (it came on after they were made,
-    /// `TodosPlacePage`): while one is up, the drawer's and the sidebar's To-dos number is today's too
-    /// (`TodoStore.sidebarCount`), so the page and the drawer never say two numbers.
+    /// `TodosPlacePage`): on an older hub the sidebar also reads today's count.
     private(set) var todayPages: Set<UUID> = []
     /// The row at the top of each place's list when it last came to rest, by place.
     @ObservationIgnored private var scroll: [String: String] = [:]

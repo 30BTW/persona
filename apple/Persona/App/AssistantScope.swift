@@ -174,11 +174,18 @@ extension AppModel {
         return sessions.filter { scope.has($0.manager, group: $0.group) }
     }
 
-    /// Each installed assistant's count for the switcher (`AssistantBadges.counts`), by manager id; empty with one
-    /// assistant.
+    /// Each installed assistant's complete switcher count, by manager id.
     var assistantBadges: [String: Int] {
         guard let group = hub?.group, let roster = managerRosters[group], roster.isMulti else { return [:] }
-        return AssistantBadges.counts(roster: roster, waiting: assistantWaiting, inbox: inboxNeedsYou[group] ?? [:])
+        let legacy = usesLegacySwitcherCounts(in: group)
+            ? AssistantBadges.counts(roster: roster, waiting: assistantWaiting, inbox: inboxNeedsYou[group] ?? [:])
+            : [:]
+        var badges: [String: Int] = [:]
+        for manager in roster.installed {
+            let resolution = resolveNavigationCounts([.agentsNeedsYou, .personaCards, .inboxUnread], in: [group: .manager(manager.id)])
+            if let number = resolution.number(legacy: { legacy[manager.id] }), number > 0 { badges[manager.id] = number }
+        }
+        return badges
     }
 
     /// Whether an assistant other than the current one has something waiting: the mark on the sidebar's head.

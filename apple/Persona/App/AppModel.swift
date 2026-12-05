@@ -491,6 +491,7 @@ final class AppModel {
     /// Where the snapshot and the outbox are kept (`StateCache`): the app's Caches/state (nil), or a folder of a test's
     /// own, so that its model starts from what the test wrote, not from what the simulator's app saved (#1637).
     let stateFolder: URL?
+    let navigationCounts: NavigationCounts
     #if DEBUG
     /// Unit tests: the client every group's requests go to (`FakeHub.client`) instead of the paired hubs'.
     @ObservationIgnored var apiForTests: APIClient?
@@ -947,6 +948,7 @@ final class AppModel {
     init(stateFolder: URL? = nil, personas store: PersonaStore? = nil,
          readHubRegistry: @escaping () -> HubStore.Loaded = { HubStore.read() }, hubSelectionDefaults: UserDefaults = .standard) {
         self.stateFolder = stateFolder
+        navigationCounts = NavigationCounts(folder: stateFolder)
         self.readHubRegistry = readHubRegistry
         self.hubSelectionDefaults = hubSelectionDefaults
         personas = store ?? PersonaStore()
@@ -1153,6 +1155,7 @@ final class AppModel {
         for link in links where !link.isDemo { link.live.route = routePicker(link.group) }
         arrangeAddresses()
         if link(hubGroup) == nil, let first = links.first { rememberHubGroup(first.group) }
+        syncCountsPairings()
         applyPersonaPalette()
         relabelMachines()
         syncExtensionSurfaces()
@@ -1185,7 +1188,20 @@ final class AppModel {
         }
         agentsDisplay.onChange = { [weak self] in self?.syncHerdrTabNameGroups() }
         let link = HubLink(group: group, config: config, pins: pins, agentsDisplay: agentsDisplay)
-        link.live.onEvent = { [weak self] ev in self?.handle(ev.stamped(group), group: group) }
+        link.live.onEvent = { [weak self, weak link] ev in
+            guard let self, let link, self.link(group) === link else { return }
+            self.handle(ev.stamped(group), group: group)
+        }
+        #if os(iOS)
+        link.live.usesCountsView = true
+        if config.isDemo {
+            navigationCounts.forgetDemo()
+        } else {
+            link.live.prepareConnection = { [weak self] config in
+                await self?.prepareNavigationCounts(config, group: group)
+            }
+        }
+        #endif
         link.live.prepareEvent = { Self.prepare($0) }
         link.live.onConnected = { [weak self] in self?.didConnect(group) }
         link.live.onChange = { [weak self] in
@@ -1754,6 +1770,7 @@ final class AppModel {
         for g in Set(registry.groups).union(PushCrypto.allKeys().map(\.group)) { PushCrypto.removeKey(group: g) }
         links = []
         registry = HubRegistry()
+        syncCountsPairings()
         #if os(iOS)
         refreshStarred(reset: true)
         refreshAssistantNotifications(reset: true)
@@ -4204,6 +4221,7 @@ final class AppModel {
             #endif
             let previousSurfaceCapabilities = extensionSurfaceCapabilities
             link(group)?.received(hello)
+            countsHello(hello, group: group)
             if let link = link(group), !link.isDemo { Task { await link.agentsDisplay.refresh() } }
             // The hub may turn modules off, or on again (#13849, docs/apple/ios.md "Modules"); kept per hub.
             ModuleState.shared.heard(Set(hello.features), from: group, isHub: isHub)
@@ -4278,6 +4296,10 @@ final class AppModel {
             }
             // Marks the last socket may have swallowed, or an HTTP request that failed, go again over this one.
             for key in seenOutbox.unanswered(group: group, at: Date()) { deliverSeen(key) }
+        case .counts(let message):
+            if let link = link(group), let key = countsKey(for: link), navigationCounts.receive(message, from: key) {
+                countBadges()
+            }
         case .terminal(let key, let event):
             terminalHandlers[key]?(event)
         case .fsChanged(let machineID, let cwd, let dirs, let git):
@@ -4598,6 +4620,7 @@ final class AppModel {
     private static func perfName(_ ev: ServerEvent) -> String {
         switch ev {
         case .hello: "hello"
+        case .counts: CountsViewMessage.messageType
         case .machines: "machines"
         case .sessions: "sessions"
         case .sessionsDelta: "sessions_delta"
@@ -6166,7 +6189,7 @@ final class AppModel {
     }
 
     /// Agents (not the assistant) waiting on the user, not muted: the Agents tab's badge, the shell's Agents.
-    var agentsWaiting: Int { badges.agents }
+    var agentsWaiting: Int? { badges.agents }
 
     /// The shell's Settings sheet is up. Here and not in the shell's state: picking a style in it rebuilds the whole tree
     /// (`look`), and the rebuilt shell puts the sheet back on the same page (`settingsPath`).
@@ -6497,58 +6520,17 @@ final class AppModel {
 
     // MARK: Badges
 
-    /// The tab badges' numbers, counted here when what they count changes and published only when a number does
-    /// (docs/apple/ios-state.md「Step 3」): the tabs read two numbers, not every pending question and its session.
+    /// The tab badges are published only when their numbers or availability change.
     private(set) var badges = TabBadges()
     @ObservationIgnored private var watchingMutes = false
 
-    /// The tabs count the current assistant's cards (docs/assistant/managers.md "Pages"); what waits at each assistant
-    /// is counted beside them for the switcher (`assistantWaiting`).
+    /// Refreshes the shell's badges and the old-hub switcher's fallback.
     func countBadges() {
-        var b = TabBadges()
-        let scope = assistantScope
-        func place(_ key: SessionKey) -> TabBadges.Place {
-            TabBadges.place(key, session: sessionIndex[key], quiet: isQuiet(key), mutes: pinsStore(key.group)?.mutes)
-        }
-        // A directory-hidden session's cards count nowhere, as the pages leave them out (`directoryVisibleInteractions`).
-        let session = cardSessionResolver()
-        // A card its task's supervisor holds is the supervisor's until it passes it up (`Interaction.supervisorHeld`).
-        for ix in interactions.values where !ix.isDisplayMirror && session(ix.sessionKey)?.hiddenByDirectory != true && !ix.supervisorHeld {
-            guard scope.has(ix.manager ?? session(ix.sessionKey)?.manager, group: ix.group) else { continue }
-            // A quiet task's agent asking is the main conversation's to tell (#1731): its count goes there, not on Agents.
-            switch place(ix.sessionKey) {
-            case .assistant, .quiet: b.assistant += 1
-            case .agents, .muted: break
-            }
-        }
-        // Agents counts what its Needs You section lists: one per session that waits for the user, not one per card.
-        // A kept row of a session the paging list has since left out (hidden) is not one waiting: read through the same
-        // projection as its cards.
-        let waitingNow = waitingRows(scoped(allSessions), reading: session)
-        b.agents = AgentsNeedsYou.badge(AgentsNeedsYou.rows(cards: scopedInteractions, waiting: AgentsNeedsYou.waiting(waitingNow)),
-                                        session: { self.sessionIndex[$0] }, place: place)
+        let b = resolvedTabBadges()
         if b != badges { badges = b }
-        let waiting = waitingAgents()
+        let waiting = legacyWaitingAgents()
         if waiting != assistantWaiting { assistantWaiting = waiting }
         if !watchingMutes { watchingMutes = true; watchMutes() }
-    }
-
-    /// The agents waiting at each assistant of the hub-level group's hub; none with one assistant. The sessions in
-    /// Needs You are the ones read for it where the hub's lists are bounded (`needsYou`), else the app's own.
-    private func waitingAgents() -> [String: Int] {
-        guard let group = hub?.group, let roster = managerRosters[group], roster.isMulti else { return [:] }
-        let rows = needsYou.flatMap { $0.group == group ? $0.rows : nil } ?? allSessions
-        // The cards and their sessions as the pages and the tab badges read them (`directoryVisibleInteractions`).
-        let resolve = cardSessionResolver()
-        return AssistantBadges.waiting(roster: roster, group: group, sessions: waitingRows(rows, reading: resolve),
-                                       interactions: directoryVisibleInteractions(reading: resolve),
-                                       known: resolve) { key, session in
-            if session?.hiddenByDirectory == true || resolve(key)?.hiddenByDirectory == true { return false }
-            switch TabBadges.place(key, session: session, quiet: session?.quiet == true || isQuiet(key), mutes: pinsStore(key.group)?.mutes) {
-            case .assistant, .agents: return true
-            case .quiet, .muted: return false
-            }
-        }
     }
 
     // MARK: The current assistant's scope
@@ -6576,7 +6558,7 @@ final class AppModel {
     /// manager filter) has every assistant's sessions already, kept current: nothing is read for it. Nor by a roster
     /// the last launch kept, before the hub answers its own (`rostersKept`).
     func followNeedsYou() {
-        guard let group = hub?.group, managerRosters[group]?.isMulti == true, !rostersKept.contains(group),
+        guard let group = hub?.group, usesLegacySwitcherCounts(in: group), managerRosters[group]?.isMulti == true, !rostersKept.contains(group),
               features(group).contains("sessions_list"), sessionLists.lists[group]?.paged == true else {
             if needsYou != nil {
                 needsYou = nil
@@ -6600,8 +6582,9 @@ final class AppModel {
 
     /// One read of the hub-level hub's sessions in Needs You; a failed one keeps the last.
     func readNeedsYou() async {
-        guard let group = hub?.group, let api = api(group), let rows = try? await api.sessionsNeedingYou() else { return }
-        guard group == hub?.group else { return }
+        guard let group = hub?.group, usesLegacySwitcherCounts(in: group),
+              let api = api(group), let rows = try? await api.sessionsNeedingYou() else { return }
+        guard group == hub?.group, usesLegacySwitcherCounts(in: group) else { return }
         needsYou = (group, rows)
         countBadges()
     }
@@ -7167,8 +7150,8 @@ struct ChildReveal: Equatable {
 /// Questions and approvals waiting, as the tab bar counts them: the Persona tab's (its conversations') and the Agents
 /// tab's (the agents', muted ones left out).
 nonisolated struct TabBadges: Equatable, Sendable {
-    var assistant = 0
-    var agents = 0
+    var assistant: Int?
+    var agents: Int?
 
     /// Whose the agent `key` is, for what counts it: one of Persona's own conversations, a quiet task's agent (#1731:
     /// the main conversation tells about it), a muted one (it or its space, `Pins.mutes`, the hub's rule), or one of

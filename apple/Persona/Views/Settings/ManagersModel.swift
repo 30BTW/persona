@@ -33,6 +33,10 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
     /// (`AppModel.inboxNeedsYou`, `ManagerRoster.countless`): a roster that changed with it would draw every page that
     /// reads one again.
     var inboxNeedsYou: Int?
+    var countsView: Bool?
+    var countsRosterEntry: CountsRosterEntry {
+        .init(id: id, online: online, countsView: countsView, installing: installing?.ISO8601Format())
+    }
     /// The user's choice to keep the built-in assistant out of the switcher while it isn't used (`hide`, #9055), as
     /// Settings › Assistants shows it. Only the built-in one carries it; an older hub never does.
     var hide: Bool = false
@@ -44,6 +48,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, online, builtin, host, os, arch, deploy, version, since, installing, hide, hidden
         case isDefault = "default", lastSeen = "last_seen", inboxNeedsYou = "inbox_needs_you"
+        case countsView = "counts_view"
     }
 
     init(id: String, name: String, online: Bool, isDefault: Bool = false, builtin: Bool = false, host: String? = nil, os: String? = nil,
@@ -71,6 +76,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
         lastSeen = try c.decodeIfPresent(Date.self, forKey: .lastSeen)
         installing = try c.decodeIfPresent(Date.self, forKey: .installing)
         inboxNeedsYou = try c.decodeIfPresent(Int.self, forKey: .inboxNeedsYou)
+        countsView = try c.decodeIfPresent(Bool.self, forKey: .countsView)
         // Both are left out while false.
         hide = try c.decodeIfPresent(Bool.self, forKey: .hide) ?? false
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false

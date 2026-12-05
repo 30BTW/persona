@@ -97,7 +97,7 @@ struct AgentConsoleRoot: View {
         Tab(String(localized: "Main Chat"), systemImage: Theme.Icon.ai, value: AppTab.assistant) {
             AssistantView().modifier(TabActivityScope(tab: .assistant))
         }
-        .badge(model.badges.assistant)
+        .badge(model.badges.assistant ?? 0)
     }
 }
 
@@ -110,7 +110,7 @@ struct AgentConsoleRoot: View {
             AgentConsoleAgentsView(mode: $mode)
                 .modifier(TabActivityScope(tab: .chats))
         }
-        .badge(model.badges.agents)
+        .badge(model.badges.agents ?? 0)
     }
 }
 

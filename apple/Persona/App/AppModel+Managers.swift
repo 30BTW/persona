@@ -33,14 +33,22 @@ extension AppModel {
     /// Reads group's roster again. A hub without one (404) has none; one that can't be read now keeps the last.
     func refreshManagerRoster(_ group: String) async {
         guard let api = api(group) else { return }
+        let connection = link(group)
+        let generation = connection?.live.generation
+        let countsKey = connection.flatMap { self.countsKey(for: $0) }
         let read = managerRosterReads[group, default: 0] + 1
         managerRosterReads[group] = read
         let answer = await ManagerRoster.ask(api)
-        guard read == managerRosterReads[group] else { return }
+        guard read == managerRosterReads[group], connection === link(group), generation == connection?.live.generation else { return }
         let wasPick = assistantPick(in: group)
         let roster: ManagerRoster?
+        var countsChanged = false
+        defer { if countsChanged { countBadges() } }
         switch answer {
         case .list(let list):
+            if let connection, let countsKey, self.countsKey(for: connection) == countsKey {
+                countsChanged = navigationCounts.applyRoster(list.managers, for: countsKey)
+            }
             roster = ManagerRoster(list)
             // The inbox counts go beside the roster, which carries none: a count that moved leaves the roster as it was,
             // and nothing that reads the roster is drawn again.

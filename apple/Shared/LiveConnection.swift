@@ -21,6 +21,7 @@ nonisolated enum ServerEvent: Sendable {
     /// features: what the hub supports beyond the first protocol (proto.Features); which hub it is and its group
     /// (docs/archive/operations/plan-hub-mesh.md 2.6); its build and protocol (docs/operations/hub-update.md).
     case hello(HubHello)
+    case counts(CountsViewMessage)
     case machines([Machine])
     case sessions(machineID: String, [Session])
     /// What changed in a machine's list since the last (a hub that has `sessions_delta`, asked for on connect): the
@@ -206,7 +207,6 @@ nonisolated enum ServerEvent: Sendable {
         var hubName: String?
         var mesh: MeshField?
         var item: FeedItem?
-        var view: ExtensionAssistantView?
         /// Keep this raw so another event's optional action string cannot break its envelope decoding.
         var action: JSONValue?
         var key: String?
@@ -248,7 +248,7 @@ nonisolated enum ServerEvent: Sendable {
         enum CodingKeys: String, CodingKey {
             case clearFloorSeq = "clear_floor_seq"
             case type, machines, sessions, live, upsert, remove, revision, items, backlog, fallback, text, status, interaction, id, name, args, event, message, error, revs, fleet, history
-            case features, epoch, seq, full, cols, rows, data, unsupported, state, desktops, mesh, channel, build, update, item, view, action, key, conversation, plan
+            case features, epoch, seq, full, cols, rows, data, unsupported, state, desktops, mesh, channel, build, update, item, action, key, conversation, plan
             case plugin, badge, invalidate, cwd, dirs, git, operation, auth, source, conversations, account, reason, answers, resolution, manager
             case effective, changed, since, version, enabled
             case spaceOrder = "space_order"
@@ -267,6 +267,8 @@ nonisolated enum ServerEvent: Sendable {
         var value: ExtensionAuth?
         init(from decoder: Decoder) throws { value = try? ExtensionAuth(from: decoder) }
     }
+
+    private struct AssistantViewFrame: Decodable { var view: ExtensionAssistantView }
 
     /// The hello's `mesh`; anything else there is no mesh rather than a lost hello.
     private struct MeshField: Decodable {
@@ -293,6 +295,7 @@ nonisolated enum ServerEvent: Sendable {
                                              minAppBuild: e.minAppBuild, publicURL: e.publicURL.flatMap { URL(string: $0) },
                                              sendReceipts: SendReceiptTrust.decode(hello: data),
                                              imageLimits: ImageLimitsTable.decode(hello: data)))
+        case CountsViewMessage.messageType: return (try? JSON.decoder.decode(CountsViewMessage.self, from: data)).map { .counts($0) }
         case SendReceipt.messageType, SendReceipt.todoType: return SendReceipt.decode(type: e.type, data).map { .sendReceipt($0) }
         case "hub_update": return e.update.map { .hubUpdate($0) }
         case "extension_operation", "plugin_operation": return e.operation.map { .extensionOperation($0, manager: e.manager?.string) }
@@ -377,7 +380,7 @@ nonisolated enum ServerEvent: Sendable {
         case "assistant_pages": return .assistantPages
         case "assistant_feed": return e.item.map { .assistantFeed($0) }
         case "assistant_view":
-            guard let view = e.view, !view.id.isEmpty, view.version > 0,
+            guard let view = (try? JSON.decoder.decode(AssistantViewFrame.self, from: data))?.view, !view.id.isEmpty, view.version > 0,
                   !view.conversation.isEmpty, view.conversation == e.conversation else { return nil }
             return .assistantView(view)
         case "assistant_view_block":
@@ -447,7 +450,7 @@ nonisolated extension ServerEvent {
         case .sessionsDelta(let machine, let upsert, let remove):
             return .sessionsDelta(machineID: machine, upsert: upsert.map { var s = $0; s.group = group; return s }, remove: remove)
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)
-        case .sessionsList, .hello, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
+        case .sessionsList, .hello, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .taskPlan, .pluginBadge,
              .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings,
              .conversationTopics, .textLookupChanged: return self
@@ -575,6 +578,9 @@ final class LiveConnection {
     @ObservationIgnored private(set) var cursor = EventCursor()
     /// iOS/Mac list clients opt in; watch/extension consumers retain their existing full-list contract.
     @ObservationIgnored var usesSessionList = false
+    /// The full app connection owns a credential-scoped counts cache.
+    @ObservationIgnored var usesCountsView = false
+    @ObservationIgnored var prepareConnection: ((ServerConfig) async -> Void)?
     @ObservationIgnored var onEvent: ((ServerEvent) -> Void)?
     /// The state or `stalled` changed.
     @ObservationIgnored var onChange: (() -> Void)?
@@ -599,7 +605,7 @@ final class LiveConnection {
     /// device (`AppModel.linkHooksForTests`).
     @ObservationIgnored var makeLocalForTests: (() -> LocalSocket)?
     #endif
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private(set) var generation = 0
     /// Requests made while the foreground connection chooses its way wait for that same attempt. They do not wait
     /// for the WebSocket hello: once the route is installed, HTTP can use it independently.
     @ObservationIgnored private var routeTask: Task<Void, Never>?
@@ -762,17 +768,23 @@ final class LiveConnection {
             openLocal(gen)
             return
         }
-        guard let route else { openSocket(config, gen); return }
+        guard route != nil || prepareConnection != nil else { openSocket(config, gen); return }
+        let route = self.route
         state = .connecting
         stalled = false
         nextTry = nil
         routeTask = Task { @MainActor [weak self] in
             guard !Task.isCancelled else { return }
-            let picked = await route()
+            let picked = await route?()
             guard let self, gen == self.generation, !self.suspended, !Task.isCancelled else { return }
             if let picked, picked != self.config {
                 self.config = picked
                 self.onRoute?(picked)
+            }
+            if let prepare = self.prepareConnection {
+                let given = self.config ?? config
+                await prepare(self.credential?(given) ?? given)
+                guard gen == self.generation, !self.suspended, !Task.isCancelled else { return }
             }
             self.routeTask = nil
             self.openSocket(self.config ?? config, gen)
@@ -795,7 +807,7 @@ final class LiveConnection {
         var comps = URLComponents(url: config.url.appending(path: "/api/v1/ws"), resolvingAgainstBaseURL: false)!
         comps.scheme = config.url.scheme == "https" ? "wss" : "ws"
         comps.queryItems = Self.queryItems(cursor, sessionList: usesSessionList, extensionStream: usesExtensionUIStream, sessionLive: true,
-                                           todoReceipts: Self.asksTodoReceipts(RequestClientMetadata.current))
+                                           todoReceipts: Self.asksTodoReceipts(RequestClientMetadata.current), countsView: usesCountsView)
         var req = URLRequest(url: HubTransport.resolve(comps.url!, hub: config.url))
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
@@ -881,9 +893,15 @@ final class LiveConnection {
     /// the hub knows it from the upgrade on, so a write it takes before the hello's answer still says Processing), and
     /// where to resume the broadcasts from once a hello gave a stream.
     nonisolated static func queryItems(_ cursor: EventCursor, sessionList: Bool = false, extensionStream: Bool = false, sessionLive: Bool = false,
-                                       todoReceipts: Bool = false) -> [URLQueryItem] {
-        let approvalMirrors = helloFeatures(RequestClientMetadata.current).contains(approvalMirrorsFeature) ? "," + approvalMirrorsFeature : ""
-        return [URLQueryItem(name: "features", value: (extensionStream ? "extension_ui_stream_v1," : "") + (sessionLive ? "session_live," : "") + (sessionList ? "sessions_list," + SessionListChanges.feature + "," : "") + (todoReceipts ? SendReceipt.todoFeature + "," : "") + "sessions_delta,extension_operations,managers,desktops_link," + HubNaming.feature + approvalMirrors)] + cursor.queryItems
+                                       todoReceipts: Bool = false, countsView: Bool = false) -> [URLQueryItem] {
+        var features = ["sessions_delta", "extension_operations", "managers", "desktops_link", HubNaming.feature]
+        if extensionStream { features.append("extension_ui_stream_v1") }
+        if sessionLive { features.append("session_live") }
+        if sessionList { features += ["sessions_list", SessionListChanges.feature] }
+        if todoReceipts { features.append(SendReceipt.todoFeature) }
+        if countsView { features.append(CountsViewMessage.feature) }
+        if helloFeatures(RequestClientMetadata.current).contains(approvalMirrorsFeature) { features.append(approvalMirrorsFeature) }
+        return [URLQueryItem(name: "features", value: features.joined(separator: ","))] + cursor.queryItems
     }
 
     private func heartbeat(_ t: URLSessionWebSocketTask, _ gen: Int) {
@@ -1145,8 +1163,11 @@ final class LiveConnection {
     /// device for the assistant (`AppVersion`). Older hubs ignore unknown fields and keep their existing defaults.
     private func sayHello() {
         let client = RequestClientMetadata.current
+        var features = Self.helloFeatures(client)
+        if usesCountsView { features.append(CountsViewMessage.feature) }
+        if followsMessaging { features.append(Self.larkViaMessagingFeature) }
         send(["type": "client_hello", "locale": LanguageStore.shared.launched,
-              "features": Self.helloFeatures(client) + (followsMessaging ? [Self.larkViaMessagingFeature] : []),
+              "features": features,
               "platform": client.platform, "version": client.version, "os": AppVersion.helloOS,
               "client_protocol": HubCompat.clientProtocol, "min_hub_protocol": HubCompat.minHubProtocol])
     }

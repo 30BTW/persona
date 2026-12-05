@@ -1233,14 +1233,11 @@ Long-press the Persona icon: the last conversation opened on this device, then "
 
 ## App icon badge (#5824)
 
-The number on the Persona icon (the iPhone's home screen, the Mac's Dock; Apple Vision Pro runs the same code) is the
-tab badges added up: Persona's waiting questions (`TabBadges.assistant`) + Agents' Needs You (`TabBadges.agents`) +
-the Inbox's unread items (`InboxStore.unreadCount`). One function, `AppIconBadge.count` (`Persona/App/AppIconBadge.swift`),
-on every Apple app.
+The iPhone and iPad use the complete `counts_view` total of Persona's waiting cards, Agents that need the owner
+and unread Inbox items across the paired hubs. The icon clears when any of those inputs is unavailable, when
+the total is zero, and on sign-out. Older hubs use the previous sum of the tab badges, as does the Vision Pro
+app. See [counts](../protocol/counts.md) for the scopes and the old-hub rule.
 
-- **Same as the tabs**: nothing the tabs leave out (muted agents, an agent's finished turn not yet opened, open
-  to-dos, an extension's badge, Messages) and nothing more; a quiet task's question counts with Persona's, as on its
-  tab. Signed out, or every item handled, clears it.
 - **Set by the app**: `AppIconBadgeWatcher` observes the numbers while the app runs and sets the icon only when the sum
   moves, 0.25 s after the first change of a burst (P7). iOS calls `UNUserNotificationCenter.setBadgeCount` on a serial
   utility queue (P1) and sends the number again each time the app becomes active: one set before the user allowed
@@ -2699,9 +2696,8 @@ built in stages behind the hub's `todo_view`; this section grows with it.
 - **Which page.** `TodosPlacePage` draws the V1 list while the gate is on, else today's `TodosView` (frozen), deciding
   once, when the page is made (`TodosPageChoice`): a hello that turns the gate on while To-dos is up (a manager that
   connects late), or while a to-do is pushed over it, never swaps it; the next time To-dos opens it is the V1 list. The
-  drawer's and sidebar's To-dos row and the folded Pages heading show N on the V1 path (`TodoStore.sidebarCount`),
-  today's open count otherwise, also while a page made before the gate came on still draws today's list
-  (`TodoWorkspace.holdsToday`), so the page and the drawer never say two numbers. DEBUG `-showTodosV1 YES` stands for
+  drawer's and sidebar's To-dos count comes from the current assistant's `todos_needs_you`. On older hubs, the
+  drawer and sidebar read the count associated with the list the app shows. DEBUG `-showTodosV1 YES` stands for
   the release (`TodosV1.allowedHere`); V1 still needs a hub that lists `todo_view`. With `-probes YES` the page exports
   what it draws and whether the gate is on (`probe.todos-page`). The store's one-minute clock for rows filed by the
   app's own rules runs while a counted row is filed so (the drawer's N included, whether or not the list was drawn) and
