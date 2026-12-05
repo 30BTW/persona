@@ -8,12 +8,12 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-// The triage setting's words are English, as the module's other setting's (progress.go): the model reads the Check
-// error, and the approval card shows Describe's line. The module reaches Persona only through modapi, which has no
-// catalog (TestModulesUseOnlyTheSPI).
+// errOwnerWordsTriageValue is the Check error, which the model reads: English. The approval card's line (Describe) is
+// in the owner's language, through the host's catalog (Prompts().Translate; the module reaches Persona only through
+// modapi, TestModulesUseOnlyTheSPI).
 var errOwnerWordsTriageValue = errors.New("Use true or false, or null to restore the default (off).")
 
-func ownerWordsTriageSetting() modapi.Setting {
+func ownerWordsTriageSetting(prompts modapi.PromptPort) modapi.Setting {
 	check := func(proposed json.RawMessage) (json.RawMessage, error) {
 		value := bytes.Trim(proposed, " \t\r\n")
 		switch string(value) {
@@ -35,11 +35,11 @@ func ownerWordsTriageSetting() modapi.Setting {
 			return value
 		},
 		Check: check,
-		Describe: func(value json.RawMessage) string {
+		Describe: func(value json.RawMessage, lang string) string {
 			if string(value) == "true" {
-				return "on (create tasks from recent messages)"
+				return prompts.Translate(lang, "assistant-settings_tool.owner_words_triage_on", nil)
 			}
-			return "off (default, skip automatic task creation)"
+			return prompts.Translate(lang, "assistant-settings_tool.owner_words_triage_off", nil)
 		},
 	}
 }

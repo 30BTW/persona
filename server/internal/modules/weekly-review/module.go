@@ -32,7 +32,7 @@ func (Module) Info() modapi.Info {
 
 // Register adds the setting, the routes, the job that prepares the reviews and the meeting's clock.
 func (Module) Register(h modapi.Host) error {
-	if err := h.AddSetting(modapi.Setting{Key: settingKey, Value: settingValue, Check: settingCheck, Describe: settingDescribe}); err != nil {
+	if err := h.AddSetting(modapi.Setting{Key: settingKey, Value: settingValue, Check: settingCheck, Describe: settingDescribe(h.Prompts())}); err != nil {
 		return err
 	}
 	svc := newService(h.WeeklyReview(), h.Logf)

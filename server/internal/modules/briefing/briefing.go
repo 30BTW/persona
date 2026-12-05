@@ -26,7 +26,7 @@ func (Module) Info() modapi.Info {
 
 // Register adds the wait setting and the routine facts' wait rules and runtime runner.
 func (Module) Register(h modapi.Host) error {
-	if err := h.AddSetting(modapi.Setting{Key: SettingKey, Value: value, Check: check, Describe: describe}); err != nil {
+	if err := h.AddSetting(modapi.Setting{Key: SettingKey, Value: value, Check: check, Describe: describe(h.Prompts())}); err != nil {
 		return err
 	}
 	r := newRunner(h)

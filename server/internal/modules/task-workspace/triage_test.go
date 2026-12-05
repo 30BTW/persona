@@ -7,7 +7,7 @@ import (
 )
 
 func TestOwnerWordsTriageSetting(t *testing.T) {
-	s := ownerWordsTriageSetting()
+	s := ownerWordsTriageSetting(testPrompts{})
 	for proposed, want := range map[string]string{" \ttrue\n": "true", "false": "false", "null": ""} {
 		if got, err := s.Check(json.RawMessage(proposed)); err != nil || string(got) != want {
 			t.Errorf("Check(%q) = %s, %v, want %q", proposed, got, err, want)
@@ -26,7 +26,9 @@ func TestOwnerWordsTriageSetting(t *testing.T) {
 			t.Errorf("Value(%q) = %s, want %s", stored, got, want)
 		}
 	}
-	if off, on := s.Describe(s.Value(nil)), s.Describe(s.Value(json.RawMessage("true"))); !strings.Contains(off, "default") || !strings.Contains(on, "create tasks") {
+	// The approval card's line is the catalog's, in the card's language (the words: assistant/settings).
+	off, on := s.Describe(s.Value(nil), "zh-Hans"), s.Describe(s.Value(json.RawMessage("true")), "zh-Hans")
+	if off != "zh-Hans:assistant-settings_tool.owner_words_triage_off" || on != "zh-Hans:assistant-settings_tool.owner_words_triage_on" {
 		t.Errorf("descriptions = %q and %q", off, on)
 	}
 }

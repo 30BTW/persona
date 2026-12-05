@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -47,7 +48,7 @@ func TestSettingValueAndCheck(t *testing.T) {
 	if err != nil || string(stored) != `{"stalled_minutes":25,"silent_minutes":150,"orphan_minutes":12,"card_minutes":4,"max_rows":7}` {
 		t.Fatalf("stored %s, %v", stored, err)
 	}
-	if got := describe(value(stored)); got != "stalled=25m, silent=150m, orphan=12m, cards=4m, max_rows=7" {
+	if got := describe(echoPrompts{})(value(stored), "zh-Hans"); got != "zh-Hans:assistant-settings_tool.briefing_waits_line{cards=4,orphan=12,rows=7,silent=150,stalled=25}" {
 		t.Fatalf("describe %q", got)
 	}
 }
@@ -748,4 +749,19 @@ type laterFunc func(context.Context, string) (bool, error)
 func (fn laterFunc) Handle(ctx context.Context, id string) (bool, error) { return fn(ctx, id) }
 func (laterFunc) Rows(context.Context, string, string, time.Time, int) ([]modapi.BriefBoardRow, int) {
 	return nil, 0
+}
+
+// echoPrompts echoes what a setting's line asks the host's catalog for: the language, the key and the arguments in
+// key order (the words themselves: assistant/settings's TestModuleSettingCardLinesInTheOwnersLanguage).
+type echoPrompts struct{ modapi.PromptPort }
+
+func (echoPrompts) Translate(lang, key string, args map[string]any) string {
+	var parts []string
+	for _, k := range slices.Sorted(maps.Keys(args)) {
+		parts = append(parts, k+"="+fmt.Sprint(args[k]))
+	}
+	if len(parts) == 0 {
+		return lang + ":" + key
+	}
+	return lang + ":" + key + "{" + strings.Join(parts, ",") + "}"
 }

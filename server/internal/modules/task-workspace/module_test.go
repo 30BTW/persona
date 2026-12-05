@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -72,6 +73,18 @@ func (*testHost) Prompts() modapi.PromptPort { return testPrompts{} }
 
 // testPrompts names each tool's description after it, with an empty schema.
 type testPrompts struct{ modapi.PromptPort }
+
+// Translate echoes what the module asks the host's catalog for: the language, the key and the arguments in key order.
+func (testPrompts) Translate(lang, key string, args map[string]any) string {
+	var parts []string
+	for _, k := range slices.Sorted(maps.Keys(args)) {
+		parts = append(parts, k+"="+fmt.Sprint(args[k]))
+	}
+	if len(parts) == 0 {
+		return lang + ":" + key
+	}
+	return lang + ":" + key + "{" + strings.Join(parts, ",") + "}"
+}
 
 func (testPrompts) ToolPrompt(name string) (string, modapi.ToolSchema) {
 	return "the " + name + " tool", modapi.ToolSchema(`{"type":"object"}`)

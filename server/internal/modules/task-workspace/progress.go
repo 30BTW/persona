@@ -62,7 +62,7 @@ func parseProgressAway(raw json.RawMessage) (float64, error) {
 }
 
 // progressAwaySetting is the setting as the core shows and changes it.
-func progressAwaySetting() modapi.Setting {
+func progressAwaySetting(prompts modapi.PromptPort) modapi.Setting {
 	return modapi.Setting{
 		Key: progressAwayKey,
 		Value: func(stored json.RawMessage) json.RawMessage {
@@ -78,12 +78,12 @@ func progressAwaySetting() modapi.Setting {
 			}
 			return json.RawMessage(strconv.FormatFloat(hours, 'f', -1, 64)), nil
 		},
-		Describe: func(value json.RawMessage) string {
+		Describe: func(value json.RawMessage, lang string) string {
 			hours := progressAwayHours(value)
 			if hours == 0 {
-				return "off: no summary when you come back"
+				return prompts.Translate(lang, "assistant-settings_tool.progress_away_off", nil)
 			}
-			return fmt.Sprintf("a summary when you come back after %s hours away", strconv.FormatFloat(hours, 'f', -1, 64))
+			return prompts.Translate(lang, "assistant-settings_tool.progress_away_on", map[string]any{"hours": strconv.FormatFloat(hours, 'f', -1, 64)})
 		},
 	}
 }
@@ -161,7 +161,7 @@ func progressRoute(p modapi.OwnerWordsProgressPort, target workspaceHTTPPort, lo
 // (CheckTarget), which the route runs first, as the workspace's other routes do; nil only in a host without the
 // workspace's to-dos.
 func registerProgress(h modapi.Host, words modapi.OwnerUtterancePort, target workspaceHTTPPort) error {
-	if err := h.AddSetting(progressAwaySetting()); err != nil {
+	if err := h.AddSetting(progressAwaySetting(h.Prompts())); err != nil {
 		return err
 	}
 	var p modapi.OwnerWordsProgressPort

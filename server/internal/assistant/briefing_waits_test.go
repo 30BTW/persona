@@ -432,7 +432,7 @@ func TestBriefingWaitsSettingUsesSupervisionDefaultsAndApprovalChange(t *testing
 	if err != nil || change == nil || change.apply == nil || change.cardText == nil {
 		t.Fatalf("set did not prepare an approval-backed change: %+v, %v", change, err)
 	}
-	if card := change.card(i18n.ZhHans); !strings.Contains(card, "25m") || !strings.Contains(card, "max_rows=7") {
+	if card := change.card(i18n.ZhHans); !strings.Contains(card, "停滞 25 分钟") || !strings.Contains(card, "每类最多 7 行") {
 		t.Fatalf("approval card omits before/after values: %s", card)
 	}
 	if _, err := change.apply(ctx); err != nil {

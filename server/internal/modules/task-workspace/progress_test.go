@@ -101,7 +101,7 @@ func TestTaskWorkspaceRunsTheProgressConversation(t *testing.T) {
 
 // The away setting takes 0 (off) or half an hour to a day, and null for its default.
 func TestProgressAwaySetting(t *testing.T) {
-	s := progressAwaySetting()
+	s := progressAwaySetting(testPrompts{})
 	for proposed, want := range map[string]string{"1.5": "1.5", "0": "0", "24": "24", "null": ""} {
 		got, err := s.Check(json.RawMessage(proposed))
 		if err != nil || string(got) != want {
@@ -116,8 +116,12 @@ func TestProgressAwaySetting(t *testing.T) {
 	if got := string(s.Value(nil)); got != "2" {
 		t.Errorf("value in force with nothing stored = %s", got)
 	}
-	if got := s.Describe(json.RawMessage("0")); !strings.Contains(got, "off") {
+	// The approval card's line is the catalog's, in the card's language (the words: assistant/settings).
+	if got := s.Describe(json.RawMessage("0"), "zh-Hans"); got != "zh-Hans:assistant-settings_tool.progress_away_off" {
 		t.Errorf("describe 0 = %q", got)
+	}
+	if got := s.Describe(json.RawMessage("1.5"), "ja"); got != "ja:assistant-settings_tool.progress_away_on{hours=1.5}" {
+		t.Errorf("describe 1.5 = %q", got)
 	}
 }
 

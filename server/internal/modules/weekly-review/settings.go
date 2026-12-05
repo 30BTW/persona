@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // settingKey is the module's persona_settings key; the core keeps what is stored under it (Settings.WeeklyReview).
@@ -164,27 +165,42 @@ func settingCheck(proposed json.RawMessage) (json.RawMessage, error) {
 	return storedSettings(v), nil
 }
 
-// settingDescribe is modapi.Setting.Describe: a value in force on one line, for the approval card.
-func settingDescribe(value json.RawMessage) string {
-	v := settingsOf(value)
-	on := "off"
-	if v.Enabled {
-		on = "on"
-	}
-	var sources []string
-	for _, src := range []struct {
-		name string
-		on   bool
-	}{
-		{"todos", v.Sources.Todos}, {"assistant", v.Sources.Assistant}, {"conversations", v.Sources.Conversations},
-		{"agents", v.Sources.Agents}, {"chats", v.Sources.Chats}, {"knowledge", v.Sources.Knowledge},
-	} {
-		if src.on {
-			sources = append(sources, src.name)
+// settingDescribe words the setting for the approval card in lang, through prompts (the host's catalog): on or off,
+// the weekday and time, the sources and the meeting's call.
+func settingDescribe(prompts modapi.PromptPort) func(json.RawMessage, string) string {
+	return func(value json.RawMessage, lang string) string {
+		say := func(key string) string { return prompts.Translate(lang, "assistant-settings_tool."+key, nil) }
+		v := settingsOf(value)
+		state := say("weekly_review_off")
+		if v.Enabled {
+			state = say("weekly_review_on")
 		}
+		weekdays := [...]string{"weekly_review_weekday_0", "weekly_review_weekday_1", "weekly_review_weekday_2",
+			"weekly_review_weekday_3", "weekly_review_weekday_4", "weekly_review_weekday_5", "weekly_review_weekday_6"}
+		var sources []string
+		for _, src := range []struct {
+			key string
+			on  bool
+		}{
+			{"weekly_review_source_todos", v.Sources.Todos}, {"weekly_review_source_assistant", v.Sources.Assistant},
+			{"weekly_review_source_conversations", v.Sources.Conversations}, {"weekly_review_source_agents", v.Sources.Agents},
+			{"weekly_review_source_chats", v.Sources.Chats}, {"weekly_review_source_knowledge", v.Sources.Knowledge},
+		} {
+			if src.on {
+				sources = append(sources, say(src.key))
+			}
+		}
+		if len(sources) == 0 {
+			sources = []string{say("weekly_review_source_none")}
+		}
+		call := string(v.Call)
+		switch v.Call {
+		case assistantwire.WeeklyReviewCallModeRing:
+			call = say("weekly_review_call_ring")
+		case assistantwire.WeeklyReviewCallModeNotify:
+			call = say("weekly_review_call_notify")
+		}
+		return prompts.Translate(lang, "assistant-settings_tool.weekly_review_line", map[string]any{
+			"state": state, "weekday": say(weekdays[v.Weekday%7]), "time": v.Time, "sources": strings.Join(sources, "+"), "call": call})
 	}
-	if len(sources) == 0 {
-		sources = []string{"none"}
-	}
-	return fmt.Sprintf("%s, %s %s, sources %s, meeting %s", on, time.Weekday(v.Weekday%7), v.Time, strings.Join(sources, "+"), v.Call)
 }

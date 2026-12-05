@@ -85,7 +85,7 @@ func (m Module) Register(h modapi.Host) error {
 			return err
 		}
 	}
-	if err := h.AddSetting(ownerWordsTriageSetting()); err != nil {
+	if err := h.AddSetting(ownerWordsTriageSetting(h.Prompts())); err != nil {
 		return err
 	}
 	// The module owns the loop. Each round reads the current opt-in (docs/assistant/owner-utterances.md "Triage").

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -65,7 +67,9 @@ func TestSettings(t *testing.T) {
 	if got := settingsOf(stored); !got.Enabled || got.Weekday != 1 || got.Time != "09:30" || got.Sources.Assistant {
 		t.Fatalf("stored %s read %+v", stored, got)
 	}
-	if got := settingDescribe(stored); got != "on, Monday 09:30, sources todos+agents, meeting ring" {
+	const k = "ja:assistant-settings_tool."
+	if got := settingDescribe(echoPrompts{})(stored, "ja"); got != k+"weekly_review_line{call="+k+"weekly_review_call_ring,sources="+
+		k+"weekly_review_source_todos+"+k+"weekly_review_source_agents,state="+k+"weekly_review_on,time=09:30,weekday="+k+"weekly_review_weekday_1}" {
 		t.Fatalf("describe %q", got)
 	}
 	// An older client sends the sources it knows: the others keep what is stored (or their default). A newer one's
@@ -678,4 +682,19 @@ func TestSettingsNullsWeekBoundsAndStoreWhitespace(t *testing.T) {
 	if wk, err := svc.records().scheduled(ctx); err != nil || wk != "" {
 		t.Fatalf("whitespace-padded null schedule = (%q, %v), want empty", wk, err)
 	}
+}
+
+// echoPrompts echoes what a setting's line asks the host's catalog for: the language, the key and the arguments in
+// key order (the words themselves: assistant/settings's TestModuleSettingCardLinesInTheOwnersLanguage).
+type echoPrompts struct{ modapi.PromptPort }
+
+func (echoPrompts) Translate(lang, key string, args map[string]any) string {
+	var parts []string
+	for _, k := range slices.Sorted(maps.Keys(args)) {
+		parts = append(parts, k+"="+fmt.Sprint(args[k]))
+	}
+	if len(parts) == 0 {
+		return lang + ":" + key
+	}
+	return lang + ":" + key + "{" + strings.Join(parts, ",") + "}"
 }

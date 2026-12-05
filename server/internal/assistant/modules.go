@@ -557,7 +557,7 @@ func (s *Service) moduleSettingSet(key, cardKey, applied string) func(ctx contex
 			},
 			proposalDigest: settingProposalDigest(key, "set", string(beforeRaw), string(afterRaw)),
 			cardText: func(l i18n.Lang) string {
-				return i18n.T(l, "assistant-settings_tool."+cardKey, i18n.Args{"before": m.Describe(before), "after": m.Describe(after)})
+				return settings.ModuleChangeText(l, cardKey, m, before, after)
 			}, apply: func(ctx context.Context) (string, error) {
 				if _, err := s.updateSettings(ctx, func(v *Settings) error { return moduleStore(v, key, next) }); err != nil {
 					return "", err

@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -98,9 +97,13 @@ func check(proposed json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(next)
 }
 
-func describe(v json.RawMessage) string {
-	w := waitsOf(v)
-	return fmt.Sprintf("stalled=%dm, silent=%dm, orphan=%dm, cards=%dm, max_rows=%d", w.StalledMinutes, w.SilentMinutes, w.OrphanMinutes, w.CardMinutes, w.MaxRows)
+// describe words the waits for the approval card in lang, through prompts (the host's catalog).
+func describe(prompts modapi.PromptPort) func(json.RawMessage, string) string {
+	return func(v json.RawMessage, lang string) string {
+		w := waitsOf(v)
+		return prompts.Translate(lang, "assistant-settings_tool.briefing_waits_line", map[string]any{"stalled": w.StalledMinutes,
+			"silent": w.SilentMinutes, "orphan": w.OrphanMinutes, "cards": w.CardMinutes, "rows": w.MaxRows})
+	}
 }
 
 func (w Waits) CardAfter() time.Duration   { return time.Duration(w.CardMinutes) * time.Minute }

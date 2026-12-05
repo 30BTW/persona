@@ -29,7 +29,7 @@ type rules struct{ modapi.WaitRules }
 
 func setting(key string) modapi.Setting {
 	return modapi.Setting{Key: key, Value: func(json.RawMessage) json.RawMessage { return nil },
-		Check: func(json.RawMessage) (json.RawMessage, error) { return nil, nil }, Describe: func(json.RawMessage) string { return "" }}
+		Check: func(json.RawMessage) (json.RawMessage, error) { return nil, nil }, Describe: func(json.RawMessage, string) string { return "" }}
 }
 
 func info(id string, settings ...string) modapi.Info {
