@@ -442,6 +442,7 @@ Pitfalls in the new multi-module Android App (`android/`, `docs/android/android.
 - Haze blurs content at about 0.78× resolution by default. Pages with many overlays (chat top bar, task bar, status row, input bar) doubled frame time on a phone. Setting `LocalHazePerformanceMode`
   to `Performance` (0.25×) produced no visible screenshot difference (`PersonaTheme`). The simulator GPU is emulated; glass takes over 100 ms per frame. Measure performance only on physical devices (`scripts/diag/android_scroll_perf.py`).
 - `am start -W` can exit successfully while reporting `Status: timeout` (#21885). Check the launch report before resetting frame counters or swiping, so frames from another screen do not enter the requested scenario's report.
+- A page-wait loop cannot bound a blocking `uiautomator dump` on its own (#23182). Pass the remaining wait time to the ADB subprocess so a stalled dump cannot outlive the wait or supply a late observation.
 - Several causes of Android page-switch flicker (isolated frame by frame 2026-11-01): ① Nav3 `NavDisplay` composes only the current tab; changing `key(selected)` rebuilds the whole page, flashing empty state, spinner,
   and "No messages yet" in sequence. Keep visited tabs composed but unplaced while hidden, and disable their back handling with `rememberNavigationEventDispatcherOwner(enabled = false)`.
   ② Measuring overlay height in `onSizeChanged` and writing it to state leaves no space on the first frame; the title jumps down from below the status bar. Measure in one pass with `SubcomposeLayout` (`PageFrame`).
