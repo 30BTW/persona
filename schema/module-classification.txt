@@ -186,6 +186,7 @@ go server/internal/assistant/todo/statestore core
 go server/internal/assistant/todo/topology core
 go server/internal/assistant/todo/timeline core
 go server/internal/assistant/todohandoff core
+go server/internal/assistant/turnchanges core
 go server/internal/assistant/webbundlereview core
 go server/internal/assistant/writerlease core
 go server/internal/assistantskills core

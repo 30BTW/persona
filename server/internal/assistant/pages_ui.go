@@ -664,10 +664,6 @@ func drawPagesIndexWith(kept, removed []db.AssistantPageRow, undo *db.AssistantP
 	return v
 }
 
-func keptPageRow(p db.AssistantPageRow, l i18n.Lang, loc *time.Location, now time.Time) wire.Component {
-	return keptPageRowWith(p, nil, l, loc, now)
-}
-
 func keptPageRowWith(p db.AssistantPageRow, readings []db.AssistantPageReadingRow, l i18n.Lang, loc *time.Location, now time.Time) wire.Component {
 	pin := wire.RowAction{Title: pageWord(l, "pin"), Icon: "star", Swipe: true, Action: wire.Action{ID: "persona.pin", Values: map[string]string{"page": p.ID}}}
 	if p.Pinned {

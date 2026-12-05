@@ -2436,6 +2436,8 @@ clients' fallbacks are in [counts.md](counts.md); the hub's part is its "The hub
 | PUT | `/api/v1/workspace-board/settings` | `{enabled}` → `{enabled,can_write}`; `full` only, missing `enabled` returns 400 |
 | GET | `/api/v1/navigation` | `{"start"?, "pages"?, "overview"?}`: the page the apps open on, the sidebar's arrangement (#9071) and Overview's extension cards (#9745) with its own sections (#10905), one per hub, so the owner's for all their devices; each is left out until something is stored, see "Navigation" |
 | PUT | `/api/v1/navigation` | `{start?, pages?, overview?}` → the record; `full` only; none of them, or one of another shape, returns 400 |
+| GET | `/api/v1/agents/turn-changes/settings` | `{shown,configured,can_write}`: whether a finished Agent reply ends with the Changed files card (#23287), one per hub, off until someone turns it on; see "Changed files after each reply" |
+| PUT | `/api/v1/agents/turn-changes/settings` | `{shown, only_if_unset?}` → `{shown,configured,can_write}`; `full` only, missing `shown` returns 400 |
 | GET | `/api/v1/settings/web-fonts` | The default manager's shared web font choices `{sans, mono}`. Each choice is `{preset, family?}` and starts at `{"preset":"default"}` |
 | PUT | `/api/v1/settings/web-fonts` | Full access only. Send one of `{sans: {preset, family?}}` or `{mono: {preset, family?}}` and receive both choices. Only `custom` accepts a family name |
 | GET | `/api/v1/settings/account-language` | Full access only. The explicit account-wide assistant/hub reply language: `{locale, configured}`. `configured:false` means `user_locale` has never been set, and `locale` is the effective `initial_locale`/`zh-Hans` fallback |
@@ -8354,6 +8356,26 @@ show that it owns no resources. A late prepare for that operation returns its re
 Uncertain storage is retained. A missing receipt from an older Node leaves cancellation unconfirmed.
 On Unix inherited subprocess locks allow reconciliation after Node death. On Windows an interrupted
 in-flight command remains unknown until its execution can be established; it is never blindly replayed.
+
+## Changed files after each reply
+
+Whether a finished Agent reply ends with a card of the files it changed (#23287; the web's switch since #21988): one
+switch per hub, which the default manager keeps (`server/internal/assistant/turnchanges`), so every device of the
+owner's follows it. It is off until someone turns it on. While it is off, clients neither draw the card nor count it
+(its height, its rows); the transcript is the same either way.
+
+- `GET /api/v1/agents/turn-changes/settings` answers `{"shown": bool, "configured": bool, "can_write": bool}`.
+  `configured` says whether anyone ever chose (the settings key `agents.turn_changes`, a JSON bool); `can_write` whether
+  this device may change it (`full`). No database, or a failed read, is 503, never a default presented as an answer.
+- `PUT /api/v1/agents/turn-changes/settings` with `{"shown": bool}` saves it and answers like `GET`; `full` only (403),
+  a body without a boolean `shown` is 400, a failed write 503. With `"only_if_unset": true` it saves only when nobody
+  chose yet and answers what is kept now, another device's choice included: how a browser carries over the choice it
+  kept before (`persona.turnChanges`, then forgotten).
+- Nothing is pushed: like the Agents display settings, clients read it again on each connection (hello), when the
+  default manager becomes known or moves, when Settings opens and, on the web, when the page comes back to the front.
+- Rolling upgrades: a hub or default manager from before the switch answers 404. Clients then keep the card off, show
+  the switch off and unavailable with a note to update the hub, and never show a change as saved; the web keeps its old
+  local choice until a hub that has the switch takes it.
 
 ## Agents display settings
 
