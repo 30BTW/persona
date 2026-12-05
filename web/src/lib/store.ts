@@ -916,13 +916,18 @@ export function connect() {
   socketToken = getToken();
   const sockOwner = credentialOwner();
   if (probeAbort && probeOwner !== sockOwner) cancelLinkProbe();
+  let refreshOnHello = refresh;
   if (cold && socketToken) {
     // Give a fast hello the only read. If it takes longer, show the REST snapshots while waiting for the socket.
     // The normal hello refresh still covers changes between these snapshots and the start of the event stream.
     sidebarTimer = setTimeout(() => {
       if (sockOwner !== credentialOwner()) return;
-      void refreshAssistant({ coalesce: true }).catch(() => {});
-      void refreshTodos({ coalesce: true });
+      const current = () => ws === sock && sockOwner === credentialOwner();
+      // Wait for each startup read independently. To-dos can then use the saved ETag.
+      // An ETag on /assistant could make that read a 304 too.
+      const readAssistant = afterStartupRead(refreshAssistant({ coalesce: true }), refreshAssistant, current);
+      const readTodos = afterStartupRead(refreshTodos({ coalesce: true }), refreshTodos, current);
+      refreshOnHello = () => current() ? refreshState(readAssistant, readTodos) : refresh();
     }, 250);
   }
   directionTreeAwaitsHello(true); // its hello reads the direction tree: the screens wait for that read
@@ -952,13 +957,15 @@ export function connect() {
       if (appSocketReady()) privateStreamListeners.forEach((listener) => listener(ev.data));
       return; // Private trees never enter the global replay cursor or store.
     }
+    const refreshAfterHello = refreshOnHello;
     if (msg.type === "hello") {
+      refreshOnHello = refresh;
       authenticatedSocket = sock;
       cancelLinkProbe();
     }
     pushing = true;
     try {
-      onMessage(msg);
+      onMessage(msg, refreshAfterHello);
       if (msg.type === "hello") socketChanged(true);
     } finally {
       pushing = false;
@@ -1175,7 +1182,7 @@ export function syncCountsRoster(roster: { managers: readonly { id: string; onli
   }
 }
 
-function onMessage(msg: Record<string, unknown>) {
+function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<void>) {
   cursor = msg.type === "hello" ? afterHello(cursor, msg) : afterEvent(cursor, msg);
   switch (msg.type) {
     case "hello": {
@@ -1237,7 +1244,7 @@ function onMessage(msg: Record<string, unknown>) {
       if (!isResumed(msg)) {
         invalidateInFlightGets();
         void followDirections(); // the direction tree again: a `directions` may have been missed while away
-        void refresh();
+        void refreshOnHello();
         refreshAgentSessionsOnHello();
         if (!state.readOnlySession) void refreshAgentPrefs();
       }
@@ -1971,7 +1978,23 @@ function sessionsChanged(mid: string) {
   sessionsPushed.set(mid, ++sessionsRev);
 }
 
-export async function refresh() {
+function afterStartupRead(startup: Promise<unknown>, read: () => Promise<unknown>, current: () => boolean) {
+  let pending = true;
+  const settled = startup.catch(() => {}).then(() => { pending = false; });
+  return async () => {
+    if (pending) {
+      await settled;
+      if (!current()) return;
+    }
+    await read();
+  };
+}
+
+export function refresh() {
+  return refreshState();
+}
+
+async function refreshState(readAssistant: () => Promise<unknown> = refreshAssistant, readTodos: () => Promise<void> = refreshTodos) {
   void refreshAgentsDisplay();
   const gen = ++refreshes.asked;
   const machinesAt = machinesRev;
@@ -1982,9 +2005,9 @@ export async function refresh() {
   const pinsAt = pinsSaves.out ? -1 : pinsSaves.rev;
   // The main conversation must not wait for the slowest sidebar request. refreshAssistant also guards
   // against an earlier login or manager's answer and invalidates a superseded cached main conversation.
-  const assistantDone = refreshAssistant().catch(() => {});
+  const assistantDone = readAssistant().catch(() => {});
   // By to-do (the default, #2812) can use the to-dos as soon as they answer.
-  const todosDone = refreshTodos();
+  const todosDone = readTodos();
   const [sessions, interactions, machines, mutes, pins] = await Promise.allSettled([
     state.features.includes(SESSIONS_LIST_FEATURE)
       ? runtimeSessions.load().then(() => null)
