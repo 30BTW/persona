@@ -119,6 +119,7 @@ func scanUndeclaredWebAssets(ctx context.Context, m *Manifest, root string, shel
 		}
 		backend = m.Runtime.Source.Bundle
 	}
+	program := runsPackagedProcess(m)
 	var probe [webProbeBytes]byte
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -155,19 +156,35 @@ func scanUndeclaredWebAssets(ctx context.Context, m *Manifest, root string, shel
 			return nil
 		}
 		byName := webKindByName(rel)
+		scripts := program && !underFoldedPath(rel, "web")
 		switch byName {
-		case webHTML, webJS, webWASM:
+		case webHTML, webWASM:
 			return webPackageError("undeclared_asset", rel)
+		case webJS:
+			if !scripts {
+				return webPackageError("undeclared_asset", rel)
+			}
 		}
 		if !d.Type().IsRegular() {
 			// Regular targets are scanned at their physical path.
 			return nil
 		}
-		return scanUnlistedWebFile(root, rel, byName, probe[:])
+		return scanUnlistedWebFile(root, rel, byName, scripts, probe[:])
 	})
 }
 
-func scanUnlistedWebFile(root, name string, byName int, probe []byte) error {
+// runsPackagedProcess says whether the package carries a process program: the default process runtime on the hub or
+// a node program on computers. Such a program already runs arbitrary code with the consent given at install, so
+// JavaScript outside the web/ namespace is its code, not a Web asset. A browser can only reach that code through an
+// HTML or SVG document, and those stay refused outside declared pages. Static-only and Deno packages run no package
+// script besides the verified Deno bundle, so every other script in them stays refused.
+func runsPackagedProcess(m *Manifest) bool {
+	return (m.Runtime != nil && !m.Runtime.IsDeno()) || m.NodeProgram() != nil
+}
+
+// scanUnlistedWebFile sniffs a file outside declared pages. scripts allows content recognized as JavaScript; HTML,
+// WebAssembly and scripted SVG are refused either way.
+func scanUnlistedWebFile(root, name string, byName int, scripts bool, probe []byte) error {
 	file, err := openUnlinkedPackageFile(root, name)
 	if err != nil {
 		return err
@@ -193,7 +210,11 @@ func scanUnlistedWebFile(root, name string, byName int, probe []byte) error {
 		}
 	}
 	switch kind {
-	case webHTML, webJS, webWASM:
+	case webJS:
+		if !scripts {
+			return webPackageError("undeclared_asset", name)
+		}
+	case webHTML, webWASM:
 		return webPackageError("undeclared_asset", name)
 	case webSVG:
 		byName = webSVG

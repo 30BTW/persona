@@ -644,3 +644,105 @@ func TestWebBundlePackageScanHonorsIndependentContributions(t *testing.T) {
 	_, err = verifyWebPackage(t.Context(), m, root, "linux-amd64")
 	requireWebError(t, err, "undeclared_asset", "backend/extra.mjs")
 }
+
+// processProgramScripts are the code of a package's own process program: ES modules, CommonJS, a dependency and an
+// extensionless script started through a node shebang.
+var processProgramScripts = map[string]string{
+	"src/main.mjs":                       "import { run } from \"./cap/actions.mjs\";\nrun();\n",
+	"src/cap/actions.mjs":                "export function run() {\n  return 1;\n}\n",
+	"lib/helper.cjs":                     "\"use strict\";\nmodule.exports = {};\n",
+	"node_modules/example-dep/index.js":  "const value = 1;\nmodule.exports = value;\n",
+	"node_modules/example-dep/README.md": "# Example dependency\n",
+	"bin/tool":                           "#!/usr/bin/env node\nconsole.log(\"example\");\n",
+}
+
+func processProgramPackage(t *testing.T, version string) string {
+	t.Helper()
+	pkg := t.TempDir()
+	writePackage(t, pkg, func(m map[string]any) { m["version"] = version })
+	for name, body := range processProgramScripts {
+		writeWebTestFile(t, pkg, name, body)
+	}
+	return pkg
+}
+
+func TestWebBundlePackageScanAllowsProcessProgramScripts(t *testing.T) {
+	ctx := t.Context()
+	reg, _, _ := newTestRegistry(t)
+	ext, _ := installWebFixture(t, reg, processProgramPackage(t, "1.2.0"))
+	if err := reg.SetEnabled(ctx, ext.Record.ID, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetEnabled(ctx, ext.Record.ID, true, "test"); err != nil {
+		t.Fatalf("enabling a process package with its own scripts: %v", err)
+	}
+	next := processProgramPackage(t, "1.3.0")
+	writeWebTestFile(t, next, "src/cap/extra.mjs", "export const extra = true;\n")
+	pv, err := reg.Preview(ctx, next, ext.Record.ID)
+	if err != nil {
+		t.Fatalf("previewing an upgrade of a process package with its own scripts: %v", err)
+	}
+	if _, err := reg.Upgrade(ctx, ext.Record.ID, pv.ID, "", "test"); err != nil {
+		t.Fatalf("upgrading a process package with its own scripts: %v", err)
+	}
+	if _, err := reg.Rollback(ctx, ext.Record.ID, "test"); err != nil {
+		t.Fatalf("rolling back a process package with its own scripts: %v", err)
+	}
+
+	// A process backend beside a packaged page keeps both: the page is sealed and the program's scripts pass.
+	mixed := webPackageFixture(t, "1.0.0", "privileged", map[string]string{"index.html": "<main>Example</main>"})
+	writeWebTestFile(t, mixed, "src/main.mjs", processProgramScripts["src/main.mjs"])
+	writeWebTestFile(t, mixed, "src/cap/actions.mjs", processProgramScripts["src/cap/actions.mjs"])
+	other, _, _ := newTestRegistry(t)
+	page, _ := installWebFixture(t, other, mixed)
+	if page.WebBundleSnapshot("page") == nil {
+		t.Fatal("the packaged page was not sealed beside the process program")
+	}
+}
+
+func TestWebBundleProcessPackageStillRefusesWebAssets(t *testing.T) {
+	const wasm = "\x00asm\x01\x00\x00\x00"
+	for _, tc := range []struct{ name, body, key, path string }{
+		{"web/app.js", "console.log('example');", "undeclared_asset", "web/app.js"},
+		{"Web/tools/app.mjs", "export const example = 1;", "undeclared_asset", "Web/tools/app.mjs"},
+		{"web/static/extra/app.js", "console.log('example');", "unlisted_file", "web/static/extra"},
+		{"web/privileged/extra/app.mjs", "export const example = 1;", "unlisted_file", "web/privileged/extra"},
+		{"src/page.html", "<main>Example</main>", "undeclared_asset", "src/page.html"},
+		{"src/page.HTM", "", "undeclared_asset", "src/page.HTM"},
+		{"src/module.wasm", "", "undeclared_asset", "src/module.wasm"},
+		{"src/module.data", wasm, "undeclared_asset", "src/module.data"},
+		{"src/disguised.js", "<!DOCTYPE html><main>Example</main>", "undeclared_asset", "src/disguised.js"},
+		{"src/disguised.mjs", "\x00asm\x01\x00\x00\x00", "undeclared_asset", "src/disguised.mjs"},
+		{"src/vector.mjs", `<svg><script>void 0</script></svg>`, "undeclared_asset", "src/vector.mjs"},
+		{"assets/scripted.svg", `<svg onload="void 0"/>`, "undeclared_asset", "assets/scripted.svg"},
+		{"assets/page.data", "\ufeff<!DOCTYPE html><main>Example</main>", "undeclared_asset", "assets/page.data"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg, _, _ := newTestRegistry(t)
+			pkg := processProgramPackage(t, "1.2.0")
+			writeWebTestFile(t, pkg, tc.name, tc.body)
+			_, err := reg.Preview(t.Context(), pkg, "")
+			requireWebError(t, err, tc.key, tc.path)
+		})
+	}
+}
+
+func TestWebBundleNodeProgramScripts(t *testing.T) {
+	m := &Manifest{Node: &NodeRuntime{Command: Command{ByPlatform: map[string]string{"linux-amd64": "node/run.mjs"}}, Machines: "computers"}}
+	root := t.TempDir()
+	writeWebTestFile(t, root, "node/run.mjs", "import \"./lib/util.js\";\n")
+	writeWebTestFile(t, root, "node/lib/util.js", "export const example = 1;\n")
+	if _, err := verifyWebPackage(t.Context(), m, root, "linux-amd64"); err != nil {
+		t.Fatalf("the node program's scripts were treated as Web assets: %v", err)
+	}
+	writeWebTestFile(t, root, "node/page.html", "<main>Example</main>")
+	_, err := verifyWebPackage(t.Context(), m, root, "linux-amd64")
+	requireWebError(t, err, "undeclared_asset", "node/page.html")
+
+	// A built-in node program has no package, so it carries no scripts either.
+	builtin := &Manifest{Node: &NodeRuntime{Command: Command{Path: NodeBuiltin}}}
+	scripts := t.TempDir()
+	writeWebTestFile(t, scripts, "node/run.mjs", "export const example = 1;\n")
+	_, err = verifyWebPackage(t.Context(), builtin, scripts, "linux-amd64")
+	requireWebError(t, err, "undeclared_asset", "node/run.mjs")
+}
