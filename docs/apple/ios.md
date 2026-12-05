@@ -3164,7 +3164,8 @@ announcement or per-message avatar.
 - The accent `@source` label appears only on the first adjacent row of the same source identity (kind + conversation
   id, or title when no id exists). A reply, genuine user input, work row or date separator starts a new run. Grouping
   is prepared after final row ordering rather than in lazy-row lifecycle callbacks.
-- Long content starts at three lines with Expand / Collapse; short messages have no extra control. The source side
+- Long content starts at three lines with the shared fold's Show Full Text / Show Less (`DisclosureButton`, #23900); short
+  messages have no extra control. The source side
   uses design-system surface/type/color tokens in both appearances. These attribution corrections apply with the
   optional new conversation layout on or off. Genuine user bubbles are unchanged.
 - Source rows are excluded from the genuine-input edge navigator and pending-message text matching. `ChatCache` v12

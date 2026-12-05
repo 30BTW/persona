@@ -1411,6 +1411,9 @@ struct ContextGroup: View {
     var refs: [ContextRef]
     /// The message's id: the row stays put in the chat when it opens or closes (`ChatPin`).
     var key: String
+    /// The side it sits on: under a user's bubble the trailing one; in a left-aligned block (a relayed message) the
+    /// leading one, where the row stays as it opens (#23900).
+    var alignment: HorizontalAlignment = .trailing
     @Environment(\.chatPin) private var pin
     @State private var open = ContextGroup.shownOpen
     @State private var unfold = Unfolding()
@@ -1426,7 +1429,7 @@ struct ContextGroup: View {
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+        VStack(alignment: alignment, spacing: Theme.Space.xs) {
             Button {
                 Haptics.tap()
                 toggleInPlace(pin, pinKey, animation: Theme.Motion.state, unfold: $unfold, closing: open) { open.toggle() }
@@ -1434,7 +1437,7 @@ struct ContextGroup: View {
                 HStack(spacing: Theme.Space.sm) {
                     ThemedIcon(refs.count == 1 ? refs[0].icon : Theme.Icon.contexts).font(Theme.Font.label)
                     Text(ContextRef.summary(refs)).font(Theme.Font.labelMedium).lineLimit(1).truncationMode(.middle)
-                    ThemedIcon(open ? Theme.Icon.collapse : Theme.Icon.expand).font(Theme.Font.label)
+                    DisclosureChevron(open: open).font(Theme.Font.label)
                 }
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, Theme.Space.m)
@@ -1462,7 +1465,7 @@ struct ContextGroup: View {
                 .unfolding(unfold)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
         .chatPinned(pinKey)
     }
 }
@@ -1487,8 +1490,7 @@ private struct ContextRow: View {
                     Text(ref.label).font(Theme.Font.secondary).foregroundStyle(Color.primary).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: Theme.Space.s)
                     if ref.text.isEmpty { Text("Empty").font(Theme.Font.label).foregroundStyle(.tertiary).lineLimit(1) }
-                    ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.label).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
+                    DisclosureChevron(open: open).font(Theme.Font.label).foregroundStyle(.tertiary)
                 }
                 .padding(.horizontal, Theme.Space.m)
                 .padding(.vertical, Theme.Space.s)

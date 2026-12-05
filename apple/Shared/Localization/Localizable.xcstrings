@@ -74856,6 +74856,29 @@
         }
       }
     },
+    "Details [Disclosure]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "詳細"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "详情"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Details [Assistant Top Bar 1932da]": {
       "localizations": {
         "en": {
@@ -95063,6 +95086,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐藏"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Hide [Disclosure]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閉じる"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起"
           }
         }
       },
@@ -144884,6 +144930,29 @@
       },
       "extractionState": "manual"
     },
+    "Original [Disclosure]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原文"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原文"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Original Meeting Notes [Imported Meeting]": {
       "localizations": {
         "en": {
@@ -179921,6 +179990,29 @@
       },
       "extractionState": "manual"
     },
+    "Show All %lld [Disclosure]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて表示（%lld 件）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示全部 %lld 条"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Show All %lld Decisions": {
       "extractionState": "manual",
       "localizations": {
@@ -180520,6 +180612,29 @@
         }
       }
     },
+    "Show Full Text [Disclosure]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Full Text"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全文を表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开全文"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Show Hidden Files": {
       "localizations": {
         "en": {
@@ -180565,6 +180680,29 @@
           }
         }
       }
+    },
+    "Show Less [Disclosure]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Less"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閉じる"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Show Less [Bubble Fold]": {
       "localizations": {
