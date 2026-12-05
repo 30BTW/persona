@@ -488,7 +488,9 @@ export function buildOpenStatusSections({
 }
 
 /**
- * Groups completed tasks by direction for the bottom Completed fold's optional direction filter chips.
+ * Groups completed task counts and local fallback entries by direction for the bottom Completed fold's
+ * compact direction selector. Always includes directions with server-reported completed counts (including
+ * folded completed subtasks) so selecting any direction works both with and without search active.
  */
 export function buildDoneDirectionBuckets({
   board,
@@ -505,23 +507,21 @@ export function buildDoneDirectionBuckets({
 }): WorkspaceDoneDirectionBucket[] {
   const byDir = new Map<string, WorkspaceDoneDirectionBucket>();
 
-  if (!normalizedQuery) {
-    for (const dg of board?.direction_groups ?? []) {
-      if (dg.counts.done <= 0) continue;
-      const rawId = dg.direction_id?.trim() ?? "";
-      const id = rawId || UNCATEGORIZED_DIRECTION_KEY;
-      const existing = byDir.get(id);
-      if (existing) {
-        existing.count += dg.counts.done;
-      } else {
-        byDir.set(id, {
-          id,
-          label: rawId ? (dg.label?.trim() || directionLabelById.get(rawId) || rawId) : uncategorizedLabel,
-          uncategorized: !rawId,
-          count: dg.counts.done,
-          tasks: [],
-        });
-      }
+  for (const dg of board?.direction_groups ?? []) {
+    if (dg.counts.done <= 0) continue;
+    const rawId = dg.direction_id?.trim() ?? "";
+    const id = rawId || UNCATEGORIZED_DIRECTION_KEY;
+    const existing = byDir.get(id);
+    if (existing) {
+      existing.count += dg.counts.done;
+    } else {
+      byDir.set(id, {
+        id,
+        label: rawId ? (dg.label?.trim() || directionLabelById.get(rawId) || rawId) : uncategorizedLabel,
+        uncategorized: !rawId,
+        count: dg.counts.done,
+        tasks: [],
+      });
     }
   }
 
@@ -530,7 +530,7 @@ export function buildDoneDirectionBuckets({
     const existing = byDir.get(id);
     if (existing) {
       existing.tasks.push(task);
-      if (normalizedQuery || existing.tasks.length > existing.count) {
+      if (!normalizedQuery && existing.tasks.length > existing.count) {
         existing.count = existing.tasks.length;
       }
     } else {

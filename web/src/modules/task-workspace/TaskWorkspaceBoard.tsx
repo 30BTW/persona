@@ -36,6 +36,7 @@ import {
   parseStaleHours,
   scopeBoardToDirection,
   type WorkspaceDirectionItem,
+  type WorkspaceHistoryItem,
   type WorkspaceRepositoryItem,
   type WorkspaceWriteConflict,
 } from "./api";
@@ -44,6 +45,7 @@ import { TasksViewSwitcher } from "../../views/tasks/TasksViewSwitcher";
 import { TaskWorkspaceCanvas, type WorkspaceCanvasTab } from "./TaskWorkspaceCanvas";
 import type { WorkspaceTaskOption } from "./TaskWorkspaceGovernance";
 import { useTaskTitleHydration } from "./useTaskTitleHydration";
+import { useWorkspaceHistoryFeed, type WorkspaceHistoryFeed } from "./useWorkspaceHistory";
 import {
   usePublishWorkspaceScope,
   WorkspaceScopeContext,
@@ -57,6 +59,7 @@ import {
   CLOSED_BUCKETS,
   findAncestorTaskIds,
   matchesTaskSearch,
+  UNCATEGORIZED_DIRECTION_KEY,
   type WorkspaceGrouping,
   type WorkspaceSidebarTask,
   type WorkspaceTreeNode,
@@ -65,7 +68,24 @@ import {
 type BucketTone = "attention" | "ai" | "green" | "orange" | "muted";
 
 const MAX_COLD_HYDRATE = 12;
+const HISTORY_SEARCH_DEBOUNCE_MS = 200;
 const GROUPING_STORAGE_KEY = "persona.task-workspace.grouping";
+
+function sidebarTaskToHistoryItem(
+  task: WorkspaceSidebarTask,
+  phase: "done" | "cancelled",
+): WorkspaceHistoryItem {
+  return {
+    id: task.id,
+    title: task.title,
+    phase,
+    updated_at: task.updatedAt ?? "",
+    direction_id: task.direction?.id ?? "",
+    direction_label: task.direction?.label ?? "",
+    part_of: task.entry.part_of ?? "",
+    parent_title: task.entry.parent_title ?? "",
+  };
+}
 
 function readGroupingPref(): WorkspaceGrouping {
   try {
@@ -208,6 +228,7 @@ export function TaskWorkspaceBoard({
   // Left-rail navigation, grouping & lightweight filters
   const [grouping, setGrouping] = useState<WorkspaceGrouping>(readGroupingPref);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedHistoryQuery, setDebouncedHistoryQuery] = useState("");
   const [activeDirectionId, setActiveDirectionId] = useState("");
   const [repositoryFilters, setRepositoryFilters] = useState<string[]>([]);
   const [repoSearchQuery, setRepoSearchQuery] = useState("");
@@ -244,6 +265,7 @@ export function TaskWorkspaceBoard({
   const railAnimTimerRef = useRef<number | null>(null);
   const splitPaneId = useId();
   const groupingMenu = useMenu();
+  const doneDirectionMenu = useMenu();
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const activeServerFilterCount = repositoryFilters.length + (staleOnly ? 1 : 0);
@@ -262,6 +284,7 @@ export function TaskWorkspaceBoard({
     setBoardError(null);
     setLoading(!snap?.board);
     setSearchQuery("");
+    setDebouncedHistoryQuery("");
     setActiveDirectionId("");
     setRepositoryFilters((prev) => (prev.length ? [] : prev));
     setRepoSearchQuery("");
@@ -270,6 +293,7 @@ export function TaskWorkspaceBoard({
     setDoneOpen(false);
     setCancelledOpen(false);
     setDoneDirectionFilter(null);
+    doneDirectionMenu.close();
     setCanvasTab("overview");
     setNarrowCanvasOpen(false);
     setRailCollapsed(false);
@@ -290,6 +314,19 @@ export function TaskWorkspaceBoard({
   useEffect(() => {
     if (!filterOpen) setRepoSearchQuery("");
   }, [filterOpen]);
+
+  // Debounce top search input before querying `/modules/task-workspace/history` (instant reset when cleared).
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedHistoryQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedHistoryQuery(trimmed);
+    }, HISTORY_SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   // Close narrow workspace canvas and restore desktop left rail whenever a specific task is opened.
   useEffect(() => {
@@ -435,27 +472,6 @@ export function TaskWorkspaceBoard({
     return map;
   }, [tasks]);
 
-  const visibleHydrateIds = useMemo(() => {
-    if (!board) return [];
-    const ids: string[] = [];
-    for (const group of board.status_groups) {
-      if (group.key === "done" && !doneOpen) continue;
-      if (group.key === "cancelled" && !cancelledOpen) continue;
-      for (const entry of group.entries) {
-        ids.push(entry.todo_id);
-      }
-    }
-    return ids;
-  }, [board, doneOpen, cancelledOpen]);
-
-  const { hydratedById: hydratedTitles, resolveTaskTitle } = useTaskTitleHydration({
-    taskIds: visibleHydrateIds,
-    manager,
-    owner,
-    knownTasks: taskById,
-    maxBatch: MAX_COLD_HYDRATE,
-  });
-
   const directionLabelById = useMemo(() => {
     const map = new Map<string, string>();
     for (const d of directions) {
@@ -480,6 +496,74 @@ export function TaskWorkspaceBoard({
     }
     return map;
   }, [board, directionLabelById]);
+
+  const historyRefreshKey = refreshTick + localRefresh;
+
+  const doneFeed = useWorkspaceHistoryFeed({
+    enabled: doneOpen,
+    status: "done",
+    direction: doneDirectionFilter ?? undefined,
+    repositories: repositoryFilters,
+    q: debouncedHistoryQuery,
+    manager,
+    owner,
+    refreshKey: historyRefreshKey,
+  });
+
+  const cancelledFeed = useWorkspaceHistoryFeed({
+    enabled: cancelledOpen,
+    status: "cancelled",
+    repositories: repositoryFilters,
+    q: debouncedHistoryQuery,
+    manager,
+    owner,
+    refreshKey: historyRefreshKey,
+  });
+
+  const visibleHydrateIds = useMemo(() => {
+    if (!board) return [];
+    const ids: string[] = [];
+    for (const group of board.status_groups) {
+      if (CLOSED_BUCKETS.has(group.key)) {
+        // New hubs return full titles/metadata via `/modules/task-workspace/history` (zero N+1 detail fetches).
+        // Only hydrate visible closed entries when an older hub returns 404 and the fold is expanded.
+        if (group.key === "done" && doneOpen && doneFeed.fallback404) {
+          for (const entry of group.entries) {
+            if (doneDirectionFilter) {
+              const entryDirId = directionByTask.get(entry.todo_id)?.id?.trim() || UNCATEGORIZED_DIRECTION_KEY;
+              if (entryDirId !== doneDirectionFilter) continue;
+            }
+            ids.push(entry.todo_id);
+          }
+        } else if (group.key === "cancelled" && cancelledOpen && cancelledFeed.fallback404) {
+          for (const entry of group.entries) {
+            ids.push(entry.todo_id);
+          }
+        }
+        continue;
+      }
+      for (const entry of group.entries) {
+        ids.push(entry.todo_id);
+      }
+    }
+    return ids;
+  }, [
+    board,
+    doneOpen,
+    doneFeed.fallback404,
+    doneDirectionFilter,
+    cancelledOpen,
+    cancelledFeed.fallback404,
+    directionByTask,
+  ]);
+
+  const { hydratedById: hydratedTitles, resolveTaskTitle } = useTaskTitleHydration({
+    taskIds: visibleHydrateIds,
+    manager,
+    owner,
+    knownTasks: taskById,
+    maxBatch: MAX_COLD_HYDRATE,
+  });
 
   const reposByTask = useMemo(() => {
     const map = new Map<string, { id: string; label: string }[]>();
@@ -612,12 +696,53 @@ export function TaskWorkspaceBoard({
     [board, filteredDoneTasks, directionLabelById, uncategorizedLabel, normalizedQuery],
   );
 
-  const totalDoneCount = normalizedQuery
-    ? filteredDoneTasks.length
-    : Math.max(board?.counts.done ?? 0, filteredDoneTasks.length);
-  const totalCancelledCount = normalizedQuery
-    ? filteredCancelledTasks.length
-    : Math.max(board?.counts.cancelled ?? 0, filteredCancelledTasks.length);
+  const boardDoneTotal = Math.max(board?.counts.done ?? 0, doneTasks.length);
+  const boardCancelledTotal = Math.max(board?.counts.cancelled ?? 0, cancelledTasks.length);
+
+  const activeDoneBucket = doneDirectionFilter
+    ? doneDirectionBuckets.find((b) => b.id === doneDirectionFilter) ?? null
+    : null;
+
+  const doneFallbackItems = useMemo<WorkspaceHistoryItem[]>(() => {
+    if (!doneFeed.fallback404) return [];
+    const source = activeDoneBucket
+      ? activeDoneBucket.tasks
+      : doneDirectionFilter
+        ? []
+        : filteredDoneTasks;
+    return source.map((task) => sidebarTaskToHistoryItem(task, "done"));
+  }, [doneFeed.fallback404, activeDoneBucket, doneDirectionFilter, filteredDoneTasks]);
+
+  const cancelledFallbackItems = useMemo<WorkspaceHistoryItem[]>(() => {
+    if (!cancelledFeed.fallback404) return [];
+    return filteredCancelledTasks.map((task) => sidebarTaskToHistoryItem(task, "cancelled"));
+  }, [cancelledFeed.fallback404, filteredCancelledTasks]);
+
+  const doneDisplayItems = doneFeed.fallback404 ? doneFallbackItems : doneFeed.items;
+  const cancelledDisplayItems = cancelledFeed.fallback404 ? cancelledFallbackItems : cancelledFeed.items;
+
+  const showDoneFold = boardDoneTotal > 0 || doneOpen;
+  const showCancelledFold = boardCancelledTotal > 0 || cancelledOpen;
+
+  const totalDoneCount = doneOpen
+    ? doneFeed.fallback404
+      ? normalizedQuery
+        ? filteredDoneTasks.length
+        : boardDoneTotal
+      : doneFeed.totalCount !== null && (Boolean(normalizedQuery) || doneDirectionFilter === null)
+        ? doneFeed.totalCount
+        : boardDoneTotal
+    : boardDoneTotal;
+
+  const totalCancelledCount = cancelledOpen
+    ? cancelledFeed.fallback404
+      ? normalizedQuery
+        ? filteredCancelledTasks.length
+        : boardCancelledTotal
+      : cancelledFeed.totalCount !== null
+        ? cancelledFeed.totalCount
+        : boardCancelledTotal
+    : boardCancelledTotal;
 
   // Ancestor task IDs of the currently selected task so selected subtasks are never hidden in a collapsed parent.
   const selectedAncestorIds = useMemo(() => {
@@ -777,6 +902,95 @@ export function TaskWorkspaceBoard({
       doneFoldRef.current?.scrollIntoView?.({ behavior: scrollBehavior(), block: "nearest" });
     });
   }, []);
+
+  const selectedDoneDirectionLabel = useMemo(() => {
+    if (!doneDirectionFilter) return t("task-workspace.done_filter_all_directions");
+    if (activeDoneBucket) return activeDoneBucket.label;
+    if (doneDirectionFilter === UNCATEGORIZED_DIRECTION_KEY) return uncategorizedLabel;
+    return directionLabelById.get(doneDirectionFilter) ?? doneDirectionFilter;
+  }, [doneDirectionFilter, activeDoneBucket, uncategorizedLabel, directionLabelById]);
+
+  const selectedDoneDirectionUncategorized =
+    doneDirectionFilter === UNCATEGORIZED_DIRECTION_KEY || Boolean(activeDoneBucket?.uncategorized);
+
+  const selectedDoneDirectionCount = useMemo<number | null>(() => {
+    if (doneFeed.fallback404) return doneFallbackItems.length;
+    if (normalizedQuery) {
+      return !doneFeed.loading && doneFeed.totalCount !== null ? doneFeed.totalCount : null;
+    }
+    if (doneFeed.totalCount !== null) return doneFeed.totalCount;
+    if (!doneDirectionFilter) return boardDoneTotal;
+    return activeDoneBucket?.count ?? null;
+  }, [
+    doneFeed.fallback404,
+    doneFeed.loading,
+    doneFeed.totalCount,
+    doneFallbackItems.length,
+    normalizedQuery,
+    doneDirectionFilter,
+    boardDoneTotal,
+    activeDoneBucket,
+  ]);
+
+  const doneDirectionMenuItems = useMemo<MenuItem[]>(() => {
+    const items: MenuItem[] = [
+      {
+        key: "tw-done-dir-heading",
+        label: t("task-workspace.done_direction_filter_label"),
+        heading: true,
+        onSelect: () => {},
+      },
+      {
+        key: "tw-done-dir-all",
+        label: t("task-workspace.done_filter_all_directions"),
+        icon: "target",
+        hint: normalizedQuery ? undefined : String(boardDoneTotal),
+        checked: doneDirectionFilter === null,
+        radio: true,
+        onSelect: () => setDoneDirectionFilter(null),
+      },
+    ];
+
+    const seenBucketIds = new Set<string>();
+    doneDirectionBuckets.forEach((bucket, index) => {
+      seenBucketIds.add(bucket.id);
+      items.push({
+        key: `tw-done-dir-${bucket.id}`,
+        label: bucket.label,
+        tip: bucket.label,
+        icon: bucket.uncategorized ? "inbox" : "target",
+        hint: normalizedQuery ? undefined : String(bucket.count),
+        checked: doneDirectionFilter === bucket.id,
+        radio: true,
+        divider: index === 0,
+        onSelect: () => setDoneDirectionFilter(bucket.id),
+      });
+    });
+
+    if (doneDirectionFilter && !seenBucketIds.has(doneDirectionFilter)) {
+      items.push({
+        key: `tw-done-dir-${doneDirectionFilter}`,
+        label: selectedDoneDirectionLabel,
+        tip: selectedDoneDirectionLabel,
+        icon: selectedDoneDirectionUncategorized ? "inbox" : "target",
+        hint: !normalizedQuery && doneFeed.totalCount !== null ? String(doneFeed.totalCount) : undefined,
+        checked: true,
+        radio: true,
+        divider: doneDirectionBuckets.length === 0,
+        onSelect: () => setDoneDirectionFilter(doneDirectionFilter),
+      });
+    }
+
+    return items;
+  }, [
+    doneDirectionBuckets,
+    doneDirectionFilter,
+    boardDoneTotal,
+    normalizedQuery,
+    selectedDoneDirectionLabel,
+    selectedDoneDirectionUncategorized,
+    doneFeed.totalCount,
+  ]);
 
   const groupingMenuItems: MenuItem[] = useMemo(
     () => [
@@ -1017,6 +1231,218 @@ export function TaskWorkspaceBoard({
     );
   };
 
+  const renderHistoryFeed = (opts: {
+    status: "done" | "cancelled";
+    feed: WorkspaceHistoryFeed;
+    items: readonly WorkspaceHistoryItem[];
+    hideDirection: boolean;
+  }) => {
+    const { status, feed, items, hideDirection } = opts;
+    const isDone = status === "done";
+    const hasMore = !feed.fallback404 && Boolean(feed.nextCursor);
+    const remainingCount =
+      feed.totalCount !== null ? Math.max(0, feed.totalCount - items.length) : 0;
+
+    if (feed.loading && items.length === 0) {
+      return (
+        <div
+          className="tw-history-skeleton"
+          role="status"
+          aria-label={t("task-workspace.history_loading")}
+          data-testid={isDone ? "tw-done-loading" : "tw-cancelled-loading"}
+        >
+          <div className="tw-history-skeleton-row">
+            <span className="tw-history-skeleton-bar tw-history-skeleton-bar-lg" />
+            <span className="tw-history-skeleton-bar tw-history-skeleton-bar-sm" />
+          </div>
+          <div className="tw-history-skeleton-row">
+            <span className="tw-history-skeleton-bar tw-history-skeleton-bar-md" />
+            <span className="tw-history-skeleton-bar tw-history-skeleton-bar-xs" />
+          </div>
+          <div className="tw-history-skeleton-row">
+            <span className="tw-history-skeleton-bar tw-history-skeleton-bar-lg" />
+            <span className="tw-history-skeleton-bar tw-history-skeleton-bar-sm" />
+          </div>
+        </div>
+      );
+    }
+
+    if (feed.error && items.length === 0) {
+      return (
+        <div
+          className="tw-history-error"
+          role="alert"
+          data-testid={isDone ? "tw-done-error" : "tw-cancelled-error"}
+        >
+          <span className="min-w-0 flex-1 truncate">{t("task-workspace.history_load_error")}</span>
+          <button
+            type="button"
+            onClick={feed.retry}
+            data-testid={isDone ? "tw-done-retry" : "tw-cancelled-retry"}
+            className="tw-history-retry-btn touch-hit"
+          >
+            {t("task-workspace.retry")}
+          </button>
+        </div>
+      );
+    }
+
+    if (items.length === 0) {
+      const emptyText = normalizedQuery
+        ? t(isDone ? "task-workspace.history_empty_search_done" : "task-workspace.history_empty_search_cancelled")
+        : t(isDone ? "task-workspace.history_empty_done" : "task-workspace.history_empty_cancelled");
+      return (
+        <p
+          className="tw-history-empty"
+          data-testid={isDone ? "tw-done-empty" : "tw-cancelled-empty"}
+        >
+          {emptyText}
+        </p>
+      );
+    }
+
+    return (
+      <>
+        <div className="tw-history-feed" role="list">
+          {items.map((item) => {
+            const title = item.title.trim() || t("task-workspace.untitled_task");
+            const taskMgr = taskById.get(item.id)?.manager || manager;
+            const isSelected = Boolean(
+              selectedId &&
+                taskCompositeKey(detailManager, selectedId) === taskCompositeKey(taskMgr || detailManager, item.id),
+            );
+            const parentTitle = item.parent_title?.trim() || "";
+            const dirLabel = !hideDirection
+              ? item.direction_label?.trim() ||
+                (item.direction_id ? directionLabelById.get(item.direction_id) || "" : "")
+              : "";
+            const hasContext = Boolean(parentTitle || dirLabel);
+            const timeLabel = item.updated_at ? ago(item.updated_at) || formatDate(item.updated_at) : "";
+
+            return (
+              <div
+                key={item.id}
+                role="listitem"
+                className="tw-history-row"
+                data-tw-task={item.id}
+                data-closed="true"
+                data-selected={isSelected ? "true" : "false"}
+                onClick={() => onSelectTask(item.id, taskMgr)}
+              >
+                <button
+                  type="button"
+                  className="tw-task-row-hit"
+                  aria-label={title}
+                  aria-current={isSelected ? "true" : undefined}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectTask(item.id, taskMgr);
+                  }}
+                />
+
+                <div className="tw-task-row-content">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <Icon
+                      name={isDone ? "check" : "x"}
+                      size={12}
+                      stroke={2.2}
+                      className={cx("shrink-0", isDone ? "text-green opacity-80" : "text-ink-3")}
+                      aria-hidden
+                    />
+                    <span
+                      title={title}
+                      data-testid="tw-task-title"
+                      className={cx(
+                        "min-w-0 flex-1 truncate text-tree-row",
+                        isSelected
+                          ? "font-medium text-ink"
+                          : isDone
+                            ? "font-normal text-ink-2"
+                            : "font-normal text-ink-3",
+                      )}
+                    >
+                      {title}
+                    </span>
+                    {timeLabel && (
+                      <span
+                        data-testid="tw-history-time"
+                        className="shrink-0 whitespace-nowrap text-submeta text-ink-3 tabular-nums"
+                      >
+                        {timeLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  {hasContext && (
+                    <div className="tw-history-meta" data-testid="tw-history-meta">
+                      {dirLabel && (
+                        <span
+                          className="tw-history-dir-label"
+                          data-testid="tw-history-direction"
+                          title={dirLabel}
+                        >
+                          {dirLabel}
+                        </span>
+                      )}
+                      {dirLabel && parentTitle && (
+                        <span className="shrink-0 opacity-60" aria-hidden="true">
+                          ·
+                        </span>
+                      )}
+                      {parentTitle && (
+                        <span
+                          className="tw-history-parent-label"
+                          data-testid="tw-history-parent"
+                          title={parentTitle}
+                        >
+                          {`↳ ${parentTitle}`}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {feed.error && (
+          <div
+            className="tw-history-error"
+            role="alert"
+            data-testid={isDone ? "tw-done-error" : "tw-cancelled-error"}
+          >
+            <span className="min-w-0 flex-1 truncate">{t("task-workspace.history_load_error")}</span>
+            <button
+              type="button"
+              onClick={feed.retry}
+              data-testid={isDone ? "tw-done-retry" : "tw-cancelled-retry"}
+              className="tw-history-retry-btn touch-hit"
+            >
+              {t("task-workspace.retry")}
+            </button>
+          </div>
+        )}
+
+        {hasMore && (
+          <button
+            type="button"
+            disabled={feed.loadingMore}
+            onClick={feed.loadMore}
+            data-testid={isDone ? "tw-done-load-more" : "tw-cancelled-load-more"}
+            className="tw-history-load-more touch-hit"
+          >
+            {feed.loadingMore
+              ? t("task-workspace.history_loading_more")
+              : remainingCount > 0
+                ? t("task-workspace.history_load_more_remaining", { count: remainingCount })
+                : t("task-workspace.history_load_more")}
+          </button>
+        )}
+      </>
+    );
+  };
+
   const activeError = scopeMatches ? boardError : null;
   const unavailable = isWorkspaceModuleUnavailableError(activeError);
   const offline = isWorkspaceManagerOfflineError(activeError);
@@ -1025,15 +1451,8 @@ export function TaskWorkspaceBoard({
     (grouping === "direction" && directionSections.length > 0) ||
     (grouping === "status" && openStatusSections.length > 0) ||
     (grouping === "project" && projectSections.length > 0) ||
-    totalDoneCount > 0 ||
-    totalCancelledCount > 0;
-
-  const activeDoneBucket = doneDirectionFilter
-    ? doneDirectionBuckets.find((b) => b.id === doneDirectionFilter) ?? null
-    : null;
-  const shownDoneTasks = activeDoneBucket ? activeDoneBucket.tasks : filteredDoneTasks;
-  const shownDoneExpectedCount = activeDoneBucket ? activeDoneBucket.count : totalDoneCount;
-  const foldedDoneRemainder = Math.max(0, shownDoneExpectedCount - shownDoneTasks.length);
+    showDoneFold ||
+    showCancelledFold;
 
   const hostRendersDetail = Boolean(selectedId && detailPane === null);
   const showBoardPane = !narrow || (!selectedId && !narrowCanvasOpen);
@@ -1826,9 +2245,9 @@ export function TaskWorkspaceBoard({
                     })}
 
                   {/* Unified bottom folded Completed & Cancelled history sections */}
-                  {(totalDoneCount > 0 || totalCancelledCount > 0) && (
+                  {(showDoneFold || showCancelledFold) && (
                     <div className="tw-history-root" data-testid="tw-history-section">
-                      {totalDoneCount > 0 && (
+                      {showDoneFold && (
                         <div ref={doneFoldRef} className="tw-history-fold">
                           <button
                             type="button"
@@ -1853,67 +2272,75 @@ export function TaskWorkspaceBoard({
                           </button>
 
                           {doneOpen && (
-                            <div className="flex flex-col gap-1 pt-1" data-testid="tw-done-fold-list">
+                            <div className="tw-history-panel" data-testid="tw-done-fold-list">
                               {(doneDirectionBuckets.length > 1 || doneDirectionFilter !== null) && (
                                 <div
-                                  role="group"
-                                  aria-label={t("task-workspace.done_direction_filter_label")}
-                                  data-testid="tw-done-direction-filters"
-                                  className="flex flex-wrap items-center gap-1.5 px-1 pb-1"
+                                  className="tw-history-filter-bar"
+                                  data-testid="tw-done-direction-filter-bar"
                                 >
                                   <button
                                     type="button"
-                                    data-testid="tw-done-direction-chip"
-                                    data-direction-id="all"
-                                    aria-pressed={doneDirectionFilter === null}
-                                    onClick={() => setDoneDirectionFilter(null)}
-                                    className="tw-history-chip touch-hit"
+                                    data-testid="tw-done-direction-trigger"
+                                    data-direction-id={doneDirectionFilter ?? "all"}
+                                    data-filtered={doneDirectionFilter ? "true" : "false"}
+                                    aria-label={`${t("task-workspace.done_direction_filter_label")}: ${selectedDoneDirectionLabel}`}
+                                    aria-haspopup="menu"
+                                    aria-expanded={Boolean(doneDirectionMenu.anchor)}
+                                    title={selectedDoneDirectionLabel}
+                                    onClick={doneDirectionMenu.open}
+                                    className="tw-history-dir-trigger touch-hit"
                                   >
-                                    <span>{t("task-workspace.done_filter_all")}</span>
-                                    <span className="tabular-nums">{` · ${totalDoneCount}`}</span>
-                                  </button>
-                                  {doneDirectionBuckets.map((bucket) => {
-                                    const active = doneDirectionFilter === bucket.id;
-                                    return (
-                                      <button
-                                        key={bucket.id}
-                                        type="button"
-                                        data-testid="tw-done-direction-chip"
-                                        data-direction-id={bucket.id}
-                                        aria-pressed={active}
-                                        onClick={() => setDoneDirectionFilter(active ? null : bucket.id)}
-                                        className="tw-history-chip touch-hit"
+                                    <Icon
+                                      name={selectedDoneDirectionUncategorized ? "inbox" : "target"}
+                                      size={12}
+                                      stroke={2}
+                                      className="shrink-0 text-ink-3"
+                                    />
+                                    <span
+                                      className="min-w-0 flex-1 truncate text-left"
+                                      data-testid="tw-done-direction-label"
+                                    >
+                                      {selectedDoneDirectionLabel}
+                                    </span>
+                                    {selectedDoneDirectionCount !== null && (
+                                      <span
+                                        className="shrink-0 text-submeta text-ink-3 tabular-nums"
+                                        data-testid="tw-done-direction-count"
                                       >
-                                        <span className="truncate">{bucket.label}</span>
-                                        <span className="tabular-nums">{` · ${bucket.count}`}</span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-
-                              {shownDoneTasks.length > 0 && (
-                                <div className="flex flex-col gap-0.5" role="list">
-                                  {shownDoneTasks.map((task) =>
-                                    renderTaskRow(task, { hideDirectionTag: Boolean(activeDoneBucket) }),
+                                        {`· ${selectedDoneDirectionCount}`}
+                                      </span>
+                                    )}
+                                    <Icon
+                                      name="chevron"
+                                      size={11}
+                                      stroke={2.2}
+                                      className="shrink-0 opacity-60"
+                                    />
+                                  </button>
+                                  {doneDirectionMenu.anchor && (
+                                    <Menu
+                                      anchor={doneDirectionMenu.anchor}
+                                      onClose={doneDirectionMenu.close}
+                                      align="left"
+                                      width={Math.max(264, doneDirectionMenu.anchor.offsetWidth || 264)}
+                                      items={doneDirectionMenuItems}
+                                    />
                                   )}
                                 </div>
                               )}
 
-                              {foldedDoneRemainder > 0 && (
-                                <p
-                                  data-testid="tw-done-folded-note"
-                                  className="px-2 py-1 text-submeta text-ink-3"
-                                >
-                                  {t("task-workspace.done_folded_subtasks_note", { count: foldedDoneRemainder })}
-                                </p>
-                              )}
+                              {renderHistoryFeed({
+                                status: "done",
+                                feed: doneFeed,
+                                items: doneDisplayItems,
+                                hideDirection: Boolean(doneDirectionFilter),
+                              })}
                             </div>
                           )}
                         </div>
                       )}
 
-                      {totalCancelledCount > 0 && (
+                      {showCancelledFold && (
                         <div className="tw-history-fold">
                           <button
                             type="button"
@@ -1938,8 +2365,13 @@ export function TaskWorkspaceBoard({
                           </button>
 
                           {cancelledOpen && (
-                            <div className="flex flex-col gap-0.5 pt-1" role="list" data-testid="tw-cancelled-fold-list">
-                              {filteredCancelledTasks.map((task) => renderTaskRow(task))}
+                            <div className="tw-history-panel" data-testid="tw-cancelled-fold-list">
+                              {renderHistoryFeed({
+                                status: "cancelled",
+                                feed: cancelledFeed,
+                                items: cancelledDisplayItems,
+                                hideDirection: false,
+                              })}
                             </div>
                           )}
                         </div>

@@ -31,6 +31,39 @@ import type { RepositoriesTransport } from "../../views/settings/Repositories";
 const PREFIX = "/modules/task-workspace";
 
 export const DEFAULT_STALE_HOURS = 72;
+export const DEFAULT_HISTORY_LIMIT = 20;
+
+export type WorkspaceHistoryStatus = "done" | "cancelled";
+
+export interface WorkspaceHistoryItem {
+  id: string;
+  title: string;
+  phase: WorkspaceHistoryStatus;
+  updated_at: string;
+  direction_id: string;
+  direction_label: string;
+  part_of: string;
+  parent_title: string;
+}
+
+export interface WorkspaceHistoryPage {
+  items: WorkspaceHistoryItem[];
+  total_count: number;
+  next_cursor?: string;
+}
+
+export interface WorkspaceHistoryQuery {
+  manager?: string;
+  status?: WorkspaceHistoryStatus;
+  direction?: string;
+  repository?: string;
+  repositories?: readonly string[];
+  q?: string;
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+  owner?: string;
+}
 
 export interface WorkspaceBoardQuery {
   manager?: string;
@@ -520,6 +553,116 @@ export async function fetchWorkspaceBoard(opts: WorkspaceBoardQuery = {}): Promi
     mergeSnapshot(owner, opts.manager, { board });
   }
   return board;
+}
+
+function normalizeHistoryItem(
+  raw: Partial<WorkspaceHistoryItem>,
+  fallbackPhase: WorkspaceHistoryStatus,
+): WorkspaceHistoryItem {
+  const phase: WorkspaceHistoryStatus =
+    raw.phase === "cancelled" || raw.phase === "done" ? raw.phase : fallbackPhase;
+  return {
+    id: typeof raw.id === "string" ? raw.id : "",
+    title: typeof raw.title === "string" ? raw.title : "",
+    phase,
+    updated_at: typeof raw.updated_at === "string" ? raw.updated_at : "",
+    direction_id: typeof raw.direction_id === "string" ? raw.direction_id : "",
+    direction_label: typeof raw.direction_label === "string" ? raw.direction_label : "",
+    part_of: typeof raw.part_of === "string" ? raw.part_of : "",
+    parent_title: typeof raw.parent_title === "string" ? raw.parent_title : "",
+  };
+}
+
+/** Merges a new page of history items into existing items, deduplicating by task ID. */
+export function mergeWorkspaceHistoryItems(
+  existing: readonly WorkspaceHistoryItem[],
+  incoming: readonly WorkspaceHistoryItem[],
+): WorkspaceHistoryItem[] {
+  if (incoming.length === 0) return [...existing];
+  if (existing.length === 0) {
+    const seen = new Set<string>();
+    const out: WorkspaceHistoryItem[] = [];
+    for (const item of incoming) {
+      if (!item.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+    return out;
+  }
+  const indexById = new Map<string, number>();
+  const out = [...existing];
+  for (let i = 0; i < out.length; i++) {
+    if (out[i].id) indexById.set(out[i].id, i);
+  }
+  for (const item of incoming) {
+    if (!item.id) continue;
+    const idx = indexById.get(item.id);
+    if (idx !== undefined) {
+      out[idx] = item;
+    } else {
+      indexById.set(item.id, out.length);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+export async function fetchWorkspaceHistory(opts: WorkspaceHistoryQuery = {}): Promise<WorkspaceHistoryPage> {
+  const params = new URLSearchParams();
+  const status: WorkspaceHistoryStatus = opts.status === "cancelled" ? "cancelled" : "done";
+  params.set("status", status);
+
+  const dir = opts.direction?.trim();
+  if (dir) params.set("direction", dir);
+
+  const seenRepos = new Set<string>();
+  const addRepo = (raw?: string) => {
+    const id = raw?.trim();
+    if (!id || seenRepos.has(id)) return;
+    seenRepos.add(id);
+    params.append("repository", id);
+  };
+  if (opts.repositories) {
+    for (const item of opts.repositories) addRepo(item);
+  }
+  addRepo(opts.repository);
+
+  const q = opts.q?.trim();
+  if (q) params.set("q", q);
+
+  if (opts.limit !== undefined && Number.isFinite(opts.limit)) {
+    const limit = Math.floor(opts.limit);
+    if (limit >= 1 && limit <= 100) {
+      params.set("limit", String(limit));
+    }
+  }
+
+  const cursor = opts.cursor?.trim();
+  if (cursor) params.set("cursor", cursor);
+
+  const qs = params.toString();
+  const raw = await api<Partial<WorkspaceHistoryPage>>(`${PREFIX}/history?${qs}`, {
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    dedupe: false,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  const items = Array.isArray(raw?.items)
+    ? raw.items.map((item) => normalizeHistoryItem(item, status)).filter((item) => Boolean(item.id))
+    : [];
+  const totalCount =
+    typeof raw?.total_count === "number" && Number.isFinite(raw.total_count) && raw.total_count >= 0
+      ? raw.total_count
+      : items.length;
+  const nextCursor =
+    typeof raw?.next_cursor === "string" && raw.next_cursor.trim()
+      ? raw.next_cursor.trim()
+      : undefined;
+  return {
+    items,
+    total_count: totalCount,
+    ...(nextCursor ? { next_cursor: nextCursor } : {}),
+  };
 }
 
 export async function fetchWorkspaceDirections(

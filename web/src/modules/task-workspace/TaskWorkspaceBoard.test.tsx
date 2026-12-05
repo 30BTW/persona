@@ -16,7 +16,13 @@ import {
   TASKS_SPLIT_WIDTH_KEY,
 } from "../../views/tasks/tasks-split-layout";
 import { TasksBasicPage } from "../../views/tasks/TasksBasicPage";
-import { clearWorkspaceCache, fetchWorkspaceBoard, getCachedWorkspaceSnapshot } from "./api";
+import {
+  clearWorkspaceCache,
+  fetchWorkspaceBoard,
+  fetchWorkspaceHistory,
+  getCachedWorkspaceSnapshot,
+  mergeWorkspaceHistoryItems,
+} from "./api";
 import { TaskWorkspaceBoard } from "./TaskWorkspaceBoard";
 import { TaskDetailHeaderContext, type TaskDetailBoundRepository } from "../../views/tasks/TaskDetailHeaderContext";
 import { TaskWorkspaceDetailContext } from "./TaskWorkspaceDetailContext";
@@ -213,6 +219,23 @@ describe("TaskWorkspaceBoard", () => {
         if (url.pathname === "/api/v1/modules/task-workspace/write-conflicts") {
           return json({ conflicts: [] });
         }
+        if (url.pathname === "/api/v1/modules/task-workspace/history") {
+          return json({
+            items: [
+              {
+                id: "todo_closed",
+                title: "Shipped change",
+                phase: "done",
+                updated_at: "2026-11-30T10:00:00Z",
+                direction_id: "dir_release",
+                direction_label: "Release",
+                part_of: "",
+                parent_title: "",
+              },
+            ],
+            total_count: 1,
+          });
+        }
         return json({});
       }),
     );
@@ -384,6 +407,41 @@ describe("TaskWorkspaceBoard", () => {
         }
         if (url.pathname === "/api/v1/modules/task-workspace/repositories") return json({ repositories: [] });
         if (url.pathname === "/api/v1/modules/task-workspace/write-conflicts") return json({ conflicts: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/history") {
+          const status = url.searchParams.get("status") ?? "done";
+          if (status === "cancelled") {
+            return json({
+              items: [
+                {
+                  id: "t_cancel",
+                  title: "Legacy prototype",
+                  phase: "cancelled",
+                  updated_at: "2026-11-28T10:00:00Z",
+                  direction_id: "dir_ui",
+                  direction_label: "Design System",
+                  part_of: "",
+                  parent_title: "",
+                },
+              ],
+              total_count: 1,
+            });
+          }
+          return json({
+            items: [
+              {
+                id: "t_done",
+                title: "Ship icon audit",
+                phase: "done",
+                updated_at: "2026-11-29T10:00:00Z",
+                direction_id: "dir_ui",
+                direction_label: "Design System",
+                part_of: "",
+                parent_title: "",
+              },
+            ],
+            total_count: 1,
+          });
+        }
         return json({});
       }),
     );
@@ -2143,6 +2201,41 @@ describe("TaskWorkspaceDetailContext", () => {
           });
         }
         if (url.pathname === "/api/v1/modules/task-workspace/write-conflicts") return json({ conflicts: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/history") {
+          const status = url.searchParams.get("status") ?? "done";
+          if (status === "cancelled") {
+            return json({
+              items: [
+                {
+                  id: "t_cancel",
+                  title: "Legacy prototype",
+                  phase: "cancelled",
+                  updated_at: "2026-11-28T10:00:00Z",
+                  direction_id: "dir_ui",
+                  direction_label: "Design System",
+                  part_of: "",
+                  parent_title: "",
+                },
+              ],
+              total_count: 1,
+            });
+          }
+          return json({
+            items: [
+              {
+                id: "t_done",
+                title: "Ship icon audit",
+                phase: "done",
+                updated_at: "2026-11-29T10:00:00Z",
+                direction_id: "dir_ui",
+                direction_label: "Design System",
+                part_of: "",
+                parent_title: "",
+              },
+            ],
+            total_count: 1,
+          });
+        }
         return json({});
       }),
     );
@@ -3526,6 +3619,41 @@ describe("TaskWorkspaceDetailContext", () => {
         }
         if (url.pathname === "/api/v1/modules/task-workspace/repositories") return json({ repositories: [] });
         if (url.pathname === "/api/v1/modules/task-workspace/write-conflicts") return json({ conflicts: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/history") {
+          const status = url.searchParams.get("status") ?? "done";
+          if (status === "cancelled") {
+            return json({
+              items: [
+                {
+                  id: "t_cancel",
+                  title: "Legacy prototype",
+                  phase: "cancelled",
+                  updated_at: "2026-11-28T10:00:00Z",
+                  direction_id: "dir_ui",
+                  direction_label: "Design System",
+                  part_of: "",
+                  parent_title: "",
+                },
+              ],
+              total_count: 1,
+            });
+          }
+          return json({
+            items: [
+              {
+                id: "t_done",
+                title: "Ship icon audit",
+                phase: "done",
+                updated_at: "2026-11-29T10:00:00Z",
+                direction_id: "dir_ui",
+                direction_label: "Design System",
+                part_of: "",
+                parent_title: "",
+              },
+            ],
+            total_count: 1,
+          });
+        }
         return json({});
       }),
     );
@@ -3587,5 +3715,871 @@ describe("TaskWorkspaceDetailContext", () => {
         '[data-testid="tw-kanban-card"][data-task-id="closed_parent_child"] [data-testid="tw-kanban-parent-chip"]',
       )?.textContent,
     ).toBe("Closed Q3 Initiative");
+  });
+
+  it("serializes fetchWorkspaceHistory queries and deduplicates merged cursor pages (P4-21b)", async () => {
+    const requests: { url: string; manager: string | null }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        requests.push({ url: input, manager: headers.get(MANAGER_HEADER) });
+        return json({
+          items: [
+            {
+              id: "t_sub_1",
+              title: "Wire history API",
+              phase: "done",
+              updated_at: "2026-12-05T04:00:00Z",
+              direction_id: "dir_arch",
+              direction_label: "Persona Integration",
+              part_of: "t_epic",
+              parent_title: "Unified Channel Roadmap",
+            },
+          ],
+          total_count: 85,
+          next_cursor: "cur_page_2",
+        });
+      }),
+    );
+
+    const page = await fetchWorkspaceHistory({
+      manager: "team-mgr",
+      status: "done",
+      direction: "__uncategorized__",
+      repositories: ["repo_web", "repo_api", "repo_web"],
+      q: "history",
+      limit: 20,
+      cursor: "cur_page_1",
+    });
+
+    expect(requests).toHaveLength(1);
+    const parsed = new URL(requests[0].url, "http://hub.example.com");
+    expect(parsed.pathname).toBe("/api/v1/modules/task-workspace/history");
+    expect(parsed.searchParams.get("status")).toBe("done");
+    expect(parsed.searchParams.get("direction")).toBe("__uncategorized__");
+    expect(parsed.searchParams.getAll("repository")).toEqual(["repo_web", "repo_api"]);
+    expect(parsed.searchParams.get("q")).toBe("history");
+    expect(parsed.searchParams.get("limit")).toBe("20");
+    expect(parsed.searchParams.get("cursor")).toBe("cur_page_1");
+    expect(requests[0].manager).toBe("team-mgr");
+    expect(page.total_count).toBe(85);
+    expect(page.next_cursor).toBe("cur_page_2");
+
+    const merged = mergeWorkspaceHistoryItems(
+      page.items,
+      [
+        { ...page.items[0], title: "Wire history API (updated)" },
+        { ...page.items[0], id: "t_sub_2", title: "Ship dropdown feed" },
+      ],
+    );
+    expect(merged.map((item) => item.id)).toEqual(["t_sub_1", "t_sub_2"]);
+    expect(merged[0].title).toBe("Wire history API (updated)");
+  });
+
+  it("renders Plan A direction dropdown + paginated completed/cancelled feeds, links direction shortcut, searches subtasks, and avoids N+1 hydration (P4-21b)", async () => {
+    const HISTORY_TASKS: TaskSummary[] = [
+      {
+        id: taskID("t_epic"),
+        manager: taskManagerID("team-mgr"),
+        title: "Unified Channel Roadmap" as never,
+        phase: "working",
+        updated_at: "2026-12-05T04:00:00Z",
+      },
+      {
+        id: taskID("t_open_child"),
+        manager: taskManagerID("team-mgr"),
+        title: "Implement Plan A sidebar feed" as never,
+        phase: "working",
+        updated_at: "2026-12-05T04:30:00Z",
+      },
+    ];
+
+    // Direction dir_channel has 85 completed subtasks, ALL folded under t_epic (so board.status_groups["done"] is empty!)
+    const SUBTASK_ONLY_DONE_BOARD = {
+      status_groups: [
+        {
+          key: "in_progress",
+          total_count: 2,
+          visible_count: 2,
+          entries: [
+            {
+              todo_id: "t_epic",
+              child_summary: { total: 86, open: 1, needs_you: 0, working: 1, done: 85 },
+            },
+            {
+              todo_id: "t_open_child",
+              part_of: "t_epic",
+              parent_title: "Unified Channel Roadmap",
+            },
+          ],
+        },
+        {
+          key: "done",
+          total_count: 87,
+          visible_count: 0,
+          entries: [],
+        },
+        {
+          key: "cancelled",
+          total_count: 3,
+          visible_count: 0,
+          entries: [],
+        },
+      ],
+      direction_groups: [
+        {
+          direction_id: "",
+          label: "",
+          counts: { needs_you: 0, in_progress: 0, pending_review: 0, waiting: 0, done: 2, total: 2 },
+          todo_ids: [],
+        },
+        {
+          direction_id: "dir_channel",
+          label: "Persona Integration & Channel Evolution",
+          counts: { needs_you: 0, in_progress: 2, pending_review: 0, waiting: 0, done: 85, total: 87 },
+          todo_ids: ["t_epic", "t_open_child"],
+        },
+      ],
+      project_groups: [],
+      pending_decisions: [],
+      sidebar_tree: [],
+      counts: {
+        needs_you: 0,
+        can_wait: 0,
+        in_progress: 2,
+        pending_review: 0,
+        waiting: 0,
+        todo: 0,
+        someday: 0,
+        done: 87,
+        cancelled: 3,
+        open_total: 2,
+      },
+    };
+
+    const historyCalls: URLSearchParams[] = [];
+    const detailCalls: string[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = new URL(input, "http://hub.example.com");
+        if (url.pathname === "/api/v1/modules/task-workspace/board") return json(SUBTASK_ONLY_DONE_BOARD);
+        if (url.pathname === "/api/v1/modules/task-workspace/directions") {
+          return json({
+            directions: [{ id: "dir_channel", name: "Persona Integration & Channel Evolution" }],
+          });
+        }
+        if (url.pathname === "/api/v1/modules/task-workspace/repositories") return json({ repositories: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/write-conflicts") return json({ conflicts: [] });
+        if (url.pathname.startsWith("/api/v1/tasks/")) {
+          detailCalls.push(url.pathname);
+          return json({});
+        }
+        if (url.pathname === "/api/v1/modules/task-workspace/history") {
+          historyCalls.push(new URLSearchParams(url.searchParams));
+          const status = url.searchParams.get("status") ?? "done";
+          const dir = url.searchParams.get("direction") ?? "";
+          const q = (url.searchParams.get("q") ?? "").toLowerCase();
+          const cursor = url.searchParams.get("cursor") ?? "";
+
+          if (status === "cancelled") {
+            if (cursor === "cancel_p2") {
+              return json({
+                items: [
+                  {
+                    id: "c_sub_3",
+                    title: "Retire old webhook shim",
+                    phase: "cancelled",
+                    updated_at: "2026-12-01T10:00:00Z",
+                    direction_id: "dir_channel",
+                    direction_label: "Persona Integration & Channel Evolution",
+                    part_of: "t_epic",
+                    parent_title: "Unified Channel Roadmap",
+                  },
+                ],
+                total_count: 3,
+              });
+            }
+            return json({
+              items: [
+                {
+                  id: "c_sub_1",
+                  title: "Drop deprecated bridge prototype",
+                  phase: "cancelled",
+                  updated_at: "2026-12-03T10:00:00Z",
+                  direction_id: "dir_channel",
+                  direction_label: "Persona Integration & Channel Evolution",
+                  part_of: "t_epic",
+                  parent_title: "Unified Channel Roadmap",
+                },
+                {
+                  id: "c_sub_2",
+                  title: "Skip redundant polling job",
+                  phase: "cancelled",
+                  updated_at: "2026-12-02T10:00:00Z",
+                  direction_id: "",
+                  direction_label: "",
+                  part_of: "",
+                  parent_title: "",
+                },
+              ],
+              total_count: 3,
+              next_cursor: "cancel_p2",
+            });
+          }
+
+          if (q) {
+            if (q.includes("webhook")) {
+              return json({
+                items: [
+                  {
+                    id: "d_sub_webhook",
+                    title: "Verify Feishu webhook signature",
+                    phase: "done",
+                    updated_at: "2026-12-04T18:00:00Z",
+                    direction_id: "dir_channel",
+                    direction_label: "Persona Integration & Channel Evolution",
+                    part_of: "t_epic",
+                    parent_title: "Unified Channel Roadmap",
+                  },
+                ],
+                total_count: 1,
+              });
+            }
+            return json({ items: [], total_count: 0 });
+          }
+
+          if (dir === "__uncategorized__") {
+            return json({
+              items: [
+                {
+                  id: "d_uncat_1",
+                  title: "Clean up ad-hoc reminder note",
+                  phase: "done",
+                  updated_at: "2026-12-04T12:00:00Z",
+                  direction_id: "",
+                  direction_label: "",
+                  part_of: "",
+                  parent_title: "",
+                },
+              ],
+              total_count: 2,
+            });
+          }
+
+          if (dir === "dir_channel") {
+            if (cursor === "chan_p2") {
+              return json({
+                items: [
+                  {
+                    id: "d_sub_3",
+                    title: "Add cursor pagination tests",
+                    phase: "done",
+                    updated_at: "2026-12-04T15:00:00Z",
+                    direction_id: "dir_channel",
+                    direction_label: "Persona Integration & Channel Evolution",
+                    part_of: "t_epic",
+                    parent_title: "Unified Channel Roadmap",
+                  },
+                ],
+                total_count: 85,
+              });
+            }
+            return json({
+              items: [
+                {
+                  id: "d_sub_1",
+                  title: "Ship paginated history handler",
+                  phase: "done",
+                  updated_at: "2026-12-05T03:00:00Z",
+                  direction_id: "dir_channel",
+                  direction_label: "Persona Integration & Channel Evolution",
+                  part_of: "t_epic",
+                  parent_title: "Unified Channel Roadmap",
+                },
+                {
+                  id: "d_sub_2",
+                  title: "Register history route scope",
+                  phase: "done",
+                  updated_at: "2026-12-05T01:00:00Z",
+                  direction_id: "dir_channel",
+                  direction_label: "Persona Integration & Channel Evolution",
+                  part_of: "t_epic",
+                  parent_title: "Unified Channel Roadmap",
+                },
+              ],
+              total_count: 85,
+              next_cursor: "chan_p2",
+            });
+          }
+
+          return json({
+            items: [
+              {
+                id: "d_sub_1",
+                title: "Ship paginated history handler",
+                phase: "done",
+                updated_at: "2026-12-05T03:00:00Z",
+                direction_id: "dir_channel",
+                direction_label: "Persona Integration & Channel Evolution",
+                part_of: "t_epic",
+                parent_title: "Unified Channel Roadmap",
+              },
+              {
+                id: "d_uncat_1",
+                title: "Clean up ad-hoc reminder note",
+                phase: "done",
+                updated_at: "2026-12-04T12:00:00Z",
+                direction_id: "",
+                direction_label: "",
+                part_of: "",
+                parent_title: "",
+              },
+            ],
+            total_count: 87,
+            next_cursor: "all_p2",
+          });
+        }
+        return json({});
+      }),
+    );
+
+    const onSelectTask = vi.fn();
+    act(() =>
+      root.render(
+        <TaskWorkspaceBoard
+          manager="team-mgr"
+          detailManager="team-mgr"
+          tasks={HISTORY_TASKS}
+          canWrite
+          narrow={false}
+          refreshTick={0}
+          onSelectTask={onSelectTask}
+          onSwitchToBasic={vi.fn()}
+          onRefresh={vi.fn()}
+          detailPane={<div data-testid="detail-slot" />}
+        />,
+      ),
+    );
+    await flush();
+
+    // 1. Zero /history calls on initial render while Completed & Cancelled folds are collapsed
+    expect(historyCalls).toHaveLength(0);
+    expect(detailCalls).toHaveLength(0);
+    expect(host.querySelector(".tw-history-chip")).toBeNull();
+    expect(host.querySelector('[data-testid="tw-done-folded-note"]')).toBeNull();
+
+    // 2. Clicking ✓ Done 85 on active direction row expands Completed scoped to dir_channel and loads all subtasks
+    const dirDoneBtn = host.querySelector<HTMLButtonElement>(
+      '[data-testid="tw-direction-done-count"][data-direction-id="dir_channel"]',
+    )!;
+    act(() => dirDoneBtn.click());
+    await flush();
+
+    expect(host.querySelector('[data-testid="tw-done-fold"]')?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".tw-history-chip")).toBeNull();
+    expect(host.querySelector('[data-testid="tw-done-folded-note"]')).toBeNull();
+    expect(historyCalls).toHaveLength(1);
+    expect(historyCalls[0].get("status")).toBe("done");
+    expect(historyCalls[0].get("direction")).toBe("dir_channel");
+
+    // Trigger displays full direction label and exact count 85
+    const trigger = host.querySelector<HTMLButtonElement>('[data-testid="tw-done-direction-trigger"]')!;
+    expect(trigger.getAttribute("data-direction-id")).toBe("dir_channel");
+    expect(trigger.querySelector('[data-testid="tw-done-direction-label"]')?.textContent).toBe(
+      "Persona Integration & Channel Evolution",
+    );
+    expect(trigger.querySelector('[data-testid="tw-done-direction-count"]')?.textContent).toContain("85");
+
+    // Subtasks render with ↳ parent attribution and do NOT repeat direction label when scoped to a direction
+    const firstRow = host.querySelector<HTMLElement>('[data-tw-task="d_sub_1"]')!;
+    expect(firstRow).not.toBeNull();
+    expect(firstRow.querySelector('[data-testid="tw-history-parent"]')?.textContent).toBe("↳ Unified Channel Roadmap");
+    expect(firstRow.querySelector('[data-testid="tw-history-direction"]')).toBeNull();
+    expect(detailCalls).toHaveLength(0);
+
+    // Clicking a completed subtask opens it in the right detail pane
+    act(() => firstRow.querySelector<HTMLButtonElement>(".tw-task-row-hit")!.click());
+    expect(onSelectTask).toHaveBeenCalledWith("d_sub_1", "team-mgr");
+
+    // 3. Load more appends cursor page 2 and hides button when next_cursor is absent
+    const loadMoreBtn = host.querySelector<HTMLButtonElement>('[data-testid="tw-done-load-more"]')!;
+    expect(loadMoreBtn.textContent).toContain("83");
+    act(() => loadMoreBtn.click());
+    await flush();
+    expect(historyCalls.at(-1)?.get("cursor")).toBe("chan_p2");
+    expect(host.querySelector('[data-tw-task="d_sub_3"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="tw-done-load-more"]')).toBeNull();
+
+    // 4. Open direction dropdown menu: lists All directions + named direction + Uncategorized with exact counts
+    act(() => trigger.click());
+    await flush();
+    const menuRadios = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+    expect(menuRadios.length).toBe(3);
+    expect(menuRadios[0].textContent).toContain("87");
+    expect(menuRadios[1].textContent).toContain("Persona Integration & Channel Evolution");
+    expect(menuRadios[1].textContent).toContain("85");
+    expect(menuRadios[2].textContent).toContain("2");
+
+    // Switch back to All directions -> direction label + parent attribution both appear on subtasks
+    act(() => menuRadios[0].click());
+    await flush();
+    expect(historyCalls.at(-1)?.get("direction")).toBeNull();
+    const allViewSub = host.querySelector<HTMLElement>('[data-tw-task="d_sub_1"]')!;
+    expect(allViewSub.querySelector('[data-testid="tw-history-direction"]')?.textContent).toBe(
+      "Persona Integration & Channel Evolution",
+    );
+    expect(allViewSub.querySelector('[data-testid="tw-history-parent"]')?.textContent).toBe(
+      "↳ Unified Channel Roadmap",
+    );
+
+    // Switch to Uncategorized -> passes direction=__uncategorized__
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-done-direction-trigger"]')!.click());
+    await flush();
+    const uncatRadio = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].at(-1)!;
+    act(() => uncatRadio.click());
+    await flush();
+    expect(historyCalls.at(-1)?.get("direction")).toBe("__uncategorized__");
+    expect(host.querySelector('[data-tw-task="d_uncat_1"]')).not.toBeNull();
+
+    // Switch back to All directions for search test
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-done-direction-trigger"]')!.click());
+    await flush();
+    act(() => document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[0].click());
+    await flush();
+
+    // 5. Top search input debounces (200ms) and queries /history?q=webhook to find completed subtasks
+    vi.useFakeTimers();
+    try {
+      const searchInput = host.querySelector<HTMLInputElement>('[data-testid="tw-toolbar"] input')!;
+      act(() => setInputValue(searchInput, "webhook"));
+      await act(async () => {
+        vi.advanceTimersByTime(220);
+        await Promise.resolve();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await flush();
+    expect(historyCalls.at(-1)?.get("q")).toBe("webhook");
+    expect(host.querySelector('[data-tw-task="d_sub_webhook"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="tw-done-fold"]')?.textContent).toContain("1");
+
+    // Clear search resets immediately
+    const searchInputAfter = host.querySelector<HTMLInputElement>('[data-testid="tw-toolbar"] input')!;
+    act(() => setInputValue(searchInputAfter, ""));
+    await flush();
+
+    // 6. Expanding Cancelled fold loads status=cancelled on demand and supports Load more
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-cancelled-fold"]')!.click());
+    await flush();
+    expect(historyCalls.at(-1)?.get("status")).toBe("cancelled");
+    expect(host.querySelector('[data-tw-task="c_sub_1"] [data-testid="tw-history-parent"]')?.textContent).toBe(
+      "↳ Unified Channel Roadmap",
+    );
+    const cancelMoreBtn = host.querySelector<HTMLButtonElement>('[data-testid="tw-cancelled-load-more"]')!;
+    expect(cancelMoreBtn.textContent).toContain("1");
+    act(() => cancelMoreBtn.click());
+    await flush();
+    expect(historyCalls.at(-1)?.get("cursor")).toBe("cancel_p2");
+    expect(host.querySelector('[data-tw-task="c_sub_3"]')).not.toBeNull();
+    expect(detailCalls).toHaveLength(0);
+  });
+
+  it("smoothly falls back to local board doneTasks/cancelledTasks when an older hub returns 404 for /history (P4-21b)", async () => {
+    const FALLBACK_TASKS: TaskSummary[] = [
+      {
+        id: taskID("f_open"),
+        manager: taskManagerID("team-mgr"),
+        title: "Open task" as never,
+        phase: "working",
+        updated_at: "2026-12-05T03:00:00Z",
+      },
+      {
+        id: taskID("f_done_a"),
+        manager: taskManagerID("team-mgr"),
+        title: "Completed in Release" as never,
+        phase: "done",
+        updated_at: "2026-12-04T10:00:00Z",
+      },
+      {
+        id: taskID("f_done_b"),
+        manager: taskManagerID("team-mgr"),
+        title: "Completed in Infra" as never,
+        phase: "done",
+        updated_at: "2026-12-03T10:00:00Z",
+      },
+      {
+        id: taskID("f_cancel"),
+        manager: taskManagerID("team-mgr"),
+        title: "Cancelled legacy item" as never,
+        phase: "cancelled",
+        updated_at: "2026-12-02T10:00:00Z",
+      },
+    ];
+
+    const FALLBACK_BOARD = {
+      status_groups: [
+        { key: "in_progress", total_count: 1, visible_count: 1, entries: [{ todo_id: "f_open" }] },
+        {
+          key: "done",
+          total_count: 2,
+          visible_count: 2,
+          entries: [{ todo_id: "f_done_a", parent_title: "Release Train" }, { todo_id: "f_done_b" }],
+        },
+        { key: "cancelled", total_count: 1, visible_count: 1, entries: [{ todo_id: "f_cancel" }] },
+      ],
+      direction_groups: [
+        {
+          direction_id: "dir_rel",
+          label: "Release",
+          counts: { needs_you: 0, in_progress: 1, pending_review: 0, waiting: 0, done: 1, total: 2 },
+          todo_ids: ["f_open", "f_done_a"],
+        },
+        {
+          direction_id: "dir_infra",
+          label: "Infra",
+          counts: { needs_you: 0, in_progress: 0, pending_review: 0, waiting: 0, done: 1, total: 1 },
+          todo_ids: ["f_done_b"],
+        },
+      ],
+      project_groups: [],
+      pending_decisions: [],
+      sidebar_tree: [],
+      counts: {
+        needs_you: 0,
+        can_wait: 0,
+        in_progress: 1,
+        pending_review: 0,
+        waiting: 0,
+        todo: 0,
+        someday: 0,
+        done: 2,
+        cancelled: 1,
+        open_total: 1,
+      },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = new URL(input, "http://hub.example.com");
+        if (url.pathname === "/api/v1/modules/task-workspace/board") return json(FALLBACK_BOARD);
+        if (url.pathname === "/api/v1/modules/task-workspace/directions") {
+          return json({
+            directions: [
+              { id: "dir_rel", name: "Release" },
+              { id: "dir_infra", name: "Infra" },
+            ],
+          });
+        }
+        if (url.pathname === "/api/v1/modules/task-workspace/repositories") return json({ repositories: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/write-conflicts") return json({ conflicts: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/history") {
+          return json({ error: "not found" }, 404);
+        }
+        return json({});
+      }),
+    );
+
+    act(() =>
+      root.render(
+        <TaskWorkspaceBoard
+          manager="team-mgr"
+          detailManager="team-mgr"
+          tasks={FALLBACK_TASKS}
+          canWrite
+          narrow={false}
+          refreshTick={0}
+          onSelectTask={vi.fn()}
+          onSwitchToBasic={vi.fn()}
+          onRefresh={vi.fn()}
+          detailPane={<div data-testid="detail-slot" />}
+        />,
+      ),
+    );
+    await flush();
+
+    // Expand Completed: 404 smoothly falls back to local doneTasks without error banner or folded note
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-done-fold"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="tw-done-error"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tw-done-folded-note"]')).toBeNull();
+    expect(host.querySelector('[data-tw-task="f_done_a"]')).not.toBeNull();
+    expect(host.querySelector('[data-tw-task="f_done_b"]')).not.toBeNull();
+    expect(host.querySelector('[data-tw-task="f_done_a"] [data-testid="tw-history-parent"]')?.textContent).toBe(
+      "↳ Release Train",
+    );
+
+    // Filter to Release direction in dropdown -> only Release local done task remains
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-done-direction-trigger"]')!.click());
+    await flush();
+    const releaseOption = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Release"),
+    )!;
+    act(() => releaseOption.click());
+    await flush();
+    expect(host.querySelector('[data-tw-task="f_done_a"]')).not.toBeNull();
+    expect(host.querySelector('[data-tw-task="f_done_b"]')).toBeNull();
+
+    // Expand Cancelled: 404 smoothly falls back to local cancelledTasks
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-cancelled-fold"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="tw-cancelled-error"]')).toBeNull();
+    expect(host.querySelector('[data-tw-task="f_cancel"]')).not.toBeNull();
+  });
+
+  it("hydrates uncached closed entry titles only on 404 fallback and skips N+1 hydration when /history succeeds (P4-21b)", async () => {
+    const ACTIVE_ONLY_TASKS: TaskSummary[] = [
+      {
+        id: taskID("h_open"),
+        manager: taskManagerID("team-mgr"),
+        title: "Active work item" as never,
+        phase: "working",
+        updated_at: "2026-12-05T03:00:00Z",
+      },
+    ];
+
+    const CLOSED_UNCACHED_BOARD = {
+      status_groups: [
+        { key: "in_progress", total_count: 1, visible_count: 1, entries: [{ todo_id: "h_open" }] },
+        {
+          key: "done",
+          total_count: 2,
+          visible_count: 2,
+          entries: [{ todo_id: "h_done_rel" }, { todo_id: "h_done_infra" }],
+        },
+        {
+          key: "cancelled",
+          total_count: 1,
+          visible_count: 1,
+          entries: [{ todo_id: "h_cancel_uncached" }],
+        },
+      ],
+      direction_groups: [
+        {
+          direction_id: "dir_rel",
+          label: "Release",
+          counts: { needs_you: 0, in_progress: 1, pending_review: 0, waiting: 0, done: 1, total: 2 },
+          todo_ids: ["h_open", "h_done_rel"],
+        },
+        {
+          direction_id: "dir_infra",
+          label: "Infra",
+          counts: { needs_you: 0, in_progress: 0, pending_review: 0, waiting: 0, done: 1, total: 1 },
+          todo_ids: ["h_done_infra"],
+        },
+      ],
+      project_groups: [],
+      pending_decisions: [],
+      sidebar_tree: [],
+      counts: {
+        needs_you: 0,
+        can_wait: 0,
+        in_progress: 1,
+        pending_review: 0,
+        waiting: 0,
+        todo: 0,
+        someday: 0,
+        done: 2,
+        cancelled: 1,
+        open_total: 1,
+      },
+    };
+
+    const hydratedDetailCalls: string[] = [];
+    const detailPayloads: Record<string, { title: string; updated_at: string; phase: "done" | "cancelled" }> = {
+      h_done_rel: {
+        title: "Shipped release notes",
+        updated_at: "2026-12-04T15:00:00Z",
+        phase: "done",
+      },
+      h_done_infra: {
+        title: "Upgraded Postgres image",
+        updated_at: "2026-12-04T12:00:00Z",
+        phase: "done",
+      },
+      h_cancel_uncached: {
+        title: "Dropped legacy cron job",
+        updated_at: "2026-12-03T18:00:00Z",
+        phase: "cancelled",
+      },
+    };
+
+    // Part 1: New hub returns /history 200 -> ZERO single-task detail hydration requests even when board has uncached closed entries.
+    let historyMode: "ok" | "404" = "ok";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = new URL(input, "http://hub.example.com");
+        if (url.pathname === "/api/v1/modules/task-workspace/board") return json(CLOSED_UNCACHED_BOARD);
+        if (url.pathname === "/api/v1/modules/task-workspace/directions") {
+          return json({
+            directions: [
+              { id: "dir_rel", name: "Release" },
+              { id: "dir_infra", name: "Infra" },
+            ],
+          });
+        }
+        if (url.pathname === "/api/v1/modules/task-workspace/repositories") return json({ repositories: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/write-conflicts") return json({ conflicts: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/history") {
+          if (historyMode === "404") return json({ error: "not found" }, 404);
+          const status = url.searchParams.get("status") ?? "done";
+          if (status === "cancelled") {
+            return json({
+              items: [
+                {
+                  id: "h_cancel_uncached",
+                  title: "Dropped legacy cron job",
+                  phase: "cancelled",
+                  updated_at: "2026-12-03T18:00:00Z",
+                  direction_id: "",
+                  direction_label: "",
+                  part_of: "",
+                  parent_title: "",
+                },
+              ],
+              total_count: 1,
+            });
+          }
+          return json({
+            items: [
+              {
+                id: "h_done_rel",
+                title: "Shipped release notes",
+                phase: "done",
+                updated_at: "2026-12-04T15:00:00Z",
+                direction_id: "dir_rel",
+                direction_label: "Release",
+                part_of: "",
+                parent_title: "",
+              },
+              {
+                id: "h_done_infra",
+                title: "Upgraded Postgres image",
+                phase: "done",
+                updated_at: "2026-12-04T12:00:00Z",
+                direction_id: "dir_infra",
+                direction_label: "Infra",
+                part_of: "",
+                parent_title: "",
+              },
+            ],
+            total_count: 2,
+          });
+        }
+        const detailMatch = /^\/api\/v1\/tasks\/([^/]+)$/.exec(url.pathname);
+        if (detailMatch) {
+          const id = detailMatch[1]!;
+          hydratedDetailCalls.push(id);
+          const spec = detailPayloads[id];
+          if (spec) {
+            return json({
+              task: {
+                id,
+                manager: "team-mgr",
+                title: spec.title,
+                notes: "",
+                phase: spec.phase,
+                created_at: "2026-12-01T08:00:00Z",
+                updated_at: spec.updated_at,
+                done_at: spec.phase === "done" ? spec.updated_at : null,
+                quiet: false,
+                agents: [],
+              },
+              criteria: [],
+              rounds: [],
+              decisions: [],
+              links: [],
+            });
+          }
+        }
+        return json({});
+      }),
+    );
+
+    act(() =>
+      root.render(
+        <TaskWorkspaceBoard
+          manager="team-mgr"
+          detailManager="team-mgr"
+          tasks={ACTIVE_ONLY_TASKS}
+          canWrite
+          narrow={false}
+          refreshTick={0}
+          onSelectTask={vi.fn()}
+          onSwitchToBasic={vi.fn()}
+          onRefresh={vi.fn()}
+          detailPane={<div data-testid="detail-slot" />}
+        />,
+      ),
+    );
+    await flush();
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-done-fold"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-tw-task="h_done_rel"]')?.textContent).toContain("Shipped release notes");
+    expect(hydratedDetailCalls).toEqual([]);
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-cancelled-fold"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-tw-task="h_cancel_uncached"]')?.textContent).toContain("Dropped legacy cron job");
+    expect(hydratedDetailCalls).toEqual([]);
+
+    // Part 2: Old hub returns /history 404 on a fresh board mount -> expanding folds hydrates uncached titles instead of showing generic "Task".
+    act(() => root.unmount());
+    root = createRoot(host);
+    historyMode = "404";
+
+    act(() =>
+      root.render(
+        <TaskWorkspaceBoard
+          manager="team-mgr"
+          detailManager="team-mgr"
+          tasks={ACTIVE_ONLY_TASKS}
+          canWrite
+          narrow={false}
+          refreshTick={0}
+          onSelectTask={vi.fn()}
+          onSwitchToBasic={vi.fn()}
+          onRefresh={vi.fn()}
+          detailPane={<div data-testid="detail-slot" />}
+        />,
+      ),
+    );
+    await flush();
+    expect(hydratedDetailCalls).toEqual([]);
+
+    // Clicking dir_rel's ✓ Done 1 shortcut expands Completed scoped to Release: only h_done_rel is hydrated first.
+    const relDoneBtn = host.querySelector<HTMLButtonElement>(
+      '[data-testid="tw-direction-done-count"][data-direction-id="dir_rel"]',
+    )!;
+    act(() => relDoneBtn.click());
+    await flush();
+    expect(hydratedDetailCalls).toEqual(["h_done_rel"]);
+    const doneRelRow = host.querySelector<HTMLElement>('[data-tw-task="h_done_rel"]')!;
+    expect(doneRelRow.querySelector('[data-testid="tw-task-title"]')?.textContent).toBe("Shipped release notes");
+    expect(doneRelRow.querySelector('[data-testid="tw-history-time"]')?.textContent).toBeTruthy();
+
+    // Switching dropdown to All directions hydrates the remaining visible done entry (h_done_infra) without abort/retry.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-done-direction-trigger"]')!.click());
+    await flush();
+    act(() => document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[0]!.click());
+    await flush();
+    expect(hydratedDetailCalls).toEqual(["h_done_rel", "h_done_infra"]);
+    const doneInfraRow = host.querySelector<HTMLElement>('[data-tw-task="h_done_infra"]')!;
+    expect(doneInfraRow.querySelector('[data-testid="tw-task-title"]')?.textContent).toBe("Upgraded Postgres image");
+    expect(doneInfraRow.querySelector('[data-testid="tw-history-time"]')?.textContent).toBeTruthy();
+
+    // Expanding Cancelled on old hub hydrates h_cancel_uncached and renders its real title and timestamp.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-cancelled-fold"]')!.click());
+    await flush();
+    expect(hydratedDetailCalls).toEqual(["h_done_rel", "h_done_infra", "h_cancel_uncached"]);
+    const cancelledRow = host.querySelector<HTMLElement>('[data-tw-task="h_cancel_uncached"]')!;
+    expect(cancelledRow.querySelector('[data-testid="tw-task-title"]')?.textContent).toBe("Dropped legacy cron job");
+    expect(cancelledRow.querySelector('[data-testid="tw-history-time"]')?.textContent).toBeTruthy();
   });
 });
