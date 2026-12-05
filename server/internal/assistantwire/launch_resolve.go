@@ -70,14 +70,42 @@ type LaunchCallerInput struct {
 
 // LaunchNoticeWire is the wire representation of one launch.ResolutionNotice.
 type LaunchNoticeWire struct {
-	Kind           string `json:"kind"`
-	Original       string `json:"original,omitempty"`
-	Replacement    string `json:"replacement,omitempty"`
-	DroppedEffort  string `json:"dropped_effort,omitempty"`
-	SkippedRuntime string `json:"skipped_runtime,omitempty"`
-	SkippedChannel string `json:"skipped_channel,omitempty"`
-	Text           string `json:"text,omitempty"`
+	Kind           LaunchNoticeKind `json:"kind"`
+	Original       string           `json:"original,omitempty"`
+	Replacement    string           `json:"replacement,omitempty"`
+	DroppedEffort  string           `json:"dropped_effort,omitempty"`
+	SkippedRuntime string           `json:"skipped_runtime,omitempty"`
+	SkippedChannel string           `json:"skipped_channel,omitempty"`
+	Text           string           `json:"text,omitempty"`
 }
+
+// LaunchNoticeKind names a non-blocking resolution notice: one of launch.NoticeKind's words, a launcher swapped for a
+// stand-in, or a free-text note.
+type LaunchNoticeKind string
+
+const (
+	LaunchNoticeModelUnverified        LaunchNoticeKind = "model_unverified"
+	LaunchNoticeDefaultModelReplaced   LaunchNoticeKind = "default_model_replaced"
+	LaunchNoticeDefaultEffortDropped   LaunchNoticeKind = "default_effort_dropped"
+	LaunchNoticeDefaultSpeedDowngraded LaunchNoticeKind = "default_speed_downgraded"
+	LaunchNoticeCapabilityClamped      LaunchNoticeKind = "capability_clamped"
+	LaunchNoticeBridgedExperimental    LaunchNoticeKind = "bridged_experimental"
+	LaunchNoticePairSwitchedReadonly   LaunchNoticeKind = "pair_switched_readonly"
+	LaunchNoticePairSwitchedUnhealthy  LaunchNoticeKind = "pair_switched_unhealthy"
+	LaunchNoticeLauncherSwapped        LaunchNoticeKind = "launcher_swapped"
+	LaunchNoticeNote                   LaunchNoticeKind = "note"
+)
+
+// LaunchSwapNoteKind says which launcher swap a LaunchSwapNoteInput describes: the desktop's default, a missing default,
+// a stand-in for a launcher that cannot start, or text already written.
+type LaunchSwapNoteKind string
+
+const (
+	LaunchSwapNoteDesktop LaunchSwapNoteKind = "desktop"
+	LaunchSwapNoteDefault LaunchSwapNoteKind = "default"
+	LaunchSwapNoteStandIn LaunchSwapNoteKind = "stand_in"
+	LaunchSwapNoteText    LaunchSwapNoteKind = "text"
+)
 
 // LaunchSourcesWire records which configuration layer won each resolved dimension.
 type LaunchSourcesWire struct {
@@ -211,7 +239,7 @@ func (r ResolvedLaunchWire) SameExplicitChoices(other ResolvedLaunchWire) bool {
 		return false
 	}
 	standIn := r.Runtime == other.Runtime && slices.ContainsFunc(other.Notices, func(n LaunchNoticeWire) bool {
-		return n.Kind == "launcher_swapped" && n.Original != "" && n.Original == r.LegacyLauncher
+		return n.Kind == LaunchNoticeLauncherSwapped && n.Original != "" && n.Original == r.LegacyLauncher
 	})
 	if r.Sources.Channel == "explicit" && r.Channel != other.Channel && !standIn && !(sameLegacy && (r.Runtime == "unknown" || other.Runtime == "unknown")) {
 		return false
@@ -310,13 +338,13 @@ type LaunchReadonlyErrorWire struct {
 
 // LaunchSwapNoteInput describes a non-blocking launcher swap notice formatted by launchadapt.
 type LaunchSwapNoteInput struct {
-	Kind    string `json:"kind"` // "desktop" | "default" | "text"
-	Text    string `json:"text,omitempty"`
-	Machine string `json:"machine,omitempty"`
-	From    string `json:"from,omitempty"`
-	To      string `json:"to,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Lang    string `json:"lang,omitempty"`
+	Kind    LaunchSwapNoteKind `json:"kind"`
+	Text    string             `json:"text,omitempty"`
+	Machine string             `json:"machine,omitempty"`
+	From    string             `json:"from,omitempty"`
+	To      string             `json:"to,omitempty"`
+	Model   string             `json:"model,omitempty"`
+	Lang    string             `json:"lang,omitempty"`
 }
 
 // LaunchFailureContext provides caller context for formatting a launch.Fail into a wire/RPC error.

@@ -319,7 +319,7 @@ func externalModel(e *proto.ExternalLauncher, model string) (string, error) {
 
 func (s *Service) externalSpaceAllowed(ctx context.Context, space string) bool {
 	e, ok := s.spaceTrack(ctx, space)
-	return ok && (e.Config.Dispatch == nil || e.Config.Dispatch.AllowExternalAdapters == nil || *e.Config.Dispatch.AllowExternalAdapters)
+	return ok && (e.Config.Dispatch == nil || e.Config.Dispatch.ExternalAdapters.Allows())
 }
 
 func (s *Service) externalMainScope(ctx context.Context, machine, sid string) bool {

@@ -230,18 +230,36 @@ func readLegacyPermission(p launch.LegacyPermission) string {
 	return w.s
 }
 
-type noticeKindWord struct{ s string }
+type noticeKindWord struct {
+	s assistantwire.LaunchNoticeKind
+}
 
-func (w *noticeKindWord) VisitNoticeModelUnverified()        { w.s = "model_unverified" }
-func (w *noticeKindWord) VisitNoticeDefaultModelReplaced()   { w.s = "default_model_replaced" }
-func (w *noticeKindWord) VisitNoticeDefaultEffortDropped()   { w.s = "default_effort_dropped" }
-func (w *noticeKindWord) VisitNoticeDefaultSpeedDowngraded() { w.s = "default_speed_downgraded" }
-func (w *noticeKindWord) VisitNoticeCapabilityClamped()      { w.s = "capability_clamped" }
-func (w *noticeKindWord) VisitNoticeBridgedExperimental()    { w.s = "bridged_experimental" }
-func (w *noticeKindWord) VisitNoticePairSwitchedReadonly()   { w.s = "pair_switched_readonly" }
-func (w *noticeKindWord) VisitNoticePairSwitchedUnhealthy()  { w.s = "pair_switched_unhealthy" }
+func (w *noticeKindWord) VisitNoticeModelUnverified() {
+	w.s = assistantwire.LaunchNoticeModelUnverified
+}
+func (w *noticeKindWord) VisitNoticeDefaultModelReplaced() {
+	w.s = assistantwire.LaunchNoticeDefaultModelReplaced
+}
+func (w *noticeKindWord) VisitNoticeDefaultEffortDropped() {
+	w.s = assistantwire.LaunchNoticeDefaultEffortDropped
+}
+func (w *noticeKindWord) VisitNoticeDefaultSpeedDowngraded() {
+	w.s = assistantwire.LaunchNoticeDefaultSpeedDowngraded
+}
+func (w *noticeKindWord) VisitNoticeCapabilityClamped() {
+	w.s = assistantwire.LaunchNoticeCapabilityClamped
+}
+func (w *noticeKindWord) VisitNoticeBridgedExperimental() {
+	w.s = assistantwire.LaunchNoticeBridgedExperimental
+}
+func (w *noticeKindWord) VisitNoticePairSwitchedReadonly() {
+	w.s = assistantwire.LaunchNoticePairSwitchedReadonly
+}
+func (w *noticeKindWord) VisitNoticePairSwitchedUnhealthy() {
+	w.s = assistantwire.LaunchNoticePairSwitchedUnhealthy
+}
 
-func readNoticeKind(k launch.NoticeKind) string {
+func readNoticeKind(k launch.NoticeKind) assistantwire.LaunchNoticeKind {
 	var w noticeKindWord
 	k.Accept(&w)
 	return w.s

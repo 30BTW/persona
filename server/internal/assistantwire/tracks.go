@@ -1,6 +1,10 @@
 package assistantwire
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
 
 // trackRoutes are the assistant's tracks and track kinds (#13472, docs/assistant/health.md "Tracks and kinds"): only
 // a full-access client (the user in the app) creates or changes either.
@@ -64,20 +68,63 @@ type TrackKindConfig struct {
 	Dispatch *TrackDispatchDefaults `json:"dispatch,omitempty"`
 }
 
+// ExternalAdapterPolicy says whether agents in a space may be dispatched to external adapters. The zero value is unset,
+// which allows them, as before the setting existed. On the wire it stays the boolean allow_external_adapters that a
+// track's config_override carries and older builds read and write: true is ExternalAdaptersAllowed, false
+// ExternalAdaptersBlocked, absent or null unset.
+type ExternalAdapterPolicy string
+
+const (
+	ExternalAdaptersUnset   ExternalAdapterPolicy = ""
+	ExternalAdaptersAllowed ExternalAdapterPolicy = "allowed"
+	ExternalAdaptersBlocked ExternalAdapterPolicy = "blocked"
+)
+
+// Allows reports whether the policy lets agents use external adapters: unset and allowed do.
+func (p ExternalAdapterPolicy) Allows() bool { return p != ExternalAdaptersBlocked }
+
+// MarshalJSON writes the boolean older builds read (null when unset; a struct field omits it then).
+func (p ExternalAdapterPolicy) MarshalJSON() ([]byte, error) {
+	switch p {
+	case ExternalAdaptersAllowed:
+		return []byte("true"), nil
+	case ExternalAdaptersBlocked:
+		return []byte("false"), nil
+	case ExternalAdaptersUnset:
+		return []byte("null"), nil
+	}
+	return nil, fmt.Errorf("external adapter policy %q", string(p))
+}
+
+// UnmarshalJSON reads the boolean, or null for unset; anything else is refused, as the boolean field refused it.
+func (p *ExternalAdapterPolicy) UnmarshalJSON(b []byte) error {
+	switch string(bytes.TrimSpace(b)) {
+	case "true":
+		*p = ExternalAdaptersAllowed
+	case "false":
+		*p = ExternalAdaptersBlocked
+	case "null":
+		*p = ExternalAdaptersUnset
+	default:
+		return fmt.Errorf("allow_external_adapters: want true or false, got %s", b)
+	}
+	return nil
+}
+
 // TrackDispatchDefaults holds space-scoped defaults for agent dispatch resolution and external adapter policy.
 type TrackDispatchDefaults struct {
-	Machine               string `json:"machine,omitempty"`
-	Pool                  string `json:"pool,omitempty"`
-	Workdir               string `json:"workdir,omitempty"`
-	Host                  string `json:"host,omitempty"`
-	Runtime               string `json:"runtime,omitempty"`
-	Channel               string `json:"channel,omitempty"`
-	Launcher              string `json:"launcher,omitempty"`
-	Model                 string `json:"model,omitempty"`
-	Effort                string `json:"effort,omitempty"`
-	Speed                 string `json:"speed,omitempty"`
-	Capability            string `json:"capability,omitempty"`
-	AllowExternalAdapters *bool  `json:"allow_external_adapters,omitempty"`
+	Machine          string                `json:"machine,omitempty"`
+	Pool             string                `json:"pool,omitempty"`
+	Workdir          string                `json:"workdir,omitempty"`
+	Host             string                `json:"host,omitempty"`
+	Runtime          string                `json:"runtime,omitempty"`
+	Channel          string                `json:"channel,omitempty"`
+	Launcher         string                `json:"launcher,omitempty"`
+	Model            string                `json:"model,omitempty"`
+	Effort           string                `json:"effort,omitempty"`
+	Speed            string                `json:"speed,omitempty"`
+	Capability       string                `json:"capability,omitempty"`
+	ExternalAdapters ExternalAdapterPolicy `json:"allow_external_adapters,omitempty"`
 }
 
 // TrackRhythm is one scheduled task a new track gets.

@@ -89,10 +89,10 @@ func ResolveDraft(
 		if sn.To == "" {
 			sn.To = toLauncher
 		}
-		if sn.Kind == "stand_in" {
+		if sn.Kind == assistantwire.LaunchSwapNoteStandIn {
 			if sn.Text != "" {
 				wire.Notices = append(wire.Notices, assistantwire.LaunchNoticeWire{
-					Kind:        "launcher_swapped",
+					Kind:        assistantwire.LaunchNoticeLauncherSwapped,
 					Original:    sn.From,
 					Replacement: sn.To,
 					Text:        sn.Text,
@@ -101,7 +101,7 @@ func ResolveDraft(
 			continue
 		}
 		if note := FormatSwapNote(sn).Text; note != "" {
-			wire.Notices = append(wire.Notices, assistantwire.LaunchNoticeWire{Kind: "note", Text: note})
+			wire.Notices = append(wire.Notices, assistantwire.LaunchNoticeWire{Kind: assistantwire.LaunchNoticeNote, Text: note})
 		}
 	}
 	return out.Ok(wire)

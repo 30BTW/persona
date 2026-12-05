@@ -483,7 +483,7 @@ func (s *Service) resolveLaunch(ctx context.Context, req launchResolveReq) (assi
 			}
 			d.machines[targetMachine] = mr
 		}
-		swapNotes = append(swapNotes, assistantwire.LaunchSwapNoteInput{Kind: "desktop", Machine: targetName, From: defDesktop, Model: strings.TrimSpace(draftIn.Model), Lang: string(lang)})
+		swapNotes = append(swapNotes, assistantwire.LaunchSwapNoteInput{Kind: assistantwire.LaunchSwapNoteDesktop, Machine: targetName, From: defDesktop, Model: strings.TrimSpace(draftIn.Model), Lang: string(lang)})
 	}
 	if hostRuntime && liveKnown && strings.TrimSpace(draftIn.Channel) == "" {
 		if asked := cmp.Or(selLauncher, spaceDefs.Launcher, modelDefs.Launcher); asked == "" {
@@ -518,7 +518,7 @@ func (s *Service) resolveLaunch(ctx context.Context, req launchResolveReq) (assi
 					presetInput.Model = ""
 				}
 			}
-			swapNotes = append(swapNotes, assistantwire.LaunchSwapNoteInput{Kind: "stand_in", From: asked, To: standIn, Text: apierr.StartInstead(lang, proto.EngineNames[effHost], targetName, &proto.StartInstead{Launcher: asked, Model: dropped}, proto.Session{Launcher: standIn})})
+			swapNotes = append(swapNotes, assistantwire.LaunchSwapNoteInput{Kind: assistantwire.LaunchSwapNoteStandIn, From: asked, To: standIn, Text: apierr.StartInstead(lang, proto.EngineNames[effHost], targetName, &proto.StartInstead{Launcher: asked, Model: dropped}, proto.Session{Launcher: standIn})})
 		}
 	}
 	strict := cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher)
@@ -559,7 +559,7 @@ func (s *Service) resolveLaunch(ctx context.Context, req launchResolveReq) (assi
 				mr.Runtimes, mr.Channels = execAdd(mr.Runtimes, "claude"), execAdd(mr.Channels, proto.NativeChannel("claude"))
 				d.machines[targetMachine] = mr
 			}
-			swapNotes = append(swapNotes, assistantwire.LaunchSwapNoteInput{Kind: "default", Machine: targetName, From: defL, Model: strings.TrimSpace(draftIn.Model), Lang: string(lang)})
+			swapNotes = append(swapNotes, assistantwire.LaunchSwapNoteInput{Kind: assistantwire.LaunchSwapNoteDefault, Machine: targetName, From: defL, Model: strings.TrimSpace(draftIn.Model), Lang: string(lang)})
 		}
 	}
 
