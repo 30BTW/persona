@@ -30,6 +30,7 @@
   "status_handled": "Handled",
   "outcome_answered": "Answered: {answer}",
   "outcome_answered_by_assistant": "Assistant answered: {answer}",
+  "answer_pair": "{question}: {answer}",
   "outcome_allowed": "Allowed",
   "outcome_declined": "Declined",
   "outcome_resolved": "Resolved",

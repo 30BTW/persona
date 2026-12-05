@@ -30,6 +30,7 @@
   "status_handled": "処理済み",
   "outcome_answered": "回答済み: {answer}",
   "outcome_answered_by_assistant": "アシスタントが回答: {answer}",
+  "answer_pair": "{question}：{answer}",
   "outcome_allowed": "許可済み",
   "outcome_declined": "拒否済み",
   "outcome_resolved": "解決済み",

@@ -248,6 +248,55 @@ describe("buildUnifiedNotifications", () => {
   });
 });
 
+describe("a card that asked several questions (#23282)", () => {
+  const card = (answers: Record<string, string>): InteractionHistoryRecord => ({
+    interaction: {
+      id: "ix_three",
+      kind: "question",
+      machine_id: "mac-1",
+      session_id: "chat-main",
+      questions: [
+        { header: "Project A", question: "Which option for project A?" },
+        { header: "Project B", question: "Which option for project B?" },
+        { header: "Project C", question: "Which option for project C?" },
+      ],
+      created_at: "2026-12-01T09:00:00Z",
+    } as Interaction,
+    status: "resolved",
+    resolved_at: "2026-12-01T09:10:00Z",
+    resolution: { answers, answered_by: "user" },
+  });
+  const build = (rec: InteractionHistoryRecord) =>
+    buildUnifiedNotifications({ notifications: [], pendingInteractions: [], interactionHistory: [rec], todos: [], conversations, agentSessions, machines })[0];
+
+  it("names every question and pairs each answer with its own, in the questions' order", () => {
+    // keyed by each question's words, listed in another order than asked (a map keeps no order)
+    const item = build(card({
+      "Which option for project C?": "Option 3",
+      "Which option for project A?": "Option 1",
+      "Which option for project B?": "Option 2",
+    }));
+    expect(item.title).toBe("Project A、Project B和Project C"); // tests run in zh-Hans
+    expect(item.summary).toBeUndefined();
+    expect(item.outcomeKind).toBe("answered");
+    expect(item.outcomeText).toBe("Project A：Option 1 · Project B：Option 2 · Project C：Option 3");
+  });
+
+  it("keeps an answer whose question is gone, after the paired ones, and pairs by header too", () => {
+    const item = build(card({ "Project B": "Yes", "An old question": "Later" }));
+    expect(item.outcomeText).toBe("Project B：Yes · Later");
+  });
+
+  it("leaves a one-question card as it was", () => {
+    const one = card({ "Which option for project A?": "Option 1" });
+    one.interaction = { ...one.interaction, questions: [one.interaction.questions![0]] };
+    const item = build(one);
+    expect(item.title).toBe("Project A");
+    expect(item.summary).toBe("Which option for project A?");
+    expect(item.outcomeText).toBe("Option 1");
+  });
+});
+
 describe("runsToFallbackNotifications", () => {
   it("maps non-skipped, non-quiet runs for older hubs without /assistant/notifications", () => {
     const runs: Run[] = [

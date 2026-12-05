@@ -30,6 +30,7 @@
   "status_handled": "已处理",
   "outcome_answered": "已答复：{answer}",
   "outcome_answered_by_assistant": "助手已代答：{answer}",
+  "answer_pair": "{question}：{answer}",
   "outcome_allowed": "已允许",
   "outcome_declined": "已拒绝",
   "outcome_resolved": "已处理",
