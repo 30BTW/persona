@@ -42,5 +42,15 @@
   "menu_another": "换个方式回答",
   "ask_in_main_detail": "先去主对话里和 Persona 聊聊",
   "write_another": "写别的回答",
-  "follow_up_head": "选了会发出"
+  "follow_up_head": "选了会发出",
+  "source_head": "这件事从哪来",
+  "source_outside_script": "来自脚本「{name}」",
+  "source_outside_extension": "来自扩展「{name}」",
+  "source_outside_app": "来自应用「{name}」",
+  "source_outside_other": "由 Persona 之外的「{name}」发起",
+  "source_from_named": "来自对话「{title}」，{date}",
+  "source_from_main": "来自主对话，{date}",
+  "source_from_other": "来自和 Persona 的一个对话，{date}",
+  "source_stands": "现状：{stands}",
+  "source_said": "{head}：“{said}”"
 }

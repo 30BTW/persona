@@ -17,6 +17,7 @@ import { clock } from "../../lib/format";
 import { navigate } from "../../lib/router";
 import { hubHas, refreshTodos, useStore } from "../../lib/store";
 import { askOptions, type AskResponse, type Todo, type TodoAsk } from "../../lib/todos";
+import { parseTodoDecisionOutsideKind } from "../../lib/todo-board-wire";
 import type { TodoDecisionOption } from "../../lib/todo-board-wire";
 import { Button, cx, IconButton, Menu, Spinner, toast, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -64,6 +65,33 @@ export function defaultLine(ask: Pick<TodoAsk, "default" | "deadline">): string 
   if (ask.default === "never") return t("assistant-decisionrow.default_never");
   const at = ask.default === "taken" ? clock(ask.deadline) : "";
   return at ? t("assistant-decisionrow.default_at", { time: at }) : "";
+}
+
+/** Where a decision came from, from the hub's fields (#23440): a caller outside a supervisor (an extension, a script, an
+ *  app, as the hub authenticated it) or the conversation a supervisor's decision came out of, then where it stands. An
+ *  older manager sends neither and keeps its glued line, which the card then shows instead — never both. */
+function sourceLines(ask: TodoAsk, loc: string): string[] {
+  const stands = ask.stands?.trim();
+  const tail = stands ? [t("assistant-decisionrow.source_stands", { stands })] : [];
+  const outside = ask.outside;
+  if (outside?.name) {
+    const kind = parseTodoDecisionOutsideKind(outside.kind);
+    // a kind this build does not know says only that something outside raised it, never the raw word
+    const key = typeof kind === "string" ? `assistant-decisionrow.source_outside_${kind}` : "assistant-decisionrow.source_outside_other";
+    return [t(key, { name: outside.name }), ...tail];
+  }
+  const from = ask.from;
+  if (from) {
+    const date = clock(from.at) || loc;
+    const head = from.main
+      ? t("assistant-decisionrow.source_from_main", { date })
+      : from.title
+        ? t("assistant-decisionrow.source_from_named", { title: from.title, date })
+        : t("assistant-decisionrow.source_from_other", { date });
+    const said = from.message?.trim();
+    return [said ? t("assistant-decisionrow.source_said", { head, said }) : head, ...tail];
+  }
+  return [];
 }
 
 /** Options shown as rows; any more go into the ⋯ menu (task_review sends at most four). */
@@ -158,6 +186,7 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
   const question = headline || ask.question || ask.verdict;
   const detail = headline ? ask.detail?.trim() : "";
   const followUp = ask.follow_up_preview?.trim();
+  const source = sourceLines(ask, todo.title);
   const [expanded, setExpanded] = useState(false);
   // the custom answer opens on request (#23364) and stays open for the round, so nothing typed is ever put away
   const [writing, setWriting] = useState(false);
@@ -166,7 +195,7 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
     setWriting(false);
   }, [todo.id, ask.asked_at]);
   const questionClamp = useClamped<HTMLParagraphElement>(expanded, "y", question);
-  const canExpand = expanded || questionClamp.cut || Boolean(detail || ask.background || followUp);
+  const canExpand = expanded || questionClamp.cut || Boolean(detail || source.length || ask.background || followUp);
   // what makes it the owner's call, in the decision queue's words (todos.decision_queue_*)
   const mark = ask.why_owner === "irreversible" ? t("assistant-decisionrow.irreversible") : ask.why_owner === "visible_to_others" ? t("assistant-decisionrow.visible_to_others") : "";
 
@@ -192,7 +221,16 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
           {detail}
         </p>
       )}
-      {expanded && ask.background && (
+      {expanded && source.length > 0 && (
+        <div data-decision-source className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-submeta font-medium text-ink-3">{t("assistant-decisionrow.source_head")}</span>
+          {source.map((line, i) => (
+            <span key={i} className="text-label leading-snug text-ink-2 [overflow-wrap:anywhere]">{line}</span>
+          ))}
+        </div>
+      )}
+      {/* an older manager sends no fields, only the line it glued together */}
+      {expanded && source.length === 0 && ask.background && (
         <p data-decision-background className="text-label leading-snug whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
           {ask.background}
         </p>

@@ -42,5 +42,15 @@
   "menu_another": "別の方法で答える",
   "ask_in_main_detail": "まずメインチャットで Persona と相談します",
   "write_another": "別の回答を書く",
-  "follow_up_head": "選ぶと送信されるもの"
+  "follow_up_head": "選ぶと送信されるもの",
+  "source_head": "このお願いの出どころ",
+  "source_outside_script": "スクリプト「{name}」から",
+  "source_outside_extension": "拡張「{name}」から",
+  "source_outside_app": "アプリ「{name}」から",
+  "source_outside_other": "Persona 外の「{name}」から",
+  "source_from_named": "会話「{title}」から、{date}",
+  "source_from_main": "メインの会話から、{date}",
+  "source_from_other": "Persona との会話から、{date}",
+  "source_stands": "現状：{stands}",
+  "source_said": "{head}：「{said}」"
 }
