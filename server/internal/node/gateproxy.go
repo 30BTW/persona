@@ -17,8 +17,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -115,9 +115,8 @@ type gateKey struct {
 type gateGrant struct {
 	command, method, path, query string
 	account                      string
-	body                         any    // the JSON body confirmed, when bodyBound (nil there is JSON null)
-	bodyBound                    bool   // false: any body (not JSON, cut short, an upload, $… in it)
-	bodyUseNumber                bool   // an edited grant compares JSON numbers without float64 rounding
+	body                         any    // the JSON body confirmed, numbers as json.Number, when bodyBound (nil there is JSON null)
+	bodyBound                    bool   // false: any body (not JSON, cut short, an upload, a shell expansion in it)
 	rewriteBody                  []byte // when set, proxy forwards these JSON bytes instead of the matched original body
 	until                        time.Time
 	// session is the conversation larkCheck decided for, and through how it let the call through: what the ledger says
@@ -551,10 +550,11 @@ func gateAgentRequestAccount(g proto.CommandGate, r *http.Request) string {
 func (p *gateProxy) grant(command, session string, c larkCall, through proto.LarkLetThrough) {
 	g := gateGrant{command: command, method: strings.ToUpper(c.Method), path: c.Path, query: gateQueryKey(c.Query), account: c.Account, until: time.Now().Add(gateGrantFor),
 		session: session, through: through}
-	// $ in it: the shell fills it in when the command runs, so the body sent is not the one on the card.
-	if !strings.Contains(c.Body, "$") {
-		var v any
-		if json.Unmarshal([]byte(c.Body), &v) == nil {
+	// A $ the shell expands is filled in when the command runs, so the body sent is not the one on the card: it goes
+	// with any body. A $ the parser proved literal (single quotes, \$, a file's content: bodyLiteral) is part of the
+	// confirmed body like any other character (#22201).
+	if c.bodyLiteral || !strings.Contains(c.Body, "$") {
+		if v, ok := decodeGateJSON([]byte(c.Body)); ok {
 			g.body, g.bodyBound = v, true
 		}
 	}
@@ -584,9 +584,10 @@ func gateQueryKey(raw string) string {
 // for no conversation, nor any when it has none. It returns the grant.
 func (p *gateProxy) take(k gateKey, method, path, query, account string, body []byte, isJSON bool) (gateGrant, bool) {
 	var sent any
-	parsed := isJSON && json.Unmarshal(body, &sent) == nil
-	var sentNumbers any
-	numbersParsed, numbersTried := false, false
+	parsed := false
+	if isJSON {
+		sent, parsed = decodeGateJSON(body)
+	}
 	query = gateQueryKey(query)
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -601,27 +602,119 @@ func (p *gateProxy) take(k gateKey, method, path, query, account string, body []
 		if g.session != "" && k.session != "" && g.session != k.session {
 			continue
 		}
-		candidate, candidateParsed := sent, parsed
-		if g.bodyUseNumber {
-			if !numbersTried {
-				numbersTried = true
-				dec := json.NewDecoder(bytes.NewReader(body))
-				dec.UseNumber()
-				numbersParsed = isJSON && dec.Decode(&sentNumbers) == nil
-				if numbersParsed {
-					var extra any
-					numbersParsed = dec.Decode(&extra) == io.EOF
-				}
-			}
-			candidate, candidateParsed = sentNumbers, numbersParsed
-		}
-		if g.bodyBound && (!candidateParsed || !reflect.DeepEqual(g.body, candidate)) {
+		if g.bodyBound && (!parsed || !gateJSONEqual(g.body, sent)) {
 			continue
 		}
 		p.grants = slices.Delete(p.grants, i, i+1)
 		return g, true
 	}
 	return gateGrant{}, false
+}
+
+// gateJSONExponentMax bounds the exponent a JSON number in a compared body may be written with. Past it a number
+// matches nothing, not even itself: no message the phone confirms needs one, and the bound keeps an exponent the
+// sender chose from deciding how much work a comparison is.
+const gateJSONExponentMax = 1000
+
+// decodeGateJSON reads data as exactly one JSON value with nothing but whitespace after it, numbers kept as written
+// (json.Number), so that gateJSONEqual compares them exactly rather than as float64.
+func decodeGateJSON(data []byte) (any, bool) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return nil, false
+	}
+	if len(bytes.TrimLeft(data[dec.InputOffset():], " \t\r\n")) != 0 {
+		return nil, false
+	}
+	return v, true
+}
+
+// gateJSONEqual reports whether two values decodeGateJSON made are the same JSON: objects whatever their key order,
+// numbers by their exact decimal value (gateJSONNumbersEqual).
+func gateJSONEqual(a, b any) bool {
+	switch x := a.(type) {
+	case nil:
+		return b == nil
+	case bool:
+		y, ok := b.(bool)
+		return ok && x == y
+	case string:
+		y, ok := b.(string)
+		return ok && x == y
+	case json.Number:
+		y, ok := b.(json.Number)
+		return ok && gateJSONNumbersEqual(string(x), string(y))
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if !gateJSONEqual(x[i], y[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for k, xv := range x {
+			yv, ok := y[k]
+			if !ok || !gateJSONEqual(xv, yv) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// gateJSONNumbersEqual compares two JSON numbers by exact decimal value: 1 and 1.0, 100 and 1e2, 0 and -0.0 are equal,
+// 9007199254740992 and 9007199254740993 are not. A number written with an exponent past gateJSONExponentMax, or one
+// that is not a JSON number, equals nothing.
+func gateJSONNumbersEqual(a, b string) bool {
+	x, ok := gateJSONDecimalOf(a)
+	if !ok {
+		return false
+	}
+	y, ok := gateJSONDecimalOf(b)
+	return ok && x == y
+}
+
+// gateJSONDecimal is a JSON number's exact value as digits × 10^exponent: no leading or trailing zeros in digits, and
+// the zero value for zero of either sign.
+type gateJSONDecimal struct {
+	negative bool
+	digits   string
+	exponent int64
+}
+
+func gateJSONDecimalOf(s string) (gateJSONDecimal, bool) {
+	negative := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	var exponent int64
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		e, err := strconv.ParseInt(s[i+1:], 10, 64)
+		if err != nil || e > gateJSONExponentMax || e < -gateJSONExponentMax {
+			return gateJSONDecimal{}, false
+		}
+		exponent, s = e, s[:i]
+	}
+	whole, fraction, _ := strings.Cut(s, ".")
+	if whole == "" || strings.Trim(whole+fraction, "0123456789") != "" {
+		return gateJSONDecimal{}, false
+	}
+	digits := strings.TrimLeft(whole+fraction, "0")
+	significant := strings.TrimRight(digits, "0")
+	if significant == "" {
+		return gateJSONDecimal{}, true
+	}
+	exponent += int64(len(digits)-len(significant)) - int64(len(fraction))
+	return gateJSONDecimal{negative: negative, digits: significant, exponent: exponent}, true
 }
 
 func (p *gateProxy) pruneLocked() {

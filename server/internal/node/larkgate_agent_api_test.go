@@ -223,7 +223,7 @@ func TestGateProxyUsesTheConfiguredAgentAccountBaseline(t *testing.T) {
 	defer release()
 
 	call, deny, ok := parseGateCall(n.larkCfg.Gates[0],
-		[]string{http.MethodPost, "/conversations/F1/messages", `{}`}, nil, nil, t.TempDir())
+		[]string{http.MethodPost, "/conversations/F1/messages", `{}`}, nil, nil, t.TempDir(), nil)
 	if !ok || deny != "" {
 		t.Fatalf("the configured-account call was not parsed: ok=%v deny=%q", ok, deny)
 	}

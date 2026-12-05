@@ -553,7 +553,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 				idx+1 < len(words) && segmentMentionsGateOrCLI(gates, "", "", words[idx+1:]) {
 				v.nonCallMentionsGateOrCLI = true
 			}
-			merge(classifyLarkAt(words[idx], gates, cwd, risk, extraPATH, depth+1, remote, relax, dlOpts))
+			merge(larkCarriedBodies(classifyLarkAt(words[idx], gates, cwd, risk, extraPATH, depth+1, remote, relax, dlOpts), s, prefixLen+idx, prefixLen+idx+1))
 		case name == "eval":
 			nonCallSegment = false
 			v.other = true
@@ -562,7 +562,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 				textMentionsGateOrCLI(gates, s.Redirect) {
 				v.nonCallMentionsGateOrCLI = true
 			}
-			merge(classifyLarkAt(strings.Join(words[1:], " "), gates, cwd, risk, extraPATH, depth+1, remote, relax, dlOpts))
+			merge(larkCarriedBodies(classifyLarkAt(strings.Join(words[1:], " "), gates, cwd, risk, extraPATH, depth+1, remote, relax, dlOpts), s, prefixLen+1, len(s.Words)))
 		case codeBuiltinRuns(name, words) && (gateNamed(gates, s.Text) || gateNamedFields(gates, words)):
 			v.other, v.unknown = true, true
 		case name == "trap" && (gateNamed(gates, strings.Join(words[1:], " ")) || gateNamedFields(gates, words) || larkCLIRe.MatchString(strings.Join(words[1:], " "))):
@@ -637,7 +637,12 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 				v.nonCallMentionsGateOrCLI = true
 				continue
 			}
-			c, deny, ok := parseGateCall(g, words[1:], vars, env, cwd)
+			args := words[1:]
+			argsAt := len(s.Words) - len(args) // unwrapCommand and the prefixes above leave a suffix of s.Words
+			c, deny, ok := parseGateCall(g, args, vars, env, cwd, func(i int) bool {
+				literal := larkSegmentLiterals(s)
+				return argsAt+i < len(literal) && literal[argsAt+i]
+			})
 			if deny != "" {
 				v.deny = deny
 				return v
@@ -685,6 +690,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			remoteOpts.cwd = ""
 			child := classifyLarkAt(remote, gates, "", risk, extraPATH, depth+1, true, relax, remoteOpts)
 			for i := range child.calls {
+				child.calls[i].bodyLiteral = false // the words ssh joined may have been expanded here first
 				if !child.calls[i].CLI {
 					child.unknown = true // a gated command there is not this machine's gate
 					child.calls[i].unverified = true
@@ -1683,8 +1689,48 @@ func expandKnownVars(s string, vars map[string]string) string {
 	return out.String()
 }
 
-// parseGateCall reads `METHOD PATH [BODY] [curl flags]` after a gated command.
-func parseGateCall(g proto.CommandGate, args []string, vars map[string]string, env []string, cwd string) (larkCall, string, bool) {
+// larkSegmentLiterals reports, for each of s's words, whether the shell passes it on exactly as the splitter read it:
+// no parameter, command or arithmetic expansion and no $'…' quoting in it, so a $ there is a literal one (single-quoted
+// or \$). It parses the segment again as the shell does (executionWord); a word that does not line up with that parse
+// is not literal, nor is an assignment (#22201).
+func larkSegmentLiterals(s shellcmd.Segment) []bool {
+	literal := make([]bool, len(s.Words))
+	tree, err := syntax.NewParser().Parse(strings.NewReader(s.Text), "")
+	if err != nil || len(tree.Stmts) != 1 {
+		return literal
+	}
+	call, ok := tree.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns)+len(call.Args) != len(s.Words) {
+		return literal
+	}
+	for j, arg := range call.Args {
+		i := len(call.Assigns) + j
+		value, dynamic := executionWord(arg)
+		literal[i] = !dynamic && value == s.Words[i]
+	}
+	return literal
+}
+
+// larkCarriedBodies keeps bodyLiteral on the calls of child, read from code that s's words [from, to) carry (sh -c,
+// eval), only when every one of those words is literal: an expansion in them happens before the carried code is
+// parsed, so a $ that looks single-quoted there may already be another text (#22201).
+func larkCarriedBodies(child larkVerdict, s shellcmd.Segment, from, to int) larkVerdict {
+	if !slices.ContainsFunc(child.calls, func(c larkCall) bool { return c.bodyLiteral }) {
+		return child
+	}
+	literal := larkSegmentLiterals(s)
+	carried := from >= 0 && from <= to && to <= len(literal) && !slices.Contains(literal[from:to], false)
+	if !carried {
+		for i := range child.calls {
+			child.calls[i].bodyLiteral = false
+		}
+	}
+	return child
+}
+
+// parseGateCall reads `METHOD PATH [BODY] [curl flags]` after a gated command. literal reports whether the shell
+// passes args[i] on as written (nil: no argument is known to be); it decides bodyLiteral.
+func parseGateCall(g proto.CommandGate, args []string, vars map[string]string, env []string, cwd string, literal func(i int) bool) (larkCall, string, bool) {
 	expand := func(s string) (string, bool) {
 		if !strings.Contains(s, "$") {
 			return s, true
@@ -1720,12 +1766,13 @@ func parseGateCall(g proto.CommandGate, args []string, vars map[string]string, e
 	queryFlagSeen, queryFragment, get, hasData := false, false, false, false
 	accountHeader := gateAgentAccountHeader(g)
 	accountHeaderValue := ""
-	rest := args[2:]
+	rest, restAt := args[2:], 2 // rest[i] is args[restAt+i]
+	bodyArg := -1               // the argument Body was read from: a file's name is literal too, its content never expands
 	if len(rest) > 0 && (strings.HasPrefix(rest[0], "{") || strings.HasPrefix(rest[0], "[")) {
-		c.Body, rest, hasData = rest[0], rest[1:], true
+		c.Body, rest, restAt, hasData, bodyArg = rest[0], rest[1:], 3, true, 2
 	} else if len(rest) > 0 && strings.HasPrefix(rest[0], "@") {
-		c.Body, c.fileBody, c.relFile, rest = readBodyFile(rest[0][1:], cwd), true, !filepath.IsAbs(rest[0][1:]), rest[1:]
-		hasData = true
+		c.Body, c.fileBody, c.relFile, rest, restAt = readBodyFile(rest[0][1:], cwd), true, !filepath.IsAbs(rest[0][1:]), rest[1:], 3
+		hasData, bodyArg = true, 2
 	}
 	for i := 0; i < len(rest); i++ {
 		f := rest[i]
@@ -1763,7 +1810,7 @@ func parseGateCall(g proto.CommandGate, args []string, vars map[string]string, e
 				accountHeaderValue = strings.TrimSpace(headerValue)
 			}
 		case "--upload":
-			c.Body = "上传文件 " + val
+			c.Body, bodyArg = "上传文件 "+val, -1
 		case "--url-query":
 			if gateCurlQueryExpansionUnknown(val) {
 				c.queryUnknown = true
@@ -1833,10 +1880,11 @@ func parseGateCall(g proto.CommandGate, args []string, vars map[string]string, e
 				c.fileBody = true
 			}
 			if c.Body == "" {
-				c.Body = val
+				c.Body, bodyArg = val, restAt+i // the flag's word (--data=…) or the one after it
 			}
 		}
 	}
+	c.bodyLiteral = bodyArg >= 0 && literal != nil && strings.Contains(c.Body, "$") && literal(bodyArg)
 	if get && hasData {
 		// Curl moves data into the URL query for -G, including GET/HEAD and even with -X POST, and its combination with
 		// --url-query is not the order in which the flags appear. Mark every method unknown: rule-allowed calls can still

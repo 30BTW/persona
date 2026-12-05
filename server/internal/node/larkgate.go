@@ -54,6 +54,7 @@ type larkCall struct {
 
 	downloadLocal bool // the message resource shortcut and its inputs describe a local file save
 	fileBody      bool // an @file body input whose content can change between check time and send time (#8413)
+	bodyLiteral   bool // the shell passes Body on as read: a $ in it is literal, not an expansion (#22201)
 	relFile       bool // a relative @file body or query input, read from the conversation's directory (classifyLark, #8404)
 	queryUnknown  bool // execution-time stdin, expansion, or -G data cannot be bound to a query-confirmed grant
 	dataInQuery   bool // -G moved the parsed data argument to the query, leaving the actual request body empty

@@ -2217,7 +2217,7 @@ func TestGateCallBindsTheActualAgentAPIAccount(t *testing.T) {
 		{name: "primary", env: []string{"EXAMPLE_ACCOUNT=1"}, args: []string{"POST", "/messages", `{}`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			call, deny, ok := parseGateCall(g, tc.args, nil, tc.env, t.TempDir())
+			call, deny, ok := parseGateCall(g, tc.args, nil, tc.env, t.TempDir(), nil)
 			if !ok || deny != "" || call.Account != tc.account {
 				t.Fatalf("parseGateCall = %+v, ok=%v deny=%q, want account %q", call, ok, deny, tc.account)
 			}
@@ -2227,7 +2227,7 @@ func TestGateCallBindsTheActualAgentAPIAccount(t *testing.T) {
 
 func TestGateURLQueryLiteralDollarNeedsNoExpansion(t *testing.T) {
 	c, deny, ok := parseGateCall(proxiedGate("http://example.invalid"),
-		[]string{"POST", "/notes/N1", `{"text":"n"}`, "--url-query", "a=cost$"}, nil, nil, t.TempDir())
+		[]string{"POST", "/notes/N1", `{"text":"n"}`, "--url-query", "a=cost$"}, nil, nil, t.TempDir(), nil)
 	if !ok || deny != "" {
 		t.Fatalf("parseGateCall = ok %v, deny %q", ok, deny)
 	}
