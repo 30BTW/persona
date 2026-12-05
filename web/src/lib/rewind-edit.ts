@@ -3,16 +3,18 @@
 import { t } from "../i18n";
 import { toast } from "../ui/atoms";
 import { api, enc } from "./api";
+import { FILE_RE, findContextBlocks } from "./compatibility";
 import { contextXML } from "./context-xml";
 import { sendDraft, splitQuotes } from "./drafts";
 import { activityOf } from "./format";
+import { splitInlineTrailer } from "./inline-mentions";
 import { injectedOf } from "./injected";
 import type { ContextRef } from "./links";
 import { itemHeaders } from "./manager-choice";
 import { sourceOf } from "./message-source";
 import { promptsOf, rewindDone, rewindSession, rewindTarget, type RewindReason, type RewindRestore, type RewindResult, type RewindTarget } from "./rewind";
 import { stateName } from "./state-labels";
-import { parseUserText, type UserMessage } from "./turns";
+import { isInterjectContext, parseUserText, tagAttrs, withoutViewErrors, type UserMessage } from "./turns";
 import type { BranchPayload, Item, Session, SessionCapabilities } from "./types";
 
 export type RewindEditActionLabel = "edit" | "edit_as_new" | "none";
@@ -299,6 +301,103 @@ export interface EditableMessageTarget {
   buildWireText: (nextText: string) => string;
 }
 
+const ATTACHED_IMAGES_RE = /<attached_images>[\s\S]*?<\/attached_images>/g;
+
+type WireBlock = {
+  start: number;
+  end: number;
+  kind: "context" | "skill-instructions" | "interject" | "file" | "images";
+  raw: string;
+};
+
+function collectWireBlocks(text: string): WireBlock[] {
+  const ctxSpans = findContextBlocks(text);
+  const blocks: WireBlock[] = ctxSpans.map((b) => {
+    const attrs = tagAttrs(b.attrs);
+    const kind = attrs.kind === "skill-instructions"
+      ? "skill-instructions"
+      : isInterjectContext(attrs)
+        ? "interject"
+        : "context";
+    return { start: b.start, end: b.end, kind, raw: text.slice(b.start, b.end) };
+  });
+  const insideContext = (start: number, end: number) => ctxSpans.some((c) => start < c.end && end > c.start);
+  for (const [re, kind] of [
+    [FILE_RE, "file"],
+    [ATTACHED_IMAGES_RE, "images"],
+  ] as const) {
+    const rx = new RegExp(re.source, re.flags);
+    for (let m = rx.exec(text); m; m = rx.exec(text)) {
+      const start = m.index;
+      const end = start + m[0].length;
+      if (!insideContext(start, end)) blocks.push({ start, end, kind, raw: m[0] });
+    }
+  }
+  return blocks.sort((a, b) => a.start - b.start);
+}
+
+function joinWireBlocks(blocks: readonly WireBlock[], source: string): string {
+  let out = "";
+  for (let i = 0; i < blocks.length; i++) {
+    if (i > 0) {
+      const gap = source.slice(blocks[i - 1].end, blocks[i].start);
+      out += /^\s+$/.test(gap) ? gap : "\n\n";
+    }
+    out += blocks[i].raw;
+  }
+  return out;
+}
+
+function splitWireWrappers(raw: string): {
+  source: string;
+  allBlocks: WireBlock[];
+  leading: WireBlock[];
+  prose: string;
+  trailing: WireBlock[];
+} {
+  const source = splitInlineTrailer(withoutViewErrors(raw)).text;
+  const allBlocks = collectWireBlocks(source);
+  let start = 0;
+  let end = source.length;
+  const leading: WireBlock[] = [];
+  const trailing: WireBlock[] = [];
+
+  const skipWS = (i: number, limit: number) => {
+    while (i < limit && /\s/.test(source[i])) i++;
+    return i;
+  };
+  const rtrimWS = (i: number, floor: number) => {
+    while (i > floor && /\s/.test(source[i - 1])) i--;
+    return i;
+  };
+
+  let lo = 0;
+  let hi = allBlocks.length - 1;
+  while (lo <= hi) {
+    const nextStart = skipWS(start, end);
+    if (allBlocks[lo].start === nextStart) {
+      if (allBlocks[lo].kind !== "interject") leading.push(allBlocks[lo]);
+      start = allBlocks[lo].end;
+      lo++;
+      continue;
+    }
+    break;
+  }
+  const proseStart = skipWS(start, end);
+  while (hi >= lo) {
+    const prevEnd = rtrimWS(end, proseStart);
+    if (allBlocks[hi].end === prevEnd && allBlocks[hi].start >= proseStart) {
+      if (allBlocks[hi].kind !== "interject") trailing.unshift(allBlocks[hi]);
+      end = allBlocks[hi].start;
+      hi--;
+      continue;
+    }
+    break;
+  }
+  const proseEnd = rtrimWS(end, proseStart);
+  return { source, allBlocks, leading, prose: source.slice(proseStart, proseEnd), trailing };
+}
+
 /** Prepares a UserMessage for in-place editing, preserving leading quotes and structured metadata wrappers. */
 export function prepareEditableMessage(msg: {
   id: string;
@@ -322,19 +421,46 @@ export function prepareEditableMessage(msg: {
     const quotePrefix = quotes.length
       ? `${quotes.map((q) => q.split("\n").map((line) => `> ${line}`).join("\n")).join("\n\n")}\n\n`
       : "";
-    // Inline reference byte offsets become stale when prose is edited; serialize contexts explicitly as XML blocks.
+    const base = rawCombined || msg.editText || msg.text;
+    const wrappers = splitWireWrappers(base);
+
+    // Inline reference byte offsets become stale when prose is edited; serialize contexts explicitly as XML blocks
+    // while keeping any skill-instructions, attached files, and attached photos from the original wire text.
     if (msg.inlineTrailer && msg.contexts?.length) {
+      const skillBlocks = wrappers.allBlocks.filter((b) => b.kind === "skill-instructions");
+      const attachmentBlocks = wrappers.allBlocks.filter((b) => b.kind === "file" || b.kind === "images");
       const ctxPrefix = msg.contexts
         .map((c) => contextXML({ ...c, kind: c.kind as ContextRef["kind"], title: c.title ?? "", url: c.url ?? "" }))
         .join("\n");
-      return `${ctxPrefix}\n\n${quotePrefix}${nextText}`;
+      const parts = [
+        skillBlocks.length ? joinWireBlocks(skillBlocks, wrappers.source) : "",
+        ctxPrefix,
+        `${quotePrefix}${nextText}`,
+        attachmentBlocks.length ? joinWireBlocks(attachmentBlocks, wrappers.source) : "",
+      ].filter(Boolean);
+      return parts.join("\n\n");
     }
-    const base = rawCombined || msg.editText || msg.text;
-    if (editableText && base.includes(editableText)) {
-      const at = base.lastIndexOf(editableText);
-      return `${base.slice(0, at)}${nextText}${base.slice(at + editableText.length)}`;
+
+    let nextProse = `${quotePrefix}${nextText}`;
+    if (editableText) {
+      if (quotePrefix && wrappers.prose.startsWith(quotePrefix)) {
+        const body = wrappers.prose.slice(quotePrefix.length);
+        if (body.includes(editableText)) {
+          const at = body.lastIndexOf(editableText);
+          nextProse = `${quotePrefix}${body.slice(0, at)}${nextText}${body.slice(at + editableText.length)}`;
+        }
+      } else if (wrappers.prose.includes(editableText)) {
+        const at = wrappers.prose.lastIndexOf(editableText);
+        nextProse = `${wrappers.prose.slice(0, at)}${nextText}${wrappers.prose.slice(at + editableText.length)}`;
+      }
     }
-    return `${quotePrefix}${nextText}`;
+
+    const parts = [
+      wrappers.leading.length ? joinWireBlocks(wrappers.leading, wrappers.source) : "",
+      nextProse,
+      wrappers.trailing.length ? joinWireBlocks(wrappers.trailing, wrappers.source) : "",
+    ].filter(Boolean);
+    return parts.join("\n\n");
   };
 
   return {
