@@ -111,7 +111,11 @@ input.on('line', (line) => {
     cancelled = true
     if (openPerms.size === 0) {
       cancelled = false
-      while (promptIds.length > 0) send({ id: promptIds.shift(), result: { stopReason: 'cancelled' } })
+      if (ctrl.cancelFirstOnly && promptIds.length > 0) {
+        send({ id: promptIds.shift(), result: { stopReason: 'cancelled' } })
+      } else {
+        while (promptIds.length > 0) send({ id: promptIds.shift(), result: { stopReason: 'cancelled' } })
+      }
     }
     return
   }
@@ -1014,5 +1018,545 @@ test('session.queue.send_now falls back to session/cancel on option change or op
   fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'After ask done' } })
   fx.pushUpdate({ end: true })
   await until('ask follow-up settles', () => fx.row() && fx.row().status !== 'working', SLOW)
+})
+
+test('queues steer: true and cancels on send_now when channel changes instead of steering into stale worker', async (t) => {
+  const fx = await startFixture(t)
+  const channelA = { id: 'prov-a', auth_mode: 'oauth', rev: 'r1', env: { EXAMPLE_CRED: 'a' } }
+  const channelB = { id: 'prov-b', auth_mode: 'oauth', rev: 'r1', env: { EXAMPLE_CRED: 'b' } }
+
+  await fx.n.peer.call('session.start', {
+    cwd: fx.dir,
+    prompt: 'turn on channel A',
+    assistant: true,
+    channel: channelA,
+    client_msg_id: 'cmsg-ch-1',
+  })
+  await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+  const initsBefore = fx.calls().filter((c) => c.method === 'initialize').length
+
+  // Same channel still steers immediately.
+  const sameRes = await fx.n.peer.call('session.send', {
+    session_id: fx.pid,
+    text: 'same channel steer',
+    assistant: true,
+    channel: channelA,
+    steer: true,
+    client_msg_id: 'cmsg-ch-same',
+  })
+  assert.equal(sameRes.queued, undefined, 'unchanged channel must still steer mid-turn')
+  await until('same-channel steer reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+
+  // Different channel must queue instead of steering into channelA's worker.
+  const changedRes = await fx.n.peer.call('session.send', {
+    session_id: fx.pid,
+    text: 'switch to channel B',
+    assistant: true,
+    channel: channelB,
+    steer: true,
+    client_msg_id: 'cmsg-ch-b',
+  })
+  assert.equal(changedRes.queued, true, 'changed channel must queue instead of steering into active worker')
+  assert.equal(fx.calls().filter((c) => c.method === 'session/prompt').length, 2, 'channel change must not steer into active turn')
+
+  // send_now must cancel the active turn and rotate to a fresh worker for channelB.
+  await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+  await until('send_now cancels turn 1 and starts channel B on a new worker', () =>
+    fx.calls().filter((c) => c.method === 'session/cancel').length === 1 &&
+    fx.calls().filter((c) => c.method === 'initialize').length > initsBefore &&
+    fx.calls().filter((c) => c.method === 'session/prompt').length === 3, SLOW)
+  const prompts = fx.calls().filter((c) => c.method === 'session/prompt')
+  assert.match(JSON.stringify(prompts[2].params.prompt), /switch to channel B/)
+
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'channel B reply' } })
+  fx.pushUpdate({ end: true })
+  await until('channel B turn settles', () => fx.row()?.status !== 'working', SLOW)
+})
+
+test('queues steer: true and rotates attested worker when guest_policy or inbox_policy changes mid-turn', async (t) => {
+  await t.test('guest_policy change', async (st) => {
+    const fx = await startFixture(st)
+    const policyWide = { kind: 'guest_chat', tools: ['read_note', 'write_note'], cwd: fx.dir }
+    const policyNarrow = { kind: 'guest_chat', tools: ['read_note'], cwd: fx.dir }
+
+    await fx.n.peer.call('session.start', {
+      cwd: fx.dir,
+      prompt: 'guest turn 1',
+      assistant: true,
+      guest_policy: policyWide,
+      guest_token: 'guest-tok-1',
+      client_msg_id: 'cmsg-guest-1',
+    })
+    await until('guest turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+    assert.equal(fx.n.guestAttestations.length, 1)
+
+    // Identical guest_policy still steers cleanly.
+    const sameRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'same guest policy steer',
+      assistant: true,
+      guest_policy: { kind: 'guest_chat', tools: ['write_note', 'read_note'], cwd: fx.dir },
+      guest_token: 'guest-tok-same',
+      steer: true,
+      client_msg_id: 'cmsg-guest-same',
+    })
+    assert.equal(sameRes.queued, undefined, 'equivalent guest_policy must still steer')
+    await until('same guest policy steer reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+
+    // Narrower guest_policy must NOT steer into the wider guest worker.
+    const changedRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'narrower guest turn',
+      assistant: true,
+      guest_policy: policyNarrow,
+      guest_token: 'guest-tok-2',
+      steer: true,
+      client_msg_id: 'cmsg-guest-2',
+    })
+    assert.equal(changedRes.queued, true, 'changed guest_policy must queue instead of steering')
+    assert.equal(fx.calls().filter((c) => c.method === 'session/prompt').length, 2)
+
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+    await until('send_now cancels turn 1 and attests fresh guest worker with narrower policy', () =>
+      fx.calls().filter((c) => c.method === 'session/cancel').length === 1 &&
+      fx.n.guestAttestations.length === 2 &&
+      fx.calls().filter((c) => c.method === 'session/prompt').length === 3, SLOW)
+    assert.deepEqual(fx.n.guestAttestations[1].tools, ['read_note'])
+    assert.notEqual(fx.n.guestAttestations[1].worker_pid, fx.n.guestAttestations[0].worker_pid)
+
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'guest narrowed reply' } })
+    fx.pushUpdate({ end: true })
+    await until('guest turn settles', () => fx.row()?.status !== 'working', SLOW)
+  })
+
+  await t.test('inbox_policy change', async (st) => {
+    const fx = await startFixture(st)
+    const secretA = join(fx.dir, 'secret-a.txt')
+    const secretB = join(fx.dir, 'secret-b.txt')
+    const policyA = { deny_read_paths: [secretA] }
+    const policyB = { deny_read_paths: [secretA, secretB] }
+
+    await fx.n.peer.call('session.start', {
+      cwd: fx.dir,
+      prompt: 'inbox turn 1',
+      assistant: true,
+      origin: 'inbox',
+      origin_token: 'inbox-tok-1',
+      inbox_policy: policyA,
+      client_msg_id: 'cmsg-inbox-1',
+    })
+    await until('inbox turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+    assert.equal(fx.n.attestations.length, 1)
+
+    // Identical inbox_policy still steers cleanly.
+    const sameRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'same inbox policy steer',
+      assistant: true,
+      origin: 'inbox',
+      origin_token: 'inbox-tok-same',
+      inbox_policy: policyA,
+      steer: true,
+      client_msg_id: 'cmsg-inbox-same',
+    })
+    assert.equal(sameRes.queued, undefined, 'equivalent inbox_policy must still steer')
+    await until('same inbox policy steer reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+
+    // Stricter inbox_policy must NOT steer into the old inbox worker.
+    const changedRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'stricter inbox turn',
+      assistant: true,
+      origin: 'inbox',
+      origin_token: 'inbox-tok-2',
+      inbox_policy: policyB,
+      steer: true,
+      client_msg_id: 'cmsg-inbox-2',
+    })
+    assert.equal(changedRes.queued, true, 'changed inbox_policy must queue instead of steering')
+    assert.equal(fx.calls().filter((c) => c.method === 'session/prompt').length, 2)
+
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+    await until('send_now cancels turn 1 and attests fresh inbox worker', () =>
+      fx.calls().filter((c) => c.method === 'session/cancel').length === 1 &&
+      fx.n.attestations.length === 2 &&
+      fx.calls().filter((c) => c.method === 'session/prompt').length === 3, SLOW)
+    assert.notEqual(fx.n.attestations[1].worker_pid, fx.n.attestations[0].worker_pid)
+
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'inbox stricter reply' } })
+    fx.pushUpdate({ end: true })
+    await until('inbox turn settles', () => fx.row()?.status !== 'working', SLOW)
+  })
+})
+
+test('preserves buffered pendingSteers when send_now cancels setupPending turn, while explicit interrupt discards them', async (t) => {
+  await t.test('send_now during setupPending preserves accepted pendingSteers ahead of queued turns', async (st) => {
+    const fx = await startFixture(st)
+    await fx.n.peer.call('session.start', {
+      cwd: fx.dir,
+      assistant: true,
+      permission_mode: 'default',
+      model: 'test-model',
+      effort: 'medium',
+    })
+
+    // Hold Turn 1 inside runSetup (set_mode delay) so steer buffers in runner.pendingSteers.
+    fx.setControl({ setModeDelayMs: 600 })
+    const turn1 = fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'turn 1 delayed setup',
+      assistant: true,
+      mode: 'plan',
+      model: 'test-model',
+      effort: 'medium',
+      client_msg_id: 'cmsg-setup-1',
+    })
+    await until('turn 1 entered runSetup set_mode', () => fx.calls().some((c) => c.method === 'session/set_mode' && c.params?.modeId === 'plan'), SLOW)
+    assert.equal(fx.calls().filter((c) => c.method === 'session/prompt').length, 0)
+
+    const steerRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'buffered steer during setup',
+      assistant: true,
+      steer: true,
+      mode: 'plan',
+      model: 'test-model',
+      effort: 'medium',
+      client_msg_id: 'cmsg-buffered-steer',
+    })
+    assert.equal(steerRes.queued, undefined, 'matching steer during setupPending must be accepted into pendingSteers')
+
+    // Queue a second message with a mode change, then trigger send_now while Turn 1 is still in setupPending.
+    const queuedRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'queued follow-up after steer',
+      assistant: true,
+      mode: 'default',
+      model: 'test-model',
+      effort: 'medium',
+      client_msg_id: 'cmsg-queued-after',
+    })
+    assert.equal(queuedRes.queued, true)
+
+    fx.setControl({ setModeDelayMs: 0 })
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+    await turn1
+
+    // First delivered prompt must be the preserved pendingSteers entry, not silently dropped.
+    await until('preserved pendingSteers prompt reaches ACP first', () =>
+      fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+    assert.match(JSON.stringify(fx.calls().filter((c) => c.method === 'session/prompt')[0].params.prompt), /buffered steer during setup/)
+
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'steer reply' } })
+    fx.pushUpdate({ end: true })
+
+    // Second delivered prompt must be the queued follow-up.
+    await until('queued follow-up prompt reaches ACP second', () =>
+      fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+    assert.match(JSON.stringify(fx.calls().filter((c) => c.method === 'session/prompt')[1].params.prompt), /queued follow-up after steer/)
+
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'follow-up reply' } })
+    fx.pushUpdate({ end: true })
+    await until('session settles cleanly', () => fx.row()?.status !== 'working', SLOW)
+  })
+
+  await t.test('explicit session.interrupt during setupPending still discards pendingSteers', async (st) => {
+    const fx = await startFixture(st)
+    await fx.n.peer.call('session.start', {
+      cwd: fx.dir,
+      assistant: true,
+      permission_mode: 'default',
+      model: 'test-model',
+      effort: 'medium',
+    })
+
+    fx.setControl({ setModeDelayMs: 600 })
+    const turn1 = fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'turn 1 interrupted in setup',
+      assistant: true,
+      mode: 'plan',
+      model: 'test-model',
+      effort: 'medium',
+      client_msg_id: 'cmsg-int-1',
+    })
+    await until('turn 1 entered runSetup set_mode', () => fx.calls().some((c) => c.method === 'session/set_mode' && c.params?.modeId === 'plan'), SLOW)
+
+    const steerRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'steer discarded by interrupt',
+      assistant: true,
+      steer: true,
+      mode: 'plan',
+      model: 'test-model',
+      effort: 'medium',
+      client_msg_id: 'cmsg-int-steer',
+    })
+    assert.equal(steerRes.queued, undefined)
+
+    await fx.n.peer.call('session.interrupt', { session_id: fx.pid })
+    await turn1
+    await until('session settles idle after interrupt', () => fx.row()?.status !== 'working', SLOW)
+    assert.equal(fx.calls().filter((c) => c.method === 'session/prompt').length, 0, 'explicit interrupt must discard buffered pendingSteers')
+  })
+})
+
+test('hardens steer drain bounds, microtask ordering, non-assistant channel switches, and checkCredentials send_now', async (t) => {
+  await t.test('non-assistant channel rev bump and switch back to native queue instead of steering', async (st) => {
+    const fx = await startFixture(st)
+    const chR1 = { id: 'prov-non-asst', auth_mode: 'oauth', rev: 'r1', env: { EXAMPLE_CRED: 'r1' } }
+    const chR2 = { id: 'prov-non-asst', auth_mode: 'oauth', rev: 'r2', env: { EXAMPLE_CRED: 'r2' } }
+    await fx.n.peer.call('session.start', {
+      cwd: fx.dir,
+      prompt: 'agent turn on r1',
+      assistant: false,
+      channel: chR1,
+      client_msg_id: 'cmsg-na-1',
+    })
+    await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+    const inits1 = fx.calls().filter((c) => c.method === 'initialize').length
+
+    // Same channel rev steers.
+    const sameRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'same rev steer',
+      assistant: false,
+      channel: chR1,
+      steer: true,
+    })
+    assert.equal(sameRes.queued, undefined)
+    await until('same rev steer reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+
+    // Bumped rev must queue, not steer.
+    const r2Res = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'switch to r2',
+      assistant: false,
+      channel: chR2,
+      steer: true,
+    })
+    assert.equal(r2Res.queued, true)
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+    await until('r2 starts on fresh pooled worker', () =>
+      fx.calls().filter((c) => c.method === 'initialize').length > inits1 &&
+      fx.calls().filter((c) => c.method === 'session/prompt').length === 3, SLOW)
+    const inits2 = fx.calls().filter((c) => c.method === 'initialize').length
+
+    // Explicit switch back to native channel must also queue, not steer.
+    const nativeRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'switch back to native',
+      assistant: false,
+      channel: { id: 'native' },
+      steer: true,
+    })
+    assert.equal(nativeRes.queued, true)
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+    await until('native switch starts on native pooled worker', () =>
+      fx.calls().filter((c) => c.method === 'initialize').length > inits2 &&
+      fx.calls().filter((c) => c.method === 'session/prompt').length === 4, SLOW)
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'native reply' } })
+    fx.pushUpdate({ end: true })
+    await until('native turn settles', () => fx.row()?.status !== 'working', SLOW)
+  })
+
+  await t.test('channel change during setupPending queues instead of buffering in pendingSteers', async (st) => {
+    const fx = await startFixture(st)
+    const chA = { id: 'prov-setup-a', auth_mode: 'oauth', rev: 'r1' }
+    const chB = { id: 'prov-setup-b', auth_mode: 'oauth', rev: 'r1' }
+    await fx.n.peer.call('session.start', { cwd: fx.dir, assistant: true, channel: chA, permission_mode: 'default' })
+    fx.setControl({ setModeDelayMs: 600 })
+    const t1 = fx.n.peer.call('session.send', { session_id: fx.pid, text: 'setup turn A', assistant: true, channel: chA, mode: 'plan' })
+    await until('entered set_mode', () => fx.calls().some((c) => c.method === 'session/set_mode' && c.params?.modeId === 'plan'), SLOW)
+
+    const changed = await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'setup turn B', assistant: true, channel: chB, mode: 'plan', steer: true })
+    assert.equal(changed.queued, true, 'channel change during setupPending must queue, not buffer into pendingSteers')
+
+    fx.setControl({ setModeDelayMs: 0 })
+    await t1
+    await until('turn A prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'A done' } })
+    fx.pushUpdate({ end: true })
+    await until('turn B prompt reached ACP after A', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'B done' } })
+    fx.pushUpdate({ end: true })
+    await until('setupPending channel test settles', () => fx.row()?.status !== 'working', SLOW)
+  })
+
+  await t.test('bounded steeredPromises drain never deadlocks with promptInactivityMs=0 when ACP ignores cancelled steer', async (st) => {
+    const fx = await startFixture(st, { cancelFirstOnly: true }, { promptInactivityMs: 0, interruptSettleMs: 250 })
+    const policyWide = { kind: 'guest_chat', tools: ['read_note', 'write_note'], cwd: fx.dir }
+    const policyNarrow = { kind: 'guest_chat', tools: ['read_note'], cwd: fx.dir }
+    await fx.n.peer.call('session.start', {
+      cwd: fx.dir,
+      prompt: 'guest base',
+      assistant: true,
+      guest_policy: policyWide,
+      guest_token: 'gt-1',
+    })
+    await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+    assert.equal((await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'unanswered steer',
+      assistant: true,
+      guest_policy: policyWide,
+      steer: true,
+    })).queued, undefined)
+    await until('steer prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+
+    assert.equal((await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'narrow guest turn',
+      assistant: true,
+      guest_policy: policyNarrow,
+      guest_token: 'gt-2',
+      steer: true,
+    })).queued, true)
+
+    const startedAt = Date.now()
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+    await until('bounded drain aborts stuck steer and rotates guest worker', () =>
+      fx.n.guestAttestations.length === 2 &&
+      fx.calls().filter((c) => c.method === 'session/prompt').length === 3, SLOW)
+    assert.ok(Date.now() - startedAt < 5000, 'bounded drain must not hang indefinitely')
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'rotated ok' } })
+    fx.pushUpdate({ end: true })
+    await until('rotated guest settles', () => fx.row()?.status !== 'working', SLOW)
+  })
+
+  await t.test('pipelined steer + interrupt writes session/prompt before session/cancel on warm worker', async (st) => {
+    const fx = await startFixture(st, {}, { interruptSettleMs: 1000 })
+    await fx.n.peer.call('session.start', { cwd: fx.dir, prompt: 'warm turn', assistant: true })
+    await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+
+    await Promise.all([
+      fx.n.peer.call('session.send', { session_id: fx.pid, text: 'pipelined steer', assistant: true, steer: true }),
+      fx.n.peer.call('session.interrupt', { session_id: fx.pid }),
+    ])
+    await until('session settles after pipelined interrupt', () => fx.row()?.status !== 'working', SLOW)
+
+    const methods = fx.calls().map((c) => c.method)
+    const cancelIdx = methods.lastIndexOf('session/cancel')
+    const lastPromptIdx = methods.lastIndexOf('session/prompt')
+    assert.ok(cancelIdx >= 0, 'session/cancel must be sent')
+    assert.ok(lastPromptIdx < cancelIdx, `session/prompt (idx ${lastPromptIdx}) must never be sent after session/cancel (idx ${cancelIdx}): ${JSON.stringify(methods)}`)
+  })
+
+  await t.test('nativeProxy steer cancelled before _send leaves no phantom USER_INPUT or .persona-steered-inputs and never respawns on crash', async (st) => {
+    let holdProxy = false
+    let proxyEnteredResolve
+    let releaseProxy
+    let proxyEntered = new Promise((r) => { proxyEnteredResolve = r })
+    const nativeProxy = {
+      async check() {
+        if (!holdProxy) return
+        proxyEnteredResolve?.()
+        await new Promise((r) => { releaseProxy = r })
+      },
+      command: (bin, args, env) => ({ bin, args, env }),
+    }
+    const fx = await startFixture(st, {}, { nativeProxy, interruptSettleMs: 1000 })
+    await fx.n.peer.call('session.start', { cwd: fx.dir, prompt: 'proxy base turn', assistant: true, client_msg_id: 'cmsg-px-1' })
+    await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+
+    // Hold proxy.check() on the steered prompt, then interrupt before proxy.check() resolves.
+    holdProxy = true
+    const steerRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'cancelled before proxy check',
+      assistant: true,
+      steer: true,
+      client_msg_id: 'cmsg-px-phantom',
+    })
+    assert.equal(steerRes.queued, undefined)
+    await proxyEntered
+
+    const interruptDone = fx.n.peer.call('session.interrupt', { session_id: fx.pid })
+    await until('session/cancel arrived before proxy.check resolves', () => fx.calls().some((c) => c.method === 'session/cancel'), SLOW)
+    holdProxy = false
+    releaseProxy()
+    await interruptDone
+    await until('session settles after proxy-cancelled steer', () => fx.row()?.status !== 'working', SLOW)
+
+    assert.equal(fx.calls().filter((c) => c.method === 'session/prompt').length, 1, 'cancelled steer must never write session/prompt after proxy.check()')
+    assert.equal(existsSync(join(fx.agyDir, 'brain', SESSION, '.persona-steered-inputs')), false, 'unsent steer must not pollute .persona-steered-inputs')
+    const items = (await fx.n.peer.call('session.items', { session_id: fx.pid })).items ?? []
+    assert.equal(items.some((it) => it.client_msg_id === 'cmsg-px-phantom' || it.text === 'cancelled before proxy check'), false, 'unsent steer must not leave phantom USER_INPUT')
+
+    // Crash during proxy.check() on steer must NOT respawn an unconfigured ACP worker.
+    await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'turn 2 before crash', assistant: true, client_msg_id: 'cmsg-px-2' })
+    await until('turn 2 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+    const initsBeforeCrash = fx.calls().filter((c) => c.method === 'initialize').length
+
+    proxyEntered = new Promise((r) => { proxyEnteredResolve = r })
+    holdProxy = true
+    await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'steer during crash', assistant: true, steer: true, client_msg_id: 'cmsg-px-crash' })
+    await proxyEntered
+    fx.pushUpdate({ exit: true })
+    await until('turn 2 exits on crash', () => fx.row()?.status !== 'working', SLOW)
+    holdProxy = false
+    releaseProxy()
+    await new Promise((r) => setTimeout(r, 150))
+    assert.equal(fx.calls().filter((c) => c.method === 'initialize').length, initsBeforeCrash, 'steered prompt must never respawn an unconfigured ACP process after worker exit')
+    assert.equal(fx.calls().filter((c) => c.method === 'session/prompt').length, 2)
+  })
+
+  await t.test('send_now cancelling during checkCredentials clears cancelling and preserves pendingSteers', async (st) => {
+    const warmupRaw = '44444444-5555-4666-8777-888888888888'
+    const warmupPid = toPersonaId(warmupRaw)
+    let blockStamp = false
+    let stampEnteredResolve
+    let releaseStamp
+    const stampEntered = new Promise((r) => { stampEnteredResolve = r })
+    const fx = await startFixture(st, {}, {
+      readCredentialStamp: async () => {
+        if (!blockStamp) return 'stamp-1'
+        stampEnteredResolve?.()
+        await new Promise((r) => { releaseStamp = r })
+        return 'stamp-1'
+      },
+    })
+    mkdirSync(join(fx.agyDir, 'brain', warmupRaw, '.system_generated', 'logs'), { recursive: true })
+    fx.setControl({ nextSessionId: warmupRaw })
+    await fx.n.peer.call('session.start', { cwd: fx.dir, assistant: false, prompt: 'warm up oauth' })
+    await until('warmup prompt', () => fx.calls().some((c) => c.method === 'session/prompt' && c.params?.sessionId === warmupRaw), SLOW)
+    fx.pushUpdate({ sessionId: warmupRaw, sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'warm' } })
+    fx.pushUpdate({ sessionId: warmupRaw, end: true })
+    await until('warmup idle', () => fx.row(warmupPid)?.status !== 'working', SLOW)
+
+    fx.setControl({ nextSessionId: SESSION })
+    await fx.n.peer.call('session.start', { cwd: fx.dir, assistant: true })
+
+    blockStamp = true
+    const credGate = fx.runtime._checkCredentials(true)
+    await stampEntered
+    const send1 = fx.n.peer.call('session.send', { session_id: fx.pid, text: 'turn 1 in checkCredentials', assistant: true })
+    const steerRes = await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'steer in checkCredentials', assistant: true, steer: true })
+    assert.equal(steerRes.queued, undefined)
+    const queuedRes = await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'queued after checkCredentials', assistant: true, mode: 'plan' })
+    assert.equal(queuedRes.queued, true)
+
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+    blockStamp = false
+    releaseStamp()
+    await credGate
+    await send1
+
+    await until('preserved steer runs after checkCredentials cancel', () =>
+      fx.calls().some((c) => c.method === 'session/prompt' && c.params?.sessionId === SESSION && JSON.stringify(c.params?.prompt).includes('steer in checkCredentials')), SLOW)
+    fx.pushUpdate({ sessionId: SESSION, sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done 1' } })
+    fx.pushUpdate({ sessionId: SESSION, end: true })
+
+    await until('queued plan turn runs second', () =>
+      fx.calls().some((c) => c.method === 'session/prompt' && c.params?.sessionId === SESSION && JSON.stringify(c.params?.prompt).includes('queued after checkCredentials')), SLOW)
+    // Verify cancelling was cleared: with queuedTurns now empty, steering onto the active turn must succeed.
+    const nextSteer = await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'steer after cleared cancelling', assistant: true, mode: 'plan', steer: true })
+    assert.equal(nextSteer.queued, undefined, 'cancelling must be cleared after early checkCredentials exit')
+    await until('steer after cleared cancelling reached ACP', () =>
+      fx.calls().some((c) => c.method === 'session/prompt' && c.params?.sessionId === SESSION && JSON.stringify(c.params?.prompt).includes('steer after cleared cancelling')), SLOW)
+    fx.pushUpdate({ sessionId: SESSION, sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done 2' } })
+    fx.pushUpdate({ sessionId: SESSION, end: true })
+    await until('checkCredentials send_now settles', () => fx.row()?.status !== 'working', SLOW)
+  })
 })
 
