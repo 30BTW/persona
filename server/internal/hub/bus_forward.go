@@ -311,8 +311,11 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		return
 	}
 	req := assistantwire.HTTPRequest{Method: r.Method, Path: r.URL.EscapedPath(), Query: r.URL.RawQuery, Header: make(map[string][]string, len(r.Header)+2), Body: body}
+	readReply := readsBusReply(w, r)
 	// Check actual size too: an upload without a declared length may still go through http.request_streamed.
-	req.AcceptBodyGzip = !admin && !large && len(body) < bodyStreamMin && gzipWanted(r) && !readsBusReply(w, r)
+	// Body readers always get identity bytes, independently of the app's encoding negotiation.
+	req.AcceptBodyGzip = !admin && !large && len(body) < bodyStreamMin && encodable(r) &&
+		(readReply || acceptsGzip(r.Header.Values("Accept-Encoding")))
 	for k, v := range r.Header {
 		name := http.CanonicalHeaderKey(k)
 		if hopHeaders[name] {
@@ -411,8 +414,11 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		writeErr(w, http.StatusBadGateway, fmt.Errorf("the manager answered HTTP status %d", res.Status))
 		return
 	}
-	if !acceptsGzip(r.Header.Values("Accept-Encoding")) {
+	if readReply || !acceptsGzip(r.Header.Values("Accept-Encoding")) {
 		if err := decodeBusReplyGzip(&res); err != nil {
+			if capture, ok := w.(*bufferedWriter); ok {
+				capture.busDecodeFailed = true
+			}
 			writeErr(w, http.StatusBadGateway, fmt.Errorf("decode manager gzip response: %w", err))
 			return
 		}

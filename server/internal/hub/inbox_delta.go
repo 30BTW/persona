@@ -99,28 +99,28 @@ func sinceSet(r *http.Request, since *string) *http.Request {
 }
 
 // answerSince writes the merged answer of ids to r; false, having written nothing, when it is to be answered as
-// without `since` (a manager failed, or knows no cursors).
+// without `since` (a manager was unavailable, or knows no cursors). A malformed bus gzip reply answers 502.
 func answerSince(w http.ResponseWriter, r *http.Request, key string, ids []string, ask func(w http.ResponseWriter, r *http.Request, id string)) bool {
 	q := r.URL.Query()
 	omitFolded := inboxOmitsFolded(q)
 	held := inboxCursors(q.Get("since"), omitFolded)
-	askOne := func(id, since string) (listAnswer, inboxSinceHead, bool) {
+	askOne := func(id, since string) (listAnswer, inboxSinceHead, *bufferedWriter) {
 		bw := newBufferedWriter()
 		ask(bw, sinceSet(r, &since), id)
 		a := listAnswer{id: id, status: cmp.Or(bw.status, http.StatusOK), header: bw.header, body: bw.body.Bytes(), localize: bw.localize}
 		var head inboxSinceHead
 		if !a.ok() || json.Unmarshal(a.body, &head) != nil || head.Cursor == "" {
-			return a, head, false
+			return listAnswer{}, inboxSinceHead{}, bw
 		}
-		return a, head, true
+		return a, head, nil
 	}
 	answers := make([]listAnswer, len(ids))
 	heads := make([]inboxSinceHead, len(ids))
 	delta := true
 	for i, id := range ids {
-		a, head, ok := askOne(id, held[id])
-		if !ok {
-			return false
+		a, head, failed := askOne(id, held[id])
+		if failed != nil {
+			return failed.writeBusDecodeFailure(w)
 		}
 		answers[i], heads[i] = a, head
 		delta = delta && head.Delta
@@ -130,9 +130,9 @@ func answerSince(w http.ResponseWriter, r *http.Request, key string, ids []strin
 			if !heads[i].Delta {
 				continue
 			}
-			a, head, ok := askOne(id, "")
-			if !ok {
-				return false
+			a, head, failed := askOne(id, "")
+			if failed != nil {
+				return failed.writeBusDecodeFailure(w)
 			}
 			answers[i], heads[i] = a, head
 		}

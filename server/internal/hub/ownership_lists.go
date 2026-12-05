@@ -55,10 +55,11 @@ func (a listAnswer) ok() bool { return a.status >= 200 && a.status < 300 }
 
 // bufferedWriter keeps what a handler writes (a manager's answer to a list request).
 type bufferedWriter struct {
-	header   http.Header
-	status   int
-	body     bytes.Buffer
-	localize *inboxLocalize // what its listAnswer gets (forwardInboxList)
+	header          http.Header
+	status          int
+	body            bytes.Buffer
+	localize        *inboxLocalize // what its listAnswer gets (forwardInboxList)
+	busDecodeFailed bool
 }
 
 func newBufferedWriter() *bufferedWriter { return &bufferedWriter{header: http.Header{}} }
@@ -76,6 +77,17 @@ func (b *bufferedWriter) WriteHeader(code int) {
 	if b.status == 0 {
 		b.status = code
 	}
+}
+
+// writeBusDecodeFailure sends a malformed bus reply's 502 before it can be skipped as an unavailable manager.
+func (b *bufferedWriter) writeBusDecodeFailure(w http.ResponseWriter) bool {
+	if !b.busDecodeFailed {
+		return false
+	}
+	copyHeader(w.Header(), b.header)
+	w.WriteHeader(b.status)
+	_, _ = w.Write(b.body.Bytes())
+	return true
 }
 
 // listManagers are the managers a merged list asks: the default first, then the others connected now, by id.
@@ -191,6 +203,9 @@ func (h *Hub) mergeList(w http.ResponseWriter, r *http.Request, key string, ask 
 			asked.Header.Del("If-None-Match") // the merged list's validator is the hub's: a manager's 304 would leave its todos out
 		}
 		ask(bw, asked, id)
+		if bw.writeBusDecodeFailure(w) {
+			return
+		}
 		ans := listAnswer{id: id, status: cmp.Or(bw.status, http.StatusOK), header: bw.header, body: bw.body.Bytes(), localize: bw.localize}
 		if key == "todos" && ans.ok() {
 			h.noteTodoOwners(&ans)

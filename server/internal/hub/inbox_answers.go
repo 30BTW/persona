@@ -311,6 +311,9 @@ func (h *Hub) mergedAnswer(r *http.Request, key string, ids []string, ask func(w
 		asked := withBody(r, nil) // a copy of r's headers
 		asked.Header.Del("If-None-Match")
 		ask(bw, asked, id)
+		if bw.busDecodeFailed {
+			return &inboxAnswer{status: bw.status, header: bw.header, body: bw.body.Bytes()}
+		}
 		ans := listAnswer{id: id, status: cmp.Or(bw.status, http.StatusOK), header: bw.header, body: bw.body.Bytes(), localize: bw.localize}
 		shared = shared && ans.ok()
 		answers = append(answers, ans)
