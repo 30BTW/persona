@@ -51,5 +51,8 @@
   "by_launcher": "By launcher",
   "by_hour_plain": "By the hour",
   "launcher_terminal": "Opened in a terminal",
-  "project_unknown_model": "Unknown model"
+  "project_unknown_model": "Unknown model",
+  "unknown_model_note": "Usage whose records name no model",
+  "other_models_one": "{count} other model",
+  "other_models_other": "{count} other models"
 }

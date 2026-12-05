@@ -1,0 +1,6 @@
+/* By model's fifth color (TokenProjects.tsx, lib/usage-projects.ts MODEL_COLORS; #23284): an amber after the chart
+   series (--series-1…4), checked with them as one set, light and dark, with the dataviz palette validator (adjacent
+   pairs clear the color-blind and normal-vision floors; the dark step stays inside the dark lightness band). In the
+   Resources page's token chunk, never on the first screen. */
+:root { --model-5: #b57a00; }
+.dark { --model-5: #d28e05; }

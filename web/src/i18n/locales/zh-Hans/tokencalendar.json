@@ -49,5 +49,7 @@
   "by_launcher": "按启动器",
   "by_hour_plain": "每小时",
   "launcher_terminal": "终端直接打开",
-  "project_unknown_model": "未知模型"
+  "project_unknown_model": "未知模型",
+  "unknown_model_note": "这部分用量的记录里没有写模型名",
+  "other_models_other": "其他 {count} 个模型"
 }

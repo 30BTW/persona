@@ -49,5 +49,7 @@
   "by_launcher": "ランチャー別",
   "by_hour_plain": "1時間ごと",
   "launcher_terminal": "ターミナルで開いたもの",
-  "project_unknown_model": "不明なモデル"
+  "project_unknown_model": "不明なモデル",
+  "unknown_model_note": "モデル名が記録されていない使用量",
+  "other_models_other": "その他 {count} モデル"
 }

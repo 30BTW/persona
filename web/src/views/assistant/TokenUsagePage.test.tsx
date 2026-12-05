@@ -6,7 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const hub = vi.hoisted(() => ({ calls: [] as string[], agents: true, projects: true }));
+const hub = vi.hoisted(() => ({ calls: [] as string[], agents: true, projects: true, models: true }));
 vi.mock("../../lib/api", async (orig) => {
   const real = await orig<typeof import("../../lib/api")>();
   return {
@@ -15,7 +15,8 @@ vi.mock("../../lib/api", async (orig) => {
       hub.calls.push(path);
       if (path === "/usage/projects") {
         if (!hub.projects) return Promise.reject(new real.ApiError(404, "not found", {}));
-        return Promise.resolve({ usage: { zone: "UTC", stored: true, ranges: PROJECT_RANGES_FIXTURE } });
+        if (!hub.models) return Promise.resolve({ usage: { zone: "UTC", stored: true, ranges: PROJECT_RANGES_FIXTURE.map(({ models: _, ...r }) => r) } });
+        return Promise.resolve({ usage: { zone: "UTC", stored: true, ranges: PROJECT_RANGES_FIXTURE, model_days: MODEL_DAYS_FIXTURE, model_hours: MODEL_HOURS_FIXTURE } });
       }
       if (path.startsWith("/usage/projects/detail")) return Promise.resolve({ usage: PROJECT_DETAIL_FIXTURE });
       if (path === "/launchers") return Promise.resolve({ launchers: [{ name: "claude-max", display_name: "Anthropic 订阅" }, { name: "kimi" }] });
@@ -64,13 +65,37 @@ import TokenSection from "../machines/TokenSection";
 const repo = (tokens: number, share: number, machines = 2) => ({
   key: "git:github.com/acme/app", kind: "repo", group: "development", name: "acme/app", host: "github.com", machines, share, tokens: { cache_read: tokens },
 });
+// By model (#23284): the week's five largest named models have slots 1–5, the rest and "" are Other (0).
+const model = (key: string, slot: number, share: number, tokens: Record<string, number>) => ({ key, slot, share, tokens });
+const WEEK_MODELS = [
+  model("claude-opus-5-5", 1, 0.5, { in: 2, cache_write: 8, cache_read: 480, out: 10, req: 12 }),
+  model("gpt-5.5-codex", 2, 0.2, { cache_read: 200 }),
+  model("claude-sonnet-5-5", 3, 0.1, { cache_read: 100 }),
+  model("", 0, 0.05, { cache_read: 50 }),
+  model("claude-haiku-5-5", 4, 0.05, { cache_read: 50 }),
+  model("gemini-3-pro", 5, 0.04, { cache_read: 40 }),
+  model("kimi-k3", 0, 0.03, { cache_read: 30 }),
+  model("glm-5", 0, 0.03, { cache_read: 30 }),
+];
+const MODEL_DAYS_FIXTURE = ["2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17"].map((date, i) => ({
+  date,
+  slots: [10, 100 - 10 * i, 10 * i, 5, 5, 5],
+}));
+const MODEL_HOURS_FIXTURE = [0, 1, 2].map((hour) => ({ t: hour * 3600, hour, slots: [0, 10, 20 * hour, 0, 0, 0] }));
 const PROJECT_RANGES_FIXTURE = [
-  { days: 1, total: { cache_read: 100 }, not_split: {}, projects: [repo(100, 1, 1)] },
-  { days: 3, total: { cache_read: 400 }, not_split: {}, projects: [repo(300, 0.75), { key: "assistant", kind: "assistant", group: "other", name: "", machines: 1, share: 0.25, tokens: { cache_read: 100 } }] },
+  { days: 1, total: { cache_read: 100 }, not_split: {}, projects: [repo(100, 1, 1)], models: [model("gpt-5.5-codex", 2, 0.7, { cache_read: 70 }), model("claude-opus-5-5", 1, 0.3, { cache_read: 30 })] },
+  {
+    days: 3,
+    total: { cache_read: 400 },
+    not_split: {},
+    projects: [repo(300, 0.75), { key: "assistant", kind: "assistant", group: "other", name: "", machines: 1, share: 0.25, tokens: { cache_read: 100 } }],
+    models: [model("claude-opus-5-5", 1, 1, { cache_read: 400 })],
+  },
   {
     days: 7,
     total: { cache_read: 1000 },
     not_split: { cache_read: 100 },
+    models: WEEK_MODELS,
     projects: [
       repo(500, 0.5),
       { key: "folder:trip", kind: "folder", group: "other", name: "Trip", machines: 1, share: 0.2, tokens: { cache_read: 200 } },
@@ -109,6 +134,7 @@ beforeEach(() => {
   hub.calls = [];
   hub.agents = true;
   hub.projects = true;
+  hub.models = true;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -258,6 +284,89 @@ describe("By project (#16530)", () => {
     const today = [...page.querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === "今天")!;
     await act(async () => today.click());
     expect(page.textContent).toContain("每小时");
+  });
+});
+
+describe("By model (#23284)", () => {
+  const section = () => host.querySelector<HTMLElement>("[data-token-projects]")!;
+  const tab = (name: string) => [...section().querySelectorAll<HTMLButtonElement>("h2 button")].find((b) => b.textContent === name)!;
+  const byModel = async () => {
+    await show(<TokenUsage onProject={() => {}} />);
+    await act(async () => tab("按模型").click());
+  };
+  const markOf = (key: string) => section().querySelector(`[title="${key}"]`)!.closest("button")!.querySelector<HTMLElement>("[aria-hidden]")!;
+
+  it("is By project's second view: the week's models in the same rows, Other folded, no request", async () => {
+    await show(<TokenUsage onProject={() => {}} />);
+    expect(tab("按项目").getAttribute("aria-pressed")).toBe("true");
+    const calls = hub.calls.length;
+    await act(async () => tab("按模型").click());
+    expect(hub.calls.length).toBe(calls);
+    expect(tab("按模型").getAttribute("aria-pressed")).toBe("true");
+    const text = section().textContent ?? "";
+    expect(text).not.toContain("acme/app");
+    expect(section().querySelector('[title="claude-opus-5-5"]')?.textContent).toBe("Opus 5.5");
+    for (const s of ["50%", "其他 2 个模型", "6%", "未知模型"]) expect(text).toContain(s);
+    // the unknown model's row says what it is on hover
+    expect(section().querySelector('[title="这部分用量的记录里没有写模型名"]')?.textContent).toContain("未知模型");
+    // the five slots' colors, then Other's grey; kimi and glm only once Other opens
+    expect(markOf("claude-opus-5-5").style.background).toBe("var(--series-1)");
+    expect(markOf("gemini-3-pro").style.background).toBe("var(--model-5)");
+    expect(section().querySelector('[title="kimi-k3"]')).toBeNull();
+    const other = [...section().querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) => b.textContent?.includes("其他 2 个模型"))!;
+    expect(other.getAttribute("aria-expanded")).toBe("false");
+    act(() => other.click());
+    expect(other.getAttribute("aria-expanded")).toBe("true");
+    expect(section().querySelector('[title="kimi-k3"]')).not.toBeNull();
+    expect(markOf("glm-5").style.background).toContain("var(--ink-3)");
+  });
+
+  it("keeps each model's color whatever the range", async () => {
+    await byModel();
+    const today = [...section().querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === "今天")!;
+    await act(async () => today.click());
+    const rows = [...section().querySelectorAll<HTMLElement>("[title]")].map((e) => e.getAttribute("title"));
+    expect(rows).toEqual(["gpt-5.5-codex", "claude-opus-5-5"]); // today's largest first
+    expect(markOf("gpt-5.5-codex").style.background).toBe("var(--series-2)"); // the week's second keeps its color
+  });
+
+  it("stacks the range's days by model over the list, today by the hour", async () => {
+    await byModel();
+    const columns = () => [...section().querySelectorAll<HTMLButtonElement>('[data-token-share-view="models"] button[aria-pressed]')];
+    expect(columns()).toHaveLength(7);
+    // every day 125 tokens: the first is the largest; a column has a part for each slot with tokens, Other on top
+    expect(section().querySelector("[data-token-project-line]")?.textContent).toContain("125");
+    expect(columns()[0].firstElementChild!.childElementCount).toBe(5); // nothing for slot 2 that day
+    const parts = [...columns()[1].firstElementChild!.children].map((p) => (p as HTMLElement).style.background);
+    expect(parts).toEqual(["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--series-4)", "var(--model-5)", expect.stringContaining("var(--ink-3)")]);
+    const today = [...section().querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === "今天")!;
+    await act(async () => today.click());
+    expect(columns()).toHaveLength(3);
+    expect(section().querySelector("[data-token-project-line]")?.textContent).toContain("50");
+  });
+
+  it("shows a model's kinds, requests and cache hits on hover, and on a tap until one outside", async () => {
+    await byModel();
+    const row = section().querySelector('[title="claude-opus-5-5"]')!.closest("button")!;
+    act(() => row.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    const tip = () => section().querySelector<HTMLElement>("[role=tooltip]");
+    expect(row.getAttribute("aria-describedby")).toBe(tip()?.id);
+    for (const s of ["缓存读取", "480", "缓存写入", "输出", "输入", "请求", "12", "缓存命中", "98%"]) expect(tip()?.textContent).toContain(s);
+    act(() => row.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
+    expect(tip()).toBeNull();
+    act(() => row.click());
+    act(() => row.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
+    expect(tip()).not.toBeNull();
+    act(() => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    expect(tip()).toBeNull();
+  });
+
+  it("is By project alone from a hub that sends no models", async () => {
+    hub.models = false;
+    await show(<TokenUsage onProject={() => {}} />);
+    expect(section().querySelector("h2 button")).toBeNull();
+    expect(section().querySelector("h2")?.textContent).toBe("按项目");
+    expect(section().textContent).toContain("acme/app");
   });
 });
 
