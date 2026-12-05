@@ -1409,8 +1409,18 @@ func TestAgyIdleAutoCompactPermanentUnreadableSkipsUntilActivityOrReset(t *testi
 			clock := setAgyIdleClock(n, base)
 			n.setAgyIdleCompaction(assistantwire.AgyIdleCompaction{Enabled: true, IdleMinutes: 1, ContextTokens: 200_000})
 
+			var persistedMu sync.Mutex
 			persisted := map[string]sessionState{}
-			n.state.persist = func(id string, v sessionState) { persisted[id] = v }
+			n.state.persist = func(id string, v sessionState) {
+				persistedMu.Lock()
+				persisted[id] = v
+				persistedMu.Unlock()
+			}
+			getPersisted := func(id string) sessionState {
+				persistedMu.Lock()
+				defer persistedMu.Unlock()
+				return persisted[id]
+			}
 
 			taskID := "agy-12345678-aaaa-bbbb-cccc-dddddddddddd"
 			cwd := filepath.Join(n.home, "proj")
@@ -1442,7 +1452,7 @@ func TestAgyIdleAutoCompactPermanentUnreadableSkipsUntilActivityOrReset(t *testi
 
 			// First attempt hits permanent unreadable error and latches skip.
 			runAt(base.Add(time.Minute), 1)
-			if st := persisted[taskID]; st.AgyIdleUncompactable == nil || !st.AgyIdleUncompactable.RowUpdatedAt.Equal(base) {
+			if st := getPersisted(taskID); st.AgyIdleUncompactable == nil || !st.AgyIdleUncompactable.RowUpdatedAt.Equal(base) {
 				t.Fatalf("persisted AgyIdleUncompactable = %+v, want RowUpdatedAt=%s", st.AgyIdleUncompactable, base)
 			}
 
@@ -1455,9 +1465,9 @@ func TestAgyIdleAutoCompactPermanentUnreadableSkipsUntilActivityOrReset(t *testi
 			movedAt := base.Add(25 * time.Hour)
 			row.Rev, row.UpdatedAt = 2, movedAt
 			pushAgyRow(t, n, host, row)
-			if st := persisted[taskID]; st.AgyIdleUncompactable != nil {
-				t.Fatalf("persisted AgyIdleUncompactable not cleared after UpdatedAt advanced: %+v", st.AgyIdleUncompactable)
-			}
+			waitFor(t, "persisted AgyIdleUncompactable cleared after UpdatedAt advanced", func() bool {
+				return getPersisted(taskID).AgyIdleUncompactable == nil
+			})
 			runAt(movedAt.Add(time.Minute), 2)
 			// Latched again at movedAt.
 			runAt(movedAt.Add(10*time.Minute), 2)
@@ -1465,9 +1475,9 @@ func TestAgyIdleAutoCompactPermanentUnreadableSkipsUntilActivityOrReset(t *testi
 			// ContextTokens dropping to 0 also clears the skip latch.
 			row.Rev, row.ContextTokens = 3, 0
 			pushAgyRow(t, n, host, row)
-			if st := persisted[taskID]; st.AgyIdleUncompactable != nil {
-				t.Fatalf("persisted AgyIdleUncompactable not cleared after ContextTokens reset to 0: %+v", st.AgyIdleUncompactable)
-			}
+			waitFor(t, "persisted AgyIdleUncompactable cleared after ContextTokens reset to 0", func() bool {
+				return getPersisted(taskID).AgyIdleUncompactable == nil
+			})
 			row.Rev, row.ContextTokens = 4, 250_000
 			pushAgyRow(t, n, host, row)
 			runAt(movedAt.Add(12*time.Minute), 3)
@@ -1483,13 +1493,20 @@ func TestAgyIdleAutoCompactPermanentUnreadableSurvivesNodeRestart(t *testing.T) 
 	n1, host1, _ := runtimeCompactFixture(t)
 	clock1 := setAgyIdleClock(n1, base)
 	n1.setAgyIdleCompaction(assistantwire.AgyIdleCompaction{Enabled: true, IdleMinutes: 1, ContextTokens: 200_000})
+	var persistedMu sync.Mutex
 	persistedJSON := map[string][]byte{}
+	var marshalErr error
 	n1.state.persist = func(id string, v sessionState) {
 		raw, err := json.Marshal(v)
+		persistedMu.Lock()
 		if err != nil {
-			t.Fatalf("marshal sessionState: %v", err)
+			if marshalErr == nil {
+				marshalErr = err
+			}
+		} else {
+			persistedJSON[id] = raw
 		}
-		persistedJSON[id] = raw
+		persistedMu.Unlock()
 	}
 	cwd := filepath.Join(n1.home, "proj")
 	n1.state.put(taskID, sessionState{Launcher: "agy", Cwd: cwd})
@@ -1517,8 +1534,18 @@ func TestAgyIdleAutoCompactPermanentUnreadableSurvivesNodeRestart(t *testing.T) 
 	n2, host2, _ := runtimeCompactFixture(t)
 	clock2 := setAgyIdleClock(n2, base.Add(2*time.Hour))
 	n2.setAgyIdleCompaction(assistantwire.AgyIdleCompaction{Enabled: true, IdleMinutes: 1, ContextTokens: 200_000})
-	loaded := map[string]sessionState{}
+	persistedMu.Lock()
+	if marshalErr != nil {
+		persistedMu.Unlock()
+		t.Fatalf("marshal sessionState: %v", marshalErr)
+	}
+	snapshot := make(map[string][]byte, len(persistedJSON))
 	for id, raw := range persistedJSON {
+		snapshot[id] = raw
+	}
+	persistedMu.Unlock()
+	loaded := map[string]sessionState{}
+	for id, raw := range snapshot {
 		var hubRow db.NodeSession
 		if err := json.Unmarshal(raw, &hubRow); err != nil {
 			t.Fatalf("unmarshal db.NodeSession: %v", err)
@@ -1550,9 +1577,10 @@ func TestAgyIdleAutoCompactPermanentUnreadableSurvivesNodeRestart(t *testing.T) 
 	row.Rev, row.UpdatedAt = 2, movedAt
 	pushAgyRow(t, n2, host2, row)
 	clock2.set(movedAt.Add(2 * time.Minute))
-	if _, ready := agyIdleReadyNow(n2, n2.runtimes.ownerOf(taskID), row, clock2.get()); !ready {
-		t.Fatal("restarted node did not clear uncompactable latch after UpdatedAt advanced")
-	}
+	waitFor(t, "restarted node clears uncompactable latch after UpdatedAt advanced", func() bool {
+		_, ready := agyIdleReadyNow(n2, n2.runtimes.ownerOf(taskID), row, clock2.get())
+		return ready
+	})
 }
 
 func TestAgyIdleAutoCompactAsyncUnreadableSettlementSkipsRetries(t *testing.T) {
@@ -1560,8 +1588,13 @@ func TestAgyIdleAutoCompactAsyncUnreadableSettlementSkipsRetries(t *testing.T) {
 	n, host, _ := runtimeCompactFixture(t)
 	clock := setAgyIdleClock(n, base)
 	n.setAgyIdleCompaction(assistantwire.AgyIdleCompaction{Enabled: true, IdleMinutes: 1, ContextTokens: 200_000})
+	var persistedMu sync.Mutex
 	persisted := map[string]sessionState{}
-	n.state.persist = func(id string, v sessionState) { persisted[id] = v }
+	n.state.persist = func(id string, v sessionState) {
+		persistedMu.Lock()
+		persisted[id] = v
+		persistedMu.Unlock()
+	}
 
 	taskID := "agy-async000-1111-2222-3333-444444444444"
 	cwd := filepath.Join(n.home, "proj")
@@ -1581,15 +1614,19 @@ func TestAgyIdleAutoCompactAsyncUnreadableSettlementSkipsRetries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "async compaction failure recorded", func() bool {
+	waitFor(t, "async compaction failure recorded and persisted", func() bool {
 		n.agyIdleMu.Lock()
-		defer n.agyIdleMu.Unlock()
 		st := n.agyIdleSessions[taskID]
-		return n.agyIdleInFlight == 0 && st != nil && st.uncompactable
+		recorded := n.agyIdleInFlight == 0 && st != nil && st.uncompactable
+		n.agyIdleMu.Unlock()
+		if !recorded {
+			return false
+		}
+		persistedMu.Lock()
+		saved := persisted[taskID]
+		persistedMu.Unlock()
+		return saved.AgyIdleUncompactable != nil && saved.AgyIdleUncompactable.RowUpdatedAt.Equal(base)
 	})
-	if st := persisted[taskID]; st.AgyIdleUncompactable == nil || !st.AgyIdleUncompactable.RowUpdatedAt.Equal(base) {
-		t.Fatalf("persisted AgyIdleUncompactable = %+v, want RowUpdatedAt=%s", st.AgyIdleUncompactable, base)
-	}
 	if _, ready := agyIdleReadyNow(n, n.runtimes.ownerOf(taskID), row, base.Add(24*time.Hour)); ready {
 		t.Fatal("session remained ready after async unreadable compaction failure")
 	}
