@@ -124,15 +124,15 @@ describe("startupMatcher", () => {
     }
   });
 
-  it("keeps main-chat header feedback eager without loading the new-main dialog's words", () => {
+  it("keeps main-chat header feedback eager and defers clear and new-main action copy", () => {
     const configured = startupMatcher(startup);
     for (const key of [
       "back_to_main", "clear", "clear_failed", "close", "compact", "compacting", "compacted",
-      "compact_failed", "compact_start_failed", "copy_info", "details", "knowledge", "new_main_ellipsis", "new_main_elsewhere",
+      "compact_failed", "compact_start_failed", "copy_info", "details", "knowledge", "new_main_ellipsis",
     ]) expect(configured(`assistant-assistantchat.${key}`), key).toBe(true);
     for (const key of [
       "new_main_done_carried", "new_main_done", "new_main_failed", "new_main_title", "new_main", "new_main_body",
-      "carry_summary", "carry_summary_hint",
+      "carry_summary", "carry_summary_hint", "new_main_elsewhere", "open_archived",
     ]) expect(configured(`assistant-assistantchat.${key}`), key).toBe(false);
   });
 

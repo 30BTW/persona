@@ -79,7 +79,9 @@ vi.mock("./chat/SessionDialogs", async (importOriginal) => ({
 }));
 
 const { appArchiveDeps } = await import("../lib/agent-archives");
-const { agentRowMenuItems, archiveCloseItems, closeItems, AgentRowMenu, MarkSeenDialog } = await import("./AgentMenus");
+const { MarkSeenDialog } = await import("./AgentMenus");
+const { archiveCloseItems, closeItems } = await import("./agent-menu-layout");
+const { agentRowMenuItems, AgentRowMenu } = await import("./AgentRowMenu");
 const { initI18n, t } = await import("../i18n");
 const { markAllSeenLabel } = await import("../lib/state-labels");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

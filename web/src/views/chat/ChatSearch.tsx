@@ -3,7 +3,8 @@
 // the panel is open), the hits by category with the match marked; picking one closes the panel and goes to it (ChatView).
 // "Load earlier and keep searching" pages back through the history, up to 20 pages a go.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { foldHolding, type ChatSearchHit, type ChatSearchResults, type SearchCategory } from "../../lib/chat-search";
+import type { ChatSearchHit, ChatSearchResults, SearchCategory } from "../../lib/chat-search";
+import { foldHolding } from "../../lib/chat-search-history";
 import { groupHits, searchChat, snippetParts } from "../../lib/chat-search-match";
 import type { Item } from "../../lib/types";
 import { t } from "../../i18n";

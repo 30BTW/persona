@@ -655,8 +655,10 @@ describe("ChatView scroll FSM regression guards", () => {
     Object.assign(transcript, { items: [baseItems[2]!, baseItems[3]!], loading: false, hasMore: true, loadEarlier: loadEarlierPending });
     act(() => root.render(<ChatView mid="mac" sid="s1" landAt="u1#0" inPage />));
     await act(async () => {
+      await vi.dynamicImportSettled();
       await vi.advanceTimersByTimeAsync(50);
     });
+    expect(loadEarlierPending).toHaveBeenCalledTimes(2);
     window.history.replaceState(null, "", "/s/mac/s2?at=u9%230");
     Object.assign(transcript, { items: [], loading: true, hasMore: false });
     act(() => root.render(<ChatView mid="mac" sid="s2" landAt="u9#0" inPage />));

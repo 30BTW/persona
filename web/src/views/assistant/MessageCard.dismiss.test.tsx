@@ -14,7 +14,8 @@ vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../
 vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../ui/atoms")>()), toast }));
 import { ApiError } from "../../lib/api";
 import { assistantEntries, messageWaits } from "../../lib/assistant-entries";
-import { cardDismissed, dismissMessage, getFeedState, later, loadFeed, sendMessage, undoDismissMessage, useFeed, type FeedItem } from "../../lib/feed";
+import { cardDismissed, getFeedState, later, loadFeed, useFeed, type FeedItem } from "../../lib/feed";
+import { dismissMessage, sendMessage, undoDismissMessage } from "../../lib/feed-actions";
 import { resetInboxForTests } from "../../lib/inbox";
 import { chooseManager, noteConversation, resetManagerChoice } from "../../lib/manager-choice";
 import { reset } from "../../lib/store";

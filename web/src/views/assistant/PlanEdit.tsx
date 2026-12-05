@@ -1,6 +1,7 @@
 // "Edit" on an open plan card (iOS PlanEditSheet): the task comes first; engineering choices stay under Advanced options.
 import { useEffect, useRef, useState } from "react";
-import { PLAN_PERMISSIONS, planEditsChanged, planEditsOf, planEditsToSend, type PlanTask, type PlanTaskEdit, type TaskPlan } from "../../lib/feed";
+import { type PlanTask, type PlanTaskEdit, type TaskPlan } from "../../lib/feed";
+import { PLAN_PERMISSIONS, planEditsChanged, planEditsOf, planEditsToSend } from "../../lib/plan-edits";
 import { getState, hubHas, useStore } from "../../lib/store";
 import { machineStartBlocked, planOffersUltracode, ULTRACODE_FEATURE } from "../../lib/ultracode";
 import { Button, Dialog } from "../../ui/atoms";

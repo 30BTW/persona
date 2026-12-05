@@ -3,7 +3,8 @@
 // and a briefing question's Handled name the conversation's manager, since their routes name no conversation and the
 // hub would otherwise take them to the default; the default's conversation names none, whichever assistant is current.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { conversationHeaders, dismissPlan, handledLater, loadFeed, startPlan, type TaskPlan } from "./feed";
+import { conversationHeaders, loadFeed, type TaskPlan } from "./feed";
+import { dismissPlan, handledLater, startPlan } from "./feed-actions";
 import { chooseManager, noteConversation, resetManagerChoice, setRosterDefault } from "./manager-choice";
 import { getState, reset } from "./store";
 import type { Session } from "./types";

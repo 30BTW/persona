@@ -4,7 +4,8 @@
 // these (its Needs you row, the task panel, the to-do's page), all loaded after the first screen, so they are apart
 // from lib/feed.ts and lib/start-failure.ts (startup-preload's budget).
 import { t } from "../i18n";
-import { getFeedState, retryKey, retryTask, type PlanTask, type TaskPlan } from "./feed";
+import { getFeedState, type PlanTask, type TaskPlan } from "./feed";
+import { retryKey, retryTask } from "./feed-actions";
 import { getState, hubHas } from "./store";
 import type { Todo } from "./todos";
 

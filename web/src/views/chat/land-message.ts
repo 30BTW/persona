@@ -1,6 +1,6 @@
 // Search hits, deep links and forwarded originals share the final seek after any paging or fold expansion.
 import { t } from "../../i18n";
-import { fetchFoldsForSearch, untilStill } from "../../lib/chat-search";
+import { fetchFoldsForSearch, untilStill } from "../../lib/chat-search-history";
 import { ApiError, fullItem, READ_TIMEOUT_MS } from "../../lib/api";
 import { rangeInMessage, textOf, turnCommentReply } from "../../lib/comment-marks";
 import type { TextAnchor } from "../../lib/comments";

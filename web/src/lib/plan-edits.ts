@@ -1,5 +1,7 @@
 import type { PlanTask, PlanTaskEdit, TaskPlan } from "./feed";
 
+export const PLAN_PERMISSIONS = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] as const;
+
 /** A plan's tasks as "Edit" starts them: every editable field filled in (an unset permission is "Ask every step").
  *  `ultracode`: the card's own choice per task, where it has one; else the assistant's. */
 export function planEditsOf(plan: TaskPlan, ultracode?: readonly boolean[]): PlanTaskEdit[] {

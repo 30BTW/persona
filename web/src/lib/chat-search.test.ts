@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../../spec/fixtures/chat-search/cases.json";
-import { fetchFoldsForSearch, foldHolding, lineOfItem, loadEarlierForSearch, nodeItemIds, SEARCH_PAGES, untilStill, type SearchLoadState } from "./chat-search";
+import { lineOfItem, loadEarlierForSearch, nodeItemIds, untilStill } from "./chat-search";
+import { fetchFoldsForSearch, foldHolding, SEARCH_PAGES, type SearchLoadState } from "./chat-search-history";
 import { assistantCardText, groupHits, searchChat, searchFields, SEARCH_LIMIT, snippetParts } from "./chat-search-match";
 import { chatLines } from "./turns";
 import type { Item } from "./types";

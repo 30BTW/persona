@@ -11,8 +11,8 @@ import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 
 const startPlan = vi.fn(async (..._args: unknown[]) => {});
-vi.mock("../../lib/feed", async (orig) => ({
-  ...(await orig<typeof import("../../lib/feed")>()),
+vi.mock("../../lib/feed-actions", async (orig) => ({
+  ...(await orig<typeof import("../../lib/feed-actions")>()),
   startPlan: (...args: unknown[]) => startPlan(...args),
 }));
 

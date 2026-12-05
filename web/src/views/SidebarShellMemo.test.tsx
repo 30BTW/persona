@@ -235,7 +235,10 @@ describe("the sidebar shell across store pushes", () => {
   it("opens and closes the memoized link dialog for the current row", async () => {
     await mount();
     const openLink = async () => {
-      act(() => row()!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })));
+      await act(async () => {
+        row()!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+        await import("./AgentRowMenu");
+      });
       await flush();
       openAgentMore();
       const link = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((b) => b.textContent?.includes(t("agentmenus.link_to_todo")))!;

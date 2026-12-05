@@ -161,7 +161,7 @@ describe("the page of a to-do whose agent never started (audit item 13)", () => 
     await show("again");
     await act(async () => button(t("todos.retry"))!.click());
     // the chat's card asks too while the page's is on its way: nothing more is sent
-    const { retryTask } = await import("../lib/feed");
+    const { retryTask } = await import("../lib/feed-actions");
     await act(async () => void retryTask(getState().todos.find((x) => x.id === "again")!));
     expect(api.mock.calls.filter(([p]) => p === "/todos/again/retry")).toHaveLength(1);
     await act(async () => answer());

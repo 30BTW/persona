@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../lib/api";
-import { cardDismissed, cardFiled, cardSent, dismissMessage, draftHeaders, draftPlaceholder, field, later, sendMessage, undoDismissMessage, useFeed, type FeedItem } from "../../lib/feed";
+import { cardDismissed, cardFiled, cardSent, draftHeaders, field, later, useFeed, type FeedItem } from "../../lib/feed";
+import { dismissMessage, draftPlaceholder, sendMessage, undoDismissMessage } from "../../lib/feed-actions";
 import { loadRoutedItem, useInbox } from "../../lib/inbox";
 import { MANAGER_HEADER, sameManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";

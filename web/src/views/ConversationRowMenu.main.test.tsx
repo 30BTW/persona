@@ -395,6 +395,7 @@ describe("NewMainDialog transitions, 409 main_changed, and unmount/ABA races", (
 describe("clearMainContext busy tracking & scope-change fencing", () => {
   it("tracks in-flight clearing state and fences navigation/toasts when scope drifts mid-flight", async () => {
     const postGate = deferred<void>();
+    const post = vi.fn(() => postGate.promise);
     let scopeCurrent = true;
     const refresh = vi.fn(async () => {});
     const home = vi.fn();
@@ -402,7 +403,7 @@ describe("clearMainContext busy tracking & scope-change fencing", () => {
     const toast = vi.fn();
 
     const pending = clearMainContext("main-1", {
-      post: () => postGate.promise,
+      post,
       refresh,
       home,
       afterHome,
@@ -410,6 +411,7 @@ describe("clearMainContext busy tracking & scope-change fencing", () => {
       isScopeCurrent: () => scopeCurrent,
     });
     expect(isMainClearing("main-1")).toBe(true);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
     expect(mainCleared()).toBe(true);
 
     // Scope changes while request is in flight.

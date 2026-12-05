@@ -12,7 +12,7 @@ import { openNewWorktree } from "./worktree-request";
 import type { MenuItem } from "../ui/menu-model";
 import { launcherBlock, usableFirst } from "./launcher-health";
 import { providerIdNote, providerTitle } from "./provider-names";
-import { closeListedAgent } from "./close-agent";
+import { closeListedAgent } from "./close-agent-menu";
 import { hostAbilities, type HostAbilities } from "./host-abilities";
 import type { MenuNode } from "./node-menu-model";
 export type { MenuNode, NodeKind } from "./node-menu-model";

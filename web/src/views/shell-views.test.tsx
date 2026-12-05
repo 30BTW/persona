@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Session } from "../lib/types";
-import { agentRowMenuItems } from "./AgentMenus";
+import { agentRowMenuItems } from "./AgentRowMenu";
 import { AgentsPage } from "./AgentsPage";
 import { Palette } from "./Palette";
 import { ShellSwitchView } from "./ShellSwitch";

@@ -515,8 +515,7 @@ describe("image-limit Compact and send again (#13045)", () => {
 
     captured.session = { ...captured.session, compaction: { state: "done", started_at: "2026-11-22T12:00:00Z", finished_at: "2026-11-22T12:00:05Z" } };
     act(() => upsertSession(captured.session!));
-    await flush();
-    expect(clearCalls).toHaveLength(1);
+    await waitFor(() => expect(clearCalls).toHaveLength(1));
     expect(bodies).toEqual([]);
   });
 

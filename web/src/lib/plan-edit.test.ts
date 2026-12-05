@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { planEditsChanged, planEditsOf, planEditsToSend, planUltracodeToSend, type TaskPlan } from "./feed";
+import { type TaskPlan } from "./feed";
+import { planEditsChanged, planEditsOf, planEditsToSend, planUltracodeToSend } from "./plan-edits";
 
 const plan: TaskPlan = {
   id: "p1",

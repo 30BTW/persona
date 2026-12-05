@@ -3,7 +3,8 @@
 // fork, rewind, rename, archive or delete action is mounted. Transcript rows and ChatSearch stay the real ones.
 // A message link's `landAt` (`?at=`) lands through the same lib/land-message as the writer chat, read-only.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { lineItemIds, lineOfItem, SEARCH_PAGES, type ChatSearchHit } from "../../lib/chat-search";
+import { lineItemIds, lineOfItem, type ChatSearchHit } from "../../lib/chat-search";
+import { SEARCH_PAGES } from "../../lib/chat-search-history";
 import { ReadOnlyFileContext } from "../../lib/panel";
 import { useStore } from "../../lib/store";
 import { emptyTaskIndex } from "../../lib/tasks";

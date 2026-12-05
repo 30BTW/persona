@@ -12,7 +12,7 @@ import { t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
 import { EvidenceLink } from "./EvidenceLink";
 import { DecisionReply, decisionReplyTarget } from "./DecisionReply";
-import { acceptBrief, type AskAnswer } from "../../lib/feed";
+import { acceptBrief, type AskAnswer } from "../../lib/accept-brief";
 import { clock } from "../../lib/format";
 import { navigate } from "../../lib/router";
 import { hubHas, refreshTodos, useStore } from "../../lib/store";

@@ -7,7 +7,7 @@ import { resetDirectionTree, type Direction } from "../lib/direction-tree";
 import { reset } from "../lib/store";
 import type { Session } from "../lib/types";
 import type { ToastAction } from "../ui/atoms";
-import { agentRowMenuItems } from "./AgentMenus";
+import { agentRowMenuItems } from "./AgentRowMenu";
 import { conversationMenuItems } from "./ConversationMenuItems";
 import { MoveToDirectionDialog } from "./MoveToDirectionDialog";
 

@@ -5,9 +5,7 @@ import {
   cardFiled,
   cardSent,
   dayLabel,
-  dismissPlan,
   displayLines,
-  draftPlaceholder,
   field,
   loadedFrom,
   getFeedState,
@@ -16,10 +14,6 @@ import {
   mergeInto,
   quickResult,
   receiptState,
-  removeTask,
-  retryKey,
-  retryTask,
-  sendMessage,
   sendRouted,
   setFeedClearFloor,
   setRoute,
@@ -28,6 +22,7 @@ import {
   type FeedItem,
   type TaskPlan,
 } from "./feed";
+import { dismissPlan, draftPlaceholder, removeTask, retryKey, retryTask, sendMessage } from "./feed-actions";
 import { conversationCards } from "./assistant-views";
 import { retryOnLauncher, TASK_RETRY_LAUNCHER_FEATURE } from "./start-retry";
 import { getPanel, openPanel } from "./panel";
