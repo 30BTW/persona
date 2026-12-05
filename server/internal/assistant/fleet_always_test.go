@@ -303,7 +303,7 @@ func TestInboxWholeBashHardeningEdgeCases(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Force unloaded origins + read error for originsKey (simulates transient DB failure on manager restart).
-		ft.st.failKey(originsKey, errors.New("origins db down"))
+		ft.st.FailKey(originsKey, errors.New("origins db down"))
 		s.origins.mu.Lock()
 		s.origins.loaded = false
 		s.origins.mu.Unlock()

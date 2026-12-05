@@ -56,11 +56,47 @@ func (m *MemStore) SetRaw(key string, raw []byte) {
 	m.vals[key] = slices.Clone(raw)
 }
 
+// RawPrefix is a copy of every setting stored under prefix ("": all of them), raw, whatever FailSettings and FailKey
+// make reads fail with; never nil.
+func (m *MemStore) RawPrefix(prefix string) map[string][]byte {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string][]byte{}
+	for key, raw := range m.vals {
+		if strings.HasPrefix(key, prefix) {
+			out[key] = slices.Clone(raw)
+		}
+	}
+	return out
+}
+
 // Puts is how many settings were written.
 func (m *MemStore) Puts() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.puts
+}
+
+// PutsAndRaw are Puts and Raw(key) read together, so a write between the two is never half seen; raw is nil when key
+// was never written.
+func (m *MemStore) PutsAndRaw(key string) (puts int, raw []byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.puts, slices.Clone(m.vals[key])
+}
+
+// Failures are what reading and writing settings fail with now (FailSettings, FailPuts; nil while they work), for a
+// store that wraps MemStore and keeps tables of its own to fail alike.
+func (m *MemStore) Failures() (read, write error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.failSetting, m.failPut
+}
+
+// Stall blocks every read and write of the store until resume is called, as a database stuck behind a lock would.
+func (m *MemStore) Stall() (resume func()) {
+	m.mu.Lock()
+	return sync.OnceFunc(m.mu.Unlock)
 }
 
 // FailSettings makes reading every setting fail with err from now on; nil reads them again.
@@ -98,6 +134,13 @@ func (m *MemStore) ModelRoutings() []db.ModelRoutingRow {
 	return slices.Clone(m.routing)
 }
 
+// SetModelRoutings replaces the model_routing rows written so far with rows (nil: none), seeding or clearing them.
+func (m *MemStore) SetModelRoutings(rows []db.ModelRoutingRow) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.routing = slices.Clone(rows)
+}
+
 // Placement is the placement row written for id; false when none was.
 func (m *MemStore) Placement(id string) (db.PlacementRow, bool) {
 	m.mu.Lock()
@@ -105,6 +148,19 @@ func (m *MemStore) Placement(id string) (db.PlacementRow, bool) {
 	row, ok := m.placements[id]
 	row.Decision = slices.Clone(row.Decision)
 	return row, ok
+}
+
+// Placements are the placement rows written, by id.
+func (m *MemStore) Placements() []db.PlacementRow {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := make([]db.PlacementRow, 0, len(m.placements))
+	for _, id := range slices.Sorted(maps.Keys(m.placements)) {
+		row := m.placements[id]
+		row.Decision = slices.Clone(row.Decision)
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func (m *MemStore) Setting(_ context.Context, key string, out any) (bool, error) {

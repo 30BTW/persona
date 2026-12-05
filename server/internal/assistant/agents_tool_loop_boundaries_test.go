@@ -90,7 +90,7 @@ func TestToolLoopReconnectContinuedProgressWithdrawsStaleCard(t *testing.T) {
 
 func TestToolLoopReadFailureDoesNotHideOrdinaryWorkWhenOff(t *testing.T) {
 	store := &workMemStore{}
-	store.failKey(toolLoopsSetting, errors.New("loop storage unavailable"))
+	store.FailKey(toolLoopsSetting, errors.New("loop storage unavailable"))
 	row := db.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: time.Now().UTC(), Work: proto.WorkState{Phase: proto.WorkDone, Line: "Done"}}
 	if err := store.PutSessionWork(context.Background(), row); err != nil {
 		t.Fatal(err)
@@ -318,9 +318,7 @@ func TestToolLoopExpirySurvivesDisabledSettingsUpdateAfterRestart(t *testing.T) 
 				}
 			}
 			if tc.failRead {
-				store.mu.Lock()
-				store.failKeys = map[string]error{toolLoopsSetting: errors.New("loop read unavailable")}
-				store.mu.Unlock()
+				store.FailKey(toolLoopsSetting, errors.New("loop read unavailable"))
 			}
 			store.fail.Store(tc.failPut)
 			err := s.putTriageSwitches(context.Background(), TriageSwitches{Enabled: true, Wake: true})
@@ -328,9 +326,7 @@ func TestToolLoopExpirySurvivesDisabledSettingsUpdateAfterRestart(t *testing.T) 
 				t.Fatalf("settings update error = %v", err)
 			}
 			store.fail.Store(false)
-			store.mu.Lock()
-			delete(store.failKeys, toolLoopsSetting)
-			store.mu.Unlock()
+			store.FailKey(toolLoopsSetting, nil)
 			var rows []savedToolLoop
 			if ok, err := store.Setting(context.Background(), toolLoopsSetting, &rows); err != nil || !ok || len(rows) != 1 || rows[0].ExpiredID != card.ID {
 				t.Fatalf("pending expiry lost: %+v, %v", rows, err)

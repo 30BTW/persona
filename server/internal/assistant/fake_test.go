@@ -1239,8 +1239,19 @@ type memStore struct {
 	placements map[string]db.PlacementRow
 }
 
-// rawSetting returns a cloned copy of the raw JSON bytes stored for key under m.mu.
-func (m *memStore) rawSetting(key string) ([]byte, bool) {
+// The helpers below carry platformtest.MemStore's names, which memStore embeds once the callers moved to them
+// (#22703); the lower-case forwarders go then too.
+func (m *memStore) rawSetting(key string) ([]byte, bool) { return m.Raw(key) }
+func (m *memStore) setRawSetting(key string, raw []byte) { m.SetRaw(key, raw) }
+func (m *memStore) putCount() int                        { return m.Puts() }
+func (m *memStore) snapshotRaw(key string) (int, []byte) { return m.PutsAndRaw(key) }
+func (m *memStore) setFailSetting(err error)             { m.FailSettings(err) }
+func (m *memStore) setFailPut(err error)                 { m.FailPuts(err) }
+func (m *memStore) failKey(key string, err error)        { m.FailKey(key, err) }
+func (m *memStore) modelRoutings() []db.ModelRoutingRow  { return m.ModelRoutings() }
+
+// Raw returns a cloned copy of the raw JSON bytes stored for key under m.mu.
+func (m *memStore) Raw(key string) ([]byte, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	raw, ok := m.vals[key]
@@ -1250,8 +1261,8 @@ func (m *memStore) rawSetting(key string) ([]byte, bool) {
 	return slices.Clone(raw), true
 }
 
-// setRawSetting stores raw JSON bytes directly for key under m.mu without incrementing puts (for seeding raw or corrupt JSON).
-func (m *memStore) setRawSetting(key string, raw []byte) {
+// SetRaw stores raw JSON bytes directly for key under m.mu without incrementing puts (for seeding raw or corrupt JSON).
+func (m *memStore) SetRaw(key string, raw []byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.vals == nil {
@@ -1260,31 +1271,31 @@ func (m *memStore) setRawSetting(key string, raw []byte) {
 	m.vals[key] = slices.Clone(raw)
 }
 
-// putCount returns the number of settings writes recorded under m.mu.
-func (m *memStore) putCount() int {
+// Puts returns the number of settings writes recorded under m.mu.
+func (m *memStore) Puts() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.puts
 }
 
-// snapshotRaw captures putCount and a cloned copy of key's stored JSON bytes atomically under m.mu.
-func (m *memStore) snapshotRaw(key string) (int, []byte) {
+// PutsAndRaw captures Puts and a cloned copy of key's stored JSON bytes atomically under m.mu.
+func (m *memStore) PutsAndRaw(key string) (int, []byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.puts, slices.Clone(m.vals[key])
 }
 
-// setFailSetting makes reading every setting fail with err from now on; nil reads them again. It takes the lock, as the
+// FailSettings makes reading every setting fail with err from now on; nil reads them again. It takes the lock, as the
 // manager's own goroutines (the space backfill's read of the to-dos, conversation_space_backfill.go) read settings
 // while a test runs.
-func (m *memStore) setFailSetting(err error) {
+func (m *memStore) FailSettings(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.failSetting = err
 }
 
-// failKey makes reading key fail with err from now on; nil reads it again.
-func (m *memStore) failKey(key string, err error) {
+// FailKey makes reading key fail with err from now on; nil reads it again.
+func (m *memStore) FailKey(key string, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.failKeys == nil {
@@ -1371,8 +1382,8 @@ func (m *memStore) PutModelRouting(_ context.Context, r db.ModelRoutingRow) erro
 	return nil
 }
 
-// modelRoutings are the model_routing rows written so far.
-func (m *memStore) modelRoutings() []db.ModelRoutingRow {
+// ModelRoutings are the model_routing rows written so far.
+func (m *memStore) ModelRoutings() []db.ModelRoutingRow {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.routing)
@@ -1452,7 +1463,7 @@ func (m *memStore) SettingsPrefix(_ context.Context, prefix string) (map[string]
 	return values, nil
 }
 
-func (m *memStore) setFailPut(err error) {
+func (m *memStore) FailPuts(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.failPut = err

@@ -94,9 +94,7 @@ func TestTriageSettingsReadFailureAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newServiceOn(t, f, st)
-	st.mu.Lock()
-	st.failSetting = errors.New("database unavailable")
-	st.mu.Unlock()
+	st.FailSettings(errors.New("database unavailable"))
 
 	for _, tc := range []struct{ lang, want string }{
 		{"zh-Hans", "读取会话分诊设置失败：database unavailable"},
@@ -122,9 +120,7 @@ func TestTriageSettingsReadFailureAndRecovery(t *testing.T) {
 		t.Fatalf("internal fallback was cached as settings: %d %v", status, body)
 	}
 
-	st.mu.Lock()
-	st.failSetting = nil
-	st.mu.Unlock()
+	st.FailSettings(nil)
 	status, body := serveJSON(t, s, "GET", "/api/v1/agents/triage", "en", "")
 	assertTriageSettingsJSON(t, status, body, saved)
 	if got := s.triageSwitches(ctx); got != saved {
@@ -132,9 +128,7 @@ func TestTriageSettingsReadFailureAndRecovery(t *testing.T) {
 	}
 
 	// Once read successfully, the known settings keep their existing cache behavior.
-	st.mu.Lock()
-	st.failSetting = errors.New("database unavailable again")
-	st.mu.Unlock()
+	st.FailSettings(errors.New("database unavailable again"))
 	status, body = serveJSON(t, s, "GET", "/api/v1/agents/triage", "en", "")
 	assertTriageSettingsJSON(t, status, body, saved)
 }
@@ -173,7 +167,8 @@ func TestTriageSettingsDefaults(t *testing.T) {
 
 // PUT does not depend on reading the previous switches; validation and role checks still apply during an outage.
 func TestTriageSettingsPutAfterReadFailure(t *testing.T) {
-	st := &memStore{failSetting: errors.New("database unavailable")}
+	st := &memStore{}
+	st.FailSettings(errors.New("database unavailable"))
 	s := newServiceOn(t, newFakeHub(), st)
 	if status, body := serveJSON(t, s, "GET", "/api/v1/agents/triage", "en", ""); status != http.StatusServiceUnavailable {
 		t.Fatalf("read failure: %d %v", status, body)
@@ -184,7 +179,7 @@ func TestTriageSettingsPutAfterReadFailure(t *testing.T) {
 	if w := serveAs(s, "answer", "PUT", "/api/v1/agents/triage", `{"enabled":true}`); w.Code != http.StatusForbidden {
 		t.Fatalf("answer-only PUT: %d %s", w.Code, w.Body)
 	}
-	if puts := st.putCount(); puts != 0 {
+	if puts := st.Puts(); puts != 0 {
 		t.Fatalf("rejected PUT saved settings %d times", puts)
 	}
 
@@ -194,9 +189,7 @@ func TestTriageSettingsPutAfterReadFailure(t *testing.T) {
 	status, body = serveJSON(t, s, "GET", "/api/v1/agents/triage", "en", "")
 	assertTriageSettingsJSON(t, status, body, want)
 
-	st.mu.Lock()
-	st.failSetting = nil
-	st.mu.Unlock()
+	st.FailSettings(nil)
 	var saved TriageSwitches
 	if ok, err := st.Setting(context.Background(), triageSettingKey, &saved); err != nil || !ok || saved != want {
 		t.Fatalf("saved switches = %+v, found %v, error %v; want %+v", saved, ok, err, want)

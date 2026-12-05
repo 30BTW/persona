@@ -12,9 +12,7 @@ import (
 )
 
 func loopSettingPuts(store *workMemStore) int {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	return store.puts
+	return store.Puts()
 }
 
 func TestToolLoopStableStateDoesNotWriteAgain(t *testing.T) {
@@ -48,13 +46,9 @@ func TestToolLoopStableStateDoesNotWriteAgain(t *testing.T) {
 
 func TestToolLoopFailedClearRetriesAndSurvivesRestart(t *testing.T) {
 	s, f, store, c, _ := persistentLoopFixture(t)
-	store.mu.Lock()
-	store.failPut = errors.New("write unavailable")
-	store.mu.Unlock()
+	store.FailPuts(errors.New("write unavailable"))
 	s.clearToolLoop([2]string{"box", "s1"}, loopCandidateGone)
-	store.mu.Lock()
-	store.failPut = nil
-	store.mu.Unlock()
+	store.FailPuts(nil)
 	c.Status, c.ToolLoop = proto.StatusDone, nil
 	f.setSessions("box", c)
 	s.checkToolLoops(context.Background())

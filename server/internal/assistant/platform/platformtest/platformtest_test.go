@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -47,6 +49,67 @@ func TestMemStoreKeepsSettingsAsJSON(t *testing.T) {
 	if _, err := m.TaskPlan(ctx, "p"); !errors.Is(err, platformtest.ErrNoPlans) {
 		t.Errorf("TaskPlan = %v, want ErrNoPlans", err)
 	}
+}
+
+func TestMemStoreHelpersForWrappingStores(t *testing.T) {
+	ctx := t.Context()
+	var m platformtest.MemStore
+	if got := m.RawPrefix(""); got == nil || len(got) != 0 {
+		t.Errorf("RawPrefix of an empty store = %v, want an empty map", got)
+	}
+	m.SetRaw("a.one", []byte(`1`))
+	m.SetRaw("b.two", []byte(`{`))
+	boom := errors.New("boom")
+	m.FailSettings(boom)
+	m.FailKey("a.one", boom)
+	if got := m.RawPrefix("a."); len(got) != 1 || string(got["a.one"]) != "1" {
+		t.Errorf("RawPrefix(a.) = %q, want a.one past the failures", got)
+	}
+	if read, write := m.Failures(); !errors.Is(read, boom) || write != nil {
+		t.Errorf("Failures = %v, %v; want boom, nil", read, write)
+	}
+	m.FailSettings(nil)
+	if err := m.PutSetting(ctx, "a.one", 2); err != nil {
+		t.Fatal(err)
+	}
+	if puts, raw := m.PutsAndRaw("a.one"); puts != 1 || string(raw) != "2" {
+		t.Errorf("PutsAndRaw = %d, %s; want 1, 2", puts, raw)
+	}
+	if puts, raw := m.PutsAndRaw("missing"); puts != 1 || raw != nil {
+		t.Errorf("PutsAndRaw of a missing key = %d, %q", puts, raw)
+	}
+	rows := []db.ModelRoutingRow{{TodoID: "t1"}}
+	m.SetModelRoutings(rows)
+	rows[0].TodoID = "changed"
+	if got := m.ModelRoutings(); len(got) != 1 || got[0].TodoID != "t1" {
+		t.Errorf("ModelRoutings after SetModelRoutings = %+v", got)
+	}
+	m.SetModelRoutings(nil)
+	if got := m.ModelRoutings(); len(got) != 0 {
+		t.Errorf("SetModelRoutings(nil) left %+v", got)
+	}
+	for _, id := range []string{"p2", "p1"} {
+		if err := m.PutPlacement(ctx, db.PlacementRow{ID: id, Decision: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := m.Placements(); len(got) != 2 || got[0].ID != "p1" || got[1].ID != "p2" {
+		t.Errorf("Placements = %+v, want p1, p2", got)
+	}
+	resume := m.Stall()
+	read := make(chan struct{})
+	go func() {
+		m.Raw("a.one")
+		close(read)
+	}()
+	select {
+	case <-read:
+		t.Fatal("a read went through a stalled store")
+	case <-time.After(20 * time.Millisecond):
+	}
+	resume()
+	resume()
+	<-read
 }
 
 func TestFakeBaseAnswersAndRecords(t *testing.T) {
