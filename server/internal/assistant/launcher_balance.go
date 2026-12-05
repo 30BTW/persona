@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +17,7 @@ import (
 
 	"golang.org/x/net/http/httpproxy"
 
+	"github.com/nwverse/persona/server/internal/assistant/launcherkey"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -87,7 +87,8 @@ func (s *Service) LauncherBalances(ctx context.Context) (accounts []proto.UsageA
 		if !ok {
 			continue
 		}
-		candidates := s.launcherKeyCandidates(l, machineKeys[l.Name])
+		candidates := launcherkey.Candidates(
+			launcherkey.NewProvider(l.Name, l.KeySealed, l.ViaMachine, l.share(), l.ScopeMachines), machineKeys[l.Name], s.sameMachine)
 		if len(candidates) == 0 {
 			continue // no key the manager may read: nothing to ask the provider with
 		}
@@ -97,7 +98,7 @@ func (s *Service) LauncherBalances(ctx context.Context) (accounts []proto.UsageA
 		}
 		sealed := make([]string, 0, len(candidates))
 		for _, c := range candidates {
-			sealed = append(sealed, c.sealed)
+			sealed = append(sealed, c.Sealed())
 		}
 		sample := proto.UsageAccount{
 			Provider:                "deepseek",
@@ -109,7 +110,7 @@ func (s *Service) LauncherBalances(ctx context.Context) (accounts []proto.UsageA
 		// one on the next.
 		key := ""
 		for _, c := range candidates {
-			k, err := s.openManagedKey(ctx, l, c.sealed, c.machine)
+			k, err := s.openManagedKey(ctx, l, c.Sealed(), c.Machine())
 			if err == nil && k != "" {
 				key = k
 				break
@@ -125,7 +126,7 @@ func (s *Service) LauncherBalances(ctx context.Context) (accounts []proto.UsageA
 			fresh := false
 			digests := make([][sha256.Size]byte, 0, len(candidates))
 			for _, c := range candidates {
-				d := sha256.Sum256([]byte(c.sealed))
+				d := sha256.Sum256([]byte(c.Sealed()))
 				digests = append(digests, d)
 				if !broken[d] {
 					fresh = true
@@ -203,71 +204,6 @@ func sealedCredential(sealed ...string) string {
 		h.Write([]byte{0})
 	}
 	return "sealed:" + hex.EncodeToString(h.Sum(nil))
-}
-
-// launcherKeyCandidate is one sealed key the manager may read for a launcher: its own, or one a computer holds.
-type launcherKeyCandidate struct {
-	sealed  string
-	machine string // "" for the launcher's own key
-}
-
-// launcherKeyCandidates returns the sealed key(s) to try for l, honoring keySealedFor's precedence (a computer's own
-// key overrides the launcher's global key):
-//   - When ViaMachine names a routed machine, keySealedFor selects that machine's effective key (its per-computer key
-//     when present, falling back to l.KeySealed only when that machine has none); if empty, returns nil so the
-//     launcher is skipped instead of borrowing another computer's key.
-//   - When the launcher is not shared to any computer (shareNone), only the launcher's own global key applies.
-//   - When the launcher is scoped to selected computers (shareSelected), only in-scope computers' keys are considered
-//     via keySealedFor, with per-computer overrides ordered before the global fallback.
-//   - Otherwise, per-computer keys are tried first in sorted machine-name order, with l.KeySealed as fallback.
-func (s *Service) launcherKeyCandidates(l storedLauncher, machineKeys []machineKey) []launcherKeyCandidate {
-	if via := strings.TrimSpace(l.ViaMachine); via != "" {
-		sealed := s.keySealedFor(l, machineKeys, via)
-		if sealed == "" {
-			return nil
-		}
-		return []launcherKeyCandidate{{sealed: sealed, machine: via}}
-	}
-	if l.Share == shareNone {
-		if l.KeySealed == "" {
-			return nil
-		}
-		return []launcherKeyCandidate{{sealed: l.KeySealed}}
-	}
-	if l.Share == shareSelected {
-		machines := slices.Clone(l.ScopeMachines)
-		sort.Strings(machines)
-		var overrides, fallbacks []launcherKeyCandidate
-		seen := map[string]bool{}
-		for _, m := range machines {
-			sealed := s.keySealedFor(l, machineKeys, m)
-			if sealed == "" || seen[sealed] {
-				continue
-			}
-			seen[sealed] = true
-			if l.KeySealed != "" && sealed == l.KeySealed {
-				fallbacks = append(fallbacks, launcherKeyCandidate{sealed: sealed, machine: m})
-			} else {
-				overrides = append(overrides, launcherKeyCandidate{sealed: sealed, machine: m})
-			}
-		}
-		return append(overrides, fallbacks...)
-	}
-	keys := slices.Clone(machineKeys)
-	sort.Slice(keys, func(i, j int) bool { return keys[i].Machine < keys[j].Machine })
-	out := make([]launcherKeyCandidate, 0, len(keys)+1)
-	seen := map[string]bool{}
-	for _, k := range keys {
-		if k.KeySealed == "" || seen[k.KeySealed] {
-			continue
-		}
-		seen[k.KeySealed] = true
-		out = append(out, launcherKeyCandidate{sealed: k.KeySealed, machine: k.Machine})
-	}
-	if l.KeySealed != "" && !seen[l.KeySealed] {
-		out = append(out, launcherKeyCandidate{sealed: l.KeySealed})
-	}
-	return out
 }
 
 // launcherMachineKeys is the computers' own keys by launcher, for a launcher that has no key of its own. An error means

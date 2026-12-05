@@ -687,82 +687,15 @@ func TestLauncherBalancesPrefersPerComputerKeyOverGlobalKey(t *testing.T) {
 	})
 }
 
-// When ViaMachine is set, LauncherBalances uses keySealedFor(l, machineKeys, l.ViaMachine) so the routed computer's
-// own key overrides both the global key and other computers' keys, falls back to the global key only when the routed
-// computer has no override, and never leaks the global account's balance when the routed computer's override fails to
-// open (#11825).
-func TestLauncherBalancesViaMachineUsesKeySealedForPrecedence(t *testing.T) {
-	const (
-		globalKey = "sk-deepseek-via-global-0001"
-		otherKey  = "sk-deepseek-via-other-0002"
-		serverKey = "sk-deepseek-via-server-0003"
-	)
+// A broken ViaMachine override never leaks the global account's balance (#11825).
+func TestLauncherBalancesViaMachineRejectsBrokenOverride(t *testing.T) {
+	const globalKey = "sk-deepseek-via-global-0001"
 	respondByKey := func(r *http.Request) (*http.Response, error) {
-		switch r.Header.Get("Authorization") {
-		case "Bearer " + globalKey:
+		if r.Header.Get("Authorization") == "Bearer "+globalKey {
 			return probeResponse(r, http.StatusOK, `{"balance_infos":[{"currency":"CNY","total_balance":"12.34"}]}`), nil
-		case "Bearer " + otherKey:
-			return probeResponse(r, http.StatusOK, `{"balance_infos":[{"currency":"CNY","total_balance":"55.55"}]}`), nil
-		case "Bearer " + serverKey:
-			return probeResponse(r, http.StatusOK, `{"balance_infos":[{"currency":"CNY","total_balance":"77.77"}]}`), nil
-		default:
-			return probeResponse(r, http.StatusUnauthorized, `{}`), nil
 		}
+		return probeResponse(r, http.StatusUnauthorized, `{}`), nil
 	}
-
-	t.Run("routed machine per-computer key overrides global and other machines", func(t *testing.T) {
-		s, _ := launcherTestService(t)
-		devs := &viaDevs{}
-		s.devs = devs
-		sealedGlobal, _ := s.sealKey(globalKey)
-		sealedOther, _ := s.sealKey(otherKey)
-		sealedServer, _ := s.sealKey(serverKey)
-		putLaunchers(t, s, storedLauncher{
-			KeySealed:       sealedGlobal,
-			ViaMachine:      "server",
-			ManagedLauncher: proto.ManagedLauncher{Name: "deepseek", BaseURL: "https://api.deepseek.com/anthropic"},
-		})
-		if err := s.putSetting(context.Background(), launchersMachineKeysKey, []machineKey{
-			{Launcher: "deepseek", Machine: "a-other", KeySealed: sealedOther},
-			{Launcher: "deepseek", Machine: "server", KeySealed: sealedServer},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		interceptProbe(t, respondByKey)
-		accounts, known := s.LauncherBalances(context.Background())
-		if !known || len(accounts) != 1 || accounts[0].Balance == nil || accounts[0].Balance.Amount != "77.77" {
-			t.Fatalf("ViaMachine override balance: known=%v accounts=%+v", known, accounts)
-		}
-		if devs.calls.Load() != 1 || http.Header(devs.saw.Header).Get("Authorization") != "Bearer "+serverKey {
-			t.Fatalf("expected routed read with server key: calls=%d auth=%q", devs.calls.Load(), http.Header(devs.saw.Header).Get("Authorization"))
-		}
-	})
-
-	t.Run("routed machine without override falls back to global key rather than another machine", func(t *testing.T) {
-		s, _ := launcherTestService(t)
-		devs := &viaDevs{}
-		s.devs = devs
-		sealedGlobal, _ := s.sealKey(globalKey)
-		sealedOther, _ := s.sealKey(otherKey)
-		putLaunchers(t, s, storedLauncher{
-			KeySealed:       sealedGlobal,
-			ViaMachine:      "server",
-			ManagedLauncher: proto.ManagedLauncher{Name: "deepseek", BaseURL: "https://api.deepseek.com/anthropic"},
-		})
-		if err := s.putSetting(context.Background(), launchersMachineKeysKey, []machineKey{
-			{Launcher: "deepseek", Machine: "a-other", KeySealed: sealedOther},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		interceptProbe(t, respondByKey)
-		accounts, known := s.LauncherBalances(context.Background())
-		if !known || len(accounts) != 1 || accounts[0].Balance == nil || accounts[0].Balance.Amount != "12.34" {
-			t.Fatalf("ViaMachine global fallback balance: known=%v accounts=%+v", known, accounts)
-		}
-		if devs.calls.Load() != 1 || http.Header(devs.saw.Header).Get("Authorization") != "Bearer "+globalKey {
-			t.Fatalf("expected routed read with global fallback key: calls=%d auth=%q", devs.calls.Load(), http.Header(devs.saw.Header).Get("Authorization"))
-		}
-	})
 
 	t.Run("broken routed machine override reports failed instead of leaking global balance", func(t *testing.T) {
 		s, _ := launcherTestService(t)
@@ -783,31 +716,6 @@ func TestLauncherBalancesViaMachineUsesKeySealedForPrecedence(t *testing.T) {
 		accounts, known := s.LauncherBalances(context.Background())
 		if !known || len(accounts) != 1 || accounts[0].Balance != nil || accounts[0].Problem != "failed" || devs.calls.Load() != 0 {
 			t.Fatalf("broken ViaMachine override must not fall back to global key: known=%v calls=%d accounts=%+v", known, devs.calls.Load(), accounts)
-		}
-	})
-
-	t.Run("routed machine with no own or global key is skipped instead of using another machine's key", func(t *testing.T) {
-		s, _ := launcherTestService(t)
-		devs := &viaDevs{}
-		s.devs = devs
-		sealedOther, _ := s.sealKey(otherKey)
-		putLaunchers(t, s, storedLauncher{
-			ViaMachine:      "server",
-			ManagedLauncher: proto.ManagedLauncher{Name: "deepseek", BaseURL: "https://api.deepseek.com/anthropic"},
-		})
-		if err := s.putSetting(context.Background(), launchersMachineKeysKey, []machineKey{
-			{Launcher: "deepseek", Machine: "a-other", KeySealed: sealedOther},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		asked := false
-		interceptProbe(t, func(r *http.Request) (*http.Response, error) {
-			asked = true
-			return respondByKey(r)
-		})
-		accounts, known := s.LauncherBalances(context.Background())
-		if !known || len(accounts) != 0 || asked || devs.calls.Load() != 0 {
-			t.Fatalf("ViaMachine with no effective key must be skipped: known=%v asked=%v calls=%d accounts=%+v", known, asked, devs.calls.Load(), accounts)
 		}
 	})
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/launcherkey"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -86,6 +87,21 @@ func (s *Service) openManagedKey(ctx context.Context, l storedLauncher, sealed, 
 		return s.openChannelKey(ctx, l.channelAlias, sealed)
 	}
 	return s.openLauncherKey(ctx, sealed, l.Name, machine)
+}
+
+// openRoutedManagedKey resolves and opens l's key for via. The trimmed via selects a computer's own key when present;
+// only a nonempty via reads the machine-key store. It returns the selected sealed value so a caller's reference error
+// handling inspects the credential actually opened, not necessarily l's global key.
+func (s *Service) openRoutedManagedKey(ctx context.Context, l storedLauncher, via string) (key, sealed, routed string, err error) {
+	selection, err := launcherkey.Resolve(l.KeySealed, l.Name, via, func() ([]machineKey, error) {
+		keys, err := s.launcherMachineKeys(ctx)
+		return keys[l.Name], err
+	}, s.sameMachine)
+	if err != nil {
+		return "", selection.Sealed(), selection.Via(), err
+	}
+	key, err = s.openManagedKey(ctx, l, selection.Sealed(), selection.Via())
+	return key, selection.Sealed(), selection.Via(), err
 }
 
 // openChannelKey is the key of channel, sealed: the value the channel keeps, with no computer and no provider asked

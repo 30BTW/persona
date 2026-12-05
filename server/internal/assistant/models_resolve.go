@@ -335,31 +335,19 @@ func (s *Service) apiConfig(ctx context.Context, b ModelBinding) (ai.Config, err
 				if err := checkAPITransport(l.Kind, l.API, l.Proxy, l.NoProxy, l.HeadersSealed != ""); err != nil {
 					return c, err
 				}
-				c = ai.Config{API: l.API, BaseURL: l.LaunchBaseURL(), Model: l.Model, ReasoningEffort: l.Effort, Bearer: l.BearerAuth(), ViaMachine: l.ViaMachine}
+				c = ai.Config{API: l.API, BaseURL: l.LaunchBaseURL(), Model: l.Model, ReasoningEffort: l.Effort, Bearer: l.BearerAuth(), ViaMachine: strings.TrimSpace(l.ViaMachine)}
 				providerModels = l.Models
 				model, err := resolveAPITierAlias(l, cmp.Or(b.Model, l.Model))
 				if err != nil {
 					return c, err
 				}
 				c.Model, b.Model = model, ""
-				// A launcher routed through another computer uses that
-				// machine's own key override when it has one (#23745);
-				// manager-owned calls keep the launcher global key.
-				effectiveSealed := l.KeySealed
-				keyMachine := ""
-				if via := strings.TrimSpace(l.ViaMachine); via != "" {
-					keyMachine = via
-					machineKeys, kerr := s.launcherMachineKeys(ctx)
-					if kerr != nil {
-						return c, kerr
-					}
-					effectiveSealed = s.keySealedFor(l, machineKeys[l.Name], via)
-				}
-				key, err := s.openManagedKey(ctx, l, effectiveSealed, keyMachine)
+				// Routed and manager-owned calls share the selection/opening path (#23745), as do provider probes.
+				key, _, via, err := s.openRoutedManagedKey(ctx, l, l.ViaMachine)
 				if err != nil {
 					return c, err
 				}
-				c.APIKey = key
+				c.APIKey, c.ViaMachine = key, via
 				if l.HeadersSealed != "" {
 					headers, err := s.openKey(l.HeadersSealed)
 					if err != nil {

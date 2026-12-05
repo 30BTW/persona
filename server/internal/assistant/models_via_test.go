@@ -159,102 +159,87 @@ func TestAPIConnectionSendsThroughAComputer(t *testing.T) {
 	}
 }
 
-// #23745: an API launcher routed through another machine must present that
-// machine's own key override when building the request config, instead of
-// opening the launcher's global key with an empty machine.
-func TestAPIConfigRoutedViaMachineSelectsMachineKey(t *testing.T) {
-	s, _, _ := modelService(t)
-	ctx := context.Background()
-
-	globalSealed := sealedKey(t, s, "global-account-key")
-	m1Sealed := sealedKey(t, s, "machine-m1-key")
-	m2Sealed := sealedKey(t, s, "machine-m2-key")
-
-	putLaunchers(t, s, storedLauncher{
-		KeySealed:  globalSealed,
-		ViaMachine: "m2",
-		ManagedLauncher: proto.ManagedLauncher{
-			Name:    "gw",
-			Kind:    "api",
-			API:     "messages",
-			BaseURL: "https://gw.example.com",
-			Model:   "m",
-		},
-	})
-	putMachineKeys(t, s,
-		machineKey{Launcher: "gw", Machine: "m1", KeySealed: m1Sealed},
-		machineKey{Launcher: "gw", Machine: "m2", KeySealed: m2Sealed},
+// A routed API call or probe authenticates as the computer that sends it, not as the provider's global account or
+// another computer (#23745). The sentinel values are synthetic and are never included in test output.
+func TestViaMachineRoutedMachineKeyAndProbeOverrides(t *testing.T) {
+	const (
+		globalKey   = "sk-test-via-global-sentinel"
+		routedKey   = "sk-test-via-routed-sentinel"
+		otherKey    = "sk-test-via-other-sentinel"
+		headerName  = "X-Route-Sentinel"
+		headerValue = "synthetic-header"
 	)
-
-	cfg, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.gw"})
-	if err != nil {
-		t.Fatalf("apiConfig: %v", err)
-	}
-	if cfg.ViaMachine != "m2" {
-		t.Fatalf("ViaMachine = %q, want m2", cfg.ViaMachine)
-	}
-	if cfg.APIKey != "machine-m2-key" {
-		t.Fatalf("APIKey = %q, want the routed machine's m2 key; the launcher global key must not be used", cfg.APIKey)
-	}
-}
-
-// Unrouted launchers keep the manager's own read path: the launcher global
-// key opened with no machine, even when per-computer keys exist.
-func TestAPIConfigUnroutedKeepsGlobalKey(t *testing.T) {
 	s, _, _ := modelService(t)
-	ctx := context.Background()
-
-	globalSealed := sealedKey(t, s, "global-account-key")
-	m2Sealed := sealedKey(t, s, "machine-m2-key")
-
-	putLaunchers(t, s, storedLauncher{
-		KeySealed: globalSealed,
+	direct := storedLauncher{
 		ManagedLauncher: proto.ManagedLauncher{
-			Name:    "direct",
-			Kind:    "api",
-			API:     "messages",
-			BaseURL: "https://direct.example.com",
-			Model:   "m",
+			Name: "direct", Kind: "api", API: "messages", BaseURL: "https://gateway.invalid", Model: "m",
 		},
-	})
-	putMachineKeys(t, s, machineKey{Launcher: "direct", Machine: "m2", KeySealed: m2Sealed})
+		KeySealed:     sealedKey(t, s, globalKey),
+		HeadersSealed: sealedKey(t, s, headerName+": "+headerValue),
+		ViaMachine:    " server ",
+	}
+	putLaunchers(t, s, direct)
+	putMachineKeys(t, s, machineKey{Launcher: "direct", Machine: "other", KeySealed: sealedKey(t, s, otherKey)},
+		machineKey{Launcher: "direct", Machine: "server", KeySealed: sealedKey(t, s, routedKey)})
+	check := func(name, gotKey, gotVia, wantKey, wantVia string) {
+		t.Helper()
+		if gotKey != wantKey {
+			t.Fatalf("%s selected the wrong credential source", name)
+		}
+		if gotVia != wantVia {
+			t.Fatalf("%s selected the wrong destination", name)
+		}
+	}
 
-	cfg, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.direct"})
+	cfg, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.direct"})
 	if err != nil {
-		t.Fatalf("apiConfig: %v", err)
+		t.Fatal(err)
 	}
-	if cfg.APIKey != "global-account-key" {
-		t.Fatalf("unrouted APIKey = %q, want the launcher global key", cfg.APIKey)
+	check("API config", cfg.APIKey, cfg.ViaMachine, routedKey, "server")
+	if cfg.Headers[headerName] != headerValue {
+		t.Fatal("routed API config did not preserve the provider headers")
 	}
-}
-
-// A routed machine without its own per-computer key falls back to the
-// launcher global key, matching keySealedFor's precedence.
-func TestAPIConfigRoutedMachineWithoutKeyFallsBackToGlobal(t *testing.T) {
-	s, _, _ := modelService(t)
-	ctx := context.Background()
-
-	globalSealed := sealedKey(t, s, "global-account-key")
-	m1Sealed := sealedKey(t, s, "machine-m1-key")
-
-	putLaunchers(t, s, storedLauncher{
-		KeySealed:  globalSealed,
-		ViaMachine: "m9",
-		ManagedLauncher: proto.ManagedLauncher{
-			Name:    "gw",
-			Kind:    "api",
-			API:     "messages",
-			BaseURL: "https://gw.example.com",
-			Model:   "m",
-		},
-	})
-	putMachineKeys(t, s, machineKey{Launcher: "gw", Machine: "m1", KeySealed: m1Sealed})
-
-	cfg, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.gw"})
+	target, err := s.probeTarget(context.Background(), probeInput{Name: "direct"})
 	if err != nil {
-		t.Fatalf("apiConfig: %v", err)
+		t.Fatal(err)
 	}
-	if cfg.APIKey != "global-account-key" {
-		t.Fatalf("APIKey = %q, want the global key fallback for machine m9 without a per-machine key", cfg.APIKey)
+	check("stored-route probe", target.key, target.via, routedKey, "server")
+	if target.headers != headerName+": "+headerValue {
+		t.Fatal("stored-route probe did not preserve the provider headers")
 	}
+
+	here := ""
+	target, err = s.probeTarget(context.Background(), probeInput{Name: "direct", ViaMachine: &here})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("explicit-manager probe", target.key, target.via, globalKey, "")
+	other := " other "
+	target, err = s.probeTarget(context.Background(), probeInput{Name: "direct", ViaMachine: &other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("form-override probe", target.key, target.via, otherKey, "other")
+
+	// With no override for the routed computer, both paths use the global key rather than another computer's key.
+	putMachineKeys(t, s, machineKey{Launcher: "direct", Machine: "other", KeySealed: sealedKey(t, s, otherKey)})
+	cfg, err = s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("API config global fallback", cfg.APIKey, cfg.ViaMachine, globalKey, "server")
+	target, err = s.probeTarget(context.Background(), probeInput{Name: "direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("probe global fallback", target.key, target.via, globalKey, "server")
+
+	// Unrouted launchers keep the manager's global-key path even when a per-computer key exists (#23745).
+	direct.ViaMachine = ""
+	putLaunchers(t, s, direct)
+	cfg, err = s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("unrouted API config", cfg.APIKey, cfg.ViaMachine, globalKey, "")
 }

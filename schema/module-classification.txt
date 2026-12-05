@@ -136,6 +136,7 @@ go server/internal/assistant/kernel core
 go server/internal/assistant/kernel/seam core
 go server/internal/assistant/knowledge core
 go server/internal/assistant/launch core
+go server/internal/assistant/launcherkey core
 go server/internal/assistant/launcherlist core
 go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core

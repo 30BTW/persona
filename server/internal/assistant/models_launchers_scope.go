@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launcherkey"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,9 +27,9 @@ import (
 // gets nothing of the provider, does not list it, and no start runs it there.
 
 const (
-	shareAll      = "all"
-	shareSelected = "selected"
-	shareNone     = "none"
+	shareAll      = launcherkey.ShareAll
+	shareSelected = launcherkey.ShareSelected
+	shareNone     = launcherkey.ShareNone
 )
 
 // The node methods of the scope (docs/protocol/protocol.md "hub ↔ node").
@@ -45,12 +46,7 @@ const (
 	NodeAgentsDefault = "launchers.agents_default"
 )
 
-// machineKey is one computer's own key for a provider, sealed like the provider's.
-type machineKey struct {
-	Launcher  string `json:"launcher"`
-	Machine   string `json:"machine"`
-	KeySealed string `json:"key_sealed"`
-}
+type machineKey = assistantwire.LauncherMachineKey
 
 // share is the provider's scope as it reads: a record from before scopes is every computer.
 func (l storedLauncher) share() string {
@@ -355,14 +351,8 @@ func (s *Service) openFor(ctx context.Context, l storedLauncher, keys []machineK
 	return m, nil
 }
 
-// keySealedFor is the key of l that machine uses: its own when it has one, else the provider's.
 func (s *Service) keySealedFor(l storedLauncher, keys []machineKey, machine string) string {
-	for _, k := range keys {
-		if k.Launcher == l.Name && (k.Machine == machine || s.sameMachine(k.Machine, machine)) && k.KeySealed != "" {
-			return k.KeySealed
-		}
-	}
-	return l.KeySealed
+	return launcherkey.Sealed(l.KeySealed, l.Name, machine, keys, s.sameMachine)
 }
 
 // nodeLaunchersFor is what machine is told: the providers in its scope without their secrets (catalog), and, for a

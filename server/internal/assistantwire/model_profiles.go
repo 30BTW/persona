@@ -29,6 +29,14 @@ type ModelProfile struct {
 	UpdatedAt time.Time            `json:"updated_at"`
 }
 
+// LauncherMachineKey is one computer's own key for a provider, sealed like the provider's. It is the persisted
+// launchers.machine_keys settings contract; selection and opening stay in the assistant.
+type LauncherMachineKey struct {
+	Launcher  string `json:"launcher"`
+	Machine   string `json:"machine"`
+	KeySealed string `json:"key_sealed"`
+}
+
 // LauncherModels are the model fields of a managed launcher a profile sets: nil leaves a field as it is, "" clears it
 // (the launcher's own default then applies; the main model cannot be cleared).
 type LauncherModels struct {

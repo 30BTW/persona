@@ -154,9 +154,13 @@ func (s *Service) probeTarget(ctx context.Context, in probeInput) (probeTarget, 
 		}
 		l := list[i]
 		stored = &l.ManagedLauncher
-		key, err := s.openManagedKey(ctx, l, l.KeySealed, "")
+		via := l.ViaMachine
+		if in.ViaMachine != nil {
+			via = *in.ViaMachine // the form's destination wins, including an explicit empty manager-only probe
+		}
+		key, sealed, via, err := s.openRoutedManagedKey(ctx, l, via)
 		if err != nil {
-			if _, ref := s.keyReference(l.KeySealed); ref {
+			if _, ref := s.keyReference(sealed); ref {
 				return t, err // the provider extension's words
 			}
 			return t, i18n.Err("assistant-models_probe.err_open_key")
@@ -165,7 +169,7 @@ func (s *Service) probeTarget(ctx context.Context, in probeInput) (probeTarget, 
 		if err != nil {
 			return t, i18n.Err("assistant-models_probe.err_open_headers")
 		}
-		t = probeTarget{base: l.BaseURL, key: key, headers: headers, model: l.Model, effort: l.Effort, proxy: l.Proxy, noProxy: l.NoProxy, api: l.API, kind: l.Kind, via: l.ViaMachine,
+		t = probeTarget{base: l.BaseURL, key: key, headers: headers, model: l.Model, effort: l.Effort, proxy: l.Proxy, noProxy: l.NoProxy, api: l.API, kind: l.Kind, via: via,
 			models: l.Models, agent: l.AgentType()}
 		if l.Kind == "api" && l.API == "chat" {
 			t.chatAlias = &l
