@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -316,14 +317,18 @@ func withClient[T any](d *Dialer, ctx context.Context, addr string, run func(tun
 		return zero, err
 	}
 	defer func() {
-		if d.release(e) {
-			if discard != nil {
-				discard(value)
-			}
-			value = zero
-			if err == nil || ctx.Err() == nil {
-				err = net.ErrClosed
-			}
+		if !d.release(e) {
+			return
+		}
+		// discard releases a resource the run successfully obtained. A failed run owns no connection, and its
+		// result may be a typed-nil concrete value boxed into T (see normalizeDialConn): closing that interface
+		// dispatches to a nil receiver and panics. Only a successful result is discarded here.
+		if err == nil && discard != nil {
+			discard(value)
+		}
+		value = zero
+		if err == nil || ctx.Err() == nil {
+			err = net.ErrClosed
 		}
 	}()
 	if e.ctx.Err() != nil {
@@ -345,12 +350,36 @@ func withClient[T any](d *Dialer, ctx context.Context, addr string, run func(tun
 // Dial opens a TCP connection to port on the node at addr.
 func (d *Dialer) Dial(ctx context.Context, addr string, port uint16) (net.Conn, error) {
 	return withClient(d, ctx, addr, func(c tunnelClient, call context.Context) (net.Conn, error) {
-		return c.DialTCPPort(call, port)
+		conn, err := c.DialTCPPort(call, port)
+		return normalizeDialConn(conn, err)
 	}, func(conn net.Conn) {
 		if conn != nil {
 			_ = conn.Close()
 		}
 	})
+}
+
+// normalizeDialConn removes the Go typed-nil interface trap at the DialTCPPort boundary. The tailcat dial chain
+// returns gVisor's *gonet.TCPConn as a concrete pointer; on a failed connect that pointer is nil, and an adapter
+// closure whose result is declared net.Conn boxes it into a non-nil interface holding a typed-nil pointer. Callers'
+// `conn != nil` checks then pass and conn.Close() reaches (*gonet.TCPConn).Close on a nil receiver and crashes the
+// process. A dial with an error never owns a connection, and a typed-nil connection is no connection at all, so both
+// become an untyped nil here.
+func normalizeDialConn(conn net.Conn, err error) (net.Conn, error) {
+	if err != nil {
+		return nil, err
+	}
+	if conn == nil {
+		return nil, nil
+	}
+	v := reflect.ValueOf(conn)
+	switch v.Kind() {
+	case reflect.Ptr, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		if v.IsNil() {
+			return nil, nil
+		}
+	}
+	return conn, nil
 }
 
 // Path probes the current route and reports direct or relay.
