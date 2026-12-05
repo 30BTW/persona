@@ -1619,68 +1619,30 @@ func (n *Node) inboxCheckUniq(args []string, baseCwd string) bool {
 	return true
 }
 
-// inboxSedScriptReadsOnly strengthens sedScriptReadsOnly by also rejecting file-read commands (r/R),
-// extended evaluation (E), and custom backslash-delimited regex addresses (\c...c).
+// inboxSedScriptReadsOnly verifies a sed script uses only read-only, non-executing,
+// non-file-reading commands (delegating to the allowlist scanner in sedScriptReadsOnly).
 func inboxSedScriptReadsOnly(code string) bool {
-	if code == "" || !sedScriptReadsOnly(code) {
-		return false
-	}
-	section := func(start int, delimiter byte) (int, bool) {
-		for i := start; i < len(code); i++ {
-			if code[i] == '\\' {
-				i++
-				continue
-			}
-			if code[i] == delimiter {
-				return i + 1, true
-			}
-		}
-		return len(code), false
-	}
-	for i := 0; i < len(code); {
-		switch code[i] {
-		case 'e', 'E', 'w', 'W', 'r', 'R':
-			return false
-		case '\\':
-			return false
-		case '/':
-			next, ok := section(i+1, '/')
-			if !ok {
-				return false
-			}
-			i = next
-		case 's', 'y':
-			if i+1 >= len(code) || code[i+1] == '\\' || code[i+1] == '\n' || code[i+1] == '\r' || code[i+1] == ' ' || code[i+1] == '\t' {
-				return false
-			}
-			delimiter := code[i+1]
-			next, ok := section(i+2, delimiter)
-			if !ok {
-				return false
-			}
-			next, ok = section(next, delimiter)
-			if !ok {
-				return false
-			}
-			i = next
-		default:
-			i++
-		}
-	}
-	return true
+	return sedScriptReadsOnly(code)
 }
 
 func (n *Node) inboxCheckSed(args []string, baseCwd string) bool {
 	var scripts, files []string
 	hasE := false
 	afterEnd := false
+	seenOperand := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !afterEnd && arg == "--" {
+			if seenOperand {
+				return false
+			}
 			afterEnd = true
 			continue
 		}
 		if !afterEnd && strings.HasPrefix(arg, "--") {
+			if seenOperand {
+				return false
+			}
 			key, val, inline := strings.Cut(arg, "=")
 			switch key {
 			case "--quiet", "--silent", "--regexp-extended":
@@ -1704,6 +1666,9 @@ func (n *Node) inboxCheckSed(args []string, baseCwd string) bool {
 			continue
 		}
 		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			if seenOperand {
+				return false
+			}
 			for j := 1; j < len(arg); j++ {
 				switch arg[j] {
 				case 'n', 'E', 'r':
@@ -1728,6 +1693,7 @@ func (n *Node) inboxCheckSed(args []string, baseCwd string) bool {
 			}
 			continue
 		}
+		seenOperand = true
 		if !hasE && len(scripts) == 0 {
 			scripts = append(scripts, arg)
 		} else if afterEnd || arg != "-" {
