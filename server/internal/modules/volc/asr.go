@@ -19,7 +19,8 @@ import (
 // stretch of audio. Live jobs use the optimized two-way endpoint with the second pass on (bigmodel_async with
 // enable_nonstream: interim text as it is heard, and each sentence recognized again by the non-streaming model once it
 // ends, marked definite); the final pass uses the streaming-input endpoint (bigmodel_nostream, more accurate, results
-// once the audio ends).
+// once the audio ends). A final pass that tells speakers apart asks the streaming-input endpoint for speaker ids and
+// incremental results (asrAsk).
 
 // asrBase is the service's recognition address; tests point it at a fake.
 var asrBase = "wss://openspeech.bytedance.com/api/v3/sauc/"
@@ -71,14 +72,24 @@ type asrAudio struct {
 }
 
 type asrParams struct {
-	ModelName       string     `json:"model_name"`
-	EnableITN       bool       `json:"enable_itn"`
-	EnablePunc      bool       `json:"enable_punc"`
-	ShowUtterances  bool       `json:"show_utterances"`
-	ResultType      string     `json:"result_type,omitempty"`
-	EnableNonstream bool       `json:"enable_nonstream,omitempty"`
-	EndWindowSize   int        `json:"end_window_size,omitempty"`
-	Corpus          *asrCorpus `json:"corpus,omitempty"`
+	ModelName       string `json:"model_name"`
+	EnableITN       bool   `json:"enable_itn"`
+	EnablePunc      bool   `json:"enable_punc"`
+	ShowUtterances  bool   `json:"show_utterances"`
+	ResultType      string `json:"result_type,omitempty"`
+	EnableNonstream bool   `json:"enable_nonstream,omitempty"`
+	EndWindowSize   int    `json:"end_window_size,omitempty"`
+	// Speaker ids on definite sentences (with show_utterances); ssd_version "200" turns on the large-model separation
+	// on the pages that name it.
+	EnableSpeakerInfo bool       `json:"enable_speaker_info,omitempty"`
+	SSDVersion        string     `json:"ssd_version,omitempty"`
+	Corpus            *asrCorpus `json:"corpus,omitempty"`
+}
+
+// asrAsk is what a session asks for besides the text: speaker ids, with ssd_version when ssd (and then results as
+// they come, result_type single, which only a session that reads every result can use).
+type asrAsk struct {
+	speakers, ssd bool
 }
 
 type asrCorpus struct {
@@ -97,10 +108,27 @@ type asrResult struct {
 }
 
 type utterance struct {
-	Text     string `json:"text"`
-	Start    int    `json:"start_time"`
-	End      int    `json:"end_time"`
-	Definite bool   `json:"definite"`
+	Text      string `json:"text"`
+	Start     int    `json:"start_time"`
+	End       int    `json:"end_time"`
+	Definite  bool   `json:"definite"`
+	Additions struct {
+		SpeakerID json.RawMessage `json:"speaker_id"`
+	} `json:"additions"`
+}
+
+// speaker is the utterance's speaker id as the service wrote it (a string, "0", in its documentation; a number is
+// read the same), "" without one.
+func (u utterance) speaker() string {
+	var s string
+	if json.Unmarshal(u.Additions.SpeakerID, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var n json.Number
+	if json.Unmarshal(u.Additions.SpeakerID, &n) == nil {
+		return n.String()
+	}
+	return ""
 }
 
 // asrEvent is what a session's reader hands on: a result, or the error that ended the session; last marks the
@@ -133,10 +161,10 @@ var asrDial = func(ctx context.Context, url string, h http.Header) (*websocket.C
 // dialASR opens a session on endpoint with resource, sends the request and waits for the service's answer to it: a
 // refused key, a model not turned on or a bad request comes back here as a failure.
 func dialASR(ctx context.Context, cred credentials, resource, endpoint string, hotwords []string) (*asrSession, error) {
-	return dialASRAt(ctx, asrBase, cred, resource, endpoint, hotwords)
+	return dialASRAt(ctx, asrBase, cred, resource, endpoint, hotwords, asrAsk{})
 }
 
-func dialASRAt(ctx context.Context, base string, cred credentials, resource, endpoint string, hotwords []string) (*asrSession, error) {
+func dialASRAt(ctx context.Context, base string, cred credentials, resource, endpoint string, hotwords []string, ask asrAsk) (*asrSession, error) {
 	if base == "" {
 		base = asrBase
 	}
@@ -155,7 +183,7 @@ func dialASRAt(ctx context.Context, base string, cred credentials, resource, end
 			f.status = res.StatusCode
 			f.logid = res.Header.Get("X-Tt-Logid")
 			f.code, f.msg = answerOf(res.Body)
-			f.kind, f.err = classify(f.status, f.code, f.msg), nil
+			f.kind, f.err = classifyASR(f.status, f.code, f.msg), nil
 		}
 		return nil, f
 	}
@@ -169,6 +197,12 @@ func dialASRAt(ctx context.Context, base string, cred credentials, resource, end
 	if endpoint == endpointLive {
 		req.Request.ResultType = "single"
 		req.Request.EnableNonstream = true // the second pass: each sentence again by the non-streaming model, marked definite
+	}
+	if ask.speakers {
+		req.Request.EnableSpeakerInfo, req.Request.ResultType = true, "single"
+		if ask.ssd {
+			req.Request.SSDVersion = "200"
+		}
 	}
 	if len(hotwords) > 0 {
 		req.Request.Corpus = &asrCorpus{Context: hotwordContext(hotwords)}
@@ -187,7 +221,9 @@ func dialASRAt(ctx context.Context, base string, cred credentials, resource, end
 	}
 	if f.msgType == msgError {
 		c.CloseNow()
-		return nil, s.refusal(f)
+		r := s.refusal(f)
+		r.request = true
+		return nil, r
 	}
 	go s.reader(context.WithoutCancel(ctx))
 	return s, nil
@@ -205,9 +241,9 @@ func (s *asrSession) read(ctx context.Context) (serverFrame, error) {
 	return f, nil
 }
 
-func (s *asrSession) refusal(f serverFrame) error {
+func (s *asrSession) refusal(f serverFrame) *failure {
 	msg := string(f.payload)
-	return &failure{service: "asr", kind: classify(0, int(f.code), msg), code: int(f.code), msg: msg, logid: s.logid}
+	return &failure{service: "asr", kind: classifyASR(0, int(f.code), msg), code: int(f.code), msg: msg, logid: s.logid}
 }
 
 // reader hands each result on until the final one, an error frame or the socket's end.

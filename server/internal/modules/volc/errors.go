@@ -59,6 +59,7 @@ type failure struct {
 	logid   string // X-Tt-Logid: what the service's support asks for
 	msg     string
 	err     error // a network error
+	request bool  // an error frame answering the session's request: the service refused what was asked
 }
 
 func (f *failure) Error() string {
@@ -129,6 +130,15 @@ func classify(status, code int, msg string) string {
 		return failForbidden
 	case status == http.StatusServiceUnavailable, status == http.StatusBadGateway, status == http.StatusGatewayTimeout:
 		return failBusy
+	}
+	return failFailed
+}
+
+// classifyASR is classify for recognition: a refusal there that names a speaker is about telling speakers apart,
+// never a synthesis voice.
+func classifyASR(status, code int, msg string) string {
+	if k := classify(status, code, msg); k != failVoice {
+		return k
 	}
 	return failFailed
 }

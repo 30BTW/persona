@@ -98,6 +98,16 @@ func (r *ring) from(pos float64) float64 {
 	return r.end()
 }
 
+// spanEnd is the end of the contiguous audio that holds pos (r.end() when none does).
+func (r *ring) spanEnd(pos float64) float64 {
+	for _, sp := range r.spans {
+		if spEnd := sp.at + bytesToSec(int64(len(sp.buf))); pos >= sp.at-0.0005 && pos < spEnd {
+			return spEnd
+		}
+	}
+	return r.end()
+}
+
 // slice is the audio from a to b within the span covering it (clipped to what the ring holds).
 func (r *ring) slice(a, b float64) []byte {
 	for _, sp := range r.spans {

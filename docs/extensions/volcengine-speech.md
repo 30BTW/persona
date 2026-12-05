@@ -101,7 +101,7 @@ owner turns everything on in one place and the switch can never disagree with Re
 
 The `transcription` contribution `volc` meets the contract of [meeting-minutes.md](../assistant/meeting-minutes.md)
 "The `transcription` extension point": `/transcription/volc/info` answers protocol 1 with `live`, `replay`, `interim` and
-`exact_times`, and `setup: "key"` until a key is saved. A job is one WebSocket from the manager; the program stores nothing.
+`exact_times` (and `speakers` while the model is 2.0, "Speakers"), and `setup: "key"` until a key is saved. A job is one WebSocket from the manager; the program stores nothing.
 Sentence times are the service's own (every job's `ready` lists `exact_times`): an utterance's session milliseconds, mapped to
 recording seconds from where the session's audio began. Audio a session skips without sending it (it fell out of the job's buffer
 before its turn, `warning behind`) moves the two clocks apart; the mapping keeps the times after it right, and an utterance that runs
@@ -125,8 +125,8 @@ language it was said in, as the contract wants).
   audio (`warning session_dropped`); a fourth failure in a row ends the job (its kind's code below; `upstream_failed` before
   `ready` is `upstream_unavailable`). A session that drops while it finishes (its audio all sent) is not replaced: its last seconds are left to the
   phone's own text and the final pass. Sentences go out in order: a session's wait while an earlier one is still open.
-- **Pace**: audio goes to the service as it comes, a burst (the manager's backlog after `ready`) at most twice real time. `ack` follows
-  what the sessions were sent, every 5 s of audio.
+- **Pace**: audio goes to the service as it comes, a burst (the manager's backlog after `ready`) at most twice real time, counted in
+  the audio a session was sent (a skip costs no time). `ack` follows what the sessions were sent, every 5 s of audio.
 - **Replay** (`bigmodel_nostream`, the streaming-input endpoint: more accurate, results once the audio ends): windows of about five
   minutes, ended at the first half second of quiet after that (at the latest 30 s more), at a hole and at `end`, each one session, its
   audio at the job's `speed`. A window's utterances are its sentences, then `window`; a window with no text where the transcript of
@@ -136,7 +136,7 @@ language it was said in, as the contract wants).
   three times (at once, then after 2 and 4 s); after the third it goes out as `kept: true`, which the manager hands the extension as a
   gap, and the job goes on (#8887). Failures still count in a row across windows: a fourth with no window getting through in between
   (a service that is down) ends the job. A window waiting to be tried again holds back the windows after it, so they go out in order.
-  The final pass bills about the meeting's length again.
+  The final pass bills about the meeting's length again. A job that asks for speakers runs differently ("Speakers").
 - **Hotwords** (`request.corpus.context`, `{"hotwords": [{"word": …}]}`): the job's glossary (the meeting's title and calendar title,
   its attendees, then the owner's glossary) with the titles (the first two terms when longer than 8 characters or with a space) moved
   last: names and the owner's own terms matter most. Live sessions take what fits in the service's 100 tokens (a Chinese or Japanese
@@ -146,9 +146,41 @@ language it was said in, as the contract wants).
 - **Codes**: a refused key, a model not turned on or a voice not allowed is `upstream_forbidden`; the quota, concurrency or a busy
   service `upstream_busy`; no network `upstream_unavailable`; anything else `upstream_failed` (#13446: the manager passes the kind
   on to the phone, which says why and what to do). The service documents few of its refusals, so its words
-  are read too (`classify`: "not granted" is a model not turned on, "quota" and "concurrency" busy).
-- **The log**: `transcription <n>:` lines for the job (its mode, language tag, glossary and hotword counts, model), each session (why,
-  where, the service's logid), each drop and window, and the end with its counts. Never a sentence, a caption or a glossary term.
+  are read too (`classify`: "not granted" is a model not turned on, "quota" and "concurrency" busy); in recognition a refusal that
+  names a speaker is about telling speakers apart, never a voice (`classifyASR`).
+- **The log**: `transcription <n>:` lines for the job (its mode, language tag, glossary and hotword counts, model, speakers), each
+  session (why, where, the service's logid), each drop, hole and window, and the end with its counts and whether it had speakers (or
+  why not). Never a sentence, a caption, a speaker id or a glossary term.
+
+### Speakers
+
+A replay job whose `start` asks for speakers (`speakers: true`) and runs on a 2.0 model tells who is speaking (#23507). `/info`
+lists `speakers` while the saved model is 2.0, and such a job's `ready` lists it too. On 1.0 the job runs as above, without labels.
+
+- **One session**: the whole recording goes to one session of `bigmodel_nostream` with `enable_speaker_info`,
+  `ssd_version: "200"` and `result_type: "single"`, so one set of speaker ids holds for the meeting. The service tells at most 10
+  speakers apart, and nothing says the ids of two sessions match, so they are treated as unrelated. The service documents no limit on
+  a session's length. It ends a session that gets no packet for 8 s, which a hole no longer causes (below).
+- **Results as they come**: each definite sentence not handed on yet is a `sentence` with `speaker: "<session>:<id>"` (the
+  session's number and the service's `additions.speaker_id`, a string or a number). Sentences are told apart by their end times, so
+  a service that sends every sentence again (`full`) reads the same as one that sends only new ones.
+- **Holes**: a hole does not end the session. It is sent 3 s of silence and then the audio after the hole, with an anchor where
+  that starts, so the times stay recording seconds.
+- **Windows**: the job keeps them itself. One closes once its sentences span five minutes. A stretch of more than 30 s without a
+  sentence is a window of its own, judged as a window without text: kept where the transcript of record has text there, so the live
+  text stays. A drop closes the open window where the next session starts, and the end closes the last one. Windows follow on
+  without gaps, and a sentence always goes out before its window, so the manager's resume point and progress work as with windows of
+  their own sessions.
+- **Drops**: a session that drops is replaced from the end of its last sentence, out of the job's last 15 minutes of audio, and its
+  replacement has ids of its own. A session that handed on a sentence starts the failure count again. A restart point no longer held
+  ends the job (`upstream_failed`) rather than skipping audio: the manager tries again from its last window, with the audio it
+  keeps. A session that was sent audio and answers nothing for a minute counts as dropped.
+- **Falling back**: when the service refuses the request itself (an error answering it, but not a busy service, one of its
+  55xxxxxx codes or the network), the job asks again at once without `ssd_version`, then without speakers. Neither counts as a
+  failure or changes the page. A failure with no progress since the previous one, or no sentence in the first 4 minutes of audio
+  where the transcript of record has text, turns speakers off for the rest of the job: it goes on from there in windows, without
+  labels. The text is never shorter for it.
+- **The final result** is waited for a minute after the last packet, longer while results keep coming, at most 3.5 minutes.
 
 ## Synthesis
 
@@ -184,7 +216,12 @@ a quota gateway's key reaches the voice extension today, so the owner enters it 
   a dropped session replaced without a sentence said twice or out of order, a hole, a pause, refusals (`upstream_forbidden`,
   `no_upstream`), replay windows (kept ones; a failing window as a gap in an extension's job, a service that goes down, a final pass
   that still ends), the old console's headers, synthesis and its errors, the settings check (what it tries, its
-  words), the page.
+  words), the page. Jobs with speakers (`speakers_test.go`): labels and their windows in one session; one session across a hole
+  with the stand-in's no-packet timeout on; a drop with a new set of ids and no sentence lost or said twice; a refused request asked
+  again without `ssd_version`, then without speakers, and a busy service not read as a refusal; sessions that fail before any
+  progress, and one that stops answering; no sentence where the live pass had text; a quiet stretch kept where it had text; a restart
+  point no longer held; and results recorded in the shape the service documents (`testdata/speakers`: only new sentences, every
+  sentence again, ids as numbers and one missing).
 - `server/internal/extmgr` `TestVolcSetup`, `TestVolcMeetingsSwitch`: the hub runs the real program (the test binary as `volc`) against
   the stand-in (`PERSONA_VOLC_SERVICE`): off until turned on, needs setup without a key, a refused key not saved, a key checked, sealed
   and handed over, the transcription's `/info`, speech through the apps' forward, the page's title in the request's language, the switch
