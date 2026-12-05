@@ -203,12 +203,10 @@ func TestTheLeadsMarkSurvivesARestartDuringTheSend(t *testing.T) {
 		if p["session_id"] != d.leaderID {
 			return
 		}
-		st.memStore.mu.Lock()
 		during = map[string][]byte{}
-		for k, v := range st.memStore.vals {
+		for k, v := range st.memStore.RawPrefix("") {
 			during[k] = slices.Clone(v)
 		}
-		st.memStore.mu.Unlock()
 	}
 	d.f.mu.Unlock()
 	refuseSendsTo(d.f, d.leaderID, context.DeadlineExceeded) // the manager stops before any answer comes
@@ -217,7 +215,7 @@ func TestTheLeadsMarkSurvivesARestartDuringTheSend(t *testing.T) {
 	if during == nil {
 		t.Fatal("no send to the lead")
 	}
-	restarted := newStartRuleHarness(t, planUpdateStore{&planMemStore{memStore: &memStore{vals: during}, plans: map[string]db.TaskPlanRow{}}})
+	restarted := newStartRuleHarness(t, planUpdateStore{&planMemStore{memStore: memStoreOf(during), plans: map[string]db.TaskPlanRow{}}})
 	stopHolds(t, restarted.s)
 	if !restarted.s.handedOver(restarted.leaderID) {
 		t.Fatal("after a restart during the send the lead's mark was gone")

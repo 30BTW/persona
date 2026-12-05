@@ -262,10 +262,9 @@ func TestInboxAgentModelValidationAndProviderUse(t *testing.T) {
 
 // settingsSnapshot is a copy of what st holds, key by key.
 func settingsSnapshot(st *downStore) map[string][]byte {
-	st.memStore.mu.Lock()
-	defer st.memStore.mu.Unlock()
-	out := make(map[string][]byte, len(st.memStore.vals))
-	for k, v := range st.memStore.vals {
+	vals := st.memStore.RawPrefix("")
+	out := make(map[string][]byte, len(vals))
+	for k, v := range vals {
 		out[k] = bytes.Clone(v)
 	}
 	return out

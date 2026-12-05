@@ -1629,7 +1629,7 @@ func (st *ownerBuiltinTestStore) PutSettings(ctx context.Context, values map[str
 	return nil
 }
 
-func (st *ownerBuiltinTestStore) CompareSetting(_ context.Context, key string, revision int64, value any) (bool, error) {
+func (st *ownerBuiltinTestStore) CompareSetting(ctx context.Context, key string, revision int64, value any) (bool, error) {
 	if st.down() {
 		return false, errors.New("database unavailable")
 	}
@@ -1637,25 +1637,23 @@ func (st *ownerBuiltinTestStore) CompareSetting(_ context.Context, key string, r
 	if err != nil {
 		return false, err
 	}
-	st.memStore.mu.Lock()
-	defer st.memStore.mu.Unlock()
-	var current struct {
-		Revision int64 `json:"revision"`
-	}
-	if len(st.memStore.vals[key]) > 0 {
-		if err := json.Unmarshal(st.memStore.vals[key], &current); err != nil {
-			return false, err
+	written := false
+	_, err = st.memStore.UpdateSetting(ctx, key, func(stored json.RawMessage) (json.RawMessage, error) {
+		var current struct {
+			Revision int64 `json:"revision"`
 		}
-	}
-	if current.Revision != revision {
-		return false, nil
-	}
-	if st.memStore.vals == nil {
-		st.memStore.vals = map[string][]byte{}
-	}
-	st.memStore.vals[key] = raw
-	st.memStore.puts++
-	return true, nil
+		if len(stored) > 0 {
+			if err := json.Unmarshal(stored, &current); err != nil {
+				return nil, err
+			}
+		}
+		if current.Revision != revision {
+			return nil, nil
+		}
+		written = true
+		return raw, nil
+	})
+	return written && err == nil, err
 }
 
 func ownerBuiltinService(t *testing.T) (*Service, *fakeHub, *downStore, *ownerActionBook) {

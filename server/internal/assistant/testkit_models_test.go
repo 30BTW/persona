@@ -416,9 +416,7 @@ func profileNodeStarts(f *fakeHub) []DeviceCall {
 }
 
 func profileStoreSnapshot(st *memStore) (map[string][]byte, int) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return maps.Clone(st.vals), st.puts
+	return maps.Clone(st.RawPrefix("")), st.Puts()
 }
 
 func requireProfileStoreUnchanged(t *testing.T, st *memStore, values map[string][]byte, puts int) {

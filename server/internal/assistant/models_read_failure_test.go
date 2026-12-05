@@ -57,13 +57,11 @@ func (st *providerReadFailureStore) recover() {
 }
 
 func providerSettings(st *memStore) (map[string][]byte, int) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	result := maps.Clone(st.vals)
+	result := maps.Clone(st.RawPrefix(""))
 	for key, value := range result {
 		result[key] = bytes.Clone(value)
 	}
-	return result, st.puts
+	return result, st.Puts()
 }
 
 func providerPushes(f *fakeHub) []DeviceCall {

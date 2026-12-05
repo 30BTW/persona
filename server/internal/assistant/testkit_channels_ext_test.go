@@ -52,7 +52,7 @@ func (m *memStore) InsertChannelAdmission(ctx context.Context, r db.ChannelAdmis
 	if m.hasChannelAdmissionLocked(r.Channel, r.MessageID) {
 		return 0, nil
 	}
-	if err := m.saveChannelSettingsLocked(ctx, settings); err != nil {
+	if err := m.PutSettings(ctx, settings); err != nil {
 		return 0, err
 	}
 	if m.channelAdmissions == nil {
@@ -92,7 +92,7 @@ func (m *memStore) UpdateChannelAdmission(ctx context.Context, r db.ChannelAdmis
 	if old.State != assistantwire.ChannelAccepted || old.Revision != r.Revision {
 		return false, nil
 	}
-	if err := m.saveChannelSettingsLocked(ctx, settings); err != nil {
+	if err := m.PutSettings(ctx, settings); err != nil {
 		return false, err
 	}
 	if r.State != assistantwire.ChannelAccepted {
@@ -106,7 +106,7 @@ func (m *memStore) UpdateChannelAdmission(ctx context.Context, r db.ChannelAdmis
 func (m *memStore) CancelChannelAdmissions(ctx context.Context, id string, settings map[string]any) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.saveChannelSettingsLocked(ctx, settings); err != nil {
+	if err := m.PutSettings(ctx, settings); err != nil {
 		return err
 	}
 	for seq, r := range m.channelAdmissions {
@@ -141,29 +141,6 @@ func (m *memStore) ClearChannelAdmissionNotice(_ context.Context, seq int64) err
 	r := m.channelAdmissions[seq]
 	r.Notice = ""
 	m.channelAdmissions[seq] = r
-	return nil
-}
-
-func (m *memStore) saveChannelSettingsLocked(ctx context.Context, settings map[string]any) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if m.failPut != nil {
-		return m.failPut
-	}
-	next := make(map[string][]byte, len(settings))
-	for k, v := range settings {
-		raw, err := json.Marshal(v)
-		if err != nil {
-			return err
-		}
-		next[k] = raw
-	}
-	if m.vals == nil {
-		m.vals = make(map[string][]byte)
-	}
-	maps.Copy(m.vals, next)
-	m.puts += len(next)
 	return nil
 }
 

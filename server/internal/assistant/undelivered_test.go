@@ -514,11 +514,9 @@ func sendCalls(f *fakeHub, id string) int {
 
 // copyOf is what m holds now, as a database left behind by a manager that stopped.
 func (m *memStore) copyOf() *memStore {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	c := &memStore{vals: map[string][]byte{}}
-	for k, v := range m.vals {
-		c.vals[k] = slices.Clone(v)
+	c := &memStore{}
+	for k, v := range m.RawPrefix("") {
+		c.SetRaw(k, slices.Clone(v))
 	}
 	return c
 }

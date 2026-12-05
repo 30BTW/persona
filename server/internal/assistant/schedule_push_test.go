@@ -310,7 +310,7 @@ func TestNewRecurringTasksDefaultToPushAsked(t *testing.T) {
 func TestExistingTasksWithoutPushFieldPreserveEveryRunBehavior(t *testing.T) {
 	ctx := context.Background()
 	n := newFakeHub().withMachine()
-	st := &memStore{vals: map[string][]byte{
+	st := memStoreOf(map[string][]byte{
 		// Stored JSON intentionally omits the "push" key on daily, interval, and cron tasks (and has one explicit "asked").
 		tasksKey: []byte(`[
 			{"id":"legacy_daily","title":"旧早报","prompt":"给我早报","repeat":"daily","time":"09:00","enabled":true,"run_machine_id":"server","run_session_id":"own-legacy-daily"},
@@ -318,7 +318,7 @@ func TestExistingTasksWithoutPushFieldPreserveEveryRunBehavior(t *testing.T) {
 			{"id":"legacy_cron","title":"旧周报","prompt":"写周报","repeat":"cron","cron":"0 17 * * 5","enabled":true,"run_machine_id":"server","run_session_id":"own-legacy-cron"},
 			{"id":"legacy_asked","title":"旧静默","prompt":"盯邮箱","repeat":"interval","every_minutes":10,"at":"2099-01-01T09:00:00Z","enabled":true,"push":"asked","run_machine_id":"server","run_session_id":"own-legacy-asked"}
 		]`),
-	}}
+	})
 	h := newServiceOn(t, n, st)
 	setSettings(t, h, func(v *Settings) { v.Main, v.MachineID = "main-1", "server" })
 

@@ -622,10 +622,9 @@ func TestChannelsReadFailureNeverOverwrites(t *testing.T) {
 	_ = store.PutSetting(ctx, botStateKey, botState{Current: botTarget{Kind: targetMain}, Pairing: &pairing,
 		Threads: map[string]*botThread{"om_old": {Target: botTarget{Kind: targetMain}}}})
 	stored := func() map[string]string {
-		store.mu.Lock()
-		defer store.mu.Unlock()
-		result := make(map[string]string, len(store.vals))
-		for key, raw := range store.vals {
+		vals := store.RawPrefix("")
+		result := make(map[string]string, len(vals))
+		for key, raw := range vals {
 			result[key] = string(raw)
 		}
 		return result

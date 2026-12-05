@@ -1331,14 +1331,12 @@ type storedPlacementEntry struct {
 
 func storedPlacements(t *testing.T, st *memStore) []storedPlacementEntry {
 	t.Helper()
-	st.mu.Lock()
-	rows := make([]db.PlacementRow, 0, len(st.placements))
-	for _, row := range st.placements {
+	rows := make([]db.PlacementRow, 0, len(st.Placements()))
+	for _, row := range st.Placements() {
 		cp := row
 		cp.Decision = slices.Clone(row.Decision)
 		rows = append(rows, cp)
 	}
-	st.mu.Unlock()
 	slices.SortFunc(rows, func(a, b db.PlacementRow) int {
 		if c := a.At.Compare(b.At); c != 0 {
 			return c
@@ -4117,12 +4115,11 @@ func (m *acceptPutFails) PutSetting(ctx context.Context, key string, v any) erro
 }
 
 func (m *memStore) PlacementAudit(_ context.Context, since time.Time, limit int) ([]db.PlacementRow, error) {
-	m.mu.Lock()
-	values := make(map[string][]byte, len(m.vals))
-	for key, raw := range m.vals {
+	vals := m.RawPrefix("")
+	values := make(map[string][]byte, len(vals))
+	for key, raw := range vals {
 		values[key] = slices.Clone(raw)
 	}
-	m.mu.Unlock()
 	type rowAt struct {
 		row db.PlacementRow
 		at  time.Time

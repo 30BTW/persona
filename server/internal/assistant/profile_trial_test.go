@@ -160,9 +160,7 @@ func TestDispatchTrialsInactiveProfiles(t *testing.T) {
 	}
 
 	// Now test with just active-prof, a-notier, and z-alias to verify alias resolution and multi-candidate score detail.
-	st.mu.Lock()
-	st.routing = nil
-	st.mu.Unlock()
+	st.SetModelRoutings(nil)
 	if err := st.PutSetting(ctx, modelProfilesKey, modelProfiles{Revision: 2, Profiles: profiles[:3]}); err != nil {
 		t.Fatal(err)
 	}

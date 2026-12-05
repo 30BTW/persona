@@ -433,10 +433,8 @@ func TestSetupBlockSwitchesNothingOn(t *testing.T) {
 	}
 	store := s.store().(ruleStore)
 	snapshot := func() map[string]string {
-		store.mu.Lock()
-		defer store.mu.Unlock()
 		out := map[string]string{}
-		for k, v := range store.vals {
+		for k, v := range store.RawPrefix("") {
 			if k != setupKey {
 				out[k] = string(v)
 			}
