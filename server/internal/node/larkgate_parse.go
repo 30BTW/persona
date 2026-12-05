@@ -752,7 +752,9 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			// else is read by its own words above.
 			seg.opaque = (indirectLarkCommand(name) || sortExecutesProgram(words)) && !selfContainedCode(words) && !inert
 			// Code the shell fills in at run time ("$CODE", "${CODE}") is not the code inertPythonCode read.
-			seg.inline = inert && !strings.ContainsAny(strings.Join(words[1:], " "), "$`")
+			// The splitter's Words have quotes removed, so a character scan would also flag '$'/'`' that are
+			// literal inside a single-quoted Python string; inspect the parsed argument words instead.
+			seg.inline = inert && !segmentArgsHaveShellExpansion(s.Text, words)
 			sequential = sequential && name != "trap" // its code runs later
 		}
 		if nonCallSegment && segmentMentionsGateOrCLI(gates, s.Text, s.Redirect, s.Words) {
