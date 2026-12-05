@@ -1,25 +1,9 @@
-// Category content renderer for Settings v2 (#23352):
-// Polished Appearance & Shortcuts pages plus seamless real Persona components across all 14 other categories
-// and in-place Modules subpages (zero blank pages, lazy loading for heavy tabs).
-import { Suspense } from "react";
-import { moduleFeaturesSource } from "../../core/module-features";
-import { ModuleSettingsPage } from "../../core/ModuleSettingsPage";
-import { t } from "../../i18n";
-import { lazyPage } from "../../lib/lazy-page";
+// Category content renderer for Settings v2 (#23352, #23508):
+// Routes all 16 Settings v2 categories and in-place subpages to their polished pages
+// while preserving lazy boundaries for heavy tabs.
 import type { IntegrationsRoute, IntegrationView } from "../../lib/settings-href";
-import { settingsPrefill } from "../../lib/settings-prefill";
-import { Loading } from "../../ui/atoms";
-import { HubList } from "../Hubs";
-import { About, Devices } from "../SettingsLegacy";
-import { AgentGroup } from "../settings/AgentGroup";
-import { AssistantSettings } from "../settings/AssistantSettings";
-import { DevModeRows } from "../settings/DevModeSettings";
-import { HubSettings } from "../settings/HubSettings";
-import { decodeIntegrationsRoute } from "../settings/integrations/compat/legacy-routes";
 import type { ModelsPage } from "../settings/models-pages";
 import type { SettingsSection } from "../settings/nav";
-import { RecoverySettings } from "../settings/RecoverySettings";
-import { Group, Row } from "../settings/SettingsParts";
 import { ShortcutSettings } from "../settings/ShortcutSettings";
 import { AgentsPage } from "./AgentsPage";
 import { AppearancePage } from "./AppearancePage";
@@ -31,11 +15,8 @@ import { MemoryPage } from "./MemoryPage";
 import { ModelsPageV2 } from "./ModelsPageV2";
 import { NotificationsPage } from "./NotificationsPage";
 import { PermissionsPage } from "./PermissionsPage";
-import { enabledModuleSubpages, type V2CategoryId, type V2ModuleSubpageMeta } from "./registry";
-
-const Integrations = lazyPage(() => import("../settings/Integrations").then((m) => m.Integrations));
-const LabsSettings = lazyPage(() => import("../settings/Labs").then((m) => m.LabsSettings));
-const ModuleFeaturesForm = lazyPage(() => import("../settings/configuration/ConfigurationForm").then((m) => m.ConfigurationForm));
+import { DevicesPage, HubPage, IntegrationsPage, LabsPage, ModulesPage } from "./SystemIntegrationsPages";
+import type { V2CategoryId, V2ModuleSubpageMeta } from "./registry";
 
 export interface CategoryContentProps {
   category: V2CategoryId;
@@ -68,7 +49,6 @@ export function CategoryContent({
   agentSection,
   manager,
   linkedManager,
-  scrollAnchor,
   search,
   phone,
   integration,
@@ -122,99 +102,42 @@ export function CategoryContent({
       );
     case "agents":
       return <AgentsPage section={agentSection} manager={linkedManager} />;
-    case "integrations": {
-      const route = integration ?? decodeIntegrationsRoute("integrations", null);
+    case "integrations":
       return (
-        <Suspense fallback={integrationsSplit ? <div className="px-4 py-5"><Loading /></div> : <Loading />}>
-          <Integrations
-            route={route}
-            prefill={settingsPrefill(search)}
-            twoCol={integrationsSplit}
-            headerBack={phone}
-            parentView={parentView}
-            onBack={onGoBack}
-            onOpen={onOpenIntegration}
-            onPageWide={onPageWide}
-            onSettings={onOpenSettingsUrl}
-          />
-        </Suspense>
+        <IntegrationsPage
+          integration={integration}
+          integrationsSplit={integrationsSplit}
+          phone={phone}
+          parentView={parentView}
+          search={search}
+          onGoBack={onGoBack}
+          onOpenIntegration={onOpenIntegration}
+          onPageWide={onPageWide}
+          onOpenSettingsUrl={onOpenSettingsUrl}
+        />
       );
-    }
     case "modules":
-      if (activeModuleSub?.kind === "voice-meetings") {
-        return <AssistantSettings bare manager={linkedManager} revealAnchor={scrollAnchor ?? "meetings"} />;
-      }
-      if (activeModuleSub?.kind === "module-tab") {
-        return <ModuleSettingsPage tab={activeModuleSub.id} manager={linkedManager} />;
-      }
-      return <ModulesV2 onOpenModule={(modId) => onNavigate("modules", { sub: modId })} />;
-    case "devices":
       return (
-        <>
-          <Devices />
-          <HubList />
-          <About />
-        </>
+        <ModulesPage
+          activeModuleSub={activeModuleSub}
+          linkedManager={linkedManager}
+          onOpenModule={(modId) => onNavigate("modules", { sub: modId })}
+          onBackToModules={() => onNavigate("modules")}
+        />
       );
+    case "devices":
+      return <DevicesPage onNavigate={(cat) => onNavigate(cat)} />;
     case "hub":
-      if (isRecoverySubpage) return <RecoverySettings onBack={() => onNavigate("hub")} />;
       return (
-        <>
-          <HubSettings onOpenRecovery={() => onNavigate("hub", { sub: "recovery" })} />
-          <AgentGroup />
-          <Group title={t("settings.about_persona")} anchor="about-persona">
-            <Row label={t("settings.source_code")} stackOnNarrow>
-              <a
-                href="https://github.com/nwverse/persona"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="touch-hit break-all text-accent-ink underline underline-offset-2"
-              >
-                github.com/nwverse/persona
-              </a>
-            </Row>
-            <DevModeRows />
-          </Group>
-        </>
+        <HubPage
+          isRecoverySubpage={isRecoverySubpage}
+          onOpenRecovery={() => onNavigate("hub", { sub: "recovery" })}
+          onBackToHub={() => onNavigate("hub")}
+        />
       );
     case "labs":
-      return (
-        <Suspense fallback={<Loading />}>
-          <LabsSettings />
-        </Suspense>
-      );
+      return <LabsPage />;
     default:
       return null;
   }
-}
-
-function ModulesV2({ onOpenModule }: { onOpenModule: (moduleId: string) => void }) {
-  const features = moduleFeaturesSource();
-  const moduleSubpages = enabledModuleSubpages();
-
-  return (
-    <>
-      {moduleSubpages.length > 0 && (
-        <Group anchor="enabled-modules" title={t("settings-v2.section_module_settings")}>
-          {moduleSubpages.map((mod) => (
-            <Row
-              key={mod.id}
-              icon={mod.icon}
-              anchor={`module-entry-${mod.id}`}
-              label={mod.label()}
-              hint={mod.hint()}
-              onClick={() => onOpenModule(mod.id)}
-            />
-          ))}
-        </Group>
-      )}
-      {features && (
-        <div className="mb-6" data-settings-group="optional-features">
-          <Suspense fallback={<Loading />}>
-            <ModuleFeaturesForm source={features} />
-          </Suspense>
-        </div>
-      )}
-    </>
-  );
 }
