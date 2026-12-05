@@ -350,6 +350,7 @@ type Node struct {
 	machineFileUploadMaxBytes    int64  // test override (0 = proto.MachineFileUploadMaxBytes)
 	machineFileWriteBeforeVerify func() // test hook invoked before pre-rename re-verification
 	machineFilePreviewAfterRead  func() // test hook invoked after preview read before post-read stat verification
+	copyBeforeTreeHook           func() // test hook invoked in copyOne before copyTree
 
 	// droppedResume: herdr servers (ServerID) found too old to keep a resume command, each warned about once
 	// (herdrresume.go warnDroppedResume).
