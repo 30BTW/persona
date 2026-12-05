@@ -247,8 +247,11 @@ export class ExtensionUIModel implements ExtensionPresentation {
     return !!client && !this.disposed && client.profile.id === this.profileId && client.profile.manager === this.managerId && client.owns(this.generation, this.scope);
   }
   private pageByKey(key: string): ExtensionUIPageState | undefined { return this.stack.find((page: ExtensionUIPageState) => page.key === key); }
+  static readonly ASSISTANT_CARD_UI_VERSION: number = 14;
+  static readonly STREAM_UI_VERSION: number = 14;
+  static readonly STREAM_PROTOCOL_V2: number = 2;
   private contextForStream(): ExtensionViewRecord {
-    const context = cloneRecord(this.baseContext); context['ui_version'] = 7;
+    const context = cloneRecord(this.baseContext); context['ui_version'] = ExtensionUIModel.STREAM_UI_VERSION;
     const stream: ExtensionViewRecord = { protocol: 1, components: ExtensionUIModel.streamComponents() };
     context['stream'] = stream;
     return context;
@@ -256,7 +259,19 @@ export class ExtensionUIModel implements ExtensionPresentation {
   static streamComponents(): string[] {
     return ['text', 'metric', 'progress', 'row', 'button', 'link', 'field', 'divider', 'chart', 'stat_grid', 'segmented',
       'markdown', 'table', 'empty', 'loading', 'header', 'breadcrumb', 'file_tree', 'code', 'diff', 'comment_thread', 'composer',
-      'image', 'grid', 'carousel'];
+      'image', 'grid', 'carousel', 'cell_strip', 'matrix_grid', 'diagram', 'formula', 'control_bar'];
+  }
+  static assistantCardComponents(): string[] {
+    return ['text', 'metric', 'progress', 'row', 'button', 'link', 'field', 'divider', 'chart', 'stat_grid', 'segmented',
+      'markdown', 'table', 'empty', 'loading', 'html', 'header', 'breadcrumb', 'code', 'diff', 'image', 'grid', 'carousel',
+      'cell_strip', 'matrix_grid', 'diagram', 'formula', 'control_bar'];
+  }
+  static assistantCardCapabilities(): ExtensionViewRecord {
+    return {
+      ui_version: ExtensionUIModel.ASSISTANT_CARD_UI_VERSION,
+      stream_protocol: ExtensionUIModel.STREAM_PROTOCOL_V2,
+      components: ExtensionUIModel.assistantCardComponents()
+    };
   }
   private contextForLegacy(): ExtensionViewRecord {
     const context: ExtensionViewRecord = {};

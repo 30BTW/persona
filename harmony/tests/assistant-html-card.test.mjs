@@ -9,13 +9,16 @@ registerHooks({
     if (specifier === '../platform/HubTransport') return { url: 'html-card-test:transport', shortCircuit: true };
     if (specifier === '../platform/LocalStore') return { url: 'html-card-test:local-store', shortCircuit: true };
     if (specifier === './MutationStore') return { url: 'html-card-test:mutation-store', shortCircuit: true };
-    if ((context.parentURL?.endsWith('.ets') || context.parentURL?.endsWith('.ts')) && specifier.startsWith('.')) {
-      const base = new URL(specifier, context.parentURL);
+    const parentPath = context.parentURL?.split('?')[0] || '';
+    if ((parentPath.endsWith('.ets') || parentPath.endsWith('.ts')) && specifier.startsWith('.')) {
+      const [cleanSpec, query] = specifier.split('?');
+      const suffix = query ? '?' + query : '';
+      const base = new URL(cleanSpec, parentPath);
       if (base.href.endsWith('.ts') || base.href.endsWith('.ets')) {
-        return { url: base.href, shortCircuit: true };
+        return { url: base.href + suffix, shortCircuit: true };
       }
       const ts = new URL(base.href + '.ts');
-      return { url: existsSync(ts) ? ts.href : base.href + '.ets', shortCircuit: true };
+      return { url: (existsSync(ts) ? ts.href : base.href + '.ets') + suffix, shortCircuit: true };
     }
     return next(specifier, context);
   },
@@ -56,20 +59,39 @@ registerHooks({
         .replace(/@Trace\s+/g, '');
       return { format: 'module', source: stripTypeScriptTypes(source), shortCircuit: true };
     }
+    if (url.includes('?test_verified=1')) {
+      const fileUrl = new URL(url.split('?')[0]);
+      if (fileUrl.pathname.endsWith('/AssistantHTMLCard.ts')) {
+        const source = readFileSync(fileUrl, 'utf8')
+          .replace('export const HTML_SANDBOX_VERIFIED: boolean = false;', 'export const HTML_SANDBOX_VERIFIED: boolean = true;');
+        return { format: 'module', source: stripTypeScriptTypes(source), shortCircuit: true };
+      }
+      if (fileUrl.pathname.endsWith('/AssistantView.ets')) {
+        const source = readFileSync(fileUrl, 'utf8')
+          .replace(/@ObservedV2\s*/g, '')
+          .replace(/@Trace\s+/g, '')
+          .replace("'../core/AssistantHTMLCard'", "'../core/AssistantHTMLCard.ts?test_verified=1'");
+        return { format: 'module', source: stripTypeScriptTypes(source), shortCircuit: true };
+      }
+    }
     return next(url, context);
   }
 });
 
 const {
+  HTML_CARD_ADAPTIVE_MIN_HEIGHT,
+  HTML_CARD_CONTENT_MOST,
   HTML_CARD_DEFAULT_HEIGHT,
   HTML_CARD_MAX_BUDGET,
   HTML_CARD_MAX_HEIGHT,
   HTML_CARD_MAX_REPLY,
   HTML_CARD_MAX_URL,
   HTML_CARD_MIN_HEIGHT,
+  HTML_SANDBOX_VERIFIED,
   HTMLCardActionState,
   HTMLExecutionBudget,
   buildSandboxedHTMLDocument,
+  clampAdaptiveHTMLCardHeight,
   clampHTMLCardHeight,
   encodeHtmlUtf8Base64,
   isAllowedSandboxSubresourceUrl,
@@ -78,6 +100,7 @@ const {
 } = await import('../entry/src/main/ets/core/AssistantHTMLCard.ts');
 
 const { AssistantViewModel, assistantViewOpenTarget } = await import('../entry/src/main/ets/models/AssistantView.ets');
+const { AssistantViewModel: VerifiedAssistantViewModel } = await import('../entry/src/main/ets/models/AssistantView.ets?test_verified=1');
 const { DemoRepository } = await import('../entry/src/main/ets/models/DemoRepository.ets');
 
 test('AssistantHTMLCard pure-TS utilities enforce bounds, subresource URLs, CSP, and bridge nonce', () => {
@@ -169,6 +192,58 @@ test('HTMLCardActionState and HTMLExecutionBudget enforce single-reply lock, dec
   unsub();
 });
 
+test('AssistantViewModel.htmlExecutionEnabled fails closed by default when HTML_SANDBOX_VERIFIED is false', async () => {
+  assert.equal(HTML_SANDBOX_VERIFIED, false, 'HTML_SANDBOX_VERIFIED must stay false until physical API 26 verification completes');
+  assert.equal(HTML_CARD_ADAPTIVE_MIN_HEIGHT, 44);
+  assert.equal(HTML_CARD_CONTENT_MOST, 100_000);
+  assert.equal(clampAdaptiveHTMLCardHeight(20), 44);
+  assert.equal(clampAdaptiveHTMLCardHeight(150_000), 640);
+
+  const key = 'view_html_fail_closed';
+  const calls = [];
+  const repo = {
+    mutations: { blocked: () => [] },
+    async call(path, method, body) { calls.push({ path, method, body }); return {}; }
+  };
+  const client = {
+    profile: { id: 'p-fc', manager: 'owner-fc' },
+    features: ['assistant_views', 'assistant_html_bridge'],
+    unresolvedWrites: [],
+    connected: true,
+    scope: () => 'hub:p-fc:owner-fc',
+    connectionGeneration: () => 1,
+    owns: (g, s) => g === 1 && s === 'hub:p-fc:owner-fc',
+    target: () => 'conv-fc',
+    operationBlocked: () => false,
+    repo: () => repo
+  };
+  const feed = {
+    owner: 'owner-fc',
+    conversationId: 'conv-fc',
+    views: {
+      [key]: {
+        id: key,
+        conversation: 'conv-fc',
+        version: 1,
+        view: {
+          title: 'HTML Card',
+          fallback: 'Fail-closed fallback',
+          sections: [{ items: [{ type: 'html', key: 'chart', html: '<p>Hi</p>', height: 240 }] }]
+        }
+      }
+    },
+    viewActions: {},
+    viewBlocks: [],
+    async refresh() {}
+  };
+  const model = AssistantViewModel.acquire(client, feed, { id: 'item-fc', view: {} }, key, true);
+  assert.equal(model.htmlExecutionEnabled, false, 'must stay false even with server assistant_html_bridge');
+  assert.equal(model.htmlBridgeEnabled, false);
+  const blocked = await model.performHTMLAction('chart', { kind: 'reply', text: 'Blocked', url: '' }, 1);
+  assert.equal(blocked, false);
+  assert.equal(calls.length, 0);
+});
+
 test('AssistantViewModel.performHTMLAction posts to /html-actions, handles open/reply, and recovers from 409 conflicts', async () => {
   let seq = 0;
   function makeModel(handler) {
@@ -213,7 +288,7 @@ test('AssistantViewModel.performHTMLAction posts to /html-actions, handles open/
       viewBlocks: [],
       async refresh() {}
     };
-    const model = AssistantViewModel.acquire(client, feed, { id: 'item-' + n, view: {} }, key, true);
+    const model = VerifiedAssistantViewModel.acquire(client, feed, { id: 'item-' + n, view: {} }, key, true);
     return { model, feed, calls, key };
   }
 

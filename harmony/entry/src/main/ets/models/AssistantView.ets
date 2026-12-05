@@ -1,10 +1,16 @@
 import { canonicalPersonaLink } from '../core/WireCompatibility';
 import { url, util } from '@kit.ArkTS';
-import { HTML_CARD_MAX_REPLY, HTML_CARD_MAX_URL } from '../core/AssistantHTMLCard';
+import { HTML_CARD_MAX_REPLY, HTML_CARD_MAX_URL, HTML_SANDBOX_VERIFIED } from '../core/AssistantHTMLCard';
 import type { HTMLCardRequest } from '../core/AssistantHTMLCard';
 import type { AssistantActionDisplayEntry, ExtensionPresentation } from '../core/ExtensionPresentation';
 import { extensionUIActionSlotsForView } from '../core/ExtensionViewTree';
 import type { ExtensionViewRecord } from '../core/ExtensionViewTree';
+import {
+  resolveBindableActionValues,
+  validateDataModel,
+  ViewDataModelStore
+} from '../core/ViewExpr';
+import type { SurfaceStreamReducer } from '../core/SurfaceStream';
 import type { ClientModel } from './ClientModel';
 import type { AssistantFeedModel } from './AssistantFeed';
 import { ResourceRow, Wire } from './Wire';
@@ -283,6 +289,10 @@ function safeView(raw: string): SafeViewResult {
       return !containsSecret(page);
     });
     if (!pagesValid || containsSecret(candidate)) return invalidSafeView(safeFallback(candidate));
+    if (candidate['model'] !== undefined && candidate['model'] !== null) {
+      const modelCheck = validateDataModel(candidate['model']);
+      if (!modelCheck.ok) return invalidSafeView(safeFallback(candidate));
+    }
     const fallback = safeFallback(candidate);
     if (!fallback) return invalidSafeView();
     return { view: candidate, fallback: fallback, valid: true };
@@ -396,7 +406,10 @@ function actionMode(action: Record<string, Object>): string {
   if (Wire.text(action, 'open')) { count++; mode = 'open'; }
   if (Wire.text(Wire.object(action, 'push'), 'page')) { count++; mode = 'push'; }
   if (Wire.bool(action, 'pop')) { count++; mode = 'pop'; }
-  return count === 1 && (!Wire.bool(action, 'submit') || mode === 'reply') ? mode : '';
+  if (Object.keys(Wire.object(action, 'set')).length > 0) { count++; mode = 'set'; }
+  if (count !== 1) return '';
+  if (mode === 'set' && (Wire.bool(action, 'submit') || !!Wire.text(action, 'confirm'))) return '';
+  return (!Wire.bool(action, 'submit') || mode === 'reply') ? mode : '';
 }
 
 function dateValue(kind: string, value: string): boolean {
@@ -443,9 +456,14 @@ export class AssistantViewModel implements ExtensionPresentation {
   @Trace effectRevision: number = 0;
   @Trace changedNeedsConfirmation: boolean = false;
   @Trace effect: Record<string, Object> = {};
+  @Trace dataModelRevision: number = 0;
 
   private rootView: ExtensionViewRecord = {};
   private fallback: string = '';
+  private dataModelStore: ViewDataModelStore = new ViewDataModelStore();
+  private dataModelSeedSignature: string = '';
+  private surfaceReadOnly: boolean = false;
+  private surfaceSeqApplied: number = 0;
   private drafts: Record<string, Object> = {};
   private selection: AssistantSelection | undefined = undefined;
   private pendingActions: Map<string, AssistantActionCompletion> = new Map();
@@ -620,6 +638,8 @@ export class AssistantViewModel implements ExtensionPresentation {
 
   private mergeSources(): void {
     const feed = this.feed;
+    const surfaceReducer: SurfaceStreamReducer | undefined =
+      feed && typeof feed.surfaceReducer === 'function' ? feed.surfaceReducer(this.key) : undefined;
     const envelope = Wire.record(feed ? feed.views[this.key] : undefined);
     const envelopeID = Wire.text(envelope, 'id');
     const conversation = Wire.text(envelope, 'conversation');
@@ -629,11 +649,32 @@ export class AssistantViewModel implements ExtensionPresentation {
     let nextComplete = true;
     let nextValid = false;
     let nextVersion = 1;
+    let fromSurfaceStream = false;
+    let nextSurfaceReadOnly = false;
     if (envelopeID === this.key && (!conversation || conversation === this.conversation) && version > 0) {
       const view = Wire.object(envelope, 'view');
       const checked = safeView(JSON.stringify(view));
       candidate = checked.view; nextFallback = checked.fallback; nextValid = checked.valid;
       nextComplete = true; nextVersion = version;
+      if (surfaceReducer) {
+        nextSurfaceReadOnly = surfaceReducer.isReadOnly();
+      }
+    } else if (surfaceReducer && surfaceReducer.state !== 'idle') {
+      fromSurfaceStream = true;
+      nextSurfaceReadOnly = surfaceReducer.isReadOnly();
+      if (surfaceReducer.state === 'aborted') {
+        nextValid = false;
+        nextComplete = true;
+        nextFallback = surfaceReducer.fallbackText();
+      } else {
+        const built = surfaceReducer.buildView();
+        const checked = safeView(JSON.stringify(built));
+        candidate = checked.view;
+        nextFallback = checked.fallback || surfaceReducer.fallbackText();
+        nextValid = checked.valid;
+        nextComplete = true;
+        nextVersion = surfaceReducer.version > 0 ? surfaceReducer.version : 1;
+      }
     } else {
       const block = this.sourceBlock();
       const body = Wire.object(this.item, 'body');
@@ -651,19 +692,28 @@ export class AssistantViewModel implements ExtensionPresentation {
       }
       nextVersion = 1;
     }
-    if (nextValid && (nextVersion > this.viewVersion || !this.valid)) {
-      if (!this.replaceView(candidate, nextVersion)) {
+    this.surfaceReadOnly = nextSurfaceReadOnly;
+    const streamSeqAdvanced = fromSurfaceStream && surfaceReducer !== undefined && surfaceReducer.lastSeq > this.surfaceSeqApplied;
+    if (nextValid && (nextVersion > this.viewVersion || !this.valid || streamSeqAdvanced)) {
+      if (!this.replaceView(candidate, nextVersion, streamSeqAdvanced)) {
         this.mergeActionRecord(feed ? Wire.record(feed.viewActions[this.key]) : Wire.payload([], []));
         const actionPath = this.actionPath();
         this.locked = this.locked || (!!this.client && this.client.operationBlocked(actionPath) && !this.attempt && !this.actionRecord);
         this.revision++;
         return;
       }
+      if (surfaceReducer) this.surfaceSeqApplied = surfaceReducer.lastSeq;
       this.valid = true;
       this.fallback = nextFallback;
+    } else if (!nextValid && fromSurfaceStream && surfaceReducer && surfaceReducer.state === 'aborted') {
+      this.valid = false;
+      this.fallback = nextFallback;
+      this.surfaceSeqApplied = surfaceReducer.lastSeq;
     } else if (!this.valid && nextFallback) this.fallback = nextFallback;
     this.complete = nextComplete;
-    if (this.key.startsWith('view_')) this.registered = true;
+    if (fromSurfaceStream && surfaceReducer) {
+      this.registered = surfaceReducer.registered;
+    } else if (this.key.startsWith('view_')) this.registered = true;
     else if (feed && feed.viewBlocks.includes(this.key)) this.registered = true;
     this.mergeActionRecord(feed ? Wire.record(feed.viewActions[this.key]) : {});
     const actionPath = this.actionPath();
@@ -671,7 +721,7 @@ export class AssistantViewModel implements ExtensionPresentation {
     this.revision++;
   }
 
-  private replaceView(next: ExtensionViewRecord, version: number): boolean {
+  private replaceView(next: ExtensionViewRecord, version: number, allowSameVersionStream: boolean = false): boolean {
     if (version < this.viewVersion) return false;
     const prior = this.rootView;
     const changed = this.valid && version > this.viewVersion;
@@ -686,6 +736,7 @@ export class AssistantViewModel implements ExtensionPresentation {
     this.viewVersion = version;
     this.drafts = nextDrafts;
     this.cardSize = nextSize;
+    this.syncDataModelFromView(next, changed || !this.valid || allowSameVersionStream);
     if (changed) {
       if (this.selection) this.cancelSelection(new Error('assistant_view_changed'));
       else this.confirmationRevision++;
@@ -696,6 +747,25 @@ export class AssistantViewModel implements ExtensionPresentation {
     this.pageStack = this.pageStack.filter((name: string) => has(pages, name));
     this.revision++;
     return true;
+  }
+
+  private syncDataModelFromView(view: ExtensionViewRecord, force: boolean): void {
+    const rawModel = view['model'];
+    if (rawModel === undefined || rawModel === null) {
+      if (force && this.dataModelSeedSignature !== '') {
+        this.dataModelSeedSignature = '';
+        this.dataModelStore.reset(undefined);
+        this.dataModelRevision++;
+      }
+      return;
+    }
+    const seedSig = stableJSON(rawModel);
+    if (force && seedSig !== this.dataModelSeedSignature) {
+      if (this.dataModelStore.reset(rawModel)) {
+        this.dataModelSeedSignature = seedSig;
+        this.dataModelRevision++;
+      }
+    }
   }
 
   private fields(view: ExtensionViewRecord, existing: Record<string, Object> = {}): Record<string, AssistantField> {
@@ -814,6 +884,8 @@ export class AssistantViewModel implements ExtensionPresentation {
     return entries;
   }
   get htmlExecutionEnabled(): boolean {
+    if (!HTML_SANDBOX_VERIFIED) return false;
+    if (this.visualAnswersDensity === 'text_only') return false;
     const features = this.client?.features;
     const bridgeAllowed = Array.isArray(features) && features.includes('assistant_html_bridge');
     return this.active && this.ownerCurrent() && this.complete && this.valid && !this.forcedReadOnly &&
@@ -822,6 +894,30 @@ export class AssistantViewModel implements ExtensionPresentation {
   get htmlBridgeEnabled(): boolean { return this.htmlExecutionEnabled && this.registered; }
   get htmlAnswered(): boolean { return !!(this.actionRecord || this.attempt || this.acknowledged || this.locked); }
   get htmlFallbackText(): string { return this.fallbackText; }
+  get intelligentUIV1(): boolean { return this.client?.intelligentUIV1 === true; }
+  get visualAnswersDensity(): string { return this.client?.visualAnswersDensity || 'auto'; }
+  get displayMode(): string {
+    const mode = Wire.text(this.rootView, 'display_mode');
+    return mode === 'side_panel' || mode === 'fullscreen' ? mode : 'inline';
+  }
+  get dataModel(): Record<string, Object> { return this.dataModelStore.snapshot(); }
+  get isSurfaceReadOnly(): boolean { return this.surfaceReadOnly; }
+
+  setDataModelValue(key: string, value: Object | null): boolean {
+    if (!this.active || !this.ownerCurrent() || !this.valid) return false;
+    if (!this.dataModelStore.setKey(key, value)) return false;
+    this.dataModelRevision++;
+    this.revision++;
+    return true;
+  }
+
+  applyLocalSetAction(setTarget: Record<string, Object>): boolean {
+    if (!this.active || !this.ownerCurrent() || !this.valid) return false;
+    if (!this.dataModelStore.applySetAction(setTarget)) return false;
+    this.dataModelRevision++;
+    this.revision++;
+    return true;
+  }
   get canRetryOriginal(): boolean { return !!this.attempt && !this.attempt.sending && this.attempt.state === 'uncertain' && !this.acknowledged; }
   get selectedSummaryKey(): string {
     if (this.actionRecord) return 'assistant_view_selected_' + (['pending', 'sent', 'failed'].includes(this.actionState) ? this.actionState : 'unknown');
@@ -847,7 +943,7 @@ export class AssistantViewModel implements ExtensionPresentation {
   }
 
   canInteract(): boolean {
-    return this.active && this.ownerCurrent() && this.complete && this.valid && this.registered && !this.selection;
+    return this.active && this.ownerCurrent() && this.complete && this.valid && this.registered && !this.surfaceReadOnly && !this.selection;
   }
 
   canDispatchEffects(): boolean { return this.interactionCurrent(); }
@@ -969,15 +1065,28 @@ export class AssistantViewModel implements ExtensionPresentation {
   }
 
   async performAction(key: string, actionID: string, _event: string = 'press', ownValues: ExtensionViewRecord = {}, _title: string = ''): Promise<void> {
-    if (!this.canInteract()) return;
+    if (!this.active || !this.ownerCurrent() || !this.valid) return;
     const action = this.actionFor(key, actionID);
     if (!action) return;
     const mode = actionMode(action);
     if (!mode) { this.error = 'assistant_view_unavailable'; throw new Error('assistant_view_unavailable'); }
+    if (mode === 'set') {
+      // Zero-roundtrip local View.model mutation; permitted during streaming and never consumes persistent reply.
+      const ok = this.applyLocalSetAction(Wire.object(action, 'set'));
+      if (!ok) { this.error = 'assistant_view_form_invalid'; this.revision++; throw new Error('assistant_view_form_invalid'); }
+      return;
+    }
+    if (!this.canInteract()) return;
     if (mode === 'reply' && (this.actionRecord || this.attempt || this.acknowledged || this.locked))
       throw new Error(this.actionRecord || this.acknowledged || this.locked ? 'already_answered' : 'pending_action');
     const capturedValues: Record<string, string> = {};
-    if (mode === 'reply') this.addFieldValues(this.view, capturedValues, ownValues, Wire.bool(action, 'submit'), actionID);
+    if (mode === 'reply') {
+      this.addFieldValues(this.view, capturedValues, ownValues, Wire.bool(action, 'submit'), actionID);
+      const boundActionValues = resolveBindableActionValues(Wire.object(action, 'values'), this.dataModelStore.snapshot());
+      for (const boundKey of Object.keys(boundActionValues)) {
+        capturedValues[boundKey] = boundActionValues[boundKey];
+      }
+    }
     if (mode === 'reply') {
       const failure = this.validateValues(action, capturedValues);
       if (failure) { this.error = failure; this.revision++; throw new Error(failure); }
@@ -1104,7 +1213,8 @@ export class AssistantViewModel implements ExtensionPresentation {
           Wire.text(Wire.object(Wire.object(page, 'search'), 'action'), 'id') === Wire.text(action, 'id'));
         const filterAllowed = !!filterName && (Wire.bool(action, 'submit') ||
           Wire.text(Wire.object(Wire.object(page, 'filter'), 'action'), 'id') === Wire.text(action, 'id'));
-        if (!(name === 'q' && searchAllowed) && !(name === filterName && filterAllowed)) return 'assistant_view_form_invalid';
+        const actionDeclared = has(Wire.object(action, 'values'), name);
+        if (!(name === 'q' && searchAllowed) && !(name === filterName && filterAllowed) && !actionDeclared) return 'assistant_view_form_invalid';
       }
       const value = values[name];
       if (Array.from(value).length > 2000) return 'assistant_view_form_invalid';

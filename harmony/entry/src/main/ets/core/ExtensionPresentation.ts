@@ -21,6 +21,14 @@ export interface ExtensionPresentation {
   readonly htmlFallbackText?: string;
   readonly actionRecordText?: string;
   readonly actionRecordEntries?: AssistantActionDisplayEntry[];
+  readonly intelligentUIV1?: boolean;
+  readonly visualAnswersDensity?: string;
+  readonly displayMode?: string;
+  readonly dataModel?: Record<string, Object>;
+  readonly dataModelRevision?: number;
+  readonly isSurfaceReadOnly?: boolean;
+  setDataModelValue?(key: string, value: Object | null): boolean;
+  applyLocalSetAction?(setTarget: Record<string, Object>): boolean;
   canInteract(): boolean;
   fieldValue(key: string, fallback?: string): string;
   setFieldValue(key: string, value: string, secret?: boolean): void;

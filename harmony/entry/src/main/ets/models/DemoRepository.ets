@@ -420,6 +420,8 @@ export class DemoRepository extends HubRepository {
   private integrationsV2Flag: boolean = true;
   private timelineHighlightsFlag: boolean = false;
   private tasksKernelFlag: boolean = false;
+  private intelligentUIV1Flag: boolean = false;
+  private visualAnswersDensityMode: string = 'auto';
   private demoChannelsData: Map<string, DemoRecord> = new Map();
   private demoInboxFoldersEnabled: boolean = true;
   private demoInboxFolderRules: string = '';
@@ -546,6 +548,8 @@ export class DemoRepository extends HubRepository {
     this.integrationsV2Flag = true;
     this.timelineHighlightsFlag = false;
     this.tasksKernelFlag = false;
+    this.intelligentUIV1Flag = false;
+    this.visualAnswersDensityMode = 'auto';
     this.demoInboxFoldersEnabled = true;
     this.demoInboxFolderRules = 'File release alerts under work/alerts and design notes under work/design.';
     this.demoClaudeTakeoverPlans = new Map();
@@ -1798,6 +1802,8 @@ export class DemoRepository extends HubRepository {
   integrationsV2Enabled(): boolean { return this.integrationsV2Flag; }
   timelineHighlightsEnabled(): boolean { return this.timelineHighlightsFlag; }
   tasksKernelEnabled(): boolean { return this.tasksKernelFlag; }
+  intelligentUIV1Enabled(): boolean { return this.intelligentUIV1Flag; }
+  visualAnswersDensity(): string { return this.visualAnswersDensityMode; }
   todosV2PrefsSnapshot(): DemoTodosV2AttentionPrefs {
     return {
       todos_v2_auto_seen: this.todosV2AutoSeenMode,
@@ -2206,6 +2212,10 @@ export class DemoRepository extends HubRepository {
         'expected_timeline_highlights',
         'tasks_kernel',
         'expected_tasks_kernel',
+        'intelligent_ui_v1',
+        'expected_intelligent_ui_v1',
+        'visual_answers_density',
+        'expected_visual_answers_density',
         'todos_v2_auto_seen',
         'todos_v2_pending_review_sla_hours',
         'todos_v2_can_wait_sla_hours',
@@ -2252,6 +2262,24 @@ export class DemoRepository extends HubRepository {
       if (Wire.has(body, 'tasks_kernel')) {
         if (typeof body['tasks_kernel'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
         this.tasksKernelFlag = body['tasks_kernel'] === true;
+      }
+      if (Wire.has(body, 'expected_intelligent_ui_v1')) {
+        if (typeof body['expected_intelligent_ui_v1'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
+        if (body['expected_intelligent_ui_v1'] !== this.intelligentUIV1Flag) throw new HttpFailure(409, 'configuration_conflict');
+      }
+      if (Wire.has(body, 'intelligent_ui_v1')) {
+        if (typeof body['intelligent_ui_v1'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
+        this.intelligentUIV1Flag = body['intelligent_ui_v1'] === true;
+      }
+      if (Wire.has(body, 'expected_visual_answers_density')) {
+        const expDensity = Wire.text(body, 'expected_visual_answers_density');
+        if (!['auto', 'compact', 'text_only'].includes(expDensity)) throw new HttpFailure(400, 'demo_invalid_input');
+        if (expDensity !== this.visualAnswersDensityMode) throw new HttpFailure(409, 'configuration_conflict');
+      }
+      if (Wire.has(body, 'visual_answers_density')) {
+        const nextDensity = Wire.text(body, 'visual_answers_density');
+        if (!['auto', 'compact', 'text_only'].includes(nextDensity)) throw new HttpFailure(400, 'demo_invalid_input');
+        this.visualAnswersDensityMode = nextDensity;
       }
       if (Wire.has(body, 'todos_v2_auto_seen')) {
         const mode = Wire.text(body, 'todos_v2_auto_seen');
@@ -2365,6 +2393,8 @@ export class DemoRepository extends HubRepository {
           'integrations_v2',
           'timeline_highlights',
           'tasks_kernel',
+          'intelligent_ui_v1',
+          'visual_answers_density',
           'todos_v2_auto_seen',
           'todos_v2_pending_review_sla_hours',
           'todos_v2_can_wait_sla_hours',
@@ -2393,6 +2423,8 @@ export class DemoRepository extends HubRepository {
           this.integrationsV2Flag,
           this.timelineHighlightsFlag,
           this.tasksKernelFlag,
+          this.intelligentUIV1Flag,
+          this.visualAnswersDensityMode,
           this.todosV2AutoSeenMode,
           this.todosV2PendingReviewSLAHours,
           this.todosV2CanWaitSLAHours,

@@ -7,6 +7,7 @@ class NativeColors {
   @Trace styleEdge: string = '';
   @Trace styleShadow: string = '';
   @Trace interfaceAccent: string = '#007AFF';
+  get hasCustomAccent(): boolean { return this.interfaceAccent !== '#007AFF'; }
   get accentWell():string { return '#1F'+this.interfaceAccent.slice(1); }
   get recapTint():string { return '#14'+this.interfaceAccent.slice(1); }
   get surface(): ResourceColor { return this.styleCard || $r('app.color.persona_surface'); }
@@ -205,6 +206,33 @@ class NativeColors {
   readonly beautifulCapsuleSpecular: ResourceColor = $r('app.color.persona_beautiful_capsule_specular');
   readonly skeletonBase: ResourceColor = $r('app.color.persona_skeleton_base');
   readonly skeletonShimmer: ResourceColor = $r('app.color.persona_skeleton_shimmer');
+  // v3.5 Borderless Seamless Flat + 90/8/2 semantic color palette for UI v14 & HTML cards.
+  readonly v35Page: ResourceColor = $r('app.color.persona_v35_page');
+  readonly v35Card: ResourceColor = $r('app.color.persona_v35_card');
+  readonly v35Inset: ResourceColor = $r('app.color.persona_v35_inset');
+  readonly v35ButtonBg: ResourceColor = $r('app.color.persona_v35_button_bg');
+  readonly v35Wash: ResourceColor = $r('app.color.persona_v35_wash');
+  readonly v35TileIdle: ResourceColor = $r('app.color.persona_v35_tile_idle');
+  readonly v35Track: ResourceColor = $r('app.color.persona_v35_track');
+  readonly v35FractionLine: ResourceColor = $r('app.color.persona_v35_fraction_line');
+  readonly v35Ink: ResourceColor = $r('app.color.persona_v35_ink');
+  readonly v35InkInverse: ResourceColor = $r('app.color.persona_v35_ink_inverse');
+  readonly v35InkSecondary: ResourceColor = $r('app.color.persona_v35_ink_secondary');
+  readonly v35InkTertiary: ResourceColor = $r('app.color.persona_v35_ink_tertiary');
+  readonly v35SlateIndigo: ResourceColor = $r('app.color.persona_v35_slate_indigo');
+  readonly v35SlateFormula: ResourceColor = $r('app.color.persona_v35_slate_formula');
+  readonly v35SlateTileWash: ResourceColor = $r('app.color.persona_v35_slate_tile_wash');
+  readonly v35SlateTileInk: ResourceColor = $r('app.color.persona_v35_slate_tile_ink');
+  readonly v35OchreSand: ResourceColor = $r('app.color.persona_v35_ochre_sand');
+  readonly v35OchreFormula: ResourceColor = $r('app.color.persona_v35_ochre_formula');
+  readonly v35OchreWash: ResourceColor = $r('app.color.persona_v35_ochre_wash');
+  readonly v35TealSage: ResourceColor = $r('app.color.persona_v35_teal_sage');
+  readonly v35TealFormula: ResourceColor = $r('app.color.persona_v35_teal_formula');
+  readonly v35TealFormulaWash: ResourceColor = $r('app.color.persona_v35_teal_formula_wash');
+  readonly v35Terracotta: ResourceColor = $r('app.color.persona_v35_terracotta');
+  readonly v35TerracottaWash: ResourceColor = $r('app.color.persona_v35_terracotta_wash');
+  readonly v35Iris: ResourceColor = $r('app.color.persona_v35_iris');
+  readonly v35IrisWash: ResourceColor = $r('app.color.persona_v35_iris_wash');
 }
 
 export const Colors: NativeColors = new NativeColors();

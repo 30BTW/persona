@@ -5,7 +5,7 @@ import { registerHooks, stripTypeScriptTypes } from 'node:module';
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('.ets') && specifier === '../core/OutboundSenders') {
+    if (context.parentURL?.endsWith('.ets') && ['../core/OutboundSenders', '../core/SurfaceStream', '../core/ViewExpr'].includes(specifier)) {
       return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
     }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
