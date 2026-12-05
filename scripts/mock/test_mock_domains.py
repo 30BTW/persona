@@ -483,6 +483,7 @@ MOVED = {
         "_add_computer_route", "_plugins_route_without_add_computer",
     )),
     "usage_models_mock": ("#23284", ("MOCK_USAGE_MODELS",)),  # the env read; USAGE_MODELS stays in mock_hub.py
+    "usage_today_mock": ("#23628", ("MOCK_PACE", "MOCK_USAGE_HOUR")),  # the env reads; USAGE_PACE / USAGE_HOUR stay in mock_hub.py
     "answered_via_mock": ("#22663", ()),  # MOCK_ANSWERED_VIA: its records and help line stay out of mock_hub.py
 }
 

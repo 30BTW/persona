@@ -134,6 +134,24 @@ import PersonaWire
     }
 
     /// Times are moved to now: the demo never looks days old.
+    /// Today's tokens are one sum wherever the demo says them (#23628), as a hub's are: the calendar's today, today's hours
+    /// added up and the pace's today; the hour under way counts only as far as it has got, so the Resources curve's last
+    /// stretch is a slope, not a step.
+    @Test func todaysTokensAgreeAcrossTheUsageRoutes() async throws {
+        let hours = try await api.usageHours(7)
+        let days = try await api.usageDays(7)
+        let last = try #require(hours.hours.last)
+        let fromHours = hours.hours.filter { $0.date == last.date }.reduce(Int64(0)) { $0 + $1.tokens.total }
+        let pace = try #require(hours.pace)
+        #expect(pace.today == fromHours)
+        let today = try #require(days.days.last).tokens.total
+        // The two requests a moment apart: the hour under way has grown by that moment's share of it.
+        #expect(abs(today - fromHours) <= max(1, fromHours / 100), "days \(today), hours \(fromHours)")
+        // The last hour is the one under way: it started within the hour, by this clock.
+        let elapsed = Date.now.timeIntervalSince1970 - Double(last.t)
+        #expect(elapsed >= 0 && elapsed <= 3600)
+    }
+
     @Test func timesAreCurrent() async throws {
         let sessions = try await api.sessions()
         let newest = sessions.compactMap(\.updatedAt).max()
