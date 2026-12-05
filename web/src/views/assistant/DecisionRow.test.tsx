@@ -150,6 +150,11 @@ const row = () => host.querySelector<HTMLElement>('[data-needs-row="task:decisio
 const optionButtons = () => [...row().querySelectorAll<HTMLElement>("[data-decision-option]")].map((s) => s.closest("button")!);
 const menuRows = () => [...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
 const openMenu = () => act(() => row().querySelector<HTMLButtonElement>(`button[aria-label="${t("assistant-decisionrow.more")}"]`)!.click());
+/** Opens the custom answer when it is still folded behind "Write another answer" (#23364). */
+const openWrite = () => {
+  const open = (row() ?? host).querySelector<HTMLButtonElement>("[data-decision-write]");
+  if (open) act(() => open.click());
+};
 /** A ⋯ menu row by its label (its detail follows it), opening the menu first when it is closed. */
 const menuRow = (label: string) => {
   if (!menuRows().length) openMenu();
@@ -262,11 +267,14 @@ describe("a decision in the Needs you tray", () => {
     for (const b of buttons) expect(b.className).not.toContain("bg-ink");
     for (const b of row().querySelectorAll("button")) expect(b.className).not.toMatch(/whitespace-normal|flex-wrap/);
     expect([...row().querySelectorAll("button")].some((b) => b.textContent === t("assistant-decisionrow.another"))).toBe(false);
+    // the custom answer is folded behind its own entry and takes the focus when it is opened (#23364)
+    expect(row().querySelector("[data-decision-reply]")).toBeNull();
+    openWrite();
     const replyInput = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     expect(replyInput).not.toBeNull();
     expect(replyInput.placeholder).toBe(t("assistant-decisionrow.reply_placeholder"));
     expect(replyInput.getAttribute("aria-label")).toBe(t("assistant-decisionrow.another_row", { title: todo.title }));
-    expect(document.activeElement).not.toBe(replyInput);
+    expect(document.activeElement).toBe(replyInput);
     const replySend = row().querySelector<HTMLButtonElement>('[data-decision-reply] button[type="submit"]')!;
     expect(replySend.textContent).toBe(t("assistant-decisionrow.reply_send"));
     expect(replySend.disabled).toBe(true);
@@ -314,6 +322,32 @@ describe("a decision in the Needs you tray", () => {
     act(() => fifth.click());
     await flush();
     expect(posts).toEqual([{ path: expect.stringContaining("/todos/decision-task/accept"), body: { asked_at: at, option: "E" } }]);
+  });
+
+  it("opens the custom answer on request and keeps what was typed when Escape is pressed (#23364)", async () => {
+    await mount();
+    const entry = () => row().querySelector<HTMLButtonElement>("[data-decision-write]");
+    const field = () => row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea");
+    expect(entry()).not.toBeNull();
+    expect(field()).toBeNull();
+    openWrite();
+    expect(entry()).toBeNull();
+    expect(document.activeElement).toBe(field());
+    // empty: Escape puts it away again
+    act(() => field()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(field()).toBeNull();
+    expect(entry()).not.toBeNull();
+    // with words in it: Escape only takes the focus off, the words stay
+    openWrite();
+    const typed = field()!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(typed, "Roll out on Thursday instead.");
+      typed.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => typed.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(field()).not.toBeNull();
+    expect(field()!.value).toBe("Roll out on Thursday instead.");
+    expect(posts).toEqual([]);
   });
 
   it("says an irreversible decision is never taken by default", async () => {
@@ -428,9 +462,10 @@ describe("a decision in the Needs you tray", () => {
     setRoute(conversation, "another-task");
     let release!: () => void;
     postGate = new Promise<void>((done) => { release = done; });
+    openWrite();
     const input = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     expect(input).not.toBeNull();
-    expect(document.activeElement).not.toBe(input);
+    expect(document.activeElement).toBe(input);
     expect(posts).toEqual([]);
     const send = row().querySelector<HTMLButtonElement>('[data-decision-reply] button[type="submit"]')!;
     expect(send.disabled).toBe(true);
@@ -471,6 +506,7 @@ describe("a decision in the Needs you tray", () => {
     refusal = { code: "node_unreachable", delivered: "none", error: "The computer is offline" };
     let release!: () => void;
     postGate = new Promise<void>((done) => { release = done; });
+    openWrite();
     const input = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     act(() => {
       input.focus();
@@ -501,6 +537,7 @@ describe("a decision in the Needs you tray", () => {
     await act(async () => putTodo({ ...todo, origin: undefined, view: { ...todo.view, asks: [own] } as Todo["view"] }));
     history.replaceState(null, "", "/todos");
     refusal = { outcome: "answered", ask: own.id, delivered: "none" };
+    openWrite();
     const input = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Try again tomorrow.");
@@ -519,6 +556,7 @@ describe("a decision in the Needs you tray", () => {
     await mount();
     let release!: () => void;
     postGate = new Promise<void>((done) => { release = done; });
+    openWrite();
     const input = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Custom instruction");
@@ -538,6 +576,7 @@ describe("a decision in the Needs you tray", () => {
     await mount();
     status = 502;
     refusal = { code: "send_in_doubt", delivered: "unknown", error: "Delivery uncertain" };
+    openWrite();
     const input = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Check staging first.");
@@ -557,6 +596,7 @@ describe("a decision in the Needs you tray", () => {
     await act(async () => putTodo({ ...todo, origin: undefined, view: { ...todo.view, asks: [own] } as Todo["view"] }));
     status = 409;
     refusal = { code: "ask_stale", error: "Already handled" };
+    openWrite();
     const input = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Skip this round.");
@@ -589,6 +629,7 @@ describe("a decision in the Needs you tray", () => {
       <DecisionRow todo={todo} ask={decision} admission={admission} onBusyChange={onBusyChange} />,
     ));
 
+    openWrite();
     const input1 = host.querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input1, "Round 1 reply");
@@ -607,6 +648,7 @@ describe("a decision in the Needs you tray", () => {
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
     const buttons2 = [...host.querySelectorAll<HTMLElement>("[data-decision-option]")].map((s) => s.closest("button")!);
     expect(buttons2.every((b) => !b.disabled)).toBe(true);
+    openWrite(); // a new round folds the custom answer again (#23364)
     const input2 = host.querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     expect(input2.disabled).toBe(false);
     expect(input2.readOnly).toBe(false);
@@ -623,6 +665,7 @@ describe("a decision in the Needs you tray", () => {
     await mount();
     Object.assign(getState() as unknown as Record<string, unknown>, { features: ["todo_asks"] });
     await act(async () => putTodo({ ...todo, origin: undefined, view: undefined }));
+    openWrite();
     const input = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     expect(input).not.toBeNull();
     act(() => {

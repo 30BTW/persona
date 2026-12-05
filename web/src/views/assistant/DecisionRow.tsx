@@ -153,8 +153,11 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
   const fallback = defaultLine(ask);
   const question = ask.question || ask.verdict;
   const [expanded, setExpanded] = useState(false);
+  // the custom answer opens on request (#23364) and stays open for the round, so nothing typed is ever put away
+  const [writing, setWriting] = useState(false);
   useLayoutEffect(() => {
     setExpanded(false);
+    setWriting(false);
   }, [todo.id, ask.asked_at]);
   const questionClamp = useClamped<HTMLParagraphElement>(expanded, "y", question);
   const canExpand = expanded || questionClamp.cut || Boolean(ask.background);
@@ -266,8 +269,22 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
               })}
             </ul>
           )}
-          {replyTarget && (
+          {replyTarget && !writing && !replyDone && !replyBusy && !replyUncertain && (
+            <button
+              type="button"
+              data-decision-write
+              onClick={() => setWriting(true)}
+              disabled={busy || blocked}
+              className="touch-hit flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-control px-3 py-1.5 text-left text-meta font-medium text-ink-2 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-45"
+            >
+              <Icon name="pencil" size={14} className="shrink-0" />
+              {t("assistant-decisionrow.write_another")}
+            </button>
+          )}
+          {replyTarget && (writing || replyDone || replyBusy || replyUncertain) && (
             <DecisionReply
+              autoFocus={writing}
+              onClose={() => setWriting(false)}
               key={`${todo.id}:${ask.asked_at}`}
               id={replyId}
               todo={todo}

@@ -88,6 +88,8 @@ export function DecisionReply({
   onActiveChange,
   onFocus,
   onAnswered,
+  autoFocus = false,
+  onClose,
 }: {
   id: string;
   todo: ReplyTodo;
@@ -100,6 +102,10 @@ export function DecisionReply({
   onActiveChange?: (active: boolean) => void;
   onFocus?: () => void;
   onAnswered?: () => void;
+  /** Opened on request (#23364): the field takes the focus as it appears. */
+  autoFocus?: boolean;
+  /** Escape on an empty field puts it away again; absent where the field is always there. */
+  onClose?: () => void;
 }) {
   const ime = useComposition();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -139,6 +145,10 @@ export function DecisionReply({
     onActiveChangeRef.current = onActiveChange;
     onAnsweredRef.current = onAnswered;
   }, [onBusyChange, onUncertainChange, onActiveChange, onAnswered]);
+
+  useLayoutEffect(() => {
+    if (autoFocus) fieldRef.current?.focus();
+  }, [autoFocus]);
 
   useLayoutEffect(() => {
     activeEpoch.current = scope.epoch;
@@ -313,6 +323,8 @@ export function DecisionReply({
               e.stopPropagation();
               e.nativeEvent.stopPropagation();
               e.currentTarget.blur();
+              // nothing typed: the field goes away again, as it was opened on request (#23364)
+              if (!draft && onClose) onClose();
               return;
             }
             if (e.key === "Enter" && ((!e.shiftKey && !e.altKey) || e.metaKey || e.ctrlKey)) {

@@ -40,5 +40,6 @@
   "visible_to_others": "外部に公開",
   "menu_aside": "後回しにする",
   "menu_another": "別の方法で答える",
-  "ask_in_main_detail": "まずメインチャットで Persona と相談します"
+  "ask_in_main_detail": "まずメインチャットで Persona と相談します",
+  "write_another": "別の回答を書く"
 }

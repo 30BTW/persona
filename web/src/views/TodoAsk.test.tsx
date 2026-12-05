@@ -678,6 +678,7 @@ describe("todos_v2 DecisionRow integration and HeldForBriefing dismissal (#18345
 
     expect(host.querySelectorAll('[data-for-briefing="caption"]')).toHaveLength(1);
 
+    act(() => host.querySelector<HTMLButtonElement>("[data-decision-write]")!.click()); // opens on request (#23364)
     const textarea = host.querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     expect(textarea).not.toBeNull();
     act(() => {
@@ -702,6 +703,7 @@ describe("todos_v2 DecisionRow integration and HeldForBriefing dismissal (#18345
     const row = host.querySelector<HTMLElement>("[data-decision-row]")!;
     expect(row.querySelector("[data-decision-option]")).toBeNull();
     expect(row.querySelector("div.overflow-hidden")).toBeNull();
+    act(() => row.querySelector<HTMLButtonElement>("[data-decision-write]")!.click()); // opens on request (#23364)
     const textarea = row.querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     expect(textarea).not.toBeNull();
     expect(textarea.placeholder).toBe(t("assistant-decisionrow.reply_placeholder"));
