@@ -1,4 +1,5 @@
 import MarkdownUI
+import PersonaKit
 import SwiftUI
 import PersonaWire
 
@@ -180,7 +181,7 @@ struct ExtensionMarkdown: View {
     @Environment(\.extensionPicture) private var picture
 
     var body: some View {
-        Markdown(text)
+        Markdown(SingleTildeEscape.apply(text))
             // In a picture the share card's theme: its code blocks wrap (`ImageRenderer` draws no scroll views).
             .markdownTheme(picture ? .card : .persona)
             .markdownImageProvider(NoImages())

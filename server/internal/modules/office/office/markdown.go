@@ -13,9 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
 	east "github.com/yuin/goldmark/extension/ast"
 	gmhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
@@ -73,7 +73,7 @@ type picture struct {
 // parse reads Markdown src; pictures are files relative to dir (one on the web is left as its words: nothing is
 // fetched).
 func parse(src []byte, dir string) ([]block, error) {
-	md := goldmark.New(goldmark.WithExtensions(extension.GFM))
+	md := goldmark.New(goldmark.WithExtensions(textfmt.GFM()))
 	doc := md.Parser().Parse(text.NewReader(src))
 	p := parser{src: src, dir: dir}
 	if err := p.blocks(doc, 0, false); err != nil {

@@ -32,7 +32,7 @@ struct AssistantRichMarkdown: View {
                         card(block, conversation: conversation)
                     } else if let markdown = part.markdown, !markdown.isEmpty {
                         let source = Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyBreaks.apply(markdown)))))
-                        LinkedMarkdown(plain: MarkdownContent(source), paths: PathMarkdown(source), key: memoKey + "/" + part.id)
+                        LinkedMarkdown(plain: MarkdownContent(SingleTildeEscape.apply(source)), paths: PathMarkdown(source), key: memoKey + "/" + part.id)
                     }
                 }
             }

@@ -1393,7 +1393,7 @@ struct RecapDrawer: View {
                                 Text(Self.written(ts, latest: n == 0 && items.count > 1))
                                     .font(Theme.Font.caption).foregroundStyle(.secondary)
                             }
-                            Markdown(Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyImages.apply(ReplyBreaks.apply(item.text ?? "")))))))
+                            Markdown(SingleTildeEscape.apply(Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyImages.apply(ReplyBreaks.apply(item.text ?? ""))))))))
                                 .markdownTheme(.persona)
                                 .readingContent()
                                 .markdownSoftBreakMode(.lineBreak)
@@ -1551,7 +1551,7 @@ nonisolated enum StreamTail {
         memo(tail) { tail in
             var shown = StreamRepair.repair(StreamRepair.plainOpenFence(tail) { RenderedFence.kind($0) != nil })
             if StreamRepair.end(of: tail) == .text { shown += " ▍" }
-            return MarkdownContent(Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyImages.apply(ReplyBreaks.apply(shown)))))))
+            return MarkdownContent(SingleTildeEscape.apply(Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyImages.apply(ReplyBreaks.apply(shown))))))))
         }
     }
 }
@@ -1582,7 +1582,7 @@ nonisolated enum WebLinks {
 /// Parsed Markdown per text: MarkdownUI parses (cmark) in `Markdown.init`, on every redraw of the row.
 nonisolated enum MarkdownMemo {
     private static let memo = TextMemo<MarkdownContent>(limit: 128)
-    static func content(_ text: String) -> MarkdownContent { memo(text) { MarkdownContent(Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyImages.apply(ReplyBreaks.apply($0))))))) } }
+    static func content(_ text: String) -> MarkdownContent { memo(text) { MarkdownContent(SingleTildeEscape.apply(Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyImages.apply(ReplyBreaks.apply($0)))))))) } }
 
     private static let pathsMemo = TextMemo<PathMarkdown>(limit: 128)
     /// Where the paths are in the same Markdown (`content`).
@@ -1629,11 +1629,11 @@ struct LinkedMarkdown: View {
         let paths = paths
         let there = Self.linkable(paths, model: model, scope: scope)
         guard !there.isEmpty else {
-            return copies ? Self.memo(key + "\u{1}") { _ in MarkdownContent(CodeCopyMarkdown.linked(paths.source)) } : plain
+            return copies ? Self.memo(key + "\u{1}") { _ in MarkdownContent(SingleTildeEscape.apply(CodeCopyMarkdown.linked(paths.source))) } : plain
         }
         return Self.memo(key + "\u{0}" + there.joined(separator: "\n")) { _ in
             let linked = paths.linked(plainCode: copies) { there.contains($0) }.markdown
-            return MarkdownContent(copies ? CodeCopyMarkdown.linked(linked) : linked)
+            return MarkdownContent(SingleTildeEscape.apply(copies ? CodeCopyMarkdown.linked(linked) : linked))
         }
     }
 }
@@ -1711,7 +1711,7 @@ nonisolated struct AssistantRowText {
         // Steps that go on at "5." under a line of text are a list (`ReplyBreaks`, #2088); bold next to CJK punctuation
         // closes (`CJKEmphasis`, #3863); links end where `Links` says, not at the next space; formulas as pictures.
         let source = Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyImages.apply(ReplyBreaks.apply(text))))))
-        markdown = MarkdownContent(source)
+        markdown = MarkdownContent(SingleTildeEscape.apply(source))
         let paths = PathMarkdown(source)
         self.paths = paths
         let files = FilePaths.find(in: text)

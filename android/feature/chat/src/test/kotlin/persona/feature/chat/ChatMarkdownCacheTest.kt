@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.api.SessionPathStat
 import persona.core.contracts.api.SessionPathStats
+import persona.core.designsystem.PersonaGfmFlavourDescriptor
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import com.mikepenz.markdown.model.State as MarkdownResult
@@ -31,7 +32,7 @@ class ChatMarkdownCacheTest {
         parses.incrementAndGet()
         started.complete(Unit)
         if (held) release.await()
-        parseMarkdown(markdown)
+        parseMarkdown(markdown, flavour = PersonaGfmFlavourDescriptor())
     })
 
     @Test fun aRowAndThePrewarmAskingAtOnceShareOneParse() = runBlocking {
@@ -116,14 +117,14 @@ class ChatMarkdownCacheTest {
         for (end in 40..text.length step 40) {
             val prefix = text.substring(0, end)
             val parsed = cache.parse("a1#0/0", prefix, streaming = true)
-            ChatMarkdownStreamTest.assertParsedAlike(parseMarkdown(chatMarkdown(prefix)), parsed, "the first $end characters")
+            ChatMarkdownStreamTest.assertParsedAlike(parseMarkdown(chatMarkdown(prefix), flavour = PersonaGfmFlavourDescriptor()), parsed, "the first $end characters")
         }
         cache.parse("a1#0/0", text, streaming = true)
         cache.parse("a1#0/0", text) // the page's prewarm goes with the row
         assertEquals(1, parses.get())
         val final = cache.parse("a1#0/0", text, streaming = false)
         assertEquals(2, parses.get())
-        ChatMarkdownStreamTest.assertParsedAlike(parseMarkdown(chatMarkdown(text)), final, "the whole reply")
+        ChatMarkdownStreamTest.assertParsedAlike(parseMarkdown(chatMarkdown(text), flavour = PersonaGfmFlavourDescriptor()), final, "the whole reply")
         assertSame(final, cache.parse("a1#0/0", text))
         assertSame(final, cache.parse("a1#0/0", text, streaming = false))
         assertEquals(2, parses.get())

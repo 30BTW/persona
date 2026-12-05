@@ -223,7 +223,7 @@ struct ShareCardPartView: View {
     var body: some View {
         switch part {
         case .markdown(let words):
-            Markdown(Links.markdown(words))
+            Markdown(SingleTildeEscape.apply(Links.markdown(words)))
                 .markdownTheme(.card)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -297,7 +297,7 @@ nonisolated enum ShareCardWidth {
     /// The widest of the text's tables and code blocks drawn at their own width, as the card draws them.
     @MainActor static func natural(_ text: String) -> CGFloat {
         ShareCardBlocks.wide(text).map { block in
-            let r = ImageRenderer(content: Markdown(block).markdownTheme(.card).fixedSize())
+            let r = ImageRenderer(content: Markdown(SingleTildeEscape.apply(block)).markdownTheme(.card).fixedSize())
             r.proposedSize = .unspecified
             r.scale = 1
             return r.uiImage?.size.width ?? 0

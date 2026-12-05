@@ -1684,7 +1684,7 @@ enum ReplyText {
 
         private func markdown(_ text: String, font: UIFont, color: UIColor) -> NSAttributedString {
             guard !text.isEmpty else { return NSAttributedString() }
-            guard let parsed = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
+            guard let parsed = try? AttributedString(markdown: SingleTildeEscape.apply(text), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
                 return NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
             }
             let out = NSMutableAttributedString()
@@ -1789,7 +1789,7 @@ enum ReplyText {
         let plan = TablePlan.fit(natural: m.natural, minimum: m.minimum, whole: m.whole, available: width - TablePlan.chrome(columns: m.natural.count))
         // The table's style inside the theme: the nearer one wins, and the theme's own table scrolls (a renderer draws no
         // scroll views at all).
-        let table = Markdown(source)
+        let table = Markdown(SingleTildeEscape.apply(source))
             .markdownBlockStyle(\.table) { config in
                 FittedTable.drawn(config.label)
                     .environment(\.tableColumns, plan)

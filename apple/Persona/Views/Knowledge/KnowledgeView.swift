@@ -859,7 +859,7 @@ struct KnowledgeDetailView: View {
                     }
                 } else if let sum = d.summary, case let profile = Self.profile(sum, oneLine: shown.oneLine), !profile.isEmpty {
                     Section("Profile") {
-                        Markdown(Links.markdown(MathMarkdown.rewrite(profile))).markdownTheme(.persona).readingContent().textSelection(.enabled)
+                        Markdown(SingleTildeEscape.apply(Links.markdown(MathMarkdown.rewrite(profile)))).markdownTheme(.persona).readingContent().textSelection(.enabled)
                             .textLookupSurface("knowledge")
                             .padding(.vertical, Theme.Space.sm)
                     }
@@ -1486,7 +1486,7 @@ struct KBMomentView: View {
         do {
             let post = try await api.kbMoment(ref.id)
             if let f = post.post?.feed, !f.isEmpty { feed = f }
-            chunks = MarkdownChunks.split(Links.markdown(KBMomentView.dropTitle(post.markdown)), lines: 40)
+            chunks = MarkdownChunks.split(SingleTildeEscape.apply(Links.markdown(KBMomentView.dropTitle(post.markdown))), lines: 40)
             error = nil
         } catch {
             if let shown = error.shown { self.error = shown }

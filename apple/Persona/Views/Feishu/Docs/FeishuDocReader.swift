@@ -125,7 +125,7 @@ struct FeishuDocReader: View {
                                     .padding(.vertical, Theme.Space.xs)
                                     .id(chunk.id)
                             } else {
-                                Markdown(Links.markdown(chunk.text))
+                                Markdown(SingleTildeEscape.apply(Links.markdown(chunk.text)))
                                     // Inside the theme: an environment set closer to the view wins, and the theme replaces
                                     // the whole of it, paragraph style and all.
                                     .modifier(FeishuDocsMarkdownComments(comment: comment, copyable: copyAllowed))
@@ -295,7 +295,7 @@ struct FeishuDocReader: View {
                     Button(summaryExpanded ? String(localized: "Collapse") : String(localized: "Expand")) { withAnimation(Theme.Motion.standard) { summaryExpanded.toggle() } }
                         .font(Theme.Font.caption).lineLimit(1)
                 }
-                Markdown(Links.markdown(s.summary))
+                Markdown(SingleTildeEscape.apply(Links.markdown(s.summary)))
                     .markdownTheme(.feishuDocsSmall)
                     .frame(maxHeight: summaryExpanded ? nil : 96, alignment: .top)
                     .clipped()

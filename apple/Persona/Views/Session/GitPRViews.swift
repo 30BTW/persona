@@ -1,3 +1,4 @@
+import PersonaKit
 import SwiftUI
 
 /// The branch's pull request in the Git tab (#7014): one row with its number and title, its state, checks and open
@@ -390,7 +391,7 @@ struct GitPRSheet: View {
     }
 
     private static func markdown(_ s: String) -> AttributedString {
-        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+        (try? AttributedString(markdown: SingleTildeEscape.apply(s), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
     }
 }
 

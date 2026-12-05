@@ -814,3 +814,20 @@ func TestDocxNestedOrderedListStart(t *testing.T) {
 		t.Fatalf("matched %d/%d items: %v", len(seen), len(want), seen)
 	}
 }
+
+func TestParseDoubleTildeStrikethroughOnly(t *testing.T) {
+	blocks, err := parse([]byte("Remaining ~14~16 ms gap and ~~old~~"), "")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(blocks) != 1 || blocks[0].kind != bPara {
+		t.Fatalf("unexpected blocks: %+v", blocks)
+	}
+	want := []run{
+		{text: "Remaining ~14~16 ms gap and "},
+		{text: "old", strike: true},
+	}
+	if !slices.Equal(blocks[0].runs, want) {
+		t.Fatalf("runs = %+v, want %+v", blocks[0].runs, want)
+	}
+}

@@ -1,4 +1,5 @@
 import MarkdownUI
+import PersonaKit
 import SwiftUI
 
 // A GitHub pull request or issue opened from the inbox, as GitHub's own thread page: a header (repository and number,
@@ -519,7 +520,7 @@ struct GitHubMarkdown: View {
     var text: String
 
     var body: some View {
-        Markdown(text)
+        Markdown(SingleTildeEscape.apply(text))
             .markdownTheme(.persona)
             .asksBeforePictures() // other people wrote it (#9474)
             .readingContent()

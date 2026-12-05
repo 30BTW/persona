@@ -1,3 +1,4 @@
+import PersonaKit
 import SwiftUI
 import PersonaWire
 
@@ -268,7 +269,7 @@ struct ElicitationForm: View {
 
     /// The message with its inline Markdown (bold, code, links), else as written.
     private static func inline(_ message: String) -> AttributedString {
-        (try? AttributedString(markdown: message, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+        (try? AttributedString(markdown: SingleTildeEscape.apply(message), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(message)
     }
 

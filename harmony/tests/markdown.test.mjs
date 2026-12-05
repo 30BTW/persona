@@ -331,6 +331,16 @@ test('Claude list labels retain emphasis around inline code and stop before the 
   assert.equal(second[0].children[1].text,'/account/e/info');
 });
 
+test('shared strikethrough fixtures preserve single-tilde numeric ranges without strikethrough', () => {
+  const fixture = JSON.parse(readFileSync(new URL('../../spec/fixtures/markdown/strikethrough.json', import.meta.url), 'utf8'));
+  assert.ok(fixture.cases.length > 0);
+  for (const item of fixture.cases) {
+    if (item.expected.struck.length > 0 || item.name === 'escaped_tilde_and_backslash') continue;
+    const blocks = parseMarkdown(item.input.markdown);
+    assert.equal(markdownVisibleText(blocks), item.expected.text, item.name);
+  }
+});
+
 test('slash commands stay together in prose and selections keep the original text', () => {
   const text='检查 231 上的新 /ai 以确认。', rendered=markdownProseText(text);
   assert.equal(rendered,text.replace('/ai','/\u2060ai'));

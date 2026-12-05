@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import persona.core.designsystem.PersonaGfmFlavourDescriptor
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.random.Random
@@ -18,16 +19,18 @@ import com.mikepenz.markdown.model.State as MarkdownResult
  * content and links.
  */
 class ChatMarkdownStreamTest {
+    private fun parseWhole(text: String) = parseMarkdown(text, flavour = PersonaGfmFlavourDescriptor())
+
     @Test fun everyPrefixOfEverySampleParsesAsAWholeParse() {
         for ((name, text) in corpus) {
-            val stream = ChatMarkdownStream { parseMarkdown(it) }
+            val stream = ChatMarkdownStream(::parseWhole)
             stream.start("s")
             var whole = 0
             for (end in 0..text.length) {
                 val prefix = text.substring(0, end)
                 val (parsed, parsedWhole) = stream.parse("s", prefix)
                 if (parsedWhole) whole++
-                assertParsedAlike(parseMarkdown(prefix), parsed, "$name, the first $end characters")
+                assertParsedAlike(parseWhole(prefix), parsed, "$name, the first $end characters")
             }
             // The generated replies without a definition went on from a settled block nearly every step.
             if (name.startsWith("sample") && !text.contains("[r1]:")) assertTrue("$name: $whole whole parses", whole * 20 < text.length)
@@ -36,9 +39,9 @@ class ChatMarkdownStreamTest {
 
     @Test fun aStreamCutAnywhereGoesOnToTheWholeText() {
         for ((name, text) in corpus) {
-            val whole = parseMarkdown(text)
+            val whole = parseWhole(text)
             for (end in cuts(text)) {
-                val stream = ChatMarkdownStream { parseMarkdown(it) }
+                val stream = ChatMarkdownStream(::parseWhole)
                 stream.start("s")
                 stream.parse("s", text.substring(0, end))
                 assertParsedAlike(whole, stream.parse("s", text).first, "$name after the first $end characters")
@@ -48,7 +51,7 @@ class ChatMarkdownStreamTest {
 
     @Test fun aLongReplyParsesOnlyItsTailWhileItStreams() {
         var whole = 0
-        val stream = ChatMarkdownStream { whole++; parseMarkdown(it) }
+        val stream = ChatMarkdownStream { whole++; parseWhole(it) }
         stream.start("s")
         val text = reply(16_000)
         // What each step parsed: the text from its first top-level node that is not one the step before kept.
@@ -67,7 +70,7 @@ class ChatMarkdownStreamTest {
 
     @Test fun anEditOrALinkDefinitionParsesTheWholeText() {
         var whole = 0
-        val stream = ChatMarkdownStream { whole++; parseMarkdown(it) }
+        val stream = ChatMarkdownStream { whole++; parseWhole(it) }
         stream.start("s")
         val text = reply(4_000).substringBeforeLast("## Section") // ends between two blocks
         stream.parse("s", text)
@@ -81,11 +84,11 @@ class ChatMarkdownStreamTest {
         stream.parse("s", defined)
         stream.parse("s", defined + "[a link][r]")
         assertEquals(4, whole)
-        assertParsedAlike(parseMarkdown(defined + "[a link][r]"), stream.parse("s", defined + "[a link][r]").first, "a definition")
+        assertParsedAlike(parseWhole(defined + "[a link][r]"), stream.parse("s", defined + "[a link][r]").first, "a definition")
     }
 
     @Test fun anEndedStreamKeepsNoState() {
-        val stream = ChatMarkdownStream { parseMarkdown(it) }
+        val stream = ChatMarkdownStream(::parseWhole)
         stream.start("s")
         assertTrue(stream.streaming("s"))
         stream.end("s")
@@ -188,6 +191,7 @@ class ChatMarkdownStreamTest {
             "list goes on" to "1. one\n2. two\n\n10. ten\n\nafter",
             // Only a blank line settles a paragraph: "***" under it is a rule until a letter makes it emphasis in it.
             "one line feed" to "Done.\n***Note*** this line goes on the paragraph.\n\nafter",
+            "single tilde ranges" to "First paragraph.\n\nRemaining ~14~16 ms gap.\n\nPatch A (-15~18 ms) + Patch B (-5~7 ms) and ~~removed~~.",
         ) + (1..4).map { "sample $it" to sample(it, 2_000 + 500 * it, definitions = false) } +
             (5..6).map { "sample $it" to sample(it, 2_000, definitions = true) }
     }

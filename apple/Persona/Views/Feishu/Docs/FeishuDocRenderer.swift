@@ -1,3 +1,4 @@
+import PersonaKit
 import SwiftUI
 import UIKit
 import PersonaWire
@@ -496,7 +497,7 @@ struct FeishuDocsMarkdownTableView: View {
 
     static func attributed(_ markdown: String) -> AttributedString {
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        var s = (try? AttributedString(markdown: markdown, options: opts)) ?? AttributedString(markdown)
+        var s = (try? AttributedString(markdown: SingleTildeEscape.apply(markdown), options: opts)) ?? AttributedString(markdown)
         for run in s.runs where run.link != nil { s[run.range].foregroundColor = LarkColor.blue }
         return s
     }

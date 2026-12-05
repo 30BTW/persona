@@ -747,7 +747,7 @@ internal fun Note(text: String) {
 @Composable
 private fun KnowledgeMarkdown(text: String) {
     val parsed by produceState<MarkdownState?>(null, text) {
-        value = withContext(Dispatchers.Default) { parseMarkdown(MathMarkdown.rewrite(text)) }
+        value = withContext(Dispatchers.Default) { parseMarkdown(MathMarkdown.rewrite(text), flavour = PersonaGfmFlavourDescriptor()) }
     }
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type

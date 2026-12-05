@@ -8,9 +8,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
 	gmtext "github.com/yuin/goldmark/text"
 )
@@ -64,9 +64,9 @@ func (r segReply) whole() string {
 	return b.String()
 }
 
-// segParser reads Markdown as the web client draws it: CommonMark with GitHub's tables, strikethrough, task lists and
-// autolinks.
-var segParser = goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser()
+// segParser reads Markdown as the web client draws it: CommonMark with GitHub's tables, double-tilde strikethrough,
+// task lists and autolinks.
+var segParser = goldmark.New(goldmark.WithExtensions(textfmt.GFM())).Parser()
 
 // segCandidate is a leaf block found in the tree, before the language check.
 type segCandidate struct {

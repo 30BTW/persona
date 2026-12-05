@@ -53,7 +53,7 @@ func TestSegmentsRebuildTheReplyExactly(t *testing.T) {
 }
 
 var segCorpus = map[string]string{
-	"plain": "Hello world, this is a reply.",
+	"plain": "Hello world, remaining ~14~16 ms and (-15~18 ms) + (-5~7 ms).",
 	"rich": "# Install the app\n\nRun `npm install` first, then open [the guide](https://example.com/guide \"Guide\").\n\n" +
 		"- First item with **bold**\n- Second item\n  - Nested item with *emphasis*\n1. Numbered step\n\n" +
 		"> A quoted line\n> continues here\nand lazily here\n\n| Name | Value |\n|---|:-:|\n| Build | passed \\| green |\n| Tests | `a|b` |\n\n" +

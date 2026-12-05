@@ -7,9 +7,9 @@ import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.CompositeASTNode
 import org.intellij.markdown.ast.findChildOfType
-import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
+import persona.core.designsystem.PersonaGfmFlavourDescriptor
 import com.mikepenz.markdown.model.State as MarkdownResult
 
 /** Settled source metadata shared with the renderer, without exposing the stream's mutable tail. */
@@ -85,7 +85,7 @@ internal class ChatMarkdownStream(private val whole: (String) -> MarkdownResult)
 
     private fun step(from: Tail, markdown: String): Pair<MarkdownResult, Tail?>? {
         // A parser as parseMarkdown makes one: a fresh one each time, since steps for other ids run at once.
-        val tail = MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable)
+        val tail = MarkdownParser(PersonaGfmFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable)
             .buildMarkdownTreeFromString(markdown.substring(from.boundary), from.boundary).children
         if (tail.any(::definesLinks)) return null
         val next = settle(from, markdown, tail)

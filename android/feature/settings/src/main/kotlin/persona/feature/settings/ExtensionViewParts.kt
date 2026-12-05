@@ -170,6 +170,7 @@ internal fun ExtensionMarkdown(text: String, modifier: Modifier = Modifier) {
     val source = remember(text) { ExtensionViewText.safeMarkdown(text) }
     CompositionLocalProvider(LocalUriHandler provides links) {
         Markdown(source, modifier = modifier.fillMaxWidth(),
+            flavour = remember { PersonaGfmFlavourDescriptor() },
             colors = markdownColor(text = palette.ink, codeBackground = palette.sunken, inlineCodeBackground = palette.sunken,
                 dividerColor = palette.line, tableBackground = palette.surface, darkTheme = palette.dark),
             typography = markdownTypography(h1 = type.title, h2 = type.headline, h3 = type.bodyStrong, h4 = type.bodyStrong,

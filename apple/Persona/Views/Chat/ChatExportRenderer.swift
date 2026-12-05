@@ -444,7 +444,7 @@ struct ExportPartView: View {
     var body: some View {
         switch part {
         case .markdown(let md):
-            Markdown(Links.markdown(md))
+            Markdown(SingleTildeEscape.apply(Links.markdown(md)))
                 .markdownTheme(.export)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -492,7 +492,7 @@ struct ExportMathText: View {
     }
 
     private func words(_ s: Substring) -> Text {
-        let attributed = (try? AttributedString(markdown: String(s), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+        let attributed = (try? AttributedString(markdown: SingleTildeEscape.apply(String(s)), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(String(s))
         return Text(attributed)
     }

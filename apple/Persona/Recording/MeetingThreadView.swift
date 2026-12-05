@@ -1,4 +1,5 @@
 #if os(iOS)
+import PersonaKit
 import SwiftUI
 
 /// The meeting page's one thread (#3862, docs/assistant/meeting-minutes.md「One thread」). While the meeting records: the
@@ -1057,7 +1058,7 @@ private struct MeetingAnswerText: View, Equatable {
 
     var body: some View {
         Group {
-            if markdown, let rich = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            if markdown, let rich = try? AttributedString(markdown: SingleTildeEscape.apply(text), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
                 Text(rich)
             } else {
                 Text(verbatim: text)

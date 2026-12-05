@@ -23,6 +23,7 @@ import persona.core.designsystem.JChartKind
 import persona.core.designsystem.JChartSeries
 import persona.core.designsystem.JStat
 import persona.core.designsystem.LocalizedFormats
+import persona.core.designsystem.PersonaGfmFlavourDescriptor
 import persona.core.designsystem.Tone
 import persona.core.designsystem.UiText
 import persona.core.designsystem.failureReasonText
@@ -41,7 +42,6 @@ import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.findChildOfType
-import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 import org.intellij.markdown.html.entities.EntityConverter
 import org.intellij.markdown.parser.LinkMap
@@ -415,7 +415,7 @@ internal object ExtensionViewText {
      */
     private object SafeMarkdown {
         private const val MAX_PASSES = 8
-        private val flavour = GFMFlavourDescriptor()
+        private val flavour = PersonaGfmFlavourDescriptor()
 
         fun sanitize(input: String, allowedUrl: (String?) -> Boolean): String {
             if (input.isEmpty()) return input

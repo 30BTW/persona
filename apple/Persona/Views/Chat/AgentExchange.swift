@@ -1,3 +1,4 @@
+import PersonaKit
 import SwiftUI
 import PersonaWire
 
@@ -173,7 +174,7 @@ struct ExchangeText: View {
         memo(text) { raw in
             let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                                   failurePolicy: .returnPartiallyParsedIfPossible)
-            var out = (try? AttributedString(markdown: withoutHeadingMarks(raw), options: options)) ?? AttributedString(raw)
+            var out = (try? AttributedString(markdown: SingleTildeEscape.apply(withoutHeadingMarks(raw)), options: options)) ?? AttributedString(raw)
             let plain = String(out.characters)
             guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return out }
             let ns = plain as NSString

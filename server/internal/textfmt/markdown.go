@@ -12,12 +12,11 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
 
-var plainParser = goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser()
+var plainParser = goldmark.New(goldmark.WithExtensions(GFM())).Parser()
 
 // What a clip can leave behind with nothing to pair with: emphasis and strike-through runs, backticks.
 var danglingMarks = lazyre.New("\\*{2,}|_{2,}|~{2,}|`+")
