@@ -13,7 +13,7 @@ Failed ADB commands and unusable frame counts stop the current scenario before i
 from functools import partial
 import json, os, re, statistics, sys, time
 
-from android_perf_capture import adb_command, frame_counts, launch_activity, write_report
+from android_perf_capture import adb_command, frame_counts, launch_activity, select_scenarios, write_report
 
 serial, package, out = sys.argv[1:4]
 styles = sys.argv[4:] or ["glass", "brief", "board"]
@@ -22,6 +22,13 @@ if RUNS < 1:
     raise SystemExit("RUNS must be positive")
 SWIPE_MS = int(os.environ.get("SWIPE_MS", "180"))
 SETTLE_S = float(os.environ.get("SETTLE_S", "0.9"))
+
+SCENARIOS = {
+    "agents": ["debug.openTab", "Agents"],
+    "inbox": ["debug.openTab", "Inbox"],
+    "chat": None,  # filled from argv env: a long conversation path
+}
+selected = select_scenarios(SCENARIOS, os.environ.get("ONLY"))
 
 adb = partial(adb_command, serial, timeout=60)
 
@@ -84,12 +91,6 @@ def summary():
         "frames": frame_times(text),
     }
 
-SCENARIOS = {
-    "agents": ["debug.openTab", "Agents"],
-    "inbox": ["debug.openTab", "Inbox"],
-    "chat": None,  # filled from argv env: a long conversation path
-}
-
 def run_scenario(style, name, extras):
     runs = []
     for i in range(RUNS):
@@ -114,9 +115,7 @@ if __name__ == "__main__":
     chat = os.environ.get("CHAT")
     result = {}
     for style in styles:
-        for name, extras in SCENARIOS.items():
-            if os.environ.get("ONLY") and name not in os.environ["ONLY"].split(","):
-                continue
+        for name, extras in selected.items():
             if name == "chat":
                 # Without a session path, the Persona tab: the assistant's long-running main conversation.
                 extras = ["debug.openSession", chat, "debug.conversationKind", "agent"] if chat else ["debug.openTab", "Persona"]

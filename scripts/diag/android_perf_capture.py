@@ -6,6 +6,15 @@ import subprocess
 from tempfile import NamedTemporaryFile
 
 
+def select_scenarios(available, only):
+    if not only:
+        return available
+    names = {name.strip() for name in only.split(',')}
+    if names.difference(available):
+        raise SystemExit(f"ONLY must list available scenarios: {', '.join(available)}")
+    return {name: scenario for name, scenario in available.items() if name in names}
+
+
 def adb_command(serial, *args, timeout, capture=False):
     command = ['adb', '-s', serial, *args]
     try:

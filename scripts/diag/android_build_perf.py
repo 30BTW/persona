@@ -17,7 +17,7 @@ import argparse
 from functools import partial
 import json, os, re, statistics, time
 
-from android_perf_capture import activity_started, adb_command, frame_counts, launch_activity, write_report
+from android_perf_capture import activity_started, adb_command, frame_counts, launch_activity, select_scenarios, write_report
 
 RUNS = int(os.environ.get("RUNS", "10"))
 SWIPE_MS = int(os.environ.get("SWIPE_MS", "180"))
@@ -91,7 +91,7 @@ def scenarios(chat, only):
     if chat:
         machine, session = chat.split("/", 1)
         found["chat"] = "persona://open?tab=agents&machine=%s&session=%s" % (machine, session)
-    return dict((name, link) for name, link in found.items() if not only or name in only)
+    return select_scenarios(found, only)
 
 
 def main():
@@ -110,8 +110,7 @@ def main():
             parser.error("build labels must be unique")
         labels.add(label)
         packages.append((label, package))
-    only = os.environ["ONLY"].split(",") if os.environ.get("ONLY") else None
-    links = scenarios(os.environ.get("CHAT"), only)
+    links = scenarios(os.environ.get("CHAT"), os.environ.get("ONLY"))
 
     adb = partial(adb_command, args.serial, timeout=90)
 

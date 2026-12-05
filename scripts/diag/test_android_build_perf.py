@@ -124,7 +124,24 @@ class AndroidBuildPerfTest(unittest.TestCase):
         self.assertEqual(perf.scenarios(None, None), dict(agents="persona://open?tab=agents"))
         both = perf.scenarios("server/s-1", None)
         self.assertEqual(both["chat"], "persona://open?tab=agents&machine=server&session=s-1")
-        self.assertEqual(list(perf.scenarios("server/s-1", ["chat"])), ["chat"])
+        self.assertEqual(list(perf.scenarios("server/s-1", "chat")), ["chat"])
+        self.assertEqual(list(perf.scenarios("server/s-1", " chat, agents ")), ["agents", "chat"])
+
+    def test_unavailable_scenario_names_abort_without_touching_the_device_or_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = pathlib.Path(directory) / "out.json"
+            for only in ("agnets", "agents,agnets", "chat", "agents,"):
+                with self.subTest(only=only):
+                    out.write_text("previous report\n")
+                    argv = ["android_build_perf", "fixture", str(out), "release=test.app"]
+                    sample = subprocess.CompletedProcess([], 0, "Physical size: 1080x2400\n" + GFXINFO)
+                    with (patch.object(sys, "argv", argv), patch.dict(os.environ, {"CHAT": "", "ONLY": only}),
+                          patch.object(perf, "RUNS", 1), patch.object(perf, "COLD", 0), patch.object(perf.time, "sleep"),
+                          patch.object(subprocess, "run", return_value=sample) as adb, redirect_stdout(io.StringIO())):
+                        with self.assertRaisesRegex(SystemExit, "ONLY must list available scenarios"):
+                            perf.main()
+                    adb.assert_not_called()
+                    self.assertEqual(out.read_text(), "previous report\n")
 
     def test_interrupted_report_write_preserves_previous_round(self):
         def adb(command, **kwargs):
