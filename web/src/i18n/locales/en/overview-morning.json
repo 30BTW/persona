@@ -61,5 +61,20 @@
   "kb_indexed": "indexed {time}",
   "hub_started": "Hub started {ago}",
   "hub_errors_one": "{count} error in {hours} h",
-  "hub_errors_other": "{count} errors in {hours} h"
+  "hub_errors_other": "{count} errors in {hours} h",
+  "chart_unit_tokens": "tokens",
+  "push_chart_title": "Push grading · last 7 days",
+  "push_series_sent": "Sent",
+  "push_series_held": "Held",
+  "push_series_silenced": "Silenced",
+  "push_chart_detail": "Held includes grading holds, deduplicated and muted pushes; silenced is the P2 quiet lane.",
+  "todo_chart_title": "To-do status",
+  "todo_status_needs_you": "Needs you",
+  "todo_status_in_progress": "In progress",
+  "todo_status_pending_review": "Pending review",
+  "todo_status_waiting": "Waiting",
+  "todo_status_can_wait": "Can wait",
+  "todo_status_todo": "To do",
+  "todo_status_someday": "Someday",
+  "todo_chart_detail": "Done {done} · cancelled {cancelled}"
 }

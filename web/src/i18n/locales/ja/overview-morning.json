@@ -51,5 +51,20 @@
   "kb_total_other": "全 {count} 件",
   "kb_indexed": "{time}にインデックス更新",
   "hub_started": "ハブは{ago}に起動",
-  "hub_errors_other": "{hours} 時間で {count} 件のエラー"
+  "hub_errors_other": "{hours} 時間で {count} 件のエラー",
+  "chart_unit_tokens": "トークン",
+  "push_chart_title": "プッシュ格付け · 過去 7 日間",
+  "push_series_sent": "送信済み",
+  "push_series_held": "保留",
+  "push_series_silenced": "静音",
+  "push_chart_detail": "保留には格付け保留・重複除去・ミュート通知を含み、静音は P2 の静かな通知レーンです。",
+  "todo_chart_title": "ToDo の状況",
+  "todo_status_needs_you": "あなたの対応が必要",
+  "todo_status_in_progress": "進行中",
+  "todo_status_pending_review": "レビュー待ち",
+  "todo_status_waiting": "待機中",
+  "todo_status_can_wait": "後で対応",
+  "todo_status_todo": "未着手",
+  "todo_status_someday": "いつか",
+  "todo_chart_detail": "完了 {done} · キャンセル {cancelled}"
 }

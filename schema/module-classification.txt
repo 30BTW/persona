@@ -525,6 +525,7 @@ web web/src/views/link core
 web web/src/views/machines core
 web web/src/views/messages core
 web web/src/views/overview core
+web web/src/views/overview/charts core
 web web/src/views/palette core
 web web/src/views/session core
 web web/src/views/session/files core

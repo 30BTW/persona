@@ -51,5 +51,20 @@
   "kb_total_other": "共 {count} 条",
   "kb_indexed": "{time}整理过",
   "hub_started": "hub {ago}启动",
-  "hub_errors_other": "{hours} 小时内 {count} 个错误"
+  "hub_errors_other": "{hours} 小时内 {count} 个错误",
+  "chart_unit_tokens": "Token",
+  "push_chart_title": "推送分级 · 近 7 天",
+  "push_series_sent": "已送达",
+  "push_series_held": "已拦截",
+  "push_series_silenced": "已静默",
+  "push_chart_detail": "拦截含分级暂存、去重与免打扰推送；静默为 P2 安静通道。",
+  "todo_chart_title": "待办状态",
+  "todo_status_needs_you": "等你处理",
+  "todo_status_in_progress": "进行中",
+  "todo_status_pending_review": "待审核",
+  "todo_status_waiting": "等待中",
+  "todo_status_can_wait": "可以晚点",
+  "todo_status_todo": "待处理",
+  "todo_status_someday": "将来再说",
+  "todo_chart_detail": "已完成 {done} · 已取消 {cancelled}"
 }
