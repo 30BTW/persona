@@ -126,13 +126,13 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
     await flush();
 
     const title = host.querySelector<HTMLButtonElement>(`${row} [data-needs-title]`)!;
-    const open = host.querySelector<HTMLButtonElement>(`${row} [data-needs-open-entry]`)!;
     expect(title.textContent).toBe("后台督办");
-    for (const button of [title, open]) {
-      history.replaceState(null, "", "/persona/main");
-      act(() => button.click());
-      expect(location.pathname).toBe("/persona/bg-sup");
-    }
+    // one way there, not two (#23351): an opened Agent row opens from its title, and has no Open link of its own at
+    // its end the way a task row does
+    expect(host.querySelectorAll(`${row} [data-needs-open-entry]`)).toHaveLength(0);
+    history.replaceState(null, "", "/persona/main");
+    act(() => title.click());
+    expect(location.pathname).toBe("/persona/bg-sup");
 
     const card = host.querySelector<HTMLElement>(`${row} [data-card="${approval.id}"]`)!;
     expect(card.textContent).toContain("ATS");
