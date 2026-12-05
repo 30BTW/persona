@@ -25,7 +25,14 @@ func maskBooleanLocalCalls(source []byte, siblings ...[]byte) []byte {
 	}
 	files := []*ast.File{file}
 	for i, sibling := range siblings {
-		if other, err := parser.ParseFile(set, fmt.Sprintf("sibling%d.go", i), sibling, 0); err == nil {
+		if other, err := parser.ParseFile(set, fmt.Sprintf("sibling%d.go", i), sibling, parser.SkipObjectResolution); err == nil {
+			// Only the siblings' declarations say what a call returns; their function bodies are not checked (a
+			// package like internal/node has hundreds of files, and checking them all took seconds per file).
+			for _, decl := range other.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok {
+					fn.Body = nil
+				}
+			}
 			files = append(files, other)
 		}
 	}

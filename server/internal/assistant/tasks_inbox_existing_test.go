@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -281,15 +282,17 @@ func TestExistingTaskInboxHandoffPersistsAfterSendCallerEnds(t *testing.T) {
 				writes := 0
 				st := &postSendInboxStore{DB: todoTestDB(t), beforeLink: func(ctx context.Context) {
 					writes++
-					if ending != "deadline" {
-						cancel()
-					}
+					cancel()        // the caller is cancelled, or its deadline passes
 					<-caller.Done() // the send succeeded; its caller stops waiting during the association write
 					if err := ctx.Err(); err != nil {
 						t.Errorf("the delivered handoff still uses the finished send context: %v", err)
 					}
-					if deadline, ok := ctx.Deadline(); !ok || !deadline.After(time.Now()) || time.Until(deadline) > time.Minute {
+					deadline, ok := ctx.Deadline()
+					if !ok || !deadline.After(time.Now()) || time.Until(deadline) > time.Minute {
 						t.Error("the association write needs its own bounded deadline", deadline, ok)
+					}
+					if passed, ok := caller.Deadline(); ok && !deadline.After(passed) {
+						t.Error("the association write inherited the caller's deadline, which has passed", deadline, passed)
 					}
 					if ctx.Value(contextKey{}) != "kept" {
 						t.Error("the association write lost the caller's context values")
@@ -311,7 +314,7 @@ func TestExistingTaskInboxHandoffPersistsAfterSendCallerEnds(t *testing.T) {
 				if ending != "deadline" {
 					caller, cancel = context.WithCancel(ctx)
 				} else {
-					caller, cancel = context.WithTimeout(ctx, 2*time.Second)
+					caller, cancel = deadlineWhenTold(ctx, 2*time.Second)
 				}
 				defer cancel()
 				args := existingInboxArgs("agent_send", todo, it.ID)
@@ -346,5 +349,31 @@ func TestExistingTaskInboxHandoffPersistsAfterSendCallerEnds(t *testing.T) {
 				assertExistingInboxLink(t, next, it.ID, todo)
 			})
 		}
+	}
+}
+
+// toldDeadline is a context with a deadline that passes when the test says so (its expire), not on the clock: a test of
+// what happens once a caller's deadline passed need not wait one out. Err is context.DeadlineExceeded after expire.
+type toldDeadline struct {
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+	once     sync.Once
+}
+
+// deadlineWhenTold is parent with a deadline in after, and the function that makes it pass now.
+func deadlineWhenTold(parent context.Context, after time.Duration) (context.Context, context.CancelFunc) {
+	c := &toldDeadline{Context: parent, deadline: time.Now().Add(after), done: make(chan struct{})}
+	return c, func() { c.once.Do(func() { close(c.done) }) }
+}
+
+func (c *toldDeadline) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c *toldDeadline) Done() <-chan struct{}       { return c.done }
+func (c *toldDeadline) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
 	}
 }

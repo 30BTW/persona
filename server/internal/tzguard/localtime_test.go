@@ -78,6 +78,9 @@ func TestAllowedStillNeeded(t *testing.T) {
 			}
 			found, err := machineZoneLines(p)
 			hits += len(found)
+			if err == nil && hits > 0 {
+				return filepath.SkipAll // one hit keeps the entry: internal/node/ alone is thousands of files
+			}
 			return err
 		})
 		switch {
