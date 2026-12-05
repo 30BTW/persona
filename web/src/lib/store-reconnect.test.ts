@@ -419,9 +419,10 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     for (let i = 0; i < 20; i++) await Promise.resolve();
   };
   const session = (machine_id: string, session_id: string, state: string) => ({ machine_id, session_id, state, title: session_id });
-  const todoValidators = () => fetcher.mock.calls
-    .filter(([url]) => new URL(String(url), "http://hub").pathname === "/api/v1/todos")
+  const validators = (path: string) => fetcher.mock.calls
+    .filter(([url]) => new URL(String(url), "http://hub").pathname === `/api/v1${path}`)
     .map(([, init]) => new Headers(init?.headers).get("If-None-Match"));
+  const todoValidators = () => validators("/todos");
 
   it("lets a fast hello supply the only initial sidebar reads", async () => {
     online();
@@ -453,6 +454,7 @@ describe("a slow refresh() does not put back an older snapshot", () => {
 
   it("serializes the first hello reads behind their respective cold sidebar reads", async () => {
     const etag = 'W/"t1-initial"';
+    const assistantETag = 'W/"a1-initial"';
     const turns = holdFetch(["/assistant", "/todos"]);
     connect();
     last().open();
@@ -475,13 +477,16 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     expect(getState().todos).toBe(list);
     expect(getState().todosError).toBeNull();
 
-    turns["/assistant"][0]({ main: "initial" });
+    turns["/assistant"][0]({ manager: "assistant", main: "initial" }, { headers: { ETag: assistantETag } });
     await settle();
     expect(turns["/assistant"]).toHaveLength(2);
     expect(getState().loaded).toBe(false);
-    turns["/assistant"][1]({ main: "current" });
+    expect(validators("/assistant")).toEqual([null, assistantETag]);
+    const initial = getState().assistant;
+    expect(initial?.main).toBe("initial");
+    turns["/assistant"][1](null, { status: 304 });
     await settle();
-    expect(getState().assistant?.main).toBe("current");
+    expect(getState().assistant).toEqual(initial);
     expect(getState().loaded).toBe(true);
     expect(todoValidators()).toEqual([null, etag]);
     expect(turns["/assistant"]).toHaveLength(2);
