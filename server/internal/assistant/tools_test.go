@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 import (
@@ -19,18 +21,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// shortAgentStartTimeout makes the start wait and adoption pause expire in milliseconds, not the production bounds.
-func shortAgentStartTimeout(t *testing.T) { agentStartTimeoutOf(t, 30*time.Millisecond) }
-
-// agentStartTimeoutOf sets the start wait for one test. A test whose start records its task in Postgres takes a
-// longer one: the task record shares the wait, and on a busy machine 30 ms runs out before the slow start does.
-func agentStartTimeoutOf(t *testing.T, d time.Duration) {
-	t.Helper()
-	oldTimeout, oldRetry := agentStartTimeout, agentStartAdoptRetry
-	agentStartTimeout, agentStartAdoptRetry = d, 5*time.Millisecond
-	t.Cleanup(func() { agentStartTimeout, agentStartAdoptRetry = oldTimeout, oldRetry })
-}
 
 // The node built the session and launched the agent but its answer never came back: not a failure, and the model
 // must not start a second copy. The start itself is attempted exactly once.

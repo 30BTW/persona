@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -165,21 +167,6 @@ func TestModelProfilePutMergesOldShapeTiers(t *testing.T) {
 	if r := request(s, http.MethodPut, "/api/v1/model-profiles/custom", body); r.Code != http.StatusBadRequest {
 		t.Fatalf("seven candidates: %d %s", r.Code, r.Body.String())
 	}
-}
-
-func jsonInt(n int64) string {
-	raw, _ := json.Marshal(n)
-	return string(raw)
-}
-
-// pickerService is an assistant on machine server, which lists claude and fast, with one profile in use.
-func pickerService(t *testing.T, tiers map[string]ModelTier) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.launcherList = []proto.Launcher{{Name: "claude"}, {Name: "fast", Model: "m-fast"}}
-	s := newTestService(t, f)
-	putTierProfiles(t, s, "economy", tiers, nil)
-	return s, f
 }
 
 // One candidate starts exactly as a tier did before candidates: the same launcher, model, effort, speed and permission
@@ -638,45 +625,6 @@ func TestModelProfilePutHiddenAliasGivesWay(t *testing.T) {
 	if !r.IsError || len(s.pendingQuestions()) != 0 {
 		t.Fatalf("tier edit setting alias dev on core: %+v", r)
 	}
-}
-
-// putTierProfiles stores two profiles (economy in use, unless active says otherwise) as a hub that has used them has.
-func putTierProfiles(t *testing.T, s *Service, active string, economy, performance map[string]ModelTier) {
-	t.Helper()
-	ctx := context.Background()
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{
-		{ID: "economy", Name: "Economy", Tiers: economy},
-		{ID: "performance", Name: "Performance", Tiers: performance},
-	}}
-	if err := s.store().PutSetting(ctx, modelProfilesKey, ps); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.store().PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: active}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func storedTiers(t *testing.T, s *Service) (modelProfiles, modelProfileState) {
-	t.Helper()
-	ps, _, err := s.readModelProfiles(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err := s.readModelProfileState(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ps, st
-}
-
-func tierOf(ps modelProfiles, profile, tier string) (ModelTier, bool) {
-	for _, p := range ps.Profiles {
-		if p.ID == profile {
-			t, ok := p.Tiers[tier]
-			return t, ok
-		}
-	}
-	return ModelTier{}, false
 }
 
 // agent_start resolves its tier before the card, which says what the agent runs on (Model Settings' Agents laid over a

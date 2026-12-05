@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 import (
@@ -5,44 +7,12 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
-
-// mergeRequestProvider is Acme Code with merge requests under /merge_requests/N, whose describe says state (""
-// none) or fails with describeErr.
-type mergeRequestProvider struct {
-	*acmeProvider
-	mu          sync.Mutex
-	state       string
-	describeErr error
-}
-
-func (f *mergeRequestProvider) RepositoryLink(_ context.Context, repo repository.Identity, in repository.LinkInput) (repository.TaskLink, error) {
-	f.call("link")
-	rest := strings.Split(strings.TrimPrefix(in.URL, repo.CanonicalURL+"/"), "/")
-	if len(rest) != 2 || rest[0] != "merge_requests" && rest[0] != "issues" {
-		return repository.TaskLink{}, &repository.ProviderError{Code: "not_found", Provider: "Acme Code"}
-	}
-	kind := map[string]string{"merge_requests": "pull_request", "issues": "issue"}[rest[0]]
-	return repository.CheckLinkAnswer(repo, in, repository.LinkAnswer{Kind: kind, Number: rest[1], CanonicalURL: in.URL})
-}
-
-func (f *mergeRequestProvider) RepositoryDescribe(_ context.Context, _, canonicalURL string) (repository.Description, error) {
-	f.call("describe")
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.describeErr != nil {
-		return repository.Description{}, f.describeErr
-	}
-	return repository.CheckDescribeAnswer("Review", f.state), nil
-}
-
-const acmeMR = "https://code.acme.test/team/app/merge_requests/3"
 
 // codeHostReviewService is a supervised task with done_needs_delivery on whose delivery is pr; the Acme Code
 // provider is installed when p is not nil.
@@ -147,26 +117,6 @@ func TestCodeHostRouting(t *testing.T) {
 			t.Errorf("%s: %q, want %q", url, name, want)
 		}
 	}
-}
-
-// prStatusProvider is mergeRequestProvider declaring pr_status: repo.pr_status says prState, repo.describe the state.
-type prStatusProvider struct {
-	*mergeRequestProvider
-	prState string
-}
-
-func (f *prStatusProvider) RepositoryProviderForHost(host string) (repository.ProviderInfo, bool) {
-	info, ok := f.mergeRequestProvider.RepositoryProviderForHost(host)
-	info.Capabilities = []string{"pr_status"}
-	return info, ok
-}
-
-func (f *prStatusProvider) RepositoryPRStatus(_ context.Context, provider, canonicalURL string) (repository.ReviewStatus, error) {
-	f.call("pr_status")
-	if provider != acmeProviderID || canonicalURL != acmeMR {
-		return repository.ReviewStatus{}, &repository.ProviderError{Code: "not_found", Provider: "Acme Code"}
-	}
-	return repository.ReviewStatus{State: f.prState}, nil
 }
 
 // #11584: a provider declaring pr_status is read with repo.pr_status, not repo.describe.

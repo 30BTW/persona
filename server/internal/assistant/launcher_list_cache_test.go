@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_launcher
+
 package assistant
 
 import (
@@ -17,18 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func countLauncherListRPCs(f *fakeHub, machine string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	n := 0
-	for _, call := range f.calls {
-		if call.Method == DeviceLaunchersList && (machine == "" || call.Device == machine) {
-			n++
-		}
-	}
-	return n
-}
 
 func TestLauncherListCachePerMachineAndHostIsolation(t *testing.T) {
 	f := newFakeHub().withMachine()
@@ -77,21 +67,6 @@ func TestLauncherListCachePerMachineAndHostIsolation(t *testing.T) {
 	}
 	if got := countLauncherListRPCs(f, "m2"); got != 1 {
 		t.Fatalf("m2 RPCs = %d, want 1", got)
-	}
-}
-
-func launcherListTestClock(s *Service) func(time.Duration) {
-	var mu sync.Mutex
-	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
-	s.models.launcherLists.UseClock(func() time.Time {
-		mu.Lock()
-		defer mu.Unlock()
-		return now
-	})
-	return func(d time.Duration) {
-		mu.Lock()
-		defer mu.Unlock()
-		now = now.Add(d)
 	}
 }
 

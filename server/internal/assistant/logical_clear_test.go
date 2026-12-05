@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -621,4 +623,108 @@ func TestDirectionClearIdleAndBusyStates(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestDirectionClearFeedViewBoundary(t *testing.T) {
+	ctx := t.Context()
+	s, d, _ := clearTestFixture(t, proto.StatusIdle, true)
+	put := func(id string) string {
+		t.Helper()
+		at := time.Now().UTC()
+		data, err := json.Marshal(map[string]any{"fallback": id, "sections": []any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.CreateAssistantView(ctx, db.AssistantViewRow{ID: id, Conversation: "lead-chat", MachineID: "server", View: data, Version: 1, CreatedAt: at, UpdatedAt: at},
+			db.FeedRow{ID: id + "-feed", Conversation: "lead-chat", Kind: "view", Ref: id, At: at}); err != nil {
+			t.Fatal(err)
+		}
+		key := wire.AssistantBlockKey(id+"-item", 0)
+		if _, err := d.RegisterAssistantViewBlock(ctx, db.AssistantViewBlockRow{Conversation: "lead-chat", Key: key, MachineID: "server", ItemID: id + "-item", View: data, CreatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range []string{id, key} {
+			_, created, err := d.BeginAssistantViewAction(ctx, db.AssistantViewActionRow{Conversation: "lead-chat", Key: target, Action: "confirm", ClientMsgID: target + "-input", MessageID: target + "-reply", MachineID: "server", Text: "Confirm", At: at}, 1)
+			if err != nil || !created {
+				t.Fatalf("seed view action %s: %v (%v)", target, created, err)
+			}
+		}
+		return key
+	}
+	before := put("view-before-clear")
+	if status, out := clearTestPost(t, s, "lead-chat", ""); status != http.StatusOK {
+		t.Fatalf("clear HTTP %d: %v", status, out)
+	}
+	after := put("view-after-clear")
+	for _, c := range []struct{ path, want, absent, block, otherBlock string }{
+		{"", "view-after-clear", "view-before-clear", after, before},
+		{"?paginate=1&before_clear=1", "view-before-clear", "view-after-clear", before, after},
+	} {
+		status, body := conversationSwitchTestCall(t, s, http.MethodGet, "/api/v1/assistant/conversations/lead-chat/feed"+c.path, "", "")
+		var snapshot struct {
+			Views   map[string]json.RawMessage `json:"views"`
+			Actions map[string]json.RawMessage `json:"view_actions"`
+			Blocks  []string                   `json:"view_blocks"`
+		}
+		if err := json.Unmarshal(body, &snapshot); err != nil || status != http.StatusOK {
+			t.Fatalf("feed HTTP %d: %s (%v)", status, body, err)
+		}
+		if len(snapshot.Actions) != 2 || snapshot.Actions[c.want] == nil || snapshot.Actions[c.block] == nil {
+			t.Errorf("feed %q exposed actions from the wrong side of the boundary: %s", c.path, body)
+		}
+		if !strings.Contains(string(snapshot.Views[c.want]), c.want) || snapshot.Views[c.absent] != nil || len(snapshot.Blocks) != 1 || snapshot.Blocks[0] != c.block {
+			t.Errorf("feed %q did not honor the clear boundary: %s (unexpected block %s)", c.path, body, c.otherBlock)
+		}
+	}
+}
+
+func TestDirectionClearFirstContext(t *testing.T) {
+	ctx := t.Context()
+	s, _, _ := clearTestFixture(t, proto.StatusIdle, true)
+	todo, err := s.createTodo(ctx, "Latest direction work", "", "lead-chat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.createTodo(ctx, "Other direction work", "", "side-chat", ""); err != nil {
+		t.Fatal(err)
+	}
+	if status, out := clearTestPost(t, s, "lead-chat", ""); status != http.StatusOK {
+		t.Fatalf("clear HTTP %d: %v", status, out)
+	}
+	s.directions.mu.Lock()
+	if !s.directionsLocked(ctx) {
+		s.directions.mu.Unlock()
+		t.Fatal("direction settings unavailable")
+	}
+	s.directions.m["lead-chat"] = &direction{Notes: "Latest direction instruction"}
+	s.directions.mu.Unlock()
+	s.memoryEntries = &memEntrySource{entries: []proto.AssistantEntry{
+		{Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "Respect the current decision", At: time.Now(), Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}},
+		{Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "Other project decision", At: time.Now(), Scope: proto.AssistantEntryScope{Executor: "assistant", Project: []string{"other-project"}, Personal: true}},
+	}}
+	s.live.mu.Lock()
+	s.live.snap = &prompts.Snapshot{Tasks: []prompts.SnapshotTask{{Title: "Old cached direction work", Owner: prompts.SnapshotOwner{Origin: "lead-chat"}}}}
+	s.live.at = time.Now()
+	s.live.mu.Unlock()
+	answer, ok, err := s.NodeAnswer(ctx, "server", "assistant.context", json.RawMessage(`{"session_id":"empty-chat","recovery_id":"previous-context"}`))
+	if err != nil || !ok {
+		t.Fatalf("first context: %+v %t %v", answer, ok, err)
+	}
+	out := answer.(ContextResult)
+	for _, want := range []string{"Latest direction work", "Latest direction instruction", "Respect the current decision"} {
+		if !strings.Contains(out.Text, want) {
+			t.Fatalf("first context omitted %q: %+v", want, out)
+		}
+	}
+	for _, absent := range []string{"Old cached direction work", "Other direction work", "Other project decision"} {
+		if strings.Contains(out.Text, absent) {
+			t.Fatalf("first context included %q: %+v", absent, out)
+		}
+	}
+	if out.Recovery != "" {
+		t.Fatalf("first context included compaction recovery: %+v", out)
+	}
+	if stored, found := s.todoNow(todo.ID); !found || stored.Origin != "lead-chat" {
+		t.Fatalf("clear moved direction work: %+v", stored)
+	}
 }

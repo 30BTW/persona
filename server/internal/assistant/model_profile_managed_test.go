@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -8,89 +10,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func managedProfileService(t *testing.T) (*Service, *fakeHub, *downStore) {
-	t.Helper()
-	s, f, st := modelService(t)
-	profileToolsDevices(s)
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "live-main", SmallModel: "live-small", Effort: "low"}})
-	return s, f, st
-}
-
-func managedBusinessSnapshot(t *testing.T, s *Service, st *downStore) map[string]string {
-	t.Helper()
-	values, _ := profileStoreSnapshot(st.memStore)
-	keys := []string{modelProfilesKey, modelProfileStateKey, launchersManagedKey, settingsKey}
-	for _, id := range modelCategoryIDs {
-		keys = append(keys, modelRecordKey(id))
-	}
-	out := map[string]string{}
-	for _, key := range keys {
-		out[key] = string(values[key])
-	}
-	return out
-}
-
-func runManagedProfileTool(t *testing.T, s *Service, name string, args any, allow bool, check func(proto.Interaction), beforeAnswer func()) proto.ToolResult {
-	t.Helper()
-	done := make(chan proto.ToolResult, 1)
-	go func() {
-		done <- s.Tool(context.Background(), ToolCall{Name: name, Arguments: json.RawMessage(managedJSON(t, args)), MachineID: "server", SessionID: "main"})
-	}()
-	card, ok := awaitCard(s)
-	if !ok {
-		t.Fatal("no approval card")
-	}
-	if check != nil {
-		check(card)
-	}
-	if beforeAnswer != nil {
-		beforeAnswer()
-	}
-	raw, _ := json.Marshal(proto.Resolution{Allow: &allow})
-	if _, err := s.Action(context.Background(), Action{Op: "answer", InteractionID: card.ID, Answer: raw}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case result := <-done:
-		return result
-	case <-time.After(5 * time.Second):
-		t.Fatal("approved model-profile tool did not finish")
-		return proto.ToolResult{}
-	}
-}
-
-func managedJSON(t *testing.T, value any) string {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(raw)
-}
-
-func managedToolText(t *testing.T, result proto.ToolResult) string {
-	t.Helper()
-	if result.IsError || len(result.Content) != 1 {
-		t.Fatalf("tool result: %+v", result)
-	}
-	return result.Content[0].Text
-}
-
-func managedProfile(t *testing.T, s *Service, id string) ModelProfileView {
-	t.Helper()
-	view := profilesOf(t, s)
-	i := slices.IndexFunc(view.Profiles, func(p ModelProfileView) bool { return p.ID == id })
-	if i < 0 {
-		t.Fatalf("profile %s missing from %+v", id, view.Profiles)
-	}
-	return view.Profiles[i]
-}
 
 func TestManagedProfileBindingsSaveReadbackAndExplicitApply(t *testing.T) {
 	s, _, st := managedProfileService(t)

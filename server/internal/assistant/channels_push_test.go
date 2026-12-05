@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
@@ -10,55 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/channel"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// channelPushService has two connected extension channels and one completed main-chat or scheduled-task turn.
-func channelPushService(t *testing.T, main bool) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.ownModels = true // These tests use no model or HTTP transport.
-	f.hello.Locale = "en"
-	f.settings = &Settings{MachineID: "server", Main: "s1"}
-	if !main {
-		f.settings.Main = "main"
-	}
-	f.setSessions("server", proto.Session{SessionID: "s1", Assistant: true})
-	f.setItems(proto.Item{ID: "q1", Role: "user", Kind: proto.KindText, Text: "Check status"},
-		proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "The full answer"})
-	f.answerApp(AppChannels, ChannelsList, func(json.RawMessage) (any, error) {
-		var views []channel.View
-		for _, id := range []string{"examplechat", "otherchat"} {
-			views = append(views, channel.View{ID: id, Name: id, Source: channel.SourcePlugin, Kind: channel.KindIM,
-				Installed: true, Enabled: true, State: channel.StateConnected, Capabilities: channel.Capabilities{Push: true}})
-		}
-		return map[string]any{"channels": views}, nil
-	})
-	f.answerApp(AppChannels, ChannelsSend, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) { return FeishuStatus{}, nil })
-	s := newTestService(t, f)
-	s.chans.mu.Lock()
-	s.loadChannelsLocked(context.Background())
-	for _, id := range []string{"examplechat", "otherchat"} {
-		s.channelPrefLocked(id).Features = map[string]bool{channel.FeaturePushes: true, channel.FeatureSync: true}
-	}
-	s.chans.mu.Unlock()
-	if !main {
-		setTasks(s, Task{ID: "task1", Title: "Status report", RunMachineID: "server", RunSessionID: "s1"})
-	}
-	return s, f
-}
-
-func enableChannelPushFeishu(f *fakeHub) {
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Pushes: true, Sync: true}}, nil
-	})
-	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return map[string]any{"message_id": "om_push"}, nil
-	})
-}
 
 func TestExtensionPushSkipsItsTurnEndMirror(t *testing.T) {
 	for _, main := range []bool{true, false} {

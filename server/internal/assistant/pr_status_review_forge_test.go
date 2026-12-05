@@ -1,16 +1,15 @@
+//go:build !assistant_shard || assistant_repo_pr
+
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -235,99 +234,6 @@ func TestPRReviewWakeForgeEvidence(t *testing.T) {
 			}
 		})
 	}
-}
-
-const (
-	feedbackTestPullPath     = "/repos/example/app/pulls/12"
-	feedbackTestCommentsPath = "/repos/example/app/issues/12/comments"
-)
-
-type feedbackTestForge struct {
-	mu            sync.Mutex
-	state         string
-	head          string
-	headAfterList string
-	draft         bool
-	reviews       []githubPRReview
-	inline        map[int64][]githubPRInlineComment
-	comments      []map[string]any
-	requests      map[string]int
-	failRequest   string
-}
-
-func newFeedbackTestForge(t *testing.T) (*feedbackTestForge, githubForge) {
-	t.Helper()
-	f := &feedbackTestForge{head: "head-one", requests: make(map[string]int)}
-	server := httptest.NewServer(f)
-	t.Cleanup(server.Close)
-	return f, githubForge{base: server.URL, client: server.Client()}
-}
-
-func (f *feedbackTestForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.requests[r.URL.RequestURI()]++
-	if r.URL.RequestURI() == f.failRequest {
-		http.Error(w, "temporary forge failure", http.StatusServiceUnavailable)
-		return
-	}
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	var body any
-	switch path := r.URL.Path; {
-	case path == feedbackTestPullPath:
-		state := cmp.Or(f.state, "open")
-		body = map[string]any{
-			"state": state, "merged": state == "merged", "draft": f.draft,
-			"head": map[string]string{"sha": f.head}, "user": map[string]string{"login": "pr-author"},
-		}
-	case path == feedbackTestPullPath+"/reviews":
-		body = feedbackTestPage(f.reviews, page)
-		if f.headAfterList != "" {
-			f.head, f.headAfterList = f.headAfterList, ""
-		}
-	case strings.HasPrefix(path, feedbackTestPullPath+"/reviews/") && strings.HasSuffix(path, "/comments"):
-		id, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(path, feedbackTestPullPath+"/reviews/"), "/comments"), 10, 64)
-		body = feedbackTestPage(f.inline[id], page)
-	case path == feedbackTestCommentsPath:
-		body = feedbackTestPage(f.comments, page)
-	case strings.HasSuffix(path, "/status"):
-		body = map[string]int{"total_count": 0}
-	case strings.HasSuffix(path, "/check-runs"):
-		body = map[string]int{"total_count": 0}
-	case path == "/user":
-		body = map[string]string{"login": "hub-poster"}
-	default:
-		http.NotFound(w, r)
-		return
-	}
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-func feedbackTestPage[T any](rows []T, page int) []T {
-	start := min((max(page, 1)-1)*100, len(rows))
-	return append([]T{}, rows[start:min(start+100, len(rows))]...)
-}
-
-func feedbackTestReview(id int64, at time.Time, body string) githubPRReview {
-	r := githubPRReview{
-		githubPRFeedbackPost: githubPRFeedbackPost{ID: id, Body: body, AuthorAssociation: "COLLABORATOR"},
-		State:                "COMMENTED", SubmittedAt: at, CommitID: "head-one",
-	}
-	r.User.Login, r.User.Type = "reviewer", "User"
-	return r
-}
-
-func feedbackTestComment(id int64, at time.Time, body string) map[string]any {
-	return map[string]any{
-		"id": id, "created_at": at, "updated_at": at, "body": body,
-		"author_association": "COLLABORATOR", "user": map[string]string{"login": "reviewer", "type": "User"},
-	}
-}
-
-func (f *feedbackTestForge) calls(uri string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.requests[uri]
 }
 
 func TestPRFeedbackIssueCommentPaginationAndUpgradeBaseline(t *testing.T) {

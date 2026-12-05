@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_cards_views
+
 package assistant
 
 import (
@@ -96,12 +98,6 @@ func isNotifyDoneExpr(expr ast.Expr) bool {
 		}
 	}
 	return false
-}
-
-func todayLedgerTally(t *testing.T, s *Service) cardTally {
-	t.Helper()
-	ctx := context.Background()
-	return tallyCards(s.cardsOn(ctx, time.Now().In(s.location(ctx)).Format(time.DateOnly)))
 }
 
 // TestUntaggedFixesSideHandoverAndHealthTell proves the two previously untagged push sites

@@ -1,10 +1,11 @@
+//go:build !assistant_shard || assistant_approvals_asks
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -12,45 +13,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-func requestTestPiece(t *testing.T, service *Service, root Todo, title string, after ...string) Todo {
-	t.Helper()
-	pieceTool(t, service, "conv1", "todo_create", map[string]any{"title": title, "part_of": root.ID, "after": after})
-	return mustTodo(t, service, title)
-}
-
-func requestTestPlan(t *testing.T, service *Service, pieces ...Todo) *TaskPlan {
-	t.Helper()
-	var tasks []PlanTask
-	for _, piece := range pieces {
-		task := readonlyTestTask("")
-		task.Machine, task.Title, task.ReuseTodo = "server", piece.Title, piece.ID
-		tasks = append(tasks, task)
-	}
-	ctx := context.Background()
-	output, err := service.toolTaskPlan(ctx, "conv1", readonlyTaskArgs(t, tasks...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id := regexp.MustCompile(`plan_[0-9a-f]+`).FindString(output); id != "" {
-		plan, err := service.loadPlan(ctx, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return plan
-	}
-	return readonlyFeedPlan(t, service, "conv1")
-}
-
-func requestTestSetup(t *testing.T, env *todoEnv) Todo {
-	t.Helper()
-	env.f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}}
-	setSettings(t, env.s, func(settings *Settings) { settings.Main = "conv1" })
-	return env.create("Search")
-}
 
 func requestTestApprove(t *testing.T, env *todoEnv, plan *TaskPlan) *TaskPlan {
 	t.Helper()

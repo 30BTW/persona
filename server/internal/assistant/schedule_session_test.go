@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -20,17 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
-
-// run is what runDue does for one due task: read it as it is now, then run it.
-func runNow(t *testing.T, h *Service, id string) (proto.Session, error) {
-	t.Helper()
-	task, ok := taskByID(h, id)
-	if !ok {
-		t.Fatalf("no task %s", id)
-	}
-	now := time.Date(2026, 11, 2, 1, 0, 0, 0, time.UTC)
-	return h.runTask(task, now, now, false, false)
-}
 
 // The user's ask (2026-11-01): "run the same scheduled task in the same session". The first run starts the task's own
 // conversation; later runs go into it, told the earlier runs are above instead of being given the background again.

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_approvals_asks
+
 package assistant
 
 import (
@@ -16,32 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// Use existing send/watch entry points and JSON, not new production symbols:
-// restoring the base implementation still compiles and fails these assertions.
-type outwardReceipt struct {
-	Reply struct {
-		ID     string
-		Topic  string
-		URL    string
-		Text   string
-		TodoID string `json:"todo_id"`
-	}
-	Promise     bool
-	PreparedAt  time.Time `json:"prepared_at"`
-	SentAt      time.Time `json:"sent_at"`
-	DueAt       time.Time `json:"due_at"`
-	FulfilledAt time.Time `json:"fulfilled_at"`
-}
-
-func outwardReceipts(t *testing.T, st Store) []outwardReceipt {
-	t.Helper()
-	var out []outwardReceipt
-	if _, err := st.Setting(context.Background(), "assistant.outbound_commitments", &out); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
 
 func outwardBot(t *testing.T, st Store) (*Service, *fakeHub, *channel.Run, *atomic.Int32) {
 	t.Helper()

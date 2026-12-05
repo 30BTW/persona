@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -102,14 +104,6 @@ func completeAs(s *Service, ext, params string) (assistantwire.ModelCompleteResu
 	b, _ := json.Marshal(out)
 	_ = json.Unmarshal(b, &res)
 	return res, nil
-}
-
-func rpcCode(err error) string {
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		return re.Code
-	}
-	return ""
 }
 
 func TestExtensionPurposeFollowsTheKnowledgeBaseUntilPicked(t *testing.T) {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -8,7 +10,6 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -18,39 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// usageStore keeps the counted calls in memory, added up by purpose as db.DB does.
-type usageStore struct {
-	*downStore
-	mu    sync.Mutex
-	calls []db.ModelCall
-}
-
-func (u *usageStore) AddModelCall(_ context.Context, _ time.Time, c db.ModelCall) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.calls = append(u.calls, c)
-	return nil
-}
-
-func (u *usageStore) ModelUsageByPurpose(context.Context, time.Time, int) (map[string]db.ModelUsage, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	out := map[string]db.ModelUsage{}
-	for _, c := range u.calls {
-		v := out[c.Purpose]
-		v.Calls++
-		if c.Failed {
-			v.Failures++
-		}
-		v.InputTokens += c.InputTokens
-		v.OutputTokens += c.OutputTokens
-		v.CacheReadInputTokens += c.CacheReadInputTokens
-		v.CacheCreationInputTokens += c.CacheCreationInputTokens
-		out[c.Purpose] = v
-	}
-	return out, nil
-}
 
 // Each finished purpose call is counted, and the list gives a category its own calls and those of its unlisted uses.
 func TestModelUsageCountedAndListedByPurpose(t *testing.T) {

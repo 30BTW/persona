@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -11,22 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type probeRoundTrip func(*http.Request) (*http.Response, error)
-
-func (f probeRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// Intercept every request, including those with the official hostname: no test contacts DeepSeek.
-func interceptProbe(t *testing.T, f probeRoundTrip) {
-	t.Helper()
-	old := http.DefaultTransport
-	http.DefaultTransport = f
-	t.Cleanup(func() { http.DefaultTransport = old })
-}
-
-func probeResponse(r *http.Request, status int, body string) *http.Response {
-	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}
-}
 
 // The official Messages base is not the model-list base. The provider's name does not select this exception.
 func TestProviderDeepSeekDiscoveryEndpoint(t *testing.T) {

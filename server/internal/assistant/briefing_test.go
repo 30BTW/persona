@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -9,96 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
-	"github.com/nwverse/persona/server/internal/prompts"
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-const (
-	briefDayRunes   = 4000
-	briefDayReasons = 6
-	briefDayRanges  = 5
-	briefDayParts   = 5
-	briefDaySummary = 300
-	briefDayTitle   = 60
-	briefDayWhat    = 100
-)
-
-const feedBrief = modapi.FeedKindBrief
-
-type (
-	briefProgress       = modapi.BriefTaskProgress
-	briefBody           = modapi.BriefBody
-	briefBodyRow        = modapi.BriefBodyRow
-	briefBodyPRFollowup = modapi.BriefPRFollowup
-)
-
-func (s *Service) briefFactsAt(ctx context.Context, now time.Time, self string) *briefFacts {
-	r, ok := s.briefingRunner()
-	if !ok {
-		return nil
-	}
-	return r.FactsAt(ctx, now, self)
-}
-
-func (s *Service) briefModelText(f *briefFacts) string {
-	r, ok := s.briefingRunner()
-	if !ok {
-		return ""
-	}
-	return r.ModelText(f)
-}
-
-func (s *Service) briefBodyOf(f *briefFacts, title string) briefBody {
-	r, ok := s.briefingRunner()
-	if !ok {
-		return briefBody{}
-	}
-	return r.Body(f, title)
-}
-
-func (s *Service) briefSetSessionRun(session string, run *briefRun) {
-	if r, ok := s.briefingRunner(); ok {
-		r.SetSessionRun(session, run)
-	}
-}
-
-func (s *Service) briefSetTaskRun(taskID string, run *briefRun) {
-	if r, ok := s.briefingRunner(); ok {
-		r.SetTaskRun(taskID, run)
-	}
-}
-
-func (s *Service) briefTaskRunCount() int {
-	r, ok := s.briefingRunner()
-	if !ok {
-		return 0
-	}
-	return r.TaskRunCount()
-}
-
-func briefRunnerForTest(t *testing.T) modapi.ScheduleFactsRunner {
-	t.Helper()
-	needsBriefingModule(t)
-	k := kernel.NewWithPorts(kernel.Builtin(), nil, modapi.Ports{Prompts: briefPromptPort{}}, t.Logf)
-	f, ok := k.ScheduleFacts()
-	if !ok || f.Runner == nil {
-		t.Fatal("briefing module runner not registered")
-	}
-	return f.Runner
-}
-
-func briefFollowing(t *testing.T, items []InboxItem, now time.Time, loc *time.Location) (waiting, due []prompts.BriefFollow) {
-	t.Helper()
-	return briefRunnerForTest(t).Following(toBriefInboxSignals(items), now, loc)
-}
-
-func briefDayBound(t *testing.T, d *prompts.BriefDay) {
-	t.Helper()
-	briefRunnerForTest(t).BoundDay(d)
-}
 
 func briefFallbackID(run ScheduleRun) string {
 	sum := sha256.Sum256([]byte(run.RefID + "\x00" + run.Due.UTC().Format(time.RFC3339Nano)))
@@ -107,35 +22,6 @@ func briefFallbackID(run ScheduleRun) string {
 
 // The fixed part of the morning and evening routines (briefing.go): the facts are worked out once when the run starts,
 // from the same data as the standing board and the "Today" card. All ids are placeholders; the clock is fake.
-
-// briefEnv is a bot and an assistant as the board's tests have them, with helpers for what the briefing lists.
-type briefEnv struct{ *boardEnv }
-
-func newBriefEnv(t *testing.T) *briefEnv {
-	t.Helper()
-	needsBriefingModule(t)
-	e := &briefEnv{newBoardEnv(t)}
-	e.s.accept.loaded, e.s.accept.asks = true, map[string]*acceptAsk{}
-	return e
-}
-
-// verify is a task waiting for the owner to verify it, asked age ago.
-func (e *briefEnv) verify(id, title string, age time.Duration) {
-	e.s.todos.todos[id] = &Todo{ID: id, Title: title, Origin: "conv1"}
-	e.s.accept.asks[id] = &acceptAsk{MessageID: "om_" + id, Messages: []string{"om_" + id}, AskedAt: e.clk.Now().Add(-age),
-		MachineID: "box", SessionID: "ag1", Changed: title + " changed", Link: testWeb + "/todos?id=" + id}
-}
-
-// closed is a task closed age ago (startError: it never started).
-func (e *briefEnv) closed(id, title string, age time.Duration, startError string) {
-	at := e.clk.Now().Add(-age)
-	e.s.todos.todos[id] = &Todo{ID: id, Title: title, Origin: "conv1", DoneAt: &at, StartError: startError}
-}
-
-// nudge marks the bot as having nudged under the card of ix.
-func (e *briefEnv) nudge(ix proto.Interaction) {
-	keepChatCard(e.s, ix.ID, &botCard{MessageID: "om_" + ix.ID, Ix: ix, At: ix.CreatedAt, NudgedAt: e.clk.Now()})
-}
 
 // The two sections of what waits are the standing board's rows, in the board's order: the cards that hold an Agent up
 // first, the tasks to verify after them; a card the bot nudged under is marked as on the board.

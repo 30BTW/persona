@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -7,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -38,13 +39,6 @@ func (st *scheduleWriteStore) PutSetting(ctx context.Context, key string, value 
 	return st.Store.PutSetting(ctx, key, value)
 }
 
-func scheduleState(s *Service) ([]Task, []ScheduleRun) {
-	sc := s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	return append([]Task{}, sc.tasks...), append([]ScheduleRun{}, sc.runs...)
-}
-
 func scheduleStorageFixture(t *testing.T) (*Service, *fakeHub, *scheduleWriteStore) {
 	t.Helper()
 	return scheduleStorageOn(t, &memStore{})
@@ -72,12 +66,6 @@ func scheduleStorageOn(t *testing.T, store Store) (*Service, *fakeHub, *schedule
 	s := newServiceOn(t, f, st)
 	s.loadSchedule(t.Context())
 	return s, f, st
-}
-
-func scheduleRequest(s *Service, method, path, body string) *httptest.ResponseRecorder {
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, httptest.NewRequest(method, "/api/v1/assistant/"+path, strings.NewReader(body)))
-	return w
 }
 
 func assertScheduleStored(t *testing.T, s *Service, st Store) {

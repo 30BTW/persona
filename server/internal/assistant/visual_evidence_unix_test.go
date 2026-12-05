@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix && (!assistant_shard || assistant_repo_pr)
 
 package assistant
 

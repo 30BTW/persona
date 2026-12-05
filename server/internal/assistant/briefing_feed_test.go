@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -16,21 +18,6 @@ import (
 
 // The `brief` item of a routine's conversation (modules/briefing/feed.go): the apps' copy of the card, written whether or not the
 // Lark bot is on.
-
-func (e *briefRunEnv) briefItems() []FeedItem {
-	e.t.Helper()
-	items, _, err := e.s.feed(context.Background(), e.sess.SessionID, time.Time{})
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	var out []FeedItem
-	for _, it := range items {
-		if it.Kind == feedBrief {
-			out = append(out, it)
-		}
-	}
-	return out
-}
 
 // With the Lark bot's switches off the routine still writes its facts into its conversation: the same rows as the card has,
 // no Lark card sent. (The task to verify is planted with a card; a card-less ask is in acceptance_cardless_test.go.)

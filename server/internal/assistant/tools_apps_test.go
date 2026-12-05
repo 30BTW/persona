@@ -1,9 +1,10 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,20 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// runTool runs one of the assistant's tools for conversation self on machine mac: its text, or the error it said.
-func runTool(s *Service, self, name string, args any) (string, error) {
-	raw, _ := json.Marshal(args)
-	r := s.Tool(context.Background(), ToolCall{Name: name, Arguments: raw, MachineID: "mac", SessionID: self})
-	var b strings.Builder
-	for _, c := range r.Content {
-		b.WriteString(c.Text)
-	}
-	if r.IsError {
-		return "", errors.New(b.String())
-	}
-	return b.String(), nil
-}
 
 // ---- kb_* ----
 
@@ -253,34 +240,6 @@ func TestKBToolsKnowledgeBaseOff(t *testing.T) {
 }
 
 // ---- interaction_answer ----
-
-// answerService is an assistant whose hub has machine mac with an agent (abcdef12-agent) whose question "Send?" waits,
-// and the assistant's own conversation conv-assistant there.
-func answerService(t *testing.T) (*Service, *fakeHub, *fakeQueue, proto.Interaction) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["mac"] = []proto.Session{
-		{SessionID: "abcdef12-agent", MachineID: "mac", Title: "修登录", Cwd: "/code/app", Status: proto.StatusWorking, UpdatedAt: time.Now().UTC()},
-		{SessionID: "conv-assistant", MachineID: "mac", Title: "Persona", Assistant: true, UpdatedAt: time.Now().UTC()},
-	}
-	ix := askOn("ix_ask1", "发吗？", false, "发", "不发")
-	q := f.withQueue(ix)
-	return newTestService(t, f), f, q, ix
-}
-
-// askOn is abcdef12-agent's question on mac, waiting for an hour.
-func askOn(id, text string, multi bool, options ...string) proto.Interaction {
-	q := proto.Question{Question: text, MultiSelect: multi}
-	for _, o := range options {
-		q.Options = append(q.Options, proto.QuestionOption{Label: o})
-	}
-	return proto.Interaction{ID: id, MachineID: "mac", SessionID: "abcdef12-agent", Kind: proto.IxQuestion, Questions: []proto.Question{q},
-		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC()}
-}
-
-func answerArgs(id string, answers any) map[string]any {
-	return map[string]any{"machine": "mac", "session_id": "abcdef12", "interaction_id": id, "answers": answers}
-}
 
 // A question another agent asks is answered for the user: the hub gets the answers by the question's wording.
 func TestInteractionAnswerAnswersAQuestion(t *testing.T) {

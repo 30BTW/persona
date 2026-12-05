@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -7,15 +9,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
-	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -116,32 +115,6 @@ func TestRelativeRejectsOverflow(t *testing.T) {
 	if _, err := parseWhen("213504d", time.Now(), time.UTC); err == nil {
 		t.Error("at=213504d is refused, not scheduled about 25 minutes from now")
 	}
-}
-
-// readyHub is a fake hub whose main conversation is ready (the computer "server" with Claude Code on it), so
-// scheduled runs are not skipped for want of one (schedule_ready.go).
-func readyHub() *fakeHub {
-	f := newFakeHub().withMachine()
-	f.doctor = map[string]string{"server": "2.1.308"}
-	return f
-}
-
-func setTasks(s *Service, tasks ...Task) *schedule {
-	sc := s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	sc.tasks = tasks
-	sc.mu.Unlock()
-	return sc
-}
-
-func taskByID(s *Service, id string) (Task, bool) {
-	sc := s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	if i := sc.indexLocked(id); i >= 0 {
-		return sc.tasks[i], true
-	}
-	return Task{}, false
 }
 
 func TestDueTasksRunOnceAndStaleDailyOnesAreSkipped(t *testing.T) {
@@ -688,46 +661,6 @@ func TestStripScheduleHeader(t *testing.T) {
 	}
 	if got := stripScheduleHeader("⏰ 提醒我喝水"); got != "⏰ 提醒我喝水" {
 		t.Fatalf("a prompt of the user's own is kept: %q", got)
-	}
-}
-
-func scheduleStore(t *testing.T) *db.DB {
-	t.Helper()
-	url := os.Getenv("PERSONA_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PERSONA_TEST_DATABASE_URL not set (scripts/test/test-server.sh runs this on the hub machine)")
-	}
-	database, err := db.Open(context.Background(), url, db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(database.Close)
-	database.UseTodoState(statestore.Machine{}) // tests write to-dos and ledgers through it directly
-	// The process shares one database (dbtest.Main), so also forget the settings an earlier test saved: a main
-	// conversation left there reroutes this test's schedule notices (scheduleFailureTarget) away from the owner push.
-	for _, k := range []string{tasksKey, routinesKey, followupsKey, runsKey, settingsKey} {
-		if err := database.PutSetting(context.Background(), k, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return database
-}
-
-func waitRuns(t *testing.T, s *Service, n int) []ScheduleRun {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		sc := s.loadSchedule(context.Background())
-		sc.mu.Lock()
-		runs := append([]ScheduleRun(nil), sc.runs...)
-		sc.mu.Unlock()
-		if len(runs) >= n {
-			return runs
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %d runs, have %+v", n, runs)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 

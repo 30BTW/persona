@@ -1,10 +1,11 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -22,22 +23,6 @@ func seedIntegrationsV2Preference(t *testing.T, s *Service, on bool) {
 		b := on
 		v.IntegrationsV2 = &b
 	})
-}
-
-func channelAPIRequest(t *testing.T, s *Service, method, path, role, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	var req *http.Request
-	if body != "" {
-		req = httptest.NewRequest(method, path, strings.NewReader(body))
-	} else {
-		req = httptest.NewRequest(method, path, nil)
-	}
-	if role != "" {
-		req.Header.Set(RoleHeader, role)
-	}
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, req)
-	return rec
 }
 
 func TestChannelThreadModeAndIdleHoursAPIRoundTripAndValidation(t *testing.T) {

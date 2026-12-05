@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_launcher
+
 package assistant
 
 import (
@@ -61,43 +63,6 @@ func TestOnboardingFailureNeverRepairs(t *testing.T) {
 	if r.repairNow() {
 		t.Fatal("an upstream pool outage must not trigger local launcher repair")
 	}
-}
-
-// launcherHealthHub is a hub with three machines (the assistant's "server", a broken "l4", a healthy "box") that all run the
-// launcher "work", which model settings › Agents starts with.
-func launcherHealthHub(t *testing.T) (*Service, *fakeHub) {
-	return launcherHealthHubOn(t, newTestService)
-}
-
-// launcherHealthHubOn is launcherHealthHub with the service made by mk (newStorelessService keeps plans in memory;
-// with no database the model settings stay as it is, so tasks name the launcher).
-func launcherHealthHubOn(t *testing.T, mk func(*testing.T, *fakeHub) *Service) (*Service, *fakeHub) {
-	t.Helper()
-	wasStagger := healthStagger
-	healthStagger = 40 * time.Millisecond // the real one would add half a minute to every round here
-	t.Cleanup(func() { healthStagger = wasStagger })
-	f := newFakeHub().withMachine()
-	f.sessions["l4"], f.sessions["box"] = nil, nil
-	f.devices = []Device{
-		{ID: "server", Name: "server", Home: "/home/me", Online: true, Reachable: true},
-		{ID: "l4", Name: "l4", Home: "/home/me", SSHHost: "l4-ssh", Online: true, Reachable: true},
-		{ID: "box", Name: "box", Home: "/Users/me", Online: true, Reachable: true},
-	}
-	f.launcherList = []proto.Launcher{{Name: "work"}}
-	f.checks = map[string]proto.LauncherCheck{
-		"l4/work": {Agent: "claude", Error: `API Error: 400 Bare Claude model name cannot be routed`},
-	}
-	f.hello.Agents.LauncherHealth.Enabled = new(true) // off unless hub.json says so
-	s := mk(t, f)
-	if s.store() != nil {
-		setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.work"})
-	}
-	return s, f
-}
-
-func healthState(s *Service, machine, launcher string) LauncherHealth {
-	r, _ := s.launcherHealth(context.Background(), machine, launcher)
-	return r
 }
 
 // A round checks every launcher once per interval; one that fails a known way, with no repair configured, is blocked;
@@ -304,23 +269,6 @@ func TestUnhealthyUnavailableWordsEachClass(t *testing.T) {
 			}
 		}
 	}
-}
-
-// launcherNamesAt is what GET path offers, in order.
-func launcherNamesAt(t *testing.T, s *Service, path string) []string {
-	t.Helper()
-	var body struct {
-		Launchers []launcherWithHealth `json:"launchers"`
-	}
-	raw := getJSON(t, s, path)
-	if err := json.Unmarshal(raw, &body); err != nil {
-		t.Fatalf("%s: %v", path, err)
-	}
-	names := make([]string, 0, len(body.Launchers))
-	for _, l := range body.Launchers {
-		names = append(names, l.Name)
-	}
-	return names
 }
 
 // A launcher never checked is offered as before (#4437): no result is not a failure, and the checks are off unless the
@@ -823,15 +771,6 @@ func TestLauncherHealthRecheckSingleFlight(t *testing.T) {
 	}
 }
 
-func getJSON(t *testing.T, s *Service, path string) []byte {
-	t.Helper()
-	w := serve(s, "GET", path, "")
-	if w.Code != 200 {
-		t.Fatalf("GET %s: %d %s", path, w.Code, w.Body)
-	}
-	return w.Body.Bytes()
-}
-
 func postJSON(t *testing.T, s *Service, path string) []byte {
 	t.Helper()
 	w := serve(s, "POST", path, "")
@@ -963,4 +902,512 @@ func TestAssistantPickerListsExhaustedLauncherWithReset(t *testing.T) {
 			t.Fatalf("default %s: exhausted launcher is selectable", configured)
 		}
 	}
+}
+
+// stuckHealthStore is a database whose launcher health setting never answers a write.
+type stuckHealthStore struct{ *fleetMem }
+
+func (s stuckHealthStore) PutSetting(ctx context.Context, key string, v any) error {
+	if key == launchersHealthKey {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return s.fleetMem.PutSetting(ctx, key, v)
+}
+
+// A launcher health save that the database does not answer gives up at historyTimeout: the health lock, which every
+// start and readiness check takes, is not held for good (#5467).
+func TestLauncherHealthSaveIsBounded(t *testing.T) {
+	shortHistoryTimeout(t, 100*time.Millisecond)
+	ft := newFleetTestOn(t, stuckHealthStore{newFleetMem()})
+	s := ft.s
+	done := make(chan LauncherHealth, 1)
+	go func() {
+		done <- s.recordHealth(context.Background(), "mac", "claude", healthResult{ok: true, source: "check"})
+	}()
+	select {
+	case r := <-done:
+		if r.State != healthOK {
+			t.Fatalf("record = %+v", r)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("recording a launcher's health waits for the database for good")
+	}
+	got := make(chan bool, 1)
+	go func() { _, ok := s.launcherHealth(context.Background(), "mac", "claude"); got <- ok }()
+	select {
+	case ok := <-got:
+		if !ok {
+			t.Fatal("the record is not kept in memory when it could not be saved")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("reading launcher health waits behind the stuck save")
+	}
+}
+
+func TestNativeNotLoggedInVsManagedAuthFailure(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	ctx := context.Background()
+	f.mu.Lock()
+	f.sessions["worker"] = nil
+	f.devices = []Device{
+		{ID: "worker", Name: "Worker", Home: "/home/me", Online: true, Reachable: true, ClaudeVersion: "2.1.50"},
+	}
+	f.zshrc = map[string][]proto.Launcher{
+		"worker": {
+			{Name: "claude", Source: "builtin", Agent: "claude"},
+			{Name: "codex", Source: "zshrc", Agent: "codex"},
+			{Name: "agy", Source: "antigravity", Agent: "agy", BuiltinCompanion: true},
+		},
+	}
+	f.checks = map[string]proto.LauncherCheck{
+		"worker/claude": {Agent: "claude", Error: "Not logged in · Please run /login"},
+		"worker/codex":  {Agent: "codex", NotLoggedIn: true, Error: "not logged in"},
+		"worker/agy":    {Agent: "agy", Error: "⚠ UNAUTHENTICATED (code 401): Please sign in."},
+		"worker/gw":     {Agent: "claude", Error: `API Error: 401 {"error":"invalid or missing API key"}`},
+	}
+	f.mu.Unlock()
+	if err := s.putSetting(ctx, launchersManagedKey, []storedLauncher{{
+		ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "claude-opus-5-5"},
+		Share:           "all",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	s.healthRound(ctx, true)
+	// Also record a native agy failure directly (agy is a runtime launcher, so periodic round skips until asked/failed).
+	s.recordHealth(ctx, "worker", "agy", healthResult{agent: "agy", err: "⚠ UNAUTHENTICATED (code 401): Please sign in.", source: healthSourceCheck})
+
+	for _, tc := range []struct {
+		launcher string
+		channel  string
+	}{
+		{"claude", "native:claude"},
+		{"codex", "native:codex"},
+		{"agy", "native:agy"},
+	} {
+		r, ok := s.launcherHealth(ctx, "worker", tc.launcher)
+		if !ok {
+			t.Fatalf("%s: missing record", tc.launcher)
+		}
+		if r.Channel != tc.channel || r.ChannelKind != proto.ChannelNative {
+			t.Fatalf("%s: channel=%q kind=%q, want %q native", tc.launcher, r.Channel, r.ChannelKind, tc.channel)
+		}
+		if r.State != healthNotLoggedIn || r.Kind != errKindNotLoggedIn || r.Fails != 0 || r.Repairs != 0 || r.BlockedReason != "" {
+			t.Fatalf("%s: want neutral not_logged_in with zero fails/repairs, got %+v", tc.launcher, r)
+		}
+		if r.failing() {
+			t.Fatalf("%s: not_logged_in must never be failing()", tc.launcher)
+		}
+		if !r.unusableForDispatch() {
+			t.Fatalf("%s: not_logged_in must be unusableForDispatch()", tc.launcher)
+		}
+		if r.repairNow() {
+			t.Fatalf("%s: not_logged_in must never trigger repairNow()", tc.launcher)
+		}
+	}
+
+	// Managed channel encountering 401 MUST stay failing/blocked red alert.
+	gw, ok := s.launcherHealth(ctx, "worker", "gw")
+	if !ok {
+		t.Fatal("gw: missing record")
+	}
+	if gw.Channel != "gw" || gw.ChannelKind != proto.ChannelManaged {
+		t.Fatalf("gw: channel=%q kind=%q, want gw managed", gw.Channel, gw.ChannelKind)
+	}
+	if !gw.failing() || gw.Kind != errKindAuth || gw.Fails < 1 {
+		t.Fatalf("gw: managed 401 must remain failing(auth), got %+v", gw)
+	}
+	if gw.State != healthBlocked { // no repair skill configured -> repairMachine blocks managed failing(auth)
+		t.Fatalf("gw: want blocked after unconfigured repair, got %+v", gw)
+	}
+
+	// GET /api/v1/launchers/health?state=failing and GET /api/v1/execution/health?state=failing NEVER include not_logged_in.
+	for _, endpoint := range []string{"/api/v1/launchers/health?state=failing", "/api/v1/execution/health?state=failing"} {
+		body := string(getJSON(t, s, endpoint))
+		if strings.Contains(body, `"not_logged_in"`) || strings.Contains(body, `"native:claude"`) {
+			t.Fatalf("%s leaked not_logged_in: %s", endpoint, body)
+		}
+	}
+
+	// GET /api/v1/execution/health supports ?machine=, ?channel=, ?state=.
+	var resp struct {
+		Records []LauncherHealth `json:"records"`
+	}
+	if err := json.Unmarshal(getJSON(t, s, "/api/v1/execution/health?machine=worker&state=not_logged_in"), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Records) != 3 {
+		t.Fatalf("want 3 not_logged_in records, got %+v", resp.Records)
+	}
+	if err := json.Unmarshal(getJSON(t, s, "/api/v1/execution/health?channel=native:codex"), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Records) != 1 || resp.Records[0].Channel != "native:codex" {
+		t.Fatalf("channel filter mismatch: %+v", resp.Records)
+	}
+
+	// healthLines (agents_list) must exclude not_logged_in, while still showing managed gw fault.
+	lines := s.healthLines(ctx, "worker")
+	if strings.Contains(lines, "claude") || strings.Contains(lines, "codex") || strings.Contains(lines, "agy") {
+		t.Fatalf("healthLines leaked not_logged_in: %s", lines)
+	}
+	if !strings.Contains(lines, "launcher=gw") {
+		t.Fatalf("healthLines dropped managed failure: %s", lines)
+	}
+
+	// Native Codex coded start error (CodeCodexNotLoggedIn) normalizes to not_logged_in, not red alert.
+	s.recordStartFailure(ctx, "worker", "codex", fmt.Errorf("session.start: %w", &rpc.Error{
+		Code:    proto.CodeCodexNotLoggedIn,
+		Message: "Codex stopped on sign-in screen",
+	}))
+	if r := healthState(s, "worker", "codex"); r.State != healthNotLoggedIn || r.Kind != errKindNotLoggedIn || r.Fails != 0 {
+		t.Fatalf("native codex coded sign-in error did not normalize: %+v", r)
+	}
+}
+
+func TestHealthLoadLockedMigratesLegacyNativeAuthIdempotently(t *testing.T) {
+	st := &memStore{}
+	f := newFakeHub().withMachine()
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// Seed pre-PR-2 persisted records: native claude/codex blocked with auth, plus managed gw blocked with auth.
+	seed := healthStore{
+		Records: []LauncherHealth{
+			{Machine: "worker", Launcher: "claude", Agent: "claude", State: healthBlocked, Kind: errKindAuth, Error: "Not logged in · Please run /login", CheckedAt: now, Source: healthSourceCheck, Fails: 4, Repairs: 2, BlockedReason: "no repair agent"},
+			{Machine: "worker", Launcher: "codex", Agent: "codex", State: healthFailing, Kind: errKindAuth, Error: "401 Unauthorized", CheckedAt: now, Source: healthSourceCheck, Fails: 2},
+			{Machine: "worker", Launcher: "gw", Agent: "claude", Channel: "gw", ChannelKind: proto.ChannelManaged, State: healthBlocked, Kind: errKindAuth, Error: "401 invalid API key", CheckedAt: now, Source: healthSourceCheck, Fails: 3, BlockedReason: "no repair agent"},
+		},
+	}
+	if err := st.PutSetting(ctx, launchersHealthKey, seed); err != nil {
+		t.Fatal(err)
+	}
+
+	s1 := newServiceOn(t, f, st)
+	for _, launcher := range []string{"claude", "codex"} {
+		r, ok := s1.launcherHealth(ctx, "worker", launcher)
+		if !ok || r.State != healthNotLoggedIn || r.Kind != errKindNotLoggedIn || r.Fails != 0 || r.Repairs != 0 || r.BlockedReason != "" {
+			t.Fatalf("first load %s: got %+v (ok=%v)", launcher, r, ok)
+		}
+		if r.Channel != proto.NativeChannel(launcher) || r.ChannelKind != proto.ChannelNative {
+			t.Fatalf("first load %s: channel=%q kind=%q", launcher, r.Channel, r.ChannelKind)
+		}
+	}
+	if gw, ok := s1.launcherHealth(ctx, "worker", "gw"); !ok || gw.State != healthBlocked || gw.Kind != errKindAuth || gw.Fails != 3 {
+		t.Fatalf("first load managed gw must stay blocked(auth): %+v (ok=%v)", gw, ok)
+	}
+
+	// Second reload from persisted store must be completely idempotent.
+	s2 := newServiceOn(t, f, st)
+	for _, launcher := range []string{"claude", "codex"} {
+		r, ok := s2.launcherHealth(ctx, "worker", launcher)
+		if !ok || r.State != healthNotLoggedIn || r.Kind != errKindNotLoggedIn || r.Fails != 0 {
+			t.Fatalf("second load %s: got %+v (ok=%v)", launcher, r, ok)
+		}
+	}
+}
+
+func TestMultiProtocolChannelEndpointsAndInstalledRuntimeFiltering(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	ctx := context.Background()
+	f.mu.Lock()
+	f.sessions["worker"] = nil
+	f.devices = []Device{
+		{ID: "worker", Name: "Worker", Home: "/home/me", Online: true, Reachable: true, ClaudeVersion: "2.1.50"},
+	}
+	// worker has claude and codex installed, NOT agy.
+	f.zshrc = map[string][]proto.Launcher{
+		"worker": {
+			{Name: "claude", Source: "builtin", Agent: "claude"},
+			{Name: "codex", Source: "zshrc", Agent: "codex"},
+		},
+	}
+	f.checks = map[string]proto.LauncherCheck{
+		"worker/claude":      {Agent: "claude", NotLoggedIn: true, Error: "not logged in"},
+		"worker/codex":       {Agent: "codex", NotLoggedIn: true, Error: "not logged in"},
+		"worker/relay":       {OK: true, Agent: "claude", Model: "claude-opus-5-5", Millis: 120},
+		"worker/relay-codex": {OK: false, Agent: "codex", Error: `API Error: 401 {"error":"invalid API key"}`},
+	}
+	f.mu.Unlock()
+
+	if err := s.saveChannel(ctx, proto.ChannelConfig{
+		Name:    "relay",
+		BaseURL: "https://gw.example",
+		APIKey:  "test-key",
+		Share:   "all",
+		Endpoints: []proto.ChannelEndpoint{
+			{Protocol: proto.ProtocolAnthropicMessages},
+			{Protocol: proto.ProtocolOpenAIResponses, BaseURL: "https://gw.example/v1"},
+			{Protocol: proto.ProtocolGeminiNative},
+		},
+		Aliases: []proto.LauncherAlias{},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Configure explicit alias names for the three runtimes.
+	catalog, _ := s.readChannelCatalog(ctx)
+	catalog[0].AliasNames = []channelAliasName{
+		{Runtime: "claude", Name: "relay"},
+		{Runtime: "codex", Name: "relay-codex"},
+		{Runtime: "agy", Name: "agy-relay"},
+	}
+	if err := s.putSetting(ctx, execChannelsKey, catalog); err != nil {
+		t.Fatal(err)
+	}
+	s.execChannels.set(catalog)
+
+	// Trigger POST /api/v1/execution/health/check for channel=relay on worker.
+	raw := postJSON(t, s, "/api/v1/execution/health/check?machine=worker&channel=relay")
+	var resp struct {
+		Records []LauncherHealth `json:"records"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("decode response: %v (%s)", err, raw)
+	}
+	if len(resp.Records) != 1 || resp.Records[0].Channel != "relay" {
+		t.Fatalf("want 1 deduplicated channel record for relay, got %+v", resp.Records)
+	}
+	// agy is NOT installed on worker, so agy-relay must NOT have been probed!
+	if slices.Contains(f.checked, "worker/agy-relay") {
+		t.Fatalf("probed uninstalled runtime protocol agy-relay: %v", f.checked)
+	}
+	if !slices.Contains(f.checked, "worker/relay") || !slices.Contains(f.checked, "worker/relay-codex") {
+		t.Fatalf("missing expected protocol probes: %v", f.checked)
+	}
+	rec := resp.Records[0]
+	if rec.State != healthFailing || rec.Kind != errKindAuth {
+		t.Fatalf("aggregate channel state = %q (%q), want failing(auth): %+v", rec.State, rec.Kind, rec)
+	}
+	if len(rec.Endpoints) != 2 {
+		t.Fatalf("want 2 protocol endpoints, got %+v", rec.Endpoints)
+	}
+	// Protocol endpoints do not overwrite each other: anthropic_messages stays ok while openai_responses is failing(auth).
+	claudeView, ok := s.launcherHealth(ctx, "worker", "relay")
+	if !ok || claudeView.State != healthOK || claudeView.Model != "claude-opus-5-5" {
+		t.Fatalf("anthropic_messages endpoint projection = %+v (ok=%v), want ok", claudeView, ok)
+	}
+	codexView, ok := s.launcherHealth(ctx, "worker", "relay-codex")
+	if !ok || codexView.State != healthFailing || codexView.Kind != errKindAuth {
+		t.Fatalf("openai_responses endpoint projection = %+v (ok=%v), want failing(auth)", codexView, ok)
+	}
+	if _, exists := s.launcherHealth(ctx, "worker", "agy-relay"); exists {
+		t.Fatal("unprobed gemini_native endpoint should not exist")
+	}
+}
+
+func TestNotLoggedInKeepsRuntimesAndAllowsManagedChannelInJudgeMachine(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	ctx := context.Background()
+	f.mu.Lock()
+	f.sessions["worker"] = nil
+	f.devices = []Device{
+		{ID: "worker", Name: "Worker", Home: "/home/me", Online: true, Reachable: true, ClaudeVersion: "2.1.50"},
+	}
+	f.zshrc = map[string][]proto.Launcher{
+		"worker": {
+			{Name: "claude", Source: "builtin", Agent: "claude"},
+			{Name: "codex", Source: "zshrc", Agent: "codex"},
+		},
+	}
+	f.mu.Unlock()
+	// Save seen launchers snapshot so execDeclOf sees worker as Known with claude and codex installed.
+	if err := s.putSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+		"worker": {
+			{Name: "claude", Source: "builtin", Agent: "claude"},
+			{Name: "codex", Source: "zshrc", Agent: "codex"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveChannel(ctx, proto.ChannelConfig{
+		Name:    "relay",
+		BaseURL: "https://gw.example",
+		APIKey:  "test-key",
+		Share:   "all",
+		Endpoints: []proto.ChannelEndpoint{
+			{Protocol: proto.ProtocolAnthropicMessages},
+			{Protocol: proto.ProtocolOpenAIResponses, BaseURL: "https://gw.example/v1"},
+		},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mark native:claude and native:codex as not_logged_in on worker.
+	s.recordHealth(ctx, "worker", "claude", healthResult{agent: "claude", notLoggedIn: true, err: "not logged in", source: healthSourceCheck})
+	s.recordHealth(ctx, "worker", "codex", healthResult{agent: "codex", notLoggedIn: true, err: "not logged in", source: healthSourceCheck})
+
+	d := s.execDecl(ctx)
+	mr := d.machines["worker"]
+	// mr.Runtimes MUST NOT hide claude or codex!
+	if !slices.Contains(mr.Runtimes, "claude") || !slices.Contains(mr.Runtimes, "codex") {
+		t.Fatalf("mr.Runtimes hid installed runtimes: %+v", mr.Runtimes)
+	}
+
+	// Native channels are blocked with ReasonChannelNotLoggedIn.
+	vNativeClaude := d.judge(proto.ExecutionSpec{Runtime: "claude", Channel: "native:claude"}, "worker")
+	if !vNativeClaude.blocked() {
+		t.Fatalf("native:claude should be blocked when not_logged_in: %+v", vNativeClaude)
+	}
+	if !slices.ContainsFunc(vNativeClaude.reasons, func(r execReason) bool { return r.code == proto.ReasonChannelNotLoggedIn }) {
+		t.Fatalf("native:claude missing ReasonChannelNotLoggedIn: %+v", vNativeClaude.reasons)
+	}
+	// Verify i18n wording for ReasonChannelNotLoggedIn in all 3 locales.
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		wire := vNativeClaude.wire(lang)
+		if len(wire.Reasons) == 0 || strings.Contains(wire.Reasons[0].Text, "reason_channel_not_logged_in") {
+			t.Fatalf("missing i18n text for %s: %+v", lang, wire.Reasons)
+		}
+	}
+
+	// Managed channel on the SAME machine is 100% allowed for both claude and codex!
+	for _, rt := range []string{"claude", "codex"} {
+		vManaged := d.judge(proto.ExecutionSpec{Runtime: rt, Channel: "relay"}, "worker")
+		if vManaged.blocked() {
+			t.Fatalf("%s + relay on worker was wrongly blocked: %+v", rt, vManaged.reasons)
+		}
+	}
+
+	// Resolve with empty channel automatically picks managed relay instead of blocked native:claude.
+	vAuto := d.resolve(proto.ExecutionSpec{Runtime: "claude"}, "worker")
+	if vAuto.blocked() || vAuto.spec.Channel != "relay" {
+		t.Fatalf("resolve(claude, worker) = %+v, want allowed on relay", vAuto)
+	}
+
+	// Validate HTTP endpoint returns ReasonChannelNotLoggedIn cleanly.
+	req := httptest.NewRequest("POST", "/api/v1/execution/validate", strings.NewReader(`{"machine":"worker","spec":{"runtime":"claude","channel":"native:claude"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), string(proto.ReasonChannelNotLoggedIn)) {
+		t.Fatalf("POST /execution/validate: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestNotLoggedInLoweredProbeCadenceAndRecovery(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	ctx := context.Background()
+	f.mu.Lock()
+	f.sessions["worker"] = nil
+	f.devices = []Device{
+		{ID: "worker", Name: "Worker", Home: "/home/me", Online: true, Reachable: true, ClaudeVersion: "2.1.50"},
+	}
+	f.zshrc = map[string][]proto.Launcher{
+		"worker": {{Name: "claude", Source: "builtin", Agent: "claude"}},
+	}
+	f.checks = map[string]proto.LauncherCheck{
+		"worker/claude": {Agent: "claude", NotLoggedIn: true, Error: "not logged in"},
+	}
+	f.mu.Unlock()
+
+	s.healthRound(ctx, true)
+	if r := healthState(s, "worker", "claude"); r.State != healthNotLoggedIn {
+		t.Fatalf("initial check: %+v", r)
+	}
+	probesAfterFirst := checkedCount(f, "worker/claude")
+
+	// After 45 minutes (> defaultHealthInterval 30m, < healthNotLoggedInRecheck 2h), periodic round skips re-probing.
+	editHealth(s, "worker", "claude", func(r *LauncherHealth) {
+		r.CheckedAt = time.Now().Add(-45 * time.Minute)
+	})
+	s.healthRound(ctx, true)
+	if got := checkedCount(f, "worker/claude"); got != probesAfterFirst {
+		t.Fatalf("not_logged_in probed too early at 45m: got %d probes, want %d", got, probesAfterFirst)
+	}
+
+	// After > 2h (healthNotLoggedInRecheck), periodic round re-probes and seamlessly recovers to ok once logged in!
+	f.mu.Lock()
+	f.checks["worker/claude"] = proto.LauncherCheck{OK: true, Agent: "claude", Model: "claude-opus-5-5"}
+	f.mu.Unlock()
+	editHealth(s, "worker", "claude", func(r *LauncherHealth) {
+		r.CheckedAt = time.Now().Add(-healthNotLoggedInRecheck - time.Minute)
+	})
+	s.healthRound(ctx, true)
+	if got := checkedCount(f, "worker/claude"); got != probesAfterFirst+1 {
+		t.Fatalf("expected re-probe after 2h: got %d, want %d", got, probesAfterFirst+1)
+	}
+	if r := healthState(s, "worker", "claude"); r.State != healthOK || r.Kind != "" || r.Fails != 0 {
+		t.Fatalf("did not seamlessly recover to ok after login: %+v", r)
+	}
+}
+
+func TestMachinesListExcludesNotLoggedInFromFailingLaunchers(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	ctx := context.Background()
+	f.mu.Lock()
+	f.devices = []Device{
+		{ID: "worker", Name: "Worker", Home: "/home/me", Online: true, Reachable: true},
+	}
+	f.mu.Unlock()
+	s.devs = newFleetDevs()
+
+	s.recordHealth(ctx, "worker", "claude", healthResult{agent: "claude", notLoggedIn: true, err: "not logged in", source: healthSourceCheck})
+	snaps, _, _, err := s.collectMachineSnapshots(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snaps) != 1 {
+		t.Fatalf("snaps = %d", len(snaps))
+	}
+	if len(snaps[0].summary.FailingLaunchers) != 0 {
+		t.Fatalf("FailingLaunchers included not_logged_in: %+v", snaps[0].summary.FailingLaunchers)
+	}
+	failed, _ := snaps[0].facts.FailingLaunchers.Value.([]LauncherHealth)
+	if len(failed) != 0 {
+		t.Fatalf("facts.FailingLaunchers included not_logged_in: %+v", failed)
+	}
+}
+
+// A Claude start whose pre-start auth probe authoritatively reported signed-out (node/claude_start_signin.go)
+// is the launcher's sign-in, recorded as auth from its code, whatever language the node's words are in, never
+// set aside as a stalled start; another launcher may still work, and a task keeps the code for the hub to word.
+func TestClaudeSignInStartCountsAsAuth(t *testing.T) {
+	s, f := launcherHealthHubOn(t, newStorelessService)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		release := make(chan struct{})
+		f.onCheck = func(*fakeHub) { <-release } // the start's record, before the check it calls for replaces it
+		err := fmt.Errorf("session.start: %w", &rpc.Error{Code: proto.CodeClaudeNotLoggedIn,
+			Message: "这台电脑上的 Claude Code 启动入口「claude」还没有登录，Agent 没有启动。请在这台电脑的终端里使用该启动入口运行 `claude auth login` 登录，再重新启动 Agent。"}) // i18n-ignore: a node's words in its default language
+		if startStalled(err) || startRefused(err) || !launcherSpecificFailure(err) {
+			t.Fatalf("stalled %v, refused %v, launcher's %v", startStalled(err), startRefused(err), launcherSpecificFailure(err))
+		}
+		if code, _ := codedStartRefusal(err); code != proto.CodeClaudeNotLoggedIn {
+			t.Fatalf("task code %q", code)
+		}
+		s.recordStartFailure(ctx, "l4", "work", err)
+		synctest.Wait()
+		if r := healthState(s, "l4", "work"); r.Kind != errKindAuth || r.Source != healthSourceStart || r.State == healthOK {
+			t.Fatalf("recorded %+v", r)
+		}
+		close(release)
+		synctest.Wait()
+	})
+}
+
+// A Codex start that met its sign-in screen (node/codex_start.go) is the launcher's sign-in: recorded as auth from its
+// code, whatever language the node's words are in, never set aside as a stalled start; another launcher may still work,
+// and a task keeps the code for the hub to word.
+func TestCodexSignInStartCountsAsAuth(t *testing.T) {
+	s, f := launcherHealthHubOn(t, newStorelessService)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		release := make(chan struct{})
+		f.onCheck = func(*fakeHub) { <-release } // the start's record, before the check it calls for replaces it
+		err := fmt.Errorf("session.start: %w", &rpc.Error{Code: proto.CodeCodexNotLoggedIn,
+			Message: "电脑上的 Codex 还没登录：它打开后停在登录界面，Agent 没有启动。\n› 1. Sign in with ChatGPT"}) // i18n-ignore: a node's words in its default language
+		if startStalled(err) || startRefused(err) || !launcherSpecificFailure(err) {
+			t.Fatalf("stalled %v, refused %v, launcher's %v", startStalled(err), startRefused(err), launcherSpecificFailure(err))
+		}
+		if code, _ := codedStartRefusal(err); code != proto.CodeCodexNotLoggedIn {
+			t.Fatalf("task code %q", code)
+		}
+		s.recordStartFailure(ctx, "l4", "work", err)
+		synctest.Wait()
+		if r := healthState(s, "l4", "work"); r.Kind != errKindAuth || r.Source != healthSourceStart || r.State == healthOK {
+			t.Fatalf("recorded %+v", r)
+		}
+		close(release)
+		synctest.Wait()
+	})
 }

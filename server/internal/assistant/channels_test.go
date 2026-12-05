@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
@@ -288,29 +290,6 @@ func TestChannelSendSplitsAndKnowsCannotSend(t *testing.T) {
 	if err := s.channelSend(ctx, "examplechat", "ref2", "短", channel.OutAsk, ""); !errors.Is(err, errCannotSend) {
 		t.Fatalf("cannot_send: %v", err)
 	}
-}
-
-// feishuHub is a fake hub with the Feishu bot paired with owner (when given), recording what is posted.
-func feishuHub(owner string, pairedAt time.Time) (*fakeHub, *[]map[string]any) {
-	f := newFakeHub().withMachine()
-	var posts []map[string]any
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: owner != "", Enabled: true, Owner: owner, PairedAt: pairedAt, Features: FeishuFeatures{Main: true, Cards: true, TopicCot: true}}, nil
-	})
-	f.answerApp(AppFeishu, FeishuPost, func(p json.RawMessage) (any, error) {
-		var m map[string]any
-		_ = json.Unmarshal(p, &m)
-		posts = append(posts, m)
-		return map[string]any{"message_id": "om_card"}, nil
-	})
-	f.answerApp(AppFeishu, FeishuUpdateCard, func(p json.RawMessage) (any, error) {
-		var m map[string]any
-		_ = json.Unmarshal(p, &m)
-		m["update"] = true
-		posts = append(posts, m)
-		return map[string]any{}, nil
-	})
-	return f, &posts
 }
 
 // Paired with someone else, paired again or unpaired while the assistant was away (the hub's feishu.owner missed):
@@ -607,55 +586,6 @@ func TestBusDeltasAreTakenTogether(t *testing.T) {
 	if p.SessionID != "c1" || p.Text != "第4999个字" {
 		t.Fatalf("delta %+v", p)
 	}
-}
-
-// waitUntil waits up to 5 seconds for ok.
-func waitUntil(t *testing.T, ok func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if ok() {
-			return
-		}
-	}
-	t.Fatal("timed out")
-}
-
-// pagedHub answers session.items a page at a time after the seq asked (more_after while more follow) and session.item
-// whole: the transcript a run's answer is read from over the bus.
-type pagedHub struct {
-	*fakeHub
-	items []proto.Item
-	page  int
-	full  map[string]string
-	after []int // the after_seq of each session.items asked
-}
-
-func (h *pagedHub) DeviceCall(ctx context.Context, p assistantwire.DeviceCall) (json.RawMessage, error) {
-	var a struct {
-		SessionID string `json:"session_id"`
-		After     int    `json:"after_seq"`
-		ItemID    string `json:"item_id"`
-		Lazy      bool   `json:"lazy_images"`
-	}
-	_ = json.Unmarshal(p.Params, &a)
-	switch {
-	case p.Method == DeviceSessionItems && a.SessionID == "s1" && a.Lazy:
-		h.after = append(h.after, a.After)
-		var page []proto.Item
-		for _, it := range h.items {
-			if it.Seq > a.After && len(page) < h.page {
-				page = append(page, it)
-			}
-		}
-		to := a.After
-		if len(page) > 0 {
-			to = page[len(page)-1].Seq
-		}
-		return json.Marshal(map[string]any{"items": page, "more_after": to < h.items[len(h.items)-1].Seq, "to_seq": to})
-	case p.Method == "session.item" && a.SessionID == "s1":
-		return json.Marshal(proto.Item{ID: a.ItemID, Role: "assistant", Kind: proto.KindText, Text: h.full[a.ItemID]})
-	}
-	return h.fakeHub.DeviceCall(ctx, p)
 }
 
 // The assistant reads a run's answer over the bus (channel.ReadTurn): every page after the run's base, its message
@@ -1164,21 +1094,6 @@ func feishuEvent(id, text string) FeishuMessage {
 	raw, _ := json.Marshal(map[string]any{"message": map[string]any{"message_id": id, "chat_id": "oc_1", "chat_type": "p2p",
 		"message_type": "text", "content": fmt.Sprintf(`{"text":%q}`, text)}})
 	return FeishuMessage{Event: raw}
-}
-
-// sentOnce are the client_msg_ids of the messages that went into a conversation, in order.
-func sentOnce(f *fakeHub) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var ids []string
-	for _, c := range f.calls {
-		if c.Method == DeviceSessionSendOnce {
-			var p map[string]any
-			_ = json.Unmarshal(c.Params, &p)
-			ids = append(ids, fmt.Sprint(p["client_msg_id"]))
-		}
-	}
-	return ids
 }
 
 // A message that is not handled still passes the turn on: one redelivered, one taken when the bot's status could not

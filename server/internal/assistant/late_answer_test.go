@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -7,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -17,59 +18,8 @@ import (
 
 const lateAskQuestion = "Merge the release PR now?"
 
-func askRecord(t *testing.T, database *db.DB, id string) *db.InteractionRecord {
-	t.Helper()
-	rec, err := database.InteractionRecord(context.Background(), id)
-	if err != nil || rec == nil {
-		t.Fatalf("history of %s: %v %v", id, rec, err)
-	}
-	return rec
-}
-
 func askArgs(deadline, reversible string) string {
 	return strings.Replace(strings.Replace(askDeadlineArgsJSON, "%s", deadline, 1), "%s", reversible, 1)
-}
-
-// expireRecorded is askTodoEnv.expireWith with the card's history written as the fleet writes it in a manager
-// (fleet_ix_own.go: the card when it goes up, "expired" before the tool hears of it); this env runs without the fleet.
-func expireRecorded(e *askTodoEnv, database *db.DB, args string) (proto.Interaction, string) {
-	e.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	done := make(chan string, 1)
-	go func() {
-		text, err := e.s.toolAskUser(ctx, "server", "c1x1x1", json.RawMessage(args))
-		if err != nil {
-			text = "error: " + err.Error()
-		}
-		done <- text
-	}()
-	var ix proto.Interaction
-	waitFor(e.t, "the question card", func() bool {
-		if qs := e.s.pendingQuestions(); len(qs) == 1 {
-			ix = qs[0]
-			return true
-		}
-		return false
-	})
-	expired := proto.Resolution{Dismiss: true, Reason: proto.DismissedExpired}
-	if err := database.InsertInteraction(ctx, ix); err != nil {
-		e.t.Fatal(err)
-	}
-	if err := database.FinishInteraction(ctx, ix.ID, "expired", &expired); err != nil {
-		e.t.Fatal(err)
-	}
-	answer, _ := json.Marshal(expired)
-	if _, err := e.s.Action(ctx, Action{Op: "answer", InteractionID: ix.ID, Answer: answer}); err != nil {
-		e.t.Fatal(err)
-	}
-	select {
-	case text := <-done:
-		return ix, text
-	case <-ctx.Done():
-		e.t.Fatal("ask_user did not return")
-		return ix, ""
-	}
 }
 
 func TestAskUserCardKeepsTheDecisionFields(t *testing.T) {

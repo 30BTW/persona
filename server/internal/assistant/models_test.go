@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -28,91 +30,6 @@ import (
 
 // The model configuration (models.go, models_launchers.go): its records, providers and keys are the assistant's; the
 // hub's facts (the machines' launchers, the plugins') come from the fake hub.
-
-// downStore is a store that stops answering when fail is set.
-type downStore struct {
-	*memStore
-	mu   sync.Mutex
-	fail bool
-}
-
-func (s *downStore) failing(on bool) { s.mu.Lock(); s.fail = on; s.mu.Unlock() }
-
-func (s *downStore) down() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.fail }
-
-func (s *downStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if s.down() {
-		return false, errors.New("database unavailable")
-	}
-	return s.memStore.Setting(ctx, key, out)
-}
-
-func (s *downStore) SettingsPrefix(ctx context.Context, prefix string) (map[string]json.RawMessage, error) {
-	if s.down() {
-		return nil, errors.New("database unavailable")
-	}
-	return s.memStore.SettingsPrefix(ctx, prefix)
-}
-
-func (s *downStore) PutSetting(ctx context.Context, key string, v any) error {
-	if s.down() {
-		return errors.New("database unavailable")
-	}
-	return s.memStore.PutSetting(ctx, key, v)
-}
-
-func (s *downStore) PutSettings(ctx context.Context, values map[string]any) error {
-	if s.down() {
-		return errors.New("database unavailable")
-	}
-	return s.memStore.PutSettings(ctx, values)
-}
-
-// modelService is an assistant on a fake hub with one machine (server) whose hub.json has no model connection; the
-// test sets f.hello.Models.
-func modelService(t *testing.T) (*Service, *fakeHub, *downStore) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.ownModels = true
-	st := &downStore{memStore: &memStore{}}
-	return newServiceOn(t, f, st), f, st
-}
-
-func modelRequest(s *Service, method, id, body string) *httptest.ResponseRecorder {
-	path := "/api/v1/model-config"
-	if id != "" {
-		path += "/purposes/" + id
-	}
-	r := httptest.NewRecorder()
-	s.ServeHTTP(r, httptest.NewRequest(method, path, strings.NewReader(body)))
-	return r
-}
-
-func request(s *Service, method, path, body string) *httptest.ResponseRecorder {
-	return serve(s, method, path, body)
-}
-
-func purposeOf(t *testing.T, s *Service, id string) ModelPurpose {
-	t.Helper()
-	r := modelRequest(s, "GET", id, "")
-	if r.Code != 200 {
-		t.Fatalf("%s: %d %s", id, r.Code, r.Body.String())
-	}
-	var out struct {
-		Purpose ModelPurpose `json:"purpose"`
-	}
-	if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	return out.Purpose
-}
-
-func putLaunchers(t *testing.T, s *Service, list ...storedLauncher) {
-	t.Helper()
-	if err := s.putSetting(context.Background(), launchersManagedKey, list); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestModelConfigurationReadFailureIsNotAnOldHub(t *testing.T) {
 	s, _, st := modelService(t)

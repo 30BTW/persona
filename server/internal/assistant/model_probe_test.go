@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -16,37 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 )
 
-type modelProbeTestResult struct {
-	Index               int            `json:"index"`
-	ID                  string         `json:"id"`
-	Label               string         `json:"label"`
-	OK                  bool           `json:"ok"`
-	MS                  int64          `json:"ms"`
-	HTTPStatus          int            `json:"http_status"`
-	Error               string         `json:"error"`
-	RetryAfter          string         `json:"retry_after"`
-	BlockTypes          []string       `json:"block_types"`
-	Text                string         `json:"text"`
-	TextTruncated       bool           `json:"text_truncated"`
-	GenerationTruncated bool           `json:"generation_truncated"`
-	Usage               map[string]int `json:"usage"`
-	Attempts            int            `json:"attempts"`
-	Effort              string         `json:"effort"`
-}
-
-type modelProbeTestOutput struct {
-	Provider              string                 `json:"provider"`
-	API                   string                 `json:"api"`
-	Model                 string                 `json:"model"`
-	Effort                string                 `json:"effort"`
-	RuntimeEffortEncoding string                 `json:"runtime_effort_encoding"`
-	Results               []modelProbeTestResult `json:"results"`
-	Total                 int                    `json:"total"`
-	Succeeded             int                    `json:"succeeded"`
-	Failed                int                    `json:"failed"`
-	TotalMS               int64                  `json:"total_ms"`
-}
-
 func modelProbeTestService(t *testing.T, api, baseURL string) (*Service, http.Handler) {
 	t.Helper()
 	s, mux := launcherTestService(t)
@@ -62,22 +33,6 @@ func modelProbeTestService(t *testing.T, api, baseURL string) (*Service, http.Ha
 		t.Fatalf("save managed provider: %d %s", code, raw)
 	}
 	return s, mux
-}
-
-func runModelProbeTest(t *testing.T, s *Service, args string) (modelProbeTestOutput, string) {
-	t.Helper()
-	raw, err := s.runTool(context.Background(), "server", "main", "model_probe", json.RawMessage(args))
-	if err != nil {
-		t.Fatalf("model_probe: %v", err)
-	}
-	if strings.Contains(raw, fakeKey) || strings.Contains(raw, "hdr-secret-value") {
-		t.Fatalf("model_probe leaked a credential: %s", raw)
-	}
-	var out modelProbeTestOutput
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		t.Fatalf("decode model_probe result: %v: %s", err, raw)
-	}
-	return out, raw
 }
 
 func TestModelProbeWireProtocolsAndResults(t *testing.T) {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
@@ -14,106 +16,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// threadsChannelService is a connected IM plugin channel that keeps a conversation per thread (capabilities.threads)
-// when threads is true, and an existing main conversation. Replies and notes sent to the channel are recorded in sent.
-func threadsChannelService(t *testing.T, threads bool) (*Service, *fakeHub, *[]map[string]any) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.settings = &Settings{MachineID: "server", Main: "m1"}
-	f.setSessions("server", proto.Session{SessionID: "m1", MachineID: "server", Assistant: true})
-	var sent []map[string]any
-	f.answerApp(AppChannels, ChannelsList, func(json.RawMessage) (any, error) {
-		return map[string]any{"channels": []channel.View{{ID: "examplechat", Name: "Example Chat", Kind: channel.KindIM,
-			Source: channel.SourcePlugin, Installed: true, State: channel.StateConnected,
-			Capabilities: channel.Capabilities{MaxText: 4000, Threads: threads}}}}, nil
-	})
-	f.answerApp(AppChannels, ChannelsSend, func(p json.RawMessage) (any, error) {
-		var m map[string]any
-		_ = json.Unmarshal(p, &m)
-		sent = append(sent, m) // under the fake's lock
-		return map[string]any{}, nil
-	})
-	return newTestService(t, f), f, &sent
-}
-
-// lastSendOnceSession is the conversation the latest session.send_once went to ("" when there was none).
-func lastSendOnceSession(f *fakeHub) string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.sentOnce) == 0 {
-		return ""
-	}
-	id, _ := f.sentOnce[len(f.sentOnce)-1]["session_id"].(string)
-	return id
-}
-
-// boundThread is the conversation thread is bound to now ("" when none).
-func boundThread(s *Service, thread string) string {
-	return boundThreadFor(s, "examplechat", thread)
-}
-
 func (s *Service) setChannelTestClock(now func() time.Time) {
 	s.chans.mu.Lock()
 	defer s.chans.mu.Unlock()
 	s.chans.now = now
-}
-
-func (s *Service) threadBindingForTest(ctx context.Context, id string, m channel.Message) (threadBindingRef, channel.View, error) {
-	v, _ := s.pluginChannel(ctx, id)
-	s.chans.mu.Lock()
-	defer s.chans.mu.Unlock()
-	binding, err := s.resolveThreadBindingLocked(ctx, id, m, v, s.saveChannelsLocked)
-	return binding, v, err
-}
-
-func (s *Service) channelReceive(id string, m channel.Message, action string) {
-	binding, _, err := s.threadBindingForTest(context.Background(), id, m)
-	if err != nil {
-		panic(err)
-	}
-	ctx := context.Background()
-	run, err := s.receiveChannelMessage(ctx, binding, m, action, nil)
-	if err != nil && s.threadBindingCurrent(binding) {
-		_ = s.channelTell(ctx, id, m.ID, channelFailureNotice(s.botLang(ctx), err), channel.OutNote)
-	}
-	s.followTestChannelTurn(ctx, binding, run)
-}
-
-func (s *Service) channelForward(ctx context.Context, id string, m channel.Message) error {
-	binding, v, err := s.threadBindingForTest(ctx, id, m)
-	if err != nil {
-		return err
-	}
-	run, err := s.forwardChannelMessage(ctx, binding, v, m, nil)
-	s.followTestChannelTurn(ctx, binding, run)
-	return err
-}
-
-func (s *Service) followTestChannelTurn(ctx context.Context, binding threadBindingRef, run *channel.Run) {
-	if run == nil {
-		return
-	}
-	if binding.isThread() {
-		if topic := s.storedThreadBindingByIDForTest(binding); !s.refreshThreadBinding(topic, run.MachineID, run.SessionID) {
-			return
-		} else {
-			binding = topic
-		}
-	} else if target, _ := s.channelTarget(ctx, binding.channel); target.isNew && !target.main {
-		_ = s.setChannelTarget(ctx, binding, channel.Target{
-			Kind: channel.TargetConversation, MachineID: run.MachineID, SessionID: run.SessionID,
-		})
-	}
-	s.startChannelRunForBinding(run, &binding)
-}
-
-func (s *Service) storedThreadBindingByIDForTest(binding threadBindingRef) threadBindingRef {
-	s.chans.mu.Lock()
-	defer s.chans.mu.Unlock()
-	if topic, ok := s.chans.threadTopic(binding); ok {
-		binding.generation = topic.Generation
-	}
-	return binding
 }
 
 func (s *Service) channelCommand(ctx context.Context, id string, m channel.Message, text string) (bool, string) {
@@ -123,28 +29,6 @@ func (s *Service) channelCommand(ctx context.Context, id string, m channel.Messa
 	}
 	handled, rest, _ := s.handleChannelCommand(ctx, &binding, m.ID, text, func() channel.View { return v }, nil)
 	return handled, rest
-}
-
-func (s *Service) storedThreadBindingForTest(id, key string) threadBindingRef {
-	s.chans.mu.Lock()
-	defer s.chans.mu.Unlock()
-	s.loadChannelsLocked(context.Background())
-	p := s.chans.prefsForUpdate(id)
-	ref := threadBindingRef{channel: id, channelGeneration: s.chans.bindings.generation(id), idleTTL: channelThreadIdleTTL(p.ThreadIdleHours)}
-	if p.ThreadTopics != nil {
-		ref.topic = p.ThreadTopics.Aliases[key]
-		ref.generation = p.ThreadTopics.Entities[ref.topic].Generation
-	}
-	return ref
-}
-
-func (s *Service) seedThreadBinding(id, key, machine, session string) bool {
-	s.chans.mu.Lock()
-	s.loadChannelsLocked(context.Background())
-	p := s.chans.prefsForUpdate(id)
-	ref, err := s.resolveThreadTopicLocked(threadBindingRef{channel: id, channelGeneration: s.chans.bindings.generation(id), idleTTL: channelThreadsKeepFor}, p, threadRouteKeys{primary: key}, s.saveChannelsLocked)
-	s.chans.mu.Unlock()
-	return err == nil && s.refreshThreadBinding(ref, machine, session)
 }
 
 // A thread's first message starts a conversation of its own and later ones continue it; another thread gets another,

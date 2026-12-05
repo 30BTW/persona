@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -287,21 +289,6 @@ func TestSupervisorRuns(t *testing.T) {
 	if d := s.roundRan("mac", "gone", map[string]any{"source": roundOwner}); len(d) != 1 {
 		t.Fatalf("a round of a conversation its node does not list: %v", d)
 	}
-}
-
-// planUpdateStore is planMemStore whose plans can also change state, so a task_plan starts on it.
-type planUpdateStore struct{ *planMemStore }
-
-func (m planUpdateStore) UpdateTaskPlan(_ context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error) {
-	m.pmu.Lock()
-	defer m.pmu.Unlock()
-	p, ok := m.plans[id]
-	if !ok || p.State != from {
-		return false, nil
-	}
-	p.State, p.Tasks, p.UpdatedAt = to, tasks, at
-	m.plans[id] = p
-	return true, nil
 }
 
 // superviseRun is main's task flow plus one legacy background supervisor's work on a fresh manager, with patch saved

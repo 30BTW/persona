@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 // Golden tests for the text a tool answers the model with (docs/assistant/prompts.md, "Tool results"): each tool's

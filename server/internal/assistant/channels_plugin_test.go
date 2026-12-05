@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
@@ -17,94 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// newTextAskService is an assistant with a connected text-only plugin channel "examplechat", ixs pending on the hub
-// and already asked in the channel (so a reply answers the latest one). It records the notes sent and the resolutions
-// handed to interactions.resolve.
-func newTextAskService(t *testing.T, ixs ...proto.Interaction) (*Service, *fakeHub, *[]map[string]any, *[]map[string]any) {
-	return newTextAskServiceWithResolve(t, nil, ixs...)
-}
-
-// newTextAskServiceWithResolve is newTextAskService with a custom interactions.resolve answer (nil: always ok).
-func newTextAskServiceWithResolve(t *testing.T, resolve appAnswer, ixs ...proto.Interaction) (*Service, *fakeHub, *[]map[string]any, *[]map[string]any) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.settings = &Settings{MachineID: "server", Main: "m1"}
-	var notes, resolves []map[string]any
-	f.answerApp(AppChannels, ChannelsList, func(json.RawMessage) (any, error) {
-		return map[string]any{"channels": []channel.View{{ID: "examplechat", Name: "Example Chat", Kind: channel.KindIM, Source: channel.SourcePlugin,
-			Installed: true, State: channel.StateConnected, Capabilities: channel.Capabilities{Asks: channel.AsksText}}}}, nil
-	})
-	f.answerApp(AppChannels, ChannelsSend, func(p json.RawMessage) (any, error) {
-		var m map[string]any
-		_ = json.Unmarshal(p, &m)
-		notes = append(notes, m)
-		return map[string]any{}, nil
-	})
-	f.answerApp(AppInteractions, InteractionsResolve, func(p json.RawMessage) (any, error) {
-		var m map[string]any
-		_ = json.Unmarshal(p, &m)
-		resolves = append(resolves, m)
-		if resolve != nil {
-			return resolve(p)
-		}
-		return map[string]any{"ok": true}, nil
-	})
-	f.mu.Lock()
-	f.hubCards = append(f.hubCards, ixs...)
-	f.sessions["server"] = []proto.Session{{SessionID: "m1", MachineID: "server"}}
-	f.mu.Unlock()
-	s := newTestService(t, f)
-	ctx := context.Background()
-	now := time.Now()
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(ctx)
-	for _, ix := range ixs {
-		s.chans.st.Asks = append(s.chans.st.Asks, channel.NewAsk("examplechat", ix, now))
-	}
-	s.saveChannelStateLocked()
-	s.chans.mu.Unlock()
-	return s, f, &notes, &resolves
-}
-
-// askInState is the channel's pending ask with id ixID as stored now (nil when it was deleted).
-func askInState(s *Service, ixID string) *channel.Ask {
-	s.chans.mu.Lock()
-	defer s.chans.mu.Unlock()
-	for _, a := range s.chans.st.Asks {
-		if a.ID == ixID {
-			cp := *a
-			return &cp
-		}
-	}
-	return nil
-}
-
-// noteTexts joins the note texts sent to the channel.
-func noteTexts(notes *[]map[string]any) string {
-	var b strings.Builder
-	for _, n := range *notes {
-		b.WriteString(n["text"].(string))
-		b.WriteString("\n")
-	}
-	return b.String()
-}
-
-// sendOnceText is the text of the session.send_once call the channel made ("" when it made none).
-func sendOnceText(f *fakeHub) string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	text := ""
-	for _, c := range f.calls {
-		if c.Method != DeviceSessionSendOnce {
-			continue
-		}
-		var p map[string]any
-		_ = json.Unmarshal(c.Params, &p)
-		text, _ = p["text"].(string)
-	}
-	return text
-}
 
 // A command the bot does not handle ("/new help me…") leaves the text for the conversation without its name. With an ask
 // waiting, that text answers it: the name must not be read as part of the answer, and the message is answered, not
@@ -496,28 +410,6 @@ func TestChannelAnswerResolveInFlightNoMapRace(t *testing.T) {
 	if answers["去哪个城市？"] != "广州" || answers["哪天到？"] != "天津" {
 		t.Fatalf("replacement resolution is wrong: %v", answers)
 	}
-}
-
-// channelServiceForKind is a connected plugin channel and an existing main conversation. Replies sent through the
-// ordinary extension sink are recorded in sent.
-func channelServiceForKind(t *testing.T, kind channel.Kind) (*Service, *fakeHub, *[]map[string]any) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.settings = &Settings{MachineID: "server", Main: "m1"}
-	f.setSessions("server", proto.Session{SessionID: "m1", MachineID: "server", Assistant: true})
-	var sent []map[string]any
-	f.answerApp(AppChannels, ChannelsList, func(json.RawMessage) (any, error) {
-		return map[string]any{"channels": []channel.View{{ID: "examplechat", Name: "Example Chat", Kind: kind,
-			Source: channel.SourcePlugin, Installed: true, State: channel.StateConnected,
-			Capabilities: channel.Capabilities{MaxText: 4000}}}}, nil
-	})
-	f.answerApp(AppChannels, ChannelsSend, func(p json.RawMessage) (any, error) {
-		var m map[string]any
-		_ = json.Unmarshal(p, &m)
-		sent = append(sent, m)
-		return map[string]any{}, nil
-	})
-	return newTestService(t, f), f, &sent
 }
 
 // A mention has to opt into main explicitly. An IM channel keeps its existing default, the owner's main chat (#11130).

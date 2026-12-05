@@ -1,7 +1,8 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -9,16 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
-
-type sourceSyncFixture struct {
-	ExtensionTools
-	health []connectorwire.SyncIncident
-	err    error
-}
-
-func (f *sourceSyncFixture) SourceSyncIncidents(context.Context) ([]connectorwire.SyncIncident, error) {
-	return f.health, f.err
-}
 
 func TestSourceSyncSnapshotReadsCurrentOutage(t *testing.T) {
 	ctx := t.Context()

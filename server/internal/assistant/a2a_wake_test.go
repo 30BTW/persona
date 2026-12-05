@@ -21,31 +21,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func a2aAssistantWakeFixture(t *testing.T) (*Service, *a2aTestHub, *memA2AStore, assistantwire.A2AConfig, a2aCaller, a2aRef) {
-	t.Helper()
-	st := newMemA2AStore()
-	f := newFakeHub()
-	h := &a2aTestHub{fakeHub: f}
-	cfg := assistantwire.A2AConfig{Machines: []string{"mac", "box"}, PublicURL: "https://persona.example.com"}
-	f.hello.Agents.A2A = cfg
-	f.hello.Assistant.MachineID, f.hello.Assistant.Machines = "mac", []string{"mac"}
-	caller := a2aRef{"box", "agent-0001"}
-	target := a2aRef{"mac", "main-0001"}
-	f.sessions[caller.Machine] = []proto.Session{
-		{SessionID: caller.Session, Status: proto.StatusWorking, Agent: "codex"},
-	}
-	f.sessions[target.Machine] = []proto.Session{
-		// Idle-released headless assistant conversation: offline, no Capabilities (node markStopped skips assistants).
-		{SessionID: target.Session, Assistant: true, Status: proto.StatusOffline, Agent: "claude"},
-	}
-	s := New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)})
-	setSettings(t, s, func(v *Settings) {
-		v.MachineID = target.Machine
-		v.Main = target.Session
-	})
-	return s, h, st, cfg, a2aSessionCaller(caller), target
-}
-
 func a2aVirtualClock(s *Service, start time.Time) (*time.Time, *sync.Mutex) {
 	now := start
 	var mu sync.Mutex

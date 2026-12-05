@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_launcher
+
 package assistant
 
 import (
@@ -13,13 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// terminalRefusal is the node's refusal of a start whose new tab's shell had no launcher (node/shellmiss.go, #1642).
-func terminalRefusal(code, launcher string) *rpc.Error {
-	data, _ := json.Marshal(map[string]string{"delivered": "none", "launcher": launcher, "missing": launcher, "kind": "not_found",
-		"where": "terminal", "pane_shell": "bash", "launcher_shell": "zsh", "rc_file": "~/.zshrc", "line": "bash: " + launcher + ": command not found"})
-	return &rpc.Error{Code: code, Message: "the new tab's shell (bash) has no command " + launcher, Data: data}
-}
 
 func checkedNow(f *fakeHub) []string {
 	f.mu.Lock()

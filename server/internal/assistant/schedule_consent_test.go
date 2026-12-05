@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -11,39 +13,6 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// attestScheduleOwnerTurn records a hub-vouched owner message via SendParams
-// and populates the fake node's latest-turn transcript with that exact item.
-func attestScheduleOwnerTurn(t *testing.T, s *Service, f *fakeHub, machine, session, text string) string {
-	t.Helper()
-	ctx := t.Context()
-	f.mu.Lock()
-	if f.sessions == nil {
-		f.sessions = map[string][]proto.Session{}
-	}
-	if _, ok := f.sessions[machine]; !ok {
-		f.sessions[machine] = []proto.Session{}
-	}
-	f.mu.Unlock()
-	clientID := "owner-" + randomHex(8)
-	s.originSet(ctx, machine, session, OriginUser, "", "")
-	if _, err := s.SendParams(ctx, SendParams{
-		MachineID: machine,
-		SessionID: session,
-		Human:     true,
-		Params:    map[string]any{"client_msg_id": clientID, "text": text},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	f.setItems(proto.Item{
-		ID:          "u_" + randomHex(4),
-		Role:        "user",
-		Kind:        proto.KindText,
-		ClientMsgID: clientID,
-		Text:        text,
-	})
-	return clientID
-}
 
 // registerLiveSession marks (machine, session) as a live session so waitPreparedCard
 // takes the full prepared-card path (75s initial wait + 24h retained card).
@@ -107,18 +76,6 @@ func waitConsentCard(t *testing.T, s *Service, done <-chan consentToolCallResult
 		return false
 	})
 	return card
-}
-
-// attestScheduleOwner records a hub-vouched current-turn owner message asking
-// to create or update recurring schedules, for existing tests whose focus is
-// schedule behavior rather than the consent card itself.
-func attestScheduleOwner(t *testing.T, s *Service, machine, session string) {
-	t.Helper()
-	f, ok := s.hub.(*fakeHub)
-	if !ok {
-		t.Fatalf("attestScheduleOwner requires *fakeHub, got %T", s.hub)
-	}
-	attestScheduleOwnerTurn(t, s, f, machine, session, "每天定时帮我新建或修改这个周期任务")
 }
 
 // withConsentApproved runs a tool call that triggers a recurring-task

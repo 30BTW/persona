@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -6,123 +8,12 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// settingsFaultStore is a memStore that counts reads by key, fails reads of failRead, fails selected batch writes,
-// can fail the second individual write, and runs onRead before a read is answered.
-type settingsFaultStore struct {
-	*memStore
-	mu            sync.Mutex
-	reads         map[string]int
-	prefixReads   int
-	failRead      string
-	failPrefix    error
-	failBatch     string
-	failSecondPut bool
-	putCalls      int
-	onRead        func(st *settingsFaultStore, key string, n int)
-}
-
-func newSettingsFaultStore() *settingsFaultStore {
-	return &settingsFaultStore{memStore: &memStore{}, reads: map[string]int{}}
-}
-
-func (st *settingsFaultStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	st.mu.Lock()
-	st.reads[key]++
-	n, hook := st.reads[key], st.onRead
-	st.mu.Unlock()
-	if hook != nil {
-		hook(st, key, n)
-	}
-	st.mu.Lock()
-	failRead := st.failRead
-	st.mu.Unlock()
-	if key == failRead {
-		return false, errors.New("database unavailable")
-	}
-	return st.memStore.Setting(ctx, key, out)
-}
-
-func (st *settingsFaultStore) SettingsPrefix(ctx context.Context, prefix string) (map[string]json.RawMessage, error) {
-	st.mu.Lock()
-	st.prefixReads++
-	fail := st.failPrefix
-	st.mu.Unlock()
-	if fail != nil {
-		return nil, fail
-	}
-	return st.memStore.SettingsPrefix(ctx, prefix)
-}
-
-func (st *settingsFaultStore) PutSetting(ctx context.Context, key string, value any) error {
-	st.mu.Lock()
-	fail := false
-	if st.failSecondPut {
-		st.putCalls++
-		fail = st.putCalls == 2
-	}
-	st.mu.Unlock()
-	if fail {
-		return errors.New("database unavailable")
-	}
-	return st.memStore.PutSetting(ctx, key, value)
-}
-
-func (st *settingsFaultStore) PutSettings(ctx context.Context, values map[string]any) error {
-	st.mu.Lock()
-	failBatch, failSecondPut := st.failBatch, st.failSecondPut
-	st.mu.Unlock()
-	if _, ok := values[failBatch]; ok && failBatch != "" {
-		return errors.New("database unavailable")
-	}
-	if failSecondPut {
-		return errors.New("database unavailable")
-	}
-	return st.memStore.PutSettings(ctx, values)
-}
-
-func (st *settingsFaultStore) setFailRead(key string) {
-	st.mu.Lock()
-	st.failRead = key
-	st.mu.Unlock()
-}
-
-func (st *settingsFaultStore) setFailPrefix(err error) {
-	st.mu.Lock()
-	st.failPrefix = err
-	st.mu.Unlock()
-}
-
-func (st *settingsFaultStore) setFailBatch(key string) {
-	st.mu.Lock()
-	st.failBatch = key
-	st.mu.Unlock()
-}
-
-func (st *settingsFaultStore) setFailSecondPut(v bool) {
-	st.mu.Lock()
-	st.failSecondPut = v
-	st.mu.Unlock()
-}
-
-func (st *settingsFaultStore) setOnRead(fn func(st *settingsFaultStore, key string, n int)) {
-	st.mu.Lock()
-	st.onRead = fn
-	st.mu.Unlock()
-}
-
-func (st *settingsFaultStore) readCount(key string) int {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.reads[key]
-}
 
 // oneAtATimeStore writes one setting at a time (no PutSettings) and fails writes of failPut.
 type oneAtATimeStore struct {

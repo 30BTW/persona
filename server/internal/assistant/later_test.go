@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -34,33 +36,6 @@ func laterTask(t *testing.T) (*Service, *fakeHub, Todo) {
 // askSupervisor is the agent's call of report_to_supervisor with these arguments.
 func askSupervisor(s *Service, args string) proto.ToolResult {
 	return s.agentTool(context.Background(), "box", "s1abcdef", "report_to_supervisor", json.RawMessage(args))
-}
-
-// reportItems are the report items in conv1's feed, with their bodies decoded.
-func reportItems(t *testing.T, s *Service) []reportBody {
-	t.Helper()
-	items, _, err := s.feed(context.Background(), "conv1", time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []reportBody
-	for _, it := range items {
-		if it.Kind != feedReport {
-			continue
-		}
-		var b reportBody
-		if err := json.Unmarshal(it.Body, &b); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, b)
-	}
-	return out
-}
-
-func pendingSignals(s *Service) int {
-	s.supervise.mu.Lock()
-	defer s.supervise.mu.Unlock()
-	return len(s.supervise.pending)
 }
 
 // A question with urgent false wakes nobody: no supervision signal, so no message into the main conversation, and the task

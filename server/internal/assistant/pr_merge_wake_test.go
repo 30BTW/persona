@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_repo_pr
+
 package assistant
 
 import (
@@ -11,18 +13,6 @@ import (
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
-
-func pendingPRMerged(s *Service, id, url string) (superviseSignal, bool) {
-	b := &s.supervise
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, g := range b.pending {
-		if g.Todo == id && g.Kind == sigPRMerged && normalizePRKey(g.PRURL) == normalizePRKey(url) {
-			return g, true
-		}
-	}
-	return superviseSignal{}, false
-}
 
 func TestGoldenPRMergedWakeLanguages(t *testing.T) {
 	const pr1 = "https://github.com/example/app/pull/42"

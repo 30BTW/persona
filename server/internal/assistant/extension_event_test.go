@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
@@ -34,19 +36,6 @@ func eventService(t *testing.T) (*Service, *fakeHub) {
 
 func mainStatus(f *fakeHub, status string) {
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: status})
-}
-
-// event asks the assistant for extension id's event the way the manager does, params being the extension's own.
-func event(s *Service, id, params string) (assistantwire.AssistantEventResult, error) {
-	req, _ := json.Marshal(assistantwire.ExtensionEvent{Extension: id, Name: "Example Monitor", Params: assistantwire.UncheckedEventParams(params)})
-	out, ok, err := s.extensionEventRequest(context.Background(), assistantwire.MethodExtensionEvent, req)
-	if !ok {
-		panic("assistant.extension_event not answered")
-	}
-	if err != nil {
-		return assistantwire.AssistantEventResult{}, err
-	}
-	return out.(assistantwire.AssistantEventResult), nil
 }
 
 func queueOf(s *Service, to string) []relayMsg {

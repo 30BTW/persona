@@ -17,23 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// ownerDecision is a needs_user review a decision the owner can answer (#3804).
-func ownerDecision(todoID string) json.RawMessage {
-	raw, _ := json.Marshal(map[string]any{"todo_id": todoID, "verdict": "needs_user", "why_owner": "only_owner_knows",
-		"reason": "两版公告选哪一版", "recommend": "A 版", "cost_of_waiting": "公告晚一天发",
-		"options": []map[string]string{{"label": "A 版", "leads_to": "今天发 A 版"}, {"label": "B 版", "leads_to": "今天发 B 版"}}})
-	return raw
-}
-
-// stopOnOwner makes the task's agent stop with drafts for the owner to pick from, and the judge say so (needs_user).
-func stopOnOwner(t *testing.T, s *Service, f *fakeHub, todoID string) {
-	t.Helper()
-	f.judge = `{"verdict":"needs_user","reason":"两版草稿等用户挑一版再发"}`
-	agentTurn(s, f, proto.StatusWorking, "", 0)
-	agentTurn(s, f, proto.StatusDone, "两版公告草稿都写好了，等你挑一版我再发。", 0)
-	waitFor(t, "the owner wait on the ledger", func() bool { return todoNow(s, todoID).Supervision.Waits != nil })
-}
-
 // ownerWaitHeldBySupervisor: the judge's needs_user is a wait the supervisor holds, not the user's: no push, no
 // needs_user state (no Needs you, no badge), the wait kept so the work cannot be accepted (decision rights).
 func ownerWaitHeldBySupervisor(t *testing.T, s *Service, f *fakeHub, todoID string) {

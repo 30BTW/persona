@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -20,27 +22,6 @@ import (
 
 // The "Can wait" section of the morning and evening briefings (briefing*.go, later.go): the questions Agents left for the
 // next briefing. All ids are placeholders.
-
-// later is a question of an Agent (session ag_<id>) on to-do todo, asked age ago, put into the queue.
-func (e *briefRunEnv) later(id, todo, text string, age time.Duration) {
-	e.t.Helper()
-	if _, ok := e.s.todos.todos[todo]; !ok {
-		e.s.todos.todos[todo] = &Todo{ID: todo, Title: todo, Origin: "conv1"}
-	}
-	if _, ok, _ := e.s.laterQueue(context.Background(), todo, "server", "ag_"+id, text, time.Now().Add(-age)); !ok {
-		e.t.Fatalf("question %s was not queued", id)
-	}
-}
-
-// later is the same for the facts-only tests.
-func (e *briefEnv) later(todo, text string, age time.Duration) laterAsk {
-	e.s.todos.todos[todo] = &Todo{ID: todo, Title: todo, Origin: "conv1"}
-	a, ok, _ := e.s.laterQueue(context.Background(), todo, "box", "ag1", text, e.clk.Now().Add(-age))
-	if !ok {
-		panic("not queued")
-	}
-	return a
-}
 
 // The facts list the queue like the board's rows: what was asked, who asked, how long ago, a link to the Agent's chat; the
 // longest waiting first.

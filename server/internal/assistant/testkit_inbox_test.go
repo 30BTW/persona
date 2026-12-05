@@ -2608,3 +2608,9 @@ func (ct *callTest) report(id, body string) {
 		ct.t.Fatalf("report %s: %d %s", body, w.Code, w.Body)
 	}
 }
+
+func keptFor(s *Service, to string) []relayMsg {
+	s.relays.mu.Lock()
+	defer s.relays.mu.Unlock()
+	return slices.Clone(s.relays.st.Later[to])
+}

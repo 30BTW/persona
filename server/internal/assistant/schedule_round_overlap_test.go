@@ -1,36 +1,12 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
-	"context"
-	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
-
-// roundTaskPlan is a round's task_plan of one dependency update in cwd, as the round's own conversation calls it.
-func roundTaskPlan(g *grantFixture, machine, session, cwd string) (string, error) {
-	raw, _ := json.Marshal(map[string]any{"tasks": []any{map[string]any{"title": "Update dependencies", "prompt": "Update and open a PR",
-		"role": "worker", "machine": "box", "cwd": cwd, "permission": "bypassPermissions", "why": "the repository is on box"}}})
-	return g.s.toolTaskPlanFrom(context.Background(), machine, session, raw)
-}
-
-// newestRun is the newest run of task id in session.
-func newestRun(t *testing.T, s *Service, id, session string) ScheduleRun {
-	t.Helper()
-	sc, err := s.lockedSchedule(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sc.mu.Unlock()
-	for i := len(sc.runs) - 1; i >= 0; i-- {
-		if sc.runs[i].RefID == id && sc.runs[i].SessionID == session {
-			return sc.runs[i]
-		}
-	}
-	t.Fatalf("no run of %s in %s", id, session)
-	return ScheduleRun{}
-}
 
 // A scheduled round whose task_plan is refused because the schedule's previous round is still on the same task is in
 // the schedule's history as skipped, with why; the previous round's run stays as it was (#20861).

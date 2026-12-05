@@ -2151,3 +2151,70 @@ func mustSupervisionInstructions(t *testing.T, s *Service, ctx context.Context, 
 	}
 	return text
 }
+
+func captureServiceLogs(s *Service) func() []string {
+	var mu sync.Mutex
+	var lines []string
+	prev := s.logf
+	s.logf = func(format string, args ...any) {
+		mu.Lock()
+		lines = append(lines, fmt.Sprintf(format, args...))
+		mu.Unlock()
+		if prev != nil {
+			prev(format, args...)
+		}
+	}
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(lines)
+	}
+}
+
+func reviewAs(s *Service, self, todo string, fields map[string]any) (string, error) {
+	fields["todo_id"] = todo
+	raw, _ := json.Marshal(fields)
+	return s.runTool(context.Background(), "server", self, "task_review", raw)
+}
+
+var silentSupervisionFinish = json.RawMessage(`{"visibility":"silent","summary":"Checked the task."}`)
+
+// ownerDecision is a needs_user review a decision the owner can answer (#3804).
+func ownerDecision(todoID string) json.RawMessage {
+	raw, _ := json.Marshal(map[string]any{"todo_id": todoID, "verdict": "needs_user", "why_owner": "only_owner_knows",
+		"reason": "两版公告选哪一版", "recommend": "A 版", "cost_of_waiting": "公告晚一天发",
+		"options": []map[string]string{{"label": "A 版", "leads_to": "今天发 A 版"}, {"label": "B 版", "leads_to": "今天发 B 版"}}})
+	return raw
+}
+
+// stopOnOwner makes the task's agent stop with drafts for the owner to pick from, and the judge say so (needs_user).
+func stopOnOwner(t *testing.T, s *Service, f *fakeHub, todoID string) {
+	t.Helper()
+	f.judge = `{"verdict":"needs_user","reason":"两版草稿等用户挑一版再发"}`
+	agentTurn(s, f, proto.StatusWorking, "", 0)
+	agentTurn(s, f, proto.StatusDone, "两版公告草稿都写好了，等你挑一版我再发。", 0)
+	waitFor(t, "the owner wait on the ledger", func() bool { return todoNow(s, todoID).Supervision.Waits != nil })
+}
+
+// wakeRound has explicitly addressed legacy signals gs go out now, as the digest's timer would. New task signals still
+// default to main (#5732); these fixtures name the already configured background conversation to exercise old notices.
+func wakeRound(s *Service, gs ...superviseSignal) {
+	b := &s.supervise
+	legacy := s.settings(context.Background()).BackgroundSupervisor
+	b.mu.Lock()
+	b.init()
+	for _, g := range gs {
+		if g.At.IsZero() {
+			g.At = time.Now().Add(-time.Minute)
+		}
+		if g.To == "" {
+			g.To = legacy
+		}
+		b.pending[g.id()] = g
+		// These fixtures bypass signal, so establish the durable outbox entry that sendDigest requires before delivery.
+		s.updateSupervisePending(func(pending map[string]superviseSignal) { pending[g.id()] = g })
+	}
+	b.last = time.Time{}
+	b.mu.Unlock()
+	s.sendDigest(context.Background())
+}

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_repo_pr
+
 package assistant
 
 import (
@@ -125,18 +127,6 @@ func TestPRStatusPublishesObservedFactsAfterExplicitBlockerWrites(t *testing.T) 
 			t.Fatalf("final %s push did not see committed blockers: got %v, want %+v", step.status.State, got, step.want)
 		}
 	}
-}
-
-type statusForge struct {
-	fakeForge
-	status      TodoPRStatus
-	statusErr   error
-	statusCalls int
-}
-
-func (f *statusForge) PRStatus(context.Context, string, int) (TodoPRStatus, error) {
-	f.statusCalls++
-	return f.status, f.statusErr
 }
 
 func TestPRStatusReadsForgeBlockers(t *testing.T) {
@@ -383,13 +373,6 @@ func TestPRStatusIgnoresAReplacedPR(t *testing.T) {
 	}
 }
 
-// mergePark parks a task on the maintainers merging the PR at url, naming it as a supervisor does.
-func mergePark(url string) map[string]any {
-	return map[string]any{"verdict": "parked", "reason": "Waiting for the maintainers to review and merge " + url,
-		"waiting_on": "someone_else", "until": "3d", "evidence": testParkEvidence("merge_review", "named maintainer", url,
-			"The named maintainer submits a review or merges the PR")}
-}
-
 func TestParkWaitsOnPR(t *testing.T) {
 	url := "https://github.com/example/app/pull/12"
 	for reason, want := range map[string]bool{
@@ -461,19 +444,6 @@ func TestPRStatusMergedStageNeedsTheSamePR(t *testing.T) {
 	if got := todoNow(s, task.ID); got.Stage != "merge" {
 		t.Fatalf("the current PR's merge did not move the stage: %q", got.Stage)
 	}
-}
-
-// pendingReviewSignal says whether a supervisor wake for task id's review is queued.
-func pendingReviewSignal(s *Service, id string) bool {
-	b := &s.supervise
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, signal := range b.pending {
-		if signal.Todo == id && signal.Kind == sigReview {
-			return true
-		}
-	}
-	return false
 }
 
 // A terminal PR wakes only a park waiting on an outside event or someone else: a task at work (no review yet) keeps
@@ -561,60 +531,12 @@ func TestPRStatusPassRunsAfterTheDeployChecksOnItsOwnDeadline(t *testing.T) {
 	}
 }
 
-func newPRConflictTask(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	s, f := newQuietServiceOn(t, st)
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	ctx := context.Background()
-	task, err := s.createTodo(ctx, "Resolve merge conflicts", "Keep the current task PR mergeable.", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.superviseTodo(ctx, task.ID, "conv1", []string{"The task PR is merged."}, 0)
-	s.setTaskStage(ctx, task.ID, "review", "https://github.com/example/app/pull/12")
-	return s, f, todoNow(s, task.ID)
-}
-
-func pendingPRConflict(s *Service, id string) (superviseSignal, bool) {
-	b := &s.supervise
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, g := range b.pending {
-		if g.Todo == id && g.Kind == sigPRConflict {
-			return g, true
-		}
-	}
-	return superviseSignal{}, false
-}
-
 func pendingPRConflictFor(s *Service, id, url string) (superviseSignal, bool) {
 	b := &s.supervise
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	g, ok := b.pending[(superviseSignal{Todo: id, Kind: sigPRConflict, PRURL: url}).id()]
 	return g, ok
-}
-
-// Advance both the shared and recipient clocks without sleeps or a timer racing the state changes under test.
-func sendPendingPRConflicts(t testing.TB, s *Service) {
-	t.Helper()
-	b := &s.supervise
-	b.mu.Lock()
-	if b.timer != nil {
-		b.timer.Stop()
-	}
-	b.timer, b.timerAt = nil, time.Time{}
-	clear(b.told)
-	clear(b.batch)
-	for id, g := range b.pending {
-		g.batchTo, g.batchUntil = "", time.Time{}
-		g.At = time.Now().Add(-2 * time.Hour)
-		b.pending[id] = g
-	}
-	b.last = time.Time{}
-	b.mu.Unlock()
-	s.sendDigest(context.Background())
-	waitForTodoRelayDrain(t, s)
 }
 
 func TestPRStatusConflictSignalsWithoutRunningAgents(t *testing.T) {
@@ -866,21 +788,6 @@ func TestPRStatusConflictRetriesAfterBusySupervisor(t *testing.T) {
 		t.Fatalf("the still-current conflict did not retry once: %q", f.notices())
 	}
 	requireTodoDeliveryState(t, s, key, todoruntime.Acked())
-}
-
-// prsForge answers each PR from its own facts, by number.
-type prsForge struct {
-	fakeForge
-	byNumber map[int]TodoPRStatus
-	calls    map[int]int
-}
-
-func (f *prsForge) PRStatus(_ context.Context, _ string, n int) (TodoPRStatus, error) {
-	if f.calls == nil {
-		f.calls = map[int]int{}
-	}
-	f.calls[n]++
-	return f.byNumber[n], nil
 }
 
 // Work spanning several PRs (#7935): the poll reads the earlier ones too, the task waits for merge while any of them

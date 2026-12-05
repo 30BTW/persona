@@ -1,89 +1,15 @@
+//go:build !assistant_shard || assistant_cards_views
+
 package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
-	"sync"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/db"
 )
-
-// infoCategoryMemStore is a registry store that keeps information categories as assistant_info_categories does: a
-// tagger only adds, and a category the user took away comes back only when the user adds it.
-type infoCategoryMemStore struct {
-	*trackRegistryStore
-	mu      sync.Mutex
-	rows    map[string]map[string]db.InfoCategory // ref → category → row
-	readErr error
-}
-
-func (st *infoCategoryMemStore) AddInfoCategories(_ context.Context, kind, ref string, cats []string, by, model string) error {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.rows == nil {
-		st.rows = map[string]map[string]db.InfoCategory{}
-	}
-	if st.rows[kind+"/"+ref] == nil {
-		st.rows[kind+"/"+ref] = map[string]db.InfoCategory{}
-	}
-	for _, c := range cats {
-		was, ok := st.rows[kind+"/"+ref][c]
-		if ok && !(was.RemovedByUser && by == db.InfoCategoryByUser) {
-			continue
-		}
-		st.rows[kind+"/"+ref][c] = db.InfoCategory{Ref: ref, Category: c, By: by, Model: model}
-	}
-	return nil
-}
-
-func (st *infoCategoryMemStore) RemoveInfoCategories(_ context.Context, kind, ref string, cats []string) error {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.rows == nil {
-		st.rows = map[string]map[string]db.InfoCategory{}
-	}
-	if st.rows[kind+"/"+ref] == nil {
-		st.rows[kind+"/"+ref] = map[string]db.InfoCategory{}
-	}
-	for _, c := range cats {
-		st.rows[kind+"/"+ref][c] = db.InfoCategory{Ref: ref, Category: c, By: db.InfoCategoryByUser, RemovedByUser: true}
-	}
-	return nil
-}
-
-func (st *infoCategoryMemStore) InfoCategories(_ context.Context, kind string, refs []string) (map[string][]db.InfoCategory, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.readErr != nil {
-		return nil, st.readErr
-	}
-	out := map[string][]db.InfoCategory{}
-	for _, ref := range refs {
-		for _, c := range st.rows[kind+"/"+ref] {
-			out[ref] = append(out[ref], c)
-		}
-	}
-	return out, nil
-}
-
-// infoTagModel answers a tagging call as told, keeping what it was asked.
-type infoTagModel struct {
-	answer string
-	err    error
-	system []string
-	user   []string
-}
-
-func (m *infoTagModel) JSON(_ context.Context, system, user string, out any) error {
-	m.system, m.user = append(m.system, system), append(m.user, user)
-	if m.err != nil {
-		return m.err
-	}
-	return json.Unmarshal([]byte(m.answer), out)
-}
 
 // The tagging prompt (#13246), byte for byte, with and without a track's focus; the text goes as the user message
 // as it is; an answer keeps only the categories the manager knows, each once, in order.

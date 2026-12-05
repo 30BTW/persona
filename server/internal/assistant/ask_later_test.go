@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_approvals_asks
+
 package assistant
 
 import (
@@ -16,45 +18,6 @@ import (
 
 // ask_user with wait false raises its card and returns at once; whatever ends the card is told to the asking
 // conversation as one message (#4928, ask_later.go). All ids are placeholders.
-
-const askLaterArgs = `{"why_owner":"priority","wait":false,"questions":[{"question":"Merge the release PR now?","header":"Merge","options":[` +
-	`{"label":"Merge (Recommended)","description":"CI is green"},{"label":"Wait","description":"until the review is in"}]}]}`
-
-// askLater has c1x1x1 ask without waiting and returns the card it put up and what the tool said. The call must not
-// block: it runs on the test's own goroutine.
-func (e *askTodoEnv) askLater(args string) (proto.Interaction, string) {
-	e.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	before := map[string]bool{}
-	for _, q := range e.s.pendingQuestions() {
-		before[q.ID] = true
-	}
-	text, err := e.s.toolAskUser(ctx, "server", "c1x1x1", json.RawMessage(args))
-	if err != nil {
-		e.t.Fatalf("ask_user: %v", err)
-	}
-	for _, q := range e.s.pendingQuestions() {
-		if !before[q.ID] {
-			return q, text
-		}
-	}
-	e.t.Fatal("ask_user with wait false put up no card")
-	return proto.Interaction{}, ""
-}
-
-// end hands the question's card its end, as askOnPhone (or a hub that keeps the cards) does.
-func (e *askTodoEnv) end(id, answer string) error {
-	_, err := e.s.Action(context.Background(), Action{Op: "answer", InteractionID: id, Answer: json.RawMessage(answer)})
-	return err
-}
-
-func (e *askTodoEnv) mustEnd(id, answer string) {
-	e.t.Helper()
-	if err := e.end(id, answer); err != nil {
-		e.t.Fatal(err)
-	}
-}
 
 // With wait false the tool returns at once, with the card out as a waiting question's is (the same questions, tool
 // name and 2-hour expiry) and saying the answer comes later; the owner's answer then goes to the conversation as one
@@ -398,26 +361,6 @@ func TestAskUserNoWaitCardIsClaimedBackAfterARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the question gone once its answer went", func() bool { return len(next.pendingQuestions()) == 0 })
-}
-
-// askLater has s1 ask without waiting on s and waits until its card is on the queue.
-func (a *askRig) askLater(t *testing.T, s *Service) proto.Interaction {
-	t.Helper()
-	args := strings.Replace(askUserArgs, `{"why_owner"`, `{"wait":false,"why_owner"`, 1)
-	if _, err := s.toolAskUser(context.Background(), "mac", "s1", json.RawMessage(args)); err != nil {
-		t.Fatal(err)
-	}
-	var ix proto.Interaction
-	waitFor(t, "the card on the queue", func() bool {
-		for _, q := range s.pendingQuestions() {
-			if _, up := s.pendingIx(q.ID); up {
-				ix = q
-				return true
-			}
-		}
-		return false
-	})
-	return ix
 }
 
 func TestGoldenAskLater(t *testing.T) {

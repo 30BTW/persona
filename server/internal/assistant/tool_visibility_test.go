@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 import (
@@ -38,32 +40,6 @@ func visibilityOtherMCPName(name string) string {
 
 func visibilityNearMCPName(name string) string {
 	return "mcp__" + compat.MCPServer + "_extra__" + name
-}
-
-func visibilityDiscovery(t *testing.T, s *Service, ctx context.Context, input string) assistantwire.MCPToolsReply {
-	t.Helper()
-	out := requestVisibilityDiscovery(t, s, ctx, input)
-	if out.Error != "" {
-		t.Fatalf("discovery: %s", out.Error)
-	}
-	return out
-}
-
-func requestVisibilityDiscovery(t *testing.T, s *Service, ctx context.Context, input string) assistantwire.MCPToolsReply {
-	t.Helper()
-	res, handled, err := s.NodeRequest(ctx, "mac", assistantwire.NodeMCPTools, json.RawMessage(input))
-	if err != nil || !handled {
-		t.Fatalf("discovery handled=%t: %v", handled, err)
-	}
-	raw, err := json.Marshal(res)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out assistantwire.MCPToolsReply
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("discovery: %s (%v)", raw, err)
-	}
-	return out
 }
 
 func putVisibility(t *testing.T, s *Service, body string, want int) {

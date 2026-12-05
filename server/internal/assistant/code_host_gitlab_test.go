@@ -1,57 +1,13 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/assistant/repository"
 )
-
-// fakeGitLab is the GitLab API as GitLabReview reads it: one state for every merge request, the reads it was asked.
-type fakeGitLab struct {
-	mu     sync.Mutex
-	state  string
-	err    error
-	asked  []string // instance path!iid token
-	tokens []string
-}
-
-func (f *fakeGitLab) read(_ context.Context, id repository.Identity, link repository.TaskLink, token string) (repository.ReviewStatus, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.asked = append(f.asked, id.InstanceURL+" "+id.Path+"!"+link.Number)
-	f.tokens = append(f.tokens, token)
-	if f.err != nil {
-		return repository.ReviewStatus{}, f.err
-	}
-	return repository.ReviewStatus{State: f.state}, nil
-}
-
-func (f *fakeGitLab) set(state string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.state = state
-}
-
-// gitlabConfig writes a manager.json naming instance with a token file holding token, for s.
-func gitlabConfig(t *testing.T, s *Service, instance, token string) {
-	t.Helper()
-	dir := t.TempDir()
-	tokenFile := filepath.Join(dir, "gitlab.token")
-	if err := os.WriteFile(tokenFile, []byte(token+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s.repositoryConfig = filepath.Join(dir, "manager.json")
-	body := `{"gitlab":{"instances":[{"instance_url":"` + instance + `","token_file":"` + tokenFile + `"}]}}`
-	if err := os.WriteFile(s.repositoryConfig, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // #11584: built-in GitLab reads merge requests on gitlab.com and on the instances manager.json names, with that
 // instance's token; an instance it does not name is not read.

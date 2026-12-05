@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_repo_pr
+
 package assistant
 
 import (
@@ -19,12 +21,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const (
-	fupPR   = "https://github.com/o/r/pull/77"
-	fupTodo = "todo_followup_case"
-	fupSup  = "conv_supervisor"
-)
-
 // followupEnv builds a service on a real Postgres store with a forge that returns a scripted PR status.
 func followupEnv(t *testing.T, status TodoPRStatus) (*Service, *statusForge) {
 	t.Helper()
@@ -34,8 +30,6 @@ func followupEnv(t *testing.T, status TodoPRStatus) (*Service, *statusForge) {
 	s.deploy.forge = forge
 	return s, forge
 }
-
-func init() { followupRecheck = 0 } // let every test sweep poll immediately rather than wait the real cadence
 
 func seedFollowup(t *testing.T, s *Service, closedAt time.Time) {
 	t.Helper()
@@ -66,15 +60,6 @@ func bindDeliveryPR(t *testing.T, st *repositorystore.Store, id, pr string) {
 		[]repository.LinkInput{{URL: pr, Role: repository.LinkRoleDelivery}}, "explicit"); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func followupRows(t *testing.T, s *Service) []repository.PRFollowup {
-	t.Helper()
-	rows, err := s.store().(prFollowupStore).ListPRFollowups(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return rows
 }
 
 func keptFollowupNotices(s *Service) []string {

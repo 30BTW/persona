@@ -17,25 +17,6 @@ import (
 
 // Decisions that can wait (#4930, decision_wait.go). All names, ids and texts are placeholders.
 
-// briefingOn gives s one daily routine with facts on (enabled as given), due within the hour: what a held decision
-// counts on.
-func briefingOn(s *Service, enabled bool) {
-	briefingIn(s, time.Hour, enabled)
-}
-
-// briefingIn is briefingOn with the routine's next run in (to the minute, earlier), and every day at that time.
-func briefingIn(s *Service, in time.Duration, enabled bool) {
-	at := time.Now().Add(in).In(s.location(context.Background()))
-	setTasks(s, Task{ID: "morning", Title: "morning", Prompt: "p", Repeat: repeatDaily, Time: at.Format("15:04"), Enabled: enabled, Facts: true})
-}
-
-// waitingDecision is rolloutDecision marked can_wait.
-func waitingDecision() map[string]any {
-	a := rolloutDecision()
-	a["can_wait"] = true
-	return a
-}
-
 const rolloutReason = "先灰度还是直接全量"
 
 // A decision that can wait is raised without a push and without a card, and is in Needs you at once with its default.
@@ -137,19 +118,6 @@ func TestDecisionThatCannotWaitIsPushedAsBefore(t *testing.T) {
 	if a := askOf(s, todo.ID); !a.ForBriefing || deadlinePushes(f, todo.ID) != 0 {
 		t.Errorf("a 13-hour deadline with a briefing within the hour did not wait: %+v", a)
 	}
-}
-
-// acceptPutFails is a store that cannot write the asks.
-type acceptPutFails struct {
-	*memStore
-	fail bool
-}
-
-func (m *acceptPutFails) PutSetting(ctx context.Context, key string, v any) error {
-	if key == acceptanceKey && m.fail {
-		return errors.New("the store is away")
-	}
-	return m.memStore.PutSetting(ctx, key, v)
 }
 
 // A decision whose hold could not be written is not held in memory only: it is pushed when it is raised, and the

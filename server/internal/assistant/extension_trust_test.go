@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
@@ -7,98 +9,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// trustMemStore keeps extension trusts and grants, information categories and the track registry in memory.
-type trustMemStore struct {
-	*infoCategoryMemStore
-	tmu    sync.Mutex
-	trusts map[string]db.ExtensionTrust
-	next   int
-}
-
-func (st *trustMemStore) ExtensionTrustOf(_ context.Context, extension string) (string, error) {
-	st.tmu.Lock()
-	defer st.tmu.Unlock()
-	return st.trusts[extension].Trust, nil
-}
-
-func (st *trustMemStore) ExtensionTrusts(context.Context) (map[string]db.ExtensionTrust, error) {
-	st.tmu.Lock()
-	defer st.tmu.Unlock()
-	out := map[string]db.ExtensionTrust{}
-	for k, v := range st.trusts {
-		v.Categories = slices.Clone(v.Categories)
-		out[k] = v
-	}
-	return out, nil
-}
-
-func setTestExtensionTrust(t *testing.T, ctx context.Context, st extensionTrustStore, ext, trust string, cats []string) {
-	t.Helper()
-	all, err := st.ExtensionTrusts(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	revision := db.DefaultExtensionTrustRevision
-	if current, ok := all[ext]; ok {
-		revision = current.Revision
-	}
-	if _, err := st.ReplaceExtensionTrust(ctx, ext, trust, cats, "user", &revision); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (st *trustMemStore) ReplaceExtensionTrust(_ context.Context, ext, trust string, cats []string, _ string, expected *string) (db.ExtensionTrust, error) {
-	st.tmu.Lock()
-	defer st.tmu.Unlock()
-	current, found := st.trusts[ext]
-	if !found {
-		current = db.ExtensionTrust{Extension: ext, Revision: db.DefaultExtensionTrustRevision}
-	}
-	if expected == nil || *expected != current.Revision {
-		return current, db.ErrExtensionTrustMoved
-	}
-	return st.keepExtensionTrust(ext, trust, cats), nil
-}
-
-func (st *trustMemStore) SetExtensionGrant(_ context.Context, ext, category string, granted bool, _ string) (db.ExtensionTrust, error) {
-	st.tmu.Lock()
-	defer st.tmu.Unlock()
-	current := st.trusts[ext]
-	cats := slices.DeleteFunc(slices.Clone(current.Categories), func(cat string) bool { return cat == category })
-	if granted {
-		cats = append(cats, category)
-	}
-	if current.Trust == "" {
-		current.Trust = assistantwire.ExtensionTrustThirdParty
-	}
-	return st.keepExtensionTrust(ext, current.Trust, cats), nil
-}
-
-func (st *trustMemStore) keepExtensionTrust(ext, trust string, cats []string) db.ExtensionTrust {
-	if st.trusts == nil {
-		st.trusts = map[string]db.ExtensionTrust{}
-	}
-	st.next++
-	current := db.ExtensionTrust{Extension: ext, Trust: trust, Categories: slices.Clone(cats), Revision: fmt.Sprint(st.next)}
-	st.trusts[ext] = current
-	return current
-}
-
-func (st *trustMemStore) ForgetExtensionTrust(_ context.Context, ext string) error {
-	st.tmu.Lock()
-	defer st.tmu.Unlock()
-	delete(st.trusts, ext)
-	return nil
-}
 
 // trustService is conversationsService's assistant (its own conversations, a guest's, the health space's) on a store
 // that keeps extension trusts and information categories.

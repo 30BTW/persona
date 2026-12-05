@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -42,24 +44,6 @@ func TestTheComputersKeysAreReSealed(t *testing.T) {
 			t.Errorf("machineKey's %s is sealed and not re-sealed by the key rotation", name)
 		}
 	}
-}
-
-// sealedJSONFields are the JSON names of typ's fields that say they hold a sealed value, embedded structs' too (their
-// fields are the object's in JSON).
-func sealedJSONFields(typ reflect.Type) []string {
-	var out []string
-	for i := range typ.NumField() {
-		f := typ.Field(i)
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct {
-			out = append(out, sealedJSONFields(f.Type)...)
-			continue
-		}
-		if strings.HasSuffix(name, "_sealed") || strings.HasSuffix(name, "_enc") || name == "enc" {
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 // Every place in the server that seals, or makes a key box, counted per file (package secretkey itself aside). A new

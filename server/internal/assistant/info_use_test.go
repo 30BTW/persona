@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_cards_views
+
 package assistant
 
 import (
@@ -14,25 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// infoUseService is a service with the registry tracks qa-plain (no default categories) and qa-finance (finance), a
-// store that keeps information categories, and conversations noted in the main space, both tracks and the health space.
-func infoUseService(t *testing.T) (*Service, *fakeHub, *infoCategoryMemStore) {
-	t.Helper()
-	ctx := context.Background()
-	st := &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []db.Track{
-		{Slug: "qa-finance", Kind: trackKindSpace, Template: trackTemplateSpace, DefaultCategories: []string{categoryFinance}},
-		{Slug: "qa-plain", Kind: trackKindSpace, Template: trackTemplateSpace},
-	}}}
-	f := newFakeHub()
-	f.infoTagModel = true
-	s := newServiceOn(t, f, st)
-	s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: "qa-machine", SessionID: "qa-main", Space: ""},
-		{MachineID: "qa-machine", SessionID: "qa-plain-1", Space: "qa-plain"},
-		{MachineID: "qa-machine", SessionID: "qa-finance-1", Space: "qa-finance"},
-		{MachineID: "qa-machine", SessionID: "qa-health-1", Space: SpaceHealth}})
-	return s, f, st
-}
 
 // A text on its way out (#13246; scenes 3, 4, 5 and 7) carries its own tags and its track's default categories, never
 // its conversation's accumulated ones: a general text from a conversation once tagged finance goes as general. A

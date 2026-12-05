@@ -1,4 +1,4 @@
-//go:build eval
+//go:build eval && (!assistant_shard || assistant_cards_views)
 
 package assistant
 

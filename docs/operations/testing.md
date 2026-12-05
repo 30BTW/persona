@@ -469,11 +469,14 @@ The Codex app-server fixture registers a reply waiter before sending each reques
 JSON-RPC response. Its five-second request budget, approval assertions and recorded responses remain intact;
 cancellation, transport errors and EOF remove pending waiters without leaving its reader blocked.
 
-### Shard tags for the assistant root package's tests (#22546)
+### Shard tags for the assistant root package's tests (#22546, #22704)
 
 Compiling the test binary of `server/internal/assistant` builds every test file of the package, whatever `-run`
-selects. While the package is being split into components, the test files of its six largest clusters (todo,
-fleet, inbox, task, supervise, conversation) carry an opt-in, exclusive build tag:
+selects. While the package is being split into components, the test files of fourteen clusters carry an opt-in,
+exclusive build tag: todo, fleet, inbox, task, supervise, conversation (#22546), models, schedule, channels_ext,
+approvals_asks, cards_views, repo_pr, launcher and tools_prompts (#22704). The knowledge-base files (`kb_*`), the
+plumbing files (store, settings, service, hub…) and files that match no cluster stay untagged, so every shard
+compiles them.
 
 ```go
 //go:build !assistant_shard || assistant_todo
@@ -481,7 +484,7 @@ fleet, inbox, task, supervise, conversation) carry an opt-in, exclusive build ta
 
 A build without tags (CI, the pre-merge run, gopls, `go vet`, a plain `go test`) compiles every file, as before. A
 change that only touches one cluster's tests can compile the package's sources, the untagged tests and that
-cluster's tests only:
+cluster's tests only; the tag to use is on the first line of the test file being changed:
 
 ```sh
 cd server
@@ -496,8 +499,15 @@ Fuzz and Example functions, and accepts only the clusters above in that form (af
 prefix: `workspace_`, `decision_` and `plan_` files are todo tests, and some prefixes (`agent_`, `owner_`) are
 split between clusters. For a new test file, copy the tag of the existing test files that share the longest name
 prefix with it, or leave it untagged: every shard then compiles it, slower but complete. A shard build that fails because a test uses a helper from another
-cluster's file fails loudly at compile time; move the helper into that cluster's testkit file. The tags are
-temporary: remove them once the root package's tests are under 250,000 lines.
+cluster's file fails loudly at compile time; move the helper into that cluster's testkit file. CI compiles no shard,
+so `TestAssistantShardRefs` (`server/internal/archguard/assistant_shard_refs_test.go`) finds such a use from the
+source with go/parser, in well under a second: an untagged test file, or one of cluster X, that names a function,
+type, variable, constant, or unexported field or method only test files of other clusters declare. One mistake
+does not fail to compile: an exported method that a tagged file declares on a type every shard compiles (the fake store
+`memStore`, a source type, another cluster's type). The code type-asserts the store to optional interfaces at run
+time (`s.store().(placementAuditStore)`), so the other shards would run without the method and take another
+branch; such a method belongs in a testkit file, and `TestAssistantShardTags` refuses it in a tagged file. The tags
+are temporary: remove them once the root package's tests are under 250,000 lines.
 
 ## Go build cache across worktrees
 

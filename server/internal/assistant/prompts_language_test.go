@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 // The inbox's and the titles' prompts in the user's language (docs/protocol/i18n.md): golden for en / ja
@@ -9,8 +11,6 @@ import (
 	"testing"
 	"time"
 )
-
-var promptLocales = []string{"en", "ja"}
 
 func TestGoldenInboxTriageLanguage(t *testing.T) {
 	ctx := context.Background()

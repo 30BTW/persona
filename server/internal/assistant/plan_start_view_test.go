@@ -233,24 +233,3 @@ func TestPlanStartPresentation(t *testing.T) {
 		}
 	})
 }
-
-// planStartInfoStore combines durable plans with the known-track and information-category fakes needed by exitUse.
-type planStartInfoStore struct {
-	*profileTaskStore
-	tracks []db.Track
-	info   *infoCategoryMemStore
-}
-
-func (st *planStartInfoStore) Tracks(context.Context) ([]db.Track, error) { return st.tracks, nil }
-
-func (st *planStartInfoStore) AddInfoCategories(ctx context.Context, kind, ref string, cats []string, by, model string) error {
-	return st.info.AddInfoCategories(ctx, kind, ref, cats, by, model)
-}
-
-func (st *planStartInfoStore) RemoveInfoCategories(ctx context.Context, kind, ref string, cats []string) error {
-	return st.info.RemoveInfoCategories(ctx, kind, ref, cats)
-}
-
-func (st *planStartInfoStore) InfoCategories(ctx context.Context, kind string, refs []string) (map[string][]db.InfoCategory, error) {
-	return st.info.InfoCategories(ctx, kind, refs)
-}

@@ -11,53 +11,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type spaceA2AStore struct {
-	*memA2AStore
-	rows []db.Track
-}
-
-func (st *spaceA2AStore) Tracks(context.Context) ([]db.Track, error) { return st.rows, nil }
-
-func spaceA2AFixture(t *testing.T) (s *Service, h *a2aTestHub, st *spaceA2AStore, space, other, main, peer a2aRef) {
-	t.Helper()
-	st = &spaceA2AStore{memA2AStore: newMemA2AStore(), rows: []db.Track{
-		{Slug: "qa-notes", Kind: trackKindSpace, Title: "QA notes", Template: trackTemplateSpace, Revision: 1},
-		{Slug: "qa-other", Kind: trackKindSpace, Title: "QA other", Template: trackTemplateSpace, Revision: 1},
-		{Slug: "qa-money", Kind: trackKindSpace, Title: "QA money", Template: trackTemplateSpace, DefaultCategories: []string{categoryFinance}, Revision: 1},
-	}}
-	f := newFakeHub()
-	h = &a2aTestHub{fakeHub: f}
-	f.hello.Agents.A2A = assistantwire.A2AConfig{}
-	f.hello.Assistant.MachineID, f.hello.Assistant.Machines = "mac", []string{"mac"}
-	space, other, main = a2aRef{"mac", "space-0001"}, a2aRef{"mac", "space-0002"}, a2aRef{"mac", "main-0001"}
-	peer = a2aRef{"box", "runtime.peer-0001"}
-	f.sessions["mac"] = []proto.Session{
-		{SessionID: space.Session, Assistant: true, Space: "qa-notes", Status: proto.StatusIdle, Agent: "claude", PermissionMode: "acceptEdits"},
-		{SessionID: other.Session, Assistant: true, Space: "qa-other", Status: proto.StatusIdle, Agent: "claude"},
-		{SessionID: main.Session, Assistant: true, Status: proto.StatusIdle, Agent: "claude"},
-		{SessionID: "space-money-0001", Assistant: true, Space: "qa-money", Status: proto.StatusIdle, Agent: "claude"},
-	}
-	f.sessions["box"] = []proto.Session{{SessionID: peer.Session, Status: proto.StatusIdle, Agent: "pi",
-		SourceKind: "runtime", Capabilities: &proto.SessionCapabilities{Send: true, Read: true}}}
-	s = New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)})
-	s.discoveredAllowAll = true
-	installTestTrackKinds(s)
-	setSettings(t, s, func(v *Settings) { v.MachineID = "mac" })
-	return s, h, st, space, other, main, peer
-}
-
-func spaceA2ACall(t *testing.T, s *Service, from a2aRef, tool string, args map[string]any) proto.ToolResult {
-	t.Helper()
-	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s.mcpCall(t.Context(), from.Machine, from.Session, tool, raw, false)
-}
 
 // Space conversations participate in A2A with parity (G22) and may launch subagents under <space>/work/ (G24):
 // they discover and message non-sensitive peers/main/other spaces, while DenyMainRead spaces stay hidden and

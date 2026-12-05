@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_approvals_asks
+
 package assistant
 
 import (
@@ -13,28 +15,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// heldBySupervisor reports whether card id is on its way to a supervising conversation (a route on the pending card).
-func heldBySupervisor(s *Service, id string) bool {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	p := s.fleet.interactions[id]
-	return p != nil && p.route != nil
-}
-
 // listStandalone puts an Agent on no task in mac's session list, as the node reports any Agent that raised a card.
 func listStandalone(e *routeEnv) {
 	list := append(slices.Clone(e.agents), proto.Session{SessionID: "standalone-agent", MachineID: "mac", Title: "Spike",
 		Cwd: "/code/spike", Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()})
 	e.sessions("mac", list...)
 	e.f.setSessions("mac", list...)
-}
-
-func cardsToOwner(t *testing.T, s *Service, on bool) {
-	t.Helper()
-	setSettings(t, s, func(v *Settings) {
-		v.AgentCardSupervision = ""
-		v.AgentCardsToOwner = &on
-	})
 }
 
 func cardSupervisionScope(t *testing.T, s *Service, scope string) {

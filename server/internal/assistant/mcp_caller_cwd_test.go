@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 import (
@@ -9,15 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type firstToolsTimingHub struct {
-	Hub
-	beforeCall func(context.Context, DeviceCall) (json.RawMessage, error)
-}
-
-func (h *firstToolsTimingHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	return h.beforeCall(ctx, p)
-}
 
 // Exercise the real Start before assistant.send returns or sessions.changed
 // arrives. The fake node returns the requested prepare directory and later

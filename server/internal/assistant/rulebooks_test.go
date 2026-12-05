@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 import (
@@ -15,16 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-func exampleRulebook() assistantwire.RulebookConfig {
-	return assistantwire.RulebookConfig{Slug: "example-book", Title: "Example rules", Groups: []string{"style", "safety"},
-		HeaderNotice: "Read-only view.", Writers: assistantwire.RulebookWriters{Roles: []string{"main", "leader:example-project"}, AppUI: true}}
-}
-
-func exampleRule(id, group, key string, priority int, text string) proto.AssistantEntry {
-	return proto.AssistantEntry{ID: proto.AssistantEntryID(id), Type: "rule", Text: text, Status: "active",
-		Rule: &proto.AssistantEntryRule{Rulebook: "example-book", Key: key, Group: group, Priority: priority}}
-}
 
 func TestRenderRulebookIsDeterministic(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)

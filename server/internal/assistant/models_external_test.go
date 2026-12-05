@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -18,29 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func externalTestLauncher() proto.Launcher {
-	e := &proto.ExternalLauncher{AdapterID: "sample-adapter", ExternalTarget: proto.ExternalTarget{
-		ID: "sample-target", Name: "Sample connection", Engine: "claude-code", Revision: "recipe-one",
-		Capabilities:    proto.ExternalCapabilities{Contexts: []string{"main-chat"}, Runtimes: []string{"cli"}, Platforms: []string{"posix"}},
-		CredentialState: "configured",
-		Models:          []proto.AgentModel{{ID: "vendor/model-one", Name: "First model", Default: true}, {ID: "vendor/model-two", Name: "Second model"}},
-	}}
-	return proto.Launcher{Name: proto.ExternalLauncherName(e.AdapterID, e.ID), Source: proto.ExternalLauncherSource,
-		Agent: "claude", Assistant: true, External: e}
-}
-
-func externalPickFixture(t *testing.T) (*Service, *fakeHub, proto.Launcher) {
-	t.Helper()
-	s, f := pickFixture(t)
-	l := externalTestLauncher()
-	f.mu.Lock()
-	f.launcherList = append(f.launcherList, l)
-	f.devices = []Device{{ID: "server", Name: "Computer", Online: true, Reachable: true, ExternalInventory: true}}
-	f.agentModels = map[string][]proto.AgentModel{l.Name: l.External.Models}
-	f.mu.Unlock()
-	return s, f, l
-}
-
 func setExternalAdvertisement(f *fakeHub, l proto.Launcher) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -52,19 +31,6 @@ func setExternalAdvertisement(f *fakeHub, l proto.Launcher) {
 	}
 	f.launcherList = list
 	f.agentModels[l.Name] = l.External.Models
-}
-
-func pickExternal(t *testing.T, s *Service, l proto.Launcher, model string) modelPick {
-	t.Helper()
-	r := putPick(t, s, "main", fmt.Sprintf(`{"launcher":%q,"model":%q}`, l.Name, model))
-	if r.Code != 200 {
-		t.Fatalf("external pick: %d %s", r.Code, r.Body.String())
-	}
-	pick, ok := s.modelPickOf(t.Context(), "server", "main")
-	if !ok {
-		t.Fatal("external pick was not kept")
-	}
-	return pick
 }
 
 func requireExternalError(t *testing.T, err error, suffix string) {

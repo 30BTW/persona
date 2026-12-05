@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -7,14 +9,19 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func TestTaskExecutionSaveAndRun(t *testing.T) {
@@ -612,6 +619,562 @@ func TestTaskRunResolvesItsDefaultDirectory(t *testing.T) {
 			}
 			if p := f.lastSend(t); p["cwd"] != tc.want {
 				t.Fatalf("run started in %v, want %s", p["cwd"], tc.want)
+			}
+		})
+	}
+}
+
+type olderTaskNodeHub struct{ *fakeHub }
+
+func (h olderTaskNodeHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+	if call.Method == DeviceAssistantSend || call.Method == assistantwire.DeviceAssistantDirectory {
+		var params map[string]json.RawMessage
+		if err := json.Unmarshal(call.Params, &params); err != nil {
+			return nil, err
+		}
+		if call.Method == assistantwire.DeviceAssistantDirectory || string(params["task_execution"]) == "true" && string(params[devicewire.LegacyTaskExecution]) != "true" {
+			return nil, &rpc.Error{Code: proto.CodeNodeOutdated, Message: "node lacks scheduled task execution"}
+		}
+		if string(params["task_execution"]) == "true" && string(params[devicewire.LegacyTaskExecution]) == "true" {
+			devicewire.MarkLegacyTaskExecution(ctx)
+		}
+		delete(params, "task_execution")
+		delete(params, devicewire.LegacyTaskExecution)
+		if len(params["session_id"]) != 0 {
+			delete(params, "cwd")
+		}
+		call.Params, _ = json.Marshal(params)
+	}
+	return h.fakeHub.DeviceCall(ctx, call)
+}
+
+func TestTaskExecutionStrictContextsRefuseAnOlderNode(t *testing.T) {
+	for _, name := range []string{"directory", "computer", "launcher", "model", "effort", "health", "strict snapshot"} {
+		t.Run(name, func(t *testing.T) {
+			f := readyHub()
+			f.hello.Assistant.TaskExecutionWaitSeconds = ptr(1)
+			st := &memStore{}
+			s := withSettings(t, f, New(Options{Hub: olderTaskNodeHub{f}, Store: func() Store { return st }, Logf: testLogf(t)}))
+			task := Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true}
+			switch name {
+			case "directory":
+				task.Cwd = "/work/project"
+			case "computer":
+				task.ExecutionMachineID = "server"
+			case "launcher":
+				setModel(t, s, "task.job", ModelBinding{Provider: "launcher.claude"})
+			case "model":
+				setModel(t, s, "task.job", ModelBinding{Provider: "launcher.claude", Model: "chosen-model"})
+			case "effort":
+				setModel(t, s, "task.job", ModelBinding{Provider: "launcher.claude", Effort: "low"})
+			case "health":
+				task.Space = SpaceHealth
+			case "strict snapshot":
+				f.known["own"] = true
+				task.RunSessionID, task.RunMachineID, task.RunLauncher = "own", "server", "claude"
+				// A previous run's snapshot has no opt-in to the old-node protocol.
+				ex, err := s.taskExecution(t.Context(), task, true, ModelBinding{Provider: "launcher.claude"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ex.Cwd, err = s.prepareSpace(t.Context(), "server", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				task.RunExecution = &ex
+			}
+			setTasks(s, task)
+			synctest.Test(t, func(t *testing.T) {
+				type response struct {
+					code int
+					body string
+				}
+				done := make(chan response, 1)
+				go func() {
+					r := request(s, "POST", "/api/v1/assistant/tasks/job/run", `{}`)
+					done <- response{code: r.Code, body: r.Body.String()}
+				}()
+				<-time.After(2 * time.Second)
+				synctest.Wait()
+				r := <-done
+				if r.code == http.StatusOK || !strings.Contains(r.body, "task_execution_wait_timeout") || f.sent() != 0 {
+					t.Fatalf("strict task used old-node dispatch: %d %s, sent %d", r.code, r.body, f.sent())
+				}
+			})
+		})
+	}
+}
+
+func TestTaskExecutionDefaultRunsOnAnOlderNode(t *testing.T) {
+	for _, oldNode := range []bool{true, false} {
+		t.Run(fmt.Sprintf("older node %t", oldNode), func(t *testing.T) {
+			f := readyHub()
+			var h Hub = f
+			if oldNode {
+				h = olderTaskNodeHub{f}
+			}
+			s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return nil }, Logf: testLogf(t)}))
+			setTasks(s, Task{ID: "job", Title: "Default task", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, At: time.Now()})
+			var session string
+			for i := 1; i <= 3; i++ {
+				task, _ := taskByID(s, "job")
+				if i == 3 {
+					// Tasks saved before execution snapshots still own their recorded conversation.
+					task.RunExecution = nil
+					setTasks(s, task)
+				}
+				s.runDue(t.Context(), task.At)
+				s.sched.inflight.Wait()
+				got := waitRuns(t, s, i)[i-1]
+				if got.Status != runOK || got.SessionID == "" || i > 1 && (got.SessionID != session || got.Conversation != "resumed") {
+					t.Fatalf("default scheduled run %d: %+v", i, got)
+				}
+				sent := f.lastSend(t)
+				if (sent["task_execution"] == true) == oldNode || i > 1 && sent["resume_only"] != true {
+					t.Fatalf("default task used the wrong protocol: %v", sent)
+				}
+				session = got.SessionID
+			}
+		})
+	}
+}
+
+func TestTaskExecutionUndiscoveredCatalogSaveAndDispatch(t *testing.T) {
+	for _, catalog := range []string{"omitted", "null", "failed"} {
+		for _, existing := range []bool{false, true} {
+			name := "save"
+			if existing {
+				name = "stored"
+			}
+			t.Run(catalog+"/"+name, func(t *testing.T) {
+				f := newFakeHub().withMachine()
+				f.answerNode(DeviceLaunchersList, func(string, json.RawMessage) (any, error) {
+					switch catalog {
+					case "null":
+						return map[string]any{"launchers": nil}, nil
+					case "failed":
+						return nil, errors.New("synthetic catalog unavailable")
+					default:
+						return map[string]any{}, nil
+					}
+				})
+				s := newTestService(t, f)
+				id := "job"
+				if existing {
+					setTasks(s, Task{ID: id, Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+					setModel(t, s, "task."+id, ModelBinding{Provider: "launcher.unseen-custom", Model: "test-model", Effort: "low"})
+				} else {
+					r := request(s, "POST", "/api/v1/assistant/tasks", `{"title":"Check","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,"launcher":"unseen-custom","model":"test-model","effort":"low","model_revision":0}`)
+					if r.Code != http.StatusOK {
+						t.Fatalf("save undiscovered launcher: %d %s", r.Code, r.Body.String())
+					}
+					var saved struct{ Task Task }
+					if err := json.Unmarshal(r.Body.Bytes(), &saved); err != nil {
+						t.Fatal(err)
+					}
+					id = saved.Task.ID
+					// Only the saved task, as the stored case has: runDue below looks half an hour ahead, and the
+					// built-in morning routine (weekdays 09:00, machine time) would run too when this starts at 08:30
+					// (#13630).
+					saved.Task, _ = taskByID(s, id)
+					setTasks(s, saved.Task)
+				}
+				if r := request(s, "POST", "/api/v1/assistant/tasks/"+id+"/run", `{}`); r.Code != http.StatusOK {
+					t.Fatalf("manual undiscovered launcher: %d %s", r.Code, r.Body.String())
+				}
+				waitRuns(t, s, 1)
+				task, _ := taskByID(s, id)
+				s.runDue(context.Background(), task.At)
+				s.sched.inflight.Wait()
+				for i, run := range waitRuns(t, s, 2) {
+					if run.Execution == nil || run.Execution.Launcher != "unseen-custom" || run.Execution.Model != "test-model" || run.Execution.Effort != "low" || run.Manual != (i == 0) {
+						t.Errorf("dispatch history substituted the configured binding: %+v", run)
+					}
+				}
+				if p := f.lastSend(t); p["launcher"] != "unseen-custom" || p["model"] != "test-model" || p["effort"] != "low" || p["task_execution"] != true {
+					t.Fatalf("outbound binding: %v", p)
+				}
+			})
+		}
+	}
+}
+
+func TestTaskExecutionLegacySourceEcho(t *testing.T) {
+	for _, binding := range []ModelBinding{{Provider: "launcher.claude"}, {Effort: "high"}, {Provider: "launcher.claude", Effort: "high"}, {}} {
+		name := binding.Provider + "/" + binding.Effort
+		t.Run(name, func(t *testing.T) {
+			f := newFakeHub().withMachine()
+			f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}}
+			f.setSessions("server", proto.Session{SessionID: "origin", Launcher: "codex", Model: "source-model"})
+			f.known["origin"] = true
+			s := newTestService(t, f)
+			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Effort: "high"})
+			setTasks(s, Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, MachineID: "server", SessionID: "origin"})
+			if binding != (ModelBinding{}) {
+				setModel(t, s, "task.job", binding)
+			}
+			old, err := s.modelRecord(context.Background(), "task.job")
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := `{"title":"After","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,"session_id":"origin","launcher":"claude","effort":"high"}`
+			if r := request(s, "PUT", "/api/v1/assistant/tasks/job", body); r.Code != http.StatusOK {
+				t.Fatalf("legacy title edit: %d %s", r.Code, r.Body.String())
+			}
+			task, _ := taskByID(s, "job")
+			after, err := s.modelRecord(context.Background(), "task.job")
+			if err != nil || after != old || task.Title != "After" || task.SessionID != "origin" || task.ExecutionMachineID != "" {
+				t.Fatalf("title edit changed execution: task=%+v record=%+v old=%+v error=%v", task, after, old, err)
+			}
+			for _, field := range []string{`"launcher":"codex"`, `"effort":"low"`, `"model":"chosen-model"`, `"cwd":"/work/project"`, `"execution_machine_id":"server"`} {
+				body := fmt.Sprintf(`{"title":"Refused","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,"session_id":"origin","model_revision":%d,%s}`, old.Revision, field)
+				if r := request(s, "PUT", "/api/v1/assistant/tasks/job", body); r.Code != http.StatusBadRequest || !strings.Contains(r.Body.String(), "原来的对话") {
+					t.Fatalf("explicit source override accepted: %s: %d %s", field, r.Code, r.Body.String())
+				}
+			}
+			if current, err := s.modelRecord(context.Background(), "task.job"); err != nil || current != old || f.sent() != 0 {
+				t.Fatalf("refused edit changed or sent execution: %+v %v sends=%d", current, err, f.sent())
+			}
+			if _, err := runNow(t, s, "job"); err != nil {
+				t.Fatalf("legacy source run: %v", err)
+			}
+			if p := f.lastSend(t); p["session_id"] != "origin" || p["resume_only"] != true || p["launcher"] != "codex" || p["model"] != "source-model" {
+				t.Fatalf("legacy echo changed source execution: %v", p)
+			}
+		})
+	}
+}
+
+func TestTaskViewShowsManagedExecutionAgentWithoutNodeCatalog(t *testing.T) {
+	f := newFakeHub().withMachine()
+	f.answerNode(DeviceLaunchersList, func(string, json.RawMessage) (any, error) {
+		return nil, errors.New("synthetic catalog unavailable")
+	})
+	s := newTestService(t, f)
+	putLaunchers(t, s, storedLauncher{
+		ManagedLauncher: proto.ManagedLauncher{Name: "task-wrapper", Agent: "codex", BaseURL: "https://provider.example"},
+		Share:           shareAll,
+	})
+	setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+	setModel(t, s, "task.job", ModelBinding{Provider: "launcher.task-wrapper", Model: "test-model"})
+
+	view, ok := s.taskView(t.Context(), "job")
+	if !ok || view.ExecutionError != "" || view.Execution == nil ||
+		view.Execution.Launcher != "task-wrapper" || view.Execution.Agent != "codex" {
+		t.Fatalf("task execution view: found=%t execution=%+v error=%q", ok, view.Execution, view.ExecutionError)
+	}
+}
+
+func TestTaskExecutionUnknownCatalogRetainsValidation(t *testing.T) {
+	for _, check := range []string{"model-id", "model-check", "effort", "model-effort", "scope"} {
+		t.Run(check, func(t *testing.T) {
+			f := newFakeHub().withMachine() // Launcher discovery fails, with no global last-seen entry.
+			s := newTestService(t, f)
+			b := ModelBinding{Provider: "launcher.unseen-custom", Model: "test-model", Effort: "low"}
+			switch check {
+			case "model-id":
+				b.Model = "invalid\nmodel"
+			case "model-check":
+				f.answerNode(assistantwire.DeviceLaunchersModelCheck, func(string, json.RawMessage) (any, error) { return nil, errors.New("synthetic model refused") })
+			case "effort":
+				b.Effort = "unsupported"
+			case "model-effort":
+				f.agentModels = map[string][]proto.AgentModel{"unseen-custom": {{ID: "test-model", Efforts: []string{"high"}}}}
+			case "scope":
+				putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "unseen-custom", Agent: "claude", BaseURL: "https://provider.example"}, Share: shareSelected, ScopeMachines: []string{"remote"}})
+			}
+			body, _ := json.Marshal(map[string]any{"title": "Check", "prompt": "Check files", "repeat": "interval", "every_minutes": 30, "launcher": "unseen-custom", "model": b.Model, "effort": b.Effort, "model_revision": 0})
+			if r := request(s, "POST", "/api/v1/assistant/tasks", string(body)); r.Code != http.StatusBadRequest {
+				t.Fatalf("invalid override saved: %d %s", r.Code, r.Body.String())
+			}
+			setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+			setModel(t, s, "task.job", b)
+			if _, err := runNow(t, s, "job"); err == nil || f.sent() != 0 {
+				t.Fatalf("invalid stored override sent: error=%v sends=%d", err, f.sent())
+			}
+		})
+	}
+}
+
+func TestTaskExecutionLegacyCreationKeepsComputerInherited(t *testing.T) {
+	for _, fields := range []string{`"launcher":"claude"`, `"effort":"high"`, `"launcher":"claude","effort":"high"`} {
+		t.Run(fields, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFakeHub().withMachine()
+			f.sessions["remote"] = nil
+			f.hello.Assistant.Machines = []string{"server", "remote"}
+			f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}}
+			s := newTestService(t, f)
+			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Effort: "high"})
+			r := request(s, "POST", "/api/v1/assistant/tasks", `{"title":"Check","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,`+fields+`}`)
+			if r.Code != http.StatusOK {
+				t.Fatalf("legacy create: %d %s", r.Code, r.Body.String())
+			}
+			var saved struct{ Task Task }
+			if err := json.Unmarshal(r.Body.Bytes(), &saved); err != nil {
+				t.Fatal(err)
+			}
+			if saved.Task.ExecutionMachineID != "" {
+				t.Errorf("legacy creation pinned the default computer: %+v", saved.Task)
+			}
+			if record, err := s.modelRecord(ctx, "task."+saved.Task.ID); err != nil || record.Binding != (ModelBinding{}) || record.Revision != 0 {
+				t.Fatalf("inherited legacy echo created a model override: %+v %v", record, err)
+			}
+			setSettings(t, s, func(v *Settings) { v.MachineID = "remote" })
+			if got, err := runNow(t, s, saved.Task.ID); err != nil || got.MachineID != "remote" {
+				t.Fatalf("task did not follow the new computer: %+v %v", got, err)
+			}
+			stored, _ := taskByID(s, saved.Task.ID)
+			if stored.ExecutionMachineID != "" || s.taskMachine(ctx, stored) != "remote" {
+				t.Fatalf("run persisted an inherited computer: %+v", stored)
+			}
+		})
+	}
+}
+
+func TestTaskExecutionLegacyExplicitClear(t *testing.T) {
+	for _, source := range []string{"", "origin"} {
+		for _, field := range []string{"launcher", "effort"} {
+			t.Run(source+"/"+field, func(t *testing.T) {
+				f := newFakeHub().withMachine()
+				s := newTestService(t, f)
+				setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Effort: "high"})
+				setTasks(s, Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, MachineID: "server", SessionID: source})
+				binding := ModelBinding{Effort: "high"}
+				if field == "launcher" {
+					binding.Provider = "launcher.claude"
+				}
+				setModel(t, s, "task.job", binding)
+				before, _ := s.modelRecord(context.Background(), "task.job")
+				body := fmt.Sprintf(`{"title":"After","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,"session_id":%q,%q:""}`, source, field)
+				if r := request(s, "PUT", "/api/v1/assistant/tasks/job", body); r.Code != http.StatusOK {
+					t.Fatalf("legacy clear: %d %s", r.Code, r.Body.String())
+				}
+				after, err := s.modelRecord(context.Background(), "task.job")
+				task, _ := taskByID(s, "job")
+				if err != nil || after.Binding != (ModelBinding{}) || after.Revision != before.Revision+1 || task.ExecutionMachineID != "" || task.SessionID != source {
+					t.Fatalf("explicit clear became an echo or pin: task=%+v before=%+v after=%+v error=%v", task, before, after, err)
+				}
+			})
+		}
+	}
+}
+
+// Use a node-shaped prepare response: each space is prepared under the selected computer's own home.
+func healthExecutionService(t *testing.T) (*Service, *fakeHub, *[]map[string]string) {
+	t.Helper()
+	f := healthHub()
+	f.devices[0].Online = true
+	f.devices = append(f.devices, Device{ID: "remote", Name: "Other computer", Home: "/home/other", Online: true})
+	f.sessions["remote"] = nil
+	f.answerApp(AppPlugins, PluginsAssistant, func(json.RawMessage) (any, error) {
+		return map[string]any{"instructions": "# Main-space plugin marker", "skills": nil}, nil
+	})
+	f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}}
+	f.zshrc = map[string][]proto.Launcher{"remote": {{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}}}
+	prepared := []map[string]string{}
+	f.answerNode(DeviceAssistantPrepare, func(machine string, raw json.RawMessage) (any, error) {
+		var p struct {
+			Dir string `json:"dir"`
+			MD  string `json:"claude_md"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		home := "/home/me"
+		if machine == "remote" {
+			home = "/home/other"
+		}
+		cwd := path.Join(home, p.Dir)
+		prepared = append(prepared, map[string]string{"machine": machine, "dir": p.Dir, "md": p.MD, "cwd": cwd})
+		return map[string]any{"cwd": cwd}, nil
+	})
+	s := newTestService(t, f)
+	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
+	return s, f, &prepared
+}
+
+func TestHealthStartCannotSkipCanonicalPreparation(t *testing.T) {
+	s, f, prepared := healthExecutionService(t)
+	sess, err := s.Start(context.Background(), StartParams{Text: "Check the health summary", Space: SpaceHealth, Cwd: "/work/project", TaskExecution: true, TaskModel: &ModelBinding{Provider: "launcher.claude"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "/home/me/" + compat.StateDir + "/health"
+	if p := f.lastSend(t); p["cwd"] != want || sess.Space != SpaceHealth || sess.Cwd != want || len(*prepared) == 0 {
+		t.Fatalf("health start bypassed its directory/instructions: send=%v session=%+v prepared=%v", p, sess, *prepared)
+	}
+	if p := (*prepared)[len(*prepared)-1]; p["dir"] != s.healthRel() || p["md"] != s.healthClaudeMD(context.Background(), "server") {
+		t.Fatalf("not the health preparation: %+v", p)
+	}
+}
+
+func TestTaskExecutionHealthRejectsDirectoryOnSave(t *testing.T) {
+	s, f, _ := healthExecutionService(t)
+	setTasks(s, Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Repeat: repeatDaily, Time: "09:00", Enabled: true})
+	r := request(s, "PUT", "/api/v1/assistant/tasks/health", `{"title":"Changed","prompt":"Check the summary","repeat":"daily","time":"09:00","enabled":true,"cwd":"/work/project","model":"test-model","model_revision":0}`)
+	t.Logf("save result: %d %s", r.Code, r.Body)
+	if r.Code != http.StatusBadRequest {
+		t.Fatalf("health directory edit accepted: %d %s", r.Code, r.Body)
+	}
+	task, _ := taskByID(s, "health")
+	record, err := s.modelRecord(context.Background(), "task.health")
+	if err != nil || task.Title != "Health check" || task.Cwd != "" || record.Revision != 0 || f.sent() != 0 {
+		t.Fatalf("rejection changed configuration: %+v %+v %v", task, record, err)
+	}
+}
+
+func TestTaskExecutionHealthRejectsStoredDirectoryBeforeDispatch(t *testing.T) {
+	for _, manual := range []bool{true, false} {
+		name := "scheduled"
+		if manual {
+			name = "manual"
+		}
+		t.Run(name, func(t *testing.T) {
+			s, f, prepared := healthExecutionService(t)
+			task := Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Cwd: "/work/project", Repeat: repeatOnce, At: time.Now(), Enabled: true}
+			setTasks(s, task)
+			_, err := s.runTask(task, time.Now(), time.Now(), manual, false)
+			t.Logf("run result: %v", err)
+			if err == nil || f.sent() != 0 || len(*prepared) != 0 {
+				t.Fatalf("stored health override reached execution: err=%v sends=%d prepared=%v", err, f.sent(), *prepared)
+			}
+		})
+	}
+}
+
+func TestTaskExecutionHealthCanClearDirectoryAndKeepExecutionChoices(t *testing.T) {
+	s, f, prepared := healthExecutionService(t)
+	setTasks(s, Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Cwd: "/old/project", Repeat: repeatDaily, Time: "09:00", Enabled: true})
+	r := request(s, "PUT", "/api/v1/assistant/tasks/health", `{"title":"Health check","prompt":"Check the summary","repeat":"daily","time":"09:00","enabled":true,"cwd":"","execution_machine_id":"remote","launcher":"codex","model":"test-model","effort":"low","model_revision":0}`)
+	if r.Code != http.StatusOK {
+		t.Fatalf("clear and configure: %d %s", r.Code, r.Body)
+	}
+	task, _ := taskByID(s, "health")
+	sess, err := s.runTask(task, time.Now(), time.Now(), true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "/home/other/" + compat.StateDir + "/health"
+	p := f.lastSend(t)
+	if p["cwd"] != want || p["launcher"] != "codex" || p["model"] != "test-model" || p["effort"] != "low" || p["task_execution"] != true || sess.MachineID != "remote" || sess.Space != SpaceHealth {
+		t.Fatalf("health lost its context or explicit execution choices: %v %+v", p, sess)
+	}
+	if len(*prepared) == 0 {
+		t.Fatal("health directory was not prepared")
+	}
+	for _, prep := range *prepared {
+		if prep["machine"] != "remote" || prep["cwd"] != want || !strings.Contains(prep["md"], "health") || strings.Contains(prep["md"], "Main-space plugin marker") {
+			t.Fatalf("wrong health preparation: %+v", prep)
+		}
+	}
+	runs := waitRuns(t, s, 1)
+	if runs[0].Execution == nil || runs[0].Execution.Cwd != want || runs[0].Execution.MachineID != "remote" {
+		t.Fatalf("wrong run evidence: %+v", runs)
+	}
+}
+
+// Cwd is not a schedule-tool option. A forged extra field cannot move a health task out of its space, and model
+// choices already supported by those tools continue to work through the real task and start paths.
+func TestTaskExecutionHealthToolCreationKeepsSpaceDirectory(t *testing.T) {
+	s, f, prepared := healthExecutionService(t)
+	attestScheduleOwner(t, s, "server", "sleep-000-0000")
+	for _, tool := range []struct{ name, args string }{
+		{"schedule_followup", `{"at":"1h","prompt":"Check the summary","new_conversation":true,"launcher":"codex","model":"test-model","effort":"low","cwd":"/work/project"}`},
+		{"schedule_routine", `{"title":"Health check","prompt":"Check the summary","time":"09:00","launcher":"codex","model":"test-model","effort":"low","cwd":"/work/project","user_requested":true}`},
+	} {
+		if out, failed := spaceTool(t, s, "sleep-000-0000", tool.name, tool.args); failed {
+			t.Fatalf("%s: %s", tool.name, out)
+		}
+	}
+	sc := s.loadSchedule(context.Background())
+	sc.mu.Lock()
+	tasks := append([]Task(nil), sc.tasks...)
+	sc.mu.Unlock()
+	count := 0
+	for _, task := range tasks {
+		if task.Space != SpaceHealth {
+			continue
+		}
+		count++
+		if task.Cwd != "" || task.SessionID != "" {
+			t.Fatalf("tool retained an arbitrary execution directory: %+v", task)
+		}
+		manual := task.Repeat != repeatOnce
+		if _, err := s.runTask(task, time.Now(), time.Now(), manual, false); err != nil {
+			t.Fatal(err)
+		}
+		p := f.lastSend(t)
+		if p["cwd"] != path.Join("/home/me", s.healthRel()) || p["launcher"] != "codex" || p["model"] != "test-model" || p["effort"] != "low" {
+			t.Fatalf("tool-created health task: %v", p)
+		}
+	}
+	if count != 2 {
+		t.Fatalf("health tasks created: %d", count)
+	}
+	for _, p := range *prepared {
+		if p["md"] != s.healthClaudeMD(context.Background(), p["machine"]) || strings.Contains(p["md"], "Main-space plugin marker") {
+			t.Fatalf("health inherited ordinary instructions: %+v", p)
+		}
+	}
+}
+
+func TestTaskExecutionLegacyHealthPreparesBeforeResume(t *testing.T) {
+	s, f, prepared := healthExecutionService(t)
+	task := Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Repeat: repeatDaily, Time: "09:00", Enabled: true}
+	setTasks(s, task)
+	first, err := s.runTask(task, time.Now(), time.Now(), true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(*prepared)
+	second, err := s.runTask(task, time.Now(), time.Now(), true, false)
+	if err != nil || second.SessionID != first.SessionID || len(*prepared) <= before {
+		t.Fatalf("legacy health resume: %+v %v preparations=%d", second, err, len(*prepared))
+	}
+	if p := f.lastSend(t); p["cwd"] != path.Join("/home/me", s.healthRel()) || p["resume_only"] != true || p["task_execution"] != true {
+		t.Fatalf("health resume lost isolation: %v", p)
+	}
+}
+
+// A health follow-up may resume only a Health assistant with the canonical physical directory.
+func TestTaskExecutionHealthChecksSourceDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name, space                          string
+		assistant, sameDirectory, wantResume bool
+	}{
+		{name: "wrong directory", space: SpaceHealth, assistant: true},
+		{name: "ordinary assistant in health directory", assistant: true, sameDirectory: true},
+		{name: "non-assistant Health session", space: SpaceHealth, sameDirectory: true},
+		{name: "canonical Health assistant", space: SpaceHealth, assistant: true, sameDirectory: true, wantResume: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, prepared := healthExecutionService(t)
+			cwd := "/work/project"
+			if tc.sameDirectory {
+				cwd = path.Join("/home/me", s.healthRel())
+			}
+			f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "legacy-source", Cwd: cwd, Space: tc.space, Assistant: tc.assistant, Agent: "claude"})
+			f.known["legacy-source"] = true
+			task := Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, MachineID: "server", SessionID: "legacy-source", Repeat: repeatOnce, At: time.Now(), Enabled: true}
+			setTasks(s, task)
+			_, err := s.runTask(task, time.Now(), time.Now(), true, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := f.lastSend(t)
+			if tc.wantResume {
+				if p["session_id"] != "legacy-source" || len(*prepared) == 0 || p["cwd"] != cwd || p["task_execution"] != true {
+					t.Fatalf("safe source was not prepared and continued: session=%v preparations=%d", p["session_id"], len(*prepared))
+				}
+			} else {
+				if p["session_id"] == "legacy-source" || p["cwd"] != path.Join("/home/me", s.healthRel()) || p["task_execution"] != true {
+					t.Fatalf("health continued an incompatible source: session=%v cwd=%v strict=%v", p["session_id"], p["cwd"], p["task_execution"])
+				}
+				runs := waitRuns(t, s, 1)
+				if runs[0].ConversationReason != "source_unavailable" {
+					t.Fatalf("missing source replacement reason: %+v", runs[0])
+				}
 			}
 		})
 	}

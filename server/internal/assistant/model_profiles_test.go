@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -20,36 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func profileStoreSnapshot(st *memStore) (map[string][]byte, int) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return maps.Clone(st.vals), st.puts
-}
-
-func requireProfileStoreUnchanged(t *testing.T, st *memStore, values map[string][]byte, puts int) {
-	t.Helper()
-	got, n := profileStoreSnapshot(st)
-	if !reflect.DeepEqual(got, values) || n != puts {
-		t.Fatalf("failed or no-op operation changed stored settings: writes %d -> %d", puts, n)
-	}
-}
-
-func profilesOf(t *testing.T, s *Service) ModelProfilesView {
-	t.Helper()
-	v, err := s.modelProfilesView(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v
-}
-
-func storeProfiles(t *testing.T, st *downStore, profiles ...ModelProfile) {
-	t.Helper()
-	if err := st.PutSetting(context.Background(), modelProfilesKey, modelProfiles{Revision: 1, Profiles: profiles}); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestModelProfilesCaptureCurrentConfiguration(t *testing.T) {
 	s, f, st := modelService(t)

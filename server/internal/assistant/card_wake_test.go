@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_cards_views
+
 package assistant
 
 import (
@@ -10,10 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func cardWakeInput(text string) proto.Item {
-	return proto.Item{Role: "user", Kind: proto.KindText, Text: text}
-}
 
 func TestCardWakeOwnerAnswerRetriesThenNeedsYou(t *testing.T) {
 	e := newRouteEnv(t, nil, false)

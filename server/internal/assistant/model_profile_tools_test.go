@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -6,150 +8,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// profileTaskStore adds only the plan operations needed by task dispatch to the existing settings fake.
-type profileTaskStore struct {
-	*memStore
-	planMu sync.Mutex
-	plans  map[string]db.TaskPlanRow
-}
-
-func (st *profileTaskStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) error {
-	st.planMu.Lock()
-	defer st.planMu.Unlock()
-	p.Tasks = slices.Clone(p.Tasks)
-	st.plans[p.ID] = p
-	return nil
-}
-
-func (st *profileTaskStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, error) {
-	st.planMu.Lock()
-	defer st.planMu.Unlock()
-	p, ok := st.plans[id]
-	if !ok {
-		return nil, db.ErrTaskPlanNotFound
-	}
-	p.Tasks = slices.Clone(p.Tasks)
-	return &p, nil
-}
-
-func (st *profileTaskStore) UpdateTaskPlan(_ context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error) {
-	st.planMu.Lock()
-	defer st.planMu.Unlock()
-	p, ok := st.plans[id]
-	if !ok || p.State != from {
-		return false, nil
-	}
-	p.State, p.Tasks, p.UpdatedAt = to, slices.Clone(tasks), at
-	st.plans[id] = p
-	return true, nil
-}
-
-func (*profileTaskStore) AppendFeed(context.Context, db.FeedRow) error { return nil }
-
-func profileMCPCall(t *testing.T, s *Service, session, name string, args any, assistant, guest bool) proto.ToolResult {
-	t.Helper()
-	raw, err := json.Marshal(map[string]any{"session_id": session, "name": name, "args": args, "assistant": assistant, "guest": guest})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, handled, err := s.NodeRequest(context.Background(), "server", "mcp.call", raw)
-	if err != nil || !handled {
-		t.Fatalf("%s: handled=%v err=%v", name, handled, err)
-	}
-	return out.(proto.ToolResult)
-}
-
-func requireProfileMCP(t *testing.T, s *Service, name string, args any, out any) {
-	t.Helper()
-	res := profileMCPCall(t, s, "main", name, args, true, false)
-	if res.IsError || len(res.Content) != 1 {
-		t.Fatalf("%s: %+v", name, res)
-	}
-	if out != nil {
-		if err := json.Unmarshal([]byte(res.Content[0].Text), out); err != nil {
-			t.Fatalf("%s: %v: %s", name, err, res.Content[0].Text)
-		}
-	}
-}
-
-func profileToolsDevices(s *Service) *fleetDevs {
-	d := newFleetDevs()
-	d.add("server", "Server")
-	d.setSessions("server", []proto.Session{{SessionID: "main", Cwd: "/home/u/.persona/assistant"},
-		{SessionID: "ordinary", Cwd: "/code/app", PaneID: "pane-1"}})
-	s.devs = d
-	return d
-}
-
-func newProfileTaskService(t *testing.T) (*Service, *fakeHub, *profileTaskStore) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.sessions["box"] = nil
-	f.ownModels = true
-	f.settings = &Settings{MachineID: "server", Timezone: "UTC"}
-	st := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
-	s := newServiceOn(t, f, st)
-	d := profileToolsDevices(s)
-	d.add("box", "Box")
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{
-		{ID: "economy", Name: "Economy", Tiers: map[string]ModelTier{"standard": {Launcher: "claude", Model: "test-economy", Effort: "low"}}},
-		{ID: "performance", Name: "Performance", Tiers: map[string]ModelTier{"standard": {Launcher: "codex", Model: "test-performance", Effort: "high"}}},
-		{ID: "empty", Name: "Empty"},
-	}}
-	if err := st.PutSetting(context.Background(), modelProfilesKey, ps); err != nil {
-		t.Fatal(err)
-	}
-	requireProfileMCP(t, s, "model_profile_switch", map[string]any{"id": "economy"}, nil)
-	return s, f, st
-}
-
-func dispatchProfilePlan(t *testing.T, s *Service, st *profileTaskStore, task PlanTask) *TaskPlan {
-	t.Helper()
-	res := profileMCPCall(t, s, "main", "task_plan", map[string]any{"tasks": []PlanTask{task}}, true, false)
-	if res.IsError {
-		t.Fatalf("task_plan: %+v", res)
-	}
-	st.planMu.Lock()
-	var id string
-	for key := range st.plans {
-		id = key
-	}
-	n := len(st.plans)
-	st.planMu.Unlock()
-	if n != 1 {
-		t.Fatalf("task_plan stored %d plans", n)
-	}
-	p, err := s.loadPlan(context.Background(), id)
-	if err != nil || p.State != planOpen || len(p.Tasks) != 1 {
-		t.Fatalf("task_plan: %+v err=%v", p, err)
-	}
-	return p
-}
-
-func profilePlanTask() PlanTask {
-	return PlanTask{Title: "Fix the login crash", Prompt: "Fix the login crash and verify the change", Role: "worker", Machine: "box", Cwd: "/code/app", Tier: "standard", Permission: "bypassPermissions"}
-}
-
-func profileNodeStarts(f *fakeHub) []DeviceCall {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var calls []DeviceCall
-	for _, call := range f.calls {
-		if call.Method == DeviceSessionStart {
-			calls = append(calls, call)
-		}
-	}
-	return calls
-}
 
 func TestTaskPlanDispatchUsesCurrentProfileAndOverrides(t *testing.T) {
 	tests := []struct {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 import (
@@ -6,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,67 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// fakeRuleEvidence is the answers a suggested rule is counted from, without a database; like the database it returns
-// only what is inside the window.
-type fakeRuleEvidence struct {
-	decisions []db.TodoDecisionRow
-	plans     []*TaskPlan
-	events    []db.WorkEvent
-}
-
-func (f *fakeRuleEvidence) TodoDecisionsSince(_ context.Context, since time.Time) ([]db.TodoDecisionRow, error) {
-	var out []db.TodoDecisionRow
-	for _, r := range f.decisions {
-		if !r.CreatedAt.Before(since) {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
-func (f *fakeRuleEvidence) TaskPlansMadeSince(_ context.Context, since time.Time) ([]db.TaskPlanRow, error) {
-	var out []db.TaskPlanRow
-	for _, p := range f.plans {
-		if p.CreatedAt.Before(since) || p.State == planOpen {
-			continue
-		}
-		raw, _ := json.Marshal(p.Tasks)
-		out = append(out, db.TaskPlanRow{ID: p.ID, Conversation: p.Conversation, Tasks: raw, State: p.State, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt})
-	}
-	return out, nil
-}
-
-func (f *fakeRuleEvidence) WorkEventsBetween(_ context.Context, since, _ time.Time, kinds []string) ([]db.WorkEvent, error) {
-	var out []db.WorkEvent
-	for _, e := range f.events {
-		if !e.At.Before(since) && slices.Contains(kinds, e.Kind) {
-			out = append(out, e)
-		}
-	}
-	return out, nil
-}
-
-// ruleStore is memStore with the revision-checked write standing authorizations need.
-type ruleStore struct{ *memStore }
-
-func (m ruleStore) CompareSetting(ctx context.Context, key string, revision int64, value any) (bool, error) {
-	var cur struct {
-		Revision int64 `json:"revision"`
-	}
-	if _, err := m.Setting(ctx, key, &cur); err != nil || cur.Revision != revision {
-		return false, err
-	}
-	return true, m.PutSetting(ctx, key, value)
-}
-
-func newRuleService(t *testing.T) (*Service, *fakeRuleEvidence) {
-	t.Helper()
-	s, _ := newTaskServiceOn(t, ruleStore{&memStore{}})
-	ev := &fakeRuleEvidence{}
-	s.rules.evidence = ev
-	return s, ev
-}
-
 func ruleAgo(d time.Duration) time.Time { return time.Now().UTC().Add(-d) }
 
 // rulePlan is a plan with one task that changes files in /code/app on box, made days ago.
@@ -86,16 +25,6 @@ func rulePlan(id, state string, days int, owner bool) *TaskPlan {
 	at := ruleAgo(time.Duration(days) * 24 * time.Hour)
 	return &TaskPlan{ID: id, Conversation: "conv1", State: state, CreatedAt: at, UpdatedAt: at,
 		Tasks: []PlanTask{{Title: "t", Machine: "box", Cwd: "/code/app", OwnerStarted: owner}}}
-}
-
-func ruleRequest(s *Service, role, path string) *httptest.ResponseRecorder {
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, path, nil)
-	if role != "" {
-		r.Header.Set(RoleHeader, role)
-	}
-	s.ServeHTTP(w, r)
-	return w
 }
 
 func TestRuleActionReadsOnlyGoAheadsARuleMayCover(t *testing.T) {

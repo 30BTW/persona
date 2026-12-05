@@ -1,9 +1,10 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,58 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// scopeService has three computers: "server" (the assistant's), "mac", and "work" (carrying legacy WorkMachines metadata).
-func scopeService(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	s, f, _ := modelService(t)
-	f.sessions["mac"], f.sessions["work"] = nil, nil
-	f.hello.Assistant.WorkMachines = []string{"work"}
-	f.catalogNodes = true
-	return s, f
-}
-
-func addProvider(t *testing.T, s *Service, body string) LauncherView {
-	t.Helper()
-	r := request(s, "POST", "/api/v1/launchers", body)
-	if r.Code != http.StatusOK {
-		t.Fatalf("add: %d %s", r.Code, r.Body)
-	}
-	var out struct {
-		Launcher LauncherView `json:"launcher"`
-	}
-	if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	return out.Launcher
-}
-
-func pull(t *testing.T, s *Service, machine, name string, own *proto.OwnServiceState) (proto.ManagedLauncher, error) {
-	t.Helper()
-	params := map[string]any{"name": name}
-	if own != nil {
-		params["own_service"] = own
-	}
-	raw, _ := json.Marshal(params)
-	out, handled, err := s.NodeAnswer(context.Background(), machine, NodeLaunchersPull, raw)
-	if !handled {
-		t.Fatal("launchers.pull not answered by the assistant")
-	}
-	if err != nil {
-		return proto.ManagedLauncher{}, err
-	}
-	return out.(map[string]any)["launcher"].(proto.ManagedLauncher), nil
-}
-
-func codeOf(err error) string {
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		return re.Code
-	}
-	return ""
-}
 
 func names(list []proto.ManagedLauncher) []string {
 	var out []string
@@ -339,38 +289,6 @@ func TestPickerOwnServiceKeepsTheLastAnswerWhenTimeRunsOut(t *testing.T) {
 	if got, fresh := s.ownServiceCached("mac", "claude"); got != current || !fresh {
 		t.Fatalf("updated own service = %+v, fresh=%v, want the new answer", got, fresh)
 	}
-}
-
-// pickerOf is GET /api/v1/machines/{machine}/launchers?purpose=purpose: what New Agent's picker lists, and what it
-// shows off with why.
-func pickerOf(t *testing.T, s *Service, machine, purpose string) picker {
-	t.Helper()
-	path := "/api/v1/machines/" + machine + "/launchers"
-	if purpose != "" {
-		path += "?purpose=" + purpose
-	}
-	r := request(s, "GET", path, "")
-	if r.Code != http.StatusOK {
-		t.Fatalf("%s: %d %s", path, r.Code, r.Body)
-	}
-	var out picker
-	if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
-type picker struct {
-	Launchers   []proto.Launcher      `json:"launchers"`
-	Unavailable []unavailableLauncher `json:"unavailable"`
-}
-
-func (p picker) names() []string {
-	var out []string
-	for _, l := range p.Launchers {
-		out = append(out, l.Name)
-	}
-	return out
 }
 
 // New Agent's picker says why a provider is missing on a computer whose harness has a service of its own (#8109), as

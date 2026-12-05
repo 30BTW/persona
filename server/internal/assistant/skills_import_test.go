@@ -1,10 +1,11 @@
+//go:build !assistant_shard || assistant_tools_prompts
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -91,19 +92,6 @@ func TestSkillImportAuthorizedCurrentTargetAndStrictInput(t *testing.T) {
 	if len(h.calls) != 1 {
 		t.Fatal("unauthorized caller reached a node")
 	}
-}
-
-type changeWhileReading struct {
-	once func()
-	io.Reader
-}
-
-func (r *changeWhileReading) Read(p []byte) (int, error) {
-	if r.once != nil {
-		r.once()
-		r.once = nil
-	}
-	return r.Reader.Read(p)
 }
 
 func TestSkillImportEnvironmentChangeAndOffline(t *testing.T) {

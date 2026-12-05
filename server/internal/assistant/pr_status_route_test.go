@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_repo_pr
+
 package assistant
 
 import (
@@ -10,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,35 +21,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func turnPREventsRouteOn(t *testing.T, s *Service) {
-	t.Helper()
-	setSettings(t, s, func(v *Settings) { on := true; v.PREventsRouteToAgent = &on })
-}
-
 func pendingPREventSignal(s *Service, todoID, url, kind string) (superviseSignal, bool) {
 	b := &s.supervise
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	g, ok := b.pending[(superviseSignal{Todo: todoID, Kind: sigPREvent, PRURL: url, Report: kind}).id()]
 	return g, ok
-}
-
-func newBoundPRTask(t *testing.T, st Store, agentSession proto.Session) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	s, f := newQuietServiceOn(t, st)
-	holdDigest(s)
-	f.setSessions(agentSession.MachineID, agentSession)
-	ctx := context.Background()
-	task, err := s.createTodo(ctx, "Fix PR issues", "Keep PR green and address reviews.", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.superviseTodo(ctx, task.ID, "conv1", []string{"PR is merged cleanly"}, 0)
-	if err := s.linkTodoAgent(ctx, task.ID, agentSession.MachineID, agentSession.SessionID, agentSession.Title, agentSession.Cwd, agentSession.Agent); err != nil {
-		t.Fatal(err)
-	}
-	s.setTaskStage(ctx, task.ID, "review", "https://github.com/example/app/pull/12")
-	return s, f, todoNow(s, task.ID)
 }
 
 func TestPREventsRouteToAgentSetting(t *testing.T) {
@@ -889,19 +867,6 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 	// Each source retains one disposition even after later polls of its head.
 }
 
-func requirePREventState(t *testing.T, s *Service, event prRoutedEvent, state todoruntime.State, transport todoruntime.TransportKind) todoruntime.Envelope {
-	t.Helper()
-	box, ok := s.todoOutbox()
-	if !ok {
-		t.Fatal("missing Outbox")
-	}
-	e, found, err := box.Lookup(t.Context(), prEventDeliveryKey(event))
-	if err != nil || !found || e.State() != state || e.Transport().Kind() != transport {
-		t.Fatalf("PR event %s: found %t, state %v, transport %v, err %v", event.Kind, found, e.State(), e.Transport().Kind(), err)
-	}
-	return e
-}
-
 func TestPRStatusFailingCheckDigestStableAcrossPaginationAndReruns(t *testing.T) {
 	const head = "deadbeef01020304"
 
@@ -1204,17 +1169,6 @@ func feedbackTestAgent(now time.Time, stopped bool) proto.Session {
 	return agent
 }
 
-func feedbackTestSendReceipt(f *fakeHub, reply agentSendReply) {
-	f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
-		var input map[string]any
-		if err := json.Unmarshal(raw, &input); err != nil {
-			return nil, err
-		}
-		f.agentSent = append(f.agentSent, input)
-		return reply, nil
-	})
-}
-
 func storedFeedbackTestCursor(t *testing.T, st Store, task Todo) prFeedbackCursor {
 	t.Helper()
 	c, ok := feedbackTestCursors(t, st, task)[prFeedbackReviews]
@@ -1440,15 +1394,6 @@ func TestPRFeedbackIssueCommentRoutesOnReadyAndDraft(t *testing.T) {
 	}
 }
 
-func feedbackTestCursors(t *testing.T, st Store, task Todo) map[string]prFeedbackCursor {
-	t.Helper()
-	var saved prFeedbackCursors
-	if _, err := st.Setting(t.Context(), prFeedbackCursorsKey, &saved); err != nil {
-		t.Fatal(err)
-	}
-	return saved[prFeedbackKey(task.ID, task.PRURL)]
-}
-
 func TestPRFeedbackIssueCommentFilters(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	s, f, task := newBoundPRTask(t, &memStore{}, feedbackTestAgent(now, false))
@@ -1568,32 +1513,6 @@ func TestPRFeedbackHeadChange(t *testing.T) {
 	if sent := sentToAgent(f)[before:]; len(sent) != 1 || !strings.Contains(sent[0], "current implementation") {
 		t.Fatalf("new head was lost or old head was replayed: %q", sent)
 	}
-}
-
-type feedbackTestBackend interface {
-	Store
-	todoruntime.Settings
-	prStatusClaimStore
-}
-
-type feedbackTestFaultStore struct {
-	feedbackTestBackend
-	key  string
-	fail atomic.Bool
-}
-
-func (s *feedbackTestFaultStore) PutSetting(ctx context.Context, key string, v any) error {
-	if key == s.key && s.fail.Load() {
-		return errors.New("injected write failure")
-	}
-	return s.feedbackTestBackend.PutSetting(ctx, key, v)
-}
-
-func (s *feedbackTestFaultStore) UpdateSetting(ctx context.Context, key string, edit func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
-	if s.key == relayKey && strings.HasPrefix(key, "assistant.todo_outbox/") && s.fail.Load() {
-		return nil, errors.New("injected Outbox write failure")
-	}
-	return s.feedbackTestBackend.UpdateSetting(ctx, key, edit)
 }
 
 func TestPRFeedbackIssueCommentConcurrentAndRestartDedupAcrossHeads(t *testing.T) {

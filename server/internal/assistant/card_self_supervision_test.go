@@ -1,8 +1,9 @@
+//go:build !assistant_shard || assistant_cards_views
+
 package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -20,22 +21,6 @@ func selfSupervisionEnv(t *testing.T, input proto.Item) *routeEnv {
 	e.f.items = []proto.Item{input}
 	e.f.mu.Unlock()
 	return e
-}
-
-func ownerInput() proto.Item {
-	return proto.Item{ID: "owner-input", Role: "user", Kind: proto.KindText, Text: "Which Go does this machine use?", ClientMsgID: "client-1"}
-}
-
-func supervisionInput() proto.Item {
-	return proto.Item{ID: "supervision-input", Role: "user", Kind: proto.KindText, Text: "Supervision round",
-		Source: &proto.MessageSource{Kind: proto.SourceSupervision}}
-}
-
-func selfPermission(id, session string) proto.Interaction {
-	ix := askPermission(id, session)
-	ix.MachineID = "server"
-	ix.ToolInput = json.RawMessage(`{"command":"command -v go && go version"}`)
-	return ix
 }
 
 // #18719, #20947: a supervising conversation's own ordinary approval, raised in a turn the owner started,

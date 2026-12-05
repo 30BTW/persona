@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_repo_pr
+
 package assistant
 
 import (
@@ -9,10 +11,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func repositoryAddCall(ctx context.Context, s *Service, name, args string) proto.ToolResult {
-	return s.Tool(ctx, ToolCall{Name: name, MachineID: "server", SessionID: "c1", Arguments: json.RawMessage(args)})
-}
 
 func answerRepositoryCard(t *testing.T, s *Service, answer proto.Resolution, inspect func(proto.Interaction)) <-chan struct{} {
 	t.Helper()

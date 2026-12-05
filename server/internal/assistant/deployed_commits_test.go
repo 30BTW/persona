@@ -1,9 +1,9 @@
+//go:build !assistant_shard || assistant_repo_pr
+
 package assistant
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,18 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// writeDeployed writes a deployed-commits file of repo o/r whose first commit is head, then the given lines.
-func writeDeployed(t *testing.T, s *Service, head string, lines ...string) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), deployedCommitsName)
-	text := deployedCommitsHeader + "\n# repo: o/r\n" + head + " fix: the deployed one (#20)\n" + strings.Join(lines, "\n") + "\n"
-	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	s.deploy.listPaths = []string{p}
-	return p
-}
 
 func TestParseDeployedCommits(t *testing.T) {
 	l := parseDeployedCommits(deployedCommitsHeader + "\n# repo: Owner/Repo.git\n" +

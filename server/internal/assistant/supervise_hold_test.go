@@ -15,8 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-var silentSupervisionFinish = json.RawMessage(`{"visibility":"silent","summary":"Checked the task."}`)
-
 func TestSupervisionHoldAcrossRestart(t *testing.T) {
 	const refusal = "this is not an unpromoted supervision turn; normal user messages cannot be hidden"
 	for _, tc := range []struct {

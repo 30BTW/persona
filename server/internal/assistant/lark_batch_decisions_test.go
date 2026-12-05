@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
@@ -18,62 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// newLarkBatchDecisionEnv creates an in-memory Service (no Postgres required) with n supervised
-// tasks, each linked to its own active agent, for fast -race testing of Feishu batch decision cards.
-func newLarkBatchDecisionEnv(t *testing.T, n int) (*Service, *fakeHub, []Todo) {
-	t.Helper()
-	s, f := newQuietServiceOn(t, nil)
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	f.judge = `{"verdict":"done","reason":"The example change is reviewed."}`
-
-	for start := 0; start < n; start += 8 {
-		end := min(start+8, n)
-		tasks := make([]map[string]any, 0, end-start)
-		for i := start; i < end; i++ {
-			tasks = append(tasks, map[string]any{
-				"title":          fmt.Sprintf("Task %d", i+1),
-				"prompt":         fmt.Sprintf("Implement task %d and add tests.", i+1),
-				"machine":        "box",
-				"cwd":            fmt.Sprintf("/code/app-%d", i+1),
-				"readonly":       true,
-				"why":            "The example project is on this computer.",
-				"done_when":      []string{"Tests pass"},
-				"expect_minutes": 30,
-			})
-		}
-		args, err := json.Marshal(map[string]any{"tasks": tasks})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.toolTaskPlan(context.Background(), "conv1", args); err != nil {
-			t.Fatal(err)
-		}
-	}
-	waitFor(t, "all task agent links", func() bool {
-		s.todos.mu.RLock()
-		defer s.todos.mu.RUnlock()
-		linked := 0
-		for _, td := range s.todos.todos {
-			if len(td.Agents) == 1 {
-				linked++
-			}
-		}
-		return linked == n
-	})
-	var todos []Todo
-	s.todos.mu.RLock()
-	for _, td := range s.todos.todos {
-		if len(td.Agents) == 1 {
-			todos = append(todos, *td)
-		}
-	}
-	s.todos.mu.RUnlock()
-	if len(todos) != n {
-		t.Fatalf("got %d linked todos, want %d", len(todos), n)
-	}
-	return s, f, todos
-}
 
 // extractBatchButtons parses a rendered CardKit 2.0 JSON string and returns all "batch_decide"
 // callback buttons (their value maps and confirm dialog maps) along with any collapsible panels.
@@ -232,26 +178,6 @@ func decodeButtonItems(t *testing.T, btn parsedBatchButton) ([]batchDecisionItem
 		t.Fatalf("unmarshal button items: %v\nraw=%s", err, raw)
 	}
 	return items, raw
-}
-
-func pressBatchCard(t *testing.T, s *Service, val map[string]any, messageID string) *botcard.CardResponse {
-	t.Helper()
-	var a botcard.CardAction
-	a.Operator.OpenID = "ou_owner"
-	a.Action.Value = val
-	a.Context.MessageID = messageID
-	raw, err := json.Marshal(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := s.FeishuAction(context.Background(), FeishuAction{Event: raw})
-	if err != nil {
-		t.Fatalf("FeishuAction: %v", err)
-	}
-	if resp == nil {
-		t.Fatal("FeishuAction returned nil response")
-	}
-	return resp
 }
 
 func wireFakeFeishuForBatch(f *fakeHub, locale i18n.Lang, publicURL string) func() []map[string]any {

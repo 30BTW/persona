@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_cards_views
+
 package assistant
 
 import (
@@ -10,48 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// Match the reported command's executable expansion without private paths or run IDs.
-const unattendedCommand = `timeout 30 journalctl --list-boots; timeout 30 journalctl --user -b -1; O=/opt/tools/orca; [ -x "$O" ] && timeout 30 "$O" automations runs --id example --json | grep status`
-
-// settleOriginsBackfill waits for what the session lists so far started: their SessionsChanged on the fleet's queue and
-// the conversation origins backfill that runs in the background from there. The backfill publishes when it ends, and
-// that publish drops any screen card whose session the list shows as not blocked (syncScreenInteractions). A card
-// raised before it ends, as on one busy CPU, was gone before it could be routed.
-func settleOriginsBackfill(t *testing.T, s *Service) {
-	t.Helper()
-	waitFleetOrder(t, s)
-	waitFor(t, "the conversation origins backfill", func() bool {
-		s.origins.mu.Lock()
-		defer s.origins.mu.Unlock()
-		return !s.origins.running
-	})
-}
-
-func unattendedPermissionEnv(t *testing.T, origin string) (*routeEnv, proto.Interaction) {
-	t.Helper()
-	e := newRouteEnv(t, nil, true)
-	convs := []proto.Session{
-		{SessionID: "conv1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
-		{SessionID: "lead1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
-		{SessionID: "scheduled-run", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusWorking},
-	}
-	e.f.known["scheduled-run"] = true
-	e.sessions("server", convs...)
-	e.f.setSessions("server", convs...)
-	e.f.mu.Lock()
-	e.f.items = []proto.Item{{ID: "scheduled-input", Role: "user", Kind: proto.KindText, Text: "Inspect the daily report",
-		Source: &proto.MessageSource{Kind: proto.SourcePatrol}}}
-	e.f.mu.Unlock()
-	if origin != "" {
-		e.s.originSet(context.Background(), "server", "scheduled-run", origin, "task_example", "")
-	}
-	settleOriginsBackfill(t, e.s)
-	ix := askPermission("ix_unattended", "scheduled-run")
-	ix.MachineID, ix.SessionTitle = "server", "assistant"
-	ix.ToolInput, _ = json.Marshal(map[string]string{"command": unattendedCommand})
-	return e, ix
-}
 
 func TestUnattendedAssistantPermissionRoutesAndAnswers(t *testing.T) {
 	for _, origin := range []string{OriginTask, OriginInbox, OriginSpawned, OriginExtension, "schedule-book", "scheduled-side-chat", "persisted-origin", "supervised-task"} {

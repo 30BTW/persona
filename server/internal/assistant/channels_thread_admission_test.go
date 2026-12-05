@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
@@ -8,84 +10,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// Hold the first start outside the fake's lock, as a slow node would.
-type threadAdmissionHub struct {
-	*fakeHub
-	starts    atomic.Int32
-	entered   chan struct{}
-	release   chan struct{}
-	second    chan struct{}
-	once      sync.Once
-	failFirst bool
-}
-
-func (h *threadAdmissionHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	isStart := p.Method == DeviceAssistantSend
-	if p.Method == assistantwire.DeviceChannelStart {
-		var request assistantwire.ChannelStartRequest
-		_ = json.Unmarshal(p.Params, &request)
-		isStart = request.ID != ""
-	}
-	if isStart {
-		switch h.starts.Add(1) {
-		case 1:
-			close(h.entered)
-			select {
-			case <-h.release:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			if h.failFirst {
-				return nil, errors.New("synthetic start failure")
-			}
-		case 2:
-			h.once.Do(func() { close(h.second) })
-		}
-	}
-	raw, err := h.fakeHub.DeviceCall(ctx, p)
-	if isStart && err == nil {
-		var r struct {
-			SessionID string `json:"session_id"`
-		}
-		_ = json.Unmarshal(raw, &r)
-		h.fakeHub.mu.Lock()
-		h.fakeHub.sessions[p.Device] = append(h.fakeHub.sessions[p.Device], proto.Session{SessionID: r.SessionID, MachineID: p.Device, Assistant: true})
-		h.fakeHub.mu.Unlock()
-	}
-	return raw, err
-}
-
-func admissionChannelService(t *testing.T, threads bool, store Store) (*Service, *fakeHub, *threadAdmissionHub) {
-	t.Helper()
-	f, h := newThreadAdmissionHub(threads)
-	if store == nil {
-		store = &memStore{}
-	}
-	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return store }, Logf: testLogf(t)}))
-	return s, f, h
-}
-
-func newThreadAdmissionHub(threads bool) (*fakeHub, *threadAdmissionHub) {
-	f := newFakeHub().withMachine()
-	f.settings = &Settings{MachineID: "server", Main: "m1"}
-	f.setSessions("server", proto.Session{SessionID: "m1", MachineID: "server", Assistant: true})
-	f.answerApp(AppChannels, ChannelsList, func(json.RawMessage) (any, error) {
-		return map[string]any{"channels": []channel.View{{ID: "examplechat", Name: "Example Chat", Kind: channel.KindIM, Source: channel.SourcePlugin, Installed: true, State: channel.StateConnected, Capabilities: channel.Capabilities{MaxText: 4000, Threads: threads, Asks: channel.AsksNone}}}}, nil
-	})
-	f.answerApp(AppChannels, ChannelsSend, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
-	h := &threadAdmissionHub{fakeHub: f, entered: make(chan struct{}), release: make(chan struct{}), second: make(chan struct{})}
-	return f, h
-}
 
 func TestChannelReceiveConcurrentFirstThreadMessages(t *testing.T) {
 	s, f, h := admissionChannelService(t, true, nil)
@@ -170,11 +100,6 @@ func receiveAdmissionMessage(t *testing.T, s *Service, id, text, thread string) 
 	if err := s.ChannelReceive(context.Background(), ChannelReceive{Channel: "examplechat", Message: raw}); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func waitAdmissionDrained(t *testing.T, s *Service) {
-	t.Helper()
-	waitUntil(t, func() bool { s.chans.mu.Lock(); defer s.chans.mu.Unlock(); return len(s.chans.bindings.pending) == 0 })
 }
 
 func TestChannelOrdinaryReceiptsReserveTheSameOrderedRoute(t *testing.T) {

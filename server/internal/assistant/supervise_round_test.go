@@ -42,29 +42,6 @@ func newRoundService(t *testing.T) (*Service, *fakeHub, Todo, Store) {
 	return s, f, todo, st
 }
 
-// wakeRound has explicitly addressed legacy signals gs go out now, as the digest's timer would. New task signals still
-// default to main (#5732); these fixtures name the already configured background conversation to exercise old notices.
-func wakeRound(s *Service, gs ...superviseSignal) {
-	b := &s.supervise
-	legacy := s.settings(context.Background()).BackgroundSupervisor
-	b.mu.Lock()
-	b.init()
-	for _, g := range gs {
-		if g.At.IsZero() {
-			g.At = time.Now().Add(-time.Minute)
-		}
-		if g.To == "" {
-			g.To = legacy
-		}
-		b.pending[g.id()] = g
-		// These fixtures bypass signal, so establish the durable outbox entry that sendDigest requires before delivery.
-		s.updateSupervisePending(func(pending map[string]superviseSignal) { pending[g.id()] = g })
-	}
-	b.last = time.Time{}
-	b.mu.Unlock()
-	s.sendDigest(context.Background())
-}
-
 // roundAnswers has the fake node answer each round's assistant.send with answer.
 func roundAnswers(f *fakeHub, answer map[string]any) {
 	f.mu.Lock()

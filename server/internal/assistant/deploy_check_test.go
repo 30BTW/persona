@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_repo_pr
+
 package assistant
 
 import (
@@ -5,125 +7,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// fakeForge is GitHub as a deploy check sees it: one PR (merged or not, its merge commit) and which hub commits
-// contain it.
-type fakeForge struct {
-	mu            sync.Mutex
-	merged        bool
-	sha           string
-	contains      map[string]bool // by hub commit; a commit not in it is not in the repository
-	err           error
-	issueOnly     bool
-	issueErr      error
-	issueState    string            // default issue state ("open" when empty)
-	issueStates   map[string]string // optional per-issue states keyed by "owner/repo#number"
-	issueStateErr error
-	// ownedPRs maps "owner/repo#number" to whether the viewer opened it; a missing key means ownership is unknown
-	// (known=false), so the gate keeps its conservative delivery default.
-	ownedPRs     map[string]bool
-	calls        int
-	compareCalls int
-}
-
-// PROwnedByViewer backs prOwnershipForge in tests; a missing key reads as unknown, never foreign.
-func (f *fakeForge) PROwnedByViewer(_ context.Context, repo string, number int) (bool, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	owned, known := f.ownedPRs[repo+"#"+strconv.Itoa(number)]
-	return owned, known, nil
-}
-
-func (f *fakeForge) IssueState(_ context.Context, repo string, number int) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.issueStateErr != nil {
-		return "", f.issueStateErr
-	}
-	if f.issueStates != nil {
-		if st, ok := f.issueStates[repo+"#"+strconv.Itoa(number)]; ok {
-			return st, nil
-		}
-	}
-	if f.issueState != "" {
-		return f.issueState, nil
-	}
-	return "open", nil
-}
-
-func (f *fakeForge) IsPR(context.Context, string, int) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return !f.issueOnly, f.issueErr
-}
-
-func (f *fakeForge) PRMerge(_ context.Context, repo string, number int) (bool, string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls++
-	if f.err != nil {
-		return false, "", f.err
-	}
-	return f.merged, f.sha, nil
-}
-
-func (f *fakeForge) Contains(_ context.Context, repo, base, head string) (bool, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.compareCalls++
-	if base != f.sha {
-		return false, false, errors.New("unexpected base")
-	}
-	in, found := f.contains[head]
-	return in, found, nil
-}
-
-// runningHub is the hub's commit as the deploy check reads it, changed by a deploy.
-type runningHub struct {
-	mu     sync.Mutex
-	commit string
-}
-
-func (h *runningHub) build(context.Context) (string, string, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return "v0.3.0-12-g" + h.commit[:7] + "-202611101200", h.commit + "-dirty", nil
-}
-
-func (h *runningHub) deploy(commit string) {
-	h.mu.Lock()
-	h.commit = commit
-	h.mu.Unlock()
-}
-
-const (
-	oldHub   = "aaaaaaa1111111111111111111111111111111aa"
-	newHub   = "ccccccc3333333333333333333333333333333cc"
-	mergeSHA = "bbbbbbb2222222222222222222222222222222bb"
-)
-
-// deployService is acceptService (owner-asked tasks are only the big ones) with the hub running oldHub and PR 9 of o/r
-// merged as mergeSHA, in newHub and not in oldHub.
-func deployService(t *testing.T) (*Service, *fakeHub, func() []string, *runningHub, *fakeForge) {
-	t.Helper()
-	s, f, posts := acceptService(t, repositorystore.New(todoTestDB(t)))
-	artifactNodeProof(f, "https://github.com/o/r/pull/9", "contributor", "contributor", "fix/work", "fix/work", "abc", "abc")
-	s.ownerVerifiesAll = false
-	hub := &runningHub{commit: oldHub}
-	forge := &fakeForge{merged: true, sha: mergeSHA, contains: map[string]bool{oldHub: false, newHub: true}}
-	s.deploy.hubBuild, s.deploy.forge = hub.build, forge
-	s.deploy.listPaths = []string{} // no deployed-commits file unless a test writes one (deployed_commits_test.go)
-	return s, f, posts, hub, forge
-}
 
 func verifyCards(posts []string) (n int) {
 	for _, p := range posts {

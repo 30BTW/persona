@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -16,24 +18,6 @@ import (
 // Every assistant conversation runs on Claude Code's CLI (#9799). The main chat's "runtime" an older hub stored or an
 // older app sends ("cli", "agentsdk") is read and accepted as the CLI: it reaches neither the apps, the node, nor the
 // next write.
-
-// rawSetting is key's value as the store holds it.
-func rawSetting(t *testing.T, s *Service, key string) string {
-	t.Helper()
-	var raw json.RawMessage
-	if _, err := s.store().Setting(context.Background(), key, &raw); err != nil {
-		t.Fatal(err)
-	}
-	return string(raw)
-}
-
-// putRawSetting stores raw under key, as an older hub wrote it.
-func putRawSetting(t *testing.T, s *Service, key, raw string) {
-	t.Helper()
-	if err := s.store().PutSetting(context.Background(), key, json.RawMessage(raw)); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // GET offers no runtime: no purpose has runtimes, and none lists runtime among its fields.
 func TestModelConfigOffersNoRuntime(t *testing.T) {

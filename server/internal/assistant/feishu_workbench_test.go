@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
@@ -18,8 +20,6 @@ import (
 // The workbench (feishu_workbench*.go, feishu_companions.go, #1961): off, the bot is what it was; on, /home pins one
 // home card and keeps it the only one, every card gets a way back to it, /start asks for a permission mode, and a
 // polling notifications companion takes the notices. All ids are placeholders.
-
-var workbenchOnFeatures = FeishuFeatures{Main: true, Agents: true, Pushes: true, Reports: true, Workbench: true}
 
 // workbenchEnv is the board's env with the workbench's transport calls recorded.
 type workbenchEnv struct {

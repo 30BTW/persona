@@ -19,23 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func processMemA2A(t *testing.T, s *Service, st *memA2AStore, cfg assistantwire.A2AConfig, id string) *a2aTask {
-	t.Helper()
-	ctx := t.Context()
-	task, err := decodeA2A(st.A2AGet(ctx, id))
-	if err != nil || task == nil {
-		t.Fatalf("get task %s: %v %v", id, task, err)
-	}
-	if err := s.a2aProcess(ctx, st, cfg, task); err != nil {
-		t.Fatal(err)
-	}
-	task, err = decodeA2A(st.A2AGet(ctx, id))
-	if err != nil || task == nil {
-		t.Fatalf("get processed task %s: %v %v", id, task, err)
-	}
-	return task
-}
-
 // Verifies default-enabled cross-machine & same-machine cross-harness A2A subagent launches,
 // config opt-outs, permission_mode capping, durable subagent provenance across restarts,
 // peer preservation, and a2aDiscoverable vs a2aTaskEndpointAllowed decoupling without Postgres.

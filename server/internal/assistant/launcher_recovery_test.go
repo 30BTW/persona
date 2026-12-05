@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_launcher
+
 package assistant
 
 import (
@@ -11,19 +13,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func fastLauncherRecovery(t *testing.T) {
-	t.Helper()
-	old := launcherRecoveryPoll
-	launcherRecoveryPoll = 2 * time.Millisecond
-	t.Cleanup(func() { launcherRecoveryPoll = old })
-}
-
-func setLauncherRecovery(f *fakeHub, waitSeconds int, fallbacks map[string][]string) {
-	f.hello.Models.LauncherRecovery = map[string]LauncherRecovery{
-		"server": {WaitSeconds: waitSeconds, Fallbacks: fallbacks},
-	}
-}
 
 func launcherListCalls(f *fakeHub) []map[string]any {
 	f.mu.Lock()

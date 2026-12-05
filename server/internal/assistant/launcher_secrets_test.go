@@ -1,152 +1,19 @@
+//go:build !assistant_shard || assistant_launcher
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// fakeLauncherSecrets is a provider extension for exv:// references, with what extmgr keeps of launcher keys: values
-// by reference, every resolution that reached the provider noted, a kept value answering until it is revoked.
-type fakeLauncherSecrets struct {
-	mu       sync.Mutex
-	values   map[string]string
-	resolved []string // reference|launcher|machine
-	forgot   []string
-	// keeps: keep values as extmgr does (off: every use asks the provider). kept is what is kept, by
-	// reference|launcher|machine; away: references whose provider cannot be asked now (not signed in).
-	keeps bool
-	kept  map[string]string
-	away  map[string]bool
-	// channelAsks counts ChannelSecret calls: a channel's key asks only on a save or a rotation.
-	channelAsks int
-}
-
-func keptName(ref, launcher, machine string) string { return ref + "|" + launcher + "|" + machine }
-
-// resolve is the provider's answer for ref, as extmgr's resolveSecret takes it (f.mu held): a revoking failure drops
-// what is kept of ref.
-func (f *fakeLauncherSecrets) resolve(ref, launcher, machine string) (string, error) {
-	f.resolved = append(f.resolved, keptName(ref, launcher, machine))
-	if f.away[ref] {
-		return "", extmgr.NewSecretError("not_signed_in", i18n.Args{"provider": "Example Vault"})
-	}
-	if v, ok := f.values[ref]; ok {
-		return v, nil
-	}
-	for k := range f.kept {
-		if strings.HasPrefix(k, ref+"|") {
-			delete(f.kept, k)
-		}
-	}
-	return "", extmgr.NewSecretError("not_found", i18n.Args{"provider": "Example Vault"})
-}
-
-func (f *fakeLauncherSecrets) keep(ref, launcher, machine, v string) {
-	if f.kept == nil {
-		f.kept = map[string]string{}
-	}
-	for k := range f.kept {
-		if strings.HasPrefix(k, ref+"|"+launcher+"|") {
-			f.kept[k] = v
-		}
-	}
-	f.kept[keptName(ref, launcher, machine)] = v
-}
-
-func (f *fakeLauncherSecrets) LauncherSecret(_ context.Context, ref, launcher, machine string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	v, ok := f.kept[keptName(ref, launcher, machine)]
-	if ok && f.keeps {
-		return v, nil
-	}
-	fresh, err := f.resolve(ref, launcher, machine)
-	switch {
-	case err == nil:
-		f.keep(ref, launcher, machine, fresh)
-	case ok && f.keeps && f.away[ref]:
-		return v, nil
-	}
-	return fresh, err
-}
-
-func (f *fakeLauncherSecrets) RefreshLauncherSecret(_ context.Context, ref, launcher, machine string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	v, err := f.resolve(ref, launcher, machine)
-	if err == nil {
-		f.keep(ref, launcher, machine, v)
-	}
-	return err
-}
-
-// ChannelSecret asks the provider every time, keeping nothing (extmgr's does the same): noted as ref|channel|.
-func (f *fakeLauncherSecrets) ChannelSecret(_ context.Context, ref, channel string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.channelAsks++
-	return f.resolve(ref, channel, "")
-}
-
-func (f *fakeLauncherSecrets) ForgetLauncherSecrets(launcher string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.forgot = append(f.forgot, launcher)
-	for k := range f.kept {
-		if strings.Split(k, "|")[1] == launcher {
-			delete(f.kept, k)
-		}
-	}
-}
-
-func (f *fakeLauncherSecrets) RetainLauncherSecrets(_ context.Context, keep func(launcher, machine, reference string) bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for k := range f.kept {
-		p := strings.Split(k, "|")
-		if !keep(p[1], p[2], p[0]) {
-			delete(f.kept, k)
-			f.forgot = append(f.forgot, k)
-		}
-	}
-}
-
-// keptNames are the uses kept, sorted.
-func (f *fakeLauncherSecrets) keptNames() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := slices.Collect(maps.Keys(f.kept))
-	slices.Sort(out)
-	return out
-}
-
-func (f *fakeLauncherSecrets) SecretProviderOf(ref string) (extension.SecretProvider, bool) {
-	if !strings.HasPrefix(ref, "exv://") {
-		return extension.SecretProvider{}, false
-	}
-	return extension.SecretProvider{Extension: "example-vault", Contribution: "vault", Name: "Example Vault"}, true
-}
-
-func (f *fakeLauncherSecrets) SecretReference(_ context.Context, ref string) *extmgr.SecretReferenceView {
-	return &extmgr.SecretReferenceView{Provider: "example-vault", ProviderName: "Example Vault", Reference: ref, Title: "Item › " + ref[strings.LastIndex(ref, "/")+1:]}
-}
-
-func (f *fakeLauncherSecrets) noted() (resolved, forgot []string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.resolved), slices.Clone(f.forgot)
-}
 
 const (
 	refMainValue = "sk-test-from-vault-main"

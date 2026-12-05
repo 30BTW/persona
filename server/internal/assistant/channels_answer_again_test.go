@@ -1,8 +1,8 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
-	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -10,51 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// endedRunHub is a run whose turn is over (not working) and whose transcript ends on a tool result: its last words
-// are not written yet. clock moves the service's clock.
-func endedRunHub(t *testing.T) (*Service, *pagedHub, *[]map[string]any, *channel.Run, func(time.Duration)) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	h := &pagedHub{fakeHub: f, page: 50, full: map[string]string{}, items: []proto.Item{
-		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "查一下", ClientMsgID: "examplechat-m9"},
-		{ID: "t2", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tu1", ToolName: "Bash"},
-		{ID: "r3", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "tu1", Text: "ok"},
-	}}
-	var sent []map[string]any
-	f.answerApp(AppChannels, ChannelsList, func(json.RawMessage) (any, error) {
-		return map[string]any{"channels": []channel.View{{ID: "examplechat", Name: "Example Chat", Kind: channel.KindIM, Source: channel.SourcePlugin,
-			Installed: true, State: channel.StateConnected, Capabilities: channel.Capabilities{MaxText: 2000}}}}, nil
-	})
-	f.answerApp(AppChannels, ChannelsSend, func(p json.RawMessage) (any, error) {
-		var m map[string]any
-		_ = json.Unmarshal(p, &m)
-		sent = append(sent, m)
-		return map[string]any{}, nil
-	})
-	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return &memStore{} }, Logf: testLogf(t)}))
-	now := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
-	s.chans.now = func() time.Time { return now }
-	f.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Assistant: true})
-	r := &channel.Run{ID: "examplechat_m9", Channel: "examplechat", MachineID: "server", SessionID: "s1", ReplyTo: "m9",
-		MsgIDs: []string{"examplechat-m9"}, Started: now.Add(-time.Minute), Seen: true}
-	prog := &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(context.Background())
-	s.chans.st.Runs = append(s.chans.st.Runs, r)
-	s.chans.live = map[string]*chanLive{r.ID: prog}
-	s.chans.mu.Unlock()
-	return s, h, &sent, r, func(d time.Duration) { now = now.Add(d) }
-}
-
-func sentText(sent []map[string]any) string {
-	var out []string
-	for _, m := range sent {
-		t, _ := m["text"].(string)
-		out = append(out, t)
-	}
-	return strings.Join(out, "\n")
-}
 
 // A turn reported over before its last words are in the transcript waits for them (the owner's 20:52 turn: tool
 // calls, then a long answer, shown as "no text answer").

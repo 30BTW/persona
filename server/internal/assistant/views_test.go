@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_cards_views
+
 package assistant
 
 import (
@@ -5,78 +7,12 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type fakeViewsStore struct {
-	memStore
-	lock  sync.Mutex
-	views map[string]db.AssistantViewRow
-	feed  []db.FeedRow
-}
-
-func (f *fakeViewsStore) CreateAssistantView(_ context.Context, v db.AssistantViewRow, feed db.FeedRow) error {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-	if f.views == nil {
-		f.views = map[string]db.AssistantViewRow{}
-	}
-	f.views[v.ID] = v
-	f.feed = append(f.feed, feed)
-	return nil
-}
-func (f *fakeViewsStore) AssistantView(_ context.Context, c, id string) (*db.AssistantViewRow, error) {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-	v, ok := f.views[id]
-	if !ok || v.Conversation != c {
-		return nil, db.ErrAssistantViewNotFound
-	}
-	return &v, nil
-}
-func (f *fakeViewsStore) AssistantViews(_ context.Context, c string) ([]db.AssistantViewRow, error) {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-	out := []db.AssistantViewRow{}
-	for _, v := range f.views {
-		if v.Conversation == c {
-			out = append(out, v)
-		}
-	}
-	return out, nil
-}
-func (f *fakeViewsStore) UpdateAssistantView(_ context.Context, c, id string, expected int64, raw json.RawMessage, at time.Time) (*db.AssistantViewRow, error) {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-	v, ok := f.views[id]
-	if !ok || v.Conversation != c {
-		return nil, db.ErrAssistantViewNotFound
-	}
-	if v.Version != expected {
-		return nil, db.ErrAssistantViewVersion
-	}
-	v.View = raw
-	v.Version++
-	v.UpdatedAt = at
-	f.views[id] = v
-	return &v, nil
-}
-func (f *fakeViewsStore) Feed(_ context.Context, c string, since time.Time, limit int) ([]db.FeedRow, error) {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-	var out []db.FeedRow
-	for _, v := range f.feed {
-		if v.Conversation == c && v.At.After(since) && len(out) < limit {
-			out = append(out, v)
-		}
-	}
-	return out, nil
-}
 
 func newViewService(t *testing.T) (*Service, *fakeHub, *fakeViewsStore) {
 	t.Helper()
@@ -192,4 +128,18 @@ func TestViewInvalidUpdateKeepsLastVersion(t *testing.T) {
 	}
 }
 
-var _ viewStore = (*fakeViewsStore)(nil)
+func TestGoldenViewTools(t *testing.T) {
+	for _, name := range []string{"view_show", "view_update", "view_get"} {
+		tool := prompts.Tool(name)
+		golden(t, name, tool.Description+"\n\n"+string(tool.InputSchema)+"\n")
+	}
+}
+
+// The page tool (Dashboards, #15017) as each language's owner gets it: the same schema, the language guidance of
+// shared/mcp_language in English and Japanese, none for the default (zh-Hans) list.
+func TestGoldenPageTool(t *testing.T) {
+	for _, lang := range []string{"en", "zh-Hans", "ja"} {
+		tool := prompts.Tool(pageToolName, lang)
+		golden(t, "page."+lang, tool.Description+"\n\n"+string(tool.InputSchema)+"\n")
+	}
+}

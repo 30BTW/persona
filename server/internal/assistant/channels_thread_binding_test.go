@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_channels_ext
+
 package assistant
 
 import (
@@ -12,15 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-const (
-	testLegacyThreadKey = "chat_example:topic_example"
-	testTopicThreadKey  = "v2:topic:12:chat_example:topic_example"
-)
-
-func testDualThreadMessage() channel.Message {
-	return channel.Message{Thread: testLegacyThreadKey, ChatID: "chat_example", ChatKind: channel.ChatKindTopic, TopicID: "topic_example"}
-}
 
 func TestChannelReceiveDualTopicContinuesFromLegacyKeyAfterReload(t *testing.T) {
 	s, f, _ := threadsChannelService(t, true)

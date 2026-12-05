@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_models
+
 package assistant
 
 import (
@@ -12,30 +14,6 @@ import (
 
 // The four defects a two-day trial of an inactive profile found (#17011), each on fake data, and a replay of the
 // trial's fifteen dev dispatches.
-
-// routingRig is a manager with two machines, a settings store and a fleet fake whose usage, capacity and gateway
-// inventory a test controls.
-func routingRig(t *testing.T) (*Service, *fleetDevs) {
-	t.Helper()
-	f := newFakeHub()
-	f.devices = []Device{
-		{ID: "m1", Name: "m1", Home: "/home/me", Online: true, Reachable: true},
-		{ID: "m2", Name: "m2", Home: "/home/me", Online: true, Reachable: true},
-	}
-	d := newFleetDevs()
-	d.add("m1", "m1")
-	d.add("m2", "m2")
-	st := &memStore{}
-	return New(Options{Hub: f, Store: func() Store { return st }, Logf: t.Logf, Devices: d}), d
-}
-
-// putRcLaunchers stores machine → launchers as the last-seen rc-file list (launchers.zshrc).
-func putRcLaunchers(t *testing.T, s *Service, seen map[string][]proto.Launcher) {
-	t.Helper()
-	if err := s.putSetting(context.Background(), launchersZshrcKey, seen); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // Defect 1: an rc-file or companion launcher names its agent; one named after an agent runs it.
 func TestLauncherProviderReadsRcFileLaunchers(t *testing.T) {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_approvals_asks
+
 package assistant
 
 import (
@@ -10,19 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
-
-// commandScreen is the terminal dialog Claude Code asked on its own screen in the case this follows (11-23): a command
-// approval with a warning and a countdown, which no PermissionRequest hook sees and bypassPermissions does not skip.
-func commandScreen(id, session string) proto.Interaction {
-	ix := askQuestion(id, session)
-	ix.Kind, ix.Questions = proto.IxScreen, nil
-	ix.Dialog = &screen.Dialog{Question: "Do you want to proceed?", Command: "rmdir ~/work/pext && echo removed",
-		Warning:        "Dangerous rmdir operation on working directory or its ancestor",
-		Deadline:       "Claude Code will automatically block this request in 1:29, to avoid holding up an unattended session",
-		DeadlineAction: screen.DeadlineDeny, Rev: "r1",
-		Options: []screen.Option{{Key: "1", Label: "Yes", Keys: []string{"1"}}, {Key: "2", Label: "No", Keys: []string{"2"}}}}
-	return ix
-}
 
 // A supervised Agent's terminal command approval goes to its supervisor only: no push, the card shown as delegating,
 // the supervisor told the command and the warning. The supervisor picks the option itself, kept as the assistant's

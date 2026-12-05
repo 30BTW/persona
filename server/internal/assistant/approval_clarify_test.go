@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_approvals_asks
+
 package assistant
 
 import (
@@ -15,97 +17,6 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type preparedTestResult struct {
-	out approvalops.Outcome
-	err error
-}
-
-func preparedTestConversation(ft *fleetTest) {
-	sess := proto.Session{MachineID: "mac", SessionID: "s1", Assistant: true,
-		Agent: "claude", Status: proto.StatusIdle, State: proto.StateIdle}
-	ft.f.setSessions("mac", sess)
-	ft.d.setSessions("mac", []proto.Session{sess})
-	ft.f.mu.Lock()
-	if ft.f.known == nil {
-		ft.f.known = map[string]bool{}
-	}
-	ft.f.known["s1"] = true // the listed conversation also accepts resume_only delivery
-	ft.f.mu.Unlock()
-}
-
-func startPreparedTest(t *testing.T, ft *fleetTest, id, replacement string, apply func(context.Context, proto.Resolution) (string, error)) <-chan preparedTestResult {
-	t.Helper()
-	if apply == nil {
-		apply = func(context.Context, proto.Resolution) (string, error) { return "applied", nil }
-	}
-	ix := proto.Interaction{ID: id, MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission,
-		ToolName: "persona_settings", Summary: "Change the example setting", ExpiresAt: time.Now().Add(time.Hour)}
-	done := make(chan preparedTestResult, 1)
-	go func() {
-		out, err := ft.s.waitPreparedCard(context.Background(), ix, approvalops.Operation{Replacement: replacement, Apply: apply})
-		done <- preparedTestResult{out: out, err: err}
-	}()
-	ft.waitPending(1)
-	t.Cleanup(func() {
-		ft.s.fleet.mu.Lock()
-		p := ft.s.fleet.interactions[id]
-		ft.s.fleet.mu.Unlock()
-		if p != nil {
-			ft.s.endPrepared(p, "cancelled", "test cleanup")
-		}
-	})
-	return done
-}
-
-func awaitPreparedTest(t *testing.T, done <-chan preparedTestResult) preparedTestResult {
-	t.Helper()
-	select {
-	case got := <-done:
-		return got
-	case <-time.After(5 * time.Second):
-		t.Fatal("the original prepared tool call did not return")
-		return preparedTestResult{}
-	}
-}
-
-func ownerQuestionSends(ft *fleetTest) []map[string]any {
-	ft.f.mu.Lock()
-	defer ft.f.mu.Unlock()
-	out := make([]map[string]any, len(ft.f.sentOnce))
-	copy(out, ft.f.sentOnce)
-	return out
-}
-
-func waitApprovalResult(t *testing.T, ft *fleetTest, id string) string {
-	t.Helper()
-	return waitFakeApprovalResult(t, ft.f, id)
-}
-
-func waitFakeApprovalResult(t *testing.T, f *fakeHub, id string) string {
-	t.Helper()
-	var result string
-	waitFor(t, "approval "+id+" terminal result", func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		var found []string
-		for _, p := range f.sends {
-			text, _ := p["text"].(string)
-			if strings.Contains(text, "Approval "+id+" ") {
-				found = append(found, text)
-			}
-		}
-		if len(found) > 1 {
-			t.Fatalf("approval %s delivered %d terminal results: %q", id, len(found), found)
-		}
-		if len(found) == 1 {
-			result = found[0]
-			return true
-		}
-		return false
-	})
-	return result
-}
 
 func TestClarifiedApprovalQuestionThenAllowOnce(t *testing.T) {
 	ft := newFleetTestNoStore(t)

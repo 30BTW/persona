@@ -12,64 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/db"
 )
-
-func (m *memStore) PlacementAudit(_ context.Context, since time.Time, limit int) ([]db.PlacementRow, error) {
-	m.mu.Lock()
-	values := make(map[string][]byte, len(m.vals))
-	for key, raw := range m.vals {
-		values[key] = slices.Clone(raw)
-	}
-	m.mu.Unlock()
-	type rowAt struct {
-		row db.PlacementRow
-		at  time.Time
-	}
-	var selected []rowAt
-	for key, raw := range values {
-		if !strings.HasPrefix(key, "placement.") {
-			continue
-		}
-		var p placement
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return nil, err
-		}
-		if p.SchedulerAction == "" {
-			continue
-		}
-		at := p.SchedulerAt
-		if at.IsZero() {
-			at = p.At
-		}
-		if !since.IsZero() && at.Before(since) {
-			continue
-		}
-		selected = append(selected, rowAt{row: db.PlacementRow{
-			ID: strings.TrimPrefix(key, "placement."), TaskID: p.TaskID, Machine: firstNonEmpty(p.Choice, p.Target), SessionID: p.SessionID,
-			At: p.At, Decision: json.RawMessage(raw),
-		}, at: at})
-	}
-	slices.SortFunc(selected, func(a, b rowAt) int {
-		switch {
-		case a.at.After(b.at):
-			return -1
-		case a.at.Before(b.at):
-			return 1
-		default:
-			return strings.Compare(a.row.ID, b.row.ID)
-		}
-	})
-	if len(selected) > limit {
-		selected = selected[:limit]
-	}
-	out := make([]db.PlacementRow, 0, len(selected))
-	for _, item := range selected {
-		out = append(out, item.row)
-	}
-	return out, nil
-}
 
 func TestPlacementForcedHealthRerouteAuditsFinalTarget(t *testing.T) {
 	s, _, d := admissionHub(t)

@@ -5,10 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -215,24 +212,5 @@ func TestSameRequest(t *testing.T) {
 	if !sameRequest("<persona-context kind=\"context\">x</persona-context>\niPad 横屏时登录页崩溃，修好并补测试", "iPad 横屏时登录页崩溃，修好并补测试") ||
 		sameRequest("再把「全部 N」挪到最左边", "iPad 横屏时登录页崩溃，修好并补测试") {
 		t.Fatal("sameRequest")
-	}
-}
-
-func captureServiceLogs(s *Service) func() []string {
-	var mu sync.Mutex
-	var lines []string
-	prev := s.logf
-	s.logf = func(format string, args ...any) {
-		mu.Lock()
-		lines = append(lines, fmt.Sprintf(format, args...))
-		mu.Unlock()
-		if prev != nil {
-			prev(format, args...)
-		}
-	}
-	return func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(lines)
 	}
 }

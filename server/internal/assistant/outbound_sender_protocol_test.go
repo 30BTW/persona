@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_approvals_asks
+
 package assistant
 
 import (
@@ -11,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,50 +27,6 @@ import (
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type stubSenderConnector struct {
-	id           string
-	name         string
-	prepareFn    func(context.Context, connector.OutboundPrepare) (connector.OutboundPrepareResult, error)
-	sendFn       func(context.Context, connector.OutboundSend) (connector.OutboundSendResult, error)
-	mu           sync.Mutex
-	prepareCalls int
-	sent         []connector.OutboundSend
-}
-
-func (s *stubSenderConnector) ID() string   { return s.id }
-func (s *stubSenderConnector) Name() string { return s.name }
-func (s *stubSenderConnector) Manifest() connector.Manifest {
-	return connector.Manifest{Capabilities: []connector.Capability{connector.CapOutboundSend}}
-}
-func (s *stubSenderConnector) PrepareOutbound(ctx context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
-	s.mu.Lock()
-	s.prepareCalls++
-	s.mu.Unlock()
-	if s.prepareFn != nil {
-		return s.prepareFn(ctx, req)
-	}
-	return connector.OutboundPrepareResult{Supported: false}, nil
-}
-func (s *stubSenderConnector) SendOutbound(ctx context.Context, req connector.OutboundSend) (connector.OutboundSendResult, error) {
-	s.mu.Lock()
-	s.sent = append(s.sent, req)
-	s.mu.Unlock()
-	if s.sendFn != nil {
-		return s.sendFn(ctx, req)
-	}
-	return connector.OutboundSendResult{Outcome: connector.OutboundOutcomeSent}, nil
-}
-func (s *stubSenderConnector) sentList() []connector.OutboundSend {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]connector.OutboundSend(nil), s.sent...)
-}
-func (s *stubSenderConnector) prepares() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.prepareCalls
-}
 
 func TestOutboundSenderSecurityWhitelistAndNoAutoPromotion(t *testing.T) {
 	t.Run("disabled default bot never auto-promotes to user and rejects unupgraded allow with 400", func(t *testing.T) {
@@ -613,9 +570,6 @@ func TestSurvivingOutboundMentionsRespectsProtectedSpans(t *testing.T) {
 		t.Fatalf("expected 0 surviving mentions inside code fence, got %+v", none)
 	}
 }
-
-// Verify connectorwire.OutboundMention helper stays aligned with prepared bindings.
-var _ = connectorwire.OutboundMention{}
 
 func TestMessageSendIdempotencyKeyAcrossSendersAndTransitions(t *testing.T) {
 	newDualHub := func(t *testing.T, botSendFn, plugSendFn func(context.Context, connector.OutboundSend) (connector.OutboundSendResult, error)) (*inboxHub, *outboundMemoryStore, *stubSenderConnector, *stubSenderConnector) {

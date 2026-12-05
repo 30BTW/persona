@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/chatsearch"
+	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
@@ -32,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -4813,5 +4816,300 @@ func (d *listCountingDevs) settle() {
 		if d.lists() == n {
 			return
 		}
+	}
+}
+
+type spaceA2AStore struct {
+	*memA2AStore
+	rows []db.Track
+}
+
+func (st *spaceA2AStore) Tracks(context.Context) ([]db.Track, error) { return st.rows, nil }
+
+func spaceA2AFixture(t *testing.T) (s *Service, h *a2aTestHub, st *spaceA2AStore, space, other, main, peer a2aRef) {
+	t.Helper()
+	st = &spaceA2AStore{memA2AStore: newMemA2AStore(), rows: []db.Track{
+		{Slug: "qa-notes", Kind: trackKindSpace, Title: "QA notes", Template: trackTemplateSpace, Revision: 1},
+		{Slug: "qa-other", Kind: trackKindSpace, Title: "QA other", Template: trackTemplateSpace, Revision: 1},
+		{Slug: "qa-money", Kind: trackKindSpace, Title: "QA money", Template: trackTemplateSpace, DefaultCategories: []string{categoryFinance}, Revision: 1},
+	}}
+	f := newFakeHub()
+	h = &a2aTestHub{fakeHub: f}
+	f.hello.Agents.A2A = assistantwire.A2AConfig{}
+	f.hello.Assistant.MachineID, f.hello.Assistant.Machines = "mac", []string{"mac"}
+	space, other, main = a2aRef{"mac", "space-0001"}, a2aRef{"mac", "space-0002"}, a2aRef{"mac", "main-0001"}
+	peer = a2aRef{"box", "runtime.peer-0001"}
+	f.sessions["mac"] = []proto.Session{
+		{SessionID: space.Session, Assistant: true, Space: "qa-notes", Status: proto.StatusIdle, Agent: "claude", PermissionMode: "acceptEdits"},
+		{SessionID: other.Session, Assistant: true, Space: "qa-other", Status: proto.StatusIdle, Agent: "claude"},
+		{SessionID: main.Session, Assistant: true, Status: proto.StatusIdle, Agent: "claude"},
+		{SessionID: "space-money-0001", Assistant: true, Space: "qa-money", Status: proto.StatusIdle, Agent: "claude"},
+	}
+	f.sessions["box"] = []proto.Session{{SessionID: peer.Session, Status: proto.StatusIdle, Agent: "pi",
+		SourceKind: "runtime", Capabilities: &proto.SessionCapabilities{Send: true, Read: true}}}
+	s = New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)})
+	s.discoveredAllowAll = true
+	installTestTrackKinds(s)
+	setSettings(t, s, func(v *Settings) { v.MachineID = "mac" })
+	return s, h, st, space, other, main, peer
+}
+
+func spaceA2ACall(t *testing.T, s *Service, from a2aRef, tool string, args map[string]any) proto.ToolResult {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.mcpCall(t.Context(), from.Machine, from.Session, tool, raw, false)
+}
+
+func processMemA2A(t *testing.T, s *Service, st *memA2AStore, cfg assistantwire.A2AConfig, id string) *a2aTask {
+	t.Helper()
+	ctx := t.Context()
+	task, err := decodeA2A(st.A2AGet(ctx, id))
+	if err != nil || task == nil {
+		t.Fatalf("get task %s: %v %v", id, task, err)
+	}
+	if err := s.a2aProcess(ctx, st, cfg, task); err != nil {
+		t.Fatal(err)
+	}
+	task, err = decodeA2A(st.A2AGet(ctx, id))
+	if err != nil || task == nil {
+		t.Fatalf("get processed task %s: %v %v", id, task, err)
+	}
+	return task
+}
+
+func a2aAssistantWakeFixture(t *testing.T) (*Service, *a2aTestHub, *memA2AStore, assistantwire.A2AConfig, a2aCaller, a2aRef) {
+	t.Helper()
+	st := newMemA2AStore()
+	f := newFakeHub()
+	h := &a2aTestHub{fakeHub: f}
+	cfg := assistantwire.A2AConfig{Machines: []string{"mac", "box"}, PublicURL: "https://persona.example.com"}
+	f.hello.Agents.A2A = cfg
+	f.hello.Assistant.MachineID, f.hello.Assistant.Machines = "mac", []string{"mac"}
+	caller := a2aRef{"box", "agent-0001"}
+	target := a2aRef{"mac", "main-0001"}
+	f.sessions[caller.Machine] = []proto.Session{
+		{SessionID: caller.Session, Status: proto.StatusWorking, Agent: "codex"},
+	}
+	f.sessions[target.Machine] = []proto.Session{
+		// Idle-released headless assistant conversation: offline, no Capabilities (node markStopped skips assistants).
+		{SessionID: target.Session, Assistant: true, Status: proto.StatusOffline, Agent: "claude"},
+	}
+	s := New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)})
+	setSettings(t, s, func(v *Settings) {
+		v.MachineID = target.Machine
+		v.Main = target.Session
+	})
+	return s, h, st, cfg, a2aSessionCaller(caller), target
+}
+
+func agentNameRecordOf(s *Service, machine, sid string) agentNameRecord {
+	s.agentNames.mu.Lock()
+	defer s.agentNames.mu.Unlock()
+	return s.agentNames.records[agentNameKey(machine, sid)]
+}
+
+func namingFixture(t *testing.T, answer func(http.ResponseWriter, *http.Request)) (*Service, *fakeHub, *atomic.Int32) {
+	t.Helper()
+	calls := &atomic.Int32{}
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/" { // a node's port probe (node/ports.go), not a naming call
+			http.NotFound(w, r)
+			return
+		}
+		calls.Add(1)
+		answer(w, r)
+	}))
+	t.Cleanup(model.Close)
+	f := newFakeHub().withMachine()
+	f.ownModels = true
+	// Different configured defaults prove that the sorting purpose is used, not title processing.
+	f.hello.Models.AI = ai.Config{BaseURL: model.URL, APIKey: "fixture", Model: "processing"}
+	f.hello.Models.TriageAI = &ai.Config{BaseURL: model.URL, APIKey: "fixture", Model: "sorting", ReasoningEffort: "off"}
+	f.sessions["server"] = []proto.Session{func() proto.Session {
+		c := proto.Session{SessionID: "s1", Title: "◐ Claude Code", TitleSource: proto.TitleSourcePrompt, Status: proto.StatusWorking, UpdatedAt: time.Now()}
+		c.SetOutputTokens(123)
+		return c
+	}()}
+	f.items = []proto.Item{{Seq: 1, Role: "user", Kind: proto.KindText, Text: "用中文工作，最后用中文汇报。修复 PDF 导出时丢失图片的问题。"}, {Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "正在检查导出图片的路径。"}, {Seq: 3, Role: "user", Kind: proto.KindText, Text: "先保证导出文件里能看到图片。"}}
+	return newTestService(t, f), f, calls
+}
+
+const (
+	adapterID       = "acme-code"
+	adapterProvider = "node:" + adapterID
+	adapterHost     = "code.example.com"
+	adapterRepo     = "https://" + adapterHost + "/team/app"
+	adapterTaskLink = adapterRepo + "/reviews/12"
+)
+
+type repositoryAdapterNode struct {
+	online, advertised bool
+	connected          time.Time
+	inventory          []repositorywire.AdapterInfo
+	reply              func(repositorywire.AdapterCallRequest) (repositorywire.AdapterCallResponse, error)
+}
+
+func adapterRegistration(hosts ...string) repositorywire.AdapterInfo {
+	return repositorywire.AdapterInfo{ID: adapterID, Name: "Acme Code", Hosts: hosts, State: repositorywire.AdapterAvailable,
+		LinkKinds: []repository.LinkLabel{{Kind: "pull_request", Label: "Review"}}}
+}
+
+func exampleAdapterNode(hosts ...string) repositoryAdapterNode {
+	return repositoryAdapterNode{online: true, advertised: true, connected: time.Unix(100, 0),
+		inventory: []repositorywire.AdapterInfo{adapterRegistration(hosts...)}, reply: exampleAdapterReply}
+}
+
+type repositoryAdapterRPC struct {
+	machine string
+	method  string
+	request repositorywire.AdapterCallRequest
+}
+
+type repositoryAdapterDevices struct {
+	fakeDevices
+	mu    sync.Mutex
+	nodes map[string]repositoryAdapterNode
+	calls []repositoryAdapterRPC
+}
+
+func (d *repositoryAdapterDevices) List() []devices.Summary {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []devices.Summary
+	for id, n := range d.nodes {
+		out = append(out, devices.Summary{ID: id, Online: n.online, RepoAdapters: n.advertised})
+	}
+	return out
+}
+
+func (d *repositoryAdapterDevices) ConnectedNodeIDs() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var ids []string
+	for id, n := range d.nodes {
+		if n.online && !n.connected.IsZero() {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (d *repositoryAdapterDevices) ConnectedAt(id string) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.nodes[id].connected
+}
+
+func (d *repositoryAdapterDevices) CallNode(_ context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
+	call := repositoryAdapterRPC{machine: id, method: method}
+	if method == repositorywire.MethodRepoAdapterCall {
+		if err := json.Unmarshal(params, &call.request); err != nil {
+			return nil, err
+		}
+	}
+	d.mu.Lock()
+	n := d.nodes[id]
+	d.calls = append(d.calls, call)
+	d.mu.Unlock()
+	if !n.online || !n.advertised {
+		return nil, apierr.ErrOffline
+	}
+	switch method {
+	case repositorywire.MethodRepoAdapterInventory:
+		return json.Marshal(repositorywire.AdapterInventoryResponse{Adapters: n.inventory})
+	case repositorywire.MethodRepoAdapterCall:
+		reply, err := n.reply(call.request)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(reply)
+	default:
+		return nil, fmt.Errorf("unexpected method %s", method)
+	}
+}
+
+func (d *repositoryAdapterDevices) set(id string, node repositoryAdapterNode) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.nodes[id] = node
+}
+
+func (d *repositoryAdapterDevices) takeCalls() []repositoryAdapterRPC {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	calls := d.calls
+	d.calls = nil
+	return calls
+}
+
+func adapterSuccess(data any) (repositorywire.AdapterCallResponse, error) {
+	raw, err := json.Marshal(data)
+	return repositorywire.AdapterCallResponse{OK: true, Data: raw}, err
+}
+
+func exampleAdapterReply(req repositorywire.AdapterCallRequest) (repositorywire.AdapterCallResponse, error) {
+	switch req.Op {
+	case repositorywire.AdapterOpRepoGet:
+		return adapterSuccess(repositorywire.AdapterRepoGetResult{InstanceURL: "https://" + adapterHost, Path: "team/app",
+			CanonicalURL: adapterRepo, CloneURL: "git@" + adapterHost + ":team/app.git", DisplayName: "Team App"})
+	case repositorywire.AdapterOpLinkResolve:
+		return adapterSuccess(repositorywire.AdapterLinkResolveResult{Kind: repositorywire.AdapterLinkPullRequest, Number: "12",
+			CanonicalURL: adapterTaskLink, Title: "Review the app", State: repositorywire.AdapterLinkOpen})
+	default:
+		return repositorywire.AdapterCallResponse{}, fmt.Errorf("unexpected operation %s", req.Op)
+	}
+}
+
+func reviewAdapterDevices(s *Service, link, detail repositorywire.AdapterLinkState) *repositoryAdapterDevices {
+	node := exampleAdapterNode(adapterHost)
+	if detail != "" {
+		node.inventory[0].Capabilities = []repositorywire.AdapterCapability{repositorywire.AdapterCapabilityPRStatus}
+	}
+	node.reply = func(req repositorywire.AdapterCallRequest) (repositorywire.AdapterCallResponse, error) {
+		switch req.Op {
+		case repositorywire.AdapterOpLinkResolve:
+			return adapterSuccess(repositorywire.AdapterLinkResolveResult{
+				Kind: repositorywire.AdapterLinkPullRequest, Number: "12", CanonicalURL: adapterTaskLink, State: link,
+			})
+		case repositorywire.AdapterOpPRGet:
+			var p repositorywire.AdapterPRGetParams
+			if err := json.Unmarshal(req.Params, &p); err != nil || p.Repo.Provider != adapterProvider ||
+				p.Repo.Path != "team/app" || p.URL != adapterTaskLink || p.Number != "12" {
+				return repositorywire.AdapterCallResponse{}, fmt.Errorf("invalid pr.get selector: %+v", p)
+			}
+			out := repositorywire.AdapterPRGetResult{
+				Number: "12", CanonicalURL: adapterTaskLink, State: detail, Title: "Check the app",
+				Draft: true, Author: "alice", ViewerIsAuthor: true, HeadRef: "fix/check-app", BaseRef: "main",
+				HeadSHA: "0123456789abcdef0123456789abcdef01234567", Mergeable: "conflicting",
+				ReviewState: repositorywire.AdapterReviewChangesRequested, CIState: repositorywire.AdapterCIFailure,
+				UpdatedAt: "2026-12-04T14:30:00+08:00",
+			}
+			if detail == repositorywire.AdapterLinkMerged {
+				out.MergeCommit = "fedcba9876543210fedcba9876543210fedcba98"
+				out.MergedAt = "2026-12-04T06:29:00Z"
+			}
+			return adapterSuccess(out)
+		default:
+			return exampleAdapterReply(req)
+		}
+	}
+	d := &repositoryAdapterDevices{nodes: map[string]repositoryAdapterNode{"computer-a": node}}
+	s.devs = d
+	return d
+}
+
+func checkReviewAdapterCalls(t *testing.T, calls []repositoryAdapterRPC, want ...repositorywire.AdapterOp) {
+	t.Helper()
+	var got []repositorywire.AdapterOp
+	for _, c := range calls {
+		if c.method == repositorywire.MethodRepoAdapterCall {
+			got = append(got, c.request.Op)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("adapter calls = %v, want %v", got, want)
 	}
 }

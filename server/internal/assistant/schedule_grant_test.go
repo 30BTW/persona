@@ -1,143 +1,25 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// grantFixture is a task service on box (repoMachine) with one scheduled task, "deps", that runs in conversations of
-// its own: the owner set it up to update the repository's dependencies. The node answers session.items with the
-// fixture's items, whole (has_more false).
-type grantFixture struct {
-	t     *testing.T
-	s     *Service
-	f     *fakeHub
-	mu    sync.Mutex
-	items []proto.Item
-	plans int // task_plan calls so far: each after the first is a task of its own (see plan)
-}
-
-func newGrantFixture(t *testing.T, tasks ...Task) *grantFixture {
-	t.Helper()
-	st := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
-	f := newFakeHub().withMachine() // the assistant's own machine, where a round's conversation starts
-	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	s := newServiceOn(t, f, st)
-	repoMachine(f, nil)
-	if len(tasks) == 0 {
-		tasks = []Task{depsTask()}
-	}
-	setTasks(s, tasks...)
-	g := &grantFixture{t: t, s: s, f: f}
-	f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) {
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		return map[string]any{"items": slices.Clone(g.items), "has_more": false}, nil
-	})
-	return g
-}
-
-func (g *grantFixture) setItems(items []proto.Item) {
-	numberItems(items)
-	g.mu.Lock()
-	g.items = items
-	g.mu.Unlock()
-}
-
-func depsTask() Task {
-	return Task{ID: "deps", Title: "Dependency update", Prompt: "Update the app's dependencies and open a PR", Repeat: repeatDaily,
-		Time: "09:00", Enabled: true, CreatedBy: "assistant"}
-}
 
 // granted is t with a grant for box's /code/app repository, given under t as it is.
 func granted(t Task) Task {
 	t.StartGrant = &StartGrant{Kinds: []string{"box|/code/app|edit"}, Basis: t.grantBasis(), GrantedAt: time.Now()}
 	return t
-}
-
-// round runs task id the way the scheduler does and gives its conversation the turn that round started: what came
-// before (earlier), the prompt the hub sent, written now, then whatever the agent did (extra), ending with the
-// task_plan call being made. It returns the conversation's machine and id.
-func (g *grantFixture) round(id string, earlier []proto.Item, extra ...proto.Item) (string, string) {
-	g.t.Helper()
-	return g.roundAs(id, false, earlier, extra...)
-}
-
-// roundAs is round, as the automatic retry of a failed run when retried.
-func (g *grantFixture) roundAs(id string, retried bool, earlier []proto.Item, extra ...proto.Item) (string, string) {
-	g.t.Helper()
-	task, ok := taskByID(g.s, id)
-	if !ok {
-		g.t.Fatalf("no task %s", id)
-	}
-	now := time.Now()
-	sess, err := g.s.runTask(task, now, now, true, retried) // Run now: a round the hub starts too
-	if err != nil {
-		g.t.Fatal(err)
-	}
-	text, _ := g.f.lastSend(g.t)["text"].(string)
-	if !strings.Contains(text, "message-source") {
-		text = prompts.MessageSourceText(text, taskMessageSource(task))
-	}
-	items := slices.Clone(earlier)
-	items = append(items, proto.Item{Role: "user", Kind: proto.KindText, Text: text, TS: time.Now()})
-	items = append(items, extra...)
-	items = append(items, toolUse("mcp__persona__task_plan"))
-	g.setItems(items)
-	return sess.MachineID, sess.SessionID
-}
-
-// numberItems gives items the seqs a transcript would (from 1).
-func numberItems(items []proto.Item) {
-	for i := range items {
-		items[i].Seq = i + 1
-	}
-}
-
-// plan is task_plan from conversation session on machine with one writable task in cwd; it returns the plan's id
-// and what the tool said.
-func (g *grantFixture) plan(machine, session, cwd string, extra ...map[string]any) (string, string) {
-	g.t.Helper()
-	// Each plan is its own task: the same title in the same repository while an earlier one still runs is that task
-	// again (#20861), which is not what these rounds are about.
-	g.plans++
-	title := "Update dependencies"
-	if g.plans > 1 {
-		title = fmt.Sprintf("Update dependencies (%d)", g.plans)
-	}
-	task := map[string]any{"title": title, "prompt": "Update and open a PR", "role": "worker",
-		"machine": "box", "cwd": cwd, "permission": "bypassPermissions", "why": "the repository is on box", "schedule": "other",
-		"schedule_title": "Forged", "schedule_basis": "forged"}
-	for _, e := range extra {
-		for k, v := range e {
-			task[k] = v
-		}
-	}
-	raw, _ := json.Marshal(map[string]any{"tasks": []any{task}})
-	out, err := g.s.toolTaskPlanFrom(context.Background(), machine, session, raw)
-	if err != nil {
-		g.t.Fatal(err)
-	}
-	return planIDPattern.FindString(out), out
-}
-
-func waitsForStart(out string) bool { return strings.Contains(out, "nothing has started") }
-
-func toolUse(name string) proto.Item {
-	return proto.Item{Role: "assistant", Kind: proto.KindToolUse, ToolName: name, ToolInput: json.RawMessage(`{}`)}
 }
 
 func toolResult() proto.Item {

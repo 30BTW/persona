@@ -1,59 +1,17 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/healthhost"
 )
-
-// fakeHealthLayer is a deterministic healthhost.Layer double: it records the core's calls and returns canned results
-// or failures, so the core's seams can be tested without a database or the compiled-in module. It runs in every build,
-// persona_core_only included, where the real module is absent.
-type fakeHealthLayer struct {
-	items      []string
-	itemsErr   error
-	itemsCalls int
-	recvErr    error
-	received   []assistantwire.StrengthWorkout
-	report     assistantwire.StrengthReportPrompt
-	reportOK   bool
-	reportErr  error
-	reportIDs  []string
-}
-
-func (f *fakeHealthLayer) Items(context.Context) ([]string, error) {
-	f.itemsCalls++
-	return f.items, f.itemsErr
-}
-
-func (f *fakeHealthLayer) CardAction(context.Context, healthhost.CardAction) (healthhost.CardResult, error) {
-	return healthhost.CardResult{}, nil
-}
-
-func (f *fakeHealthLayer) WorkoutReceived(_ context.Context, w assistantwire.StrengthWorkout) error {
-	f.received = append(f.received, w)
-	return f.recvErr
-}
-
-func (f *fakeHealthLayer) WorkoutReport(_ context.Context, id, _ string) (assistantwire.StrengthReportPrompt, bool, error) {
-	f.reportIDs = append(f.reportIDs, id)
-	return f.report, f.reportOK, f.reportErr
-}
-
-func (f *fakeHealthLayer) Routes(func(string, http.HandlerFunc)) {}
-
-func (f *fakeHealthLayer) Tool(context.Context, healthhost.ToolCall) (string, error) { return "", nil }
-
-func (f *fakeHealthLayer) ReminderLoop(context.Context) {}
-
-var _ healthhost.Layer = (*fakeHealthLayer)(nil)
 
 // Without a layer (the module built out or switched off) every core seam is a stable no-op: nothing dangles into the
 // module, and the core's own health space, workout upload and stored report are unaffected.

@@ -626,12 +626,6 @@ func TestIssue17981FindingsRequireExplicitOptIn(t *testing.T) {
 	}
 }
 
-func reviewAs(s *Service, self, todo string, fields map[string]any) (string, error) {
-	fields["todo_id"] = todo
-	raw, _ := json.Marshal(fields)
-	return s.runTool(context.Background(), "server", self, "task_review", raw)
-}
-
 func TestIssue17981SplitAndCrossDirectionFollowUps(t *testing.T) {
 	ctx := context.Background()
 	s, todo := findingTask(t, todoTestDB(t))

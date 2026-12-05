@@ -587,12 +587,6 @@ func TestQuietMessagesConcurrentWritesAndDrainRace(t *testing.T) {
 	wg.Wait()
 }
 
-func keptFor(s *Service, to string) []relayMsg {
-	s.relays.mu.Lock()
-	defer s.relays.mu.Unlock()
-	return slices.Clone(s.relays.st.Later[to])
-}
-
 // #22428: a kept conversation_send has a look-by and counts as a waiting hand-off; unread past it, main (the custodian)
 // is told once, not the receiver, and a carry copied before that mark still settles it as taken.
 func TestKeptSendIsWatchedPastItsLookBy(t *testing.T) {
