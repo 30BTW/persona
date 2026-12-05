@@ -140,7 +140,7 @@ const StackCount = createContext(0);
  *  which opens them all; opened, "Show first only" in the same place, which folds them back. */
 const QueueSlot = createContext<{ position: number; total: number; open: boolean; onToggle: () => void } | null>(null);
 
-export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDismiss, skip, busy, children, footer, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; kicker: string; onDismiss?: () => void; skip?: { run: () => void; error?: string }; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
+export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDismiss, headerHandBack = false, skip, busy, children, footer, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; kicker: string; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
   const marks = useContext(CardMarks);
   const sending = useContext(SendingAnswer);
   const from = useContext(AskedFrom);
@@ -170,6 +170,10 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDi
   const queue = useContext(QueueSlot);
   const decision = useContext(DecisionCardContext);
   const noSkip = decision?.skipHint;
+  const bottomHandBack = !decision || (decision.task && decision.interaction.kind === "question");
+  const decisionHandBack = Boolean(decision) && !skip && !bottomHandBack;
+  const handBackInHeader = headerHandBack && !compact && Boolean(onDismiss) && (bottomHandBack || decisionHandBack);
+  const handBackHint = handBackInHeader ? t("chat-interactions.hand_back_hint") : undefined;
   // Hand back leaves the request to the computer's terminal.
   const handBack = onDismiss && (
     <button
@@ -178,15 +182,60 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDi
       onClick={onDismiss}
       disabled={busy}
       data-card-answer
-      className="touch-hit -ml-1.5 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium whitespace-nowrap text-ink-3 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-40"
+      title={handBackHint}
+      aria-description={handBackHint}
+      className={handBackInHeader
+        ? "touch-hit inline-flex shrink-0 items-center gap-1.5 rounded-control px-2 py-1 text-[length:var(--chat-secondary)] leading-snug whitespace-nowrap text-ink-3 enabled:hover:bg-hover enabled:hover:text-ink-2 disabled:opacity-40"
+        : "touch-hit -ml-1.5 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium whitespace-nowrap text-ink-3 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-40"}
     >
+      {handBackInHeader && <Icon name="monitor" size={14} className="shrink-0" />}
       {t("chat-interactions.hand_back")}
     </button>
   );
-  const bottomHandBack = !decision || (decision.task && decision.interaction.kind === "question");
-  const decisionHandBack = Boolean(decision) && !skip && !bottomHandBack;
-  const hasDecisionActions = Boolean(decision && (decision.navigation || (decisionHandBack && handBack) || skip || noSkip));
+  const handBackInDecisionActions = decisionHandBack && !handBackInHeader;
+  const hasDecisionActions = Boolean(decision && (decision.navigation || (handBackInDecisionActions && handBack) || skip || noSkip));
   const dotClass = dotTone === "warm" ? "bg-attention" : "bg-status-needs";
+  const kickerLine = (
+    <div className={cx("flex min-w-0 items-center gap-1.5 text-[11px] font-medium", !handBackInHeader && "mb-0.5", looking ? "text-ink-3" : "text-status-needs-ink")}>
+      <StatusMark state={looking ? "working" : "needs_you"} size="sm" label={false} />
+      {kicker}
+      {marks}
+    </div>
+  );
+  const headerControls = (
+    <>
+      {stack > 1 && (
+        <span data-chat-cards-count className="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-ink-2">
+          {t("chat-interactions.pending", { count: stack })}
+          <Icon name="arrowDown" size={12} stroke={2.2} className="text-ink-3" />
+        </span>
+      )}
+      {/* The queue chip opens or folds the cards waiting behind this one. */}
+      {queue && (
+        <button
+          type="button"
+          data-chat-cards-position
+          onClick={queue.onToggle}
+          aria-expanded={queue.open}
+          aria-label={queue.open ? t("chat-interactions.first_only") : t("chat-interactions.queue_position_label", { position: queue.position, total: queue.total })}
+          title={queue.open ? undefined : t("chat-interactions.queue_show_all")}
+          className="touch-hit shrink-0 rounded-full bg-inset px-2 py-0.5 text-submeta font-medium whitespace-nowrap text-ink-2 tabular-nums shadow-hairline transition-colors hover:text-ink"
+        >
+          {queue.open ? t("chat-interactions.first_only") : t("chat-interactions.queue_position", { position: queue.position, total: queue.total })}
+        </button>
+      )}
+      {decision?.onCollapse && (
+        <IconButton
+          icon="chevron"
+          label={t("chat-interactions.decision_collapse")}
+          onClick={decision.onCollapse}
+          size={28}
+          iconSize={15}
+          className="-mt-1 -mr-1.5"
+        />
+      )}
+    </>
+  );
   return (
     <div {...(cardKeys?.root ?? { tabIndex: -1 })} ref={tapGuard ? mergeRefs(tapGuard.ref, cardKeys?.root?.ref) : cardKeys?.root?.ref} data-pending-card aria-label={title} className="shrink-0 overflow-clip rounded-card bg-surface shadow-card outline-none focus-visible:ring-2 focus-visible:ring-accent" style={{ animation: `fade-up 350ms ${EASE} both` }}>
       <div className={compact ? "px-3.5 pt-3 pb-2" : "px-3.5 pt-3 pb-2.5"}>
@@ -207,53 +256,25 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDi
               </>
             ) : (
               <>
-                <div className={cx("mb-0.5 flex items-center gap-1.5 text-[11px] font-medium", looking ? "text-ink-3" : "text-status-needs-ink")}>
-                  <StatusMark state={looking ? "working" : "needs_you"} size="sm" label={false} />
-                  {kicker}
-                  {marks}
-                </div>
+                {handBackInHeader ? (
+                  <div data-card-kicker-row className="mb-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    {kickerLine}
+                    <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                      {headerControls}
+                      {handBack}
+                    </div>
+                  </div>
+                ) : kickerLine}
                 <div ref={head} className="text-[13.5px] font-medium text-ink">{titleContent ?? title}</div>
               </>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {stack > 1 && (
-              <span data-chat-cards-count className="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-ink-2">
-                {t("chat-interactions.pending", { count: stack })}
-                <Icon name="arrowDown" size={12} stroke={2.2} className="text-ink-3" />
-              </span>
-            )}
-            {/* folded, where this card stands among those waiting, which opens them all; opened, "Show first only" in the same
-                place (never an answer: the tap guard leaves it alone, and the card's keys do not take it) */}
-            {queue && (
-              <button
-                type="button"
-                data-chat-cards-position
-                onClick={queue.onToggle}
-                aria-expanded={queue.open}
-                aria-label={queue.open ? t("chat-interactions.first_only") : t("chat-interactions.queue_position_label", { position: queue.position, total: queue.total })}
-                title={queue.open ? undefined : t("chat-interactions.queue_show_all")}
-                className="touch-hit shrink-0 rounded-full bg-inset px-2 py-0.5 text-submeta font-medium whitespace-nowrap text-ink-2 tabular-nums shadow-hairline transition-colors hover:text-ink"
-              >
-                {queue.open ? t("chat-interactions.first_only") : t("chat-interactions.queue_position", { position: queue.position, total: queue.total })}
-              </button>
-            )}
-            {decision?.onCollapse && (
-              <IconButton
-                icon="chevron"
-                label={t("chat-interactions.decision_collapse")}
-                onClick={decision.onCollapse}
-                size={28}
-                iconSize={15}
-                className="-mt-1 -mr-1.5"
-              />
-            )}
-          </div>
+          {!handBackInHeader && <div className="flex shrink-0 items-center gap-1.5">{headerControls}</div>}
         </div>
         {hasDecisionActions && decision && (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-label text-ink-2" data-decision-actions>
             {decision.navigation}
-            {decisionHandBack && handBack}
+            {handBackInDecisionActions && handBack}
             {skip && <button type="button" data-card-answer="" disabled={busy}
               onClick={skip.run} className="touch-hit enabled:hover:text-ink disabled:opacity-45">{t(skip.error ? "assistant-tasks.retry" : "chat-interactions.decision_skip_label")}</button>}
             {noSkip && <span className="basis-full text-ink-3">{noSkip}</span>}
@@ -264,15 +285,12 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDi
           {from && <p data-permission-from title={from} className="mb-2 truncate text-[12px] leading-snug text-ink-3">{from}</p>}
           {children}
         </div>
-        {handBack && bottomHandBack && (
+        {handBack && bottomHandBack && !handBackInHeader && (
           <div className="mt-2 flex">{handBack}</div>
         )}
         <div ref={end} aria-hidden className="h-0" />
       </div>
-      {/* data-card-actions: what answers the card (with hand back above), for the sync scenarios (spec/fixtures/sync) */}
-      {/* while cut, the line saying what it answers sits in the row before its main answers (the row's last group), so
-          the row keeps its height where it fits: a row as tall as before is in view as before */}
-      {/* its tooltip is the whole of what it says (the line truncates a long command); its icon is not the send arrow */}
+      {/* When cut, the preview goes before the main answers, fitting on their row when there is room. */}
       <div
         ref={row}
         data-card-actions
@@ -280,7 +298,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDi
           "sticky -bottom-1 flex items-center justify-between gap-2",
           compact
             ? cx("bg-surface px-3.5 pt-1 pb-3", cut && "border-t border-line pt-2")
-            : "border-t border-line bg-inset px-3 py-2",
+            : cx("border-t border-line bg-inset px-3", headerHandBack ? "py-1" : "py-2"),
           (sending || says) && "flex-wrap",
           says && "[&>:last-child]:order-2",
         )}
@@ -430,6 +448,56 @@ function DelegatingBanner({ ix }: { ix: Interaction }) {
         {slow && <span data-delegating-slow className="block pt-0.5 text-orange">{t("chat-delegate.looking_slow_hint")}</span>}
       </span>
     </div>
+  );
+}
+
+function QuestionPager({ page, total, answered, goTo }: {
+  page: number;
+  total: number;
+  answered: (page: number) => boolean;
+  goTo: (page: number) => void;
+}) {
+  const menu = useMenu();
+  const pages = Array.from({ length: total }, (_, i) => i);
+  const progress = t("chat-interactions.questions_answered", { count: pages.filter(answered).length });
+  const position = t("chat-interactions.question_position", { position: page + 1, total });
+  const arrow = "flex size-7 shrink-0 items-center justify-center rounded-control text-ink-2 enabled:hover:bg-hover disabled:opacity-35 [@media(pointer:coarse)]:size-11";
+  return (
+    <>
+      <span role="group" aria-label={t("chat-interactions.question_navigation")} className="flex shrink-0 items-center">
+        <button type="button" aria-label={t("chat-interactions.previous_question")} disabled={page === 0} onClick={() => goTo(page - 1)} className={arrow}>
+          <Icon name="chevronLeft" size={15} stroke={2.2} />
+        </button>
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(menu.anchor)}
+          onClick={menu.open}
+          className="flex min-h-7 min-w-11 items-center justify-center rounded-control px-1 text-label leading-snug whitespace-nowrap text-ink hover:bg-hover [@media(pointer:coarse)]:min-h-11"
+        >
+          <span aria-live="polite" aria-atomic="true" className="tabular-nums">
+            <span className="sr-only">{position}</span>
+            <span aria-hidden className="flex items-center gap-1 font-semibold">
+              {page + 1} / {total}
+              <Icon name="chevron" size={12} className="text-ink-2" />
+            </span>
+          </span>
+        </button>
+        <button type="button" aria-label={t("chat-interactions.next_question")} disabled={page === total - 1} onClick={() => goTo(page + 1)} className={arrow}>
+          <Icon name="chevronRight" size={15} stroke={2.2} />
+        </button>
+      </span>
+      <span role="status" className="text-submeta whitespace-nowrap text-ink-3 tabular-nums">{progress}</span>
+      {menu.anchor && (
+        <Menu anchor={menu.anchor} onClose={menu.close} side="top" items={pages.map((i) => ({
+          key: String(i),
+          label: t("chat-interactions.question_n", { n: i + 1 }),
+          current: i === page,
+          hint: answered(i) ? t("chat-interactions.question_answered") : undefined,
+          onSelect: () => goTo(i),
+        }))} />
+      )}
+    </>
   );
 }
 
@@ -593,7 +661,7 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
   toggleRef.current = toggle;
   const singleChoiceAutoSubmit = qs.length === 1 && !q.multi_select && Boolean(q.options?.length) && !localOnly;
   const showSendArrow = !singleChoiceAutoSubmit || answered(qi) || busy;
-  return (
+  const card = (
     <Card
       kicker={q.header || t("chat-interactions.question")}
       title={q.question}
@@ -601,6 +669,7 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
       looking={looking}
       cardKeys={keys}
       tapGuard={tapGuard}
+      headerHandBack
       onDismiss={onAnswer || ix.no_hand_back ? undefined : () => {
         clearSlide();
         void resolve(ix, { dismiss: true });
@@ -609,29 +678,8 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
       busy={busy}
       footer={
         <>
-          <span className="flex items-center gap-2">
-            {qs.length > 1 && (
-              <>
-                <button type="button" aria-label={t("chat-interactions.previous_question")} disabled={qi === 0} onClick={() => goTo(qi - 1)} className="touch-hit flex size-6 items-center justify-center rounded-[5px] text-ink-3 enabled:hover:bg-hover disabled:opacity-35">
-                  <Icon name="chevronLeft" size={14} stroke={2.2} />
-                </button>
-                <span className="flex items-center gap-1">
-                  {qs.map((_, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      aria-label={t("chat-interactions.question_n", { n: i + 1 })}
-                      onClick={() => goTo(i)}
-                      className="rounded-full transition-all duration-300"
-                      style={i === qi ? { width: 9, height: 9, border: "2.5px solid var(--ink)" } : answered(i) ? { width: 7, height: 7, background: "var(--ink-3)" } : { width: 7, height: 7, border: "1.5px solid var(--ink-3)" }}
-                    />
-                  ))}
-                </span>
-                <button type="button" aria-label={t("chat-interactions.next_question")} disabled={last} onClick={() => goTo(qi + 1)} className="touch-hit flex size-6 items-center justify-center rounded-[5px] text-ink-3 enabled:hover:bg-hover disabled:opacity-35">
-                  <Icon name="chevronRight" size={14} stroke={2.2} />
-                </button>
-              </>
-            )}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+            {qs.length > 1 && <QuestionPager page={qi} total={qs.length} answered={answered} goTo={goTo} />}
             {q.multi_select && <span className="text-submeta text-ink-3">{t("chat-interactions.multi_select")}</span>}
             {!showSendArrow && <span data-single-choice-hint className="text-submeta text-ink-3">{t("chat-interactions.single_choice_hint")}</span>}
           </span>
@@ -690,6 +738,8 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
       </div>
     </Card>
   );
+  // The sticky row previews the current question. The stack's summary always names the first one.
+  return <CardAbout.Provider value="">{card}</CardAbout.Provider>;
 }
 
 const MODES = [

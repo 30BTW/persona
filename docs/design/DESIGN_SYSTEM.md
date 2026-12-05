@@ -3227,6 +3227,11 @@ Claude Code's AskUserQuestion, the assistant's ask_user and Codex's questions.
   a little (section 6.2's last resort).
 - **BeautifulUI's hook card** keeps its own ↑ n / N ↓ counter instead of capsules; a question skipped with ↓ shows in the
   review as not answered, and its main button opens the card at that question with every answer kept.
+- **Web chat** (#21875) shows a tabular `1 / N` counter between Previous and Next, with the draft-answer count beside
+  the pager. The counter opens a list for jumping to any question, with the current and answered questions marked.
+  The pager, hints and send control fit on one row at phone widths. When a terminal question can be handed back,
+  **Leave to computer** sits at the trailing edge of the question label row. Its tooltip and accessible description
+  explain where to answer after the card closes.
 - **The plan pill folds** while a card asks something, so it never sits over the card's buttons.
 
 ### Smart Categories on Web To-dos

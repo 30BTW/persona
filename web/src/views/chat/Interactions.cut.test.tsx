@@ -110,6 +110,17 @@ describe("a waiting card cut off below the dock's box", () => {
     expect(document.activeElement).toBe(whole);
   });
 
+  it("only previews the current question when scrolling hides its title", () => {
+    const second = "Where should the reports go?";
+    draw([{ ...question, questions: [...question.questions!, { question: second }] }], true);
+    const next = card(question.id).querySelector<HTMLButtonElement>(`[role="group"] button[aria-label="${t("chat-interactions.next_question")}"]`)!;
+    act(() => next.click());
+    say(question.id, true);
+    expect(card(question.id).querySelector("[data-card-answers]")).toBeNull();
+    say(question.id, true, false);
+    expect(card(question.id).querySelector("[data-card-answers]")?.textContent).toBe(second);
+  });
+
   it("keeps the permission action group in the trailing flex item across clipping and confirmation", () => {
     draw([{ ...permission, tool_name: "persona_settings", summary: "Change the default model profile", decision_class: "money" }]);
     const footer = card("p_1").querySelector("[data-card-actions]")!;

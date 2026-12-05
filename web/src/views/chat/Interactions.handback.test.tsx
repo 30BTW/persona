@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// Handing a card back to the computer (#2450): a labelled button on its own row under the card's body, not a × in the
-// card's head (where the receipt's × means "collapse"). One click sends one `dismiss`, with no confirmation, and the
-// card turns into a "Handed back" receipt naming the request, as an answer leaves one.
+// Handing a card back to the computer (#2450) sends one `dismiss` and leaves a "Handed back" receipt naming the request.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,6 +80,27 @@ describe("handing a card back", () => {
     expect(receipt.textContent).toBe(t("chat-interactions.handed_back") + "Run the tests");
     expect(receipt.querySelector("[data-answered-about]")?.textContent).toBe("Run the tests");
     expect(getState().answered.p_1).toMatchObject({ handedBack: true });
+  });
+
+  it("puts terminal question handback beside the question label and describes it on demand", async () => {
+    const question: Interaction = {
+      ...permission, id: "q_1", kind: "question", tool_name: "AskUserQuestion",
+      questions: [{ header: "Verification", question: "Which checks should run?", options: [{ label: "Unit tests" }] }],
+    };
+    Object.assign(getState(), { interactions: [question] });
+    act(() => root.render(<Dock />));
+    const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.hand_back")}"]`)!;
+    const slot = button.closest("[data-card-kicker-row]")!;
+    expect(slot.textContent).toContain("Verification");
+    expect(slot.nextElementSibling?.textContent).toBe("Which checks should run?");
+    const description = t("chat-interactions.hand_back_hint");
+    expect(button.title).toBe(description);
+    expect(button.getAttribute("aria-description")).toBe(description);
+    expect(host.textContent).not.toContain(description);
+    act(() => button.click());
+    await flush();
+    expect(calls).toEqual([{ path: "/interactions/q_1/resolve", body: { dismiss: true } }]);
+    expect(getState().answered.q_1).toMatchObject({ handedBack: true });
   });
 
   it("hides Leave to computer on non-handbackable permission cards while keeping Have a question, Deny, and Allow", async () => {
