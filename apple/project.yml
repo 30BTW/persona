@@ -84,6 +84,10 @@ packages:
   # Vision compiles the same sources and skips it with `#if os(iOS) && canImport(PersonaNavigationSchedules)`.
   PersonaNavigationSchedules:
     path: Packages/PersonaNavigationSchedules
+  # Headless Core Tasks and Personal To-dos data/store layer (#23388, Refs #19908): the iOS app and its tests only.
+  # Nothing in Shared/ imports it, so watch, widgets, Vision and extensions never link it.
+  TasksKernel:
+    path: Packages/TasksKernel
   # The composer's glow while a reply is generating (Settings › Appearance › Glow While Replying, `ComposerGlow`): the iOS
   # app only. Vision compiles the same sources and skips it with `#if os(iOS) && canImport`.
   MarqueeGlow:
@@ -140,6 +144,10 @@ targets:
       - package: PersonaInputKit
       - package: PersonaModuleAPI
       - package: PersonaNavigationSchedules
+      - package: TasksKernel
+        product: TasksKernel
+      - package: TasksKernel
+        product: PersonalTodos
     # app-entitlements.yml or a later opt-in include selects the file. XcodeGen writes these properties there and derives
     # CODE_SIGN_ENTITLEMENTS from the same path.
     entitlements:
@@ -734,6 +742,10 @@ targets:
       - package: PersonaWire
       - package: PersonaModuleAPI
       - package: PersonaNavigationSchedules
+      - package: TasksKernel
+        product: TasksKernel
+      - package: TasksKernel
+        product: PersonalTodos
       - target: Persona
       # The test bundle directly imports LiveCommunicationKit too; keep its symbols weak on a Mac.
       - sdk: LiveCommunicationKit.framework

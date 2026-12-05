@@ -18,8 +18,8 @@ items:
         status: experiment
         note: Labs toggle `tasks_kernel` (default off) activates `/tasks` (`TasksBasicPage`) and split Personal To-dos views via `tasks_contracts_v1` capability discovery.
       ios:
-        status: gap
-        note: No Core Tasks `/tasks` view or `tasks_kernel` Labs capability handling; remains on the existing To-dos surface.
+        status: experiment
+        note: "`apple/Packages/TasksKernel` (`TasksKernel` and `PersonalTodos`), `apple/project.yml`, `TasksKernelTransport.swift`, `TasksKernelSession.swift`, `TasksKernelPlaceView.swift`, `CoreTasksListView.swift`, `CoreTaskDetailView.swift`, `PersonalTodosView.swift`, and `TasksKernelLabSection.swift` wire manager-scoped `TasksDiscovery`, assistant-scoped `tasks_kernel` Labs toggle, server-ordered `/api/v1/tasks` cursor/ETag/revision split views, isolated Personal To-dos CRUD/calendar/delegation to Core `TaskAddress`, and smooth fallback to `TodosView` when `tasks_contracts_v1` is absent."
       android:
         status: gap
         note: No Core Tasks `/tasks` view or `tasks_kernel` capability routing; remains on the existing To-dos surface.
@@ -28,7 +28,7 @@ items:
         note: "`LabsSettings.ts`, `LabsSettingsPage.ets`, `TasksKernel.ts`, `CoreTasksView.ets`, `ClientModel.ets`, and `TodoWorkspacePage.ets` wire the assistant-scoped `tasks_kernel` Labs toggle (default off with `expected_tasks_kernel` optimistic locking), `tasks_contracts_v1` capability discovery, `/api/v1/tasks` cursor/ETag/revision split views, and Personal vs Work To-dos scope filtering (`TodoScopeFilter.ts`), keeping the `/todos` workflow intact when off."
     exit_bar: All mobile clients support `tasks_kernel` capability discovery and Core Tasks vs Personal To-dos routes matching Server contracts, enabling Stage 2 graduation evaluation.
     evidence:
-      issues: [19908, 23118]
+      issues: [19908, 23118, 23382]
       paths:
         - server/internal/assistant/profile.go
         - server/internal/assistant/modules_task_workspace.go
@@ -37,6 +37,14 @@ items:
         - web/src/lib/labs-tasks-kernel.ts
         - web/src/features/tasks/api.ts
         - web/src/views/tasks/TasksBasicPage.tsx
+        - apple/Packages/TasksKernel/README.md
+        - apple/Persona/Features/TasksKernel/TasksKernelTransport.swift
+        - apple/Persona/Features/TasksKernel/TasksKernelSession.swift
+        - apple/Persona/Features/TasksKernel/TasksKernelPlaceView.swift
+        - apple/Persona/Features/TasksKernel/CoreTasksListView.swift
+        - apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift
+        - apple/Persona/Features/TasksKernel/PersonalTodosView.swift
+        - apple/Persona/Features/TasksKernel/TasksKernelLabSection.swift
         - harmony/entry/src/main/ets/core/LabsSettings.ts
         - harmony/entry/src/main/ets/core/TasksKernel.ts
         - harmony/entry/src/main/ets/core/TodoScopeFilter.ts

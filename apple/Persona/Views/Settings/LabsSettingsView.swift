@@ -296,6 +296,9 @@ struct LabsSettingsView: View {
                         }
                     }
                 }
+                #if os(iOS)
+                TasksKernelLabSection()
+                #endif
             }
         }
         .accessibilityIdentifier("settings-labs-list")

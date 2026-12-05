@@ -56,6 +56,7 @@ openConnectorMessages
 openConnectorPlugin
 openConnectorTelegram
 openConnectors
+openCoreTask
 openDayCatchUp
 openDayRecap
 openDesktopSheet
@@ -151,6 +152,7 @@ openPeople
 openPeopleQuery
 openPermissionModes
 openPersona
+openPersonalTodos
 openPlugin
 openPluginMarket
 openPluginMarkets
