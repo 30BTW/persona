@@ -38,21 +38,27 @@ type Read struct {
 	since       time.Time
 	cursor      string
 	paginated   bool
+	incremental bool
 	beforeClear bool
 	bounded     bool
+	tail        tailRequest
 }
 
 // Parse reads a feed request's query and headers at now: since (RFC 3339), paginate=1, cursor and before_clear=1.
 // A request with none of since, cursor and before_clear=1, from a client that does not declare Feature, is bounded:
 // it starts Recent before now, and the caller adds the open cards from before that (Bounded).
 func Parse(query url.Values, header http.Header, now time.Time) (Read, error) {
+	if query.Has("tail") || query.Has("older_cursor") || query.Has("pending_cursor") {
+		tail, err := parseTail(query, now)
+		return Read{tail: tail}, err
+	}
 	var r Read
 	if s := query.Get("since"); s != "" {
 		t, err := time.Parse(time.RFC3339Nano, s)
 		if err != nil {
 			return Read{}, fmt.Errorf("since: %v", err)
 		}
-		r.since = t
+		r.since, r.incremental = t, true
 	}
 	if query.Has("cursor") && (query.Get("cursor") == "" || query.Has("since")) {
 		return Read{}, ErrCursor
@@ -60,7 +66,7 @@ func Parse(query url.Values, header http.Header, now time.Time) (Read, error) {
 	r.cursor = query.Get("cursor")
 	r.paginated = query.Get("paginate") == "1" || query.Has("cursor")
 	r.beforeClear = query.Get("before_clear") == "1"
-	if query.Get("since") == "" && !query.Has("cursor") && !r.beforeClear && !declares(header, Feature) {
+	if !r.incremental && !query.Has("cursor") && !r.beforeClear && !declares(header, Feature) {
 		r.since, r.bounded = now.Add(-Recent), true
 	}
 	return r, nil
@@ -80,6 +86,24 @@ func declares(header http.Header, feature string) bool {
 
 // Since is where the read starts: the request's since, Recent before now for a bounded read, else the zero time.
 func (r Read) Since() time.Time { return r.since }
+
+// Incremental reports whether the request supplied a since timestamp.
+func (r Read) Incremental() bool { return r.incremental }
+
+// AddWatermark gives incremental reads the boundary of their change window.
+// An incomplete unpaged read keeps its start so the caller can drain the window with pagination.
+func (r Read) AddWatermark(out map[string]any, until time.Time, clearAt *time.Time, truncated bool) {
+	if !r.incremental {
+		return
+	}
+	if r.beforeClear && clearAt != nil {
+		until = *clearAt
+	}
+	if truncated || until.Before(r.since) {
+		until = r.since
+	}
+	out["watermark"] = until
+}
 
 // Cursor is the continuation the request carries; "" for a first page.
 func (r Read) Cursor() string { return r.cursor }

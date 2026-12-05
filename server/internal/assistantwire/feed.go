@@ -26,3 +26,21 @@ type FeedEvent struct {
 	Item         FeedItem      `json:"item"`
 	Type         FeedEventType `json:"type"`
 }
+
+// TaskCard is a stable rendering slot for a task's plan, progress and completion.
+// The feed remains an immutable audit log. These are upserts for the events in
+// this response, not a replacement list; an empty page never deletes a card.
+type TaskCard struct {
+	ID        string    `json:"id"`
+	TodoID    string    `json:"todo_id,omitempty"`
+	PlanID    string    `json:"plan_id,omitempty"`
+	Index     *int      `json:"index,omitempty"`
+	At        time.Time `json:"at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	State     string    `json:"state"`
+	// Reason is why the card is in its current state when the hub knows: an admission-gate queue's waiting reason.
+	// Clients that do not render it yet simply ignore the field.
+	Reason    string `json:"reason,omitempty"`
+	ReceiptID string `json:"receipt_id,omitempty"`
+	ReportID  string `json:"report_id,omitempty"`
+}

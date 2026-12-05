@@ -88,6 +88,8 @@ const (
 	// (#6282, docs/protocol/protocol.md "Assistant chat search"). The hub lists the assistant_search feature only while
 	// the default manager names it; the apps keep filtering titles and last messages without it.
 	CapabilityAssistantSearch = "assistant_search"
+	// CapabilityFeedTail advertises bounded conversation tail reads in this manager's roster entry.
+	CapabilityFeedTail = "feed_tail"
 	// CapabilityAssistantPages: the manager keeps the assistant's pages (Dashboards, #15017,
 	// docs/assistant/dashboards.md): the reserved extension -pages in GET /api/v1/extensions/-/ui and its pages, the
 	// dashboards switch in GET/PUT /api/v1/assistant and the assistant_pages event. Only the built-in manager names

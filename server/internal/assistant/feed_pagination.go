@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -10,12 +9,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/db"
 )
-
-// feedPageStore is optional so legacy Store implementations retain their original
-// Feed behavior. Explicit pagination needs a store with this bounded query.
-type feedPageStore interface {
-	FeedPage(context.Context, string, time.Time, time.Time, time.Time, string, int) ([]db.FeedRow, error)
-}
 
 // feedOpenStore reads what a bounded feed read keeps from before its window (db.FeedOpen).
 type feedOpenStore interface {
@@ -31,28 +24,33 @@ func inFeedWindow(it FeedItem, c feedwindow.Cursor, plan *TaskPlan) bool {
 
 type feedClearWindow struct {
 	at     *time.Time
+	now    time.Time
 	before bool
 }
 
 type feedClearWindowKey struct{}
 
-func (s *Service) feedClearWindow(ctx context.Context, conversation string, before bool) (feedClearWindow, error) {
+func (s *Service) feedClearWindow(ctx context.Context, conversation string, before bool, now time.Time) (feedClearWindow, error) {
+	window := feedClearWindow{now: now}
 	st, ok := s.store().(logicalConversationStore)
 	if !ok {
-		return feedClearWindow{}, nil
+		return window, nil
 	}
 	c, err := st.LogicalConversation(ctx, s.settings(ctx).MachineID, conversation)
-	if err != nil || c == nil || c.ClearFloorAt == nil {
-		return feedClearWindow{}, err
+	if err == nil && c != nil && c.ClearFloorAt != nil {
+		window.at, window.before = c.ClearFloorAt, before
 	}
-	return feedClearWindow{at: c.ClearFloorAt, before: before}, nil
+	return window, err
 }
 
 // pagedFeed preserves since and until across every page. The cursor advances by
 // (at,id), never by since: old updates may fill an entire first page.
 func (s *Service) pagedFeed(ctx context.Context, conversation string, since time.Time, cursor string) ([]FeedItem, string, error) {
-	window, _ := ctx.Value(feedClearWindowKey{}).(feedClearWindow)
-	c, ok := feedwindow.Start(conversation, since, decisionNow(), window.at, window.before)
+	window, ok := ctx.Value(feedClearWindowKey{}).(feedClearWindow)
+	if !ok {
+		window.now = decisionNow()
+	}
+	c, ok := feedwindow.Start(conversation, since, window.now, window.at, window.before)
 	if cursor != "" {
 		var err error
 		if c, err = feedwindow.Resume(cursor, conversation, window.at, window.before); err != nil {
@@ -63,7 +61,7 @@ func (s *Service) pagedFeed(ctx context.Context, conversation string, since time
 	}
 	var items []FeedItem
 	if st := s.store(); st != nil {
-		ps, ok := st.(feedPageStore)
+		ps, ok := st.(feedwindow.PageStore)
 		if !ok {
 			return nil, "", errors.New("feed pagination requires a compatible store")
 		}
@@ -73,7 +71,7 @@ func (s *Service) pagedFeed(ctx context.Context, conversation string, since time
 			return nil, "", err
 		}
 		for _, row := range rows {
-			items = append(items, FeedItem{ID: row.ID, Conversation: row.Conversation, At: row.At, Kind: row.Kind, Ref: row.Ref, Body: row.Body})
+			items = append(items, FeedItem(row))
 		}
 	} else {
 		s.tasks.mu.Lock()
@@ -83,14 +81,9 @@ func (s *Service) pagedFeed(ctx context.Context, conversation string, since time
 			}
 		}
 		s.tasks.mu.Unlock()
-		slices.SortFunc(items, func(a, b FeedItem) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
+		feedwindow.SortItems(items)
 	}
-	next := ""
-	if len(items) > feedPage {
-		items = items[:feedPage]
-		last := items[len(items)-1]
-		next = c.Next(last.At, last.ID)
-	}
+	items, next := c.Page(items, feedPage)
 	return s.shownFeed(ctx, conversation, items), next, nil
 }
 
@@ -113,7 +106,7 @@ func (s *Service) openFeed(ctx context.Context, conversation string, before time
 			return nil, err
 		}
 		for _, row := range rows {
-			items = append(items, FeedItem{ID: row.ID, Conversation: row.Conversation, At: row.At, Kind: row.Kind, Ref: row.Ref, Body: row.Body})
+			items = append(items, FeedItem(row))
 		}
 	} else {
 		openPlans := map[string]bool{}
@@ -129,15 +122,10 @@ func (s *Service) openFeed(ctx context.Context, conversation string, before time
 			todo, ok := s.todoNow(it.Ref)
 			return !feedwindow.Open(it.Kind, openPlans[it.Ref], ok && todo.DoneAt == nil, it.Body)
 		})
-		slices.SortFunc(items, func(a, b FeedItem) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
+		feedwindow.SortItems(items)
 		items = items[max(0, len(items)-feedPage):]
 	}
-	items = slices.DeleteFunc(s.shownFeed(ctx, conversation, items), func(it FeedItem) bool {
-		return it.Kind == feedMessage && !feedwindow.Unanswered(it.Body) || slices.ContainsFunc(page, func(p FeedItem) bool { return p.ID == it.ID })
-	})
-	items = append(items, page...)
-	slices.SortStableFunc(items, func(a, b FeedItem) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
-	return items, nil
+	return feedwindow.MergeOpen(s.shownFeed(ctx, conversation, items), page), nil
 }
 
 // shownFeed is items as the apps read them: task notices and plan snapshots worked out, message cards settled and

@@ -39,18 +39,21 @@ func TestManagerHelloCapabilitiesFit(t *testing.T) {
 	h, server, _ := newBusHub(t)
 	dialAssistant(t, h, server.URL, false)
 	var n int
+	var feedTail bool
 	eventually(t, 5*time.Second, "the manager's hello", func() bool {
 		h.bus.mu.Lock()
 		defer h.bus.mu.Unlock()
 		for _, c := range h.bus.current {
 			if c != nil && len(c.presence.Capabilities) > 0 {
 				n = len(c.presence.Capabilities)
+				feedTail = slices.Contains(c.presence.Capabilities, assistantwire.CapabilityFeedTail)
 				return true
 			}
 		}
 		return false
 	})
 	requireThat(t, n+8 <= maxManagerCapabilities, "the manager's hello has %d capabilities and the hub keeps %d: raise maxManagerCapabilities", n, maxManagerCapabilities)
+	requireThat(t, feedTail, "the manager's hello is missing %s", assistantwire.CapabilityFeedTail)
 }
 
 // Accept an oversized hello and log the discarded names.
