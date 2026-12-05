@@ -12,8 +12,9 @@ import (
 // recordCount is what the move does to archguard's app-exported-record count (docs/server/architecture.md "Domain
 // model"): the set's struct types the new package exports with an exported field. Carried were counted in the root
 // already; added were not, because the move exports the type or, with -export-members, its first exported field.
-// TestDomainLayers holds the root and the new package together to the root's count at the merge base, so a move
-// that adds any needs as many of the root's records to go first.
+// TestDomainLayers holds the root and the new package together to the root's count at the merge base and carries
+// the added ones too, net of the records the move unexports; what it does not carry is a record written new in the
+// new package, which the report cannot see before the move.
 type recordCount struct{ carried, added []string }
 
 // records works the count out from the plan, before anything is rewritten: production files of the set only, alias
@@ -112,13 +113,12 @@ func (pl *plan) exportedField(st *ast.StructType, after bool) bool {
 // recordReport prints the count's section of the report.
 func (pl *plan) recordReport(w io.Writer) {
 	rc := pl.records()
-	fmt.Fprintf(w, "\n## Domain count: app-exported-record (%d in %s, %d of them new)\n\n", len(rc.carried)+len(rc.added),
-		pl.toName, len(rc.added))
+	fmt.Fprintf(w, "\n## Domain count: app-exported-record (%d in %s, %d of them exported by the move)\n\n",
+		len(rc.carried)+len(rc.added), pl.toName, len(rc.added))
 	fmt.Fprintf(w, "carried from the root (%d): %s\n", len(rc.carried), strings.Join(rc.carried, ", "))
-	fmt.Fprintf(w, "new, the move exports the type or a field (%d): %s\n", len(rc.added), strings.Join(rc.added, ", "))
-	if len(rc.added) > 0 {
-		fmt.Fprintf(w, "\nTestDomainLayers holds the root and %s together to the root's count at the merge base: %d of the root's "+
-			"records have to go first (unexported where nothing outside the package names them, or turned into a core or a "+
-			"contract), or the new ones stay package-private behind methods.\n", pl.toName, len(rc.added))
-	}
+	fmt.Fprintf(w, "exported by the move, the type or a field (%d): %s\n", len(rc.added), strings.Join(rc.added, ", "))
+	fmt.Fprintf(w, "\nTestDomainLayers holds the root and %s together to the root's count at the merge base, and carries a record "+
+		"the move exports from a struct type the root declared uncounted, net of the records the move unexports "+
+		"(python3 scripts/test/name_freezes.py moves writes the lines). A record written new in %s is not carried: keep "+
+		"its fields to the package, or remove a record in the same change.\n", pl.toName, pl.toName)
 }

@@ -397,12 +397,20 @@ func judge(t *testing.T, files map[string]string, undeclared, edges, baseline st
 }
 
 // baseOf is the merge base a case is held to: files measured as TestDomainLayers measures the merge base's tree, the
-// lists it had, and the files the change moved since.
+// lists it had, the files the change moved since, and the struct types those files declared.
 func baseOf(t *testing.T, files map[string]string, undeclared, edges, baseline string, moves ...domainrules.Move) *domainrules.Base {
 	t.Helper()
 	_, findings, counts := domainCase(t, files, nil)
+	pkgs, err := domainrules.LoadFiles(serverModule, merged(plantedKit(t), files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	structs, err := domainrules.MovedStructs(pkgs, moves)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &domainrules.Base{Measure: domainrules.Measured(findings, counts),
-		Lists: domainrules.ParseLists("", undeclared, edges, baseline), Moves: moves}
+		Lists: domainrules.ParseLists("", undeclared, edges, baseline), Moves: moves, Structs: structs}
 }
 
 // failing is the failures that contain want, and whether every failure is one of them.
@@ -637,7 +645,11 @@ func TestDomainMoves(t *testing.T) {
 		}
 		texts := domainrules.ListTexts{Undeclared: "# frozen\n" + undeclared, Edges: edges, Baseline: "# counts\n" + baseline}
 		lists := domainrules.ParseLists("", texts.Undeclared, texts.Edges, texts.Baseline)
-		return domainrules.Carried(texts, lists, findings, counts, pkgs, moves)
+		got, err := domainrules.Carried(texts, lists, findings, counts, pkgs, baseOf(t, old, undeclared, edges, baseline, moves...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
 	}
 	base := func(moves ...domainrules.Move) *domainrules.Base {
 		return baseOf(t, old, undeclared, edges, baseline, moves...)
@@ -706,6 +718,386 @@ func TestDomainMoves(t *testing.T) {
 		"domain_layers/baseline.txt line 5: internal/zzother app-exported-record gives room for 1, more than the 0",
 		"RULE app-exported-record internal/zzother adds an exported-field record (count 1 > 0)") {
 		t.Errorf("a package that only claims a line: %q", v.Failures)
+	}
+}
+
+// A move out of a package carries the records it had to export: with a base, in the group of packages files moved
+// between, a record that moved from a struct type one of them declared at the merge base with an unexported name or no
+// exported field into another (named alike, its fields renamed or not, or with the same fields in a file git renamed)
+// counts as carried, less the records the moves unexported the same way, and name_freezes.py moves writes the group's
+// lines with it. Only that: a record a moved file adds beside a type it exported, deleted or exported by name only,
+// one a function declares, one in a new file that moved from no type, a package's own export, a copy whose original
+// stays (under its name, in a function, or renamed in the moved file), a rename within one directory and a record
+// outside the group are new and fail, naming it, and a line may rise by no more than was carried, on a second run too.
+// A removal gives room as it always did; what the moves unexported does not, and an allowance and the carry do not
+// both pay for one type.
+func TestDomainMovedExports(t *testing.T) {
+	legacy := legacyCore()
+	const edges = "internal/tokenuse imports time\n"
+	const coreLines = "internal/tokenuse core-package-var 2\ninternal/tokenuse out-literal 1\n"
+	const undeclared = "internal/iphonectl\n"
+	const baseline = "internal/iphonectl app-exported-record 2\n" + coreLines
+	// The root: two records (A, R), the struct types the component will need exported (b, c, E: an unexported name
+	// with an exported field, an unexported name and field, no exported field) and one that goes (helper).
+	old := merged(legacy, map[string]string{
+		"internal/iphonectl/a.go": "package iphonectl\n\n// A is a record.\ntype A struct{ Name string }\n\ntype helper struct{ name string }\n",
+		"internal/iphonectl/b.go": "package iphonectl\n\n// R is a record.\ntype R struct{ Code string }\n\ntype b struct{ Name string }\n\n" +
+			"type c struct{ code string }\n\n// E has no exported field.\ntype E struct{ e int }\n",
+	})
+	// part is the component the files move to: an application package, its moved files appended.
+	part := func(files map[string]string) map[string]string {
+		return merged(app("internal/iphonectl/part", "", ""), files)
+	}
+	const exportedB = "package part\n\n// R is a record.\ntype R struct{ Code string }\n\n// B was b.\ntype B struct{ Name string }\n\n" +
+		"// Cee was c, renamed, its field exported.\ntype Cee struct{ Code string }\n\n// E was E.\ntype E struct{ E int }\n"
+	// The moved a.go drops helper and declares a type of its own, which it does not count.
+	const movedA = "package part\n\n// A is a record.\ntype A struct{ Name string }\n\ntype w struct{ n int }\n"
+	const newD = "\n// D is new.\ntype D struct{ Note string }\n"
+	moves := domainrules.Moves([][2]string{{"internal/iphonectl/a.go", "internal/iphonectl/part/a.go"},
+		{"internal/iphonectl/b.go", "internal/iphonectl/part/b.go"}})
+	tree := func(a, b string, more map[string]string) map[string]string {
+		return merged(legacy, part(map[string]string{"internal/iphonectl/part/a.go": a, "internal/iphonectl/part/b.go": b}),
+			map[string]string{
+				// The root keeps a file, and a test of its own that declares a c: test files declare no record.
+				"internal/iphonectl/keep.go":      "package iphonectl\n\nfunc keep() {}\n",
+				"internal/iphonectl/keep_test.go": "package iphonectl\n\ntype c struct{ n int }\n",
+			}, more)
+	}
+	base := func(moves ...domainrules.Move) *domainrules.Base {
+		return baseOf(t, old, undeclared, edges, baseline, moves...)
+	}
+	// carry is name_freezes.py moves over the baseline text lines.
+	carry := func(files map[string]string, b *domainrules.Base, lines string) string {
+		_, findings, counts := domainCase(t, files, nil)
+		pkgs, err := domainrules.LoadFiles(serverModule, merged(plantedKit(t), files))
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts := domainrules.ListTexts{Undeclared: undeclared, Edges: edges, Baseline: lines}
+		lists := domainrules.ParseLists("", texts.Undeclared, texts.Edges, texts.Baseline)
+		got, err := domainrules.Carried(texts, lists, findings, counts, pkgs, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Baseline
+	}
+	const notice = "internal/iphonectl, internal/iphonectl/part app-exported-record: 3 records the moves exported are carried"
+	noticed := func(v domainrules.Verdict, want string) bool {
+		return slices.ContainsFunc(v.Notices, func(n string) bool { return strings.Contains(n, want) })
+	}
+	const carriedLines = "internal/iphonectl/part app-exported-record 5\n" + coreLines
+
+	// The move exports b, c (renamed Cee) and E: the group counts 5 where the merge base counted 2, and 3 of them are
+	// carried. Before the lines are carried the component has none; name_freezes.py moves writes them, and then it
+	// passes; a second run keeps them.
+	moved := tree(movedA, exportedB, nil)
+	v := judge(t, moved, undeclared, edges, baseline, base(moves...))
+	if !failing(v, "RULE app-exported-record internal/iphonectl/part adds an exported-field record (count 5 > 0)") ||
+		strings.Contains(v.Failures[0], "New since") ||
+		!noticed(v, notice+": each moved from a struct type these packages declared at the merge base with an "+
+			"unexported name or no exported field into another of them, named alike or, in a file git renamed, with the "+
+			"same fields: B, Cee, E; so their count and lines may rise by 3 (python3 scripts/test/name_freezes.py moves "+
+			"writes the lines)") {
+		t.Errorf("a move that exports, before its lines are carried: %q, %q", v.Failures, v.Notices)
+	}
+	if got := carry(moved, base(moves...), baseline); got != carriedLines {
+		t.Errorf("the lines carried along a move that exports: %q", got)
+	}
+	if got := carry(moved, base(moves...), carriedLines); got != carriedLines {
+		t.Errorf("the lines carried a second time: %q", got)
+	}
+	v = judge(t, moved, undeclared, edges, carriedLines, base(moves...))
+	if len(v.Failures) != 0 || !noticed(v, notice) {
+		t.Errorf("a move that exports, its lines carried: %q, %q", v.Failures, v.Notices)
+	}
+	// name_freezes.py moves finds the notice by the words it shares with it.
+	script, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "test", "name_freezes.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if words := "records the moves exported are carried"; !strings.Contains(notice, words) ||
+		!strings.Contains(string(script), "CARRIED_EXPORTS = \""+words+"\"") {
+		t.Errorf("name_freezes.py's CARRIED_EXPORTS is not the notice's %q", words)
+	}
+	// A line raised beyond what was carried gives room the merge base did not, and fails.
+	v = judge(t, moved, undeclared, edges, "internal/iphonectl/part app-exported-record 6\n"+coreLines, base(moves...))
+	if !failing(v, "domain_layers/baseline.txt line 1: internal/iphonectl/part app-exported-record gives room for 6, "+
+		"more than the 2 the merge base's baseline gives and the 3 records the moves exported") {
+		t.Errorf("a line raised beyond the carried records: %q", v.Failures)
+	}
+	// Without a base only the lines hold, as before.
+	if v := judge(t, moved, undeclared, edges, baseline, nil); !failing(v, "internal/iphonectl/part adds an exported-field record (count 5 > 0)") {
+		t.Errorf("a move that exports, without a base: %q", v.Failures)
+	}
+
+	// What is still new fails, naming the new record; the lines stay as they were, the merge base's or ones that
+	// carried the exported records already.
+	const partRose = "RULE app-exported-record internal/iphonectl/part adds an exported-field record (count 6 > 5)"
+	renamedF := merged(old, map[string]string{"internal/iphonectl/f.go": "package iphonectl\n\ntype f struct{ name string }\n"})
+	ownK := merged(old, map[string]string{"internal/iphonectl/k.go": "package iphonectl\n\ntype kee struct{ Name string }\n"})
+	withX := merged(old, map[string]string{"internal/iphonectl/x.go": "package iphonectl\n\ntype xee struct{ Note string }\n"})
+	for _, c := range []struct {
+		name, rose, fresh string
+		files, from       map[string]string
+		moves             []domainrules.Move
+	}{
+		// D has the fields of c, which Cee took, and of R, a record already.
+		{"a record the moved file adds beyond what it exported", partRose, "D", tree(movedA, exportedB+
+			"\n// D is new.\ntype D struct{ Code string }\n", nil), old, moves},
+		// D has the fields of b, which B took by its name.
+		{"a record with the fields of a type the moved file exported by name", partRose, "D", tree(movedA, exportedB+
+			"\n// D is new.\ntype D struct{ Name string }\n", nil), old, moves},
+		// helper is gone from the moved a.go: a type the move deleted carries nothing, nor does A, a record already.
+		{"a record a moved file adds where it deleted a type", partRose, "D", tree(movedA+newD, exportedB, nil), old, moves},
+		// helper, exported by its name only, is still no record, so D, with helper's fields, is new.
+		{"a record beside a type the move exported by name only", partRose, "D", tree(movedA+"\n// Helper was helper.\n"+
+			"type Helper struct{ name string }\n\n// D is new.\ntype D struct{ Name string }\n", exportedB, nil), old, moves},
+		{"a record a function of a moved file declares", partRose, "D",
+			tree(movedA+"\nfunc f() any {\n\t// D is new.\n\ttype D struct{ Name string }\n\treturn D{}\n}\n", exportedB, nil), old, moves},
+		{"a record in a new file of the component", partRose, "D", tree(movedA, exportedB, map[string]string{
+			"internal/iphonectl/part/d.go": "package part\n" + newD}), old, moves},
+		// The moved a.go declares a D that is no record, with helper's fields; the D counted is a new one, in a function.
+		{"a record a function declares, named like a type of a moved file", partRose, "D", tree(movedA+"\n// D is no "+
+			"record.\ntype D struct{ name string }\n", exportedB, map[string]string{"internal/iphonectl/part/d.go": "package part\n\n" +
+			"func g() any {\n\t// D is new.\n\ttype D struct{ Name string }\n\treturn D{}\n}\n"}), old, moves},
+		// A file renamed within its directory moved no code out of it: what it exports is new.
+		{"a rename within the root beside the move", "RULE app-exported-record internal/iphonectl adds an exported-field " +
+			"record (count 1 > 0)", "F", tree(movedA, exportedB, map[string]string{
+			"internal/iphonectl/g.go": "package iphonectl\n\n// F was f.\ntype F struct{ Name string }\n"}), renamedF,
+			append(domainrules.Moves([][2]string{{"internal/iphonectl/f.go", "internal/iphonectl/g.go"}}), moves...)},
+		// A package's own export moved nothing either: kee stays in the root as Kee.
+		{"a type the root exports where it is", "RULE app-exported-record internal/iphonectl adds an exported-field " +
+			"record (count 1 > 0)", "Kee", tree(movedA, exportedB, map[string]string{
+			"internal/iphonectl/k.go": "package iphonectl\n\n// Kee was kee.\ntype Kee struct{ Name string }\n"}), ownK, moves},
+		// x.go, renamed within the root, keeps xee's body as xState: a copy, so the component's Xee is new.
+		{"a record beside a copy a file renamed within the root keeps", partRose, "Xee", tree(movedA, exportedB, map[string]string{
+			"internal/iphonectl/y.go":      "package iphonectl\n\ntype xState struct{ Note string }\n",
+			"internal/iphonectl/part/x.go": "package part\n\n// Xee is new.\ntype Xee struct{ Note string }\n"}), withX,
+			append(domainrules.Moves([][2]string{{"internal/iphonectl/x.go", "internal/iphonectl/y.go"}}), moves...)},
+	} {
+		b := baseOf(t, c.from, undeclared, edges, baseline, c.moves...)
+		v := judge(t, c.files, undeclared, edges, carriedLines, b)
+		if !failing(v, c.rose,
+			"RULE app-exported-record internal/iphonectl, internal/iphonectl/part add an exported-field record (count 6 > 5 "+
+				"together: 2 at the merge base and 3 records the moves exported)",
+			"internal/iphonectl, internal/iphonectl/part app-exported-record: 6 now together, above their 2 at the merge "+
+				"base and the 3 records the moves exported (B, Cee, E)") ||
+			!strings.Contains(v.Failures[0], "New since the merge base, and no move exported them: "+c.fresh+". If its") ||
+			!strings.Contains(v.Failures[1], "New since the merge base, and no move exported them: "+c.fresh+".") {
+			t.Errorf("%s: %q", c.name, v.Failures)
+		}
+		for _, lines := range []string{baseline, carriedLines} {
+			if got := carry(c.files, b, lines); got != lines {
+				t.Errorf("%s: the lines carried over %q: %q", c.name, lines, got)
+			}
+		}
+	}
+
+	// A copy: the root still declares b, c and E uncounted, so the component's B, Cee and E are new.
+	copied := tree(movedA, exportedB, map[string]string{"internal/iphonectl/kept.go": "package iphonectl\n\ntype b struct{ Name string }\n\n" +
+		"type c struct{ code string }\n\n// E has no exported field.\ntype E struct{ e int }\n"})
+	v = judge(t, copied, undeclared, edges, carriedLines, base(moves...))
+	if len(v.Failures) != 3 || !strings.Contains(v.Failures[0], "gives room for 5, more than the 2 the merge base's baseline gives:") ||
+		!strings.Contains(v.Failures[1], "(count 5 > 2 together). ") ||
+		!strings.Contains(v.Failures[1], "New since the merge base, and no move exported them: B, Cee, E.") || noticed(v, "are carried") {
+		t.Errorf("a copy: %q, %q", v.Failures, v.Notices)
+	}
+	// An alias declares no type: the b the root had as one was no struct type the move exported, so B is new.
+	aliased := merged(old, map[string]string{"internal/iphonectl/b.go": strings.Replace(old["internal/iphonectl/b.go"],
+		"type b struct", "type b = struct", 1)})
+	v = judge(t, moved, undeclared, edges, carriedLines, baseOf(t, aliased, undeclared, edges, baseline, moves...))
+	if !failing(v, "gives room for 5, more than the 2 the merge base's baseline gives and the 2 records the moves exported",
+		"(count 5 > 4 together: 2 at the merge base and 2 records the moves exported)", "(Cee, E)") ||
+		!strings.Contains(v.Failures[1], "no move exported them: B.") {
+		t.Errorf("an alias the root had: %q", v.Failures)
+	}
+	// A copy the moved file keeps under another name, or a function keeps with b's fields, leaves b where it was: the B
+	// beside it is new, whatever its fields. A function's type of that name with other fields is no copy.
+	bCopied := strings.Replace(exportedB, "type B struct{ Name string }", "type bState struct{ Name string }\n\n// B is new.\n"+
+		"type B struct{ Token, Secret string }", 1)
+	keepB := func(body string) map[string]string {
+		return map[string]string{"internal/iphonectl/keep.go": "package iphonectl\n\nfunc keep() any {\n\t" + body + "\n\treturn b{}\n}\n"}
+	}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		fresh string
+	}{
+		{"a copy the moved file keeps renamed", tree(movedA, bCopied, nil), "B"},
+		{"a copy the moved file keeps renamed, and a record with its fields",
+			tree(movedA, strings.Replace(bCopied, "type B struct{ Token, Secret string }", "type Label struct{ Name string }", 1), nil), "Label"},
+		{"a copy a function keeps", tree(movedA, exportedB, keepB("type b struct{ Name string }")), "B"},
+	} {
+		v := judge(t, c.files, undeclared, edges, carriedLines, base(moves...))
+		if !failing(v, "gives room for 5, more than the 2 the merge base's baseline gives and the 2 records the moves exported",
+			"(count 5 > 4 together: 2 at the merge base and 2 records the moves exported)", "(Cee, E)") ||
+			!strings.Contains(v.Failures[1], "no move exported them: "+c.fresh+".") {
+			t.Errorf("%s: %q", c.name, v.Failures)
+		}
+	}
+	// What moved is carried however its fields were renamed: B with its field renamed, E with one added, a pair renamed
+	// with its fields in another order; and C, named like c, in a file git does not see as renamed or in the other
+	// moved file.
+	paired := merged(old, map[string]string{"internal/iphonectl/b.go": old["internal/iphonectl/b.go"] + "\ntype pair struct{ y, x int }\n"})
+	for _, c := range []struct {
+		name, a, b, lines string
+		more, from        map[string]string
+		carried           string
+	}{
+		{"fields renamed or added", movedA, strings.NewReplacer("B struct{ Name string }", "B struct{ Title string }",
+			"E struct{ E int }", "E struct{ E, F int }").Replace(exportedB), carriedLines, nil, old, "B, Cee, E"},
+		{"fields in another order", movedA, exportedB + "\n// Couple was pair.\ntype Couple struct{ X, Y int }\n",
+			"internal/iphonectl/part app-exported-record 6\n" + coreLines, nil, paired, "B, Cee, Couple, E"},
+		{"a type that moved to a new file", movedA, strings.Replace(exportedB, "// Cee was c, renamed, its field exported.\n"+
+			"type Cee struct{ Code string }\n", "", 1), carriedLines, map[string]string{
+			"internal/iphonectl/part/c.go": "package part\n\n// C was c.\ntype C struct{ Code string }\n"}, old, "B, C, E"},
+		{"a type that moved to the other moved file", movedA + "\n// C was c, in b.go.\ntype C struct{ Code string }\n",
+			strings.Replace(exportedB, "type Cee struct{ Code string }", "type unrelated struct{ n int }", 1), carriedLines, nil, old, "B, C, E"},
+		{"a function's type named like b, with other fields", movedA, exportedB, carriedLines,
+			keepB("type b struct{ n int }"), old, "B, Cee, E"},
+	} {
+		files := tree(c.a, c.b, c.more)
+		b := baseOf(t, c.from, undeclared, edges, baseline, moves...)
+		v := judge(t, files, undeclared, edges, c.lines, b)
+		if len(v.Failures) != 0 || !noticed(v, "are carried: each moved from") || !noticed(v, "fields: "+c.carried+"; so") {
+			t.Errorf("%s: %q, %q", c.name, v.Failures, v.Notices)
+		}
+		if got := carry(files, b, baseline); got != c.lines {
+			t.Errorf("%s: the lines carried: %q", c.name, got)
+		}
+	}
+	// A move into an adapter, which counts no records (and fails on its own rules), carries none.
+	wireMoves := domainrules.Moves([][2]string{{"internal/iphonectl/b.go", "internal/iphonectl/wire/b.go"}})
+	wired := merged(legacy, pkgFiles("internal/iphonectl/wire", "adapter", ""), map[string]string{
+		"internal/iphonectl/a.go":      old["internal/iphonectl/a.go"],
+		"internal/iphonectl/wire/b.go": strings.Replace(exportedB, "package part", "package wire", 1)})
+	if v := judge(t, wired, undeclared, edges, baseline, base(wireMoves...)); noticed(v, "are carried") ||
+		slices.ContainsFunc(v.Failures, func(f string) bool { return strings.Contains(f, "app-exported-record") }) {
+		t.Errorf("a move into an adapter: %q, %q", v.Failures, v.Notices)
+	}
+	// Lines below the group's count keep it when the moves exported nothing, as they did: a.go moves alone.
+	aMoves := domainrules.Moves([][2]string{{"internal/iphonectl/a.go", "internal/iphonectl/part/a.go"}})
+	aMoved := merged(legacy, part(map[string]string{"internal/iphonectl/part/a.go": movedA}),
+		map[string]string{"internal/iphonectl/b.go": old["internal/iphonectl/b.go"]})
+	if low := "internal/iphonectl app-exported-record 1\n" + coreLines; carry(aMoved, base(aMoves...), low) != low {
+		t.Errorf("lines below the count, nothing exported: %q", carry(aMoved, base(aMoves...), low))
+	}
+
+	// A record outside the group fails as it did: the moves carry nothing into another package.
+	outside := tree(movedA, exportedB, map[string]string{"internal/user/x.go": "package user\n\n// X is new.\ntype X struct{ Name string }\n"})
+	v = judge(t, outside, undeclared, edges, carriedLines, base(moves...))
+	if !failing(v, "RULE app-exported-record internal/user adds an exported-field record (count 1 > 0)") || !noticed(v, notice) {
+		t.Errorf("a record outside the moves' group: %q, %q", v.Failures, v.Notices)
+	}
+	// Only the group's records at the merge base are not carried: a B another package counted there is no matter.
+	userB := map[string]string{"internal/user/b.go": "package user\n\n// B is the user's.\ntype B struct{ Name string }\n"}
+	const userLine = "internal/user app-exported-record 1\n"
+	v = judge(t, tree(movedA, exportedB, userB), undeclared, edges, carriedLines+userLine,
+		baseOf(t, merged(old, userB), undeclared, edges, baseline+userLine, moves...))
+	if len(v.Failures) != 0 || !noticed(v, notice) {
+		t.Errorf("a record named like another package's: %q, %q", v.Failures, v.Notices)
+	}
+	// Another count of the group that rises names no records.
+	v = judge(t, tree(movedA, exportedB+newD+"\n// K is new.\ntype K string\n", nil), undeclared, edges, carriedLines, base(moves...))
+	named := slices.IndexFunc(v.Failures, func(f string) bool { return strings.Contains(f, "RULE app-named-primitive") })
+	if named < 0 || slices.ContainsFunc(v.Failures, func(f string) bool {
+		return strings.Contains(f, "app-named-primitive") && strings.Contains(f, "New since")
+	}) {
+		t.Errorf("a named primitive beside a new record: %q", v.Failures)
+	}
+
+	// Only a record the merge base counted is not carried: one named like a named primitive the root keeps still is,
+	// with fields added.
+	const kind = "package iphonectl\n\n// Kind is a name.\ntype Kind string\n"
+	kindLines := "internal/iphonectl app-named-primitive 1\n" + coreLines
+	kindMoves := domainrules.Moves([][2]string{{"internal/iphonectl/b.go", "internal/iphonectl/part/b.go"}})
+	kindBase := baseOf(t, merged(legacy, map[string]string{"internal/iphonectl/k.go": kind,
+		"internal/iphonectl/b.go": "package iphonectl\n\ntype kind struct{ N int }\n"}), undeclared, edges, kindLines, kindMoves...)
+	v = judge(t, merged(legacy, part(map[string]string{"internal/iphonectl/part/b.go": "package part\n\n// Kind was kind.\n" +
+		"type Kind struct{ N, M int }\n"}), map[string]string{"internal/iphonectl/k.go": kind}), undeclared, edges,
+		"internal/iphonectl app-named-primitive 1\ninternal/iphonectl/part app-exported-record 1\n"+coreLines, kindBase)
+	if len(v.Failures) != 0 {
+		t.Errorf("a record named like a named primitive the root keeps: %q", v.Failures)
+	}
+
+	// The carry is the moves' net rise: a record they unexported (A moved as a, or renamed aRow with its fields) takes
+	// one off, so it makes no room for a new record, and name_freezes.py moves writes no room for one either, on a
+	// second run too.
+	partD := map[string]string{"internal/iphonectl/part/d.go": "package part\n" + newD}
+	const unexportedLines = "internal/iphonectl/part app-exported-record 4\n" + coreLines
+	for _, unexported := range []string{"a", "aRow"} {
+		movedAUnexported := "package part\n\ntype " + unexported + " struct{ Name string }\n\ntype w struct{ n int }\n"
+		files := tree(movedAUnexported, exportedB, nil)
+		if got := carry(files, base(moves...), baseline); got != unexportedLines {
+			t.Errorf("A as %s: the lines carried: %q", unexported, got)
+		}
+		v := judge(t, files, undeclared, edges, unexportedLines, base(moves...))
+		if len(v.Failures) != 0 || !noticed(v, "fields: B, Cee, E; less the 1 records they unexported, moved the other way: "+
+			"A; so their count and lines may rise by 2 (") {
+			t.Errorf("A as %s: %q, %q", unexported, v.Failures, v.Notices)
+		}
+		withD := tree(movedAUnexported, exportedB, partD)
+		v = judge(t, withD, undeclared, edges, unexportedLines, base(moves...))
+		if !failing(v, "internal/iphonectl/part adds an exported-field record (count 5 > 4)",
+			"(count 5 > 4 together: 2 at the merge base and 2 the moves carried, 3 records they exported, less 1 they "+
+				"unexported). ",
+			"5 now together, above their 2 at the merge base and the 2 the moves carried, 3 records "+
+				"they exported (B, Cee, E), less 1 they unexported (A):") ||
+			!strings.Contains(v.Failures[0], "New since the merge base, and no move exported them: D. If its") ||
+			!strings.Contains(v.Failures[1], "New since the merge base, and no move exported them: D.") {
+			t.Errorf("A as %s, and a new record: %q", unexported, v.Failures)
+		}
+		for _, lines := range []string{baseline, unexportedLines} {
+			if got := carry(withD, base(moves...), lines); got != lines {
+				t.Errorf("A as %s, and a new record: the lines carried over %q: %q", unexported, lines, got)
+			}
+		}
+	}
+	// It never falls below zero: moves that unexport more than they export (A and R, against helper) are held as before,
+	// so a new record takes the room what they unexported made, as a removal's.
+	lessFiles := merged(legacy, part(map[string]string{
+		"internal/iphonectl/part/a.go": "package part\n\ntype a struct{ Name string }\n\n// Helper was helper.\ntype Helper struct{ Name string }\n",
+		"internal/iphonectl/part/b.go": "package part\n\ntype r struct{ Code string }\n\ntype b struct{ Name string }\n\n" +
+			"type c struct{ code string }\n\n// E has no exported field.\ntype E struct{ e int }\n" + newD,
+	}))
+	const lessLines = "internal/iphonectl/part app-exported-record 2\n" + coreLines
+	if got := carry(lessFiles, base(moves...), baseline); got != lessLines {
+		t.Errorf("moves that unexport more than they export: the lines carried: %q", got)
+	}
+	if v := judge(t, lessFiles, undeclared, edges, lessLines, base(moves...)); len(v.Failures) != 0 ||
+		!noticed(v, "fields: Helper; less the 2 records they unexported, moved the other way: A, R; so their count and "+
+			"lines may rise by 0 (") {
+		t.Errorf("moves that unexport more than they export: %q, %q", v.Failures, v.Notices)
+	}
+	// A removal still makes room: A goes, and the a the root had beside it moves as it was, so A was not unexported.
+	withA := merged(old, map[string]string{"internal/iphonectl/a.go": old["internal/iphonectl/a.go"] + "\ntype a struct{ n int }\n"})
+	if v := judge(t, tree("package part\n\ntype a struct{ n int }\n", exportedB, partD), undeclared, edges, carriedLines,
+		baseOf(t, withA, undeclared, edges, baseline, moves...)); len(v.Failures) != 0 || !noticed(v, "fields: B, Cee, E; so") {
+		t.Errorf("a removal beside a move: %q, %q", v.Failures, v.Notices)
+	}
+
+	// An allowance and the carry do not both pay for one type: the merge base allows B (#999), which the move exports.
+	// name_freezes.py moves takes the allowance into the count; lines that keep it beside the carried count, and a new
+	// record, fail.
+	const allowB = "internal/iphonectl app-exported-record B #999\n"
+	allowBase := baseOf(t, old, undeclared, edges, "internal/iphonectl app-exported-record 2\n"+allowB+coreLines, moves...)
+	if got := carry(moved, allowBase, "internal/iphonectl app-exported-record 2\n"+allowB+coreLines); got != carriedLines {
+		t.Errorf("an allowance for a type the move exports: the lines carried: %q", got)
+	}
+	if v := judge(t, moved, undeclared, edges, carriedLines, allowBase); len(v.Failures) != 0 {
+		t.Errorf("an allowance for a type the move exports, its lines carried: %q", v.Failures)
+	}
+	movedD := tree(movedA, exportedB, partD)
+	v = judge(t, movedD, undeclared, edges, carriedLines, allowBase)
+	if !failing(v, "(count 6 > 5)", "(count 6 > 5 together: 2 at the merge base and 3 records the moves exported)", "6 now together") {
+		t.Errorf("an allowance for a type the move exports, and a new record: %q", v.Failures)
+	}
+	keptAllowance := "internal/iphonectl/part app-exported-record 5\ninternal/iphonectl/part app-exported-record B #999\n" + coreLines
+	v = judge(t, movedD, undeclared, edges, keptAllowance, allowBase)
+	if !failing(v, "gives room for 6, more than the 3 the merge base's baseline gives and the 2 the moves carried, 3 records "+
+		"they exported, 1 of them allowed already:", "(count 6 > 5 together: 3 at the merge base and 2 the moves carried, 3 "+
+		"records they exported, 1 of them allowed already)", "6 now together") {
+		t.Errorf("an allowance kept beside the carried count, and a new record: %q", v.Failures)
 	}
 }
 

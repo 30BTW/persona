@@ -5,7 +5,9 @@
 # package without a line included, and when a line is raised or added: a count's lines give no more room than the
 # merge base's) and prints a notice when one falls; lower the lines with
 # python3 scripts/ci/lower_baselines.py --only domain-rules. Code that moves takes its lines along:
-# python3 scripts/test/name_freezes.py moves.
+# python3 scripts/test/name_freezes.py moves. A record a move exports (a struct type with an unexported name or no
+# exported field that moved into another of the packages files moved between) is carried with it, less the records the
+# move unexported; a new record is not.
 #
 # "<key> <rule> <Type> #PR ..." is an allowance, made the day the rules landed, for a type an open PR was adding to an
 # app-exported-record or app-named-primitive count. It adds one to that count's limit only while the type is in the

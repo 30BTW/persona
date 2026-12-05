@@ -442,6 +442,17 @@ class MovesTests(unittest.TestCase):
         self.assertTrue(err.rstrip().endswith("moves: VERDICT ok: 2 list line(s) changed, and TestDomainLayers passes "
                                               "against origin/main"), err)
 
+    def test_the_records_a_move_exported_are_shown(self):
+        notice = ("    domain_test.go:74: notice: internal/a, internal/a/b app-exported-record: 2 records the moves exported "
+                  "are carried: each moved from ...: Bar, Foo; less the 1 records they unexported, moved the other way: "
+                  "Baz; so their count and lines may rise by 1 (...)\n")
+        code, err, _ = self.carry(0, "    domain_test.go:74: notice: internal/a is gone: delete line 3\n" + notice)
+        self.assertEqual(code, 0, err)
+        self.assertIn("carried: internal/a, internal/a/b app-exported-record: 2 records the moves exported are carried: "
+                      "each moved from ...: Bar, Foo; less the 1 records they unexported, moved the other way: Baz; so "
+                      "their count and lines may rise by 1 (...)\n", err)
+        self.assertNotIn("is gone", err)
+
     def test_a_rise_no_move_carries_fails(self):
         code, err, _ = self.carry(1, "    domain_test.go:80: internal/x app-exported-record: 3 now together\n")
         self.assertEqual(code, 1)

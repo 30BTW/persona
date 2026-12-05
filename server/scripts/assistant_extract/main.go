@@ -11,9 +11,9 @@
 //
 //	  - report prints what the set takes from outside it (Service methods and fields, root-package objects, root types it
 //	    reaches through values) and what the rest of the package takes from the set (the export surface), how many
-//	    records the domain rules' app-exported-record count finds in the new package (carried from the root, or new
-//	    because the move exports the type or a field: archguard's TestDomainLayers holds the two packages to the root's
-//	    count at the merge base), with a TODO list of what the tool leaves to a person.
+//	    records the domain rules' app-exported-record count finds in the new package (counted in the root already, or
+//	    exported by the move: archguard's TestDomainLayers carries both, net of what the move unexports, but not a
+//	    record written new in the new package), with a TODO list of what the tool leaves to a person.
 //	  - host prints a Host interface, a Component skeleton holding the set's state fields, and the root adapter that
 //	    implements Host by forwarding to *Service.
 //	  - rewrite moves the set's files into the new directory (git mv when the tree is a git checkout), with the files

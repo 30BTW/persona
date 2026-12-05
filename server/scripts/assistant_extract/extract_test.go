@@ -93,8 +93,8 @@ func TestReportNamesWhatTheSetNeedsAndGives(t *testing.T) {
 		"embedded, moves with kb_seed.go: kb_seed.txt\nembedded, moves with kb_seed.go: kbshelf\n",
 		// the domain rules' app-exported-record: Card was counted in the root already; the move exports Entry,
 		// Record and Meta, and with -export-members Meta's field
-		"## Domain count: app-exported-record (4 in knowledge, 3 of them new)\n\ncarried from the root (1): Card\n" +
-			"new, the move exports the type or a field (3): Entry, Meta, Record\n",
+		"## Domain count: app-exported-record (4 in knowledge, 3 of them exported by the move)\n\ncarried from the root (1): Card\n" +
+			"exported by the move, the type or a field (3): Entry, Meta, Record\n",
 		"## TODO (0)",
 	} {
 		if !strings.Contains(report, want) {

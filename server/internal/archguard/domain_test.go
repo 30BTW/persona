@@ -30,9 +30,9 @@ const domainBaselineMoves = "DOMAIN_LAYERS_MOVES"
 // checked, the declared domain packages follow their layer's rules and carry the rules_test.go hook, and the code
 // that predates the rules stays within testdata/domain_layers' shrink-only counts and frozen imports. With a base
 // (CI_BASE_SHA, which check-fast's diff mode sets to its merge base), a count may not rise above its count at the
-// merge base either, code that moved carries its counts, and the lists take no line the merge base's lack that no
-// move carried. It prints the packages it checked per layer and the files it parsed in full, which is its budget,
-// and fails when it inspected nothing.
+// merge base either, code that moved carries its counts (the records a move exported, less those it unexported,
+// included), and the lists take no line the merge base's lack that no move carried. It prints the packages it checked
+// per layer and the files it parsed in full, which is its budget, and fails when it inspected nothing.
 func TestDomainLayers(t *testing.T) {
 	listDir, err := filepath.Abs("testdata")
 	if err != nil {
@@ -53,21 +53,23 @@ func TestDomainLayers(t *testing.T) {
 	}
 	mergeBase := domainMergeBase(t)
 	var moves []domainrules.Move
+	var base *domainrules.Base
 	if mergeBase != "" {
 		moves = domainMoves(t, mergeBase)
+		base = domainBase(t, lists, mergeBase, moves)
 	}
 	if os.Getenv(domainBaselineMoves) != "" {
 		if mergeBase == "" {
 			t.Fatalf("%s carries the lists along the moves since a merge base: set CI_BASE_SHA too", domainBaselineMoves)
 		}
-		lists = carryDomainLists(t, lists, findings, counts, pkgs, moves)
+		carry := base
+		if carry == nil { // a merge base without the lists: the moves alone, and nothing they exported
+			carry = &domainrules.Base{Moves: moves}
+		}
+		lists = carryDomainLists(t, lists, findings, counts, pkgs, carry)
 	}
 	if os.Getenv(domainBaselineUpdate) != "" {
 		lists = lowerDomainBaseline(t, lists, domainrules.Measured(findings, counts))
-	}
-	var base *domainrules.Base
-	if mergeBase != "" {
-		base = domainBase(t, lists, mergeBase, moves)
 	}
 	v := domainrules.Judge(findings, counts, pkgs, lists, base, "")
 	for _, n := range v.Notices {
@@ -122,10 +124,10 @@ func lowerDomainBaseline(t *testing.T, lists domainrules.Lists, m domainrules.Me
 	return lists
 }
 
-// carryDomainLists writes the lists with the lines of the packages moves moved carried along (domainrules.Carried),
-// and returns the lists as they read then.
+// carryDomainLists writes the lists with the lines of the packages base's moves moved carried along
+// (domainrules.Carried), and returns the lists as they read then.
 func carryDomainLists(t *testing.T, lists domainrules.Lists, findings []domainrules.Finding, counts []domainrules.Count,
-	pkgs []*domainrules.Pkg, moves []domainrules.Move) domainrules.Lists {
+	pkgs []*domainrules.Pkg, base *domainrules.Base) domainrules.Lists {
 	t.Helper()
 	var old [3]string
 	for i, path := range domainListPaths {
@@ -135,8 +137,11 @@ func carryDomainLists(t *testing.T, lists domainrules.Lists, findings []domainru
 		}
 		old[i] = string(b)
 	}
-	got := domainrules.Carried(domainrules.ListTexts{Undeclared: old[0], Edges: old[1], Baseline: old[2]}, lists,
-		findings, counts, pkgs, moves)
+	got, err := domainrules.Carried(domainrules.ListTexts{Undeclared: old[0], Edges: old[1], Baseline: old[2]}, lists,
+		findings, counts, pkgs, base)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, text := range []string{got.Undeclared, got.Edges, got.Baseline} {
 		if text == old[i] {
 			continue
@@ -144,7 +149,7 @@ func carryDomainLists(t *testing.T, lists domainrules.Lists, findings []domainru
 		if err := os.WriteFile(domainListPaths[i], []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("carried %s along %d moved files", domainListPaths[i], len(moves))
+		t.Logf("carried %s along %d moved files", domainListPaths[i], len(base.Moves))
 	}
 	listDir, err := filepath.Abs("testdata")
 	if err != nil {
@@ -205,8 +210,8 @@ func domainMoves(t *testing.T, mergeBase string) []domainrules.Move {
 
 // domainBase is what TestDomainLayers holds the tree to at mergeBase besides the lists: its counts, read from the tree
 // as it is with every .go file under server/ the change touched since then (committed or not, untracked included) put
-// back as it was there; its lists; and the moves. It is nil when the merge base has no lists yet: the change that adds
-// them is held to its own.
+// back as it was there; its lists; the moves; and the struct types the moved files declared there. It is nil when the
+// merge base has no lists yet: the change that adds them is held to its own.
 func domainBase(t *testing.T, lists domainrules.Lists, mergeBase string, moves []domainrules.Move) *domainrules.Base {
 	t.Helper()
 	var texts [3]string
@@ -247,10 +252,15 @@ func domainBase(t *testing.T, lists domainrules.Lists, mergeBase string, moves [
 		t.Fatal(err)
 	}
 	findings, counts, _ := domainRun(t, pkgs, lists)
+	structs, err := domainrules.MovedStructs(pkgs, moves)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &domainrules.Base{
 		Measure: domainrules.Measured(findings, counts),
 		Lists:   domainrules.ParseLists("", texts[0], texts[1], texts[2]),
 		Moves:   moves,
+		Structs: structs,
 	}
 }
 
