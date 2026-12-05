@@ -114,7 +114,7 @@ func (h *Hub) busProofKey(manager string) string {
 // lost, the case the hub answers 503 before authorization without counting the request. Only its shape is read:
 // without that connection there is no key to check it with.
 func (h *Hub) proofOfAManagerAway(ctx context.Context, proof string) bool {
-	return h.proofNamesAnAwayManager(ctx, proof, true)
+	return h.proofNamesAnAwayManagerWithin(ctx, proof, true)
 }
 
 // proofNamesAnAwayManager is the same roster distinction without the recent-loss window. After a counted auth
