@@ -17,6 +17,8 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,6 +28,13 @@ import (
 
 // extensionSkillMost is the most a plugin's skills may weigh, all files together.
 const extensionSkillMost = 8 << 20
+
+// promptSectionsTotalMost is the total rendered weight of every enabled extension's prompt sections in one
+// extensionInstructions render (each wrapper block as RenderExtensionSection writes it): the main assistant
+// directory's instructions keep their size budget. A section whose block would cross the total is skipped and the
+// later smaller sections are still tried (docs/extensions/extensions.md "Assistant prompt sections
+// (`prompt_sections`, #13401)").
+const promptSectionsTotalMost = 24 << 10
 
 // ExtensionSkill is one plugin skill as assistant.prepare carries it: Files only when the machine needs them.
 // Programs name the programs a skill with programs carries for the machine's platform (assistantskills.PluginSkill).
@@ -176,17 +185,26 @@ func (ps *extensions) extensionSkillsFor(machine, platform string) []ExtensionSk
 }
 
 // extensionInstructions are the plugins' parts of the assistant's CLAUDE.md, each under its plugin's name: those of
-// their packages, then those of their data directories as adopted now (dataInstructions; base is the digest of the
-// hub's own part, "" when the caller renders none).
+// their packages (including the rendered prompt_sections wrappers), then those of their data directories as adopted
+// now (dataInstructions; base is the digest of the hub's own part, "" when the caller renders none). Only the main
+// assistant directory calls this; the health and space tracks replace the whole markdown with their own baseline in
+// assistant.prepareSpaceIf, so the sections never reach them.
 func (ps *extensions) extensionInstructions(ctx context.Context, base string) string {
 	if ps == nil {
 		return ""
 	}
 	data := ps.dataInstructions(ctx, base)
+	lang := i18n.Default
+	if ps.h != nil {
+		lang = ps.h.userLang()
+	}
 	var b strings.Builder
+	// sectionBytes counts the rendered section blocks already written across every extension, so the 24 KB budget is
+	// global to one render and a skipped block leaves room for the smaller sections that follow.
+	sectionBytes := 0
 	for _, p := range ps.reg.List() {
 		// An extension that declares memory_sources gives its memory through the hub's filter, not here
-		// (memory_sources.go).
+		// (memory_sources.go); its prompt sections are text outlets around that same filter.
 		if !p.Record.Enabled || p.Problem != "" || extension.DeclaresMemorySources(p) {
 			continue
 		}
@@ -202,9 +220,90 @@ func (ps *extensions) extensionInstructions(ctx context.Context, base string) st
 			b.WriteString(strings.TrimSpace(string(text)))
 			b.WriteString("\n")
 		}
+		ps.writePromptSections(&b, p, lang, &sectionBytes)
 		b.WriteString(data[p.Record.ID])
 	}
 	return b.String()
+}
+
+// writePromptSections appends one extension's switched-on prompt_sections, in manifest order, right after its package
+// instructions and before its adopted data instructions. Each section is wrapped with prompts.RenderExtensionSection
+// in the owner's language (the section file is chosen by the owner's language, then en, then zh-Hans). A section is
+// skipped and the case logged once under "sections/<extension>/<section>" when one of its tools is not in the
+// effective manifest's mcp_tools (its contribution or tool is switched off), its file cannot be read or cleaned, it
+// is empty or over the per-file bound, or its block would cross promptSectionsTotalMost. A skipped oversized block
+// does not consume the shared total and later sections are still tried.
+func (ps *extensions) writePromptSections(b *strings.Builder, p *extension.Extension, lang i18n.Lang, total *int) {
+	if p.Dir == "" || p.Manifest == nil {
+		return
+	}
+	tools := p.Manifest.MCPTools()
+	for _, s := range p.Manifest.PromptSections() {
+		key := "sections/" + p.Record.ID + "/" + string(s.ID)
+		missingTool := ""
+		for _, t := range s.Tools {
+			if !slices.ContainsFunc(tools, func(item extension.MCPToolItem) bool { return item.ID == t }) {
+				missingTool = string(t)
+				break
+			}
+		}
+		if missingTool != "" {
+			ps.dataLog(key, fmt.Sprintf("plugin %s: prompt section %s not rendered: its tool %s is switched off or not declared",
+				p.Record.ID, s.ID, missingTool))
+			continue
+		}
+		file := s.Files[string(lang)]
+		if file == "" {
+			file = s.Files[string(i18n.En)]
+		}
+		if file == "" {
+			file = s.Files[string(i18n.ZhHans)]
+		}
+		if file == "" {
+			ps.dataLog(key, fmt.Sprintf("plugin %s: prompt section %s not rendered: no file for %s, en or zh-Hans",
+				p.Record.ID, s.ID, lang))
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(p.Dir, filepath.FromSlash(file)))
+		if err != nil {
+			ps.dataLog(key, fmt.Sprintf("plugin %s: prompt section %s not rendered: %v", p.Record.ID, s.ID, err))
+			continue
+		}
+		body, err := cleanDataText(raw)
+		if err != nil || body == "" || len(body) > extension.PromptSectionMost {
+			ps.dataLog(key, fmt.Sprintf("plugin %s: prompt section %s not rendered: the file is empty, not UTF-8 or over %d bytes",
+				p.Record.ID, s.ID, extension.PromptSectionMost))
+			continue
+		}
+		// The extension name is owner-installed text too: clean it with the same rules as the body (no comment
+		// opener, control or bidi marks), then collapse whitespace; a name that cleans to nothing attributes the
+		// section by its id (the wrapper comment already carries it).
+		nameText := p.L10n.Name(lang, p.Manifest.Name)
+		if cleaned, err := cleanDataText([]byte(nameText)); err == nil {
+			nameText = cleaned
+		}
+		name := strings.Join(strings.Fields(nameText), " ")
+		if name == "" {
+			name = p.Record.ID
+		}
+		block := prompts.RenderExtensionSection(prompts.ExtensionSection{
+			Lang:      string(lang),
+			Extension: p.Record.ID,
+			Section:   string(s.ID),
+			Name:      name,
+			Body:      body,
+		})
+		if *total+len(block) > promptSectionsTotalMost {
+			ps.dataLog(key, fmt.Sprintf("plugin %s: prompt section %s not rendered: its %d-byte block would cross the %d-byte total budget (%d already used)",
+				p.Record.ID, s.ID, len(block), promptSectionsTotalMost, *total))
+			continue
+		}
+		b.WriteString("\n\n")
+		b.WriteString(block)
+		b.WriteString("\n")
+		*total += len(block)
+		ps.dataLogged.Delete(key) // rendered now; a later skip is logged again
+	}
 }
 
 // assistantGates are the command gates of the plugins' assistant contributions (their gate files), each with the
