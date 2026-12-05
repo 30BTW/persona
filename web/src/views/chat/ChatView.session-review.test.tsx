@@ -91,19 +91,33 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// ChatView mounts its header, its lazy pages and the review check over several turns of the event loop, more of them
+// on a loaded machine: each step waits for what it needs instead of a fixed number of turns (#23322).
+const WAIT = { timeout: 15_000 };
+const moreButton = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-chatview.more_actions")}"]`);
+
 async function open(session = row(), features: string[] = [FEATURE]) {
   act(() => applyCompleteSessions([session], [], { features }));
   act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
-  for (let i = 0; i < 6; i++) await settle();
+  await vi.waitFor(() => expect(moreButton()).not.toBeNull(), WAIT);
+  for (let i = 0; i < 3; i++) await settle();
 }
 
 async function openMenu() {
-  const more = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-chatview.more_actions")}"]`);
-  expect(more).not.toBeNull();
-  act(() => more!.click());
+  act(() => moreButton()!.click());
   await loadPages();
   await settle();
-  openAgentMore();
+  await vi.waitFor(() => openAgentMore(), WAIT);
+}
+
+/** The menu entry once its review check has answered (it says "checking" until then). */
+async function settledReviewItem(): Promise<HTMLButtonElement> {
+  await vi.waitFor(() => {
+    const item = reviewItem();
+    expect(item).toBeDefined();
+    expect(item!.textContent).not.toContain(reviewText("checking"));
+  }, WAIT);
+  return reviewItem()!;
 }
 
 function reviewItem(): HTMLButtonElement | undefined {
@@ -112,7 +126,7 @@ function reviewItem(): HTMLButtonElement | undefined {
     .find((item) => item.textContent?.includes(label));
 }
 
-describe("the explicit session-review menu entry", () => {
+describe("the explicit session-review menu entry", { timeout: 30_000 }, () => {
   it("leaves the existing menu alone and does not query or start a review without the hub capability", async () => {
     await open(row(), []);
     await openMenu();
@@ -125,9 +139,8 @@ describe("the explicit session-review menu entry", () => {
     await open();
     expect(startCalls()).toHaveLength(0);
     await openMenu();
-    const item = reviewItem();
-    expect(item).toBeDefined();
-    expect(item!.disabled).toBe(false);
+    const item = await settledReviewItem();
+    expect(item.disabled).toBe(false);
     expect(startCalls()).toHaveLength(0);
   });
 
@@ -141,7 +154,7 @@ describe("the explicit session-review menu entry", () => {
     await openMenu();
     expect(reviewItem()?.disabled).toBe(true);
     await act(async () => finishCheck(json(available)));
-    expect(reviewItem()?.disabled).toBe(false);
+    await vi.waitFor(() => expect(reviewItem()?.disabled).toBe(false), WAIT);
   });
 
   it.each([
@@ -167,11 +180,10 @@ describe("the explicit session-review menu entry", () => {
     reviewStatus = status;
     await open(session);
     await openMenu();
-    const item = reviewItem();
-    expect(item).toBeDefined();
-    expect(item!.disabled).toBe(true);
-    expect(item!.textContent).toContain(reviewText(reason));
-    act(() => item!.click());
+    await vi.waitFor(() => expect(reviewItem()?.textContent).toContain(reviewText(reason)), WAIT);
+    const item = reviewItem()!;
+    expect(item.disabled).toBe(true);
+    act(() => item.click());
     await settle();
     expect(startCalls()).toHaveLength(0);
   });
@@ -180,12 +192,10 @@ describe("the explicit session-review menu entry", () => {
     await open();
     await openMenu();
     expect(startCalls()).toHaveLength(0);
-    const item = reviewItem();
-    expect(item).toBeDefined();
-    await act(async () => item!.click());
-    await settle();
+    const item = await settledReviewItem();
+    await act(async () => item.click());
+    await vi.waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalledWith(reviewText("requested"), "ok"), WAIT);
     expect(startCalls()).toHaveLength(1);
-    expect(vi.mocked(toast)).toHaveBeenCalledWith(reviewText("requested"), "ok");
   });
 
   it("shows the hub's localized refusal instead of replacing it with a generic error", async () => {
@@ -194,12 +204,10 @@ describe("the explicit session-review menu entry", () => {
     postBody = { code: "read_only_unsupported", error: refusal };
     await open();
     await openMenu();
-    const item = reviewItem();
-    expect(item).toBeDefined();
-    await act(async () => item!.click());
-    await settle();
+    const item = await settledReviewItem();
+    await act(async () => item.click());
+    await vi.waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalledWith(reviewText("failed").replace("{error}", refusal), "error"), WAIT);
     expect(startCalls()).toHaveLength(1);
-    expect(vi.mocked(toast)).toHaveBeenCalledWith(reviewText("failed").replace("{error}", refusal), "error");
     expect(vi.mocked(toast)).not.toHaveBeenCalledWith(t("chat-chatview.review_requested"), "ok");
   });
 });
