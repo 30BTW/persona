@@ -30,6 +30,7 @@ import { Icon } from "../../../ui/icons";
 import { Markdown, MarkdownFileLinks } from "../../../ui/Markdown";
 import { scrollBehavior } from "../../../ui/stream/motion";
 import { ImageViewer, type ViewerImage } from "../../chat/ImageViewer";
+import { useImagePinch, viewTransform } from "./image-pinch";
 import { PanelHeader } from "../../../ui/PanelHeader";
 import { TOKEN_CLASS } from "./file-data";
 import { GutterNumber, LineBox, useLinePick, type LinePick } from "./LineComment";
@@ -717,6 +718,10 @@ export function ImageView({ file, src: original, fallback }: { file: FileContent
   const [stage, setStage] = useState<"original" | "fallback" | "failed">("original");
   const src = stage === "fallback" && fallback ? fallback : original;
   const failed = () => setStage((s) => (s === "original" && fallback ? "fallback" : "failed"));
+  const canvas = useRef<HTMLDivElement>(null);
+  const picture = useRef<HTMLImageElement>(null);
+  // a trackpad pinch zooms the picture here, not the page (#23169)
+  const pinch = useImagePinch(canvas, picture, src);
   if (stage === "failed")
     return <Empty icon="image" title={t("session-files-fileview.image_failed")} detail={t("session-files-fileview.image_failed_detail", { type: file.mime || t("session-files-fileview.image"), size: bytes(file.size) })} />;
   // A tiny image (an icon) is drawn bigger, pixel for pixel, so it can be seen.
@@ -739,17 +744,28 @@ export function ImageView({ file, src: original, fallback }: { file: FileContent
         {scale > 1 && <span className="ml-auto">{t("session-files-fileview.zoomed", { scale })}</span>}
       </div>
       <div
-        className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6"
+        ref={canvas}
+        data-image-zoomed={pinch.zoomed || undefined}
+        className={cx("flex min-h-0 flex-1 items-center justify-center p-6", pinch.zoomed ? "touch-none overflow-hidden" : "overflow-auto")}
         style={{ backgroundImage: "conic-gradient(var(--field) 25%, var(--inset) 0 50%, var(--field) 0 75%, var(--inset) 0)", backgroundSize: "20px 20px" }}
+        {...pinch.handlers}
       >
-        <button type="button" onClick={() => setBig(true)} aria-label={t("session-files-fileview.view_large")} className="max-h-full max-w-full cursor-zoom-in">
+        <button
+          type="button"
+          // zoomed, a click ends a drag; at fit it opens the full-screen viewer as before
+          onClick={() => !pinch.zoomed && setBig(true)}
+          aria-label={t("session-files-fileview.view_large")}
+          className={cx("max-h-full max-w-full", pinch.zoomed ? (pinch.dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-zoom-in")}
+        >
           <img
+            ref={picture}
             src={src}
             alt={file.name}
+            draggable={false}
             onLoad={(e) => setDims([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])}
             onError={failed}
-            className="block max-h-full max-w-full shadow-hairline"
-            style={dims && scale > 1 ? { width: dims[0] * scale, imageRendering: "pixelated" } : undefined}
+            className="block max-h-full max-w-full origin-top-left shadow-hairline"
+            style={{ ...(dims && scale > 1 ? { width: dims[0] * scale, imageRendering: "pixelated" as const } : {}), transform: viewTransform(pinch.view) }}
           />
         </button>
       </div>
