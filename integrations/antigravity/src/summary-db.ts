@@ -14,6 +14,13 @@ const BASE_COLS = [
 
 const OPT_COLS = ["parent_conversation_id", "nesting_depth", "agent_name"] as const;
 
+// agy's summary of a conversation (the raw_summary column, a CascadeTrajectorySummary) records how agy ran it in
+// trajectory_metadata (field 17) .interaction_mode (field 25): 1 INTERACTIVE for the terminal UI and `agy acp`,
+// 2 NON_INTERACTIVE for print mode (`agy -p`).
+const TRAJECTORY_METADATA = 17;
+const INTERACTION_MODE = 25;
+const NON_INTERACTIVE = 2;
+
 export interface TranscriptHeadStep {
   type?: unknown;
   source?: unknown;
@@ -46,6 +53,7 @@ export interface SummaryStoreStats {
   cacheHits: number;
   reopens: number;
   probes: number;
+  modeReads: number;
 }
 
 export interface SummaryStateStore {
@@ -54,6 +62,7 @@ export interface SummaryStateStore {
   cachedStates(): Map<string, SummaryStateRow> | undefined;
   get(rawId: string): SummaryStateRow | undefined;
   point(rawId: string): SummaryStateRow | undefined;
+  printMode(rawId: string, modified: unknown): boolean;
   probe(): void;
   invalidate(): void;
   close(): void;
@@ -77,6 +86,58 @@ export function isAgentIntroducedHead(steps: readonly unknown[] | null | undefin
     );
   }
   return false;
+}
+
+function varint(buf: Uint8Array, at: number): [value: number, next: number] | undefined {
+  let value = 0;
+  for (let shift = 0, i = at; i < buf.length && shift < 64; shift += 7, i++) {
+    const byte = buf[i] ?? 0;
+    value += (byte & 0x7f) * 2 ** shift;
+    if (byte < 0x80) return [value, i + 1];
+  }
+  return undefined;
+}
+
+// protoField is the last value of a top-level field of the protobuf message buf: a number for a varint field, the
+// bytes of a length-delimited one. It is undefined when the field is absent or buf is not a well-formed message.
+function protoField(buf: Uint8Array, field: number): number | Uint8Array | undefined {
+  let found: number | Uint8Array | undefined;
+  let i = 0;
+  while (i < buf.length) {
+    const key = varint(buf, i);
+    if (!key) return undefined;
+    const number = Math.floor(key[0] / 8);
+    const wire = key[0] % 8;
+    i = key[1];
+    if (wire === 0) {
+      const value = varint(buf, i);
+      if (!value) return undefined;
+      if (number === field) found = value[0];
+      i = value[1];
+    } else if (wire === 2) {
+      const length = varint(buf, i);
+      if (!length || length[1] + length[0] > buf.length) return undefined;
+      if (number === field) found = buf.subarray(length[1], length[1] + length[0]);
+      i = length[1] + length[0];
+    } else if (wire === 1) {
+      i += 8;
+    } else if (wire === 5) {
+      i += 4;
+    } else {
+      return undefined;
+    }
+  }
+  return i === buf.length ? found : undefined;
+}
+
+// interactionModeOf is the interaction mode agy recorded in a conversation's raw_summary, or undefined when there is
+// none (an older agy, a summary written before the conversation's metadata, a value that does not parse).
+export function interactionModeOf(rawSummary: unknown): number | undefined {
+  if (!(rawSummary instanceof Uint8Array)) return undefined;
+  const metadata = protoField(rawSummary, TRAJECTORY_METADATA);
+  if (!(metadata instanceof Uint8Array)) return undefined;
+  const mode = protoField(metadata, INTERACTION_MODE);
+  return typeof mode === "number" ? mode : undefined;
 }
 
 export function summaryFileSignature(target: string): string {
@@ -116,14 +177,19 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     cacheHits: 0,
     reopens: 0,
     probes: 0,
+    modeReads: 0,
   };
   let db: DatabaseSync | undefined;
   let identity: string | undefined;
   let allStmt: StatementSync | undefined;
   let oneStmt: StatementSync | undefined;
   let probeStmt: StatementSync | undefined;
+  let modeStmt: StatementSync | undefined;
   let snapshot: Map<string, SummaryStateRow> | undefined;
   let snapshotStamp: string | undefined;
+  // A conversation's interaction mode by its last_modified_time: the list asks for every conversation on each pass,
+  // and the summary blob is read again only for one agy has updated since.
+  const modes = new Map<string, { modified: string; mode: number | undefined }>();
 
   function fileIdentity(): { id: string; exists: boolean } {
     try {
@@ -147,6 +213,7 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     allStmt = undefined;
     oneStmt = undefined;
     probeStmt = undefined;
+    modeStmt = undefined;
     identity = undefined;
   }
 
@@ -171,11 +238,15 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
       const nextAll = opened.prepare(allSql);
       const nextOne = opened.prepare(`${allSql} WHERE conversation_id = ?`);
       const nextProbe = opened.prepare("SELECT 1 FROM conversation_summaries LIMIT 1");
+      const nextMode = have.has("raw_summary")
+        ? opened.prepare("SELECT raw_summary FROM conversation_summaries WHERE conversation_id = ?")
+        : undefined;
       db = opened;
       identity = id;
       allStmt = nextAll;
       oneStmt = nextOne;
       probeStmt = nextProbe;
+      modeStmt = nextMode;
       stats.opens++;
       return db;
     } catch (error) {
@@ -203,6 +274,7 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
       }
       const rows = allStmt.all() as unknown as RawSummaryRow[];
       const map = new Map(rows.map((row) => [row.conversation_id, shapedRow(row)]));
+      for (const rawId of modes.keys()) if (!map.has(rawId)) modes.delete(rawId);
       stats.fullScans++;
       snapshot = map;
       snapshotStamp = stamp;
@@ -257,6 +329,29 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     return fresh ? fresh.get(rawId) : point(rawId);
   }
 
+  // printMode says agy ran the conversation in print mode (`agy -p`); modified is its summary row's
+  // last_modified_time, absent when it has no row. It is false whenever that is not known, including a database
+  // without raw_summary and a failed read: a conversation is never left out of the list on a guess.
+  function printMode(rawId: string, modified: unknown): boolean {
+    if (modified === undefined || modified === null) return false;
+    const key = String(modified);
+    let entry = modes.get(rawId);
+    if (!entry || entry.modified !== key) {
+      try {
+        const conn = connection();
+        if (!conn || !modeStmt) return false;
+        const row = modeStmt.get(rawId) as { raw_summary?: unknown } | undefined;
+        stats.modeReads++;
+        entry = { modified: key, mode: interactionModeOf(row?.raw_summary) };
+        modes.set(rawId, entry);
+      } catch {
+        closeConnection();
+        return false;
+      }
+    }
+    return entry.mode === NON_INTERACTIVE;
+  }
+
   function invalidate(): void {
     snapshot = undefined;
     snapshotStamp = undefined;
@@ -265,6 +360,7 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
   function close(): void {
     closeConnection();
     invalidate();
+    modes.clear();
   }
 
   return {
@@ -273,6 +369,7 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     cachedStates,
     get,
     point,
+    printMode,
     probe,
     invalidate,
     close,

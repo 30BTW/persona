@@ -213,7 +213,8 @@ func TestDistBudget(t *testing.T) {
 	// Antigravity zero-blackout queue-to-turn handoff flush and early turn preparation with setup-failure rollback (#22388) add 178 B (408,305 B -> 408,483 B).
 	// Antigravity unchanged-option mid-turn steer guard for interjection preemption (#22475) adds 267 B (408,483 B -> 408,750 B).
 	// Merged Antigravity updates since #22475 plus persisted steered inputs, non-destructive send_now steer, and targeted lookup fixes (#23266) bring the generated runtime packages from 408,750 B to 411,303 B.
-	const budget = 411_303
+	// Leaving Antigravity print-mode (`agy -p`) conversations out of the companion's list, read from agy's interaction mode in the summary database (summary-db.js, runtime.js), adds 453 B (411,303 B -> 411,756 B).
+	const budget = 411_756
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
