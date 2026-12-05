@@ -292,6 +292,10 @@ func (n *Node) purgeOne(id proto.StorageTrashID) proto.StoragePurgeItem {
 		it.Status, it.Error = proto.StoragePurgeUnsupported, "no trash folder"
 		return it
 	}
+	if err := n.verifyTrashDirs(); err != nil {
+		it.Status, it.Error = proto.StoragePurgeFailed, err.Error()
+		return it
+	}
 	if _, ok := n.takeTrash(string(id)); !ok {
 		return it // not put there by this flow (or before the node restarted): the user empties the trash
 	}
