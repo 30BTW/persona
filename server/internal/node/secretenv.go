@@ -746,8 +746,10 @@ func (n *Node) capabilities() []string {
 	if n.announcesRunners() {
 		capabilities = append(capabilities, nodeproto.NodeRunner)
 	}
+	// A node that hands its sessions over at an update's exit says so twice: node_hot_update_v1 for managers that
+	// count runners, session_host_v1 for those that verify node.info.handover (devices/deploy_rpc.go).
 	if n.announcesHotUpdate() {
-		capabilities = append(capabilities, nodeproto.NodeHotUpdate)
+		capabilities = append(capabilities, nodeproto.NodeHotUpdate, nodeproto.SessionHost)
 	}
 	return capabilities
 }

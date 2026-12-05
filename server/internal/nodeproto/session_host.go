@@ -6,7 +6,9 @@ package nodeproto
 // (server/internal/sessionhost) without waiting for idle, reporting handover
 // counts, generation and manifest digests in node.info.handover.
 //
-// It is intentionally kept out of Announced until the node-side handover
-// coordinator lands so nodes built before then do not falsely claim support.
-// Older nodes omit it and keep the legacy deploy path (devices/deploy_legacy.go).
+// It is never in Announced: a node adds it only while it hands its sessions
+// over at an update's exit (node.Node.capabilities, with node_hot_update_v1),
+// since a node announcing it without handing over would have every deployment
+// refused for a missing handover report. Older nodes and nodes without the
+// handover omit it and keep the legacy deploy path (devices/deploy_legacy.go).
 const SessionHost = "session_host_v1"

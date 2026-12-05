@@ -123,8 +123,12 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	}
 	cliWait(t, "first turn answered on A", func() bool { return deltaHellos(a) >= 1 })
 	info := a.n.info(ctx)
-	if !slices.Contains(info.Capabilities, nodeproto.NodeRunner) || !slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) {
+	if !slices.Contains(info.Capabilities, nodeproto.NodeRunner) || !slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) ||
+		!slices.Contains(info.Capabilities, nodeproto.SessionHost) {
 		t.Fatalf("capabilities with the switch on: %v", info.Capabilities)
+	}
+	if info.Handover != nil {
+		t.Fatalf("a handover reported before any: %+v", info.Handover)
 	}
 	if len(info.Runners) != 1 || info.Runners[0].Session != id || info.Runners[0].Protocol != 1 || info.Runners[0].Since.IsZero() {
 		t.Fatalf("runner inventory %+v", info.Runners)
@@ -242,6 +246,12 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	}
 	if binfo.Instance == nil || len(binfo.Runners) != 1 {
 		t.Fatalf("B inventory %+v", binfo.Runners)
+	}
+	// node.info.handover is what the hub verifies for session_host_v1 (devices/deploy_rpc.go): the update it took
+	// over, the generation and the digests of both sides.
+	if h := binfo.Handover; !slices.Contains(binfo.Capabilities, nodeproto.SessionHost) || h == nil || !h.Committed() ||
+		h.Update != "u1" || h.Generation != 1 || h.Before != 1 || h.Reattached != 1 || h.DigestBefore != snap.Digest || h.DigestAfter != h.DigestBefore {
+		t.Fatalf("B's node.info.handover %+v (capabilities %v)", h, binfo.Capabilities)
 	}
 	// A new turn goes through B to the same CLI, numbered after the inputs A wrote.
 	if _, err := q.stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
@@ -712,15 +722,33 @@ func TestRunnerHandoverAcrossRealNodeProcesses(t *testing.T) {
 	}
 }
 
-// When a platform does not support in-place resident handover (Windows: ResidentHandoverSupported == false), runner
-// hosting still hosts headless Claude conversations and announces node_runner_v1, while hot handover stays off:
-// node_hot_update_v1 is not announced, busy runners still block restarts and commits, ArmRunnerHandover is a no-op
-// (so stopAll stops the runner), and startup reclaims orphaned runners and drops leftover handover records.
-func TestRunnerHandoverGatedByResidentHandoverSupported(t *testing.T) {
+// When this process cannot hand sessions over at an update's exit, runner hosting still hosts headless Claude
+// conversations and announces node_runner_v1, while hot handover stays off: neither node_hot_update_v1 nor
+// session_host_v1 is announced and node.info.handover stays empty (so the hub keeps the legacy deployment), busy
+// runners still block restarts and commits, ArmRunnerHandover is a no-op (so stopAll stops the runner), and startup
+// reclaims orphaned runners and drops leftover handover records. Two causes close the gate the same way.
+
+// A platform with neither in-place exec nor a supervisor's Spawn restart.
+func TestRunnerHandoverGatedByPlatformHandover(t *testing.T) {
+	old := handoverPlatformSupported
+	handoverPlatformSupported = false
+	t.Cleanup(func() { handoverPlatformSupported = old })
+	runnerHandoverGatedOff(t)
+}
+
+// A supervisor whose Windows Job Object forbids breakaway: runners would die with the node, so the handover fails
+// closed (osproc.CheckRunnerBreakaway) even where the platform hands over.
+func TestRunnerHandoverFailsClosedWithoutBreakaway(t *testing.T) {
+	oldPlatform, oldBreakaway := handoverPlatformSupported, runnerBreakaway
+	handoverPlatformSupported = true
+	runnerBreakaway = func() error { return errors.New("job object forbids breakaway") }
+	t.Cleanup(func() { handoverPlatformSupported, runnerBreakaway = oldPlatform, oldBreakaway })
+	runnerHandoverGatedOff(t)
+}
+
+func runnerHandoverGatedOff(t *testing.T) {
+	t.Helper()
 	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
-	oldSupported := residentHandoverSupported
-	residentHandoverSupported = false
-	t.Cleanup(func() { residentHandoverSupported = oldSupported })
 	resetRunnerHandover(t)
 
 	dir, err := os.MkdirTemp("", "nho-nohandover-")
@@ -758,14 +786,17 @@ func TestRunnerHandoverGatedByResidentHandoverSupported(t *testing.T) {
 	cliWait(t, "turn answered on non-handover platform", func() bool { return deltaHellos(a) >= 1 })
 
 	if runnerHandoverPossible() {
-		t.Fatal("runnerHandoverPossible must be false when ResidentHandoverSupported is false")
+		t.Fatal("runnerHandoverPossible must be false without an exit handover")
 	}
 	info := a.n.info(ctx)
 	if !slices.Contains(info.Capabilities, nodeproto.NodeRunner) {
-		t.Fatalf("node_runner_v1 missing when ResidentHandoverSupported is false: %v", info.Capabilities)
+		t.Fatalf("node_runner_v1 missing without an exit handover: %v", info.Capabilities)
 	}
-	if slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) {
-		t.Fatalf("node_hot_update_v1 announced when ResidentHandoverSupported is false: %v", info.Capabilities)
+	if slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) || slices.Contains(info.Capabilities, nodeproto.SessionHost) {
+		t.Fatalf("hot handover announced without an exit handover: %v", info.Capabilities)
+	}
+	if info.Handover != nil {
+		t.Fatalf("node.info.handover reported without an exit handover: %+v", info.Handover)
 	}
 	if len(info.Runners) != 1 || info.Runners[0].Session != id {
 		t.Fatalf("runner inventory = %+v, want session %s", info.Runners, id)
@@ -779,18 +810,18 @@ func TestRunnerHandoverGatedByResidentHandoverSupported(t *testing.T) {
 	p.busy = true
 	p.mu.Unlock()
 	if !AssistantsBlockRestart() || !AssistantsBusy() {
-		t.Fatal("busy runner-hosted conversation must block restart when ResidentHandoverSupported is false")
+		t.Fatal("busy runner-hosted conversation must block restart without an exit handover")
 	}
 
 	// ArmRunnerHandover must be a no-op, so exitHot stops the runner instead of handing it off.
 	meta := p.runner.meta
 	ArmRunnerHandover("u1")
 	if armed, _, _ := runnerHandoverArmed(); armed {
-		t.Fatal("ArmRunnerHandover armed handover when ResidentHandoverSupported is false")
+		t.Fatal("ArmRunnerHandover armed handover without an exit handover")
 	}
 	exitHot(t, a, "u1")
 	if p.runner.handedOff.Load() {
-		t.Fatal("runner was handed off when ResidentHandoverSupported is false")
+		t.Fatal("runner was handed off without an exit handover")
 	}
 	waitWithin(t, 15*time.Second, "runner stopped on non-handover exit", func() bool {
 		return !(osproc.ProcIdentity{Start: meta.StartTime}).StillIs(meta.PID)
@@ -836,6 +867,63 @@ func TestRunnerHandoverGatedByResidentHandoverSupported(t *testing.T) {
 	}
 	c.n.installRunnerAdoptions()
 	if got := c.n.keeper.adopt(c.n); len(got) != 0 {
-		t.Fatalf("adopted %d conversations without ResidentHandoverSupported", len(got))
+		t.Fatalf("adopted %d conversations without an exit handover", len(got))
+	}
+}
+
+// A deployment with no conversation running hands over too: the hub verifies node.info.handover after every
+// session_host_v1 deployment (devices/deploy_rpc.go), so the exit writes an empty generation for the update and the
+// new image commits and reports it, rather than the hub waiting for a report that never comes and rolling back.
+func TestSessionHostReportsAnEmptyHandover(t *testing.T) {
+	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
+	resetRunnerHandover(t)
+	dir, err := os.MkdirTemp("", "nho-empty-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	quiet := func(string, ...any) {}
+
+	a := residentFixture(t, dir, "v1")
+	adoptOrReclaimRunnersIn(ctx, dir, "v1", quiet)
+	a.n.installRunnerAdoptions()
+	info := a.n.info(ctx)
+	if !slices.Contains(info.Capabilities, nodeproto.SessionHost) || !slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) {
+		t.Fatalf("an idle node with the switch on announces %v", info.Capabilities)
+	}
+	if info.Handover != nil {
+		t.Fatalf("a handover reported before any: %+v", info.Handover)
+	}
+	if err := recordHotCommit(dir, "u-empty", "v2", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	exitHot(t, a, "u-empty")
+	store := handover.NewStore(runnerHandoverStoreDir(dir))
+	snap, err := store.Current()
+	if err != nil || snap.Generation != 1 || snap.Update != "u-empty" || len(snap.Entries) != 0 || snap.Digest == "" {
+		t.Fatalf("generation written at an idle exit %+v (%v)", snap, err)
+	}
+
+	// The new image starts and takes the empty generation over.
+	runnerHandover.Lock()
+	runnerHandover.dataDir = ""
+	runnerHandover.Unlock()
+	b := residentFixture(t, dir, "v2")
+	adoptOrReclaimRunnersIn(ctx, dir, "v2", quiet)
+	b.n.installRunnerAdoptions()
+	binfo := b.n.info(ctx)
+	h := binfo.Handover
+	if !slices.Contains(binfo.Capabilities, nodeproto.SessionHost) || h == nil || !h.Committed() || h.Update != "u-empty" ||
+		h.Generation != 1 || h.Before != 0 || h.Reattached != 0 || h.Finished != 0 || len(h.Missing) != 0 ||
+		h.DigestBefore != snap.Digest || h.DigestAfter != h.DigestBefore {
+		t.Fatalf("node.info.handover after an idle update %+v (capabilities %v)", h, binfo.Capabilities)
+	}
+	if committed, _ := store.Committed(); committed != 1 {
+		t.Fatalf("the empty generation was not committed: %d", committed)
+	}
+	if err := runnerHandoverConfirmable("v2"); err != nil {
+		t.Fatalf("an idle update is not confirmable: %v", err)
 	}
 }

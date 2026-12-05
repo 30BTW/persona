@@ -3917,6 +3917,7 @@ func (n *Node) info(ctx context.Context) proto.NodeInfo {
 		Runners:            n.runnerInventory(), // runner_handover.go: only with node_runner_v1
 		RunnersBefore:      before,
 		RunnersReattached:  reattached,
+		Handover:           n.handoverReport(), // runner_handover.go: only with session_host_v1
 		Signing:            n.signingInfo(ctx), // darwin code-signing state for the signing-setup offer (#21415); nil off macOS
 	}
 }

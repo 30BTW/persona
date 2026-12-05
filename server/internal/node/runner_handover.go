@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 	"github.com/nwverse/persona/server/internal/sessionhost/handover"
@@ -207,12 +208,22 @@ func (p *assistantProc) registered() bool {
 	return o.keeper.procs[p.id] == p
 }
 
-// residentHandoverSupported mirrors ResidentHandoverSupported so tests on Unix can verify non-handover platforms.
-var residentHandoverSupported = ResidentHandoverSupported
+// handoverPlatformSupported says this platform hands sessions over at an update's exit: in place at the exec
+// (ResidentHandoverSupported, Unix) or through the supervisor's restart of the new program (SpawnHandoverSupported,
+// Windows). A variable so tests can stand for a platform with neither.
+var handoverPlatformSupported = ResidentHandoverSupported || SpawnHandoverSupported
 
-// runnerHandoverPossible: this process hands runner-hosted conversations over on a hot exit.
-// Only where the update execs in place (ResidentHandoverSupported), matching announcesHotUpdate.
-func runnerHandoverPossible() bool { return runnerHostingEnabled() && residentHandoverSupported }
+// runnerBreakaway fails closed where a runner would not outlive this process's supervisor: a Windows Job Object
+// whose limits forbid breakaway would end every runner with the node (osproc.CheckRunnerBreakaway; nil elsewhere). A
+// process never changes job, so it is checked once. A variable so tests can stand for an outdated supervisor.
+var runnerBreakaway = sync.OnceValue(osproc.CheckRunnerBreakaway)
+
+// runnerHandoverPossible: this process hands runner-hosted conversations over on a hot exit. It is the one gate of
+// the exit handover: the update commit (announcesHotUpdate), the capabilities that tell the hub (node_hot_update_v1,
+// session_host_v1), the exit itself (ArmRunnerHandover) and the startup adoption all read it.
+func runnerHandoverPossible() bool {
+	return runnerHostingEnabled() && handoverPlatformSupported && runnerBreakaway() == nil
+}
 
 // snapshot is p's record now, with cursor as its applied sequence.
 func (p *assistantProc) snapshot(cursor uint64, gp *gateProxy) runnerRecord {
@@ -1300,10 +1311,10 @@ func (n *Node) restoreRunner(ctx context.Context, host sessionhost.Host, e sessi
 	return true
 }
 
-// handoverReport is the report of the handover this image took its sessions over from (nil: none, or a node that
-// announces no runners). It is node.info's handover once proto.NodeInfo carries it.
+// handoverReport is node.info's handover: the report of the handover this image took its sessions over from (nil:
+// none, or a node that does not announce session_host_v1, which the hub then never asks for one).
 func (n *Node) handoverReport() *sessionhost.Report {
-	if !n.announcesRunners() {
+	if !n.announcesHotUpdate() {
 		return nil
 	}
 	runnerHandover.Lock()
@@ -1407,10 +1418,11 @@ func runnerHandoverConfirmed(version string) {
 // them (node_runner_v1).
 func (n *Node) announcesRunners() bool { return n.keeper != nil && runnerHostingEnabled() }
 
-// announcesHotUpdate: such a node that can take updates and hands its runners over at the exec (node_hot_update_v1).
-// Only where the update execs in place: a supervisor restart (Windows) is not verified to keep runners alive.
+// announcesHotUpdate: such a node that can take updates and hands its runners over at the update's exit
+// (runnerHandoverPossible): node_hot_update_v1, and session_host_v1 with node.info.handover for the hub's verified
+// deployment. On Windows only while its supervisor lets runners break away from its job.
 func (n *Node) announcesHotUpdate() bool {
-	if !n.announcesRunners() || !residentHandoverSupported || n.updater == nil {
+	if !n.announcesRunners() || !runnerHandoverPossible() || n.updater == nil {
 		return false
 	}
 	ok, _ := n.updater.Capability()

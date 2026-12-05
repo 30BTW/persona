@@ -26,6 +26,10 @@ const residentSocketsEnv = "PERSONA_NODE_HANDOVER_SOCKETS"
 
 const ResidentHandoverSupported = true
 
+// SpawnHandoverSupported: Unix hands sessions over in place at the exec (ResidentHandoverSupported), never through a
+// supervisor's restart of a new process.
+const SpawnHandoverSupported = false
+
 // SocketHandoverSupported: this image takes node.sock and runtime.sock through an exec (residentSocketsEnv).
 const SocketHandoverSupported = true
 
