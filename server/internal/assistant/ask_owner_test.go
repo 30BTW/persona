@@ -225,9 +225,9 @@ func TestAgentCardSupervisionOfCompatibility(t *testing.T) {
 	}
 }
 
-// The default scope (unset Settings) is main_only (#22285): only ordinary Agents on an open supervised to-do
-// originated by Persona's main conversation go to a supervisor first; standalone Agents and Agents started by
-// direction leads or side conversations go straight to the owner and record in category 7 without category-0 bugs.
+// The default scope (unset Settings) is main_only (#22285): of Agents no party started, only those on main's open
+// to-dos go to a supervisor first; the rest go straight to the owner and record in category 7 without category-0 bugs.
+// An Agent a lead or a side conversation dispatched climbs its custody chain instead, never straight to the owner.
 func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	ctx := context.Background()
@@ -264,41 +264,21 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 	e.sessions("mac", allMac...)
 	e.f.setSessions("mac", allMac...)
 
-	mainTodo, err := e.s.createTodo(ctx, "Main originated", "from main", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
+	openTask := func(title, origin, supervisor, session, source, via string) Todo {
+		task, err := e.s.createTodo(ctx, title, "", origin, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.s.superviseTodo(ctx, task.ID, supervisor, []string{"done"}, 30)
+		if err := e.s.linkTodoAgentWithSource(ctx, task.ID, "mac", session, title, "/code/app", "claude", "", source, via); err != nil {
+			t.Fatal(err)
+		}
+		return task
 	}
-	e.s.superviseTodo(ctx, mainTodo.ID, "conv1", []string{"tests pass"}, 30)
-	if err := e.s.linkTodoAgent(ctx, mainTodo.ID, "mac", "main-worker", "Main task", "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
-
-	mainLeadTodo, err := e.s.createTodo(ctx, "Main originated under lead", "from main", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.s.superviseTodo(ctx, mainLeadTodo.ID, "lead1", []string{"tests pass"}, 30)
-	if err := e.s.linkTodoAgent(ctx, mainLeadTodo.ID, "mac", "main-lead-worker", "Main->Lead task", "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
-
-	sideTodo, err := e.s.createTodo(ctx, "Side originated", "from side1", "side1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.s.superviseTodo(ctx, sideTodo.ID, "side1", []string{"tests pass"}, 30)
-	if err := e.s.linkTodoAgent(ctx, sideTodo.ID, "mac", "side-worker", "Side task", "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
-
-	closedMainTodo, err := e.s.createTodo(ctx, "Accepted main task", "from main", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.s.superviseTodo(ctx, closedMainTodo.ID, "conv1", []string{"done"}, 30)
-	if err := e.s.linkTodoAgent(ctx, closedMainTodo.ID, "mac", "closed-main-worker", "Done main", "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
+	openTask("Main task", "conv1", "conv1", "main-worker", "manual", "")
+	openTask("Main->Lead task", "conv1", "lead1", "main-lead-worker", "manual", "")
+	openTask("Side task", "side1", "side1", "side-worker", "manual", "")
+	closedMainTodo := openTask("Done main", "conv1", "conv1", "closed-main-worker", "manual", "")
 	if _, _, err := e.s.updateSupervision(ctx, closedMainTodo.ID, func(v *Supervision) bool { v.State = reviewAccepted; return true }); err != nil {
 		t.Fatal(err)
 	}
@@ -306,45 +286,18 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Task-leader workers: one under a main-originated task leader (in main_only scope),
-	// one under a lead1-originated task leader (out of main_only scope).
-	mainTaskLeader, err := e.s.createTodo(ctx, "Main task leader", "from main", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.s.superviseTodo(ctx, mainTaskLeader.ID, "conv1", []string{"done"}, 30)
-	if err := e.s.linkTodoAgentWithSource(ctx, mainTaskLeader.ID, "mac", "main-task-leader", "Main task leader", "/code/app", "claude", "", sourceLeader, ""); err != nil {
-		t.Fatal(err)
-	}
-	mainSubTodo, err := e.s.createTodo(ctx, "Main sub-worker", "from task leader", leaderRef("mac", "main-task-leader"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.s.superviseTodo(ctx, mainSubTodo.ID, leaderRef("mac", "main-task-leader"), []string{"done"}, 30)
-	if err := e.s.linkTodoAgentWithSource(ctx, mainSubTodo.ID, "mac", "main-sub-worker", "Main sub-worker", "/code/app", "claude", "", sourceWorker, leaderRef("mac", "main-task-leader")); err != nil {
-		t.Fatal(err)
-	}
-	leadTaskLeader, err := e.s.createTodo(ctx, "Lead task leader", "from lead1", "lead1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.s.superviseTodo(ctx, leadTaskLeader.ID, "lead1", []string{"done"}, 30)
-	if err := e.s.linkTodoAgentWithSource(ctx, leadTaskLeader.ID, "mac", "lead-task-leader", "Lead task leader", "/code/app", "claude", "", sourceLeader, ""); err != nil {
-		t.Fatal(err)
-	}
-	leadSubTodo, err := e.s.createTodo(ctx, "Lead sub-worker", "from lead task leader", leaderRef("mac", "lead-task-leader"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.s.superviseTodo(ctx, leadSubTodo.ID, leaderRef("mac", "lead-task-leader"), []string{"done"}, 30)
-	if err := e.s.linkTodoAgentWithSource(ctx, leadSubTodo.ID, "mac", "lead-sub-worker", "Lead sub-worker", "/code/app", "claude", "", sourceWorker, leaderRef("mac", "lead-task-leader")); err != nil {
-		t.Fatal(err)
-	}
+	// Task-leader workers: one under a main-originated task leader (in main_only scope), one under a lead1-originated
+	// task leader (dispatched, so on its custody chain).
+	mainLead, leadLead := leaderRef("mac", "main-task-leader"), leaderRef("mac", "lead-task-leader")
+	openTask("Main task leader", "conv1", "conv1", "main-task-leader", sourceLeader, "")
+	openTask("Main sub-worker", mainLead, mainLead, "main-sub-worker", sourceWorker, mainLead)
+	openTask("Lead task leader", "lead1", "lead1", "lead-task-leader", sourceLeader, "")
+	openTask("Lead sub-worker", leadLead, leadLead, "lead-sub-worker", sourceWorker, leadLead)
 	if e.s.ownerKeepsAgentCard(ctx, askQuestion("ix_main_sub_q", "main-sub-worker")) {
 		t.Fatal("task-leader worker under main-originated task should stay in main_only scope")
 	}
-	if !e.s.ownerKeepsAgentCard(ctx, askQuestion("ix_lead_sub_q", "lead-sub-worker")) {
-		t.Fatal("task-leader worker under lead-originated task should be outside main_only scope")
+	if e.s.ownerKeepsAgentCard(ctx, askQuestion("ix_lead_sub_q", "lead-sub-worker")) {
+		t.Fatal("a dispatched task-leader worker must climb its custody chain, not go straight to the owner")
 	}
 
 	// 1. Main-originated tasks (supervised by main OR by lead1) stay routed to their supervisor.
@@ -365,10 +318,19 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 		t.Fatal("main-originated task supervised by lead1 was not routed to lead1 under default main_only")
 	}
 
-	// 2. Lead-originated (e.todo has Origin="lead1"), side-originated, standalone, and closed-main cards go straight to owner.
+	// 2. Agents a lead or a side conversation dispatched climb their custody chain under main_only too: the to-do's
+	// supervisor holds their cards, plans included, and the owner is not pushed. Standalone and closed-main cards go
+	// straight to the owner.
+	sidePlan := askPermission("ix_side_origin_plan", "side-worker")
+	sidePlan.Kind, sidePlan.ToolName = proto.IxPlan, "ExitPlanMode"
+	for _, ix := range []proto.Interaction{askQuestion("ix_lead_origin_q", "worker-1"), askPermission("ix_side_origin_p", "side-worker"), sidePlan} {
+		e.raise(ix)
+		waitFor(t, "dispatched card "+ix.ID+" held by its supervisor", func() bool { return heldBySupervisor(e.s, ix.ID) })
+		if e.pushesOf(ix.ID) != 0 {
+			t.Fatalf("dispatched agent's card %s was pushed to the owner under default main_only", ix.ID)
+		}
+	}
 	outOfScope := []proto.Interaction{
-		askQuestion("ix_lead_origin_q", "worker-1"),
-		askPermission("ix_side_origin_p", "side-worker"),
 		askQuestion("ix_standalone_q", "standalone-agent"),
 		askPermission("ix_standalone_p", "standalone-agent"),
 		askPermission("ix_closed_main_p", "closed-main-worker"),
@@ -386,8 +348,8 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 		}
 	}
 
-	// 3. Card ledger records all 5 out-of-scope ordinary Agent cards as category 7 with 0 category-0 bugs.
-	waitFor(t, "5 out-of-scope cards recorded as agent_cards_to_owner", func() bool {
+	// 3. Card ledger records every out-of-scope ordinary Agent card as category 7 with 0 category-0 bugs.
+	waitFor(t, "out-of-scope cards recorded as agent_cards_to_owner", func() bool {
 		return cardsToday(t, e.s)[cardAgentCardsToOwner].N == len(outOfScope)
 	})
 	if tally := todayLedgerTally(t, e.s); tally.ByKind[cardCatNone] != 0 || len(tally.Bugs) != 0 {
@@ -447,8 +409,8 @@ func TestAgentCardSupervisionScopeSupervised(t *testing.T) {
 	}
 }
 
-// Narrowing agent_card_supervision live releases only the held cards that now fall outside the narrower scope,
-// while leaving in-scope held cards with their supervisors.
+// Narrowing agent_card_supervision live releases only the held cards that now fall outside the narrower scope: a
+// dispatched agent's card stays with its supervisor in every scope but "off".
 func TestAgentCardSupervisionNarrowingReleasesOnlyOutOfScopeHeldCards(t *testing.T) {
 	e := newRouteEnv(t, nil, true) // starts with scope=all; e.todo has Origin="lead1" on worker-1
 	ctx := context.Background()
@@ -475,33 +437,22 @@ func TestAgentCardSupervisionNarrowingReleasesOnlyOutOfScopeHeldCards(t *testing
 		t.Fatal("both cards should be held under scope=all")
 	}
 
-	// Narrow all -> main_only: lead1's card releases to owner; main's card stays held by conv1.
+	// Narrow all -> main_only: both are dispatched agents' cards, so both stay held by their supervisors.
 	cardSupervisionScope(t, e.s, agentCardSupervisionMainOnly)
 	e.s.settingsChanged(ctx)
-	if heldBySupervisor(e.s, leadQ.ID) {
-		t.Fatal("lead-originated card stayed held after narrowing scope to main_only")
-	}
-	waitFor(t, "lead card released to owner", func() bool {
-		ix, ok := e.shown(leadQ.ID)
-		return ok && !ix.Delegating && e.pushesOf(leadQ.ID) > 0
-	})
-	if !heldBySupervisor(e.s, mainQ.ID) {
-		t.Fatal("main-originated card was wrongly released when narrowing to main_only")
-	}
-	if e.pushesOf(mainQ.ID) != 0 {
-		t.Fatal("main-originated card was pushed while still inside main_only scope")
+	if !heldBySupervisor(e.s, leadQ.ID) || !heldBySupervisor(e.s, mainQ.ID) || e.pushesOf(leadQ.ID)+e.pushesOf(mainQ.ID) != 0 {
+		t.Fatal("a dispatched agent's card was released to the owner when narrowing to main_only")
 	}
 
-	// Narrow main_only -> off: main's held card now releases to owner too.
+	// Narrow main_only -> off, the owner's own switch: both held cards release to the owner.
 	cardSupervisionScope(t, e.s, agentCardSupervisionOff)
 	e.s.settingsChanged(ctx)
-	if heldBySupervisor(e.s, mainQ.ID) {
-		t.Fatal("main-originated card stayed held after narrowing scope to off")
+	for _, id := range []string{leadQ.ID, mainQ.ID} {
+		waitFor(t, id+" released to owner", func() bool {
+			ix, ok := e.shown(id)
+			return ok && !heldBySupervisor(e.s, id) && !ix.Delegating && e.pushesOf(id) > 0
+		})
 	}
-	waitFor(t, "main card released to owner", func() bool {
-		ix, ok := e.shown(mainQ.ID)
-		return ok && !ix.Delegating && e.pushesOf(mainQ.ID) > 0
-	})
 }
 
 // PUT/GET /api/v1/assistant validates agent_card_supervision, persists across restarts, and keeps the legacy

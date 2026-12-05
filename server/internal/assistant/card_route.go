@@ -42,8 +42,8 @@ import (
 // The owner's switch "Agents' cards to me" (Settings.AgentCardSupervision "off") short-cuts step 3 to the owner; it is
 // the owner's choice, never a timeout's. A supervised to-do's agent still has its cards delivered through its to-do's
 // supervision ladder (routeAsk), whose supervisor is the chain's first conversation; any card that ladder does not take
-// (a plan without leaders, a task leader's worker) climbs the chain. A card of a conversation itself, or of an Agent no
-// party started, keeps the routes it had (an assistant conversation's own reviewer, the owner).
+// (a task leader's worker) climbs the chain. A card of a conversation itself, or of an Agent no party started, keeps
+// the routes it had (an assistant conversation's own reviewer, the owner).
 
 // capabilityDecide is step 1 for a permission or plan card ix: the level of the session that raised it settles it when
 // the hub resolved one (sessionLevel). It returns the answer and true when the level settled the card, so no card is
@@ -120,7 +120,7 @@ func (s *Service) sessionLevel(ctx context.Context, ix proto.Interaction) (strin
 		return "", nil
 	}
 	sess, ok := s.nodeSession(machine, ix.SessionID)
-	if !ok || sess.Assistant {
+	if !ok || s.listedAssistant(machine, ix.SessionID) {
 		return "", nil
 	}
 	return capabilityadapt.Level(false, sess.PermissionMode).Level, nil
@@ -171,10 +171,8 @@ func (s *Service) routeCard(ix proto.Interaction) {
 	if s.routeDispatchedCard(ix) || s.routeDeviceControlCard(ix, false) {
 		return
 	}
-	// A card of a conversation itself, or of an Agent no party started. Ordinary Agents outside the active supervisor
-	// scope (Settings.AgentCardSupervision, #22285 / #20354) go straight to the owner instead of a supervisor, stamping
-	// their subscribed ledger source for non-six-class cards. When scope is "off" (legacy agent_cards_to_owner=true),
-	// opt-in agents.delegate is also skipped.
+	// A card of a conversation itself, or of an Agent no party started: outside the scope (Settings.AgentCardSupervision)
+	// it goes to the owner with its ledger source stamped; "off" also skips agents.delegate.
 	ownerKeeps := !ix.Private && s.ownerKeepsAgentCard(context.Background(), ix)
 	if ownerKeeps && s.agentCardsToOwner(context.Background()) {
 		s.stampOwnerAgentCard(ix)
@@ -245,9 +243,8 @@ func (s *Service) routeDispatchedCard(ix proto.Interaction) bool {
 		s.tell(ix)
 		return true
 	}
-	// A supervised to-do's ladder delivers what it takes, the owner's own cards included: its supervisor (the
-	// dispatching conversation) sees them in its task's context and may refuse one, but only the owner allows it
-	// (ask_escalate), as before (#3589).
+	// A supervised to-do's ladder delivers what it takes, the owner's own cards included: its supervisor sees them in
+	// its task's context and may refuse one, but only the owner allows it (ask_escalate, #3589).
 	if s.routeAsk(ix) {
 		return true
 	}

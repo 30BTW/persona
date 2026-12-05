@@ -1575,10 +1575,10 @@ func TestAskRoutesNonScreenCardsToLiveSideConversation(t *testing.T) {
 		}
 		answerOf(t, escDone)
 
-		// Without leaders configured, noLeaderAskRoutable guards remain intact (plans & six-class owner cards stay out).
+		// Without leaders configured, an agent's plan still goes to its supervisor; six-class owner cards stay out.
 		plan := remoteAskPlan("ix_side_plan_nolead", "remote-worker-1")
-		if _, _, _, ok := e.s.askLadder(ctx, plan); ok {
-			t.Fatal("askLadder routed IxPlan when assistant.leaders is empty")
+		if ladder, _, _, ok := e.s.askLadder(ctx, plan); !ok || !slices.Equal(ladder, []string{"side1"}) {
+			t.Fatalf("askLadder(plan) without leaders = %v %v, want [side1]", ladder, ok)
 		}
 		delPerm := remoteAskPermission("ix_side_delete_nolead", "remote-worker-1")
 		delPerm.Summary = "delete production data"

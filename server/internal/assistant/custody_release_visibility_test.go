@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -61,6 +62,40 @@ func TestCustodyReleaseStopCloseAndForceClose(t *testing.T) {
 		}
 		if len(ft.s.pendingQuestions()) != 0 {
 			t.Fatalf("stopping own blocked subagent raised unexpected phone card: %+v", ft.s.pendingQuestions())
+		}
+	})
+
+	t.Run("space conversation, as its node lists it, holds the agent its task_plan started elsewhere", func(t *testing.T) {
+		ft, row := closeTestService(t, func(s *proto.Session) { s.SessionID, s.Cwd = "sub-plan-0001", "/tmp/elsewhere" })
+		ft.d.add("server", "Server")
+		ft.d.setSessions("server", []proto.Session{
+			{MachineID: "server", SessionID: "main-conv", Assistant: true, Status: proto.StatusIdle},
+			{MachineID: "server", SessionID: "space-conv", Cwd: "/home/u/.persona/tracks/qa-notes", Status: proto.StatusIdle},
+		})
+		setSettings(t, ft.s, func(v *Settings) { v.MachineID, v.Main = "server", "main-conv" })
+		if !ft.s.listedAssistant("server", "space-conv") || ft.s.custodyParentKind(ctx, "server", "space-conv") != db.CustodyParentConversation {
+			t.Fatal("a space conversation its node lists by directory alone is not read as a conversation")
+		}
+		task, err := ft.s.createTodo(ctx, "Inspect", "", "space-conv", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ft.s.superviseTodo(ctx, task.ID, "space-conv", []string{"done"}, 30); err != nil {
+			t.Fatal(err)
+		}
+		if err := ft.s.linkTodoAgent(ctx, task.ID, "mac", row.SessionID, "Inspect", row.Cwd, "claude"); err != nil {
+			t.Fatal(err)
+		}
+		if !ft.s.custodyIsDescendant(ctx, "server", "space-conv", "mac", row.SessionID) {
+			t.Fatal("the agent a space conversation's task started is not its custody descendant")
+		}
+		for _, action := range []custody.Action{custody.ActionInterrupt(), custody.ActionClose(), custody.ActionRead(), custody.ActionSend()} {
+			if !ft.s.custodyAuthorize(ctx, "server", "space-conv", "mac", row.SessionID, "", action).Allows() {
+				t.Fatalf("space-conv may not act on the agent its task started (action %v)", action)
+			}
+		}
+		if list, err := runJSON(t, ft.s, "space-conv", "agents_list", map[string]any{"state": "all"}); err != nil || !strings.Contains(list, row.SessionID) {
+			t.Fatalf("space-conv agents_list misses the agent its task started: %q (%v)", list, err)
 		}
 	})
 

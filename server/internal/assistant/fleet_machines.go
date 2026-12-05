@@ -90,6 +90,14 @@ func (s *Service) nodeSession(machine, id string) (proto.Session, bool) {
 	return s.devs.Session(machine, id)
 }
 
+// listedAssistant says whether machine's node lists session as one of this manager's assistant conversations: a node
+// never marks its rows, the manager tells them by their directory (isAssistant).
+func (s *Service) listedAssistant(machine, session string) bool {
+	row, listed := s.nodeSession(machine, session)
+	m, ok := s.fleetMachine(machine)
+	return listed && (row.Assistant || ok && m.isAssistant(row))
+}
+
 // nodeSessions are a machine's sessions as its node listed them: a copy of the whole list, the caller's own. A caller
 // that keeps a few rows, or only asks whether one is there, reads them with nodeSessionsWhere instead.
 func (s *Service) nodeSessions(machine string) []proto.Session {

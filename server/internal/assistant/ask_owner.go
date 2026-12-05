@@ -12,13 +12,12 @@ import (
 // Settings.AgentCardsToOwner, #20354; docs/assistant/unified-entry.md "Agents' cards to the owner").
 //
 // Four scopes control which ordinary Agents' questions, permissions, plans and terminal dialogs go to a supervising
-// conversation first:
+// conversation first. Below "off", an Agent a party dispatched (a to-do's worker, a space conversation's agent) always
+// climbs its custody chain (card_route.go): its dispatching conversation, the space's supervisor, then main.
 //   - "off": no ordinary Agent goes to a supervisor first (all go straight to the owner; also suppresses agents.delegate;
 //     matches legacy agent_cards_to_owner=true).
-//   - "main_only" (default): only ordinary Agents on an open supervised to-do originated by Persona's main conversation
-//     go to a supervisor first; standalone Agents and Agents started by other conversations go straight to the owner.
-//   - "supervised": any ordinary Agent on an open supervised to-do (main, direction leads, live side conversations) goes
-//     to its supervisor first; standalone Agents with no open supervised to-do go straight to the owner.
+//   - "main_only" (default): of Agents no party started, only those on an open to-do main originated go to a supervisor.
+//   - "supervised": of Agents no party started, any on an open supervised to-do goes to its supervisor first.
 //   - "all": every ordinary Agent goes to a supervisor first (supervised tasks via askLadder, standalone Agents' ordinary
 //     permissions/questions via handNonOwnerCard to the main conversation).
 //
@@ -135,11 +134,9 @@ func (s *Service) ownerKeepsAgentCard(ctx context.Context, ix proto.Interaction)
 	if cfg.supervisorConversation(ix.SessionID) {
 		return false
 	}
-	// A dispatched agent outside an open supervised to-do climbs its custody chain (card_route.go), so the scope
-	// governs only to-do agents and agents no party started. "off" is the owner's own switch and still hands them
-	// every card.
-	if scope != agentCardSupervisionOff && !s.openTaskSupervises(ctx, ix.MachineID, ix.SessionID) &&
-		s.dispatchedAgent(ctx, ix.MachineID, ix.SessionID) {
+	// A dispatched agent's card climbs its custody chain (its to-do's ladder first, card_route.go) in every scope but
+	// "off", the owner's own switch: the scope governs only agents no party started.
+	if scope != agentCardSupervisionOff && s.dispatchedAgent(ctx, ix.MachineID, ix.SessionID) {
 		return false
 	}
 	// A scheduled or hub-opened assistant conversation is known from what the manager persisted, so it keeps its
@@ -147,8 +144,7 @@ func (s *Service) ownerKeepsAgentCard(ctx context.Context, ix proto.Interaction)
 	if s.unattendedAssistantConversation(ctx, ix.MachineID, ix.SessionID) {
 		return false
 	}
-	// Check whether the card falls within the configured supervision scope before querying the node:
-	// a to-do store error fails closed toward the existing route.
+	// The scope is checked before the node is asked; a to-do store error fails closed toward the existing route.
 	if scope == agentCardSupervisionMainOnly || scope == agentCardSupervisionSupervised {
 		inScope, err := s.cardInSupervisionScope(ctx, cfg, scope, ix)
 		if err != nil || inScope {

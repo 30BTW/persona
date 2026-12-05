@@ -544,17 +544,17 @@ func (v Settings) supervisorConversation(session string) bool {
 	return session != "" && (session == v.Main || session == v.BackgroundSupervisor || slices.Contains(v.Leaders, session))
 }
 
-// noLeaderAskRoutable reports whether ix should route through askLadder when assistant.leaders is empty (#16291).
-// Parsed terminal dialogs keep their existing route, and non-six-class agent permissions and questions on open
-// supervised tasks take the active supervision route (sigAsk + askTick) instead of falling through to
-// handNonOwnerCard's passive keepRelayLater queue. Six-class owner cards (secrets/forms, outward writes,
-// userApproval matches, manager/confirm_outbound cards) and plans stay out of askLadder when no leader is configured.
+// noLeaderAskRoutable reports whether ix routes through askLadder when assistant.leaders is empty (#16291): parsed
+// terminal dialogs, and an agent's permissions, questions and plans that are not six-class, take the active supervision
+// route (sigAsk + askTick) instead of handNonOwnerCard's passive keepRelayLater queue. Six-class owner cards
+// (secrets/forms, outward writes, userApproval matches, manager/confirm_outbound cards) stay out.
 func (s *Service) noLeaderAskRoutable(ix proto.Interaction) bool {
 	switch ix.Kind {
 	case proto.IxScreen:
 		return true
-	case proto.IxPermission:
-		return s.inputCardSource(ix, false) == cardAgentPermission && !secretOrForm(ix) && userApproval(ix) == ""
+	case proto.IxPermission, proto.IxPlan:
+		src := s.inputCardSource(ix, false)
+		return (src == cardAgentPermission || src == cardAgentPlan) && !secretOrForm(ix) && userApproval(ix) == ""
 	case proto.IxQuestion:
 		return s.inputCardSource(ix, false) == cardAgentQuestion && !secretOrForm(ix)
 	default:
@@ -566,8 +566,7 @@ func (s *Service) noLeaderAskRoutable(ix proto.Interaction) bool {
 // task, and the machine those conversations are on (the assistant's: its leaders, live side conversations, and its
 // main conversation). None when the agent is no supervised task's, the task already waits for the user, or the agent
 // is a supervising conversation (supervisorConversation). Without configured leaders, parsed terminal dialogs and
-// non-six-class agent permissions and questions still route to the task's supervisor (noLeaderAskRoutable), while
-// six-class owner cards and plans stay with the user.
+// non-six-class agent permissions, plans and questions still route to the task's supervisor (noLeaderAskRoutable).
 //
 // A task no leader or eligible side conversation supervises has one rung: the task's own supervisor (ownSupervisor,
 // supervise_background.go — the main conversation).

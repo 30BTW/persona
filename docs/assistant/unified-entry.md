@@ -1452,16 +1452,21 @@ Agents go to a supervisor first" (`agent_card_supervision` in `GET/PUT /api/v1/a
 questions, tool permissions, plans and parsed terminal dialogs go to a supervising conversation before reaching the
 owner. Four scopes:
 
-- **`main_only` (default)**: only ordinary Agents on an open supervised to-do originated by Persona's main conversation
-  (including a task-leader worker whose parent task came from main; `Origin` follows main conversation handover) go to
-  a supervisor first. Manual standalone Agents and Agents started by other conversations go straight to the owner.
-- **`supervised`**: any ordinary Agent on an open supervised to-do (main, direction leads, live side conversations) goes
-  to its supervisor first; standalone Agents with no open supervised to-do go straight to the owner.
+- **`main_only` (default)**: of the Agents no party started, only those on an open supervised to-do originated by
+  Persona's main conversation (`Origin` follows main conversation handover) go to a supervisor first; the rest go
+  straight to the owner.
+- **`supervised`**: of the Agents no party started, any on an open supervised to-do goes to its supervisor first;
+  standalone Agents with no open supervised to-do go straight to the owner.
 - **`all`**: every ordinary Agent goes to a supervisor first (supervised tasks via `askLadder`, standalone Agents'
   ordinary permissions/questions via `handNonOwnerCard` to the main conversation).
 - **`off`**: no ordinary Agent goes to a supervisor first (`askLadder`, `handNonOwnerCard` and, with `agents.delegate`
   on, `delegable` all decline), so every ordinary Agent's card is announced to the owner at once and is never shown as
   `delegating`.
+
+In every scope but `off`, an Agent a party dispatched (a to-do's worker, a task leader's worker, an Agent a space's
+conversation started with `task_plan` or `agent_start`) has its cards climb its custody chain ("One route for every
+card"): the scope never sends them straight to the owner. Without configured leaders, a dispatched Agent's plan still
+goes to its to-do's supervisor. A space's conversation is told by its directory (`tracks/<slug>`), as its node lists it.
 
 The older boolean switch (`agent_cards_to_owner` / `assistant.agent_cards_to_owner`) stays supported for rolling
 upgrades: it reads `true` only when `agent_card_supervision` is `off`, and writing `true`/`false` maps to `off`/

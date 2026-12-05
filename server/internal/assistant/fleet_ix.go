@@ -2496,13 +2496,8 @@ func (s *Service) permissionNoHandBack(ix proto.Interaction, inAssistant bool) b
 		return true
 	}
 	if row, ok := s.nodeSession(ix.MachineID, ix.SessionID); ok {
-		if row.PaneID == "" {
-			if row.Assistant {
-				return true
-			}
-			if m, ok := s.fleetMachine(ix.MachineID); ok && m.isAssistant(row) {
-				return true
-			}
+		if row.PaneID == "" && s.listedAssistant(ix.MachineID, ix.SessionID) {
+			return true
 		}
 		if row.SourceKind == proto.SourceRuntime && row.SourceInstanceID != "" {
 			if interactivePermissionRuntimeHost(row.SourceInstanceID) {

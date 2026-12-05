@@ -97,10 +97,9 @@ func (s *Service) custodyParentKind(ctx context.Context, machine, session string
 	if machine == "" || s.isMain(ctx, session) || s.isLeader(ctx, session) {
 		return db.CustodyParentConversation
 	}
-	if row, ok := s.nodeSession(machine, session); ok {
-		if row.Assistant {
-			return db.CustodyParentConversation
-		}
+	if s.listedAssistant(machine, session) {
+		return db.CustodyParentConversation
+	} else if _, listed := s.nodeSession(machine, session); listed {
 		return db.CustodyParentAgent
 	}
 	key := [2]string{machine, session}
@@ -129,6 +128,9 @@ func (s *Service) custodyRows(ctx context.Context, machine, session string) []db
 		r, err := st.Custody(ctx, machine, session)
 		if err != nil {
 			s.logf("custody: read %s/%s: %v", machine, session, err)
+		}
+		if r != nil && r.ParentKind == db.CustodyParentAgent && s.listedAssistant(r.ParentMachine, r.ParentSession) {
+			r.ParentKind = db.CustodyParentConversation // written while unmarked node rows read conversations as agents
 		}
 		stored = r
 	}
