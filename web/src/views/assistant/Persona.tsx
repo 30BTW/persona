@@ -5,6 +5,7 @@
 // from /personas and the choice stays this browser's. The picker UI lives in PersonaPicker.tsx so it stays off the cold first screen.
 import { useEffect, useSyncExternalStore } from "react";
 import { api, ApiError, errorText, getToken } from "../../lib/api";
+import { afterFirstMessages } from "../../lib/first-screen-gate";
 import {
   BUILTIN_PERSONA, isBuiltinPersona, localized, lookPackages, normalizePersonaChoice, personaFileURL,
   personaFiles, usablePersonas, withChosenReady, type LookCurrent, type LookView, type PersonaInfo, type PersonaState,
@@ -30,6 +31,7 @@ export interface PersonaStoreState {
 let ps: PersonaStoreState = { list: [], looks: null, loaded: false, error: "", chosen: readChosen() };
 const listeners = new Set<() => void>();
 let loading: Promise<void> | null = null;
+let firstReadScheduled = false;
 /** Whether the hub keeps the choice (it answered /looks): then choosing goes there. */
 let synced = false;
 /** Counts the choices made on this page and pushed from other devices: a list read that left before one keeps it. */
@@ -238,7 +240,16 @@ export function usePersonaStore(): PersonaStoreState {
   // useRoster); the module-level state is its stable value.
   const s = useSyncExternalStore(subscribe, () => ps, () => ps);
   useEffect(() => {
-    if (!ps.loaded && !loading) void refreshPersonas();
+    if (ps.loaded || loading) return;
+    if (!isBuiltinPersona(ps.chosen)) {
+      void refreshPersonas();
+    } else if (!firstReadScheduled) {
+      // Built-in looks draw locally while the first messages load.
+      firstReadScheduled = true;
+      void afterFirstMessages().then(() => {
+        if (!ps.loaded && !loading) void refreshPersonas();
+      });
+    }
   }, []);
   return s;
 }
