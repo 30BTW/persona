@@ -74,20 +74,14 @@ func TestSettingsV2HubCatalog(t *testing.T) {
 	if len(legacy.Settings) != 2 || legacy.Settings[0].Category != "" || legacy.Settings[1].Key != "extension.example" {
 		t.Fatalf("legacy combined catalog = %+v", legacy)
 	}
-	hubOnly := list(assistantwire.SettingsListFiltered, assistantwire.SettingsFilter{})
-	if len(hubOnly.Settings) != 1 || hubOnly.Settings[0].Key != pushGradingSelfSettingKey {
-		t.Fatalf("filtered route included entries outside the hub: %+v", hubOnly)
+	// The filtered route is the hub's own settings as they are, whatever the filter: the manager matches and trims
+	// them (#23437), as the calls below show.
+	for _, filter := range []assistantwire.SettingsFilter{{}, {Category: " NOTIFICATIONS ", Query: "LOW_DISTRACTION"}, {Query: "no such setting"}} {
+		if own := list(assistantwire.SettingsListFiltered, filter); len(own.Settings) != 1 || own.Settings[0].Key != pushGradingSelfSettingKey {
+			t.Fatalf("filtered route with %+v: %+v", filter, own)
+		}
 	}
-	filter := assistantwire.SettingsFilter{Category: " NOTIFICATIONS ", Query: "LOW_DISTRACTION"}
-	found := list(assistantwire.SettingsListFiltered, filter)
-	if len(found.Settings) != 1 || found.Settings[0].Category != "notifications" {
-		t.Fatalf("category and query did not match the hub setting: %+v", found)
-	}
-	filter.Query = "no such setting"
-	if empty := list(assistantwire.SettingsListFiltered, filter); len(empty.Settings) != 0 {
-		t.Fatalf("query did not narrow the hub catalog: %+v", empty)
-	}
-	t.Log("legacy listed the hub and relayed extension; filtered route returned hub metadata only")
+	t.Log("legacy listed the hub and relayed extension; filtered route returned the hub's own settings only")
 	for _, tc := range []struct{ category, query, key string }{
 		{"notifications", "low_distraction", pushGradingSelfSettingKey},
 		{"assistant", "assistant.notes", "assistant.notes"},

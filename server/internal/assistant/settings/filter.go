@@ -40,6 +40,8 @@ func listFilteredSettings(ctx context.Context, h toolHost, filter assistantwire.
 		notices += "\n" + i18n.T(l, listLocale+"list_hub_unavailable")
 		hub = assistantwire.SettingsCatalog{}
 	}
+	// The hub sends its own settings as they are: they are matched and trimmed here, as the manager's are (#23437).
+	hub = settingscatalog.Filter(filter, slices.Values(hub.Settings))
 	if extErr != nil {
 		h.Logf("settings list: extensions: %v", extErr)
 		notices += "\n" + i18n.T(l, listLocale+"list_extensions_unavailable")

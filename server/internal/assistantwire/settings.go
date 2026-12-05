@@ -314,7 +314,8 @@ const (
 	// SettingsList: {} → {settings: [Setting]}: the hub's own settings persona_settings offers; app.tool persona_settings
 	// runs get / set / add / remove on them (a change waits for the user's approval on the phone).
 	SettingsList = "settings.list"
-	// SettingsListFiltered lists only the hub's catalog. The assistant asks its local owners separately.
+	// SettingsListFiltered: SettingsFilter → SettingsCatalog: only the hub's own settings, as they are: the assistant
+	// matches and trims them with the filter (settingscatalog), as it does its local owners', which it asks separately.
 	SettingsListFiltered = "settings.list_filtered"
 )
 

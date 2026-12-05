@@ -97,9 +97,11 @@ func TestSettingsV2FiltersAndIsolatesOwners(t *testing.T) {
 		if app != assistantwire.AppSettings || method != assistantwire.SettingsListFiltered || p != f {
 			t.Fatalf("filtered hub request = %s %s %+v", app, method, p)
 		}
-		return settingscatalog.Filter(f, slices.Values([]assistantwire.Setting{
+		// The hub's own settings as they are: the manager matches them (#23437).
+		return assistantwire.SettingsCatalog{Settings: []assistantwire.Setting{
 			{Key: "hub.notes", Category: "future-category"},
-		})), hubErr
+			{Key: "hub.unrelated", About: "notes in a different category"},
+		}}, hubErr
 	})
 	list := func() string {
 		res := runList(t, h, `{"category":" FUTURE-category ","query":"NOTE"}`)
@@ -117,7 +119,8 @@ func TestSettingsV2FiltersAndIsolatesOwners(t *testing.T) {
 	hubErr, h.extErr = nil, errors.New("extension catalog unavailable")
 	partial = list()
 	if !strings.Contains(partial, "assistant.notes") || !strings.Contains(partial, "hub.notes") ||
-		!strings.Contains(partial, "Extension settings are unavailable") || strings.Contains(partial, "extension.example") {
+		!strings.Contains(partial, "Extension settings are unavailable") || strings.Contains(partial, "extension.example") ||
+		strings.Contains(partial, "hub.unrelated") {
 		t.Fatal(partial)
 	}
 	t.Log("filtered requests reached each owner; either owner can fail independently")

@@ -10,7 +10,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
-	"github.com/nwverse/persona/server/internal/settingscatalog"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -31,22 +30,11 @@ func (h *Hub) assistantAppCall(ctx context.Context, from string, p assistantwire
 		}
 		out = h.forwardSettingsCopyTarget(ctx, from, req)
 	case assistantwire.AppSettings + " " + assistantwire.SettingsListFiltered:
-		var filter assistantwire.SettingsFilter
-		if err := json.Unmarshal(p.Params, &filter); err != nil {
-			return nil, true, err
-		}
-		out = settingscatalog.Filter(filter, func(yield func(assistantwire.Setting) bool) {
-			for _, s := range h.selfSettings() {
-				if !yield(s.catalogEntry()) {
-					return
-				}
-			}
-		})
+		// The hub's own settings as they are, whatever the filter: the manager matches and trims them with its own
+		// (settingscatalog). That is the manager's logic; the hub links none of it (#23437).
+		out = assistantwire.SettingsCatalog{Settings: h.selfCatalog()}
 	case assistantwire.AppSettings + " " + assistantwire.SettingsList:
-		list := []assistantwire.Setting{}
-		for _, s := range h.selfSettings() {
-			list = append(list, s.catalogEntry())
-		}
+		list := h.selfCatalog()
 		for _, s := range h.managerSettings(ctx, from) { // the mail accounts, the sources' own rules (the caller's)
 			list = append(list, assistantwire.Setting{Key: s.Key, Title: s.Title, About: s.About, Value: s.Value, Actions: s.Actions})
 		}

@@ -37,6 +37,15 @@ func (s selfSetting) catalogEntry() assistantwire.Setting {
 	return assistantwire.Setting{Key: s.key, Title: s.title, About: s.about, Value: s.value, Actions: s.actions()}
 }
 
+// selfCatalog is the hub's own settings as persona_settings lists them.
+func (h *Hub) selfCatalog() []assistantwire.Setting {
+	list := []assistantwire.Setting{}
+	for _, s := range h.selfSettings() {
+		list = append(list, s.catalogEntry())
+	}
+	return list
+}
+
 // selfChange is a change waiting for the phone: what the card says, what it asks for, and how it is made.
 type selfChange struct {
 	summary string
