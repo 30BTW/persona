@@ -104,12 +104,13 @@ const (
 type handoffApproverKey struct{}
 
 // personSent: ctx's credential is a person's own app, a full device's (never the hub's own token, which names no
-// device, an extension's, a computer link's or an answer-only device's). What it sends is what an Always rule may take
-// as the user's own words: a message (SendParams.Human) and a conversation's first one (HTTPRequest.Human, on POST
-// /api/v1/assistant/conversations only). The same test for both; the card's feature is not part of it.
+// device, a pairing code not yet traded, an extension's, a computer link's or an answer-only device's). What it sends
+// is what an Always rule may take as the user's own words: a message (SendParams.Human) and a conversation's first one
+// (HTTPRequest.Human, on POST /api/v1/assistant/conversations only). The same test for both; the card's feature is not
+// part of it.
 func personSent(ctx context.Context) bool {
 	p := principalOf(ctx)
-	return p.Role == roleFull && p.ID != ""
+	return p.Role == roleFull && p.ID != "" && p.PairHash == "" && p.Extension == ""
 }
 
 // originDeviceID returns the hub-authenticated paired user device ID for ctx, or "" when the caller is not a

@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -136,6 +138,20 @@ func TestRoutineCheckUsesTaskExecutionComputer(t *testing.T) {
 	}
 }
 
+func scheduleRequestHeaders(s *Service, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "/api/v1/assistant/"+path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, req)
+	return w
+}
+
+func ownerScheduleRequest(s *Service, method, path, body string) *httptest.ResponseRecorder {
+	return scheduleRequestHeaders(s, method, path, body, map[string]string{RoleHeader: roleFull, assistantwire.PersonHeader: "1"})
+}
+
 func TestRoutineCheckUpdatePreservesAndClears(t *testing.T) {
 	s, _, st := scheduleStorageFixture(t)
 	const body = `{"title":"Daily","prompt":"Example","repeat":"daily","time":"09:00","enabled":true`
@@ -147,7 +163,7 @@ func TestRoutineCheckUpdatePreservesAndClears(t *testing.T) {
 		{want: true},
 		{field: `,"run_if":null`},
 	} {
-		w := scheduleRequest(s, "PUT", "tasks/daily", body+tc.field+"}")
+		w := ownerScheduleRequest(s, "PUT", "tasks/daily", body+tc.field+"}")
 		task, _ := taskByID(s, "daily")
 		if w.Code != http.StatusOK || (task.RunIf != nil) != tc.want {
 			t.Fatalf("PUT %s: %d %s, check=%+v", tc.field, w.Code, w.Body, task.RunIf)
@@ -166,7 +182,7 @@ func TestRoutineCheckUpdatePreservesAndClears(t *testing.T) {
 		}
 		assertScheduleStored(t, s, st)
 	}
-	w := scheduleRequest(s, "PUT", "tasks/daily", body+`,"run_if":{"command":"check","timeout_s":0}}`)
+	w := ownerScheduleRequest(s, "PUT", "tasks/daily", body+`,"run_if":{"command":"check","timeout_s":0}}`)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "timeout_s") {
 		t.Fatalf("invalid check: %d %s", w.Code, w.Body)
 	}
@@ -179,7 +195,7 @@ func saveRoutineCheckForUpdateTest(t *testing.T, raw string) *Service {
 		return s
 	}
 	body := `{"title":"Daily","prompt":"Example","repeat":"daily","time":"09:00","enabled":true,"run_if":` + raw + `}`
-	if w := scheduleRequest(s, "PUT", "tasks/daily", body); w.Code != http.StatusOK {
+	if w := ownerScheduleRequest(s, "PUT", "tasks/daily", body); w.Code != http.StatusOK {
 		t.Fatalf("save run_if: %d %s", w.Code, w.Body)
 	}
 	attestScheduleOwner(t, s, "server", "conv1")
@@ -295,13 +311,7 @@ func receiveRoutineApproval(t *testing.T, results <-chan routineApprovalResult) 
 }
 
 func routineApprovalWaiters(s *Service) int {
-	s.routineChecks.mu.Lock()
-	defer s.routineChecks.mu.Unlock()
-	total := 0
-	for _, call := range s.routineChecks.calls {
-		total += call.waiters
-	}
-	return total
+	return s.routineChecks.Waiters()
 }
 
 func TestRoutineCheckConcurrentIdenticalApprovalsShareDecision(t *testing.T) {
@@ -417,214 +427,92 @@ func TestRoutineCheckCompletedApprovalIsNotReused(t *testing.T) {
 	}
 }
 
-func TestRoutineCheckApprovalBookRetryWhileCancelledCallUnwinds(t *testing.T) {
-	var book routineCheckApprovalBook
-	key := routineCheckApprovalKey{machine: "server", session: "conv1", check: `{"command":"check"}`}
-
-	firstStarted := make(chan struct{})
-	firstSawCancel := make(chan struct{})
-	releaseFirst := make(chan struct{})
-	var releaseFirstOnce sync.Once
-	unlockFirst := func() { releaseFirstOnce.Do(func() { close(releaseFirst) }) }
-	t.Cleanup(unlockFirst)
-	firstCtx, cancelFirst := context.WithCancel(t.Context())
-	defer cancelFirst()
-
-	firstResults := make(chan routineApprovalResult, 1)
-	go func() {
-		allowed, err := book.wait(firstCtx, key, func(ctx context.Context) (bool, error) {
-			close(firstStarted)
-			<-ctx.Done()
-			close(firstSawCancel)
-			<-releaseFirst
-			return false, ctx.Err()
-		})
-		firstResults <- routineApprovalResult{allowed: allowed, err: err}
-	}()
-	<-firstStarted
-
-	book.mu.Lock()
-	firstCall := book.calls[key]
-	book.mu.Unlock()
-	if firstCall == nil {
-		t.Fatal("first call not registered")
+func TestRoutineCheckRESTWriteGate(t *testing.T) {
+	master := map[string]string{RoleHeader: roleFull}
+	extFull := map[string]string{RoleHeader: roleFull, assistantwire.PersonHeader: "1", ExtensionHeader: "ext-1"}
+	owner := map[string]string{RoleHeader: roleFull, assistantwire.PersonHeader: "1"}
+	assertForbidden := func(t *testing.T, label string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		var body map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		if w.Code != http.StatusForbidden || body["code"] != routinecheck.CodeNeedsDevice {
+			t.Fatalf("%s: got %d %s, want 403 %q", label, w.Code, w.Body.String(), routinecheck.CodeNeedsDevice)
+		}
 	}
 
-	cancelFirst()
-	if res := receiveRoutineApproval(t, firstResults); !errors.Is(res.err, context.Canceled) || res.allowed {
-		t.Fatalf("first cancelled caller = %+v, want context.Canceled", res)
-	}
-	<-firstSawCancel
+	t.Run("POST with run_if requires owner device", func(t *testing.T) {
+		s, _, _ := scheduleStorageFixture(t)
+		before, _ := scheduleState(s)
+		payload := `{"title":"New","prompt":"Example","repeat":"daily","time":"09:00","enabled":true,"run_if":{"command":"test -f /tmp/ok"}}`
+		for name, hdr := range map[string]map[string]string{"master": master, "ext_forged": extFull, "no_headers": {}} {
+			assertForbidden(t, "POST "+name, scheduleRequestHeaders(s, http.MethodPost, "tasks", payload, hdr))
+		}
+		if after, _ := scheduleState(s); len(after) != len(before) {
+			t.Fatalf("refused POST created a task: %d -> %d", len(before), len(after))
+		}
+		if w := scheduleRequestHeaders(s, http.MethodPost, "tasks", `{"title":"Plain","prompt":"Example","repeat":"daily","time":"09:00","enabled":true}`, master); w.Code != http.StatusOK {
+			t.Fatalf("POST without run_if refused: %d %s", w.Code, w.Body.String())
+		}
+		if w := scheduleRequestHeaders(s, http.MethodPost, "tasks", `{"title":"NullCheck","prompt":"Example","repeat":"daily","time":"09:00","enabled":true,"run_if":null}`, master); w.Code != http.StatusOK {
+			t.Fatalf("POST with null run_if refused: %d %s", w.Code, w.Body.String())
+		}
+		if w := scheduleRequestHeaders(s, http.MethodPost, "tasks", payload, owner); w.Code != http.StatusOK {
+			t.Fatalf("owner POST with run_if failed: %d %s", w.Code, w.Body.String())
+		}
+	})
 
-	// Retry while the cancelled call's ask goroutine is still unwinding.
-	secondStarted := make(chan struct{})
-	secondResults := make(chan routineApprovalResult, 1)
-	go func() {
-		allowed, err := book.wait(t.Context(), key, func(ctx context.Context) (bool, error) {
-			close(secondStarted)
-			if err := ctx.Err(); err != nil {
-				return false, err
+	for _, method := range []string{http.MethodPut, http.MethodPatch} {
+		t.Run(method+" add modify preserve and clear", func(t *testing.T) {
+			s, _, _ := scheduleStorageFixture(t)
+			const base = `{"title":"Daily","prompt":"Example","repeat":"daily","time":"09:00","enabled":true`
+			// Adding run_if as non-owner is refused without mutating the task.
+			assertForbidden(t, method+" add", scheduleRequestHeaders(s, method, "tasks/daily", base+`,"run_if":{"command":"echo a"}}`, master))
+			if task, _ := taskByID(s, "daily"); task.RunIf != nil {
+				t.Fatalf("refused %s added run_if: %+v", method, task.RunIf)
 			}
-			return true, nil
+			// Owner device can add run_if.
+			if w := scheduleRequestHeaders(s, method, "tasks/daily", base+`,"run_if":{"command":"echo a"}}`, owner); w.Code != http.StatusOK {
+				t.Fatalf("owner %s add failed: %d %s", method, w.Code, w.Body.String())
+			}
+			saved, _ := taskByID(s, "daily")
+			// Substantive changes (command, timeout_s, on_error) are refused for non-owner callers.
+			for _, bad := range []string{
+				`{"command":"echo b"}`,
+				`{"command":"echo a","timeout_s":45}`,
+				`{"command":"echo a","on_error":"skip"}`,
+				`{"command":"echo a","on_error":"run"}`,
+			} {
+				assertForbidden(t, method+" change "+bad, scheduleRequestHeaders(s, method, "tasks/daily", base+`,"run_if":`+bad+`}`, master))
+				assertForbidden(t, method+" ext "+bad, scheduleRequestHeaders(s, method, "tasks/daily", base+`,"run_if":`+bad+`}`, extFull))
+				if after, _ := taskByID(s, "daily"); !reflect.DeepEqual(after.RunIf, saved.RunIf) {
+					t.Fatalf("refused %s mutated run_if: got %+v, want %+v", method, after.RunIf, saved.RunIf)
+				}
+			}
+			// Ordinary edits without run_if or carrying an identical/default-normalized run_if are allowed.
+			for _, okBody := range []string{
+				`{"title":"Renamed","prompt":"Updated","repeat":"cron","cron":"0 9 * * 1-5","enabled":false}`,
+				`{"title":"EchoExact","prompt":"Updated","repeat":"cron","cron":"0 10 * * 1-5","enabled":true,"run_if":{"command":"echo a","timeout_s":30,"on_error":""}}`,
+			} {
+				if w := scheduleRequestHeaders(s, method, "tasks/daily", okBody, master); w.Code != http.StatusOK {
+					t.Fatalf("non-owner ordinary %s failed: %d %s", method, w.Code, w.Body.String())
+				}
+				if after, _ := taskByID(s, "daily"); !reflect.DeepEqual(after.RunIf, saved.RunIf) {
+					t.Fatalf("ordinary %s altered run_if: got %+v, want %+v", method, after.RunIf, saved.RunIf)
+				}
+			}
+			// Owner device can modify run_if.
+			if w := scheduleRequestHeaders(s, method, "tasks/daily", base+`,"run_if":{"command":"echo b","timeout_s":15,"on_error":"skip"}}`, owner); w.Code != http.StatusOK {
+				t.Fatalf("owner %s modify failed: %d %s", method, w.Code, w.Body.String())
+			}
+			// Clearing run_if (null) reduces privilege and is allowed for non-owner callers.
+			if w := scheduleRequestHeaders(s, method, "tasks/daily", base+`,"run_if":null}`, master); w.Code != http.StatusOK {
+				t.Fatalf("non-owner %s clear run_if failed: %d %s", method, w.Code, w.Body.String())
+			}
+			if after, _ := taskByID(s, "daily"); after.RunIf != nil {
+				t.Fatalf("%s clear left run_if: %+v", method, after.RunIf)
+			}
 		})
-		secondResults <- routineApprovalResult{allowed: allowed, err: err}
-	}()
-
-	// Wait until the retry either started a fresh ask (fixed) or joined the cancelled call (buggy).
-	waitFor(t, "retry to start or join an approval call", func() bool {
-		select {
-		case <-secondStarted:
-			return true
-		default:
-		}
-		book.mu.Lock()
-		defer book.mu.Unlock()
-		return firstCall.waiters > 0
-	})
-	unlockFirst()
-	<-firstCall.done
-
-	if res := receiveRoutineApproval(t, secondResults); res.err != nil || !res.allowed {
-		t.Fatalf("retry while cancelled call unwinds = (allowed=%v, err=%v), want allowed without error", res.allowed, res.err)
 	}
-	select {
-	case <-secondStarted:
-	default:
-		t.Fatal("retry joined the cancelled call instead of starting a fresh approval")
-	}
-}
-
-func TestRoutineCheckApprovalBookStaleRunDoesNotEvictReplacement(t *testing.T) {
-	var book routineCheckApprovalBook
-	key := routineCheckApprovalKey{machine: "server", session: "conv1", check: `{"command":"check"}`}
-
-	firstStarted := make(chan struct{})
-	firstSawCancel := make(chan struct{})
-	releaseFirst := make(chan struct{})
-	var releaseFirstOnce sync.Once
-	unlockFirst := func() { releaseFirstOnce.Do(func() { close(releaseFirst) }) }
-	t.Cleanup(unlockFirst)
-	firstCtx, cancelFirst := context.WithCancel(t.Context())
-	defer cancelFirst()
-
-	firstResults := make(chan routineApprovalResult, 1)
-	go func() {
-		allowed, err := book.wait(firstCtx, key, func(ctx context.Context) (bool, error) {
-			close(firstStarted)
-			<-ctx.Done()
-			close(firstSawCancel)
-			<-releaseFirst
-			return false, ctx.Err()
-		})
-		firstResults <- routineApprovalResult{allowed: allowed, err: err}
-	}()
-	<-firstStarted
-
-	book.mu.Lock()
-	firstCall := book.calls[key]
-	book.mu.Unlock()
-	if firstCall == nil {
-		t.Fatal("first call not registered")
-	}
-
-	cancelFirst()
-	if res := receiveRoutineApproval(t, firstResults); !errors.Is(res.err, context.Canceled) || res.allowed {
-		t.Fatalf("first cancelled caller = %+v, want context.Canceled", res)
-	}
-	<-firstSawCancel
-
-	// Start a replacement call while the cancelled first call has not finished unwinding.
-	secondStarted := make(chan struct{})
-	secondSawCancel := make(chan struct{})
-	secondCtx, cancelSecond := context.WithCancel(t.Context())
-	defer cancelSecond()
-
-	secondResults := make(chan routineApprovalResult, 1)
-	go func() {
-		allowed, err := book.wait(secondCtx, key, func(ctx context.Context) (bool, error) {
-			close(secondStarted)
-			<-ctx.Done()
-			close(secondSawCancel)
-			return false, ctx.Err()
-		})
-		secondResults <- routineApprovalResult{allowed: allowed, err: err}
-	}()
-
-	// Wait until the replacement call is registered (or fail fast if the cancelled call was not evicted).
-	select {
-	case <-secondStarted:
-	case <-time.After(2 * time.Second):
-		unlockFirst()
-		<-firstCall.done
-		t.Fatal("replacement call did not start while cancelled call was still unwinding")
-	}
-
-	book.mu.Lock()
-	secondCall := book.calls[key]
-	book.mu.Unlock()
-	if secondCall == nil || secondCall == firstCall {
-		unlockFirst()
-		cancelSecond()
-		t.Fatalf("replacement call = %p, want distinct from first call %p", secondCall, firstCall)
-	}
-	t.Cleanup(func() {
-		secondCall.cancel()
-		<-secondCall.done
-	})
-
-	// Let the stale first call finish run(); it must not delete secondCall from book.calls.
-	unlockFirst()
-	<-firstCall.done
-
-	// A third concurrent caller must share secondCall rather than launching a duplicate ask.
-	thirdCtx, cancelThird := context.WithCancel(t.Context())
-	defer cancelThird()
-	thirdResults := make(chan routineApprovalResult, 1)
-	duplicateAsk := make(chan struct{})
-	var duplicateAskOnce sync.Once
-	go func() {
-		allowed, err := book.wait(thirdCtx, key, func(ctx context.Context) (bool, error) {
-			duplicateAskOnce.Do(func() { close(duplicateAsk) })
-			<-ctx.Done()
-			return false, ctx.Err()
-		})
-		thirdResults <- routineApprovalResult{allowed: allowed, err: err}
-	}()
-
-	waitFor(t, "third caller to join second call or trigger duplicate ask", func() bool {
-		select {
-		case <-duplicateAsk:
-			return true
-		default:
-		}
-		book.mu.Lock()
-		defer book.mu.Unlock()
-		return secondCall.waiters == 2
-	})
-
-	select {
-	case <-duplicateAsk:
-		cancelSecond()
-		cancelThird()
-		t.Fatal("stale run evicted replacement call, causing a duplicate approval ask")
-	default:
-	}
-
-	// Cancelling both waiters on secondCall must cancel secondCall's shared context.
-	cancelSecond()
-	cancelThird()
-	if res := receiveRoutineApproval(t, secondResults); !errors.Is(res.err, context.Canceled) {
-		t.Fatalf("second caller = %+v, want context.Canceled", res)
-	}
-	if res := receiveRoutineApproval(t, thirdResults); !errors.Is(res.err, context.Canceled) {
-		t.Fatalf("third caller = %+v, want context.Canceled", res)
-	}
-	select {
-	case <-secondSawCancel:
-	case <-time.After(2 * time.Second):
-		t.Fatal("replacement approval context was not cancelled after all waiters left")
-	}
-	<-secondCall.done
 }
 
 func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
