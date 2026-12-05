@@ -61,6 +61,7 @@ headless apple/Packages/PersonaWire
 headless apple/Packages/PersonaCore
 headless apple/Packages/PersonaKit
 headless apple/Packages/TasksKernel/Sources/TasksKernel
+headless apple/Packages/PersonaNavigationSchedules
 headless web/src/lib/configuration
 # web/src/lib is one flat directory of ~1,160 files mixing protocol/store code with React hooks and presentation helpers.
 # Only the data, protocol and state-derivation files are listed, one by one (no prefix globs: `task*`, `model*`, `node*`
