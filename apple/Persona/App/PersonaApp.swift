@@ -350,6 +350,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         case "messages", "feishu": AppModel.shared.selectedTab = MessagesPreference.shared.shows ? .messages : .assistant
         default: break
         }
+        #if os(iOS)
+        // `-openMeetingsPage YES`: the Meetings page in front (with `-openSpeechSetup YES|key`, the hub's speech setup over it).
+        if d.bool(forKey: "openMeetingsPage") { MeetingRecorder.openRecordings() }
+        #endif
         // "machine/session", or "group|machine/session" for another group.
         if let open = d.string(forKey: "openSession") {
             // `-openFromDoneNotice YES`: as a tap on its "Done" notification (lands on the latest answer).

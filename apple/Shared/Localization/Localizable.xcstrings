@@ -4167,6 +4167,29 @@
       },
       "extractionState": "manual"
     },
+    "Use %@ [Meeting Speech Setup]": {
+      "comment": "The link at the end of the Meetings page's transcription line that opens the steps of the speech service the hub recommends; %@ is the service's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@を使う"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用%@"
+          }
+        }
+      }
+    },
     "token value this turn": {
       "comment": "Beside an Agent turn's value on its cost card (#22903), after the amount: \"$0.12 token value this turn\".",
       "localizations": {

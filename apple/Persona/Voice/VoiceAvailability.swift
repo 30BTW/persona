@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaWire
 import UIKit
 
 // Whether a conversation's page offers Voice Chat (docs/assistant/voice.md 6.1「显示条件」, 3.1「版本协商」), and the voice
@@ -363,6 +364,9 @@ extension APIClient {
         var info: VoiceInfoState?
         /// The roster's default manager when it was asked (nil: not read, or a hub without one).
         var defaultID: String? = nil
+        /// The speech service the hub recommends while no voice extension can take a call (#23457, `calls.offer` of
+        /// GET /api/v1/extensions/-/speech-setup); nil when it can, when it offers none, and on a hub older than it.
+        var callsOffer: SpeechSetupOffer? = nil
 
         /// The manager the picked voice extension runs on, which `info` was asked of and every request to it names;
         /// nil for the default's.
@@ -405,6 +409,9 @@ extension APIClient {
                                           manager: probe?.manager)
     }
 
+    /// The speech service the group's hub recommends for calls while it can take none (#23457), as it said last.
+    func callsOffer(group: String) -> SpeechSetupOffer? { probes[group]?.callsOffer }
+
     /// Whether the group's hub takes a call at all (its voice extension), whatever the conversation.
     func extensionAvailability(group: String) -> VoiceAvailability {
         let probe = probes[group]
@@ -437,6 +444,9 @@ extension APIClient {
         }
         var probe = Probe(extensions: extensions, info: nil, defaultID: defaultManager(group))
         if let voice = VoiceAvailability.pick(extensions) { probe.info = await api.voiceManager(probe.manager).voiceInfo(voice.id) }
+        // A hub without the speech setup (older than #23457) answers 404: no offer, as before.
+        let setup: SpeechSetup? = try? await api.get("/api/v1/extensions/-/speech-setup")
+        probe.callsOffer = setup?.calls.ready == false ? setup?.calls.offer : nil
         askedAt[group] = now
         if probes[group] != probe { probes[group] = probe }
     }

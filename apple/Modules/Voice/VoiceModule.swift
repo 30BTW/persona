@@ -1,4 +1,5 @@
 import PersonaModuleAPI
+import PersonaWire
 import SwiftUI
 
 /// The `voice` module (#13431, part of #13430; docs/apple/ios.md "Modules", docs/assistant/voice.md): full-duplex voice in a
@@ -45,6 +46,8 @@ final class ConversationVoiceState: ConversationVoice {
     /// Why the start from a page did not go ahead, by conversation (the 「+」 menu's Voice Chat where the page offers no
     /// call, a refusal after the start's wait, docs/assistant/voice.md 1.3).
     var notes: [SessionKey: VoiceUnavailableNote] = [:]
+    /// The hub's speech setup offer for calls a tap on the phone icon opened, by conversation (#23457).
+    var setups: [SessionKey: SpeechSetupOffer] = [:]
 
     private var calls: VoiceCalls { .shared }
 
@@ -59,13 +62,33 @@ final class ConversationVoiceState: ConversationVoice {
 
     func offersCall(in key: SessionKey) -> Bool {
         let model = AppModel.shared
-        return VoiceSupport.shared.availability(for: model.session(key), group: key.group).isAvailable
+        let availability = VoiceSupport.shared.availability(for: model.session(key), group: key.group)
+        return availability.isAvailable || setupOffer(availability, group: key.group) != nil
+    }
+
+    /// The hub's offer of a speech service for calls (#23457), where only the hub's side is missing: the icon shows and
+    /// opens its steps, so a call works once they are done. The steps sheet is iPhone-only: visionOS keeps today's page.
+    private func setupOffer(_ availability: VoiceAvailability, group: String) -> SpeechSetupOffer? {
+        #if os(iOS)
+        switch availability {
+        case .noExtension, .needsSetup: return VoiceSupport.shared.callsOffer(group: group)
+        default: return nil
+        }
+        #else
+        return nil
+        #endif
     }
 
     func iconLabel(_ key: SessionKey) -> String { VoiceEntry.iconLabel(key) }
 
     func start(_ key: SessionKey, inApp: Bool) {
-        let note = VoiceEntry.start(key, model: AppModel.shared, inApp: inApp) { [weak self] in self?.notes[key] = $0 }
+        let model = AppModel.shared
+        if let offer = setupOffer(VoiceSupport.shared.availability(for: model.session(key), group: key.group), group: key.group) {
+            Haptics.tap()
+            setups[key] = offer
+            return
+        }
+        let note = VoiceEntry.start(key, model: model, inApp: inApp) { [weak self] in self?.notes[key] = $0 }
         notes[key] = note
     }
 
@@ -132,5 +155,47 @@ private struct VoiceComposerSupport: View {
             .accessibilityHidden(true)
             .modifier(ComposerVoice(key: key, note: Binding(get: { state.notes[key] }, set: { state.notes[key] = $0 }),
                                     active: active, offered: offered, start: start))
+            #if DEBUG
+            // `-openSpeechSetup calls|calls-key`: the phone icon tapped once the hub's calls offer is in, for screenshots.
+            .task {
+                guard let asked = UserDefaults.standard.string(forKey: "openSpeechSetup"), asked.hasPrefix("calls"), !Self.setupShown else { return }
+                for _ in 0..<30 where !Task.isCancelled {
+                    if VoiceSupport.shared.callsOffer(group: key.group) != nil, offered() {
+                        Self.setupShown = true
+                        state.start(key, inApp: true)
+                        return
+                    }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            #endif
+            #if os(iOS)
+            .sheet(item: Binding(get: { state.setups[key].map { SetupShown(key: key, offer: $0) } },
+                                 set: { if $0 == nil { state.setups[key] = nil } })) { shown in
+                SpeechSetupSheet(offer: shown.offer, setUp: { typed in
+                    guard let api = AppModel.shared.api(key.group) else { return }
+                    let _: SpeechSetup = try await api.post("/api/v1/extensions/-/speech-setup/calls", body: CallsSetUp(key: typed))
+                    // The hub turned the voice extension on with the key: ask it again, so the icon starts calls now.
+                    VoiceSupport.shared.forget(group: key.group)
+                    await VoiceSupport.shared.refresh(group: key.group, api: api)
+                }) {}
+            }
+            #endif
     }
+
+    #if DEBUG
+    private static var setupShown = false
+    #endif
+
+    #if os(iOS)
+    private struct SetupShown: Identifiable {
+        let key: SessionKey
+        let offer: SpeechSetupOffer
+        var id: SessionKey { key }
+    }
+
+    private nonisolated struct CallsSetUp: Encodable {
+        var key: String?
+    }
+    #endif
 }

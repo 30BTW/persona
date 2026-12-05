@@ -94,8 +94,10 @@ struct RecordingsSection: View {
         }
         // Hub transcription (#3862 phase 5): whether the hub can transcribe now (the start offers On the Hub only then),
         // read again as the page opens, and the speech service the line under Record names when it isn't the built-in one.
-        .task(id: MeetingAttendees.transcription(model)) {
+        .task(id: "\(MeetingAttendees.transcription(model))-\(MeetingSpeechSetup.shared.setups)") {
             guard MeetingAttendees.transcription(model), let api = model.api else { return }
+            // What the hub recommends while it can't transcribe (#23457), read with its settings.
+            await MeetingSpeechSetup.shared.refresh(api: api)
             await model.refreshAssistant()
             let ref = model.assistantConfig?.meetingTranscriptionExtension ?? ""
             var name: String?
@@ -380,6 +382,8 @@ struct RecordingCaptureControls: View {
     var recording = RecordingAllowance.on
     @State private var ownForm = RecordingStartForm()
     private var form: RecordingStartForm { sharedForm ?? ownForm }
+    @State private var speechSetup = MeetingSpeechSetup.shared
+    @State private var speechSetupOpen = false
     #endif
     @State private var capture = RecordingCapture.shared
     @State private var library = RecordingLibrary.shared
@@ -542,10 +546,35 @@ struct RecordingCaptureControls: View {
         let mode = meeting ? MeetingAttendees.startTranscription(model, picked: offers ? form.pickedTranscription : nil) : nil
         let settings = MeetingAttendees.transcriptionSettings(model)
         let hubDown = meeting && MeetingAttendees.transcription(model) && settings.mode == .hub && !settings.ready
-        return MeetingTranscriptionLine(mode: mode, hubDown: hubDown, service: MeetingTranscription.shared.service, offersHub: offers) {
+        // The hub's speech setup offer (#23457), only where hub transcription could be picked and can't be now.
+        let setup = meeting && MeetingAttendees.transcription(model) && !offers ? speechSetup.offer : nil
+        return MeetingTranscriptionLine(mode: mode, hubDown: hubDown, service: MeetingTranscription.shared.service, offersHub: offers,
+                                        setup: setup, openSetup: { speechSetupOpen = true }) {
             form.pickedTranscription = $0
         }
+        .sheet(isPresented: $speechSetupOpen) {
+            if let setup {
+                SpeechSetupSheet(offer: setup, setUp: { key in
+                    guard let api = model.api else { return }
+                    try await MeetingSpeechSetup.shared.setUp(api: api, key: key)
+                }) { Task { await model.refreshAssistant() } }
+            }
+        }
+        #if DEBUG
+        // `-openSpeechSetup YES|key` (with `-openMeetingsPage YES`): the offer's steps open once it is there (`key`: at
+        // the key field), for screenshots.
+        .task(id: setup != nil) {
+            if setup != nil, UserDefaults.standard.string(forKey: "openSpeechSetup") != nil, !Self.speechSetupShown {
+                Self.speechSetupShown = true
+                speechSetupOpen = true
+            }
+        }
+        #endif
     }
+
+    #if DEBUG
+    private static var speechSetupShown = false
+    #endif
 
     /// Persona invited into the next meeting: picked here, else the hub's default role answers.
     private var invited: Bool { form.invited ?? MeetingAttendees.defaultRole(model).answers }
