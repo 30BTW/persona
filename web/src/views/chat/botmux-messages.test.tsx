@@ -67,7 +67,7 @@ describe("botmux sessions in the chat", () => {
       expect(fullTextButton()).toBeNull();
       expect(fullItem).not.toHaveBeenCalled();
 
-      await act(async () => host.querySelector<HTMLButtonElement>("[data-botmux-original]")!.click());
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-botmux-original] button")!.click());
       expect(Array.from(host.querySelectorAll("pre"), (pre) => pre.textContent)).toEqual([raw, "Original prefix"]);
       expect(host.querySelectorAll("[data-full-text]")).toHaveLength(1);
       expect(fullTextButton()?.dataset.fullText).toBe("idle");

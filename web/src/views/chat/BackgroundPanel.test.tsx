@@ -289,7 +289,7 @@ describe("a background task", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(q('button[aria-label="返回"]'));
     // The reader unfolds the command and moves on to Copy; then the Monitor's first event names its file.
-    act(() => [...detail.querySelectorAll("button")].find((b) => b.textContent === "显示完整命令")!.click());
+    act(() => [...detail.querySelectorAll("button")].find((b) => b.textContent === "展开全文")!.click());
     const copy = detail.querySelector<HTMLElement>('button[aria-label="复制命令"]')!;
     act(() => copy.focus());
     put({ background: [shell, { ...monitor, output_file: "/tmp/out/b3.log" }, sub] }); await flush();

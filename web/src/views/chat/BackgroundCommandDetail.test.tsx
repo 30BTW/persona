@@ -237,14 +237,14 @@ it("expands the full command and labels the output lines actually read", async (
   const full = host.querySelector<HTMLElement>("[data-command-full]")!;
   expect(full.textContent).toBe(command); expect(full.className).toContain("line-clamp-3");
   expect(host.querySelector("[data-command-lines]")?.textContent).toBe("lines:2");
-  const more = button("chat-activity.command_show_more");
+  const more = button("ui-disclosure.full_text");
   expect(more.getAttribute("aria-expanded")).toBe("false"); expect(more.getAttribute("aria-controls")).toBe(full.id);
   expect(more.className).toContain("touch-hit");
   act(() => more.click());
   expect(full.className).not.toContain("line-clamp-3");
   expect(full.className).toContain("max-h-48"); expect(full.className).toContain("overflow-y-auto");
-  expect(button("chat-activity.command_show_less").getAttribute("aria-expanded")).toBe("true");
-  act(() => button("chat-activity.command_show_less").click());
+  expect(button("ui-disclosure.show_less").getAttribute("aria-expanded")).toBe("true");
+  act(() => button("ui-disclosure.show_less").click());
   expect(full.className).toContain("line-clamp-3");
 });
 
@@ -292,12 +292,12 @@ it("shows a Monitor with no output file yet, then switches to its output in plac
   act(() => button("chat-activity.copy_command").click()); await flush(); expect(writeText).toHaveBeenCalledWith(monitor.command);
   await tick(6000); expect(fetcher).not.toHaveBeenCalled(); expect(host.querySelector("[data-command-runtime]")?.textContent).toBe("11s");
   // The reader unfolds the command and moves on to Copy; the first event names the file.
-  act(() => button("chat-activity.command_show_more").click());
+  act(() => button("ui-disclosure.full_text").click());
   const copy = button("chat-activity.copy_command"); act(() => copy.focus());
   draw({ task: { ...monitor, started_at: startedAt, output_file: "/tmp/monitor.log" } }); await flush();
   expect(fetcher.mock.calls[0][0]).toBe("/api/v1/machines/machine-a/file/download?path=%2Ftmp%2Fmonitor.log&cwd=%2Ftmp");
   expect(text()).toBe("sample output"); expect(host.querySelector("[data-command-lines]")?.textContent).toBe("lines:1");
-  expect(document.activeElement).toBe(copy); expect(button("chat-activity.command_show_less")).toBeDefined();
+  expect(document.activeElement).toBe(copy); expect(button("ui-disclosure.show_less")).toBeDefined();
   act(() => button("chat-activity.open_output_file").click()); expect(open).toHaveBeenCalledOnce();
   await tick(); expect(fetcher).toHaveBeenCalledTimes(2);
 });

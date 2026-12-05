@@ -197,7 +197,7 @@ describe("SessionOverview Subagents section", () => {
     expect(host.querySelector('[data-subagent-row="remote-a2a"]')?.textContent).toContain(t("chat-sessionoverview.status_needs_you"));
 
     // Ended · 5 group is collapsed by default with at most 4 stacked avatars
-    const endedToggle = host.querySelector<HTMLButtonElement>("[data-subagents-ended-toggle]")!;
+    const endedToggle = host.querySelector<HTMLButtonElement>('[data-testid="subagents-ended-toggle"]')!;
     expect(endedToggle.getAttribute("aria-expanded")).toBe("false");
     expect(endedToggle.textContent).toContain("5 个已结束");
     expect(host.querySelectorAll("[data-subagents-ended-avatars] > span").length).toBe(4);
@@ -256,7 +256,7 @@ describe("SessionOverview Subagents section", () => {
     );
 
     expect(host.querySelector('[data-subagents-group="running"]')).toBeNull();
-    const toggle = host.querySelector<HTMLButtonElement>("[data-subagents-ended-toggle]")!;
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="subagents-ended-toggle"]')!;
     act(() => toggle.click());
 
     const depths = [...host.querySelectorAll("[data-subagent-depth]")].map((li) => [

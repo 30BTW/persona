@@ -9,6 +9,7 @@ import { alsoOpenText } from "../../lib/engines";
 import { attentionReason, externalLink } from "../../lib/format";
 import type { Step, UserMessage } from "../../lib/turns";
 import type { Botmux, Item, Session } from "../../lib/types";
+import { DisclosureButton, DisclosurePanel } from "../../ui/Disclosure";
 import { StatusMark } from "../../ui/StatusMark";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
@@ -33,15 +34,13 @@ function BotmuxOriginal({ items, mid, sid }: { items?: Item[]; mid: string; sid:
   const textItems = items?.filter((item) => item.kind === "text" && (item.text?.trim() || item.full_size));
   if (!textItems?.length) return null;
   return (
-    <div className="flex w-full flex-col items-end gap-1">
-      <button type="button" className="text-[length:var(--chat-secondary)] text-ink-3 hover:text-ink-2" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-botmux-original>
-        {t(open ? "chat-botmux.hide_original" : "chat-botmux.original")}
-      </button>
-      {open && (
-        <div className="max-h-80 w-full overflow-auto rounded-lg bg-hover p-2 font-mono text-[length:var(--chat-secondary)] text-ink-2">
+    <div className="flex w-full flex-col items-end gap-1" data-botmux-original>
+      <DisclosureButton kind="raw" open={open} onToggle={() => setOpen((v) => !v)} />
+      <div className="w-full">
+        <DisclosurePanel open={open} className="max-h-80 w-full overflow-auto rounded-lg bg-hover p-2 font-mono text-[length:var(--chat-secondary)] text-ink-2">
           {textItems.map((item) => <BotmuxOriginalText key={item.id} item={item} mid={mid} sid={sid} />)}
-        </div>
-      )}
+        </DisclosurePanel>
+      </div>
     </div>
   );
 }
