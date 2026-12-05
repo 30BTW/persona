@@ -78,12 +78,14 @@ import UIKit
     /// it). With `endingCall`, that call ends first and the new one waits for its audio to go (`endSystemCall`).
     @discardableResult
     func start(_ key: SessionKey, extensionID: String, manager: String? = nil, surface: VoiceSurface, recent: [VoiceLine] = [],
-               deps: VoiceDeps, endingCall: Bool = false) async -> VoiceUnavailableNote? {
+               deps: VoiceDeps, endingCall: Bool = false, fresh: Bool = false) async -> VoiceUnavailableNote? {
         if let refused = refusal(surface) ?? callRefusal(surface, endingCall: endingCall) { return refused }
         if let refused = await handOff(surface) { return refused }
         if let call = current {
             // A system call that ended has no system call behind it any more: it is never picked up again.
-            if call.key == key, call.extensionID == extensionID, call.manager == manager, call.surface == surface, surface != .call {
+            // `fresh`: a new call even on the same conversation (CarPlay's Ask Persona, whose `recent` is its question).
+            if call.key == key, call.extensionID == extensionID, call.manager == manager, call.surface == surface, surface != .call,
+               !fresh {
                 if call.phase.isEnded { await call.restart() }
                 return nil
             }

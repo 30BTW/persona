@@ -6,6 +6,8 @@ import Foundation
 /// The buttons a CarPlay voice state can show. The template takes at most `CPVoiceControlState.maximumActionButtonCount`.
 nonisolated enum CarPlayVoiceButton: String, Equatable, Sendable {
     case end, interrupt, resume
+    /// Back to the Overview (docs/apple/carplay.md, "Overview"): only once the conversation ended.
+    case overview
 }
 
 /// One state of the CarPlay voice control template, as plain data (the CarPlay delegate builds the real states from it).
@@ -128,7 +130,7 @@ nonisolated enum CarPlayVoiceScreen {
             CarPlayVoiceStateSpec(id: "working", titles: [String(localized: "Persona is working on it"), String(localized: "Working [Car Play Voice Screen 694b71]")], icon: Theme.Icon.voiceWorking,
                                   repeats: true, buttons: [.end]),
             CarPlayVoiceStateSpec(id: "ended", titles: [endedHeadline, endedHint], icon: Theme.Icon.voiceEnded,
-                                  repeats: false, buttons: [.resume]),
+                                  repeats: false, buttons: [.resume, .overview]),
         ]
     }
 
@@ -199,6 +201,7 @@ nonisolated enum CarPlayVoiceScreen {
         case .end: String(localized: "Stop [Car Play Voice Screen c7b24e]")
         case .interrupt: String(localized: "Interrupt [Car Play Voice Screen 268c79]")
         case .resume: String(localized: "Continue")
+        case .overview: String(localized: "Overview [CarPlay]")
         }
     }
 
@@ -208,6 +211,7 @@ nonisolated enum CarPlayVoiceScreen {
         case .end: Theme.Icon.end
         case .interrupt: Theme.Icon.voiceInterruptSpeech
         case .resume: Theme.Icon.voiceResume
+        case .overview: Theme.Icon.carPlayOverview
         }
     }
 }

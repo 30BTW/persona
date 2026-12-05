@@ -355,6 +355,10 @@ extension Theme {
         static let voiceResume = "mic.circle.fill"
         /// Cut Persona off while it speaks (the voice screen's Interrupt).
         static let voiceInterruptSpeech = "hand.tap.fill"
+        /// The CarPlay Overview: its tab and the voice screen's button back to it.
+        static let carPlayOverview = "rectangle.stack.fill"
+        /// Token use and subscription windows on the CarPlay Overview (its Usage tab and rows).
+        static let carPlayTokens = "chart.pie.fill"
 
         // MARK: Navigation
 
