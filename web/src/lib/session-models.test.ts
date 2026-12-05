@@ -338,7 +338,8 @@ describe("what the pill says", () => {
 
 // ── the lists kept for the page's life ──
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+// One macrotask, not a fixed number of microtasks: api() resolves through a few promise steps of its own (#23003).
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("reading the lists", () => {
   let waiting: { url: string; answer: (r: Response) => void }[];
