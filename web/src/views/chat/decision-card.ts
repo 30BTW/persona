@@ -20,6 +20,8 @@ export const DecisionCardContext = createContext<{
   editor?: EditorDraft;
   edit: EditorChange;
   navigation?: ReactNode;
+  /** What `navigation` does, for a card that lists it in its ⋯ menu instead of drawing the button (a question, #23278). */
+  viewSource?: () => void;
   onCollapse?: () => void;
   skipHint?: string;
 } | null>(null);

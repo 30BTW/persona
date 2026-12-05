@@ -23,9 +23,8 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
   const target = task || otherConversation ? undefined : decisionSource(card.interaction, items, false);
   const blocked = blockedDecisionSkip(card.interaction);
   const skipHint = blocked && blocked !== "permission" ? t(`chat-interactions.decision_skip_${blocked}`) : undefined;
-  const navigation = (task || target || otherConversation)
-    ? <button type="button" onClick={() => openSource(card, target)} className="touch-hit hover:text-ink">{t("chat-interactions.decision_view_source")}</button>
-    : undefined;
+  const viewSource = (task || target || otherConversation) ? () => openSource(card, target) : undefined;
+  const navigation = viewSource && <button type="button" onClick={viewSource} className="touch-hit hover:text-ink">{t("chat-interactions.decision_view_source")}</button>;
   const collapseAction = !inCall ? onCollapse : undefined;
   return (
     <section ref={panelRef} id={id} aria-label={t("assistant-tasks.to_decide")} data-decision-pager data-decision-swipe={pager.count > 1 || undefined}
@@ -62,7 +61,7 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
       )}
       {card.taskTitle && <p className="shrink-0 truncate px-1 text-label text-ink-3">{card.taskTitle}</p>}
       <div className="min-h-0 shrink overflow-y-auto overscroll-contain p-1" data-scroll-box>
-        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, editor: pager.editor, edit: pager.edit, navigation, onCollapse: collapseAction, skipHint }}>
+        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, editor: pager.editor, edit: pager.edit, navigation, viewSource, onCollapse: collapseAction, skipHint }}>
           <InteractionCard ix={card.interaction} />
         </DecisionCardContext.Provider>
       </div>

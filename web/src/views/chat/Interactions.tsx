@@ -30,8 +30,9 @@ import { dropAnswered, getSession, useStore, type AnsweredCard as Answered } fro
 import { useChildRow } from "../../lib/use-child-sessions";
 import { isSide } from "../../lib/side-fold";
 import { Button, Collapse, cx, EASE, IconButton, Kbd, Loading, Menu, SECRET_INPUT, toast, useMenu } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
+import type { MenuItem } from "../../ui/menu-model";
 import { ANSWERED_LIST_MAX, cardFold, cardLine, nextWaiting, PLAN_MAX, showsAnswered } from "./dock";
 import { useCardCut } from "./card-cut";
 import { FoldRow } from "./FoldRow";
@@ -141,7 +142,19 @@ const StackCount = createContext(0);
  *  which opens them all; opened, "Show first only" in the same place, which folds them back. */
 const QueueSlot = createContext<{ position: number; total: number; open: boolean; onToggle: () => void } | null>(null);
 
-export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDismiss, headerHandBack = false, skip, busy, children, footer, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; kicker: string; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
+/** What the card asks of the reader, in the header: its icon and word in the kind's own tone, as a decision says it
+ *  (DecisionRow.tsx, #23243). A card that passes one keeps its secondary actions (Skip, View in Chat) in its own ⋯ in
+ *  its footer (CardMore), so Card draws neither, only what must stay in view: why it can't be skipped, a failed skip.
+ *  Hand back stays in its header (#23385) wherever the hub offers it (`no_hand_back`, #23250). The kinds that do not
+ *  pass one yet keep the old kicker line. */
+export type CardKind = {
+  icon: IconName; word: string; tone: "needs" | "attention" | "green" | "quiet";
+  /** After the kind when the card names no source (AskedFrom): what it is about, as a question's own header says it. */
+  detail?: string;
+};
+const KIND_TONE: Record<CardKind["tone"], string> = { needs: "text-status-needs-ink", attention: "text-attention", green: "text-green", quiet: "text-ink-2" };
+
+export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind, onDismiss, headerHandBack = false, skip, busy, children, footer, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; kicker: string; kind?: CardKind; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
   const marks = useContext(CardMarks);
   const sending = useContext(SendingAnswer);
   const from = useContext(AskedFrom);
@@ -173,7 +186,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDi
   const noSkip = decision?.skipHint;
   const bottomHandBack = !decision || (decision.task && decision.interaction.kind === "question");
   const decisionHandBack = Boolean(decision) && !skip && !bottomHandBack;
-  const handBackInHeader = headerHandBack && !compact && Boolean(onDismiss) && (bottomHandBack || decisionHandBack);
+  const handBackInHeader = headerHandBack && !compact && Boolean(onDismiss) && (Boolean(kind) || bottomHandBack || decisionHandBack);
   const handBackHint = handBackInHeader ? t("chat-interactions.hand_back_hint") : undefined;
   // Hand back leaves the request to the computer's terminal.
   const handBack = onDismiss && (
@@ -194,7 +207,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDi
     </button>
   );
   const handBackInDecisionActions = decisionHandBack && !handBackInHeader;
-  const hasDecisionActions = Boolean(decision && (decision.navigation || (handBackInDecisionActions && handBack) || skip || noSkip));
+  const hasDecisionActions = !kind && Boolean(decision && (decision.navigation || (handBackInDecisionActions && handBack) || skip || noSkip));
   const dotClass = dotTone === "warm" ? "bg-attention" : "bg-status-needs";
   const kickerLine = (
     <div className={cx("flex min-w-0 items-center gap-1.5 text-[11px] font-medium", !handBackInHeader && "mb-0.5", looking ? "text-ink-3" : "text-status-needs-ink")}>
@@ -255,6 +268,33 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDi
                   </p>
                 )}
               </>
+            ) : kind ? (
+              <>
+                {/* what it asks of you, then where it comes from: the kind is the header, never the card's own topic;
+                    a hand back the card keeps in its header (#23385) sits at the row's end with the header's controls */}
+                <div data-card-kicker-row={handBackInHeader ? "" : undefined} className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 text-label text-ink-2">
+                    <span className={cx("flex shrink-0 items-center gap-1 font-semibold", looking ? "text-ink-3" : KIND_TONE[kind.tone])}>
+                      <Icon name={kind.icon} size={13} className="shrink-0" />
+                      {kind.word}
+                    </span>
+                    {(from || kind.detail) && (
+                      <>
+                        <span aria-hidden className="shrink-0 text-ink-3">·</span>
+                        <span data-permission-from={Boolean(from) || undefined} title={from || kind.detail} className="min-w-0 flex-1 truncate">{from || kind.detail}</span>
+                      </>
+                    )}
+                    {marks}
+                  </div>
+                  {handBackInHeader && (
+                    <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                      {headerControls}
+                      {handBack}
+                    </div>
+                  )}
+                </div>
+                <div ref={head} className="text-card-title leading-snug font-semibold text-ink">{titleContent ?? title}</div>
+              </>
             ) : (
               <>
                 {handBackInHeader ? (
@@ -283,20 +323,27 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDi
           </div>
         )}
         <div className={compact ? "mt-2.5" : "mt-2"}>
-          {from && <p data-permission-from title={from} className="mb-2 truncate text-[12px] leading-snug text-ink-3">{from}</p>}
+          {from && !kind && <p data-permission-from title={from} className="mb-2 truncate text-[12px] leading-snug text-ink-3">{from}</p>}
           {children}
         </div>
+        {/* Skip sits in the card's own ⋯: why it can't be skipped, and a skip that failed, stay in view under its answers */}
+        {kind && (noSkip || skip?.error) && (
+          <div data-card-notes className="mt-2 flex flex-col gap-1 text-label">
+            {noSkip && <span className="text-ink-3">{noSkip}</span>}
+            {skip?.error && <span role="alert" className="text-attention">{skip.error}</span>}
+          </div>
+        )}
         {/* out of To decide (where the decision actions row says it), Skip sits beside Hand back, drawn the same way */}
-        {((handBack && bottomHandBack && !handBackInHeader) || (skip && !decision)) && (
+        {((handBack && bottomHandBack && !handBackInHeader) || (skip && !decision && !kind)) && (
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             {bottomHandBack && !handBackInHeader && handBack}
-            {skip && !decision && (
+            {skip && !decision && !kind && (
               <button type="button" data-card-answer="" data-card-skip="" disabled={busy} onClick={skip.run}
                 className="touch-hit -ml-1.5 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium whitespace-nowrap text-ink-3 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-40">
                 {t(skip.error ? "assistant-tasks.retry" : "chat-interactions.decision_skip_label")}
               </button>
             )}
-            {skip?.error && !decision && <span role="alert" className="basis-full text-label text-attention">{skip.error}</span>}
+            {skip?.error && !decision && !kind && <span role="alert" className="basis-full text-label text-attention">{skip.error}</span>}
           </div>
         )}
         <div ref={end} aria-hidden className="h-0" />
@@ -354,6 +401,19 @@ function SendArrow({ ready, onClick, label, busy, kbd }: { ready: boolean; onCli
         <Icon name="up" size={14} stroke={2.5} />
       </button>
     </span>
+  );
+}
+
+/** A card's secondary actions (Skip, View in Chat) behind the ⋯ at its footer's end, as a decision keeps its own
+ *  (DecisionRow.tsx, #23243): off the card until asked for, so the card leads with its question and answers. */
+function CardMore({ items, disabled }: { items: MenuItem[]; disabled?: boolean }) {
+  const menu = useMenu();
+  if (!items.length) return null;
+  return (
+    <>
+      <IconButton icon="more" label={t("chat-chatview.more_actions")} onClick={menu.open} active={Boolean(menu.anchor)} disabled={disabled} />
+      {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} side="top" align="right" width={196} items={items} />}
+    </>
   );
 }
 
@@ -599,7 +659,6 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
     if (route.name === "session") return { ...route, view: "chat" } as const;
     return route.name === "persona" && s.assistant?.machine_id !== ix.machine_id ? { ...route, mid: ix.machine_id } : route;
   });
-  const fallbackSourceHref = fallbackSourceRoute && href(fallbackSourceRoute);
   if (!q) return null;
   const looking = isDelegating(ix);
   const picks = recommendedLabels(qs, ix.delegate?.recommend);
@@ -674,9 +733,16 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
   toggleRef.current = toggle;
   const singleChoiceAutoSubmit = qs.length === 1 && !q.multi_select && Boolean(q.options?.length) && !localOnly;
   const showSendArrow = !singleChoiceAutoSubmit || answered(qi) || busy;
+  // the conversation it came from: To decide says where (DecisionPager), a reply card in the dock finds it itself
+  const viewSource = decision?.viewSource ?? (fallbackSourceRoute && (() => navigate(fallbackSourceRoute)));
+  const more: MenuItem[] = [
+    ...(canSkip ? [{ key: "skip", label: t("chat-interactions.decision_skip_label"), disabled: busy, onSelect: () => void skip() }] : []),
+    ...(viewSource ? [{ key: "source", label: t("chat-interactions.decision_view_source"), onSelect: viewSource }] : []),
+  ];
   const card = (
     <Card
       kicker={q.header || t("chat-interactions.question")}
+      kind={{ icon: "hand", word: t("chat-interactions.question"), tone: "needs", detail: q.header || undefined }}
       title={q.question}
       titleContent={ix.format === "markdown" ? <Markdown text={q.question} small compact /> : q.question.includes("`") ? renderInlineCode(q.question) : undefined}
       looking={looking}
@@ -696,17 +762,13 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
             {q.multi_select && <span className="text-submeta text-ink-3">{t("chat-interactions.multi_select")}</span>}
             {!showSendArrow && <span data-single-choice-hint className="text-submeta text-ink-3">{t("chat-interactions.single_choice_hint")}</span>}
           </span>
-          {showSendArrow && <SendArrow ready={last ? all : answered(qi) && allowed(qi)} busy={busy} kbd={keys.focused} label={last ? t("chat-interactions.send_answer") : t("chat-interactions.next_question")} onClick={() => (last ? void send() : advance())} />}
+          <span className="flex shrink-0 items-center gap-1">
+            {showSendArrow && <SendArrow ready={last ? all : answered(qi) && allowed(qi)} busy={busy} kbd={keys.focused} label={last ? t("chat-interactions.send_answer") : t("chat-interactions.next_question")} onClick={() => (last ? void send() : advance())} />}
+            <CardMore items={more} disabled={busy} />
+          </span>
         </>
       }
     >
-      {fallbackSourceRoute && fallbackSourceHref && (
-        <div className="mb-2 flex items-center gap-3 text-label text-ink-2" data-conversation-reply-source>
-          <a href={fallbackSourceHref} onClick={(e) => onLinkClick(e, fallbackSourceRoute)} className="touch-hit hover:text-ink">
-            {t("chat-interactions.decision_view_source")}
-          </a>
-        </div>
-      )}
       {looking && <DelegatingBanner ix={ix} />}
       {context.length > 0 && (
         <div data-delegate-context className="mb-2 rounded-control bg-inset px-2.5 py-2 shadow-hairline">
@@ -724,12 +786,13 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
           </dl>
         </div>
       )}
-      <div key={qi} className="flex flex-col gap-0.5" style={{ animation: `fade-up 300ms ${EASE} both` }}>
+      <div key={qi} className="flex flex-col gap-1.5" style={{ animation: `fade-up 300ms ${EASE} both` }}>
         {(q.options ?? []).map((o, i) => (
-          <Choice key={o.label} on={(picked[qi] ?? []).includes(o.label)} multi={q.multi_select} label={o.label} desc={o.description} pick={picks[qi]?.length ? picks[qi].includes(o.label) : q.recommend === o.label} hint={keys.focused && i < 9 ? i + 1 : undefined} disabled={localOnly && o.action !== "defer"} onClick={() => toggle(o.label)} marker />
+          <Choice key={o.label} on={(picked[qi] ?? []).includes(o.label)} multi={q.multi_select} label={o.label} desc={o.description} pick={picks[qi]?.length ? picks[qi].includes(o.label) : q.recommend === o.label} hint={keys.focused && i < 9 ? i + 1 : undefined} disabled={localOnly && o.action !== "defer"} onClick={() => toggle(o.label)} marker row sending={busy && singleChoiceAutoSubmit && (picked[qi] ?? []).includes(o.label)} />
         ))}
-        <label className="-mx-1.5 flex items-center gap-2 rounded-control px-1.5 py-1.5 transition-colors focus-within:bg-hover hover:bg-hover">
-          <span aria-hidden className="size-4 shrink-0" />
+        {/* the answer that is none of the options, lined up with them: what is typed takes the place of a pick */}
+        <label className="flex min-h-11 items-center gap-2.5 rounded-control px-3 py-1.5 transition-colors focus-within:bg-hover hover:bg-hover">
+          <Icon name="pencil" size={14} className="shrink-0 text-ink-3" />
           <input
             value={custom[qi] ?? ""}
             disabled={localOnly}
@@ -1450,7 +1513,7 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
                 )}
               </div>
             )}
-            <DecisionCardContext.Provider value={separateNavigation ? { ...decision, navigation: undefined, onCollapse: undefined } : decision}>
+            <DecisionCardContext.Provider value={separateNavigation ? { ...decision, navigation: undefined, viewSource: undefined, onCollapse: undefined } : decision}>
               <fieldset disabled={disabled} className={canApprove ? "contents" : undefined}>{card}</fieldset>
             </DecisionCardContext.Provider>
             {!held && canApprove && ix.answer_delivery === "queued" && ix.can_interrupt_answer && <QueuedAnswerAction ix={ix} />}
