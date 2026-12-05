@@ -107,6 +107,7 @@ go server/internal/assistant/conversationtopics core
 go server/internal/assistant/conversationtopics/conversationtopicsadapt core
 go server/internal/assistant/custody core
 go server/internal/assistant/custody/custodyadapt core
+go server/internal/assistant/dbpools core
 go server/internal/assistant/externalbinding core
 go server/internal/assistant/externalbinding/externalbindingadapt core
 go server/internal/assistant/externalsourcestore core
@@ -161,6 +162,7 @@ go server/internal/assistant/reconcile core
 go server/internal/assistant/repository core
 go server/internal/assistant/repositorystore core
 go server/internal/assistant/routinecheck core
+go server/internal/assistant/runtimebusy core
 go server/internal/assistant/saved core
 go server/internal/assistant/schedulebackoff core
 go server/internal/assistant/schedulewatch core
