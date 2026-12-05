@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, HubTimeoutError, HubUnreachableError, READ_TIMEOUT_MS } from "../../lib/api";
 import { clearFeedCache, feedCacheScope, writeFeedCache } from "../../lib/feed-cache";
+import { deferMainRestCatalog, openFirstScreenGate } from "../../lib/first-screen-gate";
 import { markConversationDeleted, type ItemsEvent, type listenSession } from "../../lib/store";
 import type { Item, ItemsPage } from "../../lib/types";
 import {
@@ -121,12 +122,15 @@ afterEach(() => {
 });
 
 it.each(["empty", "failure", "refusal"])("signals the first items read once on %s", async (result) => {
-  const onFirstItemsRead = vi.fn();
+  const onFirstItemsRead = vi.fn(openFirstScreenGate);
+  const ready = vi.fn();
+  void deferMainRestCatalog()!.then(ready);
   localStorage.setItem("persona.token", "tok");
   const scope = feedCacheScope()!;
   expect(writeFeedCache(scope, { machineID: "m1", sessionID: "s1", items: [item("cached", 1)], hasMore: true, history: "h1" })).toBe(true);
   act(() => root.render(<Probe cacheScope={scope} onFirstItemsRead={onFirstItemsRead} />));
   expect(onFirstItemsRead).not.toHaveBeenCalled();
+  expect(ready).not.toHaveBeenCalled();
 
   await act(async () => {
     if (result === "failure") calls[0].reject(new HubTimeoutError());
@@ -134,6 +138,7 @@ it.each(["empty", "failure", "refusal"])("signals the first items read once on %
     else calls[0].resolve({ items: [], has_more: true });
   });
   expect(onFirstItemsRead).toHaveBeenCalledOnce();
+  expect(ready).toHaveBeenCalledOnce();
 
   act(() => tr.reload());
   await act(async () => calls[1].resolve({ items: [], has_more: false }));
@@ -182,13 +187,17 @@ it.each(["failure", "refusal", "stale fallback"])("signals on earlier page %s", 
   expect(onFirstItemsRead).toHaveBeenCalledOnce();
 });
 
-it("signals once when the same rendered page is reported twice", async () => {
-  const onFirstItemsRead = vi.fn();
+it("releases the catalog after rendering the first items, even when the page reports twice", async () => {
+  const onFirstItemsRead = vi.fn(openFirstScreenGate);
+  const ready = vi.fn();
+  void deferMainRestCatalog()!.then(ready);
   act(() => root.render(<Probe onFirstItemsRead={onFirstItemsRead} />));
   await act(async () => calls.shift()!.resolve({ items: [item("one", 1)], has_more: true }));
+  expect(ready).not.toHaveBeenCalled();
   const show = tr.onFirstVisibleItems!;
-  act(() => { show(); show(); });
+  await act(async () => { show(); show(); });
   expect(onFirstItemsRead).toHaveBeenCalledOnce();
+  expect(ready).toHaveBeenCalledOnce();
 });
 
 it("ignores a previous conversation's rendered page and aborted earlier read", async () => {

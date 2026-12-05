@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setToken } from "../lib/api";
 import { feedCacheScope, writeFeedCache } from "../lib/feed-cache";
-import { openFirstScreenGate } from "../lib/first-screen-gate";
+import { deferMainRestCatalog, openFirstScreenGate } from "../lib/first-screen-gate";
 import { chooseManager, resetManagerChoice } from "../lib/manager-choice";
 import { getState, reset } from "../lib/store";
 import { PersonaAssistant } from "./PersonaAssistant";
@@ -58,14 +58,20 @@ it("keeps the cached main on failure and retries the assistant read", async () =
   expect(host.querySelector('[data-chat="new-hub/new-main"]')).not.toBeNull();
 });
 
-it("uses the hub's main reference even while the other startup reads are pending", () => {
+it("uses the hub's main reference while other reads are pending and releases rest for an empty conversation", async () => {
+  const ready = vi.fn();
+  void deferMainRestCatalog()!.then(ready);
   Object.assign(getState(), { assistant: { machine_id: "new-hub", main: "new-main", conversations: [] } });
   render();
   expect(host.querySelector('[data-chat="new-hub/new-main"]')).not.toBeNull();
+  await Promise.resolve();
+  expect(ready).not.toHaveBeenCalled();
   Object.assign(getState(), { assistant: { machine_id: "hub", main: "", conversations: [] } });
   render();
+  await Promise.resolve();
   expect(host.querySelector('[data-chat]')).toBeNull();
   expect(openFirstScreenGate).toHaveBeenCalledOnce();
+  expect(ready).toHaveBeenCalledOnce();
 });
 
 it("does not attach the first-screen signal when the main conversation is opened by its explicit link", () => {

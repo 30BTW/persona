@@ -10,7 +10,7 @@ import { PageBoundary } from "./views/PageBoundary";
 import { PerAssistant } from "./views/PerAssistant";
 import { lazyDialog, OverlayBoundary, useOpened } from "./views/LazyOverlay";
 import { navigationCrumb } from "./lib/error-hook";
-import { openFirstScreenGate, openFirstScreenGateForRoute } from "./lib/first-screen-gate";
+import { openFirstScreenGate, openFirstScreenGateForRoute, openRestCatalogGate } from "./lib/first-screen-gate";
 import { lazyPage, preloadPages } from "./lib/lazy-page";
 import type { ToastLiftProps } from "./ui/toast-lift";
 import { drawerA11y, focusBack, useDrawerDrag } from "./lib/drawer";
@@ -220,6 +220,9 @@ export function App() {
   const [linkError, setLinkError] = useState("");
 
   useEffect(() => authed ? startOutboxRechecks() : undefined, [authed]);
+  useEffect(() => {
+    if (!authed && !joining) openRestCatalogGate();
+  }, [authed, joining]);
 
   useEffect(() => {
     if (!linked?.token) return;

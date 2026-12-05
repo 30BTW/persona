@@ -4,7 +4,7 @@
 // can load it and a test can check it against src/i18n/index.ts: the languages it has catalogs for (LANGS) and how it
 // picks one (preferredLanguage) must stay the same as the client's.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -153,6 +153,19 @@ export async function brotliCopies(dir: string, files: string[]): Promise<{ file
     out.after += br.length;
   }));
   return out;
+}
+
+// The largest early catalog is about 10.6 KB br (#23454). 12 KiB leaves room for first-screen copy and
+// translation growth while keeping most of the catalog off the main conversation's critical path.
+export const EARLY_CATALOG_BUDGET = 12 * 1024;
+
+/** The actual transfer size of each early catalog, using the Brotli copy when the build wrote one. */
+export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Promise<[string, number][]> {
+  return Promise.all(catalogs.map(async ([lang, file]) => {
+    const path = join(dir, file);
+    const compressed = `${path}.br`;
+    return [lang, (await stat(existsSync(compressed) ? compressed : path)).size];
+  }));
 }
 
 /**

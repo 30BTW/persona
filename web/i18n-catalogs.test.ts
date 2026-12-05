@@ -1,6 +1,6 @@
 // The build inlines each catalog as one module and Vitest reads the same JSON from a file (i18n-catalogs.ts); the dev server imports each namespace
 // file. These tests pin that the inlined catalog holds exactly the strings the import form builds, so the page and
-// the tests see the same keys whichever form loaded them, and that the client catalog's two parts make up the whole.
+// the tests see the same keys whichever form loaded them, and that the client catalog's tiers make up the whole.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
 import { catalogFallbacks, catalogFiles, catalogModule, i18nCatalogs, i18nTestCatalogs } from "./i18n-catalogs";
 import { flatten } from "./src/i18n/locales/flatten";
 import startupNamespaces from "./src/i18n/startup-namespaces.json";
-import { startupMatcher } from "./src/i18n/startup-keys";
+import earlyNamespaces from "./src/i18n/early-namespaces.json";
+import { clientPartMatcher, startupMatcher } from "./src/i18n/startup-keys";
 
 type Catalog = { default: Record<string, string>; fallbacks: Record<string, Record<string, string>> };
 
@@ -16,8 +17,9 @@ const metas = import.meta.glob("./src/i18n/locales/*/_meta.json");
 const client = import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=client" });
 const admin = import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=admin" });
 const startup = import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=client-startup" });
+const early = import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=client-early" });
 const rest = import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=client-rest" });
-// the feature modules' namespaces (src/modules, docs/web/web.md "Modules"): their own catalogs, in neither part
+// the feature modules' namespaces (src/modules, docs/web/web.md "Modules"): their own catalogs
 const modules = import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=modules" });
 // each module's own catalog, by its id (a module added to src/modules/index.ts gets a line here: the test below fails
 // until it does)
@@ -86,18 +88,23 @@ describe("i18n catalogs under Vitest", () => {
       expect(source).not.toContain("chat-chatsearch.");
       for (const name of primary) expect(source).toContain(`chat-chatview.search_${name}`);
     });
-    it(`${lang}: client-startup holds what startup-namespaces.json lists, client-rest the rest but the modules', together the client catalog`, async () => {
-      const [whole, first, second, third] = await Promise.all([client[key](), startup[key](), rest[key](), modules[key]()]);
-      const listed = startupMatcher(startupNamespaces);
-      expect(Object.keys(first.default).every(listed)).toBe(true);
-      expect(Object.keys(second.default).some(listed)).toBe(false);
+    it(`${lang}: client-startup holds what startup-namespaces.json lists, early and rest partition the remainder, excluding module strings`, async () => {
+      const [whole, first, next, last, owned] = await Promise.all([client[key](), startup[key](), early[key](), rest[key](), modules[key]()]);
+      const inStartup = startupMatcher(startupNamespaces);
+      const inEarly = startupMatcher(earlyNamespaces);
+      expect(next.default["notify.needs_title"]).toBeTruthy();
       const ofModule = (k: string) => Object.keys(moduleCatalogs).some((id) => k.startsWith(`${id}.`) || k.startsWith(`${id}-`));
-      expect(Object.keys(third.default).length).toBeGreaterThan(0);
-      expect(Object.keys(third.default).every(ofModule)).toBe(true);
-      expect(Object.keys({ ...first.default, ...second.default }).some(ofModule)).toBe(false);
-      expect({ ...first.default, ...second.default, ...third.default }).toEqual(whole.default);
+      const tierKeys = [first, next, last].flatMap((part) => Object.keys(part.default));
+      expect(new Set(tierKeys).size).toBe(tierKeys.length);
+      expect(Object.keys(owned.default).length).toBeGreaterThan(0);
+      expect(Object.keys(owned.default).every(ofModule)).toBe(true);
+      expect(tierKeys.some(ofModule)).toBe(false);
+      expect(Object.keys(first.default).every(inStartup)).toBe(true);
+      expect(Object.keys(next.default).every((k) => !inStartup(k) && inEarly(k))).toBe(true);
+      expect(Object.keys(last.default).some((k) => inStartup(k) || inEarly(k))).toBe(false);
+      expect({ ...first.default, ...next.default, ...last.default, ...owned.default }).toEqual(whole.default);
       const fallbacks: Catalog["fallbacks"] = {};
-      for (const part of [first, second, third]) for (const [l, entries] of Object.entries(part.fallbacks)) fallbacks[l] = { ...fallbacks[l], ...entries };
+      for (const part of [first, next, last, owned]) for (const [l, entries] of Object.entries(part.fallbacks)) fallbacks[l] = { ...fallbacks[l], ...entries };
       expect(fallbacks).toEqual(whole.fallbacks);
     });
 
@@ -193,30 +200,33 @@ describe("catalogModule", () => {
     }
   });
 
-  it("lists in startup-namespaces.json only namespaces and keys the client catalog has, none twice", () => {
+  it("lists only live, non-redundant startup and early prefixes", () => {
     const keys = Object.keys(expected("en", "client"));
     const namespaces = new Set(keys.map((k) => k.split(".")[0]));
-    const stale = startupNamespaces.filter((entry) => (entry.includes(".") ? !keys.some((k) => k.startsWith(entry)) : !namespaces.has(entry)));
-    expect(stale).toEqual([]);
     // "ns" takes "ns.a", and "ns.a" takes "ns.ab": the narrower entry says nothing
-    const covers = (wider: string, entry: string) => wider !== entry && (wider.includes(".") ? entry.startsWith(wider) : entry.startsWith(`${wider}.`));
-    expect(startupNamespaces.filter((entry) => startupNamespaces.some((wider) => covers(wider, entry)))).toEqual([]);
-    expect(new Set(startupNamespaces).size).toBe(startupNamespaces.length);
+    const covers = (wider: string, entry: string) => wider.includes(".") ? entry.startsWith(wider) : entry === wider || entry.startsWith(`${wider}.`);
+    for (const list of [startupNamespaces, earlyNamespaces]) {
+      const stale = list.filter((entry) => (entry.includes(".") ? !keys.some((k) => k.startsWith(entry)) : !namespaces.has(entry)));
+      expect(stale).toEqual([]);
+      expect(list.filter((entry, i) => list.some((wider, j) => i !== j && covers(wider, entry)))).toEqual([]);
+    }
+    expect(earlyNamespaces.filter((entry) => startupNamespaces.some((wider) => covers(wider, entry)))).toEqual([]);
   });
 
-  it("gives the dev server each part of the client catalog with the keys the build gives it", async () => {
-    for (const [kind, built] of [["client-startup", startup], ["client-rest", rest]] as const) {
-      // the import form, its imports read from disk as the dev server would load them
-      const body = catalogModule(meta, kind)
-        .replace(/^import (ns\d+) from ("[^"]+");$/gm, (_, name, path) => `const ${name} = read(${path});`)
-        .replace(/^import startupEntries from ("[^"]+");$/m, (_, path) => `const startupEntries = read(${path});`)
-        .replace(/^import \{ (flatten|startupMatcher) \} from .*$/gm, "")
-        .replace(/^export default /m, "const d = ")
-        .replace(/^export const fallbacks = /m, "const f = ");
-      expect(body).not.toMatch(/^(import|export) /m);
-      const run = new Function("read", "flatten", "startupMatcher", `${body}\nreturn d;`);
-      const catalog = run((path: string) => JSON.parse(readFileSync(path, "utf8")), flatten, startupMatcher) as Record<string, string>;
-      expect(catalog).toEqual((await built["./src/i18n/locales/en/_meta.json"]()).default);
+  it.each(langs)("%s: gives the dev server and the build identical keys and fallbacks in every tier", (lang) => {
+    const metaPath = fileURLToPath(new URL(`./src/i18n/locales/${lang}/_meta.json`, import.meta.url));
+    const evaluate = (body: string): Catalog => {
+      const declarations = body.replace(/^export default /m, "const d = ").replace(/^export const fallbacks = /m, "const f = ");
+      expect(declarations).not.toMatch(/^(import|export) /m);
+      const run = new Function("read", "flatten", "clientPartMatcher", `${declarations}\nreturn { default: d, fallbacks: f };`);
+      return run((path: string) => JSON.parse(readFileSync(path, "utf8")), flatten, clientPartMatcher);
+    };
+    for (const kind of ["client-startup", "client-early", "client-rest"] as const) {
+      // Read the imported namespace and list resources from disk as the dev server does.
+      const dev = catalogModule(metaPath, kind)
+        .replace(/^import (ns\d+|startupEntries|earlyEntries) from ("[^"]+");$/gm, (_, name, path) => `const ${name} = read(${path});`)
+        .replace(/^import \{ (flatten|clientPartMatcher) \} from .*$/gm, "");
+      expect(evaluate(dev)).toEqual(evaluate(catalogModule(metaPath, kind, true)));
     }
   });
 

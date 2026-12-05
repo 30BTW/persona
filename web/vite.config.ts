@@ -3,10 +3,11 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, normalizePath, transformWithEsbuild, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { brotliCopies, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, localeDirs, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus } from "./src/startup-preload";
+import { brotliCopies, earlyCatalogBytes, EARLY_CATALOG_BUDGET, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, localeDirs, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus } from "./src/startup-preload";
 import { textScale } from "./src/lib/text-scale";
 import { classicWorkerProblem } from "./src/sw-entry-check";
-import { clientKeys, i18nCatalogs, i18nTestCatalogs, moduleIds, namespaceModule, startupEntries } from "./i18n-catalogs";
+import { clientKeys, earlyEntries, i18nCatalogs, i18nTestCatalogs, moduleIds, namespaceModule, startupEntries } from "./i18n-catalogs";
+import { earlyEntryIds, holdLazyImports } from "./hold-lazy-imports";
 import { pageTokensPlugin } from "./page-tokens";
 import { thirdPartyLicenses } from "./third-party-licenses";
 import { compatBootstrap } from "./compat-bootstrap";
@@ -73,13 +74,10 @@ const showcaseImages: Plugin = {
 // script is src/startup-preload.ts, tested against it); a module's page of its own (core/module-host.ts
 // `standalonePages`, the live screen's /screen/<machine>) never loads App, so it gets the catalog and its standalone.tsx.
 //
-// The catalog is the first screen's part of it (client-startup, web/i18n-catalogs.ts): the rest loads once the page
-// has started (i18n/index.ts startI18n), and holdLazyImports makes every other module wait for it. So the first
-// screen's chunks, all that can run before it, must read only that part: the build fails, naming the keys (or the
-// namespaces) to add to src/i18n/startup-namespaces.json, if they name another.
+// The preloaded catalog is client-startup (web/i18n-catalogs.ts). Check key literals in the startup chunks and in
+// the static closure of the lazy entries allowed to run with client-early.
 //
-// The same files, with main and everything it imports statically and the rest of the catalog, are what a cold first
-// screen fetches: once they are written, each of 1 KB or more gets a brotli copy beside it (name.br,
+// The preload files, main and its static imports, and the later catalog tiers get brotli copies (name.br,
 // src/startup-preload.ts brotliCopies), which the hub sends as stored to a browser that takes br (docs/web/web.md
 // "Precompressed assets"). The build then fails if any language's first screen sends more than FIRST_SCREEN_BUDGET,
 // counted with the hashes of the files it names and the minified names its files import from each other as fixed
@@ -95,6 +93,7 @@ function startupPreload(): Plugin {
   const compact = async (script: string) => (await transformWithEsbuild(script, "startup-inline.js", { minify: true, target: "es2022" })).code.trim();
   let startup: string[] | undefined; // the first screen's files, set by transformIndexHtml for the client page
   let screens: [string, string[]][] = []; // each language's first screen of the App (not the live screen)
+  let earlyCatalogs: [string, string][] = [];
   const idle = new Set<string>(); // the modules lazyPage loads at idle, found by transform
   let idleFiles: string[] = []; // their files beyond the first screen's, set by transformIndexHtml
   let logger: Logger | undefined;
@@ -119,6 +118,14 @@ function startupPreload(): Plugin {
         idle.add(target.id);
       }
     },
+    buildEnd(error) {
+      if (!building || error) return;
+      for (const id of earlyEntryIds) {
+        if (!this.getModuleInfo(id)?.dynamicImporters.length) {
+          this.error(`startup-preload: ${id} is no longer a lazy entry; remove it from src/i18n/early-entries.json`);
+        }
+      }
+    },
     async writeBundle({ dir }, bundle) {
       if (!startup) this.error("startup-preload: index.html was not transformed, so the first screen's files are unknown");
       await brotliCopies(dir!, startup);
@@ -131,6 +138,11 @@ function startupPreload(): Plugin {
       const room = firstScreenRoom(bytes);
       if (room.low) logger?.warn(room.line);
       else logger?.info(room.line);
+      const earlyBytes = await earlyCatalogBytes(dir!, earlyCatalogs);
+      const sizes = earlyBytes.map(([lang, size]) => `${lang} ${size.toLocaleString("en-US")} B`).join(", ");
+      const earlyLine = `startup-preload: client-early ${sizes}; EARLY_CATALOG_BUDGET ${EARLY_CATALOG_BUDGET.toLocaleString("en-US")} B per language`;
+      if (earlyBytes.some(([, size]) => size > EARLY_CATALOG_BUDGET)) this.error(`${earlyLine} exceeded`);
+      logger?.info(earlyLine);
       const idleBytes = await gzipBytes(dir!, idleFiles);
       if (idleBytes > IDLE_TIER_BUDGET) {
         this.error(`startup-preload: the pages loaded at idle send ${idleBytes} B, over their budget of ${IDLE_TIER_BUDGET} B (src/startup-preload.ts IDLE_TIER_BUDGET): load one on intent (lazyPage routes) instead`);
@@ -181,7 +193,7 @@ function startupPreload(): Plugin {
           matches: Object.fromEntries(Object.entries(langs).flatMap(([lang, ms]) => ms.map((m) => [m.toLowerCase(), lang]))),
         };
         const script = preloadScript(files);
-        // What runs before the rest of the catalog is in: the groups, and main.tsx's other imports (not preloaded).
+        // What runs with only the startup catalog: the groups and main.tsx's other imports (not preloaded).
         const own = Object.values(files.standalone).flatMap((p) => p.files);
         const first = new Set([...entry, ...shared, ...files.app, ...own, ...group(["/src/lib/back-close.ts", "/src/lib/error-reports-start.ts"].map(find), new Set())]);
         const fonts = find("/src/ui/font-startup.ts");
@@ -189,17 +201,25 @@ function startupPreload(): Plugin {
         // a module's own strings load with its code (core/module-host.ts loadModule), before a page of its own draws
         const modules = moduleIds(meta("en"));
         const keys = clientKeys(meta("en")).filter((key) => !namespaceModule(key.slice(0, key.indexOf(".")), modules));
+        const startupKeys = startupEntries(meta("en"));
         const firstCode = chunks.filter((c) => first.has(c.fileName)).map((c) => c.code);
-        const gaps = startupGaps(firstCode, keys, startupEntries(meta("en")));
+        const gaps = startupGaps(firstCode, keys, startupKeys);
         // the other way (#23435): entries whose words the first screen carries though none of its code can read them
-        const surplus = startupSurplus(firstCode, keys, startupEntries(meta("en")));
+        const surplus = startupSurplus(firstCode, keys, startupKeys);
         if (surplus.length) {
-          logger?.warn(`startup-preload: src/i18n/startup-namespaces.json lists ${surplus.length} entries the first screen's code cannot read (their words could load with the rest): ${surplus.join(", ")}`);
+          logger?.warn(`startup-preload: src/i18n/startup-namespaces.json lists ${surplus.length} entries the first screen's code cannot read (their words could load after startup): ${surplus.join(", ")}`);
         }
         if (gaps.length) {
           throw new Error(`startup-preload: the first screen's code names ${gaps.join(", ")}, which the page reads before the rest of the catalog is in: add them to src/i18n/startup-namespaces.json (a key there takes every key that begins with it, a namespace all of it; list a namespace whole only when the first screen reads most of it)`);
         }
-        startup = [...new Set([...entry, ...shared, ...files.app, ...own, ...Object.values(files.catalogs), ...Object.values(catalogs("client-rest"))])];
+        const early = new Set(group([...earlyEntryIds].map(find), new Set(first)));
+        const earlyGaps = startupGaps(chunks.filter((c) => early.has(c.fileName)).map((c) => c.code), keys, [...startupKeys, ...earlyEntries(meta("en"))]);
+        if (earlyGaps.length) {
+          throw new Error(`startup-preload: the main conversation's early entries read ${earlyGaps.join(", ")} before the rest of the catalog is in: add them to src/i18n/early-namespaces.json (a key there takes every key that begins with it, a namespace all of it)`);
+        }
+        const earlyFiles = catalogs("client-early");
+        earlyCatalogs = Object.entries(earlyFiles);
+        startup = [...new Set([...entry, ...shared, ...files.app, ...own, ...Object.values(files.catalogs), ...Object.values(earlyFiles), ...Object.values(catalogs("client-rest"))])];
         if (!idle.size) throw new Error("startup-preload: no lazyPage(…, { idle: true }) was found, so the idle tier's budget would check nothing");
         idleFiles = group([...idle].map(find), new Set([...first, ...startup]));
         screens = Object.entries(files.catalogs).map(([lang, catalog]) => [lang, [...new Set([...entry, ...shared, ...files.app, catalog])]]);
@@ -252,22 +272,6 @@ const katexFonts: Plugin = {
     const css = code.replace(/,\s*url\([^)]*\)\s*format\(["'](?:woff|truetype)["']\)/g, "");
     if (/\.(?:woff|ttf)\b/.test(css) || !css.includes(".woff2")) this.error(`katex-fonts: ${id} still lists woff or ttf fonts, or no woff2`);
     return { code: css, map: null };
-  },
-};
-
-// Build only: the page waits for just the first screen's part of the client catalog (src/i18n/index.ts startI18n), so
-// every lazy import of the client's code waits for the rest before it runs: `import(x)` becomes one that starts once
-// i18nRest() resolves. The download itself does not wait: Vite preloads a lazy chunk (and what it imports) before
-// calling the import. Left alone: main.tsx's own imports, which are the first screen (startupPreload checks they read
-// only its part); the catalogs' loads; and the admin UI, which waits for the whole catalog.
-const holdLazyImports: Plugin = {
-  name: "hold-lazy-imports",
-  apply: "build",
-  renderDynamicImport({ moduleId, targetModuleId }) {
-    // a module's page of its own (src/modules/<id>/standalone.tsx) loads as main.tsx's imports do: core/module-host.ts
-    // `standalonePages`
-    if (moduleId.endsWith("/src/main.tsx") || moduleId.includes("/src/admin/") || targetModuleId?.startsWith("\0i18n-catalog:") || /\/src\/modules\/[^/]+\/standalone\.tsx$/.test(targetModuleId ?? "")) return null;
-    return { left: "Promise.resolve(globalThis.__personaI18nRest?.()).then(()=>import(", right: "))" };
   },
 };
 
@@ -325,7 +329,11 @@ export default defineConfig({
       input: { main: "index.html", admin: "admin/index.html", sw: "src/sw.ts", fonts: "src/ui/font-startup.ts" },
       output: {
         entryFileNames: (chunk) => (chunk.name === "sw" ? "sw.js" : chunk.name === "admin" ? "admin/assets/[name]-[hash].js" : "assets/[name]-[hash].js"),
-        chunkFileNames: (chunk) => (adminOnly(chunk.moduleIds) ? "admin/assets/[name]-[hash].js" : "assets/[name]-[hash].js"),
+        chunkFileNames: (chunk) => {
+          const tier = /^\0i18n-catalog:(client-early|client-rest):/.exec(chunk.facadeModuleId ?? "")?.[1];
+          if (tier) return `assets/${tier}-[hash].js`;
+          return adminOnly(chunk.moduleIds) ? "admin/assets/[name]-[hash].js" : "assets/[name]-[hash].js";
+        },
         // What main.tsx reads before App of the modules with a page of their own (src/modules/standalone.ts, the
         // descriptors it lists, this browser's switch, the flag names) goes in one chunk: App shares all of it, and
         // main.tsx's top-level await keeps shared code out of main's own chunk, so it would be four chunks under 1 KB,
