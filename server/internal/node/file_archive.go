@@ -16,7 +16,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +26,7 @@ import (
 	"github.com/nwaples/rardecode/v2"
 	"github.com/ulikunitz/xz"
 
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -55,7 +55,7 @@ const (
 var (
 	errArchiveTotalReadLimit = errors.New("archive decompressed read limit exceeded")
 	errArchiveEntrySizeLimit = errors.New("archive entry size limit exceeded")
-	multiVolumeExtRe         = regexp.MustCompile(`(?i)\.(?:part\d+\.rar|r\d{2}|z\d{2}|(?:7z|zip)\.\d{3})$`)
+	multiVolumeExtRe         = lazyre.New(`(?i)\.(?:part\d+\.rar|r\d{2}|z\d{2}|(?:7z|zip)\.\d{3})$`)
 )
 
 func errArchiveUnsupported(msg string) error {
