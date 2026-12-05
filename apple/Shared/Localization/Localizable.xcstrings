@@ -2337,6 +2337,29 @@
         }
       }
     },
+    "clipboard [Inline Paste]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "clipboard"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クリップボード"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板内容"
+          }
+        }
+      }
+    },
     "closeSpace.agent.archives": {
       "extractionState": "manual",
       "localizations": {
@@ -243849,6 +243872,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "image [Inline Paste]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "image"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图片"
+          }
+        }
+      }
     },
     "images": {
       "localizations": {

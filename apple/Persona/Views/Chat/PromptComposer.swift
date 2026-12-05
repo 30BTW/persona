@@ -42,6 +42,8 @@ struct PromptComposer: View {
     /// The new assistant's one-shot control request; other prompt composers leave both of these nil.
     var dictationRequest: DictationRequest? = nil
     var takeDictation: ((DictationRequest) -> Bool)? = nil
+    /// Attaches an image pasted from the inline clipboard placeholder prompt.
+    var pasteImage: ((UIImage) -> Void)? = nil
     var send: () -> Void
 
     @State private var bar = PromptBarModel(selectedModelID: "")
@@ -87,17 +89,28 @@ struct PromptComposer: View {
                     .padding(.horizontal, Theme.Space.m)
                     .padding(.top, Theme.Space.m)
             }
-            PromptBar(model: bar, sources: mentionRows, commands: commands, models: models, placeholder: placeholder,
-                      options: o, onSend: { _ in if !disabled { stopDictation(); commitTyped(); send() } })
-                #if os(iOS)
-                // Return Key Sends (#8178): as the bar's send, which empties the draft after; not while its @ or / list is up.
-                .returnSends(text: $text, canSend: !disabled && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasAttachments),
-                             paused: bar.token != nil || bar.isSourceMenuOpen || bar.isModelMenuOpen) {
-                    stopDictation(); commitTyped(); send(); text = ""
-                }
-                #endif
-                .mask { SendCutout(cut: stopping, control: Self.control, inset: Self.barInset).fill(style: FillStyle(eoFill: true)) }
-                .overlay(alignment: .bottomTrailing) { sharedButtons }
+            PromptComposerPasteHost(
+                placeholder: placeholder,
+                focused: focused.wrappedValue && text.isEmpty && !bar.isListening,
+                pasteText: { pasted in
+                    text = text.isEmpty ? pasted : text + pasted
+                    selection = TextSelection(insertionPoint: text.endIndex)
+                    focused.wrappedValue = true
+                },
+                pasteImage: pasteImage
+            ) { effectivePlaceholder in
+                PromptBar(model: bar, sources: mentionRows, commands: commands, models: models, placeholder: effectivePlaceholder,
+                          options: o, onSend: { _ in if !disabled { stopDictation(); commitTyped(); send() } })
+                    #if os(iOS)
+                    // Return Key Sends (#8178): as the bar's send, which empties the draft after; not while its @ or / list is up.
+                    .returnSends(text: $text, canSend: !disabled && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasAttachments),
+                                 paused: bar.token != nil || bar.isSourceMenuOpen || bar.isModelMenuOpen) {
+                        stopDictation(); commitTyped(); send(); text = ""
+                    }
+                    #endif
+                    .mask { SendCutout(cut: stopping, control: Self.control, inset: Self.barInset).fill(style: FillStyle(eoFill: true)) }
+                    .overlay(alignment: .bottomTrailing) { sharedButtons }
+            }
         }
             // The glass goes behind the bar, not around it: on iOS 27 a view with a glass effect takes no taps outside
             // its shape, and the bar's menus hang above it (#1005).
@@ -618,6 +631,38 @@ final class Dictation {
         recognizer.recognitionTask(with: request) { result, error in
             report(result?.bestTranscription.formattedString, error != nil || result?.isFinal == true)
         }
+    }
+}
+
+/// Isolates `PasteboardImages` observation from `PromptComposer.body` (P5): hides `PromptBar`'s placeholder and draws
+/// `ComposerPastePlaceholder` in its input row only while focused, empty, and holding unconsumed clipboard content.
+private struct PromptComposerPasteHost<Content: View>: View {
+    var placeholder: String
+    var focused: Bool
+    var pasteText: (String) -> Void
+    var pasteImage: ((UIImage) -> Void)?
+    @ViewBuilder var content: (String) -> Content
+    @State private var board = PasteboardImages.shared
+
+    private var offersPaste: Bool {
+        guard focused, let offer = board.offer else { return false }
+        return offer != .image || pasteImage != nil
+    }
+
+    var body: some View {
+        content(offersPaste ? "" : placeholder)
+            .overlay(alignment: .topLeading) {
+                if offersPaste {
+                    ComposerPastePlaceholder(
+                        placeholder: placeholder,
+                        focused: true,
+                        pasteText: pasteText,
+                        pasteImage: pasteImage
+                    )
+                    .padding(.leading, Theme.Space.m)
+                    .padding(.top, Theme.Space.xs)
+                }
+            }
     }
 }
 

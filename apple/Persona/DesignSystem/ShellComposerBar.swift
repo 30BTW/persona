@@ -1,5 +1,6 @@
 import BeautifulUI
 import SwiftUI
+import UIKit
 
 /// The shell's composer (docs/apple/ios.md「New shell」), ChatGPT's: one line — [+] Ask Persona… [mic] — that grows into a card
 /// while typing, the field on top and a row under it: [+] … [model · effort] [mic] [send]. With Voice Chat offered
@@ -45,6 +46,8 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
     /// The visible new-assistant starter takes this control request before entering the mic's own start path below.
     var dictationRequest: DictationRequest? = nil
     var takeDictation: ((DictationRequest) -> Bool)? = nil
+    /// Attaches an image pasted from the inline clipboard placeholder prompt.
+    var pasteImage: ((UIImage) -> Void)? = nil
     var send: () -> Void
     @ViewBuilder var attach: () -> Attach
     @ViewBuilder var modes: () -> Modes
@@ -293,8 +296,13 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
             #if os(iOS)
             .overlay { ComposerTalkHoldBarOverlay(model: talkCapsule, meter: dictation.meter, queued: stop != nil) }
             #endif
-            .contentShape(.rect(cornerRadius: Theme.Shell.composerRadius))
-            .onTapGesture { if !barOn && !talkMode { focused.wrappedValue = true } }
+            .background {
+                // Keep the card's focus tap behind the composer controls so it never steals touches from UIKit-backed
+                // controls inside the field (e.g. `PasteButton` in `ComposerPastePlaceholder`).
+                Color.clear
+                    .contentShape(.rect(cornerRadius: Theme.Shell.composerRadius))
+                    .onTapGesture { if !barOn && !talkMode { focused.wrappedValue = true } }
+            }
         VStack(alignment: .leading, spacing: 0) {
             top()
                 .clipShape(
@@ -409,9 +417,18 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
             .font(Theme.Font.body)
             .overlay(alignment: .leading) {
                 // The placeholder is interface text: capped with it, one line, shrunk before it is cut ("Ask Per…").
+                // While focused and empty with unconsumed clipboard content, offers an inline tap-to-paste prompt.
                 if text.isEmpty {
-                    Text(placeholder).font(Theme.Font.body).foregroundStyle(.tertiary)
-                        .lineLimit(1).minimumScaleFactor(0.5).allowsHitTesting(false).accessibilityHidden(true)
+                    ComposerPastePlaceholder(
+                        placeholder: placeholder,
+                        focused: focused.wrappedValue && !barOn && !talkMode,
+                        pasteText: { pasted in
+                            text = text.isEmpty ? pasted : text + pasted
+                            selection = TextSelection(insertionPoint: text.endIndex)
+                            focused.wrappedValue = true
+                        },
+                        pasteImage: pasteImage
+                    )
                 }
             }
             .lineLimit(expanded ? 1...maximumLines : 1...1)
@@ -776,6 +793,7 @@ extension ShellComposerBar where Top == EmptyView {
          openAttach: ((CGRect) -> Void)? = nil, glows: Bool = false,
          dictationHints: @escaping () -> [String] = { [] },
          dictationRequest: DictationRequest? = nil, takeDictation: ((DictationRequest) -> Bool)? = nil,
+         pasteImage: ((UIImage) -> Void)? = nil,
          send: @escaping () -> Void,
          @ViewBuilder attach: @escaping () -> Attach,
          @ViewBuilder modes: @escaping () -> Modes) {
@@ -783,7 +801,7 @@ extension ShellComposerBar where Top == EmptyView {
                   hasAttachments: hasAttachments, stop: stop, voice: voice, voiceLabel: voiceLabel,
                   modesTitle: modesTitle, modesDisclosure: modesDisclosure, quotes: quotes, gate: gate,
                   openAttach: openAttach, glows: glows, dictationHints: dictationHints,
-                  dictationRequest: dictationRequest, takeDictation: takeDictation, send: send,
+                  dictationRequest: dictationRequest, takeDictation: takeDictation, pasteImage: pasteImage, send: send,
                   attach: attach, modes: modes, top: { EmptyView() })
     }
 }

@@ -237,7 +237,9 @@ private struct ComposerSwapGrowth: ViewModifier {
     }
 }
 
-/// The ink of the composer's icons: the text color, or in the BeautifulUI style its quieter second ink.
+/// The ink and surface of the composer: design-system tokens chosen for the active style.
 enum ComposerInk {
     static func icon(_ theme: BUITheme) -> Color { AppStyle.current.usesBeautifulUI ? theme.colors.ink2 : Color.primary }
+    static func surface(_ theme: BUITheme) -> Color { AppStyle.current.usesBeautifulUI ? theme.colors.surface : Theme.Shell.composer }
+    static func muted(_ theme: BUITheme) -> Color { AppStyle.current.usesBeautifulUI ? theme.colors.ink2 : Theme.Reply.secondaryInk }
 }

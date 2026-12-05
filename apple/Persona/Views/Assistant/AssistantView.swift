@@ -1940,7 +1940,6 @@ struct StarterComposer: View {
         VStack(spacing: Theme.Space.s) {
             if !files.items.isEmpty { FileAttachmentsBar(files: files) }
             if !videos.items.isEmpty { VideoAttachmentsBar(videos: videos) }
-            PasteImageChip(focused: focused) { add($0) }
             if !images.isEmpty { ComposerImages.editable(draft.held) } // a tap marks it up, as in a conversation
             if let token = mentionToken {
                 ComposerMentionMenu(token: token, text: textBinding, selection: $selection, source: mentionSource) { ref in
@@ -1961,7 +1960,8 @@ struct StarterComposer: View {
                                  modesTitle: StarterModesMenu.title(modes: shell, launchers: starterModels.launchers, mainDefault: starterModels.mainDefault, model: model),
                                  quotes: quotesBinding, gate: gate, openAttach: attachOpener,
                                  dictationRequest: uploadDest == nil && space == nil ? model.dictationRequest : nil,
-                                 takeDictation: { request in model.takeDictationRequest(request, uploadDest: uploadDest) }, send: submit) {
+                                 takeDictation: { request in model.takeDictationRequest(request, uploadDest: uploadDest) },
+                                 pasteImage: { add($0) }, send: submit) {
                     #if os(iOS)
                     // As a conversation's + (#3225): the iPhone's touch and hold, the iPad's tap with Photos and Files first.
                     if attachOpener == nil {
@@ -1989,7 +1989,7 @@ struct StarterComposer: View {
                 }
             } else {
                 ComposerRow(placeholder: placeholder ?? String(localized: "Ask \(model.assistantShownName)…"), text: textBinding, selection: $selection, focused: $focused, canSend: canSend,
-                            send: submit, gate: gate) {
+                            send: submit, gate: gate, pasteImage: { add($0) }) {
                     attachments
                 }
             }
@@ -2120,7 +2120,6 @@ struct BeautifulStarterComposer: View {
             if currentLauncher == nil { StarterLauncherStatus() }
             if !files.items.isEmpty { FileAttachmentsBar(files: files) }
             if !videos.items.isEmpty { VideoAttachmentsBar(videos: videos) }
-            PasteImageChip(focused: focused) { add($0) }
             if !images.isEmpty { ComposerImages.editable(draft.held) } // a tap marks it up, as in a conversation
             PromptComposer(placeholder: placeholder ?? String(localized: "Ask \(model.assistantShownName)…"), text: textBinding, selection: $selection, focused: $focused,
                            hasAttachments: !images.isEmpty || !videos.items.isEmpty || !files.items.isEmpty || !quotes.isEmpty, disabled: disabled,
@@ -2152,6 +2151,7 @@ struct BeautifulStarterComposer: View {
                            quotes: quotesBinding,
                            dictationRequest: uploadDest == nil && space == nil ? model.dictationRequest : nil,
                            takeDictation: { request in model.takeDictationRequest(request, uploadDest: uploadDest) },
+                           pasteImage: { add($0) },
                            send: {
                                let typed = text
                                let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)

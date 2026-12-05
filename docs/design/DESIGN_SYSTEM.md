@@ -485,12 +485,18 @@ on-demand model panel, not the everyday Assistant home (#6887).
   share); that safety cap is not the old 22% cap that stopped an ordinary keyboard-sized phone at three or four lines.
   The existing phone-only full-screen editors are unchanged; their control colors and text placement were inspected,
   not redesigned in this correction.
-- Pictures and videos (iOS `mediaPicker`, `VideoAttachmentsBar`, `PasteImageChip`): + › Photos takes pictures and videos,
+- Pictures, videos, and clipboard paste (iOS `mediaPicker`, `VideoAttachmentsBar`, `ComposerPastePlaceholder`): + › Photos takes pictures and videos,
   four together. A video waits above the field as a row with the video mark, its name and, once on the computer, "size ·
-  length", and ✕. While the clipboard holds a picture not yet offered, the focused composer offers **Paste** (the accent's
-  capsule on iOS, a Secondary button on Android) and ✕ **Don't paste** at its top, once per copy; the field itself pastes
-  only text, while Android hardware `Ctrl+V` / `Meta+V` pastes a clipboard picture when present and otherwise passes through
-  to text paste. Android: the video row and the Paste chip in every style (`ComposerPaste.kt`).
+  length", and ✕. On iOS (#23470), there is no standalone paste banner above the composer: while the focused input field is
+  empty and the clipboard holds unconsumed content (detected solely through prompt-free `hasImages` / `hasStrings` / `hasURLs`
+  metadata off the main actor, with no passive content reads), the placeholder position shows a single muted inline row backed
+  by a surface-tinted system `PasteButton` (so one tap grants OS paste consent with no "Allow Paste?" alert) — "Paste
+  clipboard" for text/URLs, or a miniature photo badge + "Paste image" for images — with no background bar or close button,
+  across `ShellComposerBar`, `ComposerRow`, and `PromptComposer` (all styles including BeautifulUI). Tapping fills the text
+  or attaches the image(s) and consumes that copy; typing dismisses it immediately.
+  On Android, while the clipboard holds a picture not yet offered, the focused composer offers **Paste** (a Secondary button)
+  and ✕ **Don't paste** at its top, once per copy, and hardware `Ctrl+V` / `Meta+V` pastes a clipboard picture when present
+  and otherwise passes through to text paste (`ComposerPaste.kt`).
 - Web selection comments (#11585, #14518): selecting chat text opens a floating comment bar by the passage, or
   above the keyboard on a narrow or touch screen. Save leaves a numbered pin beside the passage. One compact
   chip above the composer lists draft comments and opens the same editor as the pin. A sent bubble folds its

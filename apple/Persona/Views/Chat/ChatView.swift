@@ -7179,7 +7179,6 @@ struct Composer: View, Equatable {
             if !inCall {
                 if !files.items.isEmpty { FileAttachmentsBar(files: files) }
                 if !videos.items.isEmpty { VideoAttachmentsBar(videos: videos) }
-                PasteImageChip(focused: focused) { add($0) }
                 if !images.isEmpty {
                     ComposerImages.editable(held) // a tap marks it up before sending
                 }
@@ -7225,6 +7224,7 @@ struct Composer: View, Equatable {
                                  openAttach: attachOpener,
                                  glows: glowsWhileReplying,
                                  dictationHints: { [model, key] in DictationLanguage.ownerTexts(model.chat(key).items) },
+                                 pasteImage: { add($0) },
                                  send: { deliverOrGate() }) {
                     #if os(iOS)
                     // The iPhone's tap opens the panel, its touch and hold this menu; the iPad's + is the menu, with
@@ -7314,6 +7314,7 @@ struct Composer: View, Equatable {
                                    return true
                                },
                                quotes: contexts,
+                               pasteImage: { add($0) },
                                send: { // the bar clears the draft right after
                                    let t = text
                                    if startDirectionClear(t) { return }
@@ -7341,7 +7342,7 @@ struct Composer: View, Equatable {
                             text: textBinding, selection: $selection, focused: $focused, canSend: canSend,
                             stop: status.isActive && model.session(key)?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
                             send: { deliverOrGate() }, quotes: contexts,
-                            gate: gate) {
+                            gate: gate, pasteImage: { add($0) }) {
                     // A PhotosPicker inside a Menu never presents (the menu dismisses first): present it from here.
                     Button { showPhotos = true } label: { Label("Photos", systemImage: Theme.Icon.photos) }
                     if CameraPicker.isAvailable {
