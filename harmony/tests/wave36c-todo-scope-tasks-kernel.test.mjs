@@ -806,3 +806,14 @@ test('DemoRepository enforces tasks_kernel default-off, expected_tasks_kernel co
   assert.equal(detail.task.id, created.task.id);
   assert.equal(detail.task.notes, 'Verify kernel');
 });
+
+test('TodoWorkspacePage.phoneListControls uses wrapping Flex without flexShrink or layoutWeight squeeze', () => {
+  const pageSrc = readFileSync(new URL('../entry/src/main/ets/components/TodoWorkspacePage.ets', import.meta.url), 'utf8');
+  const start = pageSrc.indexOf('@Builder phoneListControls()');
+  const end = pageSrc.indexOf('  @Builder listContent()');
+  assert.ok(start >= 0 && end > start);
+  const block = pageSrc.slice(start, end);
+  assert.match(block, /Flex\(\{\s*wrap:\s*FlexWrap\.Wrap,\s*alignItems:\s*ItemAlign\.Center,\s*alignContent:\s*FlexAlign\.Center/);
+  assert.doesNotMatch(block, /Blank\(\)\.layoutWeight/);
+  assert.doesNotMatch(block, /\.flexShrink\(1\)/);
+});

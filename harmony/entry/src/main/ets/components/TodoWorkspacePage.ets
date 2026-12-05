@@ -2729,7 +2729,12 @@ export struct TodoWorkspacePage {
     }.accessibilityLevel('no')
   }
   @Builder phoneListControls() {
-    Row({space:12}) {
+    Flex({
+      wrap: FlexWrap.Wrap,
+      alignItems: ItemAlign.Center,
+      alignContent: FlexAlign.Center,
+      space: { main: LengthMetrics.vp(Tokens.spaceSm), cross: LengthMetrics.vp(Tokens.spaceXs) }
+    }) {
       Row() {
         ForEach(['list','board','calendar'],(mode:string) => {
           Button({type:ButtonType.Capsule}) {
@@ -2753,7 +2758,6 @@ export struct TodoWorkspacePage {
             }).id('todos.mode.'+mode)
         },(mode:string) => mode)
       }.constraintSize({minHeight:31}).padding(2).borderRadius(Tokens.radiusCapsule).backgroundColor(Colors.control)
-      Blank().layoutWeight(1)
       Button({type:ButtonType.Normal}) {
         Row({space:Tokens.spaceXs}) {
           if (this.workspace.effectiveGroup()==='status') SymbolGlyph($r('sys.symbol.list_checkmark'))
@@ -2768,7 +2772,7 @@ export struct TodoWorkspacePage {
             .fontColor(Colors.link).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
         }
       }.padding({left:Tokens.spaceSm,right:Tokens.spaceSm}).constraintSize({minWidth:Tokens.controlBar,minHeight:Tokens.controlBar}).borderRadius(Tokens.radiusCapsule)
-        .backgroundColor(Color.Transparent).flexShrink(1).accessibilityText(tr('todo_group_by')+' · '+this.groupOptions()[Math.max(0,this.groupIndex())].value)
+        .backgroundColor(Color.Transparent).accessibilityText(tr('todo_group_by')+' · '+this.groupOptions()[Math.max(0,this.groupIndex())].value)
         .bindMenu(this.groupMenu).id('todos.group')
       this.scopeButton()
       if (this.workspace.dueFilter!=='all') Button({type:ButtonType.Capsule}) {
