@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -447,6 +448,50 @@ test('autonomous wake retires when idle with background work so a follow-up wake
     ],
   )
   assert.equal(node.last('session.delta').text, 'Checking job 2 logs now.')
+})
+
+test('live chunks do not reread an unchanged transcript once a scan found no background wake', { timeout: 20_000 }, async (t) => {
+  // Slow export polling so only the live chunks themselves can reread the transcript.
+  const { node, directory, chunk, promptCount } = await fixture(t, { exportPollMs: 60_000, watchPollMs: 60_000 }, { assistant: true })
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Summarize the plan.', assistant: true })
+  await promptCount(1)
+  const steps = [userStep(0, 'Summarize the plan.'), ...Array.from({ length: 200 }, (_, i) => replyStep(i + 1, `Earlier reply ${i} `.repeat(20)))]
+  transcripts(directory, steps, steps)
+  // A modification time that never ages past the racy window keeps every uncached read on the full prefix hash.
+  const full = join(directory, 'config/brain', RAW, '.system_generated/logs/transcript_full.jsonl')
+  const future = new Date(Date.now() + 10 * 60_000)
+  utimesSync(full, future, future)
+
+  let reads = 0
+  const { openSync, readFileSync: readFile } = fs
+  fs.openSync = function (path, ...rest) {
+    if (String(path) === full) reads++
+    return openSync.call(this, path, ...rest)
+  }
+  fs.readFileSync = function (path, ...rest) {
+    if (String(path) === full) reads++
+    return readFile.call(this, path, ...rest)
+  }
+  syncBuiltinESMExports()
+  t.after(() => {
+    fs.openSync = openSync
+    fs.readFileSync = readFile
+    syncBuiltinESMExports()
+  })
+
+  let text = ''
+  for (let i = 0; i < 40; i++) {
+    text += `w${i}.`
+    await chunk(`w${i}.`, text)
+  }
+  assert.ok(reads <= 2, `40 live chunks reread the unchanged transcript ${reads} times`)
+
+  // A changed export is scanned again, so a wake that lands later is still found.
+  const grown = [...steps, replyStep(201, 'One more exported reply.')]
+  transcripts(directory, grown, grown)
+  const before = reads
+  await chunk('after.', `${text}after.`)
+  assert.ok(reads > before, 'a changed transcript is read again')
 })
 
 for (const mode of ['thought-then-progress', 'direct-progress', 'late-flush-race']) {

@@ -210,6 +210,19 @@ test('native running conversations are discovered before transcript export', { t
   assert.equal(await refresh(), undefined, 'an inactive conversation without a transcript leaves the live inventory')
 })
 
+for (const zero of ['0001-01-01T00:00:00Z', '0000-12-31T00:00:00Z']) {
+  test(`a zero native timestamp ${zero} never dates a listed conversation before the epoch`, { timeout: 15_000 }, async (t) => {
+    const before = Date.now()
+    // agy reports an unset Go time as year 0001; it must not sort the conversation as the oldest one or
+    // reach Persona as updated_at 0001-01-01.
+    const { node } = await fixture(t, [], { status: 'CASCADE_RUN_STATUS_RUNNING', last_modified_time: zero },
+      { noTranscript: true, meta: { summary: { Title: 'Zero time', UpdatedAt: zero } } })
+    const row = node.last('runtime.sessions').sessions[0]
+    assert.equal(row.session_id, SESSION)
+    assert.ok(Date.parse(row.updated_at) >= before - 1000, `updated_at ${row.updated_at}`)
+  })
+}
+
 for (const internal of [false, true]) {
   test(`native running state survives history limits with internal metadata ${internal}`, { timeout: 15_000 }, async (t) => {
     const old = new Date(Date.now() - 30 * 86400_000).toISOString()
