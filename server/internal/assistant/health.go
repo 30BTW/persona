@@ -16,10 +16,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The health space (docs/assistant/health.md, #2691): the assistant's conversations about health run in a directory of their
-// own next to the assistant's, so Claude Code's auto memory and the instructions are the space's own. Its
-// conversations are listed apart (GET /api/v1/assistant?space=health), and the conversation tools of one space see
-// only that space's conversations.
+// The health space (docs/assistant/health.md, #2691): conversations about health run in a directory of their own so
+// their instructions, memory, and default privacy categories stay scoped to the space.
 
 // SpaceHealth is the health space's name (Session.Space, StartParams.Space, ?space=).
 const SpaceHealth = identity.SpaceHealth
@@ -471,11 +469,11 @@ func (s *Service) confirmOutboundTo(ctx context.Context, machine, self, targetMa
 	allowed, outcome, err = s.outbound.confirm(ctx, key, func() (bool, string, error) {
 		l := s.lang(ctx)
 		now := time.Now().UTC()
-		ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self, Kind: proto.IxPermission, ToolName: tool,
+		ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: home, SessionID: self, Kind: proto.IxPermission, ToolName: tool,
 			Summary: s.outboundSummary(ctx, l, space, summary), ToolInput: input, SessionTitle: "Persona",
 			OwnerProposal: true, Reason: "only_owner_knows: authorize sensitive information across this data boundary",
 			CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
-		if c, ok := s.session(ctx, machine, self); ok {
+		if c, ok := s.session(ctx, home, self); ok {
 			ix.Cwd = c.Cwd
 		}
 		r, err := s.ask(withCard(ctx, source), ix)

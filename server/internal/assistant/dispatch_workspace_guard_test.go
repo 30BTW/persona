@@ -60,3 +60,17 @@ func TestAutoTaskRefusesAssistantWorkspaceBeforeQueue(t *testing.T) {
 		})
 	}
 }
+
+func TestSpaceWorkdirRootGuard(t *testing.T) {
+	d := Device{ID: "box", Home: "/home/me", DataDir: "/state"}
+	for _, blocked := range []string{"/home/me/.persona/tracks/qa-notes", "/home/me/.persona/tracks/qa-notes/scratch", "/state/tracks/qa-notes", "/home/me/.persona/health"} {
+		if !assistantWorkspace(d, blocked) {
+			t.Errorf("%s should be blocked", blocked)
+		}
+	}
+	for _, allowed := range []string{"/home/me/.persona/tracks/qa-notes/work", "/home/me/.persona/tracks/qa-notes/work/sub", "/state/tracks/qa-notes/work/x", "/home/me/.persona/health/work/job"} {
+		if assistantWorkspace(d, allowed) {
+			t.Errorf("%s should be allowed under space workdir root", allowed)
+		}
+	}
+}

@@ -440,9 +440,6 @@ func (s *Service) pageRoutineCallerOf(ctx context.Context, machine, session stri
 	if s.isBackground(ctx, s.supervisionHoldKey(ctx, session)) {
 		return pageRoutineCaller{}, refusePage("the background supervisor does not write dashboards.")
 	}
-	if space := s.agentCallerSpace(ctx, machine, session); space != "" {
-		return pageRoutineCaller{}, refusePage("a space's conversations do not write dashboards.")
-	}
 	if !listing {
 		if c, ok := s.session(ctx, machine, session); !ok || !c.Assistant {
 			return pageRoutineCaller{}, refusePage("only an assistant conversation may refresh a dashboard.")

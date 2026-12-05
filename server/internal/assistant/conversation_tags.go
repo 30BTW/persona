@@ -245,9 +245,9 @@ func hasTag(row proto.Session, tag string) bool {
 	return slices.Contains(*row.Tags, tag)
 }
 
-// toolConversationTagsSet is the conversation_tags_set MCP tool. It reaches only conversations of the calling
-// conversation's own space (ownSpaceConversation), replaces the whole tag set after normalization, and records the
-// change as the assistant's.
+// toolConversationTagsSet is the conversation_tags_set MCP tool. It reaches accessible conversations across spaces
+// (with cross-space mutations confirmed via privacy.Decide), replaces the whole tag set after normalization, and
+// records the change as the assistant's.
 func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	var a struct {
 		ID   string   `json:"id"`
@@ -256,7 +256,7 @@ func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("arguments: %v", err)
 	}
-	c, err := s.ownSpaceConversation(ctx, self, strings.TrimSpace(a.ID))
+	c, err := s.accessibleConversation(ctx, self, strings.TrimSpace(a.ID))
 	if err != nil {
 		return "", err
 	}
@@ -267,6 +267,9 @@ func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args
 		return "", err
 	}
 	name := conversationName(c, s.settings(ctx).Main)
+	if err := s.confirmCrossSpaceMutation(ctx, self, c, "conversation_tags_set", strings.Join(normalized, ", "), "tag "+name, args, "nothing changed"); err != nil {
+		return "", err
+	}
 	changed, err := s.setConversationTags(ctx, c.MachineID, c.SessionID, a.Tags, titleByAssistant)
 	if err != nil {
 		return "", err

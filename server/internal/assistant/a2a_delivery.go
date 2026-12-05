@@ -384,7 +384,7 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, t *a2aTask, i int
 	}
 	allowSubagent := t.Launch != nil && t.target() == to
 	assistantWake := a2aAssistantWakeAllowed(sess, t, to)
-	resume := !assistantWake && e.Kind != "message" && a2aResumeAllowed(sess, allowSubagent, a2aOwnSource(t, to))
+	resume := !assistantWake && e.Kind != "message" && a2aResumeAllowed(sess, allowSubagent)
 	if !assistantWake && !resume && (!a2aTaskSendable(sess, t, to) || !a2aIdle(sess)) {
 		s.a2aHoldInTurn(ctx, t, i, to, from, sess)
 		if reason := a2aCannotDeliverReason(sess, e.Kind == "message"); reason != "" {
@@ -489,15 +489,11 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, t *a2aTask, i int
 	return true, s.a2aSendNode(ctx, st, t.ID, e.Seq, to, "session.a2a.send", params)
 }
 
-// a2aResumeAllowed: a reply or status may wake stopped session sess. ownSource: sess started the task itself, so a
-// conversation in a space may be woken for it (a2aSpaceSourceVisible).
-func a2aResumeAllowed(sess proto.Session, allowSubagent, ownSource bool) bool {
+// a2aResumeAllowed: a reply or status may wake stopped session sess.
+func a2aResumeAllowed(sess proto.Session, allowSubagent bool) bool {
 	visible := a2aDiscoverable(sess)
 	if allowSubagent {
 		visible = a2aEndpointVisible(sess)
-	}
-	if ownSource && a2aSpaceSourceVisible(sess) {
-		visible = true
 	}
 	if sess.Status != proto.StatusOffline || !visible || sess.Capabilities == nil {
 		return false

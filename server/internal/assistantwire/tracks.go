@@ -57,6 +57,8 @@ type TrackKindConfig struct {
 	Channels []string `json:"channels"`
 	// Sidebar is where the apps list the track. A track may set its own icon.
 	Sidebar TrackSidebar `json:"sidebar"`
+	// WorkDirRoot is the relative subdirectory inside a space's directory where agents may run (default "work").
+	WorkDirRoot string `json:"workdir_root,omitempty"`
 }
 
 // TrackRhythm is one scheduled task a new track gets.

@@ -118,10 +118,9 @@ func pendingOneOffRetry(t Task, runs []ScheduleRun, now time.Time) bool {
 }
 
 // handOverMainScheduledTasks moves pending scheduled tasks bound to the replaced main conversation from onto
-// the new main conversation to (and its machine). Quiet or repeating tasks are isolated to their own conversation
-// (matching isolateScheduledConversation) so they neither fire into the archived old main conversation nor pollute
-// the new one. Completed one-off follow-ups (with no pending automatic retry), space-scoped tasks, workout tasks
-// and other conversations' tasks stay untouched.
+// the new main conversation to (and its machine). Quiet, repeating, or sensitive-space tasks are isolated to their
+// own conversation so they neither fire into the archived old main conversation nor leak into the new one. Completed
+// one-off follow-ups (with no pending automatic retry), workout tasks, and other conversations' tasks stay untouched.
 func (s *Service) handOverMainScheduledTasks(ctx context.Context, from, to string) int {
 	if from == "" || to == "" || from == to || s.isLeaderRef(from) || s.isLeader(ctx, from) {
 		return 0
@@ -137,13 +136,13 @@ func (s *Service) handOverMainScheduledTasks(ctx context.Context, from, to strin
 	moved := 0
 	for i := range tasks {
 		t := &tasks[i]
-		if t.SessionID != from || t.Space != "" || t.WorkoutID != "" {
+		if t.SessionID != from || t.WorkoutID != "" {
 			continue
 		}
 		if t.done() && !sc.sending[t.ID] && !pendingOneOffRetry(*t, sc.runs, now) {
 			continue
 		}
-		if t.pushesOnlyAsked() || t.Repeat != repeatOnce {
+		if t.pushesOnlyAsked() || t.Repeat != repeatOnce || (t.Space != "" && s.trackPolicy(ctx, t.Space).ConfirmOutbound) {
 			t.SessionID = ""
 		} else {
 			t.SessionID = to
@@ -173,14 +172,14 @@ func (s *Service) handOverMainScheduledTasks(ctx context.Context, from, to strin
 // (including the gap after POST /api/v1/assistant/main/new or /clear before the new main starts, or legacy
 // quiet/repeating tasks) the run falls back to its own conversation on the current assistant configuration.
 func (s *Service) retargetFormerMainTask(ctx context.Context, t *Task, run *ScheduleRun) {
-	if t.SessionID == "" || t.Space != "" || t.WorkoutID != "" || s.isLeaderRef(t.SessionID) || s.isLeader(ctx, t.SessionID) {
+	if t.SessionID == "" || t.WorkoutID != "" || s.isLeaderRef(t.SessionID) || s.isLeader(ctx, t.SessionID) {
 		return
 	}
 	cfg := s.settings(ctx)
 	if cfg.Main == t.SessionID || !slices.ContainsFunc(cfg.Former, func(f FormerMain) bool { return f.SessionID == t.SessionID }) {
 		return
 	}
-	if cfg.Main != "" && !t.pushesOnlyAsked() && t.Repeat == repeatOnce {
+	if cfg.Main != "" && !t.pushesOnlyAsked() && t.Repeat == repeatOnce && !(t.Space != "" && s.trackPolicy(ctx, t.Space).ConfirmOutbound) {
 		t.SessionID = cfg.Main
 		if m := s.mainTargetMachine(ctx, cfg, cfg.Main); m != "" {
 			t.MachineID = m

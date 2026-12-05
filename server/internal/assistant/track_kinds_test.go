@@ -37,6 +37,7 @@ func TestKindConfigValidation(t *testing.T) {
 		"category":     func(c *assistantwire.TrackKindConfig) { c.DefaultCategories = []string{"passwords"} },
 		"tag_focus":    func(c *assistantwire.TrackKindConfig) { c.TagFocus = []string{"someday"} },
 		"icon":         func(c *assistantwire.TrackKindConfig) { c.Sidebar.Icon = "heart.fill" },
+		"workdir_root": func(c *assistantwire.TrackKindConfig) { c.WorkDirRoot = "../escape" },
 		"schema":       func(c *assistantwire.TrackKindConfig) { c.Schema = assistantwire.TrackKindSchema + 1 },
 		"cron": func(c *assistantwire.TrackKindConfig) {
 			c.Rhythms = []assistantwire.TrackRhythm{{Title: "Weekly", Cron: "every monday", Prompt: "Review", TopicPolicy: "new"}}

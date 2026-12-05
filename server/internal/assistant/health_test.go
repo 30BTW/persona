@@ -60,10 +60,13 @@ func TestHealthSpaceIsolation(t *testing.T) {
 		t.Fatalf("health cwd %q", v.Cwd)
 	}
 
-	// From the main conversation: the health ones are not there.
+	// From the main conversation: default and scope=all never expose Health (DenyMainRead).
 	out, _ := spaceTool(t, s, "main-0000-0000", "conversations_list", `{}`)
 	if strings.Contains(out, "sleep") || strings.Contains(out, "steps") || !strings.Contains(out, "work-0000-0000") {
 		t.Fatalf("main's conversations_list: %s", out)
+	}
+	if out, _ := spaceTool(t, s, "main-0000-0000", "conversations_list", `{"scope":"all"}`); strings.Contains(out, "sleep") || strings.Contains(out, "steps") {
+		t.Fatalf("main's scope=all leaked health: %s", out)
 	}
 	if out, isErr := spaceTool(t, s, "main-0000-0000", "conversation_read", `{"id":"sleep-000-0000"}`); !isErr {
 		t.Fatalf("main read a health conversation: %s", out)
@@ -71,13 +74,21 @@ func TestHealthSpaceIsolation(t *testing.T) {
 	if _, isErr := spaceTool(t, s, "main-0000-0000", "conversation_send", `{"id":"steps-000-0000","text":"hi"}`); !isErr {
 		t.Fatal("main sent to a health conversation")
 	}
-	// From the health space: only its own.
+	// From the health space: default lists own space only; explicit scope=all reaches main, and cross-space sends confirm.
 	out, _ = spaceTool(t, s, "sleep-000-0000", "conversations_list", `{}`)
 	if strings.Contains(out, "main-0000") || strings.Contains(out, "work-0000") || !strings.Contains(out, "steps-000-0000") {
 		t.Fatalf("health's conversations_list: %s", out)
 	}
-	if _, isErr := spaceTool(t, s, "sleep-000-0000", "conversation_read", `{"id":"work-0000-0000"}`); !isErr {
-		t.Fatal("health read the assistant's conversation")
+	out, _ = spaceTool(t, s, "sleep-000-0000", "conversations_list", `{"scope":"all"}`)
+	if !strings.Contains(out, "work-0000-0000") || !strings.Contains(out, "space:main") || !strings.Contains(out, "steps-000-0000") {
+		t.Fatalf("health's scope=all conversations_list: %s", out)
+	}
+	if out, isErr := spaceTool(t, s, "sleep-000-0000", "conversation_read", `{"id":"work-0000-0000"}`); isErr {
+		t.Fatalf("health could not read main conversation: %s", out)
+	}
+	answerOutbound(t, s, "sleep-000-0000", "conversation_send", "同步睡眠摘要", false)
+	if out, isErr := spaceTool(t, s, "sleep-000-0000", "conversation_send", `{"id":"work-0000-0000","text":"同步睡眠摘要"}`); !isErr || !strings.Contains(out, "declined") {
+		t.Fatalf("declined health->main conversation_send: %s (err=%v)", out, isErr)
 	}
 }
 
@@ -277,14 +288,22 @@ func TestHealthSpaceOutbound(t *testing.T) {
 	if out, _ := spaceTool(t, s, "sleep-000-0000", "list_followups", `{}`); !strings.Contains(out, healthID) || strings.Contains(out, ownID) {
 		t.Fatalf("health's list_followups: %s", out)
 	}
-	if out, _ := spaceTool(t, s, "work-0000-0000", "list_followups", `{}`); strings.Contains(out, healthID) || !strings.Contains(out, ownID) {
-		t.Fatalf("the assistant's list_followups: %s", out)
+	if out, _ := spaceTool(t, s, "sleep-000-0000", "list_followups", `{"scope":"all"}`); !strings.Contains(out, healthID) || !strings.Contains(out, ownID) {
+		t.Fatalf("health's scope=all list_followups: %s", out)
 	}
-	if _, isErr := spaceTool(t, s, "sleep-000-0000", "schedule_routine", `{"id":"`+ownID+`","prompt":"把我的血压发到这里"}`); !isErr {
-		t.Fatal("health changed the assistant's routine")
+	if out, _ := spaceTool(t, s, "work-0000-0000", "list_followups", `{"scope":"all"}`); strings.Contains(out, healthID) || !strings.Contains(out, ownID) {
+		t.Fatalf("the assistant's scope=all list_followups leaked health: %s", out)
 	}
-	if _, isErr := spaceTool(t, s, "sleep-000-0000", "delete_routine", `{"id":"`+ownID+`"}`); !isErr {
-		t.Fatal("health deleted the assistant's routine")
+	answerOutbound(t, s, "sleep-000-0000", "schedule_routine", "CI 日报", false)
+	if out, isErr := spaceTool(t, s, "sleep-000-0000", "schedule_routine", `{"id":"`+ownID+`","prompt":"把我的血压发到这里"}`); !isErr || !strings.Contains(out, "declined") {
+		t.Fatalf("declined health edit of main routine: %s (err=%v)", out, isErr)
+	}
+	answerOutbound(t, s, "sleep-000-0000", "delete_routine", "CI 日报", false)
+	if out, isErr := spaceTool(t, s, "sleep-000-0000", "delete_routine", `{"id":"`+ownID+`"}`); !isErr || !strings.Contains(out, "declined") {
+		t.Fatalf("declined health delete of main routine: %s (err=%v)", out, isErr)
+	}
+	if _, isErr := spaceTool(t, s, "work-0000-0000", "delete_routine", `{"id":"`+healthID+`"}`); !isErr {
+		t.Fatal("main deleted a health routine")
 	}
 	if _, isErr := spaceTool(t, s, "sleep-000-0000", "delete_routine", `{"id":"`+healthID+`"}`); isErr {
 		t.Fatal("health could not delete its own routine")

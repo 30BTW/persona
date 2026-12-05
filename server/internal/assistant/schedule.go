@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/cronrule"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1529,15 +1532,18 @@ func until(t time.Time) string {
 	return fmt.Sprintf("in %d days", int(d.Hours()/24))
 }
 
-// taskInSpace: task id is one of space's (a missing one is too: deleting it then says there is none).
-func (s *Service) taskInSpace(ctx context.Context, id, space string) bool {
-	sc, err := s.lockedSchedule(ctx)
-	if err != nil {
-		return true // deleteTask reports it
+func (s *Service) scheduleTaskAccess(ctx context.Context, machine, self, callerSpace, id, tool string, args json.RawMessage) error {
+	t, ok := s.taskView(ctx, id)
+	if !ok {
+		return nil
 	}
-	defer sc.mu.Unlock()
-	i := sc.indexLocked(id)
-	return i < 0 || sc.tasks[i].Space == space
+	if s.crossSpaceDenied(ctx, callerSpace, t.Space) {
+		return fmt.Errorf("no task %q", id)
+	}
+	if t.Space == callerSpace {
+		return nil
+	}
+	return s.confirmOutboundOrErr(ctx, machine, self, "", "", tool, t.Title, tool+" "+firstNonEmpty(t.Title, id), args, "nothing changed")
 }
 
 // deleteTask removes a task (the app, or the hub undoing one it just made); false when there is none.
@@ -1597,9 +1603,11 @@ func (sc *schedule) noteDeletionLocked(id, sessionID string, now time.Time) {
 	sc.deletedBy[id] = taskDeletion{session: sessionID, at: now}
 }
 
-// describeSchedule lists the tasks of space ("" the assistant's own, or a registered space): a conversation sees and changes only
-// its own space's (docs/assistant/health.md).
 func (s *Service) describeSchedule(ctx context.Context, space string) string {
+	return s.describeScheduleScope(ctx, space, spaceprofileadapt.DefaultScope(space))
+}
+
+func (s *Service) describeScheduleScope(ctx context.Context, callerSpace string, scope spaceprofile.ListScope) string {
 	loc := s.location(ctx)
 	now := time.Now()
 	sc, err := s.lockedSchedule(ctx)
@@ -1611,11 +1619,14 @@ func (s *Service) describeSchedule(ctx context.Context, space string) string {
 	b.WriteString("Scheduled tasks (the user sees and edits them in Persona › 定时任务; permission mode is theirs to set; a launcher / model / effort is the task's own when it has one, Main chat's otherwise):\n")
 	n := 0
 	for _, t := range sc.tasks {
-		if t.done() || t.Space != space {
+		if t.done() || s.crossSpaceDenied(ctx, callerSpace, t.Space) || !listScopeIncludes(scope, t.Space) {
 			continue
 		}
 		n++
 		fmt.Fprintf(&b, "- %s 「%s」: %s", t.ID, t.label(), ruleText(t, loc))
+		if t.Space != callerSpace {
+			b.WriteString(", space " + cmp.Or(t.Space, "main"))
+		}
 		if !t.Enabled {
 			b.WriteString(", off")
 		} else if next := t.next(now, loc); !next.IsZero() && t.Repeat != repeatOnce {
@@ -1774,7 +1785,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 	}
 	unchangedRunIf := false
 	if a.ID != "" {
-		if prev, ok := s.pageRoutineTask(ctx, a.ID); ok && prev.Space == space {
+		if prev, ok := s.pageRoutineTask(ctx, a.ID); ok && !s.crossSpaceDenied(ctx, space, prev.Space) {
 			if a.PageID != nil && strings.TrimSpace(*a.PageID) != prev.PageID {
 				return "", errors.New("page_id: a routine's page_id cannot be changed")
 			}
@@ -1797,7 +1808,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 	if a.ID != "" && (changesRun || a.Enabled != nil || a.Title != "") {
 		// Refuse before model validation or pre-run command approval. Recheck
 		// under the schedule lock in case the owner edits the task meanwhile.
-		if prev, ok := s.taskView(ctx, a.ID); ok && prev.Space == space {
+		if prev, ok := s.taskView(ctx, a.ID); ok && !s.crossSpaceDenied(ctx, space, prev.Space) {
 			unchangedRunIf = runIf != nil && sameRoutineCheck(prev.RunIf, runIf)
 			if requiresOwner(prev) {
 				return "", errTaskSelectionsOwner
@@ -1924,7 +1935,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 	newID := ""
 	if a.ID != "" {
 		i := sc.indexLocked(a.ID)
-		if i < 0 || sc.tasks[i].Space != space {
+		if i < 0 || s.crossSpaceDenied(ctx, space, sc.tasks[i].Space) {
 			sc.mu.Unlock()
 			return "", fmt.Errorf("no task %q (list_followups lists them)", a.ID)
 		}
@@ -1965,6 +1976,11 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 			return "", err
 		}
 	}
+	if hasOld && old.Space != space {
+		if err := s.confirmOutboundOrErr(ctx, machine, self, "", "", "schedule_routine", strings.TrimSpace(a.Title+"\n"+a.Prompt), "update routine "+firstNonEmpty(title, old.Title, old.ID), args, "the routine was not changed"); err != nil {
+			return "", err
+		}
+	}
 
 	commitRoutine := func(applyCtx context.Context, checkStale bool) (string, error) {
 		applyNow := time.Now()
@@ -1987,7 +2003,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 		var t, prev Task
 		i := -1
 		if a.ID != "" {
-			if i = sc.indexLocked(a.ID); i < 0 || sc.tasks[i].Space != space {
+			if i = sc.indexLocked(a.ID); i < 0 || s.crossSpaceDenied(ctx, space, sc.tasks[i].Space) {
 				sc.mu.Unlock()
 				if checkStale {
 					return "", approvalops.ErrStale

@@ -93,10 +93,16 @@ func (s *Service) pageReadingWritten(ctx context.Context, p *db.AssistantPageRow
 	// Deep link destination is pageAlertDeepLink(p.ID) (`/extension/-pages/<id>`); Notification currently carries
 	// no URL/DeepLink field in assistantwire, so clients route by RelatedKey until the push wire carries deep links.
 	_ = pageAlertDeepLink(p.ID)
+	title, body := p.Title, pageAlertBody(watch.Question, readingWords, rows[0].AlertText, l)
+	if p.OwnerKind == db.AssistantPageOwnerConversation && p.OwnerRef != "" {
+		if sp, known := s.conversationSpace(ctx, p.OwnerRef); sp != "" && (!known || s.exitPolicy(ctx, title+"\n"+body, p.OwnerRef, sp).Redact) {
+			title, body = s.redactedNotice(ctx, l, sp)
+		}
+	}
 	s.push(withCard(ctx, cardPageAlert), Notification{
 		Subtitle:   "Persona",
-		Title:      p.Title,
-		Body:       pageAlertBody(watch.Question, readingWords, rows[0].AlertText, l),
+		Title:      title,
+		Body:       body,
 		Level:      assistantwire.LevelP1,
 		RelatedKey: "page-alert:" + p.ID,
 	})

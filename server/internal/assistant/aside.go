@@ -125,9 +125,10 @@ func (s *Service) openAside(ctx context.Context, machine, id string, in asideReq
 	if !s.asideNodeReady(machine) {
 		return asideResult{}, asideRefused(http.StatusConflict, "aside_unsupported", "node_outdated")
 	}
-	parentTitle := ""
+	parentTitle, parentSpace := "", ""
 	if c, ok := s.session(ctx, machine, id); ok {
 		parentTitle = strings.TrimSpace(c.Title)
+		parentSpace = spaceOf(c)
 	}
 	sideID := newSessionReviewUUID()
 	// Noted first: should the copy exist and its answer be lost, it is a read-only side, never an ordinary chat.
@@ -159,7 +160,7 @@ func (s *Service) openAside(ctx context.Context, machine, id string, in asideReq
 	}
 	// No copy (a Codex conversation): a new conversation on what it runs on, told the record.
 	note.Record = made.Record
-	sess, err := s.Start(ctx, StartParams{MachineID: machine, Launcher: made.Launcher, Model: made.Model,
+	sess, err := s.Start(ctx, StartParams{MachineID: machine, Space: parentSpace, Launcher: made.Launcher, Model: made.Model,
 		Text: prompts.RenderAssistantAside(note), Origin: OriginAside, OriginRef: id, ClientMsgID: in.ClientMsgID})
 	if err != nil {
 		return asideResult{}, err
@@ -181,15 +182,15 @@ func (s *Service) asideNodeReady(machine string) bool {
 }
 
 // asideEligible refuses a side chat of a conversation that cannot have one: not an assistant conversation of this
-// manager's, archived, in a space (health), a guest's, an Inbox handling chat, the background supervisor, a scheduled
-// task's own conversation, a meeting's room, or a side chat itself.
+// manager's, archived, a guest's, an Inbox handling chat, the background supervisor, a scheduled task's own
+// conversation, a meeting's room, or a side chat itself.
 func (s *Service) asideEligible(ctx context.Context, machine, id string) error {
 	unsupported := asideRefused(http.StatusConflict, "aside_unsupported", "unsupported")
 	if id == "" || machine == "" {
 		return unsupported
 	}
 	c, ok := s.session(ctx, machine, id)
-	if !ok || !c.Assistant || c.IsDeleted() || c.Archived || c.Space != "" {
+	if !ok || !c.Assistant || c.IsDeleted() || c.Archived {
 		return unsupported
 	}
 	if s.isBackground(ctx, id) || s.isRoom(id) {

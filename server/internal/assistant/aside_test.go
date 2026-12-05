@@ -21,7 +21,8 @@ func asideService(t *testing.T) (*Service, *fakeHub) {
 		proto.Session{SessionID: "main1", Assistant: true, Title: "Main chat", Status: proto.StatusIdle},
 		proto.Session{SessionID: "ord1", Assistant: true, Title: "Trip", Status: proto.StatusIdle},
 		proto.Session{SessionID: "side1", Assistant: true, Title: "Who is blocked?", Status: proto.StatusIdle},
-		proto.Session{SessionID: "inbox1", Assistant: true, Title: "Inbox", Status: proto.StatusIdle})
+		proto.Session{SessionID: "inbox1", Assistant: true, Title: "Inbox", Status: proto.StatusIdle},
+		proto.Session{SessionID: "health1", Assistant: true, Space: SpaceHealth, Title: "Sleep", Status: proto.StatusIdle})
 	s := newServiceOn(t, f, &memStore{})
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main1" })
 	s.originSet(t.Context(), "server", "side1", OriginAside, "main1", "")
@@ -242,5 +243,9 @@ func TestOpenAside(t *testing.T) {
 	}
 	if instr, _ := first["supervision_instructions"].(string); instr != "" {
 		t.Fatalf("a side chat was given supervision instructions: %q", instr)
+	}
+	// Space conversations (including Health) may open read-only side chats (G23).
+	if res, err := s.openAside(ctx, "server", "health1", asideRequest{Text: "Summarize sleep trend"}, "en"); err != nil || res.SessionID == "" {
+		t.Fatalf("space openAside: %+v %v", res, err)
 	}
 }

@@ -466,7 +466,8 @@ func TestProjectReviewFirstInputBeforeListing(t *testing.T) {
 		want     bool
 	}{
 		{"plain Agent", trusted, proto.Session{SessionID: "plain", Cwd: "/code"}, false, true},
-		{"space", trusted, proto.Session{SessionID: "space", Cwd: "/code", Space: "health"}, false, false},
+		{"non-health space", trusted, proto.Session{SessionID: "notes", Cwd: "/home/u/.persona/tracks/qa-notes", Space: "qa-notes"}, false, true},
+		{"health space", trusted, proto.Session{SessionID: "space", Cwd: "/code", Space: "health"}, false, false},
 		{"meeting", trusted, proto.Session{SessionID: "meeting", Cwd: "/code", Origin: "meeting"}, false, false},
 		// Before the computer lists a start with the metadata that says so, where it runs decides.
 		{"health folder", trusted, proto.Session{SessionID: "health-cwd", Cwd: "/home/u/.persona/health/reports"}, false, false},

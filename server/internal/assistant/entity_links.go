@@ -491,7 +491,6 @@ func (s *Service) attachSessionStartLinks(ctx context.Context, sessRef proto.Ent
 // space cannot be told). The graph names sessions by id and carries notes about them, so it follows their rule.
 func (s *Service) hiddenSessionRef(r *http.Request) func(proto.EntityRef) bool {
 	ctx := r.Context()
-	extension := r.Header.Get(RoleHeader) == roleExtension
 	listed := map[string]map[string]proto.Session{} // by computer, read once
 	return func(ref proto.EntityRef) bool {
 		rest, ok := strings.CutPrefix(string(ref), "session:")
@@ -513,8 +512,6 @@ func (s *Service) hiddenSessionRef(r *http.Request) func(proto.EntityRef) bool {
 		switch {
 		case !ok:
 			return true
-		case !extension:
-			return runSpace(c) != "" // a scoped device's token is shown no space's conversation
 		case c.Assistant:
 			return s.extensionHidesConversation(ctx, c)
 		}

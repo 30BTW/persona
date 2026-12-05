@@ -138,6 +138,9 @@ func (s *Service) projectReviewOwnerInput(ctx context.Context, in assistantwire.
 	if err != nil || guest {
 		return err
 	}
+	if space, known := s.conversationSpace(ctx, in.SessionID); space != "" && (!known || s.trackPolicy(ctx, space).ConfirmOutbound || s.trackPolicy(ctx, space).Redact) {
+		return nil
+	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return err
 	}

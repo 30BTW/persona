@@ -247,6 +247,18 @@ func TestEntityLinksHideSessionsExtensionsAreNotShown(t *testing.T) {
 	if got := listed(serveExtension(s, "third-party", "/api/v1/entities/resources?q=budget")); got != "" {
 		t.Fatalf("an extension searching for a hidden session's resource found %q", got)
 	}
+	// G23: a scoped non-extension device token follows the same category policy (non-sensitive space shown, finance hidden).
+	plain := proto.SessionEntityRef("server", "plain-00-0000")
+	if w := request(s, http.MethodPut, "/api/v1/entities/links/l-plain", `{"from":"`+string(plain)+`","to":"resource:rfc","relation":"references"}`); w.Code != http.StatusOK {
+		t.Fatalf("PUT l-plain: %d %s", w.Code, w.Body.String())
+	}
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/entities/links", nil)
+	r.Header.Set(RoleHeader, "scoped")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if links, _ := read(w); links != "l-open,l-plain" {
+		t.Fatalf("scoped device token links = %q, want l-open,l-plain", links)
+	}
 }
 
 // A resource's status is one of a closed set: another value is refused, and nothing is written.

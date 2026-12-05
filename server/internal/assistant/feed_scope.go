@@ -15,16 +15,9 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// What an extension's token (assistant.ask) is shown of the assistant's conversations (#10941,
-// docs/extensions/extensions.md "Never shown to extensions"), by the rule the to-do routes keep (todo_scope.go): GET
-// /api/v1/assistant lists none of a space's conversations (extensionConversations), and a conversation's feed answers
-// 404, as /sessions does for a chat of a space, for a conversation of a space hidden from extensions and for one whose
-// space cannot be told (feedHiddenFromExtension). A feed it is shown leaves out what the to-do routes do not show it
-// (extensionFeed): the items, plans and task cards of a to-do todosHidden hides, a plan with a task in such a space,
-// every answered card, and any health-prefixed live view card, while keeping non-health feedView items alongside the
-// views, view_actions and view_blocks snapshot. A routine's brief and the Today card are filtered row by row by the
-// same fail-closed visibility rules (#12216). The kinds it is shown are listed, so a kind added later is left out
-// until it says which to-do it is about.
+// Extension visibility for assistant conversations and feeds (#10941, #12216): GET /api/v1/assistant filters
+// conversations by category-based policy (extensionViewConversations), feeds answer 404 when hidden
+// (feedHiddenFromExtension), and visible feeds/briefs/Today cards filter items fail-closed by todo/session visibility.
 
 // errNoSuchConversation is the feed's 404 to an extension's token, as /sessions answers it for a chat it is not shown.
 var errNoSuchConversation = i18n.Err("hub-deleted_sessions.unknown")
@@ -32,22 +25,14 @@ var errNoSuchConversation = i18n.Err("hub-deleted_sessions.unknown")
 // todoFeedKinds are the feed's kinds about one to-do, by its id in ref (tasks.go). feedAnswered is one too, never shown.
 var todoFeedKinds = []string{feedTask, feedReceipt, feedRouted, feedReport, feedReview, feedStartRemedy}
 
-// extensionViewConversations are those of list (GET /api/v1/assistant) an extension's token is shown:
-// none of a space, by its space or its directory (without the registry here, any space is left out),
-// and never a LogicalPlaceholder whose space is not affirmatively known to be the default empty space.
-// The one route that lists a space's conversations to an extension is GET
-// /api/v1/assistant/tracks/{slug}/conversations, behind the spaces scope and row by row
-// (trackConversations, track_conversations.go).
+// extensionViewConversations filters list (GET /api/v1/assistant) for an extension's token by the same category-based
+// policy as trackConversations and feedHiddenFromExtension, failing closed on placeholders with unknown space.
 func (s *Service) extensionViewConversations(ctx context.Context, list []proto.Session) []proto.Session {
 	return slices.DeleteFunc(list, func(c proto.Session) bool {
-		if runSpace(c) != "" {
+		if sp := runSpace(c); sp != "" && s.extensionHides(ctx, sp) {
 			return true
 		}
-		if s.isLogicalOfflineRow(c) {
-			sp, known := s.logicalRowSpace(ctx, c)
-			return !known || sp != ""
-		}
-		return false
+		return s.extensionHidesConversation(ctx, c)
 	})
 }
 

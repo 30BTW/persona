@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -27,7 +29,7 @@ func (h *Hub) continueInNewChat(w http.ResponseWriter, r *http.Request, m *Machi
 		return
 	}
 	if h.machineUntrusted(m.cfg.ID) || h.mainOf(m.cfg.ID, sid) || source.Archived ||
-		source.IsSubagent || source.ReadOnlyReason != "" || source.Space != "" ||
+		source.IsSubagent || source.ReadOnlyReason != "" ||
 		source.Compaction != nil && source.Compaction.State == "running" {
 		writeErr(w, http.StatusConflict, i18n.Err("hub-context_handoff.unavailable"))
 		return
@@ -67,7 +69,11 @@ func (h *Hub) continueInNewChat(w http.ResponseWriter, r *http.Request, m *Machi
 	// Use the same conversation start on the source's manager, with generated context excluded from human input.
 	r.URL.Path = "/api/v1/assistant/conversations"
 	r.URL.RawPath, r.URL.RawQuery = "", ""
-	body, _ := json.Marshal(map[string]string{"prompt": prompt, "via": "handoff", "machine_id": m.cfg.ID})
+	payload := map[string]string{"prompt": prompt, "via": "handoff", "machine_id": m.cfg.ID}
+	if space := cmp.Or(source.Space, identity.SpaceOf(source.Cwd)); space != "" {
+		payload["space"] = space
+	}
+	body, _ := json.Marshal(payload)
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	h.forwardSend(w, r, h.sessionOwner(m.cfg.ID, sid))

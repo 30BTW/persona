@@ -11,10 +11,9 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-// A conversation in a track other than the main space (a domain space, the health space) gets a short context of its
-// own with each message instead of the main chat's snapshot (#13499, docs/assistant/health.md "Tracks and kinds"):
-// the time, the track and the owner's language. What the snapshot tells (Agents, computers, unread Lark chats, tasks,
-// the knowledge base) is the main chat's work, and a track's conversation neither acts on it nor should see it.
+// A conversation in a space gets a short context of its own with each message instead of the main chat's full snapshot:
+// the time, the space, and the owner's language. Space conversations have the same tool capabilities as main and query
+// Agents, computers, tasks, and other conversations on demand, with their default list scope set to their own space.
 
 // spaceContextMax bounds a track conversation's context, in characters.
 const spaceContextMax = 600
@@ -75,9 +74,7 @@ func (s *Service) contextSpace(ctx context.Context, p ContextParams, background 
 
 // spaceContext is the context of a conversation in track slug (prompts/assistant/space_context.md), at most
 // spaceContextMax characters; "" for a track whose kind asks for none (context "none"). A track the registry does not
-// know (an archived kind's, one from a newer manager) still gets this one, never the main chat's snapshot, named by
-// its slug. A kind asking for the engineering context gets this one too for now: the snapshot is the main
-// conversation's, and a track of the orchestration kind has no leaders of its own yet.
+// know still gets this short context named by its slug rather than the main chat's snapshot.
 func (s *Service) spaceContext(ctx context.Context, slug string) string {
 	title := slug
 	health := false

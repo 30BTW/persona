@@ -19,8 +19,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome" // the package's tests declare an outcome
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -2013,37 +2016,36 @@ func (s *Service) assistantConversation(ctx context.Context, id string) (proto.S
 	return s.spaceConversation(ctx, id, nil)
 }
 
-// spaceConversation is assistantConversation among the conversations of one space only (in == nil: any): a
-// conversation's tools reach only the conversations of its own space (docs/assistant/health.md "How directories and memory are isolated").
 func (s *Service) spaceConversation(ctx context.Context, id string, in *string) (proto.Session, error) {
 	cfg := s.settings(ctx)
 	machines := []string{cfg.MachineID}
 	if in == nil || *in == "" {
-		seen := map[string]bool{s.canonical(cfg.MachineID): true}
-		addMachine := func(m string) {
-			if m == "" {
-				return
-			}
-			if canon := s.canonical(m); !seen[canon] {
-				seen[canon] = true
-				machines = append(machines, m)
-			}
-		}
-		if trimmed := strings.TrimSpace(id); trimmed != "" {
-			addMachine(s.directionMachine(ctx, cfg, trimmed))
-		}
-		for _, m := range s.assistantMachines(ctx, cfg) {
-			addMachine(m)
+		machines = s.conversationLookupMachines(ctx, cfg, id)
+	}
+	return s.lookupConversationOnMachines(ctx, machines, id, func(c proto.Session) bool { return in == nil || spaceOf(c) == *in })
+}
+
+func (s *Service) conversationLookupMachines(ctx context.Context, cfg Settings, id string) []string {
+	machines, seen := []string{cfg.MachineID}, map[string]bool{s.canonical(cfg.MachineID): true}
+	add := func(m string) {
+		if canon := s.canonical(m); m != "" && !seen[canon] {
+			seen[canon], machines = true, append(machines, m)
 		}
 	}
-	return s.spaceConversationOnMachines(ctx, machines, id, in)
+	if trimmed := strings.TrimSpace(id); trimmed != "" {
+		add(s.directionMachine(ctx, cfg, trimmed))
+	}
+	for _, m := range s.assistantMachines(ctx, cfg) {
+		add(m)
+	}
+	return machines
 }
 
 func (s *Service) spaceConversationOnMachine(ctx context.Context, machine, id string, in *string) (proto.Session, error) {
-	return s.spaceConversationOnMachines(ctx, []string{machine}, id, in)
+	return s.lookupConversationOnMachines(ctx, []string{machine}, id, func(c proto.Session) bool { return in == nil || spaceOf(c) == *in })
 }
 
-func (s *Service) spaceConversationOnMachines(ctx context.Context, machines []string, id string, in *string) (proto.Session, error) {
+func (s *Service) lookupConversationOnMachines(ctx context.Context, machines []string, id string, allow func(proto.Session) bool) (proto.Session, error) {
 	if len(machines) == 0 {
 		return proto.Session{}, errors.New("the assistant's machine is not configured")
 	}
@@ -2068,7 +2070,7 @@ func (s *Service) spaceConversationOnMachines(ctx context.Context, machines []st
 				continue
 			}
 			seen[key] = true
-			if !c.Assistant || in != nil && spaceOf(c) != *in {
+			if !c.Assistant || allow != nil && !allow(c) {
 				continue
 			}
 			c.MachineID = mid
@@ -2102,37 +2104,50 @@ func (s *Service) spaceConversationOnMachines(ctx context.Context, machines []st
 	return proto.Session{}, fmt.Errorf("%q is the start of %d conversations: give more of the id", id, len(found))
 }
 
-// conversations are the assistant's conversations of space ("" its own) across this manager's computers
-// (archived ones too when asked) and the main one.
-func (s *Service) conversations(ctx context.Context, withArchived bool, space string) (list []proto.Session, main string) {
+func (s *Service) conversations(ctx context.Context, withArchived bool, space string) ([]proto.Session, string) {
+	return s.conversationsInScope(ctx, withArchived, space, spaceprofileadapt.DefaultScope(space))
+}
+
+// conversationsInScope lists the assistant's conversations matched by scope for callerSpace across this manager's
+// computers, excluding spaces denied to cross-space readers (DenyMainRead).
+func (s *Service) conversationsInScope(ctx context.Context, withArchived bool, callerSpace string, scope spaceprofile.ListScope) (list []proto.Session, main string) {
 	here := s.settings(ctx)
 	seen := map[[2]string]bool{}
-	addFrom := func(machine string) {
+	for _, machine := range s.assistantMachines(ctx, here) {
 		if machine == "" {
-			return
+			continue
 		}
-		all, _ := s.sessions(ctx, machine) // none on no machine
+		all, _ := s.sessions(ctx, machine)
 		for _, c := range all {
 			mid := cmp.Or(c.MachineID, machine)
 			key := [2]string{s.canonical(mid), c.SessionID}
-			if seen[key] {
+			if seen[key] || !c.Assistant || c.IsDeleted() || (!withArchived && c.Archived) {
 				continue
 			}
-			if c.Assistant && !c.IsDeleted() && spaceOf(c) == space && (withArchived || !c.Archived) {
-				c.MachineID = mid
-				seen[key] = true
-				list = append(list, c)
+			targetSpace := spaceOf(c)
+			if s.crossSpaceDenied(ctx, callerSpace, targetSpace) || !listScopeIncludes(scope, targetSpace) {
+				continue
 			}
+			c.MachineID = mid
+			seen[key] = true
+			list = append(list, c)
 		}
-	}
-	if space == "" {
-		for _, m := range s.assistantMachines(ctx, here) {
-			addFrom(m)
-		}
-	} else {
-		addFrom(here.MachineID)
 	}
 	return list, here.Main
+}
+
+func listScopeIncludes(scope spaceprofile.ListScope, raw string) bool {
+	slug, f := kitoutcome.Unpack(spaceprofileadapt.SlugOf(raw))
+	return f == nil && scope.Includes(slug)
+}
+
+func (s *Service) resolveListScopeJSON(ctx context.Context, self string, raw json.RawMessage) (string, spaceprofile.ListScope, error) {
+	callerSpace, _ := s.knownSpace(ctx, self)
+	resolved, f := kitoutcome.Unpack(spaceprofileadapt.ResolveListScopeJSON(callerSpace, string(raw)))
+	if f != nil {
+		return "", resolved, errors.New("invalid scope: use own, main, all, or a space slug")
+	}
+	return callerSpace, resolved, nil
 }
 
 // conversationName is how a conversation is called in tool results and relayed messages.
@@ -2159,11 +2174,11 @@ func (s *Service) toolConversationsList(ctx context.Context, self string, args j
 		a.Limit = 30
 	}
 	a.Limit = min(a.Limit, 100)
-	space, err := s.knownSpace(ctx, self)
+	callerSpace, scope, err := s.resolveListScopeJSON(ctx, self, args)
 	if err != nil {
 		return "", err
 	}
-	list, main := s.conversations(ctx, a.IncludeArchived, space)
+	list, main := s.conversationsInScope(ctx, a.IncludeArchived, callerSpace, scope)
 	sort.SliceStable(list, func(i, j int) bool { return list[i].UpdatedAt.After(list[j].UpdatedAt) })
 	q := strings.ToLower(strings.TrimSpace(a.Query))
 	tag := strings.TrimSpace(a.Tag)
@@ -2201,6 +2216,9 @@ func (s *Service) toolConversationsList(ctx context.Context, self string, args j
 		}
 		if c.Agent == "codex" {
 			marks = append(marks, "codex")
+		}
+		if sp := spaceOf(c); sp != callerSpace {
+			marks = append(marks, "space:"+cmp.Or(sp, "main"))
 		}
 		fmt.Fprintf(&b, "- %s 「%s」", c.SessionID, name)
 		if len(marks) > 0 {
@@ -2249,7 +2267,7 @@ func (s *Service) toolConversationRead(ctx context.Context, self string, args js
 		Turns int    `json:"turns"`
 	}
 	_ = json.Unmarshal(args, &a)
-	c, err := s.ownSpaceConversation(ctx, self, a.ID)
+	c, err := s.accessibleConversation(ctx, self, a.ID)
 	if err != nil {
 		return "", err
 	}
@@ -2275,7 +2293,7 @@ func (s *Service) toolConversationRename(ctx context.Context, self string, args 
 		UserAsked bool   `json:"user_asked"`
 	}
 	_ = json.Unmarshal(args, &a)
-	c, err := s.ownSpaceConversation(ctx, self, a.ID)
+	c, err := s.accessibleConversation(ctx, self, a.ID)
 	if err != nil {
 		return "", err
 	}
@@ -2311,6 +2329,9 @@ func (s *Service) toolConversationRename(ctx context.Context, self string, args 
 		started = time.Now()
 	}
 	title := titleDay(started, s.location(ctx)) + " | " + a.Kind + " | " + topic
+	if err := s.confirmCrossSpaceMutation(ctx, self, c, "conversation_rename", title, "rename "+conversationName(c, s.settings(ctx).Main)+" to "+title, args, "nothing changed"); err != nil {
+		return "", err
+	}
 	who := titleByAssistant
 	if a.UserAsked {
 		who = titleByUser // the user's choice, said in words: it stays like one typed in the app
@@ -2329,20 +2350,27 @@ func (s *Service) toolConversationArchive(ctx context.Context, self string, args
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(args, &a)
-	c, err := s.ownSpaceConversation(ctx, self, a.ID)
+	c, err := s.accessibleConversation(ctx, self, a.ID)
 	if err != nil {
 		if !on { // an archived conversation may be long out of the node's list: the id alone will do
 			if id := strings.TrimSpace(a.ID); s.isArchived(id) {
-				_, err := s.setArchived(ctx, s.settings(ctx).MachineID, id, false, titleByAssistant)
-				if err != nil {
-					return "", err
+				callerSpace, _ := s.knownSpace(ctx, self)
+				if !s.crossSpaceDenied(ctx, callerSpace, s.notedSpaces(ctx, []string{id})[id]) {
+					_, err := s.setArchived(ctx, s.settings(ctx).MachineID, id, false, titleByAssistant)
+					if err != nil {
+						return "", err
+					}
+					return fmt.Sprintf("Unarchived %s.", id), nil
 				}
-				return fmt.Sprintf("Unarchived %s.", id), nil
 			}
 		}
 		return "", err
 	}
 	name := conversationName(c, s.settings(ctx).Main)
+	action := map[bool]string{true: "archive", false: "unarchive"}[on]
+	if err := s.confirmCrossSpaceMutation(ctx, self, c, "conversation_"+action, "", action+" "+name, args, "nothing changed"); err != nil {
+		return "", err
+	}
 	changed, err := s.setArchived(ctx, c.MachineID, c.SessionID, on, titleByAssistant)
 	if err != nil {
 		return "", err
@@ -2514,10 +2542,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	if later && strings.TrimSpace(a.Quote) != "" {
 		return "", errors.New("a quote hands on the owner's request, which must wake its receiver: send it without wake: false")
 	}
-	c, err := s.ownSpaceConversation(ctx, self, a.ID)
-	if id := strings.TrimSpace(a.ID); err != nil && id != "" && (id == s.settings(ctx).Main || id == s.spaceLeadAbove(ctx, self)) {
-		c, err = s.spaceConversation(ctx, id, nil) // M4: a space's conversation reports up its chain, to its supervisor and main
-	}
+	c, err := s.accessibleConversation(ctx, self, a.ID)
 	if err != nil {
 		return "", err
 	}
@@ -2536,6 +2561,9 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	// The dispatch policy runs after the target is known and before relayAllowed, whose rate-limit bookkeeping a
 	// refused send must not consume.
 	if err := s.dispatchSendGuard(ctx, self, c.MachineID, c.SessionID, a.Text); err != nil {
+		return "", err
+	}
+	if err := s.confirmCrossSpaceMutation(ctx, self, c, "conversation_send", a.Text, conversationName(c, s.settings(ctx).Main)+"\n\n"+a.Text, args, "nothing was sent"); err != nil {
 		return "", err
 	}
 	from, err := s.relayFrom(ctx, self)
@@ -2707,47 +2735,49 @@ func (s *Service) selfSpace(ctx context.Context, self string) (string, bool) {
 	return spaceOf(c), true
 }
 
-// knownSpace is selfSpace for the tools that reach other conversations. One that can't be told is taken for the
-// assistant's own: those tools then reach the assistant's conversations only, never a space's, so a space's
-// conversations stay out of reach either way (the worst case is a space's conversation seeing the assistant's list).
 func (s *Service) knownSpace(ctx context.Context, self string) (string, error) {
 	space, _ := s.selfSpace(ctx, self)
 	return space, nil
 }
 
-// ownSpaceConversation finds conversation id among those of self's space: the conversations of different spaces (the
-// assistant's own included) don't read, rename, archive or message each other.
-func (s *Service) ownSpaceConversation(ctx context.Context, self, id string) (proto.Session, error) {
-	space, err := s.knownSpace(ctx, self)
+func (s *Service) crossSpaceDenied(ctx context.Context, callerSpace, targetSpace string) bool {
+	return targetSpace != "" && targetSpace != callerSpace && s.trackPolicy(ctx, targetSpace).DenyMainRead
+}
+
+func (s *Service) confirmOutboundOrErr(ctx context.Context, machine, self, targetMachine, targetSession, tool, text, summary string, args json.RawMessage, nothing string) error {
+	ok, outcome, err := s.confirmOutboundTo(ctx, machine, self, targetMachine, targetSession, false, tool, text, summary, args)
 	if err != nil {
-		return proto.Session{}, err
+		return err
 	}
-	cfg := s.settings(ctx)
-	machine := s.directionMachine(ctx, cfg, strings.TrimSpace(id))
-	if row, ok, err := s.deletedConversation(ctx, machine, id); err != nil {
-		return proto.Session{}, err
-	} else if ok && row.Space == space {
-		return proto.Session{}, s.conversationAvailable(ctx, row.Machine, id)
+	if !ok {
+		return errors.New(outboundNotDone(outcome, "The user declined on the phone: "+nothing+".", nothing))
 	}
-	if !s.sameMachine(machine, cfg.MachineID) {
-		if row, ok, err := s.deletedConversation(ctx, cfg.MachineID, id); err != nil {
+	return nil
+}
+
+func (s *Service) confirmCrossSpaceMutation(ctx context.Context, self string, target proto.Session, tool, text, summary string, args json.RawMessage, nothing string) error {
+	if callerSpace, _ := s.knownSpace(ctx, self); spaceOf(target) == callerSpace {
+		return nil
+	}
+	return s.confirmOutboundOrErr(ctx, "", self, target.MachineID, target.SessionID, tool, text, summary, args, nothing)
+}
+
+func (s *Service) accessibleConversation(ctx context.Context, self, id string) (proto.Session, error) {
+	return s.accessibleConversationOnMachine(ctx, "", self, id)
+}
+
+func (s *Service) accessibleConversationOnMachine(ctx context.Context, machine, self, id string) (proto.Session, error) {
+	callerSpace, _ := s.knownSpace(ctx, self)
+	machines := []string{machine}
+	if machine == "" {
+		machines = s.conversationLookupMachines(ctx, s.settings(ctx), id)
+	}
+	for _, m := range machines {
+		if row, ok, err := s.deletedConversation(ctx, m, id); err != nil {
 			return proto.Session{}, err
-		} else if ok && row.Space == space {
+		} else if ok && !s.crossSpaceDenied(ctx, callerSpace, row.Space) {
 			return proto.Session{}, s.conversationAvailable(ctx, row.Machine, id)
 		}
 	}
-	return s.spaceConversation(ctx, id, &space)
-}
-
-func (s *Service) ownSpaceConversationOnMachine(ctx context.Context, machine, self, id string) (proto.Session, error) {
-	space, err := s.knownSpace(ctx, self)
-	if err != nil {
-		return proto.Session{}, err
-	}
-	if row, ok, err := s.deletedConversation(ctx, machine, id); err != nil {
-		return proto.Session{}, err
-	} else if ok && row.Space == space {
-		return proto.Session{}, s.conversationAvailable(ctx, row.Machine, id)
-	}
-	return s.spaceConversationOnMachine(ctx, machine, id, &space)
+	return s.lookupConversationOnMachines(ctx, machines, id, func(c proto.Session) bool { return !s.crossSpaceDenied(ctx, callerSpace, spaceOf(c)) })
 }

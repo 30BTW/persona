@@ -1145,7 +1145,7 @@ func (s *Service) toolConversationsSwitch(ctx context.Context, machine, self str
 	a.Machine = defaultMachine
 	resolve := func(ctx context.Context, targetMachine, id string) (proto.Session, error) {
 		if explicitMachine == "" && (targetMachine == "" || targetMachine == defaultMachine) {
-			row, err := s.ownSpaceConversation(ctx, self, id)
+			row, err := s.accessibleConversation(ctx, self, id)
 			if err != nil {
 				return proto.Session{}, err
 			}
@@ -1153,7 +1153,7 @@ func (s *Service) toolConversationsSwitch(ctx context.Context, machine, self str
 			return row, nil
 		}
 		target := cmp.Or(targetMachine, defaultMachine)
-		row, err := s.ownSpaceConversationOnMachine(ctx, target, self, id)
+		row, err := s.accessibleConversationOnMachine(ctx, target, self, id)
 		if err != nil {
 			return proto.Session{}, err
 		}

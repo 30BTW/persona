@@ -219,7 +219,7 @@ func a2aWakeSenderKey(t *a2aTask, request bool) string {
 
 // a2aAssistantWakeAllowed reports whether an offline assistant conversation sess may be woken
 // to receive an A2A event (either a new/continued request or a returning status update).
-// Space, archived, deleted, hidden, guest, subagent, read-only, and user-stopped sessions are excluded.
+// Archived, deleted, hidden, guest, subagent, read-only, and user-stopped sessions are excluded.
 func a2aAssistantWakeAllowed(sess proto.Session, t *a2aTask, to a2aRef) bool {
 	if !sess.Assistant || sess.Status != proto.StatusOffline || sess.Starting || len(sess.Queued) != 0 {
 		return false
@@ -261,8 +261,8 @@ func (s *Service) a2aTargetMachineOffline(ctx context.Context, to a2aRef) bool {
 }
 
 // a2aEndpointRefusal returns errA2AUnavailable with a truthful reason when to was explicitly
-// deleted or archived, while keeping generic errA2AUnavailable for out-of-scope, space, guest,
-// hidden, or subagent targets so those sessions' existence is never leaked.
+// deleted or archived, while keeping generic errA2AUnavailable for out-of-scope, DenyMainRead
+// space, guest, hidden, or subagent targets so those sessions' existence is never leaked.
 func (s *Service) a2aEndpointRefusal(ctx context.Context, cfg assistantwire.A2AConfig, to a2aRef) error {
 	if to.Session == "" || !s.a2aMachineAllowed(ctx, cfg, to.Machine) {
 		return errA2AUnavailable
@@ -270,7 +270,7 @@ func (s *Service) a2aEndpointRefusal(ctx context.Context, cfg assistantwire.A2AC
 	if machine := s.logicalExecutionMachine(ctx, to.Machine, to.Session); machine != to.Machine && !s.a2aMachineAllowed(ctx, cfg, machine) {
 		return errA2AUnavailable
 	}
-	if space, _ := s.selfSpace(ctx, to.Session); space != "" {
+	if space, _ := s.selfSpace(ctx, to.Session); space != "" && s.trackPolicy(ctx, space).DenyMainRead {
 		return errA2AUnavailable
 	}
 	if _, guest, err := s.guestOf(ctx, to.Machine, to.Session); err != nil || guest {
@@ -281,7 +281,7 @@ func (s *Service) a2aEndpointRefusal(ctx context.Context, cfg assistantwire.A2AC
 	}
 	row, listed := s.nodeSession(to.Machine, to.Session)
 	if listed {
-		if runSpace(row) != "" || row.IsSubagent || row.HiddenByDirectory() || s.hiddenByDirectory(to.Machine, row) {
+		if sp := runSpace(row); (sp != "" && s.trackPolicy(ctx, sp).DenyMainRead) || row.IsSubagent || row.HiddenByDirectory() || s.hiddenByDirectory(to.Machine, row) {
 			return errA2AUnavailable
 		}
 	}

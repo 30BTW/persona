@@ -99,18 +99,29 @@ func TestTrackConversationsForAnExtension(t *testing.T) {
 		t.Fatalf("the user's own extension, qa-plain: %s", ids)
 	}
 
-	// The main list keeps its rule: none of a space's conversations to an extension.
-	w := serveExtension(s, "qa-owner", "/api/v1/assistant?space=qa-plain")
-	if w.Code != http.StatusOK {
-		t.Fatalf("?space=: %d %s", w.Code, w.Body.String())
+	// GET /api/v1/assistant?space= follows the same category-based policy (G23): untrusted extensions see only
+	// untagged rows of visible spaces and none of sensitive spaces; owner-trusted extensions see all.
+	readView := func(ext, path string) int {
+		t.Helper()
+		w := serveExtension(s, ext, path)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", ext, path, w.Code, w.Body.String())
+		}
+		var view struct {
+			Conversations []proto.Session `json:"conversations"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+			t.Fatal(err)
+		}
+		return len(view.Conversations)
 	}
-	var view struct {
-		Conversations []proto.Session `json:"conversations"`
+	if n := readView("qa-ext", "/api/v1/assistant?space=qa-plain"); n != 2 {
+		t.Fatalf("qa-ext ?space=qa-plain = %d, want 2 untagged rows", n)
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
-		t.Fatal(err)
+	if n := readView("qa-ext", "/api/v1/assistant?space=qa-finance"); n != 0 {
+		t.Fatalf("qa-ext ?space=qa-finance = %d, want 0", n)
 	}
-	if len(view.Conversations) != 0 {
-		t.Fatalf("?space= showed an extension %d conversations", len(view.Conversations))
+	if n := readView("qa-owner", "/api/v1/assistant?space=qa-plain"); n != 3 {
+		t.Fatalf("qa-owner ?space=qa-plain = %d, want 3", n)
 	}
 }

@@ -107,19 +107,11 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 		return nil, errA2AInvalid
 	}
 	a.a2aRef = s.a2aResolve(ctx, cfg, a.a2aRef) // an id the session's conversation went by: its row now (a2a_resolve.go)
-	// A conversation in a space acts in its own scope only (a2a.go "the source of the tasks it starts itself").
-	spaceScoped := s.a2aInSpace(ctx, c.Ref)
-	if spaceScoped && !s.a2aSpaceSourceAllowed(ctx, cfg, c.Ref) {
-		return nil, errA2AUnavailable
-	}
 	var t *a2aTask
 	var err error
 	switch name {
 	case "a2a_sessions":
-		var sessions any = []any{} // no peer discovery from a space
-		if !spaceScoped {
-			sessions = s.a2aDiscover(ctx, cfg, c.Ref, a.Machine)
-		}
+		sessions := s.a2aDiscover(ctx, cfg, c.Ref, a.Machine)
 		if a.Presets { // and where a2a_send can start an Agent, with the Agent presets each computer can start
 			return map[string]any{"sessions": sessions, "computers": s.a2aComputers(ctx, cfg, a.Machine)}, nil
 		}
@@ -145,13 +137,11 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 					return nil, err
 				}
 				launch = &a2aLaunch{CWD: a.CWD, Launcher: a.Launcher, Tier: strings.TrimSpace(a.Tier), PermissionMode: a.PermissionMode, Pending: true, Subagent: true}
-			} else if spaceScoped {
-				return nil, errA2ASpaceScope // no unsolicited message to another session from a space
 			} else if err := s.a2aCanSendMessage(ctx, c.Ref, a.a2aRef, a.Text); err != nil {
 				return nil, err
 			}
 			if old, err := decodeA2A(st.A2ARequest(ctx, c.Owner, a.ID)); err == nil && old == nil && a2aValidID(a.ID) && a2aValidText(a.Text) &&
-				a.a2aRef != c.Ref && (launch != nil || s.a2aAllowed(ctx, cfg, a.a2aRef)) {
+				a.a2aRef != c.Ref && (launch != nil || !s.a2aTargetHiddenByPrivacy(ctx, c.Ref, a.a2aRef) && s.a2aAllowed(ctx, cfg, a.a2aRef)) {
 				// A new hand-off, not a retry of one already made (a2aStart answers those). Its tier is resolved, or
 				// refused, before anything is asked or recorded (agent_presets.go), and a launch that could not start
 				// read-only where it would go is refused there too (start_host.go).
@@ -407,7 +397,7 @@ func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, 
 		}
 		for _, sess := range s.a2aSessionsOn(ctx, mid) {
 			ref := a2aRef{mid, sess.SessionID}
-			if ref != self && a2aSendable(sess) && s.a2aAllowed(ctx, cfg, ref) {
+			if ref != self && a2aSendable(sess) && !s.a2aTargetHiddenByPrivacy(ctx, self, ref) && s.a2aAllowed(ctx, cfg, ref) {
 				out = append(out, peer{a2aRef: ref, Title: sess.Title, Agent: sess.Agent, Status: sess.Status, Assistant: sess.Assistant})
 			}
 		}

@@ -18,10 +18,11 @@ import (
 
 func TestContinueInNewChat(t *testing.T) {
 	for _, tc := range []struct {
-		name, summary, carried string
-		assistant              bool
+		name, summary, carried, space string
+		assistant                     bool
 	}{
 		{name: "assistant with compact summary", summary: "compacted notes", carried: "compacted notes", assistant: true},
+		{name: "space assistant preserves space", summary: "space notes", carried: "space notes", space: "qa-notes", assistant: true},
 		{name: "agent with recent messages", carried: "recent-message"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -32,7 +33,7 @@ func TestContinueInNewChat(t *testing.T) {
 			registerMachine(h, m)
 			editSessions(m, func([]proto.Session) []proto.Session {
 				return []proto.Session{
-					{SessionID: "old", MachineID: "box", Assistant: tc.assistant, Cwd: "/project", Launcher: "custom", Agent: "claude", SpaceKind: "herdr", Title: "Topic"},
+					{SessionID: "old", MachineID: "box", Assistant: tc.assistant, Space: tc.space, Cwd: "/project", Launcher: "custom", Agent: "claude", SpaceKind: "herdr", Title: "Topic"},
 					{SessionID: "fresh", MachineID: "box"},
 				}
 			})
@@ -96,8 +97,9 @@ func TestContinueInNewChat(t *testing.T) {
 					if err := json.Unmarshal(req.Body, &p); err != nil {
 						return nil, err
 					}
-					if p["machine_id"] != "box" || p["via"] != "handoff" || p["main"] != nil || req.Human || req.ReplyInput {
-						t.Errorf("conversation start target %v", p)
+					wantSpace, _ := p["space"].(string)
+					if p["machine_id"] != "box" || p["via"] != "handoff" || p["main"] != nil || wantSpace != tc.space || req.Human || req.ReplyInput {
+						t.Errorf("conversation start target %v (want space %q)", p, tc.space)
 					}
 					checkPrompt(p["prompt"].(string))
 					return startedSession("fresh"), nil

@@ -448,8 +448,11 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	case scheduleRunQuietTool:
 		return s.toolScheduleRunQuiet(ctx, machine, self, args)
 	case "list_followups":
-		space, _ := s.knownSpace(ctx, self)
-		return s.describeSchedule(ctx, space), nil
+		callerSpace, scope, err := s.resolveListScopeJSON(ctx, self, args)
+		if err != nil {
+			return "", err
+		}
+		return s.describeScheduleScope(ctx, callerSpace, scope), nil
 	case "schedule_routine", "schedule_followup":
 		// A conversation the policy limits may not change the schedule: new or changed tasks could alter its own
 		// class or open another run.
@@ -468,8 +471,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		var a struct{ ID string }
 		_ = json.Unmarshal(args, &a)
 		space, _ := s.knownSpace(ctx, self)
-		if !s.taskInSpace(ctx, a.ID, space) { // another space's task is as good as none (health.go)
-			return "", fmt.Errorf("no task %q", a.ID)
+		if err := s.scheduleTaskAccess(ctx, machine, self, space, a.ID, name, args); err != nil {
+			return "", err
 		}
 		if task, ok := s.pageRoutineTask(ctx, a.ID); ok && task.PageID != "" {
 			if st, hasStore := s.pageStore(); hasStore {
@@ -2287,13 +2290,16 @@ func (s *Service) describeAgentsFor(ctx context.Context, callerMachine, self, st
 					folded[source] = true
 				}
 			}
-			if c.Assistant || c.IsCodexSubagent() || s.isBackgroundSession(ctx, c.SessionID) {
+			if c.Assistant || s.isBackgroundSession(ctx, c.SessionID) {
 				continue
 			}
 			isMine := self != "" && s.custodyIsDescendant(ctx, callerMachine, self, m.ID, c.SessionID)
 			hasCustody := isMine
-			if !hasCustody && (c.IsSubagent || c.FoldedUnder() != "") {
+			if !hasCustody && (c.IsSubagent || c.FoldedUnder() != "" || c.IsCodexSubagent()) {
 				_, hasCustody = s.custodyChain(ctx, m.ID, c.SessionID)
+			}
+			if c.IsCodexSubagent() && !hasCustody {
+				continue
 			}
 			include := false
 			switch scope {

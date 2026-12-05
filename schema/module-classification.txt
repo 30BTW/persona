@@ -144,6 +144,7 @@ go server/internal/assistant/segmentrotate core
 go server/internal/assistant/spaceorder core
 go server/internal/assistant/spaceorder/spaceorderadapt core
 go server/internal/assistant/spaceprofile core
+go server/internal/assistant/spaceprofile/spaceprofileadapt core
 go server/internal/assistant/supervisionrole core
 go server/internal/assistant/supervisionrole/supervisionroleadapt core
 go server/internal/assistant/task core

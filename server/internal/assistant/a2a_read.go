@@ -56,8 +56,8 @@ func (s *Service) a2aRead(ctx context.Context, cfg assistantwire.A2AConfig, from
 		}
 	}
 	if !custodyAuthorized {
-		if s.a2aInSpace(ctx, from) {
-			return "", errA2ASpaceScope
+		if s.a2aTargetHiddenByPrivacy(ctx, from, to) {
+			return "", errA2ANoSession
 		}
 		if !s.a2aAllowed(ctx, cfg, to) {
 			return "", errA2AUnavailable

@@ -8,7 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
-	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/db"
 	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome" // the package's tests declare an outcome
 )
@@ -273,7 +273,7 @@ func (s *Service) spaceSupervisor(ctx context.Context, space string) string {
 	if !ok {
 		return ""
 	}
-	return spaceprofile.Supervisor(e.Config.Supervision, e.Override)
+	return spaceprofileadapt.ReadSupervision(e.Config.Supervision, string(e.Override)).Supervisor
 }
 
 // custodyLevels is the chain of the agent machine/session as rows, nearest first; nil when no record names it.

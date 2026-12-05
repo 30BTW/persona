@@ -153,6 +153,8 @@ func TestPageToolCallers(t *testing.T) {
 		{"server", "conv-1"},
 		{"server", "lead-1"},
 		{"box", "work-1"}, // legacy WorkMachines is treated as personal
+		{"server", "trip-1"},
+		{"server", "health-1"},
 	} {
 		if !pageListed(s, writer.machine, writer.session) {
 			t.Fatalf("%s/%s may write dashboards but is not given page", writer.machine, writer.session)
@@ -160,6 +162,11 @@ func TestPageToolCallers(t *testing.T) {
 		if _, err := callPage(s, writer.machine, writer.session, map[string]any{"action": "list"}); err != nil {
 			t.Fatalf("%s/%s: %v", writer.machine, writer.session, err)
 		}
+	}
+	// Health space dashboard writes confirm via privacy.Decide.
+	answerOutboundIn(t, s, "health-1", pageToolName, "Morning run", "", false)
+	if _, err := callPage(s, "server", "health-1", map[string]any{"action": "create", "title": "Morning run", "view": runView()}); err == nil || !strings.Contains(err.Error(), "declined") {
+		t.Fatalf("declined health page create: %v", err)
 	}
 	refused := map[string]struct{ machine, session, says string }{
 		"an Inbox handling chat":            {"server", "inbox-1", "Inbox conversations cannot call page"},
@@ -169,8 +176,6 @@ func TestPageToolCallers(t *testing.T) {
 		"a meeting guest":                   {"server", "guest-1", "meeting guest"},
 		"the background supervisor's round": {"server", "bg-1", "background supervisor"},
 		"a scheduled routine's run":         {"server", "routine-1", "routine's run"},
-		"a space's conversation":            {"server", "trip-1", "space's conversations"},
-		"the Health space":                  {"server", "health-1", "Health space"},
 	}
 	for name, c := range refused {
 		if pageListed(s, c.machine, c.session) {
