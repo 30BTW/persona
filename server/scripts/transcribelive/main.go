@@ -17,6 +17,10 @@
 //	go run ./scripts/transcribelive -hub http://127.0.0.1:18660 -token-file <file> -kb <PERSONA_HOME>/data -lang zh-CN -out /tmp/live-zh
 //
 // Use a test hub: the meeting is made up and marked private, and the recording is deleted at the end (-keep keeps it).
+//
+// With -import-wav and -import-textgrid it only makes <out>/meeting.pcm and <out>/script.json from a public corpus
+// meeting (public.go), which the next run reuses; with speakers on the recording, report.json scores the hub's speaker
+// labels against the script (score_hub_speakers.go).
 package main
 
 import (
@@ -202,6 +206,15 @@ func rescore(dir string) (string, error) {
 		"timing": timing,
 		"labels": labels,
 	}
+	speakersLine := ""
+	if db, err := os.ReadFile(filepath.Join(dir, "detail.json")); err == nil {
+		speakers, err := scoreHubSpeakers(script, hs.Segments, db)
+		if err != nil {
+			return "", err
+		}
+		out["speakers"] = speakers
+		speakersLine = speakersResult(speakers)
+	}
 	rb, err := json.MarshalIndent(out, "", " ")
 	if err != nil {
 		return "", fmt.Errorf("marshal rescore.json: %w", err)
@@ -209,7 +222,7 @@ func rescore(dir string) (string, error) {
 	if err := os.WriteFile(filepath.Join(dir, "rescore.json"), rb, 0o600); err != nil {
 		return "", fmt.Errorf("write rescore.json: %w", err)
 	}
-	return formatResultLine(timing, labels, ""), nil
+	return formatResultLine(timing, labels, "") + speakersLine, nil
 }
 
 // synthesize has the hub read every line aloud (POST /api/v1/extensions/voice/speak) and lays them out with short
@@ -284,7 +297,25 @@ func main() {
 	keep := flag.Bool("keep", false, "keep the recording afterwards")
 	synthOnly := flag.Bool("synth-only", false, "only make the meeting's audio")
 	rescoreDir := flag.String("rescore", "", "recompute timing and label scores from <dir>/{script,frames,hub_segments}.json with no hub")
+	importWAV := flag.String("import-wav", "", "with -import-textgrid: a public meeting's 16-bit PCM WAV, to make <out>/meeting.pcm and <out>/script.json")
+	importGrid := flag.String("import-textgrid", "", "with -import-wav: the meeting's Praat TextGrid (long text format, one interval tier per speaker)")
+	importMinutes := flag.Float64("import-minutes", 15, "with -import-wav: keep the meeting's first minutes (0: all)")
 	flag.Parse()
+	if *importWAV != "" || *importGrid != "" {
+		if *importWAV == "" || *importGrid == "" {
+			fail("-import-wav and -import-textgrid go together")
+		}
+		lines, sec, err := importPublic(*importWAV, *importGrid, *lang, *importMinutes, *out)
+		if err != nil {
+			fail("import: %v", err)
+		}
+		voices := map[string]bool{}
+		for _, l := range lines {
+			voices[l.Voice] = true
+		}
+		fmt.Printf("RESULT import: %d lines, %d voices, %.1f s in %s\n", len(lines), len(voices), sec, *out)
+		return
+	}
 	if *rescoreDir != "" {
 		resLine, err := rescore(*rescoreDir)
 		if err != nil {
@@ -682,8 +713,13 @@ func run(c *client, m *meeting, pcm []byte, lang, role, kbDir, out string, keep 
 	report["caption_latency_from_sentence_start"] = summary(captionLat)
 	report["timing"] = timing
 	report["labels"] = labels
+	speakers, err := scoreHubSpeakers(m.Lines, hs.Segments, detail)
+	if err != nil {
+		log.Printf("speakers: %v", err)
+	}
+	report["speakers"] = speakers
 	if !keep {
 		deleteRec()
 	}
-	return report, formatResultLine(timing, labels, minutesState)
+	return report, formatResultLine(timing, labels, minutesState) + speakersResult(speakers)
 }
