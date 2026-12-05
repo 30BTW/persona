@@ -516,11 +516,13 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	if dedicatedInstructions {
 		st.TaskInstructionChannel = "codex"
 	}
-	if mode != "" {
+	switch {
+	case codexModeIsReadOnly(mode):
+		st.AppMode, st.PlanThen = proto.ModePlan, proto.PlanAfterMode(execution.PlanThen)
+	case mode == proto.ModeBypass:
+		// Kept, so Clear Context restarts it the same way: the bypass flag is on Codex's command line
+		// (codexBypassArgv). Any other mode leaves the launcher's own permissions, so none is kept, as on a resume.
 		st.AppMode = mode
-		if codexModeIsReadOnly(mode) {
-			st.AppMode, st.PlanThen = proto.ModePlan, proto.PlanAfterMode(execution.PlanThen)
-		}
 	}
 	if legs, ok := engineHistoryOf(ctx); ok { // a switch from Claude Code starts it (engine_switch.go)
 		st.EngineHistory = legs

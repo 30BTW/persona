@@ -186,8 +186,10 @@ func (n *Node) openCodexWait(ctx context.Context, pane, cwd, launcher, mode stri
 	}
 	st := sessionState{Pane: pane, Launcher: launcher, Cwd: cwd, StartedAt: began.UTC(), Model: execution.Model, ModelEffort: execution.Effort, CodexStartTier: execution.ServiceTier}
 	st.OrcaBackendWorkspace = backendLaunchFrom(ctx) != nil && host.ParsePane(pane).Kind == host.Orca
-	st.AppMode = mode
-	if codexModeIsReadOnly(mode) { // as a start with a message keeps it (codex_start.go), for the thread to take
+	if mode == proto.ModeBypass { // as a start with a message keeps it (codex_start.go), for the thread to take
+		st.AppMode = mode
+	}
+	if codexModeIsReadOnly(mode) {
 		st.AppMode = proto.ModePlan
 		st.PlanThen = proto.PlanAfterMode(execution.PlanThen)
 	}
