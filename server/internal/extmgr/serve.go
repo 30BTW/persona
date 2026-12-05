@@ -139,6 +139,7 @@ func (h *Manager) registerRoutes(api *http.ServeMux) {
 	h.inboxTwinSettingsRoutes(api)
 	h.avatarRoutes(api)
 	h.mapTileRoutes(api)
+	h.larkDocsRoutes(api) // a Feishu document for the native reader, through lark-cli (lark_docs.go)
 	api.HandleFunc("POST /api/v1/error-reports", h.postErrorReports)
 	// The assistant's WebSocket routes, relayed like the extensions' (a relay stream), are the assistant's to answer.
 	for _, pattern := range assistantwire.SocketRoutes {

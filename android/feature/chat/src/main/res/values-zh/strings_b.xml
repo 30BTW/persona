@@ -237,6 +237,7 @@
     <string name="chat_link_copy">复制链接</string>
     <string name="chat_link_copied">已复制链接</string>
     <string name="chat_link_reload">重新加载</string>
+    <string name="chat_link_lark_app">在飞书中打开</string>
     <string name="chat_link_open_browser">在浏览器打开</string>
     <string name="chat_link_no_browser">没有可用的浏览器</string>
     <string name="chat_link_share">分享</string>

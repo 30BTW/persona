@@ -1,6 +1,7 @@
 package persona.feature.chat
 
 import persona.core.contracts.ProtocolCompatibility
+import persona.core.inbox.webIntentAllowed
 
 import android.content.res.Resources
 import androidx.compose.runtime.saveable.listSaver
@@ -157,11 +158,8 @@ internal object ChatLinks {
      * Whether an intent built from an external link may start: never with data the app's own (`persona:`), another
      * intent, local files or providers, and never into this app's own package.
      */
-    fun allowedIntent(dataScheme: String?, targetPackage: String?, ownPackage: String): Boolean {
-        val scheme = dataScheme?.lowercase()
-        if (scheme != null && (scheme in ProtocolCompatibility.appSchemes || scheme == "intent" || scheme in refused)) return false
-        return targetPackage != ownPackage
-    }
+    fun allowedIntent(dataScheme: String?, targetPackage: String?, ownPackage: String): Boolean =
+        webIntentAllowed(dataScheme, targetPackage, ownPackage)
 
     /** Asked before mailto: / tel: / another app's link leaves the app. */
     fun externalPrompt(url: String, resources: Resources): ExternalPrompt {

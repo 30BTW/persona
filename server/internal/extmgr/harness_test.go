@@ -68,6 +68,9 @@ func newTestManager(t *testing.T) *Manager {
 	}
 	h.apiMux = http.NewServeMux()
 	close(h.started)
+	// No lark-cli probe in the background (lark_docs.go): the machine's lark-cli is not the test's; a test that wants
+	// one asks (probeLarkDocs).
+	h.larkDocs.at = time.Now()
 	tm := &testModels{launchers: map[string][2]string{}}
 	tm.usable.Store(true)
 	testModelsOf.Store(h, tm)

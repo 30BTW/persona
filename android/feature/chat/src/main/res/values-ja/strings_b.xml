@@ -237,6 +237,7 @@
     <string name="chat_link_copy">リンクをコピー</string>
     <string name="chat_link_copied">リンクをコピーしました</string>
     <string name="chat_link_reload">再読み込み</string>
+    <string name="chat_link_lark_app">Larkで開く</string>
     <string name="chat_link_open_browser">ブラウザで開く</string>
     <string name="chat_link_no_browser">使えるブラウザがありません</string>
     <string name="chat_link_share">共有</string>

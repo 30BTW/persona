@@ -76,6 +76,9 @@ var Routes = []string{
 	"/api/v1/avatars/",   // AvatarsRoute
 	"/api/v1/map-tiles",  // MapTilesRoute
 	"/api/v1/map-tiles/", // MapTileRoute
+	// A Feishu document for the native reader, read through the manager's lark-cli (feature lark_docs, #22873). A Lark
+	// gateway extension that takes the lark prefix answers it instead (migratablePrefixes).
+	"GET /api/v1/lark/raw/documents/read",
 }
 
 // KeptRoutes are GET routes whose last answer the hub keeps and gives while the manager is away, so the apps keep
