@@ -214,6 +214,33 @@ func TestBotNotInChatIsSafeAndExplicit(t *testing.T) {
 	}
 }
 
+func TestClassifyFailurePageTokenAndLoginExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want ErrorKind
+	}{
+		{"nested API code", `{"ok":false,"error":{"type":"api","code":1020,"message":"search failed"}}`, KindStalePageToken},
+		{"top-level API code", `{"code":"1020","msg":"search failed"}`, KindStalePageToken},
+		{"API message only", `{"error":{"type":"api","message":"page_token is invalid or expired, please start a new search"}}`, KindStalePageToken},
+		{"API expired subtype", `{"error":{"type":"api","subtype":"expired","message":"page token expired"}}`, KindStalePageToken},
+		{"plain page-token message", "page_token is invalid or expired, please start a new search", KindStalePageToken},
+		{"structured login error", `{"error":{"type":"authentication","subtype":"token_expired","message":"token expired"}}`, KindExpired},
+		{"plain login error", "lark-cli login has expired", KindExpired},
+		{"plain access token error", "access_token expired and cannot be renewed automatically", KindExpired},
+		{"unrelated number", "request 1020 failed", KindOther},
+		{"certificate expired", "x509: certificate has expired", KindOther},
+		{"recall window expired", "recall time expired", KindOther},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := classifyFailure(commandResult{stderr: []byte(tc.raw)})
+			if got := KindOf(err); got != tc.want {
+				t.Fatalf("classifyFailure() kind = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestManagedProfileConfigAndSecretStdin(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "init.log")
 	t.Setenv("LARKCLI_FAKE_INIT_LOG", logPath)

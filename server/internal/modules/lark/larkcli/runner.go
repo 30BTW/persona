@@ -2081,6 +2081,8 @@ func unwrapData(raw []byte) (json.RawMessage, error) {
 }
 
 func classifyFailure(result commandResult) *Error {
+	const stalePageTokenCode = "1020"
+	var stalePageTokenText bool
 	for _, raw := range [][]byte{result.stdout, result.stderr} {
 		if len(raw) == 0 {
 			continue
@@ -2098,42 +2100,50 @@ func classifyFailure(result commandResult) *Error {
 			} `json:"error"`
 		}
 		if json.Unmarshal(raw, &env) != nil {
+			stalePageTokenText = stalePageTokenText || stalePageTokenMessage(strings.ToLower(string(raw)))
 			continue
 		}
 		words := strings.ToLower(env.Msg + " " + env.Error.Message + " " + env.Error.Subtype)
+		if parseErrorCode(env.Code) == stalePageTokenCode || parseErrorCode(env.Error.Code) == stalePageTokenCode {
+			return &Error{Kind: KindStalePageToken}
+		}
 		if strings.Trim(string(env.Code), `"`) == "230002" || strings.Trim(string(env.Error.Code), `"`) == "230002" ||
 			strings.Contains(words, "bot not in the chat") || strings.Contains(words, "bot is not in the group") ||
 			strings.Contains(words, "bot_not_in_chat") {
 			return &Error{Kind: KindBotNotInChat}
 		}
-		if env.Error.Type == "" && env.Error.Subtype == "" {
-			continue
-		}
 		sub := strings.ToLower(env.Error.Subtype)
 		typ := strings.ToLower(env.Error.Type)
-		scopes := append(env.Error.MissingScopes, env.Error.MissingScopes2...)
-		if len(scopes) == 0 {
-			scopes = scopesFromMessage(env.Error.Message)
-		}
 		switch {
 		case sub == "missing_scope" || sub == "permission_denied" || sub == "forbidden" || sub == "not_found" || sub == "resource_not_found" || sub == "document_not_found" || typ == "permission":
+			scopes := append(env.Error.MissingScopes, env.Error.MissingScopes2...)
+			if len(scopes) == 0 {
+				scopes = scopesFromMessage(env.Error.Message)
+			}
 			return &Error{Kind: KindMissingPermission, MissingScopes: scopes}
 		case sub == "rate_limited" || sub == "too_many_requests" || typ == "rate_limit":
 			return &Error{Kind: KindRateLimited}
-		case sub == "token_expired" || sub == "expired" || sub == "not_logged_in" || sub == "unauthorized" || typ == "authentication":
+		case sub == "token_expired" || sub == "not_logged_in" || sub == "unauthorized" || typ == "authentication":
 			if sub == "token_expired" || sub == "expired" {
 				return cliError(KindExpired, nil)
 			}
 			return cliError(KindNotLoggedIn, nil)
+		case stalePageTokenMessage(words):
+			return &Error{Kind: KindStalePageToken}
+		case sub == "expired":
+			return cliError(KindExpired, nil)
 		}
 	}
 	text := strings.ToLower(string(result.stdout) + "\n" + string(result.stderr))
 	switch {
+	case stalePageTokenText:
+		return &Error{Kind: KindStalePageToken}
 	case strings.Contains(text, "missing scope") || strings.Contains(text, "missing_scope"):
 		return &Error{Kind: KindMissingPermission, MissingScopes: scopesFromMessage(text)}
 	case strings.Contains(text, "rate limit") || strings.Contains(text, "too many requests"):
 		return &Error{Kind: KindRateLimited}
-	case strings.Contains(text, "token expired") || strings.Contains(text, "expired"):
+	case containsAny(text, "token_expired", "token expired", "token has expired", "token is expired",
+		"login expired", "login has expired", "login is expired"):
 		return &Error{Kind: KindExpired}
 	case strings.Contains(text, "not found") || strings.Contains(text, "does not exist"):
 		return &Error{Kind: KindMissingPermission}
@@ -2141,6 +2151,11 @@ func classifyFailure(result commandResult) *Error {
 		return &Error{Kind: KindNotLoggedIn}
 	}
 	return nil
+}
+
+func stalePageTokenMessage(text string) bool {
+	return containsAny(text, "page_token", "page token", "page-token", "pagetoken") &&
+		containsAny(text, "invalid", "expired")
 }
 
 func scopesFromMessage(message string) []string {

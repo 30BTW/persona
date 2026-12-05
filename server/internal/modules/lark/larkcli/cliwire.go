@@ -53,6 +53,7 @@ const (
 	KindBotNotInChat       = cliwire.KindBotNotInChat
 	KindOther              = cliwire.KindOther
 	KindRateLimited        = cliwire.KindRateLimited
+	KindStalePageToken     = cliwire.KindStalePageToken
 	KindTimeout            = cliwire.KindTimeout
 	KindUnsupportedVersion = cliwire.KindUnsupportedVersion
 	MinimumVersion         = cliwire.MinimumVersion

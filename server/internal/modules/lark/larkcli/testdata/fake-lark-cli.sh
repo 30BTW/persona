@@ -164,6 +164,19 @@ JSON
           *) cat "$base/inbox_page1.json" ;;
         esac
         ;;
+      inbox_stale_page*:+messages-search)
+        case " $* " in
+          *" --page-token "*)
+            printf '%s\n' '{"ok":false,"error":{"type":"api","code":1020,"message":"page_token is invalid or expired, please start a new search"}}' >&2
+            exit 1
+            ;;
+        esac
+        case "$scenario" in
+          inbox_stale_page_retry_fails) cat "$base/error_rate_limited.json" >&2; exit 4 ;;
+          inbox_stale_page_again) cat "$base/inbox_page1.json" ;;
+          *) cat "$base/inbox_search.json" ;;
+        esac
+        ;;
       inbox:+chat-messages-list|inbox:+threads-messages-list|inbox_pages:+chat-messages-list|inbox_pages:+threads-messages-list)
         cat "$base/inbox_context.json"
         ;;
