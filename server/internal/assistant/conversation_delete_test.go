@@ -114,18 +114,18 @@ func TestDeletePersonaFormerMainAndStoredReferences(t *testing.T) {
 
 func TestDeletePersonaStorageFailure(t *testing.T) {
 	f := healthHub()
-	st := &memStore{vals: map[string][]byte{}}
+	st := &memStore{}
 	s := newServiceOn(t, f, st)
 	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
-	st.setFailPut(errors.New("synthetic storage unavailable"))
+	st.FailPuts(errors.New("synthetic storage unavailable"))
 	if err := s.deleteConversation(context.Background(), "server", "work-0000-0000"); err == nil {
 		t.Fatal("failed storage acknowledged")
 	}
-	st.setFailPut(nil)
+	st.FailPuts(nil)
 	if err := s.conversationAvailable(context.Background(), "server", "work-0000-0000"); err != nil {
 		t.Fatalf("failed delete changed memory: %v", err)
 	}
-	st.failKey(deletedConversationsKey, errors.New("synthetic read failure"))
+	st.FailKey(deletedConversationsKey, errors.New("synthetic read failure"))
 	s2 := newServiceOn(t, f, st)
 	if err := s2.deleteConversation(context.Background(), "server", "work-0000-0000"); err == nil {
 		t.Fatal("unread ledger overwritten")
@@ -148,7 +148,7 @@ func TestListedSessionUnreadDeletionLedger(t *testing.T) {
 	ft.s.deletedConversations.loaded = false
 	ft.s.deletedConversations.rows = nil
 	ft.s.deletedConversations.mu.Unlock()
-	ft.st.failKey(deletedConversationsKey, errors.New("synthetic read failure"))
+	ft.st.FailKey(deletedConversationsKey, errors.New("synthetic read failure"))
 	// The privacy-preserving filter leaves no assistant row; listedSession must not index it (#10305).
 	if got, ok := ft.s.listedSession("mac", row.SessionID); ok || got.SessionID != "" {
 		t.Fatalf("unread deletion ledger exposed a listed assistant row: %+v, %v", got, ok)

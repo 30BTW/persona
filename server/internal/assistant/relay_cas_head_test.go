@@ -112,9 +112,7 @@ func TestRelayCASQuotedHeadRetiresAndTenMessageReplay(t *testing.T) {
 	if got := len(triesOf(f, tries)); got != 10 {
 		t.Fatalf("RPC sends=%d want 10", got)
 	}
-	st.mu.Lock()
-	puts := st.puts
-	st.mu.Unlock()
+	puts := st.Puts()
 	if puts > 100 {
 		t.Fatalf("unbounded CAS writes: %d", puts)
 	}
@@ -401,9 +399,7 @@ func TestRelayCASPreemptedTenMessageReplay(t *testing.T) {
 		}
 		seen[id] = true
 	}
-	st.mu.Lock()
-	puts := st.puts
-	st.mu.Unlock()
+	puts := st.Puts()
 	if puts > 100 {
 		t.Fatalf("unbounded replay writes: %d", puts)
 	}

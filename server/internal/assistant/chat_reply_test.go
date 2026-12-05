@@ -886,27 +886,27 @@ func TestChatReplyAutoStopOnOwnerTakeover(t *testing.T) {
 		h := newChatReplyHarness(t, replyConv("conv-a"))
 		now := time.Now()
 		raw, _ := json.Marshal(map[string]time.Time{replyChat: now.Add(-20 * time.Minute)})
-		h.st.setRawSetting(chatReplyTakeoverKey, raw)
-		h.st.failKey(chatReplyTakeoverKey, errors.New("transient read error"))
+		h.st.SetRaw(chatReplyTakeoverKey, raw)
+		h.st.FailKey(chatReplyTakeoverKey, errors.New("transient read error"))
 
 		h.wrote(t, "server", "conv-a", replyChat, now.Add(-30*time.Minute)).MessageRef = "m-a"
 		h.wrote(t, "server", "conv-a", replyOtherChat, now.Add(-30*time.Minute)).MessageRef = "m-b"
 
 		// While load fails, recording a takeover on replyOtherChat stays dirty in memory and must not overwrite replyChat in DB.
 		h.s.recordChatReplyTakeover(context.Background(), replyOtherChat, now.Add(-5*time.Minute), now)
-		if savedRaw, ok := h.st.rawSetting(chatReplyTakeoverKey); !ok || !strings.Contains(string(savedRaw), replyChat) {
+		if savedRaw, ok := h.st.Raw(chatReplyTakeoverKey); !ok || !strings.Contains(string(savedRaw), replyChat) {
 			t.Fatalf("persisted takeover overwritten during load failure: ok=%v raw=%s", ok, savedRaw)
 		}
 
 		// Once DB read recovers, next check loads replyChat AND merges/flushes both takeovers.
-		h.st.failKey(chatReplyTakeoverKey, nil)
+		h.st.FailKey(chatReplyTakeoverKey, nil)
 		if !h.s.chatReplyTakenOver(context.Background(), replyChat, now.Add(-30*time.Minute), now) {
 			t.Fatal("expected persisted takeover to recover after transient read error")
 		}
 		if !h.s.chatReplyTakenOver(context.Background(), replyOtherChat, now.Add(-30*time.Minute), now) {
 			t.Fatal("expected dirty in-memory takeover to remain stopped after reload")
 		}
-		savedRaw, ok := h.st.rawSetting(chatReplyTakeoverKey)
+		savedRaw, ok := h.st.Raw(chatReplyTakeoverKey)
 		if !ok || !strings.Contains(string(savedRaw), replyChat) || !strings.Contains(string(savedRaw), replyOtherChat) {
 			t.Fatalf("expected merged takeovers persisted after recovery, got ok=%v raw=%s", ok, savedRaw)
 		}

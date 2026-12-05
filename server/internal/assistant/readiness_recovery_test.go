@@ -160,16 +160,12 @@ func TestReadinessRecoveryRetriesFailedPersistence(t *testing.T) {
 		Status: proto.StatusDone, State: proto.StateIdle, LastText: "Recovered answer", UpdatedAt: at}
 	f, s, st := readyMachine(t, main)
 	seedReadinessFailure(t, s, at.Add(-time.Minute))
-	st.mu.Lock()
-	st.failPut = errors.New("temporary storage failure")
-	st.mu.Unlock()
+	st.FailPuts(errors.New("temporary storage failure"))
 	s.assistantTurnSettled(context.Background(), "server", "m1")
 	if s.readinessRecordNow(context.Background()).Success != nil {
 		t.Fatal("failed write was treated as persisted success")
 	}
-	st.mu.Lock()
-	st.failPut = nil
-	st.mu.Unlock()
+	st.FailPuts(nil)
 	getReadiness(t, s, "", "en")
 	main.Status, main.State = proto.StatusOffline, proto.StateOffline
 	f.setSessions("server", main)
@@ -184,14 +180,10 @@ func TestReadinessRecoveryRepeatedReadsDoNotRewriteEvidence(t *testing.T) {
 		Status: proto.StatusDone, State: proto.StateIdle, LastText: "Recovered answer", UpdatedAt: at})
 	seedReadinessFailure(t, s, at.Add(-time.Minute))
 	getReadiness(t, s, "", "en")
-	st.mu.Lock()
-	before := st.puts
-	st.mu.Unlock()
+	before := st.Puts()
 	getReadiness(t, s, "", "en")
 	getReadiness(t, s, "", "en")
-	st.mu.Lock()
-	after := st.puts
-	st.mu.Unlock()
+	after := st.Puts()
 	if before != after {
 		t.Fatalf("unchanged readiness rewrote evidence: %d -> %d", before, after)
 	}

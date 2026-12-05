@@ -537,16 +537,12 @@ func TestRelayUnsavedAttemptDoesNotSend(t *testing.T) {
 	t.Cleanup(func() { stopRelayTimer(s, "conv1") })
 	s.queueRelay("conv1", relayMsg{Tool: superviseTool, Text: "review the schedule", At: time.Now().UTC()})
 	tries := relayTries(f, "conv1")
-	store.mu.Lock()
-	store.failPut = errors.New("settings write failed")
-	store.mu.Unlock()
+	store.FailPuts(errors.New("settings write failed"))
 	drainRelayTest(t, s, idle)
 	if got := triesOf(f, tries); len(got) != 0 || !savedRelay(t, store, "conv1").TriedAt.IsZero() {
 		t.Fatalf("an unsaved attempt was made: %v", got)
 	}
-	store.mu.Lock()
-	store.failPut = nil
-	store.mu.Unlock()
+	store.FailPuts(nil)
 	drainRelayTest(t, s, idle)
 	if got := triesOf(f, tries); len(got) != 1 || s.queuedFor("conv1") != 0 {
 		t.Fatalf("relay did not go after settings recovered: tries %v, queue depth %d", got, s.queuedFor("conv1"))

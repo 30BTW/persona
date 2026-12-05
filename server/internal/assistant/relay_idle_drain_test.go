@@ -288,13 +288,13 @@ func TestDrainHeldRelaysPreservesSpokeWhenRetractionUnavailable(t *testing.T) {
 	s.queueRelay("conv1", relayMsg{From: "conv2", FromTitle: "Research", Tool: "conversation_send", Text: "wait", At: time.Now().UTC()})
 	stopRelayTimer(s, "conv1")
 
-	st.failKey(taskTurnsKey, errors.New("db unavailable"))
+	st.FailKey(taskTurnsKey, errors.New("db unavailable"))
 	s.drainHeldRelays(ctx, time.Now().Add(time.Minute))
 	if f.sentTo("conv1") != 0 || s.queuedFor("conv1") != 1 {
 		t.Fatalf("drained despite unreadable task turns store: sent=%d queued=%d", f.sentTo("conv1"), s.queuedFor("conv1"))
 	}
 
-	st.failKey(taskTurnsKey, nil)
+	st.FailKey(taskTurnsKey, nil)
 	s.drainHeldRelays(ctx, time.Now().Add(time.Minute))
 	waitFor(t, "drainHeldRelays delivers once store recovers", func() bool {
 		return f.sentTo("conv1") == 1 && s.queuedFor("conv1") == 0

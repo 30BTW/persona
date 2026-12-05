@@ -611,7 +611,7 @@ func TestOwnerSendReusedClientMsgIDNonCarryingDoesNotDropQuietRelay(t *testing.T
 		seed.ConversationSent(ctx, ConversationSent{MachineID: "server", SessionID: "conv1", ClientMsgID: "degrade-reuse-1", Outcome: assistantwire.ConversationFailed})
 
 		// Manager restarts during a transient relay read outage; attempt 2 degrades and sends without quiet relays.
-		st.failKey(relayKey, errors.New("transient read failure"))
+		st.FailKey(relayKey, errors.New("transient read failure"))
 		s, f := newQuietServiceOn(t, st)
 		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 		degraded, err := requestSendParams(t, s, "server", "conv1", map[string]any{"text": "Try 2", "client_msg_id": "degrade-reuse-1"})
@@ -620,7 +620,7 @@ func TestOwnerSendReusedClientMsgIDNonCarryingDoesNotDropQuietRelay(t *testing.T
 		}
 
 		// Storage recovers before ConversationDelivered arrives: must NOT drop Q1 (which Try 2 never carried).
-		st.failKey(relayKey, nil)
+		st.FailKey(relayKey, nil)
 		s.ConversationSent(ctx, ConversationSent{MachineID: "server", SessionID: "conv1", ClientMsgID: "degrade-reuse-1", Outcome: assistantwire.ConversationDelivered})
 		if left := laterFor(s, "conv1"); len(left) != 1 || left[0].Text != "Must survive degraded retry." {
 			t.Fatalf("degraded delivery dropped uncarried quiet relay: %+v", left)
@@ -795,7 +795,7 @@ func TestOwnerSendStorageResilienceVsCarryFailClosed(t *testing.T) {
 		st := newCountingRelayStore()
 		s, f := newQuietServiceOn(t, st)
 		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-		st.setFailPut(errors.New("database read-only"))
+		st.FailPuts(errors.New("database read-only"))
 
 		sent, err := requestSendParams(t, s, "server", "conv1", map[string]any{
 			"text":          "Still works when relay store is read-only",
@@ -820,7 +820,7 @@ func TestOwnerSendStorageResilienceVsCarryFailClosed(t *testing.T) {
 		}
 
 		// Fresh service started while relay state is unreadable: owner message goes through without quiet context.
-		st.failKey(relayKey, errors.New("corrupt relay setting"))
+		st.FailKey(relayKey, errors.New("corrupt relay setting"))
 		s, f := newQuietServiceOn(t, st)
 		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 		s.relays.mu.Lock()
@@ -845,7 +845,7 @@ func TestOwnerSendStorageResilienceVsCarryFailClosed(t *testing.T) {
 		})
 
 		// Once relay storage recovers, the queued message is still intact and carried by the next owner send.
-		st.failKey(relayKey, nil)
+		st.FailKey(relayKey, nil)
 		next, err := requestSendParams(t, s, "server", "conv1", map[string]any{
 			"text":          "After recovery",
 			"client_msg_id": "recovered-1",
@@ -874,11 +874,11 @@ func TestOwnerSendCarrySaveFailureRefusesBeforeNodeWrite(t *testing.T) {
 	if _, ok := s.keepRelayLater("conv1", relayMsg{From: "conv2", FromTitle: "Lead", Text: "Must reserve first.", At: time.Now().UTC()}); !ok {
 		t.Fatal("keep")
 	}
-	st.setFailPut(errors.New("database unavailable"))
+	st.FailPuts(errors.New("database unavailable"))
 	if _, err := requestSendParams(t, s, "server", "conv1", map[string]any{"text": "Go", "client_msg_id": "fail-save-1"}); err == nil {
 		t.Fatal("expected error when carry reservation could not be saved")
 	}
-	st.setFailPut(nil)
+	st.FailPuts(nil)
 	if len(laterFor(s, "conv1")) != 1 {
 		t.Fatal("failed reservation save lost quiet relay")
 	}

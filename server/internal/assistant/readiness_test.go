@@ -553,9 +553,9 @@ func TestReadinessDismiss(t *testing.T) {
 		t.Fatalf("after a restart: %+v", r)
 	}
 	// The same result again is not written again.
-	puts := st.putCount()
+	puts := st.Puts()
 	getReadiness(t, s, "", "")
-	if after := st.putCount(); after != puts {
+	if after := st.Puts(); after != puts {
 		t.Fatalf("written again: %d → %d", puts, after)
 	}
 	if status, _ := serveJSON(t, s, "POST", "/api/v1/assistant/readiness/dismiss", "", `{"dismissed":false}`); status != 200 {
@@ -614,16 +614,12 @@ func TestReadinessUnreadRecordKept(t *testing.T) {
 	s.ready.mu.Lock()
 	s.ready.loaded, s.ready.rec = false, readinessRecord{}
 	s.ready.mu.Unlock()
-	st.mu.Lock()
-	st.failSetting = errors.New("database hiccup")
-	st.mu.Unlock()
+	st.FailSettings(errors.New("database hiccup"))
 	getReadiness(t, s, "", "")
 	if status, _ := serveJSON(t, s, "POST", "/api/v1/assistant/readiness/dismiss", "", `{"dismissed":false}`); status != 500 {
 		t.Fatalf("dismiss over an unread record: %d", status)
 	}
-	st.mu.Lock()
-	st.failSetting = nil
-	st.mu.Unlock()
+	st.FailSettings(nil)
 	var rec readinessRecord
 	if _, err := st.Setting(context.Background(), readinessKey, &rec); err != nil || !rec.Dismissed {
 		t.Fatalf("record = %+v (%v)", rec, err)

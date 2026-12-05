@@ -569,7 +569,7 @@ func TestStartDefaultsPreviewCallerResolutionMatchesStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.store().(*profileTaskStore).failKey(modelProfilesKey, errors.New("profile read failed"))
+		s.store().(*profileTaskStore).FailKey(modelProfilesKey, errors.New("profile read failed"))
 		code, out := postStartDefaultsPreview(t, s, `{"task":{"machine":"box"},"caller":{"tier":"quick"}}`)
 		if code != http.StatusInternalServerError || !strings.Contains(out["error"].(string), "profile read failed") {
 			t.Fatalf("profile read failure: %d %v", code, out)

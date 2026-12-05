@@ -733,7 +733,7 @@ func TestReportingConversationTaskReviewStaysWithMain(t *testing.T) {
 // dropped: it goes out once the queue reads again.
 func TestQuietNoticeKeptWhenRelayUnreadable(t *testing.T) {
 	st := &memStore{}
-	st.failKey(relayKey, errors.New("database hiccup"))
+	st.FailKey(relayKey, errors.New("database hiccup"))
 	s, f := newQuietServiceOn(t, st)
 	busy := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
 	f.setSessions("server", busy)
@@ -754,7 +754,7 @@ func TestQuietNoticeKeptWhenRelayUnreadable(t *testing.T) {
 		t.Fatalf("sent into a busy conversation: %q", n)
 	}
 
-	st.failKey(relayKey, nil)
+	st.FailKey(relayKey, nil)
 	waitFor(t, "the notice queued once the queue reads", func() bool { return s.queuedFor("conv1") == 1 })
 	idle := busy
 	idle.Status = proto.StatusIdle
@@ -778,7 +778,7 @@ func TestQuietNoticeKeptWhenRelayUnreadable(t *testing.T) {
 // says the earlier state.
 func TestQuietNoticeUnqueuedFoldsIntoANewerOne(t *testing.T) {
 	st := &memStore{}
-	st.failKey(relayKey, errors.New("database hiccup"))
+	st.FailKey(relayKey, errors.New("database hiccup"))
 	s, _ := newQuietServiceOn(t, st)
 	todo := Todo{ID: "t1", Title: "甲", Origin: "conv1", Quiet: true}
 	newer := &quietNotice{todo: todo, state: "done"}

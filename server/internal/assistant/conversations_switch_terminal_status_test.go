@@ -320,7 +320,7 @@ func TestLogicalSwitchNonTimeoutRejectedNoticesAreIdempotent(t *testing.T) {
 		s, _, st, c := setupPreparing(t, "op-policy-err", false)
 		setSettings(t, s, func(cfg *Settings) { cfg.Leaders = []string{"fresh-chat"} })
 		base := st.Store.(*memStore)
-		base.failKey(guestsKey, errors.New("guest registry unavailable"))
+		base.FailKey(guestsKey, errors.New("guest registry unavailable"))
 		err := s.advanceLogicalSwitch(context.Background(), st, c, nil)
 		if err == nil || !strings.Contains(err.Error(), "guest registry unavailable") {
 			t.Fatalf("expected supervisionInstructions policy error, got %v", err)

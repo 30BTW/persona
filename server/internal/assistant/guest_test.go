@@ -318,7 +318,7 @@ func TestGuestRecordUnreadable(t *testing.T) {
 	s.SetExtensions(&guestExt{})
 	// Isolate the guest-record failure: an unreadable deletion ledger separately
 	// refuses conversation access, including an otherwise ordinary conversation.
-	ft.st.failKey(guestsKey, errors.New("database down"))
+	ft.st.FailKey(guestsKey, errors.New("database down"))
 	ctx := context.Background()
 	raw, _ := json.Marshal(map[string]any{"assistant": true, "session_id": "o1", "name": "lark_chats", "args": map[string]any{}})
 	out, _, err := s.NodeRequest(ctx, "mac", "mcp.call", raw)
