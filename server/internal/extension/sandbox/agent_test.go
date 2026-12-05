@@ -356,6 +356,11 @@ func TestLinuxAgentProbeRetries(t *testing.T) {
 	if err != nil {
 		t.Skip("no bwrap to install into the fake PATH")
 	}
+	// The retry is checked against a bwrap that works: one that cannot start a sandbox here (a container, or unprivileged
+	// user namespaces turned off) fails the probe after it is installed too, which says nothing about retrying.
+	if sup := linuxAgentProbe(); sup.Bwrap == "" {
+		t.Skipf("bwrap at %s cannot start a sandbox on this machine: %s", realBwrap, sup.Why)
+	}
 	realTrue, err := exec.LookPath("true")
 	if err != nil {
 		t.Fatal(err)
