@@ -422,9 +422,16 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 		// Before the list: a session just archived is never in neither of them on the hub.
 		s.tellArchived(machine, archived, hide)
 	}
-	// Whether told now or the same as told last: when its first Just finished row runs out (republishFinished).
+	// Whether told now or the same as told last: when its first Just finished row runs out (republishFinished), and
+	// the filtered awaiting-reply cache (shownList) in case hub deletion visibility changed while the wire payload did not.
 	s.noteFinishedDue(machine, finishedDue(list, justFinishedFor(s.triageCfg(context.Background()))))
 	s.attachViews(machine, list) // Session.view (fleet_views.go)
+	f.shownMu.Lock()
+	if f.shown == nil {
+		f.shown = map[string][]proto.Session{}
+	}
+	f.shown[machine] = awaitingReply(s.withoutHubDeleted(machine, list))
+	f.shownMu.Unlock()
 	msg := s.toldList(machine, list, &f.spaces)
 	// json.Marshal's bytes, encoded into the one buffer and compared with the list told last by length and SHA-256: a
 	// list that is the same (most of them) is not told again, and none of them is kept (#3197: 3.6 MB at 20 computers
@@ -445,12 +452,6 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 		f.sent = map[string]sentList{}
 	}
 	f.sent[machine] = told
-	f.shownMu.Lock()
-	if f.shown == nil {
-		f.shown = map[string][]proto.Session{}
-	}
-	f.shown[machine] = awaitingReply(list)
-	f.shownMu.Unlock()
 	// As json.Marshal wrote them (rpc.Marshaled): the bus puts them into its line as they are. As json.RawMessage its
 	// encoder checked and copied the whole list twice more to write the same line. Nil (the list does not encode) is
 	// told as null either way.
@@ -472,7 +473,7 @@ func (s *Service) toldList(machine string, list []proto.Session, orders *spaceor
 		MachineID: wireids.MachineID(machine),
 		Sessions:  list,
 		Muted:     s.mutedSessions(machine, list),
-		Spaces:    orders.FleetSpaces(machine, list, s.pinsNow()),
+		Spaces:    orders.FleetSpaces(machine, s.withoutHubDeleted(machine, list), s.pinsNow()),
 	}
 }
 
@@ -796,6 +797,9 @@ func (s *Service) decoratedSession(machine, sid string) (proto.Session, bool) {
 		return s.deletedRow(context.Background(), row), true
 	}
 	if row, ok := s.listedSession(machine, sid); ok {
+		if s.sessionHiddenByHubDeletion(machine, row) {
+			return proto.Session{}, false
+		}
 		return row, true
 	}
 	row, ok, err := s.archivedRow(context.Background(), machine, sid)
@@ -803,6 +807,9 @@ func (s *Service) decoratedSession(machine, sid string) (proto.Session, bool) {
 		s.logf("load agent archives: %v", err)
 	}
 	if !ok {
+		return proto.Session{}, false
+	}
+	if s.sessionHiddenByHubDeletion(machine, row) {
 		return proto.Session{}, false
 	}
 	row.SetHiddenByDirectory(s.hiddenByDirectory(machine, row))

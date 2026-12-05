@@ -92,21 +92,23 @@ func (h *Hub) deletedAt(machine string) map[string]time.Time {
 	return out
 }
 
-// stillDeleted reports whether s stays out of the list given when it was deleted: it has not run or been used since.
-// Finished, seen (idle) and interrupted sessions count like offline: the user asked for it to go, and only new work
-// brings it back (#6433 follow-up). Status alone is no use: being looked at turns done into idle, a Codex App thread
-// reads done / idle for days after its last turn (codex_desktop.go), and a restart can mark an unchanged transcript
-// interrupted. What counts is a turn running (working, blocked) or a newer updated_at, the session's last real exchange.
-func stillDeleted(s proto.Session, at time.Time) bool {
-	finished := s.Status == proto.StatusOffline || s.Status == proto.StatusDone || s.Status == proto.StatusIdle ||
-		s.Status == proto.StatusUnknown || s.Status == proto.StatusInterrupted
-	return finished && !s.Starting && !s.Assistant && s.PendingInteractions == 0 && !s.UpdatedAt.After(at)
+// deletedSnapshot returns a copy of all hub deletion notes ("machine/conversation id" → when deleted),
+// or false while the settings could not be read.
+func (h *Hub) deletedSnapshot(ctx context.Context) (map[string]time.Time, bool) {
+	b := &h.deleted
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !h.deletedLocked(ctx) {
+		return nil, false
+	}
+	out := make(map[string]time.Time, len(b.m))
+	maps.Copy(out, b.m)
+	return out, true
 }
 
 // sessionHiddenByDeletion applies the same precedence to normal and archived lists.
 func sessionHiddenByDeletion(s proto.Session, deleted map[string]time.Time) bool {
-	at, ok := deleted[s.ConversationID()]
-	return ok && (s.ArchiveChangedAt == nil || !s.ArchiveChangedAt.After(at)) && stillDeleted(s, at)
+	return proto.SessionHiddenByDeletion(s, deleted)
 }
 
 // shown is list (a machine's decorated sessions) without the ones the user deleted: what the apps get. When none is
@@ -186,8 +188,8 @@ func (h *Hub) noteDeleted(ctx context.Context, machine, id string, at time.Time)
 	}
 	b := &h.deleted
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if !h.deletedLocked(ctx) {
+		b.mu.Unlock()
 		return errors.New("deleted sessions could not be read")
 	}
 	next := make(map[string]time.Time, len(b.m)+1)
@@ -204,8 +206,11 @@ func (h *Hub) noteDeleted(ctx context.Context, machine, id string, at time.Time)
 	mine[sid] = at
 	byMachine[mk] = mine
 	if err := h.store.PutSetting(ctx, deletedSessionsKey, next); err != nil {
+		b.mu.Unlock()
 		return err
 	}
 	b.m, b.byMachine = next, byMachine
+	b.mu.Unlock()
+	h.deletedSessionsChanged()
 	return nil
 }

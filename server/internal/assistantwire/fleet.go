@@ -44,6 +44,10 @@ const (
 	// EventPins is the pinned spaces / agents (FleetPins), the hub's: once after each handshake (on the manager's
 	// first word: they are in the hello's answer too, Hello.Pins) and whenever the user changes them (#18806).
 	EventPins = "fleet.pins"
+	// EventDeletedSessions is the hub's session deletion notes (FleetDeletedSessions, settings sessions.deleted):
+	// once after each handshake (on the manager's first word: they are in the hello's answer too, Hello.DeletedSessions)
+	// and whenever the owner deletes a session or machine ownership changes (#21216).
+	EventDeletedSessions = "fleet.deleted_sessions"
 	// EventSeen: an app looked at a session (its WebSocket's seen) (FleetSeen).
 	EventSeen = "fleet.seen"
 	// EventInteractionSeen: an app displayed a pending interaction card to the user (FleetInteractionSeen).
@@ -459,4 +463,23 @@ type FleetPins struct {
 type Pins struct {
 	Spaces   []string `json:"spaces"`
 	Sessions []string `json:"sessions"`
+}
+
+// FleetDeletedSessions is fleet.deleted_sessions' params. The hub keeps sessions.deleted (its settings;
+// DELETE /api/v1/sessions/{mid}/{sid}); the manager reads it to hide deleted sessions from manager-side visibility (#21216).
+type FleetDeletedSessions struct {
+	// Deleted are the hub's deletion notes now; nil from a hub before they came with the event (the manager keeps the ones it had).
+	Deleted *DeletedSessions `json:"deleted,omitempty"`
+}
+
+// DeletedSessions is the set of hub session deletion notes for a manager's owned machines (#21216).
+type DeletedSessions struct {
+	Sessions []DeletedSession `json:"sessions"`
+}
+
+// DeletedSession is one hub deletion note: when the owner deleted an offline Agent conversation from the Agents list (#21216).
+type DeletedSession struct {
+	MachineID wireids.MachineID `json:"machine_id"`
+	SessionID wireids.SessionID `json:"session_id"`
+	DeletedAt time.Time         `json:"deleted_at"`
 }

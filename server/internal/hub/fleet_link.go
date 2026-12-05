@@ -959,6 +959,103 @@ func (h *Hub) pinsSettle(c *busConn) {
 	}()
 }
 
+// deletedSessionsChanged tells every manager the hub's session deletion notes (settings sessions.deleted)
+// after a deletion or machine ownership change, mirroring pinsChanged (#21216).
+func (h *Hub) deletedSessionsChanged() {
+	h.deletedSend.Lock()
+	defer h.deletedSend.Unlock()
+	d, ok := h.deletedSessionsEvent()
+	if !ok {
+		return
+	}
+	for _, peer := range h.busRoster() {
+		if peer.Role == bus.RoleManager {
+			_ = h.notifyBus(peer.ID, assistantwire.EventDeletedSessions, h.deletedSessionsFor(peer.ID, d))
+		}
+	}
+}
+
+// deletedSessionsFor scopes d to manager id's own machines.
+func (h *Hub) deletedSessionsFor(id string, d assistantwire.FleetDeletedSessions) assistantwire.FleetDeletedSessions {
+	if d.Deleted == nil {
+		return d
+	}
+	out := make([]assistantwire.DeletedSession, 0, len(d.Deleted.Sessions))
+	for _, entry := range d.Deleted.Sessions {
+		if h.machineOwner(string(entry.MachineID)) == id {
+			out = append(out, entry)
+		}
+	}
+	return assistantwire.FleetDeletedSessions{Deleted: &assistantwire.DeletedSessions{Sessions: out}}
+}
+
+// deletedSessionsRetry hands manager id the deletion notes once they can be read, mirroring pinsRetry.
+func (h *Hub) deletedSessionsRetry(id string) {
+	h.retryPreferenceSync(id, "deleted_sessions", &h.deletedSend, func() bool {
+		d, ok := h.deletedSessionsEvent()
+		if ok {
+			_ = h.notifyBus(id, assistantwire.EventDeletedSessions, h.deletedSessionsFor(id, d))
+		}
+		return ok
+	})
+}
+
+func (h *Hub) deletedSessionsEvent() (assistantwire.FleetDeletedSessions, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	snap, ok := h.deletedSnapshot(ctx)
+	if !ok {
+		return assistantwire.FleetDeletedSessions{}, false
+	}
+	var slashMachines []string
+	for _, m := range h.machinesNow() {
+		if strings.Contains(m.cfg.ID, "/") {
+			slashMachines = append(slashMachines, m.cfg.ID)
+		}
+	}
+	slices.SortFunc(slashMachines, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	sessions := make([]assistantwire.DeletedSession, 0, len(snap))
+	for k, at := range snap {
+		mid, sid, found := "", "", false
+		for _, candidate := range slashMachines {
+			if rest, ok := strings.CutPrefix(k, candidate+"/"); ok && rest != "" {
+				mid, sid, found = candidate, rest, true
+				break
+			}
+		}
+		if !found {
+			mid, sid, found = strings.Cut(k, "/")
+		}
+		if !found || mid == "" || sid == "" {
+			continue
+		}
+		sessions = append(sessions, assistantwire.DeletedSession{
+			MachineID: wireids.MachineID(mid),
+			SessionID: wireids.SessionID(sid),
+			DeletedAt: at,
+		})
+	}
+	slices.SortFunc(sessions, func(a, b assistantwire.DeletedSession) int {
+		return cmp.Or(cmp.Compare(a.MachineID, b.MachineID), cmp.Compare(a.SessionID, b.SessionID))
+	})
+	return assistantwire.FleetDeletedSessions{Deleted: &assistantwire.DeletedSessions{Sessions: sessions}}, true
+}
+
+// deletedSessionsSettle runs on a manager connection's first word after its handshake and sends it the
+// deletion notes once more, resolving any race between Hello.DeletedSessions and a concurrent event.
+func (h *Hub) deletedSessionsSettle(c *busConn) {
+	if c == nil || c.ident.Role != bus.RoleManager || !c.deletedSettled.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		h.deletedSend.Lock()
+		defer h.deletedSend.Unlock()
+		if d, ok := h.deletedSessionsEvent(); ok && h.busCurrent(c) {
+			_ = c.peer.Notify(assistantwire.EventDeletedSessions, h.deletedSessionsFor(c.managerID(), d))
+		}
+	}()
+}
+
 // fleetRoutesRelayed relays the apps' requests on the manager's routes on the interactions and the sessions' states
 // (it answers them as the hub did); while it is not connected they are answered 503 assistant_offline. A device
 // that may only answer is held to a card's own choices first, here.

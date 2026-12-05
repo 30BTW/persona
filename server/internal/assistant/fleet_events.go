@@ -603,6 +603,16 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 				s.publishSessions(m.ID)
 			}
 		}
+	case assistantwire.EventDeletedSessions:
+		var p assistantwire.FleetDeletedSessions
+		if json.Unmarshal(params, &p) != nil || p.Deleted == nil {
+			return true // an older hub's or empty: the ones handed over last stay
+		}
+		if s.setHubDeleted(*p.Deleted) {
+			for _, m := range s.fleetMachines() {
+				s.publishSessions(m.ID)
+			}
+		}
 	case assistantwire.EventSeen:
 		var p assistantwire.FleetSeen
 		if json.Unmarshal(params, &p) == nil && p.MachineID != "" && p.SessionID != "" {

@@ -162,6 +162,10 @@ type fleetBook struct {
 	pins   *assistantwire.Pins
 	// pins are the hub's, as fleet.pins handed them over last (nil: not yet).
 
+	deletedMu  sync.RWMutex
+	hubDeleted map[string]map[string]time.Time
+	// hubDeleted are the hub's sessions.deleted notes by machine → conversation id → deleted_at (#21216).
+
 	askMu sync.Mutex
 	asked map[string]*askedOne // the assistant's own questions and cards on the phone (by interaction id)
 	// preparedEnded: when each prepared approval's card last left the pending map (under mu). A snapshot taken before

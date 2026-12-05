@@ -234,6 +234,9 @@ func (l assistantLink) helloBase() assistantwire.Hello {
 	if p, ok := h.pinsEvent(); ok { // the hub's pins, for Agents Highlights ranking (fleet_link.go)
 		out.Pins = p.Pins
 	}
+	if d, ok := h.deletedSessionsEvent(); ok { // the hub's session deletion notes (fleet_link.go, #21216)
+		out.DeletedSessions = d.Deleted
+	}
 	if h.cfg == nil {
 		return out
 	}
@@ -620,6 +623,7 @@ func (h *Hub) assistantHelloFor(ctx context.Context, id string) assistantwire.He
 	hello := h.managerHelloFor(ctx, id)
 	hello.Mutes = h.mutesFor(id, assistantwire.FleetMutes{Mutes: hello.Mutes}).Mutes // its own machines' only, as fleet.mutes (fleet_link.go)
 	hello.Pins = h.pinsFor(id, assistantwire.FleetPins{Pins: hello.Pins}).Pins       // its own machines' only, as fleet.pins (fleet_link.go)
+	hello.DeletedSessions = h.deletedSessionsFor(id, assistantwire.FleetDeletedSessions{Deleted: hello.DeletedSessions}).Deleted
 	raw, _ := json.Marshal(updatedHello(hello))
 	a := h.assistantOf(id)
 	a.helloMu.Lock()
@@ -727,6 +731,7 @@ func (h *Hub) managerUpdated(id string) {
 func updatedHello(hello assistantwire.Hello) assistantwire.Hello {
 	hello.Mutes = nil
 	hello.Pins = nil
+	hello.DeletedSessions = nil
 	return hello
 }
 

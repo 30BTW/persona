@@ -239,6 +239,7 @@ func (h *Hub) machineHandedOver(mid, to string) {
 	h.cutRelays("", mid)
 	defer h.mutesChanged()
 	defer h.pinsChanged()
+	defer h.deletedSessionsChanged()
 	if m := h.localMachine(mid); m != nil {
 		m.mu.Lock()
 		m.owner = to

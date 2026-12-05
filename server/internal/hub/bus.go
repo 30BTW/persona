@@ -162,6 +162,8 @@ type busConn struct {
 	mutesSettled atomic.Bool
 	// pinsSettled: likewise, for the hub's pins (fleet.pins, pinsSettle).
 	pinsSettled atomic.Bool
+	// deletedSettled: likewise, for the hub's session deletion notes (fleet.deleted_sessions, deletedSessionsSettle).
+	deletedSettled atomic.Bool
 	// clientsSettled: likewise, and it was told what the apps can take (fleet.clients, clientsSettle).
 	clientsSettled atomic.Bool
 
@@ -394,6 +396,7 @@ func (h *Hub) busRequest(ctx context.Context, c *busConn, method string, params 
 func (h *Hub) settleBus(c *busConn) {
 	h.mutesSettle(c)
 	h.pinsSettle(c)
+	h.deletedSessionsSettle(c)
 	h.clientsSettle(c)
 }
 
@@ -575,6 +578,9 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 		}
 		if _, ok := h.pinsEvent(); !ok { // likewise for pins (fleet_link.go)
 			go h.pinsRetry(c.ident.ID)
+		}
+		if _, ok := h.deletedSessionsEvent(); !ok { // likewise for deleted sessions (fleet_link.go)
+			go h.deletedSessionsRetry(c.ident.ID)
 		}
 	}
 	return nil

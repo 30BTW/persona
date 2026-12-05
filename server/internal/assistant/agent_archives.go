@@ -684,13 +684,13 @@ func runtimeListID(machine, session string) string {
 	return string(raw)
 }
 
-// decorated applies manager-owned archive visibility to its final agent states.
+// decorated applies manager-owned archive visibility and hub deletion notes to its final agent states.
 func (svc *Service) decorated(machine string) []proto.Session {
 	list, _, err := svc.archivedInventory(context.Background(), machine)
 	if err != nil {
 		svc.logf("load agent archives: %v", err)
 	}
-	return list
+	return svc.withoutHubDeleted(machine, list)
 }
 
 // decoratedInto is decorated with the machine's rows copied into buf's array instead of a new one (liveLoop's own
@@ -708,7 +708,7 @@ func (svc *Service) decoratedInto(machine string, buf []proto.Session) []proto.S
 	if err != nil {
 		svc.logf("load agent archives: %v", err)
 	}
-	return list
+	return svc.filterHubDeletedInPlace(machine, list)
 }
 
 func (svc *Service) listArchivedSessions(w http.ResponseWriter, r *http.Request) {

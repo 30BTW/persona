@@ -108,12 +108,13 @@ type Hub struct {
 	// (outbox_relay.go).
 	handedOver seenItems
 
-	mutesMu   sync.Mutex
-	mutesSend sync.Mutex // one send of the mutes to the managers at a time (fleet_link.go)
-	mutes     *Pins      // muted spaces / agents (no pushes); loaded from settings on first use
-	pinsMu    sync.Mutex
-	pinsSend  sync.Mutex // one send of the pins to the managers at a time (fleet_link.go)
-	pins      *Pins      // pinned spaces / agents; loaded from settings on first use
+	mutesMu     sync.Mutex
+	mutesSend   sync.Mutex // one send of the mutes to the managers at a time (fleet_link.go)
+	mutes       *Pins      // muted spaces / agents (no pushes); loaded from settings on first use
+	pinsMu      sync.Mutex
+	pinsSend    sync.Mutex // one send of the pins to the managers at a time (fleet_link.go)
+	pins        *Pins      // pinned spaces / agents; loaded from settings on first use
+	deletedSend sync.Mutex // one send of the hub's deleted-session notes to the managers at a time (fleet_link.go)
 
 	todoOwnersMu sync.RWMutex
 	todoOwners   map[string]string // todo id -> manager id
