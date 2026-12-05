@@ -109,7 +109,7 @@ type taskFileBook struct {
 
 // taskFilesNow is task id's files, oldest first.
 func (s *Service) taskFilesNow(id string) []taskFile {
-	b := &s.taskFileBook
+	b := &s.todos.taskFiles
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]taskFile(nil), b.files[id]...)
@@ -121,7 +121,7 @@ func (s *Service) keepTaskFiles(id string, files []taskFile) []taskFile {
 	if id == "" || len(files) == 0 {
 		return s.taskFilesNow(id)
 	}
-	b := &s.taskFileBook
+	b := &s.todos.taskFiles
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.files == nil {

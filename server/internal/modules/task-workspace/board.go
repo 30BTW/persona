@@ -36,21 +36,8 @@ func boardHandler(todos modapi.TodoPort, logf func(string, ...any)) http.Handler
 
 func boardQuery(values url.Values) (modapi.WorkspaceBoardQuery, bool) {
 	query := modapi.WorkspaceBoardQuery{
-		Direction: modapi.WorkspaceDirectionID(strings.TrimSpace(values.Get("direction"))),
-	}
-	seen := make(map[modapi.WorkspaceRepositoryID]struct{})
-	for _, value := range values["repository"] {
-		for part := range strings.SplitSeq(value, ",") {
-			id := modapi.WorkspaceRepositoryID(strings.TrimSpace(part))
-			if id == "" {
-				continue
-			}
-			if _, duplicate := seen[id]; duplicate {
-				continue
-			}
-			seen[id] = struct{}{}
-			query.Repositories = append(query.Repositories, id)
-		}
+		Direction:    modapi.WorkspaceDirectionID(strings.TrimSpace(values.Get("direction"))),
+		Repositories: repositoryFilter(values["repository"]),
 	}
 	if len(query.Repositories) == 1 {
 		query.Repository = query.Repositories[0]
@@ -81,4 +68,23 @@ func boardQuery(values url.Values) (modapi.WorkspaceBoardQuery, bool) {
 		}
 	}
 	return query, true
+}
+
+func repositoryFilter(values []string) []modapi.WorkspaceRepositoryID {
+	var repos []modapi.WorkspaceRepositoryID
+	seen := make(map[modapi.WorkspaceRepositoryID]struct{})
+	for _, value := range values {
+		for part := range strings.SplitSeq(value, ",") {
+			id := modapi.WorkspaceRepositoryID(strings.TrimSpace(part))
+			if id == "" {
+				continue
+			}
+			if _, duplicate := seen[id]; duplicate {
+				continue
+			}
+			seen[id] = struct{}{}
+			repos = append(repos, id)
+		}
+	}
+	return repos
 }

@@ -481,6 +481,7 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/modules/task-workspace/directions/{id}
 -                    GET /api/v1/modules/task-workspace/health
 -                    GET /api/v1/modules/task-workspace/hierarchy/{task_id}
+-                    GET /api/v1/modules/task-workspace/history
 -                    GET /api/v1/modules/task-workspace/mergetrain
 -                    GET /api/v1/modules/task-workspace/repositories
 -                    GET /api/v1/modules/task-workspace/repositories/providers

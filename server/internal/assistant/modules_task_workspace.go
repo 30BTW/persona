@@ -8,116 +8,116 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func (port briefTodoPort) WorkspaceBoard(ctx context.Context, query modapi.WorkspaceBoardQuery) (*modapi.WorkspaceBoard, error) {
+type workspaceRead struct {
+	rows []listedTodo
+	todoProjection
+	directions   map[string]string
+	now          time.Time
+	foldChildren bool
+}
+
+func (port briefTodoPort) readWorkspaceRows(ctx context.Context) (workspaceRead, error) {
 	s := port.s
 	cfg, _ := s.settingsLastGood(ctx)
-	// The loaded module uses v2 buckets and Core task phases throughout its lifetime.
-	cfg.TodosV2 = nil
+	cfg.TodosV2 = nil // The module always uses the v2 buckets.
 	cfg.TasksKernel = tasksKernelSetting{state: tasksKernelEnabled}
 	rows, err := s.collectTodoReadRows(ctx, true, false, nil, zoneOf(cfg.Timezone))
 	if err != nil {
-		return nil, err
+		return workspaceRead{}, err
 	}
 	now := s.todoViewNow()
 	p := s.viewedWithSettings(ctx, rows, now, cfg)
 	if p.err != nil {
-		return nil, p.err
+		return workspaceRead{}, p.err
 	}
 	directions := s.todoDirectionLabels(ctx, cfg)
 	// Resolve inherited directions with the full hierarchy before applying filters.
 	s.populateTodoEffectiveDirections(rows, directions)
-	selectedRepos := make(map[modapi.WorkspaceRepositoryID]struct{}, len(query.Repositories)+1)
-	if query.Repository != "" {
-		selectedRepos[query.Repository] = struct{}{}
+	for i, task := range p.tasks {
+		applyWorkspaceTerminalSection(&rows[i], task.summary.Phase)
 	}
-	for _, id := range query.Repositories {
-		if id != "" {
-			selectedRepos[id] = struct{}{}
-		}
-	}
-	matched := rows[:0]
-	filtered := todoProjection{repos: p.repos}
-	for i, row := range rows {
-		task := p.tasks[i]
-		if !task.listed {
-			continue
-		}
-		applyWorkspaceTerminalSection(&row, task.summary.Phase)
-		if !workspaceBoardMatches(row, p.repos[row.ID], selectedRepos, p.facts[i].Sessions, now, query) {
-			continue
-		}
-		row.ChildSummary = nil
-		matched = append(matched, row)
-		filtered.facts = append(filtered.facts, p.facts[i])
-	}
-	populateTodoParentTitles(matched)
-	return s.todoBoardOf(ctx, matched, filtered, directions, todoBoardOptions{
-		foldChildren: cfg.todosV2FoldChildrenOn(), includeOpenChildren: query.IncludeOpenChildren,
-	}), nil
+	return workspaceRead{rows, p, directions, now, cfg.todosV2FoldChildrenOn()}, nil
 }
 
 func applyWorkspaceTerminalSection(row *listedTodo, phase assistantwire.CoreTaskPhase) {
-	var terminal assistantwire.TodoBoardSectionKey
-	switch phase {
-	case assistantwire.CoreTaskPhaseDone:
-		terminal = boardSectionDone
-	case assistantwire.CoreTaskPhaseCancelled:
-		terminal = boardSectionCancelled
-	default:
-		return
-	}
-	// Keep the v2 sort order for rows already in the correct terminal bucket.
-	if section, _ := classifyBoardSection(*row); section != terminal {
-		row.stateSection = string(terminal)
+	if terminal := assistantwire.TodoBoardSectionKey(phase); isBoardClosedSection(terminal) {
+		// Keep the v2 sort order for rows already in the correct terminal bucket.
+		if section, _ := classifyBoardSection(*row); section != terminal {
+			row.stateSection = string(terminal)
+		}
 	}
 }
 
-func workspaceBoardMatches(row listedTodo, repos []repository.TaskRepository, selectedRepos map[modapi.WorkspaceRepositoryID]struct{}, sessions []proto.Session, now time.Time, query modapi.WorkspaceBoardQuery) bool {
-	if query.Direction != "" && row.EffectiveDirectionID != string(query.Direction) {
-		return false
+func (port briefTodoPort) WorkspaceBoard(ctx context.Context, query modapi.WorkspaceBoardQuery) (*modapi.WorkspaceBoard, error) {
+	read, err := port.readWorkspaceRows(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if len(selectedRepos) > 0 && !slices.ContainsFunc(repos, func(repo repository.TaskRepository) bool {
-		_, selected := selectedRepos[modapi.WorkspaceRepositoryID(repo.RepoID)]
-		return selected
-	}) {
-		return false
+	selectedRepos := taskapp.WorkspaceRepositorySet(query.Repository, query.Repositories)
+	matched := read.rows[:0]
+	filtered := todoProjection{repos: read.repos}
+	for i, row := range read.rows {
+		if !read.tasks[i].listed || (query.Direction != "" && row.EffectiveDirectionID != string(query.Direction)) ||
+			!taskapp.WorkspaceRepositoryMatches(read.repos[row.ID], selectedRepos) {
+			continue
+		}
+		if query.StaleAfter != 0 {
+			section, _ := classifyBoardSection(row)
+			if !isBoardOpenSection(section) || !workspaceBoardProgressAt(row.Todo, read.facts[i].Sessions).Before(read.now.Add(-query.StaleAfter)) {
+				continue
+			}
+		}
+		row.ChildSummary = nil
+		matched = append(matched, row)
+		filtered.facts = append(filtered.facts, read.facts[i])
 	}
-	if query.StaleAfter == 0 {
-		return true
-	}
-	section, _ := classifyBoardSection(row)
-	return isBoardOpenSection(section) && workspaceBoardProgressAt(row.Todo, sessions).Before(now.Add(-query.StaleAfter))
+	populateTodoParentTitles(matched)
+	return port.s.todoBoardOf(ctx, matched, filtered, read.directions, todoBoardOptions{
+		foldChildren: read.foldChildren, includeOpenChildren: query.IncludeOpenChildren,
+	}), nil
 }
 
-// The progress board measures time since a report or visible Agent activity. Renaming a task does not refresh it.
+func (port briefTodoPort) WorkspaceHistory(ctx context.Context, query modapi.WorkspaceHistoryQuery) (modapi.WorkspaceHistoryPage, bool, error) {
+	read, err := port.readWorkspaceRows(ctx)
+	if err != nil {
+		return modapi.WorkspaceHistoryPage{}, false, err
+	}
+	populateTodoParentTitles(read.rows)
+	page, more := taskapp.PageWorkspaceHistory(query, func(yield func(modapi.WorkspaceHistoryItem, []repository.TaskRepository) bool) {
+		for i, row := range read.rows {
+			section, _ := classifyBoardSection(row)
+			if !read.tasks[i].listed || !isBoardClosedSection(section) {
+				continue
+			}
+			if !yield(modapi.WorkspaceHistoryItem{
+				ID: modapi.WorkspaceTaskID(row.ID), Title: assistantwire.TaskTitle(row.Title), Phase: modapi.WorkspaceHistoryPhase(section),
+				UpdatedAt: cmp.Or(row.UpdatedAt.UTC(), row.CreatedAt.UTC()), DirectionID: modapi.WorkspaceDirectionID(row.EffectiveDirectionID),
+				DirectionLabel: row.EffectiveDirectionName, PartOf: modapi.WorkspaceTaskID(row.PartOf), ParentTitle: row.ParentTitle,
+			}, read.repos[row.ID]) {
+				return
+			}
+		}
+	})
+	return page, more, nil
+}
+
 func workspaceBoardProgressAt(task Todo, sessions []proto.Session) time.Time {
 	var last time.Time
 	if sv := task.Supervision; sv != nil && sv.Progress != nil &&
 		cmp.Or(strings.TrimSpace(sv.Progress.Line), strings.TrimSpace(sv.Progress.Text)) != "" {
 		last = sv.Progress.At
 	}
-	for _, session := range sessions {
-		if strings.TrimSpace(session.Activity) == "" && strings.TrimSpace(session.LastText) == "" {
-			continue
-		}
-		if !slices.ContainsFunc(task.Agents, func(agent TodoAgent) bool {
+	last = taskapp.WorkspaceAgentProgressAt(last, sessions, func(session proto.Session) bool {
+		return slices.ContainsFunc(task.Agents, func(agent TodoAgent) bool {
 			return agent.MachineID == session.MachineID && agent.SessionID == session.SessionID && agent.ReleasedAt == nil
-		}) {
-			continue
-		}
-		at := cmp.Or(session.UpdatedAt, session.StateSince)
-		if session.ActivityAt != nil {
-			at = *session.ActivityAt
-		}
-		if at.After(last) {
-			last = at
-		}
-	}
+		})
+	})
 	if last.IsZero() && task.Responsible != nil && strings.TrimSpace(task.Notes) != "" {
 		last = task.UpdatedAt
 	}

@@ -2029,6 +2029,7 @@ A connected manager with the module off returns 404 for every route under `/api/
 | Request | Response |
 | --- | --- |
 | `GET /api/v1/modules/task-workspace/board` | `200` with status, direction and project groups, task counts, and pending decisions. |
+| `GET /api/v1/modules/task-workspace/history` | `200` with a page of completed or cancelled tasks, including folded descendants. |
 | `GET /api/v1/modules/task-workspace/capabilities` | `200` with `["module.task-workspace"]` while loaded. |
 | `GET /api/v1/modules/task-workspace/health` | `204` once the shared to-do inventory and Fleet data are ready, or `503` while waiting for them. |
 
@@ -2055,6 +2056,25 @@ including folded ones. `visible_count` counts the entries actually shown in a st
 Filters combine and the counts and folding reflect the matches. `child_summary` counts direct matching children,
 including cancelled children in `done`. `folded_count` counts the descendants hidden under an entry by folding.
 Invalid staleness or child option values return `400`.
+
+### Workspace history
+
+Read history on demand. The page includes the title, phase, effective direction and direct parent of each matching task.
+Using the same direction and repository filters, the `done` history total equals the board's completed count before
+folding. A parent title remains available when the parent falls outside the selected status, repository or page.
+
+- `status` selects `done` by default or `cancelled`.
+- `direction` matches an effective direction ID. Omit it for all directions or use `__uncategorized__` for tasks
+  without an effective direction.
+- `repository` matches any selected saved repository binding ID. Repeat the parameter or separate IDs with commas.
+- `q` matches a case-insensitive substring of the title, parent title, direction label or a bound repository label.
+  Leading and trailing whitespace is ignored.
+- `limit` is an integer from 1 to 100 and defaults to 20. Send the returned `next_cursor` as `cursor` with the same
+  filters to read the next page. Invalid status, limit or cursor values return `400`.
+
+Pages sort by `updated_at` newest first, falling back to the task's creation time when its update time is zero. IDs
+break timestamp ties in ascending order. `total_count` counts matches across all pages. `items` is an empty array
+when the current page has no rows. The last page omits `next_cursor`.
 
 ### Workspace configuration
 

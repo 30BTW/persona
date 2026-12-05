@@ -373,7 +373,6 @@ type Service struct {
 	handovers        handoverBook           // relay_handover.go: the owner's words handed to and from a direction's lead
 	avail            availBook              // availability.go
 	quiet            quietBook              // quiet.go
-	taskFileBook     taskFileBook           // task_files.go: the files tasks handed over, by todo id
 	supervise        superviseBook          // supervise_signals.go
 	progress         progressBook           // supervise_progress.go
 	stuck            stuckBook              // stuck_watch.go

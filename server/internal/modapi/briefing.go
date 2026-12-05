@@ -56,6 +56,8 @@ type TodoPort interface {
 	InventoryLoaded() bool
 	Personal() PersonalTodoPort
 	WorkspaceBoard(ctx context.Context, query WorkspaceBoardQuery) (*WorkspaceBoard, error)
+	// WorkspaceHistory reports whether the module can issue a cursor from the last row of the page.
+	WorkspaceHistory(ctx context.Context, query WorkspaceHistoryQuery) (page WorkspaceHistoryPage, more bool, err error)
 	WorkspaceConfig() WorkspaceConfigPort
 	WorkspaceOrchestration() WorkspaceOrchestrationPort
 	WorkspaceGovernance() WorkspaceGovernancePort

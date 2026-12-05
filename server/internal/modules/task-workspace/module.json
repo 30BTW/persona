@@ -8,6 +8,7 @@
   "feature": "module.task-workspace",
   "hub_routes": [
     "GET /api/v1/modules/task-workspace/board",
+    "GET /api/v1/modules/task-workspace/history",
     "GET /api/v1/modules/task-workspace/health",
     "GET /api/v1/modules/task-workspace/capabilities",
     "GET /api/v1/modules/task-workspace/directions",

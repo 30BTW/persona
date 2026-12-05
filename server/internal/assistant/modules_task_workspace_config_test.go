@@ -38,7 +38,7 @@ func TestTaskWorkspaceRouteScopes(t *testing.T) {
 	for _, pattern := range assistantwire.Routes {
 		method, path, _ := strings.Cut(pattern, " ")
 		suffix, ok := strings.CutPrefix(path, taskWorkspacePrefix)
-		if !ok || slices.Contains([]string{"/board", "/health", "/capabilities"}, suffix) {
+		if !ok || slices.Contains([]string{"/board", "/history", "/health", "/capabilities"}, suffix) {
 			continue
 		}
 		t.Run(pattern, func(t *testing.T) {

@@ -33,6 +33,7 @@ func (m Module) Register(h modapi.Host) error {
 		handle  http.HandlerFunc
 	}{
 		{"GET " + modapi.TaskWorkspacePath + "/board", boardHandler(todos, h.Logf)},
+		{"GET " + modapi.TaskWorkspacePath + "/history", historyHandler(todos, h.Logf)},
 		{"GET " + modapi.TaskWorkspacePath + "/health", func(w http.ResponseWriter, _ *http.Request) {
 			if tasks == nil || todos == nil || !tasks.FleetReady() || !todos.InventoryLoaded() {
 				http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)

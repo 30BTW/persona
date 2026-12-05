@@ -281,7 +281,8 @@ type todoBook struct {
 	tokens   map[string]*tokenSync // by machine (todo_sessions.go)
 	linked   map[[2]string]string  // the links the marks were last synced for: todo id and title, by agent
 
-	titling sync.WaitGroup // the model naming tasks' todos (todo_titles.go)
+	titling   sync.WaitGroup // the model naming tasks' todos (todo_titles.go)
+	taskFiles taskFileBook   // files handed over by each task (task_files.go)
 
 	// reporting are the todos whose report back to their source is waiting for the outcome (todo_source.go).
 	reportMu  sync.Mutex
