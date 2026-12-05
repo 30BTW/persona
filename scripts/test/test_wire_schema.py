@@ -289,12 +289,18 @@ def hub_upgrade_statuses():
             yield "HubUpgradeStatus", where, status
 
 
+def agent_engine_switch():
+    for where, case in domain_cases("agent-engine-switch"):
+        yield case["expected"]["definition"], where, case["expected"]["value"]
+
+
 def criterion_evidence():
     for where, c in domain_cases("criterion-evidence"):
         yield c["expected"]["definition"], f"{where}.expected.value", c["expected"]["value"]
 
 
-SAMPLES = {"criterion-evidence.schema.json": criterion_evidence,
+SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
+           "criterion-evidence.schema.json": criterion_evidence,
            "extension-notifications.schema.json": extension_notifications,
            "extension-schedules.schema.json": extension_schedules,
            "agent-view.schema.json": agent_views, "collab.schema.json": collab_values, "counts.schema.json": counts_views, "ids.schema.json": wire_ids,

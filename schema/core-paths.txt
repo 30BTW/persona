@@ -58,6 +58,7 @@ headless android/core/inbox
 headless android/core/rustcore
 headless android/core/rustcore-android
 headless apple/Packages/PersonaWire
+headless apple/Packages/PersonaAgentSwitch
 headless apple/Packages/PersonaCore
 headless apple/Packages/PersonaKit
 headless apple/Packages/TasksKernel/Sources/TasksKernel

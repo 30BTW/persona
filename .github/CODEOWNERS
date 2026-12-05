@@ -13,6 +13,7 @@
 /android/core/rustcore-android/ @chyroc @szupzj18
 /apple/modules-core-only.yml @chyroc @szupzj18
 /apple/modules.yml @chyroc @szupzj18
+/apple/Packages/PersonaAgentSwitch/ @chyroc @szupzj18
 /apple/Packages/PersonaCore/ @chyroc @szupzj18
 /apple/Packages/PersonaKit/ @chyroc @szupzj18
 /apple/Packages/PersonaModuleAPI/ @chyroc @szupzj18
