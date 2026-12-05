@@ -67,7 +67,7 @@ func writeTagged(w http.ResponseWriter, r *http.Request, raw []byte, tag, revisi
 	if revision != "" {
 		h.Set(assistantwire.TaskRevisionHeader, revision)
 	}
-	if assistantwire.TaskTagMatches(r.Header.Values("If-None-Match"), tag) {
+	if assistantwire.WeakETagMatches(r.Header.Values("If-None-Match"), tag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

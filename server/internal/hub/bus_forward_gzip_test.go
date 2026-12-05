@@ -31,6 +31,7 @@ func TestBusForwardBodyGzip(t *testing.T) {
 		res := assistantwire.HTTPResponse{Status: http.StatusOK, Header: hdr, Body: body}
 		accept := req.AcceptBodyGzip
 		hdr.Set("ETag", tag)
+		hdr.Add("Vary", "Accept-Encoding")
 		if slices.Contains(http.Header(req.Header).Values("If-None-Match"), tag) {
 			res.Status, res.Body = http.StatusNotModified, nil
 		}
@@ -78,11 +79,15 @@ func TestBusForwardBodyGzip(t *testing.T) {
 			t.Fatalf("negotiated %v, status %d, headers %v", x.request.AcceptBodyGzip, w.Code, w.Header())
 		}
 		validator := w.Header().Get("ETag")
-		w, x = get(t, path, "gzip", validator)
-		if validator != tag || http.Header(x.request.Header).Get("If-None-Match") != tag ||
-			w.Code != http.StatusNotModified || w.Body.Len() != 0 || w.Header().Get("ETag") != tag ||
-			w.Header().Get("Content-Encoding") != "" {
-			t.Fatalf("conditional read: sent %q, got %d %v, %d body bytes", validator, w.Code, w.Header(), w.Body.Len())
+		for _, accept := range []string{"gzip", "identity"} {
+			w, x := get(t, path, accept, validator)
+			if validator != tag || http.Header(x.request.Header).Get("If-None-Match") != tag ||
+				x.reply.Status != http.StatusNotModified || len(x.reply.Body) != 0 ||
+				w.Code != http.StatusNotModified || w.Body.Len() != 0 || w.Header().Get("ETag") != tag ||
+				w.Header().Get("Content-Encoding") != "" || w.Header().Get("Content-Length") != "" ||
+				!slices.Equal(w.Header().Values("Vary"), []string{"Origin", "Accept-Encoding"}) {
+				t.Fatalf("conditional %s read: sent %q, got %d %v, %d body bytes", accept, validator, w.Code, w.Header(), w.Body.Len())
+			}
 		}
 	})
 	t.Run("old manager leaves compression to the hub", func(t *testing.T) {

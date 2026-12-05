@@ -1497,7 +1497,7 @@ func (s *Service) profileRoutes() {
 			out.StartDefaults = nil // read with its own scope (GET /api/v1/assistant/start-defaults), not assistant.ask
 			out.Conversations = s.extensionViewConversations(r.Context(), out.Conversations)
 		}
-		apierr.WriteJSON(w, out)
+		settings.WriteProfile(w, r, out, isExt)
 	})
 	s.handle("PUT /api/v1/assistant", s.putSettings)
 	s.handle(assistantwire.RoutePatchAssistantSettings, s.putSettings)

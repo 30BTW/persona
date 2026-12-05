@@ -12,7 +12,6 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -191,19 +190,6 @@ func (p TaskPage) SliceFiltered(rows []TaskSummary, more bool) ([]TaskSummary, T
 		rows = slices.DeleteFunc(rows, func(row TaskSummary) bool { return !p.Matches(row.Phase) })
 	}
 	return rows, next
-}
-
-// TaskTagMatches compares the weak validators accepted by the task reads.
-func TaskTagMatches(values []string, tag string) bool {
-	for _, value := range values {
-		for _, candidate := range strings.Split(value, ",") {
-			candidate = strings.TrimSpace(candidate)
-			if candidate == "*" || strings.TrimPrefix(candidate, "W/") == strings.TrimPrefix(tag, "W/") {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func TaskListETag(body []byte) string {
