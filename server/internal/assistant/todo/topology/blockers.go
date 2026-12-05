@@ -36,7 +36,9 @@ func (w Write) Bind(ctx context.Context, r db.TodoBlockerRow) (*db.TodoBlockerRo
 	return db.ScanTodoBlocker(w.tx.QueryRow(ctx, `INSERT INTO todo_blockers
 		(id, todo_id, kind, target_ref, condition_json, legacy_after, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-		ON CONFLICT (todo_id, kind, (CASE WHEN kind = 'pr_merged' THEN lower(rtrim(target_ref, '/')) ELSE target_ref END))
+		ON CONFLICT (todo_id,
+			(CASE WHEN kind IN ('external_pr', 'pr_merged') THEN 'pr_merged' ELSE kind END),
+			(CASE WHEN kind IN ('external_pr', 'pr_merged') THEN lower(rtrim(target_ref, '/')) ELSE target_ref END))
 			WHERE state <> 'cancelled'
 		DO UPDATE SET legacy_after = todo_blockers.legacy_after OR EXCLUDED.legacy_after
 		RETURNING `+db.TodoBlockerColumns,
@@ -101,7 +103,7 @@ func (w Write) checkDependency(ctx context.Context, owner, target string) error 
 // Remove cancels an active binding. An explicitly detached, previously satisfied binding leaves the graph.
 func (w Write) Remove(ctx context.Context, edge db.TodoBlockerRow, wake bool) (*db.TodoBlockerRow, error) {
 	if edge.State == db.TodoBlockerStateSatisfied {
-		_, err := w.tx.Exec(ctx, `DELETE FROM todo_blockers WHERE id = $1 AND state = 'satisfied' AND edge_epoch = $2`,
+		_, err := w.tx.Exec(ctx, `DELETE FROM todo_blockers WHERE id = $1 AND state IN ('satisfied', 'resolved') AND edge_epoch = $2`,
 			edge.ID, edge.EdgeEpoch)
 		return nil, err
 	}
