@@ -2165,6 +2165,17 @@ read every agy started in Warp); an earlier note here said it did not. Still: do
 read another process's memory. An agy started without the token stays view only (`agyexited.go`).
 `session.seen` drives nothing: leave it out of `agyDrives`, or every chat opened on such a row is refused.
 
+### The presence lock is not proof a terminal has nothing open (#23231)
+
+An agy that opens a conversation while another process holds its presence lock opens it anyway, without the lock, says
+nothing, and does not take the lock when the other process lets go; its own messages take none either. A Warp agy 1.5.24
+that resumed a conversation an older agy still had open ran it lockless for hours, the lock read free, and a phone
+message would have gone to the companion's `agy acp` and forked it. What every agy does keep is a descriptor on
+`brain/<id>` for each conversation it has opened (not `conversations/<id>.db`: that closes when idle and lags a switch).
+Count that as open, from agy processes outside the node's own tree only (the companion's `agy acp` opens brain
+directories too), and treat an unreadable process table as open: refuse rather than fork. Deliver into a terminal only
+when exactly one agy has the conversation open.
+
 ## First tool discovery can precede the session list (#14855)
 
 An assistant process can ask for MCP tools before its node publishes `sessions.changed`, even while the manager's

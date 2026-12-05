@@ -719,15 +719,29 @@ usually as an alias, `alias agy="$HOME/.persona/bin/persona-node agy"` in `~/.zs
 `PATH` (a wrapper such as agy-swap's included) with `ANTIGRAVITY_SERVER_CSRF_TOKEN` set to a fresh random 256-bit token,
 the token agy's language server asks every call for; an agy started from such a terminal keeps the one it inherits.
 
-For a conversation an agy holds (its presence lock) while no pane runs it, the node looks for the `agy` process holding
-that lock whose environment names a token (`/proc/<pid>/environ` on Linux, `ps -E` on macOS: only the same user's
+A terminal agy does not always hold the presence lock of the conversation it has open: one that opens a conversation
+while another process holds that lock runs it without one and never takes it later (agy 1.5.24, #23231). Every agy
+keeps `brain/<id>` open for each conversation it has opened, the current one included, while it runs, idle too. So a
+conversation whose lock is missing or free (or unreadable) still counts as open in a terminal while an `agy` other than
+an `agy acp` has its brain directory open (a companion's `agy acp`, under the node or an external one, opens brain
+directories too), and a missing or free one also when the node cannot read the agy processes' open files: a message, a
+side chat or a routed call is refused (`agy_in_terminal`), never handed to the companion, whose second agy would fork
+the conversation (#13603). The session list and the checks on each companion event reuse a read of those open files for
+up to 3 seconds; a call that drives the conversation reads them again. A terminal that switched away from a conversation keeps its brain directory open
+too, so that conversation stays view only until that agy exits; the cost is a refused message, never a forked one. Linux
+is read from `/proc/<pid>/fd`; whether agy there keeps a descriptor on `brain/<id>` (it watches it, and Linux watches
+take none) is not yet checked.
+
+For a conversation an agy holds (its presence lock, or with no lock its only open `brain/<id>`) while no pane runs it,
+and that no other `agy` has open, the node looks for the `agy` process holding it whose environment names a token (`/proc/<pid>/environ` on Linux, `ps -E` on macOS: only the same user's
 processes), takes the loopback port that same process serves its language server on (the one answering `GET /healthz`
 over plain HTTP; no token goes with the probe), and calls `SendUserCascadeMessage` with the token
 (`server/internal/node/agyoutside.go`). agy takes the message as the user's turn of that one conversation: the terminal
 shows it at once and agy answers it there, so the conversation stays one line and nothing forks it. While a turn runs,
 agy folds the message into that turn, as Codex's steer does. `session.interrupt` calls `CancelCascadeInvocation`. Neither
 goes in while the companion runs its own turn on the conversation or within its settle window (`not_delivered`, reason
-`agy_acp_active`, as for a pane). The
+`agy_acp_active`, as for a pane). A held message the manager sends again (`session.send_unseen`) is answered as the
+companion's rows answer it: delivered when its line was seen, else `echo_unconfirmed`, and never sent twice. The
 row stays sendable in the session list (rescanned at most every 5 seconds); a send scans again. An agy started any other
 way has no token the node can read: its conversation is view only and a message is refused (`agy_in_terminal`) as before.
 

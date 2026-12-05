@@ -42,6 +42,8 @@ func TestMain(m *testing.M) {
 	testhome.ClearGit()
 	// No test moves a real shell into a systemd scope of the machine running it; agentscope_test.go sets its own.
 	agentScopeSupport = func() (bool, int) { return false, 0 }
+	// No test reads the agy processes running on the machine: none has a conversation open unless a test says so.
+	agyBrainOpen = func(context.Context) (map[string][]int, bool) { return nil, true }
 	if os.Getenv("NODE_TEST_TASK_TERMINAL_IDLE") == "1" {
 		fmt.Println("ready")
 		_, _ = io.Copy(io.Discard, os.Stdin)

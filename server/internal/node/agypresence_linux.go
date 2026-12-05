@@ -14,11 +14,17 @@ import (
 var agyProcLocksPath = "/proc/locks"
 
 // agyPresenceLocks reads the process's open files from /proc.
-func agyPresenceLocks(_ context.Context, pid int) string {
+func agyPresenceLocks(ctx context.Context, pid int) string {
+	files, _ := agyOpenFiles(ctx, pid)
+	return agyPresenceConversation(files)
+}
+
+// agyOpenFiles are the paths pid has open, from /proc/<pid>/fd; false when they cannot be read.
+func agyOpenFiles(_ context.Context, pid int) ([]string, bool) {
 	dir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return ""
+		return nil, false
 	}
 	files := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -26,7 +32,7 @@ func agyPresenceLocks(_ context.Context, pid int) string {
 			files = append(files, target)
 		}
 	}
-	return agyPresenceConversation(files)
+	return files, true
 }
 
 // agyPresenceLockState tests presence/<conversation>.lock without taking flock: it stats the lock file and matches its

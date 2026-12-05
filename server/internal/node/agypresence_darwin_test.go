@@ -48,10 +48,10 @@ func TestAgyPresenceForPaneSharesProbeDeadlineDarwin(t *testing.T) {
 		if deadline, ok := probeCtx.Deadline(); !ok || !deadline.Equal(wantDeadline) || probeCtx.Err() != nil {
 			t.Fatalf("lsof deadline = %v, want the active pane deadline %v", deadline, wantDeadline)
 		}
-		if slices.Equal(args, []string{"-p", "1233", "-Fn"}) {
+		if slices.Equal(args, []string{"-n", "-P", "-p", "1233", "-Fn"}) {
 			return nil, 1, nil
 		}
-		if !slices.Equal(args, []string{"-p", "1234", "-Fn"}) {
+		if !slices.Equal(args, []string{"-n", "-P", "-p", "1234", "-Fn"}) {
 			t.Fatalf("unexpected lsof arguments: %q", args)
 		}
 		return []byte("p1234\nf3\nn/dev/null\nf4\nn/tmp/agy data/presence/" + agyTestID + ".lock\n"), 0, nil
