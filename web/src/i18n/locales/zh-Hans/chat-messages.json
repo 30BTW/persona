@@ -9,5 +9,6 @@
   "source_extension": "扩展",
   "source_scheduled_task": "由定时任务发送",
   "source_other": "来源",
-  "open_task": "{line}，打开任务"
+  "open_task": "{line}，打开任务",
+  "open_source_conversation": "打开来源对话：{name}"
 }

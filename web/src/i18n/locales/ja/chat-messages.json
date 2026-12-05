@@ -9,5 +9,6 @@
   "source_extension": "拡張機能",
   "source_scheduled_task": "定期タスクから送信",
   "source_other": "送信元",
-  "open_task": "{line}、タスクを開く"
+  "open_task": "{line}、タスクを開く",
+  "open_source_conversation": "元の会話を開く：{name}"
 }

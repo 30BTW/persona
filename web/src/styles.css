@@ -267,6 +267,20 @@
     @apply max-w-full truncate font-medium text-accent-ink;
     font-size: var(--chat-secondary);
   }
+  /* #23779: the @conversation title is also the button that opens the relay's source conversation; keep the label's
+     look and add the usual hover/focus affordance without a button chrome. */
+  .chat-source-label-button {
+    @apply cursor-pointer rounded-control border-0 bg-transparent p-0 text-left;
+    max-width: 100%;
+  }
+  .chat-source-label-button:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .chat-source-label-button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
   .chat-source-body {
     @apply min-w-0 w-full;
     font-size: var(--chat-secondary);

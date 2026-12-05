@@ -2,6 +2,10 @@ import { lazy, Suspense } from "react";
 import { isRelayContext, sourceLabel } from "../../lib/message-source";
 import { parseUserText } from "../../lib/turns";
 import type { UserMessage } from "../../lib/turns";
+import { getState } from "../../lib/store";
+import { navigate } from "../../lib/router";
+import { conversationPage } from "../../lib/conversation-page";
+import { t } from "../../i18n";
 import { cx } from "../../ui/atoms";
 import { DisclosureButton } from "../../ui/Disclosure";
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
@@ -23,6 +27,27 @@ export const FADE = "[mask-image:linear-gradient(to_bottom,black_70%,transparent
 
 // Keep the scheduled-task disclosure off the startup path for chats without one.
 const ScheduledTaskMessage = lazy(() => import("./ScheduledTaskMessage"));
+
+/** Opens the conversation a relayed message came from (#23779). The lookup happens on press, not on every store
+ *  change: first a session row with that id on any computer (the page names its machine), then the assistant's own
+ *  main conversation when the id is it, and finally the plain Persona page of that id (the page asks the hub for the
+ *  exact row, as conversationPage documents). */
+export function openSourceConversation(conversationId: string): void {
+  if (!conversationId) return;
+  const state = getState();
+  const row = [...Object.values(state.sessions).flat(), ...state.sessionSummaries].find((s) => s.session_id === conversationId);
+  if (row) {
+    // The row is the authoritative location of the source conversation; name its computer so the page opens the
+    // exact row even in a single-manager roster (conversationPage otherwise drops the machine for the plain route).
+    navigate(conversationPage(conversationId, row.machine_id || undefined, row.manager, undefined, Boolean(row.machine_id)));
+    return;
+  }
+  if (state.assistant?.main === conversationId) {
+    navigate({ name: "persona", sid: conversationId });
+    return;
+  }
+  navigate({ name: "persona", sid: conversationId });
+}
 
 /** Relayed words and automatic inputs are sources in one chat, never participants or user bubbles. */
 export function SourceMessage(props: SourceProps) {
@@ -54,13 +79,28 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
   const collapsed = promoted && !open;
   return (
     <div className="chat-source" data-message-source={msg.source!.kind} data-source-conversation={msg.source!.conversation_id} data-items={[msg.id, ...msg.images.map((item) => item.id)].join(" ")}>
-      {(!msg.continuedSource || promoted) && <span className="chat-source-label" title={label}>@{label}</span>}
+      {(!msg.continuedSource || promoted) && (
+        msg.source!.conversation_id ? (
+          <button
+            type="button"
+            data-source-conversation-open={msg.source!.conversation_id}
+            className="chat-source-label chat-source-label-button"
+            title={t("chat-messages.open_source_conversation", { name: label })}
+            aria-label={t("chat-messages.open_source_conversation", { name: label })}
+            onClick={() => openSourceConversation(msg.source!.conversation_id!)}
+          >
+            @{label}
+          </button>
+        ) : (
+          <span className="chat-source-label" title={label}>@{label}</span>
+        )
+      )}
       {!collapsed && <div ref={clamp.ref} className={cx("chat-source-body", !open && "line-clamp-3", !open && clamp.cut && FADE)} data-source-folded={long && !open || undefined}>
         <MarkdownOnDemand text={keepLineBreaks(text)} mid={mid} small />
       </div>}
       {(long || promoted) && <DisclosureButton kind="full" open={open} onToggle={() => setOpen((value) => !value)} />}
       {!collapsed && <>
-        {contexts.length > 0 && <ContextGroup contexts={contexts} />}
+        {contexts.length > 0 && <ContextGroup contexts={contexts} align="start" />}
         {msg.images.length > 0 && <div className="flex flex-wrap gap-1.5">{msg.images.map((image) => <Thumb key={image.id} item={image} mid={mid} sid={sid} />)}</div>}
         {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
         {msg.files && <LazyFileCards files={msg.files} mid={mid} />}

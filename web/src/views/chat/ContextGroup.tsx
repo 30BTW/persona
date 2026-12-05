@@ -24,6 +24,10 @@ export interface ContextGroupProps extends ContextLinkProps {
   onOpenChange?: (open: boolean) => void;
   /** Controlled details renderer skips the default lazy ContextDetails chunk. */
   renderDetails?: (contexts: Context[]) => ReactNode;
+  /** Which side of its row the group lines up on. The default "end" keeps the right-aligned user bubble layout
+   *  (the header sits at the 560 px box's end and stays there when opened); a relayed source block is left-aligned
+   *  ("start") so the row does not jump right when it opens (#23779). */
+  align?: "start" | "end";
 }
 
 export function contextLabel(c: Context): string {
@@ -36,7 +40,7 @@ export function contextSummary(cs: Context[]): string {
   return t("chat-contextgroup.summary_many", { count: cs.length });
 }
 
-export function ContextGroup({ contexts, open: controlledOpen, onOpenChange, renderDetails, ...linkProps }: ContextGroupProps) {
+export function ContextGroup({ contexts, open: controlledOpen, onOpenChange, renderDetails, align = "end", ...linkProps }: ContextGroupProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const one = contexts.length === 1;
@@ -46,7 +50,7 @@ export function ContextGroup({ contexts, open: controlledOpen, onOpenChange, ren
     onOpenChange?.(next);
   };
   return (
-    <div className={cx("flex max-w-full flex-col items-end", open && "w-[min(100%,560px)]")}>
+    <div data-context-group={align} className={cx("flex max-w-full flex-col", align === "start" ? "items-start" : "items-end", open && "w-[min(100%,560px)]")}>
       <DisclosureHeader open={open} onToggle={toggle} chevron="end" chevronSize={13}
         className="flex max-w-full min-w-0 items-center gap-1.5 rounded-control px-2 py-1 text-[12px] whitespace-nowrap text-ink-3 transition-colors duration-100 hover:bg-hover-2 hover:text-ink-2">
         <Icon name={one ? CONTEXT_ICONS[contexts[0].kind] ?? "quote" : "layers"} size={13} className="shrink-0" />
