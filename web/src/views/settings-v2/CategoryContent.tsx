@@ -5,13 +5,11 @@ import { Suspense, useCallback, useState, useSyncExternalStore } from "react";
 import { moduleFeaturesSource } from "../../core/module-features";
 import { ModuleSettingsPage } from "../../core/ModuleSettingsPage";
 import { t } from "../../i18n";
-import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
+import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { lazyPage } from "../../lib/lazy-page";
-import { MANAGER_HEADER } from "../../lib/manager-choice";
 import type { IntegrationsRoute, IntegrationView } from "../../lib/settings-href";
 import { settingsPrefill } from "../../lib/settings-prefill";
 import { Loading } from "../../ui/atoms";
-import { PersonaPicker } from "../assistant/PersonaPicker";
 import { HubList } from "../Hubs";
 import { PageBoundary } from "../PageBoundary";
 import { About, AgentPreferences, AgentSections, Devices, LocalApprovalSettings, Models } from "../SettingsLegacy";
@@ -20,25 +18,23 @@ import { AgentsDisplayRow } from "../settings/AgentsDisplayRow";
 import { AssistantSettings } from "../settings/AssistantSettings";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { DevModeRows } from "../settings/DevModeSettings";
-import { DirectionNotes, directionNotesDeps } from "../settings/DirectionNotes";
 import { HerdrSessions } from "../settings/HerdrSessions";
 import { HiddenAgentDirs } from "../settings/HiddenAgentDirs";
 import { HubSettings } from "../settings/HubSettings";
 import { decodeIntegrationsRoute } from "../settings/integrations/compat/legacy-routes";
-import { KnowledgeSelection } from "../settings/KnowledgeSelection";
-import { ManagersSettings } from "../settings/ManagersSettings";
 import type { ModelsPage } from "../settings/models-pages";
 import { ModelsSettings } from "../settings/ModelsSettings";
 import { AGENT_KINDS, type AgentTab, type SettingsSection } from "../settings/nav";
 import { RecoverySettings } from "../settings/RecoverySettings";
 import { SafetyApprovalsSettings } from "../settings/SafetyApprovalsSettings";
-import { SavedPrompts } from "../settings/SavedPrompts";
 import { Group, Row } from "../settings/SettingsParts";
 import { ShortcutSettings } from "../settings/ShortcutSettings";
-import { SkillsGroup } from "../settings/Skills";
 import { TriageSettings } from "../settings/TriageSettings";
 import { AppearancePage } from "./AppearancePage";
+import { AssistantPage } from "./AssistantPage";
 import { GeneralPage } from "./GeneralPage";
+import { KnowledgePage } from "./KnowledgePage";
+import { MemoryPage } from "./MemoryPage";
 import { NotificationsPage } from "./NotificationsPage";
 import { enabledModuleSubpages, type V2CategoryId, type V2ModuleSubpageMeta } from "./registry";
 
@@ -103,21 +99,16 @@ export function CategoryContent({
     case "shortcuts":
       return <ShortcutSettings />;
     case "assistant":
-      return (
-        <>
-          <Group title={t("settings.avatar")} footer={t("settings.avatar_footer")} anchor="avatar">
-            <PersonaPicker onExtensions={() => onNavigate("integrations")} />
-          </Group>
-          <section data-settings-group="managers">
-            <ManagersSettings />
-          </section>
-          <AssistantSettings bare manager={linkedManager} revealAnchor={scrollAnchor} />
-        </>
-      );
+      return <AssistantPage manager={linkedManager} onIntegrations={() => onNavigate("integrations")} />;
     case "memory":
-      return <MemoryV2 manager={linkedManager} />;
+      return (
+        <MemoryPage
+          manager={linkedManager}
+          onOpenPermissions={() => onNavigate("safety", { anchor: "safety-approvals" })}
+        />
+      );
     case "knowledge":
-      return <KnowledgeSelection manager={linkedManager} />;
+      return <KnowledgePage manager={linkedManager} />;
     case "automation":
       return (
         <AutomationV2
@@ -216,26 +207,6 @@ export function CategoryContent({
     default:
       return null;
   }
-}
-
-function MemoryV2({ manager }: { manager?: string }) {
-  return (
-    <>
-      <SavedPrompts />
-      <ConfigurationManager manager={manager}>
-        {(target) => {
-          const scopedApi: typeof api = (path, init) =>
-            api(path, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), [MANAGER_HEADER]: target } });
-          return (
-            <>
-              <SkillsGroup manager={target} />
-              <DirectionNotes deps={directionNotesDeps(scopedApi)} />
-            </>
-          );
-        }}
-      </ConfigurationManager>
-    </>
-  );
 }
 
 function AutomationV2({

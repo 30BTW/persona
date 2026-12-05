@@ -19,7 +19,15 @@ import { Group, Pill, Row, Switch } from "./SettingsParts";
 
 const DOT: Record<Tone, string> = { green: "bg-green", grey: "bg-line-strong", accent: "bg-accent" };
 
-export function ManagersSettings() {
+export function ManagersSettings({
+  title,
+  anchor,
+  showFooter = true,
+}: {
+  title?: React.ReactNode;
+  anchor?: string;
+  showFooter?: boolean;
+} = {}) {
   const [list, setList] = useState<Manager[] | null>(null);
   const [conflicts, setConflicts] = useState<BotConflict[]>([]);
   const [error, setError] = useState("");
@@ -43,7 +51,7 @@ export function ManagersSettings() {
 
   if (old) {
     return (
-      <Group>
+      <Group title={title} anchor={anchor}>
         <p className="px-4 py-3 text-[12.5px] leading-relaxed text-ink-3">{t("settings-managers.unsupported")}</p>
       </Group>
     );
@@ -72,7 +80,9 @@ export function ManagersSettings() {
         </div>
       )}
       <Group
-        footer={t("settings-managers.hint")}
+        title={title}
+        anchor={anchor}
+        footer={showFooter ? t("settings-managers.hint") : undefined}
         right={
           <Button tone="quiet" icon="plus" onClick={() => setCreating(true)}>
             {t("settings-managers.new")}

@@ -130,7 +130,7 @@ function SkillsForManager({ manager, owner }: { manager: string; owner: string }
         title={
           <span className="flex items-center gap-2">
             {t("settings-skills.title")}
-            {list && list.length > 0 && <span className="font-normal tabular-nums">{t("settings-skills.count", { count: list.length })}</span>}
+            {list && list.length > 0 && <span className="font-normal tabular-nums"> {t("settings-skills.count", { count: list.length })}</span>}
           </span>
         }
         right={
