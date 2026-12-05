@@ -775,3 +775,43 @@ items:
         - harmony/entry/src/main/ets/models/AssistantWatchesModel.ets
         - harmony/entry/src/main/ets/components/AssistantWatchesPage.ets
         - harmony/tests/wave31a-watching-for-you.test.mjs
+
+  - id: file-archive-preview
+    title: Read-only archive directory tree and single-entry preview (`file_archive`)
+    priority: P2
+    kind: feature
+    client_changes:
+      - Gate archive inspection on the hub `file_archive` capability (`GET /api/v1/machines/{mid}/file/archive` and `/file/archive/entry`); fall back to whole-archive download when `file_archive` is absent or the node returns `409 node_outdated`.
+      - Display a collapsible directory tree (name, size, modified time, symlink/encrypted indicators) and let users preview an individual entry with existing viewers or download either one entry or the whole archive.
+      - Never expose raw internal RPC names or error codes in user-facing copy; ship localized strings in `en`, `zh-Hans` and `ja`.
+    impact: Without native archive browsing, mobile clients show an archive icon with whole-file download only, requiring users to download the entire archive to inspect its contents.
+    rollout: No setting. Capability-gated via `file_archive` in hub `hello` and node capabilities; older hubs and nodes keep the existing download-only behavior.
+    clients:
+      server:
+        status: shipped
+        note: Node RPCs `file.archive_list` and `file.archive_entry` plus hub routes `GET /api/v1/machines/{mid}/file/archive` and `/file/archive/entry`, gated by `file_archive` with traversal/symlink/bomb/encryption guards.
+      web:
+        status: shipped
+        note: Lazy-loaded `ArchiveView` in session file preview and machine file browser with collapsible virtualized tree, single-entry preview/download, and whole-archive fallback.
+      ios:
+        status: gap
+        note: Tracked in #23801 for a follow-up PR; currently shows an archive icon with download only in `FileViewer.swift`.
+      android:
+        status: gap
+        note: Planned as a separate follow-up issue after server, web and iOS land.
+      harmony:
+        status: gap
+        note: Planned as a separate follow-up issue after server, web and iOS land.
+    exit_bar: iOS, Android and HarmonyOS render an archive directory tree and preview/download individual entries against the `file_archive` hub routes with download-only fallback on older hubs/nodes.
+    evidence:
+      issues: [23801]
+      paths:
+        - server/internal/proto/archive.go
+        - server/internal/proto/features_file_archive.go
+        - server/internal/nodeproto/file_archive.go
+        - server/internal/node/file_archive.go
+        - server/internal/hub/archive.go
+        - web/src/views/session/files/archive.ts
+        - web/src/views/session/files/ArchiveView.tsx
+        - docs/protocol/protocol.md
+        - docs/web/web.md

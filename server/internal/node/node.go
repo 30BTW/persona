@@ -336,13 +336,14 @@ type Node struct {
 	// (stop_provenance.go).
 	uncertainResumes resumeStarts
 	// freshForks: branches nothing has started yet, which a message may start (stopped.go); a stopped agent may not.
-	freshForks map[string]bool
-	starts     startLog       // sessions starting in the background (starting.go)
-	ups        uploads        // files arriving from the phone (upload.go)
-	fileOps    fileOperations // copy / zip progress polled by the phone and web (fileoperation.go)
-	sysOnce    sync.Once      // system: read once (metrics.go)
-	sys        proto.System
-	health     machineHealth // disks and limits near exhaustion, read with the samples (machine_health.go)
+	freshForks     map[string]bool
+	starts         startLog           // sessions starting in the background (starting.go)
+	ups            uploads            // files arriving from the phone (upload.go)
+	fileOps        fileOperations     // copy / zip progress polled by the phone and web (fileoperation.go)
+	archiveStreams archiveStreamCache // bounded in-memory cursors for file.archive_entry (file_archive.go)
+	sysOnce        sync.Once          // system: read once (metrics.go)
+	sys            proto.System
+	health         machineHealth // disks and limits near exhaustion, read with the samples (machine_health.go)
 
 	// Streaming uploads and test hooks for machine file browser (machine_files_write.go).
 	mfUps                        machineFileUploads

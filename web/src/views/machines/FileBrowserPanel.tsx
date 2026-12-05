@@ -3,7 +3,7 @@
 // lightweight UTF-8 editor with mtime+SHA-256 CAS & pre-save unified diff confirmation,
 // sensitive-file warnings, create/rename/move/safe-delete, log tail, streaming download & upload.
 // Strictly human-facing Web UI only — zero AI MCP tools, kept inside the lazy chunk.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentLanguage, formatDate, t } from "../../i18n";
 import { api, ApiError, enc, errorText, getToken, isAbort } from "../../lib/api";
 import { BASE } from "../../lib/base";
@@ -30,6 +30,9 @@ import {
 } from "./fileDiff";
 import { classifyMachineFilePreview, isLikelyMediaFileName } from "./fileMedia";
 import { MachineFileMediaPreview } from "./MachineFileMediaPreview";
+import { FILE_ARCHIVE_FEATURE, isArchiveFile } from "../session/files/archive";
+
+const LazyArchiveView = lazy(() => import("../session/files/ArchiveView").then((m) => ({ default: m.ArchiveView })));
 
 export interface MachineFileRoot {
   id: string;
@@ -949,6 +952,14 @@ function FileBrowser({ machine, path, routed }: { machine?: Machine } & Director
     : null;
   const downloadPath = activeFile?.path ?? selectedEntry?.path ?? "";
   const downloadName = activeFile?.name ?? selectedEntry?.name ?? "";
+  const activeArchive = Boolean(
+    mode === "preview" &&
+    activeBinary &&
+    !activeMediaKind &&
+    downloadPath &&
+    hubHas(features, FILE_ARCHIVE_FEATURE) &&
+    isArchiveFile(downloadName, activeFile?.mime),
+  );
   const canEdit = Boolean(
     mode === "preview" &&
     preview &&
@@ -1793,6 +1804,53 @@ function FileBrowser({ machine, path, routed }: { machine?: Machine } & Director
                     formatSize={formatSize}
                     resolveDownloadURL={resolveMachineDownloadURL}
                   />
+                ) : activeArchive && activeFile && downloadPath ? (
+                  <div className="flex min-h-[24rem] max-h-[38rem] flex-col">
+                    <Suspense fallback={<div className="flex h-56 items-center justify-center"><Loading /></div>}>
+                      <LazyArchiveView
+                        key={`${machine.id}:${downloadPath}:${activeFile.revision}`}
+                        mid={machine.id}
+                        file={{
+                          path: downloadPath,
+                          name: downloadName,
+                          size: activeFile.size ?? selectedEntry.size,
+                          mime: activeFile.mime || "",
+                          truncated: false,
+                          is_dir: false,
+                          stream: true,
+                          revision: activeFile.revision,
+                        }}
+                        onDownload={() => {
+                          const a = document.createElement("a");
+                          a.href = machineFileDownloadURL(machine.id, downloadPath);
+                          a.download = downloadName;
+                          document.body.appendChild(a);
+                          a.click();
+                          a.remove();
+                        }}
+                        fallback={
+                          <div className="flex flex-col items-center justify-center gap-3 p-8 text-center" data-testid="binary-refusal">
+                            <Icon name="warning" size={22} className="text-orange" />
+                            <h4 className="text-sm font-semibold text-ink">{t("machines-files.binary_title")}</h4>
+                            <p className="max-w-md text-xs text-ink-2">
+                              {t("machines-files.binary_body", {
+                                mime: activeFile?.mime || "application/octet-stream",
+                                size: formatSize(activeFile?.size ?? selectedEntry.size),
+                              })}
+                            </p>
+                            <a
+                              href={machineFileDownloadURL(machine.id, downloadPath)}
+                              download={downloadName}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-control bg-ink px-3 text-xs font-medium text-surface transition-opacity hover:opacity-90"
+                            >
+                              <Icon name="download" size={13} />
+                              {t("machines-files.download")}
+                            </a>
+                          </div>
+                        }
+                      />
+                    </Suspense>
+                  </div>
                 ) : activeBinary ? (
                   <div className="flex flex-col items-center justify-center gap-3 p-8 text-center" data-testid="binary-refusal">
                     <Icon name="warning" size={22} className="text-orange" />

@@ -419,6 +419,8 @@ machines.read        GET /api/v1/machines/{id}/usage
 -                    GET /api/v1/machines/{mid}/doctor
 -                    GET /api/v1/machines/{mid}/file
 -                    GET /api/v1/machines/{mid}/file-transfer/settings
+-                    GET /api/v1/machines/{mid}/file/archive
+-                    GET /api/v1/machines/{mid}/file/archive/entry
 -                    GET /api/v1/machines/{mid}/file/convert
 -                    GET /api/v1/machines/{mid}/file/download
 -                    GET /api/v1/machines/{mid}/file/thumb

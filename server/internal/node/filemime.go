@@ -37,6 +37,11 @@ var previewMimes = map[string]string{
 	".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav", ".flac": "audio/flac",
 	".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".caf": "audio/x-caf",
 	".zip": "application/zip",
+	".tar": "application/x-tar", ".tgz": "application/gzip", ".gz": "application/gzip",
+	".bz2": "application/x-bzip2", ".tbz2": "application/x-bzip2", ".tbz": "application/x-bzip2",
+	".xz": "application/x-xz", ".txz": "application/x-xz",
+	".zst": "application/zstd", ".tzst": "application/zstd",
+	".7z": "application/x-7z-compressed", ".rar": "application/vnd.rar",
 }
 
 // fileMime is a file's type from its name, else from its first bytes (head; may be empty).
@@ -123,7 +128,9 @@ func streamedMime(m string) bool {
 	case strings.HasPrefix(m, "image/"), strings.HasPrefix(m, "video/"), strings.HasPrefix(m, "audio/"):
 		return true
 	}
-	for _, p := range []string{"application/pdf", "application/zip", "application/msword", "application/vnd.ms-",
+	for _, p := range []string{"application/pdf", "application/zip", "application/x-tar", "application/gzip",
+		"application/x-bzip2", "application/x-xz", "application/zstd", "application/x-7z-compressed", "application/vnd.rar",
+		"application/x-rar-compressed", "application/msword", "application/vnd.ms-",
 		"application/vnd.openxmlformats", "application/vnd.oasis", "application/vnd.apple."} {
 		if strings.HasPrefix(m, p) {
 			return true

@@ -33,7 +33,7 @@ export async function fileBytes(mid: string, f: FileContent, cwd: string | undef
     if (Math.floor(f.data.length * 3 / 4) - padding > maxBytes) throw new DocumentPreviewLimit();
     return base64Bytes(f.data).buffer;
   }
-  const res = await fetch(fileDownloadURL(mid, f.path, cwd), { signal });
+  const res = await fetch(f.download_url ?? fileDownloadURL(mid, f.path, cwd), { signal });
   if (!res.ok) {
     const error = await previewResponseBytes(res, signal, 16 << 10).then(data => JSON.parse(new TextDecoder().decode(data))?.error).catch(() => undefined);
     signal.throwIfAborted();
