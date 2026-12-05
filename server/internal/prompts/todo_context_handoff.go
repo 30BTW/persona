@@ -21,6 +21,7 @@ type TodoContextHandoff struct {
 	KnownFailure   string
 	Goal           string
 	Request        string
+	InitialPrompt  string
 	Criteria       []string
 	OutOfBounds    []string
 	Decisions      []TodoContextDecision

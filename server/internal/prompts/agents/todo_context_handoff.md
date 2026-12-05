@@ -19,7 +19,7 @@ Verify the actual workspace before editing: when this deterministic summary conf
 == Why the previous execution stopped ==
 {{ctx .KnownFailure}}
 {{- end}}
-{{- if or .Goal .Request .Criteria .OutOfBounds}}
+{{- if or .Goal .Request .InitialPrompt .Criteria .OutOfBounds}}
 
 == Task brief ==
 {{- if .Goal}}
@@ -27,6 +27,10 @@ Goal: {{ctx .Goal}}
 {{- end}}
 {{- if .Request}}
 Owner request: {{ctx .Request}}
+{{- end}}
+{{- if .InitialPrompt}}
+Initial task prompt:
+{{ctx .InitialPrompt}}
 {{- end}}
 {{- if .Criteria}}
 Effective criteria:

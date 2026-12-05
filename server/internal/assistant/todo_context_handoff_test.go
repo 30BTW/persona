@@ -154,7 +154,7 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 			if h.DiffRef == nil || h.DiffRef.Scope != proto.ReviewUncommitted || h.DiffRef.BaseShort != "1111222" || h.DiffRef.Branch != "fix/auth-race" {
 				t.Fatalf("diff_ref mismatch: %+v", h.DiffRef)
 			}
-			if !strings.Contains(h.Summary, "server/auth.go (+18/-4)") || !strings.Contains(h.Summary, ".env.local [refused]") {
+			if !strings.Contains(h.Summary, "server/auth.go (+18/-4)") || !strings.Contains(h.Summary, ".env.local [refused]") || !strings.Contains(h.Summary, "Initial task prompt:\nInvestigate and fix the refresh race.") {
 				t.Fatalf("summary missing workspace snapshot or refused marker:\n%s", h.Summary)
 			}
 			if utf8.RuneCountInString(h.Summary) > todoHandoffMaxRunes {
