@@ -448,23 +448,39 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 			return proto.Resolution{Dismiss: true}, nil
 		}
 		if ix.Kind == proto.IxPermission {
-			inboxBaseCwd := execCwd
+			inboxRawCwd := ix.Cwd
+			var inboxBases []string
 			badRawCwd := false
-			if rawCwd != "" {
-				var resolvedCwds []string
-				resolvedCwds, badRawCwd = n.resolveInboxBaseDir(rawCwd, sessionCwd)
-				if !badRawCwd && len(resolvedCwds) > 0 {
-					inboxBaseCwd = resolvedCwds[0]
+			if inboxRawCwd != "" {
+				inboxBases, badRawCwd = n.resolveInboxBaseDir(inboxRawCwd, sessionCwd)
+			}
+			if len(inboxBases) == 0 && execCwd != "" {
+				inboxBases = []string{execCwd}
+			}
+			if len(inboxBases) == 0 {
+				inboxBases = []string{""}
+			}
+			if !badRawCwd {
+				for _, base := range inboxBases {
+					if n.inboxRuntimePermissionMemoryDenied(ix.ToolName, ix.ToolInput, base, sessionCwd) {
+						return proto.Resolution{
+							Allow:   proto.Bool(false),
+							Reason:  "inbox_memory_deny",
+							Message: inboxMemoryWriteRefusal,
+						}, nil
+					}
 				}
 			}
-			if !badRawCwd && n.inboxRuntimePermissionMemoryDenied(ix.ToolName, ix.ToolInput, inboxBaseCwd, sessionCwd) {
-				return proto.Resolution{
-					Allow:   proto.Bool(false),
-					Reason:  "inbox_memory_deny",
-					Message: inboxMemoryWriteRefusal,
-				}, nil
+			secretDenied := badRawCwd || (inboxRawCwd != "" && n.inboxSecretPathDeniedWithMode(inboxRawCwd, sessionCwd, false))
+			if !secretDenied {
+				for _, base := range inboxBases {
+					if n.inboxRuntimePermissionSecretDenied(ix.ToolName, ix.ToolInput, base) {
+						secretDenied = true
+						break
+					}
+				}
 			}
-			if badRawCwd || (rawCwd != "" && n.inboxSecretPathDeniedWithMode(rawCwd, sessionCwd, false)) || n.inboxRuntimePermissionSecretDenied(ix.ToolName, ix.ToolInput, inboxBaseCwd) {
+			if secretDenied {
 				return proto.Resolution{
 					Allow:   proto.Bool(false),
 					Reason:  "inbox_secret_deny",

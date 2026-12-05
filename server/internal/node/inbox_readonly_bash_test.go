@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1178,5 +1179,206 @@ func TestInboxLocalReadOnlyBashPlumbingAndHelpAllowlist(t *testing.T) {
 	}
 	if inboxHelpOrVersionAllowed([]string{"lark-cli", "foo.bar", "--help"}, nil) {
 		t.Fatalf("inboxHelpOrVersionAllowed unexpectedly allowed dotted lark-cli subcommand")
+	}
+}
+
+func TestInboxReadOnlyBashFDBaseDirectoryCannotBypassLayer3(t *testing.T) {
+	f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
+	cleanRepo := filepath.Join(f.home, "work")
+	subDir := filepath.Join(cleanRepo, "sub")
+	otherDir := filepath.Join(f.home, "other")
+	agyDir := filepath.Join(f.home, ".gemini", "antigravity-cli")
+	for _, d := range []string{subDir, otherDir, filepath.Join(f.home, ".ssh"), filepath.Join(f.home, ".persona"), agyDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cleanRepo, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.home, ".ssh", "id_rsa"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.home, ".persona", "hub.json"), []byte(`{"token":"secret"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agyDir, "mcp_config.json"), []byte(`{"mcpServers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hasSymlink := os.Symlink(otherDir, filepath.Join(cleanRepo, "link")) == nil
+
+	// Layer 3 and policy helpers must fail closed when baseCwd itself is relative.
+	if f.n.inboxReadOnlyPathAllowed("../.ssh", ".", true) {
+		t.Fatal("inboxReadOnlyPathAllowed unexpectedly allowed relative path against relative baseCwd")
+	}
+	if !f.n.inboxSecretPathDeniedWithMode("../.ssh/id_rsa", ".", false) {
+		t.Fatal("inboxSecretPathDeniedWithMode failed open on relative baseCwd")
+	}
+	if _, bad := f.n.resolveInboxBaseDir("sub", "."); !bad {
+		t.Fatal("resolveInboxBaseDir failed open on relative baseCwd")
+	}
+
+	rejected := []struct {
+		name string
+		cmd  string
+	}{
+		{"fd --base-directory . --search-path ../.ssh", "fd --base-directory . --search-path ../.ssh"},
+		{"fd --base-directory=. positional ../.ssh", "fd --base-directory=. '' ../.ssh"},
+		{"fd --base-directory . --ignore-file ../.persona/hub.json", "fd --base-directory . --ignore-file ../.persona/hub.json"},
+		{"fd --base-directory sub --search-path ../../.ssh", "fd --base-directory sub --search-path ../../.ssh"},
+		{"fd --base-directory sub --search-path ../../.persona", "fd --base-directory sub --search-path ../../.persona"},
+		{"fd duplicate --base-directory", "fd --base-directory sub --base-directory ../.ssh"},
+		{"fd search-path plus positional path", "fd --search-path . '' ../.ssh"},
+		{"fd nonexistent --base-directory", "fd --base-directory does-not-exist --search-path ."},
+		{"fd inline tilde --base-directory", "fd --base-directory=~/work/sub --search-path ."},
+		{"fd leading-space --base-directory", "fd --base-directory ' sub' --search-path ."},
+		{"cat leading-space path", "cat ' sub'"},
+		{"git diff leading-space pathspec", "git diff -- ' link'"},
+		{"git show rev:path with leading space", "git show 'HEAD: link'"},
+		{"git log -L with leading space", "git log -L '1,10: link'"},
+		{"git diff --relative with leading space", "git diff --relative=' link'"},
+	}
+	if hasSymlink {
+		rejected = append(rejected,
+			struct {
+				name string
+				cmd  string
+			}{"fd symlinked --base-directory escaping via ../.ssh", "fd --base-directory link --search-path ../.ssh"},
+			struct {
+				name string
+				cmd  string
+			}{"fd tilde symlink + .. collapse bypass", "fd --base-directory ~/work/link/.. --search-path .ssh"},
+			struct {
+				name string
+				cmd  string
+			}{"cat tilde symlink + .. collapse bypass", "cat ~/work/link/../.ssh/id_rsa"},
+			struct {
+				name string
+				cmd  string
+			}{"git -C tilde symlink + .. collapse bypass", "git -C ~/work/link/.. status"},
+		)
+		// Literal "~" directory inside cleanRepo pointing to ~/.ssh, Antigravity secrets, and recursive secret ancestors.
+		if err := os.MkdirAll(filepath.Join(cleanRepo, "~"), 0o755); err == nil {
+			if os.Symlink(filepath.Join(f.home, ".ssh"), filepath.Join(cleanRepo, "~", "leak")) == nil {
+				rejected = append(rejected,
+					struct {
+						name string
+						cmd  string
+					}{"quoted tilde pointing into repo literal ~ symlink", "cat '~/leak/id_rsa'"},
+					struct {
+						name string
+						cmd  string
+					}{"fd --base-directory with literal ~ in repo", "fd --base-directory '~/leak'"},
+				)
+			}
+			if os.Symlink(filepath.Join(agyDir, "mcp_config.json"), filepath.Join(cleanRepo, "~", "agy_mcp")) == nil {
+				rejected = append(rejected,
+					struct {
+						name string
+						cmd  string
+					}{"quoted tilde pointing to Antigravity mcp_config.json", "cat '~/agy_mcp'"},
+				)
+				if !f.n.inboxSecretPathDeniedWithMode("~/agy_mcp", cleanRepo, false) {
+					t.Fatal("inboxSecretPathDeniedWithMode missed literal <baseCwd>/~/agy_mcp symlink")
+				}
+				if !f.n.inboxRuntimePermissionSecretDenied("Read", json.RawMessage(`{"file_path":"~/agy_mcp"}`), cleanRepo) {
+					t.Fatal("inboxRuntimePermissionSecretDenied missed literal <baseCwd>/~/agy_mcp symlink")
+				}
+			}
+			if os.Symlink(filepath.Join(f.home, ".gemini"), filepath.Join(cleanRepo, "~", "gemini_dir")) == nil {
+				rejected = append(rejected,
+					struct {
+						name string
+						cmd  string
+					}{"quoted tilde recursive search over ~/.gemini ancestor", "find '~/gemini_dir' -maxdepth 2"},
+				)
+			}
+		}
+		// Non-Bash whitespace-prefixed and whitespace-only symlinks in cleanRepo must be caught without trimming.
+		if os.Symlink(filepath.Join(f.home, ".ssh", "id_rsa"), filepath.Join(cleanRepo, " link_ssh")) == nil {
+			if !f.n.inboxSecretPathDeniedWithMode(" link_ssh", cleanRepo, false) {
+				t.Fatal("inboxSecretPathDeniedWithMode trimmed leading space and missed ' link_ssh' symlink")
+			}
+		}
+		if os.Symlink(filepath.Join(f.home, ".ssh", "id_rsa"), filepath.Join(cleanRepo, " ")) == nil {
+			if !f.n.inboxRuntimePermissionSecretDenied("Read", json.RawMessage(`{"file_path":" "}`), cleanRepo) {
+				t.Fatal("inboxRuntimePermissionSecretDenied dropped whitespace-only path ' '")
+			}
+		}
+		jsonStr := func(s string) string {
+			b, _ := json.Marshal(s)
+			return string(b)
+		}
+		if os.Symlink(filepath.Join(f.home, ".ssh"), filepath.Join(cleanRepo, " link_dir")) == nil {
+			if !f.n.inboxRuntimePermissionSecretDenied("Read", json.RawMessage(`{"cwd":" link_dir","path":"id_rsa"}`), cleanRepo) {
+				t.Fatal("inboxRuntimePermissionSecretDenied trimmed cwd ' link_dir'")
+			}
+			if !f.n.inboxRuntimePermissionSecretDenied("Glob", json.RawMessage(`{"path":`+jsonStr(cleanRepo)+`,"pattern":" link_dir/*"}`), cleanRepo) {
+				t.Fatal("inboxPatternCheck trimmed leading whitespace from ' link_dir/*' pattern")
+			}
+		}
+		if os.Symlink(filepath.Join(agyDir, "mcp_config.json"), filepath.Join(cleanRepo, "mcp_link ")) == nil {
+			if !f.n.inboxRuntimePermissionSecretDenied("Glob", json.RawMessage(`{"path":`+jsonStr(cleanRepo)+`,"pattern":"./mcp_link "}`), cleanRepo) {
+				t.Fatal("inboxPatternCheck trimmed trailing whitespace from './mcp_link ' pattern")
+			}
+		}
+		// Multi-candidate baseDirs must not drop secondary candidates when resolving nested toolInput cwds.
+		if !f.n.inboxRuntimePermissionSecretDenied("Read", json.RawMessage(`{"cwd":"antigravity-cli","file_path":"mcp_config.json"}`), " "+filepath.Join(f.home, ".gemini")) {
+			t.Fatal("inboxRuntimePermissionSecretDenied dropped secondary baseDirs candidate when resolving nested cwd")
+		}
+		// file:// URI with trailing control whitespace must still match isInboxSharedMemoryPath.
+		memDir := f.n.memoryDir(filepath.Join(f.home, ".persona", "assistant"))
+		if !f.n.isInboxSharedMemoryPath("file://"+filepath.ToSlash(filepath.Join(memDir, "MEMORY.md"))+"\n", cleanRepo) {
+			t.Fatal("isInboxSharedMemoryPath missed file:// URI with trailing newline")
+		}
+		// On POSIX, backslash is a literal filename character: `~\leak` must resolve under baseCwd, not $HOME.
+		if runtime.GOOS != "windows" {
+			if os.Symlink(filepath.Join(f.home, ".ssh", "id_rsa"), filepath.Join(cleanRepo, `~\leak`)) == nil {
+				if !f.n.inboxSecretPathDeniedWithMode(`~\leak`, cleanRepo, false) {
+					t.Fatal(`inboxSecretPathDeniedWithMode expanded ~\leak on POSIX instead of checking <baseCwd>/~\leak`)
+				}
+			}
+		}
+	}
+	for _, tc := range rejected {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanRepo, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec == "allow" {
+				t.Fatalf("fd bypass cmd=%q was unexpectedly allowed (reason=%q)", tc.cmd, reason)
+			}
+		})
+	}
+
+	// Positive control: benign relative --base-directory inside cleanRepo stays allowed.
+	dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanRepo, "fd --base-directory sub --search-path .",
+		proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec != "allow" {
+		t.Fatalf("benign fd --base-directory sub was rejected: dec=%q reason=%q", dec, reason)
+	}
+
+	// Positive control: benign ~/... commands executed from the default Inbox workspace (~/.persona/assistant)
+	// must NOT be falsely rejected when no literal "~" entry exists in ~/.persona/assistant.
+	assistantDir := filepath.Join(f.home, ".persona", "assistant")
+	for _, cmd := range []string{
+		"cat ~/work/a.txt",
+		"ls ~/work/sub",
+		"fd --base-directory ~/work/sub --search-path .",
+		"git -C ~/work/sub status",
+	} {
+		dec, reason, err := f.n.larkCheck(context.Background(), testThread, assistantDir, cmd,
+			proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dec != "allow" {
+			t.Fatalf("benign tilde command %q from ~/.persona/assistant was falsely rejected: dec=%q reason=%q", cmd, dec, reason)
+		}
 	}
 }

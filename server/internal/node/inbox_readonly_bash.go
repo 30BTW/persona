@@ -2122,6 +2122,7 @@ func (n *Node) inboxCheckRG(args []string, baseCwd string, pipedIn bool) bool {
 
 func (n *Node) inboxCheckFD(args []string, baseCwd string) bool {
 	effBase := baseCwd
+	seenBaseDir := false
 	var flagFiles, searchPaths, pos []string
 	afterEnd := false
 	for i := 0; i < len(args); i++ {
@@ -2157,6 +2158,9 @@ func (n *Node) inboxCheckFD(args []string, baseCwd string) bool {
 					}
 					i++
 					val = args[i]
+				} else if strings.HasPrefix(val, "~") {
+					// Bash does not tilde-expand after "="; reject ambiguous inline tilde paths fail-closed.
+					return false
 				}
 				flagFiles = append(flagFiles, val)
 			case "--search-path":
@@ -2166,20 +2170,42 @@ func (n *Node) inboxCheckFD(args []string, baseCwd string) bool {
 					}
 					i++
 					val = args[i]
+				} else if strings.HasPrefix(val, "~") {
+					return false
 				}
 				searchPaths = append(searchPaths, val)
 			case "--base-directory":
+				if seenBaseDir {
+					return false
+				}
+				seenBaseDir = true
 				if !inline {
 					if i+1 >= len(args) {
 						return false
 					}
 					i++
 					val = args[i]
-				}
-				if !n.inboxReadOnlyPathAllowed(val, effBase, true) {
+				} else if strings.HasPrefix(val, "~") {
 					return false
 				}
-				effBase = val
+				if strings.HasPrefix(val, "~") && inboxLiteralTildePresent(baseCwd) {
+					return false
+				}
+				if !n.inboxReadOnlyPathAllowed(val, baseCwd, true) {
+					return false
+				}
+				joined := inboxJoinBase(baseCwd, val, n.home)
+				if !filepath.IsAbs(joined) {
+					return false
+				}
+				resolved, err := n.realPath(joined)
+				if err != nil || resolved == "" || !filepath.IsAbs(resolved) {
+					return false
+				}
+				if st, serr := os.Stat(resolved); serr != nil || !st.IsDir() {
+					return false
+				}
+				effBase = resolved
 			default:
 				return false
 			}
@@ -2210,8 +2236,14 @@ func (n *Node) inboxCheckFD(args []string, baseCwd string) bool {
 		if !n.inboxReadOnlyPathAllowed(f, effBase, false) {
 			return false
 		}
+		if effBase != baseCwd && !n.inboxReadOnlyPathAllowed(f, baseCwd, false) {
+			return false
+		}
 	}
 	if len(searchPaths) > 0 {
+		if len(pos) > 1 {
+			return false
+		}
 		for _, p := range searchPaths {
 			if !n.inboxReadOnlyPathAllowed(p, effBase, true) {
 				return false
@@ -2310,12 +2342,18 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 			}
 			i++
 			dir := args[i]
+			if strings.HasPrefix(dir, "~") && inboxLiteralTildePresent(gitCwd) {
+				return false
+			}
 			if inboxHasCredentialSegment(dir) || !n.inboxReadOnlyPathAllowed(dir, gitCwd, true) {
 				return false
 			}
 			gitCwd = inboxJoinBase(gitCwd, dir, n.home)
 		case strings.HasPrefix(arg, "-C") && len(arg) > 2:
 			dir := arg[2:]
+			if strings.HasPrefix(dir, "~") {
+				return false
+			}
 			if inboxHasCredentialSegment(dir) || !n.inboxReadOnlyPathAllowed(dir, gitCwd, true) {
 				return false
 			}
@@ -2371,7 +2409,10 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 }
 
 func inboxJoinBase(baseCwd, dir, home string) string {
-	expanded := proto.ExpandHome(strings.TrimSpace(dir), home)
+	if dir != strings.TrimSpace(dir) {
+		return ""
+	}
+	expanded := inboxExpandHomeUncleaned(dir, home)
 	if filepath.IsAbs(expanded) || baseCwd == "" {
 		return expanded
 	}
@@ -2421,31 +2462,29 @@ func inboxStripGitRevSuffix(tok string) string {
 // path portion of rev:path / -L range:file). Magic pathspecs, wildcards, traversals, and any credential or
 // sensitive path fail closed.
 func (n *Node) inboxGitPathspecAllowed(arg, gitCwd string, recursive bool) bool {
-	trimmed := strings.TrimSpace(arg)
-	if trimmed == "" || strings.ContainsRune(trimmed, 0) || truncatedCommandNoteRe.MatchString(trimmed) {
+	if arg == "" || arg != strings.TrimSpace(arg) || strings.ContainsRune(arg, 0) || truncatedCommandNoteRe.MatchString(arg) {
 		return false
 	}
-	if strings.HasPrefix(trimmed, ":") {
+	if strings.HasPrefix(arg, ":") {
 		return false
 	}
-	if strings.ContainsAny(trimmed, "*?[]\\") || inboxHasPathTraversalSegment(trimmed) {
+	if strings.ContainsAny(arg, "*?[]\\") || inboxHasPathTraversalSegment(arg) {
 		return false
 	}
-	if inboxHasCredentialSegment(trimmed) {
+	if inboxHasCredentialSegment(arg) {
 		return false
 	}
-	return n.inboxReadOnlyPathAllowed(trimmed, gitCwd, recursive)
+	return n.inboxReadOnlyPathAllowed(arg, gitCwd, recursive)
 }
 
 func (n *Node) inboxGitSingleTokenAllowed(tok, gitCwd string, recursive bool) bool {
-	trimmed := strings.TrimSpace(tok)
-	if trimmed == "" || strings.ContainsRune(trimmed, 0) || truncatedCommandNoteRe.MatchString(trimmed) {
+	if tok == "" || tok != strings.TrimSpace(tok) || strings.ContainsRune(tok, 0) || truncatedCommandNoteRe.MatchString(tok) {
 		return false
 	}
-	if strings.HasPrefix(trimmed, ":") || strings.ContainsAny(trimmed, "*?[]\\") || inboxHasPathTraversalSegment(trimmed) {
+	if strings.HasPrefix(tok, ":") || strings.ContainsAny(tok, "*?[]\\") || inboxHasPathTraversalSegment(tok) {
 		return false
 	}
-	checkTok := trimmed
+	checkTok := tok
 	if strings.HasPrefix(checkTok, "^") {
 		if len(checkTok) == 1 {
 			return false
@@ -2479,39 +2518,38 @@ func (n *Node) inboxGitSingleTokenAllowed(tok, gitCwd string, recursive bool) bo
 // through Layer 3 so credential-named files (including dotless names like id_rsa), rev:path forms, and
 // magic pathspecs cannot bypass the credential guard.
 func (n *Node) inboxGitOperandAllowed(arg, gitCwd string, recursive bool) bool {
-	trimmed := strings.TrimSpace(arg)
-	if trimmed == "" || strings.ContainsRune(trimmed, 0) || truncatedCommandNoteRe.MatchString(trimmed) {
+	if arg == "" || arg != strings.TrimSpace(arg) || strings.ContainsRune(arg, 0) || truncatedCommandNoteRe.MatchString(arg) {
 		return false
 	}
-	if strings.ContainsAny(trimmed, "*?[]\\") {
+	if strings.ContainsAny(arg, "*?[]\\") {
 		return false
 	}
-	if strings.Contains(trimmed, ":") {
-		if strings.Contains(trimmed, "..") {
+	if strings.Contains(arg, ":") {
+		if strings.Contains(arg, "..") {
 			return false
 		}
-		if strings.HasPrefix(trimmed, ":(") || strings.HasPrefix(trimmed, ":!") ||
-			strings.HasPrefix(trimmed, ":^") || strings.HasPrefix(trimmed, ":/") {
+		if strings.HasPrefix(arg, ":(") || strings.HasPrefix(arg, ":!") ||
+			strings.HasPrefix(arg, ":^") || strings.HasPrefix(arg, ":/") {
 			return false
 		}
-		if larkMentionsConfigPath(trimmed) || inboxHasCredentialSegment(trimmed) {
+		if larkMentionsConfigPath(arg) || inboxHasCredentialSegment(arg) {
 			return false
 		}
-		if !n.inboxReadOnlyPathAllowed(trimmed, gitCwd, recursive) {
+		if !n.inboxReadOnlyPathAllowed(arg, gitCwd, recursive) {
 			return false
 		}
-		if strings.HasPrefix(trimmed, ":") {
+		if strings.HasPrefix(arg, ":") {
 			// Only allow explicit stage-index syntax :0:<path>..:3:<path>; reject shorthand :<path> and magic forms.
-			if len(trimmed) < 4 || trimmed[1] < '0' || trimmed[1] > '3' || trimmed[2] != ':' {
+			if len(arg) < 4 || arg[1] < '0' || arg[1] > '3' || arg[2] != ':' {
 				return false
 			}
-			pathPart := trimmed[3:]
+			pathPart := arg[3:]
 			if pathPart == "" || strings.Contains(pathPart, ":") || strings.HasPrefix(pathPart, "/") || strings.HasPrefix(pathPart, "~") {
 				return false
 			}
 			return n.inboxGitPathspecAllowed(pathPart, gitCwd, recursive)
 		}
-		revPart, pathPart, _ := strings.Cut(trimmed, ":")
+		revPart, pathPart, _ := strings.Cut(arg, ":")
 		if revPart == "" || pathPart == "" || strings.Contains(pathPart, ":") {
 			return false
 		}
@@ -2523,15 +2561,15 @@ func (n *Node) inboxGitOperandAllowed(arg, gitCwd string, recursive bool) bool {
 		}
 		return n.inboxGitPathspecAllowed(pathPart, gitCwd, recursive)
 	}
-	if strings.Contains(trimmed, "..") {
-		if inboxHasPathTraversalSegment(trimmed) {
+	if strings.Contains(arg, "..") {
+		if inboxHasPathTraversalSegment(arg) {
 			return false
 		}
 		sep := ".."
-		if strings.Contains(trimmed, "...") {
+		if strings.Contains(arg, "...") {
 			sep = "..."
 		}
-		left, right, _ := strings.Cut(trimmed, sep)
+		left, right, _ := strings.Cut(arg, sep)
 		if (left == "" && right == "") || strings.Contains(left, "..") || strings.Contains(right, "..") {
 			return false
 		}
@@ -2548,7 +2586,7 @@ func (n *Node) inboxGitOperandAllowed(arg, gitCwd string, recursive bool) bool {
 		}
 		return true
 	}
-	return n.inboxGitSingleTokenAllowed(trimmed, gitCwd, recursive)
+	return n.inboxGitSingleTokenAllowed(arg, gitCwd, recursive)
 }
 
 func (n *Node) inboxCheckGitStatus(args []string, gitCwd string) bool {
@@ -3391,61 +3429,78 @@ func (n *Node) inboxCheckGo(args []string, baseCwd string) bool {
 // clean and blocks sensitive ancestors in recursive mode), readGuarded, searchCovers (when recursive), and
 // isInboxExtraForbiddenReadPath.
 func (n *Node) inboxReadOnlyPathAllowed(arg, baseCwd string, recursive bool) bool {
-	trimmed := strings.TrimSpace(arg)
-	if trimmed == "" || strings.ContainsRune(trimmed, 0) || truncatedCommandNoteRe.MatchString(trimmed) {
+	if arg == "" || arg != strings.TrimSpace(arg) || strings.ContainsRune(arg, 0) || truncatedCommandNoteRe.MatchString(arg) {
 		return false
 	}
 	// Reject @response-file operands (e.g. GNU binutils strings @list) and file: URIs fail-closed.
-	if strings.HasPrefix(trimmed, "@") || strings.HasPrefix(strings.ToLower(trimmed), "file:") {
+	if strings.HasPrefix(arg, "@") || strings.HasPrefix(strings.ToLower(arg), "file:") {
 		return false
 	}
 	// Reject ~otheruser syntax; allow "~" and "~/..." only when home is known.
-	if strings.HasPrefix(trimmed, "~") && trimmed != "~" && !strings.HasPrefix(trimmed, "~/") {
+	if strings.HasPrefix(arg, "~") && arg != "~" && !strings.HasPrefix(arg, "~/") {
 		return false
 	}
-	if strings.HasPrefix(trimmed, "~") && n.home == "" {
+	if strings.HasPrefix(arg, "~") && n.home == "" {
 		return false
 	}
-	if larkMentionsConfigPath(trimmed) {
+	if larkMentionsConfigPath(arg) {
 		return false
 	}
-	if n.inboxSecretPathDeniedWithMode(trimmed, baseCwd, recursive) {
+	if n.inboxSecretPathDeniedWithMode(arg, baseCwd, recursive) {
 		return false
 	}
 
-	p := proto.ExpandHome(trimmed, n.home)
-	uncleaned := p
-	if !filepath.IsAbs(uncleaned) {
-		if strings.TrimSpace(baseCwd) == "" {
+	// Build candidate uncleaned paths: if arg starts with "~", validate the uncleaned $HOME expansion and,
+	// whenever baseCwd contains a literal "~" entry (or cannot be safely checked), also validate the literal
+	// relative path under baseCwd (because Bash does not tilde-expand quoted '~/...' or --flag=~/...).
+	var uncleanedList []string
+	expanded := inboxExpandHomeUncleaned(arg, n.home)
+	if filepath.IsAbs(expanded) {
+		uncleanedList = append(uncleanedList, expanded)
+		if strings.HasPrefix(arg, "~") {
+			if strings.TrimSpace(baseCwd) == "" || !filepath.IsAbs(baseCwd) {
+				return false
+			}
+			if inboxLiteralTildePresent(baseCwd) {
+				uncleanedList = append(uncleanedList, inboxJoinUncleaned(baseCwd, arg))
+			}
+		}
+	} else {
+		if strings.TrimSpace(baseCwd) == "" || !filepath.IsAbs(baseCwd) {
 			return false
 		}
-		uncleaned = inboxJoinUncleaned(baseCwd, uncleaned)
-	}
-	clean := filepath.Clean(uncleaned)
-	candidates := inboxOriginalAndResolved(clean)
-	for _, probe := range []string{uncleaned, clean} {
-		real, err := n.realPath(probe)
-		if err != nil && (errors.Is(err, errOffLimits) || errors.Is(err, errTooManyLinks)) {
-			return false
-		}
-		if real != "" && !slices.Contains(candidates, real) {
-			candidates = append(candidates, real)
-		}
+		uncleanedList = append(uncleanedList, inboxJoinUncleaned(baseCwd, expanded))
 	}
 
 	stateDirs := []string{n.dir, identity.DataDir(n.home)}
-	for _, cand := range candidates {
-		if larkMentionsConfigPath(cand) {
+	for _, uncleaned := range uncleanedList {
+		clean := filepath.Clean(uncleaned)
+		if !filepath.IsAbs(uncleaned) || !filepath.IsAbs(clean) {
 			return false
 		}
-		if readGuarded(cand, "", n.home, stateDirs) {
-			return false
+		candidates := inboxOriginalAndResolved(clean)
+		for _, probe := range []string{uncleaned, clean} {
+			real, err := n.realPath(probe)
+			if err != nil && (errors.Is(err, errOffLimits) || errors.Is(err, errTooManyLinks)) {
+				return false
+			}
+			if real != "" && !slices.Contains(candidates, real) {
+				candidates = append(candidates, real)
+			}
 		}
-		if recursive && searchCovers(cand, n.home, stateDirs) {
-			return false
-		}
-		if isInboxExtraForbiddenReadPath(cand, n.home, recursive) {
-			return false
+		for _, cand := range candidates {
+			if larkMentionsConfigPath(cand) {
+				return false
+			}
+			if readGuarded(cand, "", n.home, stateDirs) {
+				return false
+			}
+			if recursive && searchCovers(cand, n.home, stateDirs) {
+				return false
+			}
+			if isInboxExtraForbiddenReadPath(cand, n.home, recursive) {
+				return false
+			}
 		}
 	}
 	return true
@@ -3458,37 +3513,50 @@ func (n *Node) inboxReadOnlyContentSearchPathAllowed(arg, baseCwd string, recurs
 	if !n.inboxReadOnlyPathAllowed(arg, baseCwd, recursive) {
 		return false
 	}
-	trimmed := strings.TrimSpace(arg)
-	p := proto.ExpandHome(trimmed, n.home)
-	uncleaned := p
-	if !filepath.IsAbs(uncleaned) {
-		if strings.TrimSpace(baseCwd) == "" {
+	var uncleanedList []string
+	expanded := inboxExpandHomeUncleaned(arg, n.home)
+	if filepath.IsAbs(expanded) {
+		uncleanedList = append(uncleanedList, expanded)
+		if strings.HasPrefix(arg, "~") && inboxLiteralTildePresent(baseCwd) {
+			uncleanedList = append(uncleanedList, inboxJoinUncleaned(baseCwd, arg))
+		}
+	} else {
+		if strings.TrimSpace(baseCwd) == "" || !filepath.IsAbs(baseCwd) {
 			return false
 		}
-		uncleaned = inboxJoinUncleaned(baseCwd, uncleaned)
-	}
-	clean := filepath.Clean(uncleaned)
-	target := clean
-	for _, probe := range []string{uncleaned, clean} {
-		real, err := n.realPath(probe)
-		if err != nil && (errors.Is(err, errOffLimits) || errors.Is(err, errTooManyLinks)) {
-			return false
-		}
-		if real != "" {
-			target = real
-			break
-		}
-	}
-	fi, err := os.Stat(target)
-	if err != nil {
-		// Fail closed on unreadable/missing targets or broken symlinks.
-		return false
-	}
-	if !fi.IsDir() {
-		return true
+		uncleanedList = append(uncleanedList, inboxJoinUncleaned(baseCwd, expanded))
 	}
 	stateDirs := []string{n.dir, identity.DataDir(n.home)}
-	return !n.inboxContentTreeDenied(target, stateDirs)
+	for i, uncleaned := range uncleanedList {
+		clean := filepath.Clean(uncleaned)
+		if !filepath.IsAbs(uncleaned) || !filepath.IsAbs(clean) {
+			return false
+		}
+		target := clean
+		for _, probe := range []string{uncleaned, clean} {
+			real, err := n.realPath(probe)
+			if err != nil && (errors.Is(err, errOffLimits) || errors.Is(err, errTooManyLinks)) {
+				return false
+			}
+			if real != "" {
+				target = real
+				break
+			}
+		}
+		fi, err := os.Stat(target)
+		if err != nil {
+			// For a secondary literal "<baseCwd>/~/..." probe when arg started with "~", ENOENT is normal
+			// (no literal "~" directory exists in baseCwd); otherwise fail closed.
+			if i > 0 && errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return false
+		}
+		if fi.IsDir() && n.inboxContentTreeDenied(target, stateDirs) {
+			return false
+		}
+	}
+	return true
 }
 
 // inboxContentTreeDenied returns true when a directory tree that a content-search utility would read contains any

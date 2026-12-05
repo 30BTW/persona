@@ -897,6 +897,19 @@ func TestAgyInboxSecretPathAdversarialBypasses(t *testing.T) {
 	} {
 		mustDeny("expanded secret "+filepath.Base(p), "Read", mustJSON(map[string]any{"file_path": p}), cwd)
 	}
+	// 7. Multi-candidate ix.Cwd (literal "~" symlink and leading-whitespace symlink in sessionCwd) must not truncate.
+	n.state.put(sid, sessionState{
+		Launcher: agyAgent, Cwd: wsDir, AppMode: proto.ModeBypass,
+		Origin: originInbox, OriginKnown: true, RuntimeAssistant: true,
+	})
+	if err := os.MkdirAll(filepath.Join(wsDir, "~"), 0o755); err == nil {
+		if os.Symlink(agyDir, filepath.Join(wsDir, "~", "agy_dir")) == nil {
+			mustDeny("ix.Cwd literal tilde agy_dir", "Read", mustJSON(map[string]any{"file_path": "mcp_config.json"}), "~/agy_dir")
+		}
+	}
+	if os.Symlink(agyDir, filepath.Join(wsDir, " link_agy")) == nil {
+		mustDeny("ix.Cwd leading-space symlink", "Read", mustJSON(map[string]any{"file_path": "mcp_config.json"}), " link_agy")
+	}
 }
 
 func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
