@@ -1129,8 +1129,12 @@ struct ChatView: View {
     /// A later turn must not make a frozen historical question look like a live one.
     private var shownRoundActive: Bool { frozen.map { $0.live != nil } ?? status.isActive }
 
-    /// Completed Agent exchanges show the Changed Files card (never Assistant conversations or subagent views).
-    private var showsTurnChanges: Bool { style == .dev && session?.assistant == false && viewing == nil }
+    /// Completed Agent exchanges show the Changed Files card (never Assistant conversations or subagent views), only while
+    /// Settings › Agent › "Changed files after each reply" is on: the hub's switch, off by default and on a hub without it
+    /// (#23287). Off, the card is neither built nor counted.
+    private var showsTurnChanges: Bool {
+        style == .dev && session?.assistant == false && viewing == nil && model.link(key.group)?.agentsDisplay.turnChangesOn == true
+    }
 
     /// Whether the Changed Files card can open branch review for this session.
     private var canReviewTurnChanges: Bool {

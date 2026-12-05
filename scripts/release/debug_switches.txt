@@ -24,6 +24,7 @@ newAssistant
 openAbout
 openAdvancedSettings
 openAgent
+openAgentSettings
 openAgentsFresh
 openAlarms
 openAllWork

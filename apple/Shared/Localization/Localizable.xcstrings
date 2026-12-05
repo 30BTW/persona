@@ -71,6 +71,54 @@
         }
       }
     },
+    "After each finished Agent reply, a card lists the files it changed, with Review. Syncs across your devices.": {
+      "comment": "Settings › Agent: footer of the Changed files switch",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After each finished Agent reply, a card lists the files it changed, with Review. Syncs across your devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントの返信が終わるたびに、変更したファイルを「レビュー」ボタン付きのカードで表示します。この設定はデバイス間で同期されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 每轮回答结束后，在末尾用卡片列出它改了哪些文件，并带「评审」按钮。此设置会在你的设备间同步。"
+          }
+        }
+      }
+    },
+    "Changed files after each reply": {
+      "comment": "Settings › Agent switch: whether each finished Agent reply ends with the Changed files card",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changed files after each reply"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信ごとに変更ファイルを表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每次回答后显示改动文件"
+          }
+        }
+      }
+    },
     "Disk almost full · %@ free": {
       "extractionState": "manual",
       "localizations": {
@@ -391,6 +439,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "在这台电脑上重启 Persona。"
+          }
+        }
+      }
+    },
+    "Saving Changed files setting…": {
+      "comment": "Settings › Agent: shown while the Changed files switch is being saved on the hub",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving Changed files setting…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変更ファイルの設定を保存中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在保存改动文件设置…"
           }
         }
       }
@@ -1758,6 +1830,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "进程太多"
+          }
+        }
+      }
+    },
+    "Update the hub to turn this on. Until then, the card stays off.": {
+      "comment": "Settings › Agent: footer of the Changed files switch on a hub that does not have it yet",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the hub to turn this on. Until then, the card stays off."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブを更新するとオンにできます。それまではカードを表示しません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新 hub 后才能打开。在此之前不显示这张卡片。"
           }
         }
       }
@@ -245712,19 +245808,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent Claude Code Codex Antigravity agy session triage runtime herdr tab name"
+            "value": "Agent Claude Code Codex Antigravity agy session triage runtime herdr tab name changed files"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent Claude Code Codex Antigravity agy 会话 分诊 运行时 herdr 标签名 会话名"
+            "value": "Agent Claude Code Codex Antigravity agy 会话 分诊 运行时 herdr 标签名 会话名 改动文件"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent Claude Code Codex Antigravity agy セッション トリアージ ランタイム herdr タブ名"
+            "value": "Agent Claude Code Codex Antigravity agy セッション トリアージ ランタイム herdr タブ名 変更ファイル"
           }
         }
       }

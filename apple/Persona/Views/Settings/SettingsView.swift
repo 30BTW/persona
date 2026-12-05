@@ -338,6 +338,7 @@ struct SettingsView: View {
             #endif
         }
         else if d.bool(forKey: "openTriageSettings") { p.append(SettingsPage.triage) }
+        else if d.bool(forKey: "openAgentSettings") { p.append(SettingsPage.agents) } // Settings › Agent (#23287)
         else if let a = d.string(forKey: "openAbout") { // About (YES), or its Export Diagnostics (export, #9460)
             p.append(SettingsPage.about)
             if a == "export" { p.append(SettingsPage.devExport) }

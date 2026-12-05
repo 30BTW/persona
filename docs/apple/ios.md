@@ -93,6 +93,20 @@ Working sessions also use last activity, not work-start time; seen, idle and not
 The existing `AgentsFeed` and scroll protection remain; structure updates only when activity timestamps change relative session order, with reordering paused while browsing to preserve reading position.
 Mac's previous / next Agent follows pinned order then recent activity in this mode; other modes retain their order.
 
+## Changed files after each reply (#23287)
+
+Who it serves: Agents users who find the Changed files card noisy, and those who want it everywhere. Settings › Agent ›
+**Changed files after each reply** is the hub's switch (`GET`/`PUT /api/v1/agents/turn-changes/settings`,
+docs/protocol/protocol.md "Changed files after each reply"), the same one the web shows, so every device follows it. Default: off.
+
+- **The chat**: `ChatView.showsTurnChanges` holds the card to the session's hub switch (`AgentsDisplayStore.turnChangesOn`);
+  off, `ChatLines` builds no `.turnChanges` line, so the card is neither drawn nor counted.
+- **Store**: `AgentsDisplayStore` reads it with the display settings (every hub hello, pull-to-refresh, coming back to the
+  app), caches the acknowledged value per hub, and saves only what the hub acknowledges; a failure keeps the last value and
+  offers Retry.
+- **Older hubs** answer 404: the card stays off, and the switch shows off and disabled with "Update the hub to turn this on";
+  nothing is shown as saved. Demo Mode hides the switch, and the card stays off there.
+
 ## Use the herdr tab name as the session name (#13899)
 
 Who it serves: people who name terminal tabs in herdr and want Agents on iOS to match the names they see on Web (`use_herdr_tab_name` in `GET`/`PUT /api/v1/agents/display-settings`). Default: off; older hubs that omit `use_herdr_tab_name` or return 404 keep the setting off and hide the switch.
