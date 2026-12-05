@@ -940,10 +940,9 @@ function agentViewItems(page: MenuPage, setPage: (p: MenuPage) => void, p: Agent
       label: t("sidebar.new_group"),
       icon: "plus",
       divider: true,
-      onSelect: () => {
-        const name = prompt(t("sidebar.group_name"))?.trim();
-        if (name) updateAgentPrefs((x) => addSection(x, name));
-      },
+      onSelect: () => {},
+      // the row turns into the name's input (Enter adds the group, Esc leaves it), not the browser's prompt()
+      rename: { value: "", placeholder: t("sidebar.group_name"), commit: (name) => updateAgentPrefs((x) => addSection(x, name)) },
     },
     { key: "reset", label: t("sidebar.reset_view"), divider: true, disabled: isDefaultView(p), onSelect: () => updateAgentPrefs(resetView) },
     { key: "all", label: t("sidebar.view_all"), onSelect: () => navigate({ name: "agents" }) },
