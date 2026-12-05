@@ -94,6 +94,35 @@ func (d *DB) UpdateTodoLifecycle(ctx context.Context, id string, claimedReviewAt
 	return tag.RowsAffected() == 1, nil
 }
 
+// TodoLifecycleColumns is the lightweight projection the overview digest uses (B4): only the lifecycle
+// observation columns of open rows, so the read does not pull full history or image metadata.
+type TodoLifecycleColumns struct {
+	ID             string
+	LifecycleState string
+	ExpiresAt      *time.Time
+	ReviewAt       *time.Time
+}
+
+// ListOpenTodoLifecycle returns the lifecycle columns of every not-done todo, ordered by id for deterministic
+// wiring. Closed rows are excluded because the digest's cluster age/lifecycle distributions count open items.
+func (d *DB) ListOpenTodoLifecycle(ctx context.Context) ([]TodoLifecycleColumns, error) {
+	rows, err := d.pool.Query(ctx, `SELECT id, COALESCE(lifecycle_state, ''), expires_at, review_at
+		FROM todos WHERE done_at IS NULL ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TodoLifecycleColumns
+	for rows.Next() {
+		var r TodoLifecycleColumns
+		if err := rows.Scan(&r.ID, &r.LifecycleState, &r.ExpiresAt, &r.ReviewAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // ListAgedLifecycleAskTodos returns question-to-do rows already marked for a stale-decision briefing. It is a read
 // projection for the existing briefing, not a push and not a close operation.
 func (d *DB) ListAgedLifecycleAskTodos(ctx context.Context) ([]TodoRow, error) {

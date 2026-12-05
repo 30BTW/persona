@@ -695,6 +695,7 @@ func New(o Options) *Service {
 	s.healthRoutes() // the Health module (health_layer.go)
 	s.scheduleRoutes()
 	s.scheduleGrantRoutes()
+	s.overviewDigestRoutes() // PR-D2: server-owned overview digest (overviewdigest component)
 	s.placeRoutes()
 	reg := s.newRegistry() // the typed seam the modules register through (seam_ports.go)
 	defer reg.Seal()       // New returns it sealed: registering later is a defect

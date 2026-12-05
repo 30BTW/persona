@@ -27,11 +27,11 @@ type todoCategoryJob struct {
 // Queue at most one pending input per to-do, with a single worker per manager. Bursts beyond the queue's capacity
 // leave items uncategorized until their next meaningful edit. Automatic matching never waits for a model.
 func (s *Service) queueTodoCategoryLocked(ctx context.Context, id string, cfg *todoCategorySettings, signals todoCategorySignals, replacedAssignment bool) error {
-	if !cfg.wire.UseAI || !cfg.wire.Enabled {
+	if !cfg.Catalog().UseAI || !cfg.Catalog().Enabled {
 		return nil
 	}
 	active := false
-	for _, category := range cfg.wire.Categories {
+	for _, category := range cfg.Catalog().Categories {
 		if !category.Paused {
 			active = true
 			break
@@ -42,7 +42,7 @@ func (s *Service) queueTodoCategoryLocked(ctx context.Context, id string, cfg *t
 	}
 	b := &s.categories
 	index := slices.IndexFunc(b.pending, func(pending todoCategoryJob) bool { return pending.id == id })
-	if index < 0 && !replacedAssignment && b.running != nil && b.running.id == id && b.running.cfg == cfg && b.running.signals.equal(signals) {
+	if index < 0 && !replacedAssignment && b.running != nil && b.running.id == id && b.running.cfg == cfg && b.running.signals.Equal(signals) {
 		return nil
 	}
 	if index < 0 && len(b.pending) >= todoCategoryQueueLimit {
@@ -101,7 +101,7 @@ func (s *Service) runTodoCategoryJob(ctx context.Context, job todoCategoryJob) {
 		classify = s.askTodoCategoryModel
 	}
 	id := classify(ctx, job)
-	category, ok := job.cfg.category(id)
+	category, ok := job.cfg.Category(id)
 	if !ok || category.Paused || ctx.Err() != nil {
 		return
 	}
@@ -111,7 +111,7 @@ func (s *Service) runTodoCategoryJob(ctx context.Context, job todoCategoryJob) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, todoCategoryStoreWait)
 		defer cancel()
-		changed, err := st.FinishTodoCategoryAI(ctx, job.id, job.attempt, id, job.cfg.wire.Revision)
+		changed, err := st.FinishTodoCategoryAI(ctx, job.id, job.attempt, id, job.cfg.Catalog().Revision)
 		if err != nil {
 			s.logf("todo categories: cannot save classification: %v", err)
 		} else if changed {
@@ -157,7 +157,7 @@ func (s *Service) todoCategoryJobMatches(ctx context.Context, job todoCategoryJo
 		return false
 	}
 	signals, err := s.todoCategorySignals(ctx, todo)
-	return err == nil && job.signals.equal(signals)
+	return err == nil && job.signals.Equal(signals)
 }
 
 func (s *Service) askTodoCategoryModel(ctx context.Context, job todoCategoryJob) assistantwire.TodoCategoryID {
@@ -171,8 +171,8 @@ func (s *Service) askTodoCategoryModel(ctx context.Context, job todoCategoryJob)
 	input := struct {
 		Title      string          `json:"title"`
 		Categories []modelCategory `json:"categories"`
-	}{Title: clipRunesTo(job.signals.title, 240)}
-	for _, category := range job.cfg.wire.Categories {
+	}{Title: clipRunesTo(job.signals.Title(), 240)}
+	for _, category := range job.cfg.Catalog().Categories {
 		if !category.Paused {
 			input.Categories = append(input.Categories, modelCategory{ID: category.ID, Name: category.Name, Hint: category.Hint})
 		}

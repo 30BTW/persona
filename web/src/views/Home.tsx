@@ -31,6 +31,7 @@ import { OverviewBody, type OverviewSections } from "./OverviewBody";
 import { Rule } from "./overview/MorningParts";
 import { FollowUps, Today, Yesterday } from "./overview/MorningStory";
 import { Computers, Knowledge, PersonaRunning, Tokens } from "./overview/MorningSystem";
+import { OverviewDigest } from "./overview/digest/OverviewDigest";
 
 const OverviewNeedsYouDecisions = lazyPage(() => import("./OverviewNeedsYouDecisions").then((m) => m.default));
 
@@ -142,6 +143,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               <OverviewBody editing={arranging} onDone={() => setArranging(false)} sections={sections} />
             </div>
           </div>
+          <OverviewDigest />
         </div>
       </div>
     </div>

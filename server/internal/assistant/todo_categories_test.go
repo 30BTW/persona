@@ -45,14 +45,14 @@ func TestTodoCategoryRulePrecedence(t *testing.T) {
 		want assistantwire.TodoCategoryID
 		in   todoCategorySignals
 	}{
-		{"repo", todoCategorySignals{title: "Review 123", project: "roadmap", source: "github", fromInbox: true, repositories: []string{"https://github.com/example/docs"}}},
-		{"project", todoCategorySignals{title: "Review 123", project: "ROADMAP", source: "github", fromInbox: true}},
-		{"inbox", todoCategorySignals{title: "Review 123", source: "github", fromInbox: true}},
-		{"title", todoCategorySignals{title: "REVIEW 123", source: "chat"}},
-		{"second", todoCategorySignals{title: "Review the roadmap", source: "manual"}},
-		{"", todoCategorySignals{title: "Book an appointment", source: "manual"}},
+		{"repo", newTodoCategorySignals("Review 123", "roadmap", "github", []string{"https://github.com/example/docs"}, true)},
+		{"project", newTodoCategorySignals("Review 123", "ROADMAP", "github", nil, true)},
+		{"inbox", newTodoCategorySignals("Review 123", "", "github", nil, true)},
+		{"title", newTodoCategorySignals("REVIEW 123", "", "chat", nil, false)},
+		{"second", newTodoCategorySignals("Review the roadmap", "", "manual", nil, false)},
+		{"", newTodoCategorySignals("Book an appointment", "", "manual", nil, false)},
 	} {
-		if got := settings.ruleMatch(tc.in); got != tc.want {
+		if got := settings.RuleMatch(tc.in); got != tc.want {
 			t.Errorf("ruleMatch(%+v) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
@@ -118,7 +118,7 @@ func TestTodoCategoryPausedAssignmentsSurviveEdits(t *testing.T) {
 		var modelCalls atomic.Int32
 		e.s.categories.classify = func(_ context.Context, job todoCategoryJob) assistantwire.TodoCategoryID {
 			modelCalls.Add(1)
-			return job.cfg.wire.Categories[0].ID
+			return job.cfg.Catalog().Categories[0].ID
 		}
 		cfg := saveCategoryFixture(t, e, assistantwire.TodoCategorySettings{
 			Enabled: true, UseAI: true, Categories: []assistantwire.TodoCategory{
@@ -278,7 +278,7 @@ func TestTodoCategoryAsyncRechecksManualAndInputs(t *testing.T) {
 				close(called)
 				select {
 				case <-release:
-					return job.cfg.wire.Categories[0].ID
+					return job.cfg.Catalog().Categories[0].ID
 				case <-ctx.Done():
 					return ""
 				}
@@ -350,7 +350,7 @@ func TestTodoCategoryModelUsesConfiguredTriageOrKB(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got := s.askTodoCategoryModel(t.Context(), todoCategoryJob{cfg: &cfg,
-				signals: todoCategorySignals{title: "Read the guide", repositories: []string{"https://github.com/example/other"}}}); got != "cat_read" {
+				signals: newTodoCategorySignals("Read the guide", "", "", []string{"https://github.com/example/other"}, false)}); got != "cat_read" {
 				t.Fatalf("category model returned %q", got)
 			}
 		})
@@ -390,7 +390,7 @@ func TestTodoCategoryResultWriteDoesNotDelayCreationOrDispatch(t *testing.T) {
 		})
 	})
 	e.s.categories.classify = func(_ context.Context, job todoCategoryJob) assistantwire.TodoCategoryID {
-		return job.cfg.wire.Categories[0].ID
+		return job.cfg.Catalog().Categories[0].ID
 	}
 	cfg := saveCategoryFixture(t, e, assistantwire.TodoCategorySettings{
 		Enabled: true, UseAI: true, Categories: []assistantwire.TodoCategory{

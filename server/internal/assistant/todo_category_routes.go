@@ -127,8 +127,8 @@ func (s *Service) correctTodoCategory(ctx context.Context, id string, categoryID
 	if !ok || todo.isConcern() {
 		return out, db.ErrTodoNotFound
 	}
-	category, known := cfg.category(categoryID)
-	if categoryID != "" && !known || len(cfg.wire.Categories) == 0 {
+	category, known := cfg.Category(categoryID)
+	if categoryID != "" && !known || len(cfg.Catalog().Categories) == 0 {
 		return out, errTodoCategoryUnknown
 	}
 	out.TodoCategoryAssignment = assistantwire.TodoCategoryAssignment{CategoryID: categoryID, CategorySource: assistantwire.TodoCategoryManual}
@@ -137,7 +137,7 @@ func (s *Service) correctTodoCategory(ctx context.Context, id string, categoryID
 	}
 	if known && !category.Paused {
 		if signals, err := s.todoCategorySignals(ctx, todo); err == nil {
-			out.Rule = signals.suggestedRule()
+			out.Rule = signals.SuggestedRule()
 		}
 	}
 	return out, nil
@@ -157,7 +157,7 @@ func (s *Service) learnTodoCategory(ctx context.Context, id string, categoryID a
 	if !ok || todo.isConcern() {
 		return assistantwire.TodoCategorySettings{}, db.ErrTodoNotFound
 	}
-	category, ok := cfg.category(categoryID)
+	category, ok := cfg.Category(categoryID)
 	if !ok || category.Paused {
 		return assistantwire.TodoCategorySettings{}, errTodoCategoryUnknown
 	}
@@ -172,10 +172,10 @@ func (s *Service) learnTodoCategory(ctx context.Context, id string, categoryID a
 	if err != nil {
 		return assistantwire.TodoCategorySettings{}, errTodoCategoriesUnavailable
 	}
-	if suggested := signals.suggestedRule(); suggested == nil || rule != *suggested {
+	if suggested := signals.SuggestedRule(); suggested == nil || rule != *suggested {
 		return assistantwire.TodoCategorySettings{}, errTodoCategoryRuleGone
 	}
-	next := cfg.wire
+	next := cfg.Catalog()
 	next.Categories = slices.Clone(next.Categories)
 	changed := false
 	for i := range next.Categories {
@@ -191,7 +191,7 @@ func (s *Service) learnTodoCategory(ctx context.Context, id string, categoryID a
 		}
 	}
 	if !changed {
-		return cfg.wire, nil
+		return cfg.Catalog(), nil
 	}
 	return s.saveTodoCategorySettingsLocked(ctx, next)
 }

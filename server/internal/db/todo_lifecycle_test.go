@@ -466,3 +466,54 @@ func TestListAgedLifecycleAskTodos(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+// TestListOpenTodoLifecycle pins the B4 lightweight projection: only open rows are returned with their
+// lifecycle columns, and a closed row is excluded even when it carries a lifecycle state.
+func TestListOpenTodoLifecycle(t *testing.T) {
+	ctx := t.Context()
+	d := open(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	review := now.Add(-time.Hour)
+	expiry := now.Add(24 * time.Hour)
+	doneAt := now.Add(-time.Minute)
+	rows := []TodoRow{
+		{ID: "todo_digest_lc_open", Title: "open", CreatedAt: now, UpdatedAt: now,
+			LifecycleState: ItemLifecycleNeedsRecheck, ReviewAt: &review, ExpiresAt: &expiry},
+		{ID: "todo_digest_lc_active", Title: "active", CreatedAt: now, UpdatedAt: now,
+			LifecycleState: ItemLifecycleActive},
+		{ID: "todo_digest_lc_done", Title: "done", CreatedAt: now, UpdatedAt: now,
+			LifecycleState: ItemLifecycleExpired, DoneAt: &doneAt, ReviewAt: &review},
+	}
+	for _, row := range rows {
+		if err := d.CreateTodo(ctx, row); err != nil {
+			t.Fatalf("create %s: %v", row.ID, err)
+		}
+	}
+	got, err := d.ListOpenTodoLifecycle(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]TodoLifecycleColumns{}
+	for _, r := range got {
+		byID[r.ID] = r
+	}
+	open, ok := byID["todo_digest_lc_open"]
+	if !ok {
+		t.Fatalf("open row missing from %d rows", len(got))
+	}
+	if open.LifecycleState != ItemLifecycleNeedsRecheck {
+		t.Fatalf("state = %q", open.LifecycleState)
+	}
+	if open.ReviewAt == nil || !open.ReviewAt.Equal(review) {
+		t.Fatalf("review_at = %v", open.ReviewAt)
+	}
+	if open.ExpiresAt == nil || !open.ExpiresAt.Equal(expiry) {
+		t.Fatalf("expires_at = %v", open.ExpiresAt)
+	}
+	if _, closed := byID["todo_digest_lc_done"]; closed {
+		t.Fatal("closed row must be excluded from the open lifecycle projection")
+	}
+	if active, ok := byID["todo_digest_lc_active"]; !ok || active.LifecycleState != ItemLifecycleActive {
+		t.Fatalf("active row = %+v, ok=%v", active, ok)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/todocategory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -31,6 +32,22 @@ type todoCategoryStore interface {
 }
 
 var _ todoCategoryStore = (*db.DB)(nil)
+
+// The deterministic rule engine moved to internal/assistant/todocategory (PR-D2 Orca B1 root-line ratchet).
+// These aliases and thin wrappers keep the root category book, routes and existing tests on their old names.
+type (
+	todoCategorySettings     = todocategory.Settings
+	todoCategorySignals      = todocategory.Signals
+	compiledTodoCategoryRule = todocategory.CompiledRule
+)
+
+func compileTodoCategorySettings(in assistantwire.TodoCategorySettings) (todoCategorySettings, error) {
+	return todocategory.Compile(in)
+}
+
+func newTodoCategorySignals(title, project, source string, repositories []string, fromInbox bool) todoCategorySignals {
+	return todocategory.NewSignals(title, project, source, repositories, fromInbox)
+}
 
 // todoCategoryBook serializes foreground category writes separately from execution and supervision. Inference and
 // durable AI result writes run outside mu.
@@ -65,7 +82,7 @@ func (s *Service) todoCategorySettingsLocked(ctx context.Context) (*todoCategory
 
 func (s *Service) readTodoCategorySettings(ctx context.Context) (assistantwire.TodoCategorySettings, error) {
 	if cfg := s.categories.settings.Load(); cfg != nil {
-		return cfg.wire, nil
+		return cfg.Catalog(), nil
 	}
 	s.categories.mu.Lock()
 	defer s.categories.mu.Unlock()
@@ -73,7 +90,7 @@ func (s *Service) readTodoCategorySettings(ctx context.Context) (assistantwire.T
 	if err != nil {
 		return assistantwire.TodoCategorySettings{}, err
 	}
-	return cfg.wire, nil
+	return cfg.Catalog(), nil
 }
 
 func (s *Service) saveTodoCategorySettingsLocked(ctx context.Context, next assistantwire.TodoCategorySettings) (assistantwire.TodoCategorySettings, error) {
@@ -81,7 +98,7 @@ func (s *Service) saveTodoCategorySettingsLocked(ctx context.Context, next assis
 	if err != nil {
 		return assistantwire.TodoCategorySettings{}, errTodoCategoriesUnavailable
 	}
-	if next.Revision != current.wire.Revision {
+	if next.Revision != current.Catalog().Revision {
 		return assistantwire.TodoCategorySettings{}, errTodoCategoriesStale
 	}
 	next.Categories = slices.Clone(next.Categories)
@@ -89,7 +106,7 @@ func (s *Service) saveTodoCategorySettingsLocked(ctx context.Context, next assis
 		category := &next.Categories[i]
 		if category.ID == "" {
 			category.ID = assistantwire.TodoCategoryID("cat_" + randomHex(8))
-		} else if _, ok := current.category(category.ID); !ok {
+		} else if _, ok := current.Category(category.ID); !ok {
 			return assistantwire.TodoCategorySettings{}, errTodoCategoryUnknown
 		}
 	}
@@ -99,14 +116,14 @@ func (s *Service) saveTodoCategorySettingsLocked(ctx context.Context, next assis
 		return assistantwire.TodoCategorySettings{}, err
 	}
 	if st := s.store(); st != nil {
-		if err := st.PutSetting(ctx, db.TodoCategorySettingsKey, cfg.wire); err != nil {
+		if err := st.PutSetting(ctx, db.TodoCategorySettingsKey, cfg.Catalog()); err != nil {
 			return assistantwire.TodoCategorySettings{}, errTodoCategoriesUnavailable
 		}
 	}
 	s.categories.settings.Store(&cfg)
 	s.categories.pending = nil // old revisions no longer describe this catalog
 	s.todoCategoriesChanged()
-	return cfg.wire, nil
+	return cfg.Catalog(), nil
 }
 
 func (s *Service) todoCategoryRowsLocked(ctx context.Context, ids []string) (map[string]assistantwire.TodoCategoryAssignment, error) {
@@ -162,7 +179,7 @@ func (s *Service) todoCategoryProjection(ctx context.Context, ids []string) (map
 	s.categories.mu.Lock()
 	defer s.categories.mu.Unlock()
 	cfg, err := s.todoCategorySettingsLocked(ctx)
-	if err != nil || cfg.wire.Revision == 0 {
+	if err != nil || cfg.Catalog().Revision == 0 {
 		return nil, err == nil
 	}
 	rows, err := s.todoCategoryRowsLocked(ctx, ids)
@@ -171,7 +188,7 @@ func (s *Service) todoCategoryProjection(ctx context.Context, ids []string) (map
 		return nil, false
 	}
 	for id, a := range rows {
-		if _, ok := cfg.category(a.CategoryID); ok {
+		if _, ok := cfg.Category(a.CategoryID); ok {
 			continue
 		}
 		if a.CategorySource == assistantwire.TodoCategoryManual {
@@ -186,7 +203,7 @@ func (s *Service) todoCategoryProjection(ctx context.Context, ids []string) (map
 }
 
 func (s *Service) decorateTodoCategories(ctx context.Context, rows []listedTodo) bool {
-	if cfg := s.categories.settings.Load(); cfg != nil && cfg.wire.Revision == 0 {
+	if cfg := s.categories.settings.Load(); cfg != nil && cfg.Catalog().Revision == 0 {
 		return true
 	}
 	ids := make([]string, len(rows))
@@ -214,27 +231,29 @@ func (s *Service) forgetLocalTodoCategory(id string) {
 }
 
 func (s *Service) todoCategorySignals(ctx context.Context, t Todo) (todoCategorySignals, error) {
-	signals := todoCategorySignals{title: t.Title, project: t.Project, source: "manual"}
+	source := "manual"
+	fromInbox := false
+	var repositories []string
 	if t.Source != nil || t.Origin != "" {
-		signals.source = "chat"
+		source = "chat"
 	}
 	if t.InboxItem != "" {
-		signals.source, signals.fromInbox = "inbox", true
+		source, fromInbox = "inbox", true
 		item, ok := s.workbenchItem(t.InboxItem)
 		if !ok {
 			var err error
 			item, ok, err = s.storedInboxItem(ctx, t.InboxItem)
 			if err != nil {
-				return signals, err
+				return newTodoCategorySignals(t.Title, t.Project, source, repositories, fromInbox), err
 			}
 		}
 		if ok && item.Source == "github" {
-			signals.source = "github"
+			source = "github"
 			if inboxItemNumber(&item) != 0 {
 				repo, _, _ := strings.Cut(item.Connector.Thread, "#")
 				identity, err := repository.ParseReference("https://github.com/" + strings.TrimSpace(repo))
 				if err == nil {
-					signals.repositories = append(signals.repositories, identity.CanonicalURL)
+					repositories = append(repositories, identity.CanonicalURL)
 				}
 			}
 		}
@@ -242,23 +261,23 @@ func (s *Service) todoCategorySignals(ctx context.Context, t Todo) (todoCategory
 	if store, ok := s.store().(todoRepositoryStore); ok {
 		set, err := store.TodoRepositories(ctx, t.ID)
 		if err != nil {
-			return signals, err
+			return newTodoCategorySignals(t.Title, t.Project, source, repositories, fromInbox), err
 		}
 		for _, repo := range set.Repositories {
 			if url := repo.SourceSnapshot.Identity.CanonicalURL; url != "" {
-				signals.repositories = append(signals.repositories, url)
+				repositories = append(repositories, url)
 			}
 		}
 	}
-	slices.Sort(signals.repositories)
-	signals.repositories = slices.Compact(signals.repositories)
-	return signals, nil
+	slices.Sort(repositories)
+	repositories = slices.Compact(repositories)
+	return newTodoCategorySignals(t.Title, t.Project, source, repositories, fromInbox), nil
 }
 
 // categoryAfterTodoWrite runs the cheap tier after a committed change and outside the to-do writer. Classification is
 // an independent, best-effort write. Neither storage failure nor an unavailable model changes the underlying task.
 func (s *Service) categoryAfterTodoWrite(ctx context.Context, id string) {
-	if cfg := s.categories.settings.Load(); cfg != nil && (!cfg.wire.Enabled || len(cfg.wire.Categories) == 0) {
+	if cfg := s.categories.settings.Load(); cfg != nil && (!cfg.Catalog().Enabled || len(cfg.Catalog().Categories) == 0) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, todoCategoryStoreWait)
@@ -273,7 +292,7 @@ func (s *Service) categoryAfterTodoWrite(ctx context.Context, id string) {
 
 func (s *Service) classifyTodoByRuleLocked(ctx context.Context, id string) error {
 	cfg, err := s.todoCategorySettingsLocked(ctx)
-	if err != nil || !cfg.wire.Enabled || len(cfg.wire.Categories) == 0 {
+	if err != nil || !cfg.Catalog().Enabled || len(cfg.Catalog().Categories) == 0 {
 		return err
 	}
 	todo, ok := s.todoNow(id)
@@ -285,14 +304,14 @@ func (s *Service) classifyTodoByRuleLocked(ctx context.Context, id string) error
 	if err != nil || assignment.CategorySource == assistantwire.TodoCategoryManual {
 		return err
 	}
-	if category, ok := cfg.category(assignment.CategoryID); ok && category.Paused {
+	if category, ok := cfg.Category(assignment.CategoryID); ok && category.Paused {
 		return nil
 	}
 	signals, err := s.todoCategorySignals(ctx, todo)
 	if err != nil {
 		return err
 	}
-	if category := cfg.ruleMatch(signals); category != "" {
+	if category := cfg.RuleMatch(signals); category != "" {
 		return s.setTodoCategoryLocked(ctx, id, assistantwire.TodoCategoryAssignment{
 			CategoryID: category, CategorySource: assistantwire.TodoCategoryByRule,
 		})
@@ -303,7 +322,7 @@ func (s *Service) classifyTodoByRuleLocked(ctx context.Context, id string) error
 			return err
 		}
 	}
-	if cfg.wire.UseAI {
+	if cfg.Catalog().UseAI {
 		return s.queueTodoCategoryLocked(ctx, id, cfg, signals, replacedAssignment)
 	}
 	return nil
