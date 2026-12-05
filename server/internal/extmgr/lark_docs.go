@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/cliport"
 	"github.com/nwverse/persona/server/internal/cliwire"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // The native document reader on the user's own lark-cli (#22873): a hub without the Lark gateway extension still reads a
@@ -47,8 +47,8 @@ const (
 
 var (
 	larkDocsDomains = []string{"feishu.cn", "larksuite.com", "larkoffice.com"}
-	larkDocsPath    = regexp.MustCompile(`^/(docx|wiki)/([A-Za-z0-9]+)/?$`)
-	larkDocsOther   = regexp.MustCompile(`^/(docs|doc|sheets|base|mindnotes|slides|file)/[^/]+`)
+	larkDocsPath    = lazyre.New(`^/(docx|wiki)/([A-Za-z0-9]+)/?$`)
+	larkDocsOther   = lazyre.New(`^/(docs|doc|sheets|base|mindnotes|slides|file)/[^/]+`)
 )
 
 // larkDocsBin is the lark-cli the read runs when lark.cli.bin names none (looked up as that bin is); tests point it at a
