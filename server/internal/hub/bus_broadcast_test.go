@@ -191,7 +191,7 @@ func managerSentTypes(t *testing.T) []string {
 		}
 		return "", false
 	}
-	for _, pkg := range []string{"assistant", "assistant/saved", "assistant/knowledge", "modules/recording", "modules/health", "extmgr", "devices"} {
+	for _, pkg := range []string{"assistant", "assistant/saved", "assistant/knowledge", "assistant/settings", "modules/recording", "modules/health", "extmgr", "devices"} {
 		for name, f := range goFiles(t, filepath.Join("..", pkg)) {
 			for _, d := range f.Decls {
 				fn, ok := d.(*ast.FuncDecl)
@@ -215,6 +215,14 @@ func managerSentTypes(t *testing.T) []string {
 							add("plugin_" + kind)
 						} else {
 							t.Errorf("%s %s: broadcastExtension of a kind the test cannot read", name, fn.Name.Name)
+						}
+					// The settings package owns the Labs receipt producer (#23344): it calls the narrow
+					// labsHost.BroadcastLabsSeen with the typed event composite literal at the call site.
+					case pkg == "assistant/settings" && sel.Sel.Name == "BroadcastLabsSeen":
+						if typ, ok := typeOf(call.Args[len(call.Args)-1], fn.Body); ok {
+							add(typ)
+						} else {
+							t.Errorf("%s %s: BroadcastLabsSeen of a type the test cannot read: use the typed event literal", name, fn.Name.Name)
 						}
 					case pkg == "assistant" && recv != nil && recv.Name == "s" && len(call.Args) == 2 &&
 						(sel.Sel.Name == "event" || (sel.Sel.Name == "broadcastEvent" && fn.Name.Name != "event" && fn.Name.Name != "conversationEvent")),
