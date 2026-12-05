@@ -1,11 +1,11 @@
-// The build and Vitest inline each catalog as one module (i18n-catalogs.ts); the dev server imports each namespace
+// The build inlines each catalog as one module and Vitest reads the same JSON from a file (i18n-catalogs.ts); the dev server imports each namespace
 // file. These tests pin that the inlined catalog holds exactly the strings the import form builds, so the page and
 // the tests see the same keys whichever form loaded them, and that the client catalog's two parts make up the whole.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { catalogFallbacks, catalogFiles, catalogModule, i18nCatalogs } from "./i18n-catalogs";
+import { catalogFallbacks, catalogFiles, catalogModule, i18nCatalogs, i18nTestCatalogs } from "./i18n-catalogs";
 import { flatten } from "./src/i18n/locales/flatten";
 import startupNamespaces from "./src/i18n/startup-namespaces.json";
 import { startupMatcher } from "./src/i18n/startup-keys";
@@ -137,14 +137,35 @@ describe("catalogModule", () => {
     expect(code).toMatch(/^export default JSON\.parse\(/);
   });
 
+  it("reads the inlined catalog from a file under Vitest", () => {
+    const code = catalogModule(meta, "admin", "file");
+    const inline = catalogModule(meta, "admin", true);
+    const file = /readFileSync\(("[^"]+"), "utf8"\)/.exec(code)?.[1];
+    expect(file).toBeDefined();
+    expect(code).toMatch(/^import \{ readFileSync \} from "node:fs";$/m);
+    // the same JSON and the same fallbacks as the inline form
+    expect(readFileSync(JSON.parse(file!) as string, "utf8")).toBe(JSON.parse(/^export default JSON\.parse\((".*")\);$/m.exec(inline)![1]));
+    expect(code.split("\n").at(-1)).toBe(inline.split("\n").at(-1));
+  });
+
   it("inlines under Vitest and watches every namespace file, the fallback languages' too", () => {
     const watched: string[] = [];
     const load = i18nCatalogs.load as (this: { addWatchFile(file: string): void }, id: string) => string;
     const code = load.call({ addWatchFile: (file) => watched.push(file) }, `\0i18n-catalog:client:${meta}.js`);
+    // a server a test starts for a real browser (ResourcesPanel.browser.test.ts) must still serve what a browser runs
     expect(code).toBe(catalogModule(meta, "client", true));
     // en falls back only to zh-Hans: its files feed `fallbacks`
     const zh = fileURLToPath(new URL("./src/i18n/locales/zh-Hans/_meta.json", import.meta.url));
     expect(watched).toEqual([meta, ...catalogFiles(meta, "client"), ...catalogFiles(zh, "client")]);
+  });
+
+  it("gives Vitest's own module runner the file form, watching the same files", () => {
+    const watched: string[][] = [[], []];
+    const load = (plugin: unknown, into: string[]) =>
+      ((plugin as { load: (this: { addWatchFile(file: string): void }, id: string) => string }).load).call({ addWatchFile: (file) => into.push(file) }, `\0i18n-catalog:client:${meta}.js`);
+    expect(load(i18nTestCatalogs, watched[0])).toBe(catalogModule(meta, "client", "file"));
+    load(i18nCatalogs, watched[1]);
+    expect(watched[0]).toEqual(watched[1]);
   });
 
   it("inlines in the build, with the strings and fallbacks the import form gives, and imports when serving", () => {
