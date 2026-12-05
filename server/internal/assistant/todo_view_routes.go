@@ -378,6 +378,7 @@ func (s *Service) todoDetailNeighborhood(id string, directions bool) (map[string
 
 func (s *Service) todoViewRoutes() {
 	s.todoDeliverableRoutes()
+	s.todoJourneyRoutes()
 	// GET /api/v1/todos/{id}: one to-do as GET /api/v1/todos lists it, its view included, and what the paper shows of
 	// its history (todoItemDetail; an extension's token as todoTimelineOf reads it) → {"todo": row, "rounds",
 	// "rounds_total", "recap"?, "results"?}; an unknown id 404 todo_not_found, as is one an extension is not shown

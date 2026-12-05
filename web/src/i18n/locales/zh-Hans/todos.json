@@ -521,7 +521,6 @@
   "mergetrain_state_ready": "就绪",
   "mergetrain_state_merging": "合入中",
   "mergetrain_state_escalated": "已升级",
-  "causal_trace_title": "因果追踪",
   "causal_trace_refresh": "刷新",
   "causal_trace_loading": "正在加载因果追踪…",
   "causal_trace_failed": "无法加载因果追踪：{error}",

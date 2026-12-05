@@ -533,7 +533,6 @@
   "mergetrain_state_ready": "Ready",
   "mergetrain_state_merging": "Merging",
   "mergetrain_state_escalated": "Escalated",
-  "causal_trace_title": "Causal trace",
   "causal_trace_refresh": "Refresh",
   "causal_trace_loading": "Loading trace…",
   "causal_trace_failed": "Couldn't load causal trace: {error}",

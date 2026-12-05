@@ -281,7 +281,7 @@ func TestTodosV2CausalTrace_EndToEndChronologicalSynthesis(t *testing.T) {
 	}
 	for i, wantKind := range expectedKinds {
 		ev := resp.Events[i]
-		if ev.Kind != wantKind {
+		if string(ev.Kind) != wantKind {
 			t.Fatalf("event[%d]: expected kind %q, got %q (event=%+v)", i, wantKind, ev.Kind, ev)
 		}
 		if ev.ID == "" || ev.Category == "" || ev.Summary == "" {
