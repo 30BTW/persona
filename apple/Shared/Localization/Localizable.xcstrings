@@ -30291,64 +30291,6 @@
         }
       }
     },
-    "All computers + %lld work computers": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "All computers + %1$lld work computer"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "All computers + %1$lld work computers"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所有电脑 + %1$lld 台工作电脑"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "すべてのコンピューター + 仕事用%1$lld台"
-          }
-        }
-      }
-    },
-    "All computers, work ones included": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All computers, work ones included"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所有电脑，包括工作电脑"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "すべてのコンピューター（仕事用を含む）"
-          }
-        }
-      }
-    },
     "All done for today [Home Widgets]": {
       "extractionState": "manual",
       "localizations": {
@@ -32953,25 +32895,25 @@
         }
       }
     },
-    "An Agent also answers about the project it works on. Sessions on a work computer, and ones that never ask before they act, can't attend.": {
+    "An Agent also answers about the project it works on. Sessions that never ask before they act can't attend.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "An Agent also answers about the project it works on. Sessions on a work computer, and ones that never ask before they act, can't attend."
+            "value": "An Agent also answers about the project it works on. Sessions that never ask before they act can't attend."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent は担当しているプロジェクトについても答えます。仕事用コンピュータのセッションと、確認せずに実行するセッションは参加できません。"
+            "value": "Agent は担当しているプロジェクトについても答えます。確認せずに実行するセッションは参加できません。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent 还能回答它所在项目的情况。工作电脑上的会话、从不先问就动手的会话不能参会。"
+            "value": "Agent 还能回答它所在项目的情况。从不先问就动手的会话不能参会。"
           }
         }
       }
@@ -82511,25 +82453,25 @@
       },
       "extractionState": "manual"
     },
-    "Every computer you've confirmed as yours. Work computers only when you add them.": {
+    "Every computer you've confirmed as yours.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Every computer you've confirmed as yours. Work computers only when you add them."
+            "value": "Every computer you've confirmed as yours."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你确认过的所有电脑；工作电脑要单独加上才用。"
+            "value": "你确认过的所有电脑。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "自分のものと確認したすべてのコンピューター。仕事用は追加したときだけ使います。"
+            "value": "自分のものと確認したすべてのコンピューター。"
           }
         }
       }
@@ -169960,25 +169902,25 @@
         }
       }
     },
-    "Saved before computer scopes existed: it still runs on every computer, work ones included, and each keeps a copy of the key. Changing anything here and saving makes the scope what you set.": {
+    "Saved before computer scopes existed: it still runs on every computer, and each keeps a copy of the key. Changing anything here and saving makes the scope what you set.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved before computer scopes existed: it still runs on every computer, work ones included, and each keeps a copy of the key. Changing anything here and saving makes the scope what you set."
+            "value": "Saved before computer scopes existed: it still runs on every computer, and each keeps a copy of the key. Changing anything here and saving makes the scope what you set."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这个供应商是在有电脑范围之前存的：它仍在所有电脑上运行（包括工作电脑），每台都存一份 Key。在这里改动任何一项并保存后，范围就按这里的设置来。"
+            "value": "这个供应商是在有电脑范围之前存的：它仍在所有电脑上运行，每台都存一份 Key。在这里改动任何一项并保存后，范围就按这里的设置来。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "コンピューターの範囲ができる前に保存されたプロバイダーです。仕事用を含むすべてのコンピューターで動き、各コンピューターにキーが保存されます。ここで何か変更して保存すると、範囲はこの設定どおりになります。"
+            "value": "コンピューターの範囲ができる前に保存されたプロバイダーです。すべてのコンピューターで動き、各コンピューターにキーが保存されます。ここで何か変更して保存すると、範囲はこの設定どおりになります。"
           }
         }
       }
@@ -202916,29 +202858,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "The ones you tick get it too.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The ones you tick get it too."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "勾选的也能用。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "チェックしたものでも使います。"
-          }
-        }
-      }
     },
     "The original and its summary will be deleted for good. Anything your health conversations and health memory already mention stays; remove that separately.": {
       "localizations": {

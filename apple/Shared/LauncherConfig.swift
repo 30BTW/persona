@@ -57,7 +57,7 @@ nonisolated struct LauncherView: Codable, Identifiable, Hashable, Sendable {
     var agent: String?
     /// A managed provider's device scope (docs/integrations/launchers.md "Device scope and on-demand delivery"); all nil
     /// from a hub without `launcher_scope`. `share`: all | selected | none; `scopeMachines`: the computers it runs on
-    /// (selected) or the work computers added to all; `delivery`: on_demand | push; `ownService`: skip | use.
+    /// (selected); `delivery`: on_demand | push; `ownService`: skip | use.
     var share: String?
     var scopeMachines: [String]?
     var delivery: String?
@@ -69,7 +69,7 @@ nonisolated struct LauncherView: Codable, Identifiable, Hashable, Sendable {
     var keyReference: SecretReference?
     /// The computers whose own key is a reference, by computer.
     var machineKeyReferences: [String: SecretReference]?
-    /// Saved before scopes existed: all (work computers too) + push + use, until a scope field is saved.
+    /// Saved before scopes existed: all + push + use, until a scope field is saved.
     var legacyScope: Bool?
     /// A direct API connection's Send Through: the computer whose node sends its requests; nil the hub itself.
     var viaMachine: String?
