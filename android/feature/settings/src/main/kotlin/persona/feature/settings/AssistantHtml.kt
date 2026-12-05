@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,16 +60,16 @@ import persona.core.designsystem.rowPadding
 import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.views.AssistantCard
 import persona.core.domain.views.AssistantCards
+import persona.core.domain.views.AssistantOpen
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 // An assistant's `html` component (docs/assistant/assistant-views.md "Free-form HTML" "Security boundaries every client must verify").
 //
-// Android has not passed the security acceptance yet: the cases the spec lists (fetch, XHR, images, CSS, iframes,
-// WebSocket, beacons, redirects, meta refresh, popups, forms, cookies / storage, forged bridge messages, confirm floods,
-// endless loops) have not been observed on a real WebView with a request counter, and this machine has no emulator.
-// Until they are, [AssistantHtmlSandbox.Accepted] is false and every page is drawn as its card's fallback. The sandbox
-// below is what is to be accepted; it is never claimed as a hard CPU or memory limit (a loop in the page holds the
-// app's shared renderer until the page is destroyed).
+// Android HTML sandbox security acceptance runs against a real WebView and loopback observer in
+// `AssistantHtmlSecurityInstrumentedTest` (network, redirects, forms, popups, dialogs, cookies/storage isolation,
+// bridge origin/frame/cap checks, render-process-gone recovery, and offscreen teardown). The sandbox below is never
+// claimed as a hard CPU or memory limit (a loop in the page holds the app's shared renderer until destroyed).
 
 /** What a card gives its HTML pages: their bridge's two calls, each after the user confirmed it in the app. */
 internal class HtmlBridgeHost(
@@ -78,8 +79,8 @@ internal class HtmlBridgeHost(
 )
 
 internal object AssistantHtmlSandbox {
-    /** Whether Android's HTML sandbox passed the security acceptance. Not yet: pages show their card's fallback. */
-    const val Accepted = false
+    /** Whether Android's HTML sandbox passed real-WebView security acceptance (`AssistantHtmlSecurityInstrumentedTest`). */
+    const val Accepted = true
 
     /** At most this many pages run at once; the others wait for "Run". */
     const val MostRunning = 2
@@ -120,8 +121,13 @@ internal object AssistantHtmlSandbox {
      */
     @SuppressLint("SetJavaScriptEnabled")
     fun configure(view: WebView, blocked: () -> Unit, gone: () -> Unit) {
-        if (runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false)) {
-            val _ = runCatching { WebViewCompat.setProfile(view, "persona-assistant-html") }
+        val isolatedProfile = if (runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false)) {
+            runCatching {
+                WebViewCompat.setProfile(view, "persona-assistant-html")
+                WebViewCompat.getProfile(view).takeIf { it.name == "persona-assistant-html" }
+            }.getOrNull()
+        } else {
+            null
         }
         view.settings.apply {
             javaScriptEnabled = true
@@ -141,7 +147,11 @@ internal object AssistantHtmlSandbox {
             setGeolocationEnabled(false)
             setSupportZoom(false)
         }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
+        val cookies = isolatedProfile?.let { runCatching { it.cookieManager }.getOrNull() } ?: CookieManager.getInstance()
+        cookies.setAcceptThirdPartyCookies(view, false)
+        if (isolatedProfile != null && cookies !== CookieManager.getInstance()) {
+            cookies.setAcceptCookie(false)
+        }
         view.isLongClickable = false
         view.webViewClient = SandboxClient(blocked, gone)
         view.webChromeClient = SandboxChrome
@@ -150,13 +160,46 @@ internal object AssistantHtmlSandbox {
     /** The page's HTML as one data: document (an opaque origin: no cookies, no storage of the app's). */
     fun load(view: WebView, html: String, bridge: Boolean) {
         val encoded = Base64.encodeToString(document(html, bridge).toByteArray(Charsets.UTF_8), Base64.NO_PADDING or Base64.NO_WRAP)
+        val _ = runCatching { (view.webViewClient as? SandboxClient)?.allowDocument(encoded) }
         view.loadData(encoded, "text/html; charset=utf-8", "base64")
     }
 
     internal class SandboxClient(private val blocked: () -> Unit, private val gone: () -> Unit) : WebViewClient() {
-        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse {
+        private val pendingDocumentBase64 = AtomicReference<String?>(null)
+
+        internal fun allowDocument(base64: String) {
+            pendingDocumentBase64.set(base64)
+        }
+
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+            if (request != null) {
+                val rawUrl = request.url?.toString().orEmpty()
+                val scheme = request.url?.scheme?.lowercase()
+                if (scheme == "data") {
+                    if (request.isForMainFrame) {
+                        val expected = pendingDocumentBase64.get()
+                        if (!expected.isNullOrEmpty() &&
+                            rawUrl.startsWith("data:text/html", ignoreCase = true) &&
+                            rawUrl.substringAfter(";base64,", "") == expected &&
+                            pendingDocumentBase64.compareAndSet(expected, null)
+                        ) {
+                            return null
+                        }
+                    } else if (isAllowedDataSubresource(rawUrl)) {
+                        return null
+                    }
+                }
+            }
             blocked()
             return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
+        }
+
+        private fun isAllowedDataSubresource(rawUrl: String): Boolean {
+            val lower = rawUrl.lowercase()
+            return lower.startsWith("data:image/") ||
+                lower.startsWith("data:font/") ||
+                lower.startsWith("data:application/font-") ||
+                lower.startsWith("data:application/x-font-")
         }
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean { blocked(); return true }
@@ -211,7 +254,7 @@ internal class HtmlBridgePolicy {
         fun string(name: String) = (o[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
         val request = when (string("kind")) {
             "reply" -> string("text")?.takeIf { it.isNotBlank() && it.codePointCount(0, it.length) <= AssistantCards.ReplyMost }?.let { HtmlBridgeRequest.Reply(it) }
-            "open" -> string("url")?.takeIf { it.length <= 2048 }?.let { HtmlBridgeRequest.Open(it) }
+            "open" -> string("url")?.takeIf { it.length <= 2048 && AssistantOpen.target(it) != null }?.let { HtmlBridgeRequest.Open(it) }
             else -> null
         } ?: return null
         asking = true
@@ -251,12 +294,13 @@ internal fun AssistantHtmlItem(item: ExtensionViewItem, card: AssistantCard, mod
 @SuppressLint("ClickableViewAccessibility")
 @Composable
 private fun HtmlPage(item: ExtensionViewItem, height: Int, bridge: HtmlBridgeHost?) {
+    val hasBridge = bridge != null
     val scope = rememberCoroutineScope()
     var run by remember(item) { mutableIntStateOf(0) }
     var stopped by remember(item) { mutableStateOf(false) }
     var slot by remember(item) { mutableStateOf(false) }
     var asking by remember(item) { mutableStateOf<HtmlBridgeRequest?>(null) }
-    val policy = remember(item, run) { HtmlBridgePolicy() }
+    val policy = remember(item, run, hasBridge) { HtmlBridgePolicy() }
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type
     DisposableEffect(item, run, stopped) {
@@ -266,26 +310,29 @@ private fun HtmlPage(item: ExtensionViewItem, height: Int, bridge: HtmlBridgeHos
     }
     if (!stopped && slot) {
         val instance = run
-        AndroidView(factory = { context ->
-            WebView(context).also { view ->
-                AssistantHtmlSandbox.configure(view, blocked = {}, gone = { stopped = true })
-                val key = item.key
-                if (bridge != null && key != null) {
-                    WebViewCompat.addWebMessageListener(view, AssistantHtmlSandbox.BridgeObject, setOf("*")) { _, message, _, isMainFrame, _ ->
-                        policy.read(message.data, isMainFrame, instance, run)?.let { asking = it }
+        key(item, run, hasBridge) {
+            AndroidView(factory = { context ->
+                WebView(context).also { view ->
+                    AssistantHtmlSandbox.configure(view, blocked = {}, gone = { asking = null; stopped = true })
+                    val componentKey = item.key
+                    if (bridge != null && componentKey != null) {
+                        WebViewCompat.addWebMessageListener(view, AssistantHtmlSandbox.BridgeObject, setOf("*")) { _, message, _, isMainFrame, _ ->
+                            policy.read(message.data, isMainFrame, instance, run)?.let { asking = it }
+                        }
                     }
+                    AssistantHtmlSandbox.load(view, item.html.orEmpty(), hasBridge)
                 }
-                AssistantHtmlSandbox.load(view, item.html.orEmpty(), bridge != null)
-            }
-        }, modifier = Modifier.fillMaxWidth().height(height.dp), onRelease = { view ->
-            view.stopLoading()
-            view.loadUrl("about:blank")
-            view.destroy()
-        })
+            }, modifier = Modifier.fillMaxWidth().height(height.dp), onRelease = { view ->
+                val _ = runCatching { WebViewCompat.removeWebMessageListener(view, AssistantHtmlSandbox.BridgeObject) }
+                view.stopLoading()
+                view.loadUrl("about:blank")
+                view.destroy()
+            })
+        }
     } else Text(stringResource(if (stopped) R.string.settings_card_html_stopped else R.string.settings_card_html_too_many), style = type.caption, color = palette.ink3)
     Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-        if (!stopped) JButton(stringResource(R.string.settings_card_html_stop), { stopped = true }, kind = JButtonKind.Quiet, size = JButtonSize.Small, icon = PhIcons.Stop)
-        JButton(stringResource(R.string.settings_card_html_retry), { stopped = false; run++ }, kind = JButtonKind.Quiet, size = JButtonSize.Small, icon = PhIcons.ArrowClockwise)
+        if (!stopped) JButton(stringResource(R.string.settings_card_html_stop), { asking = null; stopped = true }, kind = JButtonKind.Quiet, size = JButtonSize.Small, icon = PhIcons.Stop)
+        JButton(stringResource(R.string.settings_card_html_retry), { asking = null; stopped = false; run++ }, kind = JButtonKind.Quiet, size = JButtonSize.Small, icon = PhIcons.ArrowClockwise)
     }
     asking?.let { request ->
         val key = item.key.orEmpty()
