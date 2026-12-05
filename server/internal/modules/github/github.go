@@ -125,7 +125,8 @@ type Connector struct {
 	devLoaded bool
 	// devUnreadable: the last read of the secrets failed (the store is down, or the secret no longer opens).
 	devUnreadable bool
-	saving        sync.Mutex // one save of dev at a time (saveDevice)
+	saving        sync.Mutex // serializes saves and changes to the persisted baseline
+	savedDev      []byte     // last loaded or successfully saved bytes, guarded by saving
 	pending       *devicePending
 }
 

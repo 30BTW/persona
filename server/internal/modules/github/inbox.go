@@ -172,9 +172,6 @@ func (c *Connector) poll(ctx context.Context) (time.Duration, bool, error) {
 	}
 	st := &c.inbox
 	st.mu.Lock()
-	if st.things == nil {
-		st.things, st.seen = map[string]*connectorwire.InboxThing{}, map[string]string{}
-	}
 	hdr := http.Header{}
 	// A thing missing from the last list read is settled by the next one: read in full, not answered with a 304.
 	full := time.Since(st.fullAt) >= fullEvery || st.unsure()
@@ -185,8 +182,10 @@ func (c *Connector) poll(ctx context.Context) (time.Duration, bool, error) {
 	epoch := st.epoch
 	st.mu.Unlock()
 	ctx = asEpoch(ctx, epoch)
-	defer func() { // however it ends: an account that cannot read its inbox still has the old one's items closed
-		if st.enter(epoch) {
+	retry := false
+	defer func() {
+		// A failed cursor save can still publish shared threads next poll. Leave account settlement pending.
+		if !retry && st.enter(epoch) {
 			st.polled = true
 			st.mu.Unlock()
 		}
@@ -210,16 +209,22 @@ func (c *Connector) poll(ctx context.Context) (time.Duration, bool, error) {
 	if code == http.StatusNotModified {
 		return wait, false, nil
 	}
+	ns, complete := c.laterNotifications(ctx, ns)
+	moved, retry := c.applyNotifications(ctx, ns, complete, time.Now())
 	if !st.enter(epoch) {
 		return 0, false, nil
+	}
+	if retry {
+		// The same notifications must be fetched again, even if GitHub's Last-Modified is unchanged.
+		st.lastModified = ""
+		st.mu.Unlock()
+		return wait, false, nil
 	}
 	st.lastModified = h.Get("Last-Modified")
 	if full {
 		st.fullAt = time.Now()
 	}
 	st.mu.Unlock()
-	ns, complete := c.laterNotifications(ctx, ns)
-	moved := c.applyNotifications(ctx, ns, complete, time.Now())
 	if c.followUpCI(ctx) {
 		moved = true
 	}
@@ -251,7 +256,8 @@ func (c *Connector) laterNotifications(ctx context.Context, ns []notification) (
 
 // applyNotifications reads the threads that moved (at most maxDetails, none while requests run low or GitHub asks
 // for a pause) and marks those no longer in ns, the unread list newest first, as read elsewhere (missedAgain).
-func (c *Connector) applyNotifications(ctx context.Context, ns []notification, complete bool, now time.Time) bool {
+// A cursor save failure leaves the round unpublished and asks poll to fetch it again.
+func (c *Connector) applyNotifications(ctx context.Context, ns []notification, complete bool, now time.Time) (moved, retry bool) {
 	st := &c.inbox
 	ctx, epoch := st.bind(ctx)
 	me := c.Status(ctx).Account
@@ -263,7 +269,10 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, c
 		}
 	}
 	unread := map[string]bool{}
-	moved := false
+	seen := map[string]string{}
+	pending := map[string]*connectorwire.InboxThing{}
+	ciUpdates := map[string]*ciMeta{}
+	recheckCI := map[string]bool{}
 	o := c.options()
 	for _, n := range ns {
 		kind, label := classify(n)
@@ -280,16 +289,25 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, c
 		}
 		stamp := n.UpdatedAt.UTC().Format(time.RFC3339)
 		if !st.enter(epoch) {
-			return moved
+			return false, false
 		}
-		known := st.seen[n.ID] == stamp
+		knownStamp, stagedSeen := seen[n.ID]
+		if !stagedSeen {
+			knownStamp = st.seen[n.ID]
+		}
+		known := knownStamp == stamp
 		// Notifications come newest first and a CI thread gathers many: one older than the thread's thing is an
 		// earlier move, and the thing keeps the newest (InboxThing.At).
-		older := !known && st.things[thread] != nil && n.UpdatedAt.Before(st.things[thread].At)
-		if older {
-			st.seen[n.ID] = stamp
+		staged := pending[thread]
+		previous := staged
+		if previous == nil {
+			previous = st.things[thread]
 		}
+		older := !known && previous != nil && n.UpdatedAt.Before(previous.At)
 		st.mu.Unlock()
+		if older {
+			seen[n.ID] = stamp
+		}
 		if known || older || budget == 0 {
 			continue
 		}
@@ -304,28 +322,28 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, c
 		case kind == "ci_failed" && !run.failed():
 			// A run of the branch that did not fail (succeeded, cancelled): after a success the follow-up checks in
 			// this poll whether the branch's item is over (followUpCI: every workflow's newest run).
-			if !st.enter(epoch) {
-				return moved
+			seen[n.ID] = stamp
+			if run.status == "succeeded" {
+				recheckCI[thread] = true
 			}
-			st.seen[n.ID] = stamp
-			if m := st.ci[thread]; m != nil && run.status == "succeeded" {
-				m.checked = time.Time{}
-			}
-			st.mu.Unlock()
 			continue
 		case kind == "ci_failed":
-			var ok bool
-			thing, ok, err = c.describeCI(ctx, n, run, me, o)
-			if err == nil && !ok {
-				if !st.enter(epoch) {
-					return moved
+			var meta *ciMeta
+			thing, meta, err = c.describeCI(ctx, n, run, me, o)
+			if err == nil {
+				if meta == nil {
+					seen[n.ID] = stamp
+					continue
 				}
-				st.seen[n.ID] = stamp
-				st.mu.Unlock()
-				continue
+				ciUpdates[thread] = meta
+				delete(recheckCI, thread)
 			}
 		default:
-			thing, err = c.describe(ctx, n, me)
+			var last string
+			if staged != nil {
+				last = staged.Last
+			}
+			thing, err = c.describe(ctx, n, me, last)
 		}
 		if err != nil {
 			continue // read again next time
@@ -336,26 +354,55 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, c
 			last = stamp
 		}
 		thing.Last = markLast(last, epoch)
-		if err := c.rememberMessageLast(ctx, thread, thing.Last, n.UpdatedAt); err != nil {
-			continue
-		}
 		thing.Tags = append(tagsOf(n, run, kind, thing.Sender), thing.Tags...)
-		if !st.enter(epoch) {
-			return moved
-		}
-		st.seen[n.ID] = stamp
-		st.things[thread] = &thing
-		if st.marks == nil {
-			st.marks = map[string]*readMark{}
-		}
-		st.marks[thread] = &readMark{notified: n.UpdatedAt}
-		st.mu.Unlock()
-		moved = true
+		seen[n.ID] = stamp
+		pending[thread] = &thing
 	}
 	if !st.enter(epoch) {
-		return moved
+		return false, false
+	}
+	cursors := make(map[string]inboxMessageRecord, len(pending))
+	for thread, thing := range pending {
+		if previous := st.things[thread]; previous != nil && previous.Last == thing.Last {
+			continue
+		}
+		if strings.HasPrefix(unmarkedLast(thing.Last), messageLastPrefix) {
+			cursors[thread] = inboxMessageRecord{Last: thing.Last, Seen: thing.At}
+		}
+	}
+	st.mu.Unlock()
+	if err := c.saveMessageCursors(ctx, cursors, epoch, now); err != nil {
+		return false, !errors.Is(err, errAccountChanged)
+	}
+	if !st.enter(epoch) {
+		return false, false
 	}
 	defer st.mu.Unlock()
+	if st.things == nil {
+		st.things, st.seen = map[string]*connectorwire.InboxThing{}, map[string]string{}
+	}
+	for id, stamp := range seen {
+		st.seen[id] = stamp
+	}
+	if len(pending) > 0 && st.marks == nil {
+		st.marks = make(map[string]*readMark, len(pending))
+	}
+	for thread, thing := range pending {
+		st.things[thread] = thing
+		st.marks[thread] = &readMark{notified: thing.At}
+	}
+	if len(ciUpdates) > 0 && st.ci == nil {
+		st.ci = make(map[string]*ciMeta, len(ciUpdates))
+	}
+	for thread, meta := range ciUpdates {
+		st.ci[thread] = meta
+	}
+	for thread := range recheckCI {
+		if m := st.ci[thread]; m != nil {
+			m.checked = time.Time{}
+		}
+	}
+	moved = len(pending) > 0
 	for thread, t := range st.things {
 		if now.Sub(t.At) > forgetAfter {
 			delete(st.things, thread)
@@ -366,7 +413,7 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, c
 			t.Read, moved = true, true
 		}
 	}
-	return moved
+	return moved, false
 }
 
 // missedAgain counts the unread list just read (newest first; oldest is its oldest notification) for t, the thread's
@@ -466,7 +513,7 @@ func isBot(u user) bool { return u.Type == "Bot" || strings.HasSuffix(u.Login, "
 
 // describe reads what the notification is about: the PR / issue, its newest comments and reviews, whether it is
 // over (merged, closed, the review request withdrawn) or the user has answered.
-func (c *Connector) describe(ctx context.Context, n notification, me string) (connectorwire.InboxThing, error) {
+func (c *Connector) describe(ctx context.Context, n notification, me, previousLast string) (connectorwire.InboxThing, error) {
 	t := connectorwire.InboxThing{Title: n.Subject.Title, At: n.UpdatedAt}
 	m := subjectURL.FindStringSubmatch(n.Subject.URL)
 	if m == nil { // a CI run: there is nothing to read or answer, only the failure to look at
@@ -577,7 +624,10 @@ func (c *Connector) describe(ctx context.Context, n notification, me string) (co
 	t.Title, t.URL = it.Title, it.HTMLURL
 	t.ReplyTo, t.CanReply = "评论到 "+ref+"（仓库可见的人都能看到）", !it.Locked
 	t.Sender, t.Preview = it.User.String(), firstLine(it.Body)
-	lastStamp, newestID := newestMessageLast(messages, c.previousMessageLast(ctx, threadOf(n)))
+	if !strings.HasPrefix(unmarkedLast(previousLast), messageLastPrefix) {
+		previousLast = c.previousMessageLast(ctx, threadOf(n))
+	}
+	lastStamp, newestID := newestMessageLast(messages, previousLast)
 	t.Last = lastStamp
 	var last move
 	if len(moves) > 0 {

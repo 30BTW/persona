@@ -68,14 +68,17 @@ func newestMessageLast(messages []move, previous string) (last, newestID string)
 }
 
 func (c *Connector) previousMessageLast(ctx context.Context, thread string) string {
-	c.inbox.mu.Lock()
-	epoch := c.inbox.epoch
-	if previous := c.inbox.things[thread]; previous != nil {
+	st := &c.inbox
+	ctx, epoch := st.bind(ctx)
+	if !st.enter(epoch) {
+		return ""
+	}
+	if previous := st.things[thread]; previous != nil {
 		last := previous.Last
-		c.inbox.mu.Unlock()
+		st.mu.Unlock()
 		return last
 	}
-	c.inbox.mu.Unlock()
+	st.mu.Unlock()
 	c.deviceState(ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -85,41 +88,37 @@ func (c *Connector) previousMessageLast(ctx context.Context, thread string) stri
 	return ""
 }
 
-// Use the connector's existing sealed store so deleting a message while it restarts cannot replay an older one.
-// Save before publishing the thing; a failed save leaves the notification unread for the next poll to retry.
-func (c *Connector) rememberMessageLast(ctx context.Context, thread, last string, at time.Time) error {
-	if !strings.HasPrefix(unmarkedLast(last), messageLastPrefix) {
-		return nil
-	}
-	c.inbox.mu.Lock()
-	same := c.inbox.things[thread] != nil && c.inbox.things[thread].Last == last
-	c.inbox.mu.Unlock()
-	if same {
+// Save the round's cursors together so deleting a message during a restart cannot replay an older one.
+func (c *Connector) saveMessageCursors(ctx context.Context, updates map[string]inboxMessageRecord, epoch uint64, now time.Time) error {
+	if len(updates) == 0 {
 		return nil
 	}
 	c.deviceState(ctx)
 	c.mu.Lock()
-	none, loaded := c.secrets == nil, c.devLoaded
+	none := c.secrets == nil
 	c.mu.Unlock()
 	if none {
 		return nil
 	}
-	if !loaded {
-		return errors.New("the GitHub message cursor store could not be read")
-	}
-	epoch := lastEpoch(last)
-	return c.saveDevice(ctx, func(d *deviceLogin) {
+	cutoff := now.Add(-forgetAfter)
+	return c.updateDevice(ctx, func(d *deviceLogin) error {
 		if c.acct.epoch != epoch {
-			return
+			return errAccountChanged
+		}
+		if !c.devLoaded {
+			return errors.New("the GitHub message cursor store could not be read")
 		}
 		if d.InboxMessages == nil {
-			d.InboxMessages = map[string]inboxMessageRecord{}
+			d.InboxMessages = make(map[string]inboxMessageRecord, len(updates))
 		}
-		d.InboxMessages[thread] = inboxMessageRecord{Last: last, Seen: at}
+		for thread, record := range updates {
+			d.InboxMessages[thread] = record
+		}
 		for key, record := range d.InboxMessages {
-			if lastEpoch(record.Last) != epoch || record.Seen.Before(time.Now().Add(-forgetAfter)) {
+			if lastEpoch(record.Last) != epoch || record.Seen.Before(cutoff) {
 				delete(d.InboxMessages, key)
 			}
 		}
+		return nil
 	})
 }

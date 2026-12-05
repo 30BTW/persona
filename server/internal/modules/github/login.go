@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -63,23 +64,33 @@ func cloneDeviceLogin(d deviceLogin) deviceLogin {
 
 // UseSecrets gives the connector the hub's store for its sign-in (the device flow's token).
 func (c *Connector) UseSecrets(s connectorwire.Secrets) {
+	c.saving.Lock()
+	defer c.saving.Unlock()
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.secrets = s
-	c.devGen++
-	c.mu.Unlock()
+	c.resetDevice()
 }
 
 // Reload forgets the sign-in read from the secrets, to read it again: the hub gives the connector back after an
 // extension's held its id (#2830), which may have signed in, out or again meanwhile under the same id.
 func (c *Connector) Reload() {
+	c.saving.Lock()
 	c.mu.Lock()
+	c.resetDevice()
+	c.mu.Unlock()
+	c.saving.Unlock()
+	c.kickCheck()
+}
+
+// resetDevice runs with saving and c.mu held.
+func (c *Connector) resetDevice() {
 	c.dev, c.devLoaded, c.devUnreadable = deviceLogin{}, false, false
+	c.savedDev = nil
 	c.devGen++
 	// The account kept there too (restore): whoever held the id may have saved over it, and the check below
 	// writes it back when it is gone.
 	c.acct.restored, c.acct.kept = false, accountRecord{}
-	c.mu.Unlock()
-	c.kickCheck()
 }
 
 // deviceState is what the secrets keep, read once (again after Reload).
@@ -104,9 +115,12 @@ func (c *Connector) deviceState(ctx context.Context) deviceLogin {
 	}
 	var loadedDev deviceLogin
 	_ = json.Unmarshal(raw, &loadedDev)
+	c.saving.Lock()
+	defer c.saving.Unlock()
 	c.mu.Lock()
 	if c.devGen == gen && !c.devLoaded {
 		c.dev, c.devLoaded, c.devUnreadable = loadedDev, true, false
+		c.savedDev = bytes.Clone(raw)
 		c.devGen++
 	}
 	d := cloneDeviceLogin(c.dev)
@@ -117,6 +131,14 @@ func (c *Connector) deviceState(ctx context.Context) deviceLogin {
 // saveDevice changes what the secrets keep (change runs under c.mu) and saves it, one save at a time so that the
 // last change is the one kept.
 func (c *Connector) saveDevice(ctx context.Context, change func(*deviceLogin)) error {
+	return c.updateDevice(ctx, func(d *deviceLogin) error {
+		change(d)
+		return nil
+	})
+}
+
+// updateDevice lets a change reject the current state before it is written.
+func (c *Connector) updateDevice(ctx context.Context, change func(*deviceLogin) error) error {
 	c.saving.Lock()
 	defer c.saving.Unlock()
 	var s connectorwire.Secrets
@@ -143,13 +165,6 @@ func (c *Connector) saveDevice(ctx context.Context, change func(*deviceLogin)) e
 			_ = json.Unmarshal(raw, &loadedDev)
 		}
 		c.mu.Lock()
-		if c.secrets != s {
-			c.mu.Unlock()
-			if try == 8 {
-				return errors.New("the GitHub sign-in store keeps changing")
-			}
-			continue
-		}
 		if c.devLoaded || c.devUnreadable {
 			next = cloneDeviceLogin(c.dev)
 			gen = c.devGen
@@ -160,15 +175,15 @@ func (c *Connector) saveDevice(ctx context.Context, change func(*deviceLogin)) e
 				c.devUnreadable = true
 			} else {
 				c.dev, c.devLoaded, c.devUnreadable = loadedDev, true, false
+				c.savedDev = bytes.Clone(raw)
 				c.devGen++
 			}
 			next = cloneDeviceLogin(c.dev)
 			gen = c.devGen
 			break
 		}
-		// Reload ran while s.Load was in flight; retry a couple of times so a single hand-back reads the updated
-		// store, then proceed with the freshly loaded snapshot under sustained Reload churn without falsely marking
-		// c.devLoaded = true before s.Save completes.
+		// Sign-out changed the in-memory state during the load. Retry before using the latest store snapshot
+		// without marking it loaded until the save succeeds.
 		if try < 2 {
 			c.mu.Unlock()
 			continue
@@ -179,18 +194,28 @@ func (c *Connector) saveDevice(ctx context.Context, change func(*deviceLogin)) e
 		gen = c.devGen
 		break
 	}
-	change(&next)
-	raw, _ := json.Marshal(next)
-	c.mu.Unlock()
-	if err := s.Save(ctx, raw); err != nil {
+	if err := change(&next); err != nil {
+		c.mu.Unlock()
 		return err
 	}
+	raw, err := json.Marshal(next)
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(raw, c.savedDev) {
+		if err := s.Save(ctx, raw); err != nil {
+			return err
+		}
+		c.savedDev = bytes.Clone(raw)
+	}
+	// A sign-in can match the saved bytes after a failed sign-out cleared the token in memory.
 	c.mu.Lock()
 	switch {
 	case c.devGen == gen:
 		c.dev, c.devLoaded, c.devUnreadable = next, true, false
 		c.devGen++
-	case c.devLoaded && c.secrets == s:
+	case c.devLoaded:
 		// forgetDevice cleared the token in memory while s.Save was in flight (and will serialize its own save next):
 		// preserve its cleared token while keeping the other fields persisted by this save.
 		next.Token = c.dev.Token

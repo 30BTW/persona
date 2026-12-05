@@ -85,7 +85,7 @@ func TestDeviceLogin(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	sec := &memSecrets{}
+	sec := &gatedSecrets{}
 	c := New(Config{}, "", nil)
 	c.web, c.api = srv.URL, srv.URL
 	c.UseSecrets(sec)
@@ -122,6 +122,9 @@ func TestDeviceLogin(t *testing.T) {
 	if kept.Token != "gho_example" || strings.Contains(string(sec.data), "client_id") {
 		t.Fatalf("kept %s", sec.data)
 	}
+	if sec.saves != 2 {
+		t.Fatalf("device login made %d saves, want one for the token and one for the account", sec.saves)
+	}
 
 	// A hub started again signs in from what it kept.
 	c2 := New(Config{}, "", nil)
@@ -140,12 +143,18 @@ func TestDeviceLogin(t *testing.T) {
 	if kept.Token != "" {
 		t.Fatalf("after logout %+v", kept)
 	}
+	if sec.saves != 3 {
+		t.Fatalf("login and logout made %d saves, want 3", sec.saves)
+	}
 	if st := c.Status(ctx); st.State != connectorwire.StateNotSignedIn {
 		t.Fatalf("signed out: %+v", st)
 	}
 	// Signing in again starts at the code.
 	if p, _ = c.LoginStep(ctx, "", nil); p.Kind != connectorwire.PromptDeviceCode {
 		t.Fatalf("again %+v", p)
+	}
+	if p, err = c.LoginStep(ctx, "device", nil); err != nil || !p.Done || sec.saves != 4 {
+		t.Fatalf("signing back in with the same token: done=%t, saves=%d, err=%v", p.Done, sec.saves, err)
 	}
 	mu.Lock()
 	if codes != 2 {
@@ -232,6 +241,32 @@ func TestReloadReadsTheSignInAgain(t *testing.T) {
 	c.Reload()
 	if d := c.deviceState(ctx); d.Token != "gho_new" {
 		t.Fatalf("after Reload: %+v", d)
+	}
+}
+
+func TestDeviceSaveUsesReloadedBaseline(t *testing.T) {
+	ctx := context.Background()
+	c := New(Config{}, "", nil)
+	first := &gatedSecrets{data: []byte(`{"token":"synthetic-first"}`)}
+	c.UseSecrets(first)
+	_ = c.deviceState(ctx)
+	first.data = []byte(`{"token":"synthetic-reloaded"}`)
+	c.Reload()
+
+	if err := c.saveDevice(ctx, func(d *deviceLogin) { d.Token = "synthetic-reloaded" }); err != nil || first.saves != 0 {
+		t.Fatalf("unchanged reloaded state made %d saves, want 0: %v", first.saves, err)
+	}
+	if err := c.saveDevice(ctx, func(d *deviceLogin) { d.Token = "synthetic-first" }); err != nil || first.saves != 1 {
+		t.Fatalf("restoring the first value made %d saves, want 1: %v", first.saves, err)
+	}
+
+	second := &gatedSecrets{data: []byte(`{"token":"synthetic-second"}`)}
+	c.UseSecrets(second)
+	if err := c.saveDevice(ctx, func(d *deviceLogin) { d.Token = "synthetic-second" }); err != nil || second.saves != 0 {
+		t.Fatalf("unchanged state after rebinding made %d saves, want 0: %v", second.saves, err)
+	}
+	if err := c.saveDevice(ctx, func(d *deviceLogin) { d.Token = "synthetic-first" }); err != nil || second.saves != 1 {
+		t.Fatalf("changing the rebound store made %d saves, want 1: %v", second.saves, err)
 	}
 }
 
@@ -497,6 +532,25 @@ func TestDeviceStateStaleLoadDoesNotResurrectLogoutOrClobberLogin(t *testing.T) 
 func TestSaveDeviceFailureDoesNotPoisonInMemoryState(t *testing.T) {
 	ctx := context.Background()
 
+	t.Run("unchanged save restores memory after a failed logout", func(t *testing.T) {
+		sec := &gatedSecrets{data: []byte(`{"token":"synthetic-login"}`), saveErr: errors.New("disk full")}
+		c := New(Config{}, "", nil)
+		c.UseSecrets(sec)
+		if err := c.forgetDevice(ctx); err == nil || c.deviceState(ctx).Token != "" {
+			t.Fatalf("failed logout should clear the in-memory token: %v", err)
+		}
+		sec.saveErr = nil
+		if err := c.saveDevice(ctx, func(d *deviceLogin) { d.Token = "synthetic-login" }); err != nil || sec.saves != 1 {
+			t.Fatalf("saving the persisted token: saves=%d, err=%v, want no additional save", sec.saves, err)
+		}
+		if got := c.deviceState(ctx).Token; got != "synthetic-login" {
+			t.Fatalf("sign-in did not restore the token in memory: %q", got)
+		}
+		if err := c.forgetDevice(ctx); err != nil || sec.saves != 2 || string(sec.data) != `{}` {
+			t.Fatalf("second logout: saves=%d, kept=%s, err=%v", sec.saves, sec.data, err)
+		}
+	})
+
 	t.Run("failed token save does not leave unsaved token in memory", func(t *testing.T) {
 		sec := &gatedSecrets{data: []byte(`{}`), saveErr: errors.New("disk full")}
 		c := New(Config{}, "", nil)
@@ -516,8 +570,11 @@ func TestSaveDeviceFailureDoesNotPoisonInMemoryState(t *testing.T) {
 		c.UseSecrets(sec)
 
 		last := `gh-message:{"at":"2026-12-01T00:00:00Z","ids":["comment:1"]}`
-		if err := c.rememberMessageLast(ctx, "org/repo#1", last, time.Now()); err == nil {
-			t.Fatal("expected rememberMessageLast error")
+		now := time.Now()
+		if err := c.saveMessageCursors(ctx, map[string]inboxMessageRecord{
+			"org/repo#1": {Last: last, Seen: now},
+		}, 0, now); err == nil {
+			t.Fatal("expected saveMessageCursors error")
 		}
 		if got := c.previousMessageLast(ctx, "org/repo#1"); got != "" {
 			t.Fatalf("failed save poisoned previousMessageLast: got %q, want empty", got)
