@@ -170,7 +170,7 @@ func testInfoTagSettledResponse(t *testing.T, parentBudget time.Duration, wantTa
 		t.Fatal("the parent deadline did not expire")
 	}
 	cats, _ := s.conversationCategories(t.Context(), "qa-main")
-	if slices.Contains(cats, categoryFinance) != wantTag || s.infoTagWaiting.has("qa-main") == wantTag {
-		t.Fatalf("settled categories = %v, pending = %t, want saved tag = %t", cats, s.infoTagWaiting.has("qa-main"), wantTag)
+	if slices.Contains(cats, categoryFinance) != wantTag || s.infoTagWaiting.Has("qa-main") == wantTag {
+		t.Fatalf("settled categories = %v, pending = %t, want saved tag = %t", cats, s.infoTagWaiting.Has("qa-main"), wantTag)
 	}
 }
