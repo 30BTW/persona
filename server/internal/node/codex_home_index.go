@@ -20,6 +20,10 @@ const (
 	codexHomeListWait = 300 * time.Millisecond
 )
 
+// Give a slow rollout scan of a large home time to finish while lists use the last completed snapshot.
+// A filesystem block still makes the home unavailable within seconds (#21661).
+const rolloutRefreshGrace = 15 * time.Second
+
 type codexHomeRun struct {
 	done    chan struct{}
 	started time.Time
@@ -36,11 +40,12 @@ type codexHomeScan struct {
 }
 
 type codexHomeIndex struct {
-	mu       sync.Mutex
-	homes    map[string]*codexHomeScan
-	probes   map[string]*codexHomeRun
-	scanWait time.Duration // 0 uses codexHomeScanWait
-	listWait time.Duration // 0 uses codexHomeListWait
+	mu           sync.Mutex
+	homes        map[string]*codexHomeScan
+	probes       map[string]*codexHomeRun
+	scanWait     time.Duration // 0 uses codexHomeScanWait
+	listWait     time.Duration // 0 uses codexHomeListWait
+	refreshGrace time.Duration // 0 uses rolloutRefreshGrace
 }
 
 func (i *codexHomeIndex) listBudget() time.Duration {
@@ -93,7 +98,7 @@ func (n *Node) codexHomeStatus(home string, deadline time.Time) (ok, absent bool
 	if n == nil || n.codices == nil {
 		return true, false
 	}
-	return n.codices.index.scan(home, deadline, func(misses int) (time.Duration, bool, bool) {
+	return n.codices.index.scan(home, deadline, func(run *codexHomeRun, misses int) (time.Duration, bool, bool) {
 		st, err := os.Stat(home)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -105,7 +110,7 @@ func (n *Node) codexHomeStatus(home string, deadline time.Time) (ok, absent bool
 		if !st.IsDir() {
 			return 0, false, false
 		}
-		n.registerRollouts(home)
+		n.registerRollouts(home, run)
 		n.registerCodexAppThreads(home, nil)
 		// Warm session_index.jsonl inside the bounded worker so a stalled title read cannot stall session lists.
 		threadTitle(home, "")
@@ -119,6 +124,58 @@ func (n *Node) codexHomeStatus(home string, deadline time.Time) (ok, absent bool
 func (n *Node) codexHomeReadable(home string, deadline time.Time) bool {
 	ok, absent := n.codexHomeStatus(home, deadline)
 	return ok && !absent
+}
+
+// A list can use a previously verified home while its rollout refresh is within the grace period.
+// A confirmed absent home is a completed check (ok=true, absent=true). A live pane can still use its app-server.
+// App DB reads, title reads and other index work still go through the bounded worker.
+func (n *Node) codexListHomeStatus(home string, deadline time.Time, pass *codexListPass) (ok, absent bool) {
+	if pass == nil || n == nil || n.codices == nil {
+		return n.codexHomeStatus(home, deadline)
+	}
+	if pass.homeUnavailable(home) {
+		return false, false
+	}
+	c := rolloutCacheFor(home)
+	if refresh := c.refresh.Load(); refresh != nil {
+		// A fresh index timestamp cannot clear a rollout refresh that has itself stalled.
+		return pass.useRolloutRefresh(home, refresh), false
+	}
+	ok, absent = n.codexHomeStatus(home, deadline)
+	if !ok {
+		// The bounded call can start a rollout refresh itself and return while it is still running.
+		ok = pass.useRolloutRefresh(home, c.refresh.Load())
+	}
+	return ok, absent
+}
+
+func (i *codexHomeIndex) canUseRolloutSnapshot(home string, refresh *rolloutRefresh) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	grace := i.refreshGrace
+	if grace <= 0 {
+		grace = rolloutRefreshGrace
+	}
+	now := time.Now()
+	s := i.homes[home]
+	if now.Sub(refresh.started) >= grace || s == nil || !s.ok || s.absent || i.probes[home] != nil {
+		return false
+	}
+	if s.run == nil {
+		return now.Before(s.fresh)
+	}
+	if s.run == refresh.indexRun {
+		// The index is doing this rollout work. Its caller's wait may be over while the snapshot is still usable.
+		return true
+	}
+	wait := i.scanWait
+	if wait <= 0 {
+		wait = codexHomeScanWait
+	}
+	return now.Sub(s.run.started) < wait
 }
 
 // codexHomeStalled reports whether home already has a scan or probe that overran its wait
@@ -151,9 +208,8 @@ func (n *Node) codexHomeOf(id string) string {
 }
 
 // A live pane is decorated before the history rows, sometimes between host refreshes.
-// Do not re-enter a filesystem scan the index has already timed out or another reader holds.
-// Downstream reads in the list pass still use nonblocking TryLock so a mutex acquired after
-// this check can never stall the list across homes.
+// Do not re-enter a filesystem read that is stalled or held by an unverified reader.
+// A rollout refresh within the grace period defers pane decoration without making history unavailable.
 func (n *Node) liveCodexHomeReady(id string, deadline time.Time, pass *codexListPass) bool {
 	src, ok := n.codexSource(id)
 	if !ok {
@@ -169,18 +225,26 @@ func (n *Node) liveCodexHomeReady(id string, deadline time.Time, pass *codexList
 		return false
 	}
 	c := rolloutCacheFor(src.home)
-	if !c.mu.TryLock() {
-		pass.markHomeUnavailable(src.home)
+	busy := func() bool {
+		if !pass.useRolloutRefresh(src.home, c.refresh.Load()) {
+			pass.markHomeUnavailable(src.home)
+		}
 		return false
+	}
+	if !c.mu.TryLock() {
+		return busy()
 	}
 	fresh := src.path != "" && time.Since(c.at) < rolloutScanInterval
 	c.mu.Unlock()
 	if fresh {
 		return true // the pane lookup just read this home; unrelated history work cannot take its slot
 	}
-	if !n.indexCodexHome(src.home, deadline) || !c.mu.TryLock() {
+	if ok, _ := n.codexListHomeStatus(src.home, deadline, pass); !ok {
 		pass.markHomeUnavailable(src.home)
 		return false
+	}
+	if !c.mu.TryLock() {
+		return busy()
 	}
 	c.mu.Unlock()
 	return true
@@ -196,8 +260,8 @@ func (n *Node) firstMessageRollouts(home string, deadline time.Time) []codexRoll
 	if !c.mu.TryLock() {
 		return nil
 	}
-	if time.Since(c.at) < rolloutScanInterval {
-		list := c.rollouts
+	if c.completed != nil && time.Since(c.at) < rolloutScanInterval {
+		list := c.completed.rollouts
 		c.mu.Unlock()
 		return list
 	}
@@ -217,20 +281,23 @@ func (n *Node) firstMessageRollouts(home string, deadline time.Time) []codexRoll
 		return nil
 	}
 	defer c.mu.Unlock()
-	return c.rollouts
+	if c.completed == nil {
+		return nil
+	}
+	return c.completed.rollouts
 }
 
 // available waits only for the first short look. Once a scan overruns its budget,
 // later lists pass it immediately. A completed scan is used by the next list.
 func (i *codexHomeIndex) available(home string, deadline time.Time, scan func() (time.Duration, bool)) bool {
-	ok, _ := i.scan(home, deadline, func(int) (time.Duration, bool, bool) {
+	ok, _ := i.scan(home, deadline, func(*codexHomeRun, int) (time.Duration, bool, bool) {
 		freshFor, ok := scan()
 		return freshFor, ok, false
 	})
 	return ok
 }
 
-func (i *codexHomeIndex) scan(home string, deadline time.Time, fn func(misses int) (time.Duration, bool, bool)) (ok, absent bool) {
+func (i *codexHomeIndex) scan(home string, deadline time.Time, fn func(*codexHomeRun, int) (time.Duration, bool, bool)) (ok, absent bool) {
 	i.mu.Lock()
 	if i.homes == nil {
 		i.homes = make(map[string]*codexHomeScan)
@@ -262,7 +329,7 @@ func (i *codexHomeIndex) scan(home string, deadline time.Time, fn func(misses in
 		s.run = run
 		go func() {
 			defer func() { <-codexHomeScanSlots }()
-			freshFor, ok, absent := fn(prevMisses)
+			freshFor, ok, absent := fn(run, prevMisses)
 			run.ok = ok
 			run.absent = absent
 			i.mu.Lock()

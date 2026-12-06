@@ -150,7 +150,7 @@ func (n *Node) codexAppHistoryPath(src codexSource, pass *codexListPass) string 
 		if src.path != "" {
 			return false
 		}
-		_, ok := codexAppThreadOf(src)
+		_, ok := codexAppThreadOfIn(src, pass)
 		return ok
 	}
 	t, paginated := pass.paginatedThreadOf(src)

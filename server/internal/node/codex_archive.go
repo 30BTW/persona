@@ -49,7 +49,11 @@ func (n *Node) listedCodexSource(id string, src codexSource, pass *codexListPass
 	} else {
 		src.path = rolloutPathIn(src.home, src.thread, pass)
 	}
-	if src.path != origPath && !pass.homeUnavailable(src.home) {
+	if pass.homeUnavailable(src.home) {
+		return src, false
+	}
+	// A missed path during refresh is inconclusive. Keep the registry path for revalidation on the next pass.
+	if src.path != origPath && (src.path != "" || !pass.refreshingRollouts(src.home)) {
 		n.cacheCodexSourcePath(id, origPath, src.path)
 	}
 	if src.path != "" {
@@ -61,6 +65,6 @@ func (n *Node) listedCodexSource(id string, src codexSource, pass *codexListPass
 		return src, true
 	}
 	// Nor is one without a rollout, unless the Codex App's sidebar lists it and its database has it (codex_appdb.go).
-	_, app := codexAppThreadOf(src)
+	_, app := codexAppThreadOfIn(src, pass)
 	return src, app
 }

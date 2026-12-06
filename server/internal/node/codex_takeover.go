@@ -252,7 +252,7 @@ func (n *Node) codexTakeoverRowIn(id string, src codexSource, m quickMeta, runni
 			return nil
 		}
 		if src.path == "" {
-			t, ok := codexAppThreadOf(src)
+			t, ok := codexAppThreadOfIn(src, pass)
 			if !ok || t.Cwd == "" || n.codexAppHistoryPath(src, pass) == "" {
 				return nil
 			}

@@ -124,10 +124,14 @@ func (n *Node) codexAppEfforts(home, model string) []string {
 // runs with — the phone's choice until a turn starts after it, else what the rollout's last turn ran with (m: its meta),
 // else what the App's database keeps for the chat (#6501).
 func (n *Node) codexDesktopEffortRow(s *proto.Session, src codexSource, m quickMeta) {
+	n.codexDesktopEffortRowIn(s, src, m, nil)
+}
+
+func (n *Node) codexDesktopEffortRowIn(s *proto.Session, src codexSource, m quickMeta, pass *codexListPass) {
 	if s.Capabilities != nil {
 		s.Capabilities.Model = proto.Bool(true)
 	}
-	app := codexAppThreads(src.home)[src.thread]
+	app := pass.appThreads(src.home)[src.thread]
 	if s.Model == "" {
 		s.Model = app.Model
 	}

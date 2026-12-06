@@ -43,7 +43,7 @@ func (n *Node) oldCodexTranscriptIn(id string, pass *codexListPass) string {
 		if home == "" || home == cfg.LegacyHome {
 			continue
 		}
-		if pass.homeUnavailable(home) || n.codexHomeStalled(home) {
+		if pass.homeUnavailable(home) || pass.refreshingRollouts(home) || n.codexHomeStalled(home) {
 			skippedUnavailable = true
 			continue
 		}

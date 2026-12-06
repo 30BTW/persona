@@ -972,6 +972,25 @@ func TestCodexBlockedHomeDoesNotStallOldTranscriptAndHistory(t *testing.T) {
 	})
 }
 
+func TestCodexListKeepsJoinedPaneWithAbsentHome(t *testing.T) {
+	t.Setenv("CODEX_HOME", "")
+	n, _, _, _ := daemonPane(t)
+	joinPane(t, n)
+	home := n.codexHomeOf(remoteRaw)
+	if ok, absent := n.codexHomeStatus(home, time.Now().Add(n.codexHomeListBudget())); !ok || !absent {
+		t.Fatalf("home status = (%t, %t), want a confirmed absent home", ok, absent)
+	}
+	pass := newCodexListPass()
+	rows := n.sessionListIn(t.Context(), false, pass)
+	row := requireCodexSession(t, rows, remoteRaw)
+	if row.Status != proto.StatusIdle || row.CodexRoute != codexRouteAppServer || row.PaneID != "w1:p1" || !row.Capabilities.Terminal {
+		t.Fatalf("joined pane lost its live status or controls: %+v", row)
+	}
+	if pass.homeUnavailable(home) {
+		t.Fatal("the list marked a confirmed absent home unavailable")
+	}
+}
+
 func TestCodexAbsentNonDefaultHomeBacksOff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := boundedTestNode(t)

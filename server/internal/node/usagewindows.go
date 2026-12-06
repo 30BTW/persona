@@ -391,6 +391,9 @@ func (n *Node) readableUsageCodexHomes(homes []string) []string {
 func (n *Node) collectUsageWindows(now time.Time, homes []string) map[string]proto.UsageNodeAccount {
 	out := map[string]proto.UsageNodeAccount{}
 	pass := newCodexListPass()
+	if n.codices != nil {
+		pass.index = &n.codices.index
+	}
 	for _, home := range n.readableUsageCodexHomes(homes) {
 		if a, ok := codexUsageAccountIn(home, now, pass); ok {
 			source := codexUsageKey(usageRealPath(home))

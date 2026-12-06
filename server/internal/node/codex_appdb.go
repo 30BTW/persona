@@ -328,7 +328,7 @@ func (n *Node) linkCodexSidesIn(list []proto.Session, pass *codexListPass) {
 		if pass.homeUnavailable(home) {
 			continue
 		}
-		ok, absent := n.codexHomeStatus(home, deadline)
+		ok, absent := n.codexListHomeStatus(home, deadline, pass)
 		if !ok {
 			pass.markHomeUnavailable(home)
 			continue
@@ -409,10 +409,14 @@ func readSQLiteJSON(ctx context.Context, db string, input io.Reader, into any, q
 
 // codexAppThreadOf: src is a chat the Codex App's sidebar lists that has no rollout, and its row in the App's database.
 func codexAppThreadOf(src codexSource) (codexAppThread, bool) {
+	return codexAppThreadOfIn(src, nil)
+}
+
+func codexAppThreadOfIn(src codexSource, pass *codexListPass) (codexAppThread, bool) {
 	if src.path != "" {
 		return codexAppThread{}, false
 	}
-	t, ok := codexAppThreads(src.home)[src.thread]
+	t, ok := pass.appThreads(src.home)[src.thread]
 	return t, ok
 }
 

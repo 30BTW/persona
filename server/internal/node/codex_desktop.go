@@ -814,7 +814,7 @@ func codexThreadOrigin(src codexSource) codexOrigin {
 }
 
 func codexThreadOriginIn(src codexSource, pass *codexListPass) codexOrigin {
-	if t, ok := codexAppThreadOf(src); ok {
+	if t, ok := codexAppThreadOfIn(src, pass); ok {
 		return t.origin()
 	}
 	return readCodexOriginIn(src.path, pass)
@@ -898,7 +898,7 @@ func codexDesktopChat(src codexSource) bool { return codexDesktopChatIn(src, nil
 // codexDesktopChatIn is codexDesktopChat with sidebar state read once per home in a list pass (codexListPass).
 func codexDesktopChatIn(src codexSource, pass *codexListPass) bool {
 	if src.path == "" { // its rollout is gone: one the App's sidebar lists and its database has (codex_appdb.go), not a subagent
-		t, ok := codexAppThreadOf(src)
+		t, ok := codexAppThreadOfIn(src, pass)
 		return ok && !t.origin().sub
 	}
 	o := readCodexOriginIn(src.path, pass)
@@ -915,7 +915,7 @@ func codexDesktopChatIn(src codexSource, pass *codexListPass) bool {
 	// have its rollout on disk without thread_source and without an entry in thread-project-assignments or
 	// projectless-thread-ids. Corroborate it with the active state-DB row, just as the rollout-deleted branch does.
 	if o.desktop && o.source == "vscode" {
-		t, ok := codexAppThreads(src.home)[src.thread]
+		t, ok := pass.appThreads(src.home)[src.thread]
 		return ok && !t.origin().sub && !t.origin().exec && strings.TrimSpace(t.Source) == "vscode" &&
 			(t.Originator == "" || t.Originator == "Codex Desktop" || t.Originator == "codex_work_desktop")
 	}

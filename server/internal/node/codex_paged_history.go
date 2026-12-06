@@ -23,6 +23,15 @@ var codexPagedDBs = struct {
 	byHome map[string]*codexAppDB
 }{byHome: map[string]*codexAppDB{}}
 
+func cachedCodexPaginatedThreads(home string) map[string]codexAppThread {
+	codexPagedDBs.Lock()
+	defer codexPagedDBs.Unlock()
+	if c := codexPagedDBs.byHome[home]; c != nil {
+		return c.byID
+	}
+	return nil
+}
+
 func codexPaginatedThreads(home string) map[string]codexAppThread {
 	return codexPaginatedThreadsMode(home, false)
 }

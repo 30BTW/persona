@@ -226,7 +226,7 @@ func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy 
 	}
 	if !origin.desktopThread(src, pass) {
 		// An App chat whose rollout is gone is grouped as one with a rollout (codex_appdb.go).
-		if _, app := codexAppThreadOf(src); !app {
+		if _, app := codexAppThreadOfIn(src, pass); !app {
 			return
 		}
 	}
