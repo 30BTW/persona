@@ -180,3 +180,21 @@ func TestInboxLinkRefAndNormalizePRURLGitLabMR(t *testing.T) {
 		}
 	}
 }
+
+// PRObjectURL keeps a page below a PR distinct from the PR, where NormalizePRURL folds it in: a park's evidence must name
+// the PR itself (#24499).
+func TestPRObjectURLKeepsPagesBelowThePR(t *testing.T) {
+	for _, c := range []struct{ raw, object, normalized string }{
+		{"https://github.com/Example/App/pull/12/", "https://github.com/example/app/pull/12", "https://github.com/example/app/pull/12"},
+		{" https://github.com/example/app/pull/12?w=1#top ", "https://github.com/example/app/pull/12", "https://github.com/example/app/pull/12"},
+		{"https://github.com/example/app/pull/12/files", "https://github.com/example/app/pull/12/files", "https://github.com/example/app/pull/12"},
+		{"https://example.org/releases/next/", "https://example.org/releases/next", "https://example.org/releases/next"},
+	} {
+		if got := taskapp.PRObjectURL(c.raw); got != c.object {
+			t.Errorf("PRObjectURL(%q) = %q, want %q", c.raw, got, c.object)
+		}
+		if got := taskapp.NormalizePRURL(c.raw); got != c.normalized {
+			t.Errorf("NormalizePRURL(%q) = %q, want %q", c.raw, got, c.normalized)
+		}
+	}
+}

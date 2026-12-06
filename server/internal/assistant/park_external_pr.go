@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 )
 
 const (
@@ -20,12 +22,10 @@ func externalPREvent(event string) bool {
 }
 
 func githubParkPRURL(raw string) string {
-	source := triageNormalizePRURL(raw)
-	m := ciPRURL.FindStringSubmatch(source)
-	if m == nil || m[0] != source {
+	source := taskapp.PRObjectURL(raw) // the PR itself: not a page below it (#24499)
+	if m := ciPRURL.FindStringSubmatch(source); m == nil || m[0] != source {
 		return ""
-	}
-	if _, err := strconv.Atoi(m[2]); err != nil {
+	} else if _, err := strconv.Atoi(m[2]); err != nil {
 		return ""
 	}
 	return source

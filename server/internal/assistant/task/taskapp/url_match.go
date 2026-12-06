@@ -240,6 +240,13 @@ func NormalizePRURL(raw string) string {
 	if canonical, _, ok := NormalizeTaskLinkURL(raw); ok {
 		return strings.ToLower(canonical)
 	}
+	return PRObjectURL(raw)
+}
+
+// PRObjectURL is raw as written, lowercased, without its query, fragment and trailing slash. Unlike NormalizePRURL it
+// keeps any path below the PR (…/pull/12/files stays that), for a link that must name the PR itself: the evidence a
+// park records (#24499).
+func PRObjectURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if i := strings.IndexAny(raw, "#?"); i >= 0 {
 		raw = raw[:i]

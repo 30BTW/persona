@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -1148,16 +1149,11 @@ func parkWaitsOnPR(r *TaskReview, urls ...string) bool {
 		if !review && !automatic {
 			return false
 		}
-		source := triageNormalizePRURL(e.URL)
-		if source == "" || ciPRURL.FindString(source) != source && !otherReviewLink(source) { // other hosts: code_host.go
+		source := taskapp.PRObjectURL(e.URL)
+		if source == "" || ciPRURL.FindString(source) != source && !otherReviewLink(source) { // the PR itself (#24499); other hosts: code_host.go
 			return false
 		}
-		for _, u := range urls {
-			if triageNormalizePRURL(u) == source {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(urls, func(u string) bool { return triageNormalizePRURL(u) == source })
 	}
 	reason := strings.ToLower(r.Reason)
 	links, refs := ciPRURL.FindAllStringSubmatch(reason, -1), prBareRef.FindAllStringSubmatch(reason, -1)
