@@ -44,3 +44,69 @@ An initial run at `5660f54e67` failed at Step 5 confirmation (`POST /api/v1/exte
 4. **Two-stage local upload refusal over the dormant orphan (Step 9):** Because the source-aware `triage_rules` exemption applies only to the verified official market, locally previewing the verbatim `imessage 1.0.0` tarball stops first at the connector admission gate (`400 invalid_plugin`, missing `triage_rules`). Adding `triage_rules` to a local copy of the same package cleared preview (`200`) and directly exercised the dormant-slot identity guard at install (`400 install_failed`: `"Invalid extension identity transition."`).
 5. **Migration marker absence (Steps 3 and 5):** Hub A had no legacy `hub.json` `imessage.machine` entry, so `imessage.migrated_to_extension` was absent both before and after hand-off (confirmed unchanged across the swap).
 6. **Mac-only checks remain out of scope:** Reading a Mac's `~/Library/Messages/chat.db` and Contacts through `/usr/bin/sqlite3`, TCC Full Disk Access attribution across fork/exec, and darwin `PERSONA_NODE_VIA` / `PERSONA_NODE_PRIVACY_PROGRAM` values require a Mac node and are verified separately.
+
+## Mac node
+
+Point-in-time Mac node parity run for #16271 (`T16271-V2`), December 6, 2026: starting the official `imessage 1.0.0` darwin node program through the real `server/internal/node` plugin host on a test Mac and comparing every wire-reachable reader answer against the built-in reader through `/usr/bin/sqlite3` on the synthetic fixture home.
+
+**No real Messages data was read.** Only an isolated copy of `server/internal/modules/imessage/testdata/home` in a fresh temporary working directory was passed via `PERSONA_IMESSAGE_HOME`; `~/Library/Messages` on the test Mac was never read, listed, or touched, no software was installed, and all temporary directories and transferred files were removed after the run.
+
+### Environment, build and package
+
+- **Test Mac:** Apple Silicon test Mac (Apple M6, model class `Mac18,5`, `darwin/arm64`), macOS 27.0 (build `26A425`).
+- **System SQLite:** `/usr/bin/sqlite3 --version` reported `3.54.0 2026-04-09 12:25:13 8fa8248e303219400c646a885e36dfc52eae33d83f4412e3f369b2be5373aapl (64-bit)`.
+- **Node test binary:** Built from `origin/main` commit `d020f0f4c323571c2c1bbacbe703e223c29e8fab` (`d020f0f4c3`) with Go 1.27.3 (`CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go test -c -ldflags="-s -w" -o node-darwin-arm64.test ./internal/node` in `server/`); SHA-256 `ecb1198081f8079c314f28f653b899450d6d7238d68db94956f45e1f3ee8d41a`, verified on the test Mac before execution.
+- **Official package:** `imessage` `1.0.0` fetched anonymously from GHCR by the signed catalog digest:
+  - OCI reference: `oci:ghcr.io/nwverse/persona-extensions/imessage@sha256:ff7153f08f1b03a39de492ca9ab243c354e00f8346051d836ee4619baf00d025`
+  - Layer SHA-256: `2804dea415df33b03cf9c8aa7c95a63cb583b69c24939cac6339770e843e44fd` (15,327,182 bytes, verified on both build host and test Mac before execution).
+- **Synthetic fixture home:** Unmodified copy of `server/internal/modules/imessage/testdata/home` (`chat.db` SHA-256 `acf7027ca6bc75dbae3ace22cecf70324069c646b3b6181db67a909f5a7708d9`; `AddressBook-v22.abcddb` SHA-256 `e40fbfa2187c8a2878e42e9a71653d56321d84370261ed7e8daf0eaf091b2b84`).
+
+### Harness result (`TestIMessagePackageAnswersLikeTheBuiltin`)
+
+- **Command:** `PERSONA_IMESSAGE_PACKAGE=<tar.gz> PERSONA_IMESSAGE_HOME=<synthetic home> ./node-darwin-arm64.test -test.run '^TestIMessagePackageAnswersLikeTheBuiltin$' -test.v` (with `PERSONA_IMESSAGE_REAL_HOME_STATUS` explicitly unset).
+- **Outcome:** Exit code `0`, `PASS` in `1.12s`.
+  - The node's `pluginHost` unpacked, platform-repacked (`darwin-arm64`), installed (`plugin.node.put`), and started (`plugin.node.start`) the official `imessage 1.0.0` darwin program under id `imessage`, with a non-empty `PERSONA_NODE_PRIVACY_PROGRAM` confirmed in the started process's host spec environment.
+  - All 31/31 wire-reachable reader parity cases matched the built-in reader after `plugin.node.sync` handed back to `localConnector` on the same synthetic home: `list_mac` (1), `chats` pagination and contact filtering (4), `older` unfiltered and `keep=contacts` across all 5 synthetic conversations (10, including `no_chat` for the non-contact conversation under `keep=contacts`), `changes` pagination (3), `search` queries (10, including empty-query error parity on `search_04`), and coded/plain error cases (`err_no_chat`, `err_unknown_method`, `err_other_id`).
+
+```text
+=== RUN   TestIMessagePackageAnswersLikeTheBuiltin
+    imessage_package_darwin_test.go:228: the package process host spec contains a non-empty PERSONA_NODE_PRIVACY_PROGRAM
+    imessage_package_darwin_test.go:327: case list_mac                     answers equal
+    imessage_package_darwin_test.go:327: case chats_all                    answers equal
+    imessage_package_darwin_test.go:327: case chats_small                  answers equal
+    imessage_package_darwin_test.go:327: case chats_small_next             answers equal
+    imessage_package_darwin_test.go:327: case chats_contacts               answers equal
+    imessage_package_darwin_test.go:327: case older_imessage-6d07330f7a00  answers equal
+    imessage_package_darwin_test.go:327: case older_contacts_imessage-6d07330f7a00 answers equal
+    imessage_package_darwin_test.go:327: case older_imessage-977aee10ba29  answers equal
+    imessage_package_darwin_test.go:327: case older_contacts_imessage-977aee10ba29 error code="no_chat" message="no such conversation" matches
+    imessage_package_darwin_test.go:327: case older_imessage-c10388222af3  answers equal
+    imessage_package_darwin_test.go:327: case older_contacts_imessage-c10388222af3 answers equal
+    imessage_package_darwin_test.go:327: case older_imessage-e3726f993b78  answers equal
+    imessage_package_darwin_test.go:327: case older_contacts_imessage-e3726f993b78 answers equal
+    imessage_package_darwin_test.go:327: case older_imessage-a37ddf0b269b  answers equal
+    imessage_package_darwin_test.go:327: case older_contacts_imessage-a37ddf0b269b answers equal
+    imessage_package_darwin_test.go:327: case changes_first                answers equal
+    imessage_package_darwin_test.go:327: case changes_small                answers equal
+    imessage_package_darwin_test.go:327: case changes_small_next           answers equal
+    imessage_package_darwin_test.go:327: case search_00                    answers equal
+    imessage_package_darwin_test.go:327: case search_01                    answers equal
+    imessage_package_darwin_test.go:327: case search_02                    answers equal
+    imessage_package_darwin_test.go:327: case search_03                    answers equal
+    imessage_package_darwin_test.go:327: case search_04                    error code="" message="empty query" matches
+    imessage_package_darwin_test.go:327: case search_05                    answers equal
+    imessage_package_darwin_test.go:327: case search_06                    answers equal
+    imessage_package_darwin_test.go:327: case search_07                    answers equal
+    imessage_package_darwin_test.go:327: case search_08                    answers equal
+    imessage_package_darwin_test.go:327: case search_09                    answers equal
+    imessage_package_darwin_test.go:327: case err_no_chat                  error code="no_chat" message="no such conversation" matches
+    imessage_package_darwin_test.go:327: case err_unknown_method           error code="" message="unknown method connector.nope" matches
+    imessage_package_darwin_test.go:327: case err_other_id                 error code="" message="no connector other on this machine" matches
+--- PASS: TestIMessagePackageAnswersLikeTheBuiltin (1.12s)
+PASS
+```
+
+### Real-home macOS privacy verdict
+
+- **Status:** `not run: awaiting approval` (no maintainer approval for `PERSONA_IMESSAGE_REAL_HOME_STATUS=1` is recorded on #16271).
+- **Privacy-grant inheritance:** `privacy-grant inheritance unverified`. While `PERSONA_NODE_PRIVACY_PROGRAM` presence in the started child's host spec environment is verified above, live macOS TCC responsible-process attribution on a real `~/Library/Messages` database remains unverified until maintainer approval is granted.
