@@ -1,6 +1,6 @@
 {
   "assistant": {
-    "count": 54,
+    "count": 52,
     "files": [
       "assistant/acceptance.md",
       "assistant/acceptance_input.md",
@@ -15,13 +15,11 @@
       "assistant/model_retry.md",
       "assistant/north_star_facts.md",
       "assistant/refused.md",
-      "assistant/relay.md",
       "assistant/route_agent.md",
       "assistant/route_input.md",
       "assistant/routine_evening.md",
       "assistant/routine_evening_former1.md",
       "assistant/routine_evening_former2.md",
-      "assistant/routine_facts.md",
       "assistant/routine_kb_hint.md",
       "assistant/routine_morning.md",
       "assistant/routine_morning_former1.md",
