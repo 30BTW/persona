@@ -643,6 +643,13 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 		if json.Unmarshal(params, &p) == nil && p.InteractionID != "" {
 			s.markInteractionSeen(ctx, string(p.InteractionID))
 		}
+	case assistantwire.EventArtifactDraftSettled:
+		var ev assistantwire.ArtifactDraftSettledEvent
+		if json.Unmarshal(params, &ev) == nil {
+			if wp := s.modules.WebPublish(); wp != nil {
+				wp.OnDraftSettled(ev)
+			}
+		}
 	default:
 		return false
 	}

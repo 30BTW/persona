@@ -77,3 +77,47 @@ func checkCopiedPageLinks(page *wire.View, where string) error {
 	}
 	return nil
 }
+
+// ReadViewHTML extracts the first HTML component body and view title from a version-checked
+// live view card in the calling conversation on machine.
+func (c *Component) ReadViewHTML(ctx context.Context, machine, conversation, id string, version int64) (string, string, error) {
+	if !strings.HasPrefix(id, "view_") || version < 1 {
+		return "", "", errors.New("from_view: provide a view_ id and positive version")
+	}
+	st, err := c.ViewsStore()
+	if err != nil {
+		return "", "", err
+	}
+	row, err := st.AssistantView(ctx, conversation, id)
+	if errors.Is(err, db.ErrAssistantViewNotFound) || (err == nil && (row == nil || !c.host.SameMachine(row.MachineID, machine))) {
+		return "", "", errors.New("not_found: no such live card in this conversation on this machine")
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if row.Version != version {
+		return "", "", errors.New("version_conflict: the source card changed; inspect its latest version first")
+	}
+	var v wire.View
+	if err := json.Unmarshal(row.View, &v); err != nil {
+		return "", "", fmt.Errorf("from_view: decode card: %w", err)
+	}
+	for _, sec := range v.Sections {
+		for _, item := range sec.Items {
+			if item.Type == wire.ComponentHtml && strings.TrimSpace(item.Html) != "" {
+				return item.Html, v.Title, nil
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(v.Pages)) {
+		page := v.Pages[name]
+		for _, sec := range page.Sections {
+			for _, item := range sec.Items {
+				if item.Type == wire.ComponentHtml && strings.TrimSpace(item.Html) != "" {
+					return item.Html, v.Title, nil
+				}
+			}
+		}
+	}
+	return "", "", errors.New("from_view: source card does not contain an HTML component")
+}

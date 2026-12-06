@@ -30,6 +30,8 @@ type Ports struct {
 	OwnerUtterances OwnerUtterancePort
 	// SecondOpinion is the second-opinion module's port (second_opinion.go).
 	SecondOpinion SecondOpinionPort
+	// WebPublish is the web-publishing module's port (web_publish.go).
+	WebPublish WebPublishPort
 }
 
 // TaskPort reads task/board/direction/metric state and weekly setup suggestions from the core.

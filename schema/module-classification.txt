@@ -49,6 +49,7 @@ module weekly-review
 module personal-todos
 module task-workspace
 module second-opinion
+module web-publishing
 
 # Module roots: each directory below them is the module of that name.
 go server/internal/modules/*/... *
@@ -246,6 +247,7 @@ go server/internal/assistant/usagelimit core
 go server/internal/assistant/views core
 go server/internal/assistant/visualanswers core
 go server/internal/assistant/webbundlereview core
+go server/internal/assistant/webpublishadapt core
 go server/internal/assistant/writerlease core
 go server/internal/assistantskills core
 go server/internal/assistantshare core

@@ -104,16 +104,17 @@ func (s *Component) PageCallerOf(ctx context.Context, machine, session string, l
 }
 
 // PageToolListed narrows tools for conversation session on machine:
-//   - a page-bound routine run gets no notify_user/inbox_post/phone_notify and gets page narrowed to get/patch of its own page
+//   - a page-bound routine run gets no notify_user/inbox_post/phone_notify/web_publish and gets page narrowed to get/patch of its own page
 //     while its grant and current-run checks pass;
-//   - any other conversation gets page only if it may write dashboards.
+//   - any other conversation gets page only if it may write dashboards, and web_publish only if it is not an excluded conversation
+//     (meeting/group guest, outward reader such as Inbox AI twin / Lark /agent / extension, or non-built-in manager).
 func (c *Component) PageToolListed(ctx context.Context, machine, session string, tools []proto.Tool) []proto.Tool {
 	if routine, routinePage, ok, err := c.host.PageRoutineOf(ctx, machine, session); err == nil && ok {
 		_, _, _, allowedErr := c.host.PageRoutineGrant(ctx, machine, session, routine, routinePage, "", "", true)
 		out := make([]proto.Tool, 0, len(tools))
 		for _, t := range tools {
 			switch t.Name {
-			case "notify_user", "inbox_post", "phone_notify":
+			case "notify_user", "inbox_post", "phone_notify", assistantwire.ArtifactToolName:
 				continue
 			case PageToolName:
 				if allowedErr == nil {
@@ -125,13 +126,35 @@ func (c *Component) PageToolListed(ctx context.Context, machine, session string,
 		}
 		return out
 	}
-	if !slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == PageToolName }) {
+	dropPage := slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == PageToolName })
+	if dropPage {
+		_, err := c.PageCallerOf(ctx, machine, session, true)
+		dropPage = err != nil
+	}
+	dropPublish := slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == assistantwire.ArtifactToolName }) &&
+		!c.WebPublishListed(ctx, machine, session)
+	if !dropPage && !dropPublish {
 		return tools
 	}
-	if _, err := c.PageCallerOf(ctx, machine, session, true); err == nil {
-		return tools
+	return slices.DeleteFunc(slices.Clone(tools), func(t proto.Tool) bool {
+		return (dropPage && t.Name == PageToolName) || (dropPublish && t.Name == assistantwire.ArtifactToolName)
+	})
+}
+
+// WebPublishListed reports whether conversation session on machine may see the web_publish drafting tool.
+// Excludes non-built-in managers, missing sessions, meeting/group guests (fail-closed on error), and outward
+// readers (Inbox AI twin, Lark /agent, extensions, or unreadable origin book).
+func (c *Component) WebPublishListed(ctx context.Context, machine, session string) bool {
+	if !c.PagesManager() || machine == "" || session == "" {
+		return false
 	}
-	return slices.DeleteFunc(slices.Clone(tools), func(t proto.Tool) bool { return t.Name == PageToolName })
+	if _, guest, err := c.host.GuestOf(ctx, machine, session); err != nil || guest {
+		return false
+	}
+	if c.host.OutwardReader(ctx, machine, session) {
+		return false
+	}
+	return true
 }
 
 // writes: the caller may write page p (its owner is the main conversation and the caller is it now, or the caller is

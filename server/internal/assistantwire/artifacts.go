@@ -278,3 +278,25 @@ type ArtifactDraftSettledEvent struct {
 	URL            string                 `json:"url,omitempty"`
 	ExpiresAt      time.Time              `json:"expires_at,omitzero"`
 }
+
+// ArtifactConfirmCardPayload is carried in Interaction.ToolInput for web_publish
+// question cards so rich clients (such as the Web App) can render an embedded
+// preview iframe, lifetime picker, and auto-update toggle while iPhone renders
+// the standard IxQuestion card directly.
+type ArtifactConfirmCardPayload struct {
+	DraftID              ArtifactDraftID   `json:"draft_id"`
+	Revision             int64             `json:"revision"`
+	ContentSHA256        string            `json:"content_sha256"`
+	PreviewURL           string            `json:"preview_url"`
+	Title                string            `json:"title"`
+	Summary              string            `json:"summary,omitempty"`
+	TargetArtifactID     ArtifactID        `json:"target_artifact_id,omitempty"`
+	NetworkLevel         string            `json:"network_level"`
+	AllowDownloads       bool              `json:"allow_downloads"`
+	SuggestedExpiryDays  int               `json:"suggested_expiry_days"`
+	AllowAutoUpdateOptIn bool              `json:"allow_auto_update_opt_in"`
+	FileCount            int               `json:"file_count"`
+	TotalBytes           int64             `json:"total_bytes"`
+	FallbackReason       string            `json:"fallback_reason,omitempty"`
+	Warnings             []ArtifactWarning `json:"warnings,omitempty"`
+}

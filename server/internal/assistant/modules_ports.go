@@ -3,18 +3,21 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
+	"github.com/nwverse/persona/server/internal/assistant/filetransfer"
 	"github.com/nwverse/persona/server/internal/assistant/isolatedreview"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
+	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
@@ -42,6 +45,7 @@ func (s *Service) modulePorts() modapi.Ports {
 		WeeklyReview:    weeklyReviewPort{s: s},
 		OwnerUtterances: ownerwords.NewPort(ownerWordsHost{s, s}), // with its triage, which the Task Workspace runs
 		SecondOpinion:   secondopinionadapt.NewPort(secondOpinionHost{s: s}),
+		WebPublish:      webpublishadapt.NewPort(webPublishHost{viewsHost: viewsHost{s, s, s, s}}),
 	}
 }
 
@@ -92,14 +96,9 @@ func (p briefTaskPort) AskCopy(todoID, lang string) (modapi.BriefAsk, bool) {
 		delivery = currentDelivery(t)
 	}
 	return modapi.BriefAsk{
-		Links:         append([]visualLink(nil), a.Links...),
-		Changed:       a.Changed,
-		Conclusion:    a.Conclusion,
-		Outcome:       a.Outcome,
-		Recommend:     a.Recommend,
-		Verdict:       clip(oneLine(verdictText(l, &a, delivery)), decisionSummaryMaxRunes),
-		RecommendText: recommendText(l, &a),
-		Decide:        decideAsk(&a),
+		Links: append([]visualLink(nil), a.Links...), Changed: a.Changed, Conclusion: a.Conclusion,
+		Outcome: a.Outcome, Recommend: a.Recommend, Verdict: clip(oneLine(verdictText(l, &a, delivery)), decisionSummaryMaxRunes),
+		RecommendText: recommendText(l, &a), Decide: decideAsk(&a),
 	}, true
 }
 
@@ -133,16 +132,9 @@ func (p briefTaskPort) NorthStar(ctx context.Context, now time.Time, loc *time.L
 		today.Interruptions.RepeatedItems != 0 || today.Interruptions.PendingAuthorization.Count != 0 ||
 		len(today.Availability.Failures) != 0 || today.ProactiveSync != nil && today.ProactiveSync.Directions > 0
 	return modapi.BriefNorthStar{
-		Lines:                  b.Lines,
-		Interruptions:          b.Interruptions,
-		InterruptionsYesterday: b.InterruptionsYesterday,
-		Partial:                b.Partial,
-		Availability:           b.Availability,
-		AvailabilityYesterday:  b.AvailabilityYesterday,
-		Attempts:               b.Attempts,
-		OK:                     b.OK,
-		HasStore:               hasStore,
-		Attention:              attention,
+		Lines: b.Lines, Interruptions: b.Interruptions, InterruptionsYesterday: b.InterruptionsYesterday,
+		Partial: b.Partial, Availability: b.Availability, AvailabilityYesterday: b.AvailabilityYesterday,
+		Attempts: b.Attempts, OK: b.OK, HasStore: hasStore, Attention: attention,
 	}
 }
 
@@ -162,28 +154,19 @@ func (p briefTaskPort) Confirmations(ctx context.Context, now time.Time, loc *ti
 		lines = append(lines, extra...)
 	}
 	return modapi.BriefConfirmations{
-		Unknown:        c.Unknown,
-		Since:          c.Since,
-		UserNotified:   c.UserNotified,
-		AutoAuthorized: c.AutoAuthorized,
-		Sources:        sources,
-		Summary:        c.summary(l),
-		Lines:          lines,
+		Unknown: c.Unknown, Since: c.Since, UserNotified: c.UserNotified, AutoAuthorized: c.AutoAuthorized,
+		Sources: sources, Summary: c.summary(l), Lines: lines,
 	}
 }
-
 func (p briefTaskPort) Leaders(ctx context.Context, now time.Time) []modapi.BriefLeader {
 	return p.s.briefLeaders(ctx, now)
 }
-
 func (p briefTaskPort) Directions(ctx context.Context, now time.Time, lang, web string) ([]modapi.BriefDirection, []modapi.BriefDisabledRoutine) {
 	return p.s.briefDirections(ctx, now, i18n.Lang(lang), web)
 }
-
 func (p briefTaskPort) Captures(ctx context.Context, lang string, since time.Time) []string {
 	return p.s.captureBriefLines(ctx, i18n.Lang(lang), since)
 }
-
 func (p briefTaskPort) TaskBriefDigest(ctx context.Context, now time.Time, loc *time.Location, markTold bool) (open, done []modapi.BriefTask) {
 	open, done = p.s.briefDigest(ctx, now, p.s.briefDigestSince(ctx, now), loc)
 	if markTold {
@@ -191,11 +174,9 @@ func (p briefTaskPort) TaskBriefDigest(ctx context.Context, now time.Time, loc *
 	}
 	return open, done
 }
-
 func (p briefTaskPort) SetupFor(ctx context.Context, now time.Time, loc *time.Location, lang, web string) *modapi.BriefSetup {
 	return toBriefSetup(p.s.setupFor(ctx, now, loc, i18n.Lang(lang), web))
 }
-
 func (p briefTaskPort) SetupTold(setup *modapi.BriefSetup, at time.Time) {
 	p.s.setupTold(fromBriefSetup(setup), at)
 }
@@ -226,10 +207,8 @@ func fromBriefSetup(b *modapi.BriefSetup) *setupBlock {
 
 type briefTodoPort struct{ s *Service }
 
-func (p briefTodoPort) InventoryLoaded() bool { return p.s.todosLoaded() }
-
+func (p briefTodoPort) InventoryLoaded() bool             { return p.s.todosLoaded() }
 func (p briefTodoPort) Personal() modapi.PersonalTodoPort { return personalTodoPort{s: p.s} }
-
 func (p briefTodoPort) WorkspaceConfig() modapi.WorkspaceConfigPort {
 	return workspaceConfigPort{s: p.s}
 }
@@ -243,12 +222,8 @@ func (p briefTodoPort) OpenProgressTodos(ctx context.Context) []modapi.BriefTodo
 		}
 		st := taskState(t, p.s.taskAgentsIn(ctx, t, lists))
 		out = append(out, modapi.BriefTodoProgress{
-			ID:        t.ID,
-			Title:     t.Title,
-			Stage:     t.Stage,
-			StageKind: t.StageKind,
-			CreatedAt: t.CreatedAt,
-			Active:    st == "working" || st == "waiting", // under way either way (#3274)
+			ID: t.ID, Title: t.Title, Stage: t.Stage, StageKind: t.StageKind,
+			CreatedAt: t.CreatedAt, Active: st == "working" || st == "waiting", // under way either way (#3274)
 		})
 	}
 	return out
@@ -301,14 +276,9 @@ func (p briefTodoPort) StalePRFollowups(ctx context.Context, at time.Time, lang 
 			title = t.Title
 		}
 		row := modapi.BriefPRFollowup{
-			TodoID:         fup.TodoID,
-			Title:          title,
-			PRURL:          fup.PRURL,
-			State:          fup.State,
-			WatchStatus:    fup.EffectiveWatchStatus(),
-			WatchReason:    fup.WatchReason,
-			LastObservedAt: fup.LastObservedAt,
-			WatchUpdatedAt: fup.WatchUpdatedAt,
+			TodoID: fup.TodoID, Title: title, PRURL: fup.PRURL, State: fup.State,
+			WatchStatus: fup.EffectiveWatchStatus(), WatchReason: fup.WatchReason,
+			LastObservedAt: fup.LastObservedAt, WatchUpdatedAt: fup.WatchUpdatedAt,
 		}
 		if fup.IsUnwatched() {
 			row.Note = prFollowupUnwatchedNote(l, fup)
@@ -357,7 +327,6 @@ type briefLaterPort struct{ s *Service }
 func (p briefLaterPort) Handle(ctx context.Context, id string) (bool, error) {
 	return p.s.laterHandled(ctx, id, time.Now())
 }
-
 func (p briefLaterPort) Rows(ctx context.Context, lang, web string, now time.Time, limit int) ([]modapi.BriefBoardRow, int) {
 	rows, total := p.s.laterRows(ctx, i18n.Lang(lang), web, now, limit)
 	return toBriefBoardRows(rows), total
@@ -537,7 +506,6 @@ func (p briefFeedPort) Append(ctx context.Context, session, kind, ref string, bo
 	_, err := p.s.appendFeed(ctx, session, kind, ref, body)
 	return err
 }
-
 func (p briefFeedPort) AppendOnce(ctx context.Context, id, session, kind, ref string, body any) error {
 	_, err := p.s.appendFeedOnce(ctx, id, session, kind, ref, body)
 	return err
@@ -612,9 +580,7 @@ func (p briefDeliveryPort) SendFallback(ctx context.Context, req modapi.BriefFal
 	s.briefListed(req.Facts)
 }
 
-func (p briefDeliveryPort) MarkListed(f *modapi.BriefSnapshot) {
-	p.s.briefListed(f)
-}
+func (p briefDeliveryPort) MarkListed(f *modapi.BriefSnapshot) { p.s.briefListed(f) }
 
 // ---- PromptPort ----
 
@@ -624,7 +590,6 @@ func (briefPromptPort) ToolPrompt(name string) (string, modapi.ToolSchema) {
 	tool := prompts.Tool(name)
 	return tool.Description, modapi.ToolSchema(tool.InputSchema)
 }
-
 func (briefPromptPort) RenderBriefFacts(b modapi.BriefFacts) string {
 	return prompts.RenderBriefFacts(b)
 }
@@ -633,23 +598,45 @@ func (briefPromptPort) RenderNorthStarFacts(lines []string) string {
 }
 func (briefPromptPort) BriefDayRunes(day *modapi.BriefDay) int { return prompts.BriefDayRunes(day) }
 func (briefPromptPort) StripContext(text string) string        { return stripContext(text) }
-
 func (briefPromptPort) BoardRowMarkdown(lang string, n int, row modapi.BriefBoardRow) string {
 	return boardRowMarkdown(i18n.Lang(lang), n, fromBriefBoardRow(row))
 }
-
 func (briefPromptPort) OpenStageBar(lang, stage string) string {
 	return stageBar(i18n.Lang(lang), stage, false)
 }
-
 func (briefPromptPort) BoardRowPlain(lang string, n int, row modapi.BriefBoardRow) string {
 	l := i18n.Lang(lang)
 	return fmt.Sprintf("%d. %s · %s · %s", n, row.Summary, i18n.T(l, "assistant-feishu_cards.board_waited", i18n.Args{"wait": boardWait(l, row.Waited)}), row.From)
 }
-
 func (briefPromptPort) Translate(lang, key string, args map[string]any) string {
 	if args == nil {
 		return i18n.T(i18n.Lang(lang), key)
 	}
 	return i18n.T(i18n.Lang(lang), key, i18n.Args(args))
 }
+
+// ---- WebPublishPort ----
+
+type webPublishHost struct{ viewsHost }
+
+func (h webPublishHost) ExecutionMachine(ctx context.Context, machine, session string) string {
+	return h.s.fileTransferCallerMachine(ctx, machine, session, true)
+}
+func (h webPublishHost) ReadViewHTML(ctx context.Context, machine, session, viewID string, version int64) (string, string, error) {
+	return h.s.viewsComp().ReadViewHTML(ctx, machine, session, viewID, version)
+}
+func (h webPublishHost) PhysicalDevices() filetransfer.Physical { return h.s.physicalDevices() }
+func (h webPublishHost) MachineTrust(ctx context.Context, id string) error {
+	return h.s.machineTrust(ctx, id)
+}
+func (h webPublishHost) HubClient() webpublishadapt.HubClient {
+	return webpublishadapt.BusHubClientFrom(h.s.hub)
+}
+func (h webPublishHost) AskQuestion(ctx context.Context, ix proto.Interaction) (proto.Resolution, error) {
+	return h.s.ask(ctx, ix)
+}
+func (h webPublishHost) DismissQuestion(ctx context.Context, interactionID string) {
+	raw, _ := json.Marshal(proto.Resolution{Dismiss: true})
+	_, _ = h.s.Action(ctx, Action{Op: "answer", InteractionID: interactionID, Answer: raw})
+}
+func (h webPublishHost) Now() time.Time { return time.Now() }
