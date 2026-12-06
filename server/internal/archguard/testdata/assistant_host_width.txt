@@ -13,11 +13,11 @@
 #
 # python3 scripts/ci/lower_baselines.py --only assistant-host-width lowers the numbers and drops the line of an
 # interface that is gone. Nothing raises them, and nothing but a reviewed change adds a line.
-schedule              130  # embeds platform.Base
-models                62   # embeds platform.Base
-views                 55   # embeds platform.Base
+schedule              126  # embeds platform.Base, platform.Routes, platform.SessionLookup, platform.Request
+models                59   # embeds platform.Base, platform.Routes, platform.SessionLookup, platform.Request
+views                 53   # embeds platform.Base, platform.Routes, platform.SessionLookup
 knowledge             30   # embeds platform.Base
-availability          17   # embeds platform.Base
+availability          15   # embeds platform.Base, platform.Routes, platform.SessionLookup
 platform.Base         16   # the shared base every component's Host embeds (internal/assistant/platform)
 secondopinionadapt    14   # embeds nothing
 platform.Store        14   # the assistant's durable state, the store interface the root once declared itself
@@ -30,5 +30,8 @@ ownerwords/source     4    # embeds platform.Base
 ownerwords/triage     4    # embeds platform.Base
 closedtasks           3    # embeds platform.Base
 ownerwords            2    # embeds nothing
+platform.SessionLookup 2   # one session as its machine lists it, raw or decorated (internal/assistant/platform)
 agentdays             1    # embeds platform.Base
+platform.Routes       1    # the assistant's HTTP mux, as a component serves its own routes on it
+platform.Request      1    # what the request in front of the assistant says (its language)
 settings              0    # embeds labsHost, tierHost, toolHost, approvalHost

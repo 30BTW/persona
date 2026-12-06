@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"iter"
+	"net/http"
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
@@ -19,7 +20,12 @@ import (
 // goes in the method it forwards to. A component's Host adapter holds the Service in a field s and as its platform.Base
 // ({s, s}), and adds only what the component takes from elsewhere; embedding *Service would make the compiler write the
 // adapter a wrapper for each of the Service's thousands of methods (#23973; closedTasksHost still does, #19908).
-var _ platform.Base = (*Service)(nil)
+var (
+	_ platform.Base          = (*Service)(nil)
+	_ platform.Routes        = (*Service)(nil)
+	_ platform.SessionLookup = (*Service)(nil)
+	_ platform.Request       = (*Service)(nil)
+)
 
 func (s *Service) Store() Store                                  { return s.store() }
 func (s *Service) Lang(ctx context.Context) i18n.Lang            { return s.lang(ctx) }
@@ -47,6 +53,17 @@ func (s *Service) Push(ctx context.Context, n assistantwire.Notification) { s.pu
 func (s *Service) RunCtx() context.Context                                { return s.runCtx() }
 func (s *Service) Logf(format string, args ...any)                        { s.logf(format, args...) }
 func (s *Service) WebBase(ctx context.Context) string                     { return s.webBase(ctx) }
+
+// The ports (platform/ports.go), forwarded the same way.
+
+func (s *Service) Handle(pattern string, fn http.HandlerFunc) { s.handle(pattern, fn) }
+func (s *Service) NodeSession(machine, id string) (proto.Session, bool) {
+	return s.nodeSession(machine, id)
+}
+func (s *Service) DecoratedSession(machine, sid string) (proto.Session, bool) {
+	return s.decoratedSession(machine, sid)
+}
+func (s *Service) RequestLang(r *http.Request) i18n.Lang { return s.requestLang(r) }
 
 // settingsHost connects settings operations to their existing profile and model owners, the Service in a field.
 type settingsHost struct {

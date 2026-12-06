@@ -9,13 +9,11 @@ package availability
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Host is what the metrics take from the rest of the assistant: the platform's base, and what they ask of the other
@@ -23,6 +21,8 @@ import (
 // package"). The root's availability_wire.go implements it.
 type Host interface {
 	platform.Base
+	platform.Routes
+	platform.SessionLookup
 
 	// AssistantConversation is Service.assistantCwdConversation: machine's node lists session in the assistant's
 	// directory (1 uses).
@@ -32,8 +32,6 @@ type Host interface {
 	CloseRound(machine string, session string) (source string, started time.Time, ok bool)
 	// ConversationMachine is Service.directionMachineNow (1 uses).
 	ConversationMachine(ctx context.Context, id string) string
-	// Handle is Service.handle (1 uses).
-	Handle(pattern string, fn http.HandlerFunc)
 	// IsBackground is Service.isBackground (1 uses).
 	IsBackground(ctx context.Context, id string) bool
 	// IsLeader is Service.isLeader (1 uses).
@@ -42,8 +40,6 @@ type Host interface {
 	IsMain(ctx context.Context, id string) bool
 	// Models is Service.models (1 uses).
 	Models() *models.Component
-	// NodeSession is Service.nodeSession (4 uses).
-	NodeSession(machine string, id string) (proto.Session, bool)
 	// OpenRound is Service.availRoundOpen: the round under way in machine's conversation session, who started it and
 	// when (2 uses).
 	OpenRound(machine string, session string) (source string, started time.Time, open bool)

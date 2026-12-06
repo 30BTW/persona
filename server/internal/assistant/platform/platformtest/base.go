@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -19,9 +20,10 @@ import (
 // does.
 type CallFunc func(ctx context.Context, target, method string, params any) (any, error)
 
-// FakeBase is a platform.Base for a component's tests. NewBase makes one on a MemStore; the Set and Handle methods
-// say what it answers, and Logs, Events, Pushes and Publishes what the component did. It is safe for the component's
-// goroutines. A zero FakeBase works too, without a store and without logging to a test.
+// FakeBase is a platform.Base, and the ports of platform/ports.go, for a component's tests. NewBase makes one on a
+// MemStore; the Set and Handle methods say what it answers, and Logs, Events, Pushes, Publishes, Patterns and Route
+// what the component did. It is safe for the component's goroutines. A zero FakeBase works too, without a store and
+// without logging to a test.
 type FakeBase struct {
 	mu        sync.Mutex
 	store     platform.Store
@@ -37,9 +39,16 @@ type FakeBase struct {
 	events    []map[string]any
 	pushes    []assistantwire.Notification
 	publishes int
+	routes    map[string]http.HandlerFunc
+	patterns  []string
 }
 
-var _ platform.Base = (*FakeBase)(nil)
+var (
+	_ platform.Base          = (*FakeBase)(nil)
+	_ platform.Routes        = (*FakeBase)(nil)
+	_ platform.SessionLookup = (*FakeBase)(nil)
+	_ platform.Request       = (*FakeBase)(nil)
+)
 
 // NewBase is a FakeBase on a new MemStore, in UTC, with no machines, whose run ends with the test and whose log goes
 // to t.Logf until the test ends (a component's goroutine logging later must not fail the test).
@@ -285,4 +294,53 @@ func (b *FakeBase) WebBase(context.Context) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.webBase
+}
+
+// The ports (platform/ports.go): a component that serves routes, reads a session row or reads a request's language
+// does it here, so its tests still run without a Service.
+
+// Handle records the route the component served, for Patterns and Route; the fake serves nothing itself. Serving one
+// pattern twice keeps the later handler, under the pattern's first place in Patterns.
+func (b *FakeBase) Handle(pattern string, fn http.HandlerFunc) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.routes == nil {
+		b.routes = map[string]http.HandlerFunc{}
+	}
+	if _, served := b.routes[pattern]; !served {
+		b.patterns = append(b.patterns, pattern)
+	}
+	b.routes[pattern] = fn
+}
+
+// Patterns are the route patterns the component served, in the order it served them.
+func (b *FakeBase) Patterns() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.patterns)
+}
+
+// Route is the handler the component served pattern with; nil when it served none.
+func (b *FakeBase) Route(pattern string) http.HandlerFunc {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.routes[pattern]
+}
+
+// NodeSession is machine's session id among the sessions set, as the fleet would list it.
+func (b *FakeBase) NodeSession(machine, id string) (proto.Session, bool) {
+	return b.Session(context.Background(), machine, id)
+}
+
+// DecoratedSession is machine's session sid: a fake decorates nothing, so it is the row NodeSession gives.
+func (b *FakeBase) DecoratedSession(machine, sid string) (proto.Session, bool) {
+	return b.NodeSession(machine, sid)
+}
+
+// RequestLang is the language r asks for (its context, then its header), else the user's, as the Service reads it.
+func (b *FakeBase) RequestLang(r *http.Request) i18n.Lang {
+	if l := i18n.From(r.Context()); l != "" {
+		return l
+	}
+	return i18n.FromRequest(r).Or(b.Lang(r.Context()))
 }

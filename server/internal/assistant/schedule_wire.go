@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -36,7 +35,7 @@ func (s *Service) schedule() *schedule.Component {
 	if c := s.scheduleComponent.Load(); c != nil {
 		return c
 	}
-	s.scheduleComponent.CompareAndSwap(nil, schedule.New(scheduleHost{s, s}))
+	s.scheduleComponent.CompareAndSwap(nil, schedule.New(scheduleHost{s, s, s, s, s}))
 	return s.scheduleComponent.Load()
 }
 
@@ -44,6 +43,9 @@ func (s *Service) schedule() *schedule.Component {
 // why).
 type scheduleHost struct {
 	platform.Base
+	platform.Routes
+	platform.SessionLookup
+	platform.Request
 	s *Service
 }
 
@@ -106,10 +108,6 @@ func (h scheduleHost) CrossSpaceDenied(ctx context.Context, callerSpace string, 
 	return h.s.crossSpaceDenied(ctx, callerSpace, targetSpace)
 }
 
-func (h scheduleHost) DecoratedSession(machine string, sid string) (proto.Session, bool) {
-	return h.s.decoratedSession(machine, sid)
-}
-
 func (h scheduleHost) DefaultPermissionMode(ctx context.Context) string {
 	return h.s.defaultPermissionMode(ctx)
 }
@@ -135,8 +133,6 @@ func (h scheduleHost) FanoutSenderWindow(sender string, now time.Time) map[strin
 func (h scheduleHost) GateRun(ctx context.Context, t schedule.Task) error { return h.s.gateRun(ctx, t) }
 
 func (h scheduleHost) HandedOver(id string) bool { return h.s.handedOver(id) }
-
-func (h scheduleHost) Handle(pattern string, fn http.HandlerFunc) { h.s.handle(pattern, fn) }
 
 func (h scheduleHost) HumanSentFirst(session string, text string, line string) bool {
 	return h.s.humanSentFirst(session, text, line)
@@ -224,10 +220,6 @@ func (h scheduleHost) NodeCall(ctx context.Context, machine string, method strin
 
 func (h scheduleHost) NodeLayer() bool { return h.s.nodeLayer() }
 
-func (h scheduleHost) NodeSession(machine string, id string) (proto.Session, bool) {
-	return h.s.nodeSession(machine, id)
-}
-
 func (h scheduleHost) NoteAsked(session string) { h.s.noteAsked(session) }
 
 func (h scheduleHost) NoteReportTurn(session string) { h.s.noteReportTurn(session) }
@@ -293,8 +285,6 @@ func (h scheduleHost) RedactedNotice(ctx context.Context, l i18n.Lang, space str
 func (h scheduleHost) RedrawPageOffer(ctx context.Context, p *db.AssistantPageRow, v *wire.View) {
 	h.s.viewsComp().RedrawPageOffer(ctx, p, v)
 }
-
-func (h scheduleHost) RequestLang(r *http.Request) i18n.Lang { return h.s.requestLang(r) }
 
 func (h scheduleHost) RetargetFormerMainTask(ctx context.Context, t *schedule.Task, run *schedule.ScheduleRun) {
 	h.s.retargetFormerMainTask(ctx, t, run)

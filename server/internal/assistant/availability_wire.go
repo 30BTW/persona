@@ -3,7 +3,6 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -13,7 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The availability metrics' side of the root package (#24055, internal/assistant/availability): what the metrics read
@@ -29,7 +27,7 @@ func (s *Service) availability() *availability.Component {
 	if c := s.avail.c.Load(); c != nil {
 		return c
 	}
-	s.avail.c.CompareAndSwap(nil, availability.New(availabilityHost{s, s}))
+	s.avail.c.CompareAndSwap(nil, availability.New(availabilityHost{s, s, s, s}))
 	return s.avail.c.Load()
 }
 
@@ -58,6 +56,8 @@ const (
 // says why).
 type availabilityHost struct {
 	platform.Base
+	platform.Routes
+	platform.SessionLookup
 	s *Service
 }
 
@@ -75,8 +75,6 @@ func (h availabilityHost) ConversationMachine(ctx context.Context, id string) st
 	return h.s.directionMachineNow(ctx, id)
 }
 
-func (h availabilityHost) Handle(pattern string, fn http.HandlerFunc) { h.s.handle(pattern, fn) }
-
 func (h availabilityHost) IsBackground(ctx context.Context, id string) bool {
 	return h.s.isBackground(ctx, id)
 }
@@ -86,10 +84,6 @@ func (h availabilityHost) IsLeader(ctx context.Context, id string) bool { return
 func (h availabilityHost) IsMain(ctx context.Context, id string) bool { return h.s.isMain(ctx, id) }
 
 func (h availabilityHost) Models() *models.Component { return h.s.models() }
-
-func (h availabilityHost) NodeSession(machine string, id string) (proto.Session, bool) {
-	return h.s.nodeSession(machine, id)
-}
 
 func (h availabilityHost) OpenRound(machine string, session string) (string, time.Time, bool) {
 	return h.s.availRoundOpen(machine, session)

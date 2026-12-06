@@ -10,7 +10,6 @@ package schedule
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,6 +33,9 @@ import (
 // package"). The root's schedule_wire.go implements it.
 type Host interface {
 	platform.Base
+	platform.Routes
+	platform.SessionLookup
+	platform.Request
 
 	// AcceptLoaded is Service.acceptLoaded (1 uses).
 	AcceptLoaded() bool
@@ -69,8 +71,6 @@ type Host interface {
 	ConfirmOutboundOrErr(ctx context.Context, machine string, self string, targetMachine string, targetSession string, tool string, text string, summary string, args json.RawMessage, nothing string) error
 	// CrossSpaceDenied is Service.crossSpaceDenied (6 uses).
 	CrossSpaceDenied(ctx context.Context, callerSpace string, targetSpace string) bool
-	// DecoratedSession is Service.decoratedSession (2 uses).
-	DecoratedSession(machine string, sid string) (proto.Session, bool)
 	// DefaultPermissionMode is Service.defaultPermissionMode (2 uses).
 	DefaultPermissionMode(ctx context.Context) string
 	// DirectionClearInProgress is Service.directionClearInProgress (1 uses).
@@ -87,8 +87,6 @@ type Host interface {
 	GateRun(ctx context.Context, t Task) error
 	// HandedOver is Service.handedOver (1 uses).
 	HandedOver(id string) bool
-	// Handle is Service.handle (19 uses).
-	Handle(pattern string, fn http.HandlerFunc)
 	// HumanSentFirst is Service.humanSentFirst (1 uses).
 	HumanSentFirst(session string, text string, line string) bool
 	// HumanSentHas is Service.humanSentHas (2 uses).
@@ -144,8 +142,6 @@ type Host interface {
 	NodeCall(ctx context.Context, machine string, method string, params any, out any) error
 	// NodeLayer is Service.nodeLayer (1 uses).
 	NodeLayer() bool
-	// NodeSession is Service.nodeSession (1 uses).
-	NodeSession(machine string, id string) (proto.Session, bool)
 	// NoteAsked is Service.noteAsked (1 uses).
 	NoteAsked(session string)
 	// NoteReportTurn is Service.noteReportTurn (1 uses).
@@ -186,8 +182,6 @@ type Host interface {
 	RedactedNotice(ctx context.Context, l i18n.Lang, space string) (string, string)
 	// RedrawPageOffer is Service.redrawPageOffer (3 uses).
 	RedrawPageOffer(ctx context.Context, p *db.AssistantPageRow, v *wire.View)
-	// RequestLang is Service.requestLang (8 uses).
-	RequestLang(r *http.Request) i18n.Lang
 	// RetargetFormerMainTask is Service.retargetFormerMainTask (1 uses).
 	RetargetFormerMainTask(ctx context.Context, t *Task, run *ScheduleRun)
 	// RoutinePage is Service.routinePage (2 uses).

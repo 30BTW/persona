@@ -31,6 +31,8 @@ import (
 // package"). The root's views_wire.go implements it.
 type Host interface {
 	platform.Base
+	platform.Routes
+	platform.SessionLookup
 
 	// AgentCallerSpace is Service.agentCallerSpace.
 	AgentCallerSpace(ctx context.Context, machine string, self string) string
@@ -54,8 +56,6 @@ type Host interface {
 	ConversationSpace(ctx context.Context, id string) (string, bool)
 	// DashboardsSetting is Service.dashboardsSetting.
 	DashboardsSetting(ctx context.Context) bool
-	// DecoratedSession is Service.decoratedSession.
-	DecoratedSession(machine string, sid string) (proto.Session, bool)
 	// DenyMainRead is Service.denyMainRead.
 	DenyMainRead(ctx context.Context, space string) bool
 	// DetachPendingApprovalsOnOwnerMessage is Service.detachPendingApprovalsOnOwnerMessage.
@@ -64,8 +64,6 @@ type Host interface {
 	ExitRedacts(ctx context.Context, text string, sid string, space string) bool
 	// GuestOf is Service.guestOf.
 	GuestOf(ctx context.Context, machine string, session string) ([]string, bool, error)
-	// Handle is Service.handle.
-	Handle(pattern string, fn http.HandlerFunc)
 	// HealthCardAction is Service.healthCardAction.
 	HealthCardAction(w http.ResponseWriter, r *http.Request, st ViewActionStore, conversation string, key string, in wire.ViewActionInput)
 	// IsBackground is Service.isBackground.

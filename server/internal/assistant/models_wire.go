@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -20,13 +19,16 @@ func (s *Service) models() *models.Component {
 	if c := s.modelsComponent.Load(); c != nil {
 		return c
 	}
-	s.modelsComponent.CompareAndSwap(nil, models.New(modelsHost{s, s}))
+	s.modelsComponent.CompareAndSwap(nil, models.New(modelsHost{s, s, s, s, s}))
 	return s.modelsComponent.Load()
 }
 
 // modelsHost is the models component's Host: the Service it forwards to, held in a field (platform_host.go says why).
 type modelsHost struct {
 	platform.Base
+	platform.Routes
+	platform.SessionLookup
+	platform.Request
 	s *Service
 }
 
@@ -72,8 +74,7 @@ func (h modelsHost) GatewayPool(ctx context.Context, launcher string) (models.Ga
 	return h.s.gatewayPool(ctx, launcher)
 }
 
-func (h modelsHost) Handle(pattern string, fn http.HandlerFunc) { h.s.handle(pattern, fn) }
-func (h modelsHost) LauncherNow(ctx context.Context) string     { return h.s.launcherNow(ctx) }
+func (h modelsHost) LauncherNow(ctx context.Context) string { return h.s.launcherNow(ctx) }
 
 func (h modelsHost) LogicalAdapterPick(ctx context.Context, machine string, row proto.Session, launcher string) error {
 	return h.s.logicalAdapterPick(ctx, machine, row, launcher)
@@ -117,10 +118,6 @@ func (h modelsHost) NewLinkedTodo(ctx context.Context, title string, notes strin
 	return h.s.newLinkedTodo(ctx, title, notes, machine, sid, cwd, agent)
 }
 
-func (h modelsHost) NodeSession(machine string, id string) (proto.Session, bool) {
-	return h.s.nodeSession(machine, id)
-}
-
 func (h modelsHost) NodeSessionsWhere(machine string, keep func(*proto.Session) bool) ([]proto.Session, int) {
 	return h.s.nodeSessionsWhere(machine, keep)
 }
@@ -141,7 +138,6 @@ func (h modelsHost) PlacementHit(ctx context.Context, machine string, key string
 
 func (h modelsHost) PlacementReason(ctx context.Context, key string) { h.s.placementReason(ctx, key) }
 func (h modelsHost) ProfileChanged(p0 context.Context)               { h.s.ProfileChanged(p0) }
-func (h modelsHost) RequestLang(r *http.Request) i18n.Lang           { return h.s.requestLang(r) }
 func (h modelsHost) SameMachine(a string, b string) bool             { return h.s.sameMachine(a, b) }
 
 func (h modelsHost) SavedEffectiveLauncher(ctx context.Context) (string, bool) {
