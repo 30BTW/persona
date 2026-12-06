@@ -1544,7 +1544,7 @@ with stale inputs.
 - User instances have no `network-online.target`; `After=/Wants=network-online.target` in a user unit waits for nothing. The program must retry itself.
 - With nonpersistent journals (`/run/log/journal`), ordinary users' `journalctl --user` can't see their services' logs: persona-link writes and rotates its own files,
   and `persona-link logs` reads them; journal is only a fallback.
-- To check whether resident node exists, **don't** connect to `~/.persona/node-attach.sock`: each connection is a new attach and displaces the hub's active one. Use only hub reports.
+- To check whether resident node exists, **don't** connect to `~/.persona/node-attach.sock`: each connection that says a first line is a new attach and displaces the hub's active one. Use only hub reports. (A dial closed before its first line is dropped since #10663; that is how a stdio node looks for one, #24268.)
 - For a systemd container in Docker Desktop (Mac): `--privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock`,
   with `/lib/systemd/systemd` as PID 1. The image needs `libpam-systemd`, or `user@<uid>.service` won't start (log:
   `Trying to run as user instance, but $XDG_RUNTIME_DIR is not set`). A host service listening only on 127.0.0.1 is reachable through `host.docker.internal`,
@@ -3566,3 +3566,21 @@ interrupted, read it in a goroutine of its own and hand the bytes on through a r
 ends (`readUntilDone`, `server/internal/node/stdio_stop.go`): the read loop then sees the usual end of a connection, and
 the goroutine is left in its read until the process exits. Test it with a reader that has no `Close` and whose read
 does not return, cancelling once the node has answered a call, not after a sleep.
+
+## A node the hub started before the resident node never moved to it (#24268)
+
+`node --stdio` looked for the resident node once, when it started (`node.Relay`, waiting up to 8 s while the socket
+refused), and otherwise served the connection itself for as long as that connection lasted. On a Mac the resident
+node is a LaunchAgent, which runs only once someone signs in to the desktop: after a restart nobody signed in to for
+most of a day, the hub's ssh nodes served themselves, the resident node started at the sign-in, and the ssh node then
+serving never moved to it. Its connection had no `node_resume_v1`, `secret_env` or `browser_secret_fill_v1`, and the
+assistant read that as "no resident node", so every fill told the user to install Persona Link, which was installed
+and running. Killing the ssh node fixed it, which is what a node that starts after the hub connected needs to do by
+itself: a stdio node serving itself now keeps looking and, once a resident node listens and nothing would be cut,
+ends its connection as a planned restart (`node.restarting` and the restart barrier, so the hub holds calls rather
+than failing them); it announces `resident_pending_v1` while a resident node's socket file is there
+(`server/internal/node/attach_watch.go`). Two things to read before blaming a deploy for such an order: the hub's
+connect line says `resume=off` for a stdio node serving itself and `resume=on` for one relayed to a resident node, and
+on the Mac `last` shows the boot and the console sign-in (LaunchAgents start at the latter). Waiting in Redeploy for
+the resident node would not have helped: it can start hours later. And a Redeploy while it is not running replaces
+`personad` only, so the resident node comes up on its older build and `node_mismatch` returns after the move.

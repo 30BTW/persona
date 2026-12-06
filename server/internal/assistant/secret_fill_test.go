@@ -110,33 +110,30 @@ func TestSecretFillCardDeclined(t *testing.T) {
 
 func TestSecretFillReadyNeedsTheGateAndTheNode(t *testing.T) {
 	r := newHandoffRig(t)
-	r.devs.mu.Lock()
-	r.devs.without["box"] = true
-	r.devs.mu.Unlock()
-	if err := r.s.SecretFillReady(context.Background(), "box"); err == nil ||
-		!strings.Contains(err.Error(), "Box runs a Persona Link older than this, so no secret can be filled there: update Persona on it") {
-		t.Fatalf("a resident node without the capability: %v", err)
-	}
-	// The hub starts its node over ssh: the answer says to install Persona Link (its resident node) and reconnect.
-	r.devs.mu.Lock()
-	r.devs.stdio["box"] = true
-	r.devs.mu.Unlock()
-	if err := r.s.SecretFillReady(context.Background(), "box"); err == nil || !strings.Contains(err.Error(), "Box has no resident node") ||
-		!strings.Contains(err.Error(), "install Persona Link on Box") || !strings.Contains(err.Error(), "reconnect it on the Machines page") {
-		t.Fatalf("no resident node: %v", err)
-	}
-	// Offline: said as such, not as a node to install.
-	r.f.mu.Lock()
-	r.f.devices[1].Reachable, r.f.devices[1].Online = false, false
-	r.f.mu.Unlock()
-	if err := r.s.SecretFillReady(context.Background(), "box"); err == nil || !strings.Contains(err.Error(), "Box is not connected right now") {
-		t.Fatalf("offline: %v", err)
-	}
-	r.devs.mu.Lock()
-	r.devs.foreign["box"] = true
-	r.devs.mu.Unlock()
-	if err := r.s.SecretFillReady(context.Background(), "box"); err == nil || !strings.Contains(err.Error(), "not connected by this manager") {
-		t.Fatalf("another manager's computer: %v", err)
+	// Each in turn, the answer and machines_list's secret_fill say which case applies and what fixes it: a resident node
+	// from before; the hub starts its node over ssh and there is none (install Persona Link); there is one it has not
+	// reached yet (#24268: nothing to install, it moves there by itself); offline, not a node to install; not ours.
+	for _, c := range []struct {
+		set        func()
+		want, fact string
+	}{
+		{func() { r.devs.without["box"] = true }, "Box runs a Persona Link older than this, so no secret can be filled there: update Persona on it", "persona_link_older_than_secret_fill"},
+		{func() { r.devs.stdio["box"] = true }, "Box has no resident node, so no secret can be filled there: the hub starts its node over ssh", "no_resident_node_install_persona_link"},
+		{func() { r.devs.pending["box"] = true }, "has not reached yet, so no secret can be filled there now. Nothing needs installing", "resident_node_not_reached_yet"},
+		{func() { r.f.devices[1].Reachable, r.f.devices[1].Online = false, false }, "Box is not connected right now", "connection_not_available"},
+		{func() { r.devs.foreign["box"] = true }, "not connected by this manager", "connection_not_available"},
+	} {
+		r.f.mu.Lock()
+		r.devs.mu.Lock()
+		c.set()
+		r.devs.mu.Unlock()
+		r.f.mu.Unlock()
+		if err := r.s.SecretFillReady(context.Background(), "box"); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%v, want %q", err, c.want)
+		}
+		if f := r.s.secretFillFact(r.f.devices[1]); f.Reason != c.fact || f.Value == true {
+			t.Fatalf("secret_fill %+v, want %s", f, c.fact)
+		}
 	}
 	r.f.mu.Lock()
 	r.f.hello.SecretHandoffGate = false

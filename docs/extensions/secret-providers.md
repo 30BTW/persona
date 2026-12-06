@@ -106,7 +106,9 @@ environment variable with the reference its value comes from (`{"GITHUB_TOKEN": 
   not connect, or a node without `secret_env`, is refused before the card. Only a resident node (Persona Link, `personad node
   --attach`) announces `secret_env`: one that serves a single connection (`--stdio`) would forget what it hides when that
   connection ends while its Agents still run. The refusal says which case applies and what fixes it (`secretNodeMissing`):
-  the computer is offline; it has no resident node (install Persona Link there, or on a Mac the hub reaches over ssh run
+  the computer is offline; the hub's connection has not reached its resident node yet (the node announced
+  `resident_pending_v1`: nothing to install, the connection moves to it by itself once it runs, on a Mac after the desktop
+  sign-in, #24268); it has no resident node (install Persona Link there, or on a Mac the hub reaches over ssh run
   `scripts/deploy/node-launchd.sh install`, then reconnect it); or its resident node is older (update it). Browser and app
   fills answer the same way, and `machines_list` gives each computer `secret_fill`: `true`, or `false` with that reason.
 - **A one-time ticket**: the node keeps the values in memory for at most 2 minutes under a random ticket; the start carries

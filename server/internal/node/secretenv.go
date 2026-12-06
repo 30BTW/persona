@@ -739,6 +739,9 @@ func (n *Node) capabilities() []string {
 	if n.resumeWindow > 0 { // a resident node's only (attach_resume.go)
 		capabilities = append(capabilities, nodeproto.NodeResume)
 	}
+	if n.residentPending() { // serving itself where a resident node is installed: it moves there (attach_watch.go)
+		capabilities = append(capabilities, nodeproto.ResidentPending)
+	}
 	if n.updateManagedBy() == proto.UpdateManagedByPersonaLinkApp {
 		capabilities = append(capabilities, nodeproto.MacBundleUpdate)
 	}

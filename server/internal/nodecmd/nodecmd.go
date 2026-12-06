@@ -237,6 +237,9 @@ func runNode(ctx context.Context, args []string, b Build) error {
 	}
 	n.Program = b.Program
 	n.Edition = b.Edition
+	// A resident node that starts later (a Mac's at the desktop sign-in, or one a deploy restarted) takes the
+	// connection over once that cuts no work: this one then ends cleanly, and the hub's next is relayed there.
+	n.ResidentSocket = node.AttachSocketPath()
 	if err = n.ServeStdio(ctx); stdioEndedClean(ctx, err) {
 		err = nil
 	}

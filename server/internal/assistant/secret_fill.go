@@ -1,10 +1,12 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,19 +38,20 @@ func (s *Service) SecretFillReady(ctx context.Context, machine string) error {
 	return nil
 }
 
-// secretNodeMissing is why machine's node did not announce what a secret needs, with what fixes it: the computer is
-// offline; the hub starts its node over ssh for each connection (no resident node, the only one that keeps the values
-// hidden from one call and connection to the next, nodeproto.BrowserSecretFill); or its resident node is from before.
-// done is what is not done there ("filled", "handed to an Agent"). The tool's answer, for the model to relay.
+// secretNodeMissing is why machine's node did not announce what a secret needs (only a resident node keeps the values
+// hidden from one call and connection to the next), with what fixes it: the computer is offline; the hub's connection
+// has not reached its resident node yet (nodeproto.ResidentPending: it moves there by itself); it has no resident node;
+// or that is older. done is what is not done there ("filled", "handed to an Agent"). For the model to relay.
 func (s *Service) secretNodeMissing(ctx context.Context, machine string, nodes nodeAnnouncer, done string) error {
-	name := machine
 	d, known := s.device(ctx, machine)
-	if known && d.Name != "" {
-		name = d.Name
-	}
+	name := cmp.Or(d.Name, machine)
 	switch {
 	case !known || !d.Reachable:
 		return fmt.Errorf("%s is not connected right now, so no secret can be %s there: try again once it is back online", name, done)
+	case nodes.NodeAnnounced(machine, nodeproto.ResidentPending):
+		return fmt.Errorf("%s has a resident node (Persona Link's) the hub's connection has not reached yet, so no secret can be %s "+
+			"there now. Nothing needs installing: the connection moves to it by itself once it runs and nothing there is busy (on "+
+			"a Mac it runs once someone has signed in to the desktop since the Mac started). Try again in a minute", name, done)
 	case !nodes.NodeAnnounced(machine, nodeproto.NodeResume):
 		return fmt.Errorf("%s has no resident node, so no secret can be %s there: the hub starts its node over ssh for each "+
 			"connection, and only a resident node (Persona Link's) keeps the values hidden after the call. To fix it, install "+
@@ -59,8 +62,7 @@ func (s *Service) secretNodeMissing(ctx context.Context, machine string, nodes n
 		"Machines page offers the update), then try again", name, done)
 }
 
-// secretFillFact is machines_list's secret_fill for d: true when a call may fill secrets on it, else false with why
-// (secretNodeMissing's cases), unknown while it is offline.
+// secretFillFact is machines_list's secret_fill for d: true, false with why (secretNodeMissing's cases), unknown offline.
 func (s *Service) secretFillFact(d Device) machineFact {
 	nodes, _ := s.physicalDevices().(nodeAnnouncer)
 	switch {
@@ -70,6 +72,8 @@ func (s *Service) secretFillFact(d Device) machineFact {
 		return machineFact{Value: false, Reason: "not_connected_by_this_manager"}
 	case nodes.NodeAnnounced(d.ID, nodeproto.BrowserSecretFill):
 		return known(true)
+	case nodes.NodeAnnounced(d.ID, nodeproto.ResidentPending):
+		return machineFact{Value: false, Reason: "resident_node_not_reached_yet"}
 	case !nodes.NodeAnnounced(d.ID, nodeproto.NodeResume):
 		return machineFact{Value: false, Reason: "no_resident_node_install_persona_link"}
 	}
@@ -86,13 +90,8 @@ func (s *Service) ApproveSecretFill(ctx context.Context, convMachine, session, m
 	if hs == nil || len(items) == 0 || len(card.Variables) == 0 {
 		return "", "", errors.New("this manager has no secret providers")
 	}
-	covered := s.handoffUserTurn(ctx, convMachine, session)
-	for _, it := range items {
-		if covered && !hs.FillRuleCovers(ctx, it, site, machine) {
-			covered = false
-		}
-	}
-	if covered {
+	if s.handoffUserTurn(ctx, convMachine, session) && // a turn the user sent, and Always rules that cover every item
+		!slices.ContainsFunc(items, func(it string) bool { return !hs.FillRuleCovers(ctx, it, site, machine) }) {
 		return "rule", "", nil
 	}
 	l := s.lang(ctx)

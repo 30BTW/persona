@@ -715,9 +715,9 @@ Hub launches node via SSH (`personad node --stdio`), which launches assistant Cl
 
 - Run `scripts/deploy/node-launchd.sh install` on Mac: installs user LaunchAgent `com.persona.node`, persistent `personad node --attach` after login, listening ~/.persona/node-attach.sock.
 - Hub still SSH-launches `personad node --stdio`; detecting persistent listener, it forwards SSH I/O only (Relay in `internal/node/attach.go`). Persistent node handles connection; its assistant Claude / key helper inherit login session and keychain access. Hub unchanged, cannot distinguish.
-- Without persistent node (not installed, exited, stale socket), stdio handles itself as before.
+- Without persistent node (not installed, exited, stale socket), stdio handles itself as before, and keeps looking: once a persistent node listens (a Mac's starts only at the desktop sign-in, so after a restart nobody signed in to, the hub's ssh node serves itself until then) and nothing would be cut, it ends its connection as a planned restart and the hub's next one is relayed (#24268, `internal/node/attach_watch.go`). While the socket file is there it announces `resident_pending_v1`, and secret fills say the persistent node was not reached yet rather than to install one.
 - One connection at a time: new hub reconnect replaces old connection's node; waiting hooks ask new one, as with replaced SSH node. Only one persistent node.
-- `deploy.sh` replaces binary then `node-launchd.sh restart`; SSH can control login-session launchd. Hub reconnect needed for new node (restart hub / app Reconnect).
+- `deploy.sh` replaces binary then `node-launchd.sh restart`; SSH can control login-session launchd. An ssh node the hub reconnects before the new persistent node listens serves itself, then moves to it (bullet above); a node from before #24268 needs a hub reconnect (restart hub / app Reconnect).
 - Agent runtime `~/.persona/runtime.sock` belongs to persistent process, not individual hub connection (`node/runtimehost.go`). Opens at persistent startup; runtimes such as DSH plugin need not wait for hub. Hub connection replacement does not disconnect runtimes; new connection immediately lists sessions (`docs/protocol/protocol.md`, “Runtime ↔ node”).
 - `scripts/deploy/node-launchd.sh uninstall` returns to SSH-launched node. Log ~/.persona/node-attach.log.
 

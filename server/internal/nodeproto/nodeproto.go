@@ -264,6 +264,12 @@ const (
 	// when the manager comes again with its token (rpc.Peer.EnableResume, docs/protocol/protocol.md "Resuming"). Only
 	// a resident node announces it: one started for the connection ends with it. Without it the manager never asks.
 	NodeResume = "node_resume_v1"
+	// ResidentPending: the node serves its connection itself (`node --stdio`, not relayed), though a resident node has
+	// run on the computer (its attach socket is there) and did not listen when the connection began. Once one listens
+	// and ending the connection would cut nothing, the node ends it as a planned restart (EventRestarting and the
+	// restart barrier), and the manager's next connection is relayed to the resident node (#24268). A node announcing
+	// neither this nor NodeResume serves its connection itself with no resident node installed, or is older.
+	ResidentPending = "resident_pending_v1"
 	// ResumeOutsideHealth: session.start takes resume_outside_health, the hub's mark on a resume an extension's token
 	// asked for of a conversation its computer does not list (#10941): the node resumes it only when it has the
 	// conversation and every directory it knows it by (where it started, where it last was, its record's) is outside

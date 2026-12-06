@@ -5768,6 +5768,17 @@ The manager ↔ node protocol (the `node.*`, `sessions.*`, `session.*`… RPC ov
   carries `{id, error}` after a committed upload fails the installed executable's resident reload check. The manager
   fails the deploy waiting on that transaction ID with the supplied error. Older managers ignore the event, while
   older nodes omit it and keep the existing confirmation flow. Local rollback and the protocol floor are unchanged.
+- **Moving to a resident node that started later (#24268).** A `node --stdio` that found no resident node listening
+  serves its connection itself and keeps looking (`server/internal/node/attach_watch.go`): every 5 s it dials the attach
+  socket and closes the dial before writing anything, which a resident node drops without replacing its connection.
+  Once one listens and ending the connection would cut nothing (no busy assistant, no Agent starting: the rule a node
+  update waits on), it sends `node.restarting` with `{}` and the `state.load {restart_barrier:true}` fence above, then
+  ends the connection with exit 0; the manager's next connection is relayed to the resident node. Work that began
+  before the fence's answer takes it back (`restart_barrier:false`) and the look goes on. While a resident node's
+  socket file is there (one ran on the computer; the uninstallers remove it) such a node announces
+  `resident_pending_v1`, so the manager tells a resident node not reached yet from none installed. A manager from
+  before #5277 ignores the event and reads the fence as an ordinary `state.load`: it sees the connection end and
+  reconnects as after any drop. A node from before this never looks again, as before.
 - **Node update draining (#16517).** Nodes announcing `node_update_drain_v1` separate graceful draining from post-`exec`
   confirmation. After `node.update.commit` succeeds and its reply is written, the resident sends `node.update.draining`
   with `{id, target}` and reports the same object in `node.info.update_draining` until handover; `node.restarting` then
