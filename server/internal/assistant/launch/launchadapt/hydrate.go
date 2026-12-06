@@ -53,7 +53,7 @@ func BuildLaunchFacts(snap assistantwire.LaunchFactsSnapshot) outcome.Of[launch.
 }
 
 // ResolveDraft runs BuildLaunchFacts -> draftFn -> launch.Resolve -> WireResolved,
-// preserving fine-grained legacy permissions, companion host selection, and swap notices.
+// preserving fine-grained legacy permissions and swap notices.
 func ResolveDraft(
 	draftFn func(assistantwire.LaunchDraftInput) outcome.Of[launch.LaunchDraft, launch.Fail],
 	in assistantwire.LaunchResolveInput,
@@ -81,9 +81,6 @@ func ResolveDraft(
 		in.Facts.SpaceDefaults.Capability,
 		in.Facts.ModelDefaults.Capability,
 	)
-	if in.SetCompanion && wire.Runtime == "agy" && wire.Host == "" {
-		wire.Host = "companion"
-	}
 	toLauncher := cmp.Or(wire.LegacyLauncher, wire.Runtime)
 	for _, sn := range in.SwapNotes {
 		if sn.To == "" {

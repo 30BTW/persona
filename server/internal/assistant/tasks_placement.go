@@ -508,6 +508,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	// If placement rerouted to a different computer, re-resolve on m.ID and verify explicit choices did not drift.
 	if m.ID != string(resolved.Machine) {
+		if t.Host == "" && resolved.Host == "companion" {
+			delete(params, "host") // the new computer must advertise support for this launcher independently
+		}
 		fit, err = s.fitTaskLauncher(ctx, t, m, own, params)
 		if err != nil {
 			return "", "", err

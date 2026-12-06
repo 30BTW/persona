@@ -219,7 +219,7 @@ func (c *Component) synthesizeUnknown(ctx context.Context, d *ExecDecl, machine 
 func (c *Component) hydrateExecDeclTarget(
 	ctx context.Context, d *ExecDecl, dev assistantwire.Device, hasDev bool, machine, host, wantModel string,
 	wantRO, allowUnlisted, hasPreset bool, aliases []string,
-) (list []proto.Launcher, effHost string, hostRuntime, liveKnown bool) {
+) (list []proto.Launcher, nodeLaunchers []proto.LauncherEnvelope, effHost string, hostRuntime, liveKnown bool) {
 	if machine == "" {
 		anyUnknown := false
 		for id, mr := range d.Machines {
@@ -233,7 +233,7 @@ func (c *Component) hydrateExecDeclTarget(
 			c.synthesizeUnknown(ctx, d, "", aliases)
 		}
 		d.Channels = RunnableRuntimes(d.Channels, d.Runtimes)
-		return nil, "", false, false
+		return nil, nil, "", false, false
 	}
 	mr, exists := d.Machines[machine]
 	if !exists && hasDev {
@@ -255,10 +255,13 @@ func (c *Component) hydrateExecDeclTarget(
 		slices.ContainsFunc(aliases, func(a string) bool { a = strings.TrimSpace(a); return a != "" && a != "claude" })
 	if exists && needLive {
 		lctx, cancel := context.WithTimeout(WithLauncherStartRead(WithUnhidden(ctx, aliases...)), c.host.AgentStartListTimeout())
-		var err error
-		list, hostRuntime, liveKnown, err = c.MachineLaunchersOn(lctx, machine, effHost)
+		res, err := c.machineLauncherListing(lctx, machine, effHost)
+		if err == nil {
+			nodeLaunchers = res.Launchers
+			list, hostRuntime = c.MachineLaunchersFrom(lctx, machine, res, true)
+		}
 		cancel()
-		liveKnown = err == nil && liveKnown && (hostRuntime || slices.ContainsFunc(list, func(l proto.Launcher) bool {
+		liveKnown = nodeLaunchers != nil && (hostRuntime || slices.ContainsFunc(list, func(l proto.Launcher) bool {
 			src := compat.Source(l.Source)
 			return src != "persona" && src != "builtin"
 		}))
@@ -325,7 +328,32 @@ func (c *Component) hydrateExecDeclTarget(
 		c.synthesizeUnknown(ctx, d, machine, aliases)
 	}
 	d.Channels = RunnableRuntimes(d.Channels, d.Runtimes)
-	return list, effHost, hostRuntime, liveKnown
+	return list, nodeLaunchers, effHost, hostRuntime, liveKnown
+}
+
+// companionRuns follows the node's startRuntime ownership. Use the node's own list before Persona-managed entries
+// or hub.json overrides are applied, since an explicit shell definition shadows a runtime or a managed launcher.
+func companionRuns(list []proto.LauncherEnvelope, name string, managed bool) bool {
+	if managed {
+		if shellLauncherShadows(list, name) {
+			return false
+		}
+		name = proto.HostAgy // the node runs a managed agy launcher through the companion's base launcher
+	}
+	return slices.ContainsFunc(list, func(l proto.LauncherEnvelope) bool {
+		return l.Name == name && l.Agent == "agy" && compat.Source(l.Source) == proto.HostAgy
+	})
+}
+
+func shellLauncherShadows(list []proto.LauncherEnvelope, name string) bool {
+	return slices.ContainsFunc(list, func(l proto.LauncherEnvelope) bool {
+		return l.Name == name && (IsTerminalLauncherSource(l.Source, l.Agent) || compat.Source(l.Source) == "shell")
+	})
+}
+
+func (c *Component) managedAgy(ctx context.Context, machine, name string) bool {
+	l, ok := c.ManagedNamed(ctx, name)
+	return ok && l.Kind != "api" && l.AgentType() == "agy" && c.managedLauncherScopeErr(ctx, machine, l) == nil
 }
 
 func hasCompanionInList(list []proto.Launcher) bool {
@@ -445,7 +473,7 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 	if strings.TrimSpace(draftIn.Runtime) != "" && selLauncher == "" {
 		aliases = append(aliases, draftIn.Runtime)
 	}
-	list, effHost, hostRuntime, liveKnown := c.hydrateExecDeclTarget(
+	list, nodeLaunchers, effHost, hostRuntime, liveKnown := c.hydrateExecDeclTarget(
 		ctx, &d, targetDev, hasTargetDev, targetMachine, strings.TrimSpace(draftIn.Host), wantModel,
 		wantRO, req.AllowUnlistedMachine, presetInput != nil, aliases,
 	)
@@ -561,20 +589,12 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 	caller := req.Caller
 	caller.Ceiling = cmp.Or(strings.TrimSpace(caller.Ceiling), "full")
 	caller.PromptReadonly = caller.PromptReadonly || hostRuntime
-	hasCompanion := liveKnown && hasCompanionInList(list)
-	if !caller.PromptReadonly && targetMachine != "" && !proto.IsEngineHost(strings.TrimSpace(draftIn.Host)) {
-		exp := cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher, spaceDefs.Launcher, modelDefs.Launcher)
-		a, ok := d.Alias(exp)
-		if strings.TrimSpace(draftIn.Runtime) == "agy" || exp == "agy" || (ok && a.Spec.Runtime == "agy") {
-			if !liveKnown {
-				hasCompanion = c.HasAgyCompanion(ctx, targetMachine)
-			}
-			_, managed := c.ManagedNamed(ctx, exp)
-			nonTerminal := managed || slices.ContainsFunc(list, func(l proto.Launcher) bool {
-				return l.Name == exp && !IsTerminalLauncherSource(l.Source, l.Agent)
-			})
-			caller.PromptReadonly = hasCompanion || (req.AllowManagedAgyReadonly && nonTerminal)
-		}
+	_, shellChannel := proto.ShellChannelLauncher(strings.TrimSpace(draftIn.Channel))
+	if !caller.PromptReadonly && !shellChannel && targetMachine != "" && !proto.IsEngineHost(strings.TrimSpace(draftIn.Host)) {
+		exp := cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher, spaceDefs.Launcher, modelDefs.Launcher, strings.TrimSpace(draftIn.Runtime))
+		managed := c.managedAgy(ctx, targetMachine, exp)
+		caller.PromptReadonly = companionRuns(nodeLaunchers, exp, managed) ||
+			(req.AllowManagedAgyReadonly && managed && !shellLauncherShadows(nodeLaunchers, exp))
 	}
 
 	snap := d.factsSnapshot()
@@ -582,10 +602,15 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 	snap.Preset, snap.SpaceDefaults, snap.ModelDefaults, snap.Caller = presetInput, spaceDefs, modelDefs, caller
 	wire, rf := kitoutcome.Unpack(launchadapt.ResolveDraft(req.DraftFn, assistantwire.LaunchResolveInput{
 		Draft: draftIn, Facts: snap, SwapNotes: swapNotes, PresetPerm: presetPerm,
-		SetCompanion: !personStart(ctx) && !proto.IsEngineHost(strings.TrimSpace(draftIn.Host)) && hasCompanion,
 	}))
 	if rf != nil {
 		return assistantwire.ResolvedLaunchWire{}, pick, FormatLaunchFailure(rf, lang, draftIn.Launcher, draftIn.Model)
+	}
+	if !personStart(ctx) && !shellChannel && wire.Runtime == "agy" && wire.Host == "" {
+		name := cmp.Or(wire.LegacyLauncher, wire.Runtime)
+		if companionRuns(nodeLaunchers, name, c.managedAgy(ctx, string(wire.Machine), name)) {
+			wire.Host = "companion"
+		}
 	}
 	if req.OutAgent != nil {
 		*req.OutAgent = c.resolvedStartAgent(ctx, targetMachine, list, liveKnown, wire)

@@ -390,11 +390,10 @@ type LaunchFactsSnapshot struct {
 
 // LaunchResolveInput carries everything launchadapt.ResolveDraft needs to run launch.Resolve and wire the result.
 type LaunchResolveInput struct {
-	Draft        LaunchDraftInput      `json:"draft"`
-	Facts        LaunchFactsSnapshot   `json:"facts"`
-	SwapNotes    []LaunchSwapNoteInput `json:"swap_notes,omitempty"`
-	SetCompanion bool                  `json:"set_companion,omitempty"`
-	PresetPerm   string                `json:"preset_perm,omitempty"`
+	Draft      LaunchDraftInput      `json:"draft"`
+	Facts      LaunchFactsSnapshot   `json:"facts"`
+	SwapNotes  []LaunchSwapNoteInput `json:"swap_notes,omitempty"`
+	PresetPerm string                `json:"preset_perm,omitempty"`
 }
 
 // UnknownAliasHint carries a single requested alias and its pre-resolved runtime hint for unknown-machine synthesis.

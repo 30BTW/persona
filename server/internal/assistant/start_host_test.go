@@ -22,13 +22,22 @@ import (
 func TestTaskPlanStartHost(t *testing.T) {
 	for _, tc := range []struct {
 		name, launcher, host, role string
+		channel                    string
 		tierHost                   *string
 		launchers                  []proto.Launcher
+		managed                    bool
 		away                       bool     // the node answers a start naming agy with agy_companion_offline
 		want                       []string // each session.start's host
 		failed                     string   // the task's error code
 	}{
 		{name: "companion connected", launcher: "agy", launchers: companionLaunchers(), want: []string{"agy"}},
+		{name: "managed agy on companion", launcher: "agy-wrapper", managed: true, launchers: companionLaunchers(), want: []string{"agy"}},
+		{name: "discovered agy wrapper", launcher: "agy-wrapper", launchers: agyWrapperLaunchers("path"), want: []string{""}},
+		{name: "explicit shell channel", launcher: "agy-wrapper", channel: proto.ShellChannel("agy-wrapper"),
+			launchers: agyWrapperLaunchers("zshrc"), want: []string{""}},
+		{name: "persona source without managed provider", launcher: "agy-wrapper", launchers: agyWrapperLaunchers("persona"), want: []string{""}},
+		{name: "shell source", launcher: "agy-wrapper", launchers: agyWrapperLaunchers("shell"), want: []string{""}},
+		{name: "shell shadows managed launcher", launcher: "agy-wrapper", managed: true, launchers: agyWrapperLaunchers("path"), want: []string{""}},
 		{name: "no companion", launcher: "agy", launchers: paneLaunchers(), want: []string{""}},
 		{name: "companion went away", launcher: "agy", launchers: companionLaunchers(), away: true, want: []string{"agy", ""}},
 		{name: "named herdr", launcher: "agy", host: proto.EngineHerdr, launchers: companionLaunchers(), want: []string{"herdr"}},
@@ -50,12 +59,20 @@ func TestTaskPlanStartHost(t *testing.T) {
 					f.refuseHost = map[string]error{proto.HostAgy: companionAwayErr}
 				}
 				ctx := context.Background()
-				task := readonlyTestTask("")
-				task.Readonly, task.Launcher, task.Host = false, tc.launcher, tc.host
-				task.Role = tc.role
-				if tc.tierHost != nil {
+				if tc.managed || tc.tierHost != nil {
 					st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
 					s.setStore(func() Store { return st })
+				}
+				if tc.managed {
+					managed := []models.StoredLauncher{{ManagedLauncher: proto.ManagedLauncher{Name: tc.launcher, Agent: "agy"}}}
+					if err := s.models().PutSetting(ctx, models.LaunchersManagedKey, managed); err != nil {
+						t.Fatal(err)
+					}
+				}
+				task := readonlyTestTask("")
+				task.Readonly, task.Launcher, task.Host = false, tc.launcher, tc.host
+				task.Role, task.Channel = tc.role, tc.channel
+				if tc.tierHost != nil {
 					putTierProfiles(t, s, "economy", map[string]models.ModelTier{"agy-work": {Launcher: "agy", Host: tc.tierHost}}, nil)
 					task.Tier = "agy-work"
 				}
@@ -127,6 +144,7 @@ func TestAgentStartHost(t *testing.T) {
 		want       []string
 	}{
 		{name: "companion connected", args: `"launcher":"agy"`, launchers: companionLaunchers(), want: []string{"agy"}},
+		{name: "shell wrapper with companion", args: `"launcher":"agy-wrapper"`, launchers: agyWrapperLaunchers("path"), want: []string{""}},
 		{name: "no companion", args: `"launcher":"agy"`, launchers: paneLaunchers(), want: []string{""}},
 		{name: "companion went away", args: `"launcher":"agy"`, launchers: companionLaunchers(), away: true, want: []string{"agy", ""}},
 		{name: "named herdr", args: `"launcher":"agy","host":"herdr"`, launchers: companionLaunchers(), want: []string{"herdr"}},

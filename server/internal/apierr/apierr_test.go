@@ -144,6 +144,19 @@ func TestPlainStartRefusalLocalization(t *testing.T) {
 	}
 }
 
+func TestAgyCompanionLauncherRefusalLocalization(t *testing.T) {
+	const reason = "agy_companion_launcher_unsupported"
+	refusal := &rpc.Error{Code: proto.CodeLauncherIncompatible, Message: "node diagnostic",
+		Data: json.RawMessage(`{"reason":"agy_companion_launcher_unsupported","delivered":"none"}`)}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		want := i18n.T(lang, "rpc-errors."+reason)
+		body := CallStatusBody(langWriter{httptest.NewRecorder(), lang}, http.StatusConflict, refusal)
+		if want == "" || want == "rpc-errors."+reason || body["error"] != want || body["reason"] != reason || body["delivered"] != "none" {
+			t.Errorf("%s companion refusal = %v, want %q", lang, body, want)
+		}
+	}
+}
+
 // TestAgyStartTimeoutSentence covers the post-dispatch agy timeout (#24107): with no bridge reason it uses the plain
 // sentence (which says a tab was opened and the command typed, not that nothing ran), and with last_error it uses the
 // reason template in every language so the deterministic diagnostic is rendered instead of being dropped.

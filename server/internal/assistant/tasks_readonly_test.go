@@ -826,6 +826,7 @@ func TestReadonlyAgyTaskStartsOnCompanion(t *testing.T) {
 		{name: "prompt mode", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: companionLaunchers(), prompt: true,
 			mode: "bypassPermissions"},
 		{name: "no companion", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: paneLaunchers(), refused: true},
+		{name: "shell wrapper with companion", task: func(p *PlanTask) { p.Launcher = "agy-wrapper" }, launchers: agyWrapperLaunchers("path"), refused: true},
 		{name: "herdr named", task: func(p *PlanTask) { p.Launcher, p.Host = "agy", proto.EngineHerdr }, launchers: companionLaunchers(),
 			refused: true},
 		{name: "companion went away", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: companionLaunchers(), away: true,

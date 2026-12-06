@@ -88,14 +88,18 @@ func (n *Node) agyBridgeLastError() string {
 }
 
 // startRuntimeIn is startRuntime for a start in ctx: the start host's exclusive engine runtime for a name it offers,
-// else what a terminal host's start would go to.
+// else what a terminal host's start would go to. An explicit Companion host accepts only its own runtime.
 func (n *Node) startRuntimeIn(ctx context.Context, name string) (*runtimeConn, string) {
 	if h := n.exclusiveRuntime(ctx); h != nil {
 		if _, own := h.launcherNamed(name); own {
 			return h, ""
 		}
 	}
-	return n.startRuntime(name)
+	h, model := n.startRuntime(name)
+	if n.startKind(ctx) == proto.HostAgy && h != nil && h.id() != agyRuntimeID {
+		return nil, ""
+	}
+	return h, model
 }
 
 // usesAgyPane keeps explicitly targeted herdr starts in their pane. With herdr as the default, a

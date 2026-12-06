@@ -2463,6 +2463,10 @@ func companionLaunchers() []proto.Launcher {
 	return []proto.Launcher{{Name: "claude", Agent: "claude"}, {Name: "agy", Agent: "agy", Source: "agy", BuiltinCompanion: true}}
 }
 
+func agyWrapperLaunchers(source string) []proto.Launcher {
+	return append(companionLaunchers(), proto.Launcher{Name: "agy-wrapper", Agent: "agy", Source: source, Assistant: true})
+}
+
 // paneLaunchers is the same computer with its companion away: agy is the login shell's CLI, which runs in a pane.
 func paneLaunchers() []proto.Launcher {
 	return []proto.Launcher{{Name: "claude", Agent: "claude"}, {Name: "agy", Agent: "agy", Source: "zshrc"}}

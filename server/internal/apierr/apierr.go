@@ -934,6 +934,7 @@ var reasonKeys = map[string]map[string]string{
 	"unsupported":              {"engine_unsupported": "rpc-errors.engine_unsupported"},
 	proto.CodeModesUnsupported: {"session_modes_unavailable": "rpc-errors.session_modes_unavailable"},
 	proto.CodeLauncherIncompatible: {
+		"agy_companion_launcher_unsupported":  "rpc-errors.agy_companion_launcher_unsupported",
 		"inbox_launcher_unsupported":          "rpc-errors.inbox_launcher_unsupported",
 		"runtime_launcher_switch_unsupported": "rpc-errors.runtime_launcher_switch_unsupported",
 		"traex_inbox_only":                    "rpc-errors.traex_inbox_only",

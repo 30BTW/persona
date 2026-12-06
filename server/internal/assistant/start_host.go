@@ -12,10 +12,9 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Where an Agent the assistant starts opens (#13447). Non-interactive agy starts without an explicit host route to
-// the computer's Antigravity companion when connected so Persona can read the conversation and enforce read-only
-// capabilities; if the companion disconnects before start, writable starts retry on the default host while read-only
-// starts fail with the node's reason. Explicit hosts (agy or engine hosts) are preserved.
+// Where an Agent the assistant starts opens (#13447). ResolveLaunch picks the connected Antigravity companion for
+// non-interactive starts with a launcher it runs. If it disconnects before start, writable starts sent there by
+// default retry on the default host while read-only starts fail with the node's reason.
 
 // checkHostLauncher refuses a start that names the companion for a launcher that does not start the Antigravity CLI:
 // the companion runs nothing else. An agent the hub could not tell ("") is the node's to judge.
@@ -41,9 +40,6 @@ type launchCustodyMeta struct {
 func (s *Service) startResolved(ctx context.Context, r assistantwire.ResolvedLaunchWire, params map[string]any, custody launchCustodyMeta) (proto.Session, error) {
 	s.models().ApplyResolvedToParams(ctx, r, params)
 	mid, companion := string(r.Machine), r.Host == "companion"
-	if r.Runtime == "agy" && params["host"] == nil && s.models().HasAgyCompanion(ctx, mid) {
-		params["host"], companion = proto.HostAgy, true
-	}
 	var res struct {
 		Session proto.Session `json:"session"`
 	}

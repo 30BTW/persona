@@ -1,4 +1,5 @@
 {
+  "agy_companion_launcher_unsupported": "Antigravity 无法通过 Persona 使用此启动器。请选择兼容的启动器，或在终端中使用当前启动器。",
   "task_instructions_resume": "这个启动器无法在仅恢复会话时保留任务约定。请发送一条继续消息，或选回原来的启动器。本次没有启动或发送任何内容。",
   "skill_unavailable": "所选技能已不可用或执行环境已变化，请移除后重新选择。消息未发送。",
   "readonly_unsupported": "此启动方式无法应用只读模式。请选择支持只读且没有冲突权限参数的终端启动器。",

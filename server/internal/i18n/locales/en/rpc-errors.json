@@ -1,4 +1,5 @@
 {
+  "agy_companion_launcher_unsupported": "Antigravity can’t start this launcher through Persona. Choose a compatible launcher or start this one in a terminal.",
   "task_instructions_resume": "This launcher cannot restore the task's instructions with a bare Resume. Send a continuation message or choose the original launcher. Nothing was started or sent.",
   "skill_unavailable": "This skill is unavailable or the execution environment changed. Remove it and select it again. Nothing was sent.",
   "readonly_unsupported": "Cannot apply read-only mode on this launch path. Choose a compatible terminal launcher without conflicting permission options.",

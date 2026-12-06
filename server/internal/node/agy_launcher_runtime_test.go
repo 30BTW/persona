@@ -295,6 +295,79 @@ func TestAgyCompanionHostAwayIsRefused(t *testing.T) {
 	}
 }
 
+func TestAgyShellLauncherUsesDefaultHostAndRefusesCompanion(t *testing.T) {
+	n, f, home := herdrNode(t)
+	fakeAgyModels(t, home)
+	wrapper := filepath.Join(home, "bin", "agy-wrapper")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec agy \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.launchers(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !shellLauncherNames()["agy-wrapper"] {
+		t.Fatal("the wrapper was not discovered as a shell launcher")
+	}
+	n.logger = log.New(io.Discard, "", 0)
+	n.runtimeSock = filepath.Join(filepath.Dir(f.sock), "runtime.sock")
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	if _, err := n.listenRuntimeSocket(ctx); err != nil {
+		t.Fatal(err)
+	}
+	hello := assistantRuntimeHello()
+	hello["runtime"], hello["agent"], hello["launcher"] = agyAgent, agyAgent, agyAgent
+	hello["launchers"] = []map[string]any{{"name": agyAgent, "agent": agyAgent}}
+	companion := dialRuntime(t, n, hello)
+	if !n.agyRuntimeConnected() {
+		t.Fatal("the companion is not connected")
+	}
+	params := map[string]any{"cwd": home, "launcher": "agy-wrapper", "host": proto.HostAgy, "workspace_id": "w1"}
+	_, err := nodeCall(t, n, "session.start", params)
+	code, data := refusalOf(t, err)
+	if code != proto.CodeLauncherIncompatible || data["reason"] != "agy_companion_launcher_unsupported" ||
+		data["delivered"] != deliveredNone || !strings.Contains(err.Error(), "Antigravity") || strings.Contains(err.Error(), "unknown host") {
+		t.Fatalf("explicit companion start: %v, data %v", err, data)
+	}
+	if len(f.trace("tab.create")) != 0 || len(f.trace("pane.send_input")) != 0 {
+		t.Fatal("a refused companion start reached the terminal")
+	}
+
+	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
+	f.after(func(c herdrCall) {
+		if c.Method == "pane.send_input" && strings.Contains(c.String(), "agy-wrapper") {
+			f.reply("session.snapshot", snapshot(nil, nil, []any{
+				agentOf(agyAgent, "", proto.StatusIdle, "w1:p2", "w1:t2", "w1", home, agyAgent),
+			}, nil))
+			f.setScreen("w1:p2", agyIdleScreen)
+		}
+	})
+	delete(params, "host")
+	res, err := nodeCall(t, n, "session.start", params)
+	var started struct{ Session proto.Session }
+	if err != nil || json.Unmarshal(res, &started) != nil || started.Session.PaneID != "w1:p2" {
+		t.Fatalf("default host start = %s, %v", res, err)
+	}
+	if starts := companion.got("session.start"); len(starts) != 0 {
+		t.Fatalf("shell wrapper reached the companion: %s", starts)
+	}
+
+	n.setManaged([]proto.ManagedLauncher{{Name: "agy-managed", Agent: agyAgent}})
+	companion.mu.Lock()
+	companion.answer = func(method string, _ json.RawMessage) (any, error) {
+		if method == "session.start" {
+			return map[string]any{"session": proto.Session{SessionID: "agy-managed-session", Cwd: home, Status: proto.StatusIdle}}, nil
+		}
+		return map[string]any{"ok": true}, nil
+	}
+	companion.mu.Unlock()
+	params["launcher"], params["host"] = "agy-managed", proto.HostAgy
+	if res, err := nodeCall(t, n, "session.start", params); err != nil || !strings.Contains(string(res), "agy-managed-session") {
+		t.Fatalf("managed companion start = %s, %v", res, err)
+	}
+}
+
 func TestAgyStartResolvesSuffixedModelEffort(t *testing.T) {
 	n, _, home := herdrNode(t)
 	catalog, _ := fakeAgyModels(t, home)
