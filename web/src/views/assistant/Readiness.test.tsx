@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The main conversation's first screen against the hub's readiness (docs/assistant/onboarding.md 4.4): in `setup` a card with the
 // first missing step, the send button saying what to do first and sending nothing (the draft stays), the hub's example
-// questions with the local ones opening help; a refused start becomes a card with the original under "Details"; an older
+// questions with the local ones opening help; a refused start becomes a card with the original under "Original"; an older
 // hub (no `assistant_readiness`) keeps the page as it was.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -68,13 +68,26 @@ function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 
 let host: HTMLDivElement;
 let root: Root;
-const flush = async () => {
-  for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+/** Waits until `find` gives what the page draws once the hub has answered (and its lazy parts are in), and returns it. A fixed
+ *  number of ticks was not enough on a busy machine: the hub's answer and the drawing after it can take longer. The whole
+ *  wait is one act, so the hub's answers still land inside act. */
+const until = async <T,>(find: () => T): Promise<NonNullable<T>> => {
+  let found: NonNullable<T> | undefined;
+  await act(async () => {
+    found = await vi.waitFor(() => {
+      const drawn = find();
+      if (!drawn) throw new Error("not drawn yet");
+      return drawn as NonNullable<T>;
+    }, { timeout: 5_000, interval: 1 });
+  });
+  return found!;
 };
 const render = async () => {
   act(() => root.render(<PersonaAssistant onToggleSidebar={() => {}} />));
-  await flush();
 };
+const blockedButton = () => host.querySelector<HTMLButtonElement>('[data-testid="composer-blocked"]');
+const nudge = () => host.querySelector('[data-testid="composer-nudge"]');
+const modelQuestion = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("怎么接模型？"));
 const textarea = () => host.querySelector("textarea")!;
 const type = (text: string) =>
   act(() => {
@@ -107,16 +120,16 @@ afterEach(() => {
 describe("the main conversation's readiness", () => {
   it("shows the first missing step and turns the send button, sending nothing", async () => {
     await render();
-    const card = host.querySelector('[data-testid="readiness-card"]');
+    const card = await until(() => host.querySelector('[data-testid="readiness-card"]'));
     expect(card?.textContent).toContain("添加你的电脑");
     expect(card?.textContent).toContain("还没接上电脑");
-    const blocked = host.querySelector<HTMLButtonElement>('[data-testid="composer-blocked"]');
+    const blocked = await until(blockedButton);
     expect(blocked?.textContent).toBe("先添加电脑");
     expect(host.querySelector('[aria-label="发送"]')).toBeNull();
 
     type("帮我看看日程");
     act(() => textarea().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await flush();
+    await until(nudge);
     expect(calls).not.toContain("POST /api/v1/assistant/conversations");
     expect(textarea().value).toBe("帮我看看日程");
     // not nothing (#4480): a line says why, and the card is nudged
@@ -130,15 +143,16 @@ describe("the main conversation's readiness", () => {
 
   it("answers Enter on an empty box too while blocked", async () => {
     await render();
+    await until(blockedButton);
     act(() => textarea().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await flush();
+    await until(nudge);
     expect(calls).not.toContain("POST /api/v1/assistant/conversations");
     expect(host.querySelector('[data-testid="composer-nudge"]')?.textContent).toContain("先添加电脑");
   });
 
   it("draws the hub's local questions as help, not messages", async () => {
     await render();
-    const q = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("怎么接模型？"));
+    const q = await until(modelQuestion);
     expect(q).toBeTruthy();
     act(() => q!.click());
     expect(document.body.textContent).toContain("设置 › 模型供应商");
@@ -164,6 +178,7 @@ describe("the main conversation's readiness", () => {
       ],
     };
     await render();
+    await until(() => host.querySelector('[data-testid="readiness-card"]'));
     expect(host.querySelector('[data-testid="readiness-card"]')?.textContent).toContain("Claude 桌面版登录了也不算");
     const how = [...host.querySelectorAll("button")].find((b) => b.textContent === actionLabel("login_claude"));
     expect(how).toBeTruthy();
@@ -182,7 +197,7 @@ describe("the main conversation's readiness", () => {
       ],
     };
     await render();
-    const q = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("怎么接模型？"));
+    const q = await until(modelQuestion);
     act(() => q!.click());
     const note = document.body.querySelector('[data-testid="help-model-computer"]')?.textContent ?? "";
     expect(note).not.toContain("先添加一台");
@@ -196,6 +211,7 @@ describe("the main conversation's readiness", () => {
     fake.features = [];
     readiness = null;
     await render();
+    await until(() => host.textContent?.includes("今天我有哪些会"));
     expect(host.querySelector('[data-testid="readiness-card"]')).toBeNull();
     expect(host.querySelector('[data-testid="composer-blocked"]')).toBeNull();
     expect(host.textContent).toContain("今天我有哪些会");
@@ -208,9 +224,9 @@ describe("the main conversation's readiness", () => {
       json({ error: "小林的 MacBook 上还没装 Claude Code。", code: "claude_missing", detail: "claude not found in PATH", action: "install_claude", machine_name: "小林的 MacBook" }, 409);
     await render();
     type("你好");
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click());
-    await flush();
-    const card = host.querySelector('[data-testid="readiness-failure"]');
+    const send = await until(() => host.querySelector<HTMLButtonElement>('[aria-label="发送"]'));
+    await act(async () => send.click());
+    const card = await until(() => host.querySelector('[data-testid="readiness-failure"]'));
     expect(card?.getAttribute("data-code")).toBe("claude_missing");
     expect(card?.textContent).toContain("还没装 Claude Code");
     expect(card?.textContent).toContain("如何安装");
@@ -228,8 +244,9 @@ describe("the main conversation's readiness", () => {
   it("adds a computer in place where the hub lets this device add one", async () => {
     fake.features = ["assistant_readiness", "machine_trust", "machines_add"];
     await render();
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="composer-blocked"]')!.click());
-    await flush();
+    const blocked = await until(blockedButton);
+    act(() => blocked.click());
+    await until(() => document.body.textContent?.includes("操作系统"));
     // the machines page's own flow, not the how-to pointing at the admin page
     expect(document.body.textContent).toContain("操作系统");
     expect(document.body.textContent).not.toContain("打开管理界面");
@@ -245,15 +262,16 @@ describe("the main conversation's readiness", () => {
       steps: [{ id: "computer", state: "problem", code: "machine_pending", machine: "m1", title: "确认这台电脑是你的", action: { id: "confirm_computer" } }, ...setup.steps.slice(1)],
     };
     await render();
-    const blocked = host.querySelector<HTMLButtonElement>('[data-testid="composer-blocked"]')!;
+    const blocked = await until(blockedButton);
     expect(blocked.textContent).toBe("先确认电脑");
     act(() => blocked.click());
-    await flush();
+    await until(() => document.body.textContent?.includes("一台电脑请求加入：小林的 MacBook"));
     expect(document.body.textContent).toContain("一台电脑请求加入：小林的 MacBook");
     const before = calls.filter((c) => c === "GET /api/v1/assistant/readiness").length;
     const yes = [...document.body.querySelectorAll("button")].find((b) => b.textContent === "是我的电脑")!;
     await act(async () => yes.click());
-    await flush();
+    // "added" is drawn, and the readiness asked for again (readinessChanged)
+    await until(() => document.body.textContent?.includes("已添加：小林的 MacBook") && calls.filter((c) => c === "GET /api/v1/assistant/readiness").length > before);
     expect(calls).toContain("POST /api/v1/machines/m1/confirm");
     expect(document.body.textContent).toContain("已添加：小林的 MacBook");
     expect(calls.filter((c) => c === "GET /api/v1/assistant/readiness").length).toBeGreaterThan(before);
