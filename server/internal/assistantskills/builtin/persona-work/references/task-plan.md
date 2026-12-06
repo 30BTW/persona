@@ -27,8 +27,9 @@
 ## Read-only and edits
 
 - Edits need `readonly=false` and write permission. `readonly: true` adds 「本任务只读：不改项目文件、不提交、不对外写入」 to the brief.
-- With `readonly`, Claude and agy run with `bypassPermissions`, Codex uses `plan` unless `assistant.readonly_mode=prompt`, and pi and cursor refuse.
-- On `continues`, a `plan` predecessor stays `plan` for read-only work (even in prompt mode); when `permission` is omitted, `bypassPermissions` carries over only to an allow-all target (Claude/agy), while Codex keeps `plan` (or `default` in prompt mode).
+- With `readonly`, Claude uses `bypassPermissions` with the read-only brief. Codex uses `plan` unless `assistant.readonly_mode=prompt`. Pi and Cursor refuse.
+- Antigravity (`agy`) refuses a read-only start when the launcher has no supported read-only mode. Eligible companion or managed launches can use `bypassPermissions` with the read-only brief. A companion start in `plan` requires advertised read-only support.
+- On `continues`, a `plan` predecessor stays `plan` for read-only work (even in prompt mode). With `permission` omitted, `bypassPermissions` carries over only to an eligible allow-all target. Codex keeps `plan` (or `default` in prompt mode).
 - `work_mode` (new task only): `execute`, `research` or `coordinate`; defaults to `research` for read-only and `execute` otherwise.
 - Respect an organization's read-only refusals.
 
@@ -55,11 +56,12 @@
 
 ## Workspaces
 
-- `new` isolates the work and can name a branch (`{"new": {"branch": ...}}`, default `task/<todo id>`).
-- `existing` (`{"existing": "<path or id>", "queue": bool}`) uses a clean checkout. Enable `queue` to wait FIFO for an occupied branch.
-- `scratch` uses a managed isolated directory (omit `cwd`). `none` creates nothing.
-- `backend` uses `operation_id` and optional `host`. For cross-repository integration, use `container` with `selected_repo_ids` (or a saved `operation_id`) and optional `host`. Repositories for a new container must be ready.
-- Omit `workspace` to use the defaults. Read-only work uses no workspace. Writable work defaults to a new workspace if the checkout is busy. Saved sources with `task_workflow: "shared_branch"` use the shared branch or container and queue when occupied.
+- `"none"` creates no workspace.
+- `"scratch"` uses a managed isolated directory. Omit `cwd`.
+- `{"new": {"branch": "task/example"}}` isolates the work on a named branch. Use `"new"` for the default branch `task/<todo id>`.
+- `{"existing": "/path/to/checkout", "queue": false}` uses a clean checkout by path or workspace ID. Use `"queue": true` to wait FIFO for an occupied branch.
+- `{"backend": {"operation_id": "op-example"}}` uses a saved operation. For cross-repository integration, use `{"container": {"selected_repo_ids": ["repo-example"]}}` or set a saved `operation_id` inside `container`. Ready repositories are required for a new container. Both objects accept an optional `host`.
+- Omit `workspace` to use the defaults. Read-only work defaults to no workspace. Writable work defaults to a new workspace if the checkout is busy. Saved sources with `task_workflow: "shared_branch"` use the shared branch or container and queue when occupied.
 - An engine setup failure stops dispatch. Acceptance keeps workspaces. Only the owner can close terminals on acceptance.
 
 `wait_seconds` observes one immediately dispatchable task for up to 50 seconds.

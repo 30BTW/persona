@@ -1330,6 +1330,12 @@ advertise Assistant support through a separate channel and still start its Agent
 node's list before layering managed launchers or machine overrides onto it, since a shell wrapper can shadow a
 managed name. For a managed Antigravity launcher, the node needs the companion's base launcher.
 
+## Tool discovery has to fit the runtime's reply limit (#24563)
+
+Antigravity's legacy MCP proxy answers an empty `persona_call` itself. The MCP server's folded search already bounds its
+index, so testing that path alone misses the legacy proxy's reply limit. Check the proxy with a large catalog and
+keep deferred schemas discoverable through a narrower lookup.
+
 ## A CLI that ends normally may have answered with its own error (#18444)
 
 Reply translation on an Antigravity launcher failed with a generic 502 while the connection test said the launcher

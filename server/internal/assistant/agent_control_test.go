@@ -546,3 +546,38 @@ func TestAgentSendSaysQueued(t *testing.T) {
 		t.Fatalf("queued: %s %v", res, err)
 	}
 }
+
+func TestAgentSendMessageAlias(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		text any
+		msg  any
+		want string
+	}{
+		{name: "message only", msg: "  from alias  ", want: "  from alias  "},
+		{name: "blank text", text: "  ", msg: "from alias", want: "from alias"},
+		{name: "text wins", text: "from text", msg: "from alias", want: "from text"},
+		{name: "text with unused non-string alias", text: "from text", msg: 42, want: "from text"},
+		{name: "both blank", text: "", msg: " "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := newQuietService(t)
+			f.setSessions("box", proto.Session{SessionID: "s1abcdef", MachineID: "box", Cwd: "/code/app",
+				Agent: "pi", Status: proto.StatusIdle, UpdatedAt: time.Now()})
+			args := map[string]any{"machine": "box", "session_id": "s1abcdef", "message": tc.msg}
+			if tc.text != nil {
+				args["text"] = tc.text
+			}
+			_, err := runJSON(t, s, "conv1", "agent_send", args)
+			if tc.want == "" {
+				if err == nil || err.Error() != "text is empty" || len(f.agentSent) != 0 {
+					t.Fatalf("empty message: error = %v, sends = %v", err, f.agentSent)
+				}
+				return
+			}
+			if err != nil || len(f.agentSent) != 1 || f.agentSent[0]["text"] != tc.want {
+				t.Fatalf("send error = %v, sends = %v; want text %q", err, f.agentSent, tc.want)
+			}
+		})
+	}
+}

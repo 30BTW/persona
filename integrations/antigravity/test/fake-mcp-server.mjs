@@ -24,7 +24,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const { name, arguments: args } = msg.params
     if (!tools.some((t) => t.name === name)) send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `unknown tool ${name}` } })
     else if (name === 'tool_catalog') send({ jsonrpc: '2.0', id: msg.id, result: { tools } })
-    else send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify({ name, args }) }] } })
+    else if (name === 'agent_send' && Array.isArray(args)) {
+      send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'arguments must be a JSON object' } })
+    } else if (name === 'agent_send' && !args.text) {
+      send({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: 'text is empty' }] } })
+    } else send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify({ name, args }) }] } })
     if (pendingList) {
       send(pendingList)
       pendingList = undefined

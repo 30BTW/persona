@@ -405,6 +405,7 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		}
 		p.Name = compat.MCPToolIdentity(p.Name)
 		foldVia := false
+		var foldSchema []byte
 		if route := routeFoldCall(ctx, p.Name, p.Arguments); route.matched {
 			if route.rpcErr != nil {
 				return nil, route.rpcErr
@@ -418,6 +419,7 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 			p.Name = compat.MCPToolIdentity(route.inner)
 			p.Arguments = route.args
 			foldVia = route.via
+			foldSchema = route.schema
 		} else if p.Name == workSearchName && isAssistant() && !isGuest() && toolSet() == "" {
 			if result := searchWorkTools(ctx, p.Arguments); result != nil {
 				return result, nil
@@ -478,6 +480,7 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		if copied != nil {
 			res = copied.answer(res)
 		}
+		appendFoldParams(&res, foldSchema)
 		return toolResult(res), nil
 	}
 	return nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method}

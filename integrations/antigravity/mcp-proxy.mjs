@@ -39,17 +39,18 @@ function agyInputSchema(s) {
   return p;
 }
 
-// --- Legacy budget/dispatch constants (unchanged behavior). ---
+// --- Legacy budget and dispatch. ---
 const DISPATCH = "persona_call";
 const FOLD_CALL = "persona_tool_call";
 const DISPATCH_TOOL = {
   name: DISPATCH,
-  description: "Call any Persona tool not in your list, by name; for a deferred one, read its schema file for the arguments. With no name it lists the tools, and the arguments of those that have no schema file.",
+  description: "Call a Persona tool by name. Omit name to list tools or use query to look up a deferred tool and its arguments.",
   inputSchema: {
     type: "object",
     properties: {
       name: { type: "string", description: "e.g. todo_create" },
       arguments: { type: "object", description: "That tool's own arguments", additionalProperties: true },
+      query: { type: "string" },
     },
   },
 };
@@ -94,12 +95,54 @@ for (const s of [process.stdin, child.stdin, process.stdout]) s.on("error", () =
 
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
 
-// State for the legacy no-name dispatch summary.
+const CATALOG_MAX_BYTES = 8000;
 let names = null;
-let hidden = [];
+let hidden = new Map();
 // Set once an upstream tools/list proves the server already folds (ST2). The proxy then goes pure passthrough.
 let upstreamFolded = false;
 const pendingLists = new Set();
+const pendingDispatch = new Map();
+
+function parameterHint(schema) {
+  const required = Array.isArray(schema?.required) ? schema.required.filter((name) => typeof name === "string") : [];
+  const requiredNames = new Set(required);
+  const optional = Object.keys(schema?.properties ?? {}).sort().filter((name) => !requiredNames.has(name));
+  const params = [...Array.from(requiredNames, (name) => name + "*"), ...optional];
+  if (!params.length) return "";
+  let hint = "params: ";
+  for (const [i, param] of params.entries()) {
+    const next = (i ? ", " : "") + param;
+    if (Buffer.byteLength(hint + next) > 240) return hint + (i ? ", ..." : "...");
+    hint += next;
+  }
+  return hint;
+}
+
+function dispatchCatalog(query) {
+  const filter = typeof query === "string" ? query.trim().toLowerCase() : "";
+  const exact = hidden.get(filter);
+  const matches = exact ? [exact] : [...hidden.values()].filter((tool) =>
+    tool.name.toLowerCase().includes(filter) || (tool.description || "").toLowerCase().includes(filter));
+  if (filter && !matches.length) return "No deferred tools match that query.";
+  const intro = filter ? "Matching deferred Persona tools:" : `The Persona tools: ${(names || []).join(", ")}.`;
+  const details = matches.map((t) => `- ${t.name}: ${t.description || ""} Arguments: ${JSON.stringify(t.inputSchema ?? {})}`);
+  const full = details.length ? `${intro}\n\nNot in your tool list (call them through ${DISPATCH}):\n${details.join("\n")}` : intro;
+  if (Buffer.byteLength(JSON.stringify(full)) <= CATALOG_MAX_BYTES) return full;
+
+  let text = 'Deferred Persona tools. Use query with a tool name or keyword to narrow the list and see arguments. * marks required parameters.';
+  const groups = Map.groupBy(matches, (tool) => tool.name.split("_", 1)[0]);
+  const more = "\nMore tools match. Narrow the query to see them.";
+  for (const [group, tools] of groups) {
+    let separator = `\n${group}: `;
+    for (const tool of tools) {
+      const name = tool.name + (exact ? ` (${parameterHint(tool.inputSchema) || "no named parameters"})` : "");
+      if (Buffer.byteLength(JSON.stringify(text + separator + name + more)) > CATALOG_MAX_BYTES) return text + more;
+      text += separator + name;
+      separator = ", ";
+    }
+  }
+  return text;
+}
 
 function parse(line) {
   try {
@@ -116,18 +159,19 @@ createInterface({ input: process.stdin, crlfDelay: 1 / 0 }).on("line", (line) =>
   if (msg?.method && Object.hasOwn(msg, "id")) {
     if (msg.method === "tools/list") pendingLists.add(msg.id);
     else pendingLists.delete(msg.id);
+    pendingDispatch.delete(msg.id);
   }
   // Legacy proxy-side dispatcher: rewrite persona_call into the named original tool. In folded mode the upstream
   // server implements persona_call (and persona_tool_call) itself, so the call passes through untouched.
   if (msg?.method === "tools/call" && msg.params?.name === DISPATCH && !upstreamFolded) {
-    const { name, arguments: input } = msg.params.arguments || {};
+    const { name, arguments: input, query } = msg.params.arguments || {};
     if (!name) {
-      let text = `The Persona tools: ${(names || []).join(", ")}.`;
-      if (hidden.length) {
-        text += `\n\nNot in your tool list (call them through ${DISPATCH}):\n` + hidden.join("\n");
-      }
+      const text = dispatchCatalog(query);
       send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } });
       return;
+    }
+    if (Object.hasOwn(msg, "id") && hidden.has(name)) {
+      pendingDispatch.set(msg.id, hidden.get(name).inputSchema);
     }
     line = JSON.stringify({ ...msg, params: { ...msg.params, name, arguments: input || {} } });
   }
@@ -138,13 +182,27 @@ createInterface({ input: process.stdin, crlfDelay: 1 / 0 }).on("line", (line) =>
 createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => {
   if (closing) return;
   const msg = parse(line);
-  if (
-    msg &&
-    !Object.hasOwn(msg, "method") &&
-    Object.hasOwn(msg, "id") &&
-    (Object.hasOwn(msg, "result") || Object.hasOwn(msg, "error")) &&
-    pendingLists.delete(msg.id)
-  ) {
+  const response = msg && !Object.hasOwn(msg, "method") && Object.hasOwn(msg, "id") &&
+    (Object.hasOwn(msg, "result") || Object.hasOwn(msg, "error"));
+  if (response && pendingDispatch.has(msg.id)) {
+    const schema = pendingDispatch.get(msg.id);
+    pendingDispatch.delete(msg.id);
+    // MCP tool results carry plain text for argument errors on older servers.
+    if (msg.error?.code === -32602 || msg.result?.isError) {
+      const hint = parameterHint(schema);
+      if (hint && msg.error?.code === -32602) {
+        msg.error.message += "\n" + hint;
+        line = JSON.stringify(msg);
+      } else if (hint && Array.isArray(msg.result?.content)) {
+        const block = msg.result.content.findLast((item) => item?.type === "text" && typeof item.text === "string");
+        if (block) {
+          block.text += "\n" + hint;
+          line = JSON.stringify(msg);
+        }
+      }
+    }
+  }
+  if (response && pendingLists.delete(msg.id)) {
     const tools = msg.result?.tools;
     if (Array.isArray(tools)) {
       if (tools.some((t) => t && t.name === FOLD_CALL)) {
@@ -202,9 +260,7 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
             if (kept.has(i)) advertised.push(t);
           });
         }
-        hidden = tools
-          .filter((_, i) => !kept.has(i))
-          .map((t) => `- ${t.name}: ${t.description || ""} Arguments: ${JSON.stringify(t.inputSchema ?? {})}`);
+        hidden = new Map(tools.filter((_, i) => !kept.has(i)).map((tool) => [tool.name, tool]));
         line = JSON.stringify({ ...msg, result: { ...msg.result, tools: [...advertised, DISPATCH_TOOL] } });
       }
     }

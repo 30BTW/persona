@@ -826,6 +826,54 @@ func TestFoldAliasesWorkSearchAndAgyCall(t *testing.T) {
 			t.Fatalf("alias call not unpacked correctly: %+v", calls)
 		}
 	})
+
+	t.Run("persona_call without a name returns the grouped index", func(t *testing.T) {
+		rec := installFoldRecorder(t, body, nil)
+		res, rerr := handle(context.Background(), "test", foldCallRequest(t, legacyAgyCallName, map[string]any{}))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		text, isError := foldResultText(t, res)
+		if isError || !strings.Contains(text, "todo_create") || len(text) > toolfold.GroupIndexMaxBytes {
+			t.Fatalf("want bounded folded catalog, got %d bytes: %s", len(text), text)
+		}
+		if len(rec.callRequests()) != 0 {
+			t.Fatal("catalog lookup forwarded a tool call")
+		}
+	})
+}
+
+func TestFoldCallParameterHint(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	body := foldReplyBody(t, "r", true, []foldNodeTool{
+		{Name: "agent_send", DeferLoading: true, InputSchema: prompts.Tool("agent_send", "en").InputSchema},
+	})
+	for _, tc := range []struct {
+		name, tool, result string
+		wantHint           bool
+	}{
+		{"legacy validation error", legacyAgyCallName, `{"is_error":true,"content":[{"type":"text","text":"text is empty"}]}`, true},
+		{"folded validation error", foldCallTool, `{"is_error":true,"content":[{"type":"text","text":"text is empty"}]}`, true},
+		{"typed failure", foldCallTool, `{"is_error":true,"error_kind":"unavailable","content":[{"type":"text","text":"node unavailable"}]}`, false},
+		{"success", foldCallTool, `{"content":[{"type":"text","text":"sent"}]}`, false},
+		{"direct call", "agent_send", `{"is_error":true,"content":[{"type":"text","text":"text is empty"}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := installFoldRecorder(t, body, []byte(tc.result))
+			args := map[string]any{"name": "agent_send"}
+			res, rerr := handle(context.Background(), "test", foldCallRequest(t, tc.tool, args))
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			text, _ := foldResultText(t, res)
+			if strings.Contains(text, "\nparams: machine*, session_id*, text*, attachments") != tc.wantHint {
+				t.Fatalf("hint expected = %t, got %q", tc.wantHint, text)
+			}
+			if len(rec.callRequests()) != 1 {
+				t.Fatal("expected exactly one forwarded tool call")
+			}
+		})
+	}
 }
 
 // In non-fold mode the work_tools_search alias keeps the legacy name-only path (searchWorkTools), covered by

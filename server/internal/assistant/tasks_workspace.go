@@ -61,10 +61,17 @@ type ContainerWorkspaceSelection struct {
 
 func (w *TaskWorkspace) UnmarshalJSON(raw []byte) error {
 	*w = TaskWorkspace{}
+	if err := w.parseJSON(raw); err != nil {
+		return fmt.Errorf(`invalid workspace: %w. Examples: "none", "scratch", {"new":{"branch":"task/example"}}, {"existing":"/path/to/checkout","queue":false}, {"backend":{"operation_id":"op-example"}}, or {"container":{"selected_repo_ids":["repo-example"]}}`, err)
+	}
+	return nil
+}
+
+func (w *TaskWorkspace) parseJSON(raw []byte) error {
 	var mode string
 	if json.Unmarshal(raw, &mode) == nil {
 		if mode != workspaceNew && mode != workspaceNone && mode != workspaceScratch {
-			return fmt.Errorf("workspace must be new, scratch, {existing: cwd or workspace_id}, {new: {branch: name}}, or none")
+			return fmt.Errorf("unknown workspace mode %q", mode)
 		}
 		w.Mode = mode
 		return nil
@@ -74,6 +81,8 @@ func (w *TaskWorkspace) UnmarshalJSON(raw []byte) error {
 		Container *ContainerWorkspaceSelection `json:"container"`
 		Existing  string                       `json:"existing"`
 		Queue     bool                         `json:"queue"`
+		None      json.RawMessage              `json:"none"`
+		Scratch   json.RawMessage              `json:"scratch"`
 		New       *struct {
 			Branch string `json:"branch"`
 		} `json:"new"`
@@ -81,7 +90,23 @@ func (w *TaskWorkspace) UnmarshalJSON(raw []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		return fmt.Errorf("invalid workspace: %w", err)
+		return err
+	}
+	if in.None != nil || in.Scratch != nil {
+		mode := workspaceNone
+		if in.None == nil {
+			mode = workspaceScratch
+		}
+		// Check field presence, including duplicate keys and explicit false or null values.
+		fields := json.NewDecoder(bytes.NewReader(raw))
+		_, _ = fields.Token() // opening brace
+		_, _ = fields.Token() // first key
+		var enabled bool
+		if err := fields.Decode(&enabled); err != nil || !enabled || fields.More() {
+			return fmt.Errorf("workspace.%s shorthand must be true and the only field", mode)
+		}
+		w.Mode = mode
+		return nil
 	}
 	in.Existing = strings.TrimSpace(in.Existing)
 	if in.Backend != nil {
@@ -93,7 +118,7 @@ func (w *TaskWorkspace) UnmarshalJSON(raw []byte) error {
 	}
 	if in.Container != nil {
 		if in.New != nil || in.Existing != "" || in.Queue {
-			return fmt.Errorf("workspace must select exactly one of new, existing, none, backend, or container")
+			return errors.New("workspace must select exactly one mode")
 		}
 		sel := &ContainerWorkspaceSelection{
 			OperationID: strings.TrimSpace(in.Container.OperationID),
@@ -134,7 +159,7 @@ func (w *TaskWorkspace) UnmarshalJSON(raw []byte) error {
 		w.Mode, w.Branch = workspaceNew, strings.TrimSpace(in.New.Branch)
 		return nil
 	}
-	return fmt.Errorf("workspace must select exactly one of new, existing, scratch, or none")
+	return errors.New("workspace must select exactly one mode")
 }
 
 func (w TaskWorkspace) MarshalJSON() ([]byte, error) {
