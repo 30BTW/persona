@@ -3,7 +3,11 @@
 // and how far apart two builds are.
 import { afterEach, describe, expect, it } from "vitest";
 import { initI18n } from "../i18n";
-import { alertLabel, alertTitle, buildGap, buildTime, concernOf, gapText, loadDefinition, machineAlerts, offlineReason, orderMachines, perCoreLabel, perCoreText, readings, worst, type MachineAlert } from "./machine-alerts";
+import {
+  LAUNCHER_HEALTH_STALE_MS, alertLabel, alertTitle, buildGap, buildTime, concernOf, gapText,
+  launcherFailing, launcherHealthStale, loadDefinition, machineAlerts, offlineReason, orderMachines,
+  perCoreLabel, perCoreText, readings, worst, type LauncherHealthRecord, type MachineAlert,
+} from "./machine-alerts";
 import type { Machine, MachineMetrics } from "./types";
 
 const GB = 1024 ** 3;
@@ -230,4 +234,60 @@ describe("machine problems from the node (#20496)", () => {
     expect(alertTitle({ kind: "processes" })).toBe("Too many processes");
     await initI18n("zh-Hans");
   }, 30_000);
+});
+
+describe("launcherHealthStale and launcherFailing", () => {
+  it("treats failures older than HealthStale (6h) as stale while keeping fresh faults, neutral states, and active limits", () => {
+    const now = Date.now();
+    const fresh = new Date(now - 30 * 60_000).toISOString();
+    const stale = new Date(now - LAUNCHER_HEALTH_STALE_MS - 60_000).toISOString();
+    const futureReset = new Date(now + 24 * 3600_000).toISOString();
+    const pastReset = new Date(now - 10 * 60_000).toISOString();
+
+    const base = (over: Partial<LauncherHealthRecord>): LauncherHealthRecord => ({
+      machine: "m1",
+      launcher: "claude",
+      state: "failing",
+      ...over,
+    });
+
+    // Fresh failures remain active.
+    expect(launcherHealthStale(base({ state: "failing", checked_at: fresh }), now)).toBe(false);
+    expect(launcherFailing(base({ state: "failing", checked_at: fresh }))).toBe(true);
+    expect(launcherFailing(base({ state: "blocked", kind: "not_in_terminal", checked_at: fresh }))).toBe(true);
+
+    // Non-quota failures older than 6h are stale and excluded from launcherFailing.
+    expect(launcherHealthStale(base({ state: "failing", kind: "timeout", checked_at: stale }), now)).toBe(true);
+    expect(launcherFailing(base({ state: "failing", kind: "timeout", checked_at: stale }))).toBe(false);
+    expect(launcherHealthStale(base({ state: "blocked", kind: "not_in_terminal", checked_at: stale }), now)).toBe(true);
+    expect(launcherFailing(base({ state: "blocked", kind: "not_in_terminal", checked_at: stale }))).toBe(false);
+    expect(launcherHealthStale(base({ state: "repairing", kind: "auth", checked_at: stale }), now)).toBe(true);
+
+    // OK and neutral not_logged_in never expire as stale failures.
+    expect(launcherHealthStale(base({ state: "ok", checked_at: stale }), now)).toBe(false);
+    expect(launcherHealthStale(base({ state: "not_logged_in", kind: "not_logged_in", checked_at: stale }), now)).toBe(false);
+
+    // Active usage limits (future resets_at or family limit_resets) stay failing even past 6h.
+    const activeLimit = base({ state: "failing", kind: "usage_limit", checked_at: stale, resets_at: futureReset });
+    expect(launcherHealthStale(activeLimit, now)).toBe(false);
+    expect(launcherFailing(activeLimit)).toBe(true);
+
+    const familyLimit = base({ state: "failing", kind: "usage_limit", checked_at: stale, limit_resets: { opus: futureReset } });
+    expect(launcherHealthStale(familyLimit, now)).toBe(false);
+    expect(launcherFailing(familyLimit)).toBe(true);
+
+    // Usage limit whose reset has passed is stale.
+    const expiredLimit = base({ state: "failing", kind: "usage_limit", checked_at: stale, resets_at: pastReset });
+    expect(launcherHealthStale(expiredLimit, now)).toBe(true);
+    expect(launcherFailing(expiredLimit)).toBe(false);
+
+    // AGY quota limits stay active past 6h (estimated reset never proves recovery).
+    const agyQuota = base({ launcher: "agy", agent: "agy", state: "failing", kind: "usage_limit", checked_at: stale, resets_at: pastReset });
+    expect(launcherHealthStale(agyQuota, now)).toBe(false);
+    expect(launcherFailing(agyQuota)).toBe(true);
+
+    // Records without checked_at stay compatible with older hubs and minimal fixtures.
+    expect(launcherHealthStale({ state: "failing" }, now)).toBe(false);
+    expect(launcherFailing({ state: "failing" })).toBe(true);
+  });
 });

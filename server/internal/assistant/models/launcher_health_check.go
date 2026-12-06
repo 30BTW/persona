@@ -244,6 +244,7 @@ func (c *Component) recordTransientHealthMiss(ctx context.Context, machine, laun
 // to schedule the next wake.
 func (c *Component) HealthRound(ctx context.Context, wait bool) time.Duration {
 	cfg := c.HealthConfig(ctx)
+	c.pruneRemovedMachineHealthRecords(ctx)
 	devices := c.host.Devices(ctx)
 	b := &c.health
 	var wg sync.WaitGroup

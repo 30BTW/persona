@@ -9,12 +9,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { ApiError } from "../../lib/api";
 import type { ChannelCatalogView, ExecutionCatalog } from "../../lib/execution";
+import { LAUNCHER_HEALTH_STALE_MS } from "../../lib/machine-alerts";
+import type { Machine } from "../../lib/types";
 import { ChannelAliasNote, ChannelAliasPill, launcherWriteFailed } from "./ChannelAliasNote";
 import { ExecutionChannelsCard } from "./ExecutionChannelsCard";
 import { RuntimesCard } from "./RuntimesCard";
 
 const toast = vi.hoisted(() => vi.fn());
+const fakeStore = vi.hoisted(() => ({ loaded: false, machines: [] as Machine[] }));
 vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../ui/atoms")>()), toast }));
+vi.mock("../../lib/store", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../lib/store")>();
+  return {
+    ...real,
+    useStore: <T,>(select: (s: ReturnType<typeof real.getState>) => T) =>
+      select({ ...real.getState(), loaded: fakeStore.loaded, machines: fakeStore.machines }),
+  };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -31,6 +42,8 @@ let root: Root;
 beforeEach(async () => {
   await initI18n("en");
   toast.mockClear();
+  fakeStore.loaded = false;
+  fakeStore.machines = [];
   calls = [];
   writeStatus = 200;
   view = {
@@ -80,8 +93,8 @@ async function type(id: string, value: string) {
   await flush();
 }
 const writes = () => calls.filter((c) => c.method !== "GET");
-async function card() {
-  await act(async () => root.render(<ExecutionChannelsCard />));
+async function card(catalog?: ExecutionCatalog | null) {
+  await act(async () => root.render(<ExecutionChannelsCard catalog={catalog} />));
   await flush();
 }
 
@@ -220,6 +233,70 @@ describe("Channels", () => {
     expect(nativeSection.querySelector('[data-machine-health="m2"]')?.getAttribute("data-state")).toBe("not_logged_in");
     expect(nativeSection.querySelector('[data-machine-health="m2"]')?.textContent).toContain(t("execution.health_not_logged_in"));
     expect(nativeSection.textContent).toContain(t("execution.not_logged_in_managed_hint"));
+  });
+
+  it("filters unpaired machines, stale failures, and unexposed native residuals while keeping paired offline machines and active limits", async () => {
+    const now = Date.now();
+    const freshAt = new Date(now - 10 * 60_000).toISOString();
+    const staleAt = new Date(now - LAUNCHER_HEALTH_STALE_MS - 30 * 60_000).toISOString();
+    const futureReset = new Date(now + 12 * 3600_000).toISOString();
+
+    fakeStore.loaded = true;
+    fakeStore.machines = [
+      { id: "win-box", name: "Windows PC", online: true },
+      { id: "offline-mac", name: "Offline Mac", online: false },
+    ];
+    const catalog: ExecutionCatalog = {
+      runtimes: [],
+      channels: [],
+      machines: [
+        { machine: "win-box", name: "Windows PC", online: true, known: true, runtimes: ["codex", "agy"], channels: ["native:codex", "native:agy", "gw"] },
+        { machine: "offline-mac", name: "Offline Mac", online: false, known: true, runtimes: ["claude"], channels: ["native:claude", "gw"] },
+      ],
+    };
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/execution/channels")) return json(view);
+      if (url.includes("/execution/health")) {
+        return json({
+          records: [
+            // Unpaired/removed machine -> must be hidden everywhere.
+            { machine: "removed-runner", launcher: "claude", channel: "native:claude", channel_kind: "native", state: "failing", kind: "other", error: "old error", checked_at: freshAt },
+            { machine: "removed-runner", launcher: "gw", channel: "gw", channel_kind: "managed", state: "failing", kind: "auth", error: "401", checked_at: freshAt },
+            // Stale (>6h) failure on paired machine -> hidden, not shown red.
+            { machine: "win-box", launcher: "gw", channel: "gw", channel_kind: "managed", state: "failing", kind: "timeout", error: "timed out long ago", checked_at: staleAt },
+            // Unexposed native:claude residual (not_in_terminal) on online Windows host -> hidden.
+            { machine: "win-box", launcher: "claude", channel: "native:claude", channel_kind: "native", state: "blocked", kind: "not_in_terminal", error: "bash: claude: command not found", checked_at: freshAt },
+            // Paired offline machine keeps neutral not_logged_in even when checked_at is old.
+            { machine: "offline-mac", launcher: "claude", channel: "native:claude", channel_kind: "native", state: "not_logged_in", kind: "not_logged_in", checked_at: staleAt },
+            // Active usage limit past 6h with future resets_at stays visible.
+            { machine: "win-box", launcher: "codex", channel: "native:codex", channel_kind: "native", state: "failing", kind: "usage_limit", error: "usage limit reached", checked_at: staleAt, resets_at: futureReset },
+            // Active AGY quota past 6h stays visible.
+            { machine: "win-box", launcher: "agy", channel: "native:agy", channel_kind: "native", agent: "agy", state: "failing", kind: "usage_limit", error: "RESOURCE_EXHAUSTED", checked_at: staleAt },
+          ],
+        });
+      }
+      return json({ ok: true });
+    }));
+
+    await card(catalog);
+
+    // Managed channel gw has neither removed-runner nor stale win-box pills.
+    expect(testId("channel-health-gw")).toBeNull();
+
+    // native:claude keeps paired offline-mac (not_logged_in) and hides both removed-runner and win-box's unexposed residual.
+    const claudeSection = document.querySelector('[data-native-channel="native:claude"]')!;
+    expect(claudeSection.querySelector('[data-machine-health="offline-mac"]')?.getAttribute("data-state")).toBe("not_logged_in");
+    expect(claudeSection.querySelector('[data-machine-health="removed-runner"]')).toBeNull();
+    expect(claudeSection.querySelector('[data-machine-health="win-box"]')).toBeNull();
+    expect(claudeSection.textContent).not.toContain("command not found");
+
+    // Active usage_limit (future resets_at) and active AGY quota remain visible.
+    const codexSection = document.querySelector('[data-native-channel="native:codex"]')!;
+    expect(codexSection.querySelector('[data-machine-health="win-box"]')?.getAttribute("data-state")).toBe("failing");
+    const agySection = document.querySelector('[data-native-channel="native:agy"]')!;
+    expect(agySection.querySelector('[data-machine-health="win-box"]')?.getAttribute("data-state")).toBe("failing");
   });
 
   it("is not there on a hub without channels", async () => {

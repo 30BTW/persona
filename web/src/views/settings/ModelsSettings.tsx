@@ -75,7 +75,9 @@ export function ModelsSettings({ requested, onPage, manager, providers, purpose,
       case "connections":
         return <>
           <section id="settings-providers" className="scroll-mt-4">{providers}</section>
-          <section id="settings-execution-channels" className="scroll-mt-4"><ExecutionChannelsCard /></section>
+          <section id="settings-execution-channels" className="scroll-mt-4">
+            <ExecutionChannelsCard catalog={catalog.loading || catalog.error ? undefined : catalog.catalog} />
+          </section>
           {/* how the model picker groups these providers' models: an advanced item, folded (principle 2) */}
           <section id="settings-model-groups" className="scroll-mt-4"><ModelGroups /></section>
         </>;

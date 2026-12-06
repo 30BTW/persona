@@ -11,9 +11,9 @@ import { ApiError, errorText } from "../../lib/api";
 import {
   channelLabel, deleteExecutionChannel, detachExecutionChannelExtension, executionChannels, executionHealth, isRevisionConflict, rollbackExecutionChannels,
   refreshExecutionChannelModels, saveExecutionChannel, syncExecutionChannelExtension,
-  type ChannelCatalogView, type ChannelConfig, type ChannelEndpoint, type ChannelRevision, type ModelPolicyMode,
+  type ChannelCatalogView, type ChannelConfig, type ChannelEndpoint, type ChannelRevision, type ExecutionCatalog, type ModelPolicyMode,
 } from "../../lib/execution";
-import { launcherFailing, launcherNotLoggedIn, type LauncherHealthRecord } from "../../lib/machine-alerts";
+import { launcherFailing, launcherHealthStale, launcherNotLoggedIn, type LauncherHealthRecord } from "../../lib/machine-alerts";
 import { ago } from "../../lib/format";
 import { useStore } from "../../lib/store";
 import { Button, Dialog, Loading, Pill, SECRET_INPUT, toast } from "../../ui/atoms";
@@ -91,8 +91,9 @@ function healthPillProps(r: LauncherHealthRecord): { tone: "green" | "red" | "or
   return { tone: "red", text: t("execution.health_failing"), title: r.error };
 }
 
-export function ExecutionChannelsCard() {
+export function ExecutionChannelsCard({ catalog }: { catalog?: ExecutionCatalog | null } = {}) {
   const machines = useStore((s) => s.machines);
+  const machinesLoaded = useStore((s) => s.loaded);
   const [view, setView] = useState<ChannelCatalogView | null>(null);
   const [health, setHealth] = useState<LauncherHealthRecord[]>([]);
   const [error, setError] = useState("");
@@ -225,9 +226,27 @@ export function ExecutionChannelsCard() {
   };
 
   const machineName = (id: string) => machines.find((m) => m.id === id)?.name || id;
-  const healthByChannel = (ch: string) => health.filter((r) => (r.channel || r.launcher) === ch);
+  const filterPairedMachines = machinesLoaded || machines.length > 0;
+  const pairedMachineIds = new Set(machines.map((m) => m.id));
+  const readinessByMachine = new Map((catalog?.machines ?? []).map((m) => [m.machine, m]));
+  const visibleHealth = health.filter((r) => {
+    if (filterPairedMachines && !pairedMachineIds.has(r.machine)) return false;
+    if (launcherHealthStale(r)) return false;
+    if (r.channel_kind === "native" && r.channel && r.state !== "ok") {
+      const mr = readinessByMachine.get(r.machine);
+      if (mr && mr.online && mr.known) {
+        const nativeRuntime = r.channel.startsWith("native:") ? r.channel.slice("native:".length) : r.launcher;
+        const exposes = mr.channels
+          ? mr.channels.includes(r.channel)
+          : (mr.runtimes?.includes(nativeRuntime) ?? true);
+        if (!exposes) return false;
+      }
+    }
+    return true;
+  });
+  const healthByChannel = (ch: string) => visibleHealth.filter((r) => (r.channel || r.launcher) === ch);
   const nativeChannels = [...new Map(
-    health
+    visibleHealth
       .filter((r) => r.channel_kind === "native" && r.channel)
       .map((r) => [r.channel!, r.channel!]),
   ).keys()].sort();

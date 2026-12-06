@@ -68,13 +68,53 @@ export interface LauncherHealthRecord {
   checked_at?: string;
   fails?: number;
   resets_at?: string;
+  limit_models?: string[];
+  limit_resets?: Record<string, string>;
   blocked_reason?: string;
   source?: string;
   endpoints?: EndpointHealthRecord[];
 }
 
-/** A record that says the launcher/channel has an active fault on its computer now (strictly excludes not_logged_in). */
-export const launcherFailing = (r: Pick<LauncherHealthRecord, "state">): boolean => r.state === "failing" || r.state === "blocked";
+/** Failure validity window matching hub HealthStale (server/internal/assistant/models/launcher_health.go). */
+export const LAUNCHER_HEALTH_STALE_MS = 6 * 60 * 60 * 1000;
+const LAUNCHER_HEALTH_LIMIT_MAX_MS = 8 * 24 * 60 * 60 * 1000;
+
+type HealthExpiryFields = Pick<
+  LauncherHealthRecord,
+  "state" | "kind" | "agent" | "launcher" | "checked_at" | "resets_at" | "limit_resets"
+>;
+
+const isAgyQuotaRecord = (r: Partial<HealthExpiryFields>): boolean =>
+  r.kind === "usage_limit" && (r.agent === "agy" || r.launcher === "agy");
+
+/** True when a failing/repairing/blocked record has passed its validity window (6h HealthStale, or its usage-limit reset).
+ *  Always false for ok, not_logged_in, active AGY quota limits, future usage-limit resets, or records without checked_at. */
+export function launcherHealthStale(r: Partial<HealthExpiryFields>, now = Date.now()): boolean {
+  if (!r.state || r.state === "ok" || r.state === "not_logged_in") return false;
+  if (isAgyQuotaRecord(r)) return false;
+  const checkedMs = r.checked_at ? Date.parse(r.checked_at) : Number.NaN;
+  if (r.kind === "usage_limit" && r.resets_at) {
+    const resetMs = Date.parse(r.resets_at);
+    if (Number.isFinite(resetMs) && (!Number.isFinite(checkedMs) || resetMs - checkedMs <= LAUNCHER_HEALTH_LIMIT_MAX_MS)) {
+      return now >= resetMs;
+    }
+  }
+  if (r.kind === "usage_limit" && r.limit_resets) {
+    for (const ts of Object.values(r.limit_resets)) {
+      const resetMs = Date.parse(ts);
+      if (Number.isFinite(resetMs) && now < resetMs && (!Number.isFinite(checkedMs) || resetMs - checkedMs <= LAUNCHER_HEALTH_LIMIT_MAX_MS)) {
+        return false;
+      }
+    }
+  }
+  if (!Number.isFinite(checkedMs)) return false;
+  return now - checkedMs >= LAUNCHER_HEALTH_STALE_MS;
+}
+
+/** A record that says the launcher/channel has an active fault on its computer now (strictly excludes not_logged_in and expired faults past HealthStale). */
+export const launcherFailing = (
+  r: Pick<LauncherHealthRecord, "state"> & Partial<Omit<HealthExpiryFields, "state">>,
+): boolean => (r.state === "failing" || r.state === "blocked") && !launcherHealthStale(r);
 
 /** A record for a native sign-in channel that is simply not signed in on this computer (neutral state, never an alert). */
 export const launcherNotLoggedIn = (r: Pick<LauncherHealthRecord, "state">): boolean => r.state === "not_logged_in";
