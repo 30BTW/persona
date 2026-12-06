@@ -503,7 +503,8 @@ func startPostgresDevicesManager(t *testing.T, primary *realTunnelHub, pg *db.DB
 // startFakeResidentNode serves Persona node JSON-line RPC over a real Unix socket for persona-link to dial.
 func startFakeResidentNode(t *testing.T, uid, sessionID, sessionTitle string, transcriptLines []string) (sockPath string, gotSent func() []string) {
 	t.Helper()
-	sockPath = filepath.Join(t.TempDir(), "node-attach.sock")
+	// shortTempDir, not t.TempDir(): a long subtest name under the test runner's TMPDIR passes sun_path's limit.
+	sockPath = filepath.Join(shortTempDir(t), "node-attach.sock")
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
 		t.Fatal(err)
