@@ -25,6 +25,20 @@ metric the file never had (a new count kept per path, {"<path>": {"<new metric>"
 prompt sizes keep their own rule: the pieces' total and each role's fixed prefix never grow (docs/assistant/prompts.md).
 Lowering or removing entries is always allowed, and so is a new baseline file (a new ratchet).
 
+The domain rules' baseline is read that way too, its lines one metric, except for the record lines
+(app-exported-record) of each group of packages the change moved .go files between (git's renames since the merge
+base), held as archguard's TestDomainLayers holds them (#23961): together, a count line's count and one for each
+allowance, they may rise by the records the moves exported less those they unexported, and no more; and the records
+the merge's code counts in those packages may not pass the base's count and that carry, so a record no move exported
+fails even where the base's lines had room left. Their allowances are the base's, or ones a move carried to another
+package of the group: none is new, and none is there twice. A group's fall gives room to new lines as any fall does.
+This clone's archguard counts it all, never the change's own code: the moved packages' .go files at the base and as the
+merge leaves them go to a temporary directory, and `go test -run '^TestDomainCarry$' ./internal/archguard/ -args
+-domain-carry <dir>` runs in this clone's server/ (seconds once Go's build cache holds archguard's tests). Go runs only
+when such a record line rises or appears; without Go, when the run fails (a baseline that TestDomainLayers would fail
+as it reads, a repeated line say, fails it), or when a .go file of those packages has a tab or newline in its name,
+the check cannot run (exit 2).
+
 scripts/hooks/merge-pr.sh runs it before merging, with its trusted copy of this script and of the ratchets:
 
   python3 scripts/ci/changed_ratchets.py --base <base sha> --head <head sha> [--root <repository>]
@@ -36,6 +50,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -145,9 +160,12 @@ class Repository:
         out = self.run(["diff", "--name-only", "--no-renames", "-z", old, new, "--"])
         return [name for name in out.decode("utf-8", "surrogateescape").split("\0") if name]
 
-    def renames(self, old, new):
-        """{new path: old path} for the files git's rename detection sees as moved between two commits."""
-        out = self.run(["diff", "--name-status", "-M", "-z", old, new, "--"])
+    def renames(self, old, new, under=None):
+        """{new path: old path} for the files git's rename detection sees as moved between two commits; with under (a
+        directory), only the paths there, with no limit on how many files git pairs (-l0), as TestDomainLayers reads
+        them."""
+        out = self.run(["diff", "--name-status", "-M", "-z", old, new, "--"] if under is None else
+                       ["diff", "--name-status", "-M", "-l0", "-z", old, new, "--", under])
         fields = out.decode("utf-8", "surrogateescape").split("\0")
         moved, at = {}, 0
         while at < len(fields) and fields[at]:
@@ -180,6 +198,19 @@ class Repository:
         for path in wanted:
             self.cache.setdefault((rev, path), None)
         return {path: self.cache[(rev, path)] for path in paths if self.cache[(rev, path)] is not None}
+
+    def files_in(self, rev, dirs):
+        """The paths of the files directly in each of dirs (directories from the repository's root) at rev."""
+        found = []
+        for start in range(0, len(dirs), LS_TREE_CHUNK):
+            chunk = [d + "/" for d in dirs[start:start + LS_TREE_CHUNK]]
+            out = self.run(["ls-tree", "-z", "--full-tree", rev, "--"] + chunk)
+            for record in out.decode("utf-8", "surrogateescape").split("\0"):
+                if record:
+                    meta, path = record.split("\t", 1)
+                    if meta.split(" ")[1] == "blob":
+                        found.append(path)
+        return found
 
     def _cat(self, oids):
         """{oid: bytes} through one git cat-file --batch."""
@@ -446,9 +477,10 @@ def renamed_key(key, moved):
     return None
 
 
-def raised_entries(rel, before, after, moved):
+def raised_entries(rel, before, after, moved, given=None):
     """Lines for what after has above before: a higher number, or a new entry, line or list item. A path entry a
-    rename carries keeps its number; new path entries take only what other path entries of their metric gave up."""
+    rename carries keeps its number; new path entries take only what other path entries of their metric gave up, and
+    what given ({metric: number}) says entries checked elsewhere gave up."""
     old, new = leaves(before), leaves(after)
     was = {}
     for keys in new:
@@ -458,7 +490,7 @@ def raised_entries(rel, before, after, moved):
             if renamed is not None and keys[:at] + (renamed,) + keys[at + 1:] in old:
                 was[keys] = keys[:at] + (renamed,) + keys[at + 1:]
     now = {prior: keys for keys, prior in was.items()}  # an old entry -> the key that carries it on
-    room = {}  # metric (the key path without the path key) -> what path entries of that metric gave up
+    room = dict(given or {})  # metric (the key path without the path key) -> what path entries of that metric gave up
     for keys, number in old.items():
         at = entry_at(keys)
         if at is not None and number is not None:
@@ -500,6 +532,242 @@ def prompt_size_raises(before, after):
     return found
 
 
+# The domain rules carry the records a move exports (#23908): TestDomainLayers lets the record lines of the packages a
+# change moved .go files between rise together by the records the moves exported, less those they unexported
+# (domainrules.Base.Carries). The merge is held to the same rise, counted by this clone's archguard (TestDomainCarry)
+# on the files the merge leaves, never by the change's own code (#23961).
+DOMAIN_RECORDS = "app-exported-record"
+DOMAIN_CARRY = ["go", "test", "-count=1", "-run", "^TestDomainCarry$", "./internal/archguard/", "-args",
+                "-domain-carry"]
+GO_TIMEOUT = 900  # seconds for TestDomainCarry, a cold build of archguard's tests included
+SKIPPED_DIRS = ("testdata", "vendor")
+NAMES_HINT = ("python3 scripts/test/name_freezes.py moves prints what the moves carried, and TestDomainLayers with "
+              "CI_BASE_SHA names the new records")
+
+
+def rules_go(path):
+    """Whether path is a .go file under server/ that the domain rules read (domainrules' Load and Moves): none in a
+    testdata, vendor or hidden directory and no hidden file."""
+    parts = path.split("/")
+    if parts[0] != "server" or len(parts) < 2 or not path.endswith(".go"):
+        return False
+    return not any(p in SKIPPED_DIRS or p[:1] in "._" for p in parts[1:-1]) and parts[-1][:1] not in "._"
+
+
+def odd_name(path):
+    """Whether path holds a tab or newline, which TestDomainCarry's renames cannot hold."""
+    return "\t" in path or "\n" in path
+
+
+def go_dir(path):
+    """The package directory under server/ of a file there: server/internal/x/a.go -> internal/x."""
+    return path[len("server/"):].rpartition("/")[0]
+
+
+def domain_moves(change):
+    """[(old, new)]: the .go files under server/ the change itself moved (git's renames since the merge base), as
+    TestDomainLayers reads them."""
+    return sorted((old, new) for new, old in change.repo.renames(change.ancestor, change.head, under="server").items()
+                  if rules_go(old) and rules_go(new) and not odd_name(old) and not odd_name(new))
+
+
+def record_package(key):
+    """The package of a domain baseline key of the record count, "<package> app-exported-record" or an allowance's
+    "<package> app-exported-record <Type>"; None for any other key."""
+    fields = key.split(" ")
+    return fields[0] if len(fields) >= 2 and fields[1] == DOMAIN_RECORDS else None
+
+
+class Carry:
+    """One line of TestDomainCarry's carry.txt, a JSON object (domainrules.GroupCarry): a group of packages the moves
+    connect, how far its record lines may rise together, the records the moves exported, those of them the base's
+    allowances allow already and those they unexported; and the records the group counts in the merge's code, the most
+    it may count there, and the records new since the base that no move exported."""
+
+    LISTS = ("packages", "exported", "paid", "unexported", "new")
+    NUMBERS = ("rise", "count", "held")
+
+    def __init__(self, line):
+        try:
+            fields = json.loads(line)
+        except ValueError:
+            fields = None
+        if (not isinstance(fields, dict) or sorted(fields) != sorted(self.LISTS + self.NUMBERS)
+                or not fields["packages"]
+                or not all(isinstance(fields[key], list) and all(isinstance(item, str) for item in fields[key])
+                           for key in self.LISTS)
+                or not all(type(fields[key]) is int and fields[key] >= 0 for key in self.NUMBERS)):
+            raise CheckError("changed ratchets: TestDomainCarry wrote a line that does not read as a carry: " + line)
+        self.rise, self.count, self.held = (fields[key] for key in self.NUMBERS)
+        self.packages, self.exported, self.paid, self.unexported, self.new = (fields[key] for key in self.LISTS)
+
+    def carried(self):
+        """What the moves carried, worded as TestDomainLayers words it (carry.carried)."""
+        if not self.paid and not self.unexported:
+            return "{0} records the moves exported".format(self.rise)
+        text = "{0} the moves carried, {1} records they exported".format(self.rise, len(self.exported))
+        if self.paid:
+            text += ", {0} of them allowed already".format(len(self.paid))
+        if self.unexported:
+            text += ", less {0} they unexported".format(len(self.unexported))
+        return text
+
+
+def read_carries(text, dirs):
+    """The groups carry.txt holds (Carry), each of packages in dirs, the package directories the change moved files
+    between, and no package in two: a package the rules did not get from those moves would join the group's total
+    without its code being counted, so any other answer is an error."""
+    groups, seen = [], set()
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        group = Carry(line)
+        strays = [package for package in group.packages if package not in dirs or package in seen]
+        if strays:
+            raise CheckError("changed ratchets: TestDomainCarry reported {0}, no package the change moved .go files "
+                             "between or one in two groups: {1}".format(", ".join(strays), line))
+        seen.update(group.packages)
+        groups.append(group)
+    return groups
+
+
+def allowance_types(counts, keys):
+    """{type: how many of keys (domain baseline keys) are allowances for it in counts}."""
+    types = {}
+    for key in keys:
+        fields = key.split(" ")
+        if len(fields) == 3 and key in counts:
+            types[fields[2]] = types.get(fields[2], 0) + 1
+    return types
+
+
+def write_carry_trees(change, work, dirs, moves, merged_baseline):
+    """Write what TestDomainCarry reads to work: base/ and merged/, the .go files directly in dirs (package directories
+    under server/) at the base and as the merge leaves them, under their paths in server/, each with its domain
+    baseline (the merge's is merged_baseline); and renames, the moves. A file the change moved and the base changed
+    since is merged at its new path, as git's merge follows the rename; any other file the two sides change in
+    conflicting ways stops the check, and so does a file there whose name holds a tab or newline: the moves that name
+    it cannot be written, and left out, its records would not be counted."""
+    listed = change.repo.files_in(change.base, sorted("server/" + d if d else "server" for d in dirs))
+    base_files = [path for path in listed if rules_go(path) and go_dir(path) in dirs]
+    touched = sorted(path for path in change.touched if rules_go(path) and go_dir(path) in dirs)
+    odd = sorted(path for path in set(base_files) | set(touched) if odd_name(path))
+    if odd:
+        raise CheckError("changed ratchets: a tab or newline in the name of {0}: the records the moves carried cannot "
+                         "be counted on the merge, so rename it".format(", ".join(repr(path) for path in odd)))
+    merged = change.as_merged(touched)
+    for old, new in moves:
+        if merged.get(old) is CONFLICT and new in merged:
+            ancestor = change.repo.blobs(change.ancestor, [old]).get(old)
+            ours = change.repo.blobs(change.base, [old]).get(old)
+            merged[old], merged[new] = None, change.repo.merged(new, ancestor, ours, merged[new])
+    conflicts = sorted(path for path, text in merged.items() if text is CONFLICT)
+    if conflicts:
+        raise CheckError("changed ratchets: {0} conflicts with the base, so the records the moves carried cannot be "
+                         "counted on the merge; merge the base into the change first".format(", ".join(conflicts)))
+    sides = {"base": change.repo.blobs(change.base, base_files)}
+    sides["merged"] = dict(sides["base"])
+    for path in touched:
+        if merged[path] is None:
+            sides["merged"].pop(path, None)
+        else:
+            sides["merged"][path] = merged[path]
+    sides["base"][DOMAIN_LAYERS] = change.repo.blobs(change.base, [DOMAIN_LAYERS])[DOMAIN_LAYERS]
+    sides["merged"][DOMAIN_LAYERS] = merged_baseline
+    for side, files in sides.items():
+        os.makedirs(os.path.join(work, side), exist_ok=True)
+        for path, data in files.items():
+            target = os.path.join(work, side, *path[len("server/"):].split("/"))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as out:
+                out.write(data)
+    with open(os.path.join(work, "renames"), "w", encoding="utf-8", errors="surrogateescape") as out:
+        out.write("".join("{0}\t{1}\n".format(old[len("server/"):], new[len("server/"):]) for old, new in moves))
+
+
+def run_domain_carry(server, work):
+    """carry.txt's text: the trusted archguard's TestDomainCarry, run in server (this clone's server/ directory) over
+    what work holds (write_carry_trees). Go missing, or a run that fails or writes nothing, is a CheckError: the merge
+    is never let through without it. Tests replace this function."""
+    if shutil.which("go") is None:
+        raise CheckError("changed ratchets: go is not on PATH, so the records the moves carried in the domain counts "
+                         "cannot be counted; run merge-pr.sh where Go is installed")
+    try:
+        result = subprocess.run(DOMAIN_CARRY + [work], cwd=server, capture_output=True, text=True, timeout=GO_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise CheckError("changed ratchets: TestDomainCarry ran over {0} s".format(GO_TIMEOUT))
+    except OSError as error:
+        raise CheckError("changed ratchets: could not run TestDomainCarry: {0}".format(error))
+    if result.returncode:
+        raise CheckError("changed ratchets: TestDomainCarry failed in {0}:\n{1}".format(
+            server, (result.stdout + result.stderr).strip()[-2000:]))
+    try:
+        with open(os.path.join(work, "carry.txt"), encoding="utf-8") as text:
+            return text.read()
+    except OSError:
+        raise CheckError("changed ratchets: TestDomainCarry in {0} wrote no carry.txt".format(server))
+
+
+def domain_raises(change, before, after, moved, merged_baseline):
+    """(failure lines, notes) for the domain baseline, the base's counts against the merge's (merged_baseline its
+    text): raised_entries, but the record lines of each group of packages the change moved .go files between are held
+    together, as TestDomainLayers holds them, by this clone's archguard on the merge (TestDomainCarry): their total, a
+    count line's count and one for each allowance, may rise by what the moves carried and no more, and the records the
+    merge's code counts in them may not pass what the base's code counted and the moves carried, so a record no move
+    exported fails even where the base's lines had room left; and the group takes no allowance for a type more often
+    than the base's lines give it one (Base.allowsType). A group's fall gives room to new lines elsewhere, as any fall
+    does; what the moves carried does not. Go runs only when the change moved files between packages and the merge
+    raises or adds a record line of theirs: lines that only fall are held as any others."""
+    moves = domain_moves(change)
+    dirs = {go_dir(path) for old, new in moves if go_dir(old) != go_dir(new) for path in (old, new)}
+    if not any(record_package(key) in dirs and after[key] > before.get(key, 0) for key in after):
+        return raised_entries(DOMAIN_LAYERS, before, after, moved), []
+    with tempfile.TemporaryDirectory(prefix="changed-ratchets-carry-") as work:
+        write_carry_trees(change, work, dirs, moves, merged_baseline)
+        groups = read_carries(run_domain_carry(os.path.join(change.repo.root, "server"), work), dirs)
+    before, after = dict(before), dict(after)
+    found, notes, given = [], [], 0
+    for group in groups:
+        keys = sorted(key for key in set(before) | set(after) if record_package(key) in group.packages)
+        counts = [key for key in keys if len(key.split(" ")) == 2]  # a count's key holds its allowances too
+        was, now = (sum(side.get(key, 0) for key in counts) for side in (before, after))
+        failed = len(found)
+        if now > was + group.rise:
+            found.append("{0}: {1} {2}: {3} -> {4} together ({5}), above the base's {3} and the {6}: a record no move "
+                         "exported is new, so fix it instead of recording it ({7})".format(
+                             DOMAIN_LAYERS, ", ".join(group.packages), DOMAIN_RECORDS, was, now, ", ".join(
+                                 "{0} {1} -> {2}".format(record_package(key), before.get(key, 0), after.get(key, 0))
+                                 for key in counts if before.get(key, 0) != after.get(key, 0)), group.carried(),
+                             NAMES_HINT))
+        if group.count > group.held:
+            found.append("{0}: {1} {2}: the merge's code counts {3} records together, more than the {4} "
+                         "TestDomainLayers holds it to, the base's code's and the {5}{6}: a record no move exported is "
+                         "new, so fix the code that adds it ({7})".format(
+                             DOMAIN_LAYERS, ", ".join(group.packages), DOMAIN_RECORDS, group.count, group.held,
+                             group.carried(), "; new since the base, and no move exported them: " + ", ".join(group.new)
+                             if group.new else "", NAMES_HINT))
+        # An allowance is an open PR's from the day the baseline landed (Base.allowsType): a move carries one to another
+        # package of the group, and the group gets no new one, nor one twice.
+        had, has = allowance_types(before, keys), allowance_types(after, keys)
+        for key in keys:
+            kind = key.split(" ")[2:]
+            if kind and key in after and key not in before and has[kind[0]] > had.get(kind[0], 0):
+                found.append("{0}: adds the allowance {1}: the base's baseline has {2} for {3} in {4} and the merge "
+                             "{5}; allowances were the open PRs' the day the baseline landed and none is added since, "
+                             "a move only carries one between the packages it moved files between".format(
+                                 DOMAIN_LAYERS, key, had.get(kind[0], 0), kind[0], ", ".join(group.packages),
+                                 has[kind[0]]))
+        if len(found) == failed and now > was:
+            notes.append("{0}: {1} {2}: {3} -> {4} together, within the base's {3} and the {5} "
+                         "(TestDomainCarry)".format(DOMAIN_LAYERS, ", ".join(group.packages), DOMAIN_RECORDS, was, now,
+                                                    group.carried()))
+        given += max(was - now, 0)
+        for key in keys:
+            before.pop(key, None)
+            after.pop(key, None)
+    return raised_entries(DOMAIN_LAYERS, before, after, moved, given={(): given}) + found, notes
+
+
 def baseline_raises(change):
     """(failure lines, notes) for the count baselines the change edits, the base's against the merge's."""
     paths = sorted(path for path in change.touched if is_baseline(path))
@@ -507,7 +775,7 @@ def baseline_raises(change):
         return [], []
     base_texts = change.repo.blobs(change.base, paths)
     merged = change.as_merged(paths)
-    moved = None
+    moved, raised = None, False
     failures, notes = [], []
     for path in paths:
         if path not in base_texts or merged[path] is None:
@@ -530,8 +798,14 @@ def baseline_raises(change):
             continue
         if moved is None:
             moved = change.repo.renames(change.base, change.head)
+        if path == DOMAIN_LAYERS:
+            found, carried = domain_raises(change, before, after, moved, merged[path])
+            failures.extend(found)
+            notes.extend(carried)
+            raised = raised or bool(found)  # each follows a line the merge raises or adds, the code count too
+            continue
         failures.extend(raised_entries(path, before, after, moved))
-    if any(": adds " in line or " -> " in line for line in failures):
+    if raised or any(": adds " in line or " -> " in line for line in failures):
         failures.insert(0, "changed ratchets: the merge raises a baseline; baselines only go down, so fix the new "
                            "findings instead of recording them (docs/operations/testing.md, \"Count ratchets\"):")
     return failures, notes

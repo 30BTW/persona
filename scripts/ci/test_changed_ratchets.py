@@ -5,11 +5,14 @@ commits on main after the branch. It then checks change merged onto main.
 """
 import contextlib
 import io
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import changed_ratchets  # noqa: E402
@@ -488,6 +491,386 @@ class BaselineRaiseTests(RepositoryCase):
         self.assertEqual(changed_ratchets.renamed_key("android/feature/x/src/B.kt::Screen", moved),
                          "android/app/src/B.kt::Screen")
         self.assertIsNone(changed_ratchets.renamed_key("Persona/Perf/AB.swift", moved))
+
+
+DOMAIN = changed_ratchets.DOMAIN_LAYERS
+GROUP = "internal/root internal/root/part"
+TREE_BASELINE = "internal/archguard/testdata/domain_layers/baseline.txt"  # where each tree TestDomainCarry reads has it
+
+
+def carry(rise, exported="", paid="", unexported="", count=0, held=0, new="", packages=GROUP):
+    """A line of TestDomainCarry's carry.txt: a JSON object, its lists given space-separated here."""
+    return json.dumps({"packages": packages.split(), "rise": rise, "exported": exported.split(), "paid": paid.split(),
+                       "unexported": unexported.split(), "count": count, "held": held, "new": new.split()}) + "\n"
+
+
+def domain(**lines):
+    """The domain baseline with these record counts ({"internal/root": 5}), the root's allowance and named primitives."""
+    counts = dict({"internal/existing": 2, "internal/other": 3, "internal/root": 5}, **lines)
+    text = "# shrink-only\n"
+    for key in sorted(counts):
+        if counts[key]:
+            text += "{0} app-exported-record {1}\n".format(key, counts[key])
+        if key == "internal/root":
+            text += "internal/root app-exported-record Allowed #1\ninternal/root app-named-primitive 2\n"
+    return text
+
+
+class DomainCarryTests(RepositoryCase):
+    """The records a move exports are carried at merge time too (#23961): the record lines of the packages the change
+    moved files between may rise together by what this clone's archguard says the moves carried (TestDomainCarry,
+    stubbed here), and no more; every other line is held as before."""
+
+    def setUp(self):
+        super().setUp()
+        self.git("checkout", "-q", "main")
+        self.write("server/internal/root/a.go", "package root\n\ntype a struct{ Name string }\n")
+        self.write("server/internal/root/b.go", "package root\n\n// B is a record.\ntype B struct{ Name string }\n\n"
+                   "func one() int {\n\treturn 1\n}\n")
+        self.write("server/internal/existing/e.go", "package existing\n")
+        self.write(DOMAIN, domain())
+        self.commit("the domain baseline")
+        self.git("checkout", "-q", "change")
+        self.git("merge", "-q", "main")
+        self.carry, self.calls, self.trees = None, [], {}
+        runner = mock.patch.object(changed_ratchets, "run_domain_carry", self.run_carry)
+        runner.start()
+        self.addCleanup(runner.stop)
+
+    def run_carry(self, server, work):
+        """The stub: what TestDomainCarry would write, after reading what the check wrote for it."""
+        if self.carry is None:
+            raise AssertionError("TestDomainCarry ran")
+        self.calls.append(server)
+        for side in ("base", "merged"):
+            self.trees[side] = {str(path.relative_to(Path(work, side))): path.read_text()
+                                for path in Path(work, side).rglob("*") if path.is_file()}
+        self.trees["renames"] = Path(work, "renames").read_text()
+        if isinstance(self.carry, Exception):
+            raise self.carry
+        return self.carry
+
+    def move(self, to="server/internal/root/part/a.go"):
+        (self.repo / to).parent.mkdir(parents=True, exist_ok=True)
+        self.git("mv", "server/internal/root/a.go", to)
+
+    def check(self):
+        failures, notes, _ = changed_ratchets.check(self.repo, "main", "change")
+        return failures, notes
+
+    def test_the_records_a_move_carried_merge(self):
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 3}))
+        self.commit("the move, its lines carried")
+        self.carry = carry(2, "A B", count=3, held=3)
+        failures, notes = self.check()
+        self.assertEqual(failures, [])
+        self.assertEqual(notes, [DOMAIN + ": internal/root, internal/root/part app-exported-record: 6 -> 8 together, "
+                                 "within the base's 6 and the 2 records the moves exported (TestDomainCarry)"])
+        self.assertEqual(self.calls, [str(self.repo / "server")])  # this clone's archguard, not the change's
+        self.assertEqual(sorted(self.trees["base"]), [TREE_BASELINE, "internal/root/a.go", "internal/root/b.go"])
+        self.assertEqual(sorted(self.trees["merged"]), [TREE_BASELINE, "internal/root/b.go", "internal/root/part/a.go"])
+        self.assertEqual(self.trees["renames"], "internal/root/a.go\tinternal/root/part/a.go\n")
+        self.assertEqual((self.trees["base"][TREE_BASELINE], self.trees["merged"][TREE_BASELINE]),
+                         (domain(), domain(**{"internal/root": 4, "internal/root/part": 3})))
+
+    def test_one_record_beyond_the_carry_fails_naming_the_group_and_numbers(self):
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 4}))
+        self.commit("one more record than the move exported")
+        self.carry = carry(2, "A B C", "C", "D", count=4, held=4)
+        failures, notes = self.check()
+        self.assertEqual(notes, [])
+        self.assertIn("the merge raises a baseline", failures[0])
+        self.assertEqual(failures[1:], [
+            DOMAIN + ": internal/root, internal/root/part app-exported-record: 6 -> 9 together (internal/root 6 -> 5, "
+            "internal/root/part 0 -> 4), above the base's 6 and the 2 the moves carried, 3 records they exported, 1 of "
+            "them allowed already, less 1 they unexported: a record no move exported is new, so fix it instead of "
+            "recording it (python3 scripts/test/name_freezes.py moves prints what the moves carried, and "
+            "TestDomainLayers with CI_BASE_SHA names the new records)"])
+
+    def test_a_record_no_move_exported_fails_even_where_the_bases_lines_had_room(self):
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 3}))
+        self.commit("the lines within the carry, one record more in the code")
+        self.carry = carry(3, "A B C", count=5, held=4, new="Probe")
+        failures, notes = self.check()
+        self.assertIn("the merge raises a baseline", failures.pop(0))
+        self.assertEqual((failures, notes), ([
+            DOMAIN + ": internal/root, internal/root/part app-exported-record: the merge's code counts 5 records "
+            "together, more than the 4 TestDomainLayers holds it to, the base's code's and the 3 records the moves "
+            "exported; new since the base, and no move exported them: Probe: a record no move exported is new, so fix "
+            "the code that adds it (python3 scripts/test/name_freezes.py moves prints what the moves carried, and "
+            "TestDomainLayers with CI_BASE_SHA names the new records)"], []))
+
+    def test_two_groups_each_take_their_own_carry(self):
+        self.move()
+        (self.repo / "server/internal/existing/sub").mkdir(parents=True)
+        self.git("mv", "server/internal/existing/e.go", "server/internal/existing/sub/e.go")
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 4, "internal/existing": 1}))
+        self.commit("two moves: the root's group one past its carry, the other group one down")
+        self.carry = carry(2, "A B", count=4, held=4) + carry(0, packages="internal/existing internal/existing/sub")
+        failures, notes = self.check()
+        self.assertEqual((failures[1:], notes), ([
+            DOMAIN + ": internal/root, internal/root/part app-exported-record: 6 -> 9 together (internal/root 6 -> 5, "
+            "internal/root/part 0 -> 4), above the base's 6 and the 2 records the moves exported: a record no move "
+            "exported is new, so fix it instead of recording it (" + changed_ratchets.NAMES_HINT + ")"], []))
+        self.assertEqual(self.trees["renames"], "internal/existing/e.go\tinternal/existing/sub/e.go\n"
+                         "internal/root/a.go\tinternal/root/part/a.go\n")
+
+    def test_a_package_outside_the_group_still_may_not_rise(self):
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 1, "internal/other": 4}))
+        self.commit("the group within its carry, another package up")
+        self.carry = carry(5, "A B C D E")
+        failures, _ = self.check()
+        self.assertEqual(failures[1:], [DOMAIN + ": internal/other app-exported-record: 3 -> 4"])
+
+    def test_a_component_that_exists_rises_within_the_carry(self):
+        self.move("server/internal/existing/a.go")
+        self.write(DOMAIN, domain(**{"internal/existing": 4}))
+        self.commit("the move into a component that exists")
+        self.carry = carry(2, "A B", packages="internal/existing internal/root")
+        self.assertEqual(self.check()[0], [])
+        self.carry = carry(1, "A", packages="internal/existing internal/root")
+        failures, _ = self.check()
+        self.assertIn("internal/existing, internal/root app-exported-record: 8 -> 10 together (internal/existing 2 -> "
+                      "4), above the base's 8 and the 1 records the moves exported:", failures[1])
+
+    def test_without_moves_or_record_lines_of_moved_packages_no_go_runs(self):
+        self.write(DOMAIN, domain(**{"internal/root": 4}))
+        self.commit("lowered, nothing moved")
+        self.assertEqual(self.check(), ([], []))
+        self.write(DOMAIN, domain())
+        self.write("server/internal/root/c.go", "package root\n")
+        self.git("mv", "server/internal/root/b.go", "server/internal/root/b2.go")
+        self.commit("a rename within a package")
+        self.assertEqual(self.check(), ([], []))
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/other": 2}).replace("app-named-primitive 2", "app-named-primitive 1"))
+        self.commit("moved; only other lines lowered")
+        self.assertEqual(self.check(), ([], []))
+        self.write(DOMAIN, domain(**{"internal/root": 4}).replace("internal/root app-exported-record Allowed #1\n", ""))
+        self.commit("moved; the moved packages' record lines only lowered")
+        self.assertEqual(self.check(), ([], []))
+        self.assertEqual(self.calls, [])
+
+    def test_a_file_main_moved_since_the_branch_is_not_the_changes_move(self):
+        def main_moves():
+            (self.repo / "server/internal/other").mkdir(parents=True, exist_ok=True)
+            self.git("mv", "server/internal/root/b.go", "server/internal/other/b.go")
+        self.on_main(main_moves)
+        self.write(DOMAIN, domain(**{"internal/other": 4}))
+        self.commit("no move of its own; another package's line raised")
+        failures, _ = self.check()  # the stub fails the test if TestDomainCarry runs
+        self.assertEqual(failures[1:], [DOMAIN + ": internal/other app-exported-record: 3 -> 4"])
+
+    def test_only_go_files_the_rules_read_move_packages(self):
+        for old, new in (("server/internal/root/notes.txt", "server/internal/other/notes.txt"),
+                         ("server/internal/root/_x.go", "server/internal/other/_x.go")):
+            self.on_main(lambda: self.write(old, "package x\n// notes\n"))
+            self.git("merge", "-q", "main")
+            (self.repo / new).parent.mkdir(parents=True, exist_ok=True)
+            self.git("mv", old, new)
+            self.write(DOMAIN, domain(**{"internal/other": 4}))
+            self.commit("moved; another package's line raised")
+            failures, _ = self.check()  # the stub fails the test if TestDomainCarry runs
+            self.assertEqual(failures[1:], [DOMAIN + ": internal/other app-exported-record: 3 -> 4"])
+
+    def test_named_primitives_move_by_room_and_take_no_carry(self):
+        self.move()
+        part = domain(**{"internal/root": 4, "internal/root/part": 3}) + "internal/root/part app-named-primitive 1\n"
+        self.write(DOMAIN, part)
+        self.commit("a named primitive moved too, the root's line kept")
+        self.carry = carry(5, "A B C D E")
+        failures, _ = self.check()
+        self.assertEqual(failures[1:], [DOMAIN + ": adds internal/root/part app-named-primitive = 1"])
+        self.write(DOMAIN, part.replace("internal/root app-named-primitive 2", "internal/root app-named-primitive 1"))
+        self.commit("the root's line lowered as it moved")
+        self.assertEqual(self.check()[0], [])
+
+    def test_a_groups_fall_gives_room_and_its_carry_does_not(self):
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/root": 2, "internal/root/part": 1, "internal/new": 2}))
+        self.commit("the group falls by 2 as a line of it appears; a new package takes them")
+        self.carry = carry(2, "A B")
+        self.assertEqual(self.check()[0], [])
+        self.assertEqual(len(self.calls), 1)
+        self.write(DOMAIN, domain(**{"internal/new": 1}))
+        self.commit("the group's carry unused; a new package takes one")
+        failures, _ = self.check()
+        self.assertEqual(failures[1:], [DOMAIN + ": adds internal/new app-exported-record = 1"])
+
+    def test_a_file_the_base_changed_after_the_move_is_merged_at_its_new_path(self):
+        self.on_main(lambda: self.write("server/internal/root/a.go", "package root\n\ntype a struct{ Name string }\n\n"
+                                        "// Main is main's.\ntype Main struct{ Name string }\n"))
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 3}))
+        self.commit("the move, onto main's old a.go")
+        self.carry = carry(2, "A B")
+        self.assertEqual(self.check()[0], [])
+        self.assertIn("type Main struct", self.trees["base"]["internal/root/a.go"])
+        self.assertIn("type Main struct", self.trees["merged"]["internal/root/part/a.go"])
+        self.assertNotIn("internal/root/a.go", self.trees["merged"])
+
+    def test_a_conflict_in_a_moved_package_stops_the_check(self):
+        self.on_main(lambda: self.write("server/internal/root/b.go", self.read("server/internal/root/b.go").replace(
+            "return 1", "return 2")))
+        self.move()
+        self.write("server/internal/root/b.go", self.read("server/internal/root/b.go").replace("return 1", "return 3"))
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 3}))
+        self.commit("the move, and b.go changed as main did")
+        self.carry = carry(2, "A B")
+        with self.assertRaises(changed_ratchets.CheckError) as raised:
+            self.check()
+        self.assertIn("server/internal/root/b.go conflicts with the base", str(raised.exception))
+
+    def test_a_new_allowance_in_a_moved_group_fails_even_within_the_carry(self):
+        self.move()
+        allowed = "internal/root app-exported-record Allowed #1\n"
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 3}).replace(allowed, "") +
+                   allowed.replace("internal/root ", "internal/root/part "))
+        self.commit("the move carries the root's allowance to the component")
+        self.carry = carry(2, "A B")
+        self.assertEqual(self.check()[0], [])
+        for line, had, has in (("internal/root/part app-exported-record Sneaky #99999\n", "0 for Sneaky", "1"),
+                               (allowed.replace("internal/root ", "internal/root/part "), "1 for Allowed", "2")):
+            self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 2}) + line)
+            self.commit("a new allowance, the group's total within the carry")
+            failures, _ = self.check()
+            self.assertEqual(failures[1:], [
+                DOMAIN + ": adds the allowance " + " ".join(line.split()[:3]) + ": the base's baseline has " + had +
+                " in internal/root, internal/root/part and the merge " + has + "; allowances were the open PRs' the day "
+                "the baseline landed and none is added since, a move only carries one between the packages it moved "
+                "files between"])
+
+    def test_a_whole_package_moved_its_lines_gone(self):
+        (self.repo / "server/internal/part").mkdir(parents=True)
+        for name in ("a.go", "b.go"):
+            self.git("mv", "server/internal/root/" + name, "server/internal/part/" + name)
+        for count, fails in ((6, False), (7, True)):
+            self.write(DOMAIN, domain(**{"internal/root": 0, "internal/part": count}).replace(
+                "internal/root app-exported-record Allowed", "internal/part app-exported-record Allowed"))
+            self.commit("the root moved whole, its lines with it")
+            self.carry = carry(1, "A", packages="internal/part internal/root")
+            failures, _ = self.check()
+            self.assertEqual(bool(failures), fails)
+        self.assertIn("internal/part, internal/root app-exported-record: 6 -> 8 together (internal/part 0 -> 8, "
+                      "internal/root 6 -> 0), above the base's 6 and the 1 records the moves exported", failures[1])
+
+    def test_a_group_go_did_not_report_is_still_held_flat(self):
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 3}))
+        self.commit("the move, its lines carried")
+        self.carry = ""
+        failures, _ = self.check()
+        self.assertEqual(failures[1:], [DOMAIN + ": adds internal/root/part app-exported-record = 3"])
+
+    def test_go_answers_only_for_the_packages_the_change_moved_files_between(self):
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 3, "internal/other": 4}))
+        self.commit("the move, and another package's line raised")
+        for answer in (carry(9, packages=GROUP + " internal/other"),
+                       carry(1, packages="internal/root") + carry(1, packages="internal/root internal/root/part")):
+            self.carry = answer
+            with self.assertRaises(changed_ratchets.CheckError) as raised:
+                self.check()
+            self.assertIn("no package the change moved .go files between or one in two groups", str(raised.exception))
+
+    def test_a_directory_named_with_a_space_names_one_package(self):
+        self.move("server/internal/root/qq internal/other/a.go")
+        self.write(DOMAIN, domain(**{"internal/root": 6, "internal/other": 4}))
+        self.commit("a move into a directory whose name holds another package's; the root's line and that one raised")
+        self.carry = json.dumps(dict(json.loads(carry(9, "A B C D E F G H I")),  # as TestDomainCarry writes it
+                                     packages=["internal/root", "internal/root/qq internal/other"])) + "\n"
+        failures, _ = self.check()
+        self.assertEqual(self.trees["renames"], "internal/root/a.go\tinternal/root/qq internal/other/a.go\n")
+        self.assertEqual(failures[1:], [DOMAIN + ": internal/other app-exported-record: 3 -> 4"])
+
+    def test_a_tab_or_newline_in_a_moved_packages_file_name_stops_the_check(self):
+        self.carry = carry(9, "A B C D E F G H I", count=9, held=9)
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 4}))
+        self.commit("the move, its lines carried and one more")
+        for path in ("server/internal/root/part/probe\ttab.go", "server/internal/root/probe\nline.go"):
+            self.write(path, "package part\n\n// Probe is new.\ntype Probe struct{ Name string }\n")
+            self.commit("a new record in a file named with a tab or newline")
+            with self.assertRaises(changed_ratchets.CheckError) as raised:
+                self.check()
+            self.assertIn("a tab or newline in the name of " + repr(path), str(raised.exception))
+            self.git("rm", "-q", path)
+            self.commit("gone again")
+            self.assertEqual(self.check()[0], [])
+        self.on_main(lambda: self.write("server/internal/root/part\tb.go", "package root\n"))
+        self.git("merge", "-q", "main")
+        with self.assertRaises(changed_ratchets.CheckError) as raised:
+            self.check()
+        self.assertIn("a tab or newline in the name of 'server/internal/root/part\\tb.go'", str(raised.exception))
+        self.assertEqual(len(self.calls), 2)  # only the checks with no such name ran Go
+
+    def test_a_failed_go_run_is_an_error_never_a_pass(self):
+        self.move()
+        self.write(DOMAIN, domain(**{"internal/root": 4, "internal/root/part": 3}))
+        self.commit("the move, its lines carried")
+        self.carry = changed_ratchets.CheckError("changed ratchets: TestDomainCarry failed")
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = changed_ratchets.main(["--root", str(self.repo), "--base", "main", "--head", "change"])
+        self.assertEqual((code, err.getvalue()), (2, "changed ratchets: TestDomainCarry failed\n"))
+        good = json.loads(carry(2, "A B"))
+        for wrong in ("2\t" + GROUP + "\tA B\t\t\t0\t0\t", json.dumps(dict(good, rise="2")),
+                      json.dumps(dict(good, held=True)), json.dumps(dict(good, rise=-1)), json.dumps(dict(good, new=None)),
+                      json.dumps(dict(good, packages=[])), json.dumps(dict(good, exported=[1])),
+                      json.dumps({key: good[key] for key in good if key != "count"}), json.dumps(dict(good, extra=1)),
+                      json.dumps([good])):
+            self.carry = wrong + "\n"
+            with self.assertRaises(changed_ratchets.CheckError) as raised:
+                self.check()
+            self.assertIn("does not read as a carry", str(raised.exception))
+
+    def read(self, path):
+        return (self.repo / path).read_text()
+
+
+class DomainCarryRunnerTests(unittest.TestCase):
+    """run_domain_carry runs this clone's TestDomainCarry, and anything but its carry.txt is an error."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="changed-ratchets-go-")
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        (self.dir / "bin").mkdir()
+        (self.dir / "server").mkdir()
+        (self.dir / "work").mkdir()
+
+    def run_with(self, script):
+        """run_domain_carry with go, if script, a shell script that logs its directory and arguments."""
+        if script is not None:
+            go = self.dir / "bin" / "go"
+            go.write_text("#!/bin/sh\necho \"$PWD $*\" > '{0}'\n".format(self.dir / "log") + script)
+            go.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": str(self.dir / "bin")}):
+            return changed_ratchets.run_domain_carry(str(self.dir / "server"), str(self.dir / "work"))
+
+    def test_go_missing_failing_or_silent_is_an_error(self):
+        for script, error in ((None, "go is not on PATH"), ("echo broken; exit 1", "TestDomainCarry failed in"),
+                              ("echo broken; exit 1", "\nbroken"), ("exit 0", "wrote no carry.txt")):
+            with self.assertRaises(changed_ratchets.CheckError) as raised:
+                self.run_with(script)
+            self.assertIn(error, str(raised.exception))
+
+    def test_a_run_over_the_timeout_is_an_error(self):
+        with mock.patch.object(changed_ratchets, "GO_TIMEOUT", 1):
+            with self.assertRaises(changed_ratchets.CheckError) as raised:
+                self.run_with("exec /bin/sleep 5\n")
+        self.assertEqual(str(raised.exception), "changed ratchets: TestDomainCarry ran over 1 s")
+
+    def test_its_carry_is_read_from_the_work_directory(self):
+        text = self.run_with("printf '1\\tinternal/x internal/y\\t\\t\\t\\n' > \"$8/carry.txt\"\n")
+        self.assertEqual(text, "1\tinternal/x internal/y\t\t\t\n")
+        self.assertEqual((self.dir / "log").read_text(), "{0} test -count=1 -run ^TestDomainCarry$ "
+                         "./internal/archguard/ -args -domain-carry {1}\n".format(self.dir / "server",
+                                                                                   self.dir / "work"))
 
 
 class MainTests(RepositoryCase):

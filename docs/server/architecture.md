@@ -714,9 +714,13 @@ unexported name or no exported field that another declares now as a record, name
 renamed or not) or, in a file git renamed, with the same fields, while no copy stays (the type under its name, a
 function's with its fields, or one the moved file keeps under another name). The records a move unexports the same way
 take as many off, so the total rises by the move's net exports only and gives no room for a new record: any other
-record fails, named as new, unless the change removes as many (a removal makes room, as it always did). The failures
-of a moved package whose lines were not carried name the command, and a legacy core that moves is renamed in
-`legacyCores` in the same change.
+record fails, named as new, unless the change removes as many (a removal makes room, as it always did). The merge
+gate holds the group to the same carry (#23961): `scripts/ci/changed_ratchets.py`, run by `scripts/hooks/merge-pr.sh`
+from its own clone, has that clone's archguard (`TestDomainCarry`, the same `domainrules` code) count the moved
+packages' files at the base and as the merge leaves them; their record lines may rise by what the moves carried, their
+count may not pass the base's and that, and they take no new allowance, so a change cannot relax the check with its
+own code. The failures of a moved package whose lines were not carried name the command, and a legacy core that moves
+is renamed in `legacyCores` in the same change.
 
 The day the rules landed, the open PRs' additions to the record and named-primitive counts became allowances,
 `<key> <rule> <Type> #PR ...`, each naming the type a PR adds. An allowance adds one to its count's limit only while

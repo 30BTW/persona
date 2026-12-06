@@ -365,18 +365,25 @@ repair worker may not edit baselines (`docs/operations/main-verification.md`), s
   exports, a struct type with an unexported name or no exported field that moved into another of those packages, moves
   with its code, less the records the move unexported; a new record does not.
   check-fast's diff mode sets it to its merge base for the repo-wide guards, while the hosted server lane, a shallow
-  clone without it, holds them to the baseline only.
+  clone without it, holds them to the baseline only. At merge time `changed_ratchets.py` holds the domain baseline to
+  the same carry, counted on the merge by `merge-pr.sh`'s own copy of archguard (`TestDomainCarry`), when the change
+  moved .go files between packages and raises or adds one of their record lines: those lines may rise together by what
+  the moves carried and no more, the records the merge's code counts there may not pass the base's count and that
+  carry, and they take no allowance the base's lines do not give them. Every other line still never rises.
 - **With no base, only the baseline holds**, so a full-tree run on `main` checks only `count > baseline`. There is no fallback to
   the clone's `origin/main`: it is only as fresh as the last fetch, and main verification pins `HEAD` by SHA without moving it
   (`docs/operations/main-verification.md`), so right after a merge it usually names the parent and would hold the merged files to
   the parent's counts, a limit `merge-pr.sh` does not apply. A hosted run on `main` gets `origin/main` of its own fresh clone, so
   its merge base is `HEAD`. The never-raise checks on the baseline files themselves keep their defaults (the clone's default
   branch for the sleep ratchet, `origin/main` for the prompt-language ratchet). The other ratchets inside `go test`, vitest and the
-  Android scripts know no base and check only the baseline, as does `changed_ratchets.py` at merge time.
+  Android scripts know no base and check only the baseline, as does `changed_ratchets.py` at merge time but for the
+  records of packages a change moved .go files between (above).
 - **Merge time does not hold a file to its merge-base count.** `scripts/hooks/merge-pr.sh` (through `changed_ratchets.py`, which
   covers the sleep and web font ratchets) refuses a merge that raises a count above its baseline, but one that raises a count back
   into the room a fall left merges. check-fast's diff mode refuses that for the sleep ratchet; for the web font and prompt-language
-  ratchets only a hosted run on the branch or a run with `--base` does. A merge-time refusal is a separate change.
+  ratchets only a hosted run on the branch or a run with `--base` does. A merge-time refusal is a separate change. The one
+  exception is the domain record count of packages a change moved .go files between, held at merge time to the base's count and
+  the carry when their lines rise (above).
 - **Lowering is tidying anyone can run.** `python3 scripts/ci/lower_baselines.py` runs each ratchet's own update (all of the table
   but the Inbox book readers, a Go literal lowered by hand) and keeps the result only if it lowered: no raised number, no new entry, no new file (a removed entry or file is a count gone to zero). A ratchet whose
   update fails, or would raise or add (a count above its baseline, the web font's moved file, a prompt-size move between pieces), is

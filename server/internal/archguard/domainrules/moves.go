@@ -426,12 +426,8 @@ func (b *Base) roomRises(l Lists, g groups, carried map[string]carry) []string {
 		return total, lines, order
 	}
 	now, lines, order := room(l.Baseline, func(e BaselineEntry) bool { return b.allowsType(e, g) })
-	paid := map[string][]string{} // by group: the types the merge base's allowances give room for
-	then, _, _ := room(b.Lists.Baseline, func(e BaselineEntry) bool {
-		gid := g.of(e.Key) + " " + e.Rule
-		paid[gid] = append(paid[gid], e.Name)
-		return true
-	})
+	then, _, _ := room(b.Lists.Baseline, func(BaselineEntry) bool { return true })
+	paid := b.allowed(g)
 	var out []string
 	for _, gid := range order {
 		rise, _ := carried[gid].rise(paid[gid])
@@ -458,6 +454,96 @@ func (b *Base) roomRises(l Lists, g groups, carried map[string]carry) []string {
 			"and fix the code its count names; code that only moved here carries its lines with "+movesHint)
 	}
 	return out
+}
+
+// allowed is, by group ("<group> <rule>"), the types the merge base's allowances give room for: one each in the room
+// its lines give (roomRises), and none of them carried again (carry.rise).
+func (b *Base) allowed(g groups) map[string][]string {
+	out := map[string][]string{}
+	for _, e := range b.Lists.Baseline.Entries {
+		if e.Allowance() {
+			gid := g.of(e.Key) + " " + e.Rule
+			out[gid] = append(out[gid], e.Name)
+		}
+	}
+	return out
+}
+
+// A GroupCarry is one group of packages the moves connect (newGroups), what they carried in its record count, and what
+// it counts, for a check that holds the group outside TestDomainLayers: scripts/ci/changed_ratchets.py at merge time,
+// through archguard's TestDomainCarry.
+type GroupCarry struct {
+	Packages   []string // the group's package directories, under the root, sorted
+	Rise       int      // how far the group's record lines may rise together over the merge base's (carry.rise)
+	Exported   []string // the records the moves exported (Base.exports)
+	Paid       []string // those of them an allowance of the merge base's baseline gives room for already
+	Unexported []string // the records the moves unexported
+	Count      int      // the records the group counts in the tree now
+	Held       int      // the most it may count there (Base.held)
+	New        []string // the records it counts now that it did not at the merge base and no move exported
+}
+
+// Carries is, for each group of packages b's moves connect, ordered by its first package, its packages, what the moves
+// carried in its app-exported-record count and what it counts, as TestDomainLayers holds the group: its lines, a count
+// line's count and one for each allowance summed over the group, may give room for their total in b's baseline plus
+// Rise and no more (roomRises), and its count may not pass Held (movedRises). now is the measure of the tree the moves
+// left, pkgs its packages (the group's at least) and lists its lists, whose allowances for types in the tree add to
+// Held as Base.held takes them. Lists with problems, b's or lists, are an error: TestDomainLayers fails them on their
+// own (Judge), and what they hold could count twice (an allowance repeated would be two in Held).
+func (b *Base) Carries(now Measure, pkgs []*Pkg, lists Lists) ([]GroupCarry, error) {
+	var problems []string
+	for _, p := range b.Lists.Problems {
+		problems = append(problems, "the merge base's "+p)
+	}
+	if problems = append(problems, lists.Problems...); len(problems) > 0 {
+		return nil, listProblems(problems)
+	}
+	g := newGroups(b.Moves)
+	carried, err := b.exports(now, pkgs, g)
+	if err != nil {
+		return nil, err
+	}
+	paid := b.allowed(g)
+	members := map[string][]string{}
+	for d, group := range g {
+		members[group] = append(members[group], d)
+	}
+	var out []GroupCarry
+	for group, dirs := range members {
+		gid := group + " " + recordRule
+		c := carried[gid]
+		rise, _ := c.rise(paid[gid])
+		var allowed []string
+		for _, name := range c.exported {
+			if contains(paid[gid], name) {
+				allowed = append(allowed, name)
+			}
+		}
+		sortStrings(dirs)
+		var inTree []BaselineEntry // as movedRises takes them: the allowances whose types the tree has where they say
+		for _, e := range lists.Baseline.Entries {
+			if e.Allowance() && e.Rule == recordRule && g.moved(e.Key) && g.of(e.Key) == group &&
+				now.Names[e.ID()][e.Name] {
+				inTree = append(inTree, e)
+			}
+		}
+		held, _, _ := b.held(gid, g, inTree, carried)
+		count := 0
+		for _, d := range dirs {
+			count += now.Counts[d+" "+recordRule]
+		}
+		out = append(out, GroupCarry{Packages: dirs, Rise: rise, Exported: c.exported, Paid: allowed,
+			Unexported: c.unexported, Count: count, Held: held, New: b.newRecordNames(now, g, dirs, carried)})
+	}
+	sortSlice(out, func(a, b GroupCarry) bool { return a.Packages[0] < b.Packages[0] })
+	return out, nil
+}
+
+// listProblems is Carries' error for lists with problems.
+type listProblems []string
+
+func (p listProblems) Error() string {
+	return "the lists fail TestDomainLayers as they read, so nothing is carried: " + strings.Join(p, "; ")
 }
 
 // carriesName says whether the merge base's list has name, or a name in the same group (as key puts it).
@@ -616,6 +702,15 @@ func (b *Base) held(gid string, g groups, allowed []BaselineEntry, carried map[s
 // now that no package of their group counted at the merge base and no move exported (Base.exports): " New since the
 // merge base, and no move exported them: <names>.", or "" when there are none.
 func (b *Base) newRecords(now Measure, g groups, keys []string, carried map[string]carry) string {
+	out := b.newRecordNames(now, g, keys, carried)
+	if len(out) == 0 {
+		return ""
+	}
+	return " New since the merge base, and no move exported them: " + strings.Join(out, ", ") + "."
+}
+
+// newRecordNames is the records newRecords names, sorted.
+func (b *Base) newRecordNames(now Measure, g groups, keys []string, carried map[string]carry) []string {
 	group := g.of(keys[0])
 	had := map[string]bool{}
 	for id, names := range b.Measure.Names {
@@ -633,11 +728,8 @@ func (b *Base) newRecords(now Measure, g groups, keys []string, carried map[stri
 			}
 		}
 	}
-	if len(out) == 0 {
-		return ""
-	}
 	sortStrings(out)
-	return " New since the merge base, and no move exported them: " + strings.Join(out, ", ") + "."
+	return out
 }
 
 // ListTexts is the text of the three lists under archguard/testdata/domain_layers.
