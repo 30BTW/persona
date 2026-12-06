@@ -294,10 +294,10 @@ func TestAutoDoneKeepsTheUsersChange(t *testing.T) {
 	if ok, err := e.s.autoDoneTodo(context.Background(), todo.ID, "做完了", before); ok || err != nil {
 		t.Fatalf("a stale judgment closed it: %v %v", ok, err)
 	}
-	if ok, err := e.s.autoDoneTodo(context.Background(), todo.ID, "做完了", time.Now()); !ok || err != nil {
+	if ok, err := e.s.autoDoneTodoWithGuard(context.Background(), todo.ID, "做完了", time.Now(), func(context.Context, pgx.Tx, db.TodoRow) error { before = time.Time{}; return nil }); !ok || err != nil {
 		t.Fatalf("a judgment of later work: %v %v", ok, err)
 	}
-	if got := e.get(todo.ID); got.DoneAt == nil || got.DoneBy != db.DoneByAuto || got.DoneReason != "做完了" {
+	if got := e.get(todo.ID); got.DoneAt == nil || got.DoneBy != db.DoneByAuto || got.DoneReason != "做完了" || !before.IsZero() {
 		t.Fatalf("todo = %+v", got)
 	}
 }

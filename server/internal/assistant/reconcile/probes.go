@@ -18,9 +18,9 @@ type Protection = assistantwire.ReconcileProtection
 
 type SnapshotProbe func(ctx context.Context, row db.TodoRow) (Snapshot, error)
 
-// CloseFunc is the root's existing autoDoneTodo path, which writes DoneByAuto and DoneReason. workSince lets its
-// existing reopened-at guard reject an observation older than the current open round.
-type CloseFunc func(ctx context.Context, todoID, doneReason string, workSince time.Time) (bool, error)
+// CloseFunc is the root's existing autoDoneTodo path. closeGuard runs under the normal todo writer boundary immediately
+// before the database close, so reconcile can revalidate dynamic protection without holding a database transaction.
+type CloseFunc func(ctx context.Context, todoID, doneReason string, workSince time.Time, closeGuard db.TodoProtectionGuard) (bool, error)
 
 // probe accepts only the pr_merged built-in. Satisfied blockers and machine recovery are wake-up signals, never proof
 // that the downstream task completed, so neither has an evidence-probe path here or in the owner confirmation handler.
@@ -172,8 +172,23 @@ func (r *Reconciler) prCompletionBlocked(ctx context.Context, todoID string, sna
 	return false, nil
 }
 
-// autoProtection always returns a usable result. Snapshot/store failures deliberately become Protected=true so the
-// proposal remains available for owner review while auto-close is suppressed.
+func autoProtectionFromParts(row db.TodoRow, snapshot Snapshot, blockers []db.TodoBlockerRow) Protection {
+	protection := Protection{WhyOwner: snapshot.WhyOwner}
+	protection.Protected = row.LifecycleProtected || snapshot.LifecycleProtected ||
+		strings.HasPrefix(row.ID, "todo_ask_") || strings.HasPrefix(row.ID, "todo_od_") || snapshot.OutsidePending ||
+		snapshot.PendingAccept || snapshot.ReviewState == "user_check" || snapshot.ReviewState == "needs_user" ||
+		snapshot.UnverifiedCriteria || snapshot.OpenChildren
+	for _, blocker := range blockers {
+		if blocker.State == db.TodoBlockerStateActive {
+			protection.Protected = true
+			break
+		}
+	}
+	return protection
+}
+
+// autoProtection always returns a usable result. Snapshot/store failures deliberately become Protected=true so
+// the proposal remains available for owner review while auto-close is suppressed.
 func (r *Reconciler) autoProtection(ctx context.Context, row db.TodoRow) Protection {
 	fail := Protection{Protected: true}
 	if r.snapshot == nil {
@@ -183,22 +198,11 @@ func (r *Reconciler) autoProtection(ctx context.Context, row db.TodoRow) Protect
 	if err != nil {
 		return fail
 	}
-	protection := Protection{WhyOwner: snapshot.WhyOwner}
-	protection.Protected = row.LifecycleProtected || snapshot.LifecycleProtected ||
-		strings.HasPrefix(row.ID, "todo_ask_") || strings.HasPrefix(row.ID, "todo_od_") || snapshot.OutsidePending ||
-		snapshot.PendingAccept || snapshot.ReviewState == "user_check" || snapshot.ReviewState == "needs_user" ||
-		snapshot.UnverifiedCriteria || snapshot.OpenChildren
-	if blockers, err := r.store.ListTodoBlockersByTodo(ctx, row.ID); err != nil {
-		protection.Protected = true
-	} else {
-		for _, blocker := range blockers {
-			if blocker.State == db.TodoBlockerStateActive {
-				protection.Protected = true
-				break
-			}
-		}
+	blockers, err := r.store.ListTodoBlockersByTodo(ctx, row.ID)
+	if err != nil {
+		return fail
 	}
-	return protection
+	return autoProtectionFromParts(row, snapshot, blockers)
 }
 
 func permanentRecipientCode(code int) bool {

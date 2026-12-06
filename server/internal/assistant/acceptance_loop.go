@@ -16,12 +16,10 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-// acceptMorningHour is when, in the user's zone, the cards not accepted the day before are posted again, when the
-// morning briefing (the "Morning briefing" routine) is off or gone; while it is on, its own time.
+// acceptMorningHour is the fallback hour when the morning briefing routine is off or absent.
 const acceptMorningHour = 9
 
-// acceptLoop posts the cards that did not go out when their ask was made (retryAcceptance), and again, each morning, the
-// cards not accepted by then (once a day each); every minute it handles the decisions past their deadline.
+// acceptLoop retries acceptance cards and handles due decisions and held-task deploys.
 func (s *Service) acceptLoop(ctx context.Context) {
 	tick := time.NewTicker(10 * time.Minute)
 	defer tick.Stop()
@@ -52,8 +50,8 @@ func (s *Service) acceptLoop(ctx context.Context) {
 }
 
 func (s *Service) reconciler() *reconcile.Reconciler {
-	return reconcile.NewRoot(s.store(), s.reconcileSnapshot, func(ctx context.Context, id, reason string, work time.Time) (bool, error) {
-		return s.autoDoneTodo(ctx, id, reason, work)
+	return reconcile.NewRoot(s.store(), s.reconcileSnapshot, func(ctx context.Context, id, reason string, work time.Time, guard db.TodoProtectionGuard) (bool, error) {
+		return s.autoDoneTodoWithGuard(ctx, id, reason, work, guard)
 	})
 }
 
@@ -124,12 +122,8 @@ func (s *Service) reportTodoRecipientInvalid(ctx context.Context, todoID string,
 	}
 }
 
-// retryAcceptance posts the card of each ask still waiting for one (acceptCardDue, one its supervisor passed included,
-// #9253), under the round's key, so a try that landed unseen is not posted twice. The round guards are a reminder's: an
-// ask whose todo is gone or ended without the hub's auto-judge, that is from before its latest reopen, or whose
-// supervisor's pass no longer stands, is dropped, never posted. With the bot off or its reports off no card is due, and
-// past acceptPostWindow none is tried: either way the ask stays card-less (NoCard), still listed while it waits for the
-// owner. A status that cannot be read, or a send that fails, waits for the next tick.
+// retryAcceptance posts unanswered ask cards and daily reminders. Save failures wait for the next tick; stale, ended,
+// offline, quiet-held or expired rounds gain no card, and the existing round keys prevent duplicate sends.
 func (s *Service) retryAcceptance(now time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

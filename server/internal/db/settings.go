@@ -310,20 +310,24 @@ func (d *DB) updateSettingTx(ctx context.Context, tx pgx.Tx, key string, edit fu
 // categories it sets, the launchers and what it replaced together, docs/assistant/model-profiles.md). Only keys of this
 // database's own: a hub key, kept for an older hub too, goes through PutSetting.
 func (d *DB) PutSettings(ctx context.Context, values map[string]any) error {
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error { return d.PutSettingsTx(ctx, tx, values) })
+}
+
+// PutSettingsTx writes several settings in the caller's transaction, with the same encoding and writer-lease checks.
+func (d *DB) PutSettingsTx(ctx context.Context, tx pgx.Tx, values map[string]any) error {
 	keys, raws, err := encodeSettings(values)
 	if err != nil {
 		return err
 	}
-	l := d.writerLease.Load()
-	if l != nil && d.sets != HubSet && slices.Contains(keys, ManagerWriterLeaseKey) {
-		return ErrWriterLeaseLost
-	}
-	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+	if l := d.writerLease.Load(); l != nil && d.sets != HubSet {
+		if slices.Contains(keys, ManagerWriterLeaseKey) {
+			return ErrWriterLeaseLost
+		}
 		if err := d.checkWriterLeaseTx(ctx, tx, l); err != nil {
 			return err
 		}
-		return putSettings(ctx, tx, d.settingsTable(), keys, raws)
-	})
+	}
+	return putSettings(ctx, tx, d.settingsTable(), keys, raws)
 }
 
 func encodeSettings(values map[string]any) ([]string, [][]byte, error) {

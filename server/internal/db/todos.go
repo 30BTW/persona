@@ -996,9 +996,45 @@ func (d *DB) RetryTodo(ctx context.Context, id string, at time.Time, failureAt .
 	return row, run, nil
 }
 
+// TodoProtectionGuard rechecks reconcile protection under AutoDoneTodo's locked parent transaction.
+type TodoProtectionGuard func(context.Context, pgx.Tx, TodoRow) error
+
+// TodoProtectionReader supplies only transaction-scoped reads; no same-pool reentry is possible during a close.
+type TodoProtectionReader interface {
+	ReadTodoReconcileProtectionTx(context.Context, pgx.Tx, string) (assistantwire.ReconcileTodoSnapshot, []TodoBlockerRow, error)
+}
+
+// TodoProtectionStore is the production AutoDoneTodo path with its transaction-scoped protection fence.
+type TodoProtectionStore interface {
+	AutoDoneTodoProtected(context.Context, string, string, time.Time, time.Time, func() error, TodoProtectionGuard, ...*TodoRun) (*TodoRow, bool, error)
+}
+
+// TodoAutoDoneStore is the existing automatic-close method used by the root.
+type TodoAutoDoneStore interface {
+	AutoDoneTodo(context.Context, string, string, time.Time, time.Time, func() error, ...*TodoRun) (*TodoRow, bool, error)
+}
+
+// AutoDoneTodoWithProtection selects the protected production path without adding dispatch plumbing to the assistant root.
+func AutoDoneTodoWithProtection(ctx context.Context, store TodoAutoDoneStore, id, reason string, at, workSince time.Time,
+	guard func() error, protectionGuard TodoProtectionGuard, runs ...*TodoRun) (*TodoRow, bool, error) {
+	if protectionGuard == nil {
+		return store.AutoDoneTodo(ctx, id, reason, at, workSince, guard, runs...)
+	}
+	protected, ok := store.(TodoProtectionStore)
+	if !ok {
+		return nil, false, errors.New("todo store lacks reconcile protection fence")
+	}
+	return protected.AutoDoneTodoProtected(ctx, id, reason, at, workSince, guard, protectionGuard, runs...)
+}
+
 // AutoDoneTodo delivers a task while the judged work still belongs to the open round. A final guard can roll back
 // activity arriving during the write.
 func (d *DB) AutoDoneTodo(ctx context.Context, id, reason string, at, workSince time.Time, guard func() error, runs ...*TodoRun) (row *TodoRow, closed bool, err error) {
+	return d.AutoDoneTodoProtected(ctx, id, reason, at, workSince, guard, nil, runs...)
+}
+
+// AutoDoneTodoProtected adds a transaction-scoped dynamic-protection guard after the parent row lock.
+func (d *DB) AutoDoneTodoProtected(ctx context.Context, id, reason string, at, workSince time.Time, guard func() error, protectionGuard TodoProtectionGuard, runs ...*TodoRun) (row *TodoRow, closed bool, err error) {
 	err = d.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		cur, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
 		if err != nil {
@@ -1012,6 +1048,11 @@ func (d *DB) AutoDoneTodo(ctx context.Context, id, reason string, at, workSince 
 		if edit.completed() || cur.StartError != "" || cur.Kind == KindConcern ||
 			cur.ReopenedAt != nil && !cur.ReopenedAt.Before(workSince) {
 			return nil
+		}
+		if protectionGuard != nil {
+			if err := protectionGuard(ctx, tx, *cur); err != nil {
+				return err
+			}
 		}
 		if err := writeTodoCompletion(ctx, tx, cur, edit, DoneByAuto, reason, at, nil); err != nil {
 			return err

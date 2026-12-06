@@ -58,6 +58,8 @@ func writeProposalError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, db.ErrTodoReconcileProposalNotFound), errors.Is(err, db.ErrTodoNotFound):
 		apierr.Write(w, http.StatusNotFound, err)
+	case errors.Is(err, db.ErrTodoReconcileDecisionBusy):
+		apierr.Write(w, http.StatusServiceUnavailable, err)
 	default:
 		apierr.Write(w, http.StatusInternalServerError, err)
 	}
@@ -81,6 +83,31 @@ func ConfirmHandler(store Store, full FullCredentials, record RecordDecisionFunc
 			return
 		}
 		proposal, err := proposalFromRow(stored)
+		if err != nil {
+			writeProposalError(w, err)
+			return
+		}
+		if proposal.State == db.TodoReconcileProposalConfirmed {
+			apierr.WriteJSON(w, proposalAction{Proposal: *proposal})
+			return
+		}
+		if proposal.State != db.TodoReconcileProposalProposed || proposal.EvidenceGrade != GradeA || !closeEvidenceKind(proposal.EvidenceKind) {
+			apierr.Write(w, http.StatusConflict, errors.New("only proposed grade-A completion evidence can be confirmed"))
+			return
+		}
+		unlock, err := store.LockTodoReconcileDecision(r.Context(), todoID, proposalID)
+		if err != nil {
+			writeProposalError(w, err)
+			return
+		}
+		defer unlock()
+		// A compatibility writer reloads after locking, then keeps the entire legacy record/close/CAS order unchanged.
+		stored, err = store.TodoReconcileProposalByID(r.Context(), todoID, proposalID)
+		if err != nil {
+			writeProposalError(w, err)
+			return
+		}
+		proposal, err = proposalFromRow(stored)
 		if err != nil {
 			writeProposalError(w, err)
 			return
@@ -153,6 +180,30 @@ func DismissHandler(store Store, full FullCredentials) http.HandlerFunc {
 			return
 		}
 		proposal, err := proposalFromRow(stored)
+		if err != nil {
+			writeProposalError(w, err)
+			return
+		}
+		if proposal.State == db.TodoReconcileProposalDismissed {
+			apierr.WriteJSON(w, proposalAction{Proposal: *proposal})
+			return
+		}
+		if proposal.State != db.TodoReconcileProposalProposed {
+			apierr.Write(w, http.StatusConflict, errors.New("a confirmed reconciliation cannot be dismissed"))
+			return
+		}
+		unlock, err := store.LockTodoReconcileDecision(r.Context(), todoID, proposalID)
+		if err != nil {
+			writeProposalError(w, err)
+			return
+		}
+		defer unlock()
+		stored, err = store.TodoReconcileProposalByID(r.Context(), todoID, proposalID)
+		if err != nil {
+			writeProposalError(w, err)
+			return
+		}
+		proposal, err = proposalFromRow(stored)
 		if err != nil {
 			writeProposalError(w, err)
 			return

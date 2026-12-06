@@ -63,6 +63,8 @@ type DB struct {
 	pids *pidSet
 	// writerLease, when set on a manager pool, fences all setting writes against the active epoch (writer_lease.go).
 	writerLease atomic.Pointer[ManagerWriterLease]
+	// reconcileDecisionDial is nil in production; db tests wrap a real session to prove close-without-unlock behavior.
+	reconcileDecisionDial reconcileDecisionDialFunc
 }
 
 // QueryRow runs one ordinary read on the existing pool. It carries no manager-owned types.
@@ -199,6 +201,12 @@ func (d *DB) BackendPIDs() []int32 { return d.pids.list() }
 // Session-level advisory locks (LockKeyRotation, LockManagerMove) use this instead of
 // borrowing a pooled slot (#18578).
 func (d *DB) dialDedicatedConn(ctx context.Context, purpose string) (*pgx.Conn, func(), error) {
+	c, closeFn, err := d.dialDedicatedConnContext(ctx, purpose)
+	return c, func() { closeFn(context.Background()) }, err
+}
+
+// dialDedicatedConnContext is dialDedicatedConn with a close whose caller must supply a bounded context.
+func (d *DB) dialDedicatedConnContext(ctx context.Context, purpose string) (*pgx.Conn, func(context.Context), error) {
 	cfg := d.pool.primary.p.Config().ConnConfig.Copy()
 	cfg.Tracer = nil
 	if cfg.RuntimeParams == nil {
@@ -225,12 +233,12 @@ func (d *DB) dialDedicatedConn(ctx context.Context, purpose string) (*pgx.Conn, 
 		d.pids.add(pid)
 	}
 	var once sync.Once
-	closeFn := func() {
+	closeFn := func(ctx context.Context) {
 		once.Do(func() {
 			if d.pids != nil {
 				d.pids.remove(pid)
 			}
-			_ = c.Close(context.Background())
+			_ = c.Close(ctx)
 		})
 	}
 	return c, closeFn, nil

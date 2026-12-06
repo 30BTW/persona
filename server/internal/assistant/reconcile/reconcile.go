@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -22,6 +23,7 @@ type Store interface {
 	TodoReconcileProposalByFingerprint(ctx context.Context, todoID, fingerprint string) (*db.TodoReconcileProposal, error)
 	TodoReconcileProposalByID(ctx context.Context, todoID, id string) (*db.TodoReconcileProposal, error)
 	CreateTodoReconcileProposal(ctx context.Context, p db.TodoReconcileProposal) (bool, error)
+	LockTodoReconcileDecision(ctx context.Context, todoID, id string) (func(), error)
 	DecideTodoReconcileProposal(ctx context.Context, todoID, id, from, to string, at time.Time) (*db.TodoReconcileProposal, bool, error)
 	ListTodoReconcileProposals(ctx context.Context, todoID, state string) ([]db.TodoReconcileProposal, error)
 	MarkTodoRecipientInvalid(ctx context.Context, id string, at time.Time) (bool, error)
@@ -33,6 +35,8 @@ type config struct {
 	Close    CloseFunc
 	Now      func() time.Time
 }
+
+var errReconcileCloseSuppressed = errors.New("reconcile close suppressed by live protection")
 
 type Reconciler struct {
 	store    Store
@@ -211,6 +215,30 @@ func (r *Reconciler) apply(ctx context.Context, row db.TodoRow, evidence Evidenc
 	return &p, nil
 }
 
+func autoCloseAllowed(row db.TodoRow, current *Proposal, protection Protection, now time.Time) bool {
+	if !actionableEvidence(current.Evidence, row, now, false) {
+		return false
+	}
+	why := strings.TrimSpace(protection.WhyOwner)
+	return !row.LifecycleProtected && !protection.Protected && why != "irreversible" && why != "visible_to_others" &&
+		(row.ReopenedAt == nil || row.ReopenedAt.Before(current.ObservedAt) && row.ReopenedAt.Before(current.CreatedAt))
+}
+
+func (r *Reconciler) autoCloseLive(ctx context.Context, current *Proposal) (*db.TodoRow, bool) {
+	live, err := r.store.GetTodo(ctx, string(current.TodoID))
+	if err != nil || live == nil || live.DoneAt != nil || live.Kind == db.KindConcern {
+		return nil, false
+	}
+	if !actionableEvidence(current.Evidence, *live, r.now(), false) {
+		return nil, false
+	}
+	protection := r.autoProtection(ctx, *live)
+	if !autoCloseAllowed(*live, current, protection, r.now()) {
+		return nil, false
+	}
+	return live, true
+}
+
 func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Proposal, mode string, subSwitch bool, protection Protection) error {
 	if p == nil || mode != ModeAuto || !subSwitch || p.EvidenceGrade != GradeA || !closeEvidenceKind(p.EvidenceKind) || r.close == nil {
 		return nil
@@ -220,13 +248,69 @@ func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Prop
 		row.Kind == db.KindConcern || row.ReopenedAt != nil && !row.ReopenedAt.Before(p.ObservedAt) {
 		return nil
 	}
-	// Confirm first: if the close result is lost or the owner reopens immediately, the same evidence can never re-close.
-	_, changed, err := r.store.DecideTodoReconcileProposal(ctx, row.ID, string(p.ID), db.TodoReconcileProposalProposed,
+	unlock, err := r.store.LockTodoReconcileDecision(ctx, row.ID, string(p.ID))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	stored, err := r.store.TodoReconcileProposalByID(ctx, row.ID, string(p.ID))
+	if errors.Is(err, db.ErrTodoReconcileProposalNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	current, err := proposalFromRow(stored)
+	if err != nil || current == nil || current.State != db.TodoReconcileProposalProposed {
+		return err
+	}
+	live, err := r.store.GetTodo(ctx, row.ID)
+	if errors.Is(err, db.ErrTodoNotFound) {
+		return nil
+	}
+	if err != nil || live == nil {
+		return err
+	}
+	// Preserve legacy terminal settlement when the todo completed before this automatic pass; close is then a no-op.
+	if live.DoneAt != nil {
+		_, _, err = r.store.DecideTodoReconcileProposal(ctx, live.ID, string(current.ID), db.TodoReconcileProposalProposed,
+			db.TodoReconcileProposalConfirmed, r.now())
+		return err
+	}
+	live, ok := r.autoCloseLive(ctx, current)
+	if !ok {
+		return nil
+	}
+	// Keep the legacy automatic order: confirm first, then close. Confirmed rows never enter this proposed-only path again.
+	_, changed, err := r.store.DecideTodoReconcileProposal(ctx, live.ID, string(current.ID), db.TodoReconcileProposalProposed,
 		db.TodoReconcileProposalConfirmed, r.now())
 	if err != nil || !changed {
 		return err
 	}
-	_, err = r.close(ctx, row.ID, evidenceDoneReason(p.Evidence, r.now()), p.ObservedAt)
+	_, err = r.close(ctx, live.ID, evidenceDoneReason(current.Evidence, r.now()), current.ObservedAt, db.TodoProtectionGuard(func(ctx context.Context, tx pgx.Tx, row db.TodoRow) error {
+		if tx == nil {
+			if _, ok := r.autoCloseLive(ctx, current); !ok {
+				return errReconcileCloseSuppressed
+			}
+			return nil
+		}
+		reader, ok := r.store.(db.TodoProtectionReader)
+		if !ok {
+			return errors.New("reconcile store lacks transaction-scoped protection reads")
+		}
+		snapshot, blockers, err := reader.ReadTodoReconcileProtectionTx(ctx, tx, row.ID)
+		if err != nil {
+			return err
+		}
+		protection := autoProtectionFromParts(row, snapshot, blockers)
+		if !autoCloseAllowed(row, current, protection, r.now()) {
+			return errReconcileCloseSuppressed
+		}
+		return nil
+	}))
+	if errors.Is(err, errReconcileCloseSuppressed) {
+		return nil
+	}
 	return err
 }
 

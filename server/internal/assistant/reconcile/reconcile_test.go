@@ -16,6 +16,7 @@ import (
 
 type fakeStore struct {
 	mu            sync.Mutex
+	decisionMu    sync.Mutex
 	todos         map[string]db.TodoRow
 	blockers      map[string][]db.TodoBlockerRow
 	observations  map[string][]db.TodoPRMergeObservation
@@ -80,6 +81,11 @@ func (f *fakeStore) TodoReconcileProposalByID(_ context.Context, todoID, id stri
 	row := f.proposals[key]
 	copy := row
 	return &copy, f.proposalErr
+}
+
+func (f *fakeStore) LockTodoReconcileDecision(context.Context, string, string) (func(), error) {
+	f.decisionMu.Lock()
+	return f.decisionMu.Unlock, nil
 }
 
 func (f *fakeStore) CreateTodoReconcileProposal(_ context.Context, p db.TodoReconcileProposal) (bool, error) {
@@ -182,7 +188,10 @@ func newHarness(row db.TodoRow, now time.Time) *harness {
 	h := &harness{store: newFakeStore(row)}
 	h.reconciler = newReconciler(h.store, config{Now: func() time.Time { return now },
 		Snapshot: func(context.Context, db.TodoRow) (Snapshot, error) { return h.snapshot, h.snapshotErr },
-		Close: func(_ context.Context, id, reason string, work time.Time) (bool, error) {
+		Close: func(ctx context.Context, id, reason string, work time.Time, closeGuard db.TodoProtectionGuard) (bool, error) {
+			if err := closeGuard(ctx, nil, db.TodoRow{ID: id}); err != nil {
+				return false, err
+			}
 			h.closes = append(h.closes, closeCall{todoID: id, reason: reason, work: work})
 			if h.closeErr != nil {
 				return false, h.closeErr
