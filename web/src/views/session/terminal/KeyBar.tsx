@@ -136,7 +136,13 @@ function ModifierKeyCap({ k, label, name, feed, state, disabled }: { k: Modifier
   );
 }
 
-export function KeyBar({ feed, v, onEditShortcuts }: { feed: KeyFeed; v: KeyView; onEditShortcuts: () => void }) {
+export function KeyBar({ feed, v, onEditShortcuts, shortcutDefaults }: {
+  feed: KeyFeed;
+  v: KeyView;
+  onEditShortcuts: () => void;
+  /** The saved commands shown while nobody edited them (the Terminal page's are a shell's). */
+  shortcutDefaults?: readonly string[];
+}) {
   const [shortcuts, setShortcuts] = useState(false);
   const [lineBox, setLineBox] = useState(false);
   const off = !(v.typing ?? v.control === "active");
@@ -152,6 +158,7 @@ export function KeyBar({ feed, v, onEditShortcuts }: { feed: KeyFeed; v: KeyView
     <div className="relative shrink-0 border-t border-line bg-canvas px-1.5 py-1.5" title={off ? t("session-terminal-keybar.take_control_first") : undefined}>
       {shortcuts && (
         <ShortcutsPopover
+          defaults={shortcutDefaults}
           onPick={(text, run) => {
             feed.typeText(text, run);
             if (run) setShortcuts(false);

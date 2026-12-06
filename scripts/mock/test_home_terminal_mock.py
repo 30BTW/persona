@@ -2,7 +2,8 @@
 """The home space mock (scripts/mock/home_terminal_mock.py, #24421): the listing marks each computer's home space and
 the host that keeps it, POST {home} makes the space on first use and reuses or adds a shell as the hub does, the requests
 it refuses, the older hub and the older nodes, an Agent in the home space (its session says `space_role: "home"`) beside
-herdr's own ordinary "~" workspace, the prompt in the home folder under control, and /mock/reset.
+herdr's own ordinary "~" workspace, the prompt in the home folder under control (and what is typed kept as it came, so a
+Return is seen), its tabs renamed and closed as the node menu asks (#24422), and /mock/reset.
 
     python3 -B -m unittest scripts/mock/test_home_terminal_mock.py
 """
@@ -58,6 +59,7 @@ def mount(mode, env=None):
         "SESSIONS": [],
         "sess": sess,
         "TERMINAL_INPUT": [],
+        "NODE_ACTIONS": [],
         "mock_panes": lambda mid: {"hosts": []} if mid == "studio" else {"hosts": [herdr()]},
         "machine_online": lambda mid: any(m["id"] == mid and m["online"] for m in machines),
         "_machine_home": lambda mid: next(m["home"] for m in machines if m["id"] == mid),
@@ -203,6 +205,71 @@ class HomeTerminalMockTests(unittest.TestCase):
         self.assertFalse(registry.ws_message(ws, {"type": "terminal_input", "machine_id": "server", "session_id": "pane:w1:p1", "text": "x"}))
         self.assertTrue(registry.ws_message(ws, {"type": "terminal_unsubscribe", "machine_id": "server", "session_id": "pane:w9:p1"}))
         self.assertFalse(registry.ws_message(ws, {"type": "terminal_input", "machine_id": "server", "session_id": "pane:w9:p1", "text": "x"}))
+
+    def test_a_pick_typed_without_return_is_kept_as_it_came(self):
+        registry, namespace, call, _ = mount("1")
+        call("POST", "/api/v1/machines/server/panes", {"home": True, "reuse": True})
+        ws = Socket()
+        registry.ws_message(ws, {"type": "terminal_subscribe", "machine_id": "server", "session_id": "pane:w9:p1",
+                                 "control": {"cols": 80, "rows": 24}})
+        # a saved command filled in: on the prompt, and no Return among what reached the terminal
+        registry.ws_message(ws, {"type": "terminal_input", "machine_id": "server", "session_id": "pane:w9:p1", "text": "git status"})
+        self.assertIn("$ git status", base64.b64decode(ws.out[-1]["data"]).decode())
+        self.assertEqual([m["text"] for m in namespace["TERMINAL_INPUT"]], ["git status"])
+        self.assertFalse(any("\r" in m.get("text", "") for m in namespace["TERMINAL_INPUT"]))
+        # Return runs it: the prompt is empty again, and the "\r" is recorded
+        registry.ws_message(ws, {"type": "terminal_input", "machine_id": "server", "session_id": "pane:w9:p1", "text": "\r"})
+        self.assertTrue(base64.b64decode(ws.out[-1]["data"]).decode().count("$ ") >= 1)
+        self.assertEqual(namespace["TERMINAL_INPUT"][-1]["text"], "\r")
+
+    def test_a_home_tab_is_renamed_and_the_listing_follows(self):
+        registry, namespace, call, _ = mount("seeded")
+        status, answer = call("POST", "/api/v1/machines/server/tabs/rename", {"tab_id": "w9:t1", "label": "logs"})
+        self.assertEqual((status, answer), (200, {}))
+        _, listing = call("GET", "/api/v1/machines/server/panes")
+        host, _ = home_of(listing)
+        self.assertEqual([t["label"] for t in host["tabs"] if t["workspace_id"] == "w9"], ["logs", "build", "claude"])
+        self.assertEqual(namespace["NODE_ACTIONS"][-1], {"machine": "server", "route": "tabs/rename", "tab_id": "w9:t1", "label": "logs"})
+        # refused as the hub relays a refusal, and the name stays
+        for label, code in (("offline", 503), ("unsupported", 502), ("closed", 502), ("", 400), (" \t ", 400), ("x" * 81, 400)):
+            self.assertEqual(call("POST", "/api/v1/machines/server/tabs/rename", {"tab_id": "w9:t1", "label": label})[0], code, label)
+        _, listing = call("GET", "/api/v1/machines/server/panes")
+        host, _ = home_of(listing)
+        self.assertEqual(next(t["label"] for t in host["tabs"] if t["id"] == "w9:t1"), "logs")
+        # kept as one line, as the node keeps it
+        self.assertEqual(call("POST", "/api/v1/machines/server/tabs/rename", {"tab_id": "w9:t2", "label": "  my \t logs\n"})[0], 200)
+        _, listing = call("GET", "/api/v1/machines/server/panes")
+        host, _ = home_of(listing)
+        self.assertEqual(next(t["label"] for t in host["tabs"] if t["id"] == "w9:t2"), "my logs")
+        # an offline computer's home tab: refused; another space's tab: the hub's own
+        self.assertEqual(call("POST", "/api/v1/machines/macbook/tabs/rename", {"tab_id": "w9:t1", "label": "x"})[0], 503)
+        self.assertIsNone(call("POST", "/api/v1/machines/server/tabs/rename", {"tab_id": "w1:t1", "label": "x"}))
+        self.assertIsNone(call("POST", "/api/v1/machines/studio/tabs/rename", {"tab_id": "w9:t1", "label": "x"}))
+
+    def test_a_home_tab_is_closed_and_the_listing_follows(self):
+        registry, namespace, call, module = mount("seeded")
+        _, listing = call("GET", "/api/v1/machines/server/panes")
+        host, _ = home_of(listing)
+        # the seeded build tab runs npm in front, a shell tab its zsh
+        fronts = {p["pane"]: p.get("foreground") for p in host["panes"] if p["workspace_id"] == "w9"}
+        self.assertEqual((fronts["w9:p1"], fronts["w9:p2"]), ("zsh", "npm"))
+        ws = Socket()
+        registry.ws_message(ws, {"type": "terminal_subscribe", "machine_id": "server", "session_id": "pane:w9:p2", "control": {"cols": 80, "rows": 24}})
+        self.assertEqual(call("POST", "/api/v1/machines/server/tabs/close", {"tab_id": "w9:t2"}), (200, {}))
+        _, listing = call("GET", "/api/v1/machines/server/panes")
+        host, _ = home_of(listing)
+        self.assertEqual([p["pane"] for p in host["panes"] if p["workspace_id"] == "w9"], ["w9:p1", "w9:p3"])
+        self.assertEqual(namespace["NODE_ACTIONS"][-1], {"machine": "server", "route": "tabs/close", "tab_id": "w9:t2"})
+        # its stream ends: what is typed there is no longer the home shell's
+        self.assertFalse(registry.ws_message(ws, {"type": "terminal_input", "machine_id": "server", "session_id": "pane:w9:p2", "text": "x"}))
+        # an Agent's tab goes with its session; a tab no longer there is the hub's own
+        agent = module.snapshot()["agents"][0]
+        self.assertEqual(call("POST", "/api/v1/machines/server/tabs/close", {"tab_id": "w9:t3"})[0], 200)
+        self.assertNotIn(tuple(agent), [tuple(a) for a in module.snapshot()["agents"]])
+        self.assertFalse(any(s["session_id"] == agent[1] for s in namespace["SESSIONS"]))
+        self.assertIsNone(call("POST", "/api/v1/machines/server/tabs/close", {"tab_id": "w9:t2"}))
+        # the next shell is a new tab, never a closed one's number again
+        self.assertEqual(call("POST", "/api/v1/machines/server/panes", {"home": True, "reuse": False})[1]["terminal"], "pane:w9:p4")
 
     def test_reset_forgets_the_spaces(self):
         registry, _, call, module = mount("1")

@@ -8,7 +8,7 @@
 // tabs and "+" in the header; a touch screen has them in a bar at the bottom, over the key bar, out of the way while
 // the keyboard is up (styles.css `data-shell-bar`), and back in the header on a phone on its side (SHORT), where the
 // terminal needs every row.
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, enc, errorText } from "../../lib/api";
 import { useScopedMachines } from "../../lib/current-assistant";
@@ -29,27 +29,32 @@ import {
   writeRecency,
   type HomeOpening,
   type HomeRecency,
-  type HomeShell,
   type Resolution,
 } from "../../lib/home-terminal";
+import { tabTerminals } from "../../lib/home-tabs";
 import { machineWithHub } from "../../lib/mesh";
 import { onNodeChanged, setKnownTree } from "../../lib/node-palette";
 import { openPanel } from "../../lib/panel";
-import { href, navigate, type Route } from "../../lib/router";
+import { navigate, type Route } from "../../lib/router";
 import { useHomeShells } from "../../lib/shell-entry";
 import { refresh as refreshStore, useStore } from "../../lib/store";
 import { usePanes, type Listing } from "../../lib/terminal-panes";
+import { SHELL_SHORTCUTS } from "../../lib/terminal";
 import { buildTerminalTree, paneCwd, sameTerminal, type OpenTerminal, type TermSpace } from "../../lib/terminals";
 import type { Machine } from "../../lib/types";
 import { PHONE, SHORT, useFinePointer, useMedia } from "../../lib/viewport";
-import { Button, cx, IconButton, Loading, Menu, Spinner, type MenuItem } from "../../ui/atoms";
+import { Button, cx, IconButton, Loading, Menu, type MenuItem } from "../../ui/atoms";
 import { Empty } from "../../ui/Empty";
 import { Icon } from "../../ui/icons";
 import { NoComputers, useAddComputer } from "../machines/AddComputerEntry";
 import { PaneTerminal } from "../session/TerminalPanel";
 import { useKeptTerminals } from "./kept-terminals";
+import { Strip, useTabActions } from "./ShellTabs";
 
 type ShellRoute = Extract<Route, { name: "shell" }>;
+
+/** The pane's own "Close this pane", which "Close tab" stands for on a tab of one pane. */
+const SOLE_PANE_OMIT = ["node-close-pane"] as const;
 
 /** Nothing is said for this long (the answer usually comes first); then "Opening…"; after SLOW_MS, Retry. */
 const SAY_MS = 250;
@@ -81,13 +86,6 @@ function whyNot(m: Machine, l: Listing | undefined): string | undefined {
   return undefined;
 }
 
-/** A tab, or the shell picked in the strip: in place (the strip is tabs, not pages); a modified click opens it elsewhere. */
-function goInPlace(e: MouseEvent, to: Route) {
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-  e.preventDefault();
-  navigate(to, true);
-}
-
 export function ShellPage({ route, onToggleSidebar }: { route: ShellRoute; onToggleSidebar: () => void }) {
   const loaded = useStore((s) => s.loaded);
   const hub = useHomeShells();
@@ -116,15 +114,18 @@ export function ShellPage({ route, onToggleSidebar }: { route: ShellRoute; onTog
   // ── terminals a fresh read no longer lists ──
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
   const checking = useRef(new Set<string>());
+  // ── and those of tabs closed here (ShellTabs.tsx useTabActions), gone for the page as soon as the hub said so ──
+  const [closedHere, setClosedHere] = useState<ReadonlySet<string>>(() => new Set());
   const gone = useMemo(() => {
-    const out = new Set<string>();
+    const out = new Set<string>(closedHere);
     for (const k of checked) {
       const [mid, id] = k.split("\n");
       const data = listing[mid]?.data;
       if (data && !listsTerminal(data, id)) out.add(k);
     }
     return out;
-  }, [checked, listing]);
+  }, [checked, closedHere, listing]);
+  const noteGone = useCallback((keys: readonly string[]) => setChecked((s) => new Set([...s, ...keys])), []);
 
   const [opening, setOpening] = useState<Readonly<Record<string, HomeOpening>>>({});
 
@@ -218,10 +219,24 @@ export function ShellPage({ route, onToggleSidebar }: { route: ShellRoute; onTog
   }, [hub, targets, trees]);
   useEffect(() => (hub ? onNodeChanged(() => void refresh()) : undefined), [hub, refresh]);
 
-  const { kept } = useKeptTerminals(shown);
+  const { kept, drop } = useKeptTerminals(shown);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
 
-  const shells = mid ? homeShells(listing[mid]?.data) : [];
+  // ── My terminals: the strip, and each tab's menu (rename, close) ──
+  const listed = useMemo(() => (mid ? homeShells(listing[mid]?.data) : []), [mid, listing]);
+  const online = Boolean(mid && targets.find((m) => m.id === mid)?.online);
+  const onShownClosed = useCallback((next: string | undefined) => {
+    // the next tab, in place; none left: the page says the terminal was closed (it is gone already), and asks for none
+    if (next && onComputer.current) navigate({ name: "shell", mid: onComputer.current, id: next }, true);
+  }, []);
+  const onClosed = useCallback((on: string, ids: readonly string[]) => {
+    for (const id of ids) drop({ mid: on, id });
+  }, [drop]);
+  const tabs = useTabActions({
+    mid, online, listing, space: mid ? trees[mid]?.find((sp) => sp.home) : undefined, shells: listed, shownId: shown?.id,
+    reload, onShownClosed, onClosed, closed: closedHere, setClosed: setClosedHere, onGone: noteGone,
+  });
+  const shells = tabs.shells;
   const out = mid ? opening[mid] : undefined;
   const pendingOpen = Boolean(out && !out.error && !out.opened);
   const waitKey =
@@ -251,7 +266,13 @@ export function ShellPage({ route, onToggleSidebar }: { route: ShellRoute; onTog
     <ComputerSwitch machines={targets} current={mid} listing={listing} rec={rec} name={name} onPick={pick} big={big} />
   );
   // "Opening…" in the strip only on a chosen computer (none is while the computers are read)
-  const strip = (big: boolean) => <Strip mid={mid} shells={shells} shownId={shown?.id} pending={pendingOpen || (!shown && mid !== undefined && waitKey !== null)} big={big} />;
+  const strip = (big: boolean) => (
+    <Strip mid={mid} shells={shells} shownId={shown?.id} pending={pendingOpen || (!shown && mid !== undefined && waitKey !== null)} big={big} fine={fine} items={tabs.items} />
+  );
+  // the open tab's menu in the header's ⋯ too, reachable with any pointer; its "Close tab" stands for the pane's "Close
+  // this pane" on a tab of one pane
+  const currentItems = current ? tabs.items(current) : [];
+  const soleCloses = Boolean(current && mid && currentItems.some((it) => it.key === "shell-tab-close") && tabTerminals(listing[mid]?.data, current.tabId).length <= 1);
   const plus = (big: boolean) => (
     <IconButton icon="plus" label={t("terminal-shellpage.new")} onClick={add} disabled={!canAdd} size={big ? 44 : 28} iconSize={big ? 18 : 15} />
   );
@@ -284,7 +305,8 @@ export function ShellPage({ route, onToggleSidebar }: { route: ShellRoute; onTog
 
   return (
     <div data-shell-page className="flex h-full min-w-0 flex-1 flex-col">
-      <header data-shell-header className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md">
+      {/* over the terminal: what opens from it (the saved commands) is drawn over the terminal too */}
+      <header data-shell-header className="relative z-10 flex h-11 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md">
         <IconButton icon="sidebar" label={t("shellswitch.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
         {bottom ? (
           <div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden text-meta" title={[current?.label, computer].filter(Boolean).join(" · ") || undefined}>
@@ -318,6 +340,10 @@ export function ShellPage({ route, onToggleSidebar }: { route: ShellRoute; onTog
                 compact
                 fullSupported={false}
                 aboveKeyBar={on ? bar : null}
+                shortcutDefaults={SHELL_SHORTCUTS}
+                shortcutsInHeader
+                tabItems={on ? currentItems : undefined}
+                omitPaneItems={on && soleCloses ? SOLE_PANE_OMIT : undefined}
               />
             </div>
           );
@@ -493,46 +519,5 @@ function ComputerSwitch({ machines, current, listing, rec, name, onPick, big }: 
       </button>
       {anchor && <Menu items={items} anchor={anchor} onClose={() => setAnchor(null)} side={big ? "top" : "bottom"} width={248} header={t("terminal-shellpage.computer")} />}
     </>
-  );
-}
-
-/** My terminals: the home space's shells as tabs ("<number> <name>"), and one on its way. */
-function Strip({ mid, shells, shownId, pending, big }: { mid?: string; shells: HomeShell[]; shownId?: string; pending: boolean; big: boolean }) {
-  const ref = useRef<HTMLElement>(null);
-  // the tab on screen is scrolled into the strip
-  useEffect(() => {
-    ref.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [shownId, shells.length]);
-  return (
-    <nav ref={ref} aria-label={t("lib-terminals.my_terminals")} className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-auto [scrollbar-width:none]">
-      {mid && shells.map((s) => {
-        const on = s.id === shownId;
-        const to: Route = { name: "shell", mid, id: s.id };
-        return (
-          <a
-            key={s.id}
-            href={href(to)}
-            onClick={(e) => goInPlace(e, to)}
-            aria-current={on ? "page" : undefined}
-            title={s.title || undefined}
-            className={cx(
-              // touch-hit: a 44 px reach for a finger where the tab is the header's size (a phone on its side)
-              "touch-hit flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-chip transition-colors duration-150",
-              big ? "h-11 px-3 text-meta" : "h-7 px-2 text-label",
-              on ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-2 hover:bg-hover hover:text-ink",
-            )}
-          >
-            {s.number !== undefined && <span className="font-mono text-ink-3 tabular-nums">{s.number}</span>}
-            <span className="max-w-40 truncate">{s.label || t("sidebar.nav_shell")}</span>
-          </a>
-        );
-      })}
-      {pending && (
-        <span role="status" className={cx("flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-chip text-ink-3", big ? "h-11 px-3 text-meta" : "h-7 px-2 text-label")}>
-          <Spinner size={11} />
-          {t("terminal-shellpage.opening_tab")}
-        </span>
-      )}
-    </nav>
   );
 }

@@ -38,5 +38,11 @@
   "reason_no_engine": "无法打开终端",
   "reason_other_engine": "无法保留终端",
   "reason_reading": "正在检查…",
-  "reason_read_failed": "无法检查"
+  "reason_read_failed": "无法检查",
+  "rename_tab": "重命名标签页…",
+  "rename_title": "重命名标签页",
+  "tab_actions": "{name} 的操作",
+  "close_title": "关闭“{name}”？",
+  "close_running": "此标签页中的 {program} 仍在运行，关闭标签页会停止它。",
+  "close_running_unknown": "此标签页中可能有 Shell 以外的程序在运行，关闭标签页会停止它。"
 }

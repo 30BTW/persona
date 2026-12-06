@@ -597,15 +597,36 @@ on the first one, in the home folder. Only with the hub's `pane_home_space`.
   page says to update Persona there, never asking it for a shell. That is said only where a classic herdr opens tabs (the
   only host a node keeps the home space on); a computer whose only hosts are others (Orca, herdr-core, tmux…): "can't
   keep your terminals"; one with no host that opens tabs: "can't open terminals".
+- **Tabs: rename and close (#24422)**: each tab of the strip has a menu (right click or its ⋯ with a mouse, a long press
+  with a finger, a tap on the tab already open; the open tab's also in the header's ⋯) with **Rename tab…** and
+  **Close tab**, the node menu's `POST /api/v1/machines/{mid}/tabs/rename {tab_id, label, kind}` and
+  `POST /api/v1/machines/{mid}/tabs/close {tab_id, kind}`, offered only where the host says `abilities.rename` /
+  `abilities.close_tab` and the computer is online. A new name is made one line and kept to 80 characters as the node
+  keeps it (`maxLabel`), shows at once and goes back, with the hub's words, if it is refused. A tab closes at once when
+  every pane in it is a plain shell at its prompt (`foreground` zsh, bash, fish or sh); with anything else in front, an
+  Agent, or a pane that does not say, the page asks first and names the program (an Agent by its product name). Closing
+  the tab on screen shows the next one (to the right, else the last to the left) or **This terminal was closed**; the
+  page never asks the hub for a new shell by itself. Rules: `web/src/lib/home-tabs.ts`; the strip:
+  `web/src/views/terminal/ShellTabs.tsx`.
+- **Saved commands (#24422)**: the web's browser-local list (`persona.terminal.shortcuts`); on this page a list nobody
+  edited shows a shell's commands (`ls -la`, `cd ~`, `git status`, `git pull`, `df -h`), an edited one as it is. The key
+  bar has it where the key bar shows, a header button where it does not; a pick types the command without Return, ↵ or
+  the user's own Return runs it.
 - **Mock and acceptance**: `MOCK_HOME_TERMINAL=1|seeded|old|node_old` (`scripts/mock/home_terminal_mock.py`, its tests in
   `scripts/mock/test_home_terminal_mock.py`): the home space labelled `Persona ~/`, an ordinary `~` workspace on the server
   holding an Agent, and (seeded, or `GET /mock/home_terminal?agent=<machine>`) an Agent in My terminals whose session says
   `space_role: "home"`; `node web/e2e/home-terminal.mjs <web URL> --hub <mock hub URL> --shots <dir>` (`--mode paged`
-  with `MOCK_SESSIONS_LIST=1 MOCK_SESSIONS_CATALOG=1 MOCK_MANAGERS=1`: the paged list's By space).
+  with `MOCK_SESSIONS_LIST=1 MOCK_SESSIONS_CATALOG=1 MOCK_MANAGERS=1`: the paged list's By space). The mock renames and
+  closes My terminals' tabs (`tabs/rename` refuses `offline`, `unsupported` and `closed` as the node would) and keeps what
+  reached a terminal (`GET /mock/terminal_input`); `node web/e2e/shell-tabs.mjs <web URL> --hub <mock hub URL> --shots <dir>`
+  renames, closes and picks a saved command (no Return reaches the terminal with the pick) at 1280 and 390 (touch), light
+  and dark.
 
 ### Not implemented
 
 - iOS, Android and HarmonyOS have no Terminal page or My terminals yet (#24425, `spec/cross-client-tracking.yaml`).
+- Saved commands kept on the hub for every device: the web's list stays in the browser for now; syncing it needs a
+  decision on secrets typed into a command, consent and edits made on two devices (a follow-up to #24422).
 - iOS: **Agents › ⋯ (list menu) › Terminals**, and **Terminals** on a computer's page (#4754, `apple/Persona/Views/Chats/TerminalsView.swift`): every pane of each computer, the Agents' under their titles, plain ones labelled Terminal with their `foreground` program and folder, a stopped Agent's left behind as "Finished: <title>". A plain pane opens in the existing terminal cover by its `pane:` address (watch and type); an Agent's, and a stopped Agent's, by its session, whose terminal page offers Resume (#4328). Each computer's header menu has New Terminal per workspace and Close Finished Terminals (preview, then confirm); a plain pane closes by swipe or long press, after a confirmation. A plain pane on herdr or Tern renames its tab from its long press and its terminal page's ⋯ (#6996, `tabs/rename`, as the web's node menu; `docs/apple/ios.md`, "Information architecture"), and the page reads the panes again every 8 seconds while it is in front. Android has it too (#2972): Terminal in Agents List Settings, see `docs/android/android.md` ("App shell and direct page entry").
 - Close tabs and split on iOS: outside this version, do it on the computer when needed (iOS closes a pane and renames a plain pane's tab, above).
 - Hosts without sessions or herdr (Paseo, botmux): no panes, empty list.

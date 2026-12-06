@@ -1981,3 +1981,17 @@ A transcript page can drop both the version group and its anchor while a histori
 selected group and the visible prefix at the time of the click. Commit the new snapshot when it arrives, and suppress
 live reply previews from the moment history opens. Version counts come from hub metadata even when the active
 message is outside the loaded page.
+
+## A Playwright click on a touch page turns it into a mouse page (#24422)
+
+`locator.click()` in a context with `hasTouch` still sends mouse pointer events (`pointerType: "mouse"`). The page takes
+the first one as a mouse plugged in (`lib/viewport.ts` `useFinePointer`, its one-time mouse promotion) and switches to
+its fine-pointer layout halfway through the test: on the Terminal page the bar under the terminal moved into the header,
+the key bar stopped being the way to saved commands, and a tap on the open tab no longer opened its menu, so the phone
+run tested the desktop. A touch run uses `locator.tap()` for every press, and a long press goes through CDP
+(`Input.dispatchTouchEvent` `touchStart`, wait for the menu, `touchEnd`), since Playwright has no touch hold
+(`web/e2e/shell-tabs.mjs`). A failed hub request whose code is `internal` is shown with the hub's generic words, not the
+node's, so an e2e check on a refusal matches the action's prefix ("Couldn't rename"), not the node's text. A touch
+target checked right after its popover opens is measured by layout (`offsetHeight`), as a fading-in block is (#23000): its
+box on screen (`getBoundingClientRect`) still has the `pop-in` animation's 0.96 scale, which Playwright's
+`reducedMotion: "reduce"` does not stop for an inline animation, so a 44 px row read 42.24 px.

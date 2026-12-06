@@ -11,8 +11,16 @@ clients never draw). The server also has an ordinary workspace herdr itself labe
 holding an Agent: it stays an ordinary Agent workspace, never My terminals.
 
 Its shells under control show a prompt in the home folder ("me@host ~ $"), and what is typed is kept with the hub's
-own (GET /mock/terminal_input). GET /mock/home_terminal says each computer's home space and the requests that came;
-GET /mock/home_terminal?agent=<machine> starts an Agent in a new tab of that computer's home space (made if missing).
+own (GET /mock/terminal_input: each `terminal_input` as it came, so a test sees whether a Return, "\r", went out). GET
+/mock/home_terminal says each computer's home space and the requests that came; GET /mock/home_terminal?agent=<machine>
+starts an Agent in a new tab of that computer's home space (made if missing).
+
+Its tabs are renamed and closed as the node menu asks (POST /api/v1/machines/{mid}/tabs/rename {tab_id, label} and
+tabs/close {tab_id}, #24422), the listing following, and both are recorded with the hub's own (GET /mock/node_actions). A
+rename to one of the words mock_hub.py refuses is refused the same way ("offline": 503 node_unreachable; "unsupported",
+"closed": 502 with the node's words); a name is kept as one line, its runs of whitespace one space, and an empty one or
+one over 80 characters is refused (400), as the node does. A tab of another space is the hub's
+own. A seeded "build" tab runs `npm` in front (its `foreground`), the others a zsh at its prompt.
 
 MOCK_HOME_TERMINAL=1 (with MOCK_TERMINAL_PANES=1, MOCK_TERMINAL_STREAM=1, MOCK_TERMINAL_CONTROL=1): no home space until
 the first shell; =seeded: every computer with a terminal host starts with one (tabs "shell" and "build", and an Agent's
@@ -165,6 +173,55 @@ def post_panes(d, h, req):
     return h.send_json({"pane": tab["pane"], "terminal": "pane:" + tab["pane"], "tab_id": tab["id"]})
 
 
+TAB_NAME_MAX = 80  # the node's limit for a tab's name (server/internal/node/panes_actions.go maxLabel)
+
+
+def tab_action(d, h, req, verb):
+    """POST …/tabs/rename and …/tabs/close for a tab of the home space, as the node does them; another tab: the hub's."""
+    hub = d.hub
+    if not os.environ.get("MOCK_TERMINAL_PANES"):
+        return False
+    try:
+        body = req.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    mid, tab_id = req.match["mid"], body.get("tab_id")
+    with LOCK:
+        space = STATE["spaces"].get(mid)
+        tab = next((t for t in space["tabs"] if t["id"] == tab_id), None) if space else None
+    if tab is None:
+        return False
+    hub.NODE_ACTIONS.append({"machine": mid, "route": "tabs/" + verb, **body})
+    if not hub.machine_online(mid):
+        return h.send_json({"error": "machine %s is offline" % mid, "code": "node_unreachable", "retryable": True, "delivered": "none"}, 503)
+    if verb == "rename":
+        label = body.get("label")
+        label = " ".join(label.split()) if isinstance(label, str) else None  # one line, as the node keeps it
+        if not label or len(label) > TAB_NAME_MAX:
+            return h.send_json({"error": "label must be 1-%d characters" % TAB_NAME_MAX, "code": "bad_request"}, 400)
+        # the words mock_hub.py's node_action refuses, refused the same way (#6996)
+        if label == "offline":
+            return h.send_json({"error": "machine %s is offline" % mid, "code": "node_unreachable", "retryable": True, "delivered": "none"}, 503)
+        if label in ("unsupported", "closed"):
+            words = "unsupported: this terminal app cannot do this" if label == "unsupported" else "tab %s is not running" % tab_id
+            return h.send_json({"error": words, "code": "internal"}, 502)
+        with LOCK:
+            tab["label"] = label
+        return h.send_json({})
+    with LOCK:
+        space["tabs"].remove(tab)
+        sid = tab.get("session_id")
+        if sid:  # an Agent's tab: its session goes with it
+            STATE["agents"][:] = [a for a in STATE["agents"] if a != (mid, sid)]
+            hub.SESSIONS[:] = [x for x in hub.SESSIONS if x.get("session_id") != sid]
+    for conn, drive in list(DRIVES.items()):  # its stream ends
+        if drive["mid"] == mid and drive["sid"] == "pane:" + tab["pane"]:
+            DRIVES.pop(conn, None)
+    return h.send_json({})
+
+
 def is_home(mid, sid):
     with LOCK:
         space = STATE["spaces"].get(mid)
@@ -257,6 +314,8 @@ def register(d):
     seed(d.hub)
     d.route("GET", r"/api/v1/machines/(?P<mid>[^/]+)/panes", lambda h, req: get_panes(d, h, req))
     d.route("POST", r"/api/v1/machines/(?P<mid>[^/]+)/panes", lambda h, req: post_panes(d, h, req))
+    d.route("POST", r"/api/v1/machines/(?P<mid>[^/]+)/tabs/rename", lambda h, req: tab_action(d, h, req, "rename"))
+    d.route("POST", r"/api/v1/machines/(?P<mid>[^/]+)/tabs/close", lambda h, req: tab_action(d, h, req, "close"))
     d.route("GET", "/mock/home_terminal", lambda h, req: mock_state(d.hub, h, req))
     d.ws("terminal_subscribe", lambda ws, msg: subscribe(d, ws, msg))
     d.ws("terminal_input", lambda ws, msg: typed(d, ws, msg))

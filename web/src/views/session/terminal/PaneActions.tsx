@@ -16,6 +16,7 @@ export function PaneActions({
   onSplit,
   compact,
   extraItems,
+  omit,
   onButton,
 }: {
   mid: string;
@@ -26,6 +27,9 @@ export function PaneActions({
   compact?: boolean;
   /** Additional menu items placed at the top of the overflow menu in compact mode. */
   extraItems?: MenuItem[];
+  /** The pane's own items left out, by key (the Terminal page's "Close tab" stands for "Close this pane" on a tab of
+   *  one pane). */
+  omit?: readonly string[];
   /** Called with the overflow trigger element when opened (so a submenu action like Settings can anchor a popover). */
   onButton?: (el: HTMLElement) => void;
 }) {
@@ -57,7 +61,7 @@ export function PaneActions({
   const splits = fullSupported && split
     ? (split.children as MenuItem[]).map((it) => ({ ...it, disabled: busy, onSelect: () => runSplit(it) }))
     : [];
-  const more = items.filter((it) => it.key === "node-close-pane" || it.key === "node-copy-id").map((it) => ({
+  const more = items.filter((it) => (it.key === "node-close-pane" || it.key === "node-copy-id") && !omit?.includes(it.key)).map((it) => ({
     ...it, divider: false, ...(it.key === "node-close-pane" ? { label: t("session-terminalpanel.close_this_pane") } : {}),
   }));
   const paneMenuItems: MenuItem[] = [

@@ -38,5 +38,11 @@
   "reason_no_engine": "Can't open terminals",
   "reason_other_engine": "Can't keep terminals",
   "reason_reading": "Checking…",
-  "reason_read_failed": "Couldn't check"
+  "reason_read_failed": "Couldn't check",
+  "rename_tab": "Rename tab…",
+  "rename_title": "Rename tab",
+  "tab_actions": "Actions for {name}",
+  "close_title": "Close “{name}”?",
+  "close_running": "{program} is still running in this tab. Closing the tab stops it.",
+  "close_running_unknown": "Something other than the shell may be running in this tab. Closing the tab stops it."
 }

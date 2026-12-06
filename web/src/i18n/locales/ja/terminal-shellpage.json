@@ -38,5 +38,11 @@
   "reason_no_engine": "ターミナルを開けません",
   "reason_other_engine": "ターミナルを保持できません",
   "reason_reading": "確認中…",
-  "reason_read_failed": "確認できませんでした"
+  "reason_read_failed": "確認できませんでした",
+  "rename_tab": "タブの名前を変更…",
+  "rename_title": "タブの名前を変更",
+  "tab_actions": "{name} の操作",
+  "close_title": "「{name}」を閉じますか？",
+  "close_running": "このタブでは {program} がまだ実行中です。タブを閉じると停止します。",
+  "close_running_unknown": "このタブではシェル以外のプログラムが実行中かもしれません。タブを閉じると停止します。"
 }
