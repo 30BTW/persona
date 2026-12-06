@@ -101,6 +101,45 @@ func TestLeaderFailedStartGoesOnlyToThatLeader(t *testing.T) {
 	}
 }
 
+func TestFailedStartDrainsWhenAgySummaryLags(t *testing.T) {
+	for _, status := range []string{proto.StatusUnknown, proto.StatusIdle} {
+		t.Run(status, func(t *testing.T) {
+			s, f, todos := newFailedBatchService(t, nil)
+			ctx := t.Context()
+			for _, id := range []string{"todo_a", "todo_b"} {
+				if err := s.superviseTodo(ctx, id, "lead1", nil, 0, "plan"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			main := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+			lead := proto.Session{SessionID: "lead1", MachineID: "server", Assistant: true, Status: proto.StatusWorking,
+				Agent: "agy", SourceKind: proto.SourceRuntime, SourceInstanceID: proto.HostAgy,
+				Capabilities: &proto.SessionCapabilities{SupervisionPolicy: true}}
+			s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: lead.SessionID})
+			f.setSessions("server", main, lead)
+			s.ownerRoundsSeen([]proto.Session{lead})
+			now := time.Now()
+			s.deliverDigest(ctx, s.settings(ctx), lead.SessionID, []superviseSignal{
+				failedBatchSignal(s, todos["todo_a"], now), failedBatchSignal(s, todos["todo_b"], now),
+			}, "", now, time.Time{})
+			if n := s.queuedFor(lead.SessionID); n != 1 || f.sentTo(lead.SessionID) != 0 {
+				t.Fatalf("working leader: queue=%d sends=%d", n, f.sentTo(lead.SessionID))
+			}
+
+			lead.Status = status
+			f.setSessions("server", main, lead)
+			s.SessionsChanged(ctx, DeviceSessions{MachineID: "server", Sessions: []proto.Session{main, lead}})
+			waitFor(t, "the failure digest to leave the leader's queue", func() bool {
+				return s.queuedFor(lead.SessionID) == 0
+			})
+			got := supervisionTo(f, lead.SessionID, sigFailed)
+			if len(got) != 1 || !strings.Contains(got[0], "todo_a") || !strings.Contains(got[0], "todo_b") || f.sentTo(main.SessionID) != 0 {
+				t.Fatalf("leader sends=%q, main sends=%d", got, f.sentTo(main.SessionID))
+			}
+		})
+	}
+}
+
 func TestMainFailedStartKeepsItsExistingRoute(t *testing.T) {
 	s, f := newQuietService(t)
 	f.known["lead1"] = true

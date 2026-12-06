@@ -687,11 +687,13 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 			b.setQueuedLocked(to, all)
 			b.mu.Unlock()
 			s.publish(ctx)
+			if msg.failedStartWake() {
+				s.drainIfIdle(ctx, toMachine, to)
+			}
 			return true
 		}
 	}
-	msg.Text, msg.Urgent = render(entries), anyDecision(kept)
-	msg.Signals = encodeDigestSignals(kept)
+	msg.Text = render(entries)
 	if managed {
 		msg.TodoDeliveryID = relayMsgID(to, msg)
 	}
@@ -773,6 +775,7 @@ func (b *superviseBook) setQueuedLocked(to string, list []superviseSignal) {
 func digestRelayMsg(kept []superviseSignal, now time.Time) relayMsg {
 	return relayMsg{
 		From: superviseTool, FromTitle: "督办", Tool: superviseTool, At: now.UTC(), Urgent: anyDecision(kept),
+		Signals:   encodeDigestSignals(kept),
 		Interject: slices.ContainsFunc(kept, func(g superviseSignal) bool { return g.Kind == sigDecisionReply }),
 	}
 }

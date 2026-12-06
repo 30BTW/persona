@@ -45,6 +45,55 @@ func TestFailedPlanTaskCarriesRetryWith(t *testing.T) {
 	}
 }
 
+func TestReadOnlyStartRefusalOffersRetryToSupervisor(t *testing.T) {
+	s, f := launcherRetryHub(t)
+	f.mu.Lock()
+	f.launcherList = []proto.Launcher{{Name: "work", Agent: "codex"}, {Name: "codex", Agent: "codex"}}
+	f.known["conv1"] = true
+	f.mu.Unlock()
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+	superviseTimed(t, s, shortSuperviseTimings)
+	todo, p := failOnWork(t, s, f, &rpc.Error{
+		Code: "readonly_unsupported", Message: "the launcher's arguments conflict with read-only mode",
+		Data: json.RawMessage(`{"delivered":"none","launchers":"codex"}`),
+	})
+	if got := p.Tasks[0].RetryWith; !slices.Equal(got, []string{"codex"}) {
+		t.Fatalf("retry_with = %v, want [codex]", got)
+	}
+	ctx := t.Context()
+	target, _ := json.Marshal(map[string]string{"id": todo.ID})
+	result, err := s.toolTaskGet(ctx, target)
+	if err != nil || !strings.Contains(result, `"retry_with":["codex"]`) {
+		t.Fatalf("task_get = %s, %v", result, err)
+	}
+	items, _, err := s.feed(ctx, "conv1", time.Time{})
+	if err != nil || !slices.ContainsFunc(items, func(item FeedItem) bool {
+		var receipt receiptBody
+		return item.Ref == todo.ID && item.Kind == feedReceipt && json.Unmarshal(item.Body, &receipt) == nil &&
+			slices.Equal(receipt.RetryWith, []string{"codex"})
+	}) {
+		t.Fatalf("failed-start receipt lacks retry alternatives: %v", err)
+	}
+	waitFor(t, "supervision to offer the compatible launcher", func() bool {
+		got := supervisionTo(f, "conv1", sigFailed)
+		return len(got) == 1 && strings.Contains(got[0], "可换启动器：codex")
+	})
+	retry, _ := json.Marshal(map[string]string{
+		"todo_id": todo.ID, "launcher": "codex", "reason": "Use the compatible read-only launcher.",
+	})
+	if _, err := s.toolTaskRetry(ctx, "conv1", retry); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the retried Agent to start", func() bool { return len(todoNow(s, todo.ID).Agents) == 1 })
+	f.mu.Lock()
+	last := f.starts[len(f.starts)-1]
+	f.mu.Unlock()
+	if last["launcher"] != "codex" || last["permission_mode"] != "plan" {
+		t.Fatalf("retry must keep the read-only sandbox: %v", last)
+	}
+}
+
 // Retry with another launcher: checked, then the same to-do is reopened and its agent starts on that launcher with its
 // default model, in the same directory; the plan task names it and says why (in the owner's language, as the plan's
 // other notes), and the task's history records the move.

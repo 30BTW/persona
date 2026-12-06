@@ -111,18 +111,24 @@ func (s *Service) toolTaskGet(ctx context.Context, args json.RawMessage) (string
 		return "", db.ErrTodoNotFound
 	}
 	outward := isOutwardReader(ctx)
+	detail := taskDetailOf(t, outward)
 	var links []assistantwire.TaskLinkRecord
 	if !outward {
 		links, err = s.listTaskLinks(ctx, t.ID)
 		if err != nil {
 			return "", err
 		}
+		if t.failedStart() {
+			if _, plan, i, err := s.remedyOf(ctx, t.ID); err == nil {
+				detail.RetryWith = plan.Tasks[i].RetryWith
+			}
+		}
 	}
 	return taskToolJSON(struct {
 		Task     taskDetailRow                  `json:"task"`
 		Criteria []BriefCriterion               `json:"criteria"`
 		Links    []assistantwire.TaskLinkRecord `json:"links,omitempty"`
-	}{taskDetailOf(t, outward), taskCriteria(t.Todo), links}, nil)
+	}{detail, taskCriteria(t.Todo), links}, nil)
 }
 
 func (s *Service) toolTaskCreate(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {

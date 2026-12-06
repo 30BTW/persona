@@ -101,6 +101,18 @@ func TestReadOnlyTerminalStartRefusesUnsupportedLaunchers(t *testing.T) {
 	}
 }
 
+func TestReadOnlyCodexConflictOffersCompatibleLaunchers(t *testing.T) {
+	withCodexLaunchers(t, map[string][]string{
+		"codex": {"codex"}, "conflicting": {"codex", "--full-auto"},
+		"other-conflict": {"codex", "-sworkspace-write"}, "review": {"codex", "--model", "sample-model"},
+	})
+	n, _, _ := startNode(t)
+	_, err := n.codexReadonlyArgs("conflicting", []string{"codex", "--full-auto"}, "plan")
+	if code, data := refusalOf(t, err); code != "readonly_unsupported" || data["launchers"] != "codex,review" {
+		t.Fatalf("start refusal: %v (%v)", err, data)
+	}
+}
+
 func TestReadOnlyCodexResume(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode, savedMode string

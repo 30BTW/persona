@@ -443,6 +443,8 @@ type receiptBody struct {
 	Summary string `json:"summary,omitempty"`
 	PR      string `json:"pr,omitempty"`
 	Machine string `json:"machine,omitempty"`
+	// RetryWith lists launchers the same computer can use after a failed start.
+	RetryWith []string `json:"retry_with,omitempty"`
 	// Files: what the agent handed over this turn (task_files.go, #10511): name and where it is on the conversation's
 	// computer, or why it could not come. Clients that do not know it ignore it.
 	Files  []taskFile     `json:"files,omitempty"`

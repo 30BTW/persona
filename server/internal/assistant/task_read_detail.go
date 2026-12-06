@@ -42,6 +42,7 @@ type taskDetailRow struct {
 	ReopenedAt      *time.Time                     `json:"reopened_at,omitempty"`
 	SeenAt          *time.Time                     `json:"seen_at,omitempty"`
 	StartError      string                         `json:"start_error,omitempty"`
+	RetryWith       []string                       `json:"retry_with,omitempty"`
 	Quiet           bool                           `json:"quiet"`
 	Agents          []TodoAgent                    `json:"agents"`
 	Images          []TodoImage                    `json:"images,omitempty"`

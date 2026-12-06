@@ -83,6 +83,40 @@ func TestRelayRanks(t *testing.T) {
 	}
 }
 
+func TestFailedStartMayUseAgyQueueDuringUnknownStatus(t *testing.T) {
+	var b relayBook
+	now := time.Now()
+	const id = "lead"
+	b.ownerSpokeLocked(id, now)
+	msg := digestRelayMsg([]superviseSignal{{Kind: sigFailed}}, now)
+	row := proto.Session{SessionID: id, SourceKind: proto.SourceRuntime, SourceInstanceID: proto.HostAgy, Agent: "agy", Status: proto.StatusUnknown}
+	b.ownerRoundsSeenLocked([]proto.Session{row}, now)
+	if b.holdLocked(id, msg, now) <= 0 {
+		t.Fatal("the owner's input has not started yet")
+	}
+	row.Status = proto.StatusWorking
+	b.ownerRoundsSeenLocked([]proto.Session{row}, now)
+	row.Status = proto.StatusUnknown
+	row.SourceInstanceID = "other"
+	b.ownerRoundsSeenLocked([]proto.Session{row}, now)
+	if b.holdLocked(id, msg, now) <= 0 {
+		t.Fatal("an unrelated runtime's unknown status must keep the gate")
+	}
+	row.SourceInstanceID = proto.HostAgy
+	b.ownerRoundsSeenLocked([]proto.Session{row}, now)
+	if b.holdLocked(id, msg, now) != 0 {
+		t.Fatal("an actionable failed start can use the companion's own queue")
+	}
+	if b.holdLocked(id, digestRelayMsg([]superviseSignal{{Kind: sigNeedsYou}}, now), now) <= 0 {
+		t.Fatal("other supervision still waits for the owner")
+	}
+	b.ownerSpokeLocked(id, now)
+	b.ownerRoundsSeenLocked([]proto.Session{row}, now)
+	if b.holdLocked(id, msg, now) <= 0 {
+		t.Fatal("new owner input must close the gate again")
+	}
+}
+
 // The supervision message itself (deliverDigest): held for the owner in an idle conversation, it waits on a decision
 // exactly when one of its signals does, also once a later signal merged into the one still queued, and its
 // relayDecisionMax then counts from that merge.

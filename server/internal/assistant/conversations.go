@@ -519,8 +519,10 @@ type relayBook struct {
 
 // ownerTurn is one conversation's owner-turn gate (#6394).
 type ownerTurn struct {
-	at      time.Time // when the owner last spoke during it; a later message refreshes the safety limits
-	working bool      // a session list has shown the conversation working since the owner spoke
+	at                time.Time // when the owner last spoke during it; a later message refreshes the safety limits
+	working           bool      // a session list showed the round working
+	workingSinceInput bool      // a list showed work since the owner's latest input
+	agyStatusUnknown  bool      // the companion can serialize a non-steering send when its status is uncertain
 }
 
 func (s *Service) relayLocked(ctx context.Context) bool {
@@ -1593,6 +1595,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 	var due []dueRelay
 	held := map[string]time.Duration{}
 	now := time.Now()
+	b.ownerRoundsSeenLocked(list, now)
 	for i, c := range list {
 		id := c.SessionID
 		if len(b.st.Queue[id]) == 0 || b.replacing[id] || undeliveredWaiting[i] {

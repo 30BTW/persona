@@ -99,6 +99,11 @@ func (s *Service) managedLauncher(ctx context.Context, name string) bool {
 // there (launcherAlternatives), suggested only for a failure of its launcher (launcherSpecificFailure); t carries the
 // failure's code and args.
 func (s *Service) retryLaunchers(ctx context.Context, m Device, t PlanTask, err error) []string {
+	if t.Readonly && t.ErrorCode == "readonly_unsupported" && t.ErrorArgs["launchers"] != "" {
+		// Only the node can inspect the permission flags on local shell launchers.
+		names := strings.Split(t.ErrorArgs["launchers"], ",")
+		return names[:min(len(names), retryWithMax)]
+	}
 	if !launcherSpecificFailure(err) {
 		return nil
 	}
