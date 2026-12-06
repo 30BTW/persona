@@ -7,15 +7,17 @@ import { getCachedTaskDetail, type TaskSummary } from "../../features/tasks";
 import { t } from "../../i18n";
 import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/todo-board-wire";
 import { Button, cx, IconButton, PageLoading } from "../../ui/atoms";
+import { CountBadge } from "../../ui/CountBadge";
 import { Empty } from "../../ui/Empty";
 import { Icon } from "../../ui/icons";
-import { Segmented } from "../../views/assistant/parts";
+import { Segmented, Tag } from "../../views/assistant/parts";
 import { When } from "../../ui/When";
 import { TasksRailToggle } from "../../views/tasks/TasksRailToggle";
 import type {
   WorkspaceFilterOption,
   WorkspaceWriteConflict,
 } from "./api";
+import { TaskStatusIndicator } from "./TaskStatusMark";
 import {
   type DirectionKanbanNestingMode,
   readKanbanNestingModePref,
@@ -57,24 +59,6 @@ function writeOverviewModePref(mode: WorkspaceOverviewMode): void {
 const CLOSED_BUCKETS: ReadonlySet<string> = new Set(["done", "cancelled"]);
 const MAX_OVERVIEW_TASKS = 12;
 const MAX_OVERVIEW_DECISIONS = 4;
-
-function bucketDotTone(key: string): "attention" | "ai" | "green" | "orange" | "muted" {
-  const parsed = parseTodoBoardSectionKey(key);
-  switch (parsed) {
-    case "needs_you":
-      return "attention";
-    case "pending_review":
-      return "ai";
-    case "in_progress":
-    case "done":
-      return "green";
-    case "waiting":
-    case "can_wait":
-      return "orange";
-    default:
-      return "muted";
-  }
-}
 
 function bucketLabel(key: string): string {
   const parsed = parseTodoBoardSectionKey(key);
@@ -347,11 +331,7 @@ export function TaskWorkspaceCanvas({
             >
               <Icon name="checklist" size={13} className="shrink-0" />
               <span>{t("task-workspace.tab_decisions")}</span>
-              {pendingDecisionCount > 0 && (
-                <span className="tw-tab-badge" data-tone="attention" data-testid="tw-tab-decisions-count">
-                  {pendingDecisionCount}
-                </span>
-              )}
+              <CountBadge count={pendingDecisionCount} tone="needs" data-testid="tw-tab-decisions-count" />
             </button>
 
             <button
@@ -364,11 +344,7 @@ export function TaskWorkspaceCanvas({
             >
               <Icon name="warning" size={13} className="shrink-0" />
               <span>{t("task-workspace.tab_conflicts")}</span>
-              {scopedConflicts.length > 0 && (
-                <span className="tw-tab-badge" data-tone="orange" data-testid="tw-tab-conflicts-count">
-                  {scopedConflicts.length}
-                </span>
-              )}
+              <CountBadge count={scopedConflicts.length} tone="neutral" data-testid="tw-tab-conflicts-count" />
             </button>
 
             <button
@@ -381,11 +357,7 @@ export function TaskWorkspaceCanvas({
             >
               <Icon name="merge" size={13} className="shrink-0" />
               <span>{t("task-workspace.tab_mergetrain")}</span>
-              {mergeTrainCount !== null && mergeTrainCount > 0 && (
-                <span className="tw-tab-badge" data-testid="tw-tab-mergetrain-count">
-                  {mergeTrainCount}
-                </span>
-              )}
+              <CountBadge count={mergeTrainCount ?? 0} tone="neutral" data-testid="tw-tab-mergetrain-count" />
             </button>
 
             {canWrite && (
@@ -618,7 +590,7 @@ export function TaskWorkspaceCanvas({
                           className="tw-overview-row"
                           onClick={() => onSelectTask(item.todo_id, manager)}
                         >
-                          <span className="tw-bucket-dot" data-tone="attention" aria-hidden="true" />
+                          <TaskStatusIndicator bucket="needs_you" />
                           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="truncate text-meta font-medium text-ink">{title}</span>
                             {prompt && (
@@ -691,7 +663,6 @@ export function TaskWorkspaceCanvas({
                       const taskManager = summary?.manager || cached?.manager || hydrated?.manager || manager;
                       const updatedAt = summary?.updated_at || cached?.updated_at || hydrated?.updated_at;
                       const dir = !isDirectionScoped ? directionByTask.get(id) : undefined;
-                      const tone = bucketDotTone(bucketKey);
 
                       return (
                         <button
@@ -701,7 +672,7 @@ export function TaskWorkspaceCanvas({
                           data-testid={`tw-overview-task-${id}`}
                           onClick={() => onSelectTask(id, taskManager)}
                         >
-                          <span className="tw-bucket-dot" data-tone={tone} aria-hidden="true" />
+                          <TaskStatusIndicator bucket={bucketKey} />
                           <span className="min-w-0 flex-1 truncate text-meta font-medium text-ink" title={title}>
                             {title}
                           </span>
@@ -711,10 +682,10 @@ export function TaskWorkspaceCanvas({
                             </span>
                           )}
                           {dir && (
-                            <span className="tw-chip shrink-0">
+                            <Tag className="tw-tag-fit gap-1">
                               <Icon name="target" size={10} className="shrink-0 text-ink-3" />
                               <span className="truncate">{dir.label}</span>
-                            </span>
+                            </Tag>
                           )}
                           <span className="shrink-0 text-submeta text-ink-3 whitespace-nowrap">
                             {bucketLabel(bucketKey)}
@@ -744,13 +715,13 @@ export function TaskWorkspaceCanvas({
                   </h3>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {overviewRepositories.map((repo) => (
-                      <span key={repo.id} className="tw-chip">
+                      <Tag key={repo.id} className="tw-tag-fit gap-1">
                         <Icon name="git" size={11} className="shrink-0 text-ink-3" />
                         <span className="truncate">{repo.label}</span>
                         {repo.count > 0 && (
                           <span className="text-ink-3 tabular-nums">{repo.count}</span>
                         )}
-                      </span>
+                      </Tag>
                     ))}
                   </div>
                 </section>

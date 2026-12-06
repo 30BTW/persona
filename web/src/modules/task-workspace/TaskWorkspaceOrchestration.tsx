@@ -9,8 +9,11 @@ import { formatDate, t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
 import { Button, PageLoading, toast } from "../../ui/atoms";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
+import { CheckMark } from "../../ui/CheckMark";
 import { Icon } from "../../ui/icons";
 import { SegmentedTrack } from "../../ui/Segmented";
+import { Tag } from "../../views/assistant/parts";
+import { settingsFieldClass, settingsInputClass } from "../../views/settings/SettingsParts";
 import {
   buildCausalTraceView,
   detachWorkspaceTaskParent,
@@ -522,10 +525,10 @@ export function TaskWorkspaceOrchestration({
             <span className="truncate">{label}</span>
           </button>
         ) : (
-          <span className="tw-chip tw-max-link-md">
+          <Tag className="tw-max-link-md gap-1 overflow-hidden">
             <span className="text-ink-3">{traceCauseKindLabel(edge.cause.kind)}:</span>
             <span className="truncate">{label}</span>
-          </span>
+          </Tag>
         )}
         {edge.isCycle && (
           <span className="tw-chip" data-tone="attention" data-testid="tw-trace-cycle-badge">
@@ -602,10 +605,10 @@ export function TaskWorkspaceOrchestration({
           {explicitProjectLabel && (
             <div className="flex flex-wrap items-center gap-1.5 text-submeta text-ink-3" data-testid="tw-detail-project">
               <span>{t("task-workspace.detail_kb_project")}</span>
-              <span className="tw-chip max-w-full">
+              <Tag className="max-w-full gap-1 overflow-hidden">
                 <Icon name="folder" size={11} className="shrink-0 text-ink-3" />
                 <span className="truncate">{explicitProjectLabel}</span>
-              </span>
+              </Tag>
             </div>
           )}
 
@@ -626,10 +629,10 @@ export function TaskWorkspaceOrchestration({
                     <Icon name="chevronRight" size={10} className="shrink-0 text-ink-3" />
                   </button>
                 ) : (
-                  <span className="tw-chip max-w-full">
+                  <Tag className="max-w-full gap-1 overflow-hidden">
                     <Icon name="target" size={12} className="shrink-0 text-ink-3" />
                     <span className="truncate">{direction.label}</span>
-                  </span>
+                  </Tag>
                 )}
               </div>
             )}
@@ -696,7 +699,7 @@ export function TaskWorkspaceOrchestration({
                           setParentCustom("");
                           setHierarchyError(null);
                         }}
-                        className="tw-select min-w-0 flex-1"
+                        className={`${settingsFieldClass} flex-1`}
                       >
                         <option value="">{t("task-workspace.choose_parent_placeholder")}</option>
                         {otherTasks.map((opt) => (
@@ -715,7 +718,7 @@ export function TaskWorkspaceOrchestration({
                         placeholder={t("task-workspace.task_id_placeholder")}
                         aria-label={t("task-workspace.task_id_placeholder")}
                         data-testid="tw-hierarchy-parent-input"
-                        className="tw-input w-36"
+                        className={`${settingsFieldClass} w-36`}
                       />
                     </div>
 
@@ -837,13 +840,13 @@ export function TaskWorkspaceOrchestration({
                     placeholder={t("task-workspace.split_child_title_placeholder")}
                     aria-label={t("task-workspace.split_child_title_placeholder")}
                     data-testid={`tw-split-title-${idx}`}
-                    className="tw-input min-w-0 flex-1"
+                    className={`${settingsFieldClass} flex-1`}
                   />
                   <select
                     aria-label={t("task-workspace.split_priority_label")}
                     value={child.priority}
                     onChange={(e) => updateChild(idx, { priority: e.target.value as WorkspaceSplitPriority })}
-                    className="tw-select w-28"
+                    className={`${settingsFieldClass} w-28`}
                   >
                     <option value="high">{t("task-workspace.priority_high")}</option>
                     <option value="normal">{t("task-workspace.priority_normal")}</option>
@@ -857,7 +860,7 @@ export function TaskWorkspaceOrchestration({
                   onChange={(e) => updateChild(idx, { notes: e.target.value })}
                   placeholder={t("task-workspace.split_child_notes_placeholder")}
                   aria-label={t("task-workspace.split_child_notes_placeholder")}
-                  className="tw-input"
+                  className={settingsInputClass}
                 />
 
                 <div className="flex flex-wrap items-center gap-3 text-submeta text-ink-2">
@@ -867,8 +870,9 @@ export function TaskWorkspaceOrchestration({
                       checked={child.copyRepoLinks}
                       onChange={(e) => updateChild(idx, { copyRepoLinks: e.target.checked })}
                       data-testid={`tw-split-copy-links-${idx}`}
-                      className="tw-check"
+                      className="tw-check-input sr-only"
                     />
+                    <CheckMark on={child.copyRepoLinks} className="tw-check-mark" />
                     <span>{t("task-workspace.split_copy_repo_links")}</span>
                   </label>
 
@@ -882,8 +886,9 @@ export function TaskWorkspaceOrchestration({
                             checked={child.afterIndices.includes(depIdx)}
                             onChange={() => toggleAfterIndex(idx, depIdx)}
                             data-testid={`tw-split-after-${idx}-${depIdx}`}
-                            className="tw-check"
+                            className="tw-check-input sr-only"
                           />
+                          <CheckMark on={child.afterIndices.includes(depIdx)} className="tw-check-mark" />
                           <span>#{depIdx + 1}</span>
                         </label>
                       ))}
@@ -900,8 +905,9 @@ export function TaskWorkspaceOrchestration({
                           type="checkbox"
                           checked={child.moveBlockerIds.includes(gate.id)}
                           onChange={() => toggleMoveBlocker(idx, gate.id)}
-                          className="tw-check"
+                          className="tw-check-input sr-only"
                         />
+                        <CheckMark on={child.moveBlockerIds.includes(gate.id)} className="tw-check-mark" />
                         <span className="truncate tw-max-link-xs">{gate.target || gate.id}</span>
                       </label>
                     ))}
@@ -979,7 +985,7 @@ export function TaskWorkspaceOrchestration({
                   setMergeConfirming(false);
                   setMergeError(null);
                 }}
-                className="tw-select min-w-0 flex-1"
+                className={`${settingsFieldClass} flex-1`}
               >
                 <option value="">{t("task-workspace.merge_source_placeholder")}</option>
                 {otherTasks.map((opt) => (
@@ -999,7 +1005,7 @@ export function TaskWorkspaceOrchestration({
                 placeholder={t("task-workspace.task_id_placeholder")}
                 aria-label={t("task-workspace.task_id_placeholder")}
                 data-testid="tw-merge-source-input"
-                className="tw-input w-36"
+                className={`${settingsFieldClass} w-36`}
               />
             </div>
 
@@ -1009,8 +1015,9 @@ export function TaskWorkspaceOrchestration({
                 checked={forceActiveAgent}
                 onChange={(e) => setForceActiveAgent(e.target.checked)}
                 data-testid="tw-merge-force"
-                className="tw-check"
+                className="tw-check-input sr-only"
               />
+              <CheckMark on={forceActiveAgent} className="tw-check-mark" />
               <span>{t("task-workspace.merge_force_active_agent")}</span>
             </label>
 

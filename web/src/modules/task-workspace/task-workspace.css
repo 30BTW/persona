@@ -454,44 +454,9 @@
   outline-offset: 1px;
 }
 
-.tw-select {
-  min-width: 0;
-  max-width: 180px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: var(--text-submeta);
-  line-height: 1.3;
-  outline: none;
-  transition: border-color 140ms ease;
-}
-
-.tw-select:focus-visible {
-  border-color: var(--accent);
-}
-
-.tw-hours-input {
-  width: 64px;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: var(--text-submeta);
-  font-variant-numeric: tabular-nums;
-  outline: none;
-}
-
-.tw-hours-input:focus-visible {
-  border-color: var(--accent);
-}
-
+/* the stale-hours field (the shared settings field) says a number it cannot use with a red edge */
 .tw-hours-input[aria-invalid="true"] {
-  border-color: var(--red);
+  box-shadow: inset 0 0 0 1px var(--red);
 }
 
 .tw-stale-pill {
@@ -993,33 +958,6 @@
   outline-offset: -2px;
 }
 
-.tw-bucket-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 9999px;
-  flex-shrink: 0;
-}
-
-.tw-bucket-dot[data-tone="attention"] {
-  background: var(--attention);
-}
-
-.tw-bucket-dot[data-tone="ai"] {
-  background: var(--ai);
-}
-
-.tw-bucket-dot[data-tone="green"] {
-  background: var(--green);
-}
-
-.tw-bucket-dot[data-tone="orange"] {
-  background: var(--orange);
-}
-
-.tw-bucket-dot[data-tone="muted"] {
-  background: var(--ink-3);
-}
-
 .tw-card {
   display: flex;
   flex-direction: column;
@@ -1058,6 +996,13 @@
   font-size: var(--text-submeta);
   line-height: 1.45;
   white-space: nowrap;
+}
+
+/* a neutral Tag's width cap in this module's rows: a long direction or repository name truncates inside it */
+.tw-tag-fit {
+  max-width: 180px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .tw-chip[data-tone="attention"] {
@@ -1160,32 +1105,6 @@
   outline-offset: 1px;
 }
 
-.tw-tab-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9999px;
-  font-size: var(--text-submeta);
-  font-weight: 600;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  background: var(--inset);
-  color: var(--ink-2);
-}
-
-.tw-tab-badge[data-tone="attention"] {
-  background: var(--orange-tint);
-  color: var(--attention);
-}
-
-.tw-tab-badge[data-tone="orange"] {
-  background: var(--orange-tint);
-  color: var(--orange);
-}
-
 .tw-conflict-strip {
   display: flex;
   align-items: center;
@@ -1276,29 +1195,6 @@
   border-color: var(--attention);
   background: var(--orange-tint);
   color: var(--ink);
-}
-
-.tw-input {
-  width: 100%;
-  min-width: 0;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--field);
-  color: var(--ink);
-  font-size: var(--text-submeta);
-  line-height: 1.35;
-  outline: none;
-  transition: border-color 140ms ease;
-}
-
-.tw-input:focus {
-  border-color: var(--accent);
-}
-
-.tw-input::placeholder {
-  color: var(--ink-3);
 }
 
 .tw-inline-link {
@@ -1552,8 +1448,11 @@
   border-color: var(--accent);
 }
 
-.tw-check {
-  accent-color: var(--accent);
+/* a tick row keeps its real checkbox (keyboard, form, screen readers) and shows the shared CheckMark; the mark wears
+   the focus ring the hidden input cannot */
+.tw-check-input:focus-visible + .tw-check-mark {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .tw-picker-list {
@@ -2362,30 +2261,6 @@ button.tw-metric-card:focus-visible {
 .tw-kanban-subtask-row:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
-}
-
-.tw-kanban-subtask-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  flex-shrink: 0;
-  background: var(--ink-3);
-}
-
-.tw-kanban-subtask-dot[data-tone="attention"] {
-  background: var(--attention);
-}
-
-.tw-kanban-subtask-dot[data-tone="ai"] {
-  background: var(--ai);
-}
-
-.tw-kanban-subtask-dot[data-tone="green"] {
-  background: var(--green);
-}
-
-.tw-kanban-subtask-dot[data-tone="orange"] {
-  background: var(--orange);
 }
 
 .tw-kanban-col-footer {

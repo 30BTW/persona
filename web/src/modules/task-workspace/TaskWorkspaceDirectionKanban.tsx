@@ -26,7 +26,7 @@ import {
   type TodoBoardProjection,
   type TodoBoardSectionKey,
 } from "../../lib/todo-board-wire";
-import { Button, cx, IconButton, Menu, Spinner, toast, useMenu } from "../../ui/atoms";
+import { Button, IconButton, Menu, Spinner, toast, useMenu } from "../../ui/atoms";
 import { CountBadge } from "../../ui/CountBadge";
 import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
@@ -34,6 +34,7 @@ import type { MenuItem } from "../../ui/menu-model";
 import { When } from "../../ui/When";
 import { TaskDetailView } from "../../views/tasks/TaskDetailView";
 import { reorganizeWorkspaceTasks, type WorkspaceFilterOption } from "./api";
+import { TaskStatusIndicator } from "./TaskStatusMark";
 import type { HydratedTaskMeta } from "./useTaskTitleHydration";
 import {
   CLOSED_BUCKETS,
@@ -113,24 +114,6 @@ export interface DirectionKanbanColumnModel {
   cards: DirectionKanbanCardModel[];
 }
 
-function bucketDotTone(key: string): "attention" | "ai" | "green" | "orange" | "muted" {
-  const parsed = parseTodoBoardSectionKey(key);
-  switch (parsed) {
-    case "needs_you":
-      return "attention";
-    case "pending_review":
-      return "ai";
-    case "in_progress":
-    case "done":
-      return "green";
-    case "waiting":
-    case "can_wait":
-      return "orange";
-    default:
-      return "muted";
-  }
-}
-
 function bucketLabel(key: string): string {
   const parsed = parseTodoBoardSectionKey(key);
   switch (parsed) {
@@ -155,15 +138,6 @@ function bucketLabel(key: string): string {
     default:
       return t("task-workspace.bucket_unknown");
   }
-}
-
-function phaseTextToneClass(key: string): string {
-  const parsed = parseTodoBoardSectionKey(key);
-  if (parsed === "needs_you") return "font-medium text-attention";
-  if (parsed === "in_progress") return "text-green";
-  if (parsed === "pending_review") return "text-ai";
-  if (parsed === "waiting" || parsed === "can_wait") return "text-orange";
-  return "text-ink-3";
 }
 
 interface BuildColumnsInput {
@@ -1152,7 +1126,6 @@ export function TaskWorkspaceDirectionKanban({
                     </div>
                   ) : (
                     col.cards.map((card) => {
-                      const tone = bucketDotTone(card.bucket);
                       const phaseName = bucketLabel(card.bucket);
                       const isSelectedInDrawer = drawerTask?.id === card.id;
                       const isDragging = draggingId === card.id;
@@ -1192,12 +1165,9 @@ export function TaskWorkspaceDirectionKanban({
 
                           <div className="tw-kanban-card-content">
                             <div className="flex min-w-0 items-start gap-1.5">
-                              <span
-                                className="tw-bucket-dot mt-1.5"
-                                data-tone={tone}
-                                title={phaseName}
-                                aria-hidden="true"
-                              />
+                              <span className="mt-1 flex shrink-0" title={phaseName}>
+                                <TaskStatusIndicator bucket={card.bucket} />
+                              </span>
                               <span
                                 className="tw-kanban-card-title min-w-0 flex-1 text-meta font-medium text-ink"
                                 title={card.title}
@@ -1241,7 +1211,7 @@ export function TaskWorkspaceDirectionKanban({
                             )}
 
                             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 pl-3.5 text-submeta text-ink-3">
-                              <span className={cx("whitespace-nowrap", phaseTextToneClass(card.bucket))}>
+                              <span className="whitespace-nowrap">
                                 {phaseName}
                               </span>
 
@@ -1306,11 +1276,7 @@ export function TaskWorkspaceDirectionKanban({
                                       }}
                                       className="tw-kanban-subtask-row"
                                     >
-                                      <span
-                                        className="tw-kanban-subtask-dot"
-                                        data-tone={bucketDotTone(sub.bucket)}
-                                        aria-hidden="true"
-                                      />
+                                      <TaskStatusIndicator bucket={sub.bucket} />
                                       <span className="min-w-0 flex-1 truncate" title={sub.title}>
                                         {sub.title}
                                       </span>

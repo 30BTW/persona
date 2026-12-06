@@ -10,11 +10,13 @@ import { credentialOwner, errorText } from "../../lib/api";
 import { safeWebURL } from "../../lib/format";
 import { Button, PageLoading, toast } from "../../ui/atoms";
 import { Empty } from "../../ui/Empty";
+import { CheckMark } from "../../ui/CheckMark";
 import { Icon } from "../../ui/icons";
 import { ListError } from "../../ui/ListError";
 import { SearchField } from "../../ui/SearchField";
 import { When } from "../../ui/When";
-import { Segmented } from "../../views/assistant/parts";
+import { Segmented, Tag } from "../../views/assistant/parts";
+import { settingsFieldClass } from "../../views/settings/SettingsParts";
 import {
   fetchWorkspaceDecisionGroups,
   fetchWorkspaceMergeTrain,
@@ -459,7 +461,7 @@ export function WorkspaceDecisionsPanel({
               placeholder={t("task-workspace.decisions_reply_placeholder")}
               aria-label={t("task-workspace.decisions_reply_placeholder")}
               data-testid="tw-decisions-batch-reply"
-              className="tw-input min-w-0 flex-1"
+              className={`${settingsFieldClass} flex-1`}
             />
             <Button
               tone="primary"
@@ -546,16 +548,19 @@ export function WorkspaceDecisionsPanel({
                       >
                         <div className="flex items-start gap-2">
                           {canWrite && (
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleItem(item.task_id)}
-                              aria-label={t("task-workspace.decisions_select_item", {
-                                title: displayTitle(item.task_id),
-                              })}
-                              data-testid={`tw-decision-check-${item.task_id}`}
-                              className="mt-1 shrink-0 tw-check"
-                            />
+                            <label className="touch-hit mt-1 flex shrink-0 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleItem(item.task_id)}
+                                aria-label={t("task-workspace.decisions_select_item", {
+                                  title: displayTitle(item.task_id),
+                                })}
+                                data-testid={`tw-decision-check-${item.task_id}`}
+                                className="tw-check-input sr-only"
+                              />
+                              <CheckMark on={checked} className="tw-check-mark" />
+                            </label>
                           )}
                           <div className="flex min-w-0 flex-1 flex-col gap-1">
                             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -872,13 +877,16 @@ export function WorkspaceMaintenancePanel({
                         checked={checked}
                         onChange={() => toggleTask(opt.id)}
                         data-testid={`tw-reorg-check-${opt.id}`}
-                        className="shrink-0 tw-check"
+                        className="tw-check-input sr-only"
                       />
+                      <CheckMark on={checked} className="tw-check-mark shrink-0" />
                       <span className="min-w-0 flex-1 truncate text-ink" title={opt.title}>
                         {opt.title}
                       </span>
                       {opt.directionLabel && (
-                        <span className="tw-chip shrink-0">{opt.directionLabel}</span>
+                        <Tag className="tw-tag-fit">
+                          <span className="truncate">{opt.directionLabel}</span>
+                        </Tag>
                       )}
                     </label>
                   );
@@ -898,7 +906,7 @@ export function WorkspaceMaintenancePanel({
                   data-testid="tw-reorg-parent-mode"
                   value={parentMode}
                   onChange={(e) => setParentMode(e.target.value as FieldMode)}
-                  className="tw-select"
+                  className={settingsFieldClass}
                 >
                   <option value="keep">{t("task-workspace.field_keep")}</option>
                   <option value="set">{t("task-workspace.field_set")}</option>
@@ -910,7 +918,7 @@ export function WorkspaceMaintenancePanel({
                     data-testid="tw-reorg-parent-target"
                     value={parentTarget}
                     onChange={(e) => setParentTarget(e.target.value)}
-                    className="tw-select min-w-0 flex-1"
+                    className={`${settingsFieldClass} flex-1`}
                   >
                     <option value="">{t("task-workspace.choose_parent_placeholder")}</option>
                     {parentCandidates.map((opt) => (
@@ -933,7 +941,7 @@ export function WorkspaceMaintenancePanel({
                   data-testid="tw-reorg-direction-mode"
                   value={directionMode}
                   onChange={(e) => setDirectionMode(e.target.value as FieldMode)}
-                  className="tw-select"
+                  className={settingsFieldClass}
                 >
                   <option value="keep">{t("task-workspace.field_keep")}</option>
                   <option value="set">{t("task-workspace.field_set")}</option>
@@ -945,7 +953,7 @@ export function WorkspaceMaintenancePanel({
                     data-testid="tw-reorg-direction-target"
                     value={directionTarget}
                     onChange={(e) => setDirectionTarget(e.target.value)}
-                    className="tw-select min-w-0 flex-1"
+                    className={`${settingsFieldClass} flex-1`}
                   >
                     <option value="">{t("task-workspace.choose_direction_placeholder")}</option>
                     {directionOptions.map((opt) => (
@@ -965,8 +973,9 @@ export function WorkspaceMaintenancePanel({
                   checked={includeChildren}
                   onChange={(e) => setIncludeChildren(e.target.checked)}
                   data-testid="tw-reorg-include-children"
-                  className="tw-check"
+                  className="tw-check-input sr-only"
                 />
+                <CheckMark on={includeChildren} className="tw-check-mark" />
                 <span>{t("task-workspace.reorganize_include_children")}</span>
               </label>
               <label className="flex cursor-pointer items-center gap-1.5">
@@ -975,8 +984,9 @@ export function WorkspaceMaintenancePanel({
                   checked={transferSupervision}
                   onChange={(e) => setTransferSupervision(e.target.checked)}
                   data-testid="tw-reorg-transfer-supervision"
-                  className="tw-check"
+                  className="tw-check-input sr-only"
                 />
+                <CheckMark on={transferSupervision} className="tw-check-mark" />
                 <span>{t("task-workspace.reorganize_transfer_supervision")}</span>
               </label>
             </div>
@@ -1341,7 +1351,7 @@ export function WorkspaceMergeTrainPanel({
               <Icon name="external" size={10} className="shrink-0 text-ink-3" />
             </a>
           ) : item.pr_number ? (
-            <span className="tw-chip shrink-0">PR #{item.pr_number}</span>
+            <Tag>PR #{item.pr_number}</Tag>
           ) : null}
         </div>
 
@@ -1372,7 +1382,7 @@ export function WorkspaceMergeTrainPanel({
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <h2 className="text-card-title font-semibold text-ink">{t("task-workspace.mergetrain_title")}</h2>
-            <span className="tw-chip">{t("task-workspace.read_only_badge")}</span>
+            <Tag>{t("task-workspace.read_only_badge")}</Tag>
           </div>
           <p className="text-submeta text-ink-3">{t("task-workspace.mergetrain_subtitle")}</p>
         </div>
