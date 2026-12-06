@@ -52,6 +52,10 @@ jobs:
             VERSION=${{ steps.version.outputs.version }}
             IMAGE=${{ steps.version.outputs.image }}
             NODE_PLATFORMS=linux/amd64
+            # The web stage runs `npm run pake:build && npm run build`; the December
+            # web bundle exceeds Node's default ~2 GB heap on hosted runners (tag run
+            # 47635689352 smoke OOM'd with exit 134). Same value as cli-web-release.yml.
+            NODE_OPTIONS=--max-old-space-size=4096
           cache-from: type=gha,scope=hub
           cache-to: type=gha,scope=hub,mode=max,timeout=2m,ignore-error=true
       - name: Isolated Compose smoke
@@ -98,6 +102,8 @@ jobs:
           build-args: |
             VERSION=${{ needs.smoke.outputs.version }}
             IMAGE=${{ needs.smoke.outputs.image }}
+            # Keep the web build heap budget identical to the smoke build above (#24258).
+            NODE_OPTIONS=--max-old-space-size=4096
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=hub
