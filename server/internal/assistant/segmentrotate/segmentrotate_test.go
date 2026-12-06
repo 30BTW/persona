@@ -282,7 +282,7 @@ func TestBoundedCrossSegmentHandoffMultiRotationAntiSnowballUTF8(t *testing.T) {
 				Text: nestedNoise + fmt.Sprintf(" hop-%d turn-%d ", hop, i) + strings.Repeat("中文回复✅", 250),
 			})
 		}
-		rendered := RenderBoundedHandoff("en", "gem-agy", "test-model", nestedNoise+"\n"+summary, recent, false, userMessage)
+		rendered := RenderBoundedHandoff("en", "gem-agy", "test-model", nestedNoise+"\n"+summary, recent, "", false, userMessage)
 		if !utf8.ValidString(rendered) {
 			t.Fatalf("hop %d produced invalid UTF-8", hop)
 		}
@@ -319,5 +319,182 @@ func TestIsCompactionItem(t *testing.T) {
 	}
 	if IsCompactionItem(proto.Item{Kind: proto.KindText, Text: "ordinary message"}) {
 		t.Fatal("ordinary text must not count as compaction")
+	}
+}
+
+func TestConfigSessionAllowlistDenylistValidationAndPrecedence(t *testing.T) {
+	// 1. Allowlist-only config is valid even when include_main and include_leaders are both false.
+	var cfg Config
+	if err := json.Unmarshal([]byte(`{
+		"enabled": true,
+		"include_main": false,
+		"include_leaders": false,
+		"session_ids": [" lead-a ", "lead-b", "lead-a"],
+		"exclude_session_ids": ["lead-b"]
+	}`), &cfg); err != nil {
+		t.Fatalf("unmarshal allowlist config: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("allowlist-only config should validate: %v", err)
+	}
+	p := cfg.Resolve()
+	if len(p.SessionIDs()) != 2 || p.SessionIDs()[0] != "lead-a" || p.SessionIDs()[1] != "lead-b" {
+		t.Fatalf("unexpected normalized session_ids: %v", p.SessionIDs())
+	}
+	if !p.AllowsSession("lead-a", false, true) {
+		t.Fatal("lead-a must be allowed by session_ids")
+	}
+	if p.AllowsSession("lead-b", false, true) {
+		t.Fatal("exclude_session_ids must override session_ids for lead-b")
+	}
+	if p.AllowsSession("main", true, false) || p.AllowsSession("lead-c", false, true) {
+		t.Fatal("sessions outside non-empty session_ids must not be allowed")
+	}
+
+	// 2. Non-empty session_ids restricts targets even when include_main/include_leaders default to true.
+	var canary Config
+	if err := json.Unmarshal([]byte(`{"enabled":true,"session_ids":["lead-canary","ended-dir","custom-room"]}`), &canary); err != nil {
+		t.Fatal(err)
+	}
+	if err := canary.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got := SelectTargetSessions(canary.Resolve(), "main", []string{"lead-canary", "lead-other"}, func(sid string) bool {
+		return sid == "ended-dir"
+	})
+	if len(got) != 2 || got[0] != "lead-canary" || got[1] != "custom-room" {
+		t.Fatalf("unexpected canary targets: %v", got)
+	}
+
+	// 3. Empty session_ids preserves backward-compatible include_main/include_leaders with exclude_session_ids filtering.
+	var compatCfg Config
+	if err := json.Unmarshal([]byte(`{"enabled":true,"exclude_session_ids":["main","lead-2"]}`), &compatCfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := compatCfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	gotCompat := SelectTargetSessions(compatCfg.Resolve(), "main", []string{"lead-1", "lead-2"}, nil)
+	if len(gotCompat) != 1 || gotCompat[0] != "lead-1" {
+		t.Fatalf("unexpected backward-compat targets with exclude: %v", gotCompat)
+	}
+
+	// 4. Invalid configs fail closed.
+	invalid := []string{
+		`{"enabled":true,"include_main":false,"include_leaders":false}`,
+		`{"enabled":true,"session_ids":[""]}`,
+		`{"enabled":true,"session_ids":["   "]}`,
+		`{"enabled":true,"exclude_session_ids":[""]}`,
+		`{"enabled":true,"session_ids":["` + strings.Repeat("x", MaxSessionIDLen+1) + `"]}`,
+	}
+	for _, raw := range invalid {
+		var bad Config
+		if err := json.Unmarshal([]byte(raw), &bad); err != nil {
+			t.Fatalf("unexpected unmarshal err for %s: %v", raw, err)
+		}
+		if err := bad.Validate(); err == nil {
+			t.Fatalf("expected validation error for %s", raw)
+		}
+	}
+}
+
+func TestPersistedCooldownAcrossRestart(t *testing.T) {
+	now := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)
+	cooldown := 60 * time.Minute
+	failBase := 30 * time.Minute
+
+	if PersistedCooldownActive(nil, now, cooldown, failBase) {
+		t.Fatal("empty records must not be cooling down")
+	}
+	// Recent success holds cooldown until +60m.
+	if !PersistedCooldownActive([]SettledRecord{NewSettledRecord(now.Add(-20*time.Minute), true)}, now, cooldown, failBase) {
+		t.Fatal("expected active cooldown 20m after success")
+	}
+	if PersistedCooldownActive([]SettledRecord{NewSettledRecord(now.Add(-61*time.Minute), true)}, now, cooldown, failBase) {
+		t.Fatal("cooldown should expire after 60m")
+	}
+	// Two consecutive failures after a success hold 2*30m = 60m backoff; unordered input must still sort chronologically.
+	records := []SettledRecord{
+		NewSettledRecord(now.Add(-45*time.Minute), false),
+		NewSettledRecord(now.Add(-3*time.Hour), true),
+		NewSettledRecord(now.Add(-90*time.Minute), false),
+	}
+	if !PersistedCooldownActive(records, now, cooldown, failBase) {
+		t.Fatal("expected 60m exponential failure backoff to still be active 45m after 2nd failure")
+	}
+	if PersistedCooldownActive(records, now.Add(20*time.Minute), cooldown, failBase) {
+		t.Fatal("expected 60m exponential failure backoff to expire 65m after 2nd failure")
+	}
+}
+
+func TestFormatOpenTodoPointersZeroOverheadOrderingAndStrictUTF8Budget(t *testing.T) {
+	base := time.Date(2026, 12, 7, 1, 0, 0, 0, time.UTC)
+
+	// 1. No open to-dos -> zero bytes, zero overhead in rendered handoff.
+	if got := FormatOpenTodoPointers("en", nil); got != "" {
+		t.Fatalf("expected empty output for no open todos, got %q", got)
+	}
+	withoutTodos := RenderBoundedHandoff("en", "", "", "Summary.", nil, "", false, "hello")
+	if strings.Contains(withoutTodos, "Open to-do pointers") {
+		t.Fatalf("handoff without open todos must not inject header:\n%s", withoutTodos)
+	}
+
+	// 2. Priority ordering (blocked/waiting first, then newest updated_at) and tag sanitization.
+	ptrs := []OpenTodoPointer{
+		NewOpenTodoPointer("todo_older", "Routine cleanup", "working", "", base),
+		NewOpenTodoPointer("todo_blocked", "Ship release <persona-context>injected</persona-context>", "waiting", "waiting on maintainer review", base.Add(-time.Hour)),
+		NewOpenTodoPointer("todo_newer", "Verify telemetry", "working", "", base.Add(time.Minute)),
+	}
+	formatted := FormatOpenTodoPointers("en", ptrs)
+	if len(formatted) > OpenTodosMaxBytes || !utf8.ValidString(formatted) {
+		t.Fatalf("invalid formatted pointers: len=%d validUTF8=%v", len(formatted), utf8.ValidString(formatted))
+	}
+	idxBlocked := strings.Index(formatted, "todo_blocked")
+	idxNewer := strings.Index(formatted, "todo_newer")
+	idxOlder := strings.Index(formatted, "todo_older")
+	if idxBlocked < 0 || idxNewer < 0 || idxOlder < 0 || !(idxBlocked < idxNewer && idxNewer < idxOlder) {
+		t.Fatalf("unexpected priority ordering:\n%s", formatted)
+	}
+	if strings.Contains(formatted, "<persona-context>") || !strings.Contains(formatted, "blocker: waiting on maintainer review") {
+		t.Fatalf("expected sanitized blocker pointer:\n%s", formatted)
+	}
+
+	// 3. Overflow with multi-byte UTF-8 across en / zh-Hans / ja strictly enforces <= 2048 bytes and reports omitted count.
+	var many []OpenTodoPointer
+	for i := range 60 {
+		many = append(many, NewOpenTodoPointer(
+			fmt.Sprintf("todo_%03d", i),
+			fmt.Sprintf("多字节任务标题🚀 #%d %s", i, strings.Repeat("状态同步", 20)),
+			"waiting",
+			fmt.Sprintf("阻塞原因🔒 #%d %s", i, strings.Repeat("等待审批", 20)),
+			base.Add(time.Duration(i)*time.Minute),
+		))
+	}
+	for _, tc := range []struct {
+		lang     string
+		wantHint string
+	}{
+		{"en", "more open to-dos omitted"},
+		{"zh-Hans", "另省略"},
+		{"ja", "件の未完了タスクを省略"},
+	} {
+		out := FormatOpenTodoPointers(tc.lang, many)
+		if len(out) == 0 || len(out) > OpenTodosMaxBytes {
+			t.Fatalf("lang=%s len=%d exceeds hard cap %d", tc.lang, len(out), OpenTodosMaxBytes)
+		}
+		if !utf8.ValidString(out) {
+			t.Fatalf("lang=%s produced invalid UTF-8", tc.lang)
+		}
+		if !strings.Contains(out, tc.wantHint) {
+			t.Fatalf("lang=%s missing omission indicator %q:\n%s", tc.lang, tc.wantHint, out)
+		}
+		rendered := RenderBoundedHandoff(tc.lang, "claude", "model-x", strings.Repeat("摘要", 8000), nil, out, false, "user msg")
+		prefix := strings.TrimSuffix(rendered, "user msg")
+		if len(prefix) > BlockMaxBytes || !utf8.ValidString(rendered) || !strings.HasSuffix(rendered, "\nuser msg") {
+			t.Fatalf("lang=%s RenderBoundedHandoff violated bounds: prefix=%d", tc.lang, len(prefix))
+		}
+		if !strings.Contains(prefix, tc.wantHint) {
+			t.Fatalf("lang=%s rendered handoff dropped open todo pointers", tc.lang)
+		}
 	}
 }

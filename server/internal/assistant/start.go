@@ -892,13 +892,13 @@ type mainHandoff struct {
 	Summary         string                     `json:"summary,omitempty"`
 	SummarySource   proto.HandoffSummarySource `json:"summary_source,omitempty"`
 	SummaryFallback string                     `json:"summary_fallback,omitempty"`
+	OpenTodos       string                     `json:"open_todos,omitempty"`
 	Partial         bool                       `json:"partial,omitempty"`
 	Recent          []struct {
 		Role string `json:"role"`
 		Text string `json:"text"`
 	} `json:"recent,omitempty"`
-	// Pick: the model pick of a main conversation cleared in place (clearMain), for the next one to start on and keep
-	// (model_pick.go). A new main conversation (newMain) starts on the default, so its handoff has none.
+	// Pick: model pick of a cleared main conversation (model_pick.go); nil for newMain.
 	Pick *models.ModelPick `json:"pick,omitempty"`
 }
 

@@ -8,6 +8,8 @@ package segmentrotate
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -23,6 +25,8 @@ const (
 	MaxItemsLimit             = 100000
 	MaxCooldownMinutes        = 10080
 	MaxFailureCooldownMinutes = 10080
+	MaxSessionIDs             = 256
+	MaxSessionIDLen           = 256
 
 	MaxFailureBackoff = 6 * time.Hour
 	ProbeRetryDelay   = 5 * time.Minute
@@ -62,6 +66,8 @@ type rawConfig struct {
 	FailureCooldownMinutes *int            `json:"failure_cooldown_minutes,omitempty"`
 	IncludeMain            defaultTrueBool `json:"include_main"`
 	IncludeLeaders         defaultTrueBool `json:"include_leaders"`
+	SessionIDs             []string        `json:"session_ids,omitempty"`
+	ExcludeSessionIDs      []string        `json:"exclude_session_ids,omitempty"`
 }
 
 // Config is the decoded assistant.auto_fresh_segment section of manager.json.
@@ -77,6 +83,8 @@ type Config struct {
 	includeMain            bool
 	includeLeadersSet      bool
 	includeLeaders         bool
+	sessionIDs             []string
+	excludeSessionIDs      []string
 }
 
 // UnmarshalJSON decodes assistant.auto_fresh_segment from manager.json.
@@ -92,6 +100,8 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 		maxItems:               raw.MaxItems,
 		cooldownMinutes:        raw.CooldownMinutes,
 		failureCooldownMinutes: raw.FailureCooldownMinutes,
+		sessionIDs:             slices.Clone(raw.SessionIDs),
+		excludeSessionIDs:      slices.Clone(raw.ExcludeSessionIDs),
 	}
 	if raw.IncludeMain.set {
 		c.includeMainSet, c.includeMain = true, raw.IncludeMain.val
@@ -100,6 +110,40 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 		c.includeLeadersSet, c.includeLeaders = true, raw.IncludeLeaders.val
 	}
 	return nil
+}
+
+func validateSessionIDList(field string, list []string) error {
+	if len(list) > MaxSessionIDs {
+		return fmt.Errorf("assistant.auto_fresh_segment.%s must contain at most %d entries", field, MaxSessionIDs)
+	}
+	for i, raw := range list {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return fmt.Errorf("assistant.auto_fresh_segment.%s[%d] must not be empty", field, i)
+		}
+		if len(trimmed) > MaxSessionIDLen {
+			return fmt.Errorf("assistant.auto_fresh_segment.%s[%d] exceeds %d bytes", field, i, MaxSessionIDLen)
+		}
+	}
+	return nil
+}
+
+func normalizeSessionIDList(list []string) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, raw := range list {
+		id := strings.TrimSpace(raw)
+		if id == "" || slices.Contains(out, id) {
+			continue
+		}
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // Validate checks range bounds and fail-closed consistency rules for manager.json.
@@ -119,13 +163,19 @@ func (c Config) Validate() error {
 	if c.failureCooldownMinutes != nil && (*c.failureCooldownMinutes < 1 || *c.failureCooldownMinutes > MaxFailureCooldownMinutes) {
 		return fmt.Errorf("assistant.auto_fresh_segment.failure_cooldown_minutes must be between 1 and %d", MaxFailureCooldownMinutes)
 	}
+	if err := validateSessionIDList("session_ids", c.sessionIDs); err != nil {
+		return err
+	}
+	if err := validateSessionIDList("exclude_session_ids", c.excludeSessionIDs); err != nil {
+		return err
+	}
 	p := c.Resolve()
 	if p.enabled {
 		if p.minCompactions == 0 && p.maxItems == 0 {
 			return fmt.Errorf("assistant.auto_fresh_segment: at least one of min_compactions or max_items must be greater than 0 when enabled")
 		}
-		if !p.includeMain && !p.includeLeaders {
-			return fmt.Errorf("assistant.auto_fresh_segment: at least one of include_main or include_leaders must be true when enabled")
+		if !p.includeMain && !p.includeLeaders && len(p.sessionIDs) == 0 {
+			return fmt.Errorf("assistant.auto_fresh_segment: at least one of include_main, include_leaders, or session_ids must be configured when enabled")
 		}
 	}
 	return nil
@@ -142,6 +192,8 @@ func (c Config) Resolve() Policy {
 		failureCooldownMinutes: DefaultFailureCooldownMinutes,
 		includeMain:            !c.includeMainSet || c.includeMain,
 		includeLeaders:         !c.includeLeadersSet || c.includeLeaders,
+		sessionIDs:             normalizeSessionIDList(c.sessionIDs),
+		excludeSessionIDs:      normalizeSessionIDList(c.excludeSessionIDs),
 	}
 	if c.idleMinutes != nil {
 		p.idleMinutes = *c.idleMinutes
@@ -171,6 +223,8 @@ type Policy struct {
 	failureCooldownMinutes int
 	includeMain            bool
 	includeLeaders         bool
+	sessionIDs             []string
+	excludeSessionIDs      []string
 }
 
 // NewPolicy constructs a Policy explicitly (used by tests).
@@ -187,11 +241,20 @@ func NewPolicy(enabled bool, idleMinutes, minCompactions, maxItems, cooldownMinu
 	}
 }
 
-func (p Policy) Enabled() bool        { return p.enabled }
-func (p Policy) IdleMinutes() int     { return p.idleMinutes }
-func (p Policy) MinCompactions() int  { return p.minCompactions }
-func (p Policy) MaxItems() int        { return p.maxItems }
-func (p Policy) CooldownMinutes() int { return p.cooldownMinutes }
+// WithSessionFilters returns a copy of p with normalized session allowlist and denylist filters.
+func (p Policy) WithSessionFilters(allow, exclude []string) Policy {
+	p.sessionIDs = normalizeSessionIDList(allow)
+	p.excludeSessionIDs = normalizeSessionIDList(exclude)
+	return p
+}
+
+func (p Policy) Enabled() bool               { return p.enabled }
+func (p Policy) IdleMinutes() int            { return p.idleMinutes }
+func (p Policy) MinCompactions() int         { return p.minCompactions }
+func (p Policy) MaxItems() int               { return p.maxItems }
+func (p Policy) CooldownMinutes() int        { return p.cooldownMinutes }
+func (p Policy) SessionIDs() []string        { return slices.Clone(p.sessionIDs) }
+func (p Policy) ExcludeSessionIDs() []string { return slices.Clone(p.excludeSessionIDs) }
 func (p Policy) FailureCooldown() time.Duration {
 	m := p.failureCooldownMinutes
 	if m <= 0 {
@@ -209,6 +272,54 @@ func (p Policy) Cooldown() time.Duration {
 func (p Policy) IdleDuration() time.Duration { return time.Duration(p.idleMinutes) * time.Minute }
 func (p Policy) IncludeMain() bool           { return p.includeMain }
 func (p Policy) IncludeLeaders() bool        { return p.includeLeaders }
+
+// AllowsSession reports whether logical session sid is permitted by p.
+// Precedence: exclude_session_ids (always denies) > non-empty session_ids allowlist > include_main / include_leaders.
+func (p Policy) AllowsSession(sid string, isMain, isLeader bool) bool {
+	if sid == "" {
+		return false
+	}
+	if slices.Contains(p.excludeSessionIDs, sid) {
+		return false
+	}
+	if len(p.sessionIDs) > 0 {
+		return slices.Contains(p.sessionIDs, sid)
+	}
+	return (isMain && p.includeMain) || (isLeader && p.includeLeaders)
+}
+
+// SelectTargetSessions returns the deduplicated logical session IDs eligible under policy,
+// applying exclude_session_ids > session_ids > include_main/include_leaders precedence
+// and skipping sessions where skipDir(sid) is true (such as ended or outside directions).
+func SelectTargetSessions(policy Policy, mainID string, leaders []string, skipDir func(sid string) bool) []string {
+	var out []string
+	add := func(sid string) {
+		if sid == "" || slices.Contains(out, sid) {
+			return
+		}
+		if skipDir != nil && skipDir(sid) {
+			return
+		}
+		out = append(out, sid)
+	}
+	if len(policy.sessionIDs) > 0 {
+		for _, sid := range policy.sessionIDs {
+			if policy.AllowsSession(sid, sid == mainID, slices.Contains(leaders, sid)) {
+				add(sid)
+			}
+		}
+		return out
+	}
+	if mainID != "" && policy.AllowsSession(mainID, true, slices.Contains(leaders, mainID)) {
+		add(mainID)
+	}
+	for _, leader := range leaders {
+		if policy.AllowsSession(leader, leader == mainID, true) {
+			add(leader)
+		}
+	}
+	return out
+}
 
 // TriggerReason returns a concise observability string when active-segment metrics meet a
 // configured threshold, or "" when rotation should not trigger.

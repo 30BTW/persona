@@ -83,25 +83,21 @@ func (h autoFreshHost) Policy() segmentrotate.Policy {
 
 func (h autoFreshHost) Targets(ctx context.Context, policy segmentrotate.Policy) []segmentrotate.Ref {
 	cfg := h.s.settings(ctx)
-	var out []segmentrotate.Ref
-	add := func(machine, sid string) {
-		if machine == "" || sid == "" {
-			return
+	sids := segmentrotate.SelectTargetSessions(policy, cfg.Main, cfg.Leaders, func(sid string) bool {
+		d := h.s.directionOf(sid)
+		return d != nil && (d.Outside != nil || d.EndedAt != nil)
+	})
+	out := make([]segmentrotate.Ref, 0, len(sids))
+	for _, sid := range sids {
+		machine := h.s.directionMachine(ctx, cfg, sid)
+		if sid == cfg.Main {
+			machine = cfg.mainRouteMachine()
 		}
-		ref := segmentrotate.NewRef(machine, sid)
-		if !slices.Contains(out, ref) {
-			out = append(out, ref)
-		}
-	}
-	if policy.IncludeMain() && cfg.Main != "" {
-		add(cfg.mainRouteMachine(), cfg.Main)
-	}
-	if policy.IncludeLeaders() {
-		for _, leader := range cfg.Leaders {
-			if d := h.s.directionOf(leader); d != nil && (d.Outside != nil || d.EndedAt != nil) {
-				continue
+		if machine != "" {
+			ref := segmentrotate.NewRef(machine, sid)
+			if !slices.Contains(out, ref) {
+				out = append(out, ref)
 			}
-			add(h.s.directionMachine(ctx, cfg, leader), leader)
 		}
 	}
 	return out
@@ -265,7 +261,7 @@ func (s *Service) startAutoFreshSegment(ctx context.Context, st logicalSwitchSto
 	}
 	defer func() { book.settle(state) }()
 
-	if conversationSwitchPending(state, logicalMachine, sid) || book.autoFresh.CoolingDown(ref, now) {
+	if conversationSwitchPending(state, logicalMachine, sid) || book.autoFresh.CoolingDown(ref, now) || autoFreshPersistedCoolingDown(state, logicalMachine, sid, now, policy) {
 		return false
 	}
 	_, c, current, _, ok := s.autoFreshEligibleSession(ctx, st, logicalMachine, sid, now, policy)
@@ -352,6 +348,21 @@ func (s *Service) autoFreshSegmentsLocked(state *conversationSwitchState, now ti
 		changed = true
 	}
 	return changed
+}
+
+func autoFreshPersistedCoolingDown(state conversationSwitchState, machine, sid string, now time.Time, policy segmentrotate.Policy) bool {
+	var settled []segmentrotate.SettledRecord
+	for _, b := range state.Batches {
+		if b.AutoFresh == nil || !b.AutoFresh.Settled {
+			continue
+		}
+		for _, it := range b.Items {
+			if it.Machine == machine && it.ConversationID == sid {
+				settled = append(settled, segmentrotate.NewSettledRecord(b.CreatedAt, it.Outcome == conversationSwitchSwitched))
+			}
+		}
+	}
+	return segmentrotate.PersistedCooldownActive(settled, now, policy.Cooldown(), policy.FailureCooldown())
 }
 
 func pruneAutoFreshSegments(state *conversationSwitchState, now time.Time) bool {

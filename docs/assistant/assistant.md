@@ -3556,9 +3556,14 @@ the exact original logical `(machine_id, session_id)`, supervision ownership, de
 Every candidate must pass strict fail-closed fences (enabled segments switch, non-standby manager, continuous idle time
 past `idle_minutes`, no active or starting turn, no running compaction, no terminal pane, no queued/undelivered/pending
 durable input, no pending interaction cards, no active switch or batch, healthy launcher, and active-segment compaction
-count `>= min_compactions` or item volume `>= max_items`). Completed rotations enforce `cooldown_minutes`; refused or
-failed attempts leave the original segment active without blocking subsequent messages and back off exponentially from
-`failure_cooldown_minutes`.
+count `>= min_compactions` or item volume `>= max_items`). Operators can scope eligible targets by role (`include_main`,
+`include_leaders`), restrict to an explicit allowlist (`session_ids`), or always exclude specific conversations
+(`exclude_session_ids`, taking highest precedence). Completed rotations enforce `cooldown_minutes`; refused or failed
+attempts leave the original segment active without blocking subsequent messages and back off exponentially from
+`failure_cooldown_minutes` (honoring persisted settled `AutoFresh` batches across manager restarts). When preparing a
+cross-segment handoff, any open to-dos owned by or linked to that conversation/direction are also appended as a concise
+pointer list (ID, status, title, and blocker when present), strictly bounded to `<= 2048` valid UTF-8 bytes with an
+explicit omitted count when truncated and omitted entirely when no open to-dos exist.
 `restore_batch_id` creates a new, itself-restorable batch toward the original per-conversation settings rather
 than a global default. It only includes completed items whose current epoch and execution still match that batch's
 target. An item still `switching` whose operation has not activated is restored by cancelling that operation instead:

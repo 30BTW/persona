@@ -4,5 +4,6 @@
 {{if eq .Language "ja"}}直前の実行環境：{{if .FromLauncher}}ランチャー {{ctx .FromLauncher}}{{end}}{{if and .FromLauncher .FromModel}}、{{end}}{{if .FromModel}}モデル {{ctx .FromModel}}{{end}}。{{else if eq .Language "zh-Hans"}}此前运行环境：{{if .FromLauncher}}启动器 {{ctx .FromLauncher}}{{end}}{{if and .FromLauncher .FromModel}}，{{end}}{{if .FromModel}}模型 {{ctx .FromModel}}{{end}}。{{else}}Previous execution: {{if .FromLauncher}}launcher {{ctx .FromLauncher}}{{end}}{{if and .FromLauncher .FromModel}}, {{end}}{{if .FromModel}}model {{ctx .FromModel}}{{end}}.{{end}}{{end}}
 {{if .Summary}}{{ctx .Summary}}{{end}}
 {{range .Recent}}{{.Role}}: {{ctx .Text}}
+{{end}}{{if .OpenTodos}}{{ctx .OpenTodos}}
 {{end}}</persona-context>
 {{.Text}}

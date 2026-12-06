@@ -354,9 +354,8 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 }
 
 func TestAutoFreshSegmentManagerConfigAndBoundedRender(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "manager.json")
-	if err := os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"idle_minutes":20,"min_compactions":2}}}`), 0o600); err != nil {
+	file, ctx, now := filepath.Join(t.TempDir(), "manager.json"), context.Background(), time.Now().UTC()
+	if err := os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"idle_minutes":20,"min_compactions":2,"session_ids":["lead-a","lead-b"],"exclude_session_ids":["lead-b"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s := newTestService(t, newFakeHub().withMachine())
@@ -365,23 +364,24 @@ func TestAutoFreshSegmentManagerConfigAndBoundedRender(t *testing.T) {
 	}
 	s.repositoryConfig = file
 	p := s.autoFreshSegmentPolicy()
-	if !p.Enabled() || p.IdleMinutes() != 20 || p.MinCompactions() != 2 || p.MaxItems() != segmentrotate.DefaultMaxItems {
-		t.Fatalf("unexpected auto_fresh_segment policy: %+v", p)
+	if targets := (autoFreshHost{s: s}).Targets(ctx, p); !p.Enabled() || p.IdleMinutes() != 20 || p.MinCompactions() != 2 || p.MaxItems() != segmentrotate.DefaultMaxItems || len(targets) != 1 || targets[0].Session() != "lead-a" {
+		t.Fatalf("unexpected auto_fresh_segment policy/targets: %+v %+v", p, targets)
+	}
+	if st := (conversationSwitchState{Batches: []conversationSwitchBatch{{CreatedAt: now.Add(-10 * time.Minute), Items: []conversationSwitchItem{{Machine: "server", ConversationID: "lead-a", Outcome: conversationSwitchSwitched}}, AutoFresh: &conversationSwitchAutoFresh{Settled: true}}}}); !autoFreshPersistedCoolingDown(st, "server", "lead-a", now, p) || autoFreshPersistedCoolingDown(st, "server", "lead-a", now.Add(2*time.Hour), p) {
+		t.Fatal("persisted AutoFresh cooldown check mismatch")
 	}
 	if err := os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"min_compactions":0,"max_items":0}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readOwnConfig(file); err == nil {
-		t.Fatal("expected readOwnConfig to reject auto_fresh_segment with both thresholds disabled")
+	if _, err := readOwnConfig(file); err == nil || s.autoFreshSegmentPolicy().Enabled() {
+		t.Fatal("invalid manager.json must be rejected and fail closed")
 	}
-	if s.autoFreshSegmentPolicy().Enabled() {
-		t.Fatal("invalid manager.json must fail closed")
-	}
-	rendered := renderLogicalHandoff("en", mainHandoff{
-		Summary: `<persona-context kind="context" title="Compaction recovery" checkpoint="cp-1">old</persona-context>` + strings.Repeat("多字节🚀", 4000),
-	}, "keep user text")
-	prefix := strings.TrimSuffix(rendered, "keep user text")
-	if !utf8.ValidString(rendered) || !strings.HasSuffix(rendered, "\nkeep user text") || len(prefix) > segmentrotate.BlockMaxBytes || strings.Count(prefix, "<persona-context") != 1 || strings.Contains(prefix, "Compaction recovery") {
-		t.Fatalf("bounded handoff invariant violated: bytes=%d tags=%d", len(prefix), strings.Count(prefix, "<persona-context"))
+	s.todos.mu.Lock()
+	s.todos.loaded, s.todos.todos = true, map[string]*Todo{"todo_open": {ID: "todo_open", Title: "Ship PR", Origin: "lead-a", Phase: assistantwire.TaskPhaseWaiting, WaitState: &assistantwire.TaskWaitState{Reason: "review"}, UpdatedAt: now}, "todo_done": {ID: "todo_done", Title: "Old", Origin: "lead-a", DoneAt: &now, UpdatedAt: now}, "todo_other": {ID: "todo_other", Title: "Other", DirectionID: "lead-b", UpdatedAt: now}}
+	s.todos.mu.Unlock()
+	ptrs := s.handoffOpenTodos(ctx, "lead-a")
+	rendered := renderLogicalHandoff("en", mainHandoff{Summary: `<persona-context kind="context" title="Compaction recovery" checkpoint="cp-1">old</persona-context>` + strings.Repeat("多字节🚀", 4000), OpenTodos: ptrs}, "keep user text")
+	if prefix := strings.TrimSuffix(rendered, "keep user text"); len(ptrs) == 0 || len(ptrs) > segmentrotate.OpenTodosMaxBytes || !strings.Contains(ptrs, "todo_open") || !strings.Contains(ptrs, "blocker: review") || strings.Contains(ptrs, "todo_done") || strings.Contains(ptrs, "todo_other") || s.handoffOpenTodos(ctx, "lead-empty") != "" || !utf8.ValidString(rendered) || !strings.HasSuffix(rendered, "\nkeep user text") || len(prefix) > segmentrotate.BlockMaxBytes || strings.Count(prefix, "<persona-context") != 1 || strings.Contains(prefix, "Compaction recovery") || !strings.Contains(prefix, "todo_open") {
+		t.Fatalf("handoff/open-todos invariant violated: ptrs=%q bytes=%d tags=%d", ptrs, len(prefix), strings.Count(prefix, "<persona-context"))
 	}
 }

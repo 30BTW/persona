@@ -1370,6 +1370,7 @@ type SegmentHandoff struct {
 	FromModel    string
 	Summary      string
 	Recent       []HandoffTurn
+	OpenTodos    string
 	Text         string
 	Partial      bool
 }

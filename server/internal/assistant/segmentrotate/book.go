@@ -2,9 +2,48 @@ package segmentrotate
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
+
+// SettledRecord summarizes one persisted settled AutoFresh rotation attempt for restart-safe cooldown checks.
+type SettledRecord struct {
+	at        time.Time
+	succeeded bool
+}
+
+// NewSettledRecord constructs a SettledRecord from its persisted timestamp and outcome.
+func NewSettledRecord(at time.Time, succeeded bool) SettledRecord {
+	return SettledRecord{at: at, succeeded: succeeded}
+}
+
+// PersistedCooldownActive reports whether persisted settled AutoFresh attempts for a conversation still hold
+// an active success cooldown or exponential failure backoff at now (preserving cooldown across manager restarts).
+func PersistedCooldownActive(records []SettledRecord, now time.Time, cooldown, failureBase time.Duration) bool {
+	if len(records) == 0 {
+		return false
+	}
+	ordered := slices.Clone(records)
+	slices.SortFunc(ordered, func(a, b SettledRecord) int { return a.at.Compare(b.at) })
+	var (
+		consecutiveFailures int
+		cooldownUntil       time.Time
+	)
+	for _, rec := range ordered {
+		if rec.at.IsZero() {
+			continue
+		}
+		if rec.succeeded {
+			consecutiveFailures = 0
+			cooldownUntil = rec.at.Add(cooldown)
+		} else {
+			consecutiveFailures++
+			cooldownUntil = rec.at.Add(FailureBackoff(failureBase, consecutiveFailures))
+		}
+	}
+	return !cooldownUntil.IsZero() && now.Before(cooldownUntil)
+}
 
 // Ref identifies a conversation or physical segment on a machine.
 type Ref struct {

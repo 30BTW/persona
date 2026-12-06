@@ -1,8 +1,12 @@
 package segmentrotate
 
 import (
+	"cmp"
+	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/compat"
@@ -17,13 +21,235 @@ import (
 // prevents snowball growth across repeated rotations while staying coordinated with live
 // snapshots, Conversation Topics, and RecoveryOnly compaction recovery.
 const (
-	SummaryMaxBytes     = 12000
-	RecentMaxTurns      = 12
-	RecentTurnMaxBytes  = 1200
-	RecentTotalMaxBytes = 6000
-	BlockMaxBytes       = 16 * 1024
-	MetaMaxBytes        = 256
+	SummaryMaxBytes         = 12000
+	RecentMaxTurns          = 12
+	RecentTurnMaxBytes      = 1200
+	RecentTotalMaxBytes     = 6000
+	OpenTodosMaxBytes       = 2048
+	OpenTodoIDMaxBytes      = 64
+	OpenTodoStatusMaxBytes  = 32
+	OpenTodoTitleMaxBytes   = 120
+	OpenTodoBlockerMaxBytes = 120
+	BlockMaxBytes           = 16 * 1024
+	MetaMaxBytes            = 256
 )
+
+// OpenTodoPointer is one concise open to-do reference carried into a fresh-segment handoff.
+type OpenTodoPointer struct {
+	id        string
+	title     string
+	status    string
+	blocker   string
+	updatedAt time.Time
+}
+
+// NewOpenTodoPointer constructs a sanitized OpenTodoPointer from raw to-do metadata.
+func NewOpenTodoPointer(id, title, status, blocker string, updatedAt time.Time) OpenTodoPointer {
+	return OpenTodoPointer{
+		id:        id,
+		title:     title,
+		status:    status,
+		blocker:   blocker,
+		updatedAt: updatedAt,
+	}
+}
+
+func cleanOneLine(s string) string {
+	return strings.Join(strings.Fields(SanitizeText(s)), " ")
+}
+
+func openTodoPriority(status, blocker string) int {
+	if blocker != "" {
+		return 0
+	}
+	switch strings.ToLower(status) {
+	case "needs_user", "blocked", "waiting", "parked", "reviewing", "pending_review":
+		return 1
+	default:
+		return 2
+	}
+}
+
+func openTodoLabels(language string) (header, omissionFmt string) {
+	switch language {
+	case "zh-Hans":
+		return "未结待办指针：", "… 另省略 %d 条未结待办"
+	case "ja":
+		return "未完了タスクのポインタ：", "… 他 %d 件の未完了タスクを省略"
+	default:
+		return "Open to-do pointers:", "... (%d more open to-dos omitted)"
+	}
+}
+
+// FormatOpenTodoPointers formats open to-do pointers into a concise, sanitized section strictly
+// bounded to <= OpenTodosMaxBytes (2048) valid UTF-8 bytes. Returns "" when items has no usable
+// open to-dos so conversations without open to-dos incur zero handoff overhead.
+func FormatOpenTodoPointers(language string, items []OpenTodoPointer) string {
+	type cleanedItem struct {
+		id        string
+		title     string
+		status    string
+		blocker   string
+		updatedAt time.Time
+		priority  int
+	}
+	cleaned := make([]cleanedItem, 0, len(items))
+	for _, it := range items {
+		id := ClipUTF8Bytes(cleanOneLine(it.id), OpenTodoIDMaxBytes)
+		title := ClipUTF8Bytes(cleanOneLine(it.title), OpenTodoTitleMaxBytes)
+		if id == "" && title == "" {
+			continue
+		}
+		status := ClipUTF8Bytes(cleanOneLine(it.status), OpenTodoStatusMaxBytes)
+		if status == "" {
+			status = "open"
+		}
+		blocker := ClipUTF8Bytes(cleanOneLine(it.blocker), OpenTodoBlockerMaxBytes)
+		cleaned = append(cleaned, cleanedItem{
+			id:        id,
+			title:     title,
+			status:    status,
+			blocker:   blocker,
+			updatedAt: it.updatedAt,
+			priority:  openTodoPriority(status, blocker),
+		})
+	}
+	if len(cleaned) == 0 {
+		return ""
+	}
+	slices.SortFunc(cleaned, func(a, b cleanedItem) int {
+		if c := cmp.Compare(a.priority, b.priority); c != 0 {
+			return c
+		}
+		if !a.updatedAt.Equal(b.updatedAt) {
+			if a.updatedAt.After(b.updatedAt) {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	header, omissionFmt := openTodoLabels(language)
+	formatLine := func(it cleanedItem) string {
+		var b strings.Builder
+		b.WriteString("- ")
+		if it.id != "" {
+			b.WriteString(it.id)
+			b.WriteByte(' ')
+		}
+		b.WriteByte('[')
+		b.WriteString(it.status)
+		b.WriteByte(']')
+		if it.title != "" {
+			b.WriteByte(' ')
+			b.WriteString(it.title)
+		}
+		if it.blocker != "" {
+			b.WriteString(" (blocker: ")
+			b.WriteString(it.blocker)
+			b.WriteByte(')')
+		}
+		return b.String()
+	}
+	out := header
+	included := 0
+	for i, it := range cleaned {
+		line := formatLine(it)
+		remainingAfter := len(cleaned) - (i + 1)
+		reserve := 0
+		if remainingAfter > 0 {
+			reserve = 1 + len(fmt.Sprintf(omissionFmt, remainingAfter))
+		}
+		if len(out)+1+len(line)+reserve <= OpenTodosMaxBytes {
+			out += "\n" + line
+			included++
+			continue
+		}
+		if included == 0 {
+			avail := OpenTodosMaxBytes - len(out) - 1 - reserve
+			if avail > 3 {
+				out += "\n" + ClipUTF8Bytes(line, avail)
+				included++
+			}
+		}
+		break
+	}
+	if omitted := len(cleaned) - included; omitted > 0 {
+		footer := fmt.Sprintf(omissionFmt, omitted)
+		if len(out)+1+len(footer) <= OpenTodosMaxBytes {
+			out += "\n" + footer
+		} else {
+			out = ClipUTF8Bytes(out, OpenTodosMaxBytes)
+		}
+	}
+	if len(out) > OpenTodosMaxBytes {
+		return ClipUTF8Bytes(out, OpenTodosMaxBytes)
+	}
+	return out
+}
+
+// BoundOpenTodos sanitizes an open to-do pointer section and enforces the <= OpenTodosMaxBytes UTF-8 ceiling.
+func BoundOpenTodos(openTodos string) string {
+	clean := SanitizeText(openTodos)
+	if clean == "" {
+		return ""
+	}
+	if len(clean) > OpenTodosMaxBytes {
+		return ClipUTF8Bytes(clean, OpenTodosMaxBytes)
+	}
+	return clean
+}
+
+// HandoffTurnFromItem converts one transcript proto.Item into a bounded prompts.HandoffTurn for segment summary input.
+func HandoffTurnFromItem(item proto.Item) (prompts.HandoffTurn, bool, bool) {
+	switch item.Kind {
+	case proto.KindText:
+		if item.Role != "user" && item.Role != "assistant" {
+			return prompts.HandoffTurn{}, false, false
+		}
+		if item.Stored != nil && !item.Stored.Complete {
+			return prompts.HandoffTurn{}, false, true
+		}
+		text := strings.TrimSpace(transcript.StripInjected(item.Text))
+		if text == "" {
+			return prompts.HandoffTurn{}, false, false
+		}
+		return prompts.HandoffTurn{Role: item.Role, Text: text}, true, false
+	case proto.KindToolUse:
+		name := strings.TrimSpace(item.ToolName)
+		raw := strings.TrimSpace(string(item.ToolInput))
+		if name == "" && raw == "" {
+			return prompts.HandoffTurn{}, false, false
+		}
+		text := name
+		if raw != "" {
+			text = name + "(" + ClipUTF8Bytes(strings.Join(strings.Fields(raw), " "), 400) + ")"
+		}
+		return prompts.HandoffTurn{Role: "tool_use", Text: text}, true, item.Stored != nil && !item.Stored.Complete
+	case proto.KindToolResult:
+		name := strings.TrimSpace(item.ToolName)
+		body := strings.TrimSpace(transcript.StripInjected(item.Text))
+		if name == "" && body == "" {
+			return prompts.HandoffTurn{}, false, false
+		}
+		var b strings.Builder
+		if item.IsError {
+			b.WriteString("[error] ")
+		}
+		if name != "" {
+			b.WriteString(name)
+			if body != "" {
+				b.WriteString(": ")
+			}
+		}
+		if body != "" {
+			b.WriteString(ClipUTF8Bytes(body, 800))
+		}
+		return prompts.HandoffTurn{Role: "tool_result", Text: b.String()}, true, item.Stored != nil && !item.Stored.Complete
+	default:
+		return prompts.HandoffTurn{}, false, false
+	}
+}
 
 // IsCompactionItem reports whether an item marks a compaction checkpoint in a transcript.
 func IsCompactionItem(it proto.Item) bool {
@@ -121,30 +347,33 @@ func BoundHandoff(fromLauncher, fromModel, summary string, recent []prompts.Hand
 	return launcher, model, outSummary, outRecent, outPartial
 }
 
-// RenderBoundedHandoff renders prompts.RenderSegmentHandoff while guaranteeing that the injected
-// <persona-context> block never exceeds BlockMaxBytes valid UTF-8 bytes and never truncates text.
-func RenderBoundedHandoff(language, fromLauncher, fromModel, summary string, recent []prompts.HandoffTurn, partial bool, text string) string {
+// RenderBoundedHandoff renders prompts.RenderSegmentHandoff while guaranteeing that openTodos stays
+// <= OpenTodosMaxBytes, the injected <persona-context> block never exceeds BlockMaxBytes valid UTF-8
+// bytes, and user text is never truncated.
+func RenderBoundedHandoff(language, fromLauncher, fromModel, summary string, recent []prompts.HandoffTurn, openTodos string, partial bool, text string) string {
 	launcher, model, cleanSummary, cleanRecent, isPartial := BoundHandoff(fromLauncher, fromModel, summary, recent, partial)
-	renderBlock := func(curSummary string, curRecent []prompts.HandoffTurn, curPartial bool, body string) string {
+	cleanOpenTodos := BoundOpenTodos(openTodos)
+	renderBlock := func(curSummary string, curRecent []prompts.HandoffTurn, curTodos string, curPartial bool, body string) string {
 		return prompts.RenderSegmentHandoff(prompts.SegmentHandoff{
 			Language:     language,
 			FromLauncher: launcher,
 			FromModel:    model,
 			Summary:      curSummary,
 			Recent:       curRecent,
+			OpenTodos:    curTodos,
 			Text:         body,
 			Partial:      curPartial,
 		})
 	}
-	if len(renderBlock(cleanSummary, cleanRecent, isPartial, "")) > BlockMaxBytes {
+	if len(renderBlock(cleanSummary, cleanRecent, cleanOpenTodos, isPartial, "")) > BlockMaxBytes {
 		isPartial = true
-		for len(cleanRecent) > 0 && len(renderBlock(cleanSummary, cleanRecent, isPartial, "")) > BlockMaxBytes {
+		for len(cleanRecent) > 0 && len(renderBlock(cleanSummary, cleanRecent, cleanOpenTodos, isPartial, "")) > BlockMaxBytes {
 			cleanRecent = cleanRecent[1:]
 		}
-		if len(renderBlock(cleanSummary, cleanRecent, isPartial, "")) > BlockMaxBytes && cleanSummary != "" {
+		if len(renderBlock(cleanSummary, cleanRecent, cleanOpenTodos, isPartial, "")) > BlockMaxBytes && cleanSummary != "" {
 			orig := cleanSummary
 			firstTooLong := sort.Search(len(orig)+1, func(budget int) bool {
-				return len(renderBlock(ClipUTF8Bytes(orig, budget), cleanRecent, isPartial, "")) > BlockMaxBytes
+				return len(renderBlock(ClipUTF8Bytes(orig, budget), cleanRecent, cleanOpenTodos, isPartial, "")) > BlockMaxBytes
 			})
 			if firstTooLong > 0 {
 				cleanSummary = ClipUTF8Bytes(orig, firstTooLong-1)
@@ -152,6 +381,17 @@ func RenderBoundedHandoff(language, fromLauncher, fromModel, summary string, rec
 				cleanSummary = ""
 			}
 		}
+		if len(renderBlock(cleanSummary, cleanRecent, cleanOpenTodos, isPartial, "")) > BlockMaxBytes && cleanOpenTodos != "" {
+			orig := cleanOpenTodos
+			firstTooLong := sort.Search(len(orig)+1, func(budget int) bool {
+				return len(renderBlock(cleanSummary, cleanRecent, ClipUTF8Bytes(orig, budget), isPartial, "")) > BlockMaxBytes
+			})
+			if firstTooLong > 0 {
+				cleanOpenTodos = ClipUTF8Bytes(orig, firstTooLong-1)
+			} else {
+				cleanOpenTodos = ""
+			}
+		}
 	}
-	return renderBlock(cleanSummary, cleanRecent, isPartial, text)
+	return renderBlock(cleanSummary, cleanRecent, cleanOpenTodos, isPartial, text)
 }
