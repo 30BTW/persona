@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +22,7 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/overview"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/people"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/portrait"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/settle"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
 	"github.com/nwverse/persona/sdk/go/ext"
 )
@@ -187,6 +191,11 @@ func (a *app) invalidateMemoryCaches() {
 		a.c.St.LiveDelta().ClearOverlayCache()
 	}
 	memsrc.ClearPagePoolCache()
+	// Drop the process-local W2 freeze dedup cache; the on-disk freeze ledger
+	// and frozen surface remain the durable same-day snapshot.
+	a.w2FreezeMu.Lock()
+	a.w2FreezeCache = nil
+	a.w2FreezeMu.Unlock()
 }
 
 func (a *app) liveDeltaGen() uint64 {
@@ -693,6 +702,17 @@ func (a *app) memoryPageCtx(ctx context.Context, p memsrc.Params) (memsrc.Result
 			return memsrc.Result{}, memsrc.Counts{}, err
 		}
 	}
+	// WP-2 Wave-2 consumption surface (self card + value-free atlas + core
+	// nucleus), frozen per day with C0/C1 correction break. Off by default;
+	// when disabled p.W2 stays nil and the path is the unchanged one.
+	if a.selfcardAtlasEnabled() && a.c != nil && a.c.St != nil && strings.TrimSpace(a.c.St.Dir) != "" {
+		surface, err := a.w2FrozenSurface(eff, asOfDay, extras)
+		if err != nil {
+			log.Printf("enkeep-memory: selfcard_atlas surface build failed; serving the standard standing set: %v", err)
+		} else {
+			p.W2 = surface
+		}
+	}
 	return memsrc.HubPageWithContext(ctx, eff, snap.Profile, extras, p)
 }
 
@@ -801,4 +821,558 @@ func (a *app) memoryReading() string {
 		"left out for the hub: %d candidate or dormant (the hub takes active entries only), %d past the %d-entry bound",
 		got, pages, n.Entries, active, standing, tagged, n.Backfilled, time.Since(t0).Milliseconds(),
 		n.Withheld, n.Capped, memsrc.HubPoolMost)
+}
+
+// --- WP-2 Wave 2 consumption-layer adapter ---------------------------------
+//
+// These functions are the orchestration half of WP-2.1..WP-2.3: they project
+// the persisted state through the shared curate slot resolver and the pure
+// settle package, assemble the value-free atlas inputs, and apply the
+// once-per-day freeze gate. All rendering, budgets, the I-7 defense and the
+// exit-gate checks live in internal/memsrc as pure, tested code. The switch is
+// selfcard_atlas (default false); with it off none of this runs on the read
+// path.
+
+// w2FlagSettleV2W0Retired mirrors curate.flagSettleV2W0Retired (unexported in
+// the curate package, which this work package does not modify): a W0
+// transition seed retired by the v2 pass must never re-enter the W2 projection.
+const w2FlagSettleV2W0Retired = "settle_v2:w0_seed_retired"
+
+// selfcardAtlasEnabled resolves the WP-2 switch with the same nil-safe receiver
+// convention as standingProfile.
+func (a *app) selfcardAtlasEnabled() bool {
+	if a == nil || a.c == nil {
+		return false
+	}
+	return a.c.Cfg.SelfcardAtlasOn()
+}
+
+// w2SlotEntryEligible mirrors curate.settleV2EntryEligible for the read-only
+// W2 projection: deleted entries, W0-retired seeds, entries whose last verdict
+// is wrong and non-live rows are excluded so counter-examples cannot reach the
+// self card.
+func w2SlotEntryEligible(e *entry.Entry) bool {
+	if e == nil || e.Deleted {
+		return false
+	}
+	for _, f := range e.Flags {
+		if f == w2FlagSettleV2W0Retired {
+			return false
+		}
+	}
+	if n := len(e.Verdicts); n > 0 && e.Verdicts[n-1].Mark == curate.ActWrong {
+		return false
+	}
+	return e.Live()
+}
+
+// w2IsSelfCoreSlot reports whether a canonical slot key is one of the locked 15
+// user "self" core rows. Namespaced keys such as "person:x|career.level" stay
+// isolated generic slots even when the bare attribute matches (G12).
+func w2IsSelfCoreSlot(slot string) bool {
+	canon := settle.CanonicalSlotKey(slot)
+	ns, bare := "", canon
+	if i := strings.Index(canon, "|"); i >= 0 {
+		ns, bare = canon[:i], canon[i+1:]
+	}
+	if ns != "" && ns != "self" {
+		return false
+	}
+	_, ok := settle.CoreSlot(bare)
+	return ok
+}
+
+// w2CoreCorrectionSeq counts append-only freeze-breaking correction-log events
+// touching the user's self core slots: explicit correct (C1), tombstone and
+// untombstone governance events. Ordinary typed chat fluctuations never append
+// to corrections.jsonl, so they do not advance this sequence; the companion
+// memsrc.CoreCorrectionSignature narrows the content break to C0/C1 currents.
+func w2CoreCorrectionSeq(dir string) int {
+	evs, _, err := store.LoadCorrections(dir)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, ev := range evs {
+		switch ev.Type {
+		case settle.CorrectionCorrect, settle.CorrectionTombstone, settle.CorrectionUntombstone:
+		default:
+			continue
+		}
+		if w2IsSelfCoreSlot(ev.Slot) {
+			n++
+		}
+	}
+	return n
+}
+
+// w2SortedEntryIDs returns the state's entry IDs in sorted order for
+// deterministic projection.
+func w2SortedEntryIDs(st *store.State) []string {
+	if st == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(st.Entries))
+	for id := range st.Entries {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// w2YearPrefix returns the four-digit year prefix of a YYYY/YYYY-MM/YYYY-MM-DD
+// date string, or "" when absent/malformed.
+func w2YearPrefix(d string) string {
+	d = strings.TrimSpace(d)
+	if len(d) < 4 {
+		return ""
+	}
+	for _, ch := range d[:4] {
+		if ch < '0' || ch > '9' {
+			return ""
+		}
+	}
+	return d[:4]
+}
+
+// w2SlotInputsFromState runs the pure settler once per locked core slot over
+// the eligible slot-resolved entries, reusing curate.ResolveEntrySlot (the same
+// single resolver as the daily bridge and the correction writer) and
+// curate.EntryToSettleRecord. The correction log is shared across slots and
+// scoped inside settle.Settle.
+func w2SlotInputsFromState(st *store.State, dir, day string) []memsrc.SelfCardSlotInput {
+	corrections, _, _ := store.LoadCorrections(dir)
+	type group struct {
+		recs []settle.Record
+	}
+	groups := map[string]*group{}
+	for _, id := range w2SortedEntryIDs(st) {
+		e := st.Entries[id]
+		if !w2SlotEntryEligible(e) {
+			continue
+		}
+		// rule/trait keep the legacy promotion channel and never project to the
+		// self card; the W2 core table is identity/fact slots only.
+		if e.Kind == entry.KindRule || e.Kind == entry.KindTrait {
+			continue
+		}
+		res, ok := curate.ResolveEntrySlot(e)
+		if !ok || !res.Core {
+			continue
+		}
+		g := groups[res.Slot]
+		if g == nil {
+			g = &group{}
+			groups[res.Slot] = g
+		}
+		g.recs = append(g.recs, curate.EntryToSettleRecord(e, res))
+	}
+	inputs := make([]memsrc.SelfCardSlotInput, 0, len(settle.CoreSlots))
+	for _, spec := range settle.CoreSlots {
+		key := "self|" + spec.Slot
+		in := memsrc.SelfCardSlotInput{Spec: spec}
+		var recs []settle.Record
+		if g := groups[key]; g != nil {
+			recs = g.recs
+		}
+		in.Decision = settle.Settle(settle.Input{
+			Slot:        key,
+			Spec:        spec,
+			Records:     recs,
+			Corrections: corrections,
+			AsOf:        day,
+		})
+		inputs = append(inputs, in)
+	}
+	return inputs
+}
+
+// w2RuleClusters groups active ledger rules into at most 10 cluster directory
+// rows (cluster name + count; never rule body). Global rules group by
+// guardrail/permission polarity; project/runtime-scoped rules group by scope.
+func w2RuleClusters(led *ledger.State, lang string) []memsrc.AtlasRuleCluster {
+	type acc struct {
+		name  string
+		count int
+	}
+	groups := map[string]*acc{}
+	var order []string
+	add := func(key, name string) {
+		g := groups[key]
+		if g == nil {
+			g = &acc{name: name}
+			groups[key] = g
+			order = append(order, key)
+		}
+		g.count++
+	}
+	zh := memsrc.IsZhLang(lang)
+	if led != nil {
+		ids := make([]string, 0, len(led.Rules))
+		for id := range led.Rules {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			r := led.Rules[id]
+			if r == nil || r.MergedInto != "" {
+				continue
+			}
+			if r.Status != ledger.StatusActive && r.Status != ledger.StatusHard {
+				continue
+			}
+			scope := strings.TrimSpace(r.Scope)
+			if strings.HasPrefix(scope, "project:") {
+				label := strings.TrimPrefix(scope, "project:")
+				if zh {
+					add("scope:"+scope, "项目规矩簇："+label)
+				} else {
+					add("scope:"+scope, "project rules: "+label)
+				}
+				continue
+			}
+			if strings.HasPrefix(scope, "runtime:") {
+				label := strings.TrimPrefix(scope, "runtime:")
+				if zh {
+					add("scope:"+scope, "运行规矩簇："+label)
+				} else {
+					add("scope:"+scope, "runtime rules: "+label)
+				}
+				continue
+			}
+			if r.Kind == ledger.KindGuardrail || r.GuardrailExempt {
+				if zh {
+					add("guardrail", "防误读边界簇")
+				} else {
+					add("guardrail", "anti-misread guardrails")
+				}
+				continue
+			}
+			switch strings.TrimSpace(r.Polarity) {
+			case ledger.PolarityAct:
+				if zh {
+					add("pol:act", "行动规矩簇")
+				} else {
+					add("pol:act", "action rules")
+				}
+			case ledger.PolarityCheck:
+				if zh {
+					add("pol:check", "核查规矩簇")
+				} else {
+					add("pol:check", "verification rules")
+				}
+			case ledger.PolarityCommunicate:
+				if zh {
+					add("pol:communicate", "沟通规矩簇")
+				} else {
+					add("pol:communicate", "communication rules")
+				}
+			case ledger.PolarityRoute:
+				if zh {
+					add("pol:route", "分派规矩簇")
+				} else {
+					add("pol:route", "routing rules")
+				}
+			default:
+				if zh {
+					add("general", "通用规矩簇")
+				} else {
+					add("general", "general rules")
+				}
+			}
+		}
+	}
+	out := make([]memsrc.AtlasRuleCluster, 0, len(order))
+	for _, key := range order {
+		g := groups[key]
+		out = append(out, memsrc.AtlasRuleCluster{Name: g.name, Count: g.count})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Name < out[j].Name
+	})
+	if len(out) > memsrc.AtlasMaxRuleClusters {
+		out = out[:memsrc.AtlasMaxRuleClusters]
+	}
+	return out
+}
+
+// buildW2AtlasInput projects the value-free atlas source data from state,
+// overview and ledger. Every dynamic field is counts, stable IDs/handles or
+// controlled category placeholders; the memsrc builder applies the I-7
+// substring defense against the settled core values.
+func buildW2AtlasInput(st *store.State, ov *overview.State, led *ledger.State, lang string) memsrc.AtlasInput {
+	in := memsrc.AtlasInput{Lang: lang}
+	if st == nil {
+		in.RuleClusters = w2RuleClusters(led, lang)
+		return in
+	}
+
+	// 1. Timeline skeleton per year.
+	type yearRow struct {
+		raw     int
+		rec     int
+		handles []string
+		cats    map[string]bool
+	}
+	years := map[string]*yearRow{}
+	var yearOrder []string
+	getYear := func(y string) *yearRow {
+		g := years[y]
+		if g == nil {
+			g = &yearRow{cats: map[string]bool{}}
+			years[y] = g
+			yearOrder = append(yearOrder, y)
+		}
+		return g
+	}
+	for _, id := range w2SortedEntryIDs(st) {
+		e := st.Entries[id]
+		if e == nil || e.Deleted {
+			continue
+		}
+		touched := map[string]bool{}
+		for _, d := range []string{e.First, e.Last} {
+			if y := w2YearPrefix(d); y != "" {
+				touched[y] = true
+			}
+		}
+		for _, ev := range e.Evidence {
+			if y := w2YearPrefix(ev.Day); y != "" {
+				touched[y] = true
+				getYear(y).raw++
+			}
+		}
+		for y := range touched {
+			g := getYear(y)
+			g.rec++
+			if len(g.handles) < 3 {
+				g.handles = append(g.handles, id)
+			}
+			if e.IsSensitive() {
+				for _, name := range e.Cats() {
+					if name = strings.TrimSpace(name); name != "" {
+						g.cats[name] = true
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(yearOrder)
+	for _, y := range yearOrder {
+		g := years[y]
+		cats := make([]string, 0, len(g.cats))
+		for c := range g.cats {
+			cats = append(cats, c)
+		}
+		sort.Strings(cats)
+		in.Timeline = append(in.Timeline, memsrc.AtlasTimelineRow{
+			Year: y, RawCount: g.raw, RecordCount: g.rec, Handles: g.handles, SensitiveCategories: cats,
+		})
+	}
+
+	// 2. Head entities and aliases: ranked Focus Roster contacts first, then
+	// active person/org graph nodes not already named.
+	seenEntity := map[string]bool{}
+	for _, ct := range people.Ranked(st.Contacts) {
+		if ct == nil || entry.IsGenericPersonName(ct.Name) {
+			continue
+		}
+		name := strings.TrimSpace(ct.Name)
+		if name == "" || seenEntity[strings.ToLower(name)] {
+			continue
+		}
+		seenEntity[strings.ToLower(name)] = true
+		aliases := make([]string, 0, len(ct.Aliases))
+		for _, a := range ct.Aliases {
+			if a = strings.TrimSpace(a); a != "" {
+				aliases = append(aliases, a)
+			}
+		}
+		in.Entities = append(in.Entities, memsrc.AtlasEntityDir{Name: name, Aliases: aliases, Kind: "contact"})
+		if len(in.Entities) >= memsrc.AtlasMaxEntities {
+			break
+		}
+	}
+	if st.Graph != nil {
+		nodeIDs := make([]string, 0, len(st.Graph.Nodes))
+		for id := range st.Graph.Nodes {
+			nodeIDs = append(nodeIDs, id)
+		}
+		sort.Strings(nodeIDs)
+		for _, nid := range nodeIDs {
+			n := st.Graph.Nodes[nid]
+			if n == nil || n.MergedInto != "" || n.Status == "not_entity" {
+				continue
+			}
+			if n.Type != "person" && n.Type != "org" && n.Type != "organization" {
+				continue
+			}
+			name := strings.TrimSpace(n.Name)
+			if name == "" || seenEntity[strings.ToLower(name)] {
+				continue
+			}
+			seenEntity[strings.ToLower(name)] = true
+			aliases := make([]string, 0, len(n.Aliases))
+			for _, a := range n.Aliases {
+				if an := strings.TrimSpace(a.Name); an != "" {
+					aliases = append(aliases, an)
+				}
+			}
+			kind := n.Type
+			if kind == "organization" {
+				kind = "org"
+			}
+			in.Entities = append(in.Entities, memsrc.AtlasEntityDir{Name: name, Aliases: aliases, Kind: kind})
+			if len(in.Entities) >= memsrc.AtlasMaxEntities {
+				break
+			}
+		}
+	}
+
+	// 3. Projects and status counts from the KB project directory; task node
+	// statuses are counted when a node carries an explicit project attribute.
+	if st.Exits != nil {
+		for _, p := range st.Exits.Projects {
+			name := strings.TrimSpace(p.Name)
+			if name == "" {
+				continue
+			}
+			row := memsrc.AtlasProjectRow{Name: name}
+			if st.Graph != nil {
+				for _, n := range st.Graph.Nodes {
+					if n == nil || n.Type != "task" || n.MergedInto != "" {
+						continue
+					}
+					// Only tasks explicitly attributed to THIS project count.
+					// A task without a project attribute is unattributed and must
+					// not be counted into every project (round-1 P0-1); tasks
+					// attributed to another project are skipped too.
+					proj := strings.TrimSpace(n.Attrs["project"])
+					if proj == "" || !strings.EqualFold(proj, name) {
+						continue
+					}
+					switch strings.ToLower(strings.TrimSpace(n.Attrs["status"])) {
+					case "done", "archived", "dropped":
+						row.Archived++
+					default:
+						if n.Status == "archived" {
+							row.Archived++
+						} else {
+							row.Active++
+						}
+					}
+				}
+			}
+			in.Projects = append(in.Projects, row)
+			if len(in.Projects) >= memsrc.AtlasMaxProjects {
+				break
+			}
+		}
+	}
+
+	// 4. Rule-cluster directory.
+	in.RuleClusters = w2RuleClusters(led, lang)
+	return in
+}
+
+// w2FreezeCacheEntry is the process-local dedup of one frozen W2 surface for a
+// freeze key (natural day + core correction sequence + memory-cache generation).
+type w2FreezeCacheEntry struct {
+	key     string
+	surface *memsrc.W2Surface
+}
+
+// memCacheGeneration returns the monotonic memory-cache generation under its
+// RLock. It is a cheap state-revision signal: invalidateMemoryCaches bumps it
+// and clears the W2 freeze cache.
+func (a *app) memCacheGeneration() uint64 {
+	if a == nil {
+		return 0
+	}
+	a.memCacheMu.RLock()
+	defer a.memCacheMu.RUnlock()
+	return a.memCache.gen
+}
+
+// w2FrozenSurface compiles the W2 surface for the current state and applies the
+// WP-2.3 freeze gate. Concurrent memory.entries pages serialize on
+// w2FreezeMu and reuse the process-local cache for the same freeze key, so a
+// 38-page hub read compiles once instead of 38 times and cannot race the freeze
+// sidecars. Only the first call per key compiles and persists; a new day, a
+// new core C0/C1 correction event, or a cache invalidation is a cache miss.
+func (a *app) w2FrozenSurface(st *store.State, day string, extras []memsrc.Extra) (*memsrc.W2Surface, error) {
+	dir := strings.TrimSpace(a.c.St.Dir)
+	corrSeq := w2CoreCorrectionSeq(dir)
+	gen := a.memCacheGeneration()
+	cacheKey := day + "|" + strconv.Itoa(corrSeq) + "|" + strconv.FormatUint(gen, 10)
+
+	a.w2FreezeMu.Lock()
+	defer a.w2FreezeMu.Unlock()
+	if a.w2FreezeCache != nil && a.w2FreezeCache.key == cacheKey && a.w2FreezeCache.surface != nil {
+		return a.w2FreezeCache.surface, nil
+	}
+
+	served, err := a.compileAndFreezeW2Surface(st, day, extras, dir, corrSeq)
+	if err != nil {
+		return nil, err
+	}
+	a.w2FreezeCache = &w2FreezeCacheEntry{key: cacheKey, surface: served}
+	return served, nil
+}
+
+// compileAndFreezeW2Surface runs the full deterministic projection and applies
+// the durable freeze ledger/sidecar decision. The caller holds w2FreezeMu.
+func (a *app) compileAndFreezeW2Surface(st *store.State, day string, extras []memsrc.Extra, dir string, corrSeq int) (*memsrc.W2Surface, error) {
+	lang := a.prefLang()
+	slotInputs := w2SlotInputsFromState(st, dir, day)
+	var ovSnap *overview.State
+	if a.ov != nil {
+		ovSnap = a.ov.Snapshot()
+	}
+	atlasIn := buildW2AtlasInput(st, ovSnap, a.ledgerSnapshot(), lang)
+	coreCands, _ := memsrc.CompileResidentWithOptions(st, extras, memsrc.Core15TotalBudgetBytes, memsrc.CompileOptions{
+		AllocMode: memsrc.StandingProfileCore15,
+		AsOfDay:   day,
+	})
+	surf := memsrc.CompileW2Surface(memsrc.W2CompileInput{
+		AsOfDay:        day,
+		Lang:           lang,
+		SlotInputs:     slotInputs,
+		Atlas:          atlasIn,
+		CoreCandidates: coreCands,
+	})
+	// The same-day freeze break tracks only C0/C1-grade core changes (the
+	// append-only correction sequence only advances on
+	// correct/tombstone/untombstone governance events). Ordinary C2 typed
+	// fluctuations do not move this signature and keep the frozen snapshot.
+	coreSig := memsrc.CoreCorrectionSignature(slotInputs)
+
+	ledger, err := memsrc.LoadFreezeLedger(dir)
+	if err != nil {
+		log.Printf("enkeep-memory: load resident-freeze ledger: %v", err)
+		ledger = &memsrc.FreezeLedger{}
+	}
+	dec := ledger.Evaluate(day, coreSig, corrSeq)
+	if !dec.Publish {
+		if frozen, ferr := memsrc.LoadFrozenSurface(dir); ferr == nil && frozen != nil && frozen.Day == day && len(frozen.Entries) > 0 {
+			surf.Entries = frozen.Entries
+			return surf, nil
+		}
+		// The ledger says frozen but the surface sidecar is missing/unusable:
+		// republish rather than serve an empty block.
+		dec = memsrc.FreezeDecision{Publish: true, Reason: memsrc.FreezeReasonInitial}
+	}
+
+	nowRFC := time.Now().UTC().Format(time.RFC3339)
+	ledger.Commit(day, coreSig, surf.SurfaceHash, nowRFC, corrSeq, dec.Reason)
+	if err := memsrc.SaveFreezeLedger(dir, ledger); err != nil {
+		log.Printf("enkeep-memory: save resident-freeze ledger: %v", err)
+	}
+	if err := memsrc.SaveFrozenSurface(dir, &memsrc.FrozenSurface{Day: day, Entries: surf.Entries}); err != nil {
+		log.Printf("enkeep-memory: save frozen surface: %v", err)
+	}
+	return surf, nil
 }
