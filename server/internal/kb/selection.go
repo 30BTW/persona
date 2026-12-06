@@ -117,7 +117,9 @@ type MessageRule struct {
 	AttachmentDays *int `json:"attachment_days"`
 	// IncludeAll (mentions only): an @all counts as a mention (nil: true).
 	IncludeAll *bool `json:"include_all,omitempty"`
-	// Context (mine only): the messages before and after each of the owner's own that count as theirs (nil: 50).
+	// Context is the messages before and after each anchor that count with the rule, bounded 0..SelectionMostContext.
+	// For mine (the owner's own messages) nil means defaultMineContext (50). For mentions (a message that mentions the
+	// owner) nil means 0: only the mentioned message itself, as before mention context existed.
 	Context *int `json:"context,omitempty"`
 }
 
@@ -148,8 +150,13 @@ type SelectionItem struct {
 }
 
 // HistorySelection is the history import's setting for one source. BackDays nil: as far as the deciding rule's days.
+// Messages, when set, is the complete message-rule document the history import uses for this source instead of the
+// top-level Selection.Messages (daily ingestion never reads it). Nil: the history import inherits the daily rules
+// exactly, so a document without the field behaves as before. The per-chat Items stay shared and keep their
+// precedence over these rules.
 type HistorySelection struct {
-	BackDays *int `json:"back_days"`
+	BackDays *int          `json:"back_days"`
+	Messages *MessageRules `json:"messages,omitempty"`
 }
 
 func intp(n int) *int    { return &n }
@@ -254,6 +261,51 @@ func (s *Selection) MineContext(source string) int {
 		return defaultMineContext
 	}
 	return *r.Context
+}
+
+// MentionContext is how many messages on each side of one that mentions the owner count with the mentions rule for
+// source (0 when the mentions rule is off for that source, or when its context is nil or zero). It resolves through
+// EffectiveMessageRule exactly like MineContext, so a mentions.context set in the daily Messages.Sources[source]
+// override or in a history view's own rules applies uniformly. Unlike MineContext, a nil context means zero here:
+// mentions historically kept only the anchor message itself, so omitting the field stays 100% compatible.
+func (s *Selection) MentionContext(source string) int {
+	r := s.EffectiveMessageRule(source, RuleMentions)
+	if !r.On || r.Context == nil {
+		return 0
+	}
+	return *r.Context
+}
+
+// HistoryMessages is the complete message rules the history import uses for source: the source's own
+// History[source].Messages override when the document sets one, otherwise the top-level daily Messages.
+func (s *Selection) HistoryMessages(source string) MessageRules {
+	if h, ok := s.History[source]; ok && h.Messages != nil {
+		return *h.Messages
+	}
+	return s.Messages
+}
+
+// HistoryView is a lightweight read-only view of s whose Messages are the history rules for source (the source's
+// History[source].Messages override, or the daily Messages when none is configured). Every other part (Version,
+// Docs, Items, History) is shared; evaluation and read planning through the view reuse the same ReadChat/Evaluate
+// logic as daily ingestion, so the history path never carries a parallel decision implementation. The returned
+// Selection is a value copy: callers must not mutate it or write it back to the stored document.
+func (s *Selection) HistoryView(source string) Selection {
+	v := *s
+	v.Messages = s.HistoryMessages(source)
+	return v
+}
+
+// HistoryReadChat is ReadChat under the source's history message rules (History[source].Messages when set).
+func (s *Selection) HistoryReadChat(ret Retention, source string, c ChatFacts) ReadPlan {
+	view := s.HistoryView(source)
+	return view.ReadChat(ret, c)
+}
+
+// HistoryEvaluate is Evaluate under the source's history message rules (History[source].Messages when set).
+func (s *Selection) HistoryEvaluate(ret Retention, source string, c ChatFacts, m MessageFacts) Decision {
+	view := s.HistoryView(source)
+	return view.Evaluate(ret, c, m)
 }
 
 // BackDays is how far back the history import goes for a source (0: as far as the deciding rule's days).

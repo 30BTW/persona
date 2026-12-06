@@ -185,9 +185,17 @@ type HistoryWrite struct {
 	// chat already filed with a kind the selection does not decide about (ChatFacts.Selected) keeps that kind, as
 	// daily ingestion goes by it: everything is written, for text_days.
 	Chat *ChatFacts
+	// Selection is the selection document this batch is judged by. The history import passes its per-source history
+	// view (Selection.HistoryView), whose Messages may be the source's independent History[source].Messages rules;
+	// nil: the engine's current selection (daily rules), as before. The retention ledger records the rules this
+	// selection decides, so a history-specific rule set never leaks into daily ingestion's decisions.
+	Selection *Selection
 	// NearMine says a message is within the mine rule's context of one of the owner's (the caller reads the windows
 	// around them; nil: none is).
 	NearMine func(SourceMessage) bool
+	// NearMention says a message is within the mentions rule's context of one that mentions the owner (the caller
+	// reads the windows around mention anchors; nil: none is).
+	NearMention func(SourceMessage) bool
 }
 
 // TypeOmitted is the type of an omission line (OmissionLine) among the messages an anchor import writes.
@@ -206,8 +214,9 @@ func OmissionLine(at time.Time, n int) SourceMessage {
 
 // WriteHistory writes imported messages of a chat into its day files (MergeMessages), returning how many lines were
 // new. msgs may come in any order and may repeat what is there (duplicates are dropped). With a selection
-// (Engine.Selection) only what it stores is written (Selection.Evaluate, with opt.NearMine for the mine rule's
-// context), each line recorded with its rule in the chat's retention ledger; a message past its rule's days (without
+// (Engine.Selection, or opt.Selection for a history run's per-source view) only what it stores is written
+// (Selection.Evaluate, with opt.NearMine and opt.NearMention for the personal rules' context), each line recorded
+// with its rule in the chat's retention ledger; a message past its rule's days (without
 // a selection: the text retention) is skipped. Omission lines have the chat's usual rule. c names the chat: by ID,
 // or by Source and SourceID, with Kind and Name used when the chat is new. The chat is read again under chatMu and
 // only Messages, Mine, People, HistoryMode and Rule change: never Pending, Cursor or LastAt, which the live archive
@@ -241,6 +250,9 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 	}
 	probe := &Chat{ID: id, Source: source}
 	sel, ret := e.selection(), e.Retention()
+	if opt.Selection != nil {
+		sel = opt.Selection // the history run's per-source view: its own MessageRules when configured
+	}
 	facts.Source = source
 	switch {
 	case opt.Chat != nil && opt.Chat.ChatDomain:
@@ -271,6 +283,7 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 		}
 		mf := MessageFactsOf(m)
 		mf.NearMine = opt.NearMine != nil && opt.NearMine(m)
+		mf.NearMention = opt.NearMention != nil && opt.NearMention(m)
 		return sel.Evaluate(ret, facts, mf)
 	}
 	var aborted error

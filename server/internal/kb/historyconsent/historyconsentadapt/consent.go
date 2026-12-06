@@ -14,17 +14,19 @@ import (
 )
 
 // ReadOf builds the core Read of a selection read plan's plain parts (the kb.ReadPlan fields the host computed).
-func ReadOf(read, whole, personal, mine, mentions bool, context, days int) historyconsent.Read {
+// mentionContext is the mentions rule's window on each side of a mention anchor (zero: the anchor alone).
+func ReadOf(read, whole, personal, mine, mentions bool, context, mentionContext, days int) historyconsent.Read {
 	present := mustValue(historyconsent.ParseFlag(read))
 	isWhole := mustValue(historyconsent.ParseFlag(whole))
 	isPersonal := mustValue(historyconsent.ParseFlag(personal))
 	isMine := mustValue(historyconsent.ParseFlag(mine))
 	isMentions := mustValue(historyconsent.ParseFlag(mentions))
 	ctx := mustValue(historyconsent.ParseCount(context))
+	mentionCtx := mustValue(historyconsent.ParseCount(mentionContext))
 	horizon := mustValue(historyconsent.ParseDays(days))
 	readOut := historyconsent.NewReadBuilder().
 		Present(present).Whole(isWhole).Personal(isPersonal).Mine(isMine).Mentions(isMentions).
-		Context(ctx).Days(horizon).Build()
+		Context(ctx).MentionContext(mentionCtx).Days(horizon).Build()
 	r := mustValue(readOut)
 	return r
 }

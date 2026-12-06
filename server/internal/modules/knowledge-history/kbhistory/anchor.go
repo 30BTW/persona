@@ -340,23 +340,25 @@ func (d *historyDriver) initPositions(e *kb.Engine, w historyWork, st *kb.Histor
 // historyWindow is a merged window of positions, inclusive.
 type historyWindow struct{ lo, hi int64 }
 
-// historySpan is how far a window reaches on each side of an anchor: span (the mine rule's context) around the
-// owner's own message, none around one that only mentions the owner.
-func historySpan(a kb.PositionAnchor, span int) int64 {
+// historySpan is how far a window reaches on each side of an anchor: mineSpan (the mine rule's context) around the
+// owner's own message, mentionSpan (the mentions rule's context) around one that only mentions the owner. A zero
+// span keeps the anchor message alone.
+func historySpan(a kb.PositionAnchor, mineSpan, mentionSpan int) int64 {
 	if a.Mine {
-		return int64(span)
+		return int64(mineSpan)
 	}
-	return 0
+	return int64(mentionSpan)
 }
 
-// historyWindows are the anchors' windows (historySpan on each side), merged where they overlap or touch, oldest first.
-func historyWindows(anchors []kb.PositionAnchor, span int) []historyWindow {
+// historyWindows are the anchors' windows (historySpan on each side, with the class's span), merged where they
+// overlap or touch, oldest first.
+func historyWindows(anchors []kb.PositionAnchor, mineSpan, mentionSpan int) []historyWindow {
 	if len(anchors) == 0 {
 		return nil
 	}
 	raw := make([]historyWindow, len(anchors))
 	for i, a := range anchors {
-		r := max(int64(0), historySpan(a, span))
+		r := max(int64(0), historySpan(a, mineSpan, mentionSpan))
 		hi := a.Pos + r
 		if a.Pos > math.MaxInt64-r {
 			hi = math.MaxInt64
@@ -435,16 +437,17 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 	if ps.WindowsDone {
 		return d.stepFallback(ctx, e, w, st)
 	}
-	sel, _ := Selection(e)
-	span := sel.MineContext(w.chat.FiledAs)
-	windows := historyWindows(ps.Anchors, span)
+	// The spans are the approved read plan's (the source's history view, resolved per the chat's filing source):
+	// mine context for owner anchors, mention context for mention-only anchors.
+	mineSpan, mentionSpan := w.need.Context, w.need.MentionContext
+	windows := historyWindows(ps.Anchors, mineSpan, mentionSpan)
 	var a, b int64
 	found := false
 	for i := len(windows) - 1; i >= 0 && !found; i-- {
 		a, b, found = historyGap(ps.Have, windows[i])
 	}
 	if !found {
-		if err := d.markGaps(ctx, e, w, ps, span); err != nil {
+		if err := d.markGaps(ctx, e, w, ps, mineSpan, mentionSpan); err != nil {
 			return false, err
 		}
 		ps.WindowsDone = true
@@ -501,7 +504,7 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 	}
 	// Covered is what was kept: the page's positions inside the windows as they are now (with the anchors it brought).
 	// A position read outside them is not, so a window an anchor found later widens over it is read there again.
-	windows = historyWindows(ps.Anchors, span)
+	windows = historyWindows(ps.Anchors, mineSpan, mentionSpan)
 	if hi >= 0 {
 		for _, w := range windows {
 			ps.Have = historyCover(ps.Have, max(lo, w.lo), min(hi, w.hi))
@@ -524,12 +527,13 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 	}
 	edges := map[int64]bool{}
 	for _, x := range ps.Anchors {
-		r := historySpan(x, span)
+		r := historySpan(x, mineSpan, mentionSpan)
 		edges[x.Pos-r], edges[x.Pos+r] = true, true
 	}
 	cut := e.CutoffFor(w.need.Days)
 	var kept []kb.SourceMessage
 	near := map[string]bool{}
+	nearMention := map[string]bool{}
 	for i := range parsed {
 		p := pos[i]
 		if !slices.ContainsFunc(windows, func(w historyWindow) bool { return p >= w.lo && p <= w.hi }) {
@@ -544,8 +548,15 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 		if j := slices.IndexFunc(ps.Anchors, func(x kb.PositionAnchor) bool { return x.Pos == p }); j >= 0 && !ps.Anchors[j].Mine && !parsed[i].Mine && !historyMention(parsed[i]) {
 			parsed[i].Mentioned = true
 		}
-		if slices.ContainsFunc(ps.Anchors, func(x kb.PositionAnchor) bool { return x.Mine && p >= x.Pos-int64(span) && p <= x.Pos+int64(span) }) {
+		if slices.ContainsFunc(ps.Anchors, func(x kb.PositionAnchor) bool {
+			return x.Mine && p >= x.Pos-int64(mineSpan) && p <= x.Pos+int64(mineSpan)
+		}) {
 			near[historyKey(parsed[i])] = true
+		}
+		if slices.ContainsFunc(ps.Anchors, func(x kb.PositionAnchor) bool {
+			return !x.Mine && p >= x.Pos-int64(mentionSpan) && p <= x.Pos+int64(mentionSpan)
+		}) {
+			nearMention[historyKey(parsed[i])] = true
 		}
 		kept = append(kept, parsed[i])
 		if edges[p] {
@@ -555,7 +566,7 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 			ps.Edges[p] = parsed[i].At
 		}
 	}
-	added, err := d.write(ctx, e, w, kept, near)
+	added, err := d.write(ctx, e, w, kept, near, nearMention)
 	if err != nil {
 		return false, err
 	}
@@ -573,11 +584,11 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 
 // markGaps writes the omission lines between the chat's windows and below the oldest, counted from the positions
 // they leave out. Nothing when nothing of the chat was kept (no chat is made out of omission lines).
-func (d *historyDriver) markGaps(ctx context.Context, e *kb.Engine, w historyWork, ps *kb.PositionState, span int) error {
+func (d *historyDriver) markGaps(ctx context.Context, e *kb.Engine, w historyWork, ps *kb.PositionState, mineSpan, mentionSpan int) error {
 	if _, ok := e.Store.Chat(w.id); !ok {
 		return nil
 	}
-	windows := historyWindows(ps.Anchors, span)
+	windows := historyWindows(ps.Anchors, mineSpan, mentionSpan)
 	var lines []kb.SourceMessage
 	for i := 1; i < len(windows); i++ {
 		if n := windows[i].lo - windows[i-1].hi - 1; n > 0 {
@@ -593,7 +604,7 @@ func (d *historyDriver) markGaps(ctx context.Context, e *kb.Engine, w historyWor
 			lines = append(lines, kb.OmissionLine(at.Truncate(time.Minute).Add(-time.Second), int(windows[0].lo)))
 		}
 	}
-	_, err := d.write(ctx, e, w, lines, nil)
+	_, err := d.write(ctx, e, w, lines, nil, nil)
 	return err
 }
 
@@ -650,7 +661,7 @@ func (d *historyDriver) keepAnchorHits(ctx context.Context, e *kb.Engine, w hist
 	}
 	saved := d.info.Media
 	d.info.Media = false // the chat cannot be read: nor can its images
-	_, err = d.write(ctx, e, w, msgs, nil)
+	_, err = d.write(ctx, e, w, msgs, nil, nil)
 	d.info.Media = saved
 	return err
 }
@@ -761,8 +772,9 @@ func (d *historyDriver) stepFallback(ctx context.Context, e *kb.Engine, w histor
 		return done, err
 	}
 	sel, _ := Selection(e)
+	hsel := sel.HistoryView(d.source)
 	yearDone := older || atStart
-	out, near := d.pick(w, sel.MineContext(w.chat.FiledAs), st, in, yearDone)
+	out, nearMine, nearMention := d.pick(w, hsel.MineContext(w.chat.FiledAs), hsel.MentionContext(w.chat.FiledAs), st, in, yearDone)
 	switch {
 	case yearDone: // the year is read; the next one starts from this page again (or nothing is older)
 		ps.Year, st.Filter = 0, nil
@@ -772,7 +784,7 @@ func (d *historyDriver) stepFallback(ctx context.Context, e *kb.Engine, w histor
 	default:
 		st.Cursor = page.Older
 	}
-	added, err := d.write(ctx, e, w, out, near)
+	added, err := d.write(ctx, e, w, out, nearMine, nearMention)
 	if err != nil {
 		return false, err
 	}

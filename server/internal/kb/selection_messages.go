@@ -74,12 +74,13 @@ func (c ChatFacts) Selected() bool {
 	return IsKnownChatKind(c.Kind) || c.ChatDomain
 }
 
-// MessageFacts are what a source reports about a message, and whether it is within the mine rule's context.
+// MessageFacts are what a source reports about a message, and whether it is within a personal rule's context.
 type MessageFacts struct {
 	Mine         bool
 	Mentioned    bool // the owner by name
 	MentionedAll bool // an @all: a mention only with include_all
 	NearMine     bool // within Selection.MineContext messages of one the owner sent
+	NearMention  bool // within Selection.MentionContext messages of one that mentions the owner
 }
 
 // MessageFactsOf are a message's own facts (NearMine is the caller's: it knows the neighbours).
@@ -115,7 +116,7 @@ func (s *Selection) matches(name string, c ChatFacts, m MessageFacts) bool {
 	switch name {
 	case RuleMentions:
 		r := s.EffectiveMessageRule(c.Source, RuleMentions)
-		return m.Mentioned || m.MentionedAll && (r.IncludeAll == nil || *r.IncludeAll)
+		return m.Mentioned || (m.MentionedAll && (r.IncludeAll == nil || *r.IncludeAll)) || m.NearMention
 	case RuleMine:
 		return m.Mine || m.NearMine
 	case RuleDM:
@@ -291,12 +292,16 @@ type ReadPlan struct {
 	Mentions bool `json:"mentions,omitempty"`
 	// Context is how many messages are read on each side of the owner's (the mine rule's context, with Mine).
 	Context int `json:"context,omitempty"`
+	// MentionContext is how many messages are read on each side of one that mentions the owner (the mentions rule's
+	// context, with Mentions); zero means only the mentioned message itself.
+	MentionContext int `json:"mention_context,omitempty"`
 	// Days is how far back anything of it can be stored (the most days of the rules that can store its messages).
 	Days int `json:"days,omitempty"`
 }
 
 // Wider says p reads something q does not: a chat q left unread, a whole chat q read only around the owner's
-// messages, a kind of personal message q did not look for, more around the owner's messages, or further back.
+// messages, a kind of personal message q did not look for, more around the owner's or a mention anchor's messages,
+// or further back.
 func (p ReadPlan) Wider(q ReadPlan) bool {
 	switch {
 	case !p.Read:
@@ -306,7 +311,11 @@ func (p ReadPlan) Wider(q ReadPlan) bool {
 	case q.Whole:
 		return p.Days > q.Days
 	}
-	return p.Mine && !q.Mine || p.Mentions && !q.Mentions || p.Mine && p.Context > q.Context || p.Days > q.Days
+	return p.Mine && !q.Mine ||
+		p.Mentions && !q.Mentions ||
+		p.Mine && p.Context > q.Context ||
+		p.Mentions && p.MentionContext > q.MentionContext ||
+		p.Days > q.Days
 }
 
 // ReadChat is the read plan of a chat: whether anything of it is stored, all of it or what the personal rules keep.
@@ -334,6 +343,9 @@ func (s *Selection) ReadChat(ret Retention, c ChatFacts) ReadPlan {
 	p.Mine, p.Mentions = mine.Store, mention.Store || everyone.Store
 	if p.Mine {
 		p.Context = s.MineContext(c.Source)
+	}
+	if p.Mentions {
+		p.MentionContext = s.MentionContext(c.Source)
 	}
 	p.Read = p.Mine || p.Mentions
 	p.Personal = p.Read

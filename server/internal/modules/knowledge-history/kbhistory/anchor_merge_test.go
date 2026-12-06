@@ -58,9 +58,10 @@ func TestHistoryWindowsMergesMentionsBeforeOwnerAnchor(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := historyWindows(tc.anchors, tc.span)
+			// The legacy cases configure the mine span only; mention-only anchors keep a zero span (the anchor alone).
+			got := historyWindows(tc.anchors, tc.span, 0)
 			if !slices.Equal(got, tc.want) {
-				t.Fatalf("historyWindows(%+v, %d) = %+v, want %+v", tc.anchors, tc.span, got, tc.want)
+				t.Fatalf("historyWindows(%+v, %d, 0) = %+v, want %+v", tc.anchors, tc.span, got, tc.want)
 			}
 		})
 	}

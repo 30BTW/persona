@@ -460,7 +460,10 @@ func (s *Tools) historySetItems(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 			if sel.History == nil {
 				sel.History = map[string]kb.HistorySelection{}
 			}
-			sel.History[src.Name] = kb.HistorySelection{BackDays: back}
+			// Keep the source's independent history message rules: changing back_days updates only the horizon.
+			h := sel.History[src.Name]
+			h.BackDays = back
+			sel.History[src.Name] = h
 		}
 		return true, sel.Validate()
 	})

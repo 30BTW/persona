@@ -121,23 +121,26 @@ func historyKey(m kb.SourceMessage) string {
 }
 
 // pick is what a backward read hands to WriteHistory of msgs (oldest first, within the chat's days), and which of
-// them are within the mine rule's context of one of the owner's (near, for HistoryWrite.NearMine). flush: the read
-// reached its end.
+// them are within the personal rules' context of an anchor (nearMine for the owner's messages, nearMention for the
+// ones that mention the owner; the maps feed HistoryWrite's NearMine/NearMention). flush: the read reached its end.
 //
-//   - whole: every message. When the mine rule reads context, the filter around the owner's messages runs too, so the
-//     lines around them keep the mine rule's days: those it brings from newer pages are handed again, and
+//   - whole: every message. When a personal rule reads context, the filter around that class's anchors runs too, so
+//     the lines around them keep that rule's days: those it brings from newer pages are handed again, and
 //     WriteHistory notes the rule on the line already there.
 //   - personal: kb.AnchorFilter (its state kept between pages in st.Filter) keeps the owner's messages with the mine
-//     rule's context on each side, and the messages that mention the owner on their own, marking each gap with an
-//     omission line.
+//     rule's context on each side and, when the mentions rule has a context, the mention anchors with their own
+//     context; when mention context is zero the messages that mention the owner are kept on their own, marking each
+//     gap with an omission line.
 //
-// Every message a window keeps counts as near: one that also mentions the owner may then be kept as long as the
-// longer of both rules, never shorter than either. One kept on its own (a mention outside every window) is not
-// near, as daily ingestion would judge it.
-func (d *historyDriver) pick(w historyWork, span int, st *kb.HistoryState, msgs []kb.SourceMessage, flush bool) ([]kb.SourceMessage, map[string]bool) {
+// Every message a window keeps counts as near to that window's anchor class: one that also matches the other class
+// is reported to both and WriteHistory keeps it as long as the longer of both rules, never shorter than either. One
+// kept on its own (a mention outside every window with no mention context) is not near, as daily ingestion would
+// judge it.
+func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, st *kb.HistoryState, msgs []kb.SourceMessage, flush bool) ([]kb.SourceMessage, map[string]bool, map[string]bool) {
 	whole := w.need.Whole
 	var out []kb.SourceMessage
-	near := map[string]bool{}
+	nearMine := map[string]bool{}
+	nearMention := map[string]bool{}
 	in := map[string]bool{}
 	add := func(m kb.SourceMessage) {
 		if m.Type == kb.TypeOmitted {
@@ -156,20 +159,30 @@ func (d *historyDriver) pick(w historyWork, span int, st *kb.HistoryState, msgs 
 			add(m)
 		}
 	}
-	f := kb.NewAnchorFilter(nil, span, st.Filter)
-	if span == 0 {
+	f := kb.NewAnchorFilter(nil, mineSpan, st.Filter)
+	if mineSpan == 0 {
 		f.Span = -1 // the owner's messages alone
 	}
-	if w.need.Mine || whole { // a whole read plan does not say Mine: the mine rule is on when span > 0
+	// In a personal read the mine predicate is the selector (an owner message with zero span is kept alone by the
+	// filter). In a whole read every message is already out; the filter only marks context neighbours, so the mine
+	// class is active only when it has a context width.
+	if w.need.Mine || whole && mineSpan > 0 {
 		f.Anchor = historyMine
 	}
-	lone := map[string]bool{}
-	if w.need.Mentions && !whole {
+	switch {
+	case w.need.Mentions && !whole && mentionSpan == 0:
+		// Mention anchors without a context window: the mentioned message alone, kept by Keep (the filter tells no
+		// near callback for it, so WriteHistory judges it by its own Mentioned fact).
 		f.Keep = historyMention
-		f.Kept = func(m kb.SourceMessage) { lone[historyKey(m)] = true }
+	case mentionSpan > 0 && (w.need.Mentions || whole):
+		// Mention anchors with their own ±context window, as first-class window anchors.
+		f.MentionAnchor = historyMention
+		f.MentionSpan = mentionSpan
 	}
-	if whole && (f.Anchor == nil || span == 0) || f.Anchor == nil && f.Keep == nil {
-		return out, near
+	f.NearMine = func(m kb.SourceMessage) { nearMine[historyKey(m)] = true }
+	f.NearMention = func(m kb.SourceMessage) { nearMention[historyKey(m)] = true }
+	if f.Anchor == nil && f.MentionAnchor == nil && f.Keep == nil {
+		return out, nearMine, nearMention
 	}
 	got := f.Push(msgs)
 	if flush {
@@ -178,12 +191,9 @@ func (d *historyDriver) pick(w historyWork, span int, st *kb.HistoryState, msgs 
 	fs := f.State()
 	st.Filter = &fs
 	for _, m := range got {
-		if k := historyKey(m); m.Type != kb.TypeOmitted && f.Anchor != nil && !lone[k] {
-			near[k] = true
-		}
 		add(m)
 	}
-	return out, near
+	return out, nearMine, nearMention
 }
 
 // page reads one page of the chat (one call).
@@ -313,18 +323,28 @@ func (d *historyDriver) pauseWait(code string) time.Duration {
 // download was cut short (a stop, a pause that ran out, the import turned off), nothing of the page is written: the
 // caller returns the halt without saving its state, so the page is read again on resume and its images with it (the
 // ones already saved are not downloaded twice). A write cut off by the run's context ending (a shutdown) ends the run
-// the same way, with no stop (failed).
-func (d *historyDriver) write(ctx context.Context, e *kb.Engine, w historyWork, msgs []kb.SourceMessage, near map[string]bool) (int, error) {
+// the same way, with no stop (failed). nearMine/nearMention are the window membership maps pick/stepPositional built.
+func (d *historyDriver) write(ctx context.Context, e *kb.Engine, w historyWork, msgs []kb.SourceMessage, nearMine, nearMention map[string]bool) (int, error) {
 	if len(msgs) == 0 {
 		return 0, nil
 	}
 	facts := chatFacts(d.source, w.chat)
 	opt := kb.HistoryWrite{Mode: historyMode(w.need), Chat: &facts}
+	// Judge the batch with the same per-source history view the plan and the windows used: when the source has an
+	// independent History[source].Messages rule set, WriteHistory must not fall back to the daily selection (which
+	// could store or attribute the window messages differently).
+	if sel, _ := Selection(e); sel != nil {
+		view := sel.HistoryView(d.source)
+		opt.Selection = &view
+	}
 	if d.info.Media {
 		opt.Download = d.download(ctx, w)
 	}
-	if len(near) > 0 {
-		opt.NearMine = func(m kb.SourceMessage) bool { return near[historyKey(m)] }
+	if len(nearMine) > 0 {
+		opt.NearMine = func(m kb.SourceMessage) bool { return nearMine[historyKey(m)] }
+	}
+	if len(nearMention) > 0 {
+		opt.NearMention = func(m kb.SourceMessage) bool { return nearMention[historyKey(m)] }
 	}
 	added, err := historyWriteKB(e, ctx, d.kbChat(w), msgs, opt)
 	if errors.Is(err, kb.ErrDownloadAborted) {
@@ -361,8 +381,9 @@ func (d *historyDriver) stepBackwards(ctx context.Context, e *kb.Engine, w histo
 		return done, err
 	}
 	sel, _ := Selection(e)
-	out, near := d.pick(w, sel.MineContext(w.chat.FiledAs), st, historyFrom(msgs, cut), reached)
-	added, err := d.write(ctx, e, w, out, near)
+	hsel := sel.HistoryView(d.source)
+	out, nearMine, nearMention := d.pick(w, hsel.MineContext(w.chat.FiledAs), hsel.MentionContext(w.chat.FiledAs), st, historyFrom(msgs, cut), reached)
+	added, err := d.write(ctx, e, w, out, nearMine, nearMention)
 	if err != nil {
 		return false, err
 	}
