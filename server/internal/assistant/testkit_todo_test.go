@@ -4190,3 +4190,42 @@ func (st *planStartInfoStore) RemoveInfoCategories(ctx context.Context, kind, re
 func (st *planStartInfoStore) InfoCategories(ctx context.Context, kind string, refs []string) (map[string][]db.InfoCategory, error) {
 	return st.info.InfoCategories(ctx, kind, refs)
 }
+
+// directionFilingEnv has two current directions, a main chat, a background supervisor, ordinary chats in this
+// manager's own and health spaces, and a chat belonging to another manager. All ids and titles are placeholders.
+func directionFilingEnv(t *testing.T, st Store, modulesOff ...string) *todoEventEnv {
+	t.Helper()
+	if st == nil {
+		st = &memStore{}
+	}
+	e := newTodoEventEnv(t, st, modulesOff...)
+	if err := e.s.ensureTodosLoaded(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	setSettings(t, e.s, func(v *Settings) {
+		v.MachineID, v.Main = "server", treeMain
+		v.Leaders = []string{"conv_lead_a", "conv_lead_b"}
+		v.BackgroundSupervisor, v.BackgroundSupervisorMachineID = "conv_background", "server"
+	})
+	e.title("conv_lead_a", "1110 | 功能 | Android parity")
+	e.title("conv_lead_b", "1110 | 功能 | Push relay")
+	e.syncLeaders()
+	directionFilingSetSessions(e)
+	return e
+}
+
+func directionFilingSetSessions(e *todoEventEnv, extra ...proto.Session) {
+	list := []proto.Session{
+		{MachineID: "server", SessionID: treeMain, Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, Title: "Main"},
+		{MachineID: "server", SessionID: "conv_lead_a", Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, Title: "Android parity"},
+		{MachineID: "server", SessionID: "conv_lead_b", Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, Title: "Push relay"},
+		{MachineID: "server", SessionID: "conv_background", Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, Title: "Background"},
+		{MachineID: "server", SessionID: "chat-a", Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, Title: "Original chat title"},
+		{MachineID: "server", SessionID: "chat-b", Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, Title: "Second chat"},
+		{MachineID: "server", SessionID: "chat-opened", Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, Title: "Opened by a leader"},
+		{MachineID: "server", SessionID: "chat-health", Cwd: "/home/u/.persona/health", Assistant: true, Space: SpaceHealth, Status: proto.StatusIdle, Title: "Health chat"},
+		{MachineID: "server", SessionID: "chat-other-manager", Cwd: "/home/u/.persona/assistant-m-0d0d0d", Assistant: true, Status: proto.StatusIdle, Title: "Another manager's chat"},
+	}
+	list = append(list, extra...)
+	e.f.setSessions("server", list...)
+}
