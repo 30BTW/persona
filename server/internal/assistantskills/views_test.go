@@ -1,6 +1,7 @@
 package assistantskills
 
 import (
+	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
@@ -8,21 +9,30 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-func TestPersonaViewSkillExamplesAreValid(t *testing.T) {
+func TestPersonaViewSkillExamplesMatchWireSchema(t *testing.T) {
+	raw, err := fs.ReadFile(builtin, "persona-views/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := wire.FencedBlocks(string(raw), "persona-view")
+	if len(blocks) == 0 {
+		t.Fatal("persona-views/SKILL.md has no persona-view examples")
+	}
+	for i, block := range blocks {
+		t.Run(fmt.Sprintf("example_%d", i+1), func(t *testing.T) {
+			if _, err := block.Parse(); err != nil {
+				t.Fatalf("invalid persona-view example: %v", err)
+			}
+		})
+	}
+}
+
+func TestPersonaViewSkillGuidance(t *testing.T) {
 	raw, err := fs.ReadFile(builtin, "persona-views/SKILL.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	blocks := wire.AssistantViewBlocks(text)
-	if len(blocks) != 1 { // one card that chooses, opens a detail page and submits a form
-		t.Fatalf("skill has %d examples, want 1", len(blocks))
-	}
-	for _, block := range blocks {
-		if _, err := block.Parse(); err != nil {
-			t.Fatalf("skill teaches an invalid view: %v", err)
-		}
-	}
 	for _, want := range []string{
 		"view_show", "view_update", "view_get", "submit=true", "ask_user", "fallback", "自动运行", "getBoundingClientRect",
 		"## Module: chart", "## Module: diagram", "## Module: interactive", "## Module: matrix", "## Module: form", "## Module: html_fallback",

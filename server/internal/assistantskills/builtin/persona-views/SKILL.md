@@ -40,6 +40,7 @@ Apply these four rules consistently to both declarative `persona-view` cards and
      - `--p-ai` (Muted Iris): model, memory, or AI highlight
      - Pair with matching `*-tint` tokens only for soft active highlights.
    - **~2% threshold accent**: reserve `--p-red` (Terracotta, plus `--p-red-tint`) strictly for thin threshold ticks, limit markers, or critical alerts—never large fills.
+   - In declarative views, the `Tone` values are `neutral`, `positive`, `caution`, and `danger`. Use `caution` for warnings. Omit optional tone fields to use the default.
    - **Strictly forbidden**: hardcoded hex/RGB colors (`#fff`, `#ffffff`, `#000`, `#333`, `#2563eb`), high-saturation neon/rainbow pills, or candy pastel tile grids.
 4. **Precision data typography**:
    - Enforce `font-variant-numeric: tabular-nums` on all metrics, tables, controls, and live readouts so digits never jitter.
@@ -49,8 +50,43 @@ Apply these four rules consistently to both declarative `persona-view` cards and
 
 ## Module: chart
 
-- Use `metric` (required `label`, `value`) for a key figure in a card and `stat_grid` (`stats` array of `label`, `value`, optional `detail`, `tone`) for multiple metrics. Use `table` for precise comparisons or breakdowns and `chart` for trends or distributions (`kind` can be `line`/`bar`/`area`/`candlestick`/`donut`/`pie`, with `kind: "bar"` and `stacked: true` for stacked bars and up to 4 named series). Use `progress` for progress (required `label`, `ratio` in `[0, 1]`, optional `detail`, never `value`). Keep simple one- or two-sentence answers, including single-number Q&A, in plain text.
-- Always name series and provide plain labels/values rather than relying on color alone. Use `markdown` for explanatory prose and `empty`/`loading` for empty or pending states.
+- Use `metric` (required `label`, `value`) for a key figure and `stat_grid` for 1–6 figures. Each stat needs a string
+  `label` and string `value` and may have `detail`, `tone`, or `spark`. Use `table` for precise comparisons, `chart`
+  for trends or distributions, and `progress` for progress (required `label`, `ratio` in `[0, 1]`, optional `detail`).
+  Keep simple one- or two-sentence answers, including single-number Q&A, in plain text.
+- A chart requires `type: "chart"`, `kind` (`line`, `bar`, `area`, `candlestick`, `donut`, or `pie`), and `series`
+  (1–4 entries). Optional chart fields include `key`, `title`, `unit`, and `detail`. For stacked bars use `kind: "bar"`
+  with `stacked: true`.
+- Each series requires `points` and can use either `tone` or `color`. Name each series (`name` is required when there
+  are multiple series). Each point requires a string `label` and a numeric `value`, with an optional formatted string
+  `display`. Every series uses the same point labels in the same order. `name`, `label`, and `display` each allow up
+  to 40 characters. Reserve the `labels` array for scene annotations (`SceneLabel` objects).
+- Line, bar, and area charts take 1–120 points per series. Candlesticks take one unstacked series of 1–240 points
+  with `open`, `high`, `low`, and `close` on every point. Set `value` to the close. Keep `low` at or below both `open`
+  and `close` and `high` at or above both. Include nonnegative `volume` on every point or omit it throughout. A
+  candlestick chart can set `rising` to `green` or `red`. Donut and pie charts take one unstacked series of 2–8
+  distinct labels and nonnegative values with a positive total. A donut can set `center` to a string of up to 20
+  characters.
+- Use plain labels and values so color is optional for understanding. Use `markdown` for explanatory prose and `empty`/`loading` for empty or pending states.
+
+```persona-view
+{
+  "title": "Orders",
+  "fallback": "Orders rose from 18 on Monday to 24 on Tuesday.",
+  "sections": [{
+    "items": [
+      {"type": "stat_grid", "stats": [
+        {"label": "Tuesday", "value": "24"},
+        {"label": "Change from Monday", "value": "+6", "tone": "positive"}
+      ]},
+      {"type": "chart", "kind": "bar", "series": [{
+        "name": "Orders",
+        "points": [{"label": "Monday", "value": 18}, {"label": "Tuesday", "value": 24}]
+      }]}
+    ]
+  }]
+}
+```
 
 ## Module: diagram
 
