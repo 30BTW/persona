@@ -9,6 +9,7 @@ import { ago } from "../../lib/format";
 import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/todo-board-wire";
 import { Button, cx, IconButton, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { TasksRailToggle } from "../../views/tasks/TasksRailToggle";
 import type {
   WorkspaceFilterOption,
   WorkspaceWriteConflict,
@@ -189,7 +190,7 @@ export function TaskWorkspaceCanvas({
     });
   }, []);
   const showDirectionKanban = !isDirectionScoped && activeTab === "overview" && overviewMode === "board";
-  const showRailToggle = Boolean(!onBack && onToggleRail && (showDirectionKanban || railCollapsed));
+  const showRailToggle = Boolean(!onBack && onToggleRail);
   const scopeTitle = isDirectionScoped
     ? directionLabel || directionFilter
     : t("task-workspace.scope_all");
@@ -271,17 +272,11 @@ export function TaskWorkspaceCanvas({
               </Button>
             )}
             {showRailToggle && onToggleRail && (
-              <button
-                type="button"
-                data-testid="tw-toggle-rail"
-                aria-label={t(railCollapsed ? "task-workspace.expand_sidebar" : "task-workspace.collapse_sidebar")}
-                title={t(railCollapsed ? "task-workspace.expand_sidebar" : "task-workspace.collapse_sidebar")}
-                aria-pressed={railCollapsed}
-                onClick={onToggleRail}
-                className="tw-rail-toggle-btn touch-hit"
-              >
-                <Icon name="sidebar" size={15} />
-              </button>
+              <TasksRailToggle
+                collapsed={railCollapsed}
+                onToggle={onToggleRail}
+                testId="tw-toggle-rail"
+              />
             )}
             {isDirectionScoped && (
               <nav aria-label={t("task-workspace.scope_breadcrumb_label")} className="flex min-w-0 items-center gap-1.5 text-label text-ink-3">

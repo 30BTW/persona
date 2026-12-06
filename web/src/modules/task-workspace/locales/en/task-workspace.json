@@ -302,8 +302,6 @@
   "subtask_quick_created": "Subtask added",
   "subtask_quick_create_failed": "Couldn't add subtask: {error}",
   "subtask_quick_link_failed": "Task created, but couldn't attach as subtask: {error}",
-  "collapse_sidebar": "Collapse sidebar",
-  "expand_sidebar": "Expand sidebar",
   "kanban_add_to_direction": "Add to this direction",
   "kanban_quick_add": "Quick add",
   "kanban_show_empty_directions": "Show empty directions ({count})",

@@ -1921,36 +1921,6 @@
   }
 }
 
-.tw-rail-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--ink-2);
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.tw-rail-toggle-btn:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-.tw-rail-toggle-btn[aria-pressed="true"] {
-  background: var(--inset);
-  color: var(--ink);
-  box-shadow: var(--shadow-hairline);
-}
-
-.tw-rail-toggle-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .tw-canvas-nav-row {
   display: flex;
   flex-wrap: wrap;
@@ -2991,7 +2961,6 @@ button.tw-metric-card:focus-visible {
   .tw-history-row,
   .tw-history-retry-btn,
   .tw-history-load-more,
-  .tw-rail-toggle-btn,
   .tw-kanban-empty-toggle,
   .tw-canvas-tab,
   .tw-metric-card,

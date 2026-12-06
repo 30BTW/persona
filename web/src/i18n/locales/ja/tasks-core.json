@@ -9,6 +9,8 @@
   "new_task_short": "新規",
   "resize_label": "タスク一覧の幅を変更",
   "resize_title": "ドラッグまたは矢印キーで幅を変更。ダブルクリックまたは Enter でリセット",
+  "collapse_sidebar": "左パネルを折りたたむ",
+  "expand_sidebar": "左パネルを展開",
   "new_title_placeholder": "Persona に依頼する内容",
   "new_notes_placeholder": "補足やメモ（任意）",
   "create": "作成",

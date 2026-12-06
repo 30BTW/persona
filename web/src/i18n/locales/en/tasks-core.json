@@ -9,6 +9,8 @@
   "new_task_short": "New",
   "resize_label": "Resize task list",
   "resize_title": "Drag or use arrow keys to resize; double-click or Enter to reset",
+  "collapse_sidebar": "Collapse sidebar",
+  "expand_sidebar": "Expand sidebar",
   "new_title_placeholder": "What should Persona work on?",
   "new_notes_placeholder": "Optional notes or context",
   "create": "Create",

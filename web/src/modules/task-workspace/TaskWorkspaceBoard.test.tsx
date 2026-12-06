@@ -10,6 +10,7 @@ import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { reset } from "../../lib/store";
 import { RESIZE_STEP } from "../../ui/ResizeHandle";
 import {
+  resetTasksRailCollapsedForTest,
   TASKS_SPLIT_DEFAULT,
   TASKS_SPLIT_MAX,
   TASKS_SPLIT_MIN,
@@ -163,6 +164,7 @@ beforeEach(() => {
   localStorage.clear();
   clearTaskCache();
   clearWorkspaceCache();
+  resetTasksRailCollapsedForTest();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -174,6 +176,7 @@ afterEach(() => {
   reset();
   clearTaskCache();
   clearWorkspaceCache();
+  resetTasksRailCollapsedForTest();
   vi.unstubAllGlobals();
 });
 
@@ -4581,5 +4584,139 @@ describe("TaskWorkspaceDetailContext", () => {
     const cancelledRow = host.querySelector<HTMLElement>('[data-tw-task="h_cancel_uncached"]')!;
     expect(cancelledRow.querySelector('[data-testid="tw-task-title"]')?.textContent).toBe("Dropped legacy cron job");
     expect(cancelledRow.querySelector('[data-testid="tw-history-time"]')?.textContent).toBeTruthy();
+  });
+
+  it("keeps desktop left-rail collapse toggle pinned across all Workspace tabs and direction scopes, preserves collapse when opening a task or switching to List view, and omits it on narrow viewports (#24130 P4-23)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = new URL(input, "http://hub.example.com");
+        if (url.pathname === "/api/v1/modules/task-workspace/board") return json(FULL_BOARD);
+        if (url.pathname === "/api/v1/modules/task-workspace/directions") {
+          return json({ manager: "team-mgr", directions: [{ id: "dir_release", name: "Release" }] });
+        }
+        if (url.pathname === "/api/v1/modules/task-workspace/repositories") {
+          return json({ manager: "team-mgr", repositories: [], catalog_revision: 1 });
+        }
+        if (url.pathname === "/api/v1/modules/task-workspace/write-conflicts") {
+          return json({ conflicts: [] });
+        }
+        if (url.pathname === "/api/v1/modules/task-workspace/decisions") {
+          return json({ items: [] });
+        }
+        if (url.pathname === "/api/v1/modules/task-workspace/merge-train") {
+          return json({ entries: [] });
+        }
+        if (url.pathname === "/api/v1/tasks") {
+          return json({ tasks: SAMPLE_TASKS, counts: { open: 2, closed: 0, needs_you: 1 } });
+        }
+        return json({});
+      }),
+    );
+
+    const renderBoard = (overrides: Partial<Parameters<typeof TaskWorkspaceBoard>[0]> = {}) => {
+      act(() =>
+        root.render(
+          <TaskWorkspaceBoard
+            manager="team-mgr"
+            detailManager="team-mgr"
+            tasks={SAMPLE_TASKS}
+            canWrite
+            narrow={false}
+            refreshTick={0}
+            onSelectTask={vi.fn()}
+            onSwitchToBasic={vi.fn()}
+            onRefresh={vi.fn()}
+            detailPane={<div data-testid="detail-slot" />}
+            {...overrides}
+          />,
+        ),
+      );
+    };
+
+    renderBoard();
+    await flush();
+
+    // 1. Default Overview (Summary) renders the desktop rail toggle immediately (no jump vs Kanban).
+    expect(host.querySelector('[data-testid="tw-overview-panel"]')).not.toBeNull();
+    const initialToggle = host.querySelector<HTMLButtonElement>('[data-testid="tw-toggle-rail"]');
+    expect(initialToggle).not.toBeNull();
+    expect(initialToggle?.getAttribute("aria-pressed")).toBe("false");
+    expect(initialToggle?.getAttribute("aria-label")).toBe(t("tasks-core.collapse_sidebar"));
+
+    // 2. Switching to Overview (Board/Kanban) and every governance tab keeps tw-toggle-rail present.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="tw-toggle-rail"]')).not.toBeNull();
+
+    for (const tabId of ["tw-tab-decisions", "tw-tab-conflicts", "tw-tab-mergetrain", "tw-tab-maintenance", "tw-tab-overview"]) {
+      act(() => host.querySelector<HTMLButtonElement>(`[data-testid="${tabId}"]`)!.click());
+      await flush();
+      expect(host.querySelector('[data-testid="tw-toggle-rail"]'), tabId).not.toBeNull();
+    }
+
+    // 3. Opening a single Direction canvas keeps tw-toggle-rail across all tabs.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-scope-dir-dir_release"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="tw-workspace-canvas"]')?.getAttribute("data-workspace-scope")).toBe("dir_release");
+    for (const tabId of ["tw-tab-overview", "tw-tab-decisions", "tw-tab-conflicts", "tw-tab-mergetrain", "tw-tab-maintenance"]) {
+      act(() => host.querySelector<HTMLButtonElement>(`[data-testid="${tabId}"]`)!.click());
+      await flush();
+      expect(host.querySelector('[data-testid="tw-toggle-rail"]'), `dir:${tabId}`).not.toBeNull();
+    }
+
+    // 4. Collapsing left rail collapses .tw-board-pane, hides splitter, and stays collapsed when selecting a task.
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="tw-toggle-rail"]')!;
+    act(() => toggle.click());
+    await flush();
+    const boardPane = host.querySelector<HTMLElement>(".tw-board-pane")!;
+    expect(boardPane.getAttribute("data-collapsed")).toBe("true");
+    expect(boardPane.getAttribute("data-rail-animating")).toBe("true");
+    expect(boardPane.getAttribute("aria-hidden")).toBe("true");
+    expect(boardPane.hasAttribute("inert")).toBe(true);
+    expect(host.querySelector('[role="separator"]')).toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe(t("tasks-core.expand_sidebar"));
+
+    // Selecting a task must NOT forcibly reopen the collapsed left rail.
+    renderBoard({ selectedId: "todo_release", detailPane: null });
+    await flush();
+    const detailModePane = host.querySelector<HTMLElement>(".tw-board-pane")!;
+    expect(detailModePane.getAttribute("data-collapsed")).toBe("true");
+    expect(detailModePane.getAttribute("aria-hidden")).toBe("true");
+    expect(detailModePane.hasAttribute("inert")).toBe(true);
+    expect(host.querySelector('[role="separator"]')).toBeNull();
+
+    // 5. Narrow single-pane viewport never shows desktop rail toggle and keeps rail uncollapsed.
+    renderBoard({ selectedId: undefined, narrow: true });
+    await flush();
+    expect(host.querySelector('[data-testid="tw-toggle-rail"]')).toBeNull();
+    expect(host.querySelector<HTMLElement>(".tw-board-pane")?.getAttribute("data-collapsed")).toBe("false");
+
+    // Returning to desktop restores the preserved collapsed preference without losing it on resize.
+    renderBoard({ selectedId: undefined, narrow: false });
+    await flush();
+    expect(host.querySelector<HTMLElement>(".tw-board-pane")?.getAttribute("data-collapsed")).toBe("true");
+
+    // 6. Switching to Core List view picks up the same collapsed state immediately and syncs expansion back.
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+    const basicPane = host.querySelector<HTMLElement>(".tasks-core-list-pane")!;
+    expect(basicPane.getAttribute("data-collapsed")).toBe("true");
+    expect(basicPane.getAttribute("aria-hidden")).toBe("true");
+    expect(basicPane.hasAttribute("inert")).toBe(true);
+    expect(host.querySelector('[role="separator"]')).toBeNull();
+    const basicToggle = host.querySelector<HTMLButtonElement>('[data-testid="tasks-toggle-rail"]')!;
+    expect(basicToggle).not.toBeNull();
+    expect(basicToggle.getAttribute("aria-pressed")).toBe("true");
+    act(() => basicToggle.click());
+    await flush();
+    expect(basicPane.getAttribute("data-collapsed")).toBe("false");
+    expect(host.querySelector('[role="separator"]')).not.toBeNull();
+
+    // Returning to Workspace reflects the expanded state.
+    renderBoard({ selectedId: undefined, narrow: false });
+    await flush();
+    expect(host.querySelector<HTMLElement>(".tw-board-pane")?.getAttribute("data-collapsed")).toBe("false");
   });
 });

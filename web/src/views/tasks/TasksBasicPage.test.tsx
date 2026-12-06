@@ -10,6 +10,7 @@ import { resetRoster, setRoster } from "../../lib/managers";
 import { reset } from "../../lib/store";
 import { RESIZE_STEP } from "../../ui/ResizeHandle";
 import {
+  resetTasksRailCollapsedForTest,
   TASKS_SPLIT_DEFAULT,
   TASKS_SPLIT_MAX,
   TASKS_SPLIT_MIN,
@@ -208,6 +209,7 @@ beforeEach(() => {
   resetManagerChoice();
   resetRoster();
   reset();
+  resetTasksRailCollapsedForTest();
   mockObservers.length = 0;
   vi.stubGlobal(
     "IntersectionObserver",
@@ -247,6 +249,7 @@ afterEach(() => {
   resetManagerChoice();
   resetRoster();
   reset();
+  resetTasksRailCollapsedForTest();
   vi.unstubAllGlobals();
 });
 
@@ -829,6 +832,158 @@ describe("TasksBasicPage", () => {
     expect(host.textContent).toContain("Capture quick task");
     // Does not force navigation away from the list so rapid capture stays uninterrupted.
     expect(location.pathname).toBe("/tasks");
+  });
+
+  it("supports desktop left-rail collapse/expand in List empty placeholder and TaskDetailView (loading, error, loaded) without duplicate sidebar controls or narrow/drawer leaks (#24130 P4-23)", async () => {
+    let resolveDetail: ((res: Response) => void) | null = null;
+    let detailMode: "pending" | "error" | "ok" = "pending";
+    const onToggleSidebar = vi.fn();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = new URL(input, "http://hub.example.com");
+        if (url.pathname === "/api/v1/tasks") {
+          return json({
+            tasks: [
+              {
+                id: "todo_r1",
+                manager: "team-mgr",
+                title: "Verify unified rail toggle",
+                phase: "working",
+                updated_at: "2026-12-06T08:00:00Z",
+              },
+            ],
+            counts: { open: 1, closed: 0, needs_you: 0 },
+          });
+        }
+        if (url.pathname === "/api/v1/tasks/todo_r1") {
+          if (detailMode === "pending") {
+            return new Promise<Response>((resolve) => {
+              resolveDetail = resolve;
+            });
+          }
+          if (detailMode === "error") {
+            return json({ error: "temporary_failure" }, 503);
+          }
+          return json(makeRichDetail({ id: "todo_r1", title: "Verify unified rail toggle" }));
+        }
+        if (url.pathname === "/api/v1/tasks/todo_r1/timeline") {
+          return json({ events: [] });
+        }
+        return json({});
+      }),
+    );
+
+    // 1. Desktop List view empty placeholder has matching rail toggle and collapses .tasks-core-list-pane smoothly.
+    act(() => root.render(<TasksBasicPage onToggleSidebar={onToggleSidebar} />));
+    await flush();
+
+    const listPane = host.querySelector<HTMLElement>(".tasks-core-list-pane")!;
+    const placeholderBar = host.querySelector<HTMLElement>('[data-testid="tasks-placeholder-bar"]')!;
+    const placeholderToggle = placeholderBar.querySelector<HTMLButtonElement>('[data-testid="tasks-toggle-rail"]')!;
+    expect(placeholderToggle).not.toBeNull();
+    expect(placeholderToggle.getAttribute("aria-pressed")).toBe("false");
+    expect(placeholderToggle.getAttribute("aria-label")).toBe(t("tasks-core.collapse_sidebar"));
+    expect(listPane.getAttribute("data-collapsed")).toBe("false");
+    expect(host.querySelector('[role="separator"]')).not.toBeNull();
+
+    act(() => placeholderToggle.click());
+    await flush();
+    expect(listPane.getAttribute("data-collapsed")).toBe("true");
+    expect(listPane.getAttribute("data-rail-animating")).toBe("true");
+    expect(listPane.getAttribute("aria-hidden")).toBe("true");
+    expect(listPane.hasAttribute("inert")).toBe(true);
+    expect(host.querySelector('[role="separator"]')).toBeNull();
+    expect(placeholderToggle.getAttribute("aria-pressed")).toBe("true");
+    expect(placeholderToggle.getAttribute("aria-label")).toBe(t("tasks-core.expand_sidebar"));
+
+    // 2. Opening a task while collapsed keeps the rail collapsed during loading and exposes the toggle in fallbackHeaderBar (not lg:hidden).
+    act(() => root.render(<TasksBasicPage selectedId="todo_r1" manager="team-mgr" onToggleSidebar={onToggleSidebar} />));
+    await flush();
+    expect(host.querySelector('[data-testid="task-detail-loading"]')).not.toBeNull();
+    const loadingBar = host.querySelector<HTMLElement>('[data-testid="task-detail-fallback-bar"]')!;
+    expect(loadingBar.className).not.toContain("lg:hidden");
+    const loadingToggle = loadingBar.querySelector<HTMLButtonElement>('[data-testid="tasks-toggle-rail"]')!;
+    expect(loadingToggle).not.toBeNull();
+    expect(loadingToggle.getAttribute("aria-pressed")).toBe("true");
+    // No duplicate app-sidebar button beside the rail toggle in TaskDetailView.
+    expect(loadingBar.querySelector(`[aria-label="${t("app.sidebar")}"]`)).toBeNull();
+
+    // 3. Error fallback header also allows expanding the collapsed left rail.
+    detailMode = "error";
+    act(() => {
+      resolveDetail?.(new Response(JSON.stringify({ error: "temporary_failure" }), { status: 503, headers: { "Content-Type": "application/json" } }));
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="task-detail-error"]')).not.toBeNull();
+    const errorBar = host.querySelector<HTMLElement>('[data-testid="task-detail-fallback-bar"]')!;
+    expect(errorBar.className).not.toContain("lg:hidden");
+    const errorToggle = errorBar.querySelector<HTMLButtonElement>('[data-testid="tasks-toggle-rail"]')!;
+    expect(errorToggle.getAttribute("aria-pressed")).toBe("true");
+    act(() => errorToggle.click());
+    await flush();
+    expect(host.querySelector<HTMLElement>(".tasks-core-list-pane")?.getAttribute("data-collapsed")).toBe("false");
+    expect(errorToggle.getAttribute("aria-pressed")).toBe("false");
+
+    // 4. Loaded TaskDetailView sticky bar shows a single rail toggle (no duplicate app-sidebar button) and toggles the left rail.
+    detailMode = "ok";
+    const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="task-detail-error"] button:not([data-testid="tasks-toggle-rail"])')!;
+    act(() => retryBtn.click());
+    await flush();
+    const stickyBar = host.querySelector<HTMLElement>('[data-testid="task-detail-sticky-bar"]')!;
+    expect(stickyBar).not.toBeNull();
+    expect(stickyBar.querySelector(`[aria-label="${t("app.sidebar")}"]`)).toBeNull();
+    const detailToggle = stickyBar.querySelector<HTMLButtonElement>('[data-testid="tasks-toggle-rail"]')!;
+    expect(detailToggle).not.toBeNull();
+    expect(detailToggle.getAttribute("aria-pressed")).toBe("false");
+    act(() => detailToggle.click());
+    await flush();
+    expect(detailToggle.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector<HTMLElement>(".tasks-core-list-pane")?.getAttribute("data-collapsed")).toBe("true");
+
+    // 5. Standalone TaskDetailView (e.g. quick-peek drawer without onToggleRail) does NOT render the rail toggle.
+    act(() =>
+      root.render(
+        <TaskDetailView
+          taskId="todo_r1"
+          manager="team-mgr"
+          onOpenTask={vi.fn()}
+        />,
+      ),
+    );
+    await flush();
+    expect(host.querySelector('[data-testid="task-detail-view"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="tasks-toggle-rail"]')).toBeNull();
+
+    // 6. Narrow single-pane viewport hides desktop rail toggle and keeps rail uncollapsed cleanly.
+    const origMatchMedia = window.matchMedia;
+    const narrowMatchMedia = ((query: string) => ({
+      matches: query === "(max-width: 767px)",
+      media: query,
+      onchange: null,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    vi.stubGlobal("matchMedia", narrowMatchMedia);
+    // Reset viewport cached MediaQueryLists by rendering with ONE_PANE already matched in TaskDetailView with onBack.
+    act(() =>
+      root.render(
+        <TaskDetailView
+          taskId="todo_r1"
+          manager="team-mgr"
+          onBack={vi.fn()}
+          onToggleSidebar={onToggleSidebar}
+        />,
+      ),
+    );
+    await flush();
+    expect(host.querySelector('[data-testid="tasks-toggle-rail"]')).toBeNull();
+    expect(host.querySelector('[data-testid="task-detail-sticky-bar"]')?.textContent).toContain(t("tasks-core.back_to_list"));
+    vi.stubGlobal("matchMedia", origMatchMedia);
   });
 });
 

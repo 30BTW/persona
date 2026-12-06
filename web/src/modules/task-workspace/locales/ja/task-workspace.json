@@ -302,8 +302,6 @@
   "subtask_quick_created": "サブタスクを追加しました",
   "subtask_quick_create_failed": "サブタスクを追加できませんでした：{error}",
   "subtask_quick_link_failed": "タスクは作成されましたが、サブタスクの紐付けに失敗しました：{error}",
-  "collapse_sidebar": "左パネルを折りたたむ",
-  "expand_sidebar": "左パネルを展開",
   "kanban_add_to_direction": "この方向に追加",
   "kanban_quick_add": "クイック追加",
   "kanban_show_empty_directions": "空の方向を表示 ({count})",

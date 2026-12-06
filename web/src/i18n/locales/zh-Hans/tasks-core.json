@@ -9,6 +9,8 @@
   "new_task_short": "新建",
   "resize_label": "调整任务栏宽度",
   "resize_title": "拖动或使用方向键调整宽度；双击或按回车键重置",
+  "collapse_sidebar": "折叠左侧栏",
+  "expand_sidebar": "展开左侧栏",
   "new_title_placeholder": "想让 Persona 处理什么？",
   "new_notes_placeholder": "补充说明或背景（可选）",
   "create": "创建",

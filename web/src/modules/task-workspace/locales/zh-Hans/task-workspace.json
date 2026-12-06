@@ -302,8 +302,6 @@
   "subtask_quick_created": "已添加子任务",
   "subtask_quick_create_failed": "添加子任务失败：{error}",
   "subtask_quick_link_failed": "任务已创建，但挂载子任务失败：{error}",
-  "collapse_sidebar": "折叠左侧栏",
-  "expand_sidebar": "展开左侧栏",
   "kanban_add_to_direction": "添加到此方向",
   "kanban_quick_add": "快速添加",
   "kanban_show_empty_directions": "显示空方向 ({count})",

@@ -39,6 +39,7 @@ import { clearTaskCache } from "../../features/tasks";
 import { t } from "../../i18n";
 import { getState, reset, subscribe } from "../../lib/store";
 import { TasksBasicPage } from "../../views/tasks/TasksBasicPage";
+import { resetTasksRailCollapsedForTest } from "../../views/tasks/tasks-split-layout";
 import { clearWorkspaceCache } from "./api";
 import { taskWorkspace } from "./module";
 
@@ -82,6 +83,7 @@ beforeEach(() => {
   forgetModuleSettingsPages();
   clearTaskCache();
   clearWorkspaceCache();
+  resetTasksRailCollapsedForTest();
   chunk.mockClear();
   catalog.mockClear();
   history.replaceState(null, "", "/tasks");
@@ -368,5 +370,27 @@ describe("the task-workspace module", () => {
     expect(host.querySelector('[data-testid="task-workspace-board"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="task-detail-view"]')).toBe(detailNodeBefore);
     expect(detailFetches).toBe(fetchesBeforeSwitch);
+
+    // Collapsing the left rail from TaskDetailView collapses TaskWorkspaceBoard's rail smoothly
+    // and stays synchronized across Workspace <-> List mode switches.
+    const detailRailToggle = host.querySelector<HTMLButtonElement>('[data-testid="tasks-toggle-rail"]')!;
+    expect(detailRailToggle).not.toBeNull();
+    expect(detailRailToggle.getAttribute("aria-pressed")).toBe("false");
+    act(() => detailRailToggle.click());
+    await flush();
+    expect(detailRailToggle.getAttribute("aria-pressed")).toBe("true");
+    const wsPane = host.querySelector<HTMLElement>(".tw-board-pane")!;
+    expect(wsPane.getAttribute("data-collapsed")).toBe("true");
+    expect(wsPane.getAttribute("data-rail-animating")).toBe("true");
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-switch-basic"]')!.click());
+    await flush();
+    expect(host.querySelector<HTMLElement>(".tasks-core-list-pane")?.getAttribute("data-collapsed")).toBe("true");
+    expect(host.querySelector('[data-testid="tasks-toggle-rail"]')?.getAttribute("aria-pressed")).toBe("true");
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tasks-switch-workspace"]')!.click());
+    await flush();
+    expect(host.querySelector<HTMLElement>(".tw-board-pane")?.getAttribute("data-collapsed")).toBe("true");
+    resetTasksRailCollapsedForTest();
   });
 });

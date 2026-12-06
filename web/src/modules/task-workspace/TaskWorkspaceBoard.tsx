@@ -40,7 +40,7 @@ import {
   type WorkspaceRepositoryItem,
   type WorkspaceWriteConflict,
 } from "./api";
-import { useTasksSplitWidth } from "../../views/tasks/tasks-split-layout";
+import { useTasksRailCollapsed, useTasksSplitWidth } from "../../views/tasks/tasks-split-layout";
 import { TasksViewSwitcher } from "../../views/tasks/TasksViewSwitcher";
 import { TaskWorkspaceCanvas, type WorkspaceCanvasTab } from "./TaskWorkspaceCanvas";
 import type { WorkspaceTaskOption } from "./TaskWorkspaceGovernance";
@@ -247,11 +247,10 @@ export function TaskWorkspaceBoard({
   const [cancelledOpen, setCancelledOpen] = useState(false);
   const [doneDirectionFilter, setDoneDirectionFilter] = useState<string | null>(null);
 
-  // Right-pane workspace canvas tab, desktop rail collapse & narrow-viewport canvas drawer flag
+  // Right-pane workspace canvas tab & narrow-viewport canvas drawer flag
   const [canvasTab, setCanvasTab] = useState<WorkspaceCanvasTab>("overview");
   const [narrowCanvasOpen, setNarrowCanvasOpen] = useState(false);
-  const [railCollapsed, setRailCollapsed] = useState(false);
-  const [railAnimating, setRailAnimating] = useState(false);
+  const rail = useTasksRailCollapsed({ narrow });
   const [writeConflicts, setWriteConflicts] = useState<WorkspaceWriteConflict[]>([]);
   const [conflictsLoading, setConflictsLoading] = useState(false);
   const [conflictsError, setConflictsError] = useState<unknown>(null);
@@ -262,7 +261,6 @@ export function TaskWorkspaceBoard({
   const filterWrapRef = useRef<HTMLDivElement>(null);
   const doneFoldRef = useRef<HTMLDivElement>(null);
   const splitContainerRef = useRef<HTMLElement | null>(null);
-  const railAnimTimerRef = useRef<number | null>(null);
   const splitPaneId = useId();
   const groupingMenu = useMenu();
   const doneDirectionMenu = useMenu();
@@ -296,8 +294,6 @@ export function TaskWorkspaceBoard({
     doneDirectionMenu.close();
     setCanvasTab("overview");
     setNarrowCanvasOpen(false);
-    setRailCollapsed(false);
-    setRailAnimating(false);
     setWriteConflicts([]);
     setConflictsError(null);
     setLiveDecisionCount(null);
@@ -328,42 +324,12 @@ export function TaskWorkspaceBoard({
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  // Close narrow workspace canvas and restore desktop left rail whenever a specific task is opened.
+  // Close narrow workspace canvas whenever a specific task is opened.
   useEffect(() => {
     if (selectedId) {
       setNarrowCanvasOpen(false);
-      setRailCollapsed(false);
-      setRailAnimating(false);
     }
   }, [selectedId]);
-
-  // Reset desktop rail collapse on narrow single-pane viewports.
-  useEffect(() => {
-    if (narrow) {
-      setRailCollapsed(false);
-      setRailAnimating(false);
-    }
-  }, [narrow]);
-
-  useEffect(() => {
-    return () => {
-      if (railAnimTimerRef.current !== null) {
-        window.clearTimeout(railAnimTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleToggleRail = useCallback(() => {
-    setRailAnimating(true);
-    setRailCollapsed((v) => !v);
-    if (railAnimTimerRef.current !== null) {
-      window.clearTimeout(railAnimTimerRef.current);
-    }
-    railAnimTimerRef.current = window.setTimeout(() => {
-      railAnimTimerRef.current = null;
-      setRailAnimating(false);
-    }, 240);
-  }, []);
 
   // Dismiss filter popover on outside click or Escape.
   useEffect(() => {
@@ -1457,7 +1423,7 @@ export function TaskWorkspaceBoard({
   const hostRendersDetail = Boolean(selectedId && detailPane === null);
   const showBoardPane = !narrow || (!selectedId && !narrowCanvasOpen);
   const showRightPane = !hostRendersDetail && (!narrow || Boolean(selectedId) || narrowCanvasOpen);
-  const isRailCollapsed = !narrow && !selectedId && railCollapsed;
+  const isRailCollapsed = rail.collapsed;
   const showDesktopSplitter = !narrow && showBoardPane && !isRailCollapsed;
 
   // When hostRendersDetail is true, .tw-shell and .tw-body use display: contents so the real box
@@ -1522,7 +1488,7 @@ export function TaskWorkspaceBoard({
         onBack={narrow ? () => setNarrowCanvasOpen(false) : undefined}
         onNewTask={canWrite ? onNewTask : undefined}
         railCollapsed={isRailCollapsed}
-        onToggleRail={!narrow ? handleToggleRail : undefined}
+        onToggleRail={!narrow ? rail.toggle : undefined}
       />
     </WorkspaceScopeContext.Provider>
   );
@@ -1540,7 +1506,7 @@ export function TaskWorkspaceBoard({
             className="tw-board-pane"
             data-split-pane={!narrow ? "true" : "false"}
             data-collapsed={isRailCollapsed ? "true" : "false"}
-            data-rail-animating={railAnimating ? "true" : "false"}
+            data-rail-animating={rail.animating ? "true" : "false"}
             style={!narrow ? ({ "--tasks-split-w": `${splitPane.width}px` } as CSSProperties) : undefined}
             aria-hidden={isRailCollapsed || undefined}
             inert={isRailCollapsed || undefined}
