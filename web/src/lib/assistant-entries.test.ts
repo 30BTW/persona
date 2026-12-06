@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../../spec/fixtures/entries/cases.json";
 import { assistantEntries, decisionLaterKey, needsYouBySupervisor, taskRequestRouting, type AssistantEntriesInput, type NeedsYouItem } from "./assistant-entries";
+import { buildRowSteps } from "./assistant-overview";
+import { parkedTaskRoots } from "./parked-task-roots";
 import { backgroundSupervisorTitle } from "./background-supervisor";
 import { directUserWaiting } from "./direct-waiting";
 import { ownerBadge, triageTodos } from "./todo-triage";
@@ -858,5 +860,74 @@ describe("delegating cards stay out of Needs you for both tasks and standalone a
     expect(got.needsYou.map((item) => item.key)).toEqual(["agent:box-a/s-solo-mixed"]);
     expect(got.needsYou[0]).toMatchObject({ kind: "agent", asks: [interactions[3]] });
     expect(got.running.map((item) => item.key).sort()).toEqual(["agent:box-a/s-solo-ro", "task:todo-alpha"]);
+  });
+});
+
+// A parked task's open subtasks wait with it (Android ParkedSubtreeTest): one with nothing at work, not waiting on the
+// owner and not under its supervisor's review is filed under Parked, folded under its parked ancestor, not In progress.
+describe("a parked task's subtree in the Assistant's entries", () => {
+  const at = "2026-12-03T08:00:00Z";
+  const now = Date.parse("2026-12-03T09:00:00Z");
+  const parent: Todo = {
+    id: "t-parent", title: "Ship the partner integration", origin: "main", created_at: "2026-12-03T07:00:00Z", updated_at: at, agents: [],
+    wait: { kind: "external_event", waiting_on: "the partner's API keys", since: at },
+  } as Todo;
+  const first: Todo = { id: "t-first", title: "Wire the client", origin: "main", part_of: "t-parent", created_at: "2026-12-03T07:10:00Z", updated_at: at, agents: [] };
+  const second: Todo = { id: "t-second", title: "Write the docs", origin: "main", part_of: "t-parent", after: ["t-first"], created_at: "2026-12-03T07:20:00Z", updated_at: at, agents: [] };
+  const nested: Todo = { id: "t-nested", title: "Screenshots for the docs", origin: "main", part_of: "t-second", created_at: "2026-12-03T07:30:00Z", updated_at: at, agents: [] };
+  const working = (id: string) => ({ machine_id: "box", session_id: id, title: id, cwd: "/work", state: "working", status: "working", updated_at: at }) as Session;
+  const on = (todo: Todo, session: Session): Todo => ({ ...todo, agents: [{ machine_id: session.machine_id, session_id: session.session_id, linked_at: at }] });
+  const entries = (todos: Todo[], sessions: Session[] = []) =>
+    assistantEntries({ conversation: "main", main: "main", todos, sessions, interactions: [], plans: {}, feed: [], now });
+  const keys = (items: { key: string }[]) => items.map((item) => item.key).sort();
+
+  it("folds idle after subtasks under the parked parent, out of In progress and its count", () => {
+    const todos = [parent, first, second];
+    const got = entries(todos);
+    expect(got.running).toEqual([]);
+    expect(got.runningCount).toBe(0);
+    expect(keys(got.parked)).toEqual(["task:t-first", "task:t-parent", "task:t-second"]);
+    // one parked tree: one row and one in Parked's count
+    expect(new Set(parkedTaskRoots(got.parked, todos).values())).toEqual(new Set(["t-parent"]));
+    expect(buildRowSteps({ running: got.running, shelved: got.shelved, todos, sessions: [] }).size).toBe(0);
+  });
+
+  it("folds through every level under a parked ancestor", () => {
+    const todos = [parent, first, second, nested];
+    const got = entries(todos);
+    expect(got.running).toEqual([]);
+    expect(keys(got.parked)).toEqual(["task:t-first", "task:t-nested", "task:t-parent", "task:t-second"]);
+    expect(new Set(parkedTaskRoots(got.parked, todos).values())).toEqual(new Set(["t-parent"]));
+  });
+
+  it("brings a subtask whose Agent starts work back to In progress", () => {
+    const agent = working("s-first");
+    const got = entries([parent, on(first, agent), second], [agent]);
+    expect(keys(got.running)).toEqual(["task:t-first"]);
+    expect(got.runningCount).toBe(1);
+    expect(keys(got.parked)).toEqual(["task:t-parent", "task:t-second"]);
+  });
+
+  it("keeps a subtask In progress while anything below it works", () => {
+    const agent = working("s-nested");
+    const got = entries([parent, first, second, on(nested, agent)], [agent]);
+    expect(keys(got.running)).toEqual(["task:t-nested", "task:t-second"]);
+    expect(keys(got.parked)).toEqual(["task:t-first", "task:t-parent"]);
+  });
+
+  it("does not fold a subtask under its supervisor's review or waiting on the owner", () => {
+    const reviewing: Todo = { ...first, supervision: { supervisor: "main", state: "pending_review", pending_since: "2026-12-03T08:50:00Z" } } as Todo;
+    const deciding: Todo = { ...second, supervision: { supervisor: "main", state: "needs_user" } } as Todo;
+    const got = entries([parent, reviewing, deciding]);
+    expect(keys(got.review)).toEqual(["task:t-first"]);
+    expect(keys(got.needsYou)).toEqual(["task:t-second"]);
+    expect(keys(got.parked)).toEqual(["task:t-parent"]);
+  });
+
+  it("keeps an unrelated open task In progress next to a parked tree", () => {
+    const other: Todo = { id: "t-other", title: "Unrelated", origin: "main", created_at: at, updated_at: at, agents: [] };
+    const got = entries([parent, first, other]);
+    expect(keys(got.running)).toEqual(["task:t-other"]);
+    expect(keys(got.parked)).toEqual(["task:t-first", "task:t-parent"]);
   });
 });

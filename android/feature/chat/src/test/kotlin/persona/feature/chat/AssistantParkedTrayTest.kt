@@ -311,10 +311,11 @@ class AssistantParkedTrayTest {
         }
         rule.waitForIdle()
 
-        // Total parked count remains 5 (folding never alters entries.parked membership or counts)
-        rule.onAllNodes(hasText("5") and hasAnyAncestor(hasTestTag("assistant-entry-parked")), useUnmergedTree = true)
+        // Parked counts one per tree, as the web counts roots: the parent (its idle intermediate p-mid, child and grandchild
+        // folded under it), the orphan and the self-cycle
+        rule.onAllNodes(hasText("3") and hasAnyAncestor(hasTestTag("assistant-entry-parked")), useUnmergedTree = true)
             .assertCountEquals(1)
-        rule.onNodeWithText("5 items", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("3 items", useUnmergedTree = true).assertIsDisplayed()
 
         // Parent renders with PR marker, natural merge copy, and collapsed "2 subtasks" toggle (>= 48dp touch floor)
         rule.onNodeWithTag("assistant-parked-row-p-parent").assertIsDisplayed()
@@ -323,7 +324,7 @@ class AssistantParkedTrayTest {
         rule.onNodeWithText("Waiting for PR #123 to merge", substring = true, useUnmergedTree = true).assertIsDisplayed()
         val toggle = rule.onNodeWithTag("assistant-parked-subtasks-toggle-p-parent")
         toggle.assertIsDisplayed()
-        rule.onNodeWithText("2 subtasks", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("3 subtasks", useUnmergedTree = true).assertIsDisplayed()
         val minTouchPx = with(rule.density) { Tokens.MinTouch.android.toPx() }
         val collapsedNode = toggle.fetchSemanticsNode()
         assertTrue("Subtasks toggle must satisfy 48dp minimum touch height", collapsedNode.boundsInRoot.height >= minTouchPx - 1f)
@@ -348,6 +349,10 @@ class AssistantParkedTrayTest {
         rule.onNodeWithText("Waiting on Legal to reply", substring = true, useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithTag("assistant-parked-row-p-grandchild").assertIsDisplayed()
         rule.onNodeWithText("Waiting on Play Store", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        // the idle milestone between them waits with its parked parent, not as an In progress row (no wait start: last)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("assistant-parked-row-p-mid"))
+        rule.onNodeWithTag("assistant-parked-row-p-mid").assertIsDisplayed()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("assistant-parked-row-p-child"))
 
         // Tapping a nested subtask opens that task
         rule.onNodeWithText("Wait on legal sign-off", useUnmergedTree = true).performClick()

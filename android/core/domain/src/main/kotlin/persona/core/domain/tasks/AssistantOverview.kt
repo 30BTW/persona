@@ -381,6 +381,8 @@ fun partitionRunningDetails(
  *   active child status -> waiting `after` predecessor title -> external PR wait/conflict -> external/parked wait -> notes line 1.
  * - Separates natively queued items (no active running Agent, not parked/external, not needs_start) into [RunningOverview.queuedItems].
  * - Separates items with no active running Agent that are parked / waiting on external PR merge into [RunningOverview.externalItems].
+ * - Never pulls a task tree filed under Parked ([parked], [AssistantEntries.parked]) back into In progress: an item whose
+ *   root is parked is left out unless something in it runs or is under its supervisor's review, which brings it back.
  * - Preserves standalone [RunningEntry.Agent] entries.
  */
 fun buildRunningOverview(
@@ -390,6 +392,7 @@ fun buildRunningOverview(
     now: Long = System.currentTimeMillis(),
     pendingCards: Map<SessionKey, List<Interaction>> = emptyMap(),
     plans: Collection<TaskPlan> = emptyList(),
+    parked: List<RunningEntry> = emptyList(),
 ): RunningOverview {
     val runningTasks = running.filterIsInstance<RunningEntry.Task>()
     val standaloneAgents = running.filterIsInstance<RunningEntry.Agent>()
@@ -409,6 +412,7 @@ fun buildRunningOverview(
     val notStartedAll = runningTasks.filter { isNotStartedPersonalTask(it, byId, plans) }
     val notStartedIds = notStartedAll.mapTo(HashSet()) { it.todo.id }
     val runningById = runningTasks.associateBy { it.todo.id }
+    val parkedIds = parked.mapNotNullTo(HashSet()) { (it as? RunningEntry.Task)?.todo?.id }
     val rootOrder = LinkedHashMap<String, Todo>()
     for (entry in runningTasks) {
         if (entry.todo.id in notStartedIds) continue
@@ -456,6 +460,8 @@ fun buildRunningOverview(
         val allRelevantSteps = if (nonCancelledChildren.isNotEmpty()) steps + rootStep else steps
 
         val hasActiveAgent = allRelevantSteps.any { isStepActivelyRunning(it, lookup) || it.supervisorReview }
+        // the tree waits under Parked: not a second time here as waiting or queued
+        if (rootId in parkedIds && !hasActiveAgent) continue
         val openSteps = allRelevantSteps.filter { !it.done && !it.cancelled }
         val isPassiveExternal = !hasActiveAgent && openSteps.any { isStepPassiveExternal(it, byId, lookup) }
         val isQueued = !hasActiveAgent && !isPassiveExternal && openSteps.isNotEmpty() && openSteps.any { it.queued }

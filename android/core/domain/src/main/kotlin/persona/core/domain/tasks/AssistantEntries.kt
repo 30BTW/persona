@@ -91,6 +91,9 @@ data class AssistantEntries(
     val finished: List<FinishedEntry> = emptyList(),
     val parked: List<RunningEntry> = emptyList(),
     val runningCount: Int = running.size,
+    /** Parked's count: its top-level rows, a parked task's folded `part_of` descendants not counted again
+     *  ([groupParkedTasks], the web's `parkedTaskRoots`). */
+    val parkedCount: Int = parked.size,
 )
 
 /** How long a task's review is its supervisor's alone (docs/assistant/unified-entry.md "Needs you and In progress"):
@@ -200,6 +203,28 @@ private fun isParkedAssistantTodo(
     return false
 }
 
+/**
+ * The open ancestor of [todo] (through `partOf`, cycle-safe) that is filed under Parked ([parkedIds]), or null.
+ * A closed ancestor ends the walk, as [resolveTopLevelOpenRoot] does.
+ */
+internal fun parkedAncestorId(todo: Todo, byId: Map<String, Todo>, parkedIds: Set<String>): String? {
+    if (parkedIds.isEmpty()) return null
+    val seen = hashSetOf(todo.id)
+    var parentId = todo.partOf?.trim()?.takeIf(String::isNotEmpty)
+    while (parentId != null && seen.add(parentId)) {
+        val parent = byId[parentId] ?: return null
+        if (parent.isDone || parent.isCancelled) return null
+        if (parent.id in parkedIds) return parent.id
+        parentId = parent.partOf?.trim()?.takeIf(String::isNotEmpty)
+    }
+    return null
+}
+
+/** Something of the open task runs: its status says so, or a current Agent works, starts or waits on its own work. */
+private fun Todo.runsLive(status: TriageStatus, lookup: (SessionKey) -> Session?): Boolean =
+    !isDone && !isCancelled && (status == TriageStatus.Working || status == TriageStatus.Waiting ||
+        backgroundWork(lookup) != null || hasLiveAgentWork(lookup))
+
 /** The web's `todoRank` (what the user must act on first), on the triage status and its display state. */
 private fun Todo.entryRank(status: TriageStatus): Int {
     if (waitsForOwner()) return 0
@@ -238,6 +263,8 @@ fun assistantEntries(
     val deciding = mutableListOf<Pair<NeedsYouEntry.Task, Int>>()
     val open = mutableListOf<Pair<RunningEntry.Task, Int>>()
     val parked = mutableListOf<RunningEntry.Task>()
+    // open tasks with nothing of them at work, for the fold below: a parked task's subtree stays with it
+    val idle = mutableSetOf<String>()
     val shelved = mutableListOf<RunningEntry.Task>()
     val finished = mutableListOf<FinishedEntry>()
     val folded = mutableSetOf<SessionKey>()
@@ -303,6 +330,7 @@ fun assistantEntries(
             bucket == TodoBucket.Open -> {
                 val activity = todo.backgroundWork(lookup)
                 val waiting = activity == null && todo.activeAgents.mapNotNull { lookup(it.key) }.any { it.waitsWithoutBackground() || it.waitsInBackground }
+                if (activity == null && !waiting && !supervisorHandling && !todo.runsLive(status, lookup)) idle += todo.id
                 open += RunningEntry.Task(todo, status, activity, waiting, hasAgentsElsewhere,
                     supervisorReview = false,
                     supervisorHandling = supervisorHandling) to todo.entryRank(status)
@@ -320,6 +348,32 @@ fun assistantEntries(
             }
         }
         folded += active.map { it.key }
+    }
+
+    // A parked task's open subtasks wait with it: one with no Agent at work, not waiting on the user and not under its
+    // supervisor's review (only plain open rows are [idle]) is filed under Parked, where it folds under that ancestor
+    // ([groupParkedTasks]), instead of an In progress row that would pull the parked tree back into In progress. As soon
+    // as anything in its subtree works it is In progress again.
+    if (parked.isNotEmpty() && idle.isNotEmpty()) {
+        val parkedIds = parked.mapTo(HashSet()) { it.todo.id }
+        val childrenOf = todos.filter { !it.isDone && !it.isCancelled }
+            .groupBy { it.partOf?.trim().orEmpty() }
+        val liveCache = HashMap<String, Boolean>()
+        fun live(td: Todo): Boolean = liveCache.getOrPut(td.id) {
+            td.runsLive(td.triageStatus(lookup, now, pendingCards), lookup)
+        }
+        fun subtreeRuns(id: String, seen: MutableSet<String>): Boolean =
+            childrenOf[id].orEmpty().any { child ->
+                child.id != id && seen.add(child.id) && (live(child) || subtreeRuns(child.id, seen))
+            }
+        val folds = open.filter { (entry, _) ->
+            val id = entry.todo.id
+            id in idle && parkedAncestorId(entry.todo, byTodo, parkedIds) != null && !subtreeRuns(id, hashSetOf(id))
+        }
+        if (folds.isNotEmpty()) {
+            open -= folds.toSet()
+            parked += folds.map { (entry, _) -> RunningEntry.Task(entry.todo, entry.status, hasAgentsElsewhere = entry.hasAgentsElsewhere) }
+        }
     }
 
     // Agents that belong to no task, the main conversation's only: asking ones wait on the user, working ones run.
@@ -359,6 +413,7 @@ fun assistantEntries(
         finished = finished.sortedWith(compareByDescending<FinishedEntry> { it.at }.thenBy { it.todo.id }),
         parked = parked.sortedByDescending { time(it.todo.createdAt) },
         runningCount = runningCount,
+        parkedCount = groupParkedTasks(parked, todos, now).size,
     )
 }
 
