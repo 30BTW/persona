@@ -65,7 +65,21 @@ export interface UserMessage {
   beforeCompact?: boolean;
   /** Belongs to a retired segment before an engine or machine switch (Item.retired_segment, #18238). */
   retiredSegment?: boolean;
+  /** Persona passed it to an Agent that holds another conversation's task (parseUserText, #24254). */
+  side?: SideRequest;
 }
+
+/** A message the hub wrapped as a side conversation (server/internal/prompts/assistant/side_conversation.md): a separate
+ *  request to an Agent that holds another conversation's task. `note` is what the hub told the Agent about it ("" when
+ *  the text carries only the marker). */
+export interface SideRequest {
+  note: string;
+}
+
+/** The context kind of the hub's side-conversation note, and its standalone marker (prompts/message_source.go reads
+ *  either as a side conversation). The marker is for the Agent and is never drawn, wherever it is in the text. */
+export const SIDE_REQUEST_KIND = "side-conversation";
+const SIDE_MARKER = /<persona-side-conversation\s*\/>[^\S\n]*\n?/g;
 
 /** A <persona-file kind="video" path="…" name="…" size="…" duration="…"/> in a message (docs/protocol/protocol.md "Sending video"). */
 export interface AttachedFile {
@@ -247,14 +261,20 @@ export function isInterjectContext(attrs: { kind?: string; title?: string }): bo
   return (attrs.kind ?? "context") === "context" && attrs.title === INTERJECT_TITLE;
 }
 
-export function parseUserText(raw: string): { text: string; inlineTrailer?: string; contexts: Context[]; files: AttachedFile[]; photos: string[] } {
+export function parseUserText(raw: string): { text: string; inlineTrailer?: string; contexts: Context[]; files: AttachedFile[]; photos: string[]; side?: SideRequest } {
   const contexts: Context[] = [];
+  let side: SideRequest | undefined;
   const files: AttachedFile[] = [];
   const photos: string[] = [];
   let text = replaceContextBlocks(withoutViewErrors(raw), (block) => {
     const { kind, title, url, ...rest } = tagAttrs(block.attrs);
     if (kind === "skill-instructions" || isInterjectContext({ kind, title })) return "";
     const words = unescapeContextBody(block.body).trim();
+    // the hub's note for the Agent: the bubble's label says what it means, never a quote the owner picked
+    if (kind === SIDE_REQUEST_KIND) {
+      side = { note: side?.note || words };
+      return "";
+    }
     contexts.push({ kind: kind ?? "context", title, url, text: kind === "forward" ? splitInlineTrailer(words).text : words, ...(Object.keys(rest).length ? { attrs: rest } : {}) });
     return "";
   });
@@ -279,7 +299,14 @@ export function parseUserText(raw: string): { text: string; inlineTrailer?: stri
     })
     .replace(/\[Image #\d+\]\s?/g, "")
     .trim();
-  return { ...splitInlineTrailer(text), contexts, files, photos };
+  if (text.includes("<persona-side-conversation")) {
+    const bare = text.replace(SIDE_MARKER, "");
+    if (bare !== text) {
+      side ??= { note: "" };
+      text = bare.trim();
+    }
+  }
+  return { ...splitInlineTrailer(text), contexts, files, photos, ...(side ? { side } : {}) };
 }
 
 function isUserMessage(i: Item) {
@@ -356,6 +383,7 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
           if (sw) cur.engineSwitch ??= sw;
           else cur.user!.contexts.push(c);
         }
+        if (p.side && !cur.user!.side?.note) cur.user!.side = p.side;
         if (p.files.length) cur.user!.files = [...(cur.user!.files ?? []), ...p.files];
         if (p.photos.length) cur.user!.photos = [...new Set([...(cur.user!.photos ?? []), ...p.photos])];
       }

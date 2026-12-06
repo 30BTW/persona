@@ -99,6 +99,7 @@
   "chat-messages.message_count",
   "chat-messages.open_source_conversation",
   "chat-messages.open_task",
+  "chat-messages.side_request",
   "chat-messages.source_",
   "chat-modelfallback",
   "chat-modelpill.aria",

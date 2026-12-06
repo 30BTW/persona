@@ -9,7 +9,7 @@ import { withChildSessions } from "../../lib/child-cards";
 import { agentStatus, isNestedSubagentStep, nestedSubagentStatus, nestingKey, subagentFor, withNestedSubagents } from "../../lib/tasks";
 import { turnImages } from "../../lib/turn-images";
 import { estimateTurnToolViews } from "../../lib/turn-tool-view-estimate";
-import { exchangeSteps, parseUserText, segmentIdentity, isLoopTick, isOwnMessage, toolChip, type Context, type Segment, type UserMessage } from "../../lib/turns";
+import { exchangeSteps, parseUserText, segmentIdentity, isLoopTick, isOwnMessage, toolChip, type Context, type Segment, type SideRequest, type UserMessage } from "../../lib/turns";
 import { withoutCutMark } from "../../lib/tool-detail";
 import { usageKey } from "../../lib/turn-usage";
 import type { Item } from "../../lib/types";
@@ -30,6 +30,7 @@ import { InjectedHint, LoopTick, MergedBubble, PeerMessage } from "./Messages";
 import { ModelChangeDivider } from "./ModelChangeDivider";
 import { EngineSwitchDivider } from "./EngineSwitchDivider";
 import { SourceMessage } from "./SourceMessage";
+import { SideRequestFrame } from "./SideRequestLabel";
 import { ContextGroup } from "./ContextGroup";
 import type { InlineBubbleContent } from "./InlineUserBubble";
 import { ForwardBlock, ForwardCards } from "./ForwardCard";
@@ -205,6 +206,7 @@ export function UserBubble({ msg, mid, sid, pending, sendState, dimmed, gutterSt
       ? msg.contexts.map((c) => ({ ...c, text: withoutCutMark(c.text) }))
       : msg.contexts;
   const displayTrailer = loadedParsed ? loadedParsed.inlineTrailer : msg.inlineTrailer;
+  const side = loadedParsed ? loadedParsed.side : msg.side;
   const loadFullText = cutInput && mid && sid ? async () => {
     const raw = await full.getText();
     return rawTexts.length <= 1
@@ -221,7 +223,7 @@ export function UserBubble({ msg, mid, sid, pending, sendState, dimmed, gutterSt
   const text = split ? split.rest : whole;
   const render = (inline?: InlineBubbleContent) => {
     const remaining = inline?.remaining ?? contexts;
-    const bubble = <BubbleText text={text} quotes={split?.quotes} forwards={forwards} blocks={displayContexts} fromCard={fromCard?.view}
+    const bubble = <BubbleText text={text} quotes={split?.quotes} forwards={forwards} blocks={displayContexts} fromCard={fromCard?.view} side={side}
       ts={pending || starting ? undefined : msg.ts} mid={mid} sid={sid} own={own} dimmed={Boolean(dimmed && !starting)}
       gutterState={starting ? undefined : gutterState} gutterProcessing={feedback === "processing"} inline={inline} />;
     const imageOnlyRewind = !editNode && !displayText && forwards.length === 0 && msg.images.length > 0 && !pending && !starting && !onDelete && Boolean(chat?.rewind?.editInPlace) && !chat?.viewingHistory;
@@ -270,8 +272,8 @@ export function UserBubble({ msg, mid, sid, pending, sendState, dimmed, gutterSt
 /** The bubble's words, folded to ten lines past fourteen; the fold scrolls (the wheel, a trackpad, a finger), fading
  *  each edge that has more past it (fold-scroll.tsx). `dimmed` (offline waiting or failed/in-doubt): 0.6 opacity,
  *  the same fold. A leading `> ` block ("Quote") is a folded quote card at its top instead of `>` lines (Quote.tsx). */
-function BubbleText({ text, quotes, forwards, blocks, fromCard, ts, mid, sid, own, dimmed, gutterState, gutterProcessing, inline }: {
-  text: string; quotes?: string[]; forwards: Context[]; blocks: Context[]; fromCard?: string;
+function BubbleText({ text, quotes, forwards, blocks, fromCard, side, ts, mid, sid, own, dimmed, gutterState, gutterProcessing, inline }: {
+  text: string; quotes?: string[]; forwards: Context[]; blocks: Context[]; fromCard?: string; side?: SideRequest;
   ts?: string; mid: string; sid: string; own: boolean; dimmed?: boolean; gutterState?: SendGutterState;
   gutterProcessing?: boolean; inline?: InlineBubbleContent;
 }) {
@@ -305,6 +307,23 @@ function BubbleText({ text, quotes, forwards, blocks, fromCard, ts, mid, sid, ow
       {inline?.words ?? <PathTextOnDemand text={text} mid={mid} cwd={getSession(mid, sid)?.cwd} />}
     </div>
   );
+  // a side request (#24254) wraps it in its label over it and, on a phone, the card that label opens under it
+  const box = (
+    <div className="relative max-w-full">
+      <SendGutterMark state={gutterState} processing={gutterProcessing} />
+      {quotes || forwards.length ? (
+        <div className={`flex max-w-full flex-col gap-1.5 rounded-[12px] ${fill} px-4 py-2.5 text-ink ${dimmed ? "opacity-60" : ""}`} title={clock(ts)} data-hit-target>
+          {forwards.length > 1 ? <ForwardCards blocks={blocks} count={forwards.length} /> : forwards.map((c, i) => <ForwardBlock key={i} c={c} />)}
+          {quotes && <QuoteStack blocks={quotes} mid={mid} sid={sid} />}
+          {words}
+        </div>
+      ) : (
+        <div className={`max-w-full rounded-[12px] ${fill} px-4 py-2.5 text-ink ${dimmed ? "opacity-60" : ""}`} title={clock(ts)} data-hit-target>
+          {words}
+        </div>
+      )}
+    </div>
+  );
   return (
     <div className="flex max-w-full flex-col items-end gap-1" data-from-card={fromCard}>
       {fromCard && (
@@ -313,20 +332,7 @@ function BubbleText({ text, quotes, forwards, blocks, fromCard, ts, mid, sid, ow
           {t("ui-assistantcard.from_card")}
         </span>
       )}
-      <div className="relative max-w-full">
-        <SendGutterMark state={gutterState} processing={gutterProcessing} />
-        {quotes || forwards.length ? (
-          <div className={`flex max-w-full flex-col gap-1.5 rounded-[12px] ${fill} px-4 py-2.5 text-ink ${dimmed ? "opacity-60" : ""}`} title={clock(ts)} data-hit-target>
-            {forwards.length > 1 ? <ForwardCards blocks={blocks} count={forwards.length} /> : forwards.map((c, i) => <ForwardBlock key={i} c={c} />)}
-            {quotes && <QuoteStack blocks={quotes} mid={mid} sid={sid} />}
-            {words}
-          </div>
-        ) : (
-          <div className={`max-w-full rounded-[12px] ${fill} px-4 py-2.5 text-ink ${dimmed ? "opacity-60" : ""}`} title={clock(ts)} data-hit-target>
-            {words}
-          </div>
-        )}
-      </div>
+      {side ? <SideRequestFrame note={side.note}>{box}</SideRequestFrame> : box}
       {long && <DisclosureButton kind="full" open={open} onToggle={() => setOpen((o) => !o)} />}
       {inline?.details}
     </div>
