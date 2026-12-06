@@ -118,6 +118,15 @@ func fullRole(r *http.Request) bool {
 	return len(roles) == 0 || (len(roles) == 1 && strings.TrimSpace(roles[0]) == "full")
 }
 
+// singleRole returns the trimmed value when assistantwire.RoleHeader carries a single header entry.
+func singleRole(r *http.Request) (string, bool) {
+	roles := r.Header.Values(assistantwire.RoleHeader)
+	if len(roles) != 1 {
+		return "", false
+	}
+	return strings.TrimSpace(roles[0]), true
+}
+
 // intakeUUIDPattern is an entry's id.
 var intakeUUIDPattern = lazyre.New(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 

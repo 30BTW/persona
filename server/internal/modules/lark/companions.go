@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -196,8 +197,8 @@ const (
 
 // fullRole: the request came from a device that may do everything (the hub's role header; none: a test's own request).
 func fullRole(r *http.Request) bool {
-	role := r.Header.Get(assistantwire.RoleHeader)
-	return role == "" || role == roleFull
+	roles := r.Header.Values(assistantwire.RoleHeader)
+	return len(roles) == 0 || (len(roles) == 1 && strings.TrimSpace(roles[0]) == roleFull)
 }
 
 // withRequestLang puts the request's language on its context.

@@ -54,9 +54,14 @@ func (s *Service) archiveRoutes(handle func(string, http.HandlerFunc)) {
 // archiveReader: a full credential, or one the hub let through on a read route because it holds health.archive.read
 // (a scoped device token or an extension). Read-only and answer-only devices are refused.
 func archiveReader(w http.ResponseWriter, r *http.Request) bool {
-	switch r.Header.Get(assistantwire.RoleHeader) {
-	case "", "full", "scoped", "extension":
+	if fullRole(r) {
 		return true
+	}
+	if role, ok := singleRole(r); ok {
+		switch role {
+		case "scoped", "extension":
+			return true
+		}
 	}
 	archiveForbidden(w)
 	return false

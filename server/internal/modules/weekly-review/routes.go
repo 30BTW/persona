@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -178,7 +179,7 @@ func (s *service) putSettingsRoute(w http.ResponseWriter, r *http.Request) {
 
 // fullRole refuses a read-only device's write.
 func fullRole(w http.ResponseWriter, r *http.Request) bool {
-	if role := r.Header.Get(assistantwire.RoleHeader); role != "" && role != "full" {
+	if roles := r.Header.Values(assistantwire.RoleHeader); len(roles) > 0 && (len(roles) != 1 || strings.TrimSpace(roles[0]) != "full") {
 		apierr.Write(w, http.StatusForbidden, i18n.Err("http-status.forbidden"))
 		return false
 	}

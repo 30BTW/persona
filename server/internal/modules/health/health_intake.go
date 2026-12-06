@@ -134,8 +134,13 @@ func (s *Service) healthIntakeView(ctx context.Context, st healthIntakeStore, se
 // intakeAccess keeps the watch's exception narrow even when called directly on the manager.
 // Extension, read-only and scoped credentials never read or write Health intake.
 func intakeAccess(w http.ResponseWriter, r *http.Request, watch bool) bool {
-	if fullRole(r) || watch && r.Header.Get(assistantwire.RoleHeader) == "answer" {
+	if fullRole(r) {
 		return true
+	}
+	if watch {
+		if role, ok := singleRole(r); ok && role == "answer" {
+			return true
+		}
 	}
 	apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-health_intake.forbidden"))
 	return false
