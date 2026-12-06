@@ -20,10 +20,16 @@ type Item struct {
 	path    []assistantwire.ExternalRef
 	forward string
 	agent   string
+	entity  EntityContext
 }
 
 func NewItem(path []assistantwire.ExternalRef, forward, agent string) Item {
 	return Item{path: path, forward: forward, agent: agent}
+}
+
+func (item Item) WithEntityContext(entity EntityContext) Item {
+	item.entity = entity
+	return item
 }
 
 // Hints holds only rows that carry a source path or a historical task pointer.
@@ -198,7 +204,7 @@ func projectItem(lang i18n.Lang, item Item, links []db.InboxTodoLink,
 	bindings map[assistantwire.ExternalRef][]assistantwire.ExternalBindingMatch,
 	tasks map[string]assistantwire.TaskSummary, personal map[string]assistantwire.InboxLinkedPersonalTodo,
 ) assistantwire.InboxItemProjection {
-	out := assistantwire.InboxItemProjection{ExternalEntities: entities(lang, item.path)}
+	out := assistantwire.InboxItemProjection{ExternalEntities: entities(lang, item.path, item.entity)}
 	var rejected map[string]bool
 	var bestLinks map[string]db.InboxTodoLink
 	for _, link := range links {

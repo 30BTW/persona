@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,24 @@ func request[T any](t *testing.T, svc http.Handler, method, path, role string, i
 		}
 	}
 	return result
+}
+
+func checkBindingLink(t *testing.T, link w.TaskLinkRecord, binding w.ExternalBinding, label, detail string) {
+	t.Helper()
+	var meta struct {
+		BindingID   w.ExternalBindingID `json:"binding_id"`
+		ExternalRef w.ExternalRef       `json:"external_ref"`
+		Detail      *string             `json:"detail"`
+	}
+	if err := json.Unmarshal(link.Meta, &meta); err != nil {
+		t.Fatalf("decode binding mirror metadata: %v", err)
+	}
+	if link.Kind != "external_binding" || link.Label != label || meta.BindingID != binding.ID || meta.ExternalRef != binding.ExternalRef {
+		t.Fatalf("binding mirror = %+v (metadata %s), want label %q and binding %s", link, link.Meta, label, binding.ID)
+	}
+	if detail == "" && meta.Detail != nil || detail != "" && (meta.Detail == nil || *meta.Detail != detail) {
+		t.Fatalf("binding mirror metadata = %s, want optional detail %q", link.Meta, detail)
+	}
 }
 
 func TestInboxTaskRoutes(t *testing.T) {
@@ -156,6 +175,9 @@ func TestInboxTaskRoutes(t *testing.T) {
 	if tasks := item.LinkedTasks; len(tasks) != 1 || tasks[0].ID != "todo_parent" || tasks[0].Via != w.InboxTaskViaLink {
 		t.Fatalf("Inbox detail did not show the manual link: %+v", tasks)
 	}
+	if entities := item.ExternalEntities; len(entities) != 1 || entities[0].Name != "Check the release" || entities[0].Detail != "example/project" {
+		t.Fatalf("Inbox detail did not identify the binding: %+v", entities)
+	}
 	repeated := request[w.TaskInboxLinkReply](t, svc, "POST", linkPath, "full", selection, 200)
 	if !reflect.DeepEqual(linked.Links, repeated.Links) || !reflect.DeepEqual(linked.Undo, repeated.Undo) {
 		t.Fatalf("retry changed link identity or Undo: %+v", repeated)
@@ -182,11 +204,11 @@ func TestInboxTaskRoutes(t *testing.T) {
 		t.Fatalf("Inbox detail still shows the removed link: %+v", tasks)
 	}
 
-	make := w.TaskFromInboxInput{Items: []w.TaskInboxSelection{{ID: "review-one"}, {ID: "local-note"}},
+	make := w.TaskFromInboxInput{Items: []w.TaskInboxSelection{{ID: "local-note"}, {ID: "review-one"}},
 		PartOf: "todo_parent", DirectionID: "dir_example", MarkDone: true, BindEntity: &pr}
 	created := request[w.TaskFromInboxReply](t, svc, "POST", "/api/v1/tasks/from-inbox", "full", make, 201)
 	row, err := store.GetTodo(ctx, string(created.Task.ID))
-	if err != nil || row.ItemType != db.ItemTypeTask || row.Title != items[0].Title ||
+	if err != nil || row.ItemType != db.ItemTypeTask || row.Title != items[2].Title ||
 		!strings.Contains(row.Notes, "> A review is ready") || !strings.Contains(row.Notes, "> Retain the context") ||
 		row.PartOf != "todo_parent" || row.DirectionID != "dir_example" || len(created.Links) != 3 || created.Undo == nil {
 		t.Fatalf("create from Inbox: %+v, %+v (%v)", created, row, err)
@@ -194,21 +216,24 @@ func TestInboxTaskRoutes(t *testing.T) {
 	if created.Binding == nil {
 		t.Fatal("create did not persist the selected binding")
 	}
+	checkBindingLink(t, created.Links[2], *created.Binding, "Check the release", "example/project")
 	request[w.TaskInboxFiling](t, svc, "POST", linkPath+"/undo", "full", linked.Undo, 200)
 	if show("review-one").DoneBy != "task" {
 		t.Fatal("a previous Undo reopened a new archive")
 	}
 	url := "/api/v1/tasks/" + string(created.Task.ID)
-	bind := w.TaskInboxBindingInput{ExternalRef: pr}
+	bind := w.TaskInboxBindingInput{ExternalRef: pr, Label: "  Release\r\nreview\x00title ", Detail: "  Project\x1F" + strings.Repeat("é", 260)}
 	mirror := request[w.TaskInboxBindingReply](t, svc, "POST", url+"/inbox-entity-binding", "full", bind, 201)
-	var meta struct {
-		BindingID   w.ExternalBindingID `json:"binding_id"`
-		ExternalRef w.ExternalRef       `json:"external_ref"`
-	}
-	err = json.Unmarshal(mirror.Link.Meta, &meta)
-	if err != nil || mirror.Binding.ID != created.Binding.ID || meta.BindingID != mirror.Binding.ID || meta.ExternalRef != pr ||
+	if mirror.Binding.ID != created.Binding.ID || mirror.Binding.ExternalRef != pr ||
 		mirror.Binding.TargetKind != w.ExternalTargetTodo || *mirror.Binding.Policy.Mode != "realtime" || *mirror.Binding.Policy.ActionRole != "owner" {
-		t.Fatalf("binding and mirror: %+v, %+v (%v)", mirror, meta, err)
+		t.Fatalf("binding and mirror: %+v", mirror)
+	}
+	checkBindingLink(t, mirror.Link, mirror.Binding, "Release review title", "Project "+strings.Repeat("é", 231)+"…")
+	left = request[w.TaskLinksReply](t, svc, "GET", url+"/links", "full", nil, 200)
+	if !slices.ContainsFunc(left.Links, func(link w.TaskLinkRecord) bool {
+		return reflect.DeepEqual(link, mirror.Link)
+	}) {
+		t.Fatalf("saved links did not include the binding mirror: %+v", left)
 	}
 	bindingPath := w.ExternalBindingsPath + "/" + string(mirror.Binding.ID)
 	paused := mirror.Binding.ExternalBindingInput
@@ -221,6 +246,20 @@ func TestInboxTaskRoutes(t *testing.T) {
 	left = request[w.TaskLinksReply](t, svc, "GET", url+"/links", "full", nil, 200)
 	if len(left.Links) != 2 {
 		t.Fatalf("deleting the binding left a stale mirror: %+v", left)
+	}
+	for _, tc := range []struct {
+		ref   w.ExternalRef
+		label string
+	}{
+		{pr, "example/project#12"},
+		{w.ExternalRef{Provider: "gitlab", Container: w.ExternalRefNode{Kind: "repository", ID: "example/team/project"},
+			Item: w.ExternalRefNode{Kind: "pull_request", ID: "8"}}, "example/team/project!8"},
+		{w.ExternalRef{Provider: "lark", Container: w.ExternalRefNode{Kind: "chat", ID: "oc_example"}}, "lark · oc_example"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			bound := request[w.TaskInboxBindingReply](t, svc, "POST", taskPath+"/inbox-entity-binding", "full", w.TaskInboxBindingInput{ExternalRef: tc.ref}, 201)
+			checkBindingLink(t, bound.Link, bound.Binding, tc.label, "")
+		})
 	}
 }
 

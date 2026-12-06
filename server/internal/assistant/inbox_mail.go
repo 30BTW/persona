@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -12,9 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // ---- mail ----
@@ -134,13 +135,11 @@ func (b *inboxBook) mailAnswered(it *InboxItem, list, unseen []assistantwire.Inb
 	return true
 }
 
-var replyPrefix = lazyre.New(`(?i)^\s*((re|fw|fwd|aw|回复|答复|转发)\s*[:：]\s*|\[[^\]]{1,30}\]\s*)+`)
-
 // mailThread is what keeps replies in one item: the subject without Re: / Fwd: / [list] prefixes. A subject that is
 // empty once they are gone says nothing about which mails go together: those are grouped by who sent them too, so a
 // subject-less mail from one person is not folded under another's (#4852).
 func mailThread(subject string, from ...string) string {
-	s := strings.ToLower(strings.Join(strings.Fields(replyPrefix.ReplaceAllString(subject, "")), " "))
+	s := strings.ToLower(strings.Join(strings.Fields(inboxview.StripMailSubjectPrefix(subject)), " "))
 	if s == "" && len(from) > 0 && strings.TrimSpace(from[0]) != "" {
 		s = "\x00from:" + strings.ToLower(strings.TrimSpace(from[0]))
 	}
@@ -296,14 +295,8 @@ func (m InboxMail) item(thread string, first uint32) *InboxItem {
 func fillMail(it *InboxItem, a assistantwire.InboxMailAccount, msgs []assistantwire.InboxMailSummary) {
 	newest := msgs[len(msgs)-1]
 	it.AccountName = a.Email
-	it.Title = newest.Subject
-	if it.Title == "" {
-		it.Title = "（无主题）"
-	}
-	it.Sender = newest.From.Name
-	if it.Sender == "" {
-		it.Sender = newest.From.Email
-	}
+	it.Title = cmp.Or(newest.Subject, inboxview.SubjectlessMailTitle)
+	it.Sender = cmp.Or(newest.From.Name, newest.From.Email)
 	it.Preview = clip(oneLine(newest.Snippet), 200)
 	it.Count = len(msgs)
 	it.UpdatedAt, _ = time.Parse(time.RFC3339, newest.Date)

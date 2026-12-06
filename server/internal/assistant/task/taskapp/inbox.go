@@ -21,10 +21,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	wire "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
 const maxInboxSelection = 1000
@@ -59,11 +61,12 @@ type InboxSource struct {
 	event   wire.ExternalInboxEvent
 	version wire.TaskInboxVersion
 	source  string
+	entity  inboxview.EntityContext
 }
 
 // NewInboxSource takes a snapshot under the Inbox book's lock.
-func NewInboxSource(event wire.ExternalInboxEvent, version wire.TaskInboxVersion, source string) InboxSource {
-	return InboxSource{event: event, version: version, source: source}
+func NewInboxSource(event wire.ExternalInboxEvent, version wire.TaskInboxVersion, source string, entity inboxview.EntityContext) InboxSource {
+	return InboxSource{event: event, version: version, source: source, entity: entity}
 }
 
 func (c commands) sources(ctx context.Context, selections []wire.TaskInboxSelection) ([]InboxSource, error) {
@@ -156,11 +159,15 @@ func (c commands) create(ctx context.Context, store inboxStore, input wire.TaskF
 	}
 	now := time.Now().UTC()
 	id := wire.TaskID("todo_" + randomTaskID())
-	var binding *wire.ExternalBindingInput
+	var binding *inboxBinding
 	if input.BindEntity != nil {
 		in, err := bindingInput(id, wire.TaskInboxBindingInput{ExternalRef: *input.BindEntity})
 		if err != nil {
 			return wire.TaskFromInboxReply{}, err
+		}
+		ref := in.binding.ExternalRef
+		if i := slices.IndexFunc(items, func(item InboxSource) bool { return slices.Contains(item.event.Path, ref) }); i >= 0 {
+			in.label, in.detail = items[i].entity.Describe(ref)
 		}
 		binding = &in
 	}
@@ -537,9 +544,14 @@ func SourceURL(raw string) string {
 	return u.String()
 }
 
-func bindingInput(task wire.TaskID, input wire.TaskInboxBindingInput) (wire.ExternalBindingInput, error) {
+type inboxBinding struct {
+	binding       wire.ExternalBindingInput
+	label, detail string
+}
+
+func bindingInput(task wire.TaskID, input wire.TaskInboxBindingInput) (inboxBinding, error) {
 	if input.ExternalRef.Container == (wire.ExternalRefNode{}) && input.ExternalRef.Item == (wire.ExternalRefNode{}) {
-		return wire.ExternalBindingInput{}, errInvalidEntity
+		return inboxBinding{}, errInvalidEntity
 	}
 	policy := input.Policy
 	if policy.Mode == nil {
@@ -550,20 +562,27 @@ func bindingInput(task wire.TaskID, input wire.TaskInboxBindingInput) (wire.Exte
 		ExternalRef: input.ExternalRef, TargetKind: wire.ExternalTargetTodo, TargetID: wire.ExternalTargetID(task), Policy: policy,
 	})
 	if err != nil {
-		return wire.ExternalBindingInput{}, fmt.Errorf("%w: %w", errInvalidEntity, err)
+		return inboxBinding{}, fmt.Errorf("%w: %w", errInvalidEntity, err)
 	}
-	return in, nil
+	return inboxBinding{binding: in, label: input.Label, detail: input.Detail}, nil
 }
 
-func writeBinding(ctx context.Context, tx pgx.Tx, input wire.ExternalBindingInput, now time.Time) (wire.TaskInboxBindingReply, error) {
-	binding, err := externalsourcestore.BindInboxTaskTx(ctx, tx, input)
+func writeBinding(ctx context.Context, tx pgx.Tx, input inboxBinding, now time.Time) (wire.TaskInboxBindingReply, error) {
+	binding, err := externalsourcestore.BindInboxTaskTx(ctx, tx, input.binding)
 	if err != nil {
 		return wire.TaskInboxBindingReply{}, err
 	}
+	const maxDisplayRunes = 240
+	label := repositorywire.OneLine(input.label, maxDisplayRunes)
+	if label == "" {
+		label = repositorywire.OneLine(bindingFallbackLabel(binding.ExternalRef), maxDisplayRunes)
+	}
+	detail := repositorywire.OneLine(input.detail, maxDisplayRunes)
 	meta, err := json.Marshal(struct {
 		BindingID   wire.ExternalBindingID `json:"binding_id"`
 		ExternalRef wire.ExternalRef       `json:"external_ref"`
-	}{binding.ID, binding.ExternalRef})
+		Detail      string                 `json:"detail,omitempty"`
+	}{binding.ID, binding.ExternalRef, detail})
 	if err != nil {
 		return wire.TaskInboxBindingReply{}, err
 	}
@@ -571,7 +590,23 @@ func writeBinding(ctx context.Context, tx pgx.Tx, input wire.ExternalBindingInpu
 	row, err := db.TaskLinksTx(tx).SaveInboxTaskLink(ctx, db.TaskLinkRow{
 		ID: linkID(wire.TaskID(binding.TargetID), ref), TaskID: string(binding.TargetID), Kind: db.TaskLinkExternalBindingKind,
 		ExternalRef: ref, State: db.TaskLinkStateConfirmed, SourceKind: db.TaskLinkSourceBinding, CreatedAt: now, UpdatedAt: now,
-		TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), Label: string(binding.ExternalRef.Provider), MetaJSON: meta},
+		TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), Label: label, MetaJSON: meta},
 	})
 	return wire.TaskInboxBindingReply{Binding: binding, Link: LinkRecord(row)}, err
+}
+
+func bindingFallbackLabel(ref wire.ExternalRef) string {
+	item, container := string(ref.Item.ID), string(ref.Container.ID)
+	switch ref.Provider {
+	case wire.ExternalProviderGitHub, "gitlab":
+		if item == "" {
+			return container
+		}
+		if ref.Provider == "gitlab" && (ref.Item.Kind == wire.ExternalKindPull || ref.Item.Kind == "merge_request") {
+			return container + "!" + item
+		}
+		return container + "#" + item
+	default:
+		return string(ref.Provider) + " · " + cmp.Or(item, container)
+	}
 }

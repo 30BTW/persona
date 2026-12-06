@@ -337,7 +337,11 @@ func inboxViewItem(it *InboxItem) inboxview.Item {
 	if it.Agent != nil {
 		agent = it.Agent.TodoID
 	}
-	return inboxview.NewItem(it.ExternalPath, forward, agent)
+	return inboxview.NewItem(it.ExternalPath, forward, agent).WithEntityContext(it.entityContext())
+}
+
+func (it *InboxItem) entityContext() inboxview.EntityContext {
+	return inboxview.NewEntityContext(it.Title, it.Where, it.Sender, it.AccountName, it.Preview)
 }
 
 func (s *Service) readInboxProjection(w http.ResponseWriter, r *http.Request, ids []string, hints inboxview.Hints) (map[string]assistantwire.InboxItemProjection, bool) {

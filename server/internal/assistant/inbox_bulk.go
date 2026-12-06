@@ -350,7 +350,8 @@ func (s *Service) InboxTaskSources(ctx context.Context, ids []assistantwire.Exte
 			event.Title = clipRunesTo(strings.TrimSpace(it.Title), 200)
 			event.Summary = strings.TrimSpace(firstNonEmpty(it.Summary, it.Preview))
 			event.Path = slices.Clone(event.Path)
-			items = append(items, taskapp.NewInboxSource(event, assistantwire.TaskInboxVersion(inboxVersion(it)), it.Source))
+			version := assistantwire.TaskInboxVersion(inboxVersion(it))
+			items = append(items, taskapp.NewInboxSource(event, version, it.Source, it.entityContext()))
 		}
 	}
 	return items, nil

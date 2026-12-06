@@ -198,6 +198,8 @@ type InboxExternalEntity struct {
 	Ref           ExternalRef              `json:"ref"`
 	Kind          ExternalRefKind          `json:"kind"`
 	Label         string                   `json:"label"`
+	Name          string                   `json:"name,omitempty"`
+	Detail        string                   `json:"detail,omitempty"`
 	DefaultBind   bool                     `json:"default_bind"`
 	DeliveryRoute InboxEntityDeliveryRoute `json:"delivery_route"`
 }

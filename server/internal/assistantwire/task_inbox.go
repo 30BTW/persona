@@ -47,6 +47,8 @@ type TaskFromInboxInput struct {
 type TaskInboxBindingInput struct {
 	ExternalRef ExternalRef    `json:"external_ref"`
 	Policy      ExternalPolicy `json:"policy,omitempty"`
+	Label       string         `json:"label,omitempty"`
+	Detail      string         `json:"detail,omitempty"`
 }
 
 type TaskInboxArchive struct {
