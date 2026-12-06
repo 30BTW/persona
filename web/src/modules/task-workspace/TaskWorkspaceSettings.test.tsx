@@ -704,4 +704,50 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
     )!;
     expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
+
+  it("hides duplicate Repositories chapter when settings_v2 is enabled while keeping other chapters intact", async () => {
+    const calls: string[] = [];
+    Object.assign(getState(), {
+      assistant: { manager: "assistant", todos_v2: true, tasks_kernel: true, settings_v2: true },
+    });
+
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://hub.example.com");
+      const manager = new Headers(init?.headers).get(MANAGER_HEADER) ?? "assistant";
+      calls.push(url.pathname);
+
+      if (url.pathname === "/api/v1/modules/task-workspace/workspace-profiles") {
+        return json({
+          manager,
+          workspace_naming_version: WORKSPACE_NAMING_VERSION,
+          workspace_rules: {},
+          system_defaults: {},
+          task_workspace_preference: "prefer-existing",
+        });
+      }
+      if (url.pathname === "/api/v1/modules/task-workspace/directions") {
+        return json({ manager, directions: [{ id: "dir_1", name: "Tasks Architecture" }] });
+      }
+      if (url.pathname === "/api/v1/modules/task-workspace/attention-prefs") {
+        return json({ manager, digest_window_minutes: 30 });
+      }
+      if (url.pathname === "/api/v1/assistant") {
+        return json({ manager, todos_v2: true, tasks_kernel: true, settings_v2: true });
+      }
+      return json({});
+    }));
+
+    act(() => root.render(<TaskWorkspaceSettings tab="task-workspace" />));
+    await flush();
+
+    // Workspace naming, Directions, and Attention Preferences stay rendered
+    expect(host.querySelector('[data-settings-group="workspace-naming"]')).not.toBeNull();
+    expect(host.querySelector('[data-direction="dir_1"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-group="attention-prefs"]')).not.toBeNull();
+
+    // Duplicate Repositories chapter is decoupled under settings_v2=on
+    expect(host.querySelector('[data-settings-chapter="repositories"]')).toBeNull();
+    expect(host.querySelector('[data-settings-group="repositories"]')).toBeNull();
+    expect(calls).not.toContain("/api/v1/modules/task-workspace/repositories");
+  });
 });

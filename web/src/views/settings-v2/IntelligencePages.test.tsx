@@ -235,8 +235,8 @@ afterEach(async () => {
 });
 
 describe("Settings v2 AssistantPage", () => {
-  it("focuses on About me, Avatar, Assistants, and Runs on with 1:1 TOC and zero automation/safety leakage", async () => {
-    const { requests } = installHubFetch();
+  it("focuses on Avatar, Assistants, and Runs on with 1:1 TOC and zero About me/automation/safety leakage", async () => {
+    installHubFetch();
     history.replaceState(null, "", "/settings?tab=assistant");
 
     await act(async () => {
@@ -248,9 +248,9 @@ describe("Settings v2 AssistantPage", () => {
     });
     await flush();
 
-    // Renders the 4 focused sections + identity hero
+    // Renders the 3 focused sections + identity hero (About me moved to MemoryPage)
     expect(host.querySelector("[data-settings-assistant-hero]")).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="knows"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-group="knows"]')).toBeNull();
     expect(host.querySelector('[data-settings-group="avatar"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="managers"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="runs-on"]')).not.toBeNull();
@@ -262,13 +262,37 @@ describe("Settings v2 AssistantPage", () => {
     expect(host.querySelector('[data-settings-group="memory-dreaming"]')).toBeNull();
     expect(host.querySelector('[data-settings-group="meetings"]')).toBeNull();
 
-    // SSOT Right-Rail TOC matches all 4 top-level <Group title> cards 1:1
+    // SSOT Right-Rail TOC matches all 3 top-level <Group title> cards 1:1
     const rail = host.querySelector('[data-settings-toc="rail"]');
     expect(rail).not.toBeNull();
     const tocItems = [...rail!.querySelectorAll("button")].map((b) => b.textContent);
-    expect(tocItems).toEqual(["About me", "Persona appearance", "Assistants", "Runs on"]);
+    expect(tocItems).toEqual(["Persona appearance", "Assistants", "Runs on"]);
 
-    // Editing About me enables Save and persists via PUT /assistant
+    expect(host.querySelector('[data-settings-row="runs-on-cwd"]')?.textContent).toContain("/workspace/persona");
+  });
+});
+
+describe("Settings v2 MemoryPage", () => {
+  it("places About me first, consolidates Memory cards, Automatic Memory, and Direction Notes without Skills or Saved Prompts", async () => {
+    const { requests } = installHubFetch();
+    history.replaceState(null, "", "/settings?tab=memory");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    // All 4 Memory domain cards present in order (About me first); Skills & Saved Prompts moved to SkillsPage
+    const groups = [...host.querySelectorAll<HTMLElement>("[data-settings-group]")].map((g) => g.dataset.settingsGroup);
+    expect(groups).toEqual(["knows", "memory-files", "memory-dreaming", "direction-notes"]);
+    expect(host.querySelector('[data-settings-group="saved-prompts"]')).toBeNull();
+    expect(host.querySelector('[data-settings-group="skills"]')).toBeNull();
+
+    // Editing About me at top of MemoryPage enables Save and persists via PUT /assistant
     const textarea = host.querySelector<HTMLTextAreaElement>('[data-settings-group="knows"] textarea')!;
     expect(textarea.value).toBe("Keep updates concise.");
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
@@ -282,32 +306,7 @@ describe("Settings v2 AssistantPage", () => {
     expect(saveBtn.disabled).toBe(false);
     await act(async () => saveBtn.click());
     await flush();
-
     expect(requests.some((r) => r.method === "PUT" && r.path.endsWith("/assistant") && (r.body as { notes?: string })?.notes === "Always include test counts.")).toBe(true);
-    expect(host.querySelector('[data-settings-row="runs-on-cwd"]')?.textContent).toContain("/workspace/persona");
-  });
-});
-
-describe("Settings v2 MemoryPage", () => {
-  it("consolidates Memory cards, Automatic Memory switches, Saved Prompts, Skills, and Direction Notes", async () => {
-    const { requests } = installHubFetch();
-    history.replaceState(null, "", "/settings?tab=memory");
-
-    await act(async () => {
-      root.render(
-        <Suspense fallback={null}>
-          <SettingsV2Shell onToggleSidebar={() => {}} />
-        </Suspense>,
-      );
-    });
-    await flush();
-
-    // All 5 domain cards present
-    expect(host.querySelector('[data-settings-group="memory-files"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="memory-dreaming"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="saved-prompts"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="skills"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="direction-notes"]')).not.toBeNull();
 
     // Consolidated Automatic Memory card holds all 3 rows inside one card (no single-switch fragmentation)
     const curationCard = host.querySelector('[data-settings-group="memory-dreaming"]')!;
@@ -315,15 +314,11 @@ describe("Settings v2 MemoryPage", () => {
     expect(curationCard.querySelector('[data-settings-row="standing-memory"]')).not.toBeNull();
     expect(curationCard.querySelector('[data-settings-row="task-lessons"]')).not.toBeNull();
 
-    // SSOT right-rail TOC registers all 5 groups cleanly
+    // SSOT right-rail TOC registers all 4 groups cleanly with About me first
     const rail = host.querySelector('[data-settings-toc="rail"]');
     expect(rail).not.toBeNull();
     const tocItems = [...rail!.querySelectorAll("button")].map((b) => b.textContent);
-    expect(tocItems).toHaveLength(5);
-    expect(tocItems).toContain("Memory");
-    expect(tocItems).toContain("Automatic Memory");
-    expect(tocItems).toContain("Saved Prompts");
-    expect(tocItems).toContain("Direction notes");
+    expect(tocItems).toEqual(["About me", "Memory", "Automatic Memory", "Direction notes"]);
 
     // Toggle dreaming switch sends PUT /assistant
     const dreamingSwitch = curationCard.querySelector<HTMLButtonElement>('[data-settings-row="memory-dreaming-switch"] [role="switch"]')!;

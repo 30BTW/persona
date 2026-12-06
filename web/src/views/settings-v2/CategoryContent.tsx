@@ -1,5 +1,5 @@
-// Category content renderer for Settings v2 (#23352, #23508):
-// Routes all 16 Settings v2 categories and in-place subpages to their polished pages
+// Category content renderer for Settings v2 (#23352, #23508, #24153):
+// Routes all 18 Settings v2 categories and in-place subpages to their polished pages
 // while preserving lazy boundaries for heavy tabs.
 import type { IntegrationsRoute, IntegrationView } from "../../lib/settings-href";
 import type { ModelsPage } from "../settings/models-pages";
@@ -15,6 +15,8 @@ import { MemoryPage } from "./MemoryPage";
 import { ModelsPageV2 } from "./ModelsPageV2";
 import { NotificationsPage } from "./NotificationsPage";
 import { PermissionsPage } from "./PermissionsPage";
+import { RepositoriesPage } from "./RepositoriesPage";
+import { SkillsPage } from "./SkillsPage";
 import { DevicesPage, HubPage, IntegrationsPage, LabsPage, ModulesPage } from "./SystemIntegrationsPages";
 import type { V2CategoryId, V2ModuleSubpageMeta } from "./registry";
 
@@ -101,7 +103,11 @@ export function CategoryContent({
         />
       );
     case "agents":
-      return <AgentsPage section={agentSection} manager={linkedManager} />;
+      return <AgentsPage section={agentSection} />;
+    case "repositories":
+      return <RepositoriesPage manager={linkedManager} />;
+    case "skills":
+      return <SkillsPage manager={linkedManager} />;
     case "integrations":
       return (
         <IntegrationsPage

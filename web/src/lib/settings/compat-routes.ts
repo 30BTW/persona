@@ -6,7 +6,7 @@ import { decodeURIComponentSafe } from "../uri";
 export const SETTINGS_CATEGORY_GROUPS = {
   preferences: ["general", "appearance", "notifications", "shortcuts"],
   intelligence: ["assistant", "memory", "knowledge", "automation", "safety"],
-  capabilities: ["models", "agents", "integrations"],
+  capabilities: ["models", "agents", "repositories", "skills", "integrations"],
   system: ["modules", "devices", "hub", "labs"],
 } as const;
 
@@ -30,7 +30,7 @@ const LEGACY_TABS = new Map<string, SettingsV2Route>(Object.entries({
   persona: { category: "assistant" },
   avatar: { category: "assistant", anchor: "avatar" },
   managers: { category: "assistant", anchor: "managers" },
-  prompts: { category: "memory", anchor: "saved-prompts" },
+  prompts: { category: "skills", anchor: "saved-prompts" },
   advanced: { category: "safety" },
   translate: { category: "general", anchor: "settings-translation" },
   "model-config": { category: "models", anchor: "settings-model-config" },
@@ -61,8 +61,8 @@ const ANCHORED_CATEGORIES = {
   ],
   notifications: ["messages-entry", "messages-sources", "messages-agents", "system", "notify-system", "notify-quiet", "done"],
   shortcuts: ["shortcuts-all", "shortcuts-terminal"],
-  assistant: ["avatar", "managers", "inbox-twin", "repositories"],
-  memory: ["saved-prompts", "knows", "memory-dreaming", "standing-memory", "direction-notes", "task-lessons"],
+  assistant: ["avatar", "managers", "inbox-twin"],
+  memory: ["knows", "memory-dreaming", "standing-memory", "direction-notes", "task-lessons"],
   knowledge: ["knowledge-topics", "knowledge-items", "knowledge-messages", "knowledge-docs"],
   automation: ["proactive", "routines", "watches", "quiet-tasks", "dispatch-tasks", "advanced-automation"],
   safety: ["default-permissions", "outward-confirmation", "readonly-mode", "approval-mirror-main", "standing-authorizations"],
@@ -71,6 +71,8 @@ const ANCHORED_CATEGORIES = {
     "settings-model-groups", "model-profiles", "discovered-tools", "settings-discovered-tools", "execution-channels",
   ],
   agents: ["settings-claude", "settings-codex", "settings-agy", "settings-omp", "settings-grok"],
+  repositories: ["repositories"],
+  skills: ["skills", "cli-skills", "saved-prompts"],
   integrations: ["inbox-todo-forward"],
   modules: ["optional-features"],
   devices: ["devices"],

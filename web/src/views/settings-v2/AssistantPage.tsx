@@ -1,19 +1,16 @@
-// Settings v2 Assistant page (#23508):
-// Cleanly focuses on assistant identity, About me profile, Avatar picker,
-// multi-assistant management, and runtime location / working directory —
-// decoupling them from the legacy AssistantSettings monolith.
+// Settings v2 Assistant page (#23508, #24153):
+// Cleanly focuses on assistant identity, Avatar picker, multi-assistant management,
+// and runtime location / working directory ("About me" lives on MemoryPage).
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { api, credentialOwner, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { mainRuntimeDetails, type MainExecution } from "../../lib/main-runtime";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
-import { refreshAssistant, useStore } from "../../lib/store";
-import { Button, cx, Loading, toast } from "../../ui/atoms";
+import { useStore } from "../../lib/store";
+import { Button, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { PersonaAvatar, usePersona } from "../assistant/Persona";
 import { PersonaPicker } from "../assistant/PersonaPicker";
-import { textareaClass } from "../assistant/parts";
-import { aboutMeSaves } from "../settings/about-me-saves";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { ManagersSettings } from "../settings/ManagersSettings";
 import { Group, Pill, Row } from "../settings/SettingsParts";
@@ -25,8 +22,6 @@ interface AssistantOverviewState {
   main_machine_id?: string;
   cwd?: string;
   timezone?: string;
-  notes?: string;
-  notes_effective?: string;
 }
 
 export interface AssistantPageProps {
@@ -42,7 +37,6 @@ export function AssistantPage({ manager, onIntegrations }: AssistantPageProps) {
         <AssistantPageInner
           key={JSON.stringify([target, owner])}
           manager={target}
-          owner={owner}
           onIntegrations={onIntegrations}
         />
       )}
@@ -52,17 +46,14 @@ export function AssistantPage({ manager, onIntegrations }: AssistantPageProps) {
 
 function AssistantPageInner({
   manager,
-  owner,
   onIntegrations,
 }: {
   manager: string;
-  owner: string;
   onIntegrations: () => void;
 }) {
   const [info, setInfo] = useState<AssistantOverviewState | null>(null);
   const [execution, setExecution] = useState<MainExecution | null>(null);
   const [error, setError] = useState("");
-  const [notesSaves] = useState(() => aboutMeSaves(manager, owner));
   const persona = usePersona();
   const machines = useStore((s) => s.machines);
   const readAbort = useRef<AbortController | null>(null);
@@ -109,8 +100,6 @@ function AssistantPageInner({
   // A report routed through another node than the main chat's is not this main chat's.
   const routed = Boolean(info?.main_machine_id && execution?.machine_id && execution.machine_id !== info.main_machine_id);
   const runtime = routed ? {} : mainRuntimeDetails(info?.main, execution ?? undefined);
-  const originalNotes = info?.notes ?? info?.notes_effective ?? "";
-  const usingHubNotes = Boolean(info && info.notes === undefined && originalNotes);
 
   if (!info && !error) return <Loading />;
 
@@ -151,20 +140,6 @@ function AssistantPageInner({
         </div>
       )}
 
-      <Group
-        anchor="knows"
-        title={t("settings-assistantsettings.about_me")}
-        right={usingHubNotes ? <span className="text-submeta text-ink-3">{t("settings-assistantsettings.from_hub")}</span> : undefined}
-      >
-        {info && (
-          <AboutMeEditor
-            notesSaves={notesSaves}
-            info={info}
-            onSaved={(notes) => setInfo((cur) => (cur ? { ...cur, notes, notes_effective: notes.trim() } : cur))}
-          />
-        )}
-      </Group>
-
       <Group anchor="avatar" title={t("settings.avatar")}>
         <PersonaPicker onExtensions={onIntegrations} />
       </Group>
@@ -202,106 +177,5 @@ function AssistantPageInner({
         {info?.timezone && <Row label={t("settings-assistantsettings.timezone")}>{info.timezone}</Row>}
       </Group>
     </>
-  );
-}
-
-/** "About me": persisted via aboutMeSaves on Save or when leaving with edits. */
-function AboutMeEditor({
-  notesSaves,
-  info,
-  onSaved,
-}: {
-  notesSaves: ReturnType<typeof aboutMeSaves>;
-  info: AssistantOverviewState;
-  onSaved: (notes: string) => void;
-}) {
-  const original = info.notes ?? info.notes_effective ?? "";
-  const [text, setText] = useState(() => notesSaves.pending?.value ?? notesSaves.saved ?? original);
-  const [base, setBase] = useState(() => notesSaves.saved ?? original);
-  const [busy, setBusy] = useState(false);
-  const changed = text !== base;
-  const latest = useRef({ text, changed });
-  latest.current = { text, changed };
-  const editor = useRef({ generation: 0, mounted: false });
-  const onSavedRef = useRef(onSaved);
-  onSavedRef.current = onSaved;
-
-  const acknowledge = useCallback(
-    async (value: string, promise: Promise<boolean>, quiet: boolean, notify = true) => {
-      const generation = editor.current.generation;
-      if (editor.current.mounted) setBusy(true);
-      const current = () => notesSaves.current(generation) && (quiet || editor.current.mounted);
-      try {
-        if (!(await promise) || !current()) return;
-        if (editor.current.mounted) {
-          setBase(value);
-          onSavedRef.current(value);
-          void refreshAssistant().catch(() => {});
-        }
-        if (notify) {
-          toast(t(quiet ? "settings-assistantsettings.about_saved" : "settings-assistantsettings.saved_new_chats"), "ok");
-        }
-      } catch (e) {
-        if (current() && (notify || latest.current.text === value)) {
-          toast(t("settings-assistantsettings.about_save_failed", { error: errorText(e) }), "error");
-        }
-      } finally {
-        if (current() && editor.current.mounted) setBusy(false);
-      }
-    },
-    [notesSaves],
-  );
-
-  const save = useCallback(
-    (value = text, quiet = false) => acknowledge(value, notesSaves.save(value), quiet),
-    [acknowledge, notesSaves, text],
-  );
-
-  useEffect(() => {
-    editor.current = { generation: notesSaves.attach(), mounted: true };
-    const pending = notesSaves.pending;
-    if (pending) {
-      void acknowledge(pending.value, pending.promise, true, false);
-    } else if (notesSaves.saved !== undefined) {
-      setBase(notesSaves.saved);
-      onSavedRef.current(notesSaves.saved);
-    }
-    return () => {
-      editor.current.mounted = false;
-      const { text: value, changed: dirty } = latest.current;
-      if (dirty || (notesSaves.pending && notesSaves.pending.value !== value)) {
-        void acknowledge(value, notesSaves.save(value), true);
-      }
-      notesSaves.detach();
-    };
-  }, [acknowledge, notesSaves]);
-
-  return (
-    <div className="px-4 py-3">
-      <textarea
-        className={cx(textareaClass, "min-h-32")}
-        rows={5}
-        value={text}
-        aria-label={t("settings-assistantsettings.about_me")}
-        placeholder={t("settings-assistantsettings.about_placeholder")}
-        onChange={(e) => setText(e.target.value)}
-      />
-      <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-        <p className="min-w-0 flex-1 text-submeta leading-snug text-ink-3">
-          {t("settings-assistantsettings.about_note")}
-          {info.notes === undefined && original ? ` ${t("settings-assistantsettings.about_note_hub")}` : ""}
-        </p>
-        <div className="flex shrink-0 items-center gap-2">
-          {changed && (
-            <Button tone="quiet" disabled={busy} onClick={() => setText(base)}>
-              {t("settings-assistantsettings.revert")}
-            </Button>
-          )}
-          <Button tone="primary" busy={busy} disabled={!changed} onClick={() => void save()}>
-            {t("common.save")}
-          </Button>
-        </div>
-      </div>
-    </div>
   );
 }

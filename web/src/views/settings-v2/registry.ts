@@ -1,5 +1,5 @@
-// Settings v2 information architecture registry (#23352):
-// - 4 balanced groups x 16 concise categories matching SETTINGS_CATEGORY_GROUPS
+// Settings v2 information architecture registry (#23352, #24153):
+// - 4 balanced groups x 18 concise categories matching SETTINGS_CATEGORY_GROUPS
 // - Zero compound "A & B" / "与" labels; zero group/item name collisions
 // - Enabled feature modules open in-place under `modules`
 import { enabledSettingsContributions, moduleOn, registeredModules } from "../../core/module-host";
@@ -58,7 +58,7 @@ export const V2_GROUPS: readonly V2GroupMeta[] = [
   { id: "system", labelKey: "settings-v2.group_system" },
 ];
 
-/** Strictly 16 concise categories: 4 + 5 + 3 + 4. */
+/** Strictly 18 concise categories: 4 + 5 + 5 + 4. */
 export const V2_CATEGORIES: readonly V2CategoryMeta[] = [
   // Preferences (4)
   { id: "general", group: "preferences", icon: "gear", labelKey: "settings-v2.cat_general", hintKey: "settings-v2.hint_general" },
@@ -73,9 +73,11 @@ export const V2_CATEGORIES: readonly V2CategoryMeta[] = [
   { id: "automation", group: "intelligence", icon: "loop", labelKey: "settings-v2.cat_automation", hintKey: "settings-v2.hint_automation", assistantScoped: true },
   { id: "safety", group: "intelligence", icon: "shield", labelKey: "settings-v2.cat_safety", hintKey: "settings-v2.hint_safety", assistantScoped: true },
 
-  // Capabilities (3)
+  // Capabilities (5)
   { id: "models", group: "capabilities", icon: "layers", labelKey: "settings-v2.cat_models", hintKey: "settings-v2.hint_models", assistantScoped: true },
   { id: "agents", group: "capabilities", icon: "terminal", labelKey: "settings-v2.cat_agents", hintKey: "settings-v2.hint_agents", assistantScoped: true },
+  { id: "repositories", group: "capabilities", icon: "git", labelKey: "settings-v2.cat_repositories", hintKey: "settings-v2.hint_repositories", assistantScoped: true },
+  { id: "skills", group: "capabilities", icon: "bolt", labelKey: "settings-v2.cat_skills", hintKey: "settings-v2.hint_skills", assistantScoped: true },
   { id: "integrations", group: "capabilities", icon: "plug", labelKey: "settings-v2.cat_integrations", hintKey: "settings-v2.hint_integrations", assistantScoped: true },
 
   // System (4)
@@ -165,11 +167,15 @@ const V2_EXTRA_SEARCH: readonly {
   { category: "appearance", anchor: "ui-customization", labelKey: "settings-v2.presets_title", keywordsKey: "settings-v2.search_presets_keywords" },
   { category: "appearance", anchor: "safe-ui-escape", labelKey: "settings-v2.safe_ui_title", keywordsKey: "settings-v2.search_safe_ui_keywords" },
   { category: "appearance", anchor: "scroll-mode", labelKey: "settings-v2.scroll_mode_label", keywordsKey: "settings-v2.search_scroll_mode_keywords" },
+  { category: "memory", anchor: "knows", labelKey: "settings-assistantsettings.about_me", keywordsKey: "settings-v2.search_about_me_keywords" },
+  { category: "repositories", anchor: "repositories", labelKey: "settings-repositories.title", keywordsKey: "settings-v2.search_repositories_keywords" },
+  { category: "skills", anchor: "cli-skills", labelKey: "settings-v2.skills_cli_title", keywordsKey: "settings-v2.search_cli_skills_keywords" },
+  { category: "skills", anchor: "saved-prompts", labelKey: "settings-savedprompts.title", keywordsKey: "settings-v2.search_saved_prompts_keywords" },
 ];
 
 const norm = (s: string) => s.toLocaleLowerCase().replace(/\s+/g, "");
 
-/** Live cross-page search across all 16 categories, shared Settings rows, and v2 controls. */
+/** Live cross-page search across all 18 categories, shared Settings rows, and v2 controls. */
 export function searchV2Settings(
   rawQuery: string,
   hasInboxSources?: boolean,
@@ -254,7 +260,7 @@ export function detectModifiedCategories(assistant?: Record<string, unknown> | n
     // ignore storage failures
   }
   if (assistant) {
-    if (assistant.notes) modified.add("assistant");
+    if (assistant.notes) modified.add("memory");
     if (assistant.memory_dreaming === true || (typeof assistant.memory_extension_standing_bytes === "number" && assistant.memory_extension_standing_bytes !== 4096)) {
       modified.add("memory");
     }

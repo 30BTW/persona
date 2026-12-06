@@ -1,7 +1,7 @@
 // Settings v2 Shell (#23352, #24125):
 // - Default-OFF full-screen focus mode (optional data-settings-focused on [data-app-shell] via lib/settings/focus-mode.ts)
-// - 4 balanced groups x 16 concise categories, 100% visible without scroll at 1280x800
-// - Left 228px sidebar: contextual Back to Persona (in focus mode) + Cmd+K / / cross-page search + 4x16 nav
+// - 4 balanced groups x 18 concise categories, 100% visible without scroll at 1280x800
+// - Left 228px sidebar: contextual Back to Persona (in focus mode) + Cmd+K / / cross-page search + 4x18 nav
 // - No redundant desktop top bar; clean 20px in-content page header + lazy "Modified only", view-mode, and focus-mode chips
 // - Unified <Group title> SSOT right-rail TOC across all pages (>= 2 groups & >= 780px scroller width)
 // - Optional default-OFF continuous scroll mode wired to lib/settings/scroll-mode.ts
@@ -662,7 +662,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   );
 }
 
-// ── Left Desktop Sidebar (228px: Back to Persona + Cmd+K Search + 4x16 Nav) ──
+// ── Left Desktop Sidebar (228px: Back to Persona + Cmd+K Search + 4x18 Nav) ──
 
 function V2Sidebar({
   activeId,
@@ -758,6 +758,7 @@ function V2Sidebar({
                 id={c.id}
                 icon={c.icon}
                 label={categoryLabel(c)}
+                hint={categoryHint(c)}
                 selected={activeId === c.id}
                 modified={modifiedSet?.has(c.id) ?? false}
                 notice={c.id === "labs" && labsUnseen}
@@ -805,6 +806,7 @@ function V2Sidebar({
                         id={c.id}
                         icon={c.icon}
                         label={categoryLabel(c)}
+                        hint={categoryHint(c)}
                         selected={activeId === c.id}
                         modified={modifiedOnly && (modifiedSet?.has(c.id) ?? false)}
                         notice={c.id === "labs" && labsUnseen}
@@ -827,6 +829,7 @@ function SidebarItemRow({
   id,
   icon,
   label,
+  hint,
   selected,
   modified,
   notice,
@@ -836,6 +839,7 @@ function SidebarItemRow({
   id: V2CategoryId;
   icon: IconName;
   label: string;
+  hint: string;
   selected: boolean;
   modified: boolean;
   notice: boolean;
@@ -847,6 +851,7 @@ function SidebarItemRow({
       type="button"
       data-settings-v2-tab={id}
       data-selected={selected ? "true" : undefined}
+      title={hint}
       onClick={() => onPick(id)}
       aria-current={selected ? "page" : undefined}
       aria-controls={contentId}
@@ -854,7 +859,7 @@ function SidebarItemRow({
     >
       {selected && <span aria-hidden="true" className="sv2-nav-indicator" />}
       <Icon name={icon} size={14} className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
       {modified && <span aria-hidden="true" className="sv2-modified-dot" />}
       {notice && <NoticeDot />}
     </button>

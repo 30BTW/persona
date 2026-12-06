@@ -1,46 +1,39 @@
-// Settings v2 polished Agents page (Refs #23508):
+// Settings v2 polished Agents page (Refs #23508, #24153):
 // Frequency-ordered high-cohesion cards with 1:1 <Group> right-rail TOC registration:
 // 1. Agent Preferences (opening mode, terminal view, sidebar terminals, details, workflow board)
 // 2. List Display (AgentsDisplayRow: turn changes, BotMux, tab naming, sorting, unread behavior)
-// 3. Repositories (lazy-loaded Repositories card)
-// 4. CLI Engines (single tabbed card across Claude Code / Codex / Antigravity / omp / Grok)
-// 5. Agent Folders (HiddenAgentDirs) & Named Sessions (HerdrSessions) when computers exist
-import { Suspense, useEffect, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+// 3. CLI Engines (single tabbed card across Claude Code / Codex / Antigravity / omp / Grok)
+// 4. Agent Folders (HiddenAgentDirs) & Named Sessions (HerdrSessions) when computers exist
+// (Repositories lives on its own dedicated Capabilities › Repositories page.)
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { t } from "../../i18n";
 import { AGENT_TEXT } from "../../lib/agent-settings";
-import { ApiError, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
+import { ApiError, errorText } from "../../lib/api";
 import { setAgentDetails, useAgentDetails } from "../../lib/context-usage";
 import { useScopedMachines } from "../../lib/current-assistant";
-import { lazyPage } from "../../lib/lazy-page";
 import { showTurnedOnPage } from "../../lib/sidebar-pages";
 import { setSidebarTerminals, useSidebarTerminals } from "../../lib/sidebar-terminals";
 import { useStore } from "../../lib/store";
 import { setWorkspaceBoardEnabled, useWorkspaceBoardSetting } from "../../lib/workspace-board-setting";
-import { Loading, Spinner, toast } from "../../ui/atoms";
-import { PageBoundary } from "../PageBoundary";
+import { Spinner, toast } from "../../ui/atoms";
 import { AgentOpenRow } from "../settings/AgentOpenSetting";
 import { AgentsDisplayRow } from "../settings/AgentsDisplayRow";
 import { AgentSettings } from "../settings/AgentSettings";
-import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { HerdrSessions } from "../settings/HerdrSessions";
 import { HiddenAgentDirs } from "../settings/HiddenAgentDirs";
 import { AGENT_KINDS, type AgentTab, type SettingsSection } from "../settings/nav";
 import { Group, Row, RowFailed, Switch } from "../settings/SettingsParts";
 import { TerminalModeRow } from "../settings/TerminalModeSetting";
 
-const Repositories = lazyPage(() => import("../settings/Repositories").then((m) => m.Repositories));
-
 export interface AgentsPageProps {
   section: SettingsSection | null;
-  manager?: string;
 }
 
 function isAgentTab(section: SettingsSection | null): section is AgentTab {
   return section !== null && (AGENT_KINDS as readonly string[]).includes(section);
 }
 
-export function AgentsPage({ section, manager }: AgentsPageProps) {
-  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner);
+export function AgentsPage({ section }: AgentsPageProps) {
   const machines = useScopedMachines();
 
   return (
@@ -50,22 +43,6 @@ export function AgentsPage({ section, manager }: AgentsPageProps) {
       <Group title={t("settings-v2.section_list_display")} anchor="agents-display">
         <AgentsDisplayRow />
       </Group>
-
-      <ConfigurationManager manager={manager}>
-        {(target) => (
-          <PageBoundary page="repositories">
-            <Suspense
-              fallback={
-                <Group title={t("settings-repositories.title")} anchor="repositories">
-                  <Loading />
-                </Group>
-              }
-            >
-              <Repositories key={`${target}:${owner}`} manager={target} owner={owner} defaultExpanded />
-            </Suspense>
-          </PageBoundary>
-        )}
-      </ConfigurationManager>
 
       <AgentEnginesCard section={section} />
 

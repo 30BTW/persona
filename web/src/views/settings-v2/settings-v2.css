@@ -100,7 +100,7 @@
   }
 }
 
-/* Desktop 228px left sidebar (4 balanced groups x 16 categories, 100% visible at 1280x800 without scroll). */
+/* Desktop 228px left sidebar (4 balanced groups x 18 categories, 100% visible at 1280x800 without scroll). */
 .sv2-sidebar {
   display: flex;
   width: 228px;
@@ -1018,4 +1018,116 @@
   font-size: var(--text-label);
   line-height: 1.45;
   color: var(--ink);
+}
+
+/* Multi-CLI Skills observer list & read-only detail panel (#24153). */
+.sv2-skill-default-tag {
+  margin-left: 0.375rem;
+  border-radius: var(--radius-chip);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  padding: 0.0625rem 0.375rem;
+  font-size: 0.625rem;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.sv2-engine-tab[aria-selected="true"] .sv2-skill-default-tag {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-ink);
+}
+
+.sv2-skill-source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  background: color-mix(in srgb, var(--inset) 55%, transparent);
+  padding: 0.375rem 1rem;
+  font-size: var(--text-submeta);
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.sv2-skill-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 1rem;
+  text-align: left;
+  transition: background-color 150ms ease;
+}
+
+.sv2-skill-row:hover {
+  background: var(--hover);
+}
+
+.sv2-skill-name {
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.sv2-skill-desc {
+  margin-top: 0.125rem;
+  font-size: var(--text-submeta);
+  line-height: 1.375;
+  color: var(--ink-3);
+}
+
+.sv2-skill-chevron {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  transition: transform 150ms ease;
+}
+
+.sv2-skill-detail {
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  background: color-mix(in srgb, var(--inset) 50%, transparent);
+  padding: 0.75rem 1rem;
+}
+
+.sv2-skill-detail-desc {
+  font-size: var(--text-label);
+  line-height: 1.5;
+  white-space: pre-line;
+  word-break: break-word;
+  color: var(--ink-2);
+}
+
+.sv2-skill-detail-empty {
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+}
+
+.sv2-skill-meta {
+  margin-top: 0.625rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 1rem;
+  row-gap: 0.375rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  padding-top: 0.625rem;
+  font-size: var(--text-submeta);
+  line-height: 1.45;
+}
+
+.sv2-skill-meta dt {
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.sv2-skill-meta dd {
+  min-width: 0;
+  color: var(--ink-2);
+  word-break: break-word;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sv2-skill-row,
+  .sv2-skill-chevron {
+    transition: none;
+  }
 }

@@ -24,13 +24,44 @@ type ImportView = {
   error?: string;
 };
 
-export function SkillsGroup({ manager }: { manager?: string } = {}) {
-  const shown = useShownManager();
-  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner);
-  return <SkillsForManager key={JSON.stringify([manager ?? shown, owner])} manager={manager ?? shown} owner={owner} />;
+export interface SkillsGroupProps {
+  manager?: string;
+  /** Optional heading override (Settings v2 clarifies Persona-shared vs per-CLI skills). */
+  title?: string;
+  /** Optional TOC label override when rendered inside SettingsTocLayout. */
+  tocTitle?: string;
+  /** Optional intro caption shown at the top of the card. */
+  intro?: string;
 }
 
-function SkillsForManager({ manager, owner }: { manager: string; owner: string }) {
+export function SkillsGroup({ manager, title, tocTitle, intro }: SkillsGroupProps = {}) {
+  const shown = useShownManager();
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner);
+  return (
+    <SkillsForManager
+      key={JSON.stringify([manager ?? shown, owner])}
+      manager={manager ?? shown}
+      owner={owner}
+      title={title}
+      tocTitle={tocTitle}
+      intro={intro}
+    />
+  );
+}
+
+function SkillsForManager({
+  manager,
+  owner,
+  title,
+  tocTitle,
+  intro,
+}: {
+  manager: string;
+  owner: string;
+  title?: string;
+  tocTitle?: string;
+  intro?: string;
+}) {
   const [list, setList] = useState<Skill[] | null>(null);
   const [machine, setMachine] = useState<string>();
   const [error, setError] = useState("");
@@ -127,9 +158,10 @@ function SkillsForManager({ manager, owner }: { manager: string; owner: string }
     <>
       <Group
         anchor="skills"
+        tocTitle={tocTitle}
         title={
           <span className="flex items-center gap-2">
-            {t("settings-skills.title")}
+            {title ?? t("settings-skills.title")}
             {list && list.length > 0 && <span className="font-normal tabular-nums"> {t("settings-skills.count", { count: list.length })}</span>}
           </span>
         }
@@ -140,6 +172,7 @@ function SkillsForManager({ manager, owner }: { manager: string; owner: string }
         }
         footer={machine ? t("settings-skills.footer_where", { machine }) : t("settings-skills.footer_shared")}
       >
+        {intro && <SettingsHint>{intro}</SettingsHint>}
         {list === null ? (
           <div className="px-4 py-4"><Loading /></div>
         ) : error ? (

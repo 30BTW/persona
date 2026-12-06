@@ -1,5 +1,5 @@
 // Optional continuous-scroll Settings v2 view (default OFF; loaded lazily only when enabled via scroll-mode.ts).
-// Renders all 4 groups x 16 categories in one stream with IntersectionObserver progressive mounting,
+// Renders all 4 groups x 18 categories in one stream with IntersectionObserver progressive mounting,
 // left-sidebar scroll-spy sync, and smooth jump-to-section anchors.
 import {
   Fragment,
@@ -168,7 +168,7 @@ export function ContinuousScrollStream({
     return () => io.disconnect();
   }, [mountCategory, orderKey, scrollerRef]);
 
-  // Scroll-spy tracking active category in left 4x16 sidebar.
+  // Scroll-spy tracking active category in left 4x18 sidebar.
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller || visibleOrder.length === 0) return;

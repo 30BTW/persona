@@ -102,6 +102,7 @@ function TaskWorkspaceSettingsForManager({
     };
   }, []);
 
+  const settingsV2 = useStore((s) => s.assistant?.settings_v2 === true);
   const initialRepositoriesExpanded = useRef(
     typeof location !== "undefined" && location.hash === "#repositories",
   ).current;
@@ -345,14 +346,16 @@ function TaskWorkspaceSettingsForManager({
         />
       </SettingsChapter>
 
-      <SettingsChapter id="repositories" title={t("task-workspace.settings_chapter_repositories")}>
-        <Repositories
-          manager={manager}
-          owner={owner}
-          transport={repoTransport}
-          defaultExpanded={initialRepositoriesExpanded}
-        />
-      </SettingsChapter>
+      {!settingsV2 && (
+        <SettingsChapter id="repositories" title={t("task-workspace.settings_chapter_repositories")}>
+          <Repositories
+            manager={manager}
+            owner={owner}
+            transport={repoTransport}
+            defaultExpanded={initialRepositoriesExpanded}
+          />
+        </SettingsChapter>
+      )}
 
       <SettingsChapter id="attention-prefs" title={t("task-workspace.settings_chapter_attention")}>
         <Group
