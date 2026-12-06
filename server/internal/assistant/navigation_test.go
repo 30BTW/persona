@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/navprefs"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -189,7 +190,7 @@ func TestNavigationSidebarPages(t *testing.T) {
 		`{"pages":{"order":[],"shown":[],"hidden":[],"groups":[{"id":"u:x1","title":` + long + `}]}}`,
 		`{"pages":{"order":[],"shown":[],"hidden":[],"removed":["u:x1"]}}`,
 		`{"pages":{"order":[],"shown":[],"hidden":[],"assign":{"inbox":"Not An Id"}}}`,
-		`{"pages":{"order":[` + strings.Repeat(`"home",`, sidebarPagesMost) + `"home"],"shown":[],"hidden":[]}}`,
+		`{"pages":{"order":[` + strings.Repeat(`"home",`, navprefs.PagesMost) + `"home"],"shown":[],"hidden":[]}}`,
 		`{"pages":1}`,
 	} {
 		if code, _ := navigationCall(t, s, "PUT", bad, roleFull); code != http.StatusBadRequest {
@@ -257,7 +258,7 @@ func TestNavigationOverview(t *testing.T) {
 	navigationCall(t, s, "PUT", `{"overview":`+overview+`}`, roleFull)
 	hub.take()
 	var many []string
-	for i := 0; i <= overviewCardsMost; i++ {
+	for i := 0; i <= navprefs.OverviewMost; i++ {
 		many = append(many, fmt.Sprintf(`{"extension":"example-%d","id":"card"}`, i))
 	}
 	for _, bad := range []string{
@@ -289,8 +290,8 @@ func TestNavigationOverview(t *testing.T) {
 		t.Fatalf("refused changes told the apps %v", sent)
 	}
 	// the most cards there may be is taken
-	if code, _ := navigationCall(t, s, "PUT", `{"overview":[`+strings.Join(many[:overviewCardsMost], ",")+`]}`, roleFull); code != http.StatusOK {
-		t.Fatalf("PUT %d cards: %d, want 200", overviewCardsMost, code)
+	if code, _ := navigationCall(t, s, "PUT", `{"overview":[`+strings.Join(many[:navprefs.OverviewMost], ",")+`]}`, roleFull); code != http.StatusOK {
+		t.Fatalf("PUT %d cards: %d, want 200", navprefs.OverviewMost, code)
 	}
 }
 
@@ -388,42 +389,13 @@ func TestNavigationOverviewSections(t *testing.T) {
 	// cards and sections count together toward the most there may be; a list of only cards that would go past it
 	// with the stored sections is taken as it is
 	var many []string
-	for i := 0; i < overviewCardsMost; i++ {
+	for i := 0; i < navprefs.OverviewMost; i++ {
 		many = append(many, fmt.Sprintf(`{"extension":"example-%d","id":"card"}`, i))
 	}
 	if code, _ := navigationCall(t, s, "PUT", `{"overview":[{"section":"in_progress"},`+strings.Join(many, ",")+`]}`, roleFull); code != http.StatusBadRequest {
-		t.Fatalf("PUT %d cards and a section: %d, want 400", overviewCardsMost, code)
+		t.Fatalf("PUT %d cards and a section: %d, want 400", navprefs.OverviewMost, code)
 	}
-	if code, got := navigationCall(t, s, "PUT", `{"overview":[`+strings.Join(many, ",")+`]}`, roleFull); code != http.StatusOK || len(got["overview"].([]any)) != overviewCardsMost {
-		t.Fatalf("PUT %d cards over stored sections: %d", overviewCardsMost, code)
-	}
-}
-
-// keepSections on its own: where the cards of a list that names no section go among the stored sections.
-func TestKeepSections(t *testing.T) {
-	card := func(id string) overviewPlace { return overviewPlace{Extension: "example", ID: id} }
-	section := func(id string) overviewPlace { return overviewPlace{Section: id} }
-	show := func(l []overviewPlace) string {
-		var out []string
-		for _, c := range l {
-			out = append(out, c.Section+c.ID)
-		}
-		return strings.Join(out, " ")
-	}
-	for _, c := range []struct {
-		stored, list []overviewPlace
-		want         string
-	}{
-		{nil, []overviewPlace{card("a")}, "a"},
-		{[]overviewPlace{card("a"), card("b")}, []overviewPlace{card("b"), card("a")}, "b a"},
-		{[]overviewPlace{section("s"), card("a"), section("t"), card("b")}, []overviewPlace{card("b"), card("a"), card("c")}, "s b t a c"},
-		{[]overviewPlace{section("s"), section("t")}, []overviewPlace{card("a")}, "s t a"},
-		{[]overviewPlace{card("a"), section("s"), card("b")}, []overviewPlace{card("c")}, "c s"},
-		{[]overviewPlace{section("s")}, nil, ""},
-		{[]overviewPlace{section("s"), card("a")}, []overviewPlace{section("t"), card("a")}, "t a"},
-	} {
-		if got := show(keepSections(c.stored, c.list)); got != c.want {
-			t.Errorf("keepSections(%s, %s) = %q, want %q", show(c.stored), show(c.list), got, c.want)
-		}
+	if code, got := navigationCall(t, s, "PUT", `{"overview":[`+strings.Join(many, ",")+`]}`, roleFull); code != http.StatusOK || len(got["overview"].([]any)) != navprefs.OverviewMost {
+		t.Fatalf("PUT %d cards over stored sections: %d", navprefs.OverviewMost, code)
 	}
 }

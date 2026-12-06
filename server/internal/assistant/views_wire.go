@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/navprefs"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
@@ -305,11 +306,11 @@ func (s *Service) showInSidebar(ctx context.Context, keys []string) error {
 	}
 	s.navMu.Lock()
 	defer s.navMu.Unlock()
-	var n navigation
+	var n navprefs.Record
 	if _, err := st.Setting(ctx, navigationKey, &n); err != nil {
 		return err
 	}
-	pages := sidebarPages{Order: []string{}, Shown: []string{}, Hidden: []string{}}
+	pages := navprefs.Pages{Order: []string{}, Shown: []string{}, Hidden: []string{}}
 	if n.Pages != nil {
 		pages = *n.Pages
 	}
@@ -330,7 +331,7 @@ func (s *Service) showInSidebar(ctx context.Context, keys []string) error {
 	if pages.Hidden == nil {
 		pages.Hidden = []string{}
 	}
-	if err := pages.check(); err != nil {
+	if err := pages.Check(); err != nil {
 		return err
 	}
 	n.Pages = &pages
