@@ -2587,4 +2587,76 @@ class AssistOverlayControllerTest {
         val eligible = collectEligibleOverlayConversationKeys(snapshot, emptyList())
         assertEquals(activeSessions.mapTo(HashSet()) { it.key }, eligible)
     }
+
+    @Test
+    fun overlayTurns_replyingRowHoldsUntilTheHubWorksOnTheMessage_andTheCardKeepsItsTurnsThroughTransientEmpties() = runTest {
+        val createdKey = SessionKey("machine-1", "overlay-replying-steady")
+        val harness = Harness(this).apply {
+            nextCreatedSession = createdKey
+        }
+        val controller = harness.controller
+        controller.onHubUpdate(AssistHubSnapshot(status = AssistHubStatus.Ready, mainSession = mainKey))
+        controller.beginSession(supportsScreenshot = false)
+        controller.selectNewConversation()
+        controller.updateDraftText("What is this page about?")
+        controller.send()
+        runCurrent()
+        assertTrue(controller.state.value.awaitingReply)
+        val sentClientId = controller.state.value.turns.single().id.removePrefix("pending:")
+        val userEcho = Item(id = "u-1", seq = 1, role = "user", kind = "text", text = "What is this page about?", clientMsgId = sentClientId)
+        fun frame(working: Boolean, vararg items: Item, streaming: Set<String> = emptySet()) = controller.onHubUpdate(
+            AssistHubSnapshot(
+                status = AssistHubStatus.Ready,
+                mainSession = mainKey,
+                activeSession = createdKey,
+                activeWorking = working,
+                outbox = emptyList(),
+                chatSnapshot = ChatSnapshot(items = items.toList(), loading = false, streamingItemIds = streaming),
+            ),
+        )
+
+        // The session list lags the transcript: frame after frame with the message in and the hub not yet working.
+        repeat(3) {
+            frame(working = false, userEcho)
+            assertEquals(listOf("u-1"), controller.state.value.turns.map { it.id })
+            assertTrue("the replying row must not blink off before the reply starts", controller.state.value.awaitingReply)
+        }
+        frame(working = true, userEcho)
+        assertTrue(controller.state.value.awaitingReply)
+
+        // A snapshot without the transcript keeps the card's turns and its replying row.
+        controller.onHubUpdate(
+            AssistHubSnapshot(status = AssistHubStatus.Ready, mainSession = mainKey, activeSession = createdKey, activeWorking = true, chatSnapshot = null),
+        )
+        assertEquals(listOf("u-1"), controller.state.value.turns.map { it.id })
+        assertTrue(controller.state.value.awaitingReply)
+
+        val reply = Item(id = "a-1", seq = 2, role = "assistant", kind = "text", text = "# Post-quantum")
+        frame(working = true, userEcho, reply, streaming = setOf("a-1"))
+        assertEquals(listOf("u-1", "a-1"), controller.state.value.turns.map { it.id })
+        assertFalse(controller.state.value.awaitingReply)
+
+        controller.endSession()
+        runCurrent()
+    }
+
+    @Test
+    fun overlayTurns_hubWorkedOnTheMessageAndStoppedWithoutAReply_replyingRowEnds() {
+        val sent = listOf(SentOverlayTurn(clientMessageId = "c-1", displayText = "Hi", hasScreenAttachment = false, ackedByServer = true))
+        val hub = AssistHubSnapshot(
+            status = AssistHubStatus.Ready,
+            mainSession = mainKey,
+            activeWorking = false,
+            chatSnapshot = ChatSnapshot(items = listOf(Item(id = "u-1", seq = 1, role = "user", kind = "text", text = "Hi", clientMsgId = "c-1"))),
+        )
+        val before = projectOverlayTurns(hub, sent, baselineItemIds = emptySet(), confirmedClientIds = setOf("c-1"))
+        assertTrue("not yet seen working: still replying", before.awaitingReply)
+        assertNull(before.workingClientId)
+        val working = projectOverlayTurns(hub.copy(activeWorking = true), sent, baselineItemIds = emptySet(), confirmedClientIds = setOf("c-1"))
+        assertEquals("c-1", working.workingClientId)
+        val after = projectOverlayTurns(
+            hub, sent, baselineItemIds = emptySet(), confirmedClientIds = setOf("c-1"), workingSeenClientIds = setOf("c-1"),
+        )
+        assertFalse("worked on and idle again: no reply is coming", after.awaitingReply)
+    }
 }

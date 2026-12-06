@@ -2415,7 +2415,9 @@ private fun AssistStreamingTranscript(
                         }
                     }
                     val deliveryLabel = when (turn.delivery) {
-                        AssistTurnDelivery.Sending -> stringResource(R.string.app_assist_delivery_sending)
+                        // In flight: the "replying" row below already says so. A line that vanishes on the hub's
+                        // confirmation would shrink the card and jump that row.
+                        AssistTurnDelivery.Sending -> null
                         AssistTurnDelivery.Queued -> stringResource(R.string.app_assist_delivery_queued)
                         AssistTurnDelivery.Failed -> stringResource(R.string.app_assist_delivery_failed)
                         AssistTurnDelivery.Sent -> null

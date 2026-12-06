@@ -83,6 +83,28 @@ internal class ChatMarkdownCache(
     suspend fun parse(id: String, text: String, streaming: Boolean? = null): MarkdownResult =
         parseRenderState(id, text, streaming).result
 
+    /**
+     * A reply's first parse, run here and now when [text] is short ([FIRST_PARSE_INLINE_MAX]) and [id] has none yet: a
+     * row that shows a new reply then draws its Markdown from its first frame, not its raw text (a "# Title" line, a
+     * "- " list) for the frame the background parse takes. Null otherwise: the row parses in the background.
+     */
+    fun firstRenderStateNow(id: String, text: String, streaming: Boolean? = null): ChatMarkdownRenderState? {
+        if (text.length > FIRST_PARSE_INLINE_MAX) return null
+        val parse = synchronized(this) {
+            if (id in entries) return null
+            when (streaming) {
+                true -> streams.start(id)
+                false -> {
+                    streams.end(id)
+                    preprocessors.remove(id)
+                }
+                null -> {}
+            }
+            Parse(id, text, whole = !streams.streaming(id))
+        }
+        return compute(parse)
+    }
+
     /** [text]'s parse and the renderer identity a streaming row can retain for its settled prefix. */
     suspend fun parseRenderState(id: String, text: String, streaming: Boolean? = null): ChatMarkdownRenderState {
         val parse = synchronized(this) {
@@ -135,6 +157,9 @@ internal class ChatMarkdownCache(
 
     companion object {
         const val OTHERS = 32
+
+        /** The longest text [firstRenderStateNow] parses on the caller's thread (well under a millisecond's parse). */
+        const val FIRST_PARSE_INLINE_MAX = 2_000
     }
 }
 

@@ -224,6 +224,8 @@ internal class AssistOverlayController(
     private var baselineCaptured = false
     private val sentTurns = mutableListOf<SentOverlayTurn>()
     private val confirmedClientIds = mutableSetOf<String>()
+    private val workingSeenClientIds = mutableSetOf<String>()
+    private var heldProjection: OverlayTurnsProjection? = null
     private var persistedModelChoice: DigitalAssistantModelChoice = initialModelChoice
     private var persistedSelection: AssistOverlaySelection = initialSelection
     private var justCreatedTargetKey: SessionKey? = null
@@ -278,6 +280,8 @@ internal class AssistOverlayController(
         sentTurns.clear()
         justCreatedTargetKey = null
         confirmedClientIds.clear()
+        workingSeenClientIds.clear()
+        heldProjection = null
         userModifiedTargetModel = false
         clearTargetModelOnNextSend = false
         val restored = resolveInitialSelectionForSession()
@@ -894,6 +898,8 @@ internal class AssistOverlayController(
                         baselineCaptured = true
                         sentTurns.clear()
                         confirmedClientIds.clear()
+                        workingSeenClientIds.clear()
+                        heldProjection = null
                         val boundTarget = AssistTargetConversation.Existing(
                             key = createdKey,
                             title = "",
@@ -1100,6 +1106,8 @@ internal class AssistOverlayController(
         sentTurns.clear()
         justCreatedTargetKey = null
         confirmedClientIds.clear()
+        workingSeenClientIds.clear()
+        heldProjection = null
         userModifiedTargetModel = false
         clearTargetModelOnNextSend = false
         onSelectObservedSession(null)
@@ -1311,6 +1319,8 @@ internal class AssistOverlayController(
     private fun resetProjectionForConversationSwitch() {
         sentTurns.clear()
         confirmedClientIds.clear()
+        workingSeenClientIds.clear()
+        heldProjection = null
         baselineItemIds = emptySet()
         baselineCaptured = false
         userModifiedTargetModel = false
@@ -1347,10 +1357,17 @@ internal class AssistOverlayController(
             baselineItemIds = baselineItemIds,
             baselineCaptured = baselineCaptured,
             confirmedClientIds = confirmedClientIds,
+            workingSeenClientIds = workingSeenClientIds,
         )
         if (projection.matchedClientIds.isNotEmpty()) {
             confirmedClientIds += projection.matchedClientIds
         }
+        projection.workingClientId?.let { workingSeenClientIds += it }
+        // A snapshot without the transcript (a resubscribe, another conversation's frame) says nothing about these
+        // turns: keep showing the last ones instead of emptying the card for a frame.
+        val held = heldProjection
+        if (projection.turns.isEmpty() && safeSnapshot.chatSnapshot?.items.isNullOrEmpty() && held != null) return held
+        heldProjection = projection.takeIf { it.turns.isNotEmpty() }
         return projection
     }
 
@@ -1432,6 +1449,8 @@ internal data class OverlayTurnsProjection(
     val turns: List<AssistOverlayTurn>,
     val awaitingReply: Boolean,
     val matchedClientIds: Set<String> = emptySet(),
+    /** This overlay's message the hub was seen working on in this snapshot, so its reply has begun. */
+    val workingClientId: String? = null,
 )
 
 /**
@@ -1503,6 +1522,7 @@ internal fun projectOverlayTurns(
     baselineItemIds: Set<String>,
     baselineCaptured: Boolean = true,
     confirmedClientIds: Set<String> = emptySet(),
+    workingSeenClientIds: Set<String> = emptySet(),
 ): OverlayTurnsProjection {
     if (sentTurns.isEmpty()) return OverlayTurnsProjection(emptyList(), awaitingReply = false)
     val items = hub.chatSnapshot?.items.orEmpty()
@@ -1633,14 +1653,24 @@ internal fun projectOverlayTurns(
         !last.id.startsWith("pending:") &&
         lastMatchedUserClientId != null &&
         lastMatchedUserClientId !in confirmedClientIds
+    // This overlay's message is in the transcript but the hub has not yet been seen working on it: its reply is still
+    // coming. The working flag follows the session list, which can lag the transcript or blink between snapshots, so
+    // on its own it would drop and bring back the "replying" row until the reply starts.
+    val lastSentClientId = lastMatchedUserClientId?.takeIf { last != null && last.fromUser && !last.id.startsWith("pending:") }
+    val replyNotStarted = lastSentClientId != null && lastSentClientId !in workingSeenClientIds
     val awaitingReply = last != null && (
         (last.fromUser &&
             last.delivery != AssistTurnDelivery.Failed &&
-            (hub.activeWorking || lastPendingUnconfirmed || lastTranscriptUserFresh)) ||
+            (hub.activeWorking || lastPendingUnconfirmed || lastTranscriptUserFresh || replyNotStarted)) ||
             (last.isEventStrip && hub.activeWorking)
         )
 
-    return OverlayTurnsProjection(projected, awaitingReply, matchedClientIds = matchedClientIds)
+    return OverlayTurnsProjection(
+        projected,
+        awaitingReply,
+        matchedClientIds = matchedClientIds,
+        workingClientId = lastSentClientId?.takeIf { hub.activeWorking },
+    )
 }
 
 internal data class StrippedWireMessage(

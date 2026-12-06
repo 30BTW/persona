@@ -129,4 +129,19 @@ class ChatMarkdownCacheTest {
         assertSame(final, cache.parse("a1#0/0", text, streaming = false))
         assertEquals(2, parses.get())
     }
+
+    @Test fun aNewShortReplyParsesInPlaceForItsFirstFrame() = runBlocking {
+        val cache = cache()
+        val first = cache.firstRenderStateNow("a2#0/0", "# What", streaming = true)
+        assertNotNull("a short new reply draws Markdown from its first frame", first)
+        assertTrue(first!!.result is MarkdownResult.Success)
+        assertEquals(1, parses.get())
+        // The row's background parse of the same text finds it, and the next delta parses as before.
+        assertSame(first.result, cache.parse("a2#0/0", "# What", streaming = true))
+        assertEquals(1, parses.get())
+        assertTrue(cache.parse("a2#0/0", "# What crypto", streaming = true) is MarkdownResult.Success)
+        // Only a reply with no parse yet, and only a short one, parses on the caller's thread.
+        assertNull(cache.firstRenderStateNow("a2#0/0", "# What crypto problem", streaming = true))
+        assertNull(cache.firstRenderStateNow("a3#0/0", "x".repeat(ChatMarkdownCache.FIRST_PARSE_INLINE_MAX + 1)))
+    }
 }

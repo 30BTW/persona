@@ -139,7 +139,6 @@
     <string name="app_assist_dictate_stop">停止语音输入</string>
     <string name="app_assist_dictate_listening">正在聆听，松开完成</string>
     <string name="app_assist_dictate_stopped">语音输入已停止</string>
-    <string name="app_assist_delivery_sending">发送中…</string>
     <string name="app_assist_delivery_queued">排队中</string>
     <string name="app_assist_delivery_failed">未发送</string>
     <string name="app_assist_locked_title">请先解锁设备</string>

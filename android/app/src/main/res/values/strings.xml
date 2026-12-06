@@ -140,7 +140,6 @@
     <string name="app_assist_dictate_stop">Stop voice input</string>
     <string name="app_assist_dictate_listening">Listening… Release to finish</string>
     <string name="app_assist_dictate_stopped">Voice input stopped</string>
-    <string name="app_assist_delivery_sending">Sending…</string>
     <string name="app_assist_delivery_queued">Queued</string>
     <string name="app_assist_delivery_failed">Not sent</string>
     <string name="app_assist_locked_title">Unlock to use Persona</string>
