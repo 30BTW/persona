@@ -115,6 +115,8 @@ func (c *Component) RPCRequest(ctx context.Context, method string, raw json.RawM
 		return handleKBRPC(ctx, assistantwire.KBExtensionPutDocMethod, assistantwire.MethodKBPutDoc, raw, c.kbPutDoc)
 	case assistantwire.MethodKBPutDoc:
 		return rpcAnswer(c.kbBarePutDoc(ctx, raw))
+	case assistantwire.MethodKBCLIPutDoc: // personad kb put-doc: owner write over the node's local channel
+		return handleKBRPC(ctx, assistantwire.KBCLIPutDocMethod, method, raw, c.kbCLIPutDocRPC)
 	default:
 		return nil, false, nil
 	}
@@ -508,6 +510,33 @@ func (c *Component) kbPutDoc(ctx context.Context, env assistantwire.KBExtensionU
 		return nil, kbRPCError(err)
 	}
 	res, err := e.PutExtensionDoc(w, env.StorageKey(), time.Now())
+	switch {
+	case err == nil:
+		return &res, nil
+	case errors.Is(err, kb.ErrNotDocWriter):
+		return nil, &rpc.Error{Code: assistantwire.CodeKBNotWriter, Message: method + ": " + err.Error()}
+	case errors.Is(err, kb.ErrDocConflict):
+		return nil, &rpc.Error{Code: assistantwire.CodeKBConflict, Message: method + ": " + err.Error()}
+	case errors.Is(err, kb.ErrBadDoc):
+		return nil, kbInvalidParams(method, err.Error())
+	}
+	return nil, kbRPCError(err)
+}
+
+// kbCLIPutDocRPC is `personad kb put-doc` arriving over the node's local script channel (kb.cli_put_doc): the
+// owner's own write, the same engine call the full-role HTTP route makes (e.PutUserDoc, writer "user"). It keeps
+// every #19192 contract — SHA-256 idempotency, revision increments, project existence, finance/health sensitive
+// forcing and ErrNotDocWriter — and maps engine failures to the same rpc codes as the extension path.
+func (c *Component) kbCLIPutDocRPC(ctx context.Context, w kbwire.DocWrite) (*kbwire.DocWriteResult, error) {
+	const method = assistantwire.MethodKBCLIPutDoc
+	if c.ReadOnly(ctx) {
+		return nil, kbError(kb.ErrReadOnly)
+	}
+	e, err := c.Get(ctx)
+	if err != nil {
+		return nil, kbRPCError(err)
+	}
+	res, err := e.PutUserDoc(w, time.Now())
 	switch {
 	case err == nil:
 		return &res, nil

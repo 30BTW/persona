@@ -160,7 +160,7 @@ func init() {
 	addModuleMethods(MethodKBProviderCheckpoint, MethodKBProviderSentMarkers, MethodKBBodylessItems, MethodKBList,
 		MethodKBRecent, MethodKBGet, MethodKBDay, MethodKBExtensionDay, MethodKBSearch, MethodKBUpdate,
 		MethodKBExtensionUpdate, MethodKBExtensionPutRecording, MethodKBPutRecording, MethodKBExtensionPutDoc,
-		MethodKBPutDoc, MethodKBOwner, MethodKBContext, MethodKBProjects, MethodKBForget, MethodKBPostsPut,
+		MethodKBPutDoc, MethodKBCLIPutDoc, MethodKBOwner, MethodKBContext, MethodKBProjects, MethodKBForget, MethodKBPostsPut,
 		MethodKBPostsComments, MethodKBPostsPending, MethodKBArchivedChats)
 	addModuleEvents(EventKBKick, EventKBAgentTurn)
 }

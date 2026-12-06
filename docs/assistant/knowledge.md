@@ -1322,6 +1322,61 @@ every client shows the same numbers:
   or merged anything (`kb.Store.SearchIndexUpdated`; "Search index" below). Absent while there is no index; an index
   that is up to date with files that have not changed keeps the time of its last change.
 
+## Command line: `personad kb put-doc`
+
+Local scripts and scheduled automation on a computer write a controlled document as the owner with the official,
+credential-free CLI (the same channel family as `personad notify` / `personad ask`, [../integrations/script-cli.md](../integrations/script-cli.md)):
+
+```bash
+personad kb put-doc \
+  --id monthly-summary-2026-11 \
+  --title "Monthly Summary 2026-11" \
+  --body-file ./monthly-summary.md \
+  --category finance \
+  --tags finance,monthly,auto-sync \
+  --projects my-project \
+  --at 2026-11-30T12:00:00Z \
+  --json
+```
+
+`--body` takes the text directly; `--body-file <path>` reads a file and `--body-file -` reads the body from stdin.
+`--input-json <file|->` feeds a full `kbwire.DocWrite` object with the same fields as
+`PUT /api/v1/kb/docs/{id}/content` (`id`, `title`, `summary`, `body`, `category`, `tags`, `sensitive`, `at`,
+`projects`, `expected_revision`); explicit flags override the feed, and the feed is decoded strictly (unknown fields
+are rejected). Repeatable `--tags` / `--projects` accept comma-separated lists (and repeated flags). `--json` prints
+the `DocWriteResult` (`id`, `revision`, `created` / `unchanged`, `sensitive`, `category`, `modified_at`) as one JSON
+line on success and a JSON error on failure; without `--json` the command prints one human line such as
+`personad kb put-doc: monthly-summary-2026-11 revision 1 (created) [sensitive]`. Exit codes: `0` written or unchanged,
+`1` the write was rejected (`permission_denied` for another writer, `conflict` for a stale `--expected-revision`, …),
+`2` a bad command line / payload or a manager `invalid_params`, `3` the local node, hub link or knowledge base is
+unavailable (including an older node answering `unknown kind`), `130` interrupted.
+
+The command never reads `hub.json` or any token. It sends one request line to the local node's socket (`node.sock`,
+`0600` in the user's data directory); the resident node forwards `kb.cli_put_doc` on its authenticated Persona Link
+to the machine's manager, where the knowledge module calls `Engine.PutUserDoc` — the owner writer (`writer="user"`)
+behind the full-role HTTP route. A machine that runs the hub itself uses the same socket and entry; there is no
+separate hub-only path. The manager applies the unchanged `kb.put_doc` contract (#19192):
+
+- `id` is the same traversal-safe ASCII slug as the HTTP path id (letters, digits, `.`, `_`, `-`, alphanumeric first
+  and last, no `..`, at most 120 bytes); title ≤ 200 runes, summary ≤ 1000 runes, body ≤ 512 KiB, category ≤ 40
+  bytes as a lowercase slug, at most 32 tags of ≤ 64 runes and 20 projects.
+- A SHA-256 digest of the normalized payload makes an identical retry return `unchanged: true` with the same revision
+  and no disk rewrite; a changed payload increments `revision` (the first write is revision 1).
+- `projects` must name existing projects (a slug, or a name/alias the engine resolves); an unknown project is rejected
+  as `invalid_params` (`no project "<name>"`).
+- `category` of `health`, `finance`, `relationships`, `emotion` or `legal_id` always marks the document sensitive even
+  without `--sensitive`; extension readers then see it only when their trust is owner or their category grants cover
+  it ("Extensions organizing the knowledge base" below and [health.md](health.md) "Information categories").
+- A document already owned by another writer (a connector or an extension) is refused with
+  `permission_denied` (`kb.ErrNotDocWriter`); `--expected-revision` adds optimistic concurrency (`conflict` on
+  mismatch). The stored document is locked and tagged, so background LLM tagging neither overwrites its tags nor
+  sends its summary to a model.
+
+This channel is for the owner's own periodic summaries (for example aggregated finance or health reports): the
+calling script stays token-free and the write is attributed to the user rather than to an extension. Extension-owned
+periodic writes still use the extension RPC envelope `kb.extension_put_doc`
+([../extensions/extensions.md](../extensions/extensions.md) "Knowledge base RPC").
+
 ## A chat's Inbox items
 
 A chat's page leads to the Inbox items that came from it, and an item leads back to the chat's page (#15356,

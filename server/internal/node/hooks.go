@@ -289,6 +289,12 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			break
 		}
 		resp = n.handleDecision(ctx, req) // personad decision: non-blocking, never spooled
+	case nodeclient.KBPutDocKind: // personad kb put-doc (kb_cli.go): owner write forwarded to the manager's knowledge module
+		if n.asideCaller(c) {
+			resp = kbPutDocSockReply{OK: false, Code: "unavailable", Error: asideScriptRefusal}
+			break
+		}
+		resp = n.handleKBPutDocCLI(ctx, req)
 	case "launcher.env": // personad launch <name>
 		resp = n.launcherEnvFor(req)
 	case "launcher.pi": // pi's Persona extension: the providers pi can use here (pi_providers.go)

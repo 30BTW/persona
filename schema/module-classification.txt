@@ -303,6 +303,7 @@ go server/internal/jsonsubset core
 go server/internal/kb core
 go server/internal/kb/historyconsent core
 go server/internal/kb/historyconsent/historyconsentadapt core
+go server/internal/kbcli core
 go server/internal/kbwire core
 go server/internal/knowledgeuihost core
 go server/internal/larkhost core

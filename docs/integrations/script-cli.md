@@ -74,6 +74,7 @@ personad create-direction <name> --project <slug> [--machine <machine-id> --sess
 personad write-progress <direction-id> [--reached <text>] [--doing <text>] [--needs-you <text>] [--link <url> ...]
 personad file-session [--machine <machine-id>] --session <session-id> (--direction <direction-id> | --own | --remove)
 personad quiet-send <conversation-id> --text <msg|-> [--from-title <label>] [--from-machine <machine-id> --from-session <session-id>] [--idempotency-key <key>]
+personad kb put-doc --id <id> --title <title> (--body <text> | --body-file <path|->) [--category <slug>] [--tags a,b] [--projects slug,...] [--sensitive] [--at <RFC3339>] [--expected-revision <n>] [--input-json <file|->] [--json]
 ```
 
 `ask`'s flags can go before or after the question; if the question starts with `-`, put it after `--`. `--timeout` takes seconds (`90`) or a duration (`10m`); the default is 30 minutes (same as hook), the maximum 24 hours.
@@ -128,6 +129,25 @@ Each command makes one bounded (30-second), one-shot node.sock request. It never
 - `--idempotency-key <key>` (1–128 characters `[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}`) enables safe retries without duplicating the queued note.
 - On success, stdout is one compact JSON receipt `{"kept":true,"deduplicated":false,"conversation_id":"...","queued_count":1,"expires_at":"..."}` followed by a newline. Diagnostics go to stderr with the `personad quiet-send: ` prefix, using the `scriptcli-quiet_send` catalog.
 - Exit codes match the direction commands: `0` kept (new or deduplicated), `1` refused (`failed`, e.g. missing conversation, read-only side chat, outside direction without conversation, rate limited), `2` usage / invalid arguments (never dials the node on local usage errors), `4` node / hub / manager unavailable or old node (`unknown kind`), `130` interrupted. The transport is one-shot and never retries automatically.
+
+## Knowledge-base document writes (`personad kb put-doc`)
+
+`personad kb put-doc` is the credential-free way for a local script or scheduled job to write a controlled
+knowledge-base document as the owner (for example periodic aggregated finance or health summaries). It uses the
+same node.sock → resident node → manager path as the other script commands and never reads `hub.json` or a token;
+the full flag list, payload contract, idempotency and sensitivity rules are in
+[../assistant/knowledge.md](../assistant/knowledge.md) ("Command line: `personad kb put-doc`").
+
+- The payload is a `kbwire.DocWrite`: `--id`, `--title`, `--body` or `--body-file` (`-` = stdin), with optional
+  `--summary`, `--category`, repeatable/comma-separated `--tags` and `--projects`, `--sensitive`, `--at` (RFC3339)
+  and `--expected-revision`; `--input-json <file|->` feeds the whole object and explicit flags override it.
+- Success prints the `DocWriteResult` (human one line, or one JSON line with `--json`): `created` revision 1,
+  `unchanged` at the same revision for an identical normalized payload, or a higher revision after a content change.
+  `finance`, `health`, `relationships`, `emotion` and `legal_id` categories are always stored sensitive.
+- Exit codes: `0` written/unchanged; `1` rejected by the manager (`permission_denied` cross-writer, `conflict`
+  revision mismatch, …); `2` local usage/payload error or manager `invalid_params` (no project, bad id, over limit);
+  `3` node/hub/knowledge base unavailable or an old node without the kind; `130` interrupted. The call is one-shot
+  and never retried automatically; an explicit retry is safe because the manager deduplicates by payload digest.
 
 ## Non-blocking owner decisions
 

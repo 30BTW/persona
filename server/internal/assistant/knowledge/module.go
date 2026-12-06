@@ -80,6 +80,10 @@ func (c *Component) bus(k seam.Kernel) {
 	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBExtensionPutDocMethod,
 		strict(assistantwire.MethodKBPutDoc, deref(c.kbPutDoc))))
 	k.Bus(seam.NewRawBusMethod(assistantwire.MethodKBPutDoc, deref(c.kbBarePutDoc)))
+	// `personad kb put-doc` reaches the kernel through the node link's generic module fallback
+	// (assistant/fleet_events.go nodeRequest); it is the owner's user-write path, not an extension envelope.
+	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBCLIPutDocMethod,
+		strict(assistantwire.MethodKBCLIPutDoc, deref(c.kbCLIPutDocRPC))))
 	// kb.owner decodes strictly too; the other calls Request answers decode as encoding/json does, as the kernel's
 	// own decoder does (kb_bus.go).
 	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBOwnerMethod, strict(assistantwire.MethodKBOwner, c.kbOwnerCall)))

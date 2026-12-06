@@ -538,7 +538,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		})
 		return res, true, err
 	}
-	return nil, false, nil
+	return s.kernel.Answer(ctx, method, params) // module node methods (kb.cli_put_doc); ok=false keeps the passOn-to-hub fallback
 }
 
 // FleetUp: the connection to the hub is (again) up: it gets every pending interaction, every session list and the
