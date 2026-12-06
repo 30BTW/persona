@@ -267,13 +267,13 @@ func (d *Devices) Run(ctx context.Context) error {
 	// The machines' connections end only after their state is handed over: ctx ending first would show them offline.
 	mctx, stopMachines := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopMachines()
-	d.mu.Lock()
-	d.ctx = mctx
-	d.mu.Unlock()
 	d.closeOpenNetTunnels(ctx)
 	d.loadWarm(ctx)
 	d.loadPathUIDs(ctx)
 	d.restoreRuntimeUsage(ctx, time.Now())
+	d.mu.Lock()
+	d.ctx = mctx
+	d.mu.Unlock()
 	go d.reportLoop(mctx)
 	go d.probeServices(mctx)
 	go d.measureLoop(mctx)
@@ -307,6 +307,7 @@ func (d *Devices) Run(ctx context.Context) error {
 	select {
 	case <-d.gotCh:
 		d.startMachines(mctx)
+		d.fleetRegroup()
 	case <-ctx.Done():
 	}
 	<-ctx.Done()
@@ -362,8 +363,8 @@ func (d *Devices) Configure(cfg devicewire.Config) {
 		if cfg.AutoUpdateNodes && (!old.AutoUpdateNodes || old.HubVersion != cfg.HubVersion) {
 			go d.updateNodes(ctx)
 		}
+		d.fleetRegroup()
 	}
-	d.fleetRegroup()
 	d.netRecheckConfig()
 	// Where the hub is, what it is called, whether the computer waits to be confirmed: Persona Link shows them.
 	if was := linkSays(old); was != linkSays(cfg) {

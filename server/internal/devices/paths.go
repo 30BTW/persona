@@ -38,6 +38,7 @@ type (
 		paths                                  map[*Machine][]*nodePath
 		ids, uids                              map[string]string
 		uidGen, savedUIDGen, idGen, savedIDGen uint64
+		uidsLoadFailed, idsLoadFailed          bool
 		health                                 map[string]*pathHealth
 		cancel                                 map[*Machine]context.CancelFunc
 		changed                                chan struct{}

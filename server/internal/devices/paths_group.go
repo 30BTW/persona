@@ -21,20 +21,34 @@ func (d *Devices) loadPathUIDs(ctx context.Context) {
 		return
 	}
 	var uids, ids map[string]string
-	if _, err := d.opts.Store.Setting(ctx, "mesh.path_uids", &uids); err != nil {
-		d.logf("mesh: load path uids: %v", err)
+	_, uidsErr := d.opts.Store.Setting(ctx, "mesh.path_uids", &uids)
+	if uidsErr != nil {
+		d.logf("mesh: load path uids: %v", uidsErr)
 	}
-	if _, err := d.opts.Store.Setting(ctx, "mesh.machine_ids", &ids); err != nil {
-		d.logf("mesh: load machine ids: %v", err)
+	_, idsErr := d.opts.Store.Setting(ctx, "mesh.machine_ids", &ids)
+	if idsErr != nil {
+		d.logf("mesh: load machine ids: %v", idsErr)
 	}
 	d.fleet.mu.Lock()
-	maps.Copy(d.fleet.uids, uids)
-	maps.Copy(d.fleet.ids, ids)
+	d.fleet.uidsLoadFailed = uidsErr != nil
+	d.fleet.idsLoadFailed = idsErr != nil
+	for k, v := range uids {
+		if _, exists := d.fleet.uids[k]; !exists {
+			d.fleet.uids[k] = v
+		}
+	}
+	for k, v := range ids {
+		if _, exists := d.fleet.ids[k]; !exists {
+			d.fleet.ids[k] = v
+		}
+	}
 	if len(uids) > 0 {
 		d.fleet.uidGen++
+		d.fleet.savedUIDGen = max(d.fleet.savedUIDGen, d.fleet.uidGen)
 	}
 	if len(ids) > 0 {
 		d.fleet.idGen++
+		d.fleet.savedIDGen = max(d.fleet.savedIDGen, d.fleet.idGen)
 	}
 	d.fleet.mu.Unlock()
 }
@@ -67,8 +81,15 @@ func (d *Devices) saveFleetMap(uids bool) {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	f.mu.Lock()
+	loadFailed := f.idsLoadFailed
+	if uids {
+		loadFailed = f.uidsLoadFailed
+	}
 	data, gen, saved := maps.Clone(*src), *genP, *savedP
 	f.mu.Unlock()
+	if loadFailed {
+		return
+	}
 	if gen >= saved {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
