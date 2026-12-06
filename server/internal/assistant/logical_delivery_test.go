@@ -188,7 +188,12 @@ func TestLogicalNotesCarryDirectLoopbackQueueAndDrain(t *testing.T) {
 			return map[string]any{"ok": true, "queued": true}, nodeErr
 		}
 		f.answerNode(DeviceSessionSend, capture)
-		f.answerNode(assistantwire.DeviceAssistantAnswerAgain, func(_ string, raw json.RawMessage) (any, error) {
+		// The owner's send names its launcher; the adopted segment has none, so the node is asked what it runs.
+		f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
+			return segmentTarget{Registered: true, Engine: "claude", Prepare: true, SupervisionPolicy: true}, nil
+		})
+		// The two loopbacks call the Service again, so they run without the fake's lock (answerNodeLoopback, #24233).
+		f.answerNodeLoopback(assistantwire.DeviceAssistantAnswerAgain, func(_ string, raw json.RawMessage) (any, error) {
 			var p map[string]any
 			_ = json.Unmarshal(raw, &p)
 			if id, _ := p["client_msg_id"].(string); id != "" {
@@ -200,7 +205,7 @@ func TestLogicalNotesCarryDirectLoopbackQueueAndDrain(t *testing.T) {
 			}
 			return capture("server", raw)
 		})
-		f.answerNode(DeviceSessionSendOnce, func(_ string, raw json.RawMessage) (any, error) {
+		f.answerNodeLoopback(DeviceSessionSendOnce, func(_ string, raw json.RawMessage) (any, error) {
 			_, _, err := s.logicalCall(context.Background(), "server", DeviceSessionSend, raw)
 			return map[string]any{}, err
 		})
@@ -351,8 +356,8 @@ func TestLogicalNotesCarryDirectLoopbackQueueAndDrain(t *testing.T) {
 				t.Fatal(err)
 			}
 			if acceptIdle {
-				if err := d2.ResolveConversationPreparation(ctx, "server", "side-chat", "op-prep", "accepted", ""); err != nil {
-					t.Fatal(err)
+				if accepted, err := d2.AcceptIdleConversationSwitch(ctx, "server", "side-chat", "op-prep", 1); err != nil || !accepted {
+					t.Fatalf("idle acceptance: %v %v", accepted, err)
 				}
 			}
 			base := "base-v1"

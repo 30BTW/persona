@@ -259,6 +259,8 @@ type fakeHub struct {
 	authHold chan struct{}
 	// nodes answer node methods on any machine, by method, before the answers below (answerNode).
 	nodes map[string]nodeAnswer
+	// loopbacks answer node methods the hub hands back to the manager, before nodes (answerNodeLoopback).
+	loopbacks map[string]nodeAnswer
 	// assistantSendHangs: assistant.send to a conversation is never answered and ends with the call's context.
 	assistantSendHangs bool
 }
@@ -513,6 +515,17 @@ func (f *fakeHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage
 	list, ok := f.sessions[p.Device]
 	if !ok {
 		return nil, fmt.Errorf("%w %q", ErrNoDevice, p.Device)
+	}
+	if answer := f.loopbacks[p.Method]; answer != nil {
+		out, err := func() (any, error) {
+			f.mu.Unlock() // the real hub holds no lock of its own across a call it hands back to the manager
+			defer f.mu.Lock()
+			return answer(p.Device, p.Params)
+		}()
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(out)
 	}
 	if answer := f.nodes[p.Method]; answer != nil {
 		out, err := answer(p.Device, p.Params)
@@ -1547,7 +1560,9 @@ func onlyTodo(s *Service) Todo {
 // appAnswer is a test's answer to an app method's params. It runs under the fake's lock.
 type appAnswer func(params json.RawMessage) (any, error)
 
-// nodeAnswer is a test's answer to a node method's params on machine. It runs under the fake's lock.
+// nodeAnswer is a test's answer to a node method's params on machine. It runs under the fake's lock, so it must not
+// call the Service: nearly every Service path reads the hub's hello, which waits for that lock forever (#24233).
+// An answer that calls back is given to answerNodeLoopback.
 type nodeAnswer func(machine string, params json.RawMessage) (any, error)
 
 // answerNode has the machines' nodes answer method with answer.
@@ -1558,6 +1573,18 @@ func (f *fakeHub) answerNode(method string, answer nodeAnswer) {
 		f.nodes = map[string]nodeAnswer{}
 	}
 	f.nodes[method] = answer
+}
+
+// answerNodeLoopback has the hub hand method back to the manager, as it does for a conversation the manager serves:
+// answer runs without the fake's lock, so it may call the Service, whose own hub calls then reach the fake as usual.
+// The call is recorded and its machine checked like any other; answerNode's answer for the same method is not asked.
+func (f *fakeHub) answerNodeLoopback(method string, answer nodeAnswer) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.loopbacks == nil {
+		f.loopbacks = map[string]nodeAnswer{}
+	}
+	f.loopbacks[method] = answer
 }
 
 // answerApp has the hub answer app's method with answer.
