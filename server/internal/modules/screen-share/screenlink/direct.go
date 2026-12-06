@@ -47,6 +47,7 @@ type Direct struct {
 	cert tls.Certificate
 	pin  string
 
+	refreshMu   sync.Mutex // one join/refresh transaction at a time; always acquired before mu
 	mu          sync.Mutex
 	sessions    map[[32]byte]*Session
 	listeners   []net.Listener
@@ -111,15 +112,23 @@ func tokenKey(token string) [32]byte { return sha256.Sum256([]byte(token)) }
 
 // join registers s and returns the paths to tell its phone; the first session starts listening.
 func (d *Direct) join(s *Session) Paths {
+	d.refreshMu.Lock()
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.sessions[tokenKey(s.token)] = s
 	if d.stop == nil {
-		d.stop = make(chan struct{})
-		d.refreshLocked()
-		go d.watch(d.stop)
+		stop := make(chan struct{})
+		d.stop = stop
+		d.mu.Unlock()
+		d.refresh(stop)
+		d.mu.Lock()
+		if d.stop == stop {
+			go d.watch(stop)
+		}
 	}
-	return d.pathsLocked(s.token)
+	p := d.pathsLocked(s.token)
+	d.mu.Unlock()
+	d.refreshMu.Unlock()
+	return p
 }
 
 // leave forgets s and any remaining flows of s; the last session to go stops listening.
@@ -167,14 +176,23 @@ func (d *Direct) watch(stop chan struct{}) {
 			return
 		case <-t.C:
 		}
+		d.refreshMu.Lock()
 		d.mu.Lock()
 		if d.stop != stop {
 			d.mu.Unlock()
+			d.refreshMu.Unlock()
 			return
 		}
 		before, why := d.cands, d.unavailable
 		beforePort, beforeUDP := d.port, d.udpPort
-		d.refreshLocked()
+		d.mu.Unlock()
+		d.refresh(stop)
+		d.mu.Lock()
+		if d.stop != stop {
+			d.mu.Unlock()
+			d.refreshMu.Unlock()
+			return
+		}
 		changed := !reflect.DeepEqual(before, d.cands) || why != d.unavailable || beforePort != d.port || (beforeUDP != 0) != (d.udpPort != 0)
 		var tell []*Session
 		if changed {
@@ -183,6 +201,7 @@ func (d *Direct) watch(stop chan struct{}) {
 			}
 		}
 		d.mu.Unlock()
+		d.refreshMu.Unlock()
 		for _, s := range tell {
 			d.mu.Lock()
 			p := d.pathsLocked(s.token)
@@ -192,10 +211,25 @@ func (d *Direct) watch(stop chan struct{}) {
 	}
 }
 
-// refreshLocked reads the candidates and listens on each, on one port (the same one again when it can).
-func (d *Direct) refreshLocked() {
+// refresh reads the candidates and listens on each, on one port (the same one again when it can). The caller holds
+// refreshMu, not mu. The stop identity keeps a slow probe from changing or reopening a generation that has ended.
+func (d *Direct) refresh(stop chan struct{}) {
+	d.mu.Lock()
+	if stop == nil || d.stop != stop {
+		d.mu.Unlock()
+		return
+	}
 	if d.blockedAt.IsZero() || time.Since(d.blockedAt) >= d.firewallEvery {
-		d.blockedAt, d.blockedWas = time.Now(), d.blocked()
+		started := time.Now()
+		blocked := d.blocked
+		d.mu.Unlock()
+		blockedWas := blocked()
+		d.mu.Lock()
+		if d.stop != stop {
+			d.mu.Unlock()
+			return
+		}
+		d.blockedAt, d.blockedWas = started, blockedWas
 	}
 	if d.blockedWas {
 		if d.unavailable != "firewall" {
@@ -203,10 +237,18 @@ func (d *Direct) refreshLocked() {
 		}
 		d.closeListenersLocked()
 		d.cands, d.unavailable = nil, "firewall"
+		d.mu.Unlock()
+		return
+	}
+	interfaces := d.interfaces
+	d.mu.Unlock()
+	ifs, err := interfaces()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stop != stop {
 		return
 	}
 	d.unavailable = ""
-	ifs, err := d.interfaces()
 	if err != nil {
 		d.logf("screenlink: interfaces: %v", err)
 		return
