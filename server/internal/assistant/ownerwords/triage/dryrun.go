@@ -34,7 +34,7 @@ import (
 // DryStore is what a dry run reads of the manager's database, read-only.
 type DryStore interface {
 	OpenTriageTasks(ctx context.Context, limit int) ([]db.TriageTask, error)
-	SearchTurnsAround(ctx context.Context, machine, session, item string, before, after int) ([]db.SearchItemRow, []db.SearchItemRow, error)
+	SearchTurnReply(ctx context.Context, machine, session, item string, before, replies int) ([]db.SearchItemRow, []db.SearchItemRow, error)
 	OwnerUtteranceCorrections(ctx context.Context, limit int) ([]db.OwnerUtteranceRow, error)
 	Tables(ctx context.Context) ([]string, error)
 }
@@ -289,7 +289,7 @@ func (g *dryGround) corrections(ctx context.Context) ([]db.OwnerUtteranceRow, er
 }
 
 func (g *dryGround) around(ctx context.Context, machine, session, item string) ([]db.SearchItemRow, []db.SearchItemRow, error) {
-	return g.st.SearchTurnsAround(ctx, machine, session, item, 1, 1)
+	return g.st.SearchTurnReply(ctx, machine, session, item, turnsBefore, replyItems)
 }
 
 func (g *dryGround) taskExists(_ context.Context, id string) (bool, error) { return g.opened[id], nil }

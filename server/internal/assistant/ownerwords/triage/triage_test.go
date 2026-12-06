@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -30,7 +31,9 @@ type fakeModel struct {
 	mu      sync.Mutex
 	answer  func(in prompts.OwnerWordsTriageInput) string
 	failing bool
-	shown   []shown
+	// failNext: the next failNext calls fail as failing does.
+	failNext int
+	shown    []shown
 }
 
 // shown is one call: its system prompt, and the batch as the model read it (raw: the user message as sent).
@@ -65,7 +68,10 @@ func newModel(t *testing.T, answer func(prompts.OwnerWordsTriageInput) string) (
 		}
 		m.mu.Lock()
 		m.shown = append(m.shown, shown{system: req.System, raw: req.Messages[0].Content, in: in})
-		failing := m.failing
+		failing := m.failing || m.failNext > 0
+		if m.failNext > 0 {
+			m.failNext--
+		}
 		m.mu.Unlock()
 		if failing {
 			http.Error(w, `{"error":{"message":"overloaded"}}`, http.StatusInternalServerError)
@@ -255,6 +261,50 @@ func TestAFailedCallLeavesTheLinesPending(t *testing.T) {
 	}
 }
 
+// A call that fails as the same call may not (a dropped stream, an upstream's 5xx) is made again, three times at most
+// (#24292): one such failure no longer leaves a round's lines, or a window run, unsorted.
+func TestACallThatMaySucceedIsTriedAgain(t *testing.T) {
+	w := newWorld(t, func(in prompts.OwnerWordsTriageInput) string {
+		return rows(`{"id":"` + in.Lines[0].ID + `","outcome":"not_task","reason":"Thanks."}`)
+	})
+	w.run(t)
+	w.model.mu.Lock()
+	w.model.failNext = 2
+	w.model.mu.Unlock()
+	id := w.put(time.Minute, "s", "Thanks.", chat)
+	if report, err := w.t.Now(t.Context()); err != nil || report.NotTask != 1 {
+		t.Fatalf("report %+v, err %v: want the line sorted on the third call", report, err)
+	}
+	if n := len(w.model.calls()); n != 3 {
+		t.Errorf("%d calls, want 3", n)
+	}
+	w.model.mu.Lock()
+	w.model.failNext = 5
+	w.model.mu.Unlock()
+	other := w.put(30*time.Second, "s", "Thanks again.", chat)
+	if _, err := w.t.Now(t.Context()); err == nil {
+		t.Fatal("a call that kept failing sorted the line")
+	}
+	if n := len(w.model.calls()); n != 6 {
+		t.Errorf("%d calls after a call that kept failing, want 6 (three more)", n)
+	}
+	if r := w.row(other); r.TriageState != db.UtteranceStatePending || w.row(id).TriageState != db.UtteranceStateSorted {
+		t.Errorf("states %s and %s", w.row(id).TriageState, r.TriageState)
+	}
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{fmt.Errorf("ai: read stream: %w", io.ErrUnexpectedEOF), true},
+		{fmt.Errorf("ai: %w", context.DeadlineExceeded), false},
+		{errors.New("ai: the reply does not decode"), false},
+	} {
+		if got := triage.Retryable(c.err); got != c.want {
+			t.Errorf("Retryable(%v) = %v, want %v", c.err, got, c.want)
+		}
+	}
+}
+
 // Nothing is read, sent or written while no module runs the triage, while the Task Kernel experiment is off, or while
 // another round holds the lease; a second loop is refused.
 func TestNothingRunsWithoutTheModuleOrTheExperiment(t *testing.T) {
@@ -428,8 +478,13 @@ func TestTheModelReadsTheBatchAsData(t *testing.T) {
 	}
 	later := w.put(2*time.Minute, "agent-1", "Does it work now?", input)
 	chatLine := w.put(time.Minute, "chat-1", "And the signup page?", chat)
+	// Its reply as the index keeps it: the assistant's items before the owner's next message (its answer last), then
+	// that message (#24292). The answer is shown whole up to 800 characters, the owner's next message up to 300.
+	answer := "Signup works: " + strings.Repeat("checked ", 70)
+	next := "Then " + strings.Repeat("more ", 80)
 	w.st.Turns = map[string][2][]db.SearchItemRow{w.row(chatLine).ItemID: {
-		{{Role: "assistant", Body: "The login page is fixed."}}, {{Role: "assistant", Body: "I will check signup."}}}}
+		{{Role: "assistant", Body: "The login page is fixed."}},
+		{{Role: "assistant", Body: "I will check signup."}, {Role: "assistant", Body: answer}, {Role: "user", Body: next}}}}
 	if _, err := w.t.Now(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +507,8 @@ func TestTheModelReadsTheBatchAsData(t *testing.T) {
 		t.Errorf("the hint = %+v, want todo_login after one line", agentLine.SessionHint)
 	}
 	if convLine.Lane != "" || len(convLine.Before) != 1 || convLine.Before[0].Text != "The login page is fixed." ||
-		len(convLine.After) != 1 || convLine.After[0].Text != "I will check signup." {
+		len(convLine.After) != 3 || convLine.After[0].Text != "I will check signup." || convLine.After[1].Text != strings.TrimSpace(answer) ||
+		convLine.After[2].Role != "user" || len([]rune(convLine.After[2].Text)) > 301 {
 		t.Errorf("the conversation's line = %+v", convLine)
 	}
 	if len(in.Tasks) != 1 || in.Tasks[0].Project != "web" || len(in.Tasks[0].Latest) != 1 ||

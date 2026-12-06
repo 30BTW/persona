@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -139,5 +140,27 @@ func TestTriageCommandChecksTheModelAndWritesNothing(t *testing.T) {
 	}
 	if strings.Contains(out, "example-key") {
 		t.Error("the output shows the key")
+	}
+}
+
+// --without-opened offers the open tasks but those the triage opened itself, still as many as a batch offers
+// (#24292): a window measured again after a real run sees what it saw before that run.
+func TestDryRunWithoutOpenedLeavesOutTheTriagesTasks(t *testing.T) {
+	st := &ownerwordstest.Store{}
+	for i := range 45 {
+		st.Tasks = append(st.Tasks, db.TriageTask{ID: fmt.Sprintf("todo_%02d", i), Title: "task", UpdatedAt: time.Date(2026, 12, 6, 0, i, 0, 0, time.UTC)})
+	}
+	opened := []string{"todo_44", "todo_40", "todo_02"}
+	tasks, err := ownerwords.WithoutOpened(st, opened).OpenTriageTasks(t.Context(), 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 40 {
+		t.Errorf("%d tasks offered, want 40", len(tasks))
+	}
+	for _, task := range tasks {
+		if slices.Contains(opened, task.ID) {
+			t.Errorf("%s is offered", task.ID)
+		}
 	}
 }

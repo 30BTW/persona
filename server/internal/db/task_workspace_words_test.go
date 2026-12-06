@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -70,6 +71,9 @@ func TestTaskWorkspaceWords(t *testing.T) {
 	if err := sorted(b, "new:todo_docs", &TaskWordsLink{UtteranceID: b, TaskID: "todo_docs", By: TaskWordsByTriage, Opened: true, At: now},
 		&TaskWordsOpened{TaskID: "todo_docs", At: now, LaneMachine: "mac-1", LaneSession: "agent-1"}); err != nil {
 		t.Fatal(err)
+	}
+	if ids, err := d.TriageOpenedTaskIDs(ctx); err != nil || !slices.Equal(ids, []string{"todo_docs"}) {
+		t.Fatalf("the tasks the triage opened: %v %v (want only the one it opened, not the one a line was attached to)", ids, err)
 	}
 	words, err := d.TaskOwnerUtterances(ctx, "todo_login")
 	if err != nil || len(words) != 1 || words[0].ID != a || words[0].Triage != "task:todo_login" {
@@ -147,23 +151,40 @@ func TestTaskWorkspaceWords(t *testing.T) {
 	}
 }
 
-// The turns around a line are the chat search index's items just before and just after it, in order.
-func TestSearchTurnsAround(t *testing.T) {
+// A line's place is the chat search index's items just before it, and its reply: the assistant's last items before
+// the owner's next message, then that message (#24292).
+func TestSearchTurnReply(t *testing.T) {
 	d := open(t)
 	ctx := t.Context()
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	var items []SearchItemRow
-	for i, body := range []string{"one", "two", "the line", "four", "five"} {
-		items = append(items, SearchItemRow{Seq: i + 1, ItemID: "item-" + body, Role: "user", TS: at.Add(time.Duration(i) * time.Minute), Body: body, Folded: body})
+	for i, turn := range [][2]string{{"user", "one"}, {"assistant", "two"}, {"user", "the line"}, {"assistant", "let me look"},
+		{"assistant", "found three"}, {"assistant", "the answer"}, {"user", "thanks"}, {"assistant", "later"}, {"user", "last"}} {
+		items = append(items, SearchItemRow{Seq: i + 1, ItemID: "item-" + turn[1], Role: turn[0], TS: at.Add(time.Duration(i) * time.Minute),
+			Body: turn[1], Folded: turn[1]})
 	}
 	if err := d.PutSearchItems(ctx, "mac-1", "chat-1", "h1", 0, items, true); err != nil {
 		t.Fatal(err)
 	}
-	before, after, err := d.SearchTurnsAround(ctx, "mac-1", "chat-1", "item-the line", 1, 2)
-	if err != nil || len(before) != 1 || before[0].Body != "two" || len(after) != 2 || after[0].Body != "four" || after[1].Body != "five" {
-		t.Fatalf("before %+v after %+v (%v)", before, after, err)
+	bodies := func(rows []SearchItemRow) (out []string) {
+		for _, r := range rows {
+			out = append(out, r.Role+":"+r.Body)
+		}
+		return out
 	}
-	if before, after, err := d.SearchTurnsAround(ctx, "mac-1", "chat-1", "item-gone", 1, 1); err != nil || before != nil || after != nil {
+	before, after, err := d.SearchTurnReply(ctx, "mac-1", "chat-1", "item-the line", 1, 2)
+	if err != nil || !slices.Equal(bodies(before), []string{"assistant:two"}) ||
+		!slices.Equal(bodies(after), []string{"assistant:found three", "assistant:the answer", "user:thanks"}) {
+		t.Fatalf("before %v after %v (%v)", bodies(before), bodies(after), err)
+	}
+	if _, after, err := d.SearchTurnReply(ctx, "mac-1", "chat-1", "item-last", 1, 2); err != nil || len(after) != 0 {
+		t.Fatalf("the conversation's last line: %v (%v)", bodies(after), err)
+	}
+	if _, after, err := d.SearchTurnReply(ctx, "mac-1", "chat-1", "item-thanks", 1, 2); err != nil ||
+		!slices.Equal(bodies(after), []string{"assistant:later", "user:last"}) {
+		t.Fatalf("a line with one reply: %v (%v)", bodies(after), err)
+	}
+	if before, after, err := d.SearchTurnReply(ctx, "mac-1", "chat-1", "item-gone", 1, 2); err != nil || before != nil || after != nil {
 		t.Fatalf("an item the index lacks: %v %v %v", before, after, err)
 	}
 }

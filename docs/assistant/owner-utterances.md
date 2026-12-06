@@ -140,8 +140,11 @@ input, never a rule.
   `server/internal/prompts/assistant/owner_words_triage.md` (English, its reasons and titles in the owner's language);
   the user message is JSON data (`prompts.OwnerWordsTriageInput`): the lines oldest first with their time, channel,
   tab, directory, conversation and words (cut to 1,500 characters), for a Persona conversation's line the turn before
-  and after it from the chat search index, for a line sent to an Agent its lane, and where its session's lines of the
-  last day went; the 40 most recently updated open tasks (`todos` of item type `task`, not done) with their notes, project,
+  it and its reply from the chat search index (`db.SearchTurnReply`, #24292: the assistant's last two items before the
+  owner's next message, each up to 800 characters, then that message; a line about an open task is attached even when
+  its reply finished it, and only a line no open task fits is `not_task` when its reply finished it, a new task when
+  work is left), for a line sent to an Agent its lane, and where
+  its session's lines of the last day went; the 40 most recently updated open tasks (`todos` of item type `task`, not done) with their notes, project,
   latest three lines and Agents' sessions; their projects; the lanes; and the owner's ten latest corrections.
 - **The answer**: one row per line, `{"id", "outcome": "attach" | "new" | "not_task" | "unsure", "task", "title",
   "project", "lane", "reason"}`; an attach names an open task, or `new:<line>` to join the new task another line of the
@@ -149,7 +152,9 @@ input, never a rule.
   when its outcome is known, its parts are values (a reason, a one-line title of at most 120 characters, a task id) and
   it names only what the batch offered. A line with no row, two rows, a row that does not hold, a field the row should
   not have, or a whole answer that is not that object, is not sure, with the reason in the owner's language
-  (`assistant-owner_words`); never dropped. A failed call (no answer) leaves the batch pending for the next round.
+  (`assistant-owner_words`); never dropped. A call that fails as the same call may not (`ai.Transient`: a stream that
+  stopped partway, a reset connection, an upstream's 5xx) is made again, three times at most, 5 and then 10 seconds
+  apart (#24292). A failed call (no answer) leaves the batch pending for the next round.
 - **What it writes**, one transaction per line (`db.SortOwnerUtteranceInto`): the verdict on the line (`task:<id>`,
   `new:<id>`, `not_task`, `unsure`) with the reason, the model and `PromptVersion`; and in the Task Workspace's tables
   (`server/internal/db/migrations/manager/20261204152717_task_workspace_owner_words.sql`, keyed by the Task Kernel's
@@ -178,7 +183,8 @@ task, not sure and how many of those because the answer did not hold, left unsor
 and with `--rows` one JSON line per line for a hand check (its words, masked, cut to 300 characters). Without
 `--dry-run` the same command asks the running manager to sort the window for real ("Sorting a past window"). The dry
 run cannot see what the live triage would: the open tasks are those open now, not when each line arrived.
-`--concurrency N` (1 to 8, default 1) sorts N batches at once, for a run that must finish sooner; each batch then sees
+`--without-opened` leaves out the tasks the triage opened itself (`task_workspace_tasks`), so a window can be measured
+again after a real run as if that run had opened none (#24292). `--concurrency N` (1 to 8, default 1) sorts N batches at once, for a run that must finish sooner; each batch then sees
 only what the database holds, so a matter spanning two batches opens two tasks and the session hints start empty.
 
 A command cannot resolve the manager's own model (its keys are sealed for the running manager), so `--model-file`

@@ -22,7 +22,7 @@ import (
 const Purpose = assistantwire.PurposeOwnerWordsTriage
 
 // PromptVersion is the version of the triage's prompt and input, kept with each verdict it writes.
-const PromptVersion = 1
+const PromptVersion = 2
 
 const (
 	// batchSize is the most lines one model call sorts; roundBatches the most calls one round makes.
@@ -73,7 +73,7 @@ type Store interface {
 	OpenTriageTasks(ctx context.Context, limit int) ([]db.TriageTask, error)
 	LatestTaskWords(ctx context.Context, tasks []string, perTask int) ([]db.TaskWordsLine, error)
 	SessionTaskHints(ctx context.Context, since time.Time) ([]db.SessionTaskWords, error)
-	SearchTurnsAround(ctx context.Context, machine, session, item string, before, after int) ([]db.SearchItemRow, []db.SearchItemRow, error)
+	SearchTurnReply(ctx context.Context, machine, session, item string, before, replies int) ([]db.SearchItemRow, []db.SearchItemRow, error)
 	PruneTaskWords(ctx context.Context) error
 	GetTodo(ctx context.Context, id string) (*db.TodoRow, error)
 	AcquireManagerBackgroundLease(ctx context.Context, name, holder string, ttl time.Duration) (*db.ManagerBackgroundLease, error)

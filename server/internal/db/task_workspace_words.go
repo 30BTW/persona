@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"time"
 
@@ -305,9 +306,31 @@ func (d *DB) OpenTriageTasks(ctx context.Context, limit int) ([]TriageTask, erro
 	return out, agents.Err()
 }
 
-// SearchTurnsAround are the turns of the conversation machine/session the chat search index keeps just before its item
-// item (at most before of them, in order) and just after it (at most after); none when the index does not have it.
-func (d *DB) SearchTurnsAround(ctx context.Context, machine, session, item string, before, after int) ([]SearchItemRow, []SearchItemRow, error) {
+// TriageOpenedTaskIDs are the tasks the triage of the owner's words opened itself (task_workspace_tasks), open or
+// not: what a dry run leaves out to measure a window again after a real run, as if that run had opened none (#24292).
+func (d *DB) TriageOpenedTaskIDs(ctx context.Context) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `SELECT task_id FROM task_workspace_tasks ORDER BY task_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// SearchTurnReply is a line's place in the conversation machine/session as the chat search index keeps it: the
+// turns just before item (at most before of them, in order), and its reply: the last replies of the assistant's items
+// after it and before the owner's next message, in order, followed by that next message when there is one (#24292).
+// The item right after a line is often a short "let me look" while the answer comes last. None when the index does
+// not have item.
+func (d *DB) SearchTurnReply(ctx context.Context, machine, session, item string, before, replies int) ([]SearchItemRow, []SearchItemRow, error) {
 	var seq int
 	err := d.pool.QueryRow(ctx, `SELECT seq FROM assistant_search_items WHERE machine_id = $1 AND session_id = $2 AND item_id = $3
 		ORDER BY seq LIMIT 1`, machine, session, item).Scan(&seq)
@@ -324,8 +347,22 @@ func (d *DB) SearchTurnsAround(ctx context.Context, machine, session, item strin
 	}
 	slices.Reverse(prev)
 	next, err := d.searchTurns(ctx, `SELECT seq, item_id, role, ts, body FROM assistant_search_items
-		WHERE machine_id = $1 AND session_id = $2 AND seq > $3 ORDER BY seq LIMIT $4`, machine, session, seq, after)
-	return prev, next, err
+		WHERE machine_id = $1 AND session_id = $2 AND seq > $3 AND role = 'user' ORDER BY seq LIMIT 1`, machine, session, seq)
+	if err != nil {
+		return nil, nil, err
+	}
+	upTo := math.MaxInt32
+	if len(next) > 0 {
+		upTo = next[0].Seq
+	}
+	reply, err := d.searchTurns(ctx, `SELECT seq, item_id, role, ts, body FROM assistant_search_items
+		WHERE machine_id = $1 AND session_id = $2 AND seq > $3 AND seq < $4 AND role = 'assistant' ORDER BY seq DESC LIMIT $5`,
+		machine, session, seq, upTo, replies)
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.Reverse(reply)
+	return prev, append(reply, next...), nil
 }
 
 func (d *DB) searchTurns(ctx context.Context, query string, args ...any) ([]SearchItemRow, error) {

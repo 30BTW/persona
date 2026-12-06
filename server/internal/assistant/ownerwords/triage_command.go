@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,7 +31,9 @@ import (
 // model when it names none. The command prints both and refuses to run when they differ, or when nothing is stored
 // (the category then follows the hub's default, which a command cannot read), unless --allow-other-model. The key is
 // read from the file's api_key_file and never printed. --concurrency sorts that many batches at once, for a run that
-// must finish in less time; each batch then sees only what the database holds (triage.DryRun).
+// must finish in less time; each batch then sees only what the database holds (triage.DryRun). --without-opened leaves
+// out the tasks the triage opened itself, so a window can be measured again after a real run as if that run had opened
+// none (#24292).
 
 // The settings the binding check reads, as the manager stores them (assistant/models/models.go modelKeyPrefix and
 // models_launchers.go launchersManagedKey): the triage's category's record and the managed launchers.
@@ -47,6 +50,7 @@ type TriageStore interface {
 	BackfillStore
 	triage.DryStore
 	Setting(ctx context.Context, key string, out any) (bool, error)
+	TriageOpenedTaskIDs(ctx context.Context) ([]string, error)
 }
 
 var _ TriageStore = (*db.DB)(nil)
@@ -71,6 +75,7 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 	allowOther := flags.Bool("allow-other-model", false, "run even when the file's provider and model are not the triage's stored ones")
 	langRaw := flags.String("lang", string(i18n.ZhHans), "the owner's language, for the reasons and titles (en, zh-Hans, ja)")
 	rows := flags.Bool("rows", false, "also print each line's outcome as a JSON line (holds the owner's words, masked)")
+	leaveOutOpened := flags.Bool("without-opened", false, "leave out the tasks the triage opened itself, to measure a window again after a real run")
 	concurrency := flags.Int("concurrency", 1, "how many batches of 20 to sort at once (1 to 8); above 1 a batch does not see the tasks earlier batches would open")
 	maxNew := flags.Int("max-new", modapi.OwnerUtteranceWindowDefaultNew, "without --dry-run: the most tasks the run opens; it stops before opening one more, leaving the rest pending")
 	manager := flags.String("manager", assistantwire.AssistantID, "without --dry-run: the manager whose queue to sort")
@@ -82,7 +87,7 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 	}
 	given := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	for _, name := range []string{"model-file", "allow-other-model", "lang", "concurrency"} {
+	for _, name := range []string{"model-file", "allow-other-model", "lang", "concurrency", "without-opened"} {
 		if given[name] && !*dryRun {
 			return fmt.Errorf("--%s is for --dry-run only: the running manager sorts with the triage's own model, in the owner's language, one batch after another", name)
 		}
@@ -151,7 +156,32 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 	if w.truncated {
 		fmt.Fprintln(stdout, "warning: the chat search index has more lines in this window than one run reads: narrow it")
 	}
-	return triage.DryRun(ctx, st, client, lang, lines, stdout, *rows, *concurrency)
+	var dry triage.DryStore = st
+	if *leaveOutOpened {
+		ids, err := st.TriageOpenedTaskIDs(ctx)
+		if err != nil {
+			return fmt.Errorf("read the tasks the triage opened: %w", err)
+		}
+		fmt.Fprintf(stdout, "left out: %d tasks the triage opened itself\n", len(ids))
+		dry = withoutOpened{DryStore: st, opened: ids}
+	}
+	return triage.DryRun(ctx, dry, client, lang, lines, stdout, *rows, *concurrency)
+}
+
+// withoutOpened is a dry run's store without the tasks the triage opened itself (--without-opened).
+type withoutOpened struct {
+	triage.DryStore
+	opened []string
+}
+
+// OpenTriageTasks are the open tasks but those, still at most limit.
+func (s withoutOpened) OpenTriageTasks(ctx context.Context, limit int) ([]db.TriageTask, error) {
+	tasks, err := s.DryStore.OpenTriageTasks(ctx, limit+len(s.opened))
+	if err != nil {
+		return nil, err
+	}
+	tasks = slices.DeleteFunc(tasks, func(t db.TriageTask) bool { return slices.Contains(s.opened, t.ID) })
+	return tasks[:min(len(tasks), limit)], nil
 }
 
 // readModelFile reads the dry run's model file.
