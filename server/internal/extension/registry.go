@@ -168,10 +168,10 @@ type Registry struct {
 	Logf func(format string, args ...any)
 	// RemoteManifest asks a remote plugin for its manifest (the hub's host; initialize, or GET /manifest).
 	RemoteManifest func(ctx context.Context, r Remote) (*Manifest, error)
-	// CanEnable says why a plugin (its source and manifest) may not be on now, nil when it may: asked before it is
+	// CanEnable says why a plugin (its record and manifest) may not be on now, nil when it may: asked before it is
 	// switched on, installed (on at once) or upgraded while on. A rollback is not asked (it goes back to a version
 	// that ran; the hub rolls back a broken upgrade itself).
-	CanEnable func(ctx context.Context, source string, m *Manifest) error
+	CanEnable func(ctx context.Context, rec Record, m *Manifest) error
 	// PlanCandidates gives the main preview the joint upgrade graph; PlanGuard keeps market trust unchanged while committing.
 	PlanCandidates func(context.Context, *Manifest, string) []*Manifest
 	PlanGuard      func(context.Context, []*Preview) (func(), error)

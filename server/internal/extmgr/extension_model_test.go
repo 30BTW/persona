@@ -343,7 +343,7 @@ func TestPackTurnOnAllReportsRefusals(t *testing.T) {
 		}
 	}
 	refused := errors.New("not now")
-	ps.reg.CanEnable = func(_ context.Context, _ string, m *extension.Manifest) error {
+	ps.reg.CanEnable = func(_ context.Context, _ extension.Record, m *extension.Manifest) error {
 		if m.ID == "third" {
 			return refused
 		}

@@ -217,7 +217,7 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 			}
 		}
 		if plan.row.Enabled {
-			if err = r.canEnable(ctx, SourceInstalled, plan.preview.Manifest); err != nil {
+			if err = r.canEnable(ctx, plan.row, plan.preview.Manifest); err != nil {
 				return nil, nil, &PlanError{"校验", err}
 			}
 		}

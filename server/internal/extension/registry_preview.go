@@ -623,11 +623,11 @@ func (r *Registry) expire() {
 
 // take is the preview previewID, removed from the waiting ones.
 // canEnable asks CanEnable, when the hub set it.
-func (r *Registry) canEnable(ctx context.Context, source string, m *Manifest) error {
+func (r *Registry) canEnable(ctx context.Context, rec Record, m *Manifest) error {
 	if r.CanEnable == nil {
 		return nil
 	}
-	return r.CanEnable(ctx, source, m)
+	return r.CanEnable(ctx, rec, m)
 }
 
 // peek is a preview, left in place (a refusal before installing does not use it up).

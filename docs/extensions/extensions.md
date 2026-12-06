@@ -2062,9 +2062,11 @@ shape (`builtinHandoffShape` in `server/internal/extmgr/builtin_market_upgrade.g
   `group`), asks for the `machines.read` hub scope (used for the Mac's display name in status
   text) and declares the node permission rows for files and macOS privacy;
 - because the approved provider's connector is admitted like the built-in (its Inbox items enter
-  through the host's own Inbox path instead of extension triage), the machines-only manifest is
-  exempt from the conventional `triage_rules` install gate that ordinary inbox extensions must
-  satisfy.
+  through the host's own Inbox path instead of extension triage), the verified official-market
+  machines-only manifest is exempt from the conventional `triage_rules` install gate and from
+  requiring an `inbox.triage` model (`needs_triage_model` on install, upgrade or enable, and
+  `triage_model_in_use` when changing `inbox.triage`) that ordinary inbox extensions without
+  `fallback` must satisfy.
 
 The preview shows the added consent as one set: a program running on the picked computers, file
 access, macOS privacy and the `machines.read` scope. Confirming the upgrade keeps the same

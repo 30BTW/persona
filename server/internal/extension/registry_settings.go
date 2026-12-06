@@ -66,10 +66,13 @@ func (r *Registry) CheckEnable(ctx context.Context, id string, on bool) error {
 }
 
 func (r *Registry) prepareEnable(ctx context.Context, p *Extension) (webBundleSnapshots, error) {
-	if err := r.canEnable(ctx, p.Record.Source, p.Manifest); err != nil {
+	r.mu.Lock()
+	rec := snapshotExtension(p).Record
+	r.mu.Unlock()
+	if err := r.canEnable(ctx, rec, p.Manifest); err != nil {
 		return nil, err
 	}
-	if p.Record.Source == SourceInstalled && p.Dir != "" {
+	if rec.Source == SourceInstalled && p.Dir != "" {
 		return verifyWebPackage(ctx, p.Full, p.Dir, r.platform)
 	}
 	return p.webBundles, nil

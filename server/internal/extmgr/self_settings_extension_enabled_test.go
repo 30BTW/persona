@@ -175,7 +175,7 @@ func TestSelfSettingsExtensionEnabledApproveAndDeny(t *testing.T) {
 	}
 
 	// CanEnable and KeepOff refusals fail before any card is created.
-	h.extensions.reg.CanEnable = func(_ context.Context, _ string, m *extension.Manifest) error {
+	h.extensions.reg.CanEnable = func(_ context.Context, _ extension.Record, m *extension.Manifest) error {
 		if m.ID == "sample-bare" {
 			return errors.New("triage model is not configured")
 		}

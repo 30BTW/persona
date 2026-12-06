@@ -103,7 +103,7 @@ func (r *Registry) rollbackBuiltin(ctx context.Context, old *Extension, actor st
 		return nil, ErrIdentity
 	}
 	if old.Record.Enabled {
-		if err := r.canEnable(ctx, SourceBuiltin, back.Full); err != nil {
+		if err := r.canEnable(ctx, back.Record, back.Full); err != nil {
 			return nil, err
 		}
 	}

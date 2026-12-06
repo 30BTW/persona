@@ -6,11 +6,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 )
@@ -128,5 +133,423 @@ func TestIMessageTriageGateBlocksUntrustedShapes(t *testing.T) {
 		}
 		_, err = reg.PreviewMarket(ctx, mk, "private-imessage-market", e, "")
 		assertTriageRejected(t, err)
+	})
+}
+
+func pluginsNeedTriageNames(t *testing.T, h *Manager) []string {
+	t.Helper()
+	raw, err := pluginsCall(t, h, assistantwire.PluginsNeedTriage, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Names []string `json:"names"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Names
+}
+
+// Upgrading built-in imessage to the verified official package must succeed without an inbox.triage model
+// (no 409 needs_triage_model), must not block clearing inbox.triage (422 triage_model_in_use), and must
+// allow disabling and re-enabling without a triage model.
+func TestIMessageOfficialHandoffUpgradeWithoutTriageModel(t *testing.T) {
+	needsIMessageModule(t)
+	h, phone := imessageCutoverHub(t, "")
+	setUpBuiltinIMessageRow(t, h, []string{"mac"}, true)
+	if code, out := imessagePutAI(t, h, false); code != 200 {
+		t.Fatalf("set Hand to Persona off: %d %+v", code, out)
+	}
+	mid := stageOfficialIMessageMarket(t, h, phone, imessagePackageDir(t, imessageTestVersion))
+	withTriageModel(t, h, false)
+
+	handoffIMessage(t, h, phone, mid)
+	waitLong(t, "the package's single imessage connector", func() bool {
+		return imessageOneConnectorIs(h, true)
+	})
+
+	p := h.extensions.reg.SnapshotExact(imessageExtensionID)
+	if p == nil || p.Record.Source != extension.SourceInstalled || !p.Record.Enabled || !p.Record.VerifiedBuiltinPredecessor() {
+		t.Fatalf("official imessage handoff without triage model did not stick: %+v", p)
+	}
+	if got := pluginsNeedTriageNames(t, h); len(got) != 0 {
+		t.Fatalf("official imessage provider must not block clearing inbox.triage, got %v", got)
+	}
+
+	mux := h.routes()
+	if code, out := call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", phone, `{"enabled": false}`); code != 200 {
+		t.Fatalf("disable official imessage: %d %+v", code, out)
+	}
+	if err := h.extensions.reg.CheckEnable(t.Context(), imessageExtensionID, true); err != nil {
+		t.Fatalf("CheckEnable official imessage without triage model: %v", err)
+	}
+	if code, out := call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", phone, `{"enabled": true}`); code != 200 {
+		t.Fatalf("re-enable official imessage without triage model: %d %+v", code, out)
+	}
+	if p := h.extensions.reg.SnapshotExact(imessageExtensionID); p == nil || !p.Record.Enabled {
+		t.Fatalf("official imessage was not re-enabled: %+v", p)
+	}
+}
+
+// On builds without the compiled-in imessage module (persona_without_imessage / persona_core_only), both fresh
+// catalog install and dormant built-in orphan adoption of the verified official imessage package succeed without
+// an inbox.triage model.
+func TestIMessageOfficialFreshInstallAndOrphanAdoptWithoutTriageModel(t *testing.T) {
+	withoutIMessageModule(t)
+
+	t.Run("fresh install", func(t *testing.T) {
+		h, phone, _ := marketHub(t)
+		mid := stageOfficialIMessageMarket(t, h, phone, imessagePackageDirExiting(t, imessageTestVersion))
+		withTriageModel(t, h, false)
+
+		mux := h.routes()
+		code, pv := call(t, mux, "POST", "/api/v1/extensions/-/catalog/preview", phone,
+			fmt.Sprintf(`{"market":%q,"extension":"imessage"}`, mid))
+		if code != 200 {
+			t.Fatalf("fresh preview: %d %+v", code, pv)
+		}
+		code, out := call(t, mux, "POST", "/api/v1/extensions/-/install", phone,
+			fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, pv["preview_id"], pv["permissions_digest"]))
+		if code != 200 {
+			t.Fatalf("fresh install without triage model: %d %+v", code, out)
+		}
+		if opID, _ := out["operation_id"].(string); opID != "" {
+			waitOp(t, h, opID, opSucceeded, opFailed)
+		}
+		p := h.extensions.reg.SnapshotExact(imessageExtensionID)
+		if p == nil || p.Record.Source != extension.SourceInstalled || !p.Record.Enabled {
+			t.Fatalf("fresh official imessage install missing/disabled: %+v", p)
+		}
+		if got := pluginsNeedTriageNames(t, h); len(got) != 0 {
+			t.Fatalf("fresh official imessage must not require triage model, got %v", got)
+		}
+		if code, out := call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", phone, `{"enabled": false}`); code != 200 {
+			t.Fatalf("disable: %d %+v", code, out)
+		}
+		if code, out := call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", phone, `{"enabled": true}`); code != 200 {
+			t.Fatalf("re-enable without triage model: %d %+v", code, out)
+		}
+	})
+
+	t.Run("orphan adoption", func(t *testing.T) {
+		h, phone, _ := marketHub(t)
+		_, _ = imessageNode(t, h, imessageConnectorAnswer)
+		orphanManifest := `{"manifest_version":1,"id":"imessage","name":"信息（iMessage）","version":"1.2.3",` +
+			`"contributes":{"connectors":[{"id":"imessage","name":"信息","capabilities":["status","tools","events","inbox","archive","machines"],"kinds":["dm","group"]}]},` +
+			`"configuration":` + string(imessageConfig) + `,"node":{"command":"builtin","machines":"machines"}}`
+		at := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+		orphanConfig := json.RawMessage(`{"machines":["mac"]}`)
+		if err := h.store.(*marketTestStore).PutExtension(t.Context(), extension.Record{
+			ID: imessageExtensionID, Source: extension.SourceBuiltin, Version: "1.2.3", Manifest: json.RawMessage(orphanManifest),
+			Config: orphanConfig, Enabled: true, InstalledAt: at, UpdatedAt: at,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		restartExtensions(h)
+
+		mid := stageOfficialIMessageMarket(t, h, phone, imessagePackageDirExiting(t, imessageTestVersion))
+		withTriageModel(t, h, false)
+
+		mux := h.routes()
+		code, pv := call(t, mux, "POST", "/api/v1/extensions/-/catalog/preview", phone,
+			fmt.Sprintf(`{"market":%q,"extension":"imessage"}`, mid))
+		if code != 200 {
+			t.Fatalf("adoption preview: %d %+v", code, pv)
+		}
+		code, out := call(t, mux, "POST", "/api/v1/extensions/-/install", phone,
+			fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, pv["preview_id"], pv["permissions_digest"]))
+		if code != 200 {
+			t.Fatalf("orphan adoption without triage model: %d %+v", code, out)
+		}
+		if opID, _ := out["operation_id"].(string); opID != "" {
+			waitOp(t, h, opID, opSucceeded, opFailed)
+		}
+		p := h.extensions.reg.SnapshotExact(imessageExtensionID)
+		if p == nil || p.Record.Source != extension.SourceInstalled || !p.Record.Enabled || !p.Record.VerifiedBuiltinPredecessor() ||
+			!sameValue(p.Record.Config, orphanConfig) {
+			t.Fatalf("adopted official imessage row unexpected: %+v", p)
+		}
+		if got := pluginsNeedTriageNames(t, h); len(got) != 0 {
+			t.Fatalf("adopted official imessage must not require triage model, got %v", got)
+		}
+	})
+}
+
+// On every build tag, an already-installed verified official imessage package (including one verified with a
+// retired official signing key) can be disabled and re-enabled with triageUsable=false and is excluded from
+// plugins.need_triage, while ordinary inbox extensions without fallback are still gated and reported.
+func TestIMessageOfficialEnableAndNeedTriageOnAllBuilds(t *testing.T) {
+	h, phone, _ := marketHub(t)
+	key := newMarketKey(t)
+	useOfficialMarket(t, "github:example/plugins", key.text)
+	dir := imessagePackageDir(t, imessageTestVersion)
+	placeIMessagePackage(t, h, dir, imessageTestVersion)
+	if err := h.store.(extension.Store).PutExtension(t.Context(), officialIMessageRow(imessageTestMarket, true, `{"machines":["mac"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	restartExtensions(h)
+	seedIMessageOfficialMarket(h)
+	withTriageModel(t, h, false)
+
+	if got := pluginsNeedTriageNames(t, h); len(got) != 0 {
+		t.Fatalf("official imessage must not appear in plugins.need_triage, got %v", got)
+	}
+
+	mux := h.routes()
+	if code, out := call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", phone, `{"enabled": false}`); code != 200 {
+		t.Fatalf("disable official imessage: %d %+v", code, out)
+	}
+	if code, out := call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", phone, `{"enabled": true}`); code != 200 {
+		t.Fatalf("re-enable official imessage without triage model: %d %+v", code, out)
+	}
+
+	// Install an ordinary inbox extension alongside official imessage: only the ordinary extension needs triage.
+	pkg := notesPackage(t, "1.0.0")
+	editManifest(t, pkg, asInbox(false, true))
+	pv := previewDir(t, h, pkg)
+	if code, out := install(t, h, pv); code != 409 || out["code"] != "needs_triage_model" {
+		t.Fatalf("ordinary inbox extension installed without triage model: %d %+v", code, out)
+	}
+	withTriageModel(t, h, true)
+	if code, out := install(t, h, pv); code != 200 {
+		t.Fatalf("ordinary inbox extension with triage model: %d %+v", code, out)
+	}
+	if got := pluginsNeedTriageNames(t, h); !slices.Equal(got, []string{"Example Notes"}) {
+		t.Fatalf("plugins.need_triage = %v, want [Example Notes]", got)
+	}
+
+	if code, out := call(t, mux, "PUT", "/api/v1/plugins/example-notes/-/enabled", h.cfg.Token, `{"enabled": false}`); code != 200 {
+		t.Fatalf("disable example-notes: %d %+v", code, out)
+	}
+	withTriageModel(t, h, false)
+	if code, out := call(t, mux, "PUT", "/api/v1/plugins/example-notes/-/enabled", h.cfg.Token, `{"enabled": true}`); code != 409 || out["code"] != "needs_triage_model" {
+		t.Fatalf("re-enabling ordinary inbox extension without triage model: %d %+v", code, out)
+	}
+
+	// A package signed with a retired official signing key keeps the exemption on re-enable and plugins.need_triage.
+	retired := newMarketKey(t)
+	prev := extension.Official.PreviousSigningKeys
+	extension.Official.PreviousSigningKeys = append(slices.Clone(prev), retired.text)
+	t.Cleanup(func() { extension.Official.PreviousSigningKeys = prev })
+
+	row := officialIMessageRow(imessageTestMarket, true, `{"machines":["mac"]}`)
+	row.MarketKey = retired.text
+	if err := h.store.(extension.Store).PutExtension(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	restartExtensions(h)
+	seedIMessageOfficialMarket(h)
+	withTriageModel(t, h, false)
+	if got := pluginsNeedTriageNames(t, h); len(got) != 0 {
+		t.Fatalf("retired-key official imessage must not appear in plugins.need_triage, got %v", got)
+	}
+	if code, out := call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", phone, `{"enabled": false}`); code != 200 {
+		t.Fatalf("disable retired-key official imessage: %d %+v", code, out)
+	}
+	if code, out := call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", phone, `{"enabled": true}`); code != 200 {
+		t.Fatalf("re-enable retired-key official imessage without triage model: %d %+v", code, out)
+	}
+}
+
+// Security boundary: only a package verified against the pinned official market AND matching the Messages
+// hand-off manifest shape is exempted for its imessage connector. Untrusted origins, private markets, wrong
+// signing keys, wrong manifest shapes, extra non-fallback inbox connectors, and other extension IDs still fail
+// with errNeedsTriageModel when triageUsable is false.
+func TestIMessageInboxTriageExemptionSecurityBoundary(t *testing.T) {
+	h, _, _ := marketHub(t)
+	key := newMarketKey(t)
+	useOfficialMarket(t, "github:example/plugins", key.text)
+	seedIMessageOfficialMarket(h)
+	// Seed a private market alongside the official market.
+	ms := h.marketsState()
+	ms.mu.Lock()
+	ms.byID["private"] = &marketState{rec: extension.MarketRecord{ID: "private", Spec: "https://private.example/plugins/index.json"}}
+	ms.mu.Unlock()
+	withTriageModel(t, h, false)
+
+	goodManifest := imessageLike(imessageTestVersion)
+	goodRecord := officialIMessageRow(imessageTestMarket, false, `{"machines":["mac"]}`)
+
+	if err := h.canEnableExtension(t.Context(), goodRecord, goodManifest); err != nil {
+		t.Fatalf("verified official hand-off imessage should be exempt, got: %v", err)
+	}
+
+	noNode := imessageLike(imessageTestVersion)
+	noNode.Node = nil
+
+	denoRuntime := imessageLike(imessageTestVersion)
+	denoRuntime.Runtime = &extension.Runtime{Mode: extension.RuntimeDeno}
+
+	nodeHTTP := imessageLike(imessageTestVersion)
+	nodeHTTP.Node.HTTP = true
+
+	linuxNode := imessageLike(imessageTestVersion)
+	linuxNode.Node.Command = extension.Command{ByPlatform: map[string]string{"linux-amd64": "bin/imessage"}}
+
+	extraConfig := imessageLike(imessageTestVersion)
+	extraConfig.Configuration = json.RawMessage(`{"type":"object","properties":{"machines":{"type":"array","items":{"type":"string"}},"triage_rules":{"type":"string"}}}`)
+
+	extraConnector := imessageLike(imessageTestVersion)
+	bothConns, err := json.Marshal([]extension.ConnectorItem{
+		{ID: imessagewire.ID, Name: "信息", Capabilities: []string{"status", "inbox"}},
+		{ID: "extra", Name: "Extra", Capabilities: []string{"status", "inbox"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	extraConnector.Contributes["connectors"] = bothConns
+
+	otherIDManifest := imessageLike(imessageTestVersion)
+	otherIDManifest.ID = "other-inbox"
+	otherIDRecord := goodRecord
+	otherIDRecord.ID = "other-inbox"
+	otherIDRecord.Origin = extension.MarketOrigin(imessageTestMarket, "other-inbox")
+
+	wrongKey := newMarketKey(t)
+
+	for _, tc := range []struct {
+		name string
+		rec  extension.Record
+		m    *extension.Manifest
+	}{
+		{"dir origin", extension.Record{ID: imessagewire.ID, Source: extension.SourceInstalled, Origin: "dir:/tmp/imessage"}, goodManifest},
+		{"upload origin", extension.Record{ID: imessagewire.ID, Source: extension.SourceInstalled, Origin: "upload:imessage.tar.gz"}, goodManifest},
+		{"https origin", extension.Record{ID: imessagewire.ID, Source: extension.SourceInstalled, Origin: "https://example.com/imessage.tar.gz"}, goodManifest},
+		{"remote plugin", extension.Record{ID: imessagewire.ID, Source: extension.SourceInstalled, Origin: goodRecord.Origin, MarketKey: goodRecord.MarketKey, Remote: &extension.Remote{RPCSocket: "/tmp/imessage.sock"}}, goodManifest},
+		{"dev source", extension.Record{ID: imessagewire.ID, Source: extension.SourceDev, Origin: "dev:/tmp/imessage"}, goodManifest},
+		{"private market", extension.Record{ID: imessagewire.ID, Source: extension.SourceInstalled, Origin: extension.MarketOrigin("private", imessagewire.ID), MarketKey: goodRecord.MarketKey}, goodManifest},
+		{"unknown market", extension.Record{ID: imessagewire.ID, Source: extension.SourceInstalled, Origin: extension.MarketOrigin("missing", imessagewire.ID), MarketKey: goodRecord.MarketKey}, goodManifest},
+		{"empty market key", extension.Record{ID: imessagewire.ID, Source: extension.SourceInstalled, Origin: goodRecord.Origin, MarketKey: ""}, goodManifest},
+		{"wrong market key", extension.Record{ID: imessagewire.ID, Source: extension.SourceInstalled, Origin: goodRecord.Origin, MarketKey: wrongKey.text}, goodManifest},
+		{"official wrong shape: no node", goodRecord, noNode},
+		{"official wrong shape: deno runtime", goodRecord, denoRuntime},
+		{"official wrong shape: node http", goodRecord, nodeHTTP},
+		{"official wrong shape: linux node", goodRecord, linuxNode},
+		{"official wrong shape: extra config", goodRecord, extraConfig},
+		{"official extra inbox connector", goodRecord, extraConnector},
+		{"other extension id", otherIDRecord, otherIDManifest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !h.needsTriageModel(tc.rec, tc.m) {
+				t.Fatalf("%s: needsTriageModel = false, want true", tc.name)
+			}
+			err := h.canEnableExtension(t.Context(), tc.rec, tc.m)
+			if !errors.Is(err, errNeedsTriageModel) {
+				t.Fatalf("%s: canEnableExtension = %v, want errNeedsTriageModel", tc.name, err)
+			}
+		})
+	}
+}
+
+// End-to-end HTTP checks on builds without built-in imessage: local dir, private market, and wrong-shape
+// official-market imessage packages (declaring triage_rules to pass preview) still return 409 needs_triage_model
+// on install and re-enable when triageUsable=false, and still appear in plugins.need_triage when enabled.
+func TestIMessageUntrustedAndWrongShapeStillNeedTriageHTTP(t *testing.T) {
+	withoutIMessageModule(t)
+
+	verifyGatedLifecycle := func(t *testing.T, h *Manager, auth string, preview func() map[string]any) {
+		t.Helper()
+		mux := h.routes()
+		withTriageModel(t, h, false)
+		pv := preview()
+		spec := fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, pv["preview_id"], pv["permissions_digest"])
+		code, out := call(t, mux, "POST", "/api/v1/extensions/-/install", auth, spec)
+		if code != 409 || out["code"] != "needs_triage_model" {
+			t.Fatalf("install without triage model = %d %+v, want 409 needs_triage_model", code, out)
+		}
+		if h.extensions.reg.Get(imessageExtensionID) != nil {
+			t.Fatal("refused package must not be installed")
+		}
+
+		withTriageModel(t, h, true)
+		code, out = call(t, mux, "POST", "/api/v1/extensions/-/install", auth, spec)
+		if code != 200 {
+			t.Fatalf("install with triage model = %d %+v, want 200", code, out)
+		}
+		if opID, _ := out["operation_id"].(string); opID != "" {
+			waitOp(t, h, opID, opSucceeded, opFailed)
+		}
+		if got := pluginsNeedTriageNames(t, h); len(got) != 1 {
+			t.Fatalf("enabled untrusted/wrong-shape imessage must block clearing inbox.triage, got %v", got)
+		}
+
+		if code, out := call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", auth, `{"enabled": false}`); code != 200 {
+			t.Fatalf("disable = %d %+v", code, out)
+		}
+		if got := pluginsNeedTriageNames(t, h); len(got) != 0 {
+			t.Fatalf("disabled package must not block clearing inbox.triage, got %v", got)
+		}
+		withTriageModel(t, h, false)
+		code, out = call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", auth, `{"enabled": true}`)
+		if code != 409 || out["code"] != "needs_triage_model" {
+			t.Fatalf("re-enable without triage model = %d %+v, want 409 needs_triage_model", code, out)
+		}
+		if p := h.extensions.reg.Get(imessageExtensionID); p == nil || p.Record.Enabled {
+			t.Fatalf("refused re-enable left extension enabled: %+v", p)
+		}
+	}
+
+	t.Run("local dir", func(t *testing.T) {
+		h, _, _ := marketHub(t)
+		dir := imessagePackageDirWithTriage(t, "2.0.0")
+		verifyGatedLifecycle(t, h, h.cfg.Token, func() map[string]any {
+			code, pv := call(t, h.routes(), "POST", "/api/v1/extensions/-/preview", h.cfg.Token, `{"source":"dir:`+dir+`"}`)
+			if code != 200 {
+				t.Fatalf("dir preview = %d %+v", code, pv)
+			}
+			return pv
+		})
+	})
+
+	t.Run("private market", func(t *testing.T) {
+		h, phone, _ := marketHub(t)
+		dir := imessagePackageDirWithTriage(t, "2.0.0")
+		pkg := tarDir(t, dir)
+		var srv *httptest.Server
+		srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/plugins/index.json":
+				ix, _ := json.Marshal(map[string]any{"market_version": 1, "name": "Private",
+					"extensions": []any{marketEntry(t, dir, srv.URL+"/plugins/imessage.tar.gz", pkg)}})
+				_, _ = w.Write(ix)
+			case "/plugins/imessage.tar.gz":
+				_, _ = w.Write(pkg)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		h.extensions.markets.client = srv.Client()
+
+		code, mk := call(t, h.routes(), "POST", "/api/v1/extensions/-/markets", phone,
+			fmt.Sprintf(`{"spec":%q}`, srv.URL+"/plugins/index.json"))
+		if code != 200 {
+			t.Fatalf("add private market = %d %+v", code, mk)
+		}
+		mid := fmt.Sprint(mk["id"])
+		verifyGatedLifecycle(t, h, phone, func() map[string]any {
+			code, pv := call(t, h.routes(), "POST", "/api/v1/extensions/-/catalog/preview", phone,
+				fmt.Sprintf(`{"market":%q,"extension":"imessage"}`, mid))
+			if code != 200 {
+				t.Fatalf("private market preview = %d %+v", code, pv)
+			}
+			return pv
+		})
+	})
+
+	t.Run("official market wrong shape", func(t *testing.T) {
+		h, phone, _ := marketHub(t)
+		// Official signed package with triage_rules in configuration: fails builtinHandoffShape so it is treated
+		// as an ordinary inbox extension that needs inbox.triage.
+		mid := stageOfficialIMessageMarket(t, h, phone, imessagePackageDirWithTriage(t, "2.0.0"))
+		verifyGatedLifecycle(t, h, phone, func() map[string]any {
+			code, pv := call(t, h.routes(), "POST", "/api/v1/extensions/-/catalog/preview", phone,
+				fmt.Sprintf(`{"market":%q,"extension":"imessage"}`, mid))
+			if code != 200 {
+				t.Fatalf("wrong-shape official preview = %d %+v", code, pv)
+			}
+			return pv
+		})
 	})
 }
