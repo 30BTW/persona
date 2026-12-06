@@ -893,16 +893,19 @@ struct MessageCard: View {
         .accessibilityIdentifier("messageCard.edit")
     }
 
-    /// Later and Don't handle, as the hub declares them (`CardActions.replyDraft`), in the card's ⋯.
+    /// Later and Don't handle, as the hub declares them (`CardActions.replyDraft`), in the card's ⋯ under **Put It
+    /// Aside**, as a task decision's are (#24536).
     @ViewBuilder private func more(_ card: FeedItem, _ aside: CardActions.ReplyDraft) -> some View {
         if aside.later != nil || aside.dismiss != nil {
             CardMoreMenu(id: "messageCard.more") {
-                if aside.later != nil {
-                    Button { withAnimation(Theme.Motion.state) { store.later(card.id) } } label: { Text("Later [Task Views 9d2ca2]") }
-                }
-                if let dismiss = aside.dismiss {
-                    Button { Task { await store.dismissMessage(card) } } label: { Text("Do not handle [Task Draft]") }
-                        .disabled(dismiss.disabled)
+                Section(String(localized: "Put It Aside")) {
+                    if aside.later != nil {
+                        Button { withAnimation(Theme.Motion.state) { store.later(card.id) } } label: { Text("Later [Task Views 9d2ca2]") }
+                    }
+                    if let dismiss = aside.dismiss {
+                        Button { Task { await store.dismissMessage(card) } } label: { Text("Do not handle [Task Draft]") }
+                            .disabled(dismiss.disabled)
+                    }
                 }
             }
         }
@@ -1084,7 +1087,7 @@ struct TaskMentionList: View {
 }
 
 /// A card's ⋯ beside its buttons (#24224): what it offers besides its answer (a reply draft's and a write-back's Later
-/// and Don't handle), at the draft buttons' own height.
+/// and Don't handle, under **Put It Aside**, #24536), at the draft buttons' own height.
 struct CardMoreMenu<Items: View>: View {
     var id: String
     @ViewBuilder var items: Items

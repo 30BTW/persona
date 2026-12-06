@@ -10,7 +10,7 @@ import PersonaWire
 /// Where each one is drawn is the app's (the decided table in `spec/fixtures/card-actions/README.md`): a question's
 /// Skip in its ⋯ and its hand back in its header, the other cards' hand back under their body; a task decision's Later
 /// and Don't handle only in the Needs You tray, under **Put it aside** in its ⋯, and Ask in main chat under **Answer
-/// another way**; a reply draft's and a write-back's in their ⋯.
+/// another way**; a reply draft's and a write-back's in their ⋯, under **Put it aside** too (#24536).
 nonisolated enum CardActions {
     /// One action as drawn: `disabled` drawn but not usable, for a reason the hub knows (a decision with no review round
     /// to dismiss). The app's own reasons (a request under way) apply on top.

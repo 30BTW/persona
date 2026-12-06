@@ -2,11 +2,11 @@ import XCTest
 
 /// Review shots of the cards whose secondary actions moved (#24224): a task decision and a reply draft in the Needs You
 /// tray, the write-back card, and an Agent's cards (a question, the tool-loop check, a card its supervisor holds, a
-/// permission), each closed and with its ⋯ open where it has one. The same file runs against the build before the
+/// permission, a command waiting for input), each closed and with its ⋯ open where it has one. The same file runs against the build before the
 /// change, so it finds every control by an identifier both builds have and shoots what is there.
 ///
 ///   MOCK_AGENTS=1 MOCK_TASKS=1 MOCK_TASK_DECISION=1 MOCK_DECISIONS=1 MOCK_TODO_ASKS=1 MOCK_HANDOFF_CARD=1
-///   MOCK_QUESTION_CANCEL=1 MOCK_CARD_ACTIONS=1 PORT=… python3 scripts/mock/mock_hub.py
+///   MOCK_QUESTION_CANCEL=1 MOCK_COMMAND_INPUT=1 MOCK_CARD_ACTIONS=1 PORT=… python3 scripts/mock/mock_hub.py
 ///   TEST_RUNNER_PERSONA_CARD_SHOTS_HUB=http://127.0.0.1:… TEST_RUNNER_PERSONA_SHOTS=<dir>
 ///   TEST_RUNNER_PERSONA_SHOTS_APPEARANCE=light|dark xcodebuild test-without-building … -only-testing:PersonaUITests/CardActionsShots
 ///
@@ -115,6 +115,25 @@ final class CardActionsShots: XCTestCase {
         menuShot(app.buttons["handoffCard.more"].firstMatch, "writeback-menu")
     }
 
+    /// A command waiting for typed input (MOCK_COMMAND_INPUT): handed back from the ⋯ before, under the body after.
+    @MainActor func testCommandInput() {
+        launch(["-app.tab", "chats", "-dev.openChat", "macbook/c0de0000-0000-4000-8000-000000014527", "-tab", "dev",
+                "-openAgentsFresh", "YES"])
+        let prompt = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "authorization code")).firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 30), app.debugDescription)
+        settle(2)
+        shot("command-input")
+        let cards = app.scrollViews["pending-cards"].firstMatch
+        for n in 1...2 where cards.exists {
+            let from = cards.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -120)))
+            settle()
+            shot("command-input-\(n)")
+        }
+        let menus = app.buttons.matching(identifier: "interaction-menu").allElementsBoundByIndex
+        if let menu = menus.first(where: { $0.isHittable }) { menuShot(menu, "command-input-menu") }
+    }
+
     /// The network tests' Agent: its question (hand back, Skip), the tool-loop check, the card its supervisor holds and a
     /// build approval, as its chat stacks them.
     @MainActor func testAgentCards() {
@@ -124,10 +143,11 @@ final class CardActionsShots: XCTestCase {
         settle(2)
         shot("agent-question")
         let cards = app.scrollViews["pending-cards"].firstMatch
-        for n in 1...4 where cards.exists {
+        for n in 1...6 where cards.exists {
             // Dragged from the stack's upper part, a little at a time: a swipe over a card's own form scrolls that form.
-            let from = cards.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -150)))
+            // The same steps on both builds, so each shot has its counterpart.
+            let from = cards.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -90)))
             settle()
             shot("agent-cards-\(n)")
         }

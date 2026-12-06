@@ -139,9 +139,12 @@ struct HandoffCardView: View {
             .draftDecisionButton()
             .accessibilityIdentifier("handoffCard.edit")
         }
-        // Later in the ⋯ (#24224, as the web's): every write-back the hub offers can be put aside (`offers.actions`).
+        // Later in the ⋯ under Put It Aside (#24224, #24536, as the web's): every write-back the hub offers can be put
+        // aside (`offers.actions`).
         CardMoreMenu(id: "handoffCard.more") {
-            Button { withAnimation(Theme.Motion.state) { tasks.later(item.id) } } label: { Text("Later [Task Views 9d2ca2]") }
+            Section(String(localized: "Put It Aside")) {
+                Button { withAnimation(Theme.Motion.state) { tasks.later(item.id) } } label: { Text("Later [Task Views 9d2ca2]") }
+            }
         }
     }
 
