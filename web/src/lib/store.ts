@@ -1126,6 +1126,11 @@ export function checkSocket() {
 setInterval(() => checkSocket(), 5_000);
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    // A card may have ended while this tab was hidden (another device answered it, a review superseded it). The
+    // websocket push can be missed while frozen; a cheap list reconciliation on return retires it before the owner
+    // presses a button that can no longer work.
+    void refreshTodos({ coalesce: true });
     if (!pageInFront()) return;
     if (pushedHidden) todosPushed();
     if (!stopped && (!ws || Date.now() - lastMessage > 40_000)) connect();

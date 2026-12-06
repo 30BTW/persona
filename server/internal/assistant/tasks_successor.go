@@ -163,6 +163,26 @@ func (s *Service) claimTaskStartLocked(id string) (cur *taskStart, ok bool) {
 	return st, true
 }
 
+// claimRouteTaskStart is claimTaskStart for a message routed to a task. Besides a successor/Retry start it returns an
+// in-flight plan takeover (tasks.taking), whose start is held separately until its Agent links: a decision answer
+// arriving in that gap waits for the replacement instead of being recorded as undeliverable. claimed says this caller
+// owns a new start and must end it.
+func (s *Service) claimRouteTaskStart(id string) (cur *taskStart, claimed bool) {
+	s.tasks.mu.Lock()
+	defer s.tasks.mu.Unlock()
+	if cur := s.tasks.retrying[id]; cur != nil {
+		return cur, false
+	}
+	if s.tasks.reusing[id] {
+		if cur := s.tasks.taking[id]; cur != nil {
+			return cur, false
+		}
+	}
+	st := &taskStart{done: make(chan struct{})}
+	s.tasks.retrying[id] = st
+	return st, true
+}
+
 // endTaskStart ends task id's start st; agent is the new agent it started, if any. Ending it again does nothing.
 func (s *Service) endTaskStart(id string, st *taskStart, agent proto.Session) {
 	s.tasks.mu.Lock()

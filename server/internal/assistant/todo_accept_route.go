@@ -99,6 +99,13 @@ func (s *Service) todoAcceptRoute() {
 			writeTypedNothing(w, http.StatusUnprocessableEntity, "todo_accept_delivery_changed", i18n.Err("assistant-reports.accept_delivery_changed"))
 			return
 		}
+		if errors.Is(err, errAskStale) {
+			// The round the card names is over or no longer the current one. Answer like the asks route: 409
+			// ask_stale with the row as it is now, so the client reconciles the card instead of offering a retry
+			// that can never succeed.
+			s.writeAskStale(w, r, r.PathValue("id"), err)
+			return
+		}
 		if errors.Is(err, db.ErrTodoStateConflict) {
 			s.logf("task %s: acceptance round guard: %v", r.PathValue("id"), err)
 			writeTypedNothing(w, http.StatusUnprocessableEntity, "todo_accept_round_changed", i18n.Err("assistant-reports.accept_round_changed"))
@@ -139,6 +146,12 @@ func (s *Service) todoAcceptRoute() {
 			return
 		}
 		if !result.taken {
+			if a, ok := s.askCopy(r.PathValue("id")); ok && decideAsk(&a) {
+				// A decision ended between askRound and the claim (another device, a supervisor review, withdrawal).
+				// Name the same stale conflict as the asks route and carry the current row.
+				s.writeAskStale(w, r, r.PathValue("id"), errAskStale)
+				return
+			}
 			apierr.Write(w, http.StatusConflict, i18n.Err("assistant-feishu_cards.already_handled"))
 			return
 		}

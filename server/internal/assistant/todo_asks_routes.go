@@ -356,12 +356,7 @@ func (s *Service) writeAnswerError(w http.ResponseWriter, r *http.Request, id st
 	}
 	switch {
 	case errors.Is(err, errAskStale):
-		body := apierr.LocalizedBody(http.StatusConflict, "ask_stale", err, i18n.OfWriter(w))
-		if row, ok := s.answeredRow(r.Context(), id); ok {
-			body["todo"] = row
-		}
-		body["delivered"] = "none"
-		apierr.WriteBody(w, http.StatusConflict, body)
+		s.writeAskStale(w, r, id, err)
 	case errors.Is(err, errCloseNotConfirmed):
 		writeTypedNothing(w, http.StatusUnprocessableEntity, "todo_close_not_confirmed", err)
 	case errors.Is(err, errFindingDropOwnerRequired):
@@ -384,6 +379,17 @@ func (s *Service) writeAnswerError(w http.ResponseWriter, r *http.Request, id st
 			i18n.Args{"error": clip(oneLine(i18n.Localize(err, s.models().RequestCtxLang(r.Context()))), 120)}))
 	}
 	return true
+}
+
+// writeAskStale answers a round that no longer waits with 409 ask_stale and the to-do as it reads now, so every client
+// can replace the old card in place instead of treating the answer as a retryable delivery failure.
+func (s *Service) writeAskStale(w http.ResponseWriter, r *http.Request, id string, err error) {
+	body := apierr.LocalizedBody(http.StatusConflict, "ask_stale", err, i18n.OfWriter(w))
+	if row, ok := s.answeredRow(r.Context(), id); ok {
+		body["todo"] = row
+	}
+	body["delivered"] = "none"
+	apierr.WriteBody(w, http.StatusConflict, body)
 }
 
 // answeredRow is to-do id's row with its view as GET /api/v1/todos/{id} answers it, for an answer to carry; false

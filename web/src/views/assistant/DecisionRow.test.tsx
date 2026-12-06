@@ -64,6 +64,7 @@ let listStatus: number;
 let assistantStatus: number;
 let assistantMain: string;
 let refusal: Record<string, unknown> | undefined; // a POST's error body other than the offline one
+let listedTodo: Todo | undefined; // the row GET /todos returns when it differs from the mounted one
 
 async function mount() {
   todo = { id: "decision-task", title: "Demo release", origin: conversation, plan_id: plan.id, created_at: at, updated_at: at,
@@ -87,7 +88,7 @@ async function mount() {
     if (path.includes("/todos") && listStatus !== 200) return new Response("{}", { status: listStatus });
     if (path.endsWith("/assistant") && assistantStatus !== 200) return new Response("{}", { status: assistantStatus });
     const body = path.includes("/feed") ? { items: feed, plans: { [plan.id]: plan }, task_cards: [{ id: `plan:${plan.id}:0`, plan_id: plan.id, index: 0, todo_id: todo.id, at, updated_at: at, state: "accepted" }] }
-      : path.includes("/todos") ? { todos: [todo] }
+      : path.includes("/todos") ? { todos: [listedTodo ?? todo] }
       : path.endsWith("/assistant") ? { machine_id: "new-chat-node", main_machine_id: "main-node", main: assistantMain, conversations: [] }
       : path.includes("/sessions") ? { sessions: [{ machine_id: "demo", session_id: "worker", title: "Demo agent", state: needsInput ? "needs_you" : "idle", status: "idle", updated_at: at, ...(turnError ? { turn_error: "Synthetic transient error", turn_error_kind: "transient" } : {}) }] } : {};
     return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
@@ -127,6 +128,7 @@ beforeEach(() => {
   assistantStatus = 200;
   assistantMain = "main-chat";
   refusal = undefined;
+  listedTodo = undefined;
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -455,6 +457,54 @@ describe("a decision in the Needs you tray", () => {
     await flush();
     expect(row().querySelector("[data-decision-done]")!.textContent).toBe(t("assistant-brief.recorded_not_delivered"));
     expect(optionButtons()).toEqual([]);
+  });
+
+  it("reconciles the current row carried by ask_stale instead of showing a retryable failure", async () => {
+    const toast = vi.spyOn(atoms, "toast");
+    await mount();
+    status = 409;
+    const current: Todo = { ...todo, ask: undefined, supervision: { ...todo.supervision!, state: "rework" } };
+    listedTodo = current;
+    refusal = {
+      code: "ask_stale", delivered: "none", error: "Already answered",
+      todo: current,
+    };
+    act(() => optionButtons()[0].click());
+    await act(async () => { await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); });
+    await vi.waitFor(() => {
+      expect(getState().todos.find((value) => value.id === todo.id)?.ask).toBeUndefined();
+      expect(getState().todos.find((value) => value.id === todo.id)?.supervision?.state).toBe("rework");
+    });
+    expect(posts).toHaveLength(1);
+    expect(toast).not.toHaveBeenCalled();
+    toast.mockRestore();
+  });
+
+  it("retires an expired card on a list refresh before the owner presses it", async () => {
+    await mount();
+    expect(row()).not.toBeNull();
+    listedTodo = { ...todo, ask: undefined, decision_review: undefined,
+      supervision: { ...todo.supervision!, state: "rework" } };
+    await act(async () => { await refreshTodos(); });
+    expect(posts).toEqual([]); // no answer request was needed
+    expect(getState().todos.find((value) => value.id === todo.id)?.ask).toBeUndefined();
+  });
+
+  it("reconciles the to-do list when the tab becomes visible again", async () => {
+    await mount();
+    const todoReads = () => vi.mocked(fetch).mock.calls.filter(([url, init]) =>
+      String(url).includes("/todos") && (init?.method ?? "GET") === "GET").length;
+    const before = todoReads();
+    act(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(todoReads()).toBe(before);
+    act(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await vi.waitFor(() => expect(todoReads()).toBeGreaterThan(before));
   });
 
   it("posts a fixed response from the menu", async () => {

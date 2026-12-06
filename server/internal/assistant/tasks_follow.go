@@ -1545,23 +1545,28 @@ func (s *Service) routeToTaskAs(ctx context.Context, conversation, todoID, text,
 		}
 	}
 	if len(live) == 0 { // every agent has stopped (read-only, #4754): the user's message starts a new one (tasks_successor.go)
-		if last.SessionID == "" {
-			return FeedItem{}, agentUnavailable("assistant-tasks.route_no_agent")
-		}
 		if guard != nil {
 			cur, ok := s.todoNow(todoID)
 			if !ok || !guard(cur) {
 				return FeedItem{}, db.ErrTodoCompleted
 			}
 		}
-		if relay != "" {
-			return FeedItem{}, agentUnavailable("assistant-tasks.route_agents_stopped")
-		}
 		// One new agent per task at a time: a second message while it starts (the owner's next line, or the same one
 		// sent again after the app stopped waiting) goes to the agent that start brings up, not to a second one.
-		st, ok := s.claimTaskStart(todoID)
-		if !ok {
-			return s.routeAfterStart(ctx, conversation, todoID, text, guard, st)
+		// This also waits for a plan takeover whose predecessor links were already released.
+		st, claimed := s.claimRouteTaskStart(todoID)
+		if !claimed {
+			return s.routeAfterStart(ctx, conversation, todoID, text, relay, answer, guard, st)
+		}
+		if last.SessionID == "" {
+			s.endTaskStart(todoID, st, proto.Session{})
+			return FeedItem{}, agentUnavailable("assistant-tasks.route_no_agent")
+		}
+		if relay != "" {
+			// A decision answer never starts a successor on its own. Without a handoff already starting, it is
+			// recorded for the supervisor instead.
+			s.endTaskStart(todoID, st, proto.Session{})
+			return FeedItem{}, agentUnavailable("assistant-tasks.route_agents_stopped")
 		}
 		// A start that ended between the look at the agents and the claim linked its agent: the text is that one's.
 		if c, ok := s.newlyLinkedAgent(t, todoID); ok {
@@ -1597,12 +1602,17 @@ func (s *Service) routeToTaskAs(ctx context.Context, conversation, todoID, text,
 // routeAfterStart waits for task todoID's agent start st, then sends text to the new agent it started. Only a start
 // known to have started none lets the message route again, which may start one. The wait goes
 // on when the app stops waiting, as the start does, so the text is not lost; it is bounded by taskStartWait.
-func (s *Service) routeAfterStart(ctx context.Context, conversation, todoID, text string, guard func(Todo) bool, st *taskStart) (FeedItem, error) {
+// relay/answer identify an owner's decision relayed by the hub: such an answer never starts another Agent, but it
+// does wait for a handoff that is already bringing the replacement up.
+func (s *Service) routeAfterStart(ctx context.Context, conversation, todoID, text, relay, answer string, guard func(Todo) bool, st *taskStart) (FeedItem, error) {
 	timer := time.NewTimer(taskStartWait())
 	defer timer.Stop()
 	select {
 	case <-st.done:
 	case <-timer.C:
+		if relay != "" {
+			return FeedItem{}, agentUnavailable("assistant-tasks.route_starting")
+		}
 		return FeedItem{}, i18n.Err("assistant-tasks.route_starting")
 	}
 	if st.uncertain {
@@ -1612,10 +1622,13 @@ func (s *Service) routeAfterStart(ctx context.Context, conversation, todoID, tex
 	c := st.agent
 	s.tasks.mu.Unlock()
 	if c.SessionID == "" {
-		return s.routeToTaskAs(context.WithoutCancel(ctx), conversation, todoID, text, "", "", guard)
+		// The plan-start callback releases the claim after linking, without carrying the session. Re-read the
+		// task: its replacement Agent is linked now. A failed start finds no live Agent and refuses (relay) or
+		// starts a successor (ordinary words), as a direct route would.
+		return s.routeToTaskAs(context.WithoutCancel(ctx), conversation, todoID, text, relay, answer, guard)
 	}
 	s.logf("task %s: a message waited for its new agent %s/%s", todoID, c.MachineID, short(c.SessionID))
-	return s.sendToTaskAgent(context.WithoutCancel(ctx), conversation, todoID, c, text, "", "", guard)
+	return s.sendToTaskAgent(context.WithoutCancel(ctx), conversation, todoID, c, text, relay, answer, guard)
 }
 
 // newlyLinkedAgent is an agent linked to task todoID since t was read, still active: one a start that ended meanwhile

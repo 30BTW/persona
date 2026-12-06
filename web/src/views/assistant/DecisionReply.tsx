@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { ApiError, credentialOwner, enc, errorText, isTransient } from "../../lib/api";
+import { reconcileTodoAnswerRow } from "../../lib/accept-brief";
 import { sendRouted } from "../../lib/feed";
 import { useComposition } from "../../lib/ime";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
@@ -247,9 +248,11 @@ export function DecisionReply({
       }
     } catch (e) {
       if (!isCurrent()) return;
-      if (e instanceof ApiError && e.code === "ask_stale") {
+      if (e instanceof ApiError && (e.code === "ask_stale" || e.status === 409 && (!e.code || e.code === "conflict"))) {
         settled = true;
         if (ownedLock.current?.seq === runSeq) ownedLock.current.settled = true;
+        const row = e.body?.todo as Todo | undefined;
+        if (row) reconcileTodoAnswerRow(row, todo.id, todo.manager);
         setReceipt(t("assistant-brief.handled"));
         onAnsweredRef.current?.();
         void refreshTodos();
