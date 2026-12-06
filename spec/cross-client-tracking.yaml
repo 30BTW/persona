@@ -1,5 +1,38 @@
 schema_version: 1
 items:
+  - id: assistant-view-v15
+    title: UI v15 visual answers contract
+    priority: P2
+    kind: feature
+    client_changes:
+      - Read the shared contract for conditional visibility, graph annotations and steps, and sortable tables with semantic cell styles.
+      - Advertise UI v15 when the renderer supports those fields.
+    impact: People can explore visual answers with local tabs, filters, and graph steps while keeping the main answer readable in chat.
+    rollout: Optional View fields with server fitting for older extension clients. Ordinary question text remains available when a client cannot display decision evidence.
+    clients:
+      server:
+        status: shipped
+        note: Validates the v15 contract, fits extension views to the negotiated version, and accepts static graphs as decision evidence.
+      web:
+        status: gap
+        note: Generated TypeScript contract is available. Rendering and version advertisement are pending.
+      ios:
+        status: gap
+        note: Generated Swift contract is available. Rendering and version advertisement are pending.
+      android:
+        status: gap
+        note: Generated Kotlin contract is available. Rendering and version advertisement are pending.
+      harmony:
+        status: gap
+        note: Renderer support and version advertisement are pending.
+    exit_bar: Each renderer supports the optional fields and verifies the fallback with older hubs before advertising UI v15.
+    evidence:
+      issues: [24593]
+      paths:
+        - schema/extension/view.schema.json
+        - sdk/go/wire/contextview.go
+        - server/internal/extension/ui_v15.go
+        - docs/assistant/assistant-views.md
   - id: labeled-task-deliverables
     title: Multiple labeled links on task conclusion and decision cards
     priority: P1

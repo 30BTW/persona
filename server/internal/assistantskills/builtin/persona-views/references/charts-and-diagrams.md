@@ -2,11 +2,14 @@
 
 | Intent | Component |
 | --- | --- |
-| Feature one figure | `metric` with `label` and `value`, plus optional `detail` for units or context. |
-| Compare a few figures | `stat_grid` with 1–6 `stats`, each with `label` and `value` returning strings. Optional fields include `detail`, `tone`, and `spark`. |
-| Read exact comparisons | `table` with 1–8 `columns` (each has a `title`) and up to 100 `rows`. Use one string cell per column. |
+| Lead with context | `header` with a `title`, up to four `badges`, and up to eight short `facts` with `label` and `value`. |
+| Feature one figure or a few related figures | `metric` or `stat_grid` with 1–6 `stats`. Each metric or stat uses a string `label` and `value`, with optional `detail` for units or context and a `spark` for a short trend. |
+| Compare static values | Markdown table in the reply. Use a native table when sorting or highlighting supports exploration and the card also provides a summary, chart, or controls. |
 | Show progress toward a goal | `progress` with `label` and `ratio` from 0 to 1. Use `ratio` for the fraction and optional `detail` for the count. The component has no `value` field. |
 | Explain or show a state | `markdown` with `text` for short explanations, `empty` with `title` when there are no results, or `loading` with an optional `title` while results are pending. |
+
+A `spark` is a trend without axes. Give it 2–60 numeric `values` in reading order and optional `tone` or `color`.
+Use a full `chart` when labels or units matter. State the takeaway in prose and provide exact figures there if needed.
 
 ## Chart
 
@@ -67,5 +70,88 @@ Use a `diagram` for algorithm flows, pipelines, architecture, and spatial compar
       }
     ]
   }]
+}
+```
+
+## Graph and steps
+
+Use `graph` for relationships and topology. Give nodes unique IDs, make `edges` point from parent to child, and keep
+the graph acyclic. Use `layout: "layered"` when a node has several parents. Use a `diagram` when positions carry
+meaning, or Mermaid in the reply for a simple static flow.
+
+In UI v15, a graph edge can have a `label` up to 40 characters and a semantic `tone`. Use up to 20 `steps` to
+walk through the same graph. Each step has a `title` (1–120 characters), optional `detail` (up to 500 characters),
+up to 60 distinct node IDs, and up to 120 distinct directed `{from, to}` edges. Each listed node and edge must
+already exist in the graph. Keep the whole story understandable when clients show only the base graph.
+
+```persona-view
+{
+  "title": "How orders reach packing",
+  "fallback": "Intake sends 30 orders to validation. Validation clears 27 for packing and sends three to review.",
+  "sections": [{"items": [{
+    "type": "graph",
+    "nodes": [
+      {"id": "intake", "title": "Intake"}, {"id": "validate", "title": "Validation"},
+      {"id": "pack", "title": "Packing"}, {"id": "review", "title": "Review"}
+    ],
+    "edges": [
+      {"from": "intake", "to": "validate", "label": "30 received"},
+      {"from": "validate", "to": "pack", "label": "27 cleared", "tone": "positive"},
+      {"from": "validate", "to": "review", "label": "3 need review", "tone": "caution"}
+    ],
+    "steps": [
+      {"title": "Receive", "detail": "All orders enter validation.", "nodes": ["intake", "validate"],
+       "edges": [{"from": "intake", "to": "validate"}]},
+      {"title": "Route", "detail": "Cleared orders proceed to packing.", "nodes": ["validate", "pack", "review"],
+       "edges": [{"from": "validate", "to": "pack"}, {"from": "validate", "to": "review"}]}
+    ]
+  }]}]
+}
+```
+
+## Small multiples
+
+Use a `grid` for tiles viewed together and a `carousel` for a horizontal sequence. Compare the same measure, unit,
+and time range in each tile. Use a `badge` for a short state label, `active` when a tile is actually on, and `spark`
+for a trend. Use `grid.max_columns` to keep the tiles legible. For a carousel, use `width` of `narrow`, `regular`, or `wide`.
+
+```persona-view
+{
+  "title": "Water use by zone",
+  "fallback": "The active Herb bed used 8 L today. The Flower bed finished at 5 L.",
+  "sections": [{"items": [
+    {"type": "header", "title": "Garden water use", "badges": [{"text": "Updated today"}],
+     "facts": [{"label": "Window", "value": "Three days"}]},
+    {"type": "grid", "max_columns": 2, "tiles": [
+      {"title": "Herb bed", "value": "8 L", "active": true,
+       "badge": {"text": "Watering", "tone": "positive"}, "spark": {"values": [4, 6, 8]}},
+      {"title": "Flower bed", "value": "5 L", "badge": {"text": "Finished"}, "spark": {"values": [4, 5, 5]}}
+    ]}
+  ]}]
+}
+```
+
+## Sortable table and cell styles
+
+Use 1–8 `columns` (each has a `title`) and up to 100 `rows`. Keep `rows` as arrays of strings with one cell per
+column. In UI v15, set `sortable: true` for sortable columns. In optional `cell_styles` (up to 200 entries), use
+unique, zero-based `{row, col}` positions within the original data. Set a `tone`, a `badge`, or both, with either
+`tone` or `color` inside a badge. The meaning should still be clear in the original string cells.
+
+```persona-view
+{
+  "title": "Order delays",
+  "fallback": "Two of three routes are on time. Hillside is delayed by 12 minutes.",
+  "sections": [{"items": [
+    {"type": "header", "title": "Order delays", "facts": [{"label": "Window", "value": "This morning"}]},
+    {"type": "stat_grid", "stats": [{"label": "On time", "value": "2 of 3", "spark": {"values": [3, 3, 2]}}]},
+    {"type": "chart", "kind": "bar", "unit": "min", "series": [{"name": "Delay", "points": [
+      {"label": "Hillside", "value": 12}, {"label": "Lakeside", "value": 0}, {"label": "Market", "value": 0}
+    ]}]},
+    {"type": "table", "sortable": true, "columns": [{"title": "Route"}, {"title": "Delay (min)"}],
+     "rows": [["Hillside", "12"], ["Lakeside", "0"], ["Market", "0"]],
+     "cell_styles": [{"row": 0, "col": 0, "badge": {"text": "Delayed", "tone": "caution"}},
+                     {"row": 0, "col": 1, "tone": "caution"}]}
+  ]}]
 }
 ```

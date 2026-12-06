@@ -1,0 +1,1 @@
+- In `text_only`, use plain text without cards, `view_show`, `view_update`, or `context_view`. Use `ask_user` for required choices, approvals, or confirmations, and keep tool approval in its own flow.

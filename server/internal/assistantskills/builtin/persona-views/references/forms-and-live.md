@@ -3,8 +3,10 @@
 ## Required decisions
 
 Use `ask_user` when progress needs a choice or input, or when the user needs to approve or confirm a consequential
-step. Attach a read-only `context_view` (UI v14, up to 32 KiB, with a plain-text `fallback`) when a table, chart,
-or diagram helps. Keep the options in `ask_user` and tool approvals in the native approval flow.
+step. Attach an optional read-only `context_view` (up to 32 KiB with a plain-text `fallback`) when a table, chart,
+diagram, or static graph helps explain the decision. UI v15 graph labels, tones, and steps and static table styles
+can annotate the evidence. Keep `context_view` free of actions, `model`, and `$expr`, including expressions in
+`visible`. Keep choices in `ask_user` and tool approvals in the native approval flow.
 
 ## Optional forms and navigation
 
@@ -68,6 +70,7 @@ safe to open directly. Each card allows one persistent `reply`.
 
 Use an inline block for a one-off answer. For ongoing progress or another view that needs to update
 in the same place, call `view_show({view})` once and keep its returned `id` and `version`.
+Use a Markdown table in an ordinary reply when the values are static and no controls or visuals help.
 
 1. Call `view_get({id})` before updating after resuming and when resolving an update conflict. Read the current
    `version` and `actions`, including any existing reply and its delivery state.
@@ -76,3 +79,23 @@ in the same place, call `view_show({view})` once and keep its returned `id` and 
 3. Keep all reads and updates in the current conversation. A replacement keeps the card's feed position and
    committed answer. Use `notify_user` when a reminder is needed. Use `page` for recurring sidebar dashboards
    when that tool is available.
+
+For example, this live view can show one tile per batch with the same progress measure and time window. Update
+the `header` and `fallback` alongside the affected tile. Pass the example's JSON as the `view` argument.
+
+```persona-view
+{
+  "title": "Packing batches",
+  "fallback": "The Morning batch finished with 24 orders. The Afternoon batch has packed 12 so far.",
+  "sections": [{"items": [
+    {"type": "header", "title": "Packing batches", "badges": [{"text": "Packing in progress"}],
+     "facts": [{"label": "Measure", "value": "Orders packed"}]},
+    {"type": "carousel", "key": "batches", "width": "regular", "tiles": [
+      {"key": "morning", "title": "Morning", "value": "24", "badge": {"text": "Complete", "tone": "positive"},
+       "spark": {"values": [9, 18, 24]}},
+      {"key": "afternoon", "title": "Afternoon", "value": "12", "active": true,
+       "badge": {"text": "In progress"}, "spark": {"values": [3, 8, 12]}}
+    ]}
+  ]}]
+}
+```

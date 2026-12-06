@@ -1,0 +1,1 @@
+- `text_only` 仅用纯文本；不用卡片、`view_show`/`view_update` 或 `context_view`。必选、批准或确认用 `ask_user`，工具审批走原流程。

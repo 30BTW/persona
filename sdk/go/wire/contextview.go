@@ -18,7 +18,7 @@ const ContextViewMost = 32 << 10
 
 var errContextViewActions = errors.New("actions: put choices and inputs in the question, outside context_view")
 
-// ContextViewJSON is a manager-validated, read-only UI v14 View attached as evidence to an Assistant question.
+// ContextViewJSON is a manager-validated, read-only View attached as evidence to an Assistant question.
 type ContextViewJSON json.RawMessage
 
 // MarshalJSON writes the JSON as it is (null when empty).
@@ -29,7 +29,7 @@ func (v *ContextViewJSON) UnmarshalJSON(data []byte) error {
 	return (*json.RawMessage)(v).UnmarshalJSON(data)
 }
 
-// ParseContextView validates a read-only UI v14 View and returns its trimmed JSON for delivery and persistence.
+// ParseContextView validates a read-only View and returns its trimmed JSON for delivery and persistence.
 func ParseContextView(raw []byte) (*View, ContextViewJSON, error) {
 	if len(raw) > ContextViewMost {
 		return nil, nil, fmt.Errorf("view: at most %d bytes", ContextViewMost)
@@ -77,7 +77,8 @@ func CheckContextView(v *View) error {
 			case ComponentText, ComponentMetric, ComponentProgress, ComponentRow, ComponentChart,
 				ComponentStatGrid, ComponentMarkdown, ComponentTable, ComponentEmpty, ComponentLoading,
 				ComponentHeader, ComponentBreadcrumb, ComponentCode, ComponentImage, ComponentGrid,
-				ComponentCarousel, ComponentCellStrip, ComponentMatrixGrid, ComponentDiagram, ComponentFormula:
+				ComponentCarousel, ComponentGraph, ComponentCellStrip, ComponentMatrixGrid, ComponentDiagram,
+				ComponentFormula:
 			default:
 				return fmt.Errorf("sections[%d].items[%d]: %q is unavailable in context_view; use a display component", i, j, item.Type)
 			}
@@ -163,6 +164,9 @@ func checkContextViewValue(decoder *json.Decoder, root bool) error {
 			}
 			if folded == "$EXPR" {
 				return errors.New("$expr: use literal display values in context_view")
+			}
+			if folded == "MODEL" {
+				return errors.New("model: use literal display values in context_view")
 			}
 			if root && folded == "TYPE" {
 				return errors.New("view: put components in sections[].items in context_view")

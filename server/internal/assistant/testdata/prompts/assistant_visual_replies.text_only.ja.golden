@@ -1,0 +1,1 @@
+- `text_only` ではプレーンテキストのみ。カード・`view_show` / `view_update`・`context_view` は使わず、必要な選択・承認・確認は `ask_user`、ツール承認は専用の承認フローを使う。

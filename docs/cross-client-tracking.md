@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [assistant-view-v15](#assistant-view-v15) | `P2` | `feature` | `shipped` | `gap` | `gap` | `gap` | `gap` |
 | [labeled-task-deliverables](#labeled-task-deliverables) | `P1` | `sync-fix` | `gap` | `gap` | `gap` | `gap` | `gap` |
 | [settings-v2](#settings-v2) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
 | [tasks-kernel](#tasks-kernel) | `P1` | `api-migration` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
@@ -44,6 +45,26 @@
 | [withdrawn-messages](#withdrawn-messages) | `P1` | `sync-fix` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
 
 ## Item profiles
+
+### assistant-view-v15
+
+**Title:** UI v15 visual answers contract · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Read the shared contract for conditional visibility, graph annotations and steps, and sortable tables with semantic cell styles.
+   - Advertise UI v15 when the renderer supports those fields.
+2. **Impact**: People can explore visual answers with local tabs, filters, and graph steps while keeping the main answer readable in chat.
+3. **Rollout**: Optional View fields with server fitting for older extension clients. Ordinary question text remains available when a client cannot display decision evidence.
+4. **Client status**:
+   - **Server** (`shipped`): Validates the v15 contract, fits extension views to the negotiated version, and accepts static graphs as decision evidence.
+   - **Web** (`gap`): Generated TypeScript contract is available. Rendering and version advertisement are pending.
+   - **iOS** (`gap`): Generated Swift contract is available. Rendering and version advertisement are pending.
+   - **Android** (`gap`): Generated Kotlin contract is available. Rendering and version advertisement are pending.
+   - **Harmony** (`gap`): Renderer support and version advertisement are pending.
+5. **Exit bar**: Each renderer supports the optional fields and verifies the fallback with older hubs before advertising UI v15.
+6. **Evidence**:
+   - Issues: [#24593](https://github.com/nwverse/persona/issues/24593)
+   - Paths: `schema/extension/view.schema.json`, `sdk/go/wire/contextview.go`, `server/internal/extension/ui_v15.go`, `docs/assistant/assistant-views.md`
 
 ### labeled-task-deliverables
 

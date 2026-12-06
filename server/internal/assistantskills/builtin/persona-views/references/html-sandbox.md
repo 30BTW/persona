@@ -1,8 +1,9 @@
 # HTML sandbox
 
 Use an `html` component for a known non-sensitive context only when the platform declares HTML support and
-declarative UI v14 cannot express the custom canvas, SVG, or spatial layout. In sensitive or unclassified
-contexts, use a declarative view or plain text.
+native components cannot express the custom canvas, SVG, or spatial layout. Start with native controls and
+`visible` for tabs or filters, graph steps for sequential explanations, and Markdown for static tables, Mermaid,
+and LaTeX. In sensitive or unclassified contexts, use a native view or Markdown.
 
 ## Appearance
 
@@ -36,7 +37,7 @@ horizontal scrolling.
   cookies, files, and other host data outside the sandbox. Never imitate a sign-in prompt.
 
 This bearing dial simulates a clockwise turn from 35 degrees at 5 degrees per second. The timed playback with
-pause and resume needs HTML because declarative UI v14 has no animation clock.
+pause and resume needs HTML because the native graph steps are user-driven and there is no animation clock.
 
 ```persona-view
 {

@@ -8,6 +8,8 @@ Confirmed product decision: cards, HTML cards included, are always on, with no s
 
 The assistant can draw a card to explain a mechanism, compare results, explore a calculation, or show progress. Cards and extensions share `schema/extension/view.schema.json`, generated types, and component renderers. One-off cards in the body are saved with the transcript. Cards that keep updating are handed to the hub through tools for storage.
 
+Use ordinary Markdown for prose and static comparisons, including Markdown tables, Mermaid diagrams, and LaTeX math. Reserve a native card for a task where controls, a visual pattern, or a sortable and styled data view helps the reader explore the answer. Pair a rich table with a summary, chart, or controls. A static table on its own belongs in the reply body.
+
 Conclusions and key numbers still belong in the body. Every card requires a plain-text `fallback` for Watch, notifications, summaries, and unsupported clients. The resident assistant instructions retain these principles and the tool entry points. The embedded `persona-views` built-in skill (`server/internal/assistantskills/builtin/persona-views/SKILL.md`) routes the assistant to one-hop references with construction examples and the HTML sandbox procedure.
 
 During rolling upgrades, `claude_md` retains the complete procedure for older nodes. A new node selects the compact `views_guide_md` only after both managed skill copies are ready, and preserves a local same-name skill with the complete fallback. An in-directory ownership marker must be the same inode as its separate ownership file, so a copied and edited personal replacement is not adopted. The node saves the complete instructions before selecting compact text. A later per-send sync that finds a user or cached-extension replacement restores that complete form until the next verified prepare. The hub re-prepares when a node reports a different build, so the node can refresh its embedded skill even when the hub's instructions match. The legacy shared inventory deliberately omits this always-on guide so a node downgrade cannot delete it before the next prepare (docs/protocol/rolling-upgrade-compatibility.md, "On-demand assistant skills").
@@ -33,7 +35,7 @@ Components reuse existing extension text, markdown, row, metric, stat_grid, char
 
 The control plane uses `ask_user` for any choice, approval, or confirmation that is needed to proceed or has consequences. Existing tool approvals still authorize tool execution. The data plane uses `persona-view` for explanations, comparisons, local `$expr` calculators, progress, and optional follow-ups that can be skipped without holding the task or authorizing anything.
 
-When a table, metric, chart, diagram, or formula helps someone make a decision, attach it to the question as the optional `context_view` object. Use a complete UI v14 View with `sections` and a nonempty plain-text `fallback` of at most 2,000 characters. The encoded attachment is limited to 32 KiB. Use literal display data and actionless components. The manager rejects pages, actions, HTML, input controls, and local models or expressions before it publishes the question. The ordinary question and its options still contain the decision and enough context to answer it.
+When a table, metric, chart, graph, diagram, or formula helps someone make a decision, attach it to the question as the optional `context_view` object. Use a complete View with `sections` and a nonempty plain-text `fallback` of at most 2,000 characters. The encoded attachment is limited to 32 KiB. Use literal display data and actionless components. A graph can include literal edge labels, tones, and graph steps. A table can include static `sortable` and `cell_styles` metadata. The manager rejects pages, actions (including graph node actions), HTML, input controls, models, and expressions (including in `visible`) before it publishes the question. The ordinary question and its options still contain the decision and enough context to answer it.
 
 The manager stores the validated evidence with the interaction. Its text and data enter sensitivity checks. When the complete text exceeds the tagging budget, the question stays out of automatic channel broadcasts. The fallback appears before the options on a Lark question card and in the to-do notes if the question expires. Notifications with evidence require opening the question to answer. Clients that predate the field continue to show the ordinary question and options. Native and web rendering of the optional attachment follows separately. See [rolling-upgrade compatibility](../protocol/rolling-upgrade-compatibility.md#ask_user-visual-evidence).
 
@@ -65,7 +67,7 @@ Add fields to the existing Action, keeping its original `id`. Assistant actions 
 
 ## UI v14 interactive cards and stream protocol 2
 
-UI v14 (`schema/extension/view.schema.json`, `extension.UIVersion = 14`, `x-since: 14`) extends the shared `View` contract with bounded client-side interactivity and five visual primitives while preserving backward compatibility for clients at `ui_version < 14`:
+UI v14 (`schema/extension/view.schema.json`, `x-since: 14`) extends the shared `View` contract with bounded client-side interactivity and five visual primitives while preserving backward compatibility for clients at `ui_version < 14`:
 
 - **Bounded `View.model` (`DataModel`)**: optional local state object for instant slider/pill interaction with zero round-trips. Enforced server-side limits: at most 32,768 UTF-8 bytes, 128 keys total recursively, nesting depth 4 (root is depth 1), array length 256, leaf primitives only (finite number, string up to 2,000 characters, boolean, or null; `NaN`/`Infinity` and prototype-chain keys `__proto__`, `constructor`, `prototype` are rejected).
 - **`View.display_mode`**: optional `"inline" | "side_panel" | "fullscreen"` presentation hint.
@@ -108,6 +110,26 @@ API: `POST /api/v1/assistant/conversations/{conversation}/views/{key}/actions`, 
 - `assistant_view_action` enters existing event replay; the feed API returns `view_actions`. Clients show the selection, submitted values, and pending / failed state. open, push, and pop do not lock the card and remain usable.
 
 The initial draft's repeat is not added to the protocol for now: it conflicts with this task's "no duplicate submissions" requirement. For "another batch," the assistant updates or creates a card rather than adding multi-submit semantics from the start.
+
+## UI v15 visibility, graphs, and tables
+
+UI v15 adds optional fields to the shared View contract (`extension.UIVersion`, `x-since: 15`). The generated client
+contracts describe the new fields. Clients need renderer support before advertising version 15.
+
+- `visible` on a section or component accepts a literal boolean or a boolean `$expr` over declared `View.model` keys.
+  Omit it to show the content by default. A `control_bar` with `kind: "pills"` can update a local model key and drive tabs,
+  a stepper, or a filter without sending a request.
+- Graph edges accept a `label` of up to 40 characters and a semantic `tone`. An ordered list of up to 20 `steps` can
+  explain a route through the graph. Each step supplies a title and can add detail and reference existing nodes or
+  directed edges. A node or directed edge may be referenced once per step.
+- A table keeps `rows` as arrays of strings. `sortable: true` enables local sorting. Up to 200 sparse `cell_styles`
+  entries target distinct cells by zero-based source `row` and `col`, each with a semantic `tone`, a `badge`, or both.
+  Styling follows the source cell when rows are reordered. The first cell is explicitly encoded as `row: 0, col: 0`.
+
+`extension.Fit` drops these fields for clients negotiating below 15. Those clients still receive the underlying
+sections, components, graphs, and table rows, subject to the older version's existing fallback rules. Keep the complete
+answer in the reply text or card fallback so readers can follow it without local controls or graph steps. See
+[UI v15 negotiation](../protocol/rolling-upgrade-compatibility.md#ui-v15-negotiation).
 
 ## Live cards
 

@@ -1,48 +1,47 @@
 ---
 name: persona-views
 description: >-
-  Use before constructing persona-view cards, live views, dashboards, or HTML and proactively for mechanisms,
-  algorithms, architectures, memory or spatial layouts, formulas, interactive parameter calculators, trade-offs,
-  qualitative and quantitative comparisons, progress, multi-dimensional metrics, statistical summaries, distributions,
-  breakdowns, and structured data analysis. Cards are for display, local calculations, and optional non-blocking follow-ups.
-  Required or consequential decisions go through ask_user with optional read-only context_view. Skip visuals in text_only.
+  Use before constructing persona-view cards, live views, or sandboxed HTML for mechanisms, comparisons, trends,
+  progress, or what-if scenarios. Prefer Markdown for static comparisons. Use ask_user
+  for required or consequential decisions, with optional read-only context_view. Honor text_only.
 ---
 
 # Building Persona views
 
-Use this guide to help people understand information and explore scenarios in Assistant.
-Read the reference for the card you need.
+Help people understand an answer or explore a scenario in Assistant.
 
-| User intent | Format | Reference |
-| --- | --- | --- |
-| Request a required choice or input, approval, or consequential confirmation | `ask_user` with optional read-only `context_view` for evidence | |
-| Explore parameters, equations, or memory and grid layouts | Tier 0 declarative `persona-view` | [Interactive UI v14](references/ui-v14-interactive.md) |
-| Compare data, summarize progress, or explain a mechanism or architecture | Tier 0 declarative `persona-view` | [Charts and diagrams](references/charts-and-diagrams.md) |
-| Offer an optional non-blocking follow-up, show detail, or update live progress | Tier 0 declarative `persona-view` or a live card | [Optional follow-ups and live cards](references/forms-and-live.md) |
-| Draw a custom canvas, SVG, or spatial layout beyond UI v14 | `html` only on a platform that declares HTML support | [HTML sandbox](references/html-sandbox.md) |
-| Answer a trivial question in one or two sentences, give one number, or honor `text_only` | Plain text | |
+| Channel | Use it for |
+| --- | --- |
+| Plain Markdown | Brief answers, prose, instructions, and lists. Use plain text when `text_only` is set. |
+| Markdown table, Mermaid, or LaTeX | Static comparisons and exact values, simple flows, and equations that need no controls. |
+| Native `persona-view` | Proactive visuals and local interactions that make an answer easier to understand or explore. |
+| Sandboxed HTML | A custom visual that Markdown and native components cannot express, on a host that declares support. Use only with non-sensitive data. |
 
-In `compact` density, keep the visual to one concise inline card or use a compact expandable summary.
-`display_mode` defaults to `inline`. Use `side_panel` or `fullscreen` when the view needs more space.
+## Plan before building
+
+1. **Question** — What does the reader need to understand, compare, or change?
+2. **Visual form** — Choose a trend, topology, small multiples, local controls, or an exact values view.
+3. **Component family** — Pick the smallest set that expresses the form. Open one reference below.
+4. **Check the table** — If the main content is an unstyled, non-sortable table, use a Markdown table. A title or caption alone adds no reason to use a card.
+
+## Pick a reference
+
+- [Charts and diagrams](references/charts-and-diagrams.md) for trends, KPIs, labeled graphs with steps, tile comparisons, and sortable tables.
+- [Interactive views](references/ui-v14-interactive.md) for `View.model`, `control_bar`, `$expr`, and UI v15 `visible` in tabs, steppers, filters, calculators, and the assigned `todo_visual` canvas.
+- [Optional follow-ups and live cards](references/forms-and-live.md) for forms, detail pages, read-only `context_view`, and live updates.
+- [HTML sandbox](references/html-sandbox.md) for self-contained custom visuals beyond native components.
 
 ## Every card
 
-- State conclusions and key numbers in reply prose. Include a non-empty plain-text `fallback` of at most 2,000
-  characters, including for single-component shorthand. Summarize the takeaway and figures.
-- Keep each block at or below 64 KB, with at most three cards per reply, eight named pages per card, four page pushes
-  on the stack, and 300 components per page. Declare pages only at the root.
-- Use Tier 0 declarative views for all Feishu/Lark, mail, local files, private knowledge base, credentials, and
-  personal to-do contexts. Keep credentials and other secrets out of all cards. Keep tool approvals in their
-  native approval flow.
-- Initialize `View.model` and controls from real numbers and parameters in the user's prompt and conversation.
-  Label assumptions. Use `ask_user` if the answer requires input before you can proceed.
-- Follow v3.5 **Borderless Seamless Flat**. Use zero outer borders, shadows, nested boxes, or internal dividers.
-  Use space and subtle surfaces for hierarchy. Keep titles short and layouts readable at phone widths.
-- Use **90/8/2 semantic color**. Use roughly 90% neutral surfaces and ink, 8% muted tones applied consistently to
-  the same concept, and 2% red reserved for thresholds or critical alerts. Use `tabular-nums` and show values and
-  units separately.
-- Fix schema errors or Stop validation feedback in the current turn. Preserve completed side effects and answer
-  in plain text if you cannot produce a valid card. Treat validation feedback as part of the same request.
-
-For the canvas of your assigned open to-do, use `todo_visual` at a meaningful progress, blocker, or verification
-point. Its separate limits are in the interactive reference.
+- Put the conclusion and key figures in prose and a non-empty plain-text `fallback` of at most 2,000 characters.
+  The fallback is required for shorthand too. In `compact` density, use a short card or an expandable summary.
+- Keep each block at or below 64 KB, with up to three cards per reply, eight named pages at the root, four
+  stacked page pushes, and 300 components per page. `display_mode` defaults to `inline`.
+- Use native views for Feishu/Lark, mail, local files, private knowledge, and personal to-dos. Keep secrets
+  out of all cards. Required choices, consequential confirmations, and missing inputs use `ask_user`.
+  Tool approvals use the native approval flow. Card replies are optional.
+- Follow Borderless Seamless Flat. Use spacing and soft surfaces for hierarchy, and avoid outer borders,
+  shadows, nested boxes, and dividers. Keep titles short and readable at phone widths.
+- Use neutral surfaces and text, with muted semantic color for emphasis and red for critical thresholds.
+  Keep color meanings consistent and distinguish states in words. Use `tabular-nums` where supported and separate units from values.
+- Fix schema errors or Stop validation feedback in the current turn. Keep completed actions and fall back to Markdown if needed.

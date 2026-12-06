@@ -13,12 +13,8 @@ import (
 )
 
 func TestStreamContractsDoNotActivateRuntime(t *testing.T) {
-	// 8 is the columns layout (#9158), 9 a tile's gauge (#9337), 10 a graph (#9727), 11 a scene (#12544), 12 a map
-	// (#14730), 13 a code's navigate, and 14 reactive data models / $expr bindings / interactive primitives: the stream
-	// stays an explicit opt-in (context.stream and extension_ui_stream_v1), never implied by a UI version of 7 or more.
-	if extension.UIVersion != 14 {
-		t.Fatalf("contract-only stage changed runtime UI version: %d", extension.UIVersion)
-	}
+	// Native streaming is an explicit opt-in through context.stream and extension_ui_stream_v1.
+	// The UI version advances independently of the stream capability.
 	// inbox_group_state is intentionally active: the manager accepts grouped read/replied state and fallback
 	// assignments to handled events. tool_images is too (#8484), and tool_views carries out-of-band views from
 	// connector tool answers (#14730). release_entities enables verified cross-source release correlation.

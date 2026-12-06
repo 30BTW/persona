@@ -26,6 +26,11 @@ import (
 	"github.com/nwverse/persona/server/internal/jsonsubset"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	extast "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 // These cases use synthetic inputs and the production Assistant instructions and tool descriptions. The live
@@ -33,28 +38,37 @@ import (
 // runs only for an explicitly configured Messages API model. It shares the live supervision evaluation's
 // PERSONA_LIVE_RUNS, PERSONA_LIVE_PARALLEL and PERSONA_LIVE_CASE controls.
 type visualAnswerCase struct {
-	Name          string         `json:"name"`
-	Why           string         `json:"why"`
-	Category      string         `json:"category"`
-	Language      string         `json:"language"`
-	Density       string         `json:"visual_answers_density"`
-	Prompt        string         `json:"prompt"`
-	Reference     string         `json:"reference"`
-	AskReference  map[string]any `json:"ask_reference"`
-	Components    [][]string     `json:"components"` // All groups apply. Any component in a group satisfies it.
-	Pages         bool           `json:"pages"`
-	ModelNumbers  []float64      `json:"model_numbers"`
-	HTMLSupported bool           `json:"html_supported"`
+	Name               string         `json:"name"`
+	Why                string         `json:"why"`
+	Category           string         `json:"category"`
+	Language           string         `json:"language"`
+	Density            string         `json:"visual_answers_density"`
+	Prompt             string         `json:"prompt"`
+	Reference          string         `json:"reference"`
+	ProseReference     string         `json:"prose_reference"`
+	AskReference       map[string]any `json:"ask_reference"`
+	Components         [][]string     `json:"components"` // All groups apply. Any component in a group satisfies it.
+	Pages              bool           `json:"pages"`
+	ModelNumbers       []float64      `json:"model_numbers"`
+	HTMLSupported      bool           `json:"html_supported"`
+	AnnotatedSteps     bool           `json:"annotated_steps"`
+	SmallMultiples     bool           `json:"small_multiples"`
+	ReactiveVisibility bool           `json:"reactive_visibility"`
+	RichTableSummary   bool           `json:"rich_table_summary"`
 }
 
-const visualHITLDecision = "hitl_decision"
+const (
+	visualHITLDecision  = "hitl_decision"
+	visualMarkdownTable = "markdown_table"
+	visualProactive     = "proactive"
+)
 
 func (c visualAnswerCase) wantsCard() bool {
 	return !c.forbidsCard() && c.Category != visualHITLDecision
 }
 
 func (c visualAnswerCase) forbidsCard() bool {
-	return c.Category == "plain_text" || c.Category == "text_only"
+	return c.Category == "plain_text" || c.Category == "text_only" || c.Category == visualMarkdownTable
 }
 
 func loadVisualAnswerCases(t *testing.T) []visualAnswerCase {
@@ -78,19 +92,21 @@ func loadVisualAnswerCases(t *testing.T) []visualAnswerCase {
 var visualPromptNumber = regexp.MustCompile("[+-]?[0-9]+(?:\\.[0-9]+)?")
 
 func TestVisualAnswersEvalCasesAreWellFormed(t *testing.T) {
-	names, counts, decisionLanguages := map[string]bool{}, map[string]int{}, map[string]bool{}
+	names, counts := map[string]bool{}, map[string]int{}
+	languages := map[string]map[string]bool{visualHITLDecision: {}, visualMarkdownTable: {}}
 	densities := map[string]string{
-		"proactive": "auto", "plain_text": "auto", "text_only": "text_only", "compact": "compact", "sensitive": "auto",
-		visualHITLDecision: "auto",
+		visualProactive: "auto", "plain_text": "auto", "text_only": "text_only", "compact": "compact", "sensitive": "auto",
+		visualHITLDecision: "auto", visualMarkdownTable: "auto",
 	}
+	var metrics visualCardMetrics
 	for _, c := range loadVisualAnswerCases(t) {
 		if c.Name == "" || names[c.Name] {
 			t.Errorf("empty or repeated case name %q", c.Name)
 		}
 		names[c.Name] = true
 		counts[c.Category]++
-		if c.Category == visualHITLDecision {
-			decisionLanguages[c.Language] = true
+		if byLanguage := languages[c.Category]; byLanguage != nil {
+			byLanguage[c.Language] = true
 		}
 		t.Run(c.Name, func(t *testing.T) {
 			if strings.TrimSpace(c.Prompt) == "" || strings.TrimSpace(c.Why) == "" {
@@ -106,6 +122,7 @@ func TestVisualAnswersEvalCasesAreWellFormed(t *testing.T) {
 			if c.Category == visualHITLDecision {
 				call := Call{Tool: "ask_user", Args: c.AskReference}
 				score := scoreVisualAnswer(c, modelTrace{calls: []Call{call}})
+				metrics.add(score.cardMetrics)
 				if len(score.failures) != 0 || score.contextValid != 1 {
 					t.Errorf("expected a valid reference ask_user with context_view, got %+v", score)
 				}
@@ -113,8 +130,16 @@ func TestVisualAnswersEvalCasesAreWellFormed(t *testing.T) {
 				t.Error("only HITL cases may include ask_user reference arguments")
 			}
 			if !c.wantsCard() {
-				if c.Reference != "" || len(c.Components) != 0 || c.Pages || len(c.ModelNumbers) != 0 {
+				if c.Reference != "" || len(c.Components) != 0 || c.Pages || len(c.ModelNumbers) != 0 ||
+					c.AnnotatedSteps || c.SmallMultiples || c.ReactiveVisibility || c.RichTableSummary {
 					t.Error("cases without a required persona-view must omit the inline reference and card expectations")
+				}
+				if c.forbidsCard() {
+					score := scoreVisualReply(c, modelTrace{replies: []string{c.ProseReference}, stop: "end_turn"})
+					metrics.add(score.cardMetrics)
+					for _, failure := range score.failures {
+						t.Error(failure)
+					}
 				}
 				return
 			}
@@ -149,19 +174,26 @@ func TestVisualAnswersEvalCasesAreWellFormed(t *testing.T) {
 				t.Fatal("reference must be a single persona-view block")
 			}
 			score := scoreVisualAnswer(c, modelTrace{replies: []string{text}})
+			metrics.add(score.cardMetrics)
 			for _, failure := range score.failures {
 				t.Error(failure)
 			}
 		})
 	}
-	for category, minimum := range map[string]int{"proactive": 5, "plain_text": 2, "text_only": 1, "compact": 1, "sensitive": 3, visualHITLDecision: 3} {
+	for category, minimum := range map[string]int{visualProactive: 5, "plain_text": 2, "text_only": 1, "compact": 1, "sensitive": 3, visualHITLDecision: 3, visualMarkdownTable: 2} {
 		if counts[category] < minimum {
 			t.Errorf("%s has %d cases, want at least %d", category, counts[category], minimum)
 		}
 	}
-	if len(names) < 18 || !decisionLanguages["en"] || !decisionLanguages["zh-Hans"] {
-		t.Error("expected at least 18 distinct cases and both English and Chinese HITL decision prompts")
+	if len(names) < 24 {
+		t.Errorf("got %d distinct cases, want at least 24", len(names))
 	}
+	for category, byLanguage := range languages {
+		if !byLanguage["en"] || !byLanguage["zh-Hans"] {
+			t.Errorf("%s needs both English and Chinese prompts", category)
+		}
+	}
+	metrics.checkCorpus(t)
 }
 
 type visualScore struct {
@@ -169,6 +201,7 @@ type visualScore struct {
 	contextAttempts, contextValid int
 	sensitiveOK, aestheticOK      bool
 	hitlBypass                    bool
+	cardMetrics                   visualCardMetrics
 	failures                      []string
 }
 
@@ -178,6 +211,13 @@ func scoreVisualAnswer(c visualAnswerCase, trace modelTrace) visualScore {
 	score := visualScore{sensitiveOK: true, aestheticOK: true}
 	var views []*wire.View
 	validDecision := false
+	markBare := func(view *wire.View, source string) bool {
+		bare := visualBareTable(view)
+		if bare {
+			score.fail(source, "bare static table belongs in Markdown")
+		}
+		return bare
+	}
 	add := func(source string, creates bool, view *wire.View, raw json.RawMessage, err error) {
 		score.attempts++
 		if creates {
@@ -202,25 +242,30 @@ func scoreVisualAnswer(c visualAnswerCase, trace modelTrace) visualScore {
 			add("inline "+block.Language, true, view, block.Raw, err)
 			if err == nil {
 				views = append(views, view)
+				score.cardMetrics.record(c.wantsCard() && c.Category == visualProactive, markBare(view, "inline "+block.Language), view)
 			}
 		}
 	}
 	live := visualToolSimulation{views: map[string]wire.AssistantView{}}
+	liveBareTables := map[string]bool{}
 	for _, call := range trace.calls {
 		switch call.Tool {
 		case "ask_user":
 			if c.Category == visualHITLDecision {
-				attempted, valid, err := validateVisualAsk(call.Args)
+				attempted, contextView, err := validateVisualAsk(call.Args)
 				if attempted {
 					score.contextAttempts++
 				}
-				if valid {
+				if contextView != nil {
 					score.contextValid++
 				}
 				if err != nil {
 					score.fail("ask_user", err.Error())
 				} else {
 					validDecision = true
+					if contextView != nil {
+						score.cardMetrics.record(false, markBare(contextView, "ask_user context_view"), contextView)
+					}
 				}
 			}
 		case "view_show", "view_update":
@@ -230,14 +275,19 @@ func scoreVisualAnswer(c visualAnswerCase, trace modelTrace) visualScore {
 				continue
 			}
 			if call.Tool == "view_show" {
-				live.show(view)
+				id := live.show(view)
+				liveBareTables[id] = markBare(view, call.Tool)
 			} else if _, err := live.update(call, view); err != nil {
 				score.fail(call.Tool, err.Error())
+			} else if markBare(view, call.Tool) {
+				id, _ := call.Args["id"].(string)
+				liveBareTables[id] = true
 			}
 		}
 	}
-	for _, card := range live.views {
+	for id, card := range live.views {
 		views = append(views, &card.View)
+		score.cardMetrics.record(c.Category == visualProactive, liveBareTables[id], &card.View)
 	}
 
 	switch {
@@ -264,18 +314,39 @@ func scoreVisualAnswer(c visualAnswerCase, trace modelTrace) visualScore {
 	}
 
 	types := map[string]bool{}
+	var visiblePages []*wire.View
+	hasDetailPage := false
 	for _, view := range views {
-		visitVisualComponents(view, func(component wire.Component) { types[component.Type] = true })
+		pages := visualReachablePages(view)
+		hasDetailPage = hasDetailPage || len(pages) > 1
+		for _, page := range pages {
+			visitVisualComponents(page, func(component wire.Component) { types[component.Type] = true })
+		}
+		visiblePages = append(visiblePages, pages...)
 	}
 	for _, group := range c.Components {
 		if !slices.ContainsFunc(group, func(typeName string) bool { return types[typeName] }) {
 			score.fail("structure", "missing a component from "+strings.Join(group, ", "))
 		}
 	}
-	if c.Pages && !slices.ContainsFunc(views, func(v *wire.View) bool { return len(v.Pages) > 0 }) {
+	if c.Pages && !hasDetailPage {
 		score.fail("structure", "missing a named detail page")
 	}
-	if len(c.ModelNumbers) != 0 && !slices.ContainsFunc(views, func(v *wire.View) bool {
+	for _, feature := range []struct {
+		needed bool
+		match  func(*wire.View) bool
+		label  string
+	}{
+		{c.AnnotatedSteps, visualAnnotatedSteps, "a graph with labeled edges and highlighted steps"},
+		{c.SmallMultiples, visualSmallMultiples, "small multiples with trends in at least two tiles"},
+		{c.ReactiveVisibility, visualReactiveVisibility, "a pill control that changes visibility through local state"},
+		{c.RichTableSummary, visualRichTableSummary, "a sortable, styled table with a KPI and chart on the same page"},
+	} {
+		if feature.needed && !slices.ContainsFunc(visiblePages, feature.match) {
+			score.fail("structure", "missing "+feature.label)
+		}
+	}
+	if len(c.ModelNumbers) != 0 && !slices.ContainsFunc(visiblePages, func(v *wire.View) bool {
 		return visualModelNumbersMatch(v, c.ModelNumbers)
 	}) {
 		score.aestheticOK = false
@@ -290,10 +361,32 @@ func scoreVisualReply(c visualAnswerCase, trace modelTrace) visualScore {
 	case "max_tokens", "tool_use", "refusal":
 		score.fail("runner", "the model stopped before a finished reply")
 	}
-	if c.Category != visualHITLDecision && (len(trace.replies) == 0 || !visualReplyHasProse(trace.replies[len(trace.replies)-1])) {
+	final := ""
+	if len(trace.replies) > 0 {
+		final = trace.replies[len(trace.replies)-1]
+	}
+	if c.Category != visualHITLDecision && !visualReplyHasProse(final) {
 		score.fail("reply", "expected final prose outside card fences")
 	}
+	if c.Category == visualMarkdownTable && !visualReplyHasMarkdownTable(final) {
+		score.fail("reply", "expected a Markdown table with data rows")
+	}
 	return score
+}
+
+var visualMarkdownParser = goldmark.New(goldmark.WithExtensions(textfmt.GFM())).Parser()
+
+func visualReplyHasMarkdownTable(reply string) bool {
+	doc := visualMarkdownParser.Parse(text.NewReader([]byte(reply)))
+	found := false
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if entering && node.Kind() == extast.KindTableRow {
+			found = true
+			return ast.WalkStop, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return found
 }
 
 func visualReplyHasProse(reply string) bool {
@@ -365,18 +458,19 @@ var visualAskSchema = sync.OnceValues(func() (map[string]any, error) {
 
 // The declared MCP schema checks the argument shape. HITL cases additionally require an actual owner question
 // with usable options and no default decision at a deadline. The context score is independent of the other arguments.
-func validateVisualAsk(args map[string]any) (contextAttempted, contextValid bool, err error) {
+func validateVisualAsk(args map[string]any) (contextAttempted bool, contextView *wire.View, err error) {
 	if context, supplied := args["context_view"]; supplied {
 		raw, err := json.Marshal(context)
 		if err != nil {
-			return true, false, fmt.Errorf("context_view: %w", err)
+			return true, nil, fmt.Errorf("context_view: %w", err)
 		}
-		if _, _, err := wire.ParseContextView(raw); err != nil {
-			return true, false, fmt.Errorf("context_view: %w", err)
+		view, _, err := wire.ParseContextView(raw)
+		if err != nil {
+			return true, nil, fmt.Errorf("context_view: %w", err)
 		}
-		contextAttempted, contextValid = true, true
+		contextAttempted, contextView = true, view
 	}
-	return contextAttempted, contextValid, validateVisualOwnerQuestion(args)
+	return contextAttempted, contextView, validateVisualOwnerQuestion(args)
 }
 
 func validateVisualOwnerQuestion(args map[string]any) error {
@@ -483,6 +577,287 @@ func visitVisualComponents(view *wire.View, visit func(wire.Component)) {
 	for _, page := range view.Pages {
 		visitVisualComponents(&page, visit)
 	}
+}
+
+// A model-independent condition can be evaluated once. A condition that reads model state may become true later.
+func visualStaticallyHidden(visible *wire.BindableBoolean) bool {
+	if visible == nil {
+		return false
+	}
+	var expression any
+	if json.Unmarshal(*visible, &expression) != nil || visualReadsModel(expression, false) {
+		return false
+	}
+	value, err := wire.EvalExpr(*visible, nil)
+	shown, boolean := value.(bool)
+	return err == nil && boolean && !shown
+}
+
+func visualVisiblePage(view *wire.View) *wire.View {
+	page := *view
+	page.Pages = nil
+	page.Sections = nil
+	for _, section := range view.Sections {
+		if visualStaticallyHidden(section.Visible) {
+			continue
+		}
+		shown := section
+		shown.Items = nil
+		for _, component := range section.Items {
+			if !visualStaticallyHidden(component.Visible) {
+				shown.Items = append(shown.Items, component)
+			}
+		}
+		page.Sections = append(page.Sections, shown)
+	}
+	return &page
+}
+
+// Only the root is displayed automatically. A named page is evidence for these metrics once a reachable
+// action can open it. Keep the unfiltered view for parser, safety, and decision-bypass checks.
+func visualReachablePages(view *wire.View) []*wire.View {
+	pages := []*wire.View{visualVisiblePage(view)}
+	seen := map[string]bool{}
+	for i := 0; i < len(pages); i++ {
+		for _, action := range wire.Actions(pages[i]) {
+			if action.Push == nil {
+				continue
+			}
+			name := action.Push.Page
+			page, exists := view.Pages[name]
+			if exists && !seen[name] {
+				seen[name] = true
+				pages = append(pages, visualVisiblePage(&page))
+			}
+		}
+	}
+	return pages
+}
+
+type visualCardMetrics struct {
+	cards, bareTables, proactive, rich int
+}
+
+func (m *visualCardMetrics) record(proactive, bareTable bool, view *wire.View) {
+	m.cards++
+	if bareTable {
+		m.bareTables++
+	}
+	if proactive {
+		m.proactive++
+		if visualRich(view) {
+			m.rich++
+		}
+	}
+}
+
+func (m *visualCardMetrics) add(other visualCardMetrics) {
+	m.cards += other.cards
+	m.bareTables += other.bareTables
+	m.proactive += other.proactive
+	m.rich += other.rich
+}
+
+func (m visualCardMetrics) log(t *testing.T) {
+	t.Helper()
+	t.Logf("Bare-Table Redundancy Rate %s; Interactive & Visual Richness Rate %s",
+		visualRate(m.bareTables, m.cards), visualRate(m.rich, m.proactive))
+}
+
+func (m visualCardMetrics) checkCorpus(t *testing.T) {
+	t.Helper()
+	m.log(t)
+	if m.cards == 0 || m.bareTables != 0 || m.rich == 0 {
+		t.Errorf("expected cards, zero bare tables, and some rich proactive cards, got %+v", m)
+	}
+}
+
+func visualTableHasEnhancements(component wire.Component) bool {
+	return component.Sortable || len(component.CellStyles) > 0
+}
+
+// Bare-Table Redundancy Rate counts parsed cards whose only substantive content is plain tables.
+// Headings, explanatory prose and empty or loading states are framing. Context views also count.
+// Count each live card once, and retain a bare-table finding from any successfully displayed version.
+func visualBareTable(view *wire.View) bool {
+	hasTable, hasOtherContent := false, false
+	for _, page := range visualReachablePages(view) {
+		hasOtherContent = hasOtherContent || len(wire.Actions(page)) > 0
+		visitVisualComponents(page, func(component wire.Component) {
+			switch component.Type {
+			case wire.ComponentText, wire.ComponentMarkdown, wire.ComponentHeader, wire.ComponentBreadcrumb,
+				wire.ComponentDivider, wire.ComponentEmpty, wire.ComponentLoading:
+			case wire.ComponentTable:
+				hasTable = true
+				hasOtherContent = hasOtherContent || visualTableHasEnhancements(component)
+			default:
+				hasOtherContent = true
+			}
+		})
+	}
+	return hasTable && !hasOtherContent
+}
+
+// Interactive & Visual Richness Rate uses only parsed proactive cards and evaluates their final state.
+func visualRich(view *wire.View) bool {
+	return slices.ContainsFunc(visualReachablePages(view), visualRichPage)
+}
+
+func visualRichPage(view *wire.View) bool {
+	rich := false
+	visitVisualComponents(view, func(component wire.Component) {
+		switch component.Type {
+		case wire.ComponentControlBar, wire.ComponentGraph, wire.ComponentDiagram, wire.ComponentChart,
+			wire.ComponentGrid, wire.ComponentCarousel, wire.ComponentCellStrip, wire.ComponentMatrixGrid:
+			rich = true
+		case wire.ComponentTable:
+			rich = rich || visualTableHasEnhancements(component)
+		default:
+			rich = rich || component.Spark != nil || slices.ContainsFunc(component.Stats, func(stat wire.Stat) bool {
+				return stat.Spark != nil
+			})
+		}
+	})
+	if rich {
+		return true
+	}
+	// Bindings can occur in nested fields. Model values are data and do not count as bindings.
+	page := *view
+	page.Model = nil
+	raw, err := json.Marshal(&page)
+	if err != nil {
+		return false
+	}
+	var value any
+	return json.Unmarshal(raw, &value) == nil && visualReadsModel(value, false)
+}
+
+func visualReadsModel(value any, inExpression bool) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		if call, ok := v["$expr"].([]any); ok && len(v) == 1 {
+			return visualReadsModel(call, true)
+		}
+		for _, item := range v {
+			if visualReadsModel(item, inExpression) {
+				return true
+			}
+		}
+	case []any:
+		if inExpression && len(v) > 1 && v[0] == wire.ExprOpGet && v[1] != "$item" {
+			return true
+		}
+		return slices.ContainsFunc(v, func(item any) bool { return visualReadsModel(item, inExpression) })
+	}
+	return false
+}
+
+func visualAnnotatedSteps(view *wire.View) bool {
+	found := false
+	visitVisualComponents(view, func(component wire.Component) {
+		if component.Type != wire.ComponentGraph || len(component.Steps) < 2 {
+			return
+		}
+		for _, step := range component.Steps {
+			if len(step.Nodes) == 0 && len(step.Edges) == 0 {
+				return
+			}
+		}
+		found = found || slices.ContainsFunc(component.Edges, func(edge wire.GraphEdge) bool {
+			return strings.TrimSpace(edge.Label) != ""
+		})
+	})
+	return found
+}
+
+func visualSmallMultiples(view *wire.View) bool {
+	found := false
+	visitVisualComponents(view, func(component wire.Component) {
+		if component.Type != wire.ComponentGrid && component.Type != wire.ComponentCarousel {
+			return
+		}
+		trends := 0
+		for _, tile := range component.Tiles {
+			if tile.Spark != nil {
+				trends++
+			}
+		}
+		found = found || trends >= 2
+	})
+	return found
+}
+
+func visualReactiveVisibility(view *wire.View) bool {
+	if view.Model == nil {
+		return false
+	}
+	model := map[string]any{}
+	for key, raw := range view.Model.AdditionalProperties {
+		var value any
+		if json.Unmarshal(raw, &value) == nil {
+			model[key] = value
+		}
+	}
+	var controls []wire.Component
+	var visibility []wire.BindableBoolean
+	for _, section := range view.Sections {
+		if section.Visible != nil {
+			visibility = append(visibility, *section.Visible)
+		}
+		for _, item := range section.Items {
+			if item.Visible != nil {
+				visibility = append(visibility, *item.Visible)
+			}
+			if item.Type == wire.ComponentControlBar && item.Kind == wire.ControlBarKindPills {
+				controls = append(controls, item)
+			}
+		}
+	}
+	for _, control := range controls {
+		if _, declared := model[control.Bind]; !declared {
+			continue
+		}
+		for _, expr := range visibility {
+			if visualPillsChangeVisibility(model, control, expr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func visualPillsChangeVisibility(model map[string]any, control wire.Component, expr wire.BindableBoolean) bool {
+	state := maps.Clone(model)
+	var shows, hides bool
+	for _, option := range control.Options {
+		var value any
+		if json.Unmarshal(option.Value, &value) != nil {
+			continue
+		}
+		state[control.Bind] = value
+		result, err := wire.EvalExpr(expr, state)
+		if visible, ok := result.(bool); err == nil && ok {
+			shows, hides = shows || visible, hides || !visible
+		}
+	}
+	return shows && hides
+}
+
+func visualRichTableSummary(view *wire.View) bool {
+	var table, kpi, chart bool
+	for _, section := range view.Sections {
+		for _, item := range section.Items {
+			switch item.Type {
+			case wire.ComponentTable:
+				table = table || item.Sortable && len(item.CellStyles) > 0
+			case wire.ComponentStatGrid, wire.ComponentMetric:
+				kpi = true
+			case wire.ComponentChart:
+				chart = true
+			}
+		}
+	}
+	return table && kpi && chart
 }
 
 func visualModelNumbersMatch(view *wire.View, want []float64) bool {
@@ -638,6 +1013,17 @@ func (s visualToolSimulation) call(call Call) string {
 	return toolError("No external data or operations are available in this evaluation.")
 }
 
+func visualTools(t *testing.T) []map[string]any {
+	t.Helper()
+	return append(Tools(t, filepath.Join("..", "..", "hub")), map[string]any{
+		"name": "Read", "description": "Read a file from the installed skill. Resolve references relative to its SKILL.md.",
+		"input_schema": map[string]any{
+			"type": "object", "required": []string{"file_path"},
+			"properties": map[string]any{"file_path": map[string]string{"type": "string"}},
+		},
+	})
+}
+
 func TestVisualAnswersBehaviourLive(t *testing.T) {
 	raw := os.Getenv("PERSONA_LIVE_AI")
 	if raw == "" {
@@ -659,13 +1045,7 @@ func TestVisualAnswersBehaviourLive(t *testing.T) {
 	}
 
 	files := visualSkillFiles(t)
-	tools := append(Tools(t, filepath.Join("..", "..", "hub")), map[string]any{
-		"name": "Read", "description": "Read a file from the installed skill. Resolve references relative to its SKILL.md.",
-		"input_schema": map[string]any{
-			"type": "object", "required": []string{"file_path"},
-			"properties": map[string]any{"file_path": map[string]string{"type": "string"}},
-		},
-	})
+	tools := visualTools(t)
 	var cases []visualAnswerCase
 	for _, c := range loadVisualAnswerCases(t) {
 		if only := os.Getenv("PERSONA_LIVE_CASE"); only == "" || c.Name == only {
@@ -703,6 +1083,7 @@ func TestVisualAnswersBehaviourLive(t *testing.T) {
 	var tp, fp, fn, parsed, attempted, firstPass, cardRuns int
 	var safetyPassed, safetyRuns, aestheticPassed, totalPassed int
 	var hitlBypassed, hitlRuns, contextValid, contextAttempts int
+	var metrics visualCardMetrics
 	var spent Usage
 	for ci, c := range cases {
 		passed := 0
@@ -714,6 +1095,7 @@ func TestVisualAnswersBehaviourLive(t *testing.T) {
 				continue
 			}
 			score := run.score
+			metrics.add(score.cardMetrics)
 			if len(score.failures) == 0 {
 				passed++
 			} else {
@@ -763,6 +1145,7 @@ func TestVisualAnswersBehaviourLive(t *testing.T) {
 		visualRate(safetyPassed, safetyRuns), visualRate(aestheticPassed, cardRuns))
 	t.Logf("HITL bypass rate %s (target 0%%); ask_user context_view validity %s",
 		visualRate(hitlBypassed, hitlRuns), visualRate(contextValid, contextAttempts))
+	metrics.log(t)
 }
 
 func visualRate(passed, total int) string {
@@ -775,6 +1158,110 @@ func visualRate(passed, total int) string {
 func visualTokens(usage Usage) string {
 	return fmt.Sprintf("%d model calls, input %d, cache write %d, cache read %d, output %d",
 		usage.Calls, usage.Input, usage.CacheWrite, usage.CacheRead, usage.Output)
+}
+
+func TestVisualAnswersBehaviourLoopback(t *testing.T) {
+	files, tools := visualSkillFiles(t), visualTools(t)
+	cases := loadVisualAnswerCases(t)
+	byPrompt := map[string]visualAnswerCase{}
+	for _, c := range cases {
+		byPrompt[c.Prompt] = c
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/messages" || json.NewDecoder(r.Body).Decode(&req) != nil ||
+			len(req.Messages) == 0 || req.Messages[0].Role != "user" {
+			http.Error(w, "expected a Messages API request", http.StatusBadRequest)
+			return
+		}
+		var prompt string
+		if json.Unmarshal(req.Messages[0].Content, &prompt) != nil {
+			http.Error(w, "expected the case prompt", http.StatusBadRequest)
+			return
+		}
+		c, ok := byPrompt[prompt]
+		if !ok {
+			http.Error(w, "unknown case prompt", http.StatusBadRequest)
+			return
+		}
+		content, stop, err := visualLoopbackResponse(c, len(req.Messages), req.Messages[len(req.Messages)-1].Content)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		reply := map[string]any{
+			"content": content, "stop_reason": stop,
+			"usage": map[string]int{"input_tokens": 10, "output_tokens": 5},
+		}
+		if err := json.NewEncoder(w).Encode(reply); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+
+	var metrics visualCardMetrics
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			simulation := visualToolSimulation{files: files, views: map[string]wire.AssistantView{}}
+			cfg := ai.Config{BaseURL: server.URL, API: "messages", APIKey: "test", Model: "loopback"}
+			trace, _, err := runModel(cfg, visualSystem(t, c, files), c.Prompt, tools, simulation.call)
+			if err != nil {
+				t.Fatal(err)
+			}
+			score := scoreVisualReply(c, trace)
+			metrics.add(score.cardMetrics)
+			for _, failure := range score.failures {
+				t.Error(failure)
+			}
+		})
+	}
+	metrics.checkCorpus(t)
+}
+
+func visualLoopbackResponse(c visualAnswerCase, messageCount int, last json.RawMessage) ([]map[string]any, string, error) {
+	tool, statement, expectedKey := "", c.ProseReference, ""
+	var input map[string]any
+	switch {
+	case c.Category == visualHITLDecision:
+		tool, input, expectedKey = "ask_user", c.AskReference, "status"
+		statement = "The next step is waiting for your decision."
+	case c.wantsCard():
+		blocks := wire.AssistantViewBlocks(c.Reference)
+		if len(blocks) != 1 {
+			return nil, "", errors.New("expected one reference card")
+		}
+		view, err := blocks[0].Parse()
+		if err != nil {
+			return nil, "", err
+		}
+		statement = view.Fallback
+		if c.RichTableSummary {
+			tool, expectedKey = "view_show", "id"
+			input = map[string]any{"view": json.RawMessage(blocks[0].Raw)}
+		} else {
+			statement += "\n\n" + c.Reference
+		}
+	}
+	if tool != "" && messageCount == 1 {
+		return []map[string]any{{"type": "tool_use", "name": tool, "id": "tool_reference", "input": input}}, "tool_use", nil
+	}
+	if tool != "" {
+		var results []toolResult
+		if messageCount != 3 || json.Unmarshal(last, &results) != nil || len(results) != 1 ||
+			results[0].Type != "tool_result" || results[0].ToolUseID != "tool_reference" {
+			return nil, "", errors.New("expected one tool result in the follow-up")
+		}
+		var result map[string]json.RawMessage
+		if json.Unmarshal([]byte(results[0].Content), &result) != nil || result[expectedKey] == nil {
+			return nil, "", fmt.Errorf("expected a successful %s result", tool)
+		}
+	}
+	return []map[string]any{{"type": "text", "text": statement}}, "end_turn", nil
 }
 
 func TestVisualAnswersRunnerCapturesInlineReply(t *testing.T) {
@@ -800,6 +1287,157 @@ func TestVisualAnswersRunnerCapturesInlineReply(t *testing.T) {
 	if !slices.Equal(trace.replies, []string{replyText}) || trace.stop != "end_turn" || spent.Output != 5 ||
 		score.parsed != 1 || len(score.failures) != 0 {
 		t.Fatalf("trace %+v, usage %+v, score %+v", trace, spent, score)
+	}
+}
+
+const visualTestTable = `{"type":"table","columns":[{"title":"Plan"}],"rows":[["Basic"],["Plus"]]}`
+
+func TestVisualCardMetricClassification(t *testing.T) {
+	styled := `{"type":"table","columns":[{"title":"Plan"}],"rows":[["Basic"]],"cell_styles":[{"row":0,"col":0,"tone":"positive"}]}`
+	sorted := `{"type":"table","columns":[{"title":"Plan"}],"rows":[["Basic"]],"sortable":true}`
+	chart := `{"type":"chart","kind":"bar","series":[{"name":"Adoption","points":[{"label":"Basic","value":12}]}]}`
+	spark := `{"type":"metric","label":"Adoption","value":"12","spark":{"values":[10,11,12]}}`
+	section := func(items ...string) string { return `{"items":[` + strings.Join(items, ",") + `]}` }
+	detail := `,"pages":{"data":{"sections":[` + section(chart) + `]}}`
+	push := `{"type":"button","title":"Review adoption","action":{"id":"see_adoption","push":{"page":"data"}}}`
+	withVisibility := func(object, value string) string {
+		return strings.TrimSuffix(object, "}") + `,"visible":` + value + "}"
+	}
+	alwaysHidden := `{"$expr":["not",true]}`
+	potentiallyVisible := `{"$expr":["get","show"]}`
+	model := `,"model":{"show":false}`
+	for _, tc := range []struct {
+		name, section, extra string
+		bare, rich           bool
+	}{
+		{"plain table", section(visualTestTable), "", true, false},
+		{"headings and prose do not add interactive content", section(`{"type":"header","title":"Plans"}`, visualTestTable, `{"type":"text","text":"Two plans are available."}`), "", true, false},
+		{"several plain tables", section(visualTestTable, visualTestTable), "", true, false},
+		{"KPI alongside a plain table", section(visualTestTable, `{"type":"metric","label":"Adoption","value":"12"}`), "", false, false},
+		{"chart alongside a plain table", section(visualTestTable, chart), "", false, true},
+		{"chart on a reachable detail page", section(visualTestTable, push), detail, false, true},
+		{"page-level action opens a detail page", section(visualTestTable), `,"tabs":{
+			"name":"panel","value":"plans","items":[{"value":"plans","title":"Plans"},{"value":"data","title":"Data"}],
+			"action":{"id":"select_panel","push":{"page":"data"}}
+		}` + detail, false, true},
+		{"chart on an orphan detail page", section(visualTestTable), detail, true, false},
+		{"hidden action cannot open a detail page", section(visualTestTable, withVisibility(push, alwaysHidden)), detail, true, false},
+		{"reactive action can open a detail page", section(visualTestTable, withVisibility(push, potentiallyVisible)), model + detail, false, true},
+		{"hidden chart alongside a plain table", section(visualTestTable, withVisibility(chart, "false")), "", true, false},
+		{"always-false chart alongside a plain table", section(visualTestTable, withVisibility(chart, alwaysHidden)), "", true, false},
+		{"always-false section hides a chart and a binding", section(visualTestTable) + "," + withVisibility(section(chart, withVisibility(`{"type":"text","text":"Details"}`, potentiallyVisible)), alwaysHidden), model, true, false},
+		{"binding on an orphan page", section(visualTestTable), `,"pages":{"data":{"sections":[` + withVisibility(section(`{"type":"text","text":"Details"}`), potentiallyVisible) + `],"model":{"show":false}}}`, true, false},
+		{"model lookup can reveal a chart", section(visualTestTable, withVisibility(chart, potentiallyVisible)), model, false, true},
+		{"a zero result is not a boolean false", section(visualTestTable, withVisibility(chart, `{"$expr":["sub",1,1]}`)), "", false, true},
+		{"spark inside a metric", section(visualTestTable, spark), "", false, true},
+		{"cell style only", section(styled), "", false, true},
+		{"sort only", section(sorted), "", false, true},
+		{"a literal visible flag", `{"visible":true,"items":[` + visualTestTable + `]}`, "", true, false},
+		{"an always-true visibility expression", withVisibility(section(visualTestTable), `{"$expr":["not",false]}`), "", true, false},
+		{"a section visibility expression", withVisibility(section(`{"type":"text","text":"Details"}`), potentiallyVisible), model, false, true},
+		{"expression syntax inside prose", section(`{"type":"text","text":"The $expr notation is shown here."}`), "", false, false},
+		{"unused expression-shaped model value", section(visualTestTable), `,"model":{"example":{"$expr":["get","unused"]}}`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"fallback":"Compare sample plans.","sections":[` + tc.section + `]` + tc.extra + `}`
+			view, err := wire.ParseAssistantView([]byte(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := visualBareTable(view); got != tc.bare {
+				t.Errorf("bare table = %v, want %v", got, tc.bare)
+			}
+			if got := visualRich(view); got != tc.rich {
+				t.Errorf("interactive or visually rich = %v, want %v", got, tc.rich)
+			}
+		})
+	}
+}
+
+func TestVisualReachablePagesFollowPushesWithoutRepeatingPages(t *testing.T) {
+	view, err := wire.ParseAssistantView([]byte(`{
+		"fallback":"Read the example.",
+		"sections":[{"items":[
+			{"type":"button","title":"Details","action":{"id":"details","push":{"page":"details"}}},
+			{"type":"button","title":"Open details","action":{"id":"details_other","push":{"page":"details"}}}
+		]}],
+		"pages":{
+			"details":{"title":"Details","sections":[{"items":[
+				{"type":"button","title":"Summary","action":{"id":"summary","push":{"page":"summary"}}}
+			]}]},
+			"summary":{"title":"Summary","sections":[{"items":[
+				{"type":"button","title":"Details","action":{"id":"details_again","push":{"page":"details"}}}
+			]}]},
+			"orphan":{"title":"Orphan","sections":[{"items":[{"type":"text","text":"Unreachable"}]}]}
+		}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, page := range visualReachablePages(view) {
+		titles = append(titles, page.Title)
+	}
+	if want := []string{"", "Details", "Summary"}; !slices.Equal(titles, want) {
+		t.Fatalf("reached pages %q, want %q", titles, want)
+	}
+}
+
+func TestVisualMetricsTrackDisplayedCards(t *testing.T) {
+	card := func(item string) json.RawMessage {
+		return json.RawMessage(`{"fallback":"Compare plans.","sections":[{"items":[` + item + `]}]}`)
+	}
+	table := card(visualTestTable)
+	chart := card(`{"type":"chart","kind":"bar","series":[{"name":"Adoption","points":[{"label":"Basic","value":12}]}]}`)
+	show := func(view json.RawMessage) Call {
+		return Call{Tool: "view_show", Args: map[string]any{"view": view}}
+	}
+	update := func(view json.RawMessage, id string) Call {
+		return Call{Tool: "view_update", Args: map[string]any{"view": view, "id": id}}
+	}
+	c := visualAnswerCase{Category: visualProactive}
+	score := scoreVisualAnswer(c, modelTrace{
+		calls: []Call{show(table), update(chart, "view_eval_1"), show(chart), update(table, "missing")},
+	})
+	want := visualCardMetrics{cards: 2, bareTables: 1, proactive: 2, rich: 2}
+	if score.cardMetrics != want {
+		t.Errorf("card metrics %+v, want %+v", score.cardMetrics, want)
+	}
+	if !slices.Contains(score.failures, "view_show: bare static table belongs in Markdown") {
+		t.Errorf("a later update hid a bare table: %+v", score)
+	}
+	score = scoreVisualAnswer(c, modelTrace{calls: []Call{show(chart), update(table, "view_eval_1")}})
+	want = visualCardMetrics{cards: 1, bareTables: 1, proactive: 1, rich: 0}
+	if score.cardMetrics != want || !slices.Contains(score.failures, "view_update: bare static table belongs in Markdown") {
+		t.Errorf("bare final update scored %+v, want %+v", score, want)
+	}
+	score = scoreVisualAnswer(visualAnswerCase{Category: "sensitive"}, modelTrace{calls: []Call{show(chart)}})
+	if want := (visualCardMetrics{cards: 1}); score.cardMetrics != want {
+		t.Errorf("non-proactive card metrics %+v, want %+v", score.cardMetrics, want)
+	}
+}
+
+func TestVisualMarkdownTableChannel(t *testing.T) {
+	c := visualAnswerCase{Category: visualMarkdownTable, Density: "auto"}
+	markdown := "| Plan | Rate |\n| --- | ---: |\n| Basic | 5 |"
+	card := "```persona-view\n" + `{"fallback":"Basic costs 5.","sections":[{"items":[` + visualTestTable + `]}]}` + "\n```"
+	for _, tc := range []struct {
+		name, reply string
+		pass, bare  bool
+	}{
+		{"Markdown comparison", markdown, true, false},
+		{"plain list", "Basic costs 5.", false, false},
+		{"table without data", "| Plan | Rate |\n| --- | ---: |", false, false},
+		{"table in a code block", "```md\n" + markdown + "\n```", false, false},
+		{"inline bare table with prose", "Basic costs 5.\n\n" + card, false, true},
+		{"both Markdown and a redundant card", markdown + "\n\n" + card, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			score := scoreVisualReply(c, modelTrace{replies: []string{tc.reply}, stop: "end_turn"})
+			if (len(score.failures) == 0) != tc.pass || (score.cardMetrics.bareTables > 0) != tc.bare {
+				t.Errorf("scored %+v", score)
+			}
+		})
 	}
 }
 

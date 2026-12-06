@@ -70,7 +70,7 @@ func TestGoldenAssistantClaudeMD(t *testing.T) {
 		t.Fatalf("assistant.prepare compact instructions: %v", bare.prepared[0])
 	}
 	full, _ := bare.prepared[0]["claude_md"].(string)
-	if !strings.Contains(full, `"title":"Rollout comparison"`) || bare.prepared[0]["dir"] != compat.StateDir+"/assistant" {
+	if len(wire.AssistantViewBlocks(full)) != 1 || bare.prepared[0]["dir"] != compat.StateDir+"/assistant" {
 		t.Fatalf("assistant.prepare must retain the complete fallback for older nodes: %v", bare.prepared[0])
 	}
 }
@@ -79,46 +79,8 @@ func TestGoldenAssistantViewRepair(t *testing.T) {
 	golden(t, "assistant_view_repair", prompts.RenderAssistantViewRepair(prompts.AssistantViewRepair{Errors: []string{"persona-view block 0: fallback: include a plain text summary"}}))
 }
 
-func TestAssistantRichViewPromptKeepsCoreGuidance(t *testing.T) {
-	text := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{})
-	if blocks := wire.AssistantViewBlocks(text); len(blocks) != 0 {
-		t.Fatalf("shared prompt still carries %d full view examples; want them in the on-demand skill", len(blocks))
-	}
-	for _, want := range []string{"persona-views", "persona-view", "view_show", "view_update", "view_get", "ask_user", "fallback", "HTML", "密码"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("missing core rich view guidance: %s", want)
-		}
-	}
-	for _, moved := range []string{"getBoundingClientRect", "stat_grid 把多项放进 stats 数组", `"title":"Rollout comparison"`} {
-		if strings.Contains(text, moved) {
-			t.Fatalf("detailed view procedure remains inline: %s", moved)
-		}
-	}
-	full := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{FullViewGuide: true})
-	blocks := wire.AssistantViewBlocks(full)
-	if len(blocks) != 1 {
-		t.Fatalf("legacy fallback has %d complete examples, want 1", len(blocks))
-	}
-	if view, err := blocks[0].Parse(); err != nil || len(wire.Actions(view)) != 0 {
-		t.Fatalf("legacy fallback must teach a valid, read-only view: %v", err)
-	}
-	for _, want := range []string{"getBoundingClientRect", "stat_grid 把多项放进 stats 数组", "persona.reply", "persona.open"} {
-		if !strings.Contains(full, want) {
-			t.Errorf("legacy fallback lost %q", want)
-		}
-	}
-}
-
-func TestAssistantClaudeMDVisualAnswersAnalyticsTriggers(t *testing.T) {
-	for _, locale := range []struct {
-		name     string
-		triggers []string
-		plainQA  string
-	}{
-		{"zh-Hans", []string{"多指标统计", "分布", "拆解", "量化比较", "数据分析", "须用 `ask_user`", "只读 `context_view`", "本地 `$expr`", "非阻塞跟进"}, "句简单问答保持纯文本"},
-		{"en", []string{"multi-metric statistics", "distributions", "breakdowns", "quantitative comparisons", "structured data analysis", "must use `ask_user`", "read-only `context_view`", "local `$expr`", "optional non-blocking follow-ups"}, "1–2 sentence Q&A as plain text"},
-		{"ja", []string{"複数指標の統計", "分布", "内訳", "定量比較", "構造化データ分析", "必ず `ask_user`", "読み取り専用の `context_view`", "ローカルの `$expr`", "進行を止めない任意のフォローアップ"}, "1〜2 文の簡単な問答はプレーンテキスト"},
-	} {
+func TestGoldenAssistantVisualReplies(t *testing.T) {
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
 		for _, mode := range []struct {
 			name    string
 			density string
@@ -131,26 +93,39 @@ func TestAssistantClaudeMDVisualAnswersAnalyticsTriggers(t *testing.T) {
 			{"text_only", "text_only", false},
 			{"full_text_only", "text_only", true},
 		} {
-			t.Run(locale.name+"/"+mode.name, func(t *testing.T) {
+			t.Run(locale+"/"+mode.name, func(t *testing.T) {
 				got := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
-					Language:             answerLanguage(locale.name),
+					Language:             answerLanguage(locale),
 					VisualAnswersDensity: mode.density,
 					FullViewGuide:        mode.full,
 				})
-				if mode.density == "text_only" {
-					if !strings.Contains(got, "`text_only`") || strings.Contains(got, "persona-views") || len(wire.AssistantViewBlocks(got)) > 0 {
-						t.Error("text-only prompt should suppress visual guidance and card examples")
-					}
-					for _, trigger := range locale.triggers {
-						if strings.Contains(got, trigger) {
-							t.Errorf("text-only prompt contains analytics trigger %q", trigger)
-						}
-					}
-					return
+				_, tail, started := strings.Cut(got, "<visual-replies>\n")
+				guide, _, ended := strings.Cut(tail, "</visual-replies>\n")
+				if !started || !ended {
+					t.Fatal("missing visual replies guide")
 				}
-				for _, want := range append(locale.triggers, locale.plainQA, "UI v14") {
-					if !strings.Contains(got, want) {
-						t.Errorf("rendered visual guidance missing %q", want)
+				if mode.name == "auto" || mode.name == "full_auto" || mode.name == "text_only" {
+					golden(t, "assistant_visual_replies."+mode.name+"."+locale, guide)
+				}
+				wantBlocks := 0
+				if mode.full && mode.density != "text_only" {
+					wantBlocks = 1
+				}
+				blocks := wire.AssistantViewBlocks(got)
+				if len(blocks) != wantBlocks {
+					t.Fatalf("found %d card examples, want %d", len(blocks), wantBlocks)
+				}
+				for _, block := range blocks {
+					view, err := block.Parse()
+					if err != nil || len(wire.Actions(view)) != 0 {
+						t.Fatalf("fallback must teach a valid, read-only card: %v", err)
+					}
+					for _, section := range view.Sections {
+						for _, item := range section.Items {
+							if item.Type == wire.ComponentTable {
+								t.Error("fallback teaches a static table card")
+							}
+						}
 					}
 				}
 			})

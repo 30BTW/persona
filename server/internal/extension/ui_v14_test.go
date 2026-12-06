@@ -11,9 +11,6 @@ import (
 )
 
 func TestUIVersion14FitAndDowngrade(t *testing.T) {
-	if UIVersion != 14 {
-		t.Fatalf("UIVersion = %d, want 14", UIVersion)
-	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "schema", "extension", "examples", "View.v14-matrix-grid.json"))
 	if err != nil {
 		t.Fatal(err)

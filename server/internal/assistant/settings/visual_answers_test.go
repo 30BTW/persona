@@ -166,89 +166,34 @@ func TestVisualAnswersAndIntelligentUISettingsLifecycle(t *testing.T) {
 }
 
 func TestAssistantClaudeMDVisualAnswersDensity(t *testing.T) {
-	// Default (unset -> auto) and explicit "auto" render identical proactive UI v14 guidance.
-	defaultMD := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
-		VisualAnswersDensity: settings.VisualAnswersDensityMode(""),
-	})
-	autoMD := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
-		VisualAnswersDensity: settings.VisualAnswersDensityAuto,
-	})
-	if autoMD != defaultMD {
-		t.Fatalf("explicit auto density diverged from unset default")
-	}
-	for _, want := range []string{
-		"原理/算法/架构",
-		"计算器/权衡",
-		"公式/内存/空间布局",
-		"主动读 `persona-views`",
-		"UI v14 `persona-view`",
-		"1–2句简单问答保持纯文本",
+	for _, locale := range []struct{ name, language string }{
+		{"en", "English"}, {"zh-Hans", ""}, {"ja", "日本語"},
 	} {
-		if !strings.Contains(autoMD, want) {
-			t.Errorf("auto AGENTS.md missing %q", want)
-		}
-	}
-
-	// Compact mode requests concise cards / compact expandable summaries.
-	compactMD := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
-		VisualAnswersDensity: settings.VisualAnswersDensityCompact,
-	})
-	for _, want := range []string{"`compact`", "UI v14 `persona-view`", "短卡或可展开摘要", "persona-views"} {
-		if !strings.Contains(compactMD, want) {
-			t.Errorf("compact AGENTS.md missing %q", want)
-		}
-	}
-	if strings.Contains(autoMD, "短卡或可展开摘要") {
-		t.Errorf("auto AGENTS.md includes the compact density rule")
-	}
-
-	// Text-only mode enforces plain text and omits persona-view/html card instructions.
-	textOnlyMD := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
-		VisualAnswersDensity: settings.VisualAnswersDensityTextOnly,
-	})
-	for _, want := range []string{"`text_only`", "仅用纯文本", "不用卡片、`view_show`/`view_update` 或 `context_view`", "ask_user"} {
-		if !strings.Contains(textOnlyMD, want) {
-			t.Errorf("text_only AGENTS.md missing %q", want)
-		}
-	}
-	if strings.Contains(textOnlyMD, "persona-views") {
-		t.Errorf("text_only AGENTS.md must not instruct reading persona-views")
-	}
-
-	// FullViewGuide also respects text_only (never emits card examples).
-	fullTextOnly := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
-		FullViewGuide:        true,
-		VisualAnswersDensity: settings.VisualAnswersDensityTextOnly,
-	})
-	if blocks := wire.AssistantViewBlocks(fullTextOnly); len(blocks) != 0 {
-		t.Fatalf("FullViewGuide with text_only still emitted %d persona-view blocks", len(blocks))
-	}
-	if !strings.Contains(fullTextOnly, "`text_only`") {
-		t.Errorf("FullViewGuide with text_only missing text_only rule")
-	}
-
-	// English and Japanese branches follow visual_answers_density as well.
-	for _, tc := range []struct {
-		lang    string
-		density string
-		want    []string
-	}{
-		{"English", settings.VisualAnswersDensityAuto, []string{"Read `persona-views`", "UI v14 `persona-view` proactively", "1–2 sentence Q&A as plain text"}},
-		{"English", settings.VisualAnswersDensityCompact, []string{"`compact`", "a concise card or expandable summary", "persona-views"}},
-		{"English", settings.VisualAnswersDensityTextOnly, []string{"`text_only`", "plain text without cards", "`view_show`, `view_update`, or `context_view`", "Use `ask_user`"}},
-		{"日本語", settings.VisualAnswersDensityAuto, []string{"`persona-views` を読み", "UI v14 `persona-view`", "1〜2 文の簡単な問答はプレーンテキスト"}},
-		{"日本語", settings.VisualAnswersDensityCompact, []string{"`compact`", "簡潔なカードか折りたたみ要約", "persona-views"}},
-		{"日本語", settings.VisualAnswersDensityTextOnly, []string{"`text_only`", "プレーンテキストのみ", "カード・`view_show` / `view_update`・`context_view` は使わず", "`ask_user`"}},
-	} {
-		got := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
-			Language:             tc.lang,
-			VisualAnswersDensity: tc.density,
-		})
-		for _, want := range tc.want {
-			if !strings.Contains(got, want) {
-				t.Errorf("lang=%q density=%q missing %q", tc.lang, tc.density, want)
+		t.Run(locale.name, func(t *testing.T) {
+			render := func(density string, full bool) string {
+				return prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
+					Language: locale.language, VisualAnswersDensity: density, FullViewGuide: full,
+				})
 			}
-		}
+			auto := render(settings.VisualAnswersDensityAuto, true)
+			if auto != render(settings.VisualAnswersDensityMode(""), true) {
+				t.Error("explicit auto density diverged from unset default")
+			}
+			compact := render(settings.VisualAnswersDensityCompact, true)
+			if compact == auto {
+				t.Error("compact density did not change the guide")
+			}
+			if autoCards, compactCards := len(wire.AssistantViewBlocks(auto)), len(wire.AssistantViewBlocks(compact)); autoCards != 1 || compactCards != 1 {
+				t.Errorf("full guides have %d auto and %d compact examples, want one each", autoCards, compactCards)
+			}
+			textOnly := render(settings.VisualAnswersDensityTextOnly, false)
+			if full := render(settings.VisualAnswersDensityTextOnly, true); full != textOnly {
+				t.Error("text-only guidance depends on full guide availability")
+			}
+			if blocks := wire.AssistantViewBlocks(textOnly); len(blocks) != 0 {
+				t.Errorf("text-only guidance emitted %d card examples", len(blocks))
+			}
+		})
 	}
 }
 
