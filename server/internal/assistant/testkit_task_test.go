@@ -2941,3 +2941,15 @@ func workspaceTaskService(t *testing.T) (*Service, *fakeHub) {
 	}
 	return s, f
 }
+
+func countDeviceCalls(f *fakeHub, device, method string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, call := range f.calls {
+		if (device == "" || call.Device == device) && call.Method == method {
+			n++
+		}
+	}
+	return n
+}
