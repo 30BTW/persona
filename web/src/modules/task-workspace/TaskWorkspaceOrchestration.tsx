@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { type TaskDetailsResponse } from "../../features/tasks";
 import { formatDate, t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
-import { Button, Loading, toast } from "../../ui/atoms";
+import { Button, PageLoading, toast } from "../../ui/atoms";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { SegmentedTrack } from "../../ui/Segmented";
@@ -1091,9 +1091,7 @@ export function TaskWorkspaceOrchestration({
           </div>
 
           {traceLoading && !trace ? (
-            <div className="flex h-24 items-center justify-center">
-              <Loading />
-            </div>
+            <PageLoading className="h-24" />
           ) : traceError ? (
             <div className="flex flex-col items-center gap-2 py-4 text-center" role="alert">
               <p className="text-submeta text-ink-2">{errorText(traceError)}</p>

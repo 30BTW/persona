@@ -5,11 +5,12 @@
 // - Active write-scope conflicts (GET /write-conflicts)
 // - Read-only merge train snapshot (GET /mergetrain)
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatDate, t } from "../../i18n";
+import { t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
-import { ago, safeWebURL } from "../../lib/format";
-import { Button, Loading, toast } from "../../ui/atoms";
+import { safeWebURL } from "../../lib/format";
+import { Button, PageLoading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { When } from "../../ui/When";
 import {
   fetchWorkspaceDecisionGroups,
   fetchWorkspaceMergeTrain,
@@ -470,9 +471,7 @@ export function WorkspaceDecisionsPanel({
       )}
 
       {loading && !data ? (
-        <div className="flex h-32 items-center justify-center">
-          <Loading />
-        </div>
+        <PageLoading className="h-32" />
       ) : error ? (
         <div className="tw-panel-card flex flex-col items-center gap-2 py-6 text-center" role="alert">
           <p className="text-meta text-ink-2">{errorText(error)}</p>
@@ -570,11 +569,7 @@ export function WorkspaceDecisionsPanel({
                               >
                                 {displayTitle(item.task_id)}
                               </button>
-                              {item.asked_at && (
-                                <span className="shrink-0 text-submeta text-ink-3 tabular-nums">
-                                  {ago(item.asked_at) || formatDate(item.asked_at)}
-                                </span>
-                              )}
+                              {item.asked_at && <When at={item.asked_at} className="shrink-0 text-submeta text-ink-3" />}
                             </div>
                             {promptText && (
                               <p className="text-tree-row text-ink-2 [overflow-wrap:anywhere]">{promptText}</p>
@@ -1172,9 +1167,7 @@ export function WorkspaceConflictsPanel({
       </div>
 
       {loading && conflicts.length === 0 ? (
-        <div className="flex h-32 items-center justify-center">
-          <Loading />
-        </div>
+        <PageLoading className="h-32" />
       ) : error ? (
         <div className="tw-panel-card flex flex-col items-center gap-2 py-6 text-center" role="alert">
           <p className="text-meta text-ink-2">{errorText(error)}</p>
@@ -1390,11 +1383,7 @@ export function WorkspaceMergeTrainPanel({
           {item.head_oid && (
             <code className="tw-path-chip">{item.head_oid.slice(0, 7)}</code>
           )}
-          {item.checked_at && (
-            <span className="text-submeta text-ink-3 tabular-nums">
-              {ago(item.checked_at) || formatDate(item.checked_at)}
-            </span>
-          )}
+          {item.checked_at && <When at={item.checked_at} className="text-submeta text-ink-3" />}
         </div>
       </li>
     );
@@ -1422,9 +1411,7 @@ export function WorkspaceMergeTrainPanel({
       </div>
 
       {loading && !snapshot ? (
-        <div className="flex h-32 items-center justify-center">
-          <Loading />
-        </div>
+        <PageLoading className="h-32" />
       ) : error ? (
         <div className="tw-panel-card flex flex-col items-center gap-2 py-6 text-center" role="alert">
           <p className="text-meta text-ink-2">{errorText(error)}</p>

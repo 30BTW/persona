@@ -4,11 +4,11 @@
 // breathable top tab bar and automatically scopes every tab to the selected direction.
 import { useCallback, useMemo, useState } from "react";
 import { getCachedTaskDetail, type TaskSummary } from "../../features/tasks";
-import { formatDate, t } from "../../i18n";
-import { ago } from "../../lib/format";
+import { t } from "../../i18n";
 import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/todo-board-wire";
-import { Button, cx, IconButton, Loading } from "../../ui/atoms";
+import { Button, cx, IconButton, PageLoading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { When } from "../../ui/When";
 import { TasksRailToggle } from "../../views/tasks/TasksRailToggle";
 import type {
   WorkspaceFilterOption,
@@ -516,9 +516,7 @@ export function TaskWorkspaceCanvas({
               onMutated={onRefresh}
             />
           ) : loading && !board ? (
-            <div className="flex h-48 items-center justify-center">
-              <Loading />
-            </div>
+            <PageLoading className="h-48" />
           ) : showDirectionKanban ? (
             <TaskWorkspaceDirectionKanban
               manager={manager}
@@ -641,11 +639,7 @@ export function TaskWorkspaceCanvas({
                               <span className="truncate text-submeta text-ink-2">{prompt}</span>
                             )}
                           </div>
-                          {item.asked_at && (
-                            <span className="shrink-0 text-submeta text-ink-3 tabular-nums">
-                              {ago(item.asked_at) || formatDate(item.asked_at)}
-                            </span>
-                          )}
+                          {item.asked_at && <When at={item.asked_at} className="shrink-0 text-submeta text-ink-3" />}
                           <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
                         </button>
                       );
@@ -739,11 +733,7 @@ export function TaskWorkspaceCanvas({
                           <span className="shrink-0 text-submeta text-ink-3 whitespace-nowrap">
                             {bucketLabel(bucketKey)}
                           </span>
-                          {updatedAt && (
-                            <span className="shrink-0 text-submeta text-ink-3 tabular-nums">
-                              {ago(updatedAt) || formatDate(updatedAt)}
-                            </span>
-                          )}
+                          {updatedAt && <When at={updatedAt} className="shrink-0 text-submeta text-ink-3" />}
                           <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
                         </button>
                       );

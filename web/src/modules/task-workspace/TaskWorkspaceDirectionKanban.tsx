@@ -18,9 +18,8 @@
 // (keeping deeper grandchildren converged inside their parent card). Never shown in single-direction mode.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createTask, getCachedTaskDetail, type TaskSummary } from "../../features/tasks";
-import { formatDate, t } from "../../i18n";
+import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
-import { ago } from "../../lib/format";
 import { composing } from "../../lib/send-history";
 import {
   parseTodoBoardSectionKey,
@@ -30,6 +29,7 @@ import {
 import { Button, cx, IconButton, Menu, Spinner, toast, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import type { MenuItem } from "../../ui/menu-model";
+import { When } from "../../ui/When";
 import { TaskDetailView } from "../../views/tasks/TaskDetailView";
 import { reorganizeWorkspaceTasks, type WorkspaceFilterOption } from "./api";
 import type { HydratedTaskMeta } from "./useTaskTitleHydration";
@@ -1283,11 +1283,7 @@ export function TaskWorkspaceDirectionKanban({
                                 </span>
                               )}
 
-                              {card.updatedAt && (
-                                <span className="ml-auto shrink-0 tabular-nums whitespace-nowrap">
-                                  {ago(card.updatedAt) || formatDate(card.updatedAt)}
-                                </span>
-                              )}
+                              {card.updatedAt && <When at={card.updatedAt} className="ml-auto shrink-0 whitespace-nowrap" />}
                             </div>
 
                             {card.activeSubtasks.length > 0 && (

@@ -54,3 +54,32 @@ describe("dates on a page", () => {
     expect(log?.lines.some((line) => NAMED_LOCALE.test(line))).toBe(true);
   });
 });
+
+/** A past moment built by hand from ago() and formatDate(): "Yesterday" or "3 days ago" where the rule says a date, no
+ *  exact time on hover, and words that never move on. <When> is that moment by the rule (#24256). */
+const HAND_WHEN = /\bago\([^)]*\)\s*\|\|\s*formatDate\(/;
+
+/** Places still building their own, there when this guard came: each goes when it moves to <When>, and the list only
+ *  shrinks. They wait on the Tasks and To-dos merge, which may reshape these pages. */
+const HAND_WHEN_LEFT: Record<string, number> = {
+  "views/tasks/TaskDetailView.tsx": 3,
+  "views/tasks/TasksBasicPage.tsx": 1,
+};
+
+describe("a past moment on a page", () => {
+  const found = new Map<string, number>();
+  for (const hit of hits(HAND_WHEN)) {
+    const file = hit.slice(0, hit.lastIndexOf(":"));
+    found.set(file, (found.get(file) ?? 0) + 1);
+  }
+
+  it("is <When>, not ago() || formatDate() built by hand", () => {
+    const over = [...found].filter(([file, n]) => n > (HAND_WHEN_LEFT[file] ?? 0)).map(([file, n]) => `${file}: ${n}`);
+    expect(over, "draw <When at={…} /> from ui/When.tsx instead").toEqual([]);
+  });
+
+  it("lists only the places that still build it, so the list shrinks", () => {
+    const stale = Object.entries(HAND_WHEN_LEFT).filter(([file, n]) => (found.get(file) ?? 0) < n).map(([file, n]) => `${file}: ${n}`);
+    expect(stale, "lower or remove the entry in HAND_WHEN_LEFT").toEqual([]);
+  });
+});

@@ -8,18 +8,18 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import type { TasksPageSlotProps } from "../../core/module-host";
 import { getCachedTaskDetail, taskCompositeKey, type TaskSummary } from "../../features/tasks";
-import { formatDate, t } from "../../i18n";
+import { t } from "../../i18n";
 import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
-import { ago } from "../../lib/format";
 import { navigate } from "../../lib/router";
 import { parseTodoBoardSectionKey, type TodoBoardProjection, type TodoBoardSectionKey } from "../../lib/todo-board-wire";
-import { Button, cx, IconButton, Loading, Menu, useMenu } from "../../ui/atoms";
+import { Button, cx, IconButton, Menu, PageLoading, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import type { MenuItem } from "../../ui/menu-model";
 import { SearchField } from "../../ui/SearchField";
 import { StatusMark } from "../../ui/StatusMark";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { TreePaneSplitter } from "../../ui/TreePaneSplitter";
+import { When } from "../../ui/When";
 import {
   buildDirectionOptions,
   buildRepositoryOptions,
@@ -1114,9 +1114,7 @@ export function TaskWorkspaceBoard({
                   {t("task-workspace.child_progress", { done: progress.done, total: progress.total })}
                 </span>
               ) : task.updatedAt ? (
-                <span className="whitespace-nowrap">
-                  {ago(task.updatedAt) || formatDate(task.updatedAt)}
-                </span>
+                <When at={task.updatedAt} className="whitespace-nowrap" />
               ) : null}
             </span>
           </div>
@@ -1283,7 +1281,6 @@ export function TaskWorkspaceBoard({
                 (item.direction_id ? directionLabelById.get(item.direction_id) || "" : "")
               : "";
             const hasContext = Boolean(parentTitle || dirLabel);
-            const timeLabel = item.updated_at ? ago(item.updated_at) || formatDate(item.updated_at) : "";
 
             return (
               <div
@@ -1329,12 +1326,9 @@ export function TaskWorkspaceBoard({
                     >
                       {title}
                     </span>
-                    {timeLabel && (
-                      <span
-                        data-testid="tw-history-time"
-                        className="shrink-0 whitespace-nowrap text-submeta text-ink-3 tabular-nums"
-                      >
-                        {timeLabel}
+                    {item.updated_at && (
+                      <span data-testid="tw-history-time" className="shrink-0 whitespace-nowrap text-submeta text-ink-3">
+                        <When at={item.updated_at} />
                       </span>
                     )}
                   </div>
@@ -1903,8 +1897,8 @@ export function TaskWorkspaceBoard({
 
             <div className="tw-scroll">
               {isColdLoading ? (
-                <div className="flex h-48 items-center justify-center" data-testid="tw-loading">
-                  <Loading />
+                <div data-testid="tw-loading">
+                  <PageLoading className="h-48" />
                 </div>
               ) : unavailable ? (
                 <div className="flex flex-col items-center gap-3 px-6 py-12 text-center" data-testid="tw-unavailable">
