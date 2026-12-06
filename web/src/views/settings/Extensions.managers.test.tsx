@@ -281,11 +281,9 @@ describe("Settings › Integrations extension rows", () => {
     act(() => chooseManager("m-2"));
     act(() => root.render(<Integrations route={{ scope: integrationScope(), view: { kind: "list" }, filter: "all" }} onOpen={() => {}} onBack={() => {}} />));
     await flush();
-    // the list's red line says it could not load; why (this assistant is offline) is under Original (#24539)
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe(t("settings-integrations.projection_load_failed"));
-    const original = [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) => b.textContent?.includes(t("ui-disclosure.raw")))!;
-    act(() => original.click());
-    expect(host.querySelector("pre")?.textContent).toBe(t("settings-integrations.projection_temporarily_unavailable"));
+    // the page's own reason is plain words: in the red line, nothing folded (DESIGN_SYSTEM.md 3.10.1, #24539)
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(t("settings-integrations.projection_load_error", { error: t("settings-integrations.projection_temporarily_unavailable") }));
+    expect([...host.querySelectorAll("button[aria-expanded]")].some((b) => b.textContent?.includes(t("ui-disclosure.raw")))).toBe(false);
     expect(host.querySelector("[data-integrations-empty]")).toBeNull();
     act(() => chooseManager("m-1"));
     await flush();

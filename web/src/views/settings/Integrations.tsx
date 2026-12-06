@@ -875,7 +875,7 @@ function IntegrationsForManager({
     </div>
   );
 
-  const { errors: loadErrors, error: catalogError, refresh: retryCatalog } = data;
+  const { errors: loadErrors, error: catalogError, errorRaw: catalogErrorRaw, refresh: retryCatalog } = data;
   const hiddenByToggle = hideUnconfigured && unconfiguredHiddenCount > 0;
   const attentionRows = listLayout === "grouped" ? capabilityGrouped.attention : flatOrdered.attention;
   const flatOtherLabelKey =
@@ -889,7 +889,11 @@ function IntegrationsForManager({
         !loaded && items.length === 0 ? (
           <Group anchor="integrations">
             <div className="px-2 py-1">
-              <ListError text={t("settings-integrations.projection_load_failed")} original={catalogError} onRetry={retryCatalog} />
+              {/* the page's own reason ("This assistant is temporarily unavailable.") is plain words, said in the red line;
+                  the hub's or the network's text is folded under Original (DESIGN_SYSTEM.md 3.10.1, #24539) */}
+              {catalogErrorRaw
+                ? <ListError text={t("settings-integrations.projection_load_failed")} original={catalogError} onRetry={retryCatalog} />
+                : <ListError text={t("settings-integrations.projection_load_error", { error: catalogError })} onRetry={retryCatalog} />}
             </div>
           </Group>
         ) : (

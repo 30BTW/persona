@@ -9,13 +9,16 @@ import { setRoster, useRoster, type ManagerList } from "../../../lib/managers";
 import { currentScopedAssistantRoster, ownedAssistant, verifyScopedAssistantRoster, type ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
 import { useScopedAssistant } from "./useScopedAssistant";
 
-type Decision = { mode: "pending" | "projection" | "legacy" } | { mode: "error"; error: string };
+/** A failed read in words: the page's own sentence (`raw` false: the assistant is offline or gone), or the error as the
+ *  hub or the network gave it (`raw` true), which a list folds under "Original" (DESIGN_SYSTEM.md 3.10.1, #24539). */
+type ReadFailure = { error: string; raw: boolean };
+type Decision = { mode: "pending" | "projection" | "legacy" } | ({ mode: "error" } & ReadFailure);
 
 const unavailable = () => t("settings-integrations.projection_temporarily_unavailable");
 const pending: Decision = { mode: "pending" };
 const temporary = (error: unknown) => error instanceof ApiError && error.status === 503;
-const readError = (error: unknown) => error instanceof ApiError && error.status === 503 &&
-  (error.code === "assistant_offline" || typeof error.body.error !== "string") ? unavailable() : errorText(error);
+const readError = (error: unknown): ReadFailure => error instanceof ApiError && error.status === 503 &&
+  (error.code === "assistant_offline" || typeof error.body.error !== "string") ? { error: unavailable(), raw: false } : { error: errorText(error), raw: true };
 
 /** An unknown roster waits for negotiation. Only a confirmed absence selects the legacy catalog. */
 export function useIntegrationProjectionMode(manager: string) {
@@ -36,10 +39,10 @@ export function useIntegrationProjectionMode(manager: string) {
     const decide = (checked: ManagerList | null) => {
       const target = checked?.managers.find(({ id }) => id === manager);
       if (checked ? !target : manager !== BUILTIN_MANAGER) {
-        setDecision({ mode: "error", error: t("settings-managers.err_gone") });
+        setDecision({ mode: "error", error: t("settings-managers.err_gone"), raw: false });
       } else if (target && target.online !== true) {
         // The roster only advertises a connected assistant's capabilities. Keep a known projection.
-        setDecision({ mode: "error", error: unavailable() }, true);
+        setDecision({ mode: "error", error: unavailable(), raw: false }, true);
       } else {
         setDecision({ mode: supportsIntegrationsProjection(checked, manager) ? "projection" : "legacy" });
       }
@@ -60,7 +63,7 @@ export function useIntegrationProjectionMode(manager: string) {
         decide(checked);
       },
       (error: unknown) => {
-        if (active) setDecision({ mode: "error", error: readError(error) }, temporary(error));
+        if (active) setDecision({ mode: "error", ...readError(error) }, temporary(error));
       },
     );
     return () => { active = false; };
@@ -76,7 +79,7 @@ export function useIntegrationProjectionMode(manager: string) {
   };
 }
 
-type IntegrationRead<T> = { key: string; routing: string; attempt: number; value?: T; error?: string };
+type IntegrationRead<T> = { key: string; routing: string; attempt: number; value?: T; error?: string; errorRaw?: boolean };
 
 export function useIntegrationRead<T>(
   manager: string, kind: string, id: string, read?: (client: ScopedAssistantClient, fresh: boolean) => Promise<T>,
@@ -100,8 +103,11 @@ export function useIntegrationRead<T>(
     void read(client, fresh).then(
       (value) => { if (active) setSnapshot({ ...request, value }); },
       (error: unknown) => {
-        if (active) setSnapshot((previous) => ({
-          ...request, value: temporary(error) && previous?.key === request.key ? previous.value : undefined, error: readError(error),
+        if (!active) return;
+        const failure = readError(error);
+        setSnapshot((previous) => ({
+          ...request, value: temporary(error) && previous?.key === request.key ? previous.value : undefined,
+          error: failure.error, errorRaw: failure.raw,
         }));
       },
     );
@@ -113,7 +119,8 @@ export function useIntegrationRead<T>(
   const value = current?.value;
   const visible = value !== undefined && (loading || current?.error) && keepWhileUnavailable && !keepWhileUnavailable(value)
     ? undefined : value;
-  return { value: visible, error: !loading || visible !== undefined ? current?.error : undefined, loading, refresh };
+  const error = !loading || visible !== undefined ? current?.error : undefined;
+  return { value: visible, error, errorRaw: error !== undefined && current?.errorRaw === true, loading, refresh };
 }
 
 const catalogHasRows = (value: IntegrationCatalog) => value.items.some((item) => item.availability.state !== "module_off");

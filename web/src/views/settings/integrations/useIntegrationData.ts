@@ -146,6 +146,8 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
     markets: legacy ? legacyCatalog.markets : markets.value,
     errors,
     error: mode.mode === "error" ? mode.error : catalog.error,
+    /** `error` is the hub's or the network's text, not the page's own sentence: a list folds it (#24539). */
+    errorRaw: mode.mode === "error" ? mode.raw : catalog.errorRaw,
     refresh: mode.mode === "error" ? mode.retry : reloadCatalog,
     detail: {
       ready, model, target: target && { ...target, manager }, source,
