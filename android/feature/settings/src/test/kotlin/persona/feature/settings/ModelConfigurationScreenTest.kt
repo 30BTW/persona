@@ -20,6 +20,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.currentCoroutineContext
 import org.junit.After
@@ -257,6 +258,53 @@ class ModelConfigurationScreenTest {
                     } else rule.onNodeWithText(label(R.string.settings_model_how_runs_detail)).assertIsDisplayed()
                 }
                 advanced().performClick()
+            }
+        }
+    }
+
+    @Test fun aPinnedOverviewRowKeepsItsTextReadableBesideALongFollowLabel() {
+        val origin = "Claude Code local config (~/.claude/settings.json)"
+        val pinned = listOf(
+            ModelPurpose("chat.defaults", "Conversation defaults for every new chat and scheduled task", "Everyday uses",
+                effective = ModelBinding(model = "Example chat model")),
+            ModelPurpose("assistant.main", "Main chat", "Everyday uses", parent = "chat.defaults",
+                override = ModelBinding(model = "Example pinned model"),
+                effective = ModelBinding(provider = "launcher.claude", model = "Example pinned model", effort = "high"),
+                fields = listOf("provider", "model", "effort"),
+                effectiveResolved = ResolvedBinding(provider = "launcher.claude", providerName = "Claude Code",
+                    model = "example-pinned-model", modelName = "Example pinned model", effort = "high", originLabel = origin)),
+        )
+        val api = object : ModelConfiguration {
+            override suspend fun catalog() = ModelCatalog(pinned)
+            override suspend fun purpose(id: String) = ModelPurposeDetail(pinned.first { it.id == id })
+            override suspend fun save(purpose: ModelPurpose, draft: ModelConfigurationDraft) = ModelPurposeSave.Conflict
+            override suspend fun providerModels(provider: String, refresh: Boolean, machine: String?): ProviderModels? = null
+        }
+        var dark by mutableStateOf(false)
+        rule.setContent {
+            CompositionLocalProvider(LocalManagerRoster provides roster) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                    Box(Modifier.testTag("model-shot").width(400.dp).height(900.dp).background(PersonaTheme.palette.background)) {
+                        ModelConfigurationPage(api, onBack = {}, onPurpose = { _, _ -> }, providers = providers, onProviders = {})
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        val row = rule.onNodeWithTag("overview-slot-main_chat").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val originText = rule.onNodeWithText(origin).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val reset = rule.onNodeWithTag("overview-reset-assistant.main").assertIsDisplayed().getUnclippedBoundsInRoot()
+        // The text gets the row's width rather than what the never-wrapping reset label leaves over.
+        assertTrue("origin text is ${originText.width} wide in a ${row.width} row", originText.width >= row.width * 0.6f)
+        assertTrue("the reset button sits under the text", reset.top >= originText.bottom)
+        assertTrue("the reset button stays inside the row", reset.right <= row.right)
+        for (night in listOf(false, true)) {
+            dark = night
+            Snapshot.sendApplyNotifications(); rule.waitForIdle()
+            val bitmap = rule.onNodeWithTag("model-shot").captureToImage().asAndroidBitmap()
+            File(out(), "models-overview-pinned-${if (night) "dark" else "light"}.png").outputStream().use {
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
         }
     }
