@@ -97,6 +97,7 @@ func (d *Devices) machineByID(id string) *Machine {
 	if id == "" {
 		return nil
 	}
+	id = d.aliasMachineID(id)
 	entry, f := d.cfgMachine(id), &d.fleet
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -112,6 +113,24 @@ func (d *Devices) machineByID(id string) *Machine {
 		}
 	}
 	return nil
+}
+
+// aliasMachineID follows the configured MachineAliases to the id that physically carries the named machine. Chains
+// are followed to their end; a cycle stops at the first repeated id so resolution fails through the normal lookup
+// instead of looping.
+func (d *Devices) aliasMachineID(id string) string {
+	seen := make(map[string]struct{}, len(d.opts.MachineAliases))
+	for {
+		to, ok := d.opts.MachineAliases[id]
+		if !ok || to == "" || to == id {
+			return id
+		}
+		if _, dup := seen[id]; dup {
+			return id
+		}
+		seen[id] = struct{}{}
+		id = to
+	}
 }
 func (d *Devices) pathsOf(m *Machine) []*nodePath {
 	if m == nil {

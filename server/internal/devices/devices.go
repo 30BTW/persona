@@ -116,6 +116,11 @@ type Options struct {
 	// ConfigFile is the manager's manager.json (internal/managerconf): its usage section (the account-pool gateways
 	// and their keys, usagegateways.go) is read and written there. "": none (tests).
 	ConfigFile string
+	// MachineAliases maps a legacy/logical machine id to the id that physically carries it. A hub migration can keep
+	// conversation rows whose machine_id is an old identity this manager's machine list no longer has; calls naming
+	// the old id resolve to the target machine instead of failing with no_device. Resolution only: session ownership
+	// and stored data are never rewritten.
+	MachineAliases map[string]string
 	// LauncherBalances reads the prepaid balances of the provider launchers the manager holds keys for (#11825,
 	// usagebalance.go). The assistant owns it, since it owns the launchers and their sealed keys. known false: the
 	// launcher list could not be read, so the last samples stay. nil: no balance source.

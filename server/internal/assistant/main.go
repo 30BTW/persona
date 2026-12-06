@@ -395,10 +395,12 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	var bh *BusHub
 	var svc *Service
 	var ext *extmgr.Manager
+	machineAliases := loadMachineAliases(o.ConfigFile, logf)
 	// ConfigFile: its usage section (the account-pool gateways and their keys) is the devices', read and written there.
 	devs := devices.New(devices.Options{Edition: build.Edition, PackageHub: func() *bus.Client { return bh.Client() }, Store: database, ConfigFile: o.ConfigFile, TailcatKey: o.TailcatKey, ManagerID: o.ID,
-		Logf:         log.New(stderr, "devices: ", log.LstdFlags).Printf,
-		ProjectState: func(st devicewire.States) devicewire.States { return svc.logicalProjectStates(st) },
+		MachineAliases: machineAliases,
+		Logf:           log.New(stderr, "devices: ", log.LstdFlags).Printf,
+		ProjectState:   func(st devicewire.States) devicewire.States { return svc.logicalProjectStates(st) },
 		Answer: func(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
 			if !waitsOnPerson(method) && method != "mcp.tools" { // discovery watches reconnect after restart; actual tool calls hold idle
 				svc.nodeAnswering.Add(1)
