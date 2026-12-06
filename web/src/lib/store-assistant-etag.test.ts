@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { currentLanguage } from "../i18n";
 import { api, setPairedToken, setTemporaryViewToken, setToken } from "./api";
 import { applyAssistantDictationConfig, getDictationConfig } from "./dictation-config";
+import { startEarlyReads } from "./early-reads";
 import { chooseManager, conversationManager, noteConversation, resetManagerChoice, setRosterDefault } from "./manager-choice";
 import { acceptLabsSeen, applyCompleteSessions, getState, markConversationDeleted, patchAssistant, refreshAssistant, reset } from "./store";
 import type { AssistantInfo, Session } from "./types";
@@ -41,6 +43,80 @@ afterEach(() => {
   reset();
   setToken("");
   vi.unstubAllGlobals();
+});
+
+describe("the early assistant read", () => {
+  const earlyProfile = { ...profile, main: "early" };
+
+  beforeEach(() => {
+    history.replaceState(null, "", "/");
+    localStorage.setItem("persona.language", currentLanguage());
+  });
+
+  afterEach(() => {
+    localStorage.removeItem("persona.language");
+  });
+
+  it("uses the early answer on the first refresh without fetching again", async () => {
+    fetcher.mockResolvedValueOnce(ok(earlyProfile));
+    startEarlyReads();
+    expect(fetcher).toHaveBeenCalledOnce();
+    fetcher.mockClear();
+
+    await expect(refreshAssistant()).resolves.toBe(true);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(getState().assistant).toEqual(earlyProfile);
+  });
+
+  it("sends a normal request with the early ETag on the second refresh", async () => {
+    fetcher.mockResolvedValueOnce(ok(earlyProfile));
+    startEarlyReads();
+    await refreshAssistant();
+
+    fetcher.mockClear();
+    await expect(refreshAssistant()).resolves.toBe(true);
+    expect(requests()).toEqual([[null, tag]]);
+    expect(getState().assistant).toEqual(profile);
+  });
+
+  it.each([304, 503])("falls back to one normal request when the early request returns %i", async (status) => {
+    fetcher.mockResolvedValueOnce(status === 304 ? unchanged() : Response.json({}, { status }));
+    startEarlyReads();
+
+    await expect(refreshAssistant()).resolves.toBe(true);
+    expect(requests()).toEqual([[null, null], [null, null]]);
+    expect(getState().assistant).toEqual(profile);
+  });
+
+  it("discards the early answer after pairing even with the same token", async () => {
+    fetcher.mockResolvedValueOnce(ok(earlyProfile));
+    startEarlyReads();
+    setPairedToken("token-a");
+
+    await expect(refreshAssistant()).resolves.toBe(true);
+    expect(requests()).toEqual([[null, null], [null, null]]);
+    expect(getState().assistant).toEqual(profile);
+  });
+
+  it("discards the early answer when the page switches managers", async () => {
+    const named = { ...profile, manager: "m-2", main: "named" };
+    fetcher.mockResolvedValueOnce(ok({ ...earlyProfile, manager: named.manager })).mockResolvedValueOnce(ok(named));
+    startEarlyReads();
+
+    chooseManager(named.manager);
+    await vi.waitFor(() => expect(getState().assistant).toEqual(named));
+    expect(requests()).toEqual([[null, null], [named.manager, null]]);
+  });
+
+  it("re-reads when the early answer names a different default than the roster", async () => {
+    fetcher.mockResolvedValueOnce(ok({ ...earlyProfile, manager: "m-2" }, newTag));
+    startEarlyReads();
+    setRosterDefault("m-1");
+
+    await expect(refreshAssistant()).resolves.toBe(false);
+    await vi.waitFor(() => expect(getState().assistant).toEqual(profile));
+    expect(requests()).toEqual([[null, null], [null, null]]);
+  });
 });
 
 describe("the assistant profile validator", () => {

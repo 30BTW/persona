@@ -24,6 +24,7 @@ import { applySessionDelta, SESSIONS_DELTA_FEATURE, sessionRefreshed, sessionSna
 import { dueMarks, heldRows, liveMarks, newMark, nextDue, seenCopy, settleMarks, unansweredMarks, unseen, type SeenMark, type SeenMarks } from "./seen-outbox";
 import { probeEdge } from "./edge-auth";
 import { api, ApiError, CLIENT_FEATURES, CLIENT_PONG_TIMEOUT, CLIENT_PLATFORM, CLIENT_VERSION, errorText, getToken, isTemporaryViewSession, notifyUnauthorized, credentialOwner, invalidateInFlightGets, onCredentialChange, sessionPath } from "./api";
+import { takeEarlyAssistant } from "./early-reads";
 import { clientInstance, helloDeviceId } from "./device-id";
 import { currentLanguage, t } from "../i18n";
 import type { AgentMutes } from "./agent-groups";
@@ -2352,7 +2353,17 @@ async function readAssistant(from: string, coalesce: boolean, acceptDictation?: 
       etag = headers?.get("ETag");
     },
   });
-  const asked = assistantAsked.ask(() => read(coalesce, kept?.etag));
+  // Only the first cold-start read can take the early answer, before the socket opens and while the page can
+  // show only an older localStorage snapshot. It gets its read number now, so this relies on the post-hello
+  // read in afterStartupRead to pick up changes since the early request.
+  const early = takeEarlyAssistant({ owner, token, page: from, route });
+  const asked = assistantAsked.ask(() => {
+    if (!early) return read(coalesce, kept?.etag);
+    return early.then((answer) => {
+      etag = answer.etag;
+      return answer.body;
+    }, () => read(coalesce, kept?.etag));
+  });
   const fresh = (apply = true) => from === pageOf() && route === (managerHeaderFor("/assistant") ?? "") && asked.fresh(apply);
   try {
     let a = await asked.answer;
