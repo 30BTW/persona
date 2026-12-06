@@ -4,6 +4,7 @@ import SwiftUI
 
 /// Settings › Appearance › Sidebar › Sidebar Pages: cross-device bidirectional `/api/v1/navigation` order and visibility editor.
 /// Assistant and Agents remain primary destinations and Settings stays fixed outside this list as a recovery entry.
+/// Also opened from the sidebar: a page row's long-press menu, Edit Pages… (#24252).
 struct SidebarPagesSettingsView: View {
     @Environment(AppModel.self) private var model
     var controller: SidebarNavigationController = .shared
@@ -38,6 +39,7 @@ struct SidebarPagesSettingsView: View {
         List {
             statusBannersSection
             pagesSection(pages)
+            resetSection
             fixedDestinationsSection
         }
         .themedGroupedPage()
@@ -219,6 +221,25 @@ struct SidebarPagesSettingsView: View {
         }
     }
 
+    /// Reset to Default (#24252): the whole arrangement forgotten, as the web's Reset does, as a draft like every other
+    /// edit here, so Save sends it to every device and Discard takes it back. Only while something is arranged.
+    @ViewBuilder private var resetSection: some View {
+        if canEdit && !snapshot.arrangement.isDefault {
+            Section {
+                Button {
+                    Haptics.tap()
+                    _ = controller.apply(.reset)
+                } label: {
+                    Text(String(localized: "Reset to Default [Sidebar Pages]", defaultValue: "Reset to Default", comment: "Put the sidebar pages back in their default order and visibility"))
+                }
+                .disabled(snapshot.isSaving)
+                .accessibilityIdentifier("sidebar-pages-reset")
+            } footer: {
+                Text(String(localized: "Puts every page back in its default order and visibility. Save to apply it on all your devices."))
+            }
+        }
+    }
+
     private var fixedDestinationsSection: some View {
         Section {
             fixedRow(
@@ -347,5 +368,9 @@ private struct SidebarPageArrangementRow: View {
             }
         }
     }
+}
+extension SettingsPage {
+    /// Settings › Appearance › Sidebar › Sidebar Pages, where the sidebar's Edit Pages… opens Settings (#24252).
+    static var sidebarPagesPath: NavigationPath { NavigationPath([SettingsPage.navigation, SettingsPage.sidebarPages]) }
 }
 #endif

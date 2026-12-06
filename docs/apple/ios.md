@@ -1264,6 +1264,19 @@ shortcut tapped before the phone can read its saved pairing waits for that pairi
 not follow a different hub. If the selected hub was disconnected, the app remembers the replacement it selected for the
 next launch. The underlying items and APIs remain available to other features and tools.
 
+## Arranging the sidebar's pages (#23392, #24252)
+
+Settings › Appearance › Sidebar › Sidebar Pages (`Features/NavigationSchedules/SidebarPagesSettingsView.swift`) edits the
+hub's `pages` arrangement that the web shares (`docs/protocol/protocol.md` "Navigation"): drag to reorder, each page
+Default / Shown / Hidden, Save to send it to every device, Discard to drop the draft. **Reset to Default** forgets the
+whole arrangement, as the web's Reset does; it is a draft like the other edits and shows only while something is
+arranged. A reorder keeps the place of a page this app does not list (a web-only page, a module or extension that is
+off), so it comes back there (`NavigationArrangement.applying(.reorder)`).
+
+The sidebar opens the editor too: each synced page is its own row of the sidebar's list, and its long press offers
+**Edit Pages…** (`AssistantSidebar.swift`). `SidebarPagesEditUITests` checks it against the mock hub, and Reset
+reaching the hub.
+
 ## Home-screen quick actions (#3199)
 
 Long-press the Persona icon: the last conversation opened on this device, then "Start Meeting" (a meeting recording, "Record" until #8731; `docs/apple/recording.md`), "New chat" and "Inbox" (`Persona/App/QuickActions.swift`). The system shows four at most, so "Agents" is not among them since #2191 (the tab bar has it), and the menu has one recent conversation, not two.

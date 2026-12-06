@@ -264,3 +264,31 @@ private actor ControlledNavigationHub {
         return await withCheckedContinuation { consumer = $0 }
     }
 }
+
+// #24252: a page switched off (its module or Labs page off, its extension disabled) is not in the editor's list; reordering
+// the others keeps its saved place, so it comes back where the user put it, as the web keeps it (`keepAbsent`).
+@Test func reorderKeepsASwitchedOffPageInItsPlaceAndNewPagesAtTheirDefault() {
+    let health = NavigationPageID(rawValue: "health")
+    let knowledge = NavigationPageID(rawValue: "kb")
+    let saved = NavigationArrangement(order: [inbox, health, todos, routines, knowledge])
+    // Health is off; Knowledge is moved above To-dos
+    let moved = saved.applying(.reorder([inbox, knowledge, todos, routines]))
+    #expect(moved.order == [inbox, health, knowledge, todos, routines])
+    // Health on again: right after the Inbox, where it was
+    #expect(moved.orderedPages([inbox, health, todos, routines, knowledge]) == [inbox, health, knowledge, todos, routines])
+    // a page that appears for the first time goes where it would by default (here, last)
+    #expect(moved.orderedPages([inbox, health, todos, routines, knowledge, extensionPage]) == [inbox, health, knowledge, todos, routines, extensionPage])
+}
+
+@Test func resetForgetsTheWholeArrangementAsTheWebDoes() throws {
+    let arranged = NavigationArrangement(
+        order: [todos, inbox], shown: [routines], hidden: [todos], more: false,
+        groups: [.init(id: "u:life", title: "Life")], assign: ["todos": "u:life"], removed: ["old-group"]
+    )
+    #expect(!arranged.isDefault)
+    let reset = arranged.applying(.reset)
+    #expect(reset.isDefault)
+    #expect(reset == NavigationArrangement())
+    let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(reset)) as? [String: Any])
+    #expect(Set(object.keys) == ["order", "shown", "hidden"])
+}

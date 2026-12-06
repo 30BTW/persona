@@ -61,6 +61,12 @@ public struct NavigationArrangement: Equatable, Sendable, Codable {
         removed = try fields.decodeIfPresent([String].self, forKey: .removed)
     }
 
+    /// Whether nothing is arranged: the defaults every app draws (the web's Reset writes this).
+    public var isDefault: Bool {
+        order.isEmpty && shown.isEmpty && hidden.isEmpty && more == nil
+            && (groups ?? []).isEmpty && (assign ?? [:]).isEmpty && (removed ?? []).isEmpty
+    }
+
     public func visibility(of id: NavigationPageID) -> Visibility {
         if hidden.contains(id) { return .hidden }
         return shown.contains(id) ? .shown : .automatic
@@ -89,6 +95,8 @@ public struct NavigationArrangement: Equatable, Sendable, Codable {
             var remaining = unique.makeIterator()
             result.order = order.compactMap { editable.contains($0) ? remaining.next() : $0 }
             result.order.append(contentsOf: IteratorSequence(remaining))
+        case .reset:
+            result = NavigationArrangement()
         case .setVisibility(let page, let visibility):
             result.shown.removeAll { $0 == page }
             result.hidden.removeAll { $0 == page }
@@ -106,4 +114,6 @@ public enum NavigationEdit: Sendable, Equatable {
     /// The complete new order of the editable catalog. Saved pages outside that catalog retain their slots.
     case reorder([NavigationPageID])
     case setVisibility(NavigationPageID, NavigationArrangement.Visibility)
+    /// Back to the defaults: order, visibility and groups forgotten, as the web's Reset does.
+    case reset
 }

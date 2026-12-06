@@ -1154,6 +1154,30 @@
       },
       "extractionState": "manual"
     },
+    "Edit Pages… [Sidebar]": {
+      "comment": "Sidebar menu item that opens the sidebar page arrangement editor",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Pages…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページを編集…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑页面…"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "End Meeting [Meeting Reminder Push]": {
       "localizations": {
         "en": {
@@ -2115,6 +2139,29 @@
       },
       "extractionState": "manual"
     },
+    "Puts every page back in its default order and visibility. Save to apply it on all your devices.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puts every page back in its default order and visibility. Save to apply it on all your devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのページをデフォルトの順序と表示に戻します。保存すると、すべてのデバイスに反映されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将所有页面恢复为默认顺序和显示方式。保存后，你的所有设备都会同步。"
+          }
+        }
+      }
+    },
     "Quit %@ (or restart the computer) to free its ended processes. If it keeps happening, update %@ or raise the limit for that user or service.": {
       "extractionState": "manual",
       "localizations": {
@@ -2182,6 +2229,30 @@
           }
         }
       }
+    },
+    "Reset to Default [Sidebar Pages]": {
+      "comment": "Put the sidebar pages back in their default order and visibility",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset to Default"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルトに戻す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复默认"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Resolved [History]": {
       "comment": "Inbox History: answered cards and decisions (#23025)",
