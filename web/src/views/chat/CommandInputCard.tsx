@@ -4,6 +4,7 @@
 // chat's first screen: PermissionCard (its lazy chunk, inside PermissionCardFrame) hands it such a card.
 import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
+import { cardOffer } from "../../lib/card-actions";
 import { clickLink, linkHref } from "../../lib/links";
 import type { Interaction } from "../../lib/types";
 import { Button, IconButton, SECRET_INPUT } from "../../ui/atoms";
@@ -42,7 +43,8 @@ export function OutputLines({ text }: { text: string }) {
 }
 
 /**
- * What the command waits for: its prompt over the field, the lines it printed before it, and Not now / Send. The line
+ * What the command waits for: its prompt over the field, the lines it printed before it, and Not now / Send (and Leave to
+ * computer where the hub offers it). The line
  * lives only in this card's state and its input: emptied as Send sends it, on Not now, and when the card goes (a card
  * with another id is a new CommandInputCard). It is hidden while it is typed when the prompt reads as secret, with Show
  * to check it; never offered to a password manager, never sent by Enter (as on the password card): only Send types it.
@@ -51,7 +53,7 @@ export function CommandInputCard({ ix }: { ix: Interaction }) {
   const { command, prompt, output, masked } = commandInputInput(ix.tool_input);
   const [line, setLine] = useState("");
   const [shown, setShown] = useState(!masked);
-  const [busy, setBusy] = useState<"send" | "skip" | null>(null);
+  const [busy, setBusy] = useState<"send" | "skip" | "dismiss" | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const keys = useCardKeys();
   const tapGuard = useChatCardTapGuard(ix);
@@ -65,7 +67,7 @@ export function CommandInputCard({ ix }: { ix: Interaction }) {
   }, []);
   const field = ix.fields?.find((f) => f.key === "input");
   const label = prompt || field?.label?.trim() || t("chat-command-input.field");
-  const send = async (body: Record<string, unknown>, key: "send" | "skip") => {
+  const send = async (body: Record<string, unknown>, key: "send" | "skip" | "dismiss") => {
     setLine("");
     setBusy(key);
     await resolve(ix, body);
@@ -77,12 +79,15 @@ export function CommandInputCard({ ix }: { ix: Interaction }) {
       title={t("chat-command-input.title")}
       cardKeys={keys}
       tapGuard={tapGuard}
+      // the command waits in the computer's terminal, so typing it there is a way to answer (#24222): where the hub offers it
+      onDismiss={cardOffer(ix.card, "hand_back", false).offered ? () => void send({ dismiss: true }, "dismiss") : undefined}
+      busy={busy !== null}
       footer={
         <>
-          <Button tone="quiet" busy={busy === "skip"} disabled={busy !== null} onClick={() => void send({ allow: false }, "skip")}>
+          <Button tone="quiet" busy={busy === "skip"} disabled={busy !== null} onClick={() => void send({ allow: false }, "skip")} testId="command-input-not-now">
             {t("chat-command-input.not_now")}
           </Button>
-          <Button tone="primary" busy={busy === "send"} disabled={busy !== null || line === ""} onClick={() => void send({ allow: true, values: { input: line } }, "send")}>
+          <Button tone="primary" busy={busy === "send"} disabled={busy !== null || line === ""} onClick={() => void send({ allow: true, values: { input: line } }, "send")} testId="command-input-send">
             {t("chat-command-input.send")}
           </Button>
         </>

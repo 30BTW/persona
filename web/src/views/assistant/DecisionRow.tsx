@@ -6,6 +6,7 @@
 // decide", "This isn't what I asked for", "Tell me the background first" — and options past the fourth are in its ⋯ menu.
 // Option answers go through POST /todos/{id}/accept (lib/feed acceptBrief), as the recommendation's OK always did; a
 // written answer uses the decision's ask or routed answer on an older hub (DecisionReply).
+import { cardOffer } from "../../lib/card-actions";
 import { openTask } from "../../lib/handoff";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
@@ -110,7 +111,8 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
   const [blocker, setBlocker] = useState<Blocker>();
   const replyId = useId();
   const todoAsks = useStore((s) => hubHas(s.features, "todo_asks"));
-  const replyTarget = decisionReplyTarget(todo, ask, todoAsks);
+  // an answer of one's own where the hub offers it (`card.actions`, #24222); a hub before #24104 offers it wherever it can go
+  const replyTarget = cardOffer(ask.card, "write_other", true).offered ? decisionReplyTarget(todo, ask, todoAsks) : undefined;
   // Admit one answer synchronously, before React disables the other buttons.
   const ownAdmission = useRef(false);
   const admitted = admission ?? ownAdmission;

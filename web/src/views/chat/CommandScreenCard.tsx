@@ -5,6 +5,7 @@
 // appears (lazyPage) and draws the terminal's question until it is in. The iPhone's ScreenForm says the same (apple/Persona/Views/Interactions/ScreenCommandAsk.swift).
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
+import { offersHandBack } from "../../lib/card-actions";
 import { allowDeny, commandAsk, type CommandAsk } from "../../lib/command-ask";
 import { countdownLine, originalWords, riskLine } from "../../lib/command-ask-lines";
 import { agentLabel } from "../../lib/mentions";
@@ -86,7 +87,7 @@ function CommandScreenCardView({
     void go({ option: key }, key);
   };
   const handleDismiss =
-    onDismiss === null || (onDismiss === undefined && ix.no_hand_back)
+    onDismiss === null || (onDismiss === undefined && !offersHandBack(ix))
       ? undefined
       : () => void (onDismiss ? run("dismiss", onDismiss) : go({ dismiss: true }, "dismiss"));
   // digits pick the prompt's options by place, as the terminal reads them; Enter allows, as on the permission card, and

@@ -4,6 +4,7 @@ import type { FeedItem } from "../../lib/feed";
 import { draftTasks } from "./Tasks";
 import MessageDraft from "./MessageDraft";
 import { when, whenExact } from "../../lib/format";
+import { t } from "../../i18n";
 
 // The card "Reply drafted from the task's progress" (#1519): drawn from what the hub records on it, so a reload keeps it sent.
 describe("a message card", () => {
@@ -17,6 +18,13 @@ describe("a message card", () => {
     expect(html).toContain("根据任务进度起草的回复");
     expect(html).toContain("<textarea");
     expect(html).toContain("发送");
+  });
+
+  it("offers its ⋯ (Later, Don't handle) as the hub declares them, and as before without a declaration (#24222)", () => {
+    const more = `aria-label="${t("assistant-task-actions.more_actions")}"`;
+    expect(renderToStaticMarkup(<MessageDraft tasks={draftTasks} item={card()} />)).toContain(more);
+    expect(renderToStaticMarkup(<MessageDraft tasks={draftTasks} item={card({ card: { card_class: "confirm_send", actions: [{ key: "later" }] } })} />)).toContain(more);
+    expect(renderToStaticMarkup(<MessageDraft tasks={draftTasks} item={card({ card: { card_class: "confirm_send" } })} />)).not.toContain(more);
   });
 
   it("names the draft's editor by its visible heading (axe: label)", () => {

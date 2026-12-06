@@ -1,4 +1,5 @@
 import type { TodoReadMetadata } from "./todo-board-wire";
+import type { PendingCard } from "./card-actions-wire";
 import type { AgentPhase, AgentView } from "./agent-view-wire";
 import type { PromptCache } from "./prompt-cache-wire";
 import type { UsageCard } from "./tokens";
@@ -1263,6 +1264,9 @@ export interface Interaction {
   /** True when the card has no interactive computer terminal or UI to hand back to (headless assistant, command gates,
    *  manager-owned cards, headless ACP companions like AGY, Grok, and builtin OpenCode); absent/false keeps "Leave to computer". */
   no_hand_back?: boolean;
+  /** The card's class and its secondary actions as the hub declares them (#24104, lib/card-actions.ts); absent from a
+   *  hub before it, where each card works its actions out as before. */
+  card?: PendingCard;
   /** Whether this assistant command-gate permission card can detach from its initial hook wait while remaining open for the owner. */
   detachable?: boolean;
   /** What a permission card needs filled in before it is approved (a password): such a card is never approved in one tap. */

@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatList, t } from "../../i18n";
 import { useApprovalReview } from "./ApprovalReview";
+import { offersHandBack } from "../../lib/card-actions";
 import { approvalAction, approvalCommand } from "../../lib/approval-action";
 import { alwaysScope, offersAlways } from "../../lib/always-scope";
 import { gatedCommandRiskLabel } from "../../lib/inbox";
@@ -165,7 +166,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
       previewWhenTitleHidden={gated?.script}
       cardKeys={keys}
       tapGuard={tapGuard}
-      onDismiss={ix.no_hand_back ? undefined : () => void go({ dismiss: true }, "dismiss")}
+      onDismiss={!offersHandBack(ix) ? undefined : () => void go({ dismiss: true }, "dismiss")}
       busy={anyBusy}
       footer={
         <>

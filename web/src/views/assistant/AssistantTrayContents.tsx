@@ -150,7 +150,7 @@ function NeedsYouRow({ item, conversation, group, open, onToggle, onOpenChat, ve
   // Whether the To-dos page counts this to-do as open (#3331): no attribute on rows that are no to-do. The chip badge
   // is summed from this same flag, so the trays and the header tell one number.
   const countsOpenAttr = item.kind === "task" ? { "data-counts-open": item.countsOpen ? "true" : "false" } : {};
-  if (!folded) return <NeedsYouBody item={item} calmVerify={verify} onOpenChat={onOpenChat} />;
+  if (!folded) return <NeedsYouBody item={item} calmVerify={verify} onOpenChat={onOpenChat} tray />;
   const openTitle = item.kind === "agent" ? () => openWaitingSession(item.session)
     : shown.kind === "task" ? () => {
       const ask = shown.asks[0];
@@ -215,11 +215,11 @@ function NeedsYouRow({ item, conversation, group, open, onToggle, onOpenChat, ve
   return (
     <div ref={ref} data-needs-row={item.key} data-needs-open {...countsOpenAttr} className="flex scroll-m-2 flex-col gap-1">
       {head}
-      <NeedsYouBody item={shown} nested calmVerify={verify} onOpenChat={onOpenChat} />
+      <NeedsYouBody item={shown} nested calmVerify={verify} onOpenChat={onOpenChat} tray />
       {steps?.filter((step) => step !== shown).map((step) => (
         <div key={openKey(step)} className="flex min-w-0 flex-col gap-1">
           <OpenEntry title={step.todo.title} onOpen={() => openTask(step.todo.id)} />
-          <NeedsYouBody item={step} nested onOpenChat={onOpenChat} />
+          <NeedsYouBody item={step} nested onOpenChat={onOpenChat} tray />
         </div>
       ))}
     </div>

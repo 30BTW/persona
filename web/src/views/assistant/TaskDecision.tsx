@@ -23,12 +23,13 @@ import { FailedTaskRow } from "./FailedTaskRow";
 import RuleSuggestionLine from "./RuleSuggestionLine";
 import type { RuleCard } from "../../lib/rule-suggestion";
 import { useAskAboutDecision } from "./AskAboutDecision";
+import { cardOffer, declaresActions } from "../../lib/card-actions";
 import type { MenuItem } from "../../ui/menu-model";
 import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
 
 type Review = NonNullable<Todo["decision_review"]>;
 
-export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock = false }: { todo: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; /** Over an Agent's composer (#23243). */ dock?: boolean }) {
+export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock = false, aside = false }: { todo: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; /** Over an Agent's composer (#23243). */ dock?: boolean; /** Drawn in the Needs you tray, the one place that offers Later and Don't handle (#24222, as on iOS). */ aside?: boolean }) {
   const ask = openAsk(todo);
   const detail = useTodoDetail(ask ? undefined : todo.id, todo.manager);
   const review = latestReview(todoWithDetail(todo, detail).supervision);
@@ -53,7 +54,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
     headers: { [MANAGER_HEADER]: manager }, isAuthContextCurrent: current,
   });
   const dismiss = async () => {
-    if (admission.current || !round || !current()) return;
+    if (admission.current || !round || dismissBlocked || !current()) return;
     admission.current = true;
     setBusy(true);
     setDismissing(true);
@@ -91,9 +92,15 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
     if (admission.current || !current()) return;
     later(decisionLaterKey(todo));
   };
-  const buttons = <>
-    <Button className="min-h-11" disabled={busy} onClick={defer}>{t("assistant-task-actions.later")}</Button>
-    <Button className="min-h-11" disabled={busy || !round} busy={dismissing} onClick={dismiss}>{t("assistant-task-actions.dismiss_draft")}</Button>
+  // Later and Don't handle only in the Needs you tray (#24222), each where the hub offers it (`card.actions`), Don't
+  // handle disabled where its route would refuse it; a hub before #24104 offers both, Don't handle once a round waits
+  const offersLater = aside && cardOffer(ask?.card, "later", true).offered;
+  const dismissOffer = cardOffer(ask?.card, "dismiss", true);
+  const offersDismiss = aside && dismissOffer.offered;
+  const dismissBlocked = declaresActions(ask?.card) ? dismissOffer.disabled : !round;
+  const buttons = (offersLater || offersDismiss) && <>
+    {offersLater && <Button className="min-h-11" disabled={busy} onClick={defer} testId="decision-later">{t("assistant-task-actions.later")}</Button>}
+    {offersDismiss && <Button className="min-h-11" disabled={busy || dismissBlocked} busy={dismissing} onClick={dismiss} testId="decision-dismiss">{t("assistant-task-actions.dismiss_draft")}</Button>}
   </>;
   // a review with no options to choose keeps Later and Don't handle as buttons under it
   const controls = <div data-decision-actions className="sticky -bottom-2.5 -mx-3 -mb-2.5 mt-1 flex flex-wrap items-center gap-2 border-t border-line bg-field px-3 py-2.5">
@@ -103,10 +110,10 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
   const askInMain = useAskAboutDecision({ todo, ask, disabled: busy, onOpenChat });
   const moreItems: { aside: MenuItem[]; another: MenuItem[] } = {
     aside: [
-      { key: "later", label: t("assistant-task-actions.later"), detail: t("assistant-task-actions.later_detail"), disabled: busy, onSelect: defer },
-      { key: "dismiss", label: t("assistant-task-actions.dismiss_draft"), detail: t("assistant-task-actions.dismiss_decision_detail"), disabled: busy || !round, onSelect: () => void dismiss() },
+      ...(offersLater ? [{ key: "later", label: t("assistant-task-actions.later"), detail: t("assistant-task-actions.later_detail"), disabled: busy, onSelect: defer }] : []),
+      ...(offersDismiss ? [{ key: "dismiss", label: t("assistant-task-actions.dismiss_draft"), detail: t("assistant-task-actions.dismiss_decision_detail"), disabled: busy || dismissBlocked, onSelect: () => void dismiss() }] : []),
     ],
-    another: askInMain.available
+    another: cardOffer(ask?.card, "ask_in_main", askInMain.available).offered
       ? [{ key: "ask-main", label: t("assistant-decisionrow.ask_in_main_chat"), detail: t("assistant-decisionrow.ask_in_main_detail"), disabled: busy || askInMain.busy, onSelect: askInMain.run }]
       : [],
   };
@@ -117,7 +124,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
   if (ask?.questions?.length) return <ExpiredQuestion key={ask.asked_at} todo={todo} ask={ask} rowKey={rowKey} />;
   if (ask && askOptions(ask).length) return <><DecisionRow todo={todo} ask={ask} rowKey={rowKey} hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} moreItems={moreItems} dock={dock} /><RuleSuggestionLine of={rule} /></>;
   return <><div data-needs-row={rowKey} className="flex min-w-0 flex-col gap-1.5 rounded-control bg-field px-3 py-2.5">
-    {ask ? <><AcceptRow stacked hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} secondary={<span data-decision-actions className="contents">{buttons}</span>} row={askRow(todo, ask)} />{ask.for_briefing && <BriefingMark />}</> : <>
+    {ask ? <><AcceptRow stacked hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} secondary={buttons && <span data-decision-actions className="contents">{buttons}</span>} row={askRow(todo, ask)} />{ask.for_briefing && <BriefingMark />}</> : <>
       <div className="flex min-w-0 items-center gap-2 text-sm"><button type="button" onClick={open} className="min-w-0 flex-1 truncate text-left font-medium hover:underline">{todo.title}</button><span className="shrink-0 text-xs text-ink-2">{t("assistant-tasks.review_needs_user")}</span></div>
       {(review?.reason || review?.note) && <p data-decision-legacy className="whitespace-pre-wrap text-sm select-text [overflow-wrap:anywhere]">{review.reason || review.note}</p>}
       {review?.recommend && <p className="text-xs text-ink-2">{t("assistant-brief.recommend", { option: review.recommend })}</p>}
@@ -125,17 +132,17 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
       <p className="text-xs text-ink-2">{t("assistant-decisionrow.missing_options")}</p>
       <div><Button disabled={busy} onClick={open}>{t("assistant-decisionrow.another")}</Button></div>
     </>}
-    {!ask && controls}
+    {!ask && buttons && controls}
   </div><RuleSuggestionLine of={rule} /></>;
 }
 
 export type NeedsYouPartProps =
   /** A task's decision in the tray. */
-  | { decision: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; dock?: boolean }
+  | { decision: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; dock?: boolean; /** In the Needs you tray (TaskDecision's). */ aside?: boolean }
   /** A task's open acceptance ask in the tray. */
   | { accept: Todo; ask: TodoAsk; rowKey?: string; hideTitle?: boolean; countsOpenAttr: { "data-counts-open"?: string } }
   /** A task's decision, acceptance ask, personal verification, or other waiting state in the tray. */
-  | { task: Todo; status: TodoStatus; rowKey?: string; hideTitle?: boolean; countsOpenAttr: { "data-counts-open"?: string }; onOpenChat?: () => void }
+  | { task: Todo; status: TodoStatus; rowKey?: string; hideTitle?: boolean; countsOpenAttr: { "data-counts-open"?: string }; onOpenChat?: () => void; aside?: boolean }
   /** A task whose Agent did not start, in the tray (#10365). */
   | { failed: Todo; rowKey: string; countsOpenAttr: { "data-counts-open"?: string } }
   /** The suggested rule of a plan card or a passed-up question, under it. */
@@ -145,7 +152,7 @@ export type NeedsYouPartProps =
  *  (startup-preload's budget): a decision's row, an open acceptance ask's row, a failed start's row (#10365), or a
  *  suggested rule's line (#5802). One chunk behind one component, so the first screen names one file for all. */
 export default function NeedsYouParts(props: NeedsYouPartProps) {
-  if ("decision" in props) return <><TaskDecision todo={props.decision} rowKey={props.rowKey} hideTitle={props.hideTitle} onOpenChat={props.onOpenChat} dock={props.dock} /><CriterionSummary todo={props.decision} /></>;
+  if ("decision" in props) return <><TaskDecision todo={props.decision} rowKey={props.rowKey} hideTitle={props.hideTitle} onOpenChat={props.onOpenChat} dock={props.dock} aside={props.aside} /><CriterionSummary todo={props.decision} /></>;
   if ("accept" in props) return (
     <div data-needs-row={props.rowKey} {...props.countsOpenAttr} className="min-w-0 rounded-control bg-field px-3 py-2.5">
       <CriterionSummary todo={props.accept} />
@@ -153,7 +160,7 @@ export default function NeedsYouParts(props: NeedsYouPartProps) {
     </div>
   );
   if ("task" in props) {
-    const { task, rowKey, hideTitle, countsOpenAttr, onOpenChat } = props;
+    const { task, rowKey, hideTitle, countsOpenAttr, onOpenChat, aside } = props;
     const verifying = reviewState(task) === "user_check";
     const ask = verifying ? personalVerificationAsk(task) : openAsk(task);
     if (verifying && !ask) return (
@@ -168,7 +175,7 @@ export default function NeedsYouParts(props: NeedsYouPartProps) {
     );
     if (!verifying && (task.supervision?.state === "needs_user" || ask?.outcome === "decide")) {
       const round = task.supervision?.reviews?.at(-1)?.at || task.decision_review?.review_at || ask?.asked_at;
-      return <><TaskDecision key={task.id + round} todo={task} rowKey={rowKey} hideTitle={hideTitle} onOpenChat={onOpenChat} /><CriterionSummary todo={task} /></>;
+      return <><TaskDecision key={task.id + round} todo={task} rowKey={rowKey} hideTitle={hideTitle} onOpenChat={onOpenChat} aside={aside} /><CriterionSummary todo={task} /></>;
     }
     if (ask) return (
       <div data-needs-row={rowKey} {...countsOpenAttr} className="min-w-0 rounded-control bg-field px-3 py-2.5">

@@ -137,4 +137,24 @@ describe("handing a card back", () => {
     const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.hand_back")}"]`);
     expect(button).not.toBeNull();
   });
+
+  // the hub declares the card's actions (#24104): it decides, over no_hand_back (#24222)
+  it("follows the hub's declaration where the card carries one", () => {
+    const ask = { id: "q_ask", machine_id: "m", session_id: "s", kind: "question", tool_name: "ask_user", summary: "Book it?",
+      questions: [{ question: "Book the 9:00 train?", options: [{ label: "Yes", description: "" }, { label: "No", description: "" }] }] } as Interaction;
+    // without a declaration it keeps the old rule (no no_hand_back: offered)
+    Object.assign(getState(), { interactions: [ask], answered: {} });
+    act(() => root.render(<Dock />));
+    expect(host.querySelector(`button[aria-label="${t("chat-interactions.hand_back")}"]`)).not.toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    Object.assign(getState(), { interactions: [{ ...ask, card: { card_class: "answer", actions: [{ key: "write_other" }] } } as Interaction], answered: {} });
+    act(() => root.render(<Dock />));
+    expect(host.querySelector(`button[aria-label="${t("chat-interactions.hand_back")}"]`)).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    Object.assign(getState(), { interactions: [{ ...permission, id: "p_declared", no_hand_back: true, card: { card_class: "approve", actions: [{ key: "hand_back" }] } } as Interaction], answered: {} });
+    act(() => root.render(<Dock />));
+    expect(host.querySelector(`button[aria-label="${t("chat-interactions.hand_back")}"]`)).not.toBeNull();
+  });
 });

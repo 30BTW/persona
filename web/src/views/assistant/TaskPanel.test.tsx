@@ -18,8 +18,7 @@ import { handoffFrom } from "../../lib/handoff";
 import { applyCompleteSessions, getState, refreshTodos, reset } from "../../lib/store";
 import { TODO_STATUS_INFO, isOverdue, todoDueText, type Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
-import { later, loadFeed, type TaskPlan } from "../../lib/feed";
-import { decisionLaterKey } from "../../lib/assistant-entries";
+import { loadFeed, type TaskPlan } from "../../lib/feed";
 import { defaultManager } from "../../lib/manager-choice";
 import { SidePanel } from "../SidePanel";
 import { Toasts } from "../../ui/atoms";
@@ -187,13 +186,13 @@ it("answers a rolled-up step's decision from its task panel", async () => {
   };
   await open({ kind: "task", todo: step.id }, step);
   await expect.poll(() => host.querySelector("aside [data-decision-question]")?.textContent).toBe(step.ask?.question);
-  // Later is in the decision's ⋯ (#23314)
-  act(() => host.querySelector<HTMLButtonElement>(`aside button[aria-label="${t("assistant-decisionrow.more")}"]`)!.click());
-  const laterButton = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent?.startsWith(t("assistant-task-actions.later")));
-  expect(laterButton).toBeDefined();
-  await act(async () => laterButton!.click());
-  expect(host.querySelector("aside [data-decision-question]")).toBeNull();
-  await act(async () => later(decisionLaterKey(step), false));
+  // Later and Don't handle are offered only in the Needs you tray (#24222), not in a task's panel
+  const more = host.querySelector<HTMLButtonElement>(`aside button[aria-label="${t("assistant-decisionrow.more")}"]`);
+  if (more) act(() => more.click());
+  const aside = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].map((button) => button.textContent ?? "");
+  expect(aside.some((label) => label.startsWith(t("assistant-task-actions.later")) || label.startsWith(t("assistant-task-actions.dismiss_draft")))).toBe(false);
+  expect(host.querySelector('aside [data-testid="decision-later"], aside [data-testid="decision-dismiss"]')).toBeNull();
+  if (more) act(() => more.click());
   const option = [...host.querySelectorAll<HTMLButtonElement>("aside button")].find((button) => button.textContent === "Stable");
   expect(option).toBeDefined();
   await act(async () => option!.click());

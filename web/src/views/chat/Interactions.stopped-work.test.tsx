@@ -64,12 +64,13 @@ afterEach(() => {
 });
 
 describe("a stopped Agent's manager work card", () => {
-  it("allows defer and dismiss, but disables Continue and a custom answer", async () => {
+  it("allows defer and dismiss, disables Continue and offers no custom answer", async () => {
     act(() => root.render(<Dock />));
     expect(locked(button("Handled, continue"))).toBe(true);
     expect(locked(button("Leave it"))).toBe(false);
     expect(locked(button(t("chat-interactions.hand_back")))).toBe(false);
-    expect(host.querySelector<HTMLInputElement>(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)?.disabled).toBe(true);
+    // what is typed would go to the stopped Agent, so the field is not drawn (#24222, as on iOS)
+    expect(host.querySelector(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)).toBeNull();
     expect(locked(button(t("chat-interactions.send_answer")))).toBe(true);
 
     act(() => button("Handled, continue").click());

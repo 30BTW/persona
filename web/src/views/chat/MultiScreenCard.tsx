@@ -3,6 +3,7 @@
 // What the agent is waiting on (questions, plans, permissions, terminal dialogs, MCP forms and links), as Beautiful UI's Approval Card.
 import { useState } from "react";
 import { DigitHint } from "./Choice";
+import { offersHandBack } from "../../lib/card-actions";
 import type { Interaction } from "../../lib/types";
 import { Button, Kbd } from "../../ui/atoms";
 import { CardText } from "./CardDetails";
@@ -52,7 +53,7 @@ export function MultiScreenCard({ ix }: { ix: Interaction }) {
       title={d.question || t("chat-interactions.multi_title")}
       cardKeys={keys}
       tapGuard={tapGuard}
-      onDismiss={ix.no_hand_back ? undefined : () => go({ dismiss: true }, "dismiss")}
+      onDismiss={!offersHandBack(ix) ? undefined : () => go({ dismiss: true }, "dismiss")}
       busy={busy !== null}
       footer={
         <>
