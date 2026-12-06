@@ -523,3 +523,58 @@ V5–V7 are larger with mostly internal benefits, so come later, Lark conversati
 5. **Point 6**: identity hints store only HMAC hashes, hidden from models, used only to recognize people.
 6. **Point 7**: GitHub device-code login uses the built-in GitHub CLI Client ID, so users need not register an OAuth App; the authorization page says "GitHub CLI" (user revised the decision 2026-11-04, #1089; the original user-entered client ID decision is void), see point 7.
 7. **Point 8**: initially decided "skill gate allows by default, blocks only declared write commands, applies only to the assistant"; then changed to **no skill gate**: Claude Code's own permissions govern skill writes; Claude judges and asks when needed, without over-engineering. Connector writes remain tools gated through `connector_gate`.
+
+### Verified release progress across sources
+
+Audience: connector authors and operators configuring an advanced messaging integration. The default is unchanged:
+without a verified release reference, Inbox threads remain source-scoped. No new primary-screen controls are added.
+
+A host advertising `initialize.hub.capabilities: ["release_entities"]` accepts optional `release_entity` on an Inbox
+thing. It has four nonempty strings: `platform`, `site`, `scope` (the namespace, workspace or service), and `id`
+(the original provider ID). All four participate in identity, without case folding, numeric conversion or suffix
+stripping. IDs with leading zeros and IDs larger than a JavaScript integer remain distinct. Invalid references are
+ignored. A connector must verify the entity at its trusted source; text similarity and a matching display name are
+not verification. An older host ignores the optional fields; a connector must retain its old thread behavior until
+the host advertises this capability.
+
+Matching references use the Inbox's existing merged-member machinery: every source retains its row, reply target
+and progress chain, while one stable survivor represents the matter. Duplicate observations do not advance it;
+older moves do not rewind a source member. Later release progress stays in a completed matter without reopening it.
+This completion behavior is specific to verified release entities; ordinary manual merges keep their existing
+follow-up behavior. The entity and membership are stored with the existing Inbox rows, so restarts need no second
+identity store. No source delivery receipt or notification ledger is cleared.
+
+To migrate known old event threads, send `release_legacy_threads` with the verified entity. It names at most 256
+previous threads **of this same connector**. The host attaches the verified reference to those rows and preserves
+them as members; it does not infer old threads from titles or edit their source reply targets. Re-presenting an
+already saved last move during migration does not count it again. Never migrate a chat containing multiple matters
+as if it were one release. Existing ambiguous chat rows stay unchanged and may need an explicit user merge.
+
+The built-in messaging connector supports opt-in `release_card_rules` in its existing options object. Example:
+
+```json
+{
+  "release_card_rules": [{
+    "bot_id": "cli_example",
+    "bot_id_type": "app_id",
+    "host": "releases.example.com",
+    "path": "/workspaces/{scope}/releases/{id}",
+    "platform": "example",
+    "site": "region-a"
+  }]
+}
+```
+
+Rules accept only interactive cards in private chats, from an authenticated application sender with the exact ID
+and ID type configured. An HTTPS URL must have the exact host and full path template, without user information,
+ports, fragments or encoded path segments. Optional `query` maps required query names to exact values (one value
+each), for providers whose site is selected by a query parameter. Different matching entities make the card
+ambiguous: it keeps ordinary message handling. Multiple links to the same entity are fine. There are no bundled
+provider domains or robot identities. Configure those locally after checking the authenticated message source;
+never publish production messages or identifiers as fixtures.
+
+An older options writer omitting `release_card_rules` preserves the configured rules. An explicit empty array
+turns recognition off; it does not delete existing Inbox history or undo previously merged matters. Deploy the
+host first, verify its capability, then upgrade collectors and perform the explicit legacy-thread migration using
+existing ledgers. Check two natural source observations and a later update against one visible matter before
+calling deployment verified; local synthetic tests alone are not production evidence.

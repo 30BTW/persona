@@ -31,6 +31,8 @@ const (
 // item per thread gathers its later moves until the user deals with it; a move after that starts a new item. What
 // happens to an item afterwards (triage, the AI twin, done, kept for a while) is the hub's, the same for every source.
 type InboxThing struct {
+	ReleaseEntity        *ReleaseEntity `json:"release_entity,omitempty"`
+	ReleaseLegacyThreads []string       `json:"release_legacy_threads,omitempty"`
 	// Thread is the connector's stable key of the thread ("example-org/example-repo#12").
 	Thread string `json:"thread"`
 	// Kind is the connector's kind of thing ("review_requested"): prompts/inbox/kinds/<id>.md tells the models

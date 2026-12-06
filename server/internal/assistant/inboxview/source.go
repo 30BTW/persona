@@ -25,6 +25,7 @@ func LarkRef(feed string, account int, thing connector.InboxThing) assistantwire
 		ref.Channel = assistantwire.ExternalChannelID(strconv.Itoa(account))
 	}
 	if rest, ok := strings.CutPrefix(thing.Thread, "larkcli:chat:"); ok {
+		rest, _, _ = strings.Cut(rest, ":release:")
 		chat, topic, _ = strings.Cut(rest, ":thread:")
 	}
 	if u, err := url.Parse(thing.OpenURL); err == nil && u.Scheme == "https" && u.User == nil &&
@@ -49,6 +50,18 @@ func LarkRef(feed string, account int, thing connector.InboxThing) assistantwire
 	}
 	ref.Container, ref.Item = ExternalNode("chat", chat), ExternalNode("thread", topic)
 	return ref
+}
+
+// LarkReplayMessage identifies the source message for a thread in the requested chat.
+func LarkReplayMessage(base, thread, last string) string {
+	if strings.HasPrefix(thread, base+":release:") {
+		message, _, _ := strings.Cut(last, ":release:")
+		return message
+	}
+	if thread == base || strings.HasPrefix(thread, base+":thread:") || strings.HasPrefix(thread, base+":handoff:") {
+		return last
+	}
+	return ""
 }
 
 func GitHubRef(thing connector.InboxThing) assistantwire.ExternalRef {

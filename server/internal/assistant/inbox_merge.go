@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -26,13 +27,8 @@ import (
 // The survivor keeps its own processing conversation; a member's conversation stays with the member, its entries in the
 // chain. A link or push naming a member opens the survivor (GET /api/v1/inbox/{id}).
 
-// InboxMergeRef names a member of a merged row.
-type InboxMergeRef struct {
-	ID          string `json:"id"`
-	Source      string `json:"source"`
-	AccountName string `json:"account_name,omitempty"`
-	Title       string `json:"title,omitempty"`
-}
+// InboxMergeRef is the wire shape kept in assistantwire.
+type InboxMergeRef = assistantwire.InboxMergeRef
 
 // inboxVisibilityRefUnion retains each contributor once, including contributors of a row that was itself merged before.
 func inboxVisibilityRefUnion(groups ...[]InboxMergeRef) []InboxMergeRef {
@@ -78,6 +74,11 @@ func (b *inboxBook) merge(items []*InboxItem, now time.Time) (*InboxItem, []*Inb
 			sv = it
 		}
 	}
+	return b.mergeReleaseMembers(items, now, sv)
+}
+
+// mergeReleaseMembers uses the ordinary merge machinery with a stable survivor.
+func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *InboxItem) (*InboxItem, []*InboxItem) {
 	var took []*InboxItem
 	var entries []InboxChainEntry
 	if sv.ReplyInstruction == nil {
@@ -278,9 +279,13 @@ func (b *inboxBook) followMerged(changed []*InboxItem, now time.Time) []*InboxIt
 		if it.UpdatedAt.After(sv.UpdatedAt) {
 			sv.UpdatedAt, sv.Preview, sv.Sender = it.UpdatedAt, it.Preview, it.Sender
 		}
-		sv.Read = false
+		if sv.DoneAt == nil {
+			sv.Read = false
+		}
 		sv.Count++
-		sv.DoneAt, sv.DoneBy = nil, ""
+		if sv.Connector == nil || sv.Connector.ReleaseEntity.Key() == "" {
+			sv.DoneAt, sv.DoneBy = nil, ""
+		}
 		if tierRank(it.Tier) > tierRank(sv.Tier) {
 			sv.Tier, sv.Reason = it.Tier, it.Reason
 		}

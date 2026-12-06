@@ -146,6 +146,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	changed = append(changed, b.roundMuted(b.applyMutes(now, batch.only))...)
 	if !r.Replay {
 		// Normal merge maintenance may change rows outside an explicit recovery's selection.
+		changed = b.correlateReleases(changed, now)
 		changed = b.followMerged(append(changed, b.releaseMembers()...), now)
 	}
 	b.mu.Unlock()

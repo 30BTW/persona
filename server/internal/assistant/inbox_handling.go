@@ -28,15 +28,8 @@ const (
 // HandlingOwner is the only manager of phase 1.
 const HandlingOwner = "manager"
 
-// InboxHandling is the processing conversation bound to an event.
-type InboxHandling struct {
-	Owner     string     `json:"owner"`
-	State     string     `json:"state"`
-	MachineID string     `json:"machine_id,omitempty"`
-	SessionID string     `json:"session_id,omitempty"`
-	Since     *time.Time `json:"since,omitempty"`
-	Error     string     `json:"error,omitempty"`
-}
+// InboxHandling is the wire shape kept in assistantwire.
+type InboxHandling = assistantwire.InboxHandling
 
 // Suggestion kinds.
 const (
@@ -100,16 +93,5 @@ type InboxSuggestion struct {
 	assistantwire.InboxSuggestionOffers
 }
 
-// InboxHandoff is one hand-off of the event to Persona's main conversation (POST /api/v1/inbox/{id}/handoff): that
-// conversation may write back with inbox_suggest. Op is the request's client id (a repeat sends nothing): kept, not
-// listed.
-type InboxHandoff struct {
-	MachineID string    `json:"machine_id"`
-	SessionID string    `json:"session_id"`
-	At        time.Time `json:"at"`
-	Op        string    `json:"op,omitempty"`
-	// PendingSuggestion coalesces explicit Wrap up requests until this conversation offers a result. SourceOf is
-	// the incoming source snapshot before the handoff send, not a read/triage stamp; both are kept, not listed.
-	PendingSuggestion bool   `json:"pending_suggestion,omitempty"`
-	SourceOf          string `json:"source_of,omitempty"`
-}
+// InboxHandoff is the wire shape kept in assistantwire.
+type InboxHandoff = assistantwire.InboxHandoff

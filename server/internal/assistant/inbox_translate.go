@@ -357,15 +357,7 @@ func (s *Service) translateRoutes() {
 	})
 }
 
-// InboxTranslation is one item's translation into one language.
-type InboxTranslation struct {
-	Subject          string `json:"subject"`
-	Preview          string `json:"preview"`
-	Text             string `json:"text,omitempty"` // the whole body; not in the list
-	Clipped          bool   `json:"clipped,omitempty"`
-	ModelFingerprint string `json:"model_fingerprint,omitempty"`
-	Of               string `json:"of,omitempty"` // the item's Last it translates
-}
+type InboxTranslation = assistantwire.InboxTranslation
 
 // foreignScript reports whether text is in another writing system than target's. Scripts, not languages: English
 // mail is translated for a Chinese target, French is not for an English one (both Latin). Too little text says no.

@@ -13,6 +13,19 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
+func TestLarkRefReleaseChat(t *testing.T) {
+	ref := inboxview.LarkRef("", 1, connector.InboxThing{Thread: "larkcli:chat:oc_example:release:abc"})
+	if ref.Container != inboxview.ExternalNode("chat", "oc_example") || ref.Item.ID != "" {
+		t.Fatalf("release external reference = %+v", ref)
+	}
+}
+
+func TestLarkReplayMessageReleaseFromDifferentChat(t *testing.T) {
+	if message := inboxview.LarkReplayMessage("larkcli:chat:oc_example", "larkcli:chat:oc_example_other:release:abc", "om_target:release:abc"); message != "" {
+		t.Fatalf("replay matched a release in another chat: %q", message)
+	}
+}
+
 func TestBindableExternalEntities(t *testing.T) {
 	for _, tc := range []struct {
 		name, label string

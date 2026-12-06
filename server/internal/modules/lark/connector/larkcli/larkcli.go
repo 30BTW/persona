@@ -51,6 +51,7 @@ type Connector struct {
 	managedInboxVisibilityInvalid  bool
 	// triageRules are the user's triage rules for lark-cli's Inbox items, in their words (options.triage_rules): the
 	// Inbox's triage reads them instead of the global inbox.rules.
+	releaseCardRules  []ReleaseCardRule
 	triageRules       string
 	inboxState        persistedInboxState
 	inboxStateLoaded  bool

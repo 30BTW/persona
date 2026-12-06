@@ -505,6 +505,7 @@ func (c *Connector) ReplyRef(ctx context.Context, r connectorwire.InboxReply) (s
 	if c == nil || c.runner == nil {
 		return "", &adapter.Error{Kind: adapter.KindNotInstalled}
 	}
+	r.Last = releaseMessageID(r.Last)
 	chatID, ok := chatIDFromThread(r.Thread)
 	if !ok {
 		return "", fmt.Errorf("%w: the thread names no chat", connectorwire.ErrCannotReply) // never the thread: it is a private id
@@ -706,10 +707,11 @@ func (c *Connector) dedupMessages(messages []adapter.Message) []adapter.Message 
 		if message.MessageID == "" {
 			continue
 		}
-		if _, ok := c.inboxSeen[message.MessageID]; ok {
+		key := releaseSeenKey(message, c.releaseCardRules)
+		if _, ok := c.inboxSeen[key]; ok {
 			continue
 		}
-		c.inboxSeen[message.MessageID] = struct{}{}
+		c.inboxSeen[key] = struct{}{}
 		out = append(out, message)
 	}
 	// The persisted state is rebuilt from this bounded map on save. Remove
@@ -764,7 +766,7 @@ func (c *Connector) groupMessages(messages []adapter.Message, auth adapter.AuthS
 		if message.Deleted || (!conversationMessage(message) && !cardAssignsOwner(message, auth)) {
 			continue
 		}
-		key := messageKey(message)
+		key := c.releaseMessageKey(message)
 		if key == "" {
 			continue
 		}
@@ -841,7 +843,7 @@ func (c *Connector) thingForGroup(ctx context.Context, group *inboxGroup, auth a
 	for _, message := range contextMessages {
 		// A verified topic root can lack a thread ID in the CLI response.
 		isRoot := rootID != "" && message.MessageID == rootID && message.ChatID == group.chatID
-		if conversationMessage(message) && (messageKey(message) == group.key || isRoot) {
+		if conversationMessage(message) && (c.releaseMessageKey(message) == group.key || isRoot) {
 			visible = append(visible, message)
 		}
 	}
@@ -863,14 +865,14 @@ func (c *Connector) thingForGroup(ctx context.Context, group *inboxGroup, auth a
 		if _, incoming := currentIDs[message.MessageID]; incoming {
 			continue // History metadata cannot change an incoming message's identity or freshness.
 		}
-		if message.Deleted || messageKey(message) != group.key || message.Sender.ID == me || !after(message, latest) {
+		if message.Deleted || c.releaseMessageKey(message) != group.key || message.Sender.ID == me || !after(message, latest) {
 			continue
 		}
 		if latest.ChatType != "p2p" && group.threadID == "" && !allChat && !messageMentions(message, me) {
 			continue
 		}
 		c.inboxMu.Lock()
-		_, seen := c.inboxSeen[message.MessageID]
+		_, seen := c.inboxSeen[releaseSeenKey(message, c.releaseCardRules)]
 		c.inboxMu.Unlock()
 		if seen {
 			continue
@@ -890,7 +892,7 @@ func (c *Connector) thingForGroup(ctx context.Context, group *inboxGroup, auth a
 			break
 		}
 		// Asking the connected bot for help is a handoff, not an answer to the source request.
-		if !message.Deleted && messageKey(message) == group.key && message.Sender.ID == me &&
+		if !message.Deleted && c.releaseMessageKey(message) == group.key && message.Sender.ID == me &&
 			!mentionsBot(message, auth) && after(message, latest) {
 			if auth.AppID != "" && auth.BotOpenID == "" && len(message.Mentions) > 0 {
 				continue // unresolved bot identity must not silently file a possible handoff
@@ -957,7 +959,12 @@ func (c *Connector) thingForGroup(ctx context.Context, group *inboxGroup, auth a
 	sort.SliceStable(currentMessages, func(i, j int) bool {
 		return messageLess(currentMessages[i], currentMessages[j])
 	})
+	release := c.messageRelease(latest)
+	if release != nil {
+		thread += ":release:" + releaseSuffix(release)
+	}
 	thing := connectorwire.InboxThing{
+		ReleaseEntity: release,
 		Thread:        thread,
 		Kind:          kind,
 		Label:         label,
@@ -973,6 +980,11 @@ func (c *Connector) thingForGroup(ctx context.Context, group *inboxGroup, auth a
 		Rules:         c.rules(),
 		Tags:          tags,
 		OwnerAssigned: cardAssignsOwner(latest, auth),
+	}
+	if release != nil {
+		c.inboxMu.Lock()
+		thing.Last = releaseSeenKey(latest, c.releaseCardRules)
+		c.inboxMu.Unlock()
 	}
 	if group.addressed || thing.OwnerAssigned {
 		thing.Tier = connectorwire.TierAction
@@ -1217,6 +1229,7 @@ func chatIDFromThread(thread string) (string, bool) {
 	if !ok || rest == "" {
 		return "", false
 	}
+	rest, _, _ = strings.Cut(rest, ":release:")
 	rest, _, _ = strings.Cut(rest, ":handoff:")
 	if i := strings.Index(rest, ":thread:"); i >= 0 {
 		rest = rest[:i]

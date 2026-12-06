@@ -1751,10 +1751,11 @@ const (
 	HubCapabilityInboxGroupState = "inbox_group_state"
 	HubCapabilityToolImages      = "tool_images"
 	HubCapabilityToolViews       = "tool_views"
+	HubCapabilityReleaseEntities = "release_entities"
 )
 
 // HubCapabilities are the values of HubCapability, in order.
-var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views"}
+var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities"}
 
 // InitializeParams: what the hub sends first. The extension is under extension; hubs before the rename (#1844) send
 // it as plugin, newer hubs send both.
@@ -6032,9 +6033,13 @@ type ConnectorInboxThing struct {
 	// An event's own state, kept and handed back by the hub as it is.
 	Meta          json.RawMessage         `json:"meta,omitempty"`
 	Parent        *ConnectorThingParent   `json:"parent,omitempty"`
-	OwnerPromise  *ConnectorOwnerPromise  `json:"owner_promise,omitempty"`
-	OwnerResponse *ConnectorOwnerResponse `json:"owner_response,omitempty"`
-	Channel       *ConnectorThingChannel  `json:"channel,omitempty"`
+	ReleaseEntity *ConnectorReleaseEntity `json:"release_entity,omitempty"`
+	// Previous threads of this same connector, explicitly migrated to this release entity without replaying delivery
+	// ledgers.
+	ReleaseLegacyThreads []string                `json:"release_legacy_threads,omitempty"`
+	OwnerPromise         *ConnectorOwnerPromise  `json:"owner_promise,omitempty"`
+	OwnerResponse        *ConnectorOwnerResponse `json:"owner_response,omitempty"`
+	Channel              *ConnectorThingChannel  `json:"channel,omitempty"`
 }
 
 // ConnectorChannelID: A connector's own id of one of its conversations: stable for it, compared only with ids of the
@@ -6187,6 +6192,22 @@ type ConnectorThingExtra struct {
 type ConnectorThingGroup struct {
 	Batch string   `json:"batch"`
 	New   []string `json:"new"`
+}
+
+// ConnectorReleaseID: the original provider release identifier, kept as a string: leading zeroes and values larger
+// than a JavaScript integer are preserved.
+type ConnectorReleaseID string
+
+// String returns the ID as it is on the wire.
+func (v ConnectorReleaseID) String() string { return string(v) }
+
+// ConnectorReleaseEntity: A verified release identity. All four nonempty strings participate in identity; scope is
+// the provider namespace, workspace or service. Omit when unverified or ambiguous. Older hosts ignore it.
+type ConnectorReleaseEntity struct {
+	Platform string             `json:"platform"`
+	Site     string             `json:"site"`
+	Scope    string             `json:"scope"`
+	ID       ConnectorReleaseID `json:"id"`
 }
 
 // ConnectorThingParent: what the thing grew out of: kind inbox (an item's id), todo (a todo's id), session (a coding
@@ -12156,6 +12177,7 @@ var newDef = map[string]func() any{
 	"ConnectorTag":                   func() any { return new(ConnectorTag) },
 	"ConnectorThingExtra":            func() any { return new(ConnectorThingExtra) },
 	"ConnectorThingGroup":            func() any { return new(ConnectorThingGroup) },
+	"ConnectorReleaseEntity":         func() any { return new(ConnectorReleaseEntity) },
 	"ConnectorThingParent":           func() any { return new(ConnectorThingParent) },
 	"ConnectorInboxReply":            func() any { return new(ConnectorInboxReply) },
 	"ConnectorInboxMention":          func() any { return new(ConnectorInboxMention) },

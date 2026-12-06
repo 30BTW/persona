@@ -223,26 +223,7 @@ type InboxItem struct {
 	MailBodyTruncated *bool `json:"mail_body_truncated,omitempty"`
 }
 
-type InboxLark struct {
-	AccountID int `json:"account_id,omitempty"` // zero in legacy rows means primary account 1
-	// OLAccount is what the apps pass as ol_account to the /api/v1/lark routes about this item: AccountID when that
-	// is not lark.account, else zero (larkRequestAccount).
-	OLAccount       int    `json:"ol_account,omitempty"`
-	FeedID          string `json:"feed_id"`
-	IsGroup         bool   `json:"is_group"`
-	IsTopic         bool   `json:"is_topic,omitempty"`
-	StartPosition   string `json:"start_position,omitempty"`   // the first new message (open the chat there)
-	ReadPosition    string `json:"read_position,omitempty"`    // the chat's read position in Feishu, as of the last collection
-	MentionPosition string `json:"mention_position,omitempty"` // the unread @me
-	AtAll           bool   `json:"at_all,omitempty"`
-	AtMe            bool   `json:"at_me,omitempty"` // an unread @me (not only @all): kept while the item is open
-	// ReplyTo is the newest message from someone else; ThreadKind says where it sits: "" in the chat, "topic" in a
-	// topic group's topic, "thread" in a thread of a normal group. A reply from the inbox goes there (the plugin's).
-	ReplyTo    string `json:"reply_to,omitempty"`
-	ThreadKind string `json:"thread_kind,omitempty"`
-	// SenderID is who sent the newest message from someone else (a group's sender, to mute them).
-	SenderID string `json:"sender_id,omitempty"`
-}
+type InboxLark = assistantwire.InboxLark
 
 // Values of InboxLark.ThreadKind.
 const (

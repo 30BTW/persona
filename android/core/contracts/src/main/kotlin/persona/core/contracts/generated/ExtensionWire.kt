@@ -2529,7 +2529,8 @@ object ExtensionHubCapability {
     const val INBOX_GROUP_STATE = "inbox_group_state"
     const val TOOL_IMAGES = "tool_images"
     const val TOOL_VIEWS = "tool_views"
-    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views")
+    const val RELEASE_ENTITIES = "release_entities"
+    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities")
 }
 
 /**

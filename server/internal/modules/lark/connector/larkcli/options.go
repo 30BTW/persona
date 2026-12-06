@@ -11,9 +11,10 @@ import (
 // document Inbox settings share one object so options.get/options.set can
 // round-trip them without one poller overwriting the other.
 type InboxOptions struct {
-	InboxAllChats      []string `json:"inbox_all_chats"`
-	OwnerPromiseGroups []string `json:"owner_promise_groups,omitempty"`
-	OwnerPromiseModel  bool     `json:"owner_promise_model,omitempty"`
+	ReleaseCardRules   []ReleaseCardRule `json:"release_card_rules,omitempty"`
+	InboxAllChats      []string          `json:"inbox_all_chats"`
+	OwnerPromiseGroups []string          `json:"owner_promise_groups,omitempty"`
+	OwnerPromiseModel  bool              `json:"owner_promise_model,omitempty"`
 	// InboxExcludeChats and InboxExcludeDirectChats remove matching chats from AI collection and read tools. Both
 	// controls are independent, and their zero values preserve the legacy behavior.
 	InboxExcludeChats       []string `json:"inbox_exclude_chats"`
@@ -44,6 +45,7 @@ func (c *Connector) Options() json.RawMessage {
 	promiseModel := c.ownerPromiseModel
 	excludeDirect := c.inboxExcludeDirectChats
 	rules := c.triageRules
+	releaseRules := c.releaseCardRules
 	c.inboxMu.Unlock()
 	sort.Strings(ids)
 	sort.Strings(excluded)
@@ -59,6 +61,7 @@ func (c *Connector) Options() json.RawMessage {
 		documents.WikiSpaces = []string{}
 	}
 	b, _ := json.Marshal(InboxOptions{
+		ReleaseCardRules:        releaseRules,
 		InboxAllChats:           ids,
 		OwnerPromiseGroups:      promiseGroups,
 		OwnerPromiseModel:       promiseModel,
@@ -85,17 +88,36 @@ func (c *Connector) SetOptions(raw json.RawMessage) error {
 // collection rules or advancing any runtime state.
 func (c *Connector) PrepareOptions(raw json.RawMessage) (json.RawMessage, func(), error) {
 	var wire struct {
-		InboxAllChats           json.RawMessage `json:"inbox_all_chats"`
-		OwnerPromiseGroups      *[]string       `json:"owner_promise_groups"`
-		OwnerPromiseModel       *bool           `json:"owner_promise_model"`
-		InboxExcludeChats       json.RawMessage `json:"inbox_exclude_chats"`
-		InboxExcludeDirectChats bool            `json:"inbox_exclude_direct_chats"`
-		TriageRules             *string         `json:"triage_rules"`
+		ReleaseCardRules        *[]ReleaseCardRule `json:"release_card_rules"`
+		InboxAllChats           json.RawMessage    `json:"inbox_all_chats"`
+		OwnerPromiseGroups      *[]string          `json:"owner_promise_groups"`
+		OwnerPromiseModel       *bool              `json:"owner_promise_model"`
+		InboxExcludeChats       json.RawMessage    `json:"inbox_exclude_chats"`
+		InboxExcludeDirectChats bool               `json:"inbox_exclude_direct_chats"`
+		TriageRules             *string            `json:"triage_rules"`
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return nil, nil, fmt.Errorf("options: %v", err)
 	}
 
+	if wire.ReleaseCardRules != nil {
+		if len(*wire.ReleaseCardRules) > 32 {
+			return nil, nil, fmt.Errorf("too many release card rules")
+		}
+		for _, rule := range *wire.ReleaseCardRules {
+			if _, err := releaseRulePathRE(rule); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	var currentOptions map[string]json.RawMessage
+	_ = json.Unmarshal(c.Options(), &currentOptions)
+	if wire.ReleaseCardRules == nil && currentOptions["release_card_rules"] != nil {
+		var next map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &next)
+		next["release_card_rules"] = currentOptions["release_card_rules"]
+		raw, _ = json.Marshal(next)
+	}
 	var idsValue []string
 	if len(wire.InboxAllChats) > 0 && string(wire.InboxAllChats) != "null" {
 		if err := json.Unmarshal(wire.InboxAllChats, &idsValue); err != nil {
@@ -187,6 +209,9 @@ func (c *Connector) PrepareOptions(raw json.RawMessage) (json.RawMessage, func()
 		c.inboxExcludeChats = excluded
 		c.inboxExcludeDirectChats = wire.InboxExcludeDirectChats
 		c.triageRules = rules
+		if wire.ReleaseCardRules != nil {
+			c.releaseCardRules = *wire.ReleaseCardRules
+		}
 		c.inboxMu.Unlock()
 		c.docs.setOptions(documents)
 	}, nil

@@ -1,9 +1,8 @@
 package assistant
 
 import (
-	"time"
-
 	"github.com/nwverse/persona/server/internal/assistant/inboxage"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // Following a matter up (docs/assistant/inbox.md "Following up"): an item stays one matter for as long as it goes on.
@@ -20,16 +19,8 @@ const (
 	TitleByMerged    = "merged"    // the model, for rows the user merged (inbox_merge_title.go): grouping leaves it alone
 )
 
-// InboxFollow is what a matter waits on: who or what (Who, in the user's words), the next step (Next), when to look
-// at it again (CheckAt), how many times in a row it was looked at again with nothing new (Checks), and whether that
-// time came with nobody to look (Due: the AI twin was off, so it went back to the user).
-type InboxFollow struct {
-	Who     string     `json:"who,omitempty"`
-	Next    string     `json:"next,omitempty"`
-	CheckAt *time.Time `json:"check_at,omitempty"`
-	Checks  int        `json:"checks,omitempty"`
-	Due     bool       `json:"due,omitempty"`
-}
+// InboxFollow is the wire shape kept in assistantwire.
+type InboxFollow = assistantwire.InboxFollow
 
 // State keys (InboxItem.Now). The apps put each in words; "" (an older hub) leaves them on their own state words.
 const (
