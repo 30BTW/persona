@@ -45,12 +45,24 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
             return "This device isn't enrolled for sharing yet. Ask an administrator to enroll this device on the primary hub under Hub Admin › Devices. [Agent Sharing]"
         case "not_owner":
             return "Only the verified owner can share this conversation. [Agent Sharing]"
-        case "source_unsupported":
-            return "This source doesn't support secure sharing yet. [Agent Sharing]"
-        case "source_incomplete":
-            return "The complete source couldn't be verified. Nothing has been shared. [Agent Sharing]"
+        case "source_unsupported", "source_incomplete":
+            return "This kind of conversation can't be shared. [Agent Sharing]"
         case "source_limit":
             return "This conversation exceeds secure sharing limits. [Agent Sharing]"
+        case "node_outdated":
+            return "Persona on this computer needs an update. [Agent Sharing]"
+        case "machine_offline":
+            return "This computer is currently unavailable. [Agent Sharing]"
+        case "mesh_machine_unsupported":
+            return "Sharing isn't available yet for computers connected through another hub. [Agent Sharing]"
+        case "source_changed":
+            return "The conversation changed while confirming ownership. Reload the preview and try again. [Agent Sharing]"
+        case "inspection_changed":
+            return "The confirmation preview expired or changed. Reload the preview before confirming. [Agent Sharing]"
+        case "ownership_conflict":
+            return "This conversation already has a verified owner. Refresh to continue. [Agent Sharing]"
+        case "member_hub":
+            return "Ownership confirmation is only available on the primary hub. Open this conversation on the primary hub to confirm ownership. [Agent Sharing]"
         case "authority_unavailable":
             return "The authoritative assistant is unavailable. Existing links can still be narrowed or revoked when their original assistant is reachable. [Agent Sharing]"
         case "manager_unsupported":
@@ -105,8 +117,9 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
     }
 }
 
-/// Reserved extension point inside the ownership guidance card for upcoming delegated-session
-/// pending-claim confirmation (added in a follow-up once the server endpoint lands).
+/// Extension point inside the sharing sheet's ownership flow for delegated-session
+/// pending-claim preview and explicit candidate confirmation.
 nonisolated enum AgentSharingOwnershipExtensionSlot: Equatable, Sendable {
     case none
+    case candidateClaim
 }

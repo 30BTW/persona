@@ -45,8 +45,8 @@ struct AgentSharingFormView: View {
     }
 
     private var showsPolicyControls: Bool {
-        if model.stage == .create, let catalog = model.catalog, !catalog.canShare {
-            return false
+        if model.stage == .create {
+            return model.catalog?.canShare == true && !model.isClaimingCandidate
         }
         return true
     }
@@ -77,25 +77,30 @@ struct AgentSharingFormView: View {
     @ViewBuilder private var catalogSection: some View {
         if let catalog = model.catalog {
             if !catalog.canShare {
-                if let guidance = AgentSharingGuidance.forCode(catalog.reason) {
-                    AgentSharingOwnershipGuidanceCard(
-                        guidance: guidance,
-                        isAlert: false,
-                        extensionSlot: model.ownershipExtensionSlot,
-                        busy: model.busy
-                    ) {
-                        Task { await model.refreshCatalog() }
-                    }
-                } else {
-                    NoticeBanner(
-                        text: AgentSharingGuidance.errorText(for: catalog.reason ?? "unavailable"),
-                        tone: .caution,
-                        lineLimit: nil
-                    ) {
-                        Button("Refresh [Agent Sharing]") {
+                switch model.ownershipExtensionSlot {
+                case .candidateClaim:
+                    AgentSharingCandidateClaimCard(model: model)
+                case .none:
+                    if let guidance = AgentSharingGuidance.forCode(catalog.reason) {
+                        AgentSharingOwnershipGuidanceCard(
+                            guidance: guidance,
+                            isAlert: false,
+                            extensionSlot: .none,
+                            busy: model.busy
+                        ) {
                             Task { await model.refreshCatalog() }
                         }
-                        .disabled(model.busy)
+                    } else {
+                        NoticeBanner(
+                            text: AgentSharingGuidance.errorText(for: catalog.reason ?? "unavailable"),
+                            tone: .caution,
+                            lineLimit: nil
+                        ) {
+                            Button("Refresh [Agent Sharing]") {
+                                Task { await model.refreshCatalog() }
+                            }
+                            .disabled(model.busy)
+                        }
                     }
                 }
             } else {

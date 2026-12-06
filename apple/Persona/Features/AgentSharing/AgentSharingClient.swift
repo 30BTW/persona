@@ -135,6 +135,8 @@ nonisolated protocol AgentSharingTransport: Sendable {
     var hubOrigin: URL? { get }
     func isScopeValid() -> Bool
     func catalog(snapshotID: String?, cursor: String?) async throws -> AgentShareCatalog
+    func claimPreview(verificationID: String?, cursor: String?) async throws -> AgentShareOwnershipClaimPreview
+    func claimConfirm(verificationID: String, verificationVersion: String) async throws -> AgentShareOwnershipClaimResult
     func previewCreate(_ policy: AgentShareCreatePolicy) async throws -> AgentSharePreview
     func previewUpdate(_ policy: AgentShareUpdatePolicy, shareID: String) async throws -> AgentSharePreview
     func previewPage(previewID: String, cursor: String) async throws -> AgentSharePreview
@@ -180,6 +182,7 @@ nonisolated struct HTTPAgentSharingClient: AgentSharingTransport, Sendable {
     let manager: String
     let machineID: String
     let sessionID: String
+    var isAssistant: Bool = false
     let scopeValid: @Sendable () -> Bool
 
     var hubOrigin: URL? { api.config.url }
@@ -320,6 +323,34 @@ nonisolated struct HTTPAgentSharingClient: AgentSharingTransport, Sendable {
         if let snapshotID, !snapshotID.isEmpty { query["snapshot_id"] = snapshotID }
         if let cursor, !cursor.isEmpty { query["cursor"] = cursor }
         return try await perform("GET", path: "\(sessionPath)/share-catalog", query: query, as: AgentShareCatalog.self)
+    }
+
+    func claimPreview(verificationID: String?, cursor: String?) async throws -> AgentShareOwnershipClaimPreview {
+        guard !isAssistant else { throw AgentShareError(code: "source_unsupported") }
+        var query = ["limit": "100"]
+        if let verificationID, !verificationID.isEmpty { query["verification_id"] = verificationID }
+        if let cursor, !cursor.isEmpty { query["cursor"] = cursor }
+        return try await perform("GET", path: "\(sessionPath)/ownership-claim", query: query, as: AgentShareOwnershipClaimPreview.self)
+    }
+
+    func claimConfirm(verificationID: String, verificationVersion: String) async throws -> AgentShareOwnershipClaimResult {
+        guard !isAssistant else { throw AgentShareError(code: "source_unsupported") }
+        struct Payload: Encodable {
+            let verificationID: String
+            let verificationVersion: String
+            let confirmed = true
+
+            enum CodingKeys: String, CodingKey {
+                case verificationID = "verification_id"
+                case verificationVersion = "verification_version"
+                case confirmed
+            }
+        }
+        let body = try encodeBody(Payload(
+            verificationID: verificationID,
+            verificationVersion: verificationVersion
+        ))
+        return try await perform("POST", path: "\(sessionPath)/ownership-claim", body: body, as: AgentShareOwnershipClaimResult.self)
     }
 
     func previewCreate(_ policy: AgentShareCreatePolicy) async throws -> AgentSharePreview {

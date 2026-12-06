@@ -12,7 +12,6 @@ struct AgentSharingSheet: View {
     @State private var authorityGate: AgentSharingAuthorityGate?
     @State private var confirmSave = false
     @State private var confirmRevoke = false
-    @State private var expiryTick = 0
 
     var body: some View {
         NavigationStack {
@@ -105,11 +104,11 @@ struct AgentSharingSheet: View {
             guard let deadline = model.nextExpiryDeadline else { return }
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0 else {
-                expiryTick &+= 1
+                model.markExpiryTick()
                 return
             }
             try? await Task.sleep(for: .seconds(min(remaining + 1, 86_400)))
-            if !Task.isCancelled { expiryTick &+= 1 }
+            if !Task.isCancelled { model.markExpiryTick() }
         }
         .onDisappear {
             model.dispose()
@@ -122,27 +121,41 @@ struct AgentSharingSheet: View {
             AgentSharingOwnershipGuidanceCard(
                 guidance: guidance,
                 isAlert: true,
-                extensionSlot: model.ownershipExtensionSlot,
+                extensionSlot: .none,
                 busy: model.busy
             ) {
                 retryCurrentStage()
             }
         } else {
+            let reloadClaimPreview = model.stage == .create
+                && model.isClaimingCandidate
+                && (code == "source_changed" || code == "inspection_changed")
             NoticeBanner(
                 text: AgentSharingGuidance.errorText(for: code),
                 tone: .danger,
                 lineLimit: nil
             ) {
-                Button("Refresh [Agent Sharing]") {
-                    retryCurrentStage()
+                if reloadClaimPreview {
+                    Button("Refresh preview [Agent Sharing]") {
+                        Task { await model.loadClaimPreview() }
+                    }
+                    .disabled(model.busy)
+                } else {
+                    Button("Refresh [Agent Sharing]") {
+                        retryCurrentStage()
+                    }
+                    .disabled(model.busy)
                 }
-                .disabled(model.busy)
             }
             .accessibilityIdentifier("agentSharing.errorBanner")
         }
     }
 
     private func startSession() async {
+        guard !session.assistant else {
+            model.setConfigurationError("source_unsupported")
+            return
+        }
         guard let captured = AgentSharingScopeSnapshot.capture(session: session, model: appModel) else {
             model.setConfigurationError("authority_unavailable")
             return
@@ -157,10 +170,12 @@ struct AgentSharingSheet: View {
             manager: captured.manager,
             machineID: session.machineID,
             sessionID: session.sessionID,
+            isAssistant: session.assistant,
             scopeValid: { gate.isValid }
         )
         model.configure(
             transport: client,
+            isAssistant: session.assistant,
             mainActorScopeCheck: { [appModel] in
                 AgentSharingScopeSnapshot.isCurrent(snapshot, sessionKey: sessionKey, model: appModel)
             },
@@ -170,6 +185,24 @@ struct AgentSharingSheet: View {
         switch UserDefaults.standard.string(forKey: "agentSharingDebugStep") {
         case "create":
             await model.beginCreate()
+            return
+        case "claim":
+            await model.beginCreate()
+            return
+        case "claimPreview":
+            await model.beginCreate()
+            await model.loadClaimPreview()
+            return
+        case "claimPreviewChecked":
+            await model.beginCreate()
+            await model.loadClaimPreview()
+            model.setClaimAcknowledged(true)
+            return
+        case "claimConfirmed":
+            await model.beginCreate()
+            await model.loadClaimPreview()
+            model.setClaimAcknowledged(true)
+            await model.confirmClaim()
             return
         case "preview":
             await model.beginCreate()

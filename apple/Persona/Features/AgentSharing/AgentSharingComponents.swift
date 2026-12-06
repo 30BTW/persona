@@ -91,11 +91,174 @@ struct AgentSharingOwnershipGuidanceCard: View {
         .accessibilityIdentifier("agentSharing.guidance.\(guidance.code.rawValue)")
     }
 
-    /// Extension point for delegated-session pending-claim / one-tap confirmation UI once the server endpoint lands.
+    /// Extension point for delegated-session pending-claim confirmation; candidate claim mounts `AgentSharingCandidateClaimCard`.
     @ViewBuilder private var reservedExtensionSlot: some View {
         switch extensionSlot {
-        case .none:
+        case .none, .candidateClaim:
             EmptyView()
+        }
+    }
+}
+
+/// Candidate pending-claim preview and explicit one-step ownership confirmation card,
+/// mounted via `AgentSharingOwnershipExtensionSlot.candidateClaim` and aligned with Web's `CandidateClaimPanel`.
+struct AgentSharingCandidateClaimCard: View {
+    let model: AgentSharingModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                ThemedIcon(Theme.Icon.info)
+                    .font(Theme.Font.bodyStrong)
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityHidden(true)
+                Text("Confirm ownership before sharing [Agent Sharing]")
+                    .font(Theme.Font.heading)
+                    .foregroundStyle(.primary)
+            }
+
+            Text("This conversation was started on your behalf by an assistant. Review its sanitized preview and confirm it belongs to you before creating a sharing link. [Agent Sharing]")
+                .font(Theme.Font.secondary)
+                .foregroundStyle(.secondary)
+
+            if let claimPreview = model.claimPreview {
+                claimPreviewBody(claimPreview)
+            } else {
+                Button {
+                    Task { await model.loadClaimPreview() }
+                } label: {
+                    Label {
+                        Text("Review & confirm ownership [Agent Sharing]")
+                            .multilineTextAlignment(.center)
+                    } icon: {
+                        ThemedIcon(Theme.Icon.view)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .themedButton(prominent: true)
+                .disabled(model.busy)
+                .accessibilityIdentifier("agentSharing.claim.review")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Space.l)
+        .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agentSharing.claim.card")
+    }
+
+    @ViewBuilder
+    private func claimPreviewBody(_ claimPreview: AgentShareOwnershipClaimPreview) -> some View {
+        let expired = model.isClaimPreviewExpired
+        let sourceLabel = claimPreview.sourceKind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "—"
+            : claimPreview.sourceKind
+        let count = claimPreview.messageCount
+        let expiresDisplay = AgentShareDates.displayTime(claimPreview.expiresAt)
+
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            Text("Ownership confirmation preview [Agent Sharing]")
+                .font(Theme.Font.bodyStrong)
+                .foregroundStyle(.primary)
+
+            Text("Source: \(sourceLabel) · \(count) messages · Valid until \(expiresDisplay) [Agent Sharing]")
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("agentSharing.claim.meta")
+
+            if !claimPreview.complete {
+                NoticeBanner(
+                    text: String(localized: "This source is incomplete and cannot be confirmed until its complete transcript can be verified. [Agent Sharing]"),
+                    tone: .danger,
+                    lineLimit: nil
+                )
+                .accessibilityIdentifier("agentSharing.claim.incomplete")
+            }
+
+            if expired {
+                NoticeBanner(
+                    text: String(localized: "This preview expired. Refresh the preview before confirming ownership. [Agent Sharing]"),
+                    tone: .danger,
+                    lineLimit: nil
+                )
+                .accessibilityIdentifier("agentSharing.claim.expired")
+            }
+
+            if claimPreview.preview.isEmpty {
+                Text("No displayable messages were found in this preview. [Agent Sharing]")
+                    .font(Theme.Font.secondary)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("agentSharing.claim.empty")
+            } else {
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    ForEach(claimPreview.preview) { message in
+                        AgentSharingMessageCard(message: message)
+                    }
+                }
+                .accessibilityIdentifier("agentSharing.claim.messages")
+            }
+
+            if claimPreview.nextCursor != nil {
+                Button {
+                    Task { await model.moreClaimPreview() }
+                } label: {
+                    Text("Load more [Agent Sharing]")
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                }
+                .themedButton()
+                .disabled(model.busy)
+                .accessibilityIdentifier("agentSharing.claim.more")
+            }
+
+            if claimPreview.complete && !expired {
+                Toggle(
+                    isOn: Binding(
+                        get: { model.claimAcknowledged },
+                        set: { model.setClaimAcknowledged($0) }
+                    )
+                ) {
+                    Text("I've reviewed this preview and confirm this conversation belongs to me. [Agent Sharing]")
+                        .font(Theme.Font.secondary)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.tickBox)
+                .frame(maxWidth: .infinity, minHeight: Theme.Size.tapTarget, alignment: .leading)
+                .padding(Theme.Space.m)
+                .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                .disabled(model.busy || !model.claimPreviewValid)
+                .accessibilityIdentifier("agentSharing.claim.ack")
+            }
+
+            VStack(spacing: Theme.Space.s) {
+                Button {
+                    Task { await model.confirmClaim() }
+                } label: {
+                    Text("Confirm ownership [Agent Sharing]")
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                }
+                .themedButton(prominent: true)
+                .disabled(!model.canConfirmClaim)
+                .accessibilityIdentifier("agentSharing.claim.confirm")
+
+                Button {
+                    Task { await model.loadClaimPreview() }
+                } label: {
+                    Label {
+                        Text("Refresh preview [Agent Sharing]")
+                            .multilineTextAlignment(.center)
+                    } icon: {
+                        ThemedIcon(Theme.Icon.retry)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .themedButton()
+                .disabled(model.busy)
+                .accessibilityIdentifier("agentSharing.claim.refresh")
+            }
         }
     }
 }

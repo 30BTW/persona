@@ -280068,29 +280068,6 @@
         }
       }
     },
-    "The complete source couldn't be verified. Nothing has been shared. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The complete source couldn't be verified. Nothing has been shared."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "記録全体を確認できませんでした。内容は共有されていません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法核验完整来源，未分享任何内容。"
-          }
-        }
-      }
-    },
     "The connection or assistant changed. Close this sheet and reopen it for the current conversation. [Agent Sharing]": {
       "extractionState": "manual",
       "localizations": {
@@ -280409,29 +280386,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前分享站点使用 HTTP，链接和分享内容未经加密传输，监听网络的人可能同时获取两者。建议使用 HTTPS。"
-          }
-        }
-      }
-    },
-    "This source doesn't support secure sharing yet. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This source doesn't support secure sharing yet."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この記録の形式は安全な共有に未対応です。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此来源尚不支持安全分享。"
           }
         }
       }
@@ -281605,6 +281559,443 @@
           "stringUnit": {
             "state": "translated",
             "value": "改变判断的条件：%@"
+          }
+        }
+      }
+    },
+    "Confirm ownership [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm ownership"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有権を確定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认归属"
+          }
+        }
+      }
+    },
+    "Confirm ownership before sharing [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm ownership before sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有前に所有権を確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享前请确认会话归属"
+          }
+        }
+      }
+    },
+    "I've reviewed this preview and confirm this conversation belongs to me. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I've reviewed this preview and confirm this conversation belongs to me."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プレビューを確認し、この会話が自分の所有であることを確定します（確定後は変更できません）。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我已核对预览内容，确认此会话归属到我的名下（归属后不可更改）。"
+          }
+        }
+      }
+    },
+    "No displayable messages were found in this preview. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No displayable messages were found in this preview."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このプレビューに表示できるメッセージはありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此预览中没有可展示的消息。"
+          }
+        }
+      }
+    },
+    "Ownership confirmation is only available on the primary hub. Open this conversation on the primary hub to confirm ownership. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ownership confirmation is only available on the primary hub. Open this conversation on the primary hub to confirm ownership."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有権の確認はメインハブでのみ利用できます。メインハブでこの会話を開いて所有権を確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅中心 hub 支持确认会话归属，请前往中心 hub 确认后再分享。"
+          }
+        }
+      }
+    },
+    "Ownership confirmation preview [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ownership confirmation preview"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有権確認プレビュー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归属确认预览"
+          }
+        }
+      }
+    },
+    "Persona on this computer needs an update. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona on this computer needs an update."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターの Persona の更新が必要です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上的 Persona 需要更新。"
+          }
+        }
+      }
+    },
+    "Refresh preview [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh preview"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プレビューを更新"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新加载预览"
+          }
+        }
+      }
+    },
+    "Review & confirm ownership [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review & confirm ownership"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プレビューして所有権を確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览并确认归属"
+          }
+        }
+      }
+    },
+    "Sharing isn't available yet for computers connected through another hub. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing isn't available yet for computers connected through another hub."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別のハブ経由で接続されたコンピューターはまだ共有に対応していません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过其他 hub 连接的电脑暂不支持分享。"
+          }
+        }
+      }
+    },
+    "Source: %@ · %lld messages · Valid until %@ [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source: %1$@ · %2$lld messages · Valid until %3$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ソース：%1$@ · メッセージ%2$lld件 · 有効期限 %3$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来源：%1$@ · 共 %2$lld 条消息 · 有效期至 %3$@"
+          }
+        }
+      }
+    },
+    "The confirmation preview expired or changed. Reload the preview before confirming. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The confirmation preview expired or changed. Reload the preview before confirming."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認プレビューが期限切れか変更されました。確定する前にプレビューを再読み込みしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归属确认预览已过期或发生变化，请重新加载预览后再确认。"
+          }
+        }
+      }
+    },
+    "The conversation changed while confirming ownership. Reload the preview and try again. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The conversation changed while confirming ownership. Reload the preview and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有権の確認中に会話が変更されました。プレビューを再読み込みしてからやり直してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认归属期间会话已发生变化，请重新加载预览后再试。"
+          }
+        }
+      }
+    },
+    "This computer is currently unavailable. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This computer is currently unavailable."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューターは現在利用できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑当前不可用。"
+          }
+        }
+      }
+    },
+    "This conversation already has a verified owner. Refresh to continue. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation already has a verified owner. Refresh to continue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話にはすでに確認済みの所有者がいます。更新して続行してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此会话已有已核验的所有者，请刷新后继续。"
+          }
+        }
+      }
+    },
+    "This conversation was started on your behalf by an assistant. Review its sanitized preview and confirm it belongs to you before creating a sharing link. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation was started on your behalf by an assistant. Review its sanitized preview and confirm it belongs to you before creating a sharing link."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話はアシスタントが代わりに開始したため、まだ所有権が確定していません。共有リンクを作成する前に、編集済みプレビューを確認してあなたの所有として確定してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此会话由助手代你开启，尚未正式归属。请先预览脱敏内容并确认归属到你的名下，然后再创建分享链接。"
+          }
+        }
+      }
+    },
+    "This kind of conversation can't be shared. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This kind of conversation can't be shared."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この種類の会話は共有できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这类会话不支持分享。"
+          }
+        }
+      }
+    },
+    "This preview expired. Refresh the preview before confirming ownership. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This preview expired. Refresh the preview before confirming ownership."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このプレビューは期限切れです。所有権を確定する前にプレビューを更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此预览已过期，请重新加载预览后再确认归属。"
+          }
+        }
+      }
+    },
+    "This source is incomplete and cannot be confirmed until its complete transcript can be verified. [Agent Sharing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This source is incomplete and cannot be confirmed until its complete transcript can be verified."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元の記録が不完全なため、完全な記録が確認できるまで所有権を確定できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此会话的来源记录不完整，在核验完整前无法确认归属。"
           }
         }
       }

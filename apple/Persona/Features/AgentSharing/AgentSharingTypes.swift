@@ -145,6 +145,7 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
     var canShare: Bool
     var reason: String?
     var canIncludeFuture: Bool
+    var canClaim: Bool
     var snapshotID: String?
     var snapshotVersion: String?
     var expiresAt: String?
@@ -159,6 +160,7 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         case canShare = "can_share"
         case reason
         case canIncludeFuture = "can_include_future"
+        case canClaim = "can_claim"
         case snapshotID = "snapshot_id"
         case snapshotVersion = "snapshot_version"
         case expiresAt = "expires_at"
@@ -169,13 +171,14 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         case nextCursor = "next_cursor"
     }
 
-    init(canShare: Bool, reason: String? = nil, canIncludeFuture: Bool = false, snapshotID: String? = nil,
+    init(canShare: Bool, reason: String? = nil, canIncludeFuture: Bool = false, canClaim: Bool = false, snapshotID: String? = nil,
          snapshotVersion: String? = nil, expiresAt: String? = nil, complete: Bool = false,
          totalMessages: Int = 0, omittedMessages: Int = 0, omissions: [String] = [],
          messages: [AgentShareCatalogMessage] = [], nextCursor: String? = nil) {
         self.canShare = canShare
         self.reason = reason
         self.canIncludeFuture = canIncludeFuture
+        self.canClaim = canClaim
         self.snapshotID = snapshotID
         self.snapshotVersion = snapshotVersion
         self.expiresAt = expiresAt
@@ -192,6 +195,7 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         canShare = try c.decode(Bool.self, forKey: .canShare)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         canIncludeFuture = try c.decodeIfPresent(Bool.self, forKey: .canIncludeFuture) ?? false
+        canClaim = try c.decodeIfPresent(Bool.self, forKey: .canClaim) ?? false
         snapshotID = try c.decodeIfPresent(String.self, forKey: .snapshotID)
         snapshotVersion = try c.decodeIfPresent(String.self, forKey: .snapshotVersion)
         expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)
@@ -201,6 +205,81 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         omissions = try c.decodeIfPresent([String].self, forKey: .omissions) ?? []
         messages = try c.decodeIfPresent([AgentShareCatalogMessage].self, forKey: .messages) ?? []
         nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+    }
+}
+
+/// Sealed ownership-claim preview checkpoint returned by `GET /api/v1/sessions/{mid}/{sid}/ownership-claim`.
+nonisolated struct AgentShareOwnershipClaimPreview: Codable, Equatable, Sendable {
+    var verificationID: String
+    var verificationVersion: String
+    var incarnation: String
+    var sourceKind: String
+    var complete: Bool
+    var messageCount: Int
+    var preview: [AgentSharePublicMessage]
+    var nextCursor: String?
+    var expiresAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case verificationID = "verification_id"
+        case verificationVersion = "verification_version"
+        case incarnation
+        case sourceKind = "source_kind"
+        case complete
+        case messageCount = "message_count"
+        case preview
+        case nextCursor = "next_cursor"
+        case expiresAt = "expires_at"
+    }
+
+    init(
+        verificationID: String,
+        verificationVersion: String,
+        incarnation: String,
+        sourceKind: String,
+        complete: Bool,
+        messageCount: Int,
+        preview: [AgentSharePublicMessage],
+        nextCursor: String? = nil,
+        expiresAt: String
+    ) {
+        self.verificationID = verificationID
+        self.verificationVersion = verificationVersion
+        self.incarnation = incarnation
+        self.sourceKind = sourceKind
+        self.complete = complete
+        self.messageCount = messageCount
+        self.preview = preview
+        self.nextCursor = nextCursor
+        self.expiresAt = expiresAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        verificationID = try c.decode(String.self, forKey: .verificationID)
+        verificationVersion = try c.decode(String.self, forKey: .verificationVersion)
+        incarnation = try c.decodeIfPresent(String.self, forKey: .incarnation) ?? ""
+        sourceKind = try c.decodeIfPresent(String.self, forKey: .sourceKind) ?? ""
+        complete = try c.decodeIfPresent(Bool.self, forKey: .complete) ?? false
+        messageCount = try c.decodeIfPresent(Int.self, forKey: .messageCount) ?? 0
+        preview = try c.decodeIfPresent([AgentSharePublicMessage].self, forKey: .preview) ?? []
+        nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+        expiresAt = try c.decode(String.self, forKey: .expiresAt)
+    }
+}
+
+/// Ownership confirmation result returned by `POST /api/v1/sessions/{mid}/{sid}/ownership-claim`.
+nonisolated struct AgentShareOwnershipClaimResult: Codable, Equatable, Sendable {
+    var ownerSubject: String
+    var ownerRevision: Int64
+    var incarnation: String
+    var auditID: String
+
+    enum CodingKeys: String, CodingKey {
+        case ownerSubject = "owner_subject"
+        case ownerRevision = "owner_revision"
+        case incarnation
+        case auditID = "audit_id"
     }
 }
 
