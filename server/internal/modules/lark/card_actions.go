@@ -52,6 +52,8 @@ func (s core) botCardAction(ctx context.Context, a *botcard.CardAction, action s
 		return toast(s.h.AcceptAction(ctx, a))
 	case "batch_decide":
 		return s.batchDecideAction(ctx, a)
+	case "second_opinion":
+		return s.secondOpinionAction(ctx, a)
 	case "later_done": // the Handled button of a question that can wait, on a briefing card (later.go)
 		ok, err := s.h.LaterHandled(ctx, a.Str("id"))
 		if err != nil { // the queue (or a question's to-do) can't be read or written: the question stays, the button works again
@@ -739,7 +741,7 @@ const botFormWindow = 10 * time.Second
 // cannot grow without bound. A press kind with a longer window than these two must be added here, or its live slots get
 // swept away.
 func (s core) botPressMost() time.Duration {
-	return max(s.timing("start_card_window"), s.timing("form_window"))
+	return max(s.timing("start_card_window"), s.timing("form_window"), s.timing("second_opinion_window"))
 }
 
 // pressOnce reports whether message mid's button kind was already pressed within window, and records this press

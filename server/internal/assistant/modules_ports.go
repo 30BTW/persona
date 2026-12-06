@@ -503,7 +503,7 @@ func (s *Service) secondOpinionDecisionInput(ctx context.Context, t Todo) assist
 	}
 	if t.Supervision != nil {
 		for _, r := range t.Supervision.Reviews {
-			in.Reviews = append(in.Reviews, assistantwire.SecondOpinionDecisionReviewInput{Verdict: r.Verdict, Note: r.Note, At: r.At})
+			in.Reviews = append(in.Reviews, assistantwire.SecondOpinionDecisionReviewInput{Verdict: r.Verdict, Note: r.Note, Reason: r.Reason, At: r.At})
 		}
 	}
 	return in

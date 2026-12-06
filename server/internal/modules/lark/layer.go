@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -92,6 +93,8 @@ type Host interface {
 	// OverviewDigest is the server-owned read-only projection consumed by overviewcard.
 	OverviewDigest(ctx context.Context, axis string, limit int) (assistantwire.OverviewDigest, error)
 	FeishuCardChartsEnabled(ctx context.Context) bool
+	// SecondOpinion returns the opt-in second-opinion port while the second-opinion module is loaded; nil otherwise.
+	SecondOpinion() modapi.SecondOpinionPort
 	FleetReady() bool
 	// InboxDone files an item (dismissed: muted along with it); InboxMute mutes what is tagged tag = value in source.
 	InboxDone(ctx context.Context, id string, dismissed bool) error
@@ -270,6 +273,7 @@ func (l *Layer) Features(ctx context.Context) (assistantwire.FeishuFeatures, boo
 
 // Post sends a card as a reply to replyTo, else into to's chat.
 func (l *Layer) Post(ctx context.Context, to assistantwire.ChannelTarget, replyTo string, card *botcard.Card, fallback, key string) (string, error) {
+	card = l.chat().stampSecondOpinionDecisionButton(ctx, card)
 	return l.h.Post(ctx, to, replyTo, card, fallback, key)
 }
 
@@ -298,6 +302,7 @@ func answerCardParts(acs []botAnswerCard) ([]*botcard.Card, []string) {
 
 // UpdateCard edits a card the bot sent.
 func (l *Layer) UpdateCard(ctx context.Context, messageID string, card *botcard.Card) error {
+	card = l.chat().stampSecondOpinionDecisionButton(ctx, card)
 	return l.h.UpdateCard(ctx, messageID, card)
 }
 

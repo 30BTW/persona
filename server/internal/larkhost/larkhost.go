@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -353,6 +354,8 @@ type Host interface {
 	// OverviewDigest exposes the server-owned read-only projection; no module imports its builder.
 	OverviewDigest(ctx context.Context, axis string, limit int) (assistantwire.OverviewDigest, error)
 	FeishuCardChartsEnabled(ctx context.Context) bool
+	// SecondOpinion returns the opt-in second-opinion port while the second-opinion module is loaded; nil otherwise.
+	SecondOpinion() modapi.SecondOpinionPort
 	FleetReady() bool
 	// InboxDone files an item (dismissed: muted along with it); InboxMute mutes what is tagged tag = value in source.
 	InboxDone(ctx context.Context, id string, dismissed bool) error

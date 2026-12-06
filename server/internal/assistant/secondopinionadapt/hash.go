@@ -265,11 +265,11 @@ func assembleDecisionDocument(dec assistantwire.SecondOpinionDecisionInput, focu
 		}
 		for _, r := range dec.Reviews[start:] {
 			fmt.Fprintf(&b, "- [%s] verdict=%s", r.At.UTC().Format(time.RFC3339), strings.TrimSpace(r.Verdict))
-			if r.Reason != "" {
-				fmt.Fprintf(&b, " reason=%s", strings.TrimSpace(r.Reason))
+			if reason := strings.TrimSpace(r.Reason); reason != "" {
+				fmt.Fprintf(&b, " reason=%s", reason)
 			}
-			if r.Note != "" {
-				fmt.Fprintf(&b, " note=%s", strings.TrimSpace(r.Note))
+			if note := strings.TrimSpace(r.Note); note != "" {
+				fmt.Fprintf(&b, " note=%s", note)
 			}
 			b.WriteByte('\n')
 		}

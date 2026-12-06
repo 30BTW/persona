@@ -29,10 +29,12 @@ var (
 		// card_answer_wait is how long a press waits for its answer to go through before it says "Processing…"
 		// (cardAnswerWait).
 		"card_answer_wait": cardAnswerWait,
-		// start_card_window and form_window: how long a repeat press of the same /start card, and of a card's "Start
-		// new agent" button, is ignored (botStartCardWindow, botFormWindow).
-		"start_card_window": botStartCardWindow,
-		"form_window":       botFormWindow,
+		// start_card_window, form_window and second_opinion_window: how long a repeat press of the same /start card,
+		// start-agent button, or second-opinion button is ignored (botStartCardWindow, botFormWindow, botSecondOpinionWindow).
+		"start_card_window":              botStartCardWindow,
+		"form_window":                    botFormWindow,
+		"second_opinion_window":          botSecondOpinionWindow,
+		"second_opinion_deliver_timeout": secondOpinionDeliverTimeout,
 		// batch_replay_window: how long a completed batch_decide press is remembered per (message, payload) so rapid
 		// double-taps or Feishu 3s retries do not clobber the redrawn success card (botBatchReplayWindow).
 		"batch_replay_window": botBatchReplayWindow,

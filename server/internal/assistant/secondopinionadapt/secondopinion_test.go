@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -559,4 +560,139 @@ func TestDecisionAcceptTelemetryPreHashAndClassification(t *testing.T) {
 	if outcomeEvent.Detail["action"] != string(modapi.SecondOpinionActionApprovedAsIs) || outcomeEvent.Detail["stale"] != false {
 		t.Fatalf("unexpected decision outcome telemetry: %+v", outcomeEvent.Detail)
 	}
+}
+
+func TestDecisionReviewPromptIncludesSupervisionReason(t *testing.T) {
+	var capturedBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		capturedBody = string(raw)
+		reply := `{"outcome":"no_blocking_found","summary":"Reviewed with supervision reason","findings":[],"uncovered_scope":["runtime not executed"]}`
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   "review-model",
+			"content": []map[string]any{{"type": "text", "text": reply}},
+		})
+	}))
+	defer srv.Close()
+
+	baseDec := assistantwire.SecondOpinionDecisionInput{
+		TodoID:      "todo-reason",
+		Title:       "Switch retry backoff",
+		DirectionID: "dir-1",
+		AskedAt:     time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC),
+		Question:    "Approve exponential backoff?",
+		Reviews: []assistantwire.SecondOpinionDecisionReviewInput{
+			{
+				Verdict: "needs_user",
+				Note:    "Supervisor verified unit tests",
+				At:      time.Date(2026, 12, 6, 11, 55, 0, 0, time.UTC),
+			},
+		},
+	}
+	withReason := baseDec
+	withReason.Reviews = []assistantwire.SecondOpinionDecisionReviewInput{
+		{
+			Verdict: "needs_user",
+			Reason:  "  External billing SLA requires owner sign-off  ",
+			Note:    "Supervisor verified unit tests",
+			At:      time.Date(2026, 12, 6, 11, 55, 0, 0, time.UTC),
+		},
+		{
+			Verdict: "rework",
+			Reason:  "   \t  ",
+			Note:    "   ",
+			At:      time.Date(2026, 12, 6, 11, 56, 0, 0, time.UTC),
+		},
+	}
+
+	// Adding or removing supervision Reason must not perturb DecisionContentHash (matches Web's hash).
+	if h1, h2 := secondopinionadapt.DecisionContentHash(baseDec), secondopinionadapt.DecisionContentHash(withReason); h1 != h2 {
+		t.Fatalf("DecisionContentHash changed when Reason changed: %s != %s", h1, h2)
+	}
+
+	h := newFakeHost(srv.URL)
+	h.decisions["todo-reason"] = withReason
+	port := secondopinionadapt.NewPort(h)
+	if _, err := port.Review(t.Context(), modapi.SecondOpinionCaller{FromHTTP: true}, modapi.SecondOpinionRequest{
+		Kind:   modapi.SecondOpinionKindDecision,
+		TodoID: "todo-reason",
+	}); err != nil {
+		t.Fatalf("Review: %v", err)
+	}
+	for _, want := range []string{
+		"verdict=needs_user",
+		"reason=External billing SLA requires owner sign-off",
+		"note=Supervisor verified unit tests",
+		"verdict=rework",
+	} {
+		if !strings.Contains(capturedBody, want) {
+			t.Fatalf("decision review prompt missing %q:\n%s", want, capturedBody)
+		}
+	}
+	if strings.Contains(capturedBody, "verdict=rework reason=") || strings.Contains(capturedBody, "verdict=rework note=") {
+		t.Fatalf("whitespace-only Reason/Note emitted empty field in prompt:\n%s", capturedBody)
+	}
+}
+
+type fakeLarkModules struct {
+	loaded bool
+	port   modapi.SecondOpinionPort
+}
+
+func (m *fakeLarkModules) Loaded(id string) bool {
+	return m != nil && m.loaded && id == "second-opinion"
+}
+
+func (m *fakeLarkModules) SecondOpinion() modapi.SecondOpinionPort {
+	if m == nil {
+		return nil
+	}
+	return m.port
+}
+
+func TestLarkPortGatesOnModuleLoadAndIsolatesInstances(t *testing.T) {
+	if got := secondopinionadapt.NewLarkPort(nil).SecondOpinion(); got != nil {
+		t.Fatalf("nil resolver returned %v, want nil", got)
+	}
+	if got := secondopinionadapt.NewLarkPort(func() secondopinionadapt.LarkModules { return nil }).SecondOpinion(); got != nil {
+		t.Fatalf("nil modules returned %v, want nil", got)
+	}
+	var typedNil *fakeLarkModules
+	if got := secondopinionadapt.NewLarkPort(func() secondopinionadapt.LarkModules { return typedNil }).SecondOpinion(); got != nil {
+		t.Fatalf("typed-nil modules returned %v, want nil", got)
+	}
+
+	p1 := secondopinionadapt.NewPort(newFakeHost("http://127.0.0.1:1"))
+	p2 := secondopinionadapt.NewPort(newFakeHost("http://127.0.0.1:2"))
+	off := secondopinionadapt.NewLarkPort(func() secondopinionadapt.LarkModules {
+		return &fakeLarkModules{loaded: false, port: p1}
+	})
+	if got := off.SecondOpinion(); got != nil {
+		t.Fatalf("unloaded module returned %v, want nil", got)
+	}
+
+	lp1 := secondopinionadapt.NewLarkPort(func() secondopinionadapt.LarkModules {
+		return &fakeLarkModules{loaded: true, port: p1}
+	})
+	lp2 := secondopinionadapt.NewLarkPort(func() secondopinionadapt.LarkModules {
+		return &fakeLarkModules{loaded: true, port: p2}
+	})
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if lp1.SecondOpinion() != p1 {
+				t.Errorf("lp1 returned unexpected port")
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if lp2.SecondOpinion() != p2 {
+				t.Errorf("lp2 returned unexpected port")
+			}
+		}()
+	}
+	wg.Wait()
 }
