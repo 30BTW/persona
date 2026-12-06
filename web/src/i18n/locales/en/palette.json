@@ -51,5 +51,6 @@
   "saved_searches": "Saved searches",
   "save_search": "Save search",
   "saved_searches_failed": "Could not load search tools.",
-  "saved_searches_retry": "Retry"
+  "saved_searches_retry": "Retry",
+  "open_split_stage": "Open split stage"
 }

@@ -1160,7 +1160,7 @@ export const Composer = memo(function Composer({
           </div>
         )}
         {pastedBlocks.length > 0 && (
-          <div className="flex flex-col gap-1.5">
+          <div data-composer-staged className="flex flex-col gap-1.5">
             <Suspense fallback={null}><ComposerOverlay pastedBlocks={pastedBlocks}
               onRemove={(id) => removeComposerPasted(draftKey, id)}
               onExpand={(id, text) => {

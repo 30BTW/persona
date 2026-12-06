@@ -68,13 +68,28 @@ const enabledInput = (el: HTMLElement) => !el.matches(":disabled,[aria-disabled=
 
 /** ⌘I: the conversation's input box, else the terminal that is showing. */
 function focusInput(route: Route): boolean {
-  const chat = ["session", "tab", "persona", "persona-new", "agents"].includes(route.name);
+  const chat = ["session", "tab", "persona", "persona-new", "agents", "split"].includes(route.name);
   let box: HTMLElement | undefined;
   if (chat) {
-    const composers = [...document.querySelectorAll<HTMLElement>(`main ${COMPOSER_INPUT}`)];
+    const scopeRoot: ParentNode =
+      route.name === "split"
+        ? document.querySelector('[data-split-pane][data-focused="true"]') ??
+          document.querySelector("[data-split-pane]") ??
+          document.querySelector("main") ??
+          document
+        : document.querySelector("main") ?? document;
+    const composers = [...scopeRoot.querySelectorAll<HTMLElement>(COMPOSER_INPUT)];
     box = composers.length
       ? composers.find(enabledInput)
-      : [...document.querySelectorAll<HTMLTextAreaElement>("main textarea:not(.xterm-helper-textarea)")].find(enabledInput);
+      : [...scopeRoot.querySelectorAll<HTMLTextAreaElement>("textarea:not(.xterm-helper-textarea)")].find(enabledInput);
+    if (!box && scopeRoot.querySelector("[data-composer-collapsed-bar]")) {
+      window.dispatchEvent(
+        new CustomEvent("persona:expand-composer", {
+          detail: { targetContainer: scopeRoot instanceof Element ? scopeRoot : null },
+        }),
+      );
+      return true;
+    }
   }
   const el = box ?? [...document.querySelectorAll<HTMLTextAreaElement>(".xterm-helper-textarea")].find((t) => visible(t.closest(".xterm") ?? t));
   if (!el) return false;

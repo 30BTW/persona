@@ -38,5 +38,8 @@
   "queue_hint": "排队发送（Enter）",
   "cmd_permissions_desc": "切换权限模式",
   "files_uploading": "文件正在上传，请等待上传完成后再发送。",
-  "see_files": "请查看附件"
+  "see_files": "请查看附件",
+  "collapse_composer": "收起输入框",
+  "expand_composer": "发消息…",
+  "expand_composer_aria": "展开消息输入框"
 }

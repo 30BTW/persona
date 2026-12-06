@@ -51,5 +51,6 @@
   "saved_searches": "保存した検索",
   "save_search": "検索を保存",
   "saved_searches_failed": "検索ツールを読み込めませんでした。",
-  "saved_searches_retry": "再試行"
+  "saved_searches_retry": "再試行",
+  "open_split_stage": "分割ステージを開く"
 }

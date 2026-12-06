@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/chatsearch"
+	"github.com/nwverse/persona/server/internal/assistant/aisearch"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -411,40 +411,15 @@ func (s *Service) searchFetch(ctx context.Context, machine, session string, afte
 	return p, err
 }
 
-// searchVersion says whether a conversation changed since it was read: its rev (the transcript's size), else when it
-// was last updated (a node that sends no rev).
-func searchVersion(c proto.Session) int64 {
-	if c.Rev != 0 {
-		return c.Rev
-	}
-	return c.UpdatedAt.UnixNano()
-}
+func searchVersion(c proto.Session) int64 { return aisearch.SessionVersion(c) }
 
-// searchRows is what the index keeps of a page (chatsearch.IndexText), and the page's last seq.
-func searchRows(items []proto.Item) ([]db.SearchItemRow, int) {
-	var rows []db.SearchItemRow
-	last := 0
-	for _, it := range items {
-		last = max(last, it.Seq)
-		text, ok := chatsearch.IndexText(it)
-		if !ok {
-			continue
-		}
-		rows = append(rows, db.SearchItemRow{Seq: it.Seq, ItemID: it.ID, Role: it.Role, TS: it.TS, Body: text, Folded: chatsearch.Fold(text)})
-	}
-	return rows, last
-}
+func searchRows(items []proto.Item) ([]db.SearchItemRow, int) { return aisearch.IndexRows(items) }
 
 // searchConversations is what the index reads and a search looks in: the conversations "All chats" lists (the archived
 // ones too, never the health space's), each with its computer (a node's list may not name it: the assistant's).
 func (s *Service) searchConversations(ctx context.Context) ([]proto.Session, string) {
 	list, main := s.conversations(ctx, true, "")
-	here := s.settings(ctx).MachineID
-	for i := range list {
-		if list[i].MachineID == "" {
-			list[i].MachineID = here
-		}
-	}
+	aisearch.FillMachineID(list, s.settings(ctx).MachineID)
 	return list, main
 }
 

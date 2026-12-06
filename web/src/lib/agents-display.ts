@@ -77,11 +77,25 @@ export function refreshAgentsDisplay(fromActivity = false): Promise<void> {
   return work;
 }
 
+const pendingSaves: DisplayChange[] = [];
+
+function displayChangeKey(change: DisplayChange): string {
+  return Object.keys(change)[0] ?? "";
+}
+
 export async function saveAgentsDisplay(input: boolean | DisplayChange): Promise<void> {
   credentialOwner();
-  if (state.saving) return;
-  const mine = ++revision;
   const change = typeof input === "boolean" ? { show_botmux: input } : input;
+  if (state.saving) {
+    // Server PUT /api/v1/agents/display-settings accepts strictly one setting per request (sent == 1):
+    // queue distinct keys in order and coalesce only repeated updates to the same key.
+    const key = displayChangeKey(change);
+    const existingIdx = pendingSaves.findIndex((item) => displayChangeKey(item) === key);
+    if (existingIdx >= 0) pendingSaves[existingIdx] = change;
+    else pendingSaves.push(change);
+    return;
+  }
+  const mine = ++revision;
   set({ value: state.value, saving: true, change });
   try {
     const value = checked(await api<AgentsDisplay>(PATH, { method: "PUT", json: change }));
@@ -91,10 +105,15 @@ export async function saveAgentsDisplay(input: boolean | DisplayChange): Promise
   } catch (error) {
     if (mine === revision) set({ ...state, saving: false, error });
   }
+  if (pendingSaves.length > 0 && mine === revision) {
+    const queued = pendingSaves.shift()!;
+    await saveAgentsDisplay(queued);
+  }
 }
 
 export function resetAgentsDisplay() {
   revision++;
+  pendingSaves.length = 0;
   localSort = undefined;
   localRowStyle = undefined;
   reading = undefined;
@@ -131,28 +150,35 @@ export function useHerdrTabName(): boolean {
   return useSyncExternalStore(subscribe, herdrTabName, herdrTabName);
 }
 
-/** How the Agents list orders its rows (#18750): `priority` the hub's rank (error, needs you, done, working, idle), then
- *  the latest update, as the iPhone orders them, and what a browser that never chose shows (the hub keeping no choice);
- *  `updated` the latest update only; `structural` the stable order of computers, workspaces, tabs and panes (#11801). */
-export type AgentSort = "priority" | "updated" | "structural";
-const AGENT_SORTS: readonly AgentSort[] = ["priority", "updated", "structural"];
+/** How the Agents list orders its rows (#18750): `smart` composite urgency + pin + recent-focus + recency score
+ *  (stored in this browser and paired with hub `priority` for cross-device compatibility); `priority` the hub's rank
+ *  (error, needs you, done, working, idle), then the latest update, as the iPhone orders them; `updated` the latest
+ *  update only; `structural` the stable order of computers, workspaces, tabs and panes (#11801). */
+export type AgentSort = "smart" | "priority" | "updated" | "structural";
+type HubAgentSort = Exclude<AgentSort, "smart">;
+const HUB_AGENT_SORTS: readonly HubAgentSort[] = ["priority", "updated", "structural"];
 const LOCAL_SORT = "persona.agentSort";
 function readLocalSort(): AgentSort {
   try {
     const v = localStorage.getItem(LOCAL_SORT);
-    return v === "structural" ? "structural" : "priority";
+    if (v === "smart" || v === "structural") return v;
+    return "priority";
   } catch {
     return "priority";
   }
 }
 let localSort: AgentSort | undefined;
-/** The order shown now: the hub's choice, else (an older hub) its activity switch on, else this browser's own. */
+/** The order shown now: local `smart` preference over hub default/priority, else the hub's choice, else this browser's own. */
 const agentSort = (): AgentSort => {
   const v = state.value;
-  const hub = AGENT_SORTS.find((x) => x === v?.sort);
-  if (hub) return hub;
+  const savedLocal = (localSort ??= readLocalSort());
+  const hub = HUB_AGENT_SORTS.find((x) => x === v?.sort);
+  if (hub) {
+    if (hub === "priority" && savedLocal === "smart") return "smart";
+    return hub;
+  }
   if (v?.sort_by_activity === true) return "updated";
-  return (localSort ??= readLocalSort());
+  return savedLocal;
 };
 
 /** The Agents list's order, the same on every device on a hub that keeps it. */
@@ -161,15 +187,17 @@ export function useAgentSort(): AgentSort {
 }
 
 /** Chooses the Agents list's order: on the hub when it keeps one (every device follows), else its activity switch for
- *  the two orders it can say, and this browser keeps the choice either way for an older hub. */
+ *  the two orders it can say, and this browser keeps the choice either way (including browser-side `smart` sorting). */
 export function chooseAgentSort(sort: AgentSort) {
-  localSort = sort === "updated" ? localSort : sort;
+  localSort = sort === "updated" ? (localSort === "smart" ? "priority" : localSort) : sort;
   try {
     if (sort !== "updated") localStorage.setItem(LOCAL_SORT, sort);
+    else if (localStorage.getItem(LOCAL_SORT) === "smart") localStorage.setItem(LOCAL_SORT, "priority");
   } catch { /* the hub keeps it where it can */ }
   set({ ...state });
-  if (state.value?.sort !== undefined) void saveAgentsDisplay({ sort });
-  else if (state.value?.sort_by_activity !== undefined && (sort === "updated" || state.value.sort_by_activity)) void saveAgentsDisplay({ sort_by_activity: sort === "updated" });
+  const hubSort: HubAgentSort = sort === "smart" ? "priority" : sort;
+  if (state.value?.sort !== undefined) void saveAgentsDisplay({ sort: hubSort });
+  else if (state.value?.sort_by_activity !== undefined && (hubSort === "updated" || state.value.sort_by_activity)) void saveAgentsDisplay({ sort_by_activity: hubSort === "updated" });
 }
 
 /** How an Agent's row is drawn (#18851), the iPhone's four: `avatar` (the agent's avatar, title and time, two lines of

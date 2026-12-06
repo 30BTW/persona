@@ -70,6 +70,8 @@ export type Route =
   | { name: "agent-archives" }
   // the runs of one New agent start side by side (#8916, lib/compare-runs.ts)
   | { name: "compare"; id: string }
+  // multi-session split stage (/split): monitor and control up to 6 live sessions side by side
+  | { name: "split" }
   // view=calendar: the to-dos' calendar (#2029), its mode and the day it shows ("YYYY-MM-DD"); view=board: the read-only
   // progress board (#12713). Either view keeps the open to-do beside it.
   | { name: "todos"; id?: string; direction?: string; manager?: string; view?: "list" | "calendar" | "board"; mode?: "day" | "week" | "month" | "year"; date?: string }
@@ -191,6 +193,7 @@ export function parse(path: string, search = "", hash = ""): Route {
   if (p[0] === "a") return { name: "agents", id: p[1] };
   if (p[0] === "agents") return p[1] === "archived" ? { name: "agent-archives" } : { name: "agent-list" };
   if (p[0] === "compare" && p[1] && !p[2]) return { name: "compare", id: p[1] };
+  if (p[0] === "split" && !p[1]) return { name: "split" };
   if (p[0] === "settings") return { name: "settings" };
   if (p[0] === "subscriptions") return { name: "subscriptions" };
   // /plugin/<id>/<ui>: the same page under its name before #1845 (bookmarks)
@@ -317,6 +320,8 @@ export function routePath(r: Route): string {
       return "/agents/archived";
     case "compare":
       return `/compare/${encodeURIComponent(r.id)}`;
+    case "split":
+      return "/split";
     case "tasks": {
       const query = r.manager ? `?manager=${encodeURIComponent(r.manager)}` : "";
       return r.id ? `/tasks/${encodeURIComponent(r.id)}${query}` : `/tasks${query}`;

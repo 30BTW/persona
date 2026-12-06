@@ -43,7 +43,11 @@ import { useEscapeClose, useModalFocus } from "../ui/overlay";
 import { useCloseOnBack } from "../lib/back-close";
 import { copyFileMention, FilesHeading, FilesNotice, FileResultRow, openFileHit, usePaletteFiles, type FileRow, type PaletteFiles } from "./palette/FilesSection";
 import { AgentConditions } from "./palette/AgentConditions";
+import { onDemand } from "../lib/on-demand";
+import type { PaletteAiSearchState } from "./palette/AiSearchSection";
 import { useSavedSearches, type SavedSearchPanel } from "./palette/SavedSearches";
+
+const aiSearchParts = onDemand(() => import("./palette/AiSearchSection"));
 import type { SavedAgentSearch } from "../lib/saved-agent-searches";
 import { runtimeSearchKey, useRuntimeSearch } from "./palette/RuntimeSearch";
 import { t } from "../i18n";
@@ -131,6 +135,7 @@ function score(s: Session, q: string, machine: string, persona = false, preferTa
 const HOME: Route = { name: "home" };
 const NO_INTERACTIONS: Interaction[] = [];
 const NO_SESSIONS_BY_MACHINE: Record<string, Session[]> = {};
+const NO_CONVERSATIONS: Session[] = [];
 const NO_FEATURES: string[] = [];
 const EMPTY_BINDINGS: Bindings = {};
 const EMPTY_TREES: Record<string, PanesResponse> = {};
@@ -827,6 +832,7 @@ function PaletteView({
       ...(back ? [{ id: "app:previous-chat", title: t("palette.previous_chat"), detail: chatTitle(back.s, back.to.name === "persona", false, preferTab), section: SCOPE_LABEL.global, icon: "undo" as const, keywords: "back previous last recent 返回 上一个 最近", run: () => go(back.to) }] : []), // i18n-ignore: search words in both languages, as PLACE_WORDS
       { id: "app:new-agent", title: t("palette.new_agent"), section: SCOPE_LABEL.global, icon: "plus", keywords: "new agent", run: onNewAgent },
       { id: "app:new-conversation", title: t("palette.new_conversation"), section: SCOPE_LABEL.global, icon: "chat", keywords: "persona new", run: () => go({ name: "persona-new" }) },
+      { id: "app:open-split-stage", title: t("palette.open_split_stage"), section: SCOPE_LABEL.global, icon: "grid", keywords: "split stage multi pane 分屏 多屏", run: () => go({ name: "split" }) }, // i18n-ignore: bilingual command search keywords
     ];
     const ctxCmds = controlledContextCommands === undefined
       ? contextCommands({ route, pane })
@@ -846,9 +852,14 @@ function PaletteView({
   const activeKey = shown[active]?.key;
   const setActive = (index: number) => setSelection({ query: q, key: shown[index]?.key ?? "" });
   useLayoutEffect(() => { if (open && activeKey && !hasChoice) setSelection({ query: q, key: activeKey }); }, [open, q, activeKey, hasChoice]);
+  const aiListJustLoadedRef = useRef(false);
   useLayoutEffect(() => {
     const el = rows.current[active];
     setBox(el ? { top: el.offsetTop, height: el.offsetHeight } : null);
+    if (aiListJustLoadedRef.current) {
+      aiListJustLoadedRef.current = false;
+      return;
+    }
     if (input.current === document.activeElement) el?.scrollIntoView({ block: "nearest" });
   }, [active, shown]);
 
@@ -880,6 +891,70 @@ function PaletteView({
     if (open && !managing) input.current?.focus({ preventScroll: true });
   }, [open, managing]);
 
+  const command = mode === "command";
+  const aiSearchEnabled = open && !managing && !command && text.trim().length > 0;
+  const aiMod = aiSearchParts.useModule(aiSearchEnabled);
+  const [aiState, setAiState] = useState<PaletteAiSearchState | null>(null);
+  useLayoutEffect(() => {
+    if (aiState?.status === "done" || aiState?.status === "loading") {
+      aiListJustLoadedRef.current = true;
+      if (list.current) list.current.scrollTop = 0;
+    }
+  }, [aiState?.status, aiState?.result]);
+  const aiSessions = useMemo(() => {
+    if (runtimeSearch.hits.length === 0) return sessions;
+    const seen = new Set<string>();
+    const merged: Session[] = [];
+    for (const s of sessions) {
+      const k = `${s.machine_id}\u0000${s.session_id}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        merged.push(s);
+      }
+    }
+    for (const hit of runtimeSearch.hits) {
+      const s = hit.session;
+      const k = `${s.machine_id}\u0000${s.session_id}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        merged.push(s);
+      }
+    }
+    return merged;
+  }, [runtimeSearch.hits, sessions]);
+  const openInSplitFromPalette = useCallback(
+    (mid: string, sid: string) => {
+      if (!currentScope() || isDeleted(mid, sid)) return;
+      onClose();
+      void import("../lib/split-stage")
+        .then((m) => {
+          m.openSessionInSplitStage({ mid, sid });
+          go({ name: "split" });
+        })
+        .catch(() => {
+          go({ name: "split" });
+        });
+    },
+    [currentScope, go, onClose],
+  );
+  const openAiRoute = useCallback(
+    (to: Route) => {
+      if (!currentScope()) return;
+      if (to.name === "session") {
+        if (isDeleted(to.mid, to.sid)) return;
+        const found = aiSessions.find((s) => s.machine_id === to.mid && s.session_id === to.sid);
+        if (found?.archived && !found.assistant) noteArchived(found, true);
+      } else if (to.name === "persona" && to.sid) {
+        const conv = (assistant?.conversations ?? NO_CONVERSATIONS).find((c) => c.session_id === to.sid);
+        const mid = to.mid ?? conv?.machine_id ?? assistant?.machine_id ?? "";
+        if (mid && isDeleted(mid, to.sid)) return;
+      }
+      onClose();
+      go(to);
+    },
+    [aiSessions, assistant?.conversations, assistant?.machine_id, currentScope, go, onClose],
+  );
+
   if (managing && saved.module && saved.model) {
     const finish = (query: string) => {
       setSavedPanel(null);
@@ -908,7 +983,6 @@ function PaletteView({
     setSavedPanel({ scope: saved.scope, returnQuery: q, ...(save ? { initialQuery: text } : {}) });
     onClose();
   };
-  const command = mode === "command";
   const label = command ? t("palette.command_palette") : t("palette.search_sessions");
   // "Filter Agents list" (#6589): what was typed narrows the Agents list in place, as its own field did, while it finds an
   // Agent; on a narrow screen or beside the rail the list is the Agents page
@@ -926,6 +1000,19 @@ function PaletteView({
     <div ref={backdrop} data-closing={exit.leaving || undefined} inert={exit.leaving || undefined} className="fixed inset-0 z-40 flex items-start justify-center bg-black/20 px-4 pt-[14vh] backdrop-blur-[2px] dark:bg-black/45 max-lg:top-(--kb-top) max-lg:bottom-auto max-lg:h-(--kb-h) max-lg:pb-[min(0.75rem,calc(100dvh-var(--kb-h)))]" style={{ animation: "fade-in 120ms ease-out both" }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={card} role="dialog" aria-modal="true" tabIndex={-1} data-shortcut-layer={open || undefined} aria-label={label} className="w-full max-w-[560px] overflow-hidden rounded-[14px] bg-surface shadow-overlay outline-none max-lg:flex max-lg:max-h-full max-lg:flex-col" style={{ animation: `slide-up 200ms ${EASE} both` }}>
         {/* on the way out it shows what it showed when open: closed, the lists below come back empty */}
+        {aiMod && (
+          <aiMod.AiSearchDriver
+            open={open && !managing}
+            enabled={!command}
+            scope={scope}
+            query={text}
+            sessions={aiSessions}
+            assistantConversations={assistant?.conversations ?? NO_CONVERSATIONS}
+            machines={machines}
+            preferTab={preferTab}
+            onChange={setAiState}
+          />
+        )}
         {open ? (kept.current = <>
         <label className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-4">
           <Icon name="search" size={15} stroke={2} className="text-ink-3" />
@@ -963,6 +1050,7 @@ function PaletteView({
             className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3"
           />
           {/* the Agents list's filter choices, written into the query as its operators (#6589) */}
+          {!command && aiMod && aiState && <aiMod.AiSearchHeaderControls ai={aiState} hasQuery={text.trim().length > 0} />}
           {!command && <AgentConditions query={text} onQuery={(next) => setQ(next && `${next} `)} search={agentSearch} want={saved.retry} sessions={sessions as Session[]} machines={machines as Machine[]} pins={pins} onDone={() => input.current?.focus({ preventScroll: true })} />}
           {!command && <IconButton icon="book" label={t("palette.saved_searches")} disabled={!saved.module || !saved.model} onClick={() => manage()} />}
           {/* the key hints are for a keyboard: a touch screen has none (#1996) */}
@@ -971,8 +1059,21 @@ function PaletteView({
           </span>
         </label>
         <div ref={list} className="relative max-h-[52vh] overflow-y-auto p-1.5" onMouseLeave={() => {}}>
-          <span aria-hidden className="pointer-events-none absolute inset-x-1.5 rounded-[8px] bg-hover" style={{ top: box?.top ?? 0, height: box?.height ?? 0, opacity: box ? 1 : 0, transition: `top 180ms ${EASE}, height 180ms ${EASE}` }} />
+          {!command && aiMod && aiState && (
+            <aiMod.AiSearchResultsPanel
+              ai={aiState}
+              sessions={aiSessions}
+              assistantConversations={assistant?.conversations ?? NO_CONVERSATIONS}
+              machines={machines}
+              preferTab={preferTab}
+              onOpenRoute={openAiRoute}
+              onOpenInSplit={openInSplitFromPalette}
+              resolveConversationRoute={conversationRouteFor}
+            />
+          )}
           {shown.length > 0 && (
+          <div className="relative">
+          <span aria-hidden className="pointer-events-none absolute inset-x-0 rounded-[8px] bg-hover" style={{ top: box?.top ?? 0, height: box?.height ?? 0, opacity: box ? 1 : 0, transition: `top 180ms ${EASE}, height 180ms ${EASE}` }} />
           <div role="listbox" id={listId} aria-label={label}>
           {sections(shown.map((r, i): Section => {
             const ref = (el: HTMLButtonElement | null) => {
@@ -1115,6 +1216,7 @@ function PaletteView({
             };
           }), listId)}
           </div>
+          </div>
           )}
           {shown.length === 0 && command && (
             <div className="px-4 py-10 text-center">
@@ -1125,6 +1227,7 @@ function PaletteView({
           {!command && runtimeSearch.Notice && <runtimeSearch.Notice search={runtimeSearch} onReturnFocus={() => input.current?.focus({ preventScroll: true })} />}
           {!command && <FilesNotice status={files.status} text={text} count={files.rows.length} />}
           {shown.length === 0 && !command && files.status !== "loading" && !runtimeSearch.loading && !runtimeSearch.error && !runtimeSearch.moreError && saved.module &&
+            !(aiState && (aiState.status === "loading" || (aiState.status === "done" && (aiState.result?.matches.length ?? 0) > 0))) &&
             <saved.module.EmptySearch query={q} onNewAgent={() => { onClose(); onNewAgent(); }} />}
         </div>
         {!command && saved.module && <saved.module.SavedSearchFooter query={text} state={saved.state} onSave={() => manage(true)} />}

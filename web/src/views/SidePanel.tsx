@@ -3,6 +3,7 @@
 // Wide screens (lg+) get a resizable column that pushes the page; narrower ones an overlay over the page.
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEventHandler, type ReactNode, type Ref } from "react";
 import { closePanel, directoryPanelKey, panelOpener, popPanel, SidePanelBackContext, usePanel, usePanelCanGoBack, type Panel } from "../lib/panel";
+import { ComposerSurfaceContext } from "../lib/composer-collapse";
 import { activeComposer } from "../lib/links";
 import { returnFocus } from "../ui/overlay";
 import { CHAT_MIN, PANEL_MIN, useLayout } from "../lib/layout";
@@ -364,6 +365,7 @@ export function SidePanelView({
       />
       <div className="flex min-h-0 flex-1 flex-col">
         {/* a chunk gone after a hub redeploy reloads once, else shows a retry; never a blank panel */}
+        <ComposerSurfaceContext.Provider value="side-panel">
         <SidePanelBackContext.Provider value={back}>
           <PageBoundary key={contentKey} page={pageKey ?? JSON.stringify(panel)}>
             <Suspense fallback={fallback ?? <div data-panel-loading className="flex flex-1 items-center justify-center"><Loading /></div>}>
@@ -371,6 +373,7 @@ export function SidePanelView({
             </Suspense>
           </PageBoundary>
         </SidePanelBackContext.Provider>
+        </ComposerSurfaceContext.Provider>
       </div>
     </aside>
   );

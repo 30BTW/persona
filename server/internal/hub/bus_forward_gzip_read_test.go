@@ -192,11 +192,14 @@ func TestBusReadGzipConversationReplies(t *testing.T) {
 	m := boardNode(t, h, "server", func(context.Context, string, json.RawMessage) (any, error) { return nil, nil })
 	m.setSessionList([]proto.Session{{MachineID: "server", SessionID: "trip", Assistant: true}, {MachineID: "server", SessionID: "control", Assistant: true}})
 	const search = "/api/v1/assistant/search"
+	const aiSearch = assistantwire.AiSearchPath
 	const deletion = "/api/v1/assistant/conversations/trip"
-	// Pad both JSON documents above the manager's compression threshold.
+	// Pad JSON documents above the manager's compression threshold.
 	padding := `,"padding":"` + strings.Repeat("Example response. ", 500) + `"}`
+	aiSearchReply := `{"engine":"llm","took_ms":12,"matches":[{"id":"j:trip","machine_id":"server","session_id":"trip","score":0.95,"confidence":95}]}`
 	seen := connectReadGzipManager(t, h, srv, busAssistant, map[string]assistantwire.HTTPResponse{
 		search:   jsonGzipReadReply(strings.TrimSuffix(deletedSearchReply, "}") + padding),
+		aiSearch: jsonGzipReadReply(strings.TrimSuffix(aiSearchReply, "}") + padding),
 		deletion: jsonGzipReadReply(`{"ok":true,"deleted":true` + padding),
 	}, false)
 	request := func(t *testing.T, method, path, body string) *httptest.ResponseRecorder {
@@ -212,12 +215,19 @@ func TestBusReadGzipConversationReplies(t *testing.T) {
 		!strings.Contains(w.Body.String(), `"session_id":"trip"`) {
 		t.Fatalf("search response: %d %v", w.Code, w.Header())
 	}
+	if w := request(t, http.MethodPost, aiSearch, `{"query":"trip","candidates":[]}`); w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != "" ||
+		!strings.Contains(w.Body.String(), `"session_id":"trip"`) {
+		t.Fatalf("ai-search response: %d %v %s", w.Code, w.Header(), w.Body.String())
+	}
 	if w := request(t, http.MethodDelete, deletion, `{"machine_id":"server"}`); w.Code != http.StatusOK ||
 		w.Header().Get("Content-Encoding") != "" || !m.conversationDeleted("trip") {
 		t.Fatalf("deletion receipt: %d %v, deleted %v", w.Code, w.Header(), m.conversationDeleted("trip"))
 	}
 	if w := request(t, http.MethodGet, search, ""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"search_changed"`) {
 		t.Fatalf("stale search response: %d %v", w.Code, w.Header())
+	}
+	if w := request(t, http.MethodPost, aiSearch, `{"query":"trip","candidates":[]}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"search_changed"`) {
+		t.Fatalf("stale ai-search response: %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
 }
 

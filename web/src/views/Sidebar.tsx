@@ -2,6 +2,8 @@ import { pendingPlanCounts } from "../lib/pending-plan-counts";
 import { loadFeed, useFeed } from "../lib/feed";
 import { chooseAgentRowStyle, chooseAgentSort, useAgentRowStyle, type AgentRowStyle, shareGrouping, useAgentSort, useAgentsDisplay, useBotmuxHidden, useHideAgentIntroducedUnread, useHubGrouping, type AgentSort, type AgentsDisplay } from "../lib/agents-display";
 import { activityOrder, priorityOrder, priorityTrees, useActivityDates, useActivityRanks } from "../lib/agent-sort";
+import { smartAgentOrder, smartPriorityTrees, useSmartFocusRevision } from "../lib/smart-agent-sort";
+import { endSplitDrag, startSplitDrag } from "../lib/split-drag";
 import { useSpaceOrder } from "../lib/space-order";
 import { arrangePageList, SidebarPageList } from "./SidebarPageList";
 import { keepAgentsSnapshot, useAgentsSnapshot, type AgentsSnapshot } from "../lib/agents-snapshot";
@@ -617,6 +619,25 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
               <Icon name="search" size={16} stroke={1.8} />
             </button>
           )}
+          {!hideCollapse && (
+            <button
+              type="button"
+              data-sidebar-split-btn
+              aria-label={t("sidebar.open_split")}
+              aria-current={route.name === "split" ? "page" : undefined}
+              title={t("sidebar.open_split")}
+              onClick={() => {
+                navigate({ name: "split" });
+                onNavigate?.();
+              }}
+              className={cx(
+                "touch-hit flex size-7 shrink-0 items-center justify-center rounded-control transition-[background-color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.96]",
+                route.name === "split" ? "bg-hover text-ink" : "text-ink-2",
+              )}
+            >
+              <Icon name="grid" size={15} stroke={1.8} />
+            </button>
+          )}
           {(narrow || !chats) && <PersonaRow {...mainChat} />}
           {/* folds the column to the rail of icons (a wide screen; macOS desktop hosts it in MacBayTools; the drawer closes by its scrim) */}
           {!narrow && !hideCollapse && <CollapseButton collapsed={false} chord={bindings["left-sidebar"]} />}
@@ -1125,6 +1146,7 @@ function HighlightsAgentsBlock({
             ) : (
               <span className={AGENTS_TITLE}>Agents</span>
             )}
+            {!folded && <QuickSortButton sort={sort} hover={hover} />}
             {listItems.length > 0 && <ListMenuButton open={Boolean(listMenu.anchor)} onClick={listMenu.open} />}
             {add && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} />}
           </div>
@@ -1210,11 +1232,57 @@ const ROW_STYLE_CHOICES: { k: AgentRowStyle; label: () => string; icon: IconName
   { k: "cards", label: () => t("sidebar.style_cards"), icon: "square" },
   { k: "list", label: () => t("sidebar.style_list"), icon: "menu" },
 ];
-const SORTS: { k: AgentSort; label: () => string; icon: IconName }[] = [
-  { k: "priority", label: () => t("sidebar.sort_priority"), icon: "flag" },
-  { k: "updated", label: () => t("sidebar.sort_updated"), icon: "clock" },
-  { k: "structural", label: () => t("sidebar.sort_structural"), icon: "list" },
+const SORTS: { k: AgentSort; label: () => string; hint: () => string; icon: IconName }[] = [
+  { k: "smart", label: () => t("sidebar.sort_smart"), hint: () => t("sidebar.sort_smart_hint"), icon: "sparkles" },
+  { k: "priority", label: () => t("sidebar.sort_priority"), hint: () => t("sidebar.sort_priority_hint"), icon: "flag" },
+  { k: "updated", label: () => t("sidebar.sort_updated"), hint: () => t("sidebar.sort_updated_hint"), icon: "clock" },
+  { k: "structural", label: () => t("sidebar.sort_structural"), hint: () => t("sidebar.sort_structural_hint"), icon: "list" },
 ];
+
+/** One-click sort switcher on the Agents heading row with concise mode hints so each ordering strategy is unmistakable. */
+function QuickSortButton({ sort, hover }: { sort: AgentSort; hover: (k: string | null) => void }) {
+  const menu = useMenu();
+  const active = SORTS.find((o) => o.k === sort) ?? SORTS[1]!;
+  const label = t("sidebar.sort_quick_label", { sort: active.label() });
+  const items: MenuItem[] = [
+    { key: "quick-sort-heading", label: t("sidebar.sort_title"), heading: true, onSelect: () => {} },
+    ...SORTS.map((o): MenuItem => ({
+      key: `quick-sort-${o.k}`,
+      label: o.label(),
+      hint: o.hint(),
+      icon: o.icon,
+      radio: true,
+      checked: sort === o.k,
+      onSelect: () => {
+        chooseAgentSort(o.k);
+        hover(null);
+      },
+    })),
+  ];
+  return (
+    <>
+      <button
+        type="button"
+        data-sidebar-sort-btn
+        data-sort-mode={sort}
+        title={`${label} · ${active.hint()}`}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={Boolean(menu.anchor)}
+        onClick={menu.open}
+        className={cx(
+          "touch-hit relative z-10 flex shrink-0 items-center justify-center rounded-control hover:bg-hover hover:text-ink-2",
+          TITLE_ICON_TOUCH,
+          sort === "smart" ? "text-accent" : "text-ink-3",
+          Boolean(menu.anchor) && "bg-hover",
+        )}
+      >
+        <Icon name={active.icon} size={12} stroke={2} />
+      </button>
+      {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} align="right" width={264} items={items} />}
+    </>
+  );
+}
 /** Local-only By repo switch (#14607): off by default, persisted in this browser. */
 type EmptyWorkspacesOption = { show: boolean; onToggle: () => void };
 
@@ -1318,6 +1386,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   const folded = foldable && blockFolded;
   const machines = useStore(selectSidebarMachines);
   const mutes = useStore((s) => s.mutes);
+  const pins = useStore((s) => s.pins);
   const scope = useScope();
   const visit = useSeenVisit();
   const heldOrder = useMemo(() => heldOrderFor(visit), [visit]);
@@ -1418,8 +1487,18 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   const byUpdate = sort === "updated" && grouping !== "state";
   const listMenu = useMenu();
   const machineOrder = useMemo(() => machines.map((m) => m.id), [machines]);
-  // priority: the hub's rank, then the latest update (#18750); otherwise the stable structural order
-  const rowOrder = useMemo(() => (sort === "priority" && grouping !== "state" ? { compare: priorityOrder() } : machineSessionPresentation(machines)), [machines, sort, grouping]);
+  // smart / priority ordering: keep comparator identity stable across session clicks so open GroupedSessions never
+  // rebuild their SectionLists or discard loaded pages; smartAgentOrder reads live focus scores on mode/list updates.
+  const rowOrder = useMemo(
+    () => (
+      sort === "smart" && grouping !== "state"
+        ? { compare: smartAgentOrder({ pins, mutes }) }
+        : sort === "priority" && grouping !== "state"
+          ? { compare: priorityOrder() }
+          : machineSessionPresentation(machines)
+    ),
+    [machines, sort, grouping, pins, mutes],
+  );
   const rowNeedsYou = useCallback((s: Session) => s.view ? s.view.counted === true : runtimeNeedsYou(s) && !rowCards(getState().interactions, s.machine_id, s.session_id).heldOnly, []);
   const filterMenu = useAgentFilterMenu();
   const listButton = useRef<HTMLButtonElement>(null);
@@ -1530,6 +1609,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
       )}
       {folded && <StateTally counts={tallyCounts} />}
       {!folded && <PinnedAgentsButton onNavigate={onNavigate} />}
+      {!folded && <QuickSortButton sort={sort} hover={hover} />}
       <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={{ filters: dimFilters, chatList }} />
       {add && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} />}
     </div>
@@ -1755,18 +1835,33 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const rowStyle = useAgentRowStyle();
   const groupsRef = useRef<HTMLDivElement>(null);
   const engaged = useSidebarEngaged(groupsRef);
+  const rawFocusRev = useSmartFocusRevision();
+  const heldFocusRevRef = useRef(rawFocusRev);
+  if (!engaged) heldFocusRevRef.current = rawFocusRev;
+  const focusRev = heldFocusRevRef.current;
   const byUpdate = sort === "updated" && shownGrouping !== "state";
   const activityDates = useActivityDates(agents, engaged);
   const activityRanks = useActivityRanks(agents, engaged);
   const activity = useMemo(() => activityOrder(activityDates), [activityDates]);
   const byPriority = useMemo(() => priorityOrder(activityRanks, activityDates), [activityRanks, activityDates]);
-  // By status keeps its own order; priority sorts every other grouping (#18750): its rows, and its sections inside each
-  // machine (spaces, tabs, repositories) by their most urgent agent, as the phone's list does
+  // By status keeps its own order; smart / priority sort every other grouping (#18750): rows and sections inside each
+  // machine (spaces, tabs, repositories) while honoring hover-frozen dates and ranks.
+  const smartOn = sort === "smart" && shownGrouping !== "state";
   const priorityOn = sort === "priority" && shownGrouping !== "state";
   // the hub's order of the spaces, the iPhone's (#19150): By machine takes it where the hub sends one
-  const spaceOrder = useSpaceOrder(priorityOn);
+  const spaceOrder = useSpaceOrder(priorityOn || smartOn);
+  const bySmart = useMemo(
+    () => (smartOn ? smartAgentOrder({ pins, mutes, rankOf: activityRanks, dateOf: activityDates }) : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- focusRev triggers smart comparator refresh when not hovered
+    [smartOn, pins, mutes, activityRanks, activityDates, focusRev],
+  );
+  const smartTrees = useMemo(
+    () => (smartOn ? smartPriorityTrees({ pins, mutes, rankOf: activityRanks, dateOf: activityDates }, spaceOrder) : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- focusRev triggers smart tree refresh when not hovered
+    [smartOn, pins, mutes, activityRanks, activityDates, spaceOrder, focusRev],
+  );
   const priority = useMemo(() => (priorityOn ? priorityTrees(activityRanks, activityDates, spaceOrder) : undefined), [priorityOn, activityRanks, activityDates, spaceOrder]);
-  const rowOrder = byUpdate ? activity.byUpdated : priorityOn ? byPriority : structuralOrder;
+  const rowOrder = byUpdate ? activity.byUpdated : bySmart ? bySmart : priorityOn ? byPriority : structuralOrder;
   const listed = useMemo(() => heldAsWorking(withoutBotmux(all, botmuxHidden), interactions), [all, botmuxHidden, interactions]);
   const previewListed = useMemo(() => [...withoutBotmux(previewAll, botmuxHidden)].sort(rowOrder), [previewAll, botmuxHidden, rowOrder]);
   // the list menu's Filter (agentListItems below), and the filters' rules with the chat-list view's rows: a chunk of
@@ -1844,8 +1939,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const { spaces, loose } = useMemo(() => {
     const built = buildSpaces(unpinned, machines);
     const placed = { spaces: built.spaces.map((sp) => ({ ...sp, sessions: [...sp.sessions].sort(rowOrder) })), loose: [...built.loose].sort(rowOrder) };
-    return byUpdate ? activity.projectsByUpdate(placed) : priority ? priority.projects(placed) : placed;
-  }, [unpinned, machines, rowOrder, byUpdate, activity, priority]);
+    return byUpdate ? activity.projectsByUpdate(placed) : smartTrees ? smartTrees.projects(placed) : priority ? priority.projects(placed) : placed;
+  }, [unpinned, machines, rowOrder, byUpdate, activity, smartTrees, priority]);
   const groups = useMemo(() => {
     if (shownGrouping === "space" || shownGrouping === "repo" || shownGrouping === "machine") return [];
     if (shownGrouping === "todo") return [];
@@ -1887,8 +1982,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const repoMachines = useMemo(() => {
     if (shownGrouping !== "repo" || !agentRepos.mod) return [];
     const built = agentRepos.mod.buildRepoMachineTree(unpinned, machines, { ...catalog, hiddenSources: botmuxHidden ? ["botmux"] : undefined, navigationSessions: [...shown, ...pinnedAgents.filter((p) => !shown.includes(p))], hideEmpty: filtered, showEmptyWorkspaces, compareSessions: rowOrder });
-    return byUpdate ? activity.repoMachinesByUpdate(built) : priority ? priority.repoMachines(built) : built;
-  }, [unpinned, machines, shownGrouping, agentRepos.mod, catalog, shown, pinnedAgents, filtered, showEmptyWorkspaces, botmuxHidden, rowOrder, byUpdate, activity, priority]);
+    return byUpdate ? activity.repoMachinesByUpdate(built) : smartTrees ? smartTrees.repoMachines(built) : priority ? priority.repoMachines(built) : built;
+  }, [unpinned, machines, shownGrouping, agentRepos.mod, catalog, shown, pinnedAgents, filtered, showEmptyWorkspaces, botmuxHidden, rowOrder, byUpdate, activity, smartTrees, priority]);
   const codeProjectsReady = !listNote && todosLoaded;
   // A failed refresh may leave older cached task links. They are not evidence of a current relation, so fail closed
   // into Other and expose the same read error/retry as By to-do instead of claiming project placement from stale data.
@@ -1908,8 +2003,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       hideEmpty: filtered,
       keepMachine: visibleShellTrees ? (id) => Boolean(visibleShellTrees[id]?.length) : undefined,
     });
-    return byUpdate ? activity.machineTreeByUpdate(built) : priority ? priority.machineTree(built) : built;
-  }, [shownGrouping, machines, unpinned, pins, filtered, visibleShellTrees, byUpdate, activity, priority]);
+    return byUpdate ? activity.machineTreeByUpdate(built) : smartTrees ? smartTrees.machineTree(built) : priority ? priority.machineTree(built) : built;
+  }, [shownGrouping, machines, unpinned, pins, filtered, visibleShellTrees, byUpdate, activity, smartTrees, priority]);
   // By machine, the computers as tabs over the list (the owner, 2026-12-04): All, or one computer's workspaces alone
   const [machineTab, setMachineTab] = useState(() => storedValue(MACHINE_TAB_KEY) ?? "");
   const chooseMachineTab = useCallback((id: string) => {
@@ -2043,6 +2138,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
         )}
         {folded && <span className="flex items-center gap-1"><SessionTally sessions={live} folded /><UnreadTally n={codeProjects ? codeProjects.other.filter(conversationUnread).length + [...codeProjects.byRepo.values()].flat().filter(conversationUnread).length : 0} /></span>}
         {!folded && <PinnedAgentsButton onNavigate={onNavigate} sessions={all} />}
+        {!folded && <QuickSortButton sort={sort} hover={hover} />}
         {/* Filter and fold all are rows of the ⋯ (2026-12-02), which carries the filters' count (#6589) */}
         <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={{ filters: dimFilters, chatList }} />
         {add && !snapshot && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} />}
@@ -2249,7 +2345,7 @@ function PinnedRows({ sessions, movable, render }: { sessions: Session[]; movabl
         data-pin-row={key}
         draggable
         onDragStart={(e) => {
-          e.dataTransfer.effectAllowed = "move";
+          startSplitDrag({ kind: "session", mid: s.machine_id, sid: s.session_id, title: s.title }, e.dataTransfer);
           e.dataTransfer.setData("text/plain", key);
           setDrop({ key, over: key, after: false });
         }}
@@ -2265,8 +2361,12 @@ function PinnedRows({ sessions, movable, render }: { sessions: Session[]; movabl
           e.preventDefault();
           if (drop && drop.key !== key) void import("../lib/agent-actions").then((m) => m.movePin(drop.key, key, drop.after));
           setDrop(null);
+          endSplitDrag();
         }}
-        onDragEnd={() => setDrop(null)}
+        onDragEnd={() => {
+          setDrop(null);
+          endSplitDrag();
+        }}
         style={{ position: "relative", opacity: drop?.key === key ? 0.5 : undefined }}
       >
         {line !== undefined && <span aria-hidden data-pin-line style={{ ...PIN_LINE, [line ? "bottom" : "top"]: -1.5 }} />}

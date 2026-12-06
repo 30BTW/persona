@@ -73,6 +73,7 @@ import { scrollBehavior } from "../../ui/stream/motion";
 import { segmentChanges, shiftAbove, type SizeChange } from "./offscreen";
 import type { GlideOptions } from "./glide";
 import { AGENT_COMMANDS, Composer, type Outgoing } from "./Composer";
+import { CollapsibleComposer } from "./CollapsibleComposer";
 import { agentCommands, canClearTerminalSession, openPickerCommand } from "../../lib/composer-commands";
 import { IMAGE_LIMIT_CODE } from "../../lib/api-errors";
 import { COMPACT_FEATURE, compactBody, compactPath } from "../../lib/compaction";
@@ -4206,41 +4207,52 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             <span className="min-w-0 flex-1 break-words">{sourceSubtitle(session) || session.read_only_reason || t("chat-chatview.view_only")}</span>
           </div>
         ) : !readOnlyTakeover && !stoppedTakeover && (
-        <Composer
+        <CollapsibleComposer
           draftKey={draftKey}
-          commentImagesRef={commentImagesRef}
           placeholder={offlineLine ? offlineLine : waitsFirst ? t("chat-chatview.codex_first_placeholder") : refusedNoRow ? t(gone ? "chat-chatview.session_gone_placeholder" : "chat-chatview.connecting_placeholder") : viewOnlyRow(session) ? t("chat-chatview.view_only") : computerAway && awayLine ? awayLine : !compacting && heldBackground.length > 0 && (isAssistantMode || queuesWhileWorking(session)) ? t("chat-chatview.queue_placeholder_background") : cardWaits && state !== "offline" ? t("chat-chatview.card_waits_placeholder") : compacting || (state === "working" && !backgroundEnded) || state === "needs_you" ? t("chat-chatview.queue_placeholder") : assistant ? askPlaceholder ?? (tr.items.length > 0 ? t("chat-chatview.reply_placeholder", { name: persona.name }) : t("chat-chatview.ask_placeholder", { name: persona.name })) : state === "offline" ? t("chat-chatview.resume_placeholder") : t("chat-chatview.agent_placeholder")}
-          machineId={mid}
-          agent={session?.agent}
-          uploadDest={session?.space === "health" ? "health" : undefined}
-          working={foregroundWorking}
-          needsYou={state === "needs_you"}
-          onSend={send}
-          onSendNow={session && (session.capabilities?.queue_send_now ?? (assistant || (((session.agent === "claude" || session.agent === "agy" || session.agent === "codex")) && session.source_kind !== "runtime"))) ? sendQueueNow : undefined}
-          disabled={composerDisabled}
-          onEditLastMessage={onEditLastMessage}
+          isEmptyWelcome={tr.items.length === 0 && !tr.loading && !launching}
+          needsImmediateInput={Boolean(waitsFirst || editingLast)}
           loadingDraft={editingLast}
-          // Persona's conversations too, the main one included (#1467): the node stops their turn like an agent's
-          onStop={canStopForeground ? interrupt : undefined}
-          // the status bar above already offers Interrupt (Esc) while it shows: the box keeps its own stop only where
-          // the bar has none (Persona's conversations, a narrow screen)
-          stopInBar={Boolean(running && canStopForeground && runningWorking)}
-          stopping={stopping}
-          commands={commands}
-          suggestion={session?.suggestion}
-          suggestionRisky={session?.suggestion_risky}
-          suggestionHidden={cardWaits}
-          mention={mention}
-          autoFocus
-          carryDraft={Boolean(assistant)}
-          onFocusChange={setTyping}
-          blocked={composerBlocked}
-          leading={leading}
-          trailing={trailing}
-          planMode={planMode}
-          action={composerAction.action}
-          top={short ? undefined : queue}
-        />
+          disabled={composerDisabled}
+        >
+          {({ autoFocus }) => (
+            <Composer
+              draftKey={draftKey}
+              commentImagesRef={commentImagesRef}
+              placeholder={offlineLine ? offlineLine : waitsFirst ? t("chat-chatview.codex_first_placeholder") : refusedNoRow ? t(gone ? "chat-chatview.session_gone_placeholder" : "chat-chatview.connecting_placeholder") : viewOnlyRow(session) ? t("chat-chatview.view_only") : computerAway && awayLine ? awayLine : !compacting && heldBackground.length > 0 && (isAssistantMode || queuesWhileWorking(session)) ? t("chat-chatview.queue_placeholder_background") : cardWaits && state !== "offline" ? t("chat-chatview.card_waits_placeholder") : compacting || (state === "working" && !backgroundEnded) || state === "needs_you" ? t("chat-chatview.queue_placeholder") : assistant ? askPlaceholder ?? (tr.items.length > 0 ? t("chat-chatview.reply_placeholder", { name: persona.name }) : t("chat-chatview.ask_placeholder", { name: persona.name })) : state === "offline" ? t("chat-chatview.resume_placeholder") : t("chat-chatview.agent_placeholder")}
+              machineId={mid}
+              agent={session?.agent}
+              uploadDest={session?.space === "health" ? "health" : undefined}
+              working={foregroundWorking}
+              needsYou={state === "needs_you"}
+              onSend={send}
+              onSendNow={session && (session.capabilities?.queue_send_now ?? (assistant || (((session.agent === "claude" || session.agent === "agy" || session.agent === "codex")) && session.source_kind !== "runtime"))) ? sendQueueNow : undefined}
+              disabled={composerDisabled}
+              onEditLastMessage={onEditLastMessage}
+              loadingDraft={editingLast}
+              // Persona's conversations too, the main one included (#1467): the node stops their turn like an agent's
+              onStop={canStopForeground ? interrupt : undefined}
+              // the status bar above already offers Interrupt (Esc) while it shows: the box keeps its own stop only where
+              // the bar has none (Persona's conversations, a narrow screen)
+              stopInBar={Boolean(running && canStopForeground && runningWorking)}
+              stopping={stopping}
+              commands={commands}
+              suggestion={session?.suggestion}
+              suggestionRisky={session?.suggestion_risky}
+              suggestionHidden={cardWaits}
+              mention={mention}
+              autoFocus={autoFocus}
+              carryDraft={Boolean(assistant)}
+              onFocusChange={setTyping}
+              blocked={composerBlocked}
+              leading={leading}
+              trailing={trailing}
+              planMode={planMode}
+              action={composerAction.action}
+              top={short ? undefined : queue}
+            />
+          )}
+        </CollapsibleComposer>
         )}
         {!stoppedLine && !readOnlyTakeover && session && (
           <Suspense fallback={null}>

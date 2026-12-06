@@ -151,6 +151,7 @@ func TestReadsBusReply(t *testing.T) {
 		{http.MethodGet, "/api/v1/inbox", w, true},
 		{http.MethodPost, "/api/v1/translate", w, true},
 		{http.MethodGet, "/api/v1/assistant/search", w, true},
+		{http.MethodPost, assistantwire.AiSearchPath, w, true},
 		{http.MethodDelete, "/api/v1/assistant/conversations/c1", w, true},
 		{http.MethodPost, "/api/v1/machines/m1/deploy", w, true},
 		{http.MethodGet, "/api/v1/tasks", newBufferedWriter(), true},

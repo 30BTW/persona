@@ -229,9 +229,9 @@ describe("the sidebar's paged Agents by to-do", () => {
     expect(menuItems().slice(0, 2)).toEqual(["筛选", "全部折叠"]);
     expect(menuItems().at(-1)).toBe("已归档会话");
     expect(menuItems().filter((label) => label === "已归档会话")).toHaveLength(1);
-    expect(sortRadios().map((el) => [el.textContent, el.getAttribute("aria-checked")])).toEqual([["优先级", "true"], ["最近更新", "false"], ["固定顺序", "false"]]);
+    expect(sortRadios().map((el) => [el.textContent, el.getAttribute("aria-checked")])).toEqual([["智能优先", "false"], ["优先级", "true"], ["最近更新", "false"], ["固定顺序", "false"]]);
     expect(groupingRadios()).toHaveLength(5);
-    expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(5 + 3 + 4);
+    expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(5 + 4 + 4);
   });
 
   it("keeps machine groups and tab rows stable through activity, hover, focus, refresh and reload (#11801)", async () => {

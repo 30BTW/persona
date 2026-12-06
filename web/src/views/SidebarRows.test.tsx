@@ -11,7 +11,7 @@ import { when } from "../lib/format";
 import { stateCount, stateName } from "../lib/state-labels";
 import type { RowHoverDetail } from "./SidebarRowHover";
 import { AgentRow, PersonaRow, SessionRow } from "./Sidebar";
-import { InSidebarRoot, unreadShown } from "./SidebarRows";
+import { InSidebarRoot, isSplitStagePath, unreadShown } from "./SidebarRows";
 import { conversationMenuItems } from "./ConversationMenuItems";
 
 // the sidebar's modules read the colour scheme and this browser's settings when they load
@@ -431,5 +431,23 @@ describe("a logical conversation's undelivered input on its row (#17431)", () =>
     const kept: Session = { ...session, undelivered: [{ id: "k", text: "d", at, state: "failed" }] };
     expect(renderToStaticMarkup(<SessionRow {...rowProps} s={kept} active={false} />)).not.toContain("data-undelivered-line");
     expect(renderToStaticMarkup(<SessionRow {...rowProps} active={false} />)).not.toContain("data-undelivered-line");
+  });
+});
+
+describe("isSplitStagePath", () => {
+  it("detects Split Stage at the root and under reverse-proxy sub-paths", () => {
+    expect(isSplitStagePath("/split", "")).toBe(true);
+    expect(isSplitStagePath("/split/", "")).toBe(true);
+    expect(isSplitStagePath("/persona/split", "/persona")).toBe(true);
+    expect(isSplitStagePath("/persona/split/", "/persona")).toBe(true);
+  });
+
+  it("rejects non-split paths and mismatched sub-path prefixes", () => {
+    expect(isSplitStagePath("/overview", "")).toBe(false);
+    expect(isSplitStagePath("/s/mac/s1", "")).toBe(false);
+    expect(isSplitStagePath("/split/extra", "")).toBe(false);
+    expect(isSplitStagePath("/persona/overview", "/persona")).toBe(false);
+    expect(isSplitStagePath("/personax/split", "/persona")).toBe(false);
+    expect(isSplitStagePath("/persona/split/extra", "/persona")).toBe(false);
   });
 });

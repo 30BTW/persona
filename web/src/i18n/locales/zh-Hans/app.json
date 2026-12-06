@@ -41,5 +41,8 @@
   "title_space": "空间",
   "title_new_space": "新建空间",
   "title_weekly_review": "每周回顾",
-  "title_authorize_browser": "授权浏览器扩展"
+  "title_authorize_browser": "授权浏览器扩展",
+  "title_split": "多会话分屏",
+  "split_drop_right": "拖到此处左右分屏",
+  "split_drop_bottom": "拖到此处上下分屏"
 }

@@ -10,6 +10,7 @@ import { resumeCommand, sessionCanRename, sessionMenuActions } from "../lib/form
 import { machineWithHub } from "../lib/mesh";
 import { sessionNode } from "../lib/node-menu-model";
 import { isPinned } from "../lib/pins";
+import { navigate } from "../lib/router";
 import { isMuted } from "../lib/session-actions";
 import { canInterruptAgentRow, getState, markRowSeen, refresh, refreshTodos, useStore } from "../lib/store";
 import { unlinkAgentFromTodo } from "../lib/todos";
@@ -55,6 +56,21 @@ export function agentRowMenuItems(s: Session, o: AgentRowMenuItemsOptions): Menu
     }] : []),
     ...(allowed.includes("attach") ? [{ key: "attach", label: t("chat-chatview.attach"), icon: "link" as const, onSelect: () => (o.onAttach ? runControlled(() => o.onAttach!(s), o.onNotice) : void import("../lib/attach-live").then((m) => m.attachLive(s))) }] : []),
     ...(isSpatialUi() ? [{ key: "open-spatial", label: t("agentmenus.open_spatial_window"), icon: "external" as const, onSelect: () => void openAgentSpatial(s.machine_id, s.session_id) }] : []),
+    ...(!s.assistant ? [{
+      key: "open-split",
+      label: t("agentmenus.open_in_split"),
+      icon: "grid" as const,
+      onSelect: () => {
+        void import("../lib/split-stage")
+          .then((m) => {
+            m.openSessionInSplitStage({ mid: s.machine_id, sid: s.session_id });
+            navigate({ name: "split" });
+          })
+          .catch(() => {
+            navigate({ name: "split" });
+          });
+      },
+    }] : []),
     { key: "pin", label: o.pinned ? t("agentmenus.unpin") : t("agentmenus.pin"), icon: "pin", accel: "p", onSelect: () => (o.onTogglePin ? runControlled(() => o.onTogglePin!(s), o.onNotice) : void flipPin(s)) },
     // as the chat's ⋯: by capabilities.rename where the node says so (a runtime's session, #6294)
     ...(sessionCanRename(s) ? [{ key: "rename", label: t("agentmenus.rename"), icon: "pencil" as const, accel: "r", onSelect: () => onRename(s) }] : []),

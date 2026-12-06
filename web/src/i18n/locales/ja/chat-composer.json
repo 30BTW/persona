@@ -38,5 +38,8 @@
   "queue_hint": "キューに追加（Enter）",
   "cmd_permissions_desc": "権限モードを切り替え",
   "files_uploading": "ファイルをアップロード中です。完了してから送信してください",
-  "see_files": "添付ファイルを見てください"
+  "see_files": "添付ファイルを見てください",
+  "collapse_composer": "入力欄を閉じる",
+  "expand_composer": "メッセージを入力…",
+  "expand_composer_aria": "メッセージ入力欄を開く"
 }

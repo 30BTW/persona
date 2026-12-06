@@ -425,8 +425,8 @@ describe("ordering the Agents list (#11801)", () => {
     // the Filter and fold all lead the ⋯ (2026-12-02), then the grouping (#22669) and its sorts
     expect([...document.body.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].slice(0, 2).map((r) => r.textContent)).toEqual(["筛选", "全部折叠"]);
     const sorts = sortRadios();
-    expect(sorts.map((r) => r.textContent)).toEqual(["优先级", "最近更新", "固定顺序"]);
-    expect(sorts.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+    expect(sorts.map((r) => r.textContent)).toEqual(["智能优先", "优先级", "最近更新", "固定顺序"]);
+    expect(sorts.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true", "false", "false"]);
   });
 });
 

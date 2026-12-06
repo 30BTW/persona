@@ -67,8 +67,13 @@ func readRelayed(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 }
 
 func relayLimit(r *http.Request) int64 {
-	if r.Method == http.MethodPost && (r.URL.Path == assistantwire.StarredImportPath || r.URL.Path == assistantwire.StarredImportPreviewPath) {
-		return assistantwire.StarredImportBodyMax
+	if r.Method == http.MethodPost {
+		switch r.URL.Path {
+		case assistantwire.StarredImportPath, assistantwire.StarredImportPreviewPath:
+			return assistantwire.StarredImportBodyMax
+		case assistantwire.AiSearchPath:
+			return assistantwire.AiSearchBodyMax
+		}
 	}
 	return busHTTPLimit
 }
@@ -230,6 +235,7 @@ func readsBusReply(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
 	switch {
 	case r.Method == http.MethodGet && path == "/api/v1/assistant/search",
+		r.Method == http.MethodPost && path == assistantwire.AiSearchPath,
 		strings.HasPrefix(path, "/api/v1/inbox"), strings.HasPrefix(path, "/api/v1/translate"),
 		strings.HasPrefix(path, "/api/v1/machines/") && strings.HasSuffix(path, "/deploy"):
 		return true
