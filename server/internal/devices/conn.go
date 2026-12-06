@@ -320,7 +320,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 	if err = m.useEngine(ictx, peer); !handshakeInterrupted(err) {
 		replay := m.d.takeReplay(ictx, m.cfg.ID)
 		c.info, err = buswire.Call(ictx, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{
-			ManagerFeatures:  []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch},
+			ManagerFeatures:  []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch, assistantwire.NodeGoalWait},
 			RouteEpochPrefix: m.d.routeEpochs.prefixID(),
 			Replay:           replay,
 		})

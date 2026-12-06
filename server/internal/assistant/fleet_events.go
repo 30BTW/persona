@@ -279,6 +279,16 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 	// These ids name a direction and its optional coding Agent, not a Persona conversation on the calling node; do not
 	// run conversation-tombstone validation over them.
 	switch method {
+	case assistantwire.NodeGoalWait:
+		var q assistantwire.GoalWaitQuery
+		if err := json.Unmarshal(params, &q); err != nil {
+			return nil, true, err
+		}
+		if err := s.ensureTodosLoaded(ctx); err != nil {
+			return nil, true, err
+		}
+		t, ok := s.openTodoOfAgent(machine, q.SessionID.String())
+		return assistantwire.GoalWaitReply{Waiting: ok && t.Phase == assistantwire.TaskPhaseWaiting && t.WaitState != nil}, true, nil
 	case "direction.create":
 		if !s.fleetOn() {
 			return nil, false, nil

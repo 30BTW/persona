@@ -3,9 +3,12 @@ package node
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -313,16 +316,31 @@ func codexRolloutUserMessage(path, text string, since time.Time) bool {
 // since (a second of clock tolerance, as the native goal check's). It reads the file directly, so a confirmation the
 // background scan has not reached yet still counts.
 func codexRolloutGoalSet(path string, since time.Time) bool {
+	event, _ := latestCodexGoalUpdate(path, 0)
+	return event.status != "" && event.updatedAt >= since.Add(-time.Second).Unix()
+}
+
+type codexGoalUpdate struct {
+	status    string
+	updatedAt int64
+	digest    string
+}
+
+func latestCodexGoalUpdate(path string, offset int64) (codexGoalUpdate, error) {
+	var latest codexGoalUpdate
 	f, err := os.Open(path)
 	if err != nil {
-		return false
+		return latest, err
 	}
 	defer f.Close()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return latest, err
+	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64<<10), 8<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
-		if !strings.Contains(string(line), `"thread_goal_updated"`) {
+		if !strings.Contains(string(line), `"thread_goal_updated"`) && !strings.Contains(string(line), `"thread_goal_cleared"`) {
 			continue
 		}
 		var l struct {
@@ -330,18 +348,21 @@ func codexRolloutGoalSet(path string, since time.Time) bool {
 			Payload struct {
 				Type string `json:"type"`
 				Goal *struct {
-					UpdatedAt int64 `json:"updatedAt"`
+					UpdatedAt int64  `json:"updatedAt"`
+					Status    string `json:"status"`
 				} `json:"goal"`
 			} `json:"payload"`
 		}
-		if json.Unmarshal(line, &l) != nil || l.Type != "event_msg" || l.Payload.Type != "thread_goal_updated" || l.Payload.Goal == nil {
+		if json.Unmarshal(line, &l) != nil || l.Type != "event_msg" || (l.Payload.Type != "thread_goal_updated" && l.Payload.Type != "thread_goal_cleared") {
 			continue
 		}
-		if l.Payload.Goal.UpdatedAt >= since.Add(-time.Second).Unix() {
-			return true
+		latest = codexGoalUpdate{}
+		if goal := l.Payload.Goal; goal != nil && l.Payload.Type == "thread_goal_updated" {
+			digest := sha256.Sum256(line)
+			latest = codexGoalUpdate{status: goal.Status, updatedAt: goal.UpdatedAt, digest: hex.EncodeToString(digest[:])}
 		}
 	}
-	return false
+	return latest, sc.Err()
 }
 
 // codexRolloutVersion is the Codex version a rollout's session_meta names, "" when it names none.

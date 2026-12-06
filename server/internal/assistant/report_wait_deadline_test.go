@@ -10,7 +10,36 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+func TestNodeGoalWaitTracksTaskRuntime(t *testing.T) {
+	s, f, _, c, now := runtimeWaitFixture(t)
+	params, err := json.Marshal(assistantwire.GoalWaitQuery{SessionID: wireids.SessionID(c.SessionID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(machine string, waiting bool) {
+		t.Helper()
+		got, handled, err := s.NodeRequest(t.Context(), machine, assistantwire.NodeGoalWait, params)
+		if err != nil || !handled || got != (assistantwire.GoalWaitReply{Waiting: waiting}) {
+			t.Fatalf("goal wait = (%+v, %v, %v), want waiting=%v", got, handled, err, waiting)
+		}
+	}
+	check(c.MachineID, false)
+	c.State, c.Status = proto.StateWorking, proto.StatusWorking
+	f.setSessions(c.MachineID, c)
+	report := json.RawMessage(`{"kind":"progress","phase":"waiting","text":"Results recorded.","wait_state":{"waiting_on":"user","wait_target":{"ref":"approval"},"reason":"Approval"}}`)
+	if _, err := s.reportToSupervisor(t.Context(), c.MachineID, c.SessionID, report, now); err != nil {
+		t.Fatal(err)
+	}
+	check(c.MachineID, true)
+	check("unrelated-device", false)
+	if _, err := s.reportToSupervisor(t.Context(), c.MachineID, c.SessionID, json.RawMessage(`{"kind":"progress","phase":"working","text":"Approved and working."}`), now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	check(c.MachineID, false)
+}
 
 func TestReportedTimedSupervisorActionParksAndWakes(t *testing.T) {
 	for _, structured := range []bool{false, true} {

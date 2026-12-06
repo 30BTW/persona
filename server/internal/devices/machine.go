@@ -1447,7 +1447,9 @@ func (m *Machine) passOn(ctx context.Context, method string, params json.RawMess
 // managerOnly: a node's request that carries what only its manager may read, never the hub: the lines the owner and
 // others wrote into the computer's Agent sessions (assistantwire.MethodOwnerLines, #22405). A node sends it only to a
 // manager that asked for it; should one come all the same, it stops here.
-func managerOnly(method string) bool { return method == assistantwire.MethodOwnerLines }
+func managerOnly(method string) bool {
+	return method == assistantwire.MethodOwnerLines || method == assistantwire.NodeGoalWait
+}
 
 // machinePending: a question, plan or permission from this machine is waiting on the phone.
 func (m *Machine) machinePending() bool {

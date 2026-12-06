@@ -56,9 +56,13 @@ func appendCodexRollout(t *testing.T, n *Node, line []byte) {
 
 // codexGoalEvent is a thread_goal_updated line with an active goal, as Codex 0.169 writes it.
 func codexGoalEvent(objective string) []byte {
+	return codexGoalEventWithStatus(objective, proto.GoalActive)
+}
+
+func codexGoalEventWithStatus(objective, status string) []byte {
 	line, _ := json.Marshal(map[string]any{"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "type": "event_msg",
 		"payload": map[string]any{"type": "thread_goal_updated", "threadId": startThread, "goal": map[string]any{
-			"threadId": startThread, "objective": objective, "status": "active",
+			"threadId": startThread, "objective": objective, "status": status,
 			"tokensUsed": 0, "timeUsedSeconds": 0, "createdAt": time.Now().Unix(), "updatedAt": time.Now().Unix()}}})
 	return line
 }
@@ -73,6 +77,10 @@ func codexGoalAnswers(t *testing.T, n *Node, f *fakeHerdr, take bool, keep func(
 			return
 		}
 		objective := strings.TrimPrefix(text, "/goal ")
+		if objective == "pause" {
+			appendCodexRollout(t, n, codexGoalEventWithStatus("", proto.GoalPaused))
+			return
+		}
 		if keep != nil {
 			objective = keep(objective)
 		}

@@ -10,6 +10,9 @@ import (
 // project: it is the in-memory half of the writer's state coalescing. PutNodeSession keeps its own SQL for the
 // store-side projections, so the two must stay in lockstep.
 func MergeNodeSession(newer *NodeSession, older NodeSession) {
+	if len(newer.CodexGoalPause) == 0 {
+		newer.CodexGoalPause = older.CodexGoalPause
+	}
 	newer.CreationID = firstNonEmpty(newer.CreationID, older.CreationID)
 	newer.TodoCreationID = firstNonEmpty(newer.TodoCreationID, older.TodoCreationID)
 	newer.Incarnation = firstNonEmpty(newer.Incarnation, older.Incarnation)
