@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
@@ -28,6 +30,13 @@ const (
 	// legacyAgyCallName is the Antigravity proxy's historical dispatch name, accepted as an input alias.
 	legacyAgyCallName = "persona_call"
 )
+
+// foldAliasMode reports whether this process is the legacy alias MCP registration
+// (the node injects compat.FoldAliasEnv=1 only on the alias entry, ST3c #23568).
+// In alias mode tools/list advertises exactly the two meta-tools and every
+// permitted tool is kept in the local fold snapshot, so the old namespace never
+// duplicates the full catalog while search/call by original name still work.
+func foldAliasMode() bool { return os.Getenv(compat.FoldAliasEnv) == "1" }
 
 // foldMetaNames are the discovery/dispatch names that must never be reached through persona_tool_call (recursion
 // guard) and are never part of the folded search set.

@@ -624,11 +624,16 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 	var work map[string]bool
 	var foldEntries []toolfold.Entry
 	foldCore := map[string]bool{}
+	// ST3c (#23568): the legacy alias registration runs with PERSONA_MCP_ALIAS=1.
+	// Its advertisement is exactly the two meta-tools; every permitted tool is kept
+	// in the local fold snapshot (regardless of the manager's folding flag) so
+	// search and persona_tool_call dispatch by the original name still work.
+	aliasMode := foldAliasMode()
 	for _, t := range res.Tools {
 		if os.Getenv("PERSONA_MCP_EXCLUDE_A2A") == "1" && assistantwire.IsA2ATool(t.Name) {
 			continue
 		}
-		if t.WorkGuideTool && !res.HideWorkSearch && isAssistant() && !isGuest() && toolSet() == "" {
+		if !aliasMode && t.WorkGuideTool && !res.HideWorkSearch && isAssistant() && !isGuest() && toolSet() == "" {
 			if work == nil {
 				work = make(map[string]bool)
 			}
@@ -644,7 +649,16 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 		if t.Name == clipboardSetTool && !isGuest() { // its file argument is read here (clipboard_file.go)
 			schema, description = withClipboardFile(schema, description)
 		}
-		if res.Folding {
+		switch {
+		case aliasMode:
+			// The alias namespace advertises only the synthesized meta-tools below;
+			// a reply that somehow carries a meta/alias name never duplicates it.
+			if foldMetaNames[t.Name] {
+				continue
+			}
+			foldEntries = append(foldEntries, toolfold.NewEntry(t.Name, foldGroup(t.Name), description, schema))
+			continue
+		case res.Folding:
 			// ST2 (#23568): the ST1 manager plan marks the fixed scene core eager and every other permitted tool
 			// deferred. The advertisement is the eager core (sorted below) plus the two synthesized meta-tools;
 			// deferred definitions are kept only in the local search snapshot with these exact Portable schemas.
@@ -665,6 +679,14 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 			tool["_meta"] = map[string]any{"anthropic/alwaysLoad": true}
 		}
 		tools = append(tools, tool)
+	}
+	if aliasMode {
+		// Exactly the two fixed meta-tools in the canonical order; no core prefix and
+		// no work-search ad, so the old alias namespace costs ~1 KB instead of a
+		// second full catalog. The fold snapshot covers every permitted tool.
+		return toolSnapshot{Tools: []map[string]any{foldMetaTool(foldSearchTool), foldMetaTool(foldCallTool)},
+			Revision: res.Revision, Session: res.Session.String(), OpIDDedup: res.OpIDDedup,
+			Fold: newFoldState(foldEntries, map[string]bool{})}, nil
 	}
 	if res.Folding {
 		// Reconnects can return the same tools in a different order; the advertised prefix must be canonical and

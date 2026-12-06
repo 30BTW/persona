@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -95,8 +96,37 @@ func TestGeneratedFilesMCPNamespacePolicy(t *testing.T) {
 			if hasLegacy != tc.wantLeg {
 				t.Fatalf("legacy %q presence = %v, want %v", compat.MCPServer, hasLegacy, tc.wantLeg)
 			}
-			if tc.wantLeg && !jsonEqual(persona, legacy) {
-				t.Errorf("legacy alias must register the identical built-in handler:\npersona=%v\nlegacy=%v", persona, legacy)
+			if tc.wantLeg {
+				// ST3c: the legacy alias is the identical built-in handler except its
+				// environment carries PERSONA_MCP_ALIAS=1 so the alias process advertises
+				// exactly the two fold meta-tools; the canonical entry stays unmarked.
+				personaEnv, _ := persona["env"].(map[string]any)
+				legacyEnv, _ := legacy["env"].(map[string]any)
+				if personaEnv[compat.FoldAliasEnv] != nil {
+					t.Errorf("canonical persona env must not carry %s: %v", compat.FoldAliasEnv, personaEnv)
+				}
+				if legacyEnv[compat.FoldAliasEnv] != "1" {
+					t.Errorf("legacy alias env must carry %s=1: %v", compat.FoldAliasEnv, legacyEnv)
+				}
+				for key, want := range persona {
+					if key == "env" {
+						continue
+					}
+					if !reflect.DeepEqual(legacy[key], want) {
+						t.Errorf("legacy handler field %q differs from persona:\npersona=%v\nlegacy=%v", key, want, legacy[key])
+					}
+				}
+				// Every mirrored HOME/identity value is shared in content; only the marker differs.
+				for key, want := range personaEnv {
+					if key == compat.FoldAliasEnv {
+						continue
+					}
+					if !reflect.DeepEqual(legacyEnv[key], want) {
+						t.Errorf("legacy env %q = %v, want persona value %v", key, legacyEnv[key], want)
+					}
+				}
+			} else if env, _ := persona["env"].(map[string]any); env[compat.FoldAliasEnv] != nil {
+				t.Errorf("negotiated single persona must not carry %s: %v", compat.FoldAliasEnv, env)
 			}
 		})
 	}
@@ -340,17 +370,4 @@ func TestHerdrResumeCommandAlignsMCPConfigWithSnapshot(t *testing.T) {
 			t.Errorf("resume command must not carry legacy namespace rules:\n%s", cmd)
 		}
 	}
-}
-
-// jsonEqual compares two decoded JSON values by their canonical JSON encoding.
-func jsonEqual(a, b any) bool {
-	ab, err := json.Marshal(a)
-	if err != nil {
-		return false
-	}
-	bb, err := json.Marshal(b)
-	if err != nil {
-		return false
-	}
-	return string(ab) == string(bb)
 }

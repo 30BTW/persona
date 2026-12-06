@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -252,7 +253,11 @@ func (i codexLiveItem) liveName() string {
 		return "Bash"
 	case "McpToolCall":
 		if i.Server != "" && i.Tool != "" {
-			return "mcp__" + i.Server + "__" + i.Tool
+			name := "mcp__" + i.Server + "__" + i.Tool
+			// ST3b (#23568): a folded meta-call's live row must show the real inner
+			// tool (from its {name, arguments} envelope), not persona_tool_call.
+			// Malformed or absent arguments fall back to the qualified meta name.
+			return compat.FoldCanonicalName(name, i.Arguments)
 		}
 	case "FileChange":
 		return "Edit"

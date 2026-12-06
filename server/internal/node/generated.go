@@ -158,8 +158,9 @@ func generatedFiles(bin, dir string, legacy bool) ([]generatedFile, error) {
 // agentMCPGeneratedFile builds the shared mcp.json the Claude Agent start and herdr resume commands pass with
 // --mcp-config (Node.agentMCPConfig), and the same file the Paseo bridge reads beside the runtime socket. The
 // namespace set follows the negotiated snapshot: a capable hub gets the single canonical persona registration;
-// the legacy policy keeps the identical built-in handler under both persona and compat.MCPServer so old hubs and automatic
-// resumes stay compatible. The file path is unchanged by the policy.
+// the legacy policy keeps the same built-in handler under both persona and compat.MCPServer so old hubs and automatic
+// resumes stay compatible, and the alias entry's env carries PERSONA_MCP_ALIAS=1 so that process advertises only the
+// two fold meta-tools instead of duplicating the catalog (ST3c, #23568). The file path is unchanged by the policy.
 func agentMCPGeneratedFile(bin, dir string, legacy bool) (generatedFile, error) {
 	server := map[string]any{"command": bin, "args": []string{"mcp"}}
 	if dir != "" {

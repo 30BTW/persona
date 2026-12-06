@@ -299,6 +299,9 @@ type Node struct {
 	agyReadLocks        [32]sync.Mutex // per-conversation striped lock for agyRead (agypane.go), decoupled from pushLock
 	ttft                turnTTFTTracker
 	toolViews           toolViewTracker
+	// foldGrants is the process-memory "session × original tool name" grant table
+	// for ST3b folded meta-tool cards (#23568); see fold_grants.go.
+	foldGrants foldGrantTable
 	// profileSeedMu orders a new/empty assistant profile's hook seed across concurrent starts of one launcher.
 	profileSeedMu  sync.Mutex
 	hooks          *hookTurns  // per-session turn counters from Persona's hooks (hookturn.go)
@@ -626,6 +629,10 @@ func New(version string) (*Node, error) {
 		screens:  newScreenLogins(),
 	}
 	n.sessionScope = scope
+	// Seed the hub-capability snapshot from the node-local cache so a HUP/deploy
+	// process replacement's startup mcp.json write keeps the confirmed namespace
+	// policy instead of briefly rewriting the dual legacy registration (ST3c).
+	n.seedHubPersonaContracts()
 	if n.external, err = loadExternalAdapterRegistry(); err != nil {
 		n.logger.Printf("external adapter: configuration unavailable")
 	}
@@ -1887,8 +1894,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.applyHubModules(*c.HubFeatures) // Tern/Rex hosts follow the engines-extra switch at once (engine.go)
 		}
 		if c.HubFeatures != nil || c.MachineID != "" {
-			n.hubPersonaContracts.Store(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.PersonaContracts))
+			contracts := c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.PersonaContracts)
+			n.hubPersonaContracts.Store(contracts)
 			n.hubMCPWait.Store(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.MCPWait))
+			// Remember the confirmed snapshot for the next process replacement's startup
+			// mcp.json write (HUP boundary, ST3c); the cache only seeds New and this
+			// configure is the authoritative refresh, including an empty feature list.
+			n.persistHubPersonaContracts(contracts)
 			// Node startup wrote the dual legacy mcp.json before the handshake. Once the capability snapshot is
 			// known, narrow (or restore) just that shared file so a herdr resume or the Paseo bridge that reads it
 			// before the next startOnce sees the same namespace policy as the --allowedTools lists. A write

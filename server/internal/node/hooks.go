@@ -807,7 +807,19 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 		return permissionDecision(map[string]any{"behavior": "allow", "updatedInput": input}), nil
 
 	case in.HookEventName == "PermissionRequest":
+		// ST3b (#23568 §4.4): a folded meta-call arrives as persona_tool_call (or the
+		// historical persona_call alias) with an {name, arguments} envelope. Unpack
+		// the real inner tool for the card title, summary and risk classification so
+		// the user sees the actual action; the hook's allow decision still returns the
+		// outer envelope as updatedInput because personad mcp owns the meta contract.
+		foldMeta := compat.IsFoldMetaTool(in.ToolName)
+		foldInner, foldArgs, foldOK := compat.FoldInnerCall(in.ToolName, in.ToolInput)
 		ix.Kind, ix.Summary = proto.IxPermission, toolSummary(in.ToolName, in.ToolInput)
+		if foldOK {
+			ix.ToolName = compat.FoldCanonicalName(in.ToolName, in.ToolInput)
+			ix.ToolInput = foldArgs
+			ix.Summary = toolSummary(foldInner, foldArgs)
+		}
 		// Assistant grants live at the hub so revocation applies to the next request. File grants cover
 		// only the file's directory; terminal Agents retain Claude's own whole-tool session rules.
 		assistant := n.isAssistantSession(in.SessionID)
@@ -853,6 +865,17 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 		if n.decided.grace(ctx, answered) {
 			return nil, nil
 		}
+		// ST3b: an Agent session that already chose "Always" for this exact inner
+		// original tool gets the meta-call allowed without another card. The grant
+		// is the node's in-memory session × name table (fold_grants.go); it never
+		// becomes a Claude addRules rule for the meta-tool. Assistant sessions keep
+		// their hub-remembered AlwaysKeys path above and are not granted here.
+		if foldOK && !assistant && n.foldGrants.Allow(in.SessionID, foldInner) {
+			n.logf("fold grant allows %s through %s in session %s", foldInner, in.ToolName, short(in.SessionID))
+			var input map[string]any
+			_ = json.Unmarshal(in.ToolInput, &input)
+			return permissionDecision(map[string]any{"behavior": "allow", "updatedInput": input}), nil
+		}
 		res, ok, err := n.ask(ctx, ix)
 		if answered() {
 			return nil, nil
@@ -870,7 +893,19 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 		var input map[string]any
 		_ = json.Unmarshal(in.ToolInput, &input)
 		d := map[string]any{"behavior": "allow", "updatedInput": input}
-		if res.Always && !assistant {
+		switch {
+		case foldMeta && !assistant:
+			// ST3b: "Always" on a folded meta-card grants only the unpacked original
+			// tool for this session in node memory. Never addRules the meta-tool
+			// name: a rule on persona_tool_call would wildcard every folded tool.
+			// A malformed envelope (foldOK=false) grants nothing; the MCP server
+			// rejects the call anyway, and the one-shot allow still lets the chain
+			// return its validation error.
+			if res.Always && foldOK {
+				n.foldGrants.Grant(in.SessionID, foldInner)
+				n.logf("fold always-grant %s for session %s", foldInner, short(in.SessionID))
+			}
+		case res.Always && !assistant:
 			d["updatedPermissions"] = []any{map[string]any{
 				"type": "addRules", "rules": []any{rule},
 				"behavior": "allow", "destination": "session",

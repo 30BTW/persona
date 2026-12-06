@@ -305,6 +305,9 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 	}
 	mark := n.personaTabLocked(a)
 	n.mu.Unlock()
+	// The cleared conversation restarts with a fresh session id; drop the old
+	// session's ST3b in-memory fold "Always" grants with it (fold_grants.go).
+	n.foldGrants.ClearSession(p.id)
 
 	start, cancel := switchStartCtx(context.WithValue(ctx, sessionClearKey{}, p), a, h, ref, shells, dir, p.cwd)
 	var freshID string
