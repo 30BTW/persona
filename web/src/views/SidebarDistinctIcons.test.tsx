@@ -24,6 +24,10 @@ vi.mock("../lib/starred-summary", async (original) => ({
   ...(await original<typeof import("../lib/starred-summary")>()),
   useStarredCount: () => 0,
 }));
+vi.mock("../lib/artifacts-availability", async (original) => ({
+  ...(await original<typeof import("../lib/artifacts-availability")>()),
+  useArtifactsEnabled: () => true,
+}));
 import { t } from "../i18n";
 import { MODULES } from "../modules";
 import { ROW_ICONS, UI_ICONS } from "../lib/extension-ui";
@@ -158,7 +162,7 @@ describe("the sidebar's built-in entries (#16282)", () => {
   ])("draw pairwise distinct icons: $where", async ({ features }) => {
     await render(features, <Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />);
     // the optional pages are on, so the whole table is checked
-    expect(pages.map((p) => p.k)).toEqual(expect.arrayContaining(["home", "inbox", "messages", "starred", "workspace-board", "todos", "tasks", "routines", "kb", "machines", "settings", ...MODULE_PAGES]));
+    expect(pages.map((p) => p.k)).toEqual(expect.arrayContaining(["home", "inbox", "messages", "starred", "workspace-board", "todos", "tasks", "routines", "kb", "machines", "published", "settings", ...MODULE_PAGES]));
     const entries: Record<string, string | undefined> = {
       [t("sidebar.main_chat")]: glyph(host.querySelector(`a[aria-description="${t("sidebar.persona_main")}"]`)),
       [t("work-entry.title")]: glyph(linkTo(href({ name: "terminal" }), t(features.includes("sessions_dimensions") ? "work-entry.all" : "work-entry.title"))),

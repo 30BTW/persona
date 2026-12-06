@@ -132,6 +132,7 @@ const Home = lazyPage(() => import("./views/Home").then((m) => m.Home), { routes
 const Inbox = lazyPage(() => import("./views/inbox/Inbox").then((m) => m.Inbox), { routes: ["inbox"] });
 const MessagesPage = lazyPage(() => import("./views/messages/Messages").then((m) => m.MessagesPage), { routes: ["messages"] });
 const StarredMessages = lazyPage(() => import("./views/StarredMessages").then((m) => m.StarredMessages), { routes: ["starred"] });
+const PublishedPages = lazyPage(() => import("./views/artifacts/PublishedPages").then((m) => m.PublishedPages), { routes: ["published"] });
 const Knowledge = lazyPage(() => import("./views/knowledge/Knowledge").then((m) => m.Knowledge), { routes: ["kb"] });
 const TodosView = lazyPage(() => import("./views/Todos").then((m) => m.TodosView), { routes: ["todos"] });
 const TasksBasicPage = lazyPage(() => import("./views/tasks/TasksBasicPage").then((m) => m.TasksBasicPage), { routes: ["tasks"] });
@@ -686,7 +687,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   }, [extensionPicked, switchedExtension]);
   const extensionTitle = useExtensionPlace(route.name === "extension" ? route.extension : "", route.name === "extension" ? route.ui : "", extensionPicked ?? undefined)?.title;
   const title =
-    inWorkView(route) || route.name === "terminal" ? t("work-entry.title") : route.name === "shell" ? t("sidebar.nav_shell") : pane ? agentTitle || "Agent" : route.name === "persona" ? "Persona" : route.name === "persona-new" ? t("app.title_new_chat") : route.name === "history" ? t("app.title_history") : route.name === "module" ? moduleTitle(route) ?? t("app.title_home") : route.name === "track" ? trackTitle || t("app.title_space") : route.name === "track-new" ? t("app.title_new_space") : route.name === "profile" ? t("app.title_profile") : route.name === "inbox" ? t("app.title_inbox") : route.name === "messages" ? t("app.title_messages") : route.name === "starred" ? t("starred.title")
+    inWorkView(route) || route.name === "terminal" ? t("work-entry.title") : route.name === "shell" ? t("sidebar.nav_shell") : pane ? agentTitle || "Agent" : route.name === "persona" ? "Persona" : route.name === "persona-new" ? t("app.title_new_chat") : route.name === "history" ? t("app.title_history") : route.name === "module" ? moduleTitle(route) ?? t("app.title_home") : route.name === "track" ? trackTitle || t("app.title_space") : route.name === "track-new" ? t("app.title_new_space") : route.name === "profile" ? t("app.title_profile") : route.name === "inbox" ? t("app.title_inbox") : route.name === "messages" ? t("app.title_messages") : route.name === "starred" ? t("starred.title") : route.name === "published" ? t("sidebar.nav_published")
       : route.name === "request" ? t("app.title_request") : route.name === "routines" ? t("app.title_routines") : route.name === "kb" ? t("app.title_kb") : route.name === "workspace-board" ? t("app.title_workspace_board") : route.name === "todos" ? t("app.title_todos") : route.name === "tasks" ? t("sidebar.nav_tasks") : route.name === "machines" || route.name === "machine" ? t("app.title_machines") : route.name === "space" ? (homeSpace ? t("lib-terminals.my_terminals") : route.space) : route.name === "settings" || route.name === "lark-oauth" ? t("app.title_settings") : route.name === "authorize-browser" ? t("app.title_authorize_browser")
       : route.name === "agents" ? t("app.title_agents") : route.name === "agent-list" ? "Agents" : route.name === "agent-archives" ? t("app.title_agent_archives") : route.name === "compare" ? t("app.title_compare_runs") : route.name === "split" ? t("app.title_split") : route.name === "extension" ? extensionTitle || t("app.title_extension") : route.name === "subscriptions" ? t("app.title_subscriptions") : route.name === "not-found" ? t("app.title_not_found") : t("app.title_home");
 
@@ -753,6 +754,9 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
       break;
     case "starred":
       main = <StarredMessages onToggleSidebar={toggle} />;
+      break;
+    case "published":
+      main = <PublishedPages initialDraftId={route.draft} onToggleSidebar={toggle} />;
       break;
     case "routines":
       main = <Routines onToggleSidebar={toggle} />;

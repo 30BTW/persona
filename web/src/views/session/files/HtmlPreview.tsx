@@ -1,17 +1,21 @@
 // An HTML file shown as a page (docs/web/web.md "HTML preview", #1413): in a sandboxed frame with scripts and the network
 // off; each can be turned on for this file while it is open. lib/html-preview.ts has the policy.
 import { useEffect, useMemo, useState } from "react";
-import { fileDownloadURL, READ_TIMEOUT_MS } from "../../../lib/api";
+import { errorText, fileDownloadURL, READ_TIMEOUT_MS } from "../../../lib/api";
+import { useArtifactsEnabled } from "../../../lib/artifacts-availability";
 import { boundedBlobReader } from "../../../lib/bounded-blob";
 import { inlineSiblings } from "../../../lib/html-inline";
 import { previewDocument, relativeRefs, sandboxFor } from "../../../lib/html-preview";
-import { cx, IconButton, Loading } from "../../../ui/atoms";
+import { navigate } from "../../../lib/router";
+import { cx, IconButton, Loading, toast } from "../../../ui/atoms";
 import { t } from "../../../i18n";
 
 export function HtmlPreview({ html, title, mid, path }: { html: string; title: string; mid: string; path: string }) {
   const [scripts, setScripts] = useState(false);
   const [network, setNetwork] = useState(false);
   const [reloads, setReloads] = useState(0);
+  const [publishing, setPublishing] = useState(false);
+  const artifactsEnabled = useArtifactsEnabled() === true;
   const policy = { scripts, network };
   // Changing the sandbox policy requires a new browsing context before any scripts can run.
   const frameKey = `${reloads}:${scripts}:${network}`;
@@ -53,6 +57,19 @@ export function HtmlPreview({ html, title, mid, path }: { html: string; title: s
   const srcDoc = useMemo(() => (inlined ? previewDocument(inlined.html, { scripts, network }) : ""), [inlined, scripts, network]);
   const state = scripts && network ? t("session-files-htmlpreview.state_both") : scripts ? t("session-files-htmlpreview.state_scripts") : network ? t("session-files-htmlpreview.state_network") : t("session-files-htmlpreview.state_none");
   const chip = (on: boolean) => cx("h-6 shrink-0 rounded-[6px] px-2 text-[12px] font-medium whitespace-nowrap transition-colors", on ? "bg-orange-tint text-orange" : "text-ink-3 hover:bg-hover hover:text-ink");
+  const handlePublish = async () => {
+    if (!inlined || publishing) return;
+    setPublishing(true);
+    try {
+      const { createArtifactDraftJSON } = await import("../../../lib/artifacts");
+      const res = await createArtifactDraftJSON({ title: title || path.split("/").pop() || "index.html", html: inlined.html });
+      navigate({ name: "published", draft: res.draft.draft_id });
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setPublishing(false);
+    }
+  };
   return (
     <>
       <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-line px-3 py-1 text-[11.5px] whitespace-nowrap text-ink-3">
@@ -61,6 +78,11 @@ export function HtmlPreview({ html, title, mid, path }: { html: string; title: s
           {inlined && inlined.loaded > 0 && ` · ${t("session-files-htmlpreview.loaded", { count: inlined.loaded })}`}
           {inlined && inlined.missing > 0 && ` · ${t("session-files-htmlpreview.missing", { count: inlined.missing })}`}
         </span>
+        {artifactsEnabled && (
+          <button type="button" disabled={!inlined || publishing} onClick={() => void handlePublish()} className={chip(false)}>
+            {t("session-files-htmlpreview.publish")}
+          </button>
+        )}
         <button type="button" aria-pressed={scripts} onClick={() => setScripts(!scripts)} className={chip(scripts)}>
           {t("session-files-htmlpreview.scripts")}
         </button>

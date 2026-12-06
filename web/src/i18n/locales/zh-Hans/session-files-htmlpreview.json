@@ -10,6 +10,7 @@
   "missing_other": "{count} 个无法读取",
   "scripts": "脚本",
   "network": "联网",
+  "publish": "发布",
   "reload": "重新加载",
   "loading_local_one": "正在读取同目录文件 · {count} 个",
   "loading_local_other": "正在读取同目录文件 · {count} 个"

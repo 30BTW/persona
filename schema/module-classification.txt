@@ -612,6 +612,7 @@ web web/src/ui/model-panel core
 web web/src/ui/stream core
 web web/src/views core
 web web/src/views/agents core
+web web/src/views/artifacts core
 web web/src/views/assistant core
 web web/src/views/chat core
 web web/src/views/chat/sync core

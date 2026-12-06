@@ -86,9 +86,10 @@ export function openStartPage() {
 
 /** Whether the start page `key` is gone, `listed` saying whether the sidebar lists it now: undefined while that can't be
  *  told from the extension list, workflow board setting, or Starred index. */
-export function startPageGone(key: string, listed: boolean, known: { extensions: boolean; board: boolean; starred: boolean }): boolean | undefined {
+export function startPageGone(key: string, listed: boolean, known: { extensions: boolean; board: boolean; starred: boolean; published?: boolean }): boolean | undefined {
   if (listed) return false;
   if (key === "starred") return known.starred || undefined;
+  if (key === "published") return (known.published ?? true) || undefined;
   return (key.startsWith("p:") ? known.extensions : key !== "workspace-board" || known.board) ? true : undefined;
 }
 
@@ -107,13 +108,13 @@ export function useExtensionPagesKnown(manager?: string): boolean {
 
 /** In the sidebar's pages (useNavPages, always drawn): once it can be told whether the page this load opened on is there,
  *  one that is not opens the main chat in its place, unless the user has gone elsewhere since. */
-export function useStartPageCheck(listed: (key: string) => boolean, boardKnown: boolean, starredKnown: boolean, manager?: string) {
+export function useStartPageCheck(listed: (key: string) => boolean, boardKnown: boolean, starredKnown: boolean, manager?: string, publishedKnown = true) {
   const online = useStore((s) => s.conn === "online");
   const slots = useStore((s) => hasSlots(s.features));
   const extensionsLoaded = useExtensionPagesKnown(manager);
   useEffect(() => {
     if (!online || !opened) return;
-    const gone = startPageGone(opened.key, listed(opened.key), { extensions: extensionsLoaded || !slots, board: boardKnown, starred: starredKnown });
+    const gone = startPageGone(opened.key, listed(opened.key), { extensions: extensionsLoaded || !slots, board: boardKnown, starred: starredKnown, published: publishedKnown });
     if (gone === undefined) return;
     if (gone && location.pathname === opened.path) navigate({ name: "persona" }, true);
     opened = null;

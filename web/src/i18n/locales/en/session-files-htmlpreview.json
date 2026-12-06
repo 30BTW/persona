@@ -10,6 +10,7 @@
   "missing_other": "{count} couldn't be read",
   "scripts": "Scripts",
   "network": "Network",
+  "publish": "Publish",
   "reload": "Reload",
   "loading_local_one": "Reading files from the same folder · {count}",
   "loading_local_other": "Reading files from the same folder · {count}"
