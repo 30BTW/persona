@@ -145,7 +145,7 @@ func TestAssistantEntriesPaginationAndFilters(t *testing.T) {
 	if !reflect.DeepEqual(original.RelayedVia, []string{"session-relay"}) || original.ExpiresAt.IsZero() || !original.ExpiresAt.Equal(future) {
 		t.Fatalf("round trip: %+v", original)
 	}
-	for _, p := range []proto.AssistantEntriesParams{{After: "invalid"}, {By: "automation"}, {Trust: "trusted"}, {Status: "deleted"}, {Limit: 201}, {Scope: &proto.AssistantEntryScopeFilter{Executor: "other"}}} {
+	for _, p := range []proto.AssistantEntriesParams{{After: "invalid"}, {By: "automation!"}, {Trust: "trusted"}, {Status: "deleted"}, {Limit: 201}, {Scope: &proto.AssistantEntryScopeFilter{Executor: "other"}}} {
 		if _, err := d.ListAssistantEntries(ctx, p, true); err == nil {
 			t.Errorf("accepted %+v", p)
 		}

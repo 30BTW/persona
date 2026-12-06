@@ -72,6 +72,9 @@ type RulebooksListParams struct{}
 
 type RulebooksListResult struct {
 	Rulebooks []RulebookConfig `json:"rulebooks"`
+	// Factbooks are the managed factbooks the owner set up (assistant.factbooks); additive for extensions that mirror
+	// fact entries. Empty when none are configured.
+	Factbooks []FactbookConfig `json:"factbooks,omitempty"`
 }
 
 type EntriesWriteParams struct {

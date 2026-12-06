@@ -24,6 +24,8 @@ type AssistantEntriesChanged struct {
 	Status   string `json:"status"`
 	// Rulebook is the managed rulebook of the changed entry; empty for any other entry.
 	Rulebook string `json:"rulebook,omitempty"`
+	// Factbook is the managed factbook of the changed fact entry; empty for any other entry.
+	Factbook string `json:"factbook,omitempty"`
 	// Personal is internal routing metadata, omitted from plugin notifications.
 	Personal bool `json:"personal,omitempty"`
 }

@@ -350,6 +350,10 @@ type Settings struct {
 	// rules an extension granted assistant.entries.write curates and every owner conversation reads with
 	// rulebook_read. Empty (the default): none, and the extensions' rulebook writes are refused.
 	Rulebooks []assistantwire.RulebookConfig `json:"rulebooks,omitempty"`
+	// Factbooks are the managed factbooks the owner set up (docs/assistant/factbooks.md, factbooks/): named ledger
+	// scopes of type fact entries an extension granted assistant.entries.write mirrors when the book's
+	// extension_self_write is on. Empty (the default): none, and fact writes are refused.
+	Factbooks []assistantwire.FactbookConfig `json:"factbooks,omitempty"`
 	// Leaders are the side conversations the user made leaders (#3133, supervise_leader.go): a task one hands out with
 	// task_plan is supervised by it instead of the main conversation. Empty (the default): only the main one supervises.
 	Leaders []string `json:"leaders,omitempty"`

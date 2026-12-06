@@ -120,3 +120,10 @@ own `view-targets.json` in its data folder, and a slug not listed there is refus
 ## Not yet
 
 Enforcing `max_lines` / `max_bytes` on writes belongs to a follow-up.
+
+## Related
+
+Managed factbooks (`docs/assistant/factbooks.md`) are the sibling managed-book model for typed `type: "fact"` mirror
+entries (`fact` part, `factbook:<slug>` tag, the `assistant.factbooks` setting with an extension self-write switch).
+They reuse the same ledger transaction, idempotency, head checks and change events but have no rendering,
+`rulebook_read` tool, writer-role flow or computer materialization; rulebook behavior and wire bytes are unchanged.

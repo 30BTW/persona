@@ -71,7 +71,7 @@ func TestEntriesHTTPRPCAndWrongEvent(t *testing.T) {
 	if status != 200 || h.events[len(h.events)-1].RecordID != before {
 		t.Fatal("wrong retry appended twice")
 	}
-	for _, query := range []string{"cursor=x", "created_at=x", "by=robot", "limit=no", "limit=201", "scope=%7B%22unknown%22%3Atrue%7D", "by=user&by=agent"} {
+	for _, query := range []string{"cursor=x", "created_at=x", "by=Robot", "limit=no", "limit=201", "scope=%7B%22unknown%22%3Atrue%7D", "by=user&by=agent"} {
 		w := httptest.NewRecorder()
 		e.s.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/assistant/entries?"+query, nil))
 		if w.Code != 400 {

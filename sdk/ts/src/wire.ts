@@ -8844,6 +8844,12 @@ export interface AssistantLedgerEntry {
   supersedes: string;
   trust: string;
   status: string;
+  /**
+   * The publisher. Reserved values are "user" (the owner, including an owner write on the extension's app screen),
+   * "agent", "import" and the legacy managed-rulebook curator id. A managed factbook self-write is stamped by the hub
+   * with the calling extension's authenticated id (the manifest id, a lowercase slug of at most 32 characters); the
+   * request cannot assert or override it.
+   */
   by: string;
   tag: string[];
   decision?: AssistantEntryDecision;
@@ -8851,11 +8857,19 @@ export interface AssistantLedgerEntry {
   origin_space: string;
   category: string[];
   rule?: AssistantEntryRule;
+  /**
+   * The structured part of a managed factbook entry (type "fact"). Its book is mirrored as the tag factbook:<book>.
+   */
+  fact?: AssistantFactEntry;
 }
 
 export interface AssistantEntriesParams {
   after?: string;
   limit?: number;
+  /**
+   * Optional publisher filter: one of the reserved values "user", "agent", "enkeep", "import", or the authenticated
+   * extension id that wrote managed factbook entries (a lowercase slug).
+   */
   by?: string;
   trust?: string;
   status?: string;
@@ -8890,6 +8904,67 @@ export interface AssistantEntryRule {
   until_condition?: string;
   supersede_note?: string;
   provenance_note?: string;
+}
+
+/**
+ * The optional validity-time block of a managed fact entry (vt). f/t are open or closed interval endpoints as YYYY,
+ * YYYY-MM or YYYY-MM-DD; p is the precision (day, month, year or unknown); b is the time basis (stated, event,
+ * calendar or observed). The hub stores and mirrors the block without interpreting it.
+ */
+export interface AssistantFactValidTime {
+  f?: string;
+  t?: string;
+  p?: string;
+  b?: string;
+}
+
+/**
+ * The extension-defined category of a managed fact entry (AssistantFactEntry.kind). Free text, not a closed set: the
+ * hub holds no fact ontology and unknown categories pass through. Free text, not a closed set.
+ */
+export type AssistantFactKind = string;
+
+/**
+ * The structured part of a managed factbook entry (type fact). It mirrors one slot event of a managed factbook the
+ * owner set up in assistant.factbooks; the book is mirrored as the tag factbook:<book>. All fields are bounded
+ * strings (or the nested vt block); the hub validates shape and the book's write policy only and holds no fact
+ * ontology or settlement rules. Unknown fields are rejected at the strict write boundary.
+ */
+export interface AssistantFactEntry {
+  /** The managed factbook slug; required and slug-shaped, same rule as a rulebook slug. */
+  book: string;
+  /** The stable slot key within the book, for example a namespaced subject/predicate key. */
+  slot?: string;
+  kind?: AssistantFactKind;
+  /** The slot value or event value as the extension publishes it. */
+  value?: string;
+  /** Optional qualification or qualifier that scopes the value. */
+  qual?: string;
+  vt?: AssistantFactValidTime;
+  /** Optional channel marker describing how the fact was observed. */
+  ch?: string;
+  /** Event fingerprint / deduplication key of an append-only fact event. */
+  fp?: string;
+  /** Optional version marker of the fact sub-structure. */
+  schema?: string;
+}
+
+/**
+ * One managed factbook the owner set up (the assistant setting assistant.factbooks), returned by
+ * assistant.rulebooks.list alongside rulebooks.
+ */
+export interface AssistantFactbookConfig {
+  slug: string;
+  title?: string;
+  description?: string;
+  scope?: AssistantRulebookScope;
+  /**
+   * Owner opt-in: extensions holding the live assistant.entries.write grant may append and withdraw this book's fact
+   * entries. Default false.
+   */
+  extension_self_write?: boolean;
+  /** Optional extension id allowlist; empty means every extension with the live grant may write. */
+  allowed_extensions?: string[];
 }
 
 /**
@@ -8994,12 +9069,18 @@ export interface AssistantRulebooksListParams {
 
 export interface AssistantRulebooksListResult {
   rulebooks: AssistantRulebookConfig[];
+  /** The managed factbooks the owner set up in assistant.factbooks; absent or empty when none. */
+  factbooks?: AssistantFactbookConfig[];
 }
 
 /**
- * assistant.entries.write (assistant.entries.write): one type rule entry of a registered rulebook. replace_ids are
- * active entries of the same rulebook it merges (each gets a superseded record); expected_head_id must still be the
- * newest entry of its chain; idempotency_key makes a repeat answer the first write with deduplicated true.
+ * assistant.entries.write (assistant.entries.write): one managed entry of a registered managed book. A type rule
+ * entry with a rule part targets a registered rulebook and follows the rulebook writer policy; a type fact entry with
+ * a fact part targets a registered factbook whose extension_self_write is on (and whose allowed_extensions lists the
+ * caller when set) and is stored with by=<authenticated extension id>, trust agent. replace_ids are active entries of
+ * the same book it merges (each gets a superseded record); expected_head_id must still be the newest entry of its
+ * chain; idempotency_key makes a repeat answer the first write with deduplicated true. Unknown fields anywhere in the
+ * entry, including fact and fact.vt, fail the strict decode.
  */
 export interface AssistantEntriesWriteParams {
   entry: AssistantLedgerEntry;
@@ -9019,8 +9100,9 @@ export interface AssistantEntriesWriteResult {
 }
 
 /**
- * assistant.entries.withdraw (assistant.entries.write): retire (superseded) or mark wrong one active rule of a
- * registered rulebook, with a reason.
+ * assistant.entries.withdraw (assistant.entries.write): retire (superseded) or mark wrong one active managed entry of
+ * a registered rulebook or factbook, with a reason. Rule withdrawals keep the reason in rule.supersede_note; fact
+ * withdrawals keep it on the withdrawal record's text. The same book, grant and self-write checks as the write apply.
  */
 export interface AssistantEntriesWithdrawParams {
   id: AssistantLedgerEntryID;
@@ -9044,6 +9126,8 @@ export interface AssistantEntriesChangedEvent {
   status: string;
   /** The managed rulebook of the changed entry; absent for any other entry. */
   rulebook?: string;
+  /** The managed factbook of the changed fact entry; absent for any other entry. */
+  factbook?: string;
 }
 
 /**
