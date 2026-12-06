@@ -15,14 +15,17 @@ import (
 // The destination owns path resolution: the hub cannot resolve a remote symlink.
 func (n *Node) guardAgentDirectory(ctx context.Context, cwd string) error {
 	cwd = proto.ExpandHome(strings.TrimSpace(cwd), n.home)
-	blocked := n.isOwnerAssistantOrSpacePath(cwd) || n.guestExtensionCwd(cwd) || n.roomCwd(cwd)
+	// The owner's side is the assistant's own workspace only, as before #24466; guests' and rooms' directories, and
+	// anything inside them, are refused for everyone. isOwnerAssistantOrSpacePath (any directory under the assistant's
+	// or a space's) is the guests' rule (checkGuestCwd): here it also refused the owner's and extensions' resumes there.
+	blocked := identity.IsAssistantDir(cwd) || n.guestExtensionCwd(cwd) || n.roomCwd(cwd)
 	resolved, err := filepath.EvalSymlinks(cwd)
 	if err == nil {
 		cwd = resolved
 	} else {
 		cwd = filepath.Clean(cwd)
 	}
-	blocked = blocked || n.isOwnerAssistantOrSpacePath(cwd) || n.guestExtensionCwd(cwd) || n.roomCwd(cwd)
+	blocked = blocked || identity.IsAssistantDir(cwd) || n.guestExtensionCwd(cwd) || n.roomCwd(cwd)
 	candidate, statErr := os.Stat(cwd)
 	for _, state := range []string{n.dir, identity.DataDir(n.home)} {
 		dirs, _ := os.ReadDir(state)
@@ -55,7 +58,9 @@ func (n *Node) guardAgentDirectory(ctx context.Context, cwd string) error {
 				continue
 			}
 			expected := filepath.Join(state, dir.Name())
-			if foldGuestPath(cwd) == foldGuestPath(expected) || pathEqualOrUnder(cwd, expected) {
+			// The assistant's and the health space's directory itself (in any letter case); a guest directory with all
+			// below it.
+			if foldGuestPath(cwd) == foldGuestPath(expected) || low == "guest" && pathEqualOrUnder(cwd, expected) {
 				blocked = true
 			}
 			info, err := os.Stat(expected)
