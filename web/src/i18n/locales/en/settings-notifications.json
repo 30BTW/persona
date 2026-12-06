@@ -73,5 +73,11 @@
   "low_distraction_load_failed": "Couldn’t load the all-device notification rule",
   "low_distraction_unsupported": "Update your Persona server to use this notification rule.",
   "urgent_title": "Urgent Calls",
-  "urgent_computers": "Ring Computers Too"
+  "urgent_computers": "Ring Computers Too",
+  "extension_alerts_title": "Extension alerts",
+  "extension_alerts_footer": "Turning an alert off stops it on all your devices.",
+  "extension_alerts_failed": "Couldn't change this alert: {error}",
+  "extension_alerts_reason_config_readonly": "Set in this assistant's configuration file; change it there",
+  "extension_alerts_reason_readonly": "Only the owner can change this alert",
+  "extension_alerts_saving": "Saving…"
 }

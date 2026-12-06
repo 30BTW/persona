@@ -10,6 +10,7 @@ import { EXTENSIONS_CHANGED } from "./extension-prompts";
 import type { Contribution, DependencyState, PackMember } from "./extension-model";
 import type { ExtensionAuth, ExtensionTool } from "./extension-auth";
 import type { Platform, SetupGuideSpec, SetupGuideStep } from "./extension-wire";
+import type { ExtensionScheduleView } from "./extension-schedules-wire";
 import { clock } from "./format";
 import type { SecretReference } from "./secret-reference";
 import type { ScopedAssistantClient } from "./scoped-assistant-api";
@@ -301,6 +302,8 @@ export interface HubExtensionDetail extends HubExtension {
   /** The field (format machine) that picks the computers its program runs on; their rows say how it is there. */
   node_machines?: string;
   contributions?: Contribution[];
+  /** The extension's declared scheduled jobs with server words and state (#13402); omitted when it declares none. */
+  schedules?: ExtensionScheduleView[];
   depends?: DependencyState[];
   extension_pack?: PackMember[];
   /** A pack whose Enabled switch takes its installed members along (#1830); a hub before it switches the pack alone. */
@@ -338,10 +341,22 @@ export const extensionDetail = (id: string, options?: Pick<Parameters<typeof api
   return (client ? client.request<HubExtensionDetail>(path) : api<HubExtensionDetail>(path, options)).then(detailOf);
 };
 
-function extensionWrite(id: string, path: string, mutation: { method: "PUT" | "DELETE"; json?: unknown }, client?: ScopedAssistantClient, preserveEntries = false) {
+/**
+ * Explicit credential context for a write that belongs to a loaded credential generation (#23142). When a caller
+ * loaded rows under one login and then verifies that the credential is still current at dispatch, it pins the token
+ * and owner generation here so the request's `Authorization` header and the 401/redirect fencing cannot borrow a
+ * replacement login's token (a cross-tab token swap whose `storage` event is still queued). Omitted, `api` reads the
+ * ambient token at request time as before.
+ */
+export type ExtensionWriteAuth = Pick<NonNullable<Parameters<typeof api>[1]>, "token" | "tokenOwner" | "isAuthContextCurrent">;
+
+function extensionWrite(id: string, path: string, mutation: { method: "PUT" | "DELETE"; json?: unknown }, client?: ScopedAssistantClient, preserveEntries = false, auth?: ExtensionWriteAuth) {
   const request = client?.request ?? api;
   const endpoint = withEntryLists(`${base(id)}/${path}`);
-  return request<HubExtensionDetail>(preserveEntries ? `${endpoint}&preserve_entries=1` : endpoint, mutation).then(detailOf);
+  // Merge the pinned credential context after the mutation so the method/body stay authoritative; the scoped
+  // assistant client ignores these REST-only fields (the alert path always calls the ambient `api`, no client).
+  const init = { ...mutation, ...(auth ?? {}) };
+  return request<HubExtensionDetail>(preserveEntries ? `${endpoint}&preserve_entries=1` : endpoint, init).then(detailOf);
 }
 /** After a change that can start, stop or reconfigure an extension: its entries, cards and sections are asked for again. */
 export const changed = <T>(r: T): T => {
@@ -351,8 +366,8 @@ export const changed = <T>(r: T): T => {
 };
 export const setExtensionEnabled = (id: string, enabled: boolean, cascade = false, client?: ScopedAssistantClient) =>
   extensionWrite(id, "enabled", { method: "PUT", json: { enabled, ...(cascade ? { cascade } : {}) } }, client).then(changed);
-export const setContribution = (id: string, point: string, cid: string, enabled: boolean, client?: ScopedAssistantClient) =>
-  extensionWrite(id, `contributions/${enc(point)}/${enc(cid)}`, { method: "PUT", json: { enabled } }, client).then(changed);
+export const setContribution = (id: string, point: string, cid: string, enabled: boolean, client?: ScopedAssistantClient, auth?: ExtensionWriteAuth) =>
+  extensionWrite(id, `contributions/${enc(point)}/${enc(cid)}`, { method: "PUT", json: { enabled } }, client, false, auth).then(changed);
 export const setExtensionAutoUpgrade = (id: string, auto: boolean, client?: ScopedAssistantClient) =>
   extensionWrite(id, "auto-upgrade", { method: "PUT", json: { auto } }, client);
 /** The auto-upgrade switch for all market extensions; a hub from before it has no route (null). */
@@ -504,8 +519,13 @@ export function permissionDetail(p: { key: string; detail?: string }): string {
   return p.detail ?? "";
 }
 
+/** The extension contribution point in plain words, never the hub's internal key for the points owners see (#13402). */
 export function pointText(name: string): string {
-  return name === "connectors" ? t("lib-extensions.point_connectors") : name === "voice" ? t("lib-extensions.point_voice") : name;
+  if (name === "connectors") return t("lib-extensions.point_connectors");
+  if (name === "voice") return t("lib-extensions.point_voice");
+  if (name === "schedules") return t("lib-extensions.point_schedules");
+  if (name === "notification_categories") return t("lib-extensions.point_notification_categories");
+  return name;
 }
 
 /** The detail's line under the name: state · version · source. */

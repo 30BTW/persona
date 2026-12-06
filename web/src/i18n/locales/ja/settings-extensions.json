@@ -170,5 +170,11 @@
   "entry_remove_body": "保存すると、この項目と保存済みのシークレットが削除されます。",
   "entry_remove_confirm": "項目を削除",
   "setup_guide_button": "セットアップガイド",
-  "setup_guide_open_link": "リンクを開く"
+  "setup_guide_open_link": "リンクを開く",
+  "schedules_title": "自動実行",
+  "schedules_footer": "これらはハブのマシンで自動的に実行されます。止めるには、上の一覧でオフにします。",
+  "schedule_next": "次回：{time}",
+  "schedule_last": "前回：{status}",
+  "schedule_off": "オフ",
+  "schedule_held": "拡張機能が実行できるまで待機中"
 }

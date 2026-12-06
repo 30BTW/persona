@@ -71,5 +71,11 @@
   "low_distraction_load_failed": "无法加载全设备提醒规则",
   "low_distraction_unsupported": "更新 Persona服务端后即可使用这项提醒规则。",
   "urgent_title": "加急来电",
-  "urgent_computers": "电脑上也响铃"
+  "urgent_computers": "电脑上也响铃",
+  "extension_alerts_title": "扩展提醒",
+  "extension_alerts_footer": "关闭后，你的所有设备都不再收到这类提醒。",
+  "extension_alerts_failed": "无法更改这类提醒：{error}",
+  "extension_alerts_reason_config_readonly": "在这个助手的配置文件中设置，请到那里修改",
+  "extension_alerts_reason_readonly": "只有所有者可以更改这类提醒",
+  "extension_alerts_saving": "正在保存…"
 }

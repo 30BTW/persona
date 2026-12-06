@@ -105,5 +105,7 @@
   "node_starting_one": "Starting on {count} machine",
   "node_starting_other": "Starting on {count} machines",
   "node_stopped_one": "Stopped on {count} machine",
-  "node_stopped_other": "Stopped on {count} machines"
+  "node_stopped_other": "Stopped on {count} machines",
+  "point_schedules": "Automatic run",
+  "point_notification_categories": "Alert"
 }

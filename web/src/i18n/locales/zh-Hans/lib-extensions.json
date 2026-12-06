@@ -105,5 +105,7 @@
   "node_starting_one": "正在 {count} 台机器上启动",
   "node_starting_other": "正在 {count} 台机器上启动",
   "node_stopped_one": "{count} 台机器已停止",
-  "node_stopped_other": "{count} 台机器已停止"
+  "node_stopped_other": "{count} 台机器已停止",
+  "point_schedules": "自动运行",
+  "point_notification_categories": "提醒"
 }

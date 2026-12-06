@@ -170,5 +170,11 @@
   "entry_remove_body": "保存时将删除此条目及其已保存的密钥。",
   "entry_remove_confirm": "移除条目",
   "setup_guide_button": "配置指引",
-  "setup_guide_open_link": "打开链接"
+  "setup_guide_open_link": "打开链接",
+  "schedules_title": "自动运行",
+  "schedules_footer": "这些会在 hub 所在的机器上自动运行。要停止某一项，在上方列表中把它关掉。",
+  "schedule_next": "下次：{time}",
+  "schedule_last": "上次：{status}",
+  "schedule_off": "已关闭",
+  "schedule_held": "等扩展可以运行时再开始"
 }

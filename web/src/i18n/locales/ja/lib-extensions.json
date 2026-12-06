@@ -105,5 +105,7 @@
   "node_starting_one": "{count}台のマシンで起動中",
   "node_starting_other": "{count}台のマシンで起動中",
   "node_stopped_one": "{count}台のマシンで停止中",
-  "node_stopped_other": "{count}台のマシンで停止中"
+  "node_stopped_other": "{count}台のマシンで停止中",
+  "point_schedules": "自動実行",
+  "point_notification_categories": "通知"
 }

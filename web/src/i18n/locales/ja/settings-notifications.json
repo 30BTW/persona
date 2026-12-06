@@ -71,5 +71,11 @@
   "low_distraction_load_failed": "全デバイス共通の通知ルールを読み込めませんでした",
   "low_distraction_unsupported": "この通知ルールを使うには、Persona サーバーを更新してください。",
   "urgent_title": "緊急コール",
-  "urgent_computers": "コンピュータでも鳴らす"
+  "urgent_computers": "コンピュータでも鳴らす",
+  "extension_alerts_title": "拡張機能の通知",
+  "extension_alerts_footer": "オフにすると、すべてのデバイスでこの通知が届かなくなります。",
+  "extension_alerts_failed": "この通知を変更できませんでした：{error}",
+  "extension_alerts_reason_config_readonly": "このアシスタントの設定ファイルで設定されているため、そこで変更してください",
+  "extension_alerts_reason_readonly": "この通知を変更できるのはオーナーだけです",
+  "extension_alerts_saving": "保存中…"
 }
