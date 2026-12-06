@@ -83,7 +83,11 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           NO_DEPLOY: '1'
-          RELEASE_CHANNEL: release
+          # The channel follows the version line: a 0.10.1-beta.N input is the beta
+          # feed (manifest channel=beta, required by update.Manifest.ValidateChannel),
+          # while a plain 0.10.1 stays the stable release channel. Mirrors release.yml's
+          # tag-name inference for the coupled tag pipeline (#24295).
+          RELEASE_CHANNEL: ${{ contains(inputs.version, '-beta.') && 'beta' || 'release' }}
           RUSTUP_TOOLCHAIN: '1.98.0'
           PERSONA_RELEASE_BUILD: ${{ steps.build.outputs.build }}
           # The hosted TypeScript project needs more than Node's default 2 GB; keep the first-screen budget unchanged.
@@ -121,6 +125,13 @@ jobs:
           Path('release/evidence/cli-web-release.json').write_text(json.dumps(evidence, indent=2) + '\n')
           print(json.dumps(evidence, indent=2)[:2000])
           assert evidence['version'] == os.environ['RELEASE_VERSION']
+          # The stamped channel must match the version line: beta prereleases carry
+          # channel=beta (and a -beta. version), stable builds carry release/empty.
+          expected_channel = 'beta' if '-beta.' in os.environ['RELEASE_VERSION'] else 'release'
+          assert (manifest.get('channel') or 'release') == expected_channel, (manifest.get('channel'), expected_channel)
+          if expected_channel == 'beta':
+              assert '-beta.' in manifest['version'], manifest['version']
+          print('manifest channel contract OK:', expected_channel)
           # The manifest lists every built node/connector archive; require the core
           # personad matrix and the connector to be present rather than an exact count
           # (the platform matrix grows with new targets).

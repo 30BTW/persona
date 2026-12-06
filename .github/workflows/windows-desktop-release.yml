@@ -96,6 +96,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path release-evidence | Out-Null
           $installer = Get-ChildItem desktop/release/*.exe | Select-Object -First 1
           if (-not $installer) { throw 'No Windows installer produced' }
+          # electron-builder names the update metadata after the publish channel:
+          # latest.yml for a stable version, beta.yml for a *-beta.N version
+          # (desktop-package.sh passes -c.publish.channel=beta). Record the actual
+          # file so the artifact glob below and the Release assembly bind the right one.
+          $metadata = Get-ChildItem desktop/release/*.yml | Select-Object -First 1
+          if (-not $metadata) { throw 'No electron-builder update metadata (.yml) produced' }
           $sig = Get-AuthenticodeSignature -LiteralPath $installer.FullName
           $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $evidence = [ordered]@{
@@ -105,6 +111,7 @@ jobs:
             installer = $installer.Name
             size_bytes = $installer.Length
             sha256 = $hash
+            update_metadata = $metadata.Name
             authenticode_status = [string]$sig.Status
             signed = ($sig.Status -eq 'Valid')
             signing_blocked_by = '#14422 (WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD / PERSONA_DESKTOP_APP_ID absent)'
@@ -127,7 +134,7 @@ jobs:
           path: |
             desktop/release/*.exe
             desktop/release/*.blockmap
-            desktop/release/latest.yml
+            desktop/release/*.yml
             release-evidence/windows-desktop-release.json
           if-no-files-found: error
           retention-days: 30
