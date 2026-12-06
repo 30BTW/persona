@@ -377,6 +377,8 @@ go server/internal/node/transcripttail core
 go server/internal/nodeclient core
 go server/internal/nodecmd core
 go server/internal/nodecmd/commandport core
+go server/internal/nodegraph core
+go server/internal/nodegraphwire core
 go server/internal/nodeproto core
 go server/internal/noderunner core
 go server/internal/noderunner/runnerproto core
