@@ -1799,20 +1799,17 @@ func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resoluti
 	}
 }
 
-// withdrawAskUser takes back the ask_user questions the conversation is waiting on, because the user wrote in it: the
-// turn that asked is blocked on the answer, so what they write would wait behind it (Claude queues a message sent
-// during a turn until the turn ends). The tool returns at once and says the new message follows. The card is closed
-// as dismissed, with the reason "replied in the chat" (proto.DismissedInChat). Other cards, and Agents' questions, are
-// not touched.
-func (s *Service) withdrawAskUser(session string) {
+// withdrawWaitingCards dismisses blocking ask_user and todo_delete cards so the conversation can handle new input.
+// A question that let go of its turn is still available to answer.
+func (s *Service) withdrawWaitingCards(session string) {
 	if session == "" {
 		return
 	}
 	s.questions.mu.Lock()
 	var mine []*question
 	for _, q := range s.questions.m {
-		// One asked without waiting holds no turn: its card stays up and can still be answered (ask_later.go).
-		if q.ix.SessionID == session && q.ix.ToolName == "ask_user" && !q.userSpoke && !q.withdrawn && !q.later {
+		tool := q.ix.ToolName
+		if q.ix.SessionID == session && (tool == "ask_user" || tool == "todo_delete") && !q.userSpoke && !q.withdrawn && !q.later {
 			q.userSpoke = true
 			mine = append(mine, q)
 		}

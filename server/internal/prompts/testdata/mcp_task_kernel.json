@@ -217,48 +217,60 @@
   },
   "task_delete/en": {
     "Name": "task_delete",
-    "Description": "Propose deleting the requested task. The person confirms before it is deleted.",
+    "Description": "Permanently delete the requested tasks with one confirmation. Pass either id or ids (up to 100 distinct IDs).",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id"
-      ],
       "properties": {
         "id": {
           "type": "string"
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
         }
       }
     }
   },
   "task_delete/ja": {
     "Name": "task_delete",
-    "Description": "依頼されたタスクの削除を提案します。削除前に本人が確認します。",
+    "Description": "指定されたタスクを完全に削除します。id または ids の一方を指定してください（重複を除き最大100件）。削除前の確認は一度です。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id"
-      ],
       "properties": {
         "id": {
           "type": "string"
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
         }
       }
     }
   },
   "task_delete/zh-Hans": {
     "Name": "task_delete",
-    "Description": "提出删除用户指定的任务。删除前须由用户确认。",
+    "Description": "永久删除用户指定的任务。id 和 ids 二选一（去重后最多 100 条）。删除前只需确认一次。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id"
-      ],
       "properties": {
         "id": {
           "type": "string"
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
         }
       }
     }

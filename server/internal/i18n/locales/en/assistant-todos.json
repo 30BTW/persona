@@ -18,6 +18,8 @@
   "remind_overdue": "Was due {when}",
   "remind_late": "Meant for {when}",
   "delete_card": "Delete the to-do “{title}”",
+  "delete_batch_card": "Permanently delete {count} to-dos?\n{preview}",
+  "delete_batch_more": "and {count} more",
   "complete_card": "Mark the task “{title}” done (its agents are closed once they are idle)",
   "reopen_card": "Reopen the task “{title}”",
   "supervision_needs_deployment": "Merged; deployment and live verification still required",

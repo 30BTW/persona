@@ -125,7 +125,7 @@
   "mcp_tools.assistant#task_start_screen": 631,
   "mcp_tools.assistant#todo_complete": 577,
   "mcp_tools.assistant#todo_create": 2769,
-  "mcp_tools.assistant#todo_delete": 576,
+  "mcp_tools.assistant#todo_delete": 523,
   "mcp_tools.assistant#todo_external_run": 1165,
   "mcp_tools.assistant#todo_get": 474,
   "mcp_tools.assistant#todo_list": 1271,

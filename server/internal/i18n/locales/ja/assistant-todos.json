@@ -18,6 +18,8 @@
   "remind_overdue": "期限切れ {when}",
   "remind_late": "{when} の予定でした",
   "delete_card": "ToDo「{title}」を削除",
+  "delete_batch_card": "{count}件のToDoを完全に削除しますか？\n{preview}",
+  "delete_batch_more": "ほか{count}件",
   "complete_card": "タスク「{title}」を完了にする（エージェントは止まったあと閉じられます）",
   "reopen_card": "タスク「{title}」を再開",
   "supervision_needs_deployment": "マージ済み。デプロイと実環境での検証がまだ必要です",

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -797,22 +798,18 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 }
 
 func (s *Service) toolTodoDelete(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
-	t, err := s.toolTodoArg(args)
+	batch, err := taskapp.ResolveDeleteBatch(args, func(id string) (string, bool) {
+		todo, ok := s.todoNow(id)
+		return todo.Title, ok
+	})
 	if err != nil {
 		return "", err
 	}
-	said, err := s.confirmTodoCard(ctx, machine, self, "todo_delete",
-		i18n.T(s.lang(ctx), "assistant-todos.delete_card", i18n.Args{"title": clip(t.Title, 80)}), args, t.ID)
+	said, err := s.confirmTodoCard(ctx, machine, self, "todo_delete", batch.Confirmation(s.lang(ctx)), args, "")
 	if err != nil || said != "" {
 		return said, err
 	}
-	if err := s.deleteTodo(ctx, t.ID); err != nil {
-		if errors.Is(err, db.ErrTodoNotFound) {
-			return "It was already gone.", nil
-		}
-		return "", fmt.Errorf("the to-do could not be deleted, nothing changed: %w", err)
-	}
-	return fmt.Sprintf("Deleted %s %q.", t.ID, t.Title), nil
+	return batch.Delete(ctx, s.deleteTodo)
 }
 
 // confirmTodoCard asks the phone before a todo change worded as summary: "" when the user allows it, else what the

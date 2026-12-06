@@ -1,12 +1,12 @@
-{{if eq .Lang "ja"}}依頼されたタスクの削除を提案します。削除前に本人が確認します。{{else if eq .Lang "en"}}Propose deleting the requested task. The person confirms before it is deleted.{{else}}提出删除用户指定的任务。删除前须由用户确认。{{end}}
+{{if eq .Lang "ja"}}指定されたタスクを完全に削除します。id または ids の一方を指定してください（重複を除き最大100件）。削除前の確認は一度です。{{else if eq .Lang "en"}}Permanently delete the requested tasks with one confirmation. Pass either id or ids (up to 100 distinct IDs).{{else}}永久删除用户指定的任务。id 和 ids 二选一（去重后最多 100 条）。删除前只需确认一次。{{end}}
 
 ```json
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["id"],
   "properties": {
-    "id": {"type": "string"}
+    "id": {"type": "string"},
+    "ids": {"type": "array", "items": {"type": "string"}, "minItems": 1}
   }
 }
 ```

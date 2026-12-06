@@ -1182,12 +1182,12 @@ func (s *Service) clearMainLocked(ctx context.Context, expect string) (old, mach
 }
 
 // closeMain ends the main conversation's process once clearMain has put it away: its turn stops as with the Stop
-// button, and a question it waits on is taken back. Only Persona's own headless process is closed: one the user resumed
-// in a terminal (a pane) is theirs, and the node's session.close would close that terminal. Unlike the Stop button it
+// button, and a waiting question or delete confirmation is taken back. Only Persona's own headless process is closed:
+// a terminal session is the user's, and the node's session.close would close that terminal. Unlike the Stop button it
 // does not stop a Feishu request the conversation reports on (UserStopped): that would interrupt the Agents working on
 // the tasks it handed out, which a clear leaves running. A failure is only logged: an offline machine runs no turn.
 func (s *Service) closeMain(ctx context.Context, machine string, c proto.Session) {
-	s.withdrawAskUser(c.SessionID)
+	s.withdrawWaitingCards(c.SessionID)
 	if c.PaneID != "" {
 		return
 	}
