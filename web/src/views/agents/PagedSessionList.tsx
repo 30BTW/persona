@@ -82,6 +82,9 @@ export interface PagedSessionListProps<T> {
    *  out of Unread an agent seen on this page that those rows, and so the counts read with them, still have Unread
    *  (lib/seen-outbox.ts heldCounts). The chips' numbers and By state's sections follow it. */
   holdCounts?: (counts: ListCounts, rows: readonly T[]) => ListCounts;
+  /** Hears every page of rows the list and its open sections read: the runtime lists tell the page which space is a
+   *  computer's home space from them (lib/space-name.ts noteHomeRows), so By space names its group My terminals. */
+  noteRows?: (rows: readonly T[]) => void;
 }
 
 export interface PagedGrouping<T> {
@@ -133,7 +136,7 @@ export function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, parentOf, excludeIdentities, grouping, holdCounts }: PagedSessionListProps<T>) {
+export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, parentOf, excludeIdentities, grouping, holdCounts, noteRows }: PagedSessionListProps<T>) {
   const [query, setQuery] = useState("");
   const [typed, setTyped] = useState("");
   // the sidebar's groupings take ⌘K's words (#6589); every other list its own field's, once typing pauses
@@ -196,6 +199,8 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   useLayoutEffect(() => { if (presentation || sidebarList) list.setPresentation(presentation); }, [list, presentation, sidebarList]);
   const page = useSyncExternalStore(list.subscribe, list.getSnapshot, list.getSnapshot);
   const rootPage = useSyncExternalStore(root.subscribe, root.getSnapshot, root.getSnapshot);
+  useEffect(() => { if (rootPage.rows.length) noteRows?.(rootPage.rows); }, [rootPage.rows, noteRows]);
+  useEffect(() => { if (page.rows.length) noteRows?.(page.rows); }, [page.rows, noteRows]);
   const scopeQuery = useMemo(() => {
     const scope = { ...filters };
     for (const key of CHIP_KEYS) delete scope[key];
@@ -528,8 +533,8 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   };
   const chooseGroup = (key: string) => setPicked(key ? groups.find((g) => g.key === key) ?? null : null);
   // an open section reads the collection as the list above it does
-  const source: GroupedSource<T> = useMemo(() => ({ path, identity, compare, removeIdentity, event, summary: summaryMode, roots: rootsMode, crossMachineHierarchy: crossMachineMode, parentOf, rowOrder, excludeIdentities, hold: Boolean(grouping?.hold) && Boolean(grouping?.byUpdate) }),
-    [path, identity, compare, removeIdentity, event, summaryMode, rootsMode, crossMachineMode, parentOf, rowOrder, excludeIdentities, grouping?.hold, grouping?.byUpdate]);
+  const source: GroupedSource<T> = useMemo(() => ({ path, identity, compare, removeIdentity, event, summary: summaryMode, roots: rootsMode, crossMachineHierarchy: crossMachineMode, parentOf, rowOrder, excludeIdentities, hold: Boolean(grouping?.hold) && Boolean(grouping?.byUpdate), noteRows }),
+    [path, identity, compare, removeIdentity, event, summaryMode, rootsMode, crossMachineMode, parentOf, rowOrder, excludeIdentities, grouping?.hold, grouping?.byUpdate, noteRows]);
   const openRow = sections && isOpen && placeOf ? rootPage.rows.find(isOpen) : undefined;
   const autoMore = useRef(0);
   useEffect(() => {

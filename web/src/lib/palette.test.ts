@@ -257,6 +257,29 @@ describe("terminal panes in ⌘K", () => {
   it("finds nothing on a machine whose panes could not be read", () => {
     expect(terminalHits([], "anything")).toEqual([]);
   });
+  it("opens a shell of My terminals on the Terminal page, and names its space as the page does", () => {
+    const home: PanesResponse = {
+      hosts: [{
+        ...listing.hosts[0]!,
+        abilities: { home_space: true },
+        workspaces: [{ id: "w9", label: "Persona ~/", number: 3, role: "home", cwd: "/home/me" }],
+        tabs: [{ id: "w9:t1", workspace_id: "w9", label: "shell", number: 1 }, { id: "w9:t2", workspace_id: "w9", label: "notes", number: 2 }],
+        panes: [
+          { pane: "w9:p1", terminal: "pane:w9:p1", tab_id: "w9:t1", workspace_id: "w9", title: "htop", cwd: "/home/me" },
+          { pane: "w9:p2", terminal: "pane:w9:p2", tab_id: "w9:t2", workspace_id: "w9", title: "vim", cwd: "/home/me/notes" },
+        ],
+      }],
+    };
+    const spaces = buildTerminalTree(home, []);
+    const [hit] = terminalHits([{ mid: "m1", machine: "Studio", spaces, sessionIds: new Set() }], "htop");
+    expect(hit).toMatchObject({ to: { name: "shell", mid: "m1", id: "pane:w9:p1" }, trail: "Studio › 我的终端 › shell" });
+    expect(hit!.trail).not.toContain("Persona ~/");
+    // the home folder itself goes unsaid (every shell there starts in it); another directory is named
+    const [first, second] = spaces.find((s) => s.home)!.tabs.map((t) => t.panes[0]!);
+    expect(first!.detail).toBe("");
+    expect(second!.detail).toContain("notes");
+    expect(terminalHits([machine()], "cargo")[0]!.to.name).toBe("terminal");
+  });
 });
 
 describe("⌘K's 收件箱 and 前往 (the Mac's quick open)", () => {

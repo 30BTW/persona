@@ -350,6 +350,18 @@ the first pages (`sessionSummaries`) is not a computer's count either while the 
 `MOCK_SESSIONS_LIST=1` and without it, with the default roster (several assistants) and `MOCK_MANAGERS=1`, and with
 `GET /api/v1/sessions` answering 500 in the browser.
 
+## A name the web gives a session row does not reach the paged list's groups (#24421)
+
+The web names a computer's home space My terminals from `space_role: "home"` on a session row (`lib/space-name.ts`),
+and every list built from rows followed it. The paged Agents list's By space is not built from rows: its groups are the
+hub's catalog, which the hub names from the first row's `space_name` and which carries no role, so on every current hub
+that group read the node's label (`Persona ~/`) while the tests, all on the complete list, passed. Wherever the web
+derives a name or a rule from a row's fields, check the paged path's groups too (`catalogGroups`, `countGroups`,
+`heldGroupForSession`) and test it with a hello that has `sessions_list`, `sessions_agents_only` and
+`sessions_catalog` (in the browser: the mock with `MOCK_SESSIONS_LIST=1 MOCK_SESSIONS_CATALOG=1 MOCK_MANAGERS=1` and
+its pins cleared, or the sidebar stays on the complete list). Where the catalog lacks the fact, learn it from the rows
+and listings the page reads (`noteHomeRows`, `noteHomeListing`) and say which group can still show the hub's name.
+
 ## A date field's change fires per typed segment; a list hidden under a narrow detail drops the focus (web audit, 2026-11-14)
 
 - `<input type="date">`, `time` and `datetime-local` fire `input` (React's `onChange`) whenever the typed segments make

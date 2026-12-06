@@ -19263,7 +19263,7 @@ def session_catalog(rows, revision, state_of):
     """catalog=1 (sessions_catalog): the filtered rows' projects and spaces, as the hub's sessionCatalogOf builds them.
     A directory whose computer names a network remote (CATALOG_ORIGINS) is that repository's project wherever it is
     checked out; any other goes by its folder's name. needs_you (left out when 0) is by the state the list filters by."""
-    places, groups, names, folders = {}, {}, {}, {}
+    places, groups, names, folders, roles = {}, {}, {}, {}, {}
     waiting = lambda n: {"needs_you": n} if n else {}
     for s in rows:
         needs = 1 if state_of(s) == "needs_you" else 0
@@ -19275,6 +19275,8 @@ def session_catalog(rows, revision, state_of):
         at[0] += 1; at[1] += needs
         if group and s.get("space_name"):
             names.setdefault((s["machine_id"], group), s["space_name"])
+        if group and s.get("space_role") == "home":  # the home space (My terminals): role "home", as the hub marks it
+            roles[(s["machine_id"], group)] = "home"
         # a space's folder: the one most of its rows are in (workspace_cwd, else cwd), the first among equals
         folder = s.get("workspace_cwd") or s.get("cwd") or ""
         if group and folder:
@@ -19301,7 +19303,8 @@ def session_catalog(rows, revision, state_of):
     def space_path(key):
         tally = folders.get(key)
         return {"path": max(tally, key=tally.get)} if tally else {}  # max keeps the first of equals
-    spaces = [{"machine_id": mid, "id": group, "name": names.get((mid, group), group), **space_path((mid, group)), "total": n, **waiting(needs)}
+    spaces = [{"machine_id": mid, "id": group, "name": names.get((mid, group), group), **space_path((mid, group)),
+               **({"role": roles[(mid, group)]} if (mid, group) in roles else {}), "total": n, **waiting(needs)}
               for (mid, group), (n, needs) in groups.items()]
     return {"revision": revision, "total": len(rows),
             "projects": sorted(projects.values(), key=lambda p: (not p["id"], -p["total"], p["name"].lower(), p["id"])),

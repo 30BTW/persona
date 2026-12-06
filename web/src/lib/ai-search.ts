@@ -7,6 +7,7 @@ import { machineWithHub } from "./mesh";
 import { plainMarkdown } from "./plain-markdown";
 import { byTime } from "./times";
 import type { Machine, Session } from "./types";
+import { spaceLabel } from "./space-name";
 
 export const AI_SEARCH_MODEL_STORAGE_KEY = "persona.aiSearchModel.v1";
 export const AI_SEARCH_AUTO_MODEL_ID = "__auto__";
@@ -219,7 +220,7 @@ export function collectAiSearchCandidates(
     if (seen.has(id)) continue;
     seen.add(id);
     const machineName = machineWithHub(s.machine_id, machines as Machine[]);
-    const space = [machineName, s.space_name, s.slot_name].filter(Boolean).join(" / ");
+    const space = [machineName, spaceLabel(s), s.slot_name].filter(Boolean).join(" / ");
     allAgents.push({
       id,
       machine_id: s.machine_id,

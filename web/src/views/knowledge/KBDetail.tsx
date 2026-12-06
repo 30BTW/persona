@@ -61,6 +61,7 @@ import { Empty } from "../session/files/parts";
 import { Badges, Card, importedMeetingOf, importedNotesLabel, KBIcon, Marked, MoreRow, onPlainClick, SectionTitle, Tile, TonePill } from "./KBParts";
 import { ChatInbox, InboxMessageLink } from "./KBInbox";
 import { t } from "../../i18n";
+import { spaceLabel } from "../../lib/space-name";
 
 /** Timeline lines shown before "Show all". */
 const LOG_SHOWN = 6;
@@ -614,7 +615,7 @@ function Agents({ agents }: { agents: Session[] }) {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium text-ink">{sessionTitle(s)}</span>
                 <span className="block truncate text-[11.5px] text-ink-3">
-                  {[machineWithHub(s.machine_id, machines), s.space_name, tabLabel(s)].filter(Boolean).join(" › ")}
+                  {[machineWithHub(s.machine_id, machines), spaceLabel(s), tabLabel(s)].filter(Boolean).join(" › ")}
                   {preview ? ` · ${preview}` : ""}
                 </span>
               </span>

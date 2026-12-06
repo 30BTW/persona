@@ -119,4 +119,10 @@ describe("RenameSpaceDialog", () => {
     await enter();
     expect(posts("/machines/m/spaces/prj_0000000000000001/rename")).toHaveLength(1);
   });
+  it("never opens for the computer's home space (My terminals): its node keeps it by its label", async () => {
+    const home = { ...session, space_name: "Persona ~/", space_role: "home" } as Session;
+    await act(async () => root.render(<RenameSpaceDialog session={home} open onClose={closed} />));
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(requests).toHaveLength(0);
+  });
 });

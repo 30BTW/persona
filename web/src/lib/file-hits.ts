@@ -43,7 +43,7 @@ export interface FileContext {
 
 /**
  * The directory to search: the conversation's (a session, or the pane a tab opens on), or the working directory of
- * the terminal pane the /terminal page has open. null elsewhere: there is nothing to search in.
+ * the terminal pane the /terminal or /shell page has open. null elsewhere: there is nothing to search in.
  */
 export function fileContext(
   route: Route,
@@ -55,7 +55,7 @@ export function fileContext(
     const cwd = sessionCwd(pane.mid, pane.sid)?.trim();
     return cwd ? { mid: pane.mid, cwd } : null;
   }
-  if (route.name === "terminal" && route.mid && route.id) {
+  if ((route.name === "terminal" || route.name === "shell") && route.mid && route.id) {
     const spaces = spacesOf(route.mid);
     const cwd = spaces ? paneCwd(spaces, route.id).trim() : "";
     return cwd ? { mid: route.mid, cwd } : null;

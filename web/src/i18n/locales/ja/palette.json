@@ -40,6 +40,7 @@
   "archived": "アーカイブ済み",
   "previous_chat": "前の会話に戻る",
   "place_terminals": "タブ一覧を開く",
+  "open_terminal_on": "{computer} でターミナルを開く",
   "place_inbox_history": "受信トレイ › 履歴",
   "filter_agents_list": "Agents の一覧を「{query}」で絞り込む",
   "agent_conditions": "Agent の条件",

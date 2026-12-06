@@ -28,6 +28,7 @@ import { SHEET_QUERY } from "../../../ui/overlay";
 import { StatusMark } from "../../../ui/StatusMark";
 import { settingsHref } from "../../../lib/settings-href";
 import { todoWithDetail, useTodoDetail } from "../todo-reads";
+import { spaceLabel } from "../../../lib/space-name";
 
 type PersonaTarget =
   | { key: "main"; kind: "main"; label: string; session?: Session; machineId?: string }
@@ -624,7 +625,7 @@ export function HandoverDialog({
                           <StatusMark state={st} size="sm" />
                           <span className="truncate font-medium">{s.title || s.cwd || t("todos.unnamed")}</span>
                           <span className={cx("text-[11px]", isSel ? "text-surface" : "text-ink-3")}>
-                            {s.space_name || s.machine_id}
+                            {spaceLabel(s) || s.machine_id}
                           </span>
                         </span>
                         {st === "offline" && (

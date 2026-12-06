@@ -15,6 +15,7 @@ import {
   type EvidenceSnippet,
 } from "./agent-chatlist-filter";
 import type { Session } from "./types";
+import { spaceLabel } from "./space-name";
 
 const words = (query: string) => query.trim().split(/\s+/).filter(Boolean);
 
@@ -90,7 +91,7 @@ export function agentSearchHit(s: Session, query: string, ctx: EvalContext, pref
   const title = sessionTitle(s, preferTab).toLowerCase();
   if (title.startsWith(text)) return { score: 100 };
   if (title.includes(text)) return { score: 80 };
-  const place = [title, s.title, sessionProjectName(s), machineWithHub(s.machine_id, ctx.machines), s.machine_id, s.space_name, s.slot_name, baseName(s.cwd)]
+  const place = [title, s.title, sessionProjectName(s), machineWithHub(s.machine_id, ctx.machines), s.machine_id, spaceLabel(s), s.slot_name, baseName(s.cwd)]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();

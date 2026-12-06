@@ -189,6 +189,8 @@ export interface MachinePanes {
   spaces: readonly TermSpace[];
   /** Session ids of the machine: an agent pane that is one of them is found as a conversation, not twice. */
   sessionIds: ReadonlySet<string>;
+  /** A host there keeps the computer's home space (`abilities.home_space`): ⌘K offers the Terminal page on it. Unset: not said. */
+  homeSpace?: boolean;
 }
 
 export interface TerminalHit {
@@ -240,7 +242,8 @@ export function terminalHits(machines: readonly MachinePanes[], query: string): 
             agent: p.agent,
             surface: p.surface,
             state: p.state,
-            to: { name: "terminal", mid: m.mid, id: p.id },
+            // a shell of My terminals opens on the Terminal page (/shell)
+            to: sp.home ? { name: "shell", mid: m.mid, id: p.id } : { name: "terminal", mid: m.mid, id: p.id },
             score: s,
           });
         }

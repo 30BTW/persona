@@ -1279,6 +1279,9 @@ select:not([multiple], [size], .appearance-none) {
 
 /* The phone's tab bar (views/PhoneTabBar.tsx) gives its room to the composer while the keyboard is up (lib/viewport.ts). */
 :root[data-kb] [data-phone-tabs] { display: none; }
+/* The Terminal page's bar on a touch screen (views/terminal/ShellPage.tsx: computer, tabs, "+") does the same. On a
+   phone on its side (lib/viewport.ts SHORT) the page draws no bar: the three are in its header. */
+:root[data-kb] [data-shell-bar] { display: none; }
 
 /* The recording indicator respects the system motion preference. */
 

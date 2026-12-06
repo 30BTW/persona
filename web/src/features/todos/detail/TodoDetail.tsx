@@ -82,6 +82,7 @@ import { TodoAddPRBlockerForm, TodoDetailFocusBanner } from "./TodoDetailFocusBa
 import { TodoDetailHierarchy, useTodoDetailHierarchy } from "./TodoDetailHierarchy";
 import { TodoImages } from "./TodoImages";
 import { TodoPlanEditor } from "./TodoPlanEditor";
+import { spaceLabel } from "../../../lib/space-name";
 
 // A task's brief (#3822) comes with the first to-do that has one, not with the page.
 
@@ -1315,7 +1316,7 @@ export function TodoDetail({
 
                 // computer · space › tab (the computer's name is its display name in machines)
                 const mName = machines.find((m) => m.id === agent.machine_id)?.name || agent.machine_id;
-                const spaceTab = session ? [session.space_name, tabLabel(session)].filter(Boolean).join(" › ") : "";
+                const spaceTab = session ? [spaceLabel(session), tabLabel(session)].filter(Boolean).join(" › ") : "";
                 const displaySub = spaceTab
                   ? `${mName} · ${spaceTab}`
                   : `${mName} · ${shortPath(session?.cwd || agent.cwd)}`;

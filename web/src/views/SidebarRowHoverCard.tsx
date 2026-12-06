@@ -21,6 +21,7 @@ import { NAV_RAIL_METRICS } from "../ui/nav-rail-metrics";
 import { Icon, type IconName } from "../ui/icons";
 import { StatusMark } from "../ui/StatusMark";
 import type { RowHover, RowHoverDetail } from "./SidebarRowHover";
+import { spaceLabel } from "../lib/space-name";
 
 // The card is read at a glance (the owner, 2026-12-02: the label column read as a lump of text): the state, the tool
 // and the model as chips under the preview, then one line each with its mark, the labels kept for screen readers.
@@ -95,7 +96,7 @@ function SessionDetails({ detail, row }: { detail: Extract<RowHoverDetail, { ses
   // The origin mark already knows whether the extension's icon and name are ready.
   const origin = row.querySelector("[data-origin-mark]")?.getAttribute("aria-label");
   const sourceDetail = s.source_kind && !sessionCan(s, "send") ? sourceSubtitle(s) : origin || (source && sourceName(source));
-  const workspace = s.workspace_cwd || s.cwd || s.worktree || s.space_name;
+  const workspace = s.workspace_cwd || s.cwd || s.worktree || spaceLabel(s);
   const chips = <>
     <span className="flex items-center gap-1.5 rounded-full bg-hover px-2 py-0.5 text-ink-2">
       <span className="sr-only">{t("sidebar-row-hover.status")}</span>

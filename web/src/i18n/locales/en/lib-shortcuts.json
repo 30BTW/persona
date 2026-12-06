@@ -9,6 +9,7 @@
   "scope_session": "Session page",
   "scope_sidebar": "Sidebar",
   "cmd_persona": "Open Persona",
+  "cmd_open_terminal": "Open Terminal",
   "cmd_jump": "Go to a session or tab",
   "cmd_commands": "Command palette",
   "cmd_help": "Keyboard shortcuts",

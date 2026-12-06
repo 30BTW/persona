@@ -26,6 +26,8 @@
   "main_chat_return_restore": "Restore last reading position",
   "sidebar_terminals": "Show shells in sidebar",
   "sidebar_terminals_hint": "When agents are grouped by machine, each computer lists its shells below its agents. Select a shell to open its terminal view. Off by default and applies to this browser only.",
+  "sidebar_shell": "Show Terminal in the sidebar",
+  "sidebar_shell_hint": "Adds Terminal next to History: a shell on your computer that opens where you left off. Applies to this browser only.",
   "avatar": "Persona appearance",
   "avatar_footer": "Persona's name, avatar, the site's logo and tab icon, and the moving state in conversations; synced across your devices when the hub supports it. With the theme color set to follow the avatar, the site's colors follow it too. Extensions can add avatars.",
   "assistant_footer": "Each chat runs in the background on {machine}. Pick models in Model settings; manage connections and credentials in Model providers.",

@@ -40,6 +40,7 @@
   "archived": "已归档",
   "previous_chat": "返回上一个对话",
   "place_terminals": "浏览标签页",
+  "open_terminal_on": "在 {computer} 上打开终端",
   "place_inbox_history": "收件箱 › 记录",
   "filter_agents_list": "在 Agents 列表中筛选「{query}」",
   "agent_conditions": "Agent 条件",

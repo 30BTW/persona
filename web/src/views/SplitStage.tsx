@@ -65,6 +65,7 @@ import { Button, cx, IconButton } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { StatusMark } from "../ui/StatusMark";
 import { ChatView } from "./chat/ChatView";
+import { spaceLabel } from "../lib/space-name";
 
 const PRESETS: readonly { id: SplitPresetId; key: string }[] = [
   { id: "auto", key: "split-stage.preset_auto" },
@@ -181,7 +182,7 @@ function SessionPickerPopover({ sessions, machines, current, preferTab, onPick, 
           const hay = [
             sessionTitle(s, preferTab),
             s.title,
-            s.space_name,
+            spaceLabel(s),
             s.slot_name,
             s.cwd,
             machineWithHub(s.machine_id, machines as Machine[]),

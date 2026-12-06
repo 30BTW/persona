@@ -5,6 +5,7 @@ import { contextBody } from "./context-body";
 import { findTodoForSpace, isCancelled, type SessionLookup, type Todo, type TodoAgent, type TodoSpace } from "./todos";
 import { reviewState } from "./supervision";
 import type { Session } from "./types";
+import { spaceLabel } from "./space-name";
 
 /** Whether Got it can file a finished turn. An open concern moves to Other open after Seen and bypasses only the
  *  ordinary live-delivery restriction; review and supervision still block filing. Seen is never acceptance (#5732). */
@@ -107,7 +108,7 @@ export function formatAgentSource(
     }
     if (!spaceName && lookup) {
       const s = lookup(agent.machine_id, agent.session_id);
-      if (s?.space_name) spaceName = s.space_name;
+      if (s?.space_name) spaceName = spaceLabel(s) ?? s.space_name;
     }
     return spaceName ? t("lib-todos.with_project_named", { name: spaceName }) : t("lib-todos.with_project");
   }

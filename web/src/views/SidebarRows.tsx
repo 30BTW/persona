@@ -68,6 +68,7 @@ import { needsYouAutoOpen } from "../lib/needs-you-auto-open";
 import type { UIColor } from "../lib/extension-ui-v6";
 import { deliverySummary } from "../lib/undelivered";
 import { ListLoading } from "../ui/ListError";
+import { spaceLabel } from "../lib/space-name";
 
 function UnseenResultMark({ small = false }: { small?: boolean }) {
   const label = t("sidebar.unseen_result");
@@ -795,7 +796,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
           )}
           {/* Two lines and State cards: one line of what it last said; Avatar: two, then where it runs */}
           {preview && <span className={cx("text-submeta leading-4 text-ink-3", style === "avatar" ? "line-clamp-2" : "truncate")}>{preview}</span>}
-          {style === "avatar" && (s.space_name || s.cwd) && <span className="truncate text-submeta leading-4 text-ink-3">{s.space_name || baseName(s.cwd)}</span>}
+          {style === "avatar" && (s.space_name || s.cwd) && <span className="truncate text-submeta leading-4 text-ink-3">{spaceLabel(s) || baseName(s.cwd)}</span>}
           {/* one line per Agent: what it said, a question's lead, side sessions and sub-agents are in its hover card; what
               went wrong (a stall, an undelivered message) and the details asked for in Settings still show */}
           {/* a one-line row keeps only a line its list asks for (Highlights' reason) */}

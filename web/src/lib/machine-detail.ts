@@ -5,6 +5,7 @@ import { normalizeTraeCliName } from "./agent-kind";
 import type { HostWorkspace } from "./workspace-catalog";
 import { activityOf, tabLabel } from "./format";
 import type { AgentState, Machine, Session } from "./types";
+import { spaceLabel } from "./space-name";
 import type { MachineComputer } from "./computer";
 import { stateCount } from "./state-labels";
 
@@ -326,7 +327,7 @@ export function agentsBySpace(sessions: Session[], workspaceOf?: (s: Session) =>
     const workspace = workspaceOf?.(s);
     const key = workspace ? JSON.stringify(["workspace", workspace.id]) : s.space_id || "";
     if (!map.has(key)) {
-      const name = workspace?.title || s.space_name || s.space_id || workspace?.cwd || t("lib-machine-detail.no_space");
+      const name = workspace?.title || spaceLabel(s) || s.space_id || workspace?.cwd || t("lib-machine-detail.no_space");
       map.set(key, { key, name, workspace, sessions: [], counts: { needs: 0, working: 0, unread: 0 },
         index: workspace?.index ?? (s.space_id ? s.space_index ?? 0 : Number.MAX_SAFE_INTEGER) });
     }

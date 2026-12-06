@@ -25,6 +25,7 @@ import { SearchField } from "../../ui/SearchField";
 import { StatusMark } from "../../ui/StatusMark";
 import { PagedSessionList, scrollParent } from "./PagedSessionList";
 import { ListLoading } from "../../ui/ListError";
+import { noteHomeRows, spaceLabel } from "../../lib/space-name";
 
 export interface WorkSessionBrowserProps {
   activeSession?: { machineId: string; sessionId: string };
@@ -174,7 +175,7 @@ export function WorkSessionRow({ session, name, active, onSelect, now, depth }: 
     event.preventDefault();
     onSelect(session);
   };
-  const project = session.project_name || session.space_name || baseName(session.repo_root || session.cwd) || copy("unknown_project");
+  const project = session.project_name || spaceLabel(session) || baseName(session.repo_root || session.cwd) || copy("unknown_project");
   const harness = session.harness_name || agentLabel(session);
   const byName = session.project_id?.startsWith("name:");
   const preview = session.activity || session.last_text;
@@ -233,7 +234,7 @@ function LegacyBrowser({ activeSession, machines, onSelect }: WorkSessionBrowser
   return <div className="@container/work-sessions">
     <p className="px-2 pt-2 text-xs text-ink-3">{copy("legacy")}</p>
     <PagedSessionList root={runtimeSessions} path="/sessions" identity={runtimeIdentity} compare={runtimeOrder} removeIdentity={runtimeRemoval} parentOf={sideFold ? undefined : runtimeParentIdentity}
-      event="sessions_list" catalog={catalog} justFinished={justFinished} placeOf={runtimePlace} machineOrder={machineOrder} label={(dimension, id) => dimension === "machine" ? machineWithHub(id, machines) : id}
+      event="sessions_list" catalog={catalog} justFinished={justFinished} placeOf={runtimePlace} machineOrder={machineOrder} noteRows={noteHomeRows} label={(dimension, id) => dimension === "machine" ? machineWithHub(id, machines) : id}
       renderRow={(session) => <WorkSessionRow session={session} name={machineWithHub(session.machine_id, machines)}
         active={activeSession?.machineId === session.machine_id && activeSession.sessionId === session.session_id}
         onSelect={onSelect} now={now} depth={0} />} />

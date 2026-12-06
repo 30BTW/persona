@@ -175,3 +175,15 @@ describe("the core's addresses (core/module-host.ts CORE_PATHS)", () => {
     expect([...CORE_PATHS].filter((x) => !segments.has(x) && !beside.has(x))).toEqual([]);
   });
 });
+
+describe("the Terminal page's address (/shell)", () => {
+  it("names a computer and one of its shells, or neither, and spells it back the same way", () => {
+    expect(parse("/shell")).toEqual({ name: "shell" });
+    expect(parse("/shell/mac")).toEqual({ name: "shell", mid: "mac" });
+    expect(parse("/shell/mac/pane%3Aw9%3Ap1")).toEqual({ name: "shell", mid: "mac", id: "pane:w9:p1" });
+    for (const path of ["/shell", "/shell/mac", "/shell/mac/pane%3Aw9%3Ap1"]) expect(routePath(parse(path))).toBe(path);
+    expect(routePath({ name: "shell", mid: "my mac", id: "pane:w9:p1" })).toBe("/shell/my%20mac/pane%3Aw9%3Ap1");
+    // a shell without its computer names nothing: the page itself
+    expect(routePath({ name: "shell", id: "pane:w9:p1" })).toBe("/shell");
+  });
+});

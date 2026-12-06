@@ -10,6 +10,7 @@ import type { Session } from "../../lib/types";
 import type { WorktreeStatus } from "../../lib/worktree-cleanup";
 import { Button, cx, Dialog, toast } from "../../ui/atoms";
 import { cleanupReady, KEEP, runCleanup, useAgentWorktree, WorktreeCleanup, type Cleanup } from "./SessionWorktreeCleanup";
+import { spaceLabel } from "../../lib/space-name";
 
 export interface CloseAgentArchiveResult {
   ok: boolean;
@@ -211,7 +212,7 @@ function CloseAgentDialogView({
   const row = live ?? session;
   const detail = shown.offer === "archive"
     ? archiveCloseText(row, machineName)
-    : t(row.source_kind === "runtime" ? "close-agent.close_runtime_detail" : "close-agent.close_agent_detail", { machine: machineName, title: sessionTitle(row), where: [row.space_name, tabLabel(row)].filter(Boolean).join(" › ") || sessionTitle(row) });
+    : t(row.source_kind === "runtime" ? "close-agent.close_runtime_detail" : "close-agent.close_agent_detail", { machine: machineName, title: sessionTitle(row), where: [spaceLabel(row), tabLabel(row)].filter(Boolean).join(" › ") || sessionTitle(row) });
   return (
     <Dialog
       open={open}

@@ -1460,6 +1460,17 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
   waiting count the switch carries, labels use `--text-submeta` on one line, glyphs are the sidebar's (`home`, `agent`,
   `at`, `gear`), and the bar gives its room to the composer while the keyboard is up. Who it serves: people who use
   Persona mainly as a console for their Agents and reach these four places with one thumb.
+- **A page's own bottom bar above a terminal (web, #24421)**: on a touch screen or a phone, the Terminal page (`/shell`,
+  `web/src/views/terminal/ShellPage.tsx`) puts what it switches between at the bottom instead of the header: the computer
+  switcher, the **My terminals** strip of tabs and **+**, in one row on `bg-page` with a hairline above, directly above
+  the terminal's key bar (`PaneTerminal`'s `aboveKeyBar`), every target 44 px, so the thumb that types also switches.
+  The header keeps only the page's name, the computer and the terminal's own controls. The bar hides while the on-screen
+  keyboard is up (`:root[data-kb] [data-shell-bar]`, the app shell's keyboard frame, as the phone tab bar does). On a
+  phone on its side (visible height under 500 px, `lib/viewport.ts` `SHORT`) the page draws no bar: the three move into
+  the header, which is there anyway, at the header's size with a 44 px reach (`touch-hit`), so the terminal keeps every
+  row and switching is never out of reach. The strip scrolls sideways inside the bar or header, never the page. A menu from the bar opens upward. Toasts rise above it (`data-toast-clear`,
+  `web/src/ui/toast-lift.tsx`). With a fine pointer and a wide window the same three sit in the header. Who it serves:
+  people who reach a shell on their computer from a phone and switch between a few of their own.
 - Sidebar places and tasks (#6599, one-button amendment #7799, `docs/design/sidebar-navigation.md`): a place chosen in the drawer (a conversation, Inbox, To-dos, Scheduled Tasks, Knowledge, Machines, Recordings, extension pages, Profile) switches the page under the open drawer without animation, then the drawer closes; each place keeps its stack while the user is elsewhere, and choosing the place in front returns it to its root. On iPhone a place's root shows ☰ (`ShellPlaceRoot`) in place of Back; its sub-pages show Back and no ☰. Return to the conversation by choosing one in the drawer, or with the root's system edge-swipe (Back is hidden but the existing pop-gesture delegate remains enabled). A sub-page's edge-swipe goes back to its root. The drawer's sideways pan still yields every pushed page to that system gesture, so the two never compete. A place has at most one top-trailing action on iPhone: Inbox's Select, Knowledge's filter and map, an Inbox item's Done, a Lark chat's Pins and summary, and Browser Sign-ins' Select join their existing ⋯ menus. The multi-hub Inbox's picker joins that menu, and only on iPhone does selection's Select All join the bottom action bar; outside the iPhone shell it remains at the original top leading, verified by `IPadInboxSelectionTests`. These consolidations do not change iPad or Mac layouts. A task (Settings, Archived, Auto conversations, Search) opens over the open drawer and returns to it; a conversation picked in one opens after its sheet has gone. The drawer's closing never runs with a push, a slide or a sheet.
 - **To-dos places** (#10465; iOS, hubs with `todo_view`, from #10465's switch-on;
   `docs/design/proposals/todos-redesign.md` 3.3; the V1 frames `iphone/list~drawer`, `~menu`, `~today`, `~kyoto`): the

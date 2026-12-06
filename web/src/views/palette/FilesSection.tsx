@@ -44,8 +44,8 @@ function loadFileFind(): Promise<FileFind> {
  */
 export function usePaletteFiles(o: { open: boolean; jump: boolean; text: string; route: Route; pane?: { mid: string; sid: string }; machinePanes: MachinePanes[] }): PaletteFiles {
   const { open, jump, text, route, pane, machinePanes } = o;
-  const mid = route.name === "terminal" ? route.mid : undefined;
-  const id = route.name === "terminal" ? route.id : undefined;
+  const mid = route.name === "terminal" || route.name === "shell" ? route.mid : undefined;
+  const id = route.name === "terminal" || route.name === "shell" ? route.id : undefined;
   const spaces = machinePanes.find((m) => m.mid === mid)?.spaces;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the parts of `route` that matter are mid / id
   const ctx = useMemo(() => fileContext(route, pane, (m, s) => getSession(m, s)?.cwd, () => spaces), [route.name, mid, id, pane?.mid, pane?.sid, spaces]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstAndCurrent, NAV_PAGES, extensionNavKey, sidebarActiveKey, sidebarRoute } from "./persona-nav";
+import { firstAndCurrent, NAV_PAGES, extensionNavKey, routeAfterSwitch, sidebarActiveKey, sidebarRoute } from "./persona-nav";
 import { href, parse, routePath, stripExtensionState } from "./router";
 
 describe("Persona is the front door (#1239)", () => {
@@ -104,5 +104,18 @@ describe("an extension's page (docs/extensions/extensions.md「UI slots」 nav_p
     expect(stripExtensionState("/extension/example-gateway/detail", "?state=abc")).toBe("/extension/example-gateway/detail");
     expect(stripExtensionState("/extension/example-gateway/detail", "?state=abc&keep=1")).toBe("/extension/example-gateway/detail?keep=1");
     expect(stripExtensionState("/extension/example-gateway/detail", "")).toBeNull();
+  });
+});
+
+describe("the Terminal page (/shell)", () => {
+  it("lights the sidebar's Terminal row, and on a shell's address that shell's row", () => {
+    for (const path of ["/shell", "/shell/mac"]) expect(sidebarActiveKey(parse(path))).toBe("shell");
+    // the key of the shell's row in the opt-in listing (views/SidebarTree.tsx ShellPaneRows), as on /terminal
+    expect(sidebarActiveKey(parse("/shell/mac/pane%3Aw9%3Ap1"))).toBe("term:mac/pane:w9:p1");
+    expect(sidebarActiveKey(parse("/terminal/mac/pane%3Aw9%3Ap1"))).toBe("term:mac/pane:w9:p1");
+  });
+  it("goes back to the page itself when the assistant changes, since the computer may not be the new one's", () => {
+    expect(routeAfterSwitch({ name: "shell", mid: "mac", id: "pane:w9:p1" })).toEqual({ name: "shell" });
+    expect(routeAfterSwitch({ name: "shell" })).toBeNull();
   });
 });

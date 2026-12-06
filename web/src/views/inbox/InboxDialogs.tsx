@@ -30,6 +30,7 @@ import { hasConversationOverflow, otherConversationChoices, readHandoffConversat
 import { handOffs, queueHandOff, recallInboxHandOff, rememberInboxHandOff, targetName } from "./handoff-send";
 import { OutboundSenderPicker, useOutboundSenderSelection, useOutboundToneAdapt } from "../chat/outbound-sender";
 import { invalidateInboxSenders, isEligibleInboxSenderItem, isSenderInvalidationCode, useInboxSenders } from "./outbound-senders";
+import { spaceLabel } from "../../lib/space-name";
 
 export function InboxExternalSourceDialog({ item, source, onClose }: {
   item: InboxItem;
@@ -459,7 +460,7 @@ export function HandOffDialog({ item, page, onClose, presets = HANDOFF_PRESETS }
         {agents.map((s) => {
           const to = agentChoice(s, machines);
           return <Target key={storedHandOffTarget(to)} on={selected(to)} badge={isLast(to) && <LastTime />} onPick={() => setTarget(to)}
-            title={sessionTitle(s)} sub={[to.machine, s.space_name].filter(Boolean).join(" › ")}
+            title={sessionTitle(s)} sub={[to.machine, spaceLabel(s)].filter(Boolean).join(" › ")}
             icon={<span className="flex size-6 items-center justify-center"><StatusMark state={stateOf(s)} /></span>} />;
         })}
       </div>

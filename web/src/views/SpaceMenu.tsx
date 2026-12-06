@@ -23,6 +23,7 @@ import { markAllSeenLabel } from "../lib/state-labels";
 import { refreshWorkspaceCatalog, useWorkspaceCatalog, type WorkspaceCatalogSnapshot } from "../lib/workspace-catalog";
 import { renamesRuntimeSpace, spaceWorktreeSources, worktreeActionKey } from "../lib/worktree-actions-context";
 import type { WorkspaceTarget } from "../lib/workspace-target";
+import { homeSession, spaceGroupLabel } from "../lib/space-name";
 
 export type SpaceMenuNoticeTone = "ok" | "error" | "info";
 
@@ -458,8 +459,9 @@ export function SpaceMenu({
 
     const supportSpaces = todosLoaded && todosSupported !== false && spacesSupported !== false;
     const linkedTodo = supportSpaces ? findTodoForSpace(todos, sp.machineId, sp.name) : undefined;
+    // never the computer's home space (My terminals): its node keeps it by its label (lib/space-name.ts)
     const canRenameSpace = Boolean(
-      first?.space_id && (!first.source_kind || (deps?.canRenameRuntimeSpace ?? renamesRuntimeSpace)(first, catalog)),
+      first?.space_id && !homeSession(first) && (!first.source_kind || (deps?.canRenameRuntimeSpace ?? renamesRuntimeSpace)(first, catalog)),
     );
 
     const notify = (message: string, tone: SpaceMenuNoticeTone) => {
@@ -633,7 +635,7 @@ export function SpaceMenu({
       mid: sp.machineId,
       online,
       host: first?.space_kind,
-      label: sp.name,
+      label: spaceGroupLabel(sp),
       workspaceId: first?.source_kind ? undefined : first?.workspace_id ?? first?.space_id,
       paneId: first?.pane_id,
       cwd: first?.cwd,
@@ -645,7 +647,7 @@ export function SpaceMenu({
       node,
       at: at ?? { anchor },
       onClose: () => { if (isMenuCurrent()) onCloseRef.current(); },
-      header: t("agentmenus.space_header", { name: sp.name }),
+      header: t("agentmenus.space_header", { name: spaceGroupLabel(sp) }),
       before: items,
       omit: SPACE_MENU_OMIT,
       menuKey: capturedEpoch,

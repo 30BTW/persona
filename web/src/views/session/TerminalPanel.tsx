@@ -7,7 +7,7 @@
 // Beside that single-pane surface the panel has a second, "Full view" (docs/integrations/terminal.md "Full herdr UI"): herdr's own
 // client with its sidebar, tabs and splits (terminal/FullTerminal.tsx). The header's switch chooses, and the two give
 // way to each other with a short slide and fade. Each surface draws its own controls into the header's slot.
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { resumeAgent, useResume } from "../../lib/agent-resume";
 import { isStoppedAgent, sessionTitle, activityOf } from "../../lib/format";
@@ -65,8 +65,9 @@ function useFeed(feed: TerminalFeed | null): FeedView | null {
   return useSyncExternalStore(feed?.subscribe ?? nothing, () => feed?.snapshot() ?? null);
 }
 
-/** The single-pane surface: the panel as it has always been, less its header (the panel draws that; this draws its controls into `slot`). */
-function PaneTerminal({
+/** The single-pane surface: the panel as it has always been, less its header (the panel draws that; this draws its controls
+ *  into `slot`). The Terminal page (`/shell`, views/terminal/ShellPage.tsx) draws it alone: no Full view, no mode switch. */
+export function PaneTerminal({
   mid,
   sid,
   cwd,
@@ -78,6 +79,7 @@ function PaneTerminal({
   compact,
   fullSupported,
   onSplit,
+  aboveKeyBar,
 }: {
   mid: string;
   sid: string;
@@ -94,6 +96,8 @@ function PaneTerminal({
   compact?: boolean;
   fullSupported?: boolean;
   onSplit?: () => void;
+  /** Drawn under the terminal, over the key bar (the Terminal page's bar of shells on a phone). */
+  aboveKeyBar?: ReactNode;
 }) {
   const session = useStore(() => getSession(mid, sid));
   const canDrive = useStore((s) => s.features.includes("terminal_control"));
@@ -404,7 +408,16 @@ function PaneTerminal({
           </div>
         )}
       </div>
-      {showKeyBar && feed && v && <KeyBar feed={feed} v={v} onEditShortcuts={() => setEditing(true)} />}
+      {aboveKeyBar === undefined ? (
+        showKeyBar && feed && v && <KeyBar feed={feed} v={v} onEditShortcuts={() => setEditing(true)} />
+      ) : (
+        // the page's bar and the key bar, one block the toasts keep clear of on a phone (ui/toast-lift.tsx); a page
+        // with no bar here (a desktop's, a layer behind) leaves the toasts where they are
+        <div data-toast-clear={aboveKeyBar !== null || undefined} className="shrink-0">
+          {aboveKeyBar}
+          {showKeyBar && feed && v && <KeyBar feed={feed} v={v} onEditShortcuts={() => setEditing(true)} />}
+        </div>
+      )}
       {options && feed && v && (
         <TerminalOptions
           anchor={options}

@@ -66,9 +66,11 @@ export function sessionNode(s: Session, online: boolean, extra: Partial<MenuNode
   };
 }
 
-/** A workspace of the "Terminal" page. */
+/** A workspace of the "Terminal" page. A computer's home space (My terminals) is not renamed: the node knows it by its
+ *  name (docs/integrations/terminal.md §19), and the name shown is the client's own. */
 export function termSpaceNode(mid: string, sp: TermSpace, online: boolean, extra: Partial<MenuNode> = {}): MenuNode {
-  return { kind: "workspace", mid, online, host: sp.host, abilities: sp.abilities, label: sp.label, workspaceId: sp.id, cwd: sp.cwd, branch: sp.branch, canWorktree: sp.canWorktree, ...extra };
+  const abilities = sp.home && sp.abilities ? { ...sp.abilities, rename: false } : sp.abilities;
+  return { kind: "workspace", mid, online, host: sp.host, abilities, label: sp.label, workspaceId: sp.id, cwd: sp.cwd, branch: sp.branch, canWorktree: sp.canWorktree, ...extra };
 }
 
 /** A tab of the "Terminal" page; a tab with one pane is that pane too (its agent or shell, its session). */

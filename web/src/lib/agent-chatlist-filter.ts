@@ -8,6 +8,7 @@ import { plainMarkdown } from "./plain-markdown";
 import { requestHome, requestHomeMachine } from "./child-sessions";
 import { DEFAULT_DIMENSION_FILTERS, hasActiveDimensionFilters } from "./agent-list-filters";
 import type { AgentState, Interaction, Machine, Session } from "./types";
+import { spaceLabel } from "./space-name";
 
 export type SearchScope = "all" | "title" | "conversation" | "user" | "assistant" | "errors";
 
@@ -140,11 +141,12 @@ function matchesHarness(id: string, target: string, label = id): boolean {
   return target === "trae" || target === "traex" ? id === target : id.includes(target) || label.includes(target);
 }
 
-/** Normalized project name for a session (from repo_root, space_name, workspace_cwd, or cwd). */
+/** Normalized project name for a session (from repo_root, its space's name as drawn, workspace_cwd, or cwd). */
 export function sessionProjectName(s: Session): string {
   const repo = baseName(s.repo_root);
   if (repo) return repo;
-  if (s.space_name?.trim()) return s.space_name.trim();
+  const space = spaceLabel(s)?.trim();
+  if (space) return space;
   const ws = baseName(s.workspace_cwd);
   if (ws) return ws;
   return baseName(s.cwd) || "";
@@ -349,13 +351,13 @@ export function scopeHaystacks(s: Session, scope: SearchScope, ctx: EvalContext)
   const errText = [s.start_error, s.turn_error, failureReason(s), s.attention_reason, s.work?.phase === "blocked" ? s.work.line : ""]
     .filter(Boolean)
     .join(" · ");
-  const meta = [s.cwd, s.repo_root, s.branch, s.space_name, s.slot_name, searchableHarnessLabel(s), sessionModelId(s), s.activity]
+  const meta = [s.cwd, s.repo_root, s.branch, spaceLabel(s), s.slot_name, searchableHarnessLabel(s), sessionModelId(s), s.activity]
     .filter(Boolean)
     .join(" · ");
 
   switch (scope) {
     case "title":
-      return [{ role: "title", text: [title, s.space_name, s.slot_name].filter(Boolean).join(" · ") }];
+      return [{ role: "title", text: [title, spaceLabel(s), s.slot_name].filter(Boolean).join(" · ") }];
     case "conversation":
       return [
         { role: "title", text: title },

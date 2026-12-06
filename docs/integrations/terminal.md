@@ -552,7 +552,7 @@ A pane terminal is a full shell on that computer, stricter than an Agent-session
 
 ### Web
 
-- Sidebar Terminal (`/terminal`, only with hub `terminal_panes`); `/terminal/<machine>/<terminal id>` identifies the open terminal, colons encoded (`pane%3Aw1%3Ap2`).
+- The terminal inventory (`/terminal?view=terminals`, **Tabs** beside the sidebar's History, only with hub `terminal_panes`); `/terminal/<machine>/<terminal id>` identifies the open terminal, colons encoded (`pane%3Aw1%3Ap2`). The sidebar's **Terminal** row is the Terminal page below.
 - Wide: computer → space → tab → pane on left (Agent status dot from session, otherwise host `status`; shell terminal icon), terminal on right. Narrow: separate list/terminal pages, × in terminal header returns to list.
   Full page rather than side panel: a side panel sits beside a chat, with nothing to sit beside here; full page has a bookmarkable address and browser history.
 - Input above list is Jump To: filters title, directory, branch, tab, machine name; ↑/↓ select, Enter opens, Esc clears.
@@ -563,8 +563,49 @@ A pane terminal is a full shell on that computer, stricter than an Agent-session
   are checked by `passesToApp`; `attachCustomKeyEventHandler` returns `false`, xterm sends nothing, page keydown handles it. Ctrl+K opens the palette rather than sending `^K` (`\x0b`).
   Unregistered keys still reach programs: plain keys, Shift+Enter, Ctrl+C / R / Z / D, Alt+B… Mac's real ⌃ never counts as Mod, preserving readline ^K ^E ^J. Windows/Linux Ctrl shortcuts override same-name program keys; rebind in Settings › Shortcuts.
 
+### Web: the Terminal page (#24421)
+
+A shell on your computer without picking a workspace: `/shell` (`web/src/views/terminal/ShellPage.tsx`, rules in
+`web/src/lib/home-terminal.ts`; `docs/web/web.md`, "Pages" › **Terminal**). Each computer keeps one **home space** for the
+user's own shells, shown as **My terminals**: the node marks its workspace `role: "home"` in `GET /api/v1/machines/{mid}/panes`
+and says on the host that keeps it `abilities.home_space`; `POST /api/v1/machines/{mid}/panes {home: true, reuse}` opens a
+shell there (`reuse: true`: the highest-numbered plain shell tab, else a new one; `false`: always a new tab), the space made
+on the first one, in the home folder. Only with the hub's `pane_home_space`.
+
+- **What `/shell` opens**: the address's computer, else the one this browser used last, else the only online one that keeps
+  a home space; an offline last computer is said, never swapped for another. On it the address's shell, else the one shown
+  there last while the home space lists it, else the hub's pick (`reuse: true`); the address becomes
+  `/shell/<machine>/<terminal id>` in place. **+** asks for `reuse: false`. Recency is per browser (`localStorage`), ids only.
+- **Plain shells only**: the strip lists the home space's panes with no Agent, no session and no stopped Agent's
+  (`agent`, `session_id`, `agent_session` all empty); an Agent started in one of its tabs stays an Agent elsewhere.
+- **Single pane**: the full interface would show every herdr space and move the computer's focus; the page offers no switch.
+  Same stream, control rules and keys as every pane terminal (`pane:` address, full devices only).
+- **Its label**: the web says **My terminals** for the space, not the node's own name for it (`Persona ~/`), in the
+  sidebar's shell listing (a group of its own at the top, or the Agents' group of the space once an Agent runs there, so
+  it is never drawn twice), the Agents list and every place that names an Agent's space, ⌘K's trail and the node menu.
+  Clients know the space only by `role: "home"` in the listing and `space_role: "home"` on its sessions
+  (`web/src/lib/space-name.ts`), never by a label: a workspace herdr itself calls `~` is an ordinary Agent workspace.
+  The hub's catalog (the paged list's By space) marks the space `role: "home"` when its rows say so, and the web names
+  that group from it. A hub from before that role leaves it out; the web then names the group from the rows and
+  listings it has read (`noteHomeRows`, `noteHomeListing`), so a group none of whose sessions nor its computer's listing
+  has been read yet shows `Persona ~/` until one is. No web menu offers a rename there (the space menu, a chat's ⋯, the
+  node menu, ⌘K).
+- **A computer's page**: its Terminal button opens `/shell/<machine>` only once that computer's listing has a host with
+  `abilities.home_space`; otherwise (and before it is read) it opens its shells as before.
+- **Version pairs**: old hub (no `pane_home_space`): no entry, and `/shell` says to update the hub. New hub, old node (no
+  role, no ability; a request answers 409 `node_outdated`): the computer is listed with "Needs a Persona update" and the
+  page says to update Persona there, never asking it for a shell. That is said only where a classic herdr opens tabs (the
+  only host a node keeps the home space on); a computer whose only hosts are others (Orca, herdr-core, tmux…): "can't
+  keep your terminals"; one with no host that opens tabs: "can't open terminals".
+- **Mock and acceptance**: `MOCK_HOME_TERMINAL=1|seeded|old|node_old` (`scripts/mock/home_terminal_mock.py`, its tests in
+  `scripts/mock/test_home_terminal_mock.py`): the home space labelled `Persona ~/`, an ordinary `~` workspace on the server
+  holding an Agent, and (seeded, or `GET /mock/home_terminal?agent=<machine>`) an Agent in My terminals whose session says
+  `space_role: "home"`; `node web/e2e/home-terminal.mjs <web URL> --hub <mock hub URL> --shots <dir>` (`--mode paged`
+  with `MOCK_SESSIONS_LIST=1 MOCK_SESSIONS_CATALOG=1 MOCK_MANAGERS=1`: the paged list's By space).
+
 ### Not implemented
 
+- iOS, Android and HarmonyOS have no Terminal page or My terminals yet (#24425, `spec/cross-client-tracking.yaml`).
 - iOS: **Agents › ⋯ (list menu) › Terminals**, and **Terminals** on a computer's page (#4754, `apple/Persona/Views/Chats/TerminalsView.swift`): every pane of each computer, the Agents' under their titles, plain ones labelled Terminal with their `foreground` program and folder, a stopped Agent's left behind as "Finished: <title>". A plain pane opens in the existing terminal cover by its `pane:` address (watch and type); an Agent's, and a stopped Agent's, by its session, whose terminal page offers Resume (#4328). Each computer's header menu has New Terminal per workspace and Close Finished Terminals (preview, then confirm); a plain pane closes by swipe or long press, after a confirmation. A plain pane on herdr or Tern renames its tab from its long press and its terminal page's ⋯ (#6996, `tabs/rename`, as the web's node menu; `docs/apple/ios.md`, "Information architecture"), and the page reads the panes again every 8 seconds while it is in front. Android has it too (#2972): Terminal in Agents List Settings, see `docs/android/android.md` ("App shell and direct page entry").
 - Close tabs and split on iOS: outside this version, do it on the computer when needed (iOS closes a pane and renames a plain pane's tab, above).
 - Hosts without sessions or herdr (Paseo, botmux): no panes, empty list.

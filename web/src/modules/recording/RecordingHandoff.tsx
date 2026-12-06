@@ -19,6 +19,7 @@ import { SearchField } from "../../ui/SearchField";
 import { StatusMark } from "../../ui/StatusMark";
 import { handOffAgents, Target } from "../../views/inbox/HandOffTargets";
 import { Card } from "../../views/knowledge/KBParts";
+import { spaceLabel } from "../../lib/space-name";
 
 /** The most of the owner's line the hub takes (its maxMeetingTextRunes). */
 const TEXT_MAX = 8000;
@@ -113,7 +114,7 @@ export function RecordingHandoffDialog({
   const rows = useMemo(() => agents.map((session) => ({
     session,
     title: sessionTitle(session),
-    sub: [machineWithHub(session.machine_id, machines), session.space_name].filter(Boolean).join(" › "),
+    sub: [machineWithHub(session.machine_id, machines), spaceLabel(session)].filter(Boolean).join(" › "),
   })), [agents, machines]);
   const needle = query.trim().toLocaleLowerCase();
   const visible = rows.filter((row) => `${row.title} ${row.sub}`.toLocaleLowerCase().includes(needle));

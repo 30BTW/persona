@@ -16,6 +16,7 @@ import { cycleGrouping, groupingLabel, setAllFolded, stepSidebarRow } from "./si
 import { focusWaitingCard } from "./card-keys";
 import { COMPOSER_INPUT } from "./dock-focus";
 import { dispatchKey, registerShortcut } from "./shortcuts";
+import { HOME_FEATURE } from "./shell-entry";
 import { getSession, getState } from "./store";
 
 export interface ShortcutContext {
@@ -112,6 +113,13 @@ export function useShortcuts(ctx: ShortcutContext) {
       registerShortcut("persona", () => {
         navigate({ name: "persona" });
         // a route change closes the drawer (App.tsx); already on Persona it would stay open over it
+        if (at.current.narrow) at.current.closeDrawer?.();
+      }),
+      // the Terminal page (/shell), where the hub opens My terminals; else the key is left to the page. On the page
+      // already it takes the place of the shell on screen (which the page puts back), so Back does not repeat it.
+      registerShortcut("open-terminal", () => {
+        if (!getState().features.includes(HOME_FEATURE)) return false;
+        navigate({ name: "shell" }, at.current.route.name === "shell");
         if (at.current.narrow) at.current.closeDrawer?.();
       }),
       registerShortcut("machine", ({ digit }) => {

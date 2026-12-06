@@ -38,6 +38,7 @@ import { type GoFn, GroupCount, type RegFn, type RowMenuFn, Section, SidebarGrou
 import { SessionRow } from "../SidebarRows";
 import { NeedsCount, ShowMoreRow } from "../SidebarSection";
 import { ListLoading } from "../../ui/ListError";
+import { spaceLabel } from "../../lib/space-name";
 
 const REFRESH_THROTTLE_MS = 5_000;
 
@@ -104,7 +105,7 @@ function HighlightsSection({
     const k = `s:${s.machine_id}/${s.session_id}`;
     const where = [
       machines.length > 1 ? machineWithHub(s.machine_id, [...machines]) : "",
-      s.space_name || baseName(s.cwd),
+      spaceLabel(s) || baseName(s.cwd),
     ].filter(Boolean).join(" · ");
     const subline = formatHighlightReason(it, nowMs);
     return (

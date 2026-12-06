@@ -1,5 +1,5 @@
 // History of ended sessions, and direct standalone terminal pages (/terminal/<mid>/<id>) inside a single workspace card.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { isStoppedAgent } from "../../lib/format";
 import { useScopedMachines } from "../../lib/current-assistant";
 import { machineWithHub } from "../../lib/mesh";
@@ -7,7 +7,7 @@ import { href, navigate, onLinkClick, type Route } from "../../lib/router";
 import { openPanel } from "../../lib/panel";
 import { getSession, useStore } from "../../lib/store";
 import { usePanes } from "../../lib/terminal-panes";
-import { buildTerminalTree, keepOnlyShown, keepRecent, paneCwd, paneHeaderInfo, sameTerminal, type OpenTerminal, type TermSpace } from "../../lib/terminals";
+import { buildTerminalTree, paneCwd, paneHeaderInfo, sameTerminal, type OpenTerminal, type TermSpace } from "../../lib/terminals";
 import { NARROW, useMedia } from "../../lib/viewport";
 import { cx, IconButton } from "../../ui/atoms";
 import { onNodeChanged, setKnownTree } from "../../lib/node-palette";
@@ -17,6 +17,9 @@ import { Empty } from "../session/files/parts";
 import { TerminalPanel } from "../session/TerminalPanel";
 import { ShellHeaderSlots } from "../ShellSwitch";
 import { interactiveSessionPane } from "./work-terminal-layout";
+import { useKeptTerminals } from "./kept-terminals";
+import { homeShells } from "../../lib/home-terminal";
+import { useHomeShells } from "../../lib/shell-entry";
 import { t } from "../../i18n";
 
 import { MachineTerminalEntry } from "./MachineTerminalEntry";
@@ -72,27 +75,19 @@ export function TerminalPage({ route, onToggleSidebar, onNewAgent, detail, onWor
   }, [panesOn, shown, detail, targets, trees]);
   useEffect(() => (panesOn && Boolean(shown || detail) ? onNodeChanged(() => void refresh()) : undefined), [panesOn, shown, detail, refresh]);
 
+  // A shell of the computer's home space (My terminals) is the Terminal page's (/shell, docs/web/web.md "Terminal"): its
+  // old address goes there, in place.
+  const homeOn = useHomeShells();
+  const homeShell = Boolean(homeOn && shown && !detail && homeShells(listing[shown.mid]?.data).some((s) => s.id === shown.id));
+  useEffect(() => {
+    if (homeShell && shown) navigate({ name: "shell", mid: shown.mid, id: shown.id }, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the flag and the address decide
+  }, [homeShell, shown?.mid, shown?.id]);
+
   // Keep standalone terminals mounted as before; switching a session's content is handled by ChatView itself.
-  const [open, setOpen] = useState<OpenTerminal[]>([]);
-  const shownKey = shown ? `${shown.mid}\n${shown.id}` : "";
-  useEffect(() => {
-    if (shown) setOpen((list) => keepRecent(list, shown));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key describes the open terminal
-  }, [shownKey]);
-  const current = useRef(shown);
-  current.current = shown;
-  useEffect(() => {
-    const hide = () => document.visibilityState === "hidden" && setOpen((list) => keepOnlyShown(list, current.current));
-    document.addEventListener("visibilitychange", hide);
-    return () => document.removeEventListener("visibilitychange", hide);
-  }, []);
-  const opened = useRef(new Map<string, number>());
-  const stable = [...open].sort((a, b) => {
-    for (const item of [a, b]) if (!opened.current.has(`${item.mid}\n${item.id}`)) opened.current.set(`${item.mid}\n${item.id}`, opened.current.size);
-    return opened.current.get(`${a.mid}\n${a.id}`)! - opened.current.get(`${b.mid}\n${b.id}`)!;
-  });
+  const { kept: stable, drop } = useKeptTerminals(shown);
   const close = (item: OpenTerminal) => {
-    setOpen((list) => list.filter((x) => !sameTerminal(x, item)));
+    drop(item);
     if (sameTerminal(item, shown)) navigate(browse);
   };
 

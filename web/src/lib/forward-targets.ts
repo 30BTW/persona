@@ -3,6 +3,7 @@
 import { sessionCan, activityOf } from "./format";
 import { agentLabel, displayTitle, folderName } from "./mentions";
 import type { Session } from "./types";
+import { spaceLabel } from "./space-name";
 
 /** Recent targets shown at most (ForwardMemory keeps more). */
 export const RECENT_LIMIT = 5;
@@ -30,7 +31,7 @@ export function takesForward(s: Session, from: string, ended: boolean, online: (
 /** A row's second line: who answers there and its project, and its computer where rows mix computers. */
 export function targetDetail(s: Session, machine?: string): string {
   if (s.assistant) return "Persona";
-  const project = s.space_name?.trim() || folderName(s.cwd);
+  const project = spaceLabel(s)?.trim() || folderName(s.cwd);
   return [agentLabel(s), project, machine].filter(Boolean).join(" · ");
 }
 

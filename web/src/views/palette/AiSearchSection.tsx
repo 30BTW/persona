@@ -26,6 +26,7 @@ import { cx, Menu, Spinner, useMenu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
 import { conversationTitle } from "../assistant/conversations";
+import { spaceLabel } from "../../lib/space-name";
 
 export interface UsePaletteAiSearchOptions {
   open: boolean;
@@ -487,7 +488,7 @@ export function AiSearchResultsPanel({
             const place = s
               ? isAssistant
                 ? "Persona"
-                : [machineWithHub(s.machine_id, machines as Machine[]), s.space_name].filter(Boolean).join(" › ")
+                : [machineWithHub(s.machine_id, machines as Machine[]), spaceLabel(s)].filter(Boolean).join(" › ")
               : isAssistant
                 ? "Persona"
                 : m.space || (m.machine_id ? machineWithHub(m.machine_id, machines as Machine[]) : "");

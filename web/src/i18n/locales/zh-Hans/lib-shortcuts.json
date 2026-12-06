@@ -9,6 +9,7 @@
   "scope_session": "会话页",
   "scope_sidebar": "侧边栏",
   "cmd_persona": "打开 Persona",
+  "cmd_open_terminal": "打开终端",
   "cmd_jump": "前往会话或标签页",
   "cmd_commands": "命令面板",
   "cmd_help": "快捷键帮助",

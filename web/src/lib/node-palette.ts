@@ -6,7 +6,8 @@
 // opens (or by the Terminal page, which tells it the panes), never by the first screen or the idle tier.
 import { t } from "../i18n";
 import { errorText } from "./api";
-import { defaultNodeDeps, nodeActions, sessionNode, termPaneNode, termSpaceNode, termTabNode, type MenuNode } from "./node-actions";
+import { defaultNodeDeps, nodeAbilities, nodeActions, sessionNode, termPaneNode, termSpaceNode, termTabNode, type MenuNode } from "./node-actions";
+import { homeSession, spaceLabel } from "./space-name";
 import { registerContextCommands, type PaletteCommand, type PaletteContext } from "./palette";
 import { askConfirm, askText } from "./node-ask";
 import { getState, refresh } from "./store";
@@ -77,7 +78,7 @@ function canWorktreeIn(mid: string, host: string | undefined, workspace: string 
 export function nodesFor(ctx: PaletteContext): Where[] {
   const state = getState();
   const machine = (mid: string) => state.machines.find((m) => m.id === mid);
-  if (ctx.route.name === "terminal" && ctx.route.mid && ctx.route.id) {
+  if ((ctx.route.name === "terminal" || ctx.route.name === "shell") && ctx.route.mid && ctx.route.id) {
     const mid = ctx.route.mid;
     const found = findPane(trees.get(mid) ?? [], ctx.route.id);
     const online = machine(mid)?.online !== false;
@@ -91,8 +92,12 @@ export function nodesFor(ctx: PaletteContext): Where[] {
     if (!s || s.assistant) return [];
     const online = machine(s.machine_id)?.online !== false;
     const out: Where[] = [sectionOf(sessionNode(s, online, { sessionOnly: false }), sessionTitle(s))];
-    if (s.space_id && s.space_name)
-      out.push(sectionOf({ kind: "workspace", mid: s.machine_id, online, host: s.space_kind, label: s.space_name, workspaceId: s.workspace_id ?? s.space_id, paneId: s.pane_id, cwd: s.cwd, canWorktree: canWorktreeIn(s.machine_id, s.space_kind, s.workspace_id ?? s.space_id) }, s.space_name));
+    if (s.space_id && s.space_name) {
+      // the computer's home space (My terminals) under its own name, and never renamed: the node keeps it by its label
+      const home = homeSession(s);
+      const label = spaceLabel(s)!;
+      out.push(sectionOf({ kind: "workspace", mid: s.machine_id, online, host: s.space_kind, label, workspaceId: s.workspace_id ?? s.space_id, paneId: s.pane_id, cwd: s.cwd, canWorktree: canWorktreeIn(s.machine_id, s.space_kind, s.workspace_id ?? s.space_id), ...(home && { abilities: { ...nodeAbilities({ mid: s.machine_id, host: s.space_kind }), rename: false } }) }, label));
+    }
     return out;
   }
   return [];

@@ -9,6 +9,7 @@
   "scope_session": "セッション画面",
   "scope_sidebar": "サイドバー",
   "cmd_persona": "Personaを開く",
+  "cmd_open_terminal": "ターミナルを開く",
   "cmd_jump": "セッションまたはタブに移動",
   "cmd_commands": "コマンドパレット",
   "cmd_help": "キーボードショートカット",
