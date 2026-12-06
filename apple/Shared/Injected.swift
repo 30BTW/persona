@@ -38,9 +38,13 @@ nonisolated enum Supervision {
         return false
     }
 
+    /// `replyFallback`: a finished round's final reply makes it visible when nothing else decided (#10440). Off for an
+    /// unpromoted supervision round of the main conversation, which only an explicit promotion shows, missing or
+    /// rejected receipt included, as on the web (#22931, #24154).
     static func visible(_ items: [Item], results: [String: Item], live: Bool,
                         showReply: (Item) -> Bool = { _ in true },
-                        needsAttention: (Item) -> Bool = { _ in false }) -> Bool {
+                        needsAttention: (Item) -> Bool = { _ in false },
+                        replyFallback: Bool = true) -> Bool {
         if items.contains(where: { it in
             it.supervisionUser == true || it.fold?.supervisionUser == true ||
                 (Injected.of(it).map { $0.isSupervision && $0.level == "user" } ?? false)
@@ -63,6 +67,7 @@ nonisolated enum Supervision {
                 if disposition == "silent" { silent = true }
             }
         }
+        guard replyFallback else { return false }
         let reply = backgroundReply(items)
         let attention = reply.map(needsAttention) ?? false
         return !live && (!silent || attention) && reply.map(showReply) == true
