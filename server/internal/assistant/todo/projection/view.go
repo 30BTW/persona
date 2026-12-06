@@ -1062,13 +1062,17 @@ func nextChange(f *Facts, now time.Time, v assistantwire.TodoSummary) time.Time 
 	return time.Time{}
 }
 
-// NextReadBoundary also includes time changes that affect wait details without changing the summary.
+// NextReadBoundary also includes time changes that affect wait details without changing the summary, and the start
+// of a due day, when the board's due buckets move the to-do from later into today (DueMoments).
 func NextReadBoundary(facts *Facts, now time.Time) time.Time {
 	var next time.Time
 	if supervision := facts.Supervision; supervision != nil {
 		if parked := supervision.Parked; parked != nil && parked.FollowUpAt.After(now) {
 			next = parked.FollowUpAt
 		}
+	}
+	if _, day, _, ok := DueMoments(facts); ok && day.After(now) && (next.IsZero() || day.Before(next)) {
+		next = day
 	}
 	for _, at := range moments(facts, now) {
 		if next.IsZero() || at.Before(next) {

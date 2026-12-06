@@ -124,9 +124,7 @@ func (s *Service) pendingBoardDecisions(ctx context.Context, rows []listedTodo) 
 }
 
 func decisionAskTerminal(ref SessionRef) *assistantwire.TodoDecisionTerminal {
-	return &assistantwire.TodoDecisionTerminal{
-		MachineID: wireids.MachineID(ref.MachineID), SessionID: wireids.SessionID(ref.SessionID),
-	}
+	return &assistantwire.TodoDecisionTerminal{MachineID: wireids.MachineID(ref.MachineID), SessionID: wireids.SessionID(ref.SessionID)}
 }
 
 func decisionAskSuggestion(s proto.RuleSuggestion) *assistantwire.TodoDecisionRuleSuggestion {

@@ -6,14 +6,16 @@ enum TodosViewMode: String, CaseIterable {
     case list, calendar
 }
 
-/// How the to-dos list is grouped (#4352): by status section (the default), by knowledge-base project (#7077, the web's
-/// grouping by project), or by Pinned direction from the hub's direction tree, offered only by a hub that has one.
+/// How the to-dos list is grouped (#4352): by status section (the default), by the hub's due buckets (#19376, offered
+/// only while the list's board carries them), by knowledge-base project (#7077, the web's grouping by project), or by
+/// Pinned direction from the hub's direction tree, offered only by a hub that has one.
 enum TodosGrouping: String, CaseIterable {
-    case status, project, direction
+    case status, due, project, direction
 
     var title: String {
         switch self {
         case .status: String(localized: "Status")
+        case .due: String(localized: "Due Date [To-dos Grouping]")
         case .project: String(localized: "Project")
         case .direction: String(localized: "Directions")
         }
@@ -23,19 +25,26 @@ enum TodosGrouping: String, CaseIterable {
     var symbol: String {
         switch self {
         case .status: Theme.Icon.byState
+        case .due: Theme.Icon.dueDate
         case .project: Theme.Icon.space
         case .direction: Theme.Icon.pin
         }
     }
 
-    /// The grouping the list shows: the stored choice, but by status for Directions from a hub without the tree (an
-    /// older hub, or before it is read), whatever was chosen against another hub.
-    static func resolved(_ stored: TodosGrouping, hasTree: Bool) -> TodosGrouping {
-        stored == .direction && !hasTree ? .status : stored
+    /// The grouping the list shows: the stored choice, but by status for Directions from a hub without the tree, and
+    /// for By Due Date from a hub whose list has no due buckets (an older hub, or before the list is read), whatever was
+    /// chosen against another hub.
+    static func resolved(_ stored: TodosGrouping, hasTree: Bool, hasDue: Bool = false) -> TodosGrouping {
+        switch stored {
+        case .direction where !hasTree, .due where !hasDue: .status
+        default: stored
+        }
     }
 
-    /// What the Group By menu offers: Directions only with the hub's tree.
-    static func offered(hasTree: Bool) -> [TodosGrouping] { hasTree ? allCases : [.status, .project] }
+    /// What the Group By menu offers: By Due Date only with the hub's due buckets, Directions only with its tree.
+    static func offered(hasTree: Bool, hasDue: Bool = false) -> [TodosGrouping] {
+        allCases.filter { ($0 != .due || hasDue) && ($0 != .direction || hasTree) }
+    }
 }
 
 /// The top of the to-dos page: List | Calendar, and in the calendar Day | Week | Month; in the list, its grouping when

@@ -169,7 +169,7 @@ const render = async ({
   assistantManager?: string;
   leaders?: string[];
   conversations?: unknown[];
-  grouping?: "status" | "folder" | "direction";
+  grouping?: "status" | "folder" | "direction" | "due";
   selectedId?: string;
 } = {}) => {
   localStorage.setItem("persona.todos.grouping", grouping);

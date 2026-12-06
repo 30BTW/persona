@@ -150,8 +150,35 @@
         "open_total": {"type": "integer"}
       }
     },
+    "TodoBoardDueKey": {
+      "description": "A due bucket of the open to-dos, in display order: overdue, due today in the owner's time zone, and later (a later day, or no due date).",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["overdue", "due_today", "later"]
+    },
+    "TodoBoardDueGroup": {
+      "description": "One due bucket, its to-dos in the manager's order. Due groups fold nothing, so visible_count equals total_count.",
+      "type": "object",
+      "required": ["key", "total_count", "visible_count", "todo_ids"],
+      "properties": {
+        "key": {"$ref": "#/$defs/TodoBoardDueKey"},
+        "total_count": {"type": "integer", "minimum": 0},
+        "visible_count": {"type": "integer", "minimum": 0},
+        "todo_ids": {"type": "array", "items": {"type": "string", "x-id": "TodoID"}}
+      }
+    },
+    "TodoBoardDue": {
+      "description": "The open to-dos by when they are due (#19376): every bucket in order, each open to-do in exactly one. next_boundary is the next moment a to-do changes bucket, absent when none will; zone is the owner's time zone the days were read in, absent when unknown.",
+      "type": "object",
+      "required": ["groups"],
+      "properties": {
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/TodoBoardDueGroup"}},
+        "next_boundary": {"type": "string", "format": "date-time"},
+        "zone": {"type": "string"}
+      }
+    },
     "TodoBoardProjection": {
-      "description": "The complete v2 board, even when the list carries only a bounded closed window. Older managers omit project_groups and pending_decisions. An empty array means the manager supplied the field.",
+      "description": "The complete v2 board, even when the list carries only a bounded closed window. Older managers omit project_groups, pending_decisions and due. An empty array means the manager supplied the field.",
       "type": "object",
       "required": ["status_groups", "direction_groups", "sidebar_tree", "counts"],
       "properties": {
@@ -159,6 +186,7 @@
         "direction_groups": {"type": "array", "items": {"$ref": "#/$defs/TodoBoardDirectionGroup"}},
         "project_groups": {"type": "array", "x-go-pointer": true, "items": {"$ref": "#/$defs/TodoBoardProjectGroup"}},
         "pending_decisions": {"type": "array", "x-go-pointer": true, "items": {"$ref": "#/$defs/TodoPendingDecision"}},
+        "due": {"$ref": "#/$defs/TodoBoardDue"},
         "sidebar_tree": {"type": "array", "items": {"$ref": "#/$defs/TodoBoardSidebarNode"}},
         "counts": {"$ref": "#/$defs/TodoBoardCounts"}
       }

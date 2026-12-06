@@ -198,6 +198,7 @@ go server/internal/assistant/task/projection core
 go server/internal/assistant/task/routes core
 go server/internal/assistant/task/taskapp core
 go server/internal/assistant/todo/conflict core
+go server/internal/assistant/todo/duegroups core
 go server/internal/assistant/todo/mergetrain core
 go server/internal/assistant/todo/journey core
 go server/internal/assistant/todo/projection core

@@ -480,6 +480,15 @@
                   }
                 }
               ],
+              "due": {
+                "groups": [
+                {"key": "overdue", "total_count": 1, "visible_count": 1, "todo_ids": ["todo_a_pr"]},
+                {"key": "due_today", "total_count": 1, "visible_count": 1, "todo_ids": ["todo_a_decision"]},
+                {"key": "later", "total_count": 1, "visible_count": 1, "todo_ids": ["todo_a_report"]}
+                ],
+                "next_boundary": "2026-12-06T00:00:00+08:00",
+                "zone": "Asia/Shanghai"
+              },
               "sidebar_tree": [
                 {
                   "todo_id": "todo_a_decision",
@@ -697,6 +706,15 @@
                   }
                 }
               ],
+              "due": {
+                "groups": [
+                {"key": "overdue", "total_count": 0, "visible_count": 0, "todo_ids": []},
+                {"key": "due_today", "total_count": 1, "visible_count": 1, "todo_ids": ["todo_b_decision"]},
+                {"key": "later", "total_count": 1, "visible_count": 1, "todo_ids": ["todo_b_pr"]}
+                ],
+                "next_boundary": "2026-12-05T17:00:00+08:00",
+                "zone": "Asia/Shanghai"
+              },
               "sidebar_tree": [
                 {
                   "todo_id": "todo_b_decision",
@@ -1048,6 +1066,15 @@
                 }
               }
             ],
+            "due": {
+              "groups": [
+              {"key": "overdue", "total_count": 1, "visible_count": 1, "todo_ids": ["todo_a_pr"]},
+              {"key": "due_today", "total_count": 2, "visible_count": 2, "todo_ids": ["todo_a_decision", "todo_b_decision"]},
+              {"key": "later", "total_count": 2, "visible_count": 2, "todo_ids": ["todo_a_report", "todo_b_pr"]}
+              ],
+              "next_boundary": "2026-12-05T17:00:00+08:00",
+              "zone": "Asia/Shanghai"
+            },
             "sidebar_tree": [
               {
                 "todo_id": "todo_a_decision",

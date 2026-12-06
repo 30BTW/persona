@@ -28,7 +28,7 @@ export function TodoListToolbar({
 }) {
   const {
     requestMode, search, setSearch, listFilter, listSort, filterCounts, chooseFilter, chooseSort,
-    effectiveKindFilter, setKindFilter, grouping, chosenGrouping, setGrouping, byDirection, directionPending, byRequest,
+    effectiveKindFilter, setKindFilter, grouping, chosenGrouping, setGrouping, byDirection, directionPending, byRequest, byDue,
     categories, categoryFilter, setCategoryFilter,
   } = model;
   const { reorganizeMode, toggleReorganizeMode } = reorganize;
@@ -78,6 +78,8 @@ export function TodoListToolbar({
             grouping={grouping}
             options={[
               { v: "status", label: t("todos.grouping_v2_status") },
+              // the hub's due buckets (#19376): only a board that carries them offers the choice
+              ...(byDue ? [{ v: "due" as const, label: t("todos.grouping_v2_due") }] : []),
               ...(showDirection ? [{ v: "direction" as const, label: t("todos.grouping_v2_direction") }] : []),
               { v: "folder", label: t("todos.grouping_v2_folder") },
               ...categoryGrouping,
@@ -174,7 +176,7 @@ function TodoGroupingMenu({
         >
           {icon && (
             <Icon
-              name={grouping === "direction" ? "target" : grouping === "folder" ? "folder" : grouping === "category" ? "tag" : "list"}
+              name={grouping === "direction" ? "target" : grouping === "folder" ? "folder" : grouping === "category" ? "tag" : grouping === "due" ? "calendar" : "list"}
               size={12}
               stroke={2}
               className="shrink-0 text-ink-3"

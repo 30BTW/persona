@@ -42,6 +42,7 @@ import type { Interaction } from "../../../lib/types";
 import { toast } from "../../../ui/atoms";
 import { scrollBehavior } from "../../../ui/stream/motion";
 import { consumeBoardDirectionGroups, consumeBoardStatusGroups, isBoardOpen } from "../board-consumer";
+import { consumeBoardDue, useDueBoundary, type TodoDueSection } from "../due-groups";
 import { categoryLabel, groupTodoCategories, type TodoCategory, type TodoCategorySettings } from "../categories/todo-categories";
 import { loadOlderClosed } from "../closed-history";
 import { drawnFromView, openAsDrawn } from "../model/view-triage";
@@ -71,7 +72,7 @@ type CompletedDirectionBucket = {
 
 /** The grouping saved in this browser; status for none or an unknown one. */
 function todoGrouping(saved: string | null): TodoGrouping {
-  return saved === "folder" || saved === "direction" || saved === "request" || saved === "category" ? saved : "status";
+  return saved === "folder" || saved === "direction" || saved === "request" || saved === "category" || saved === "due" ? saved : "status";
 }
 
 export function useTodoList({
@@ -374,7 +375,12 @@ export function useTodoList({
   const byRequest = useMemo(() => hasRequestPieces(todos), [todos]);
   const requestGone = chosenGrouping === "request" && todosLoaded && !byRequest;
   const categoryGone = chosenGrouping === "category" && categories.length === 0;
-  const grouping: TodoGrouping = (chosenGrouping === "direction" && !byDirection && !directionPending) || requestGone || categoryGone ? "status" : chosenGrouping;
+  // "By due date" (#19376): the hub's Overdue / Today / Later buckets, offered while the board carries them (todos_v2);
+  // an older hub sends none, so the list goes by status and the choice is kept for a hub that does.
+  const boardDue = todosV2 ? serverBoard?.due : undefined;
+  const byDue = Boolean(boardDue);
+  const dueGone = chosenGrouping === "due" && !byDue;
+  const grouping: TodoGrouping = (chosenGrouping === "direction" && !byDirection && !directionPending) || requestGone || categoryGone || dueGone ? "status" : chosenGrouping;
   const byStatus = grouping === "status";
   const categoryGroups = useSteady(useMemo(() => grouping === "category"
     ? groupTodoCategories(sortTodosForList(filteredUncompleted, listSort), categories, placed.row)
@@ -387,6 +393,20 @@ export function useTodoList({
   );
   // "By request": the requests graph takes the page's width, and the detail opens beside it only once a piece is picked
   const requestMode = grouping === "request";
+  // By due date: the hub's buckets in its order with its counts; a search or a filter only hides rows (due-groups.ts).
+  // Empty buckets are not drawn. The list reads the board again when the hub says a to-do next changes bucket.
+  const dueSections = useMemo(
+    (): TodoDueSection[] => (grouping === "due" && boardDue
+      ? consumeBoardDue(boardDue, todosById, hasAnyFilter ? filterTodo : undefined).filter((sec) => sec.todos.length > 0)
+      : []),
+    [grouping, boardDue, todosById, hasAnyFilter, search, searchNotes, listFilter, effectiveKindFilter, matchesCategory, activeBlocker, tick, staleContext, only],
+  );
+  const dueSectionViews = useSteady(
+    useMemo((): ReadonlyMap<string, TodoRowView[]> => new Map(dueSections.map((sec) => [sec.key, sec.todos.map((td) => views.get(td.id)!)])), [dueSections, views]),
+    steadyLists,
+  );
+  const readDueBoundary = useCallback(() => { void refreshTodos(); }, []);
+  useDueBoundary(grouping === "due" ? boardDue?.next_boundary : undefined, readDueBoundary);
 
   // The tree lists only open to-dos (server/internal/assistant/direction_tree.go, the same countsAsOpen rule), so a
   // direction holds the open ones it lists: one ticked here leaves at once, not when the tree's push comes.
@@ -534,6 +554,11 @@ export function useTodoList({
   // last day, accepted, deployed, inactive), which the tree never lists, in their status sections, as Android does
   // (`DirectionTree.todoRows`), so a to-do ticked here moves to Just finished rather than out of the list.
   const directionRest = useMemo(() => {
+    if (grouping === "due") {
+      // Someday is not open, so no bucket lists it: it stays below the buckets, folded, as under By direction
+      const shelved = sortTriageGroups(displayTriaged.sections.shelved, listSort);
+      return shelved.length > 0 ? [{ sec: "shelved" as const, groups: shelved }] : [];
+    }
     if (grouping !== "direction" || !byDirection) return [];
     if (serverBoard) {
       const shelved = sortTriageGroups(displayTriaged.sections.shelved, listSort);
@@ -652,8 +677,9 @@ export function useTodoList({
     // by 常驻: the first row shown (a direction's, else an unfolded status section's below them), else history
     if (grouping === "direction") return directionSections[0]?.todos[0] ?? directionRest.find((s) => !FOLDED_SECTIONS.has(s.sec))?.groups[0].lead ?? filteredCompleted[0] ?? filteredCancelled[0];
     if (grouping === "category") return categoryGroups[0]?.todos[0] ?? filteredCompleted[0] ?? filteredCancelled[0];
+    if (grouping === "due") return dueSections[0]?.todos[0] ?? filteredCompleted[0] ?? filteredCancelled[0];
     return filteredUncompleted[0] ?? filteredCompleted[0] ?? filteredCancelled[0];
-  }, [byStatus, statusSectionOrder, todosV2, displayTriaged, tick, grouping, directionSections, directionRest, categoryGroups, filteredUncompleted, filteredCompleted, filteredCancelled]);
+  }, [byStatus, statusSectionOrder, todosV2, displayTriaged, tick, grouping, directionSections, directionRest, categoryGroups, dueSections, filteredUncompleted, filteredCompleted, filteredCancelled]);
 
   const clearBlockerFor = useCallback((id: string) => {
     if (activeBlocker && !activeBlocker.todo_ids.includes(id)) {
@@ -665,11 +691,11 @@ export function useTodoList({
   return {
     search, setSearch, listFilter, listSort, chooseFilter, chooseSort, filterCounts, effectiveKindFilter, setKindFilter,
     categories, categoryFilter, setCategoryFilter,
-    grouping, chosenGrouping, setGrouping, byStatus, byDirection, byRequest, directionPending, requestMode,
+    grouping, chosenGrouping, setGrouping, byStatus, byDirection, byRequest, byDue, directionPending, requestMode,
     hasSearch, hasAnyFilter, hasNonSearchFilter, sharedBlockers, visibleTodoIds, activeBlocker, setSelectedBlockerKey, clearBlockerFor,
     clearAllFilters, clearSearchAndFilters, hiddenWaitingCount, activeFilterSummary,
     triageAll, headerNeedsYouCount, globalNeedsYouTodos, jumpToNeedsYou, displayTriaged, statusSectionOrder, boardStatus, views, goalFold, onRestore,
-    filteredUncompleted, filteredCompleted, filteredCancelled, groupSections, sectionViews,
+    filteredUncompleted, filteredCompleted, filteredCancelled, groupSections, sectionViews, dueSections, dueSectionViews,
     directionSections, directionRest, directionUnlisted, completedCountByDirection, reviewDirectionCompleted,
     closedHistory, hasOlderClosed, hasCompleted, completedCount, cancelledCount, doneOpen, cancelledOpen,
     directionDoneFold, doneFoldRef, setDoneDirectionOpen, setShowDone, setShowCancelled,

@@ -234,8 +234,73 @@ data class TodoBoardCounts(
 )
 
 /**
- * The complete v2 board, even when the list carries only a bounded closed window. Older managers omit project_groups
- * and pending_decisions. An empty array means the manager supplied the field.
+ * A due bucket of the open to-dos, in display order: overdue, due today in the owner's time zone, and later (a later
+ * day, or no due date). A value this app does not know decodes to Unknown with the raw value, and encodes back as it
+ * came.
+ */
+@Serializable(with = TodoBoardDueKeySerializer::class)
+sealed interface TodoBoardDueKey {
+    val raw: String
+
+    data object Overdue : TodoBoardDueKey { override val raw: String = "overdue" }
+    data object DueToday : TodoBoardDueKey { override val raw: String = "due_today" }
+    data object Later : TodoBoardDueKey { override val raw: String = "later" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : TodoBoardDueKey
+
+    companion object {
+        val ALL: List<TodoBoardDueKey> = listOf(TodoBoardDueKey.Overdue, TodoBoardDueKey.DueToday, TodoBoardDueKey.Later)
+
+        fun of(raw: String): TodoBoardDueKey = when (raw) {
+            "overdue" -> TodoBoardDueKey.Overdue
+            "due_today" -> TodoBoardDueKey.DueToday
+            "later" -> TodoBoardDueKey.Later
+            else -> TodoBoardDueKey.Unknown(raw)
+        }
+    }
+}
+
+object TodoBoardDueKeySerializer : KSerializer<TodoBoardDueKey> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.TodoBoardDueKey", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): TodoBoardDueKey {
+        val raw = decoder.decodeString()
+        val value = TodoBoardDueKey.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: TodoBoardDueKey) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * One due bucket, its to-dos in the manager's order. Due groups fold nothing, so visible_count equals total_count.
+ */
+@Serializable
+data class TodoBoardDueGroup(
+    val key: TodoBoardDueKey = TodoBoardDueKey.Unknown(""),
+    @SerialName("total_count") val totalCount: Int = 0,
+    @SerialName("visible_count") val visibleCount: Int = 0,
+    @SerialName("todo_ids") val todoIds: List<TodoID> = emptyList(),
+)
+
+/**
+ * The open to-dos by when they are due (#19376): every bucket in order, each open to-do in exactly one. next_boundary
+ * is the next moment a to-do changes bucket, absent when none will; zone is the owner's time zone the days were read
+ * in, absent when unknown.
+ */
+@Serializable
+data class TodoBoardDue(
+    val groups: List<TodoBoardDueGroup> = emptyList(),
+    @SerialName("next_boundary") val nextBoundary: String? = null,
+    val zone: String? = null,
+)
+
+/**
+ * The complete v2 board, even when the list carries only a bounded closed window. Older managers omit project_groups,
+ * pending_decisions and due. An empty array means the manager supplied the field.
  */
 @Serializable
 data class TodoBoardProjection(
@@ -243,6 +308,7 @@ data class TodoBoardProjection(
     @SerialName("direction_groups") val directionGroups: List<TodoBoardDirectionGroup> = emptyList(),
     @SerialName("project_groups") val projectGroups: List<TodoBoardProjectGroup>? = null,
     @SerialName("pending_decisions") val pendingDecisions: List<TodoPendingDecision>? = null,
+    val due: TodoBoardDue? = null,
     @SerialName("sidebar_tree") val sidebarTree: List<TodoBoardSidebarNode> = emptyList(),
     val counts: TodoBoardCounts = TodoBoardCounts(),
 )

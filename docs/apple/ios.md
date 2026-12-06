@@ -151,6 +151,22 @@ conversation's id) last. The app neither groups to-dos by supervisor nor works o
   secretary group; `AppModel.directionTitle`, the lead row's title when the hub gave no name) and its counts; its to-dos are the page's own rows (`todoRow`, swipe and checkbox included) in the
   tree's order (`DirectionTodoSections`; on the Mac its own rows, selection included); a search narrows them; Done stays
   folded at the end as by status. A stored Pinned shows Status from a hub without the tree (`TodosGrouping.resolved`).
+- **To-dos by due date** (#19376, iOS and iPad, `apple/Persona/Views/Todos/TodoDueSections.swift`): Group By ›
+  Due Date (`TodosGrouping.due`, the calendar-with-clock mark `Theme.Icon.dueDate`), offered only while the list's
+  read carried the board's `due` (`TodosPage.due`, `TodoStore.due`; not kept across launches, as the buckets move at
+  midnight); a stored Due Date grouping shows Status from an older hub, or before the list is read. The list draws the hub's
+  buckets as sections in the hub's order, **Overdue** (title and number in `Theme.danger`, the red of a row's overdue
+  due date), **Today** and **Later**, each with the hub's `total_count` and its to-dos in the hub's order as the page's
+  own rows (`todoRow`); the app never buckets or reorders them, so the sort does not apply here. The scope, a search
+  and the filter hide rows as they do in the status sections, and a bucket then counts the rows it shows; a bucket with
+  no rows is not drawn, nor one this build does not know. Done and Cancelled stay folded at the end, as under Pinned.
+  Shelved is not drawn: the hub counts those to-dos as open, so they are in a bucket; Someday ones are in none, and this
+  grouping does not list them (the status grouping has no Someday fold to keep). While the list shows, it is read again
+  a second after `due.next_boundary` (`todoDueBoundaryRead`, a `tabActiveTask` keyed by the boundary, so it ends with
+  the page and the scene; a boundary days away is waited for in steps of six hours, a past one is read at once and up
+  to three times a minute apart), so a to-do moves from Today to Overdue, or from Later to Today at midnight, without a
+  pull to refresh. Tests: `TodoDueGroupsTests` (decoding, the join, the grouping offered, the store, the boundary) and
+  `TodoDueGroupsUITests` (mock hub `MOCK_TODO_BOARD=1`).
 - **Agents page**: Group By › By Pinned (`DevGrouping.direction`, not the default; offered and kept only while the hub has
   the tree, else a stored choice shows By To-do, or By Project without to-dos). A section per direction (fold id
   `direction:<id>` in `dev.folded`, open by default) headed by its name and counts; in it each to-do's row (its icon,

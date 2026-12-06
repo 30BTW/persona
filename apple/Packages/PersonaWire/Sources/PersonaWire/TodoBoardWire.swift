@@ -481,21 +481,122 @@ public nonisolated struct TodoBoardCounts: Codable, Hashable, Sendable {
     }
 }
 
-/// The complete v2 board, even when the list carries only a bounded closed window. Older managers omit project_groups
-/// and pending_decisions. An empty array means the manager supplied the field.
+/// A due bucket of the open to-dos, in display order: overdue, due today in the owner's time zone, and later (a later
+/// day, or no due date).
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum TodoBoardDueKey: Codable, Hashable, Sendable {
+    case overdue
+    case dueToday
+    case later
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [TodoBoardDueKey] = [.overdue, .dueToday, .later]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "overdue": self = .overdue
+        case "due_today": self = .dueToday
+        case "later": self = .later
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .overdue: "overdue"
+        case .dueToday: "due_today"
+        case .later: "later"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// One due bucket, its to-dos in the manager's order. Due groups fold nothing, so visible_count equals total_count.
+public nonisolated struct TodoBoardDueGroup: Codable, Hashable, Sendable {
+    public var key: TodoBoardDueKey
+    public var totalCount: Int
+    public var visibleCount: Int
+    public var todoIds: [TodoID]
+
+    public init(key: TodoBoardDueKey = .unknown(""), totalCount: Int = 0, visibleCount: Int = 0, todoIds: [TodoID] = []) {
+        self.key = key
+        self.totalCount = totalCount
+        self.visibleCount = visibleCount
+        self.todoIds = todoIds
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case totalCount = "total_count"
+        case visibleCount = "visible_count"
+        case todoIds = "todo_ids"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.key = (try? c.decodeIfPresent(TodoBoardDueKey.self, forKey: .key)) ?? .unknown("")
+        self.totalCount = (try? c.decodeIfPresent(Int.self, forKey: .totalCount)) ?? 0
+        self.visibleCount = (try? c.decodeIfPresent(Int.self, forKey: .visibleCount)) ?? 0
+        self.todoIds = (try? c.decodeIfPresent([TodoID].self, forKey: .todoIds)) ?? []
+    }
+}
+
+/// The open to-dos by when they are due (#19376): every bucket in order, each open to-do in exactly one.
+/// next_boundary is the next moment a to-do changes bucket, absent when none will; zone is the owner's time zone the
+/// days were read in, absent when unknown.
+public nonisolated struct TodoBoardDue: Codable, Hashable, Sendable {
+    public var groups: [TodoBoardDueGroup]
+    public var nextBoundary: String?
+    public var zone: String?
+
+    public init(groups: [TodoBoardDueGroup] = [], nextBoundary: String? = nil, zone: String? = nil) {
+        self.groups = groups
+        self.nextBoundary = nextBoundary
+        self.zone = zone
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case groups
+        case nextBoundary = "next_boundary"
+        case zone
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.groups = (try? c.decodeIfPresent([TodoBoardDueGroup].self, forKey: .groups)) ?? []
+        self.nextBoundary = try? c.decodeIfPresent(String.self, forKey: .nextBoundary)
+        self.zone = try? c.decodeIfPresent(String.self, forKey: .zone)
+    }
+}
+
+/// The complete v2 board, even when the list carries only a bounded closed window. Older managers omit
+/// project_groups, pending_decisions and due. An empty array means the manager supplied the field.
 public nonisolated struct TodoBoardProjection: Codable, Hashable, Sendable {
     public var statusGroups: [TodoBoardStatusGroup]
     public var directionGroups: [TodoBoardDirectionGroup]
     public var projectGroups: [TodoBoardProjectGroup]?
     public var pendingDecisions: [TodoPendingDecision]?
+    public var due: TodoBoardDue?
     public var sidebarTree: [TodoBoardSidebarNode]
     public var counts: TodoBoardCounts
 
-    public init(statusGroups: [TodoBoardStatusGroup] = [], directionGroups: [TodoBoardDirectionGroup] = [], projectGroups: [TodoBoardProjectGroup]? = nil, pendingDecisions: [TodoPendingDecision]? = nil, sidebarTree: [TodoBoardSidebarNode] = [], counts: TodoBoardCounts = TodoBoardCounts()) {
+    public init(statusGroups: [TodoBoardStatusGroup] = [], directionGroups: [TodoBoardDirectionGroup] = [], projectGroups: [TodoBoardProjectGroup]? = nil, pendingDecisions: [TodoPendingDecision]? = nil, due: TodoBoardDue? = nil, sidebarTree: [TodoBoardSidebarNode] = [], counts: TodoBoardCounts = TodoBoardCounts()) {
         self.statusGroups = statusGroups
         self.directionGroups = directionGroups
         self.projectGroups = projectGroups
         self.pendingDecisions = pendingDecisions
+        self.due = due
         self.sidebarTree = sidebarTree
         self.counts = counts
     }
@@ -505,6 +606,7 @@ public nonisolated struct TodoBoardProjection: Codable, Hashable, Sendable {
         case directionGroups = "direction_groups"
         case projectGroups = "project_groups"
         case pendingDecisions = "pending_decisions"
+        case due
         case sidebarTree = "sidebar_tree"
         case counts
     }
@@ -515,6 +617,7 @@ public nonisolated struct TodoBoardProjection: Codable, Hashable, Sendable {
         self.directionGroups = (try? c.decodeIfPresent([TodoBoardDirectionGroup].self, forKey: .directionGroups)) ?? []
         self.projectGroups = try? c.decodeIfPresent([TodoBoardProjectGroup].self, forKey: .projectGroups)
         self.pendingDecisions = try? c.decodeIfPresent([TodoPendingDecision].self, forKey: .pendingDecisions)
+        self.due = try? c.decodeIfPresent(TodoBoardDue.self, forKey: .due)
         self.sidebarTree = (try? c.decodeIfPresent([TodoBoardSidebarNode].self, forKey: .sidebarTree)) ?? []
         self.counts = (try? c.decodeIfPresent(TodoBoardCounts.self, forKey: .counts)) ?? TodoBoardCounts()
     }

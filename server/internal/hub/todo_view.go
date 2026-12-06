@@ -228,11 +228,12 @@ func mergeTodoBoards(boards []*assistantwire.TodoBoardProjection) *assistantwire
 		SidebarTree:      []assistantwire.TodoBoardSidebarNode{},
 		PendingDecisions: []assistantwire.TodoPendingDecision{},
 	}
-	projectGroupsComplete, pendingComplete := true, true
+	projectGroupsComplete, pendingComplete, dueComplete := true, true, true
 	for _, board := range boards {
 		out.Counts.Add(board.Counts)
 		out.SidebarTree = append(out.SidebarTree, board.SidebarTree...)
 		projectGroupsComplete = projectGroupsComplete && board.ProjectGroups != nil
+		dueComplete = dueComplete && board.Due != nil
 		pendingComplete = pendingComplete && board.PendingDecisions != nil
 		out.PendingDecisions = append(out.PendingDecisions, board.PendingDecisions...)
 	}
@@ -287,6 +288,32 @@ func mergeTodoBoards(boards []*assistantwire.TodoBoardProjection) *assistantwire
 				g.Counts.NeedsYou += next.Counts.NeedsYou
 			})
 	}
+	if dueComplete {
+		out.Due = mergeTodoBoardDue(boards)
+	}
+	return out
+}
+
+// mergeTodoBoardDue joins the managers' due buckets (#19376) in manager order, as the status groups: each manager
+// orders its own members. The next boundary is the earliest any manager names, the zone the one they all name.
+func mergeTodoBoardDue(boards []*assistantwire.TodoBoardProjection) *assistantwire.TodoBoardDue {
+	out := &assistantwire.TodoBoardDue{Zone: boards[0].Due.Zone}
+	for _, board := range boards {
+		if next := board.Due.NextBoundary; !next.IsZero() && (out.NextBoundary.IsZero() || next.Before(out.NextBoundary)) {
+			out.NextBoundary = next
+		}
+		if board.Due.Zone != out.Zone {
+			out.Zone = ""
+		}
+	}
+	out.Groups = mergeTodoBoardGroups(boards,
+		func(b *assistantwire.TodoBoardProjection) []assistantwire.TodoBoardDueGroup { return b.Due.Groups },
+		func(g assistantwire.TodoBoardDueGroup) assistantwire.TodoBoardDueKey { return g.Key },
+		func(g *assistantwire.TodoBoardDueGroup, next assistantwire.TodoBoardDueGroup) {
+			g.TodoIds = slices.Concat(g.TodoIds, next.TodoIds)
+			g.TotalCount += next.TotalCount
+			g.VisibleCount += next.VisibleCount
+		})
 	return out
 }
 

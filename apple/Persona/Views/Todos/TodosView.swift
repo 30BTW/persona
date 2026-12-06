@@ -80,7 +80,7 @@ struct TodosView: View {
         let chosen = picked.flatMap { p in state.map { selection(p, in: $0.result) } }
         VStack(spacing: Theme.Space.flush) {
             TodosModeBar(view: $viewMode, mode: $calendarMode, grouping: $grouping,
-                         groupings: TodosGrouping.offered(hasTree: model.directionTree != nil)) {
+                         groupings: TodosGrouping.offered(hasTree: model.directionTree != nil, hasDue: store.due != nil)) {
                 if viewMode == .list { listControls(searched) }
             }
             // selecting acts on the list's rows: the calendar, the grouping and the filter wait until it ends
@@ -166,7 +166,7 @@ struct TodosView: View {
     private func list(_ state: TodoFilteredList, searched: [TodoItem], scopeIsEmpty: Bool) -> some View {
         let result = state.result
         let calendar = TodoCalendar.userCalendar
-        let shown = TodosGrouping.resolved(grouping, hasTree: model.directionTree != nil)
+        let shown = TodosGrouping.resolved(grouping, hasTree: model.directionTree != nil, hasDue: store.due != nil)
         let directions = shown == .direction
             ? model.directionTree.map { visibleDirections($0, searched: searched, calendar: calendar) }
             : nil
@@ -199,6 +199,15 @@ struct TodosView: View {
                     directionSections(directions, result: result, activeSubtasks: state.activeSubtasks, calendar: calendar)
                 } else if shown == .project {
                     projectSections(result, activeSubtasks: state.activeSubtasks)
+                } else if shown == .due, let due = store.due {
+                    // By Due Date (#19376): the hub's buckets, then Done and Cancelled as by Pinned (no directions)
+                    let triage = TodoDueGroups.triage(result)
+                    TodoDueSections(sections: TodoDueGroups.sections(due, searched: searched, filter: listFilter,
+                                                                     narrowed: searched.count != store.todos.count,
+                                                                     now: clock, calendar: calendar)) { todo in
+                        todoRow(todo, triage: triage[todo.id], activeSubtaskState: state.activeSubtasks[todo.id])
+                    }
+                    directionSections([], result: result, activeSubtasks: state.activeSubtasks, calendar: calendar)
                 } else {
                     ForEach(TodoSection.allCases, id: \.self) { section in
                         let groups = TodoListLogic.sorted(result.groups(section), by: listSort, calendar: calendar)
@@ -219,6 +228,7 @@ struct TodosView: View {
         .refreshable {
             await store.refresh()
         }
+        .todoDueBoundaryRead(shown == .due ? store.due?.nextBoundary : nil) { await store.refresh() }
         .accessibleConfirmationDialog("Delete To-Do", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                       titleVisibility: .visible, hasCancel: true, presenting: deleting) { todo in
             Button("Delete", role: .destructive) { delete(todo) }

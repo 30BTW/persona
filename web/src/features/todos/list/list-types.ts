@@ -1,10 +1,11 @@
 import type { Todo } from "../../../lib/todos";
 import type { MenuAt } from "../../../ui/menu-model";
 
-/** The list by status sections (default, #3156), by folder (#2526), by pinned direction (#4352) or as a graph of requests. */
+/** The list by status sections (default, #3156), by folder (#2526), by pinned direction (#4352), as a graph of requests,
+ *  by category, or by due date (the hub's Overdue / Today / Later buckets, #19376). */
 export const GROUPING_KEY = "persona.todos.grouping";
 
-export type TodoGrouping = "status" | "folder" | "direction" | "request" | "category";
+export type TodoGrouping = "status" | "folder" | "direction" | "request" | "category" | "due";
 
 export const DONE_UNCATEGORIZED_ID = "__uncategorized__";
 

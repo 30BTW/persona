@@ -43,6 +43,9 @@ final class TodoStore {
     private(set) var views: [String: TodoSummary] = [:]
     /// The list's counts as the hub sent them; nil from a hub without them. Pages read `countsSource`.
     private(set) var counts: TodoCounts?
+    /// The board's due buckets as the last read had them (#19376, the list's By Due Date): nil from a hub that sends
+    /// none, and until the first read. Not kept across launches: the buckets move at midnight.
+    private(set) var due: TodoBoardDue?
     /// The places (`GET /api/v1/todos/places`), read with the list while V1 is on and the hub lists `todo_places`.
     private(set) var places: TodoPlaces?
     /// When the hub last answered a read of the list (kept with the views): the list says it while the hub is out of reach.
@@ -402,6 +405,7 @@ final class TodoStore {
         flushCache() // the previous hub's rows must not survive a switch or sign-out
         views = [:]
         counts = nil
+        due = nil
         places = nil
         placesListed = false
         placesRefused = nil
@@ -566,6 +570,7 @@ final class TodoStore {
             readAt = at
             apply(list, recounting: false)
             applyView(page.views, page.counts)
+            if page.due != due { due = page.due }
             // When it was read is kept with the views, at least once a minute when nothing else changed: a relaunch while
             // offline says the time the hub last answered, not the last time a view changed.
             if readAtKept.map({ at.timeIntervalSince($0) >= 60 }) ?? true { persistView() }
@@ -584,6 +589,7 @@ final class TodoStore {
             // Older hub without todos: hide entrance without error
             isSupported = false
             spacesSupported = false
+            if due != nil { due = nil }
             error = nil
             viewsRead = true
         } catch {

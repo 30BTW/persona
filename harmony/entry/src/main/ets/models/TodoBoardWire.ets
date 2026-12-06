@@ -159,14 +159,58 @@ export interface TodoBoardCounts {
 }
 
 /**
- * The complete v2 board, even when the list carries only a bounded closed window. Older managers omit project_groups
- * and pending_decisions. An empty array means the manager supplied the field.
+ * A due bucket of the open to-dos, in display order: overdue, due today in the owner's time zone, and later (a later
+ * day, or no due date).
+ */
+export type TodoBoardDueKey = "overdue" | "due_today" | "later";
+export const TODO_BOARD_DUE_KEYS: readonly TodoBoardDueKey[] = ["overdue", "due_today", "later"];
+
+/** A TodoBoardDueKey this app does not know, kept as it came. */
+export interface UnknownTodoBoardDueKey {
+  unknown: string;
+}
+
+/** A raw TodoBoardDueKey: one this app knows, or UnknownTodoBoardDueKey with the raw value. */
+export function parseTodoBoardDueKey(raw: string): TodoBoardDueKey | UnknownTodoBoardDueKey {
+  const known = TODO_BOARD_DUE_KEYS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownTodoBoardDueKey = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * One due bucket, its to-dos in the manager's order. Due groups fold nothing, so visible_count equals total_count.
+ */
+export interface TodoBoardDueGroup {
+  key: TodoBoardDueKey;
+  total_count: number;
+  visible_count: number;
+  todo_ids: TodoID[];
+}
+
+/**
+ * The open to-dos by when they are due (#19376): every bucket in order, each open to-do in exactly one. next_boundary
+ * is the next moment a to-do changes bucket, absent when none will; zone is the owner's time zone the days were read
+ * in, absent when unknown.
+ */
+export interface TodoBoardDue {
+  groups: TodoBoardDueGroup[];
+  next_boundary?: string;
+  zone?: string;
+}
+
+/**
+ * The complete v2 board, even when the list carries only a bounded closed window. Older managers omit project_groups,
+ * pending_decisions and due. An empty array means the manager supplied the field.
  */
 export interface TodoBoardProjection {
   status_groups: TodoBoardStatusGroup[];
   direction_groups: TodoBoardDirectionGroup[];
   project_groups?: TodoBoardProjectGroup[];
   pending_decisions?: TodoPendingDecision[];
+  due?: TodoBoardDue;
   sidebar_tree: TodoBoardSidebarNode[];
   counts: TodoBoardCounts;
 }

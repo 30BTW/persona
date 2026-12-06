@@ -664,6 +664,9 @@ nonisolated struct TodosPage: Equatable, Sendable {
     var list: [TodoItem]?
     var views: [String: TodoSummary] = [:]
     var counts: TodoCounts?
+    /// The board's due buckets (`board.due`, #19376): the open to-dos overdue, due today and later, as the hub put them;
+    /// nil from an older hub, or when the board or its `due` does not decode.
+    var due: TodoBoardDue?
     var etag: String?
     /// The hub-wide to-do revision this answer is current at (`X-Persona-Todos-Revision`, #13804): nil from a hub
     /// without `todo_revision`, or when a write raced the read. A pushed read asks `GET /api/v1/todos/revision` with it.
@@ -1442,6 +1445,7 @@ nonisolated extension APIClient {
         var todos: [TodoItem]
         var views: [String: TodoSummary] = [:]
         var counts: TodoCounts?
+        var due: TodoBoardDue?
 
         /// One row as listed: the to-do, and its view when it has one. A view that does not decode is no view (the row
         /// is filed by the app's own rules), never a row or a list lost.
@@ -1454,7 +1458,17 @@ nonisolated extension APIClient {
                 view = (try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(TodoSummary.self, forKey: .view)) ?? nil
             }
         }
-        enum CodingKeys: String, CodingKey { case todos, counts }
+        /// The todos_v2 board, of which the app reads only `due` (#19376). A board or a `due` that does not decode, or a
+        /// `due` naming no bucket this build knows, is no `due`, never a list lost.
+        nonisolated private struct Board: Decodable {
+            var due: TodoBoardDue?
+            enum CodingKeys: String, CodingKey { case due }
+            init(from decoder: Decoder) throws {
+                let read = (try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(TodoBoardDue.self, forKey: .due)) ?? nil
+                due = read.flatMap { found in found.groups.contains { TodoBoardDueKey.all.contains($0.key) } ? found : nil }
+            }
+        }
+        enum CodingKeys: String, CodingKey { case todos, counts, board }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1462,6 +1476,7 @@ nonisolated extension APIClient {
             todos = rows.map(\.todo)
             for row in rows { if let view = row.view { views[row.todo.id] = view } }
             counts = (try? c.decodeIfPresent(TodoCounts.self, forKey: .counts)) ?? nil
+            due = ((try? c.decodeIfPresent(Board.self, forKey: .board)) ?? nil)?.due
         }
     }
     private struct ItemResponse: Decodable { var item: FeedItem }
@@ -1510,13 +1525,15 @@ nonisolated extension APIClient {
         try await getDecodedOffMain("/api/v1/todos", as: TodosResponse.self).todos
     }
 
-    /// The list, unless it is still the one tagged `etag` (a 304: nil list, #9590), its rows' views and counts, and its
-    /// tag. Most `todos` events change nothing the list holds; reading it again was about 200 KB each on a busy hub.
+    /// The list, unless it is still the one tagged `etag` (a 304: nil list, #9590), its rows' views and counts, its due
+    /// buckets, and its tag. Most `todos` events change nothing the list holds; reading it again was about 200 KB each on
+    /// a busy hub.
     func todos(etag: String?) async throws -> TodosPage {
         let answer = try await conditionalGet("/api/v1/todos", query: [:], etag: etag, header: Self.todoRevisionHeader)
         guard let data = answer.data else { return TodosPage(list: nil, etag: answer.etag, revision: answer.header) }
         let read = try await Task.detached(priority: .userInitiated) { try JSON.decoder.decode(TodosResponse.self, from: data) }.value
-        return TodosPage(list: read.todos, views: read.views, counts: read.counts, etag: answer.etag, revision: answer.header)
+        return TodosPage(list: read.todos, views: read.views, counts: read.counts, due: read.due, etag: answer.etag,
+                         revision: answer.header)
     }
 
     /// The header a capable hub tags the to-do list and its revision with (#13804).
