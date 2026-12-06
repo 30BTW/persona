@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/screen"
 )
 
 // A new Codex start's goal (docs/integrations/agent-goal.md "A goal set at the start"): Codex's `/goal <objective>`,
@@ -98,12 +100,17 @@ func (n *Node) codexStartGoal(ctx context.Context, id, pane, goal string, unlock
 		// Only a refusal that typed nothing may be followed by the text: any other error may have left a draft.
 		return codexGoalOutcome{fallback: deliveryRefusal(err) != nil, path: path}
 	}
-	if err := n.codexSubmitted(ctx, pane); err != nil {
+	recorded, g, err := n.codexGoalSubmitted(ctx, pane, path, typedAt)
+	if err != nil {
 		n.logf("start %s: the /goal command may still be in the input box: %v", id, err)
 		return codexGoalOutcome{} // the box is uncertain: more text could join the command's draft
 	}
 	n.typing.typed(pane, cmd)
 	release() // typed: another message may follow now
+	if recorded {
+		n.logGoalSet(id, goal, g)
+		return codexGoalOutcome{set: true}
+	}
 	for deadline := time.Now().Add(codexGoalWait); time.Now().Before(deadline); {
 		select {
 		case <-ctx.Done():
@@ -111,25 +118,80 @@ func (n *Node) codexStartGoal(ctx context.Context, id, pane, goal string, unlock
 			return codexGoalOutcome{fallback: true, path: path, typedAt: typedAt}
 		case <-time.After(goalVerdictPoll):
 		}
-		// A new thread has no goal but the one just typed. Codex may keep a long objective another way (a paste
-		// placeholder, a file reference), so a goal updated since is this one whatever its objective reads.
-		_, _, g, _ := n.backgroundTasks(path)
-		if g == nil || g.UpdatedAt.Before(typedAt.Add(-time.Second)) {
-			continue
+		if g := n.codexGoalRecorded(path, typedAt); g != nil {
+			n.logGoalSet(id, goal, g)
+			return codexGoalOutcome{set: true}
 		}
-		state := "set"
-		if g.Status != proto.GoalActive {
-			state = "set, now " + g.Status
-		}
-		if g.Objective != goal {
-			state += fmt.Sprintf(" (the rollout keeps its objective as %d characters, typed %d)",
-				utf8.RuneCountInString(g.Objective), utf8.RuneCountInString(goal))
-		}
-		n.logf("start %s: goal %s", id, state)
-		return codexGoalOutcome{set: true}
 	}
 	n.logf("start %s: the rollout did not show the goal", id)
 	return codexGoalOutcome{fallback: true, path: path, typedAt: typedAt}
+}
+
+// codexGoalSubmitted confirms that /goal, typed at typedAt, went in: the composer emptied, or this thread's rollout
+// (path, the new thread's own file) recorded a goal updated since. The rollout is the stronger proof and needs no
+// screen: Codex may keep a view over the composer (a pager, a dialog) or leave the command on screen after taking it.
+// recorded says the rollout already showed the goal (g, nil when only the direct read at the end saw it). Neither seen
+// before codexConfirm runs out is uncertain, as codexSubmitted's: the command may still sit in the box, and nothing is
+// cleared, typed again or sent after it.
+func (n *Node) codexGoalSubmitted(ctx context.Context, pane, path string, typedAt time.Time) (recorded bool, g *proto.GoalInfo, err error) {
+	wait, cancel := context.WithTimeout(ctx, codexConfirm)
+	defer cancel()
+	// lastLook reads the rollout file itself before giving up: a goal the incremental scan has not caught up with
+	// still counts. A cancelled parent is no reason to doubt a recorded goal.
+	lastLook := func(cause error) (bool, *proto.GoalInfo, error) {
+		if g := n.codexGoalRecorded(path, typedAt); g != nil {
+			return true, g, nil
+		}
+		if codexRolloutGoalSet(path, typedAt) {
+			return true, nil, nil
+		}
+		return false, nil, uncertain(cause)
+	}
+	for {
+		select {
+		case <-wait.Done():
+			return lastLook(fmt.Errorf("Codex submission was not confirmed; check the computer before sending again: %w", wait.Err()))
+		case <-time.After(codexStep):
+		}
+		if g := n.codexGoalRecorded(path, typedAt); g != nil {
+			return true, g, nil
+		}
+		s, err := n.codexScreen(wait, pane)
+		if err != nil {
+			if errors.Is(err, errTerminalFinished) {
+				n.refreshFinishedHerdrPane(pane)
+			}
+			return lastLook(err)
+		}
+		if s.View == screen.CodexComposer && s.Draft == "" {
+			return false, nil, nil
+		}
+	}
+}
+
+// codexGoalRecorded is the goal this thread's rollout shows as updated since typedAt (a second of clock tolerance), nil
+// when it shows none: a goal from before the command, a cleared goal or another thread's rollout never counts. A new
+// thread has no goal but the one just typed. Codex may keep a long objective another way (a paste placeholder, a file
+// reference), so a goal updated since is this one whatever its objective reads.
+func (n *Node) codexGoalRecorded(path string, typedAt time.Time) *proto.GoalInfo {
+	_, _, g, _ := n.backgroundTasks(path)
+	if g == nil || g.UpdatedAt.Before(typedAt.Add(-time.Second)) {
+		return nil
+	}
+	return g
+}
+
+// logGoalSet logs a native goal the rollout confirmed; g is what it shows, nil when only the direct read saw it.
+func (n *Node) logGoalSet(id, goal string, g *proto.GoalInfo) {
+	state := "set"
+	if g != nil && g.Status != proto.GoalActive {
+		state = "set, now " + g.Status
+	}
+	if g != nil && g.Objective != goal {
+		state += fmt.Sprintf(" (the rollout keeps its objective as %d characters, typed %d)",
+			utf8.RuneCountInString(g.Objective), utf8.RuneCountInString(goal))
+	}
+	n.logf("start %s: goal %s", id, state)
 }
 
 // codexTextGoal delivers a start's goal as an ordinary message when Codex's own /goal could not be set: the same

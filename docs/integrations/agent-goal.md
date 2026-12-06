@@ -123,7 +123,10 @@ right after the start comes behind it. Codex takes `/goal` at once, also mid-tur
 ```
 
 The node confirms the goal from that line with a bounded wait, not from the screen: the thread is new, so a goal updated
-after `/goal` went in is this one. Its objective is usually the typed text; a long one (the cap is 2000 characters) goes
+after `/goal` went in is this one. That line also confirms the command left the input box: the node does not wait
+for an empty composer first, so a command Codex still shows in the box after taking it, or another view (the transcript
+pager, a dialog) over the composer, does not hide a goal the rollout recorded (#22747). Only this thread's rollout counts,
+and only a goal written after the command; anything else leaves the submission uncertain. Its objective is usually the typed text; a long one (the cap is 2000 characters) goes
 in as a paste, and Codex may keep it as a paste placeholder or a file reference instead, which the node logs. Only short
 objectives were checked by hand. When a turn ends with the goal still active, Codex starts the next one itself
 (`task_started` with `turn_attribution.turn_trigger: "goal"`). Checked 2026-11-18 with Codex 0.169 in a herdr pane:
@@ -141,7 +144,7 @@ ever shows a goal Codex itself recorded. Before the text is typed the pane is ch
 engine switch leaves the goal with the old thread), and the rollout itself is read once more for a native goal, so a
 confirmation the background scan has not caught up with still suppresses the fallback; a goal that starts with `/` is
 left alone, since Codex would run it as a command. There is no text fallback when the `/goal` command may still sit in the
-input box (the two would go as one message), when the thread's rollout is unknown, or on a screenless host — those
+input box (neither an empty composer nor the rollout confirmed it; the two would go as one message), when the thread's rollout is unknown, or on a screenless host — those
 stay log-only, and a fallback that cannot be delivered or read back is logged too. No outcome ever fails the start.
 The confirmation recheck and the text send are not atomic: a native goal recorded in the small gap between them leaves
 both the goal and the same condition as a message, never two commands, which does not change what the Agent is asked.
