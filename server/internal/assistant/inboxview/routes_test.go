@@ -450,9 +450,11 @@ func (testScopeExt) AgentTools(context.Context, bool) ([]proto.Tool, []proto.Too
 func (testScopeExt) CallTool(context.Context, string, string, string, json.RawMessage, bool) (proto.ToolResult, bool) {
 	return proto.ToolResult{}, false
 }
-func (testScopeExt) ConnectorTool(string) bool                  { return false }
-func (testScopeExt) ToolAccess(string) (bool, bool)             { return false, false }
-func (testScopeExt) AssistantSummary(context.Context, string, string) (string, bool) { return "", false }
+func (testScopeExt) ConnectorTool(string) bool      { return false }
+func (testScopeExt) ToolAccess(string) (bool, bool) { return false, false }
+func (testScopeExt) AssistantSummary(context.Context, string, string) (string, bool) {
+	return "", false
+}
 func (testScopeExt) AssistantLark(context.Context) (proto.AssistantLark, error) {
 	return proto.AssistantLark{}, nil
 }

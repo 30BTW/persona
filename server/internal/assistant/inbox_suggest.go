@@ -28,21 +28,21 @@ type suggestReported struct {
 }
 
 type suggestIn struct {
-	Kind     string           `json:"kind"`
-	Text     string           `json:"text"`
-	Note     string           `json:"note"`
-	Handback bool             `json:"handback"`
-	Outcome  string           `json:"outcome"`
-	Recap    string           `json:"recap"`
-	Title    string           `json:"title"`
-	Summary  string           `json:"summary"`
-	Machine  string           `json:"machine"`
-	Session  string           `json:"session"`
-	Cwd      string           `json:"cwd"`
-	Due      string           `json:"due"`
-	Related  []string         `json:"related"`
-	Mentions []InboxMention   `json:"mentions"`
-	Changes  []DocChange      `json:"changes"`
+	Kind     string                           `json:"kind"`
+	Text     string                           `json:"text"`
+	Note     string                           `json:"note"`
+	Handback bool                             `json:"handback"`
+	Outcome  string                           `json:"outcome"`
+	Recap    string                           `json:"recap"`
+	Title    string                           `json:"title"`
+	Summary  string                           `json:"summary"`
+	Machine  string                           `json:"machine"`
+	Session  string                           `json:"session"`
+	Cwd      string                           `json:"cwd"`
+	Due      string                           `json:"due"`
+	Related  []string                         `json:"related"`
+	Mentions []InboxMention                   `json:"mentions"`
+	Changes  []DocChange                      `json:"changes"`
 	Follow   *suggestFollow                   `json:"follow"`
 	Reported *suggestReported                 `json:"reported"`
 	TaskLink *assistantwire.TwinTaskLinkInput `json:"task_link,omitempty"`

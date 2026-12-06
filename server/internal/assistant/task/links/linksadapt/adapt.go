@@ -175,7 +175,9 @@ func (w *wireStateWriter) VisitSuggested() { w.value = assistantwire.TaskLinkSta
 func (w *wireStateWriter) VisitConfirmed() { w.value = assistantwire.TaskLinkStateConfirmed }
 func (w *wireStateWriter) VisitRejected()  { w.value = "" }
 
-type wireSourceWriter struct{ value assistantwire.TaskLinkSourceKind }
+type wireSourceWriter struct {
+	value assistantwire.TaskLinkSourceKind
+}
 
 func (w *wireSourceWriter) VisitManual()  { w.value = assistantwire.TaskLinkSourceManual }
 func (w *wireSourceWriter) VisitURL()     { w.value = assistantwire.TaskLinkSourceURL }
@@ -185,7 +187,9 @@ func (w *wireSourceWriter) VisitHandoff() { w.value = assistantwire.TaskLinkSour
 func (w *wireSourceWriter) VisitPlan()    { w.value = assistantwire.TaskLinkSourcePlan }
 func (w *wireSourceWriter) VisitBinding() { w.value = assistantwire.TaskLinkSourceBinding }
 
-type wireConfidenceWriter struct{ value assistantwire.TaskLinkConfidence }
+type wireConfidenceWriter struct {
+	value assistantwire.TaskLinkConfidence
+}
 
 func (w *wireConfidenceWriter) VisitNone()   { w.value = "" }
 func (w *wireConfidenceWriter) VisitHigh()   { w.value = assistantwire.TaskLinkConfidenceHigh }

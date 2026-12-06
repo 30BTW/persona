@@ -535,7 +535,7 @@ func TestTaskLinkNonOwnerTombstoneProtectionAndSingleTxConfirm(t *testing.T) {
 	if _, err := store.SaveInboxTaskLink(ctx, TaskLinkRow{
 		ID: "link-old", TaskID: "task-old", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-guard",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: meta},
-		State: TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual, CreatedAt: t0, UpdatedAt: t0,
+		State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual, CreatedAt: t0, UpdatedAt: t0,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +562,7 @@ func TestTaskLinkNonOwnerTombstoneProtectionAndSingleTxConfirm(t *testing.T) {
 	if _, err := store.CreateLink(ctx, TaskLinkRow{
 		ID: "link-rej-dup-sugg", TaskID: "task-rej", Kind: "pull_request", ExternalRef: TaskLinkInboxRefPrefix + "item-guard",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: meta},
-		State: TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, Confidence: TaskLinkConfidenceHigh, CreatedAt: t0, UpdatedAt: t0,
+		State:              TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, Confidence: TaskLinkConfidenceHigh, CreatedAt: t0, UpdatedAt: t0,
 	}); err != nil {
 		t.Fatal(err)
 	}
