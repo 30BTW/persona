@@ -103,7 +103,6 @@ struct OverviewComputersTile: View {
             Spacer(minLength: Theme.Space.flush)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .scaledFrame(minHeight: Theme.Size.box140, alignment: .topLeading)
         .card()
         .accessibilityElement(children: .contain)
     }
@@ -278,7 +277,12 @@ struct OverviewTokensTile: View {
                     symbol: Theme.Icon.pluginBolt,
                     tint: Theme.ai,
                     title: String(localized: "overview.tokens.title", defaultValue: "Tokens", comment: "Overview Tokens tile title")
-                )
+                ) {
+                    Text(String(localized: "Today"))
+                        .font(Theme.Font.label)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
 
                 Text(snapshot.todayText)
                     .font(Theme.Font.title.monospacedDigit())
@@ -287,14 +291,7 @@ struct OverviewTokensTile: View {
                     .minimumScaleFactor(0.75)
 
                 if let delta = snapshot.deltaText {
-                    Chip(
-                        text: delta,
-                        look: snapshot.deltaIsUp
-                            ? .tint(Theme.caution.opacity(0.14), text: Theme.cautionText)
-                            : .neutral,
-                        shrinks: true,
-                        compact: true
-                    )
+                    paceLine(delta, ahead: snapshot.deltaAhead)
                 }
 
                 Spacer(minLength: Theme.Space.flush)
@@ -330,13 +327,28 @@ struct OverviewTokensTile: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .scaledFrame(minHeight: Theme.Size.box140, alignment: .topLeading)
             .card()
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("overview.tile.tokens")
+    }
+
+    /// Today against a usual day by now, drawn as the Resources page's first card draws it (`ResourcesTodayTile`).
+    private func paceLine(_ text: String, ahead: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xxs) {
+            if ahead != 0 {
+                ThemedIcon(ahead > 0 ? Theme.Icon.up : Theme.Icon.down)
+                    .font(Theme.Font.labelHeavy)
+            }
+            Text(text)
+                .font(Theme.Font.labelStrong.monospacedDigit())
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(ahead > 0 ? Theme.cautionText : ahead < 0 ? Theme.positive : Color.secondary)
     }
 
     private func quotaHeading(account: String, window: String?) -> String {
@@ -402,7 +414,6 @@ struct OverviewKnowledgeTile: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .scaledFrame(minHeight: Theme.Size.box140, alignment: .topLeading)
             .card()
             .contentShape(.rect)
         }
@@ -489,7 +500,6 @@ struct OverviewCalendarTile: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .scaledFrame(minHeight: Theme.Size.box140, alignment: .topLeading)
             .card()
             .contentShape(.rect)
         }

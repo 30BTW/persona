@@ -15,6 +15,8 @@ struct OverviewModelTests {
         return cal
     }
 
+    private static let emptyHours = #"{"usage":{"zone":"UTC","hours":[],"machines":[],"total":{}}}"#
+
     private static func binding(_ host: String, group: String = "", manager: String? = nil) -> OverviewHubBinding {
         OverviewHubBinding(group: group, url: URL(string: "https://\(host).example.invalid")!, manager: manager)
     }
@@ -32,7 +34,7 @@ struct OverviewModelTests {
         let offline = try Self.machine("mac-2", name: "Laptop", online: false, cores: 4)
 
         let nowUnix = Int64(Self.fixedNow.timeIntervalSince1970)
-        // Computers metrics succeed and include a UsageCard (12_000 tokens today) for todayFallback.
+        // Computers metrics succeed and include a UsageCard (12_000 tokens today), Tokens' number without the hub's hours.
         hub.on("GET", "/api/v1/metrics", json: """
         {"machines":[
           {"machine_id":"mac-1","online":true,"system":{"os":"darwin","distro":"macos","name":"macOS","cores":8,"memory":17179869184},
@@ -47,8 +49,8 @@ struct OverviewModelTests {
           {"t":\(nowUnix - 600),"cpu":50}
         ]}}
         """)
-        // Usage days returns 404 (older hub), while usage windows succeeds.
-        hub.on("GET", "/api/v1/usage/days") { _ in throw APIError(status: 404, message: "Not Found") }
+        // Usage hours returns 404 (older hub), while usage windows succeeds.
+        hub.on("GET", "/api/v1/usage/hours") { _ in throw APIError(status: 404, message: "Not Found") }
         hub.on("GET", "/api/v1/usage/windows", json: """
         {"accounts":[{"id":"acct-1","provider":"claude","name":"Max","stale":false,
           "sampled_at":"2026-12-05T09:25:00Z",
@@ -93,8 +95,9 @@ struct OverviewModelTests {
         #expect(model.computers.summary.fleet.exceptions.first?.level == .offline)
         #expect(!model.computers.summary.cpuTrend.isEmpty)
 
-        #expect(model.tokens.summary.today == 12_000, "404 usage/days falls back to UsageCard todayFallback")
-        #expect(model.tokens.summary.changePercent == nil)
+        #expect(model.tokens.summary.today == 12_000, "404 usage/hours falls back to the computer cards' today")
+        #expect(model.tokens.summary.aheadPercent == nil)
+        #expect(model.tokens.deltaText == nil, "no pace, no comparison")
         #expect(model.tokens.quotaAccountName == "Max")
         #expect(!model.tokens.hasError)
 
@@ -112,7 +115,7 @@ struct OverviewModelTests {
     @Test func olderHubKBStats404FallsBackCleanlyWhileKeepingListActivity() async throws {
         let hub = FakeHub(url: "https://old-hub.example.invalid")
         hub.on("GET", "/api/v1/metrics") { _ in throw APIError(status: 404, message: "Not Found") }
-        hub.on("GET", "/api/v1/usage/days") { _ in throw APIError(status: 404, message: "Not Found") }
+        hub.on("GET", "/api/v1/usage/hours") { _ in throw APIError(status: 404, message: "Not Found") }
         hub.on("GET", "/api/v1/usage/windows") { _ in throw APIError(status: 404, message: "Not Found") }
         hub.on("GET", "/api/v1/assistant/tasks", json: #"{"tasks":[]}"#)
         // Advertises kb_stats in hello, yet returns 404 on /api/v1/kb/stats -> compatibility fallback.
@@ -153,7 +156,7 @@ struct OverviewModelTests {
         let gate = AsyncGate()
 
         firstHub.on("GET", "/api/v1/metrics", json: #"{"machines":[]}"#)
-        firstHub.on("GET", "/api/v1/usage/days", json: #"{"usage":{"zone":"UTC","days":[]}}"#)
+        firstHub.on("GET", "/api/v1/usage/hours", json: Self.emptyHours)
         firstHub.on("GET", "/api/v1/usage/windows", json: #"{"accounts":[]}"#)
         firstHub.on("GET", "/api/v1/assistant/tasks", json: #"{"tasks":[]}"#)
         firstHub.onAsync("GET", KBStats.path) { _ in await gate.wait() }
@@ -162,7 +165,7 @@ struct OverviewModelTests {
         }
 
         secondHub.on("GET", "/api/v1/metrics", json: #"{"machines":[]}"#)
-        secondHub.on("GET", "/api/v1/usage/days", json: #"{"usage":{"zone":"UTC","days":[]}}"#)
+        secondHub.on("GET", "/api/v1/usage/hours", json: Self.emptyHours)
         secondHub.on("GET", "/api/v1/usage/windows", json: #"{"accounts":[]}"#)
         secondHub.on("GET", "/api/v1/assistant/tasks", json: #"{"tasks":[]}"#)
         secondHub.on("GET", KBStats.path, json: #"{"entries":{"total":42,"projects":42}}"#)
@@ -200,7 +203,7 @@ struct OverviewModelTests {
     @Test func incompleteKBListDropsActivityAndOngoingMeetingWinsOverUpcoming() async throws {
         let hub = FakeHub(url: "https://hub-c.example.invalid")
         hub.on("GET", "/api/v1/metrics", json: #"{"machines":[]}"#)
-        hub.on("GET", "/api/v1/usage/days", json: #"{"usage":{"zone":"UTC","days":[]}}"#)
+        hub.on("GET", "/api/v1/usage/hours", json: Self.emptyHours)
         hub.on("GET", "/api/v1/usage/windows", json: #"{"accounts":[]}"#)
         hub.on("GET", "/api/v1/assistant/tasks", json: #"{"tasks":[]}"#)
         hub.on("GET", KBStats.path, json: #"{"entries":{"total":10,"docs":7,"future_kind":2}}"#)
@@ -276,6 +279,78 @@ struct OverviewModelTests {
 
         // Needs You renders owner-waiting items directly, excluding supervisor-held cards and display mirrors.
         #expect(model.needsYou.map(\.id) == ["interaction:ix-1", "interaction:ix-q-del", "todo:todo-wait"])
+    }
+
+    @Test func tokensTileShowsThePacesTodayAndComparesItWithAUsualDayByNow() async throws {
+        let hub = FakeHub(url: "https://hub-pace.example.invalid")
+        let nowUnix = Int64(Self.fixedNow.timeIntervalSince1970)
+        hub.on("GET", "/api/v1/metrics", json: """
+        {"machines":[{"machine_id":"mac-1","online":true,"points":[],
+          "usage":{"today":{"in":5000,"out":0,"cache_write":0,"cache_read":0,"req":1},"per_minute":0,"recent":[]}}]}
+        """)
+        // Early in the day: a part of today against whole days read -100% (#23635's review); the pace compares like with like.
+        hub.on("GET", "/api/v1/usage/hours", json: """
+        {"usage":{"zone":"UTC","hours":[{"t":\(nowUnix - 3600),"date":"2026-12-05","hour":8,"in":200000}],"machines":[],"total":{"in":200000},
+          "pace":{"today":324328,"usual_by_now":9518201,"usual_day":1899893688,"projected":1890699814,"days":7,"usual_hours":[]}}}
+        """)
+        hub.on("GET", "/api/v1/usage/windows", json: #"{"accounts":[]}"#)
+        hub.on("GET", "/api/v1/assistant/tasks", json: #"{"tasks":[]}"#)
+
+        let model = OverviewModel.testing(deps: OverviewDeps(
+            binding: { Self.binding("hub-pace") },
+            api: { hub.client },
+            now: { Self.fixedNow },
+            calendar: { Self.utcCalendar }
+        ))
+        await model.refresh()
+
+        #expect(hub.sent("GET", "/api/v1/usage/hours").first?.query["days"] == "1")
+        #expect(hub.sent("GET", "/api/v1/usage/days").isEmpty)
+        #expect(model.tokens.summary.today == 324_328, "the number is the pace's today, not the hours' or the cards'")
+        #expect(model.tokens.summary.aheadPercent == -97)
+        #expect(model.tokens.deltaAhead == -97)
+        #expect(model.tokens.deltaText == OverviewModel.paceText(-97))
+        #expect(model.tokens.todayText == TokenFormat.count(324_328))
+    }
+
+    @Test func openingOverviewNeverWritesAndMeetingsComeOnlyFromTheTodayCardOnThisDevice() async throws {
+        let hub = FakeHub(url: "https://hub-read.example.invalid")
+        hub.on("GET", "/api/v1/metrics", json: #"{"machines":[]}"#)
+        hub.on("GET", "/api/v1/usage/hours", json: Self.emptyHours)
+        hub.on("GET", "/api/v1/usage/windows", json: #"{"accounts":[]}"#)
+        hub.on("GET", "/api/v1/assistant/tasks", json: #"{"tasks":[]}"#)
+        hub.on("GET", KBStats.path, json: #"{"entries":{"total":1,"docs":1}}"#)
+        for kind in KBStats.EntryKind.allCases {
+            hub.on("GET", "/api/v1/kb/\(kind.rawValue)", json: #"{"items":[]}"#)
+        }
+        // A hub would make the day's Today card in the main chat on this call: Overview must never reach it.
+        hub.on("POST", "/api/v1/assistant/conversations/main-1/today") { _ in
+            Issue.record("Overview asked the hub for the Today card")
+            return Data(#"{"item":{"id":"t","kind":"today","ref":"2026-12-05"}}"#.utf8)
+        }
+
+        var held: [TodayBody.Meeting] = []
+        let model = OverviewModel.testing(deps: OverviewDeps(
+            binding: { Self.binding("hub-read") },
+            api: { hub.client },
+            hubFeatures: { [KBStats.feature] },
+            cachedTodayMeetings: { _, _ in held },
+            now: { Self.fixedNow },
+            calendar: { Self.utcCalendar }
+        ))
+        await model.refresh()
+        await model.refresh(force: true) // pull to refresh
+
+        #expect(!hub.requests.isEmpty)
+        #expect(hub.requests.allSatisfy { $0.method == "GET" }, "opening or refreshing Overview only reads")
+        #expect(model.calendarTile.meetingTitle == nil, "no Today card on the device, no meetings")
+        #expect(model.calendarTile.isLoaded)
+
+        // The main chat loads the day's card later: the next projection shows its meeting without asking the hub.
+        held = [TodayBody.Meeting(start: Self.fixedNow.addingTimeInterval(20 * 60), end: Self.fixedNow.addingTimeInterval(80 * 60), title: "Design Sync")]
+        await model.tick()
+        #expect(model.calendarTile.meetingTitle == "Design Sync")
+        #expect(hub.requests.allSatisfy { $0.method == "GET" })
     }
 
     @Test func navigationRoutingDispatchesDestinationsAndSidebarRootsCorrectly() throws {

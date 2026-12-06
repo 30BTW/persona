@@ -59,30 +59,25 @@ public nonisolated enum OverviewSummary {
             public var tone: UsageWindows.Tone { UsageWindows.windowTone(window) }
         }
 
+        /// Today's tokens so far, by the Resources page's first card's rule (`ResourcesTodaySummary`): the hub's pace when
+        /// it sends one, else today's hours, else the computer cards' today; nil with none of them.
         public let today: Int64?
-        /// The mean of the seven completed Hub days before today, when all seven buckets are present.
-        public let sevenDayAverage: Double?
-        public let changePercent: Double?
+        /// Today against a usual day by this time of day, in whole percent: the pace's, which compares `today` itself.
+        /// Nil without a pace (an older hub, no history yet), so a part of a day is never set against whole days.
+        public let aheadPercent: Int?
         public let tightestQuota: Quota?
 
-        /// Pass a fresh Hub snapshot (last bucket is today) and independently available usage as a fallback.
+        /// Pass `GET /api/v1/usage/hours` (nil when it failed) and the computer cards' usage as the fallback.
         public static func compute(
-            days: UsageDays?, todayFallback: Int64? = nil, accounts: [UsageAccount], now: Date
+            hours: UsageHours?, cards: [UsageCard] = [], accounts: [UsageAccount], now: Date
         ) -> Self {
-            let history = days?.days ?? []
-            let today = history.last?.tokens.total ?? todayFallback
-            let previous = history.dropLast().suffix(7)
-            let average = previous.count == 7 ? previous.reduce(0.0) { $0 + Double($1.tokens.total) } / 7 : nil
-            let change: Double? = if let today, let average, average > 0 {
-                (Double(today) - average) / average * 100
-            } else {
-                nil
-            }
+            let usage = ResourcesTodaySummary.compute(hours: hours, cards: cards)
+            let today: Int64? = hours != nil || !cards.isEmpty ? usage.used : nil
             let account = UsageWindows.top(UsageWindows.live(accounts, now: now), n: 1).first
             let quota = account.flatMap { account in
                 UsageWindows.tightestWindow(account).map { Quota(account: account, window: $0) }
             }
-            return Self(today: today, sevenDayAverage: average, changePercent: change, tightestQuota: quota)
+            return Self(today: today, aheadPercent: usage.aheadPercent, tightestQuota: quota)
         }
     }
 

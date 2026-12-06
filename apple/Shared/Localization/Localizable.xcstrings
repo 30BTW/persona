@@ -275665,7 +275665,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "概览"
+            "value": "总览"
           }
         }
       }
@@ -276218,78 +276218,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "今天"
-          }
-        }
-      }
-    },
-    "overview.tokens.deltaDown": {
-      "comment": "Overview Tokens tile: percent below 7-day average",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "-%lld%% vs 7d avg"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7日平均比 -%lld%%"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "较 7 日均值 -%lld%%"
-          }
-        }
-      }
-    },
-    "overview.tokens.deltaFlat": {
-      "comment": "Overview Tokens tile: equal to 7-day average",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "0% vs 7d avg"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7日平均比 0%"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "与 7 日均值持平"
-          }
-        }
-      }
-    },
-    "overview.tokens.deltaUp": {
-      "comment": "Overview Tokens tile: percent above 7-day average",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "+%lld%% vs 7d avg"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7日平均比 +%lld%%"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "较 7 日均值 +%lld%%"
           }
         }
       }

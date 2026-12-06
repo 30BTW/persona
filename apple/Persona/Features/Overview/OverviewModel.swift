@@ -73,8 +73,9 @@ nonisolated struct OverviewComputersSnapshot: Equatable, Sendable {
 nonisolated struct OverviewTokensSnapshot: Equatable, Sendable {
     var summary: OverviewSummary.Tokens
     var todayText: String
+    /// Today against a usual day by now, in the Resources page's words; nil without the hub's pace.
     var deltaText: String?
-    var deltaIsUp: Bool
+    var deltaAhead: Int
     var quotaAccountName: String?
     var quotaWindowLabel: String?
     var quotaRemainingFraction: Double?
@@ -86,10 +87,10 @@ nonisolated struct OverviewTokensSnapshot: Equatable, Sendable {
     var hasError: Bool
 
     static let empty = OverviewTokensSnapshot(
-        summary: OverviewSummary.Tokens.compute(days: nil, todayFallback: nil, accounts: [], now: .distantPast),
+        summary: OverviewSummary.Tokens.compute(hours: nil, accounts: [], now: .distantPast),
         todayText: "—",
         deltaText: nil,
-        deltaIsUp: false,
+        deltaAhead: 0,
         quotaAccountName: nil,
         quotaWindowLabel: nil,
         quotaRemainingFraction: nil,
@@ -168,9 +169,9 @@ struct OverviewDeps {
     var scopedMachines: @MainActor () -> [Machine]
     var scopedInteractions: @MainActor () -> [Interaction]
     var todos: @MainActor () -> [TodoItem]
+    /// Today's meetings from the main chat's Today card this device already holds. Overview never asks the hub for the
+    /// card: `POST …/today` makes the day's card in the main chat, and opening a page must not write anything.
     var cachedTodayMeetings: @MainActor (Date, Calendar) -> [TodayBody.Meeting]
-    var mainConversationID: @MainActor () -> String?
-    var fetchTodayMeetings: @MainActor (String, APIClient) async -> [TodayBody.Meeting]?
     var extraScheduleItems: @MainActor (Date, Calendar) -> [OverviewScheduleItem]
     var now: @MainActor () -> Date
     var calendar: @MainActor () -> Calendar
@@ -185,8 +186,6 @@ struct OverviewDeps {
         scopedInteractions: @escaping @MainActor () -> [Interaction] = { [] },
         todos: @escaping @MainActor () -> [TodoItem] = { [] },
         cachedTodayMeetings: @escaping @MainActor (Date, Calendar) -> [TodayBody.Meeting] = { _, _ in [] },
-        mainConversationID: @escaping @MainActor () -> String? = { nil },
-        fetchTodayMeetings: @escaping @MainActor (String, APIClient) async -> [TodayBody.Meeting]? = { _, _ in nil },
         extraScheduleItems: @escaping @MainActor (Date, Calendar) -> [OverviewScheduleItem] = { _, _ in [] },
         now: @escaping @MainActor () -> Date = { Date() },
         calendar: @escaping @MainActor () -> Calendar = { Calendar.current },
@@ -200,8 +199,6 @@ struct OverviewDeps {
         self.scopedInteractions = scopedInteractions
         self.todos = todos
         self.cachedTodayMeetings = cachedTodayMeetings
-        self.mainConversationID = mainConversationID
-        self.fetchTodayMeetings = fetchTodayMeetings
         self.extraScheduleItems = extraScheduleItems
         self.now = now
         self.calendar = calendar
@@ -223,12 +220,6 @@ struct OverviewDeps {
             todos: { TodoStore.shared.todos },
             cachedTodayMeetings: { now, calendar in
                 OverviewScheduleNormalizer.cachedMeetings(in: TasksStore.shared.feeds, now: now, calendar: calendar)
-            },
-            mainConversationID: { AppModel.shared.assistantMain?.sessionID },
-            fetchTodayMeetings: { conversation, api in
-                guard let item = try? await api.today(conversation: conversation) else { return nil }
-                TasksStore.shared.received(item, group: api.group)
-                return item.today?.meetings
             },
             navigate: navigate
         )
@@ -259,7 +250,7 @@ struct OverviewDeps {
     @ObservationIgnored private var computersLoaded = false
     @ObservationIgnored private var computersError = false
 
-    @ObservationIgnored private var usageDays: UsageDays?
+    @ObservationIgnored private var usageHours: UsageHours?
     @ObservationIgnored private var usageAccounts: [UsageAccount] = []
     @ObservationIgnored private var usageHubDay: String?
     @ObservationIgnored private var tokensLoaded = false
@@ -271,7 +262,6 @@ struct OverviewDeps {
     @ObservationIgnored private var kbLoaded = false
     @ObservationIgnored private var kbError = false
 
-    @ObservationIgnored private var fetchedMeetings: [TodayBody.Meeting]?
     @ObservationIgnored private var fetchedRoutines: [APIClient.ScheduledTask] = []
     @ObservationIgnored private var scheduleLoaded = false
 
@@ -361,7 +351,7 @@ struct OverviewDeps {
         reprojectAll(now: now, calendar: calendar)
 
         if let expectedDay = usageHubDay,
-           let currentDay = Self.hubDayString(now: now, zone: usageDays?.zone, fallback: calendar),
+           let currentDay = Self.hubDayString(now: now, zone: usageHours?.zone, fallback: calendar),
            currentDay != expectedDay,
            deps.api() != nil {
             tokensTask?.cancel()
@@ -410,7 +400,7 @@ struct OverviewDeps {
         cpuHistoryByMachine = [:]
         computersLoaded = false
         computersError = false
-        usageDays = nil
+        usageHours = nil
         usageAccounts = []
         usageHubDay = nil
         tokensLoaded = false
@@ -420,7 +410,6 @@ struct OverviewDeps {
         kbStatsUnsupported = false
         kbLoaded = false
         kbError = false
-        fetchedMeetings = nil
         fetchedRoutines = []
         scheduleLoaded = false
     }
@@ -499,8 +488,8 @@ struct OverviewDeps {
         computersLoaded = true
         computersError = anyFailed && freshMetrics.isEmpty
         reprojectComputers(now: now, calendar: calendar)
-        // If usage history was unavailable, latest metrics' UsageCards supply todayFallback for Tokens.
-        if tokensLoaded && usageDays == nil {
+        // Without the hub's hours, the latest metrics' usage cards give Tokens today's number.
+        if tokensLoaded && usageHours == nil {
             reprojectTokens(now: now)
         }
     }
@@ -508,8 +497,9 @@ struct OverviewDeps {
     private func loadTokens(gen: UInt64, now: Date, calendar: Calendar) async {
         guard let api = deps.api() else { return }
 
-        async let daysResult: Result<UsageDays, Error> = {
-            do { return .success(try await api.usageDays(8)) }
+        // Today's hours and the hub's pace (#21788), the Resources page's first card's source: one day is enough.
+        async let hoursResult: Result<UsageHours, Error> = {
+            do { return .success(try await api.usageHours(1)) }
             catch { return .failure(error) }
         }()
         async let accountsResult: Result<[UsageAccount], Error> = {
@@ -517,20 +507,20 @@ struct OverviewDeps {
             catch { return .failure(error) }
         }()
 
-        let (daysRes, accountsRes) = await (daysResult, accountsResult)
+        let (hoursRes, accountsRes) = await (hoursResult, accountsResult)
         guard !Task.isCancelled, generation == gen else { return }
 
         var failed = false
-        switch daysRes {
+        switch hoursRes {
         case .success(let fresh):
-            usageDays = fresh
+            usageHours = fresh
             usageHubDay = Self.hubDayString(now: now, zone: fresh.zone, fallback: calendar)
         case .failure(let error):
-            usageDays = nil
+            usageHours = nil
             usageHubDay = Self.hubDayString(now: now, zone: nil, fallback: calendar)
             if !error.isCancellation {
                 if let apiError = error as? APIError, apiError.status == 404 {
-                    // Older hub without /api/v1/usage/days: gracefully degrade using todayFallback.
+                    // Older hub without /api/v1/usage/hours: the computer cards' today, no comparison.
                 } else {
                     failed = true
                 }
@@ -548,7 +538,7 @@ struct OverviewDeps {
         }
 
         tokensLoaded = true
-        tokensError = failed && usageDays == nil && usageAccounts.isEmpty && todayUsageFallback == nil
+        tokensError = failed && usageHours == nil && usageAccounts.isEmpty && usageCards.isEmpty
         reprojectTokens(now: now)
     }
 
@@ -618,24 +608,13 @@ struct OverviewDeps {
         return (complete ? collected : nil, hadError)
     }
 
+    /// Reads only: routines from the hub, meetings from the Today card already on this device (each projection reads it
+    /// again, so the card counts once the main chat has it). No card, no meetings: never `POST …/today` from here.
     private func loadSchedule(gen: UInt64, now: Date, calendar: Calendar) async {
         guard let api = deps.api() else { return }
-        let mainID = deps.mainConversationID()
-        let cached = deps.cachedTodayMeetings(now, calendar)
-
-        async let meetingsTask: [TodayBody.Meeting]? = {
-            if !cached.isEmpty { return cached }
-            guard let mainID else { return nil }
-            return await deps.fetchTodayMeetings(mainID, api)
-        }()
-        async let routinesTask: [APIClient.ScheduledTask] = {
-            (try? await api.scheduledTasks()) ?? []
-        }()
-
-        let (meetings, routines) = await (meetingsTask, routinesTask)
+        let routines = (try? await api.scheduledTasks()) ?? []
         guard !Task.isCancelled, generation == gen else { return }
 
-        fetchedMeetings = meetings
         fetchedRoutines = routines
         scheduleLoaded = true
         reprojectScheduleAndNeedsYou(now: now, calendar: calendar)
@@ -643,10 +622,8 @@ struct OverviewDeps {
 
     // MARK: - Projections & Formatting (Outside SwiftUI `body`, P4)
 
-    private var todayUsageFallback: Int64? {
-        let cards = latestMetrics.values.compactMap(\.usage)
-        guard !cards.isEmpty else { return nil }
-        return cards.reduce(Int64(0)) { $0 + $1.today.total }
+    private var usageCards: [UsageCard] {
+        latestMetrics.values.compactMap(\.usage)
     }
 
     private func updateHeader(now: Date, calendar: Calendar) {
@@ -716,26 +693,13 @@ struct OverviewDeps {
 
     private func reprojectTokens(now: Date) {
         let summary = OverviewSummary.Tokens.compute(
-            days: usageDays,
-            todayFallback: todayUsageFallback,
+            hours: usageHours,
+            cards: usageCards,
             accounts: usageAccounts,
             now: now
         )
         let todayText = summary.today.map { TokenFormat.count($0) } ?? "—"
-        var deltaText: String?
-        var deltaIsUp = false
-        if let pct = summary.changePercent {
-            let rounded = Int(pct.rounded())
-            deltaIsUp = rounded > 0
-            let magnitude = abs(rounded)
-            if rounded > 0 {
-                deltaText = String(localized: "overview.tokens.deltaUp", defaultValue: "+\(magnitude)% vs 7d avg", comment: "Overview Tokens tile: percent above 7-day average")
-            } else if rounded < 0 {
-                deltaText = String(localized: "overview.tokens.deltaDown", defaultValue: "-\(magnitude)% vs 7d avg", comment: "Overview Tokens tile: percent below 7-day average")
-            } else {
-                deltaText = String(localized: "overview.tokens.deltaFlat", defaultValue: "0% vs 7d avg", comment: "Overview Tokens tile: equal to 7-day average")
-            }
-        }
+        let deltaText = summary.aheadPercent.map(Self.paceText)
         let quota = summary.tightestQuota
         let resetText = quota.flatMap { q -> String? in
             let text = UsageWindows.resetLabel(q.window.resetsAt, now: now)
@@ -745,7 +709,7 @@ struct OverviewDeps {
             summary: summary,
             todayText: todayText,
             deltaText: deltaText,
-            deltaIsUp: deltaIsUp,
+            deltaAhead: summary.aheadPercent ?? 0,
             quotaAccountName: quota?.account.name,
             quotaWindowLabel: quota?.window.label,
             quotaRemainingFraction: quota.map { min(max($0.remainingPercent / 100.0, 0), 1) },
@@ -780,7 +744,7 @@ struct OverviewDeps {
     }
 
     private func reprojectScheduleAndNeedsYou(now: Date, calendar: Calendar) {
-        let meetings = fetchedMeetings ?? deps.cachedTodayMeetings(now, calendar)
+        let meetings = deps.cachedTodayMeetings(now, calendar)
         let todos = deps.todos()
         let extra = deps.extraScheduleItems(now, calendar)
 
@@ -865,6 +829,17 @@ struct OverviewDeps {
 
     nonisolated static func shortTime(_ date: Date, calendar: Calendar) -> String {
         date.formatted(Date.FormatStyle(calendar: calendar).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+    }
+
+    /// The Resources page's first card's words for today against a usual day by now (`ResourcesTodayTile`).
+    nonisolated static func paceText(_ ahead: Int) -> String {
+        let pct = (Double(abs(ahead)) / 100.0).formatted(.percent.precision(.fractionLength(0)))
+        if ahead > 0 {
+            return String(localized: "resources.tile.paceMore", defaultValue: "\(pct) above usual", comment: "Resources summary tile: more tokens than a usual day by this time")
+        } else if ahead < 0 {
+            return String(localized: "resources.tile.paceLess", defaultValue: "\(pct) below usual", comment: "Resources summary tile: fewer tokens than a usual day by this time")
+        }
+        return String(localized: "resources.tile.paceSame", defaultValue: "As usual", comment: "Resources summary tile: as many tokens as a usual day by this time")
     }
 
     nonisolated static func formatCountdown(_ seconds: TimeInterval) -> String {

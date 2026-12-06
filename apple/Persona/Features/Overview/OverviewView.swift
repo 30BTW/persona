@@ -40,7 +40,7 @@ enum OverviewNavigation {
 }
 
 /// iPhone and iPad Morning Overview page (#23301):
-/// 2x2 tile grid (Computers, Tokens, Knowledge base, Calendar), followed by Needs You and the Today timeline.
+/// 2x2 tiles (Computers, Tokens, Knowledge base, Calendar), followed by Needs You and the Today timeline.
 struct OverviewView: View {
     var onNavigate: @MainActor (OverviewDestination) -> Void
 
@@ -52,13 +52,6 @@ struct OverviewView: View {
         let group = model.hub?.group ?? ""
         let manager = model.assistantManagerID ?? ""
         return "\(phase == .active)|\(group)|\(manager)"
-    }
-
-    private var gridColumns: [GridItem] {
-        Array(
-            repeating: GridItem(.flexible(), spacing: Theme.Space.m, alignment: .top),
-            count: 2
-        )
     }
 
     var body: some View {
@@ -87,24 +80,30 @@ struct OverviewView: View {
                     .accessibilityIdentifier("overview.header")
                 }
 
-                LazyVGrid(columns: gridColumns, spacing: Theme.Space.m) {
-                    OverviewComputersTile(
-                        snapshot: overview.computers,
-                        onOpenComputers: { overview.open(.computers) },
-                        onOpenMachine: { overview.open(.machine($0)) }
-                    )
-                    OverviewTokensTile(
-                        snapshot: overview.tokens,
-                        onOpenTokens: { overview.open(.tokens) }
-                    )
-                    OverviewKnowledgeTile(
-                        snapshot: overview.knowledge,
-                        onOpenKnowledge: { overview.open(.knowledge) }
-                    )
-                    OverviewCalendarTile(
-                        snapshot: overview.calendarTile,
-                        onOpenCalendar: { overview.open(.calendar) }
-                    )
+                // Two tiles a row, each row as tall as its taller tile's content (no fixed minimum, so a short tile never
+                // leaves the row blank below both).
+                VStack(spacing: Theme.Space.m) {
+                    EqualColumns(spacing: Theme.Space.m) {
+                        OverviewComputersTile(
+                            snapshot: overview.computers,
+                            onOpenComputers: { overview.open(.computers) },
+                            onOpenMachine: { overview.open(.machine($0)) }
+                        )
+                        OverviewTokensTile(
+                            snapshot: overview.tokens,
+                            onOpenTokens: { overview.open(.tokens) }
+                        )
+                    }
+                    EqualColumns(spacing: Theme.Space.m) {
+                        OverviewKnowledgeTile(
+                            snapshot: overview.knowledge,
+                            onOpenKnowledge: { overview.open(.knowledge) }
+                        )
+                        OverviewCalendarTile(
+                            snapshot: overview.calendarTile,
+                            onOpenCalendar: { overview.open(.calendar) }
+                        )
+                    }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("overview.tiles")

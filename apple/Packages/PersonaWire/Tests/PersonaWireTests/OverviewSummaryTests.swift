@@ -54,40 +54,61 @@ private func overviewCalendar(_ timeZone: TimeZone = TimeZone(secondsFromGMT: 0)
     #expect(tile.cpuTrend.isEmpty)
 }
 
-private func overviewUsage(_ amounts: [Int64]) -> UsageDays {
-    .init(zone: "UTC", days: amounts.enumerated().map { day, amount in
-        .init(date: "2026-12-0\(day + 1)", tokens: .init(input: amount))
-    })
+private func overviewHours(_ amounts: [Int64], date: String = "2026-12-06", pace: UsagePace? = nil) -> UsageHours {
+    let hours = amounts.enumerated().map { hour, amount in
+        UsageHour(t: 1_796_515_200 + Int64(hour) * 3600, date: date, hour: hour, tokens: .init(input: amount))
+    }
+    let total = hours.reduce(UsageTokens()) { $0 + $1.tokens }
+    return UsageHours(zone: "UTC", hours: hours, machines: [], total: total, pace: pace)
 }
 
-@Test func overviewTokensComparesTodayToSevenCompletedDays() {
+private func overviewCard(_ amount: Int64) -> UsageCard {
+    UsageCard(today: .init(input: amount), perMinute: 0, recent: [])
+}
+
+@Test func overviewTokensShowsAndComparesThePacesToday() {
+    // 01:30 in the mock hub (#23635's review): a part of a day against whole days read -100%; the pace says -97%, and
+    // the number on the tile is the very `today` the pace compares.
+    let pace = UsagePace(today: 324_328, usualByNow: 9_518_201, usualDay: 1_899_893_688, projected: 1_890_699_814,
+                         days: 7, usualHours: [])
     let tile = OverviewSummary.Tokens.compute(
-        days: overviewUsage([0, 10, 10, 20, 20, 20, 25, 21]), todayFallback: 200,
-        accounts: [], now: overviewDate("2026-12-08T09:00:00Z")
+        hours: overviewHours([200_000, 100_000], pace: pace), cards: [overviewCard(5_000)],
+        accounts: [], now: overviewDate("2026-12-06T01:30:00Z")
     )
-    #expect(tile.today == 21)
-    #expect(tile.sevenDayAverage == 15)
-    #expect(tile.changePercent == 40)
+    #expect(tile.today == 324_328)
+    #expect(tile.aheadPercent == -97)
+    #expect(tile.today == pace.today && tile.aheadPercent == pace.aheadPercent)
     #expect(tile.tightestQuota == nil)
+
+    let ahead = OverviewSummary.Tokens.compute(
+        hours: overviewHours([], pace: .init(today: 150, usualByNow: 100, usualDay: 400, projected: 450, days: 7, usualHours: [])),
+        accounts: [], now: overviewDate("2026-12-06T09:00:00Z")
+    )
+    #expect(ahead.today == 150)
+    #expect(ahead.aheadPercent == 50)
 }
 
-@Test func overviewTokensDegradesForMissingShortAndZeroHistory() {
-    let now = overviewDate("2026-12-08T09:00:00Z")
-    let missing = OverviewSummary.Tokens.compute(days: nil, todayFallback: 36, accounts: [], now: now)
-    #expect(missing.today == 36)
-    #expect(missing.sevenDayAverage == nil)
-    #expect(missing.changePercent == nil)
-    let empty = OverviewSummary.Tokens.compute(days: overviewUsage([]), accounts: [], now: now)
-    #expect(empty.today == nil)
-    let allDays = overviewUsage([0, 0, 0, 0, 0, 0, 0, 50])
-    let short = UsageDays(zone: allDays.zone, days: Array(allDays.days.suffix(2)))
-    let partial = OverviewSummary.Tokens.compute(days: short, accounts: [], now: now)
-    #expect(partial.today == 50)
-    #expect(partial.sevenDayAverage == nil)
-    let zero = OverviewSummary.Tokens.compute(days: allDays, accounts: [], now: now)
-    #expect(zero.today == 50)
-    #expect(zero.sevenDayAverage == 0)
-    #expect(zero.changePercent == nil)
+@Test func overviewTokensWithoutPaceShowTodayWithoutComparison() {
+    let now = overviewDate("2026-12-06T09:00:00Z")
+    // An older hub's hours (no pace): today's hours added up, nothing to compare with.
+    let hours = OverviewSummary.Tokens.compute(hours: overviewHours([30, 12]), cards: [overviewCard(900)], accounts: [], now: now)
+    #expect(hours.today == 42)
+    #expect(hours.aheadPercent == nil)
+    // A pace with nothing usual by now compares nothing either.
+    let quiet = OverviewSummary.Tokens.compute(
+        hours: overviewHours([], pace: .init(today: 70, usualByNow: 0, usualDay: 500, projected: 570, days: 7, usualHours: [])),
+        accounts: [], now: now
+    )
+    #expect(quiet.today == 70)
+    #expect(quiet.aheadPercent == nil)
+    // No hours at all (404 or a failed read): the computer cards' today.
+    let cards = OverviewSummary.Tokens.compute(hours: nil, cards: [overviewCard(20), overviewCard(16)], accounts: [], now: now)
+    #expect(cards.today == 36)
+    #expect(cards.aheadPercent == nil)
+    // Nothing known: no number.
+    let none = OverviewSummary.Tokens.compute(hours: nil, accounts: [], now: now)
+    #expect(none.today == nil)
+    #expect(none.aheadPercent == nil)
 }
 
 @Test func overviewTokensSelectsTheRelevantLiveQuotaAndItsOwnReset() throws {
@@ -111,7 +132,7 @@ private func overviewUsage(_ amounts: [Int64]) -> UsageDays {
             .init(label: "7d", windowMinutes: 10_080, usedPercent: 100, resetsAt: later)
         ], sampledAt: now.addingTimeInterval(-UsageWindows.sampleMaxAge - 1))
     ]
-    let tile = OverviewSummary.Tokens.compute(days: nil, accounts: accounts, now: now)
+    let tile = OverviewSummary.Tokens.compute(hours: nil, accounts: accounts, now: now)
     let quota = try #require(tile.tightestQuota)
     #expect(quota.account.id == "a")
     #expect(quota.window.label == "5h")
@@ -128,7 +149,7 @@ private func overviewUsage(_ amounts: [Int64]) -> UsageDays {
         .init(label: "B shorter", windowMinutes: 60, usedPercent: 60, resetsAt: nil, model: " B "),
         .init(label: "B longer", windowMinutes: 300, usedPercent: 80, resetsAt: nil, model: "b")
     ], sampledAt: now, stale: true)
-    let result = OverviewSummary.Tokens.compute(days: nil, accounts: [account], now: now)
+    let result = OverviewSummary.Tokens.compute(hours: nil, accounts: [account], now: now)
     let quota = try #require(result.tightestQuota)
     #expect(quota.window.label == "B longer")
     #expect(quota.headroom == UsageWindows.headroom(account))
@@ -145,7 +166,7 @@ private func overviewUsage(_ amounts: [Int64]) -> UsageDays {
         .init(label: "protected", windowMinutes: 300, usedPercent: 70, resetsAt: firstReset, protectPercent: 90),
         .init(label: "tighter-remaining", windowMinutes: 10_080, usedPercent: 80, resetsAt: secondReset, protectPercent: 100)
     ], sampledAt: now)
-    let planQuota = try #require(OverviewSummary.Tokens.compute(days: nil, accounts: [planRemainingTie], now: now).tightestQuota)
+    let planQuota = try #require(OverviewSummary.Tokens.compute(hours: nil, accounts: [planRemainingTie], now: now).tightestQuota)
     #expect(planQuota.window.label == "tighter-remaining")
     #expect(planQuota.remainingPercent == 20)
     #expect(planQuota.window.resetsAt == secondReset)
