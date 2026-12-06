@@ -24,9 +24,10 @@ type turns struct {
 	mu sync.Mutex
 	// kitDown: CardKit would not make a progress card (stream.go); until then they are sent as messages.
 	kitDown time.Time
-	// workers are the agent messages' workers, the chat's messages being handled (message.go) and the agents and
-	// start forms a card's press starts (card_actions.go), still running (Layer.Wait).
-	workers sync.WaitGroup
+	// workers are the agent messages' workers, the chat's messages being handled (message.go), the workbench
+	// callbacks (workbench.go, companions.go) and the agents and start forms a card's press starts
+	// (card_actions.go), still running (Layer.Wait).
+	workers workerGroup
 	// posts are the to-do topic lines waiting to be said (thread_posts.go).
 	posts threadPoster
 	// book is the chat's state (chat_state.go).
@@ -51,16 +52,58 @@ type turns struct {
 	batchDone     map[string]time.Time
 }
 
-// wait waits for the workers, or ctx.
-func (t *turns) wait(ctx context.Context) error {
-	done := make(chan struct{})
-	go func() { t.workers.Wait(); close(done) }()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+// workerGroup counts in-flight background workers so Layer.Wait can drain them with a context deadline
+// without sync.WaitGroup's concurrent Add(0->1)/Wait panic or a leaked waiter goroutine.
+type workerGroup struct {
+	mu    sync.Mutex
+	count int
+	idle  chan struct{}
+}
+
+func (g *workerGroup) Add(delta int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.count += delta
+	if g.count < 0 {
+		panic("lark: negative workerGroup counter")
 	}
+	if g.count == 0 && g.idle != nil {
+		close(g.idle)
+		g.idle = nil
+	}
+}
+
+func (g *workerGroup) Done() { g.Add(-1) }
+
+func (g *workerGroup) wait(ctx context.Context) error {
+	for {
+		g.mu.Lock()
+		if g.count == 0 {
+			g.mu.Unlock()
+			return nil
+		}
+		if g.idle == nil {
+			g.idle = make(chan struct{})
+		}
+		ch := g.idle
+		g.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// wait waits for the workers (and, once the run context has ended, any standing workbench loop), or ctx.
+func (t *turns) wait(ctx context.Context) error {
+	if err := t.workers.wait(ctx); err != nil {
+		return err
+	}
+	if rctx := t.h.RunCtx(); rctx != nil && rctx.Err() != nil {
+		return t.wb.loops.wait(ctx)
+	}
+	return nil
 }
 
 func newTurns(h Host) *turns {
@@ -78,8 +121,34 @@ type core struct {
 	t *turns
 }
 
-func (s core) logf(format string, args ...any)       { s.h.Logf(format, args...) }
-func (s core) runCtx() context.Context               { return s.h.RunCtx() }
+func (s core) logf(format string, args ...any) { s.h.Logf(format, args...) }
+func (s core) runCtx() context.Context         { return s.h.RunCtx() }
+
+func (s core) runBaseCtx() context.Context {
+	if ctx := s.runCtx(); ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
+// goWorker runs fn in a background goroutine tracked by Layer.Wait, deriving its deadline context from
+// the run context. It skips starting work once the run context has ended.
+func (s core) goWorker(timeout time.Duration, fn func(context.Context)) {
+	base := s.runBaseCtx()
+	if base.Err() != nil {
+		return
+	}
+	s.t.workers.Add(1)
+	go func() {
+		defer s.t.workers.Done()
+		if base.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(base, timeout)
+		defer cancel()
+		fn(ctx)
+	}()
+}
 func (s core) botLang(ctx context.Context) i18n.Lang { return s.h.Lang(ctx) }
 func (s core) chansNow() time.Time                   { return s.h.Now() }
 

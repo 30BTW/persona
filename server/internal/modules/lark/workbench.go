@@ -80,27 +80,19 @@ func (s core) workbenchNav(ctx context.Context, a *botcard.CardAction) *botcard.
 			return toast("error", i18n.T(l, "assistant-feishu_cards.agents_off_short"))
 		}
 	case "refresh":
-		go func() {
-			cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			s.workbenchRefresh(cctx)
-		}()
+		s.goWorker(30*time.Second, s.workbenchRefresh)
 		return toast("success", wbT(l, "refreshed"))
 	case "ix":
 		id := a.Str("id")
-		go func() {
-			cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
+		s.goWorker(30*time.Second, func(cctx context.Context) {
 			s.workbenchBringCard(cctx, id)
-		}()
+		})
 		return toast("info", wbT(l, "opening"))
 	case "today", "inbox", "tasks", "decisions", "home", "list":
 	default:
 		return toast("info", i18n.T(l, "assistant-feishu_cards.card_expired"))
 	}
-	go func() {
-		cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+	s.goWorker(30*time.Second, func(cctx context.Context) {
 		post := func(c *botcard.Card, fallback string) {
 			if _, err := s.botPostTo(cctx, feishuTarget{}, "", c, fallback, ""); err != nil {
 				s.logf("bots: workbench %s: %v", to, err)
@@ -130,7 +122,7 @@ func (s core) workbenchNav(ctx context.Context, a *botcard.CardAction) *botcard.
 		case "home":
 			s.summonWorkbench(cctx)
 		}
-	}()
+	})
 	return toast("info", wbT(l, "opening"))
 }
 
@@ -503,10 +495,11 @@ func (s core) workbenchInboxAction(ctx context.Context, a *botcard.CardAction) *
 			list = mid // pressed on the Inbox card: it is redrawn once the reply goes out
 		}
 		expectedVersion, _ := strconv.Atoi(a.Str("version"))
-		go func() {
-			cctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
+		s.goWorker(2*time.Minute, func(cctx context.Context) {
 			cardItem, text, err := s.h.DraftReply(cctx, id, instruction, expectedVersion, op == "redraft")
+			if cctx.Err() != nil {
+				return
+			}
 			if cardItem.ID == "" {
 				cardItem = it
 				if err == nil {
@@ -523,7 +516,7 @@ func (s core) workbenchInboxAction(ctx context.Context, a *botcard.CardAction) *
 			if _, err := s.botPostTo(cctx, feishuTarget{}, mid, card, "", ""); err != nil {
 				s.logf("bots: draft card: %v", err)
 			}
-		}()
+		})
 		return toast("info", wbT(l, "drafting"))
 	case "send":
 		text := strings.TrimSpace(a.Form("text"))
@@ -537,13 +530,11 @@ func (s core) workbenchInboxAction(ctx context.Context, a *botcard.CardAction) *
 		// whether that legacy card is still allowed; inside policy scope it fails closed.
 		expectedVersion, _ := strconv.Atoi(a.Str("version"))
 		list := a.Str("list")
-		go func() {
-			cctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
+		s.goWorker(time.Minute, func(cctx context.Context) {
 			// One reply per draft card however many presses: the card's message is the send's id, and a press that
 			// comes after the reply filed the item changes nothing (the first one drew the card).
 			filed, err := s.h.ReplyInbox(cctx, id, text, "feishu-workbench-"+mid, expectedVersion)
-			if filed {
+			if filed || cctx.Err() != nil {
 				return
 			}
 			// Sent, the draft is over: grey, what went out.
@@ -559,7 +550,7 @@ func (s core) workbenchInboxAction(ctx context.Context, a *botcard.CardAction) *
 				listCard, _ := s.inboxCard(cctx)
 				_ = s.botUpdateCard(cctx, list, listCard)
 			}
-		}()
+		})
 		return toast("info", wbT(l, "sending"))
 	}
 	return toast("info", i18n.T(l, "assistant-feishu_cards.card_expired"))

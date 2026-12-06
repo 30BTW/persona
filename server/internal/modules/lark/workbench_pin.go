@@ -31,28 +31,73 @@ const (
 // workbenchState is what the workbench keeps in memory: whether the switch was on when last read (the posts read it
 // without a call), and the loop that looks at the pinned card.
 type workbenchState struct {
-	on   atomic.Bool
-	loop sync.Once
+	on          atomic.Bool
+	mu          sync.Mutex
+	loopRunning bool
+	loopCtx     context.Context
+	loopGen     uint64
+	loopEvery   time.Duration // tests may shorten workbenchEvery
+	loops       workerGroup
 }
 
-// workbenchOn notes the switch as just read: the stamp follows it, and the first time it is on the loop starts.
+// workbenchOn notes the switch as just read: the stamp follows it, and while a cancellable run context is live
+// it ensures one refresh loop is running for that run.
 func (s core) workbenchOn(f assistantwire.FeishuFeatures, ready bool) bool {
 	on := ready && f.Workbench
 	s.t.wb.on.Store(on)
-	if on {
-		s.t.wb.loop.Do(func() { go s.workbenchLoop() })
+	if !on {
+		return false
 	}
-	return on
+	ctx := s.runBaseCtx()
+	if ctx.Done() == nil || ctx.Err() != nil {
+		return true
+	}
+	wb := &s.t.wb
+	wb.mu.Lock()
+	if wb.loopRunning && wb.loopCtx != nil && wb.loopCtx.Err() == nil {
+		wb.mu.Unlock()
+		return true
+	}
+	wb.loopRunning = true
+	wb.loopCtx = ctx
+	wb.loopGen++
+	gen := wb.loopGen
+	every := wb.loopEvery
+	if every <= 0 {
+		every = workbenchEvery
+	}
+	wb.loops.Add(1)
+	wb.mu.Unlock()
+	go s.workbenchLoop(ctx, gen, every)
+	return true
 }
 
-func (s core) workbenchLoop() {
-	t := time.NewTicker(workbenchEvery)
-	defer t.Stop()
-	for range t.C {
-		if !s.t.wb.on.Load() || s.boardRef(context.Background()) == nil {
-			continue
+func (s core) workbenchLoop(ctx context.Context, gen uint64, every time.Duration) {
+	defer func() {
+		wb := &s.t.wb
+		wb.mu.Lock()
+		if wb.loopGen == gen {
+			wb.loopRunning = false
+			wb.loopCtx = nil
 		}
-		s.boardRefresh()
+		wb.mu.Unlock()
+		wb.loops.Done()
+	}()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if ctx.Err() != nil {
+				return
+			}
+			if !s.t.wb.on.Load() || s.boardRef(ctx) == nil {
+				continue
+			}
+			s.boardRefreshWith(ctx)
+		}
 	}
 }
 

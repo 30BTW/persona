@@ -83,7 +83,11 @@ func (s core) setBoardRef(ctx context.Context, ref *botBoardRef) {
 // verify", the assistant connected. The board is edited boardSettle later, once for all that came meanwhile. A chat with
 // no board has nothing to edit, and nothing is scheduled.
 func (s core) boardChanged() {
-	if s.boardRef(context.Background()) == nil {
+	base := s.runBaseCtx()
+	if base.Err() != nil {
+		return
+	}
+	if s.boardRef(base) == nil {
 		return
 	}
 	p := &s.t.board
@@ -98,7 +102,9 @@ func (s core) boardChanged() {
 
 // boardRefresh edits the board to what is waiting now (or sends a new one when it can no longer be edited), unless the
 // switch is off or the bot is not ready.
-func (s core) boardRefresh() {
+func (s core) boardRefresh() { s.boardRefreshWith(s.runBaseCtx()) }
+
+func (s core) boardRefreshWith(base context.Context) {
 	p := &s.t.board
 	p.mu.Lock()
 	p.armed = false // a change from here on is for the next edit
@@ -106,11 +112,17 @@ func (s core) boardRefresh() {
 	if p.done != nil {
 		defer p.done()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if base == nil {
+		base = context.Background()
+	}
+	if base.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(base, 30*time.Second)
 	defer cancel()
 	p.run.Lock()
 	defer p.run.Unlock()
-	if !s.h.FleetReady() {
+	if ctx.Err() != nil || !s.h.FleetReady() {
 		return
 	}
 	// The status first: it starts the chat afresh when the bot was paired again, and the board of the old owner goes

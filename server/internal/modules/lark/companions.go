@@ -298,11 +298,7 @@ func (s core) postWorkbench(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusConflict, errors.New("the Lark bot's workbench is off"))
 		return
 	}
-	go func() {
-		cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		s.summonWorkbench(cctx)
-	}()
+	s.goWorker(30*time.Second, s.summonWorkbench)
 	apierr.WriteJSON(w, map[string]any{"ok": true})
 }
 
