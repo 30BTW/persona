@@ -11,21 +11,20 @@ import (
 	"github.com/nwverse/persona/server/internal/errreport"
 )
 
-type errorCategory string
-
+// The categories an error bucket can name, the "category" of its view; errorBucketOf picks one of them.
 const (
-	errorHTTP5xx errorCategory = "http_5xx"
-	errorPanic   errorCategory = "panic"
-	errorRelay   errorCategory = "relay"
-	errorBus     errorCategory = "bus"
-	errorOther   errorCategory = "other"
+	errorHTTP5xx = "http_5xx"
+	errorPanic   = "panic"
+	errorRelay   = "relay"
+	errorBus     = "bus"
+	errorOther   = "other"
 
 	hubErrorBucketLimit = 30
 )
 
 // Only a known category, a registered route template and a status can be retained from a log message.
 type errorBucketKey struct {
-	category errorCategory
+	category string
 	route    string
 	status   int
 }
@@ -47,11 +46,11 @@ type errorSummaryView struct {
 }
 
 type errorBucketView struct {
-	Category errorCategory `json:"category"`
-	Route    string        `json:"route"`
-	Status   int           `json:"status,omitempty"`
-	Count    int           `json:"count"`
-	LastAt   time.Time     `json:"last_at"`
+	Category string    `json:"category"`
+	Route    string    `json:"route"`
+	Status   int       `json:"status,omitempty"`
+	Count    int       `json:"count"`
+	LastAt   time.Time `json:"last_at"`
 }
 
 // addBucket records a group under the same lock and hour as the total. Even when all the
