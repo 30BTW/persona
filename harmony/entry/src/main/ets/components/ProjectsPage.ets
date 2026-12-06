@@ -679,7 +679,7 @@ export struct ProjectsPage {
         controlScale:this.outlineControlScale(),
         fontScale:nativeEnvironment.fontScale,tint:this.tint(agent),useHerdrTabName:this.useHerdrTabFor(agent),subordinate:true})
     }.width('100%')
-      .accessibilityGroup(true).accessibilityText([this.displayAgentTitle(agent),agent.preview,tr(agent.stateLabel),this.agentContext(agent,paneName,starter),agent.todoTitle,this.age(agent)].filter((v:string) => !!v).join(' · '))
+      .accessibilityGroup(true).accessibilityText([this.displayAgentTitle(agent),agent.isCodexWaiting ? tr('agent_preview_first_message') : agent.preview,tr(agent.stateLabel),this.agentContext(agent,paneName,starter),agent.todoTitle,this.age(agent)].filter((v:string) => !!v).join(' · '))
       .accessibilitySelected(this.adjacentItem === 'session:' + agent.row.key())
       .onClick(() => this.chooseAgent(agent)).bindContextMenu(this.cellActions(agent,treeKey),ResponseType.LongPress).id(this.agentRepositories ? 'agents.repo.session' : 'projects.inline_session')
   }

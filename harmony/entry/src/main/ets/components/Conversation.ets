@@ -121,6 +121,9 @@ import { ConversationDocScannerSheet } from './ConversationDocScannerSheet';
 import { ConversationArchivedBanner } from './ConversationArchivedBanner';
 import { ConversationAsideProvenanceBanner } from './ConversationAsideProvenanceBanner';
 import { ConversationFallbackSlot } from './ConversationFallbackSlot';
+import { ConversationCompactionPill } from './ConversationCompactionPill';
+import { codexWaitingComputerName, isCodexWaitingSession } from '../core/CodexWaiting';
+import { PersonaEmptyState } from './PersonaEmptyState';
 import {
   collectMissingReplyCatalogIds,
   computeMessageExchangeUsages,
@@ -4052,7 +4055,7 @@ export struct Conversation {
       changeCount: this.clipboardOffer.inlineChangeCount,
       consumedChangeCount: this.clipboardOffer.inlineConsumedCount,
       detectedKind: this.clipboardOffer.inlineKind,
-      supportsImagePaste: !this.model.agentInputNotice() && this.composerAvailable()
+      supportsImagePaste: !this.model.agentInputNotice() && !this.isCodexWaiting() && this.composerAvailable()
     });
   }
 
@@ -4079,16 +4082,25 @@ export struct Conversation {
               SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)])
             }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick(() => this.retryReading())
           }
-          if (this.model.selected.kind === 'conversation') ListItem() {
-            if (this.showWelcome()) {
-              AssistantWelcome({ model: this.model, canAsk: this.welcomeCanAsk(), onPlace: (name: string) => this.onPlace(name),
-                onOpenResource: (row: ResourceRow) => this.onOpenResource(row),
-                onFocusComposer: () => this.requestFocusSafely('chat.input'),
-                onAsk: (prompt: string) => {
-                  if (this.sendCurrent() && this.welcomeCanAsk()) { this.model.updateDraft(prompt); this.sendDraft(); }
-                } })
-            } else if (!this.viewingHistory) AssistantCards({ model: this.model, feed: this.feed, active: this.active && this.model.connected, onOpenResource: (row: ResourceRow) => this.onOpenResource(row), dockOnly: true, onOpenCard: (itemId: string, kind: string) => this.onOpenCard(itemId, kind), onOpenSession: (row: ResourceRow) => this.onOpenResource(row),
-              onOpenTodo: (row: ResourceRow) => this.onOpenResource(row), onOpenInbox: (row: ResourceRow) => this.onOpenResource(row), onLink: (address: string) => this.onLink(address) })
+          if (this.model.selected.kind === 'conversation' || (this.model.selected.kind === 'session' && !this.lines.length &&
+            !this.model.chatHistoryLoading && !this.model.error && !this.model.itemsPageError && !this.readingFailed &&
+            this.isCodexWaiting())) ListItem() {
+            if (this.model.selected.kind === 'conversation') {
+              if (this.showWelcome()) {
+                AssistantWelcome({ model: this.model, canAsk: this.welcomeCanAsk(), onPlace: (name: string) => this.onPlace(name),
+                  onOpenResource: (row: ResourceRow) => this.onOpenResource(row),
+                  onFocusComposer: () => this.requestFocusSafely('chat.input'),
+                  onAsk: (prompt: string) => {
+                    if (this.sendCurrent() && this.welcomeCanAsk()) { this.model.updateDraft(prompt); this.sendDraft(); }
+                  } })
+              } else if (!this.viewingHistory) AssistantCards({ model: this.model, feed: this.feed, active: this.active && this.model.connected, onOpenResource: (row: ResourceRow) => this.onOpenResource(row), dockOnly: true, onOpenCard: (itemId: string, kind: string) => this.onOpenCard(itemId, kind), onOpenSession: (row: ResourceRow) => this.onOpenResource(row),
+                onOpenTodo: (row: ResourceRow) => this.onOpenResource(row), onOpenInbox: (row: ResourceRow) => this.onOpenResource(row), onLink: (address: string) => this.onLink(address) })
+            } else {
+              PersonaEmptyState({
+                symbol: $r('sys.symbol.computer'), title: tr('codex_waiting_empty_title').replace('{computer}', () => this.codexWaitingComputer()),
+                message: tr('codex_waiting_empty_hint'), compact: true, identity: 'chat.codex_waiting'
+              })
+            }
           }
           ListItem() {
             if (this.model.hasMoreMessages || this.feed.nextCursor) Row() {
@@ -5755,10 +5767,21 @@ export struct Conversation {
       }));
     }
   }
+  private isCodexWaiting(): boolean {
+    if (this.model.selected.kind !== 'session') return false;
+    const row = this.liveSelectedRow() ?? this.model.selected;
+    return isCodexWaitingSession(row.data(), row.state);
+  }
+  private codexWaitingComputer(): string {
+    return codexWaitingComputerName(this.model.machineName(this.model.selected.machine), tr('codex_waiting_computer_fallback'));
+  }
   private composerPlaceholder():string {
     if (this.model.agentInputNotice()==='agent_computer_holds') return this.agentNotice();
     if (this.model.selected.kind==='conversation') return tr('chat_ask_persona');
     if (this.model.agentQueuesMessages()) return tr('chat_queued_followup');
+    if (this.isCodexWaiting()) {
+      return tr('codex_first_message_placeholder').replace('{computer}', () => this.codexWaitingComputer());
+    }
     return tr('session_message_to_agent').replace('{agent}',this.composerAgentName());
   }
   private composerAgentName():string {
@@ -6499,8 +6522,10 @@ export struct Conversation {
                 if (this.inlinePastePromptOffer() !== null) {
                   ConversationComposerPasteSlot({
                     offer: this.inlinePastePromptOffer()!,
+                    placeholder: this.composerPlaceholder(),
                     promptPoints: this.restingSize.promptPoints,
                     minActionHeight: this.composerActionSize(),
+                    reduceMotion: this.environment.reduceMotion,
                     onPaste: (offer: InlinePasteOffer): void => { void this.executeInlinePaste(offer); }
                   })
                 } else {
@@ -6737,6 +6762,7 @@ export struct Conversation {
               onToggleAutoSend: (id: string, enabled: boolean) => { void this.model.toggleOfflineItemAutoSend(id, enabled); }
             })
           }
+          if (!this.model.demo) ConversationCompactionPill({ model: this.model, active: this.active && this.mounted })
           this.composer()
         } else if (!this.model.canSend() && !this.model.decision) {
           if (this.model.takeoverOffered()) Row({space:Tokens.gap}) {

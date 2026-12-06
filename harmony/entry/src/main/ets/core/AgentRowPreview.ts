@@ -1,6 +1,8 @@
 // The Agents list row's second line, state mark and subagent count, in the iOS order
 // (apple/Shared/Models.swift `listPreview`, `workLine`, `closeoutPreview`; apple/Shared/ChildSessions.swift `shownRunning`).
 
+import { isCodexWaitingSession } from './CodexWaiting';
+
 type Payload = Record<string, Object>;
 export type PreviewWords = (key: string) => string;
 
@@ -99,7 +101,7 @@ export function closeoutPreview(data: Payload, state: string, now: number, words
 
 /** Why the row matters now, first match wins; the last words when nothing more specific is known. */
 export function agentRowPreview(data: Payload, state: string, muted: boolean, now: number, words: PreviewWords): string {
-  if (flag(data, 'awaiting_first_message') && state !== 'needs_you') return words('agent_preview_first_message');
+  if (isCodexWaitingSession(data, state)) return words('agent_preview_first_message');
   const attention = text(data, 'attention_reason');
   if (state === 'needs_you' && attention) return attention;
   const failure = state !== 'working' ? failurePreview(text(data, 'failure_reason')) : '';

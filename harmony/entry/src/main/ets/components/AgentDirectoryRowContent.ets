@@ -126,8 +126,11 @@ export struct AgentDirectoryRowContent {
   private showUnreadSideLine(): boolean {
     return !!this.sideUnread && !this.subordinate;
   }
+  private resolvedPreview(): string {
+    return this.agent.isCodexWaiting ? tr('agent_preview_first_message') : this.agent.preview;
+  }
   private showPreviewText(): boolean {
-    return !!this.agent.preview && !(this.showUnreadSideLine() && this.sideUnread!.replacesPreview);
+    return !!this.resolvedPreview() && !(this.showUnreadSideLine() && this.sideUnread!.replacesPreview);
   }
   @Builder avatarRow() {
     Row({space:12}) {
@@ -146,7 +149,7 @@ export struct AgentDirectoryRowContent {
           SideUnreadLine({ summary: this.sideUnread!, fontScale: this.fontScale, onOpenSide: (sideKey: string) => this.onOpenUnreadSide(sideKey) })
         }
         if (this.showPreviewText()) Row({space:8}) {
-          Text(this.agent.preview).maxLines(this.previewRow && this.avatarTimeBelow && this.agent.state==='needs_you' ? 1 : this.narrow ? 4 : 2)
+          Text(this.resolvedPreview()).maxLines(this.previewRow && this.avatarTimeBelow && this.agent.state==='needs_you' ? 1 : this.narrow ? 4 : 2)
             .fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary)
             .punctuationOverflow(this.previewRow).lineSpacing(this.previewLeading(),{onlyBetweenLines:true})
             .layoutWeight(1).textOverflow({overflow:TextOverflow.Ellipsis})
@@ -175,7 +178,7 @@ export struct AgentDirectoryRowContent {
   }
   private compactPreview():string {
     const status=this.reviewWord() || (!this.muted && !this.hideState && this.agent.rank===4 ? tr(this.agent.stateLabel) : '');
-    return [status,this.agent.preview || this.displayPlace()].filter((part:string)=>!!part).join(' · ');
+    return [status,this.resolvedPreview() || this.displayPlace()].filter((part:string)=>!!part).join(' · ');
   }
   @Builder dot() {
     if(!this.hideState && !this.muted && this.agent.state!=='unknown')
@@ -238,7 +241,7 @@ export struct AgentDirectoryRowContent {
         if (this.showUnreadSideLine()) {
           SideUnreadLine({ summary: this.sideUnread!, fontScale: this.fontScale, onOpenSide: (sideKey: string) => this.onOpenUnreadSide(sideKey) })
         }
-        if(this.showPreviewText())Text(this.agent.preview).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary)
+        if(this.showPreviewText())Text(this.resolvedPreview()).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary)
           .width('100%').maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
         Row({space:8}){
           if(!this.hideState && !this.muted && this.agent.state!=='unknown' && (this.agent.state!=='idle' || !!this.reviewWord()))
@@ -288,7 +291,7 @@ export struct AgentDirectoryRowContent {
         if (this.showUnreadSideLine()) {
           SideUnreadLine({ summary: this.sideUnread!, fontScale: this.fontScale, onOpenSide: (sideKey: string) => this.onOpenUnreadSide(sideKey) })
         }
-        if(this.showPreviewText())Text(this.agent.preview).fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontColor(Colors.secondary)
+        if(this.showPreviewText())Text(this.resolvedPreview()).fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontColor(Colors.secondary)
           .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
         Text([this.agent.runtime,this.displayPlace(),this.agent.todoTitle].filter((part:string)=>!!part).join(' · '))
           .fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontColor(Colors.tertiary).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})

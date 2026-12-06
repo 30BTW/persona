@@ -85,6 +85,8 @@ class NativeColors {
   readonly needsWash: ResourceColor = $r('app.color.persona_needs_wash');
   readonly workingWash: ResourceColor = $r('app.color.persona_working_wash');
   readonly unreadWash: ResourceColor = $r('app.color.persona_unread_wash');
+  readonly chip: ResourceColor = $r('app.color.persona_control');
+  readonly positiveWash: ResourceColor = $r('app.color.persona_unread_wash');
   readonly dangerWash: ResourceColor = $r('app.color.persona_danger_wash');
   readonly aiWash: ResourceColor = $r('app.color.persona_ai_wash');
   readonly tealWash: ResourceColor = $r('app.color.persona_teal_wash');

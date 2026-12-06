@@ -1,8 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { agentRowPreview, agentRowTone, closeoutPreview, failurePreview, plainPreview, runningSubagents, waitsInBackground, workPreview }
-  from '../entry/src/main/ets/core/AgentRowPreview.ts';
+import { registerHooks } from 'node:module';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (context.parentURL?.includes('/entry/src/main/ets/core/') && specifier.startsWith('./') && !/\.[a-z]+$/i.test(specifier)) {
+      return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
+    }
+    return next(specifier, context);
+  }
+});
+
+const { agentRowPreview, agentRowTone, closeoutPreview, failurePreview, plainPreview, runningSubagents, waitsInBackground, workPreview }
+  = await import('../entry/src/main/ets/core/AgentRowPreview.ts');
 
 const catalog = JSON.parse(readFileSync(new URL('../entry/src/main/resources/base/element/string.json', import.meta.url), 'utf8'));
 const words = new Map(catalog.string.map((item) => [item.name, item.value]));
@@ -10,10 +21,16 @@ const tr = (key) => { assert.ok(words.has(key), 'missing string ' + key); return
 const now = Date.parse('2026-11-24T10:00:00Z');
 
 test('the row line follows the iOS order, first match wins', () => {
-  const all = { awaiting_first_message: true, attention_reason: 'Approve the plan', failure_reason: '⚠️ Build failed',
+  const all = { awaiting_first_message: true, agent: 'codex', attention_reason: 'Approve the plan', failure_reason: '⚠️ Build failed',
     awaits_reply: true, asks: 'Which branch?', work: { phase: 'done', line: 'Shipped' }, last_text: 'Last words' };
   assert.equal(agentRowPreview(all, 'idle', false, now, tr), 'Waiting for its first message');
   assert.equal(agentRowPreview(all, 'needs_you', false, now, tr), 'Approve the plan', 'Needs you skips the first-message line');
+  assert.equal(agentRowPreview({ ...all, agent: 'claude', attention_reason: '', failure_reason: '', asks: '', work: undefined }, 'idle', false, now, tr),
+    'Last words', 'Claude sessions must not use Codex first-message waiting wording');
+  assert.equal(agentRowPreview({ ...all, assistant: true, attention_reason: '', failure_reason: '', asks: '', work: undefined }, 'idle', false, now, tr),
+    'Last words', 'Prepared assistant rows must not use Codex first-message waiting wording');
+  assert.equal(agentRowPreview({ ...all, status: 'working' }, 'working', false, now, tr),
+    'Last words', 'Active non-waiting rows must not show Codex waiting wording');
   const noFirst = { ...all, awaiting_first_message: false };
   assert.equal(agentRowPreview(noFirst, 'idle', false, now, tr), 'Build failed', 'the attention reason is only for Needs you');
   assert.equal(agentRowPreview({ ...noFirst, failure_reason: '' }, 'idle', false, now, tr), 'Which branch?');

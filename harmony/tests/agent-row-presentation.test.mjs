@@ -7,6 +7,8 @@ import { sessionNeedsYouTime } from '../entry/src/main/ets/core/NeedsYouTime.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (context.parentURL?.includes('/entry/src/main/ets/core/') && specifier.startsWith('./') && !/\.[a-z]+$/i.test(specifier))
+      return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.includes('/entry/src/main/ets/models/') && specifier.startsWith('./') && !/\.[a-z]+$/i.test(specifier))
       return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
     return next(specifier, context);
