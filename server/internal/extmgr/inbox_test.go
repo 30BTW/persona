@@ -350,8 +350,8 @@ func TestInboxKeepsWhatWasReadForTheManager(t *testing.T) {
 	// Connected: the kick's round (the loop runs it after the debounce; here by hand) takes what was kept, read in full
 	// rounds, so it goes as a full one and clears the debt.
 	eventually(t, 5*time.Second, "the kick", func() bool { return len(h.inbox.kick) == 1 })
-	if r := h.inbox.kickedRound(); r != roundPoll {
-		t.Fatalf("the kick asks for round %d", r)
+	if r, only := h.inbox.kickedRound(); r != roundPoll || len(only) != 0 {
+		t.Fatalf("the kick asks for round %d, connectors %v", r, only)
 	}
 	if err := h.collectInbox(context.Background(), roundPoll); err != nil || h.inbox.owed.Load() || h.inbox.held.Load() != nil {
 		t.Fatalf("the round when it is back: %v", err)
@@ -411,11 +411,7 @@ func TestInboxMakesUpAMissedRoundOnceOneIsTaken(t *testing.T) {
 	}
 	// The kicks so far (a connector added) are not this test's.
 	h.inbox.init()
-	select {
-	case <-h.inbox.kick:
-	default:
-	}
-	h.inbox.wide.Store(false)
+	h.inbox.kickedRound()
 
 	// The store goes away: a round of the usual sources is refused, and a full one is owed.
 	if err := h.collectInbox(context.Background(), roundPoll); err == nil || !h.inbox.owed.Load() || m.lists.Load() != 0 {

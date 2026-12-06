@@ -453,7 +453,7 @@ Extensions that use the Inbox **must** have `triage_rules`; see "General rules f
 Every extension that uses the Inbox (its connector declares `inbox`) must follow these three rules; extensions that don't use the Inbox are unaffected. How each extension does it (which kinds to hand over promptly, how often a round runs, e.g. the Lark extension's
 `immediate_kinds`, `period_minutes`) is the extension's own setting and not part of the protocol.
 
-1. **Wake-up** (already existed): when something changes, the connector sends `connector.changed {scope: "inbox"}`; the hub also pulls periodically per `poll_seconds` (`docs/protocol/connector-protocol.md`).
+1. **Wake-up**: when something changes, the connector sends `connector.changed {scope: "inbox"}` to request a collection of its own Inbox. The two-minute poll checks all Inbox connectors (`docs/protocol/connector-protocol.md`).
 2. **Its own triage rules**: the settings must have a top-level `triage_rules` (`string`, "Conventional settings" above), attached as `rules` when handing over items.
    **Checked on install and upgrade** (at the preview step: CLI, App, admin UI, browser upload, marketplace, including auto-upgrades of marketplace extensions): without it, it can't be installed ("settings have no triage_rules … can't be installed").
    Already installed ones are not rechecked and run as usual; rolling back to a previously installed version is not checked either. Built-in extensions are exempt.

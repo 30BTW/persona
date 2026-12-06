@@ -16,8 +16,8 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// readInbox reads one round's sources: mail on a full round, the connectors but on a round of Feishu chats.
-func (h *Manager) readInbox(ctx context.Context, round inboxRound) assistantwire.InboxRound {
+// readInbox reads one round's sources and always names all registered sources for the assistant.
+func (h *Manager) readInbox(ctx context.Context, round inboxRound, only ...string) assistantwire.InboxRound {
 	r := assistantwire.InboxRound{Round: round.wire(), Sources: []assistantwire.InboxSource{}, Names: map[string]string{}}
 	if h.connectors == nil {
 		return r
@@ -30,7 +30,7 @@ func (h *Manager) readInbox(ctx context.Context, round inboxRound) assistantwire
 		r.Mail, r.MailReadError = h.readMail(ctx)
 	}
 	if round != roundChats {
-		r.Sources = h.readConnectors(ctx)
+		r.Sources = h.readConnectors(ctx, only...)
 	}
 	h.readSubscriptions(ctx, &r, round != roundChats)
 	return r
@@ -210,11 +210,11 @@ func mailAddresses(list []mailwire.Address) []assistantwire.MailAddress {
 	return out
 }
 
-// readConnectors reads every connector with an inbox: its things and what it can do with them. One the user turned "Add
-// to Inbox" off for, not signed in, or a hub.json plugin's waiting for the triage model is read with nothing (nothing
-// of it waits); one whose Collect failed is left out (it keeps what it had). One whose Inbox feed was switched to its
-// default subscription is not read at all: the subscription hands its rows under its id (#6265).
-func (h *Manager) readConnectors(ctx context.Context) []assistantwire.InboxSource {
+// readConnectors reads the things and abilities of the selected Inbox connectors, or all of them when only is empty.
+// One the user turned "Add to Inbox" off for, not signed in, or a hub.json plugin's waiting for the triage model is
+// read with nothing (nothing of it waits). A failed Collect reports the error and keeps what the source had.
+// A connector whose Inbox feed moved to its default subscription gets its rows from that subscription (#6265).
+func (h *Manager) readConnectors(ctx context.Context, only ...string) []assistantwire.InboxSource {
 	out := []assistantwire.InboxSource{}
 	h.reconcileIMessageAI(ctx)
 	migrated := map[string]bool{}
@@ -226,6 +226,9 @@ func (h *Manager) readConnectors(ctx context.Context) []assistantwire.InboxSourc
 		}
 	}
 	for _, c := range h.connectors.All() {
+		if len(only) > 0 && !slices.Contains(only, c.ID()) {
+			continue
+		}
 		if migrated[c.ID()] {
 			continue
 		}
