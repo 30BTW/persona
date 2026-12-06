@@ -20,6 +20,11 @@ import (
 // picked in the package configuration. official selects the approved official row or a non-official local row. The
 // harness also runs applyIMessage as a real manager startup does after attaching extensions, so the providerReader
 // bridge (and its Hand-to-Persona state the T16271-7 nodes.call gate reads) exists.
+//
+// Since T16271-8 lists imessage in modapi.ExtensionModules, the modules switch Off that models a build without the
+// compiled-in reader also installs the modules-row hold that dormants the installed package row (the behaviour the
+// hand-off tests cover). These node-scope tests exercise the package row itself, so activateIMessageNodeRow releases
+// that one test hold, reloads the seeded row and runs the same connector reconcile the startup attach loop runs.
 func imessageNodeScopeHub(t *testing.T, official bool) (*Manager, *Machine, func() []browserCallSeen) {
 	t.Helper()
 	h, _ := imessageMarketHub(t)
@@ -40,6 +45,7 @@ func imessageNodeScopeHub(t *testing.T, official bool) (*Manager, *Machine, func
 		}
 		restartExtensions(h)
 	}
+	activateIMessageNodeRow(t, h)
 	h.applyIMessage()
 	t.Cleanup(func() {
 		if err := h.imessageSettingsMu.lock(context.Background()); err == nil {
@@ -48,6 +54,18 @@ func imessageNodeScopeHub(t *testing.T, official bool) (*Manager, *Machine, func
 		}
 	})
 	return h, m, seen
+}
+
+// activateIMessageNodeRow makes the fixture's seeded imessage package row the active registry row after the
+// modules-off hold dormant it during the restart reload, and registers its connector through the startup reconcile.
+func activateIMessageNodeRow(t *testing.T, h *Manager) {
+	t.Helper()
+	reg := h.extensions.reg
+	reg.HoldModule(imessagewire.ID, false)
+	if err := reg.Load(context.Background()); err != nil {
+		t.Fatalf("reload the imessage node row: %v", err)
+	}
+	h.extensions.apply(context.Background(), imessageExtensionID)
 }
 
 func setBuiltinHandoffs(m *Machine, ids ...string) {

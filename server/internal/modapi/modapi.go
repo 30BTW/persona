@@ -271,5 +271,8 @@ func ExtensionModules() []ExtensionModule {
 		{ID: "volc", Contributions: []string{"transcription/volc", "speech/volc"}},
 		// Only the call contribution: switching meeting transcription off (transcription/gpt-live) keeps voice calls.
 		{ID: "voice", Contributions: []string{"voice/voice"}},
+		// #16271: the Messages connector of the official imessage package (connectors/imessage); the node's built-in
+		// Messages reader follows this flag once the package takes the id over.
+		{ID: "imessage", Contributions: []string{"connectors/imessage"}},
 	}
 }

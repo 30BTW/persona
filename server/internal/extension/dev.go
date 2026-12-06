@@ -44,7 +44,7 @@ func (r *Registry) AddDevContext(ctx context.Context, dir string, config json.Ra
 	if err != nil {
 		return nil, err
 	}
-	if err := CheckTriageRules(m); err != nil {
+	if err := r.checkTriageRules(m, Source{Kind: SourceDev}, false); err != nil {
 		return nil, err
 	}
 	schema, err := ParseSchema(m.Configuration)

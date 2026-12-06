@@ -410,7 +410,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		if _, err := CheckEngines(m, r.build); err != nil {
 			return nil, err
 		}
-		if err := CheckTriageRules(m); err != nil {
+		if err := r.checkTriageRules(m, pv.source, pv.source.Kind == "market" && IsOfficialMarket(pv.marketSpec) && pv.verifiedMarketKey == Official.SigningKey); err != nil {
 			return nil, err
 		}
 		if pv.source.Kind != "remote" {

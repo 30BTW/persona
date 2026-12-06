@@ -70,6 +70,41 @@ func imessageLike(version string) *extension.Manifest {
 	}
 }
 
+// imessagePackageDirWithTriage writes an imessage-id inbox package whose configuration declares the generic
+// triage_rules string setting alongside machines. It passes the ordinary triage admission gate (and therefore does
+// not consume the official hand-off exemption), so a non-official source over a dormant built-in slot reaches the
+// slot identity guard and is refused with ErrIdentity rather than at the triage gate.
+func imessagePackageDirWithTriage(t *testing.T, version string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bin", "imessage"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := imessageLike(version)
+	var schema map[string]any
+	if err := json.Unmarshal(m.Configuration, &schema); err != nil {
+		t.Fatal(err)
+	}
+	props, _ := schema["properties"].(map[string]any)
+	props[extension.TriageRulesField] = map[string]any{"type": "string", "title": "Triage rules"}
+	configuration, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Configuration = configuration
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, extension.ManifestFile), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // imessagePackageDir writes the imessage package at version: the manifest and one executable shell program at
 // bin/imessage, which serves both the hub runtime and the darwin node reader command. The node-scope tests drive the
 // manager with a fake node that records plugin.node.* calls and never extracts or executes the package; the hub-side

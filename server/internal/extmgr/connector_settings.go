@@ -273,7 +273,10 @@ func (h *Manager) changeConnectorSettings(ctx context.Context, id string, patch 
 		h.extensions.connectorSwitched(ctx, id, h.connectors.Enabled(id))
 		ch.restart.Unlock()
 	}
-	if patch.Enabled != nil && id == "wechat" {
+	// The wechat connector's switch and a connector that backs a host module's connectors/<id> contribution
+	// (imessage -> module.imessage) change the report the hub holds, so push it now. The registry/provider
+	// enable path reports itself through OnChange; the connector-switch path only restarts the connector.
+	if patch.Enabled != nil && (id == "wechat" || moduleConnectorSwitch(id)) {
 		h.sendReport()
 	}
 	return nil

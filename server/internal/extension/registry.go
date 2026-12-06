@@ -187,6 +187,14 @@ type Registry struct {
 	// after a change work (#5906): an error saves nothing. Called outside the registry's operation, with the values in
 	// plain text, never kept.
 	SettingsCheck func(ctx context.Context, p *Extension, config json.RawMessage, secrets map[string]string) error
+	// TriageRulesExempt says a package manifest does not need the conventional top-level triage_rules setting even
+	// though it contributes an inbox connector: its inbox role is admitted as a compiled-in connector's official
+	// hand-off successor and the host runs the same inbox admission as for the built-in (#16271, the imessage
+	// package). The source and verifiedOfficial arguments carry the install provenance the registry established, so
+	// the composition root limits the exemption to the verified official-market hand-off slot; the manifest's id and
+	// shape alone never prove its source. The composition root owns the product-specific shape; nil keeps the
+	// generic gate for every package.
+	TriageRulesExempt func(m *Manifest, source Source, verifiedOfficial bool) bool
 
 	operationMu sync.Mutex // serializes package/record changes, including plan recovery and cleanup
 	planProblem error      // while a commit confirmation or package recovery is unresolved, no new writes; wait for a reload

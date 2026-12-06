@@ -2041,6 +2041,66 @@ The host reads the saved installation record after a restart to find that predec
 that has never had the built-in provider, installing the package follows the ordinary installation
 flow. The existing marketplace rename rules apply to packages with a declared former ID.
 
+#### The official Messages (`imessage`) package
+
+The built-in Messages connector (`imessage`, which reads one picked Mac's Messages database
+read-only) can move to the official `imessage` package (#16271) through this same path, as
+Volcengine and voice do. The host opens the cutover only for a package with the exact hand-off
+shape (`builtinHandoffShape` in `server/internal/extmgr/builtin_market_upgrade.go`):
+
+- the hub connector runtime is a non-deno program that speaks the extension protocol (an RPC
+  runtime, not the historical HTTP-runtime rule used by volc and voice);
+- the computer (node) reader is a darwin-only program with builds for `darwin-amd64` and
+  `darwin-arm64`, no node HTTP and no node secrets or network; its `node.machines` field names the
+  `machines` configuration property, and the manifest's configuration declares no property beyond
+  `machines` (the single picked Mac, `format: machine`, `x-os: ["darwin"]`, `maxItems: 1`);
+- it contributes `connectors/imessage` with the same id and capabilities the built-in has
+  (`status`, `tools`, `events`, `inbox`, `archive`, `machines`, `catalog`, kinds `dm` and
+  `group`), asks for the `machines.read` hub scope (used for the Mac's display name in status
+  text) and declares the node permission rows for files and macOS privacy;
+- because the approved provider's connector is admitted like the built-in (its Inbox items enter
+  through the host's own Inbox path instead of extension triage), the machines-only manifest is
+  exempt from the conventional `triage_rules` install gate that ordinary inbox extensions must
+  satisfy.
+
+The preview shows the added consent as one set: a program running on the picked computers, file
+access, macOS privacy and the `machines.read` scope. Confirming the upgrade keeps the same
+`imessage` id and installation slot: the picked Mac (`machines` config), the enabled switch,
+disabled contributions, `installed_at`, the storage key, the Hand-to-Persona choice
+(`imessage.ai`), the one-time manager.json migration marker, the archive fence and cursor, the
+Inbox items and the knowledge-base chats and people all carry over. The manager swaps the module
+Remote and the package `proc.Conn` atomically, so at every instant there is exactly one Messages
+connector; the module flag `module.imessage` is then decided by the approved provider (the
+`imessage` entry of `modapi.ExtensionModules` lists `connectors/imessage`), and switching the
+provider off, switching its connector off, or switching the `modules` row's `imessage` off turns
+the flag and the connector off; the modules-row switch also holds the installed package row
+dormant on any build, with its settings and data untouched. Roll back restores the compiled-in
+Messages extension with the same Mac and settings on a build that includes the module; on a build
+without it (`persona_without_imessage` or `persona_core_only`) the dormant built-in row is adopted
+by the official package installed from the catalog, and a local upload or a non-official market
+package of the same id is refused with the identity error.
+
+The Mac side hands off only on nodes that announce `builtin_handoffs: ["imessage"]` in
+`node.info` (additive and omitempty; the node's fixed table contains only `imessage`; cua, ego
+and iphone are never handed off). On such a node the running official package reader answers
+`plugin.node.call {id: imessage}` and the legacy direct `connector.*` names; an older node omits
+the field, so the manager never starts the package's node program there and the machine row shows
+the existing "update personad" state while the node's built-in reader keeps answering. The
+manager-to-node reader contract stays the connector-protocol names the built-in always used: the
+host's own Messages view and status bridge call `connector.list`, `connector.chats` and
+`connector.older` with no `keep` (every conversation), while the package hub program's content
+reads are scoped to `keep: "contacts"` and are answered `not_handed` by the host unless Hand to
+Persona is on and Inbox visibility does not block `imessage`; `connector.list` needs no keep mode
+and every other call is `permission_denied`.
+
+The upgrade is deliberately not offered whenever the built-in's effective reader Mac still comes from manager.json's
+`imessage.machine` (`imessageStaysBuiltin`, derived from the same resolution as `imessageMachine`): that is when the
+built-in row has no picked Mac, or when the row is switched off even though a Mac is saved (the row's own Mac is used
+only while the row is enabled). The package carries only the extension's `machines` configuration and inherits the
+row's enabled switch, so it has no manager.json fallback and a hand-off in that state would drop the Messages reader.
+Once the row is enabled with a picked Mac (the one-time migration, or the owner picking it), the catalog offers the
+package and the manager.json fallback no longer applies to the installed row.
+
 ### Command-line programs (tools)
 
 When an extension works through some command-line tool (for example, wrapping the CLI of a company's internal service), it lists it in the manifest's `tools`, and the hub installs it at install time, so computers that never had that CLI can use it right away (#4507).

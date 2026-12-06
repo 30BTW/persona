@@ -219,3 +219,25 @@ func TestReportedModulesCarryVoice(t *testing.T) {
 	reportFrom(t, h, a, voice(false))
 	wantFeatures(t, "without the built-in, off", h.features(), []string{"modules"}, []string{"module.voice"})
 }
+
+// The official imessage package supplies module.imessage the same way (#16271, T16271-8): the hub only carries a
+// reported module id that modapi.ExtensionModules lists, so before this slice the imessage report was dropped and the
+// flag followed the built-in module; now an installed provider that is off removes the built-in's module.imessage flag
+// (the provider decides) and one that is on adds it, including on a build without the built-in reader.
+func TestReportedModulesCarryIMessage(t *testing.T) {
+	h := newTestHub(t)
+	t.Cleanup(func() { waitHubWorkers(t, h) })
+	imessage := func(on bool) extwire.Report {
+		return extwire.Report{Modules: []extwire.ModuleProvider{{ID: "imessage", On: on}}}
+	}
+	a := helloManager(t, h, assistantwire.AssistantID, "modules", "module.imessage", "module.volc")
+	reportFrom(t, h, a, imessage(false))
+	wantFeatures(t, "installed imessage off", h.features(), []string{"modules", "module.volc"}, []string{"module.imessage"})
+	reportFrom(t, h, a, imessage(true))
+	wantFeatures(t, "installed imessage on", h.features(), []string{"module.imessage", "module.volc"}, nil)
+	a = helloManager(t, h, assistantwire.AssistantID, "modules")
+	reportFrom(t, h, a, imessage(true))
+	wantFeatures(t, "without the built-in", h.features(), []string{"modules", "module.imessage"}, []string{"module.volc"})
+	reportFrom(t, h, a, imessage(false))
+	wantFeatures(t, "without the built-in, off", h.features(), []string{"modules"}, []string{"module.imessage"})
+}

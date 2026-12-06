@@ -599,6 +599,13 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 		return directUsageKeyNeedsURL(p, name, config)
 	}
 	reg.SettingsCheck = ps.settingsCheck // settings_check (extension_settings_check.go)
+	// The official imessage package is the built-in Messages connector's hand-off successor with the same inbox
+	// admission (its Inbox items enter through the host's built-in path, not extension triage), and its manifest
+	// carries only the machines setting by the hand-off shape; exempt that verified official-market package from the
+	// generic triage_rules install gate. The exemption is source- and slot-aware (imessageTriageRulesExempt): the
+	// id/shape alone is not proof of admission, so a dev directory, browser upload, remote plugin or private-market
+	// package with the same shape keeps the gate.
+	reg.TriageRulesExempt = imessageTriageRulesExempt
 	var own []string
 	for _, c := range h.connectors.All() {
 		if !slices.Contains(connector.MigratableConnectors, c.ID()) { // a plugin may take these over (connectors_migrate.go)
@@ -626,6 +633,11 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	if m := imessageManifest(h); m != nil { // which Mac's Messages (imessage_extension.go); none without the module
 		if err := reg.AddBuiltin(m, "", false); err != nil {
 			h.logf("plugin imessage: %v", err)
+		} else {
+			// #16271: the official imessage package may take this row over (catalog upgrade, rollback and orphan
+			// adoption as for volc/voice); a node that announces builtin_handoffs runs the package's reader instead of
+			// the compiled-in one.
+			reg.AllowBuiltinHandoff(imessageExtensionID)
 		}
 	}
 	h.addVoiceExtension(ctx, reg, store) // `personad voice`, taking hub.json's entry of it over (voice_extension.go)
