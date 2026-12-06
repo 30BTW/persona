@@ -3,7 +3,8 @@
 // never that it runs; the refusal notice is a line of its own with the record verbatim in an Agents chat; the
 // missing-fallback turn error offers no "Continue". In a Persona conversation (#23233) the card is ErrorNotice's quiet
 // card: one plain sentence, why, "Switch back to <model>", Details with three plain lines and the record under
-// Original; the refusal notice is the chat's model divider with its reason. A terminal session shows everything.
+// Original; the refusal notice is the chat's model divider with its reason. A terminal session (#24276) gets the same
+// card with the /model step in words instead of a button, and the same divider.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -28,11 +29,11 @@ afterEach(() => {
   document.body.innerHTML = "";
   localStorage.clear();
 });
-function mount(extra: Partial<Session> = {}) {
+function mount(extra: Partial<Session> = {}, headless = true) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<ModelFallbackCard session={{ ...base, ...extra } as Session} headless />));
+  act(() => root.render(<ModelFallbackCard session={{ ...base, ...extra } as Session} headless={headless} />));
   const press = (name: string) => act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === name)!.click());
   return { host, root, press };
 }
@@ -110,17 +111,53 @@ describe("ModelFallbackCard in a Persona conversation", () => {
   });
 });
 
-describe("ModelFallbackCard in a terminal session", () => {
-  it("gets the manual step and no restore button", () => {
-    const html = card({}, false);
-    expect(html).toContain("/model");
-    expect(html).not.toContain("<button");
+describe("ModelFallbackCard in a terminal session (#24276)", () => {
+  it("is the same quiet notice: one plain sentence, why, the /model step in words, Details and ✕, no button to switch back", () => {
+    const html = card(claude, false);
+    expect(html).toContain("data-error-notice");
+    expect(html).not.toContain("bg-orange-tint");
+    expect(html).toContain("这段对话暂时由 Opus 5 回复");
+    expect(html).toContain("Opus 5.5 拒绝了上一条请求，已自动换用 Opus 5。");
+    expect(html).toMatch(/data-testid="model-fallback-step">要换回 Opus 5.5，请在 Claude Code 里输入 <code[^>]*>\/model<\/code> 选择它。这可能同时改掉新会话的默认模型。/);
+    expect(buttons(html)).toEqual(["详情", ""]);
+    expect(html).toContain('aria-label="关闭提示"');
   });
-  it("shows the record as it is", () => {
-    const html = card({ turn_error: "API Error: 404" }, false);
-    expect(html).toContain("上游拒绝请求后，此会话已切换至回退模型");
-    expect(html).toContain("原请求模型：primary-model");
-    expect(html).toContain("后续错误：API Error: 404");
+  it("keeps model ids and the English record off its first layer", () => {
+    const html = card({ ...claude, turn_error: "API Error: 404 claude-opus-5 is not available" }, false);
+    for (const hidden of ["claude-opus", "frontier_llm", "This request was blocked.", "safeguards flagged", "API Error", "<details", "<pre"]) {
+      expect(html).not.toContain(hidden);
+    }
+  });
+  it("Details: plain facts with what happens in a terminal, then the record under Original with Copy", () => {
+    const { host, press } = mount({ ...claude, turn_error: "API Error: 404 claude-opus-5 is not available" }, false);
+    expect(host.querySelector("[data-testid=model-fallback-details]")).toBeNull();
+    press("详情");
+    const details = host.querySelector("[data-testid=model-fallback-details]")!;
+    expect(details.textContent).toContain("原来的模型Opus 5.5");
+    expect(details.textContent).toContain("现在回复的Opus 5");
+    expect(details.textContent).toContain("会怎样换回之前，回复会继续由 Opus 5 来写；换回后，同样的请求仍可能再次被拒绝。");
+    expect(details.textContent).not.toContain("系统不会重发任何消息");
+    expect(details.textContent).not.toContain("claude-opus");
+    expect(details.querySelector("pre")).toBeNull();
+    press("原文");
+    expect(details.querySelector("pre")!.textContent).toBe("类别：frontier_llm\nThis request was blocked.\nOpus 5.5's safeguards flagged this session.\n后续错误：API Error: 404 claude-opus-5 is not available");
+    expect(details.querySelector("[data-copy-original]")).not.toBeNull();
+  });
+  it("names no model it does not know, and drops the step once the model comes back by itself", () => {
+    const unknown = card({ model_fallback: { ...fallback, original_model: undefined } } as Partial<Session>, false);
+    expect(unknown).toContain("上一条请求被拒绝了，已自动换用 fallback-model。");
+    expect(unknown).toContain("要换回原来的模型，请在 Claude Code 里输入");
+    const back = card({ model_fallback: { ...fallback, original_model: "claude-opus-5-5", recovery_returning: true } }, false);
+    expect(back).toContain("Opus 5.5 恢复可用了");
+    expect(back).not.toContain("model-fallback-step");
+    expect(buttons(back)).toEqual(["详情", ""]);
+  });
+  it("✕ puts it away in this browser until the fallback says something new", () => {
+    const { host, root } = mount(claude, false);
+    act(() => host.querySelector<HTMLButtonElement>("[data-error-dismiss]")!.click());
+    expect(host.querySelector("[data-testid=model-fallback]")).toBeNull();
+    act(() => root.render(<ModelFallbackCard session={{ ...base, ...claude } as Session} headless={false} />));
+    expect(host.querySelector("[data-testid=model-fallback]")).toBeNull();
   });
 });
 
@@ -137,51 +174,41 @@ describe("a refusal notice", () => {
     { id: "t2", seq: 4, role: "assistant", kind: "text", text: "answer" } as Item,
   ];
   const legacy = items.map((i) => (i.id === "r1" ? ({ ...i, text: line, model_refusal: { ...refusal, raw: line } } as unknown as Item) : i));
-  const render = (its: Item[], assistant = false) => {
+  const render = (its: Item[]) => {
     const line = chatLines(its).find((l) => l.kind === "notice")!;
-    return renderToStaticMarkup(<RefusalNotice item={line.item} plain={assistant} />);
+    return renderToStaticMarkup(<RefusalNotice item={line.item} />);
   };
   const escaped = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   it("is a line of its own, not folded into the work row", () => {
     const n = chatLines(items).find((l) => l.kind === "notice");
     expect(n?.kind === "notice" && n.item.id).toBe("r1");
   });
-  it("shows the original and fallback models, category, scope, explanation and the refusal's words untouched", () => {
-    for (const its of [items, legacy]) {
-      const html = render(its);
-      expect(html).toContain('data-testid="refusal-notice"');
-      expect(html).toContain("Claude Code 已自动从 primary-x 切换至 fallback-y");
-      expect(html).toContain("本会话的后续轮次可能会继续使用该模型");
-      expect(html).toContain("类别：cat-z");
-      expect(html).toContain("说明：Upstream refused");
-      expect(html).toContain("拒绝原文");
-      expect(html).toContain(escaped(words));
-    }
-  });
-  it("never shows the record's line an older hub sent, nor its hidden fields", () => {
-    const html = render(legacy);
-    expect(html).not.toContain(MARKER);
-    expect(html).not.toContain("syntheticHidden");
-  });
-  it("in a Persona conversation: the model divider with the reason, short names only, no card and no record", () => {
+  it("in every chat, a terminal session's too: the model divider with the reason, short names only, no card and no record", () => {
     const claudeItems = items.map((i) => (i.id === "r1" ? { ...i, model_refusal: { ...refusal, original_model: "claude-opus-5-5", fallback_model: "claude-opus-5" } } : i));
-    const html = render(claudeItems, true);
+    const html = render(claudeItems);
     expect(html).toContain('role="separator"');
     expect(html).toContain("data-model-refusal");
     expect(html).toContain('aria-label="模型已从 Opus 5.5 切换到 Opus 5 · 被拒绝"');
     expect(html).toContain("Opus 5.5 → Opus 5");
-    expect(html).not.toContain("bg-orange-tint");
-    expect(html).not.toContain(escaped(words));
-    const plain = render(items.map((i) => (i.id === "r1" ? { ...i, model_refusal: { subtype: "model_refusal_future", text: "future words" } } : i)), true);
-    expect(plain).toContain("这条请求被拒绝了<");
-    expect(plain).not.toContain("future words");
-    expect(render(items)).toContain(escaped(words)); // an Agents conversation shows it all
+    // the ids only in the chip's hover text, as on every model divider (#5034): never on the line itself
+    const shown = html.replace(/ title="[^"]*"/g, "");
+    for (const hidden of ["bg-orange-tint", "claude-opus", "cat-z", "Upstream refused", "拒绝原文", "上游"]) expect(shown).not.toContain(hidden);
   });
-  it("an unknown or blocked record claims no switch", () => {
+  it("never shows the record's line an older hub sent, nor its hidden fields", () => {
+    for (const its of [items, legacy]) {
+      const html = render(its);
+      expect(html).toContain("primary-x → fallback-y");
+      expect(html).not.toContain(escaped(words));
+      expect(html).not.toContain(MARKER);
+      expect(html).not.toContain("syntheticHidden");
+    }
+  });
+  it("an unknown or blocked record claims no switch: the quiet refused line, without its words", () => {
     const html = render(items.map((i) => (i.id === "r1" ? { ...i, model_refusal: { subtype: "model_refusal_future", text: "future words" } } : i)));
-    expect(html).toContain("记录中未显示切换至其他模型");
-    expect(html).not.toContain("已自动从");
-    expect(html).toContain("future words");
+    expect(html).toContain('data-testid="refusal-notice"');
+    expect(html).toContain("这条请求被拒绝了<");
+    expect(html).not.toContain("→");
+    expect(html).not.toContain("future words");
   });
 });
 
@@ -191,9 +218,9 @@ describe("a refusal notice with the node's recovery marker (#7824)", () => {
     { id: "u1", seq: 1, role: "user", kind: "text", text: "hi" } as Item,
     { id: "r1", seq: 2, role: "system", kind: "notice", text: words, model_refusal: refusal } as unknown as Item,
   ];
-  const render = (refusal: Record<string, unknown>, assistant = true) => {
+  const render = (refusal: Record<string, unknown>) => {
     const line = chatLines(item(refusal)).find((l) => l.kind === "notice")!;
-    return renderToStaticMarkup(<RefusalNotice item={line.item} plain={assistant} />);
+    return renderToStaticMarkup(<RefusalNotice item={line.item} />);
   };
   it("says the node's recovery cause as the divider's reason", () => {
     const html = render({

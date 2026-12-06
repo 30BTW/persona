@@ -1,13 +1,13 @@
 // The line across the chat where the replies' model changed (#5034, lib/model-change.ts): cindy's model-only switch
-// chip, "⇄ Opus 5.5 → Sonnet 4.5", between two hairlines. Not a control: there is nothing to open. In a Persona
-// conversation an upstream refusal's fallback is this line with its reason, "⇄ Opus 5.5 → Opus 5 · ⚠ Refused"
-// (#23233): the switch said once, in the chat's own record, instead of a card.
+// chip, "⇄ Opus 5.5 → Sonnet 4.5", between two hairlines. Not a control: there is nothing to open. In every chat
+// an upstream refusal's fallback is this line with its reason, "⇄ Opus 5.5 → Opus 5 · ⚠ Refused" (#23233; a terminal
+// session too, #24276): the switch said once, in the chat's own record, instead of a card.
 import { replyModelName } from "../../lib/model-change";
 import { recoveryCause } from "../../lib/model-fallback";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
 
-/** Why a refusal's fallback switched, in a few plain words, never "upstream" (a Persona conversation is for everyone):
+/** Why a refusal's fallback switched, in a few plain words, never "upstream" (one wording for every chat):
  *  the node's own recovery names its cause (#7824), any other refusal record says the request was refused. */
 export function refusalReason(category?: string): string {
   return recoveryCause(category) ?? t("chat-lines.model_refused");

@@ -4,11 +4,13 @@
 // process so the next start uses the configured model (sends nothing) and, in the main conversation, "New main chat"
 // stays offered; a terminal session gets the manual step only. While a restore waits for a newer reply the card says
 // only that the next message goes back: whether it runs is for that reply to show.
-// A Persona conversation is for everyday people (#23233): ErrorNotice's quiet card with an orange mark, one plain
-// sentence, why, "Switch back to <model>", and the shared Details: three "label · value" lines in plain words, then the
+// Every chat gets the same card (#23233, cards audit D3, #24276): ErrorNotice's quiet card with an orange mark, one
+// plain sentence, why, the way back, and the shared Details: three "label · value" lines in plain words, then the
 // record (category, the refusal's words, the error since) under Original, folded, with Copy (DESIGN_SYSTEM.md 3.10.1).
-// Models by their short names only. ✕ puts the card away in this browser until the fallback says something new; the
-// chat's model divider keeps the record. A terminal session shows everything, as before.
+// Models by their short names only. The way back differs: a Persona conversation has "Switch back to <model>"; a
+// terminal session has the /model step in words, never a button, since the node does not type /model for the user (a
+// typed /model may become the default for new sessions, server/internal/node/model_restore.go). ✕ puts the card away
+// in this browser until the fallback says something new; the chat's model divider keeps the record.
 import { useState, type ReactNode } from "react";
 import { fallbackView, refusalFacts, type FallbackView } from "../../lib/model-fallback";
 import { restoreErrorText, restoreModel } from "../../lib/model-restore";
@@ -19,6 +21,7 @@ import { Disclosure } from "../../ui/Disclosure";
 import { ErrorDetailsText, ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
+import { tRich } from "../../i18n/rich";
 import { closedIn, closeIn } from "./Lines";
 
 const DISMISSED_FALLBACKS = "persona.dismissedFallbacks";
@@ -46,10 +49,9 @@ export function ModelFallbackCard({ session, headless, onNewMain }: { session: S
       setBusy(false);
     }
   };
-  if (!headless) return <TerminalFallbackCard v={v} error={error} />;
   const state = cardState(v);
   if (closed === state) return null;
-  const canRestore = !v.pending;
+  const canRestore = headless && !v.pending;
   const original = v.original ? replyModelName(v.original) : "";
   const now = replyModelName(v.fallback);
   const back = v.pending ? replyModelName(v.target || v.original) : v.returning ? replyModelName(v.returning) : "";
@@ -70,6 +72,10 @@ export function ModelFallbackCard({ session, headless, onNewMain }: { session: S
         : original
           ? t("chat-refusal.card_reason", { from: original, model: now })
           : t("chat-refusal.card_reason_unknown", { model: now });
+  // a terminal session's way back, while there is one to take: the step the user types in Claude Code
+  const step = !headless && !v.pending && !v.returning
+    ? tRich(original ? "chat-refusal.terminal_step" : "chat-refusal.terminal_step_unknown", { model: original, command: <code className="font-mono text-ink">/model</code> })
+    : undefined;
   return (
     <ErrorNotice
       role="status"
@@ -77,9 +83,14 @@ export function ModelFallbackCard({ session, headless, onNewMain }: { session: S
       icon={<Icon name={v.returning && !v.pending ? "check" : "warning"} size={16} className={v.returning && !v.pending ? "text-green" : "text-orange"} />}
       message={<span className="font-medium">{message}</span>}
       description={
-        (description || error) && (
+        (description || step || error) && (
           <>
             {description && <span data-testid={v.returning ? "model-fallback-returning" : undefined}>{description}</span>}
+            {step && (
+              <span className="block" data-testid="model-fallback-step">
+                {step}
+              </span>
+            )}
             {error && (
               <span role="alert" className="block text-red">
                 {error}
@@ -108,7 +119,9 @@ export function ModelFallbackCard({ session, headless, onNewMain }: { session: S
         <div className="flex flex-col gap-1" data-testid="model-fallback-details">
           {original && <Fact label={t("chat-refusal.label_original")}>{original}</Fact>}
           <Fact label={t("chat-refusal.label_now")}>{now}</Fact>
-          <Fact label={t("chat-refusal.label_effect")}>{v.pending ? t("chat-refusal.unverified") : t("chat-refusal.no_promise")}</Fact>
+          <Fact label={t("chat-refusal.label_effect")}>
+            {v.pending ? t("chat-refusal.unverified") : headless ? t("chat-refusal.no_promise") : t("chat-refusal.terminal_effect", { model: now })}
+          </Fact>
           {raw && (
             <Disclosure kind="raw" className="mt-1" testId="model-fallback-original">
               <ErrorDetailsText text={raw} />
@@ -131,30 +144,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
     <div className="flex min-w-0 gap-3 text-label leading-5">
       <span className="w-24 shrink-0 text-ink-3">{label}</span>
       <span className="min-w-0 [overflow-wrap:anywhere] text-ink-2">{children}</span>
-    </div>
-  );
-}
-
-/** A terminal session's card: the record as it is and the manual step (#2528), unchanged by the Persona redesign. */
-function TerminalFallbackCard({ v, error }: { v: FallbackView; error: string }) {
-  return (
-    <div role="status" data-testid="model-fallback" className="flex flex-col gap-2 rounded-[12px] bg-orange-tint px-3 py-2 text-[12.5px] text-ink-2">
-      <div className="flex items-start gap-2">
-        <Icon name="warning" size={13} stroke={2.2} className="mt-[2px] shrink-0 text-orange" />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="font-semibold text-ink">{v.pending ? t("chat-refusal.pending_title") : t("chat-refusal.title")}</span>
-          {v.original && <span className="[overflow-wrap:anywhere]">{t("chat-refusal.original", { model: v.original })}</span>}
-          <span className="[overflow-wrap:anywhere]">{t("chat-refusal.fallback", { model: v.fallback })}</span>
-          {v.error && <span className="break-words whitespace-pre-wrap">{t("chat-refusal.error_after", { text: v.error })}</span>}
-          {v.pending && <span>{t("chat-refusal.unverified")}</span>}
-          <span className="text-ink-3">{t("chat-refusal.terminal_hint")}</span>
-          {error && (
-            <span role="alert" className="text-red">
-              {error}
-            </span>
-          )}
-        </div>
-      </div>
     </div>
   );
 }

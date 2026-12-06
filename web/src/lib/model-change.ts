@@ -89,7 +89,7 @@ const sameModel = (a: ModelIdentity, b: ModelIdentity) => a.canonical === b.cano
  *  neither gets a mark nor ends the run. The first exchange on another engine (Segment.engineSwitch, #5054) gets none:
  *  its switch divider names the model already; the next exchange is compared with it.
  *  An upstream refusal's fallback notice after an exchange whose divider names the same switch puts its reason on that
- *  divider (`refusal`) and is marked `onDivider`, so a Persona conversation says the switch once (#23233); one with no
+ *  divider (`refusal`) and is marked `onDivider`, so the chat says the switch once (#23233, #24276); one with no
  *  such divider is the switch's mark itself, so the next reply on its model gets none. */
 export function markModelChanges(lines: ChatLine[]): ChatLine[] {
   let previous: { id: string; identity: ModelIdentity } | undefined;
