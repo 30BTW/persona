@@ -325,12 +325,79 @@ func TestFeedTailPendingContinuationAndClear(t *testing.T) {
 	}
 }
 
+func TestFeedTailPlanReferences(t *testing.T) {
+	service, database := openTailService(t, chat)
+	at := time.Now().UTC().Add(-time.Hour)
+	for i := range feedwindow.PendingLimit {
+		seedPlan(t, database, fmt.Sprintf("p-%03d", i), chat, "open", at, json.RawMessage(`[]`))
+	}
+	seedPlan(t, database, "zz-cross", "other-chat", "open", at, json.RawMessage(`[]`))
+	for i, plan := range []struct {
+		id    string
+		state string
+	}{
+		{"z-pending", "open"},
+		{"older", "dismissed"},
+		{"latest", "dismissed"},
+	} {
+		cardAt := at.Add(time.Duration(i) * time.Minute)
+		seedPlan(t, database, plan.id, chat, plan.state, cardAt, json.RawMessage(`[{"title":"Check the build"}]`))
+		body := json.RawMessage(fmt.Sprintf(`{"plan":{"id":%q,"conversation":%q,"state":"open","tasks":[]}}`, plan.id, chat))
+		must(t, database.AppendFeed(t.Context(), db.FeedRow{ID: plan.id + "-card", Conversation: chat, Kind: "plan", Ref: plan.id, Body: body, At: cardAt}))
+	}
+
+	checkPlanRef := func(t *testing.T, items []assistantwire.FeedItem, page tailResponse, ref, state string) {
+		t.Helper()
+		checkIDs(t, items, ref+"-card")
+		if items[0].Ref != ref || len(items[0].Body) != 0 {
+			t.Fatalf("want a plan reference without a body, got %+v", items[0])
+		}
+		if plan := page.Plans[ref]; plan.ID != ref || plan.Conversation != chat || plan.State != state || len(plan.Tasks) != 1 {
+			t.Fatalf("missing projected plan %s: %+v", ref, plan)
+		}
+	}
+	tail := tailFeed(t, service, "tail=1&plans=ref")
+	t.Run("tail", func(t *testing.T) {
+		checkPlanRef(t, tail.Items, tail, "latest", "dismissed")
+		if !slices.ContainsFunc(tail.TaskCards, func(card assistantwire.TaskCard) bool {
+			return card.PlanID == "latest" && card.State == "cancelled"
+		}) {
+			t.Fatalf("missing projected task card: %+v", tail.TaskCards)
+		}
+	})
+	if tail.PendingCursor == "" || tail.OlderCursor == "" {
+		t.Fatal("expected both tail continuations")
+	}
+	t.Run("pending_cursor", func(t *testing.T) {
+		pending := tailFeed(t, service, "pending_cursor="+url.QueryEscape(tail.PendingCursor)+"&plans=ref")
+		checkIDs(t, pending.Items)
+		checkPlanRef(t, pending.PendingItems, pending, "z-pending", "open")
+		slices.Sort(pending.PendingPlanIDs)
+		if !slices.Equal(pending.PendingPlanIDs, []string{"z-pending", "zz-cross"}) ||
+			pending.Plans["zz-cross"].Conversation != "other-chat" || pending.Plans["zz-cross"].State != "open" {
+			t.Fatalf("pending page lost a cross-conversation plan: ids %v, plans %v", pending.PendingPlanIDs, pending.Plans)
+		}
+	})
+	t.Run("older_cursor", func(t *testing.T) {
+		older := tailFeed(t, service, "older_cursor="+url.QueryEscape(tail.OlderCursor)+"&plans=ref")
+		checkPlanRef(t, older.Items, older, "older", "dismissed")
+	})
+}
+
 func TestFeedTailLegacyResponseBytes(t *testing.T) {
 	service, database := openTailService(t, "")
-	seedItem(t, database, "answer", "answered", "", time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC))
-	const legacy = `{"items":[{"id":"answer","conversation":"tail-chat","at":"2026-01-02T12:00:00Z","kind":"answered","body":{}}],"plans":{},"task_cards":[],"view_actions":{},"view_blocks":[],"views":{}}` + "\n"
-	const forward = `{"items":[{"id":"answer","conversation":"tail-chat","at":"2026-01-02T12:00:00Z","kind":"answered","body":{}}],"next_cursor":"","plans":{},"task_cards":[],"view_actions":{},"view_blocks":[],"views":{}}` + "\n"
-	for query, want := range map[string]string{"": legacy, "since=": legacy, "paginate=1": forward} {
+	at := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	seedItem(t, database, "answer", "answered", "", at)
+	seedPlan(t, database, "plan", chat, "dismissed", at, json.RawMessage(`[]`))
+	must(t, database.AppendFeed(t.Context(), db.FeedRow{ID: "plan-card", Conversation: chat, Kind: "plan", Ref: "plan", At: at,
+		Body: json.RawMessage(`{"plan":{"state":"open"}}`)}))
+	const plan = `{"id":"plan","conversation":"tail-chat","tasks":[],"state":"dismissed","created_at":"2026-01-02T12:00:00Z","updated_at":"2026-01-02T12:00:00Z"}`
+	const items = `{"items":[{"id":"answer","conversation":"tail-chat","at":"2026-01-02T12:00:00Z","kind":"answered","body":{}},` +
+		`{"id":"plan-card","conversation":"tail-chat","at":"2026-01-02T12:00:00Z","kind":"plan","ref":"plan","body":{"plan":` + plan + `}}]`
+	const rest = `,"plans":{"plan":` + plan + `},"task_cards":[],"view_actions":{},"view_blocks":[],"views":{}}` + "\n"
+	for query, want := range map[string]string{
+		"": items + rest, "since=": items + rest, "plans=unknown": items + rest, "paginate=1": items + `,"next_cursor":""` + rest,
+	} {
 		if got := string(getFeed(t, service, query, 200)); got != want {
 			t.Fatalf("feed?%s = %s, want %s", query, got, want)
 		}

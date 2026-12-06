@@ -134,7 +134,7 @@ func TestConversationFeedToAnExtension(t *testing.T) {
 
 		words := []string{providerSection, told, summary, scopeReport, scopeAsk, scopeAnswer, formAnswer, clinicDraft, hidden, "Chart the readings",
 			health, "Sort the sleep diary", "plan_hidden", "plan_in_space", "ix_sleep", "A private task's launcher changed"}
-		for _, q := range []string{"", "?paginate=1"} {
+		for _, q := range []string{"", "?paginate=1", "?plans=ref"} {
 			path := "/api/v1/assistant/conversations/conv1/feed" + q
 			device := e.must("GET", path, "").Body.Bytes()
 			for _, w := range append(slices.Clone(words), shown, renew, notice, "plan_shown", "routine_morning", `"today"`) {
@@ -156,9 +156,15 @@ func TestConversationFeedToAnExtension(t *testing.T) {
 				t.Errorf("%s: the message card about the to-do it is shown is gone: %s", path, w.Body)
 			}
 			var out struct {
+				Items     []FeedItem `json:"items"`
 				TaskCards []TaskCard `json:"task_cards"`
 			}
 			_ = json.Unmarshal(w.Body.Bytes(), &out)
+			if q == "?plans=ref" && !slices.ContainsFunc(out.Items, func(item FeedItem) bool {
+				return item.Kind == feedPlan && item.Ref == "plan_shown" && len(item.Body) == 0
+			}) {
+				t.Errorf("%s: extension should see the visible plan by reference: %s", path, w.Body)
+			}
 			cards := map[string]bool{}
 			for _, c := range out.TaskCards {
 				cards[c.TodoID] = true
@@ -241,7 +247,7 @@ func TestFeedPlanRefreshChecksStoredVisibilityBeforeProjection(t *testing.T) {
 	if moved, err := e.s.movePlan(ctx, plan, planOpen); err != nil || !moved {
 		t.Fatalf("update plan: %v %v", moved, err)
 	}
-	for _, query := range []string{"", "?paginate=1"} {
+	for _, query := range []string{"", "?paginate=1", "?plans=ref", "?paginate=1&plans=ref"} {
 		path := "/api/v1/assistant/conversations/conv1/feed" + query
 		device := e.must("GET", path, "").Body.Bytes()
 		if !bytes.Contains(device, []byte(item.ID)) || bytes.Contains(device, []byte("Check the private diary")) {

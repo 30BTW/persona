@@ -13,9 +13,11 @@ vi.hoisted(() => {
 
 import { currentLanguage, initI18n, t } from "../../i18n";
 import { when } from "../../lib/format";
-import { getFeedState, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
+import { getFeedState, loadEarlierFeed, loadFeed, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { handoffFrom } from "../../lib/handoff";
 import { setAgentOpenMode } from "../../lib/agent-open";
+import { BUILTIN_MANAGER, noteConversation, resetManagerChoice } from "../../lib/manager-choice";
+import { resetRoster, setRoster } from "../../lib/managers";
 import { closePanel, getPanel } from "../../lib/panel";
 import { stateCount } from "../../lib/state-labels";
 import { runtimeIdentity, SESSIONS_LOOKUP_FEATURE } from "../../lib/runtime-list";
@@ -83,6 +85,73 @@ async function show(item: FeedItem, todos: Todo[], sessions: Session[]) {
 }
 
 describe("hand-off cards", () => {
+  it("renders reference-only feed plans in the timeline, handoff group and pending tray, with an embedded fallback", async () => {
+    const conversation = "plan-ref-cards";
+    const pendingAt = "2026-11-10T08:01:00Z";
+    const watermark = "2026-11-10T08:03:00Z";
+    const openPlan = (id: string, title: string): TaskPlan => ({
+      id, conversation, state: "open", tasks: [{ title, prompt: "", machine: agent.machine_id, cwd: agent.cwd }],
+    });
+    const line = (plan: TaskPlan, at: string): FeedItem => ({ id: `feed-${plan.id}`, conversation, at, kind: "plan", ref: plan.id });
+    const open = openPlan("open-ref", "Review the draft");
+    const fallback = openPlan("embedded-ref", "Check the archived draft");
+    const started: TaskPlan = {
+      ...openPlan("started-ref", "Run the build"),
+      state: "started",
+      tasks: ["build-a", "build-b", "build-c"].map((id) => ({
+        title: id, prompt: "", machine: agent.machine_id, cwd: agent.cwd, todo_id: id,
+      })),
+    };
+    const recent = line(open, pendingAt);
+    const older = line(started, at);
+    const embedded = { ...line(fallback, "2026-11-10T08:02:00Z"), body: { plan: fallback } };
+    const queries: string[] = [];
+    setRoster({ default: BUILTIN_MANAGER, managers: [{ id: BUILTIN_MANAGER, name: "Assistant", online: true, feed_tail: true }] });
+    noteConversation(conversation, BUILTIN_MANAGER);
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (!url.pathname.endsWith("/feed")) return Response.json({});
+      queries.push(url.search);
+      if (url.searchParams.has("tail")) return Response.json({ items: [recent, embedded], plans: { [open.id]: open },
+        pending_plan_ids: [open.id], watermark, older_cursor: "earlier" });
+      return Response.json({ items: [older], plans: { [started.id]: started }, older_cursor: "" });
+    }));
+
+    try {
+      await loadFeed(conversation);
+      await loadEarlierFeed(conversation, Date.parse(older.at));
+      expect(queries).toEqual(["?tail=200&plans=ref", "?older_cursor=earlier&plans=ref"]);
+      const items = getFeedState().feeds[conversation];
+      await act(async () => root.render(<>
+        <AssistantActionBar conversation={conversation} />
+        <section data-plan-timeline>{items.slice(1).map((item) => <FeedLineView item={item} simplified key={item.id} />)}</section>
+        <HandoffFeedRun items={items.slice(0, 1)} />
+      </>));
+      await settle();
+
+      const timeline = host.querySelector("[data-plan-timeline]");
+      expect(timeline?.textContent).toContain("Review the draft");
+      expect(timeline?.textContent).toContain("Check the archived draft");
+      expect(timeline?.querySelectorAll("[data-plan-actions]")).toHaveLength(2);
+      const group = host.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]")!;
+      expect(group).not.toBeNull();
+      act(() => group.click());
+      expect(cards().map((card) => card.dataset.handoffCard)).toEqual(["started-ref/0", "started-ref/1", "started-ref/2"]);
+
+      const needs = host.querySelector<HTMLButtonElement>('[data-tray-entry="needs"]')!;
+      expect(needs.textContent).toBe(`${t("lib-state-labels.needs_you")}1`);
+      await act(async () => needs.click());
+      await settle();
+      expect(host.querySelector('[data-needs-row="plan:open-ref"]')?.textContent).toContain("Review the draft");
+      expect(host.querySelector('[data-needs-row="plan:embedded-ref"]')).toBeNull();
+    } finally {
+      act(() => {
+        resetManagerChoice();
+        resetRoster();
+      });
+    }
+  });
+
   it.each([
     // a task waiting on its owner says the needs-you state's one name (lib/state-labels.ts, #23160)
     ["en", "Carried over 4 tasks from last main chat", "Waiting", "Needs you"],

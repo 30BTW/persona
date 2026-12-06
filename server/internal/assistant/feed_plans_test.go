@@ -116,3 +116,68 @@ func TestFeedReadsPlansInOneQuery(t *testing.T) {
 		t.Fatalf("failed plan read: %d items, %d plans, %v", len(items), len(plans), err)
 	}
 }
+
+func TestFeedPlanReferencesKeepEmbeddedFallback(t *testing.T) {
+	s, _ := newTaskService(t)
+	ctx := t.Context()
+	at := time.Now().UTC().Add(-time.Minute)
+	const conversation = "plan-ref-chat"
+	snapshot := func(id, conv string) *TaskPlan {
+		return &TaskPlan{ID: id, Conversation: conv, State: planDismissed, CreatedAt: at, UpdatedAt: at,
+			Tasks: []PlanTask{{Title: "Check the build"}}}
+	}
+	for _, plan := range []*TaskPlan{snapshot("local", conversation), snapshot("other", "another-chat")} {
+		if err := s.savePlan(ctx, plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, ref := range []string{"local", "gone", "other"} {
+		embedded := snapshot(ref, conversation)
+		if ref == "local" {
+			embedded = nil // The presentation step leaves this body's other fields alone.
+		}
+		if _, err := s.appendFeedAt(ctx, conversation, feedPlan, ref,
+			map[string]any{"plan": embedded, "note": "Keep this field"}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.appendFeedAt(ctx, conversation, feedNotice, "local", map[string]any{"plan": "Notice data"}, at); err != nil {
+		t.Fatal(err)
+	}
+
+	since := at.Add(-time.Second).Format(time.RFC3339Nano)
+	for _, query := range []string{"plans=ref", "plans=ref&paginate=1", "plans=ref&since=" + since} {
+		t.Run(query, func(t *testing.T) {
+			w := request(s, http.MethodGet, "/api/v1/assistant/conversations/"+conversation+"/feed?"+query, "")
+			var out struct {
+				Items []FeedItem           `json:"items"`
+				Plans map[string]*TaskPlan `json:"plans"`
+			}
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Items) != 4 {
+				t.Fatalf("feed: %d %s", w.Code, w.Body)
+			}
+			if out.Plans["gone"] != nil || out.Plans["other"] == nil || out.Plans["other"].Conversation != "another-chat" ||
+				out.Plans["local"] == nil || out.Plans["local"].Conversation != conversation {
+				t.Fatalf("unexpected plan index: %+v", out.Plans)
+			}
+			for _, item := range out.Items {
+				switch {
+				case item.Kind == feedNotice:
+					if string(item.Body) != `{"plan":"Notice data"}` {
+						t.Fatalf("notice lost its body: %s", item.Body)
+					}
+				case item.Ref == "local":
+					if string(item.Body) != `{"note":"Keep this field"}` {
+						t.Fatalf("want the other body fields of the local plan, got %s", item.Body)
+					}
+				default:
+					var body struct{ Plan *TaskPlan }
+					if json.Unmarshal(item.Body, &body) != nil || body.Plan == nil ||
+						body.Plan.ID != item.Ref || body.Plan.Conversation != conversation {
+						t.Fatalf("plan %s lost its embedded fallback: %s", item.Ref, item.Body)
+					}
+				}
+			}
+		})
+	}
+}

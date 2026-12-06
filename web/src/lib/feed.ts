@@ -563,7 +563,7 @@ function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeCle
     if (it.kind === "plan") {
       const plan = itemPlan(it);
       const live = plan && currentPlans[plan.id];
-      // A feed update can recover a decision without the separate task_plan event.
+      // A standalone feed update can recover a decision without the separate task_plan event.
       if (plan && (plan.state === "started" || plan.state === "dismissed") && (!live || (!history && live.state === "open"))) {
         if (currentPlans === st.plans) currentPlans = { ...st.plans };
         currentPlans[plan.id] = { ...plan, manager: live?.manager ?? draftOwners.get(it) ?? defaultManager() };
@@ -581,6 +581,7 @@ function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeCle
   }
   for (const [c, group] of byConversation) feeds[c] = mergeInto(feeds[c] ?? [], [...group.values()]);
   if (plans) {
+    // HTTP pages also recover decisions from the index, including when plans=ref omits the embedded plan.
     if (currentPlans === st.plans) currentPlans = { ...st.plans };
     for (const [id, plan] of Object.entries(plans)) {
       const live = currentPlans[id];
@@ -748,7 +749,7 @@ async function readFeedTail(conversation: string, manager: string): Promise<bool
   const readingAt = feedRevision;
   const endpoint = feedEndpoint(conversation);
   const headers = stampedHeaders(manager);
-  const first = await api<FeedPage>(`${endpoint}?tail=${FEED_TAIL}`, { headers });
+  const first = await api<FeedPage>(`${endpoint}?tail=${FEED_TAIL}&plans=ref`, { headers });
   if (!canApplyFeed(conversation, scope)) return true;
   if (!first.watermark) return false; // the manager may have rolled back since the roster was read
   if (first.clear_floor_at) setFeedClearFloor(conversation, first.clear_floor_at);
@@ -764,7 +765,7 @@ async function readFeedTail(conversation: string, manager: string): Promise<bool
   for (let cursor = first.pending_cursor; cursor;) {
     if (seen.has(cursor)) throw new Error("Pending feed cursor did not advance");
     seen.add(cursor);
-    const page = await api<FeedPage>(`${endpoint}?pending_cursor=${enc(cursor)}`, { headers });
+    const page = await api<FeedPage>(`${endpoint}?pending_cursor=${enc(cursor)}&plans=ref`, { headers });
     if (!canApplyFeed(conversation, scope)) return true;
     if (page.clear_floor_at) setFeedClearFloor(conversation, page.clear_floor_at);
     if (floor !== timeNs(page.clear_floor_at) || floor !== (feedClearFloor(conversation) ?? null)) return true;

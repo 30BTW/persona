@@ -111,7 +111,7 @@ it("fills the feed when scrolling prepends an older assistant transcript page", 
     return Symbol();
   });
   await act(async () => paint());
-  expect(queries).toEqual(["?tail=200"]);
+  expect(queries).toEqual(["?tail=200&plans=ref"]);
   await act(async () => {
     const el = scroller();
     el.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
@@ -122,7 +122,7 @@ it("fills the feed when scrolling prepends an older assistant transcript page", 
   await act(async () => {
     await vi.waitFor(() => expect(getFeedState().feeds[sid].map((item) => item.id)).toEqual(["older", "middle", "tail"]));
   });
-  expect(queries).toEqual(["?tail=200", "?older_cursor=one", "?older_cursor=two"]);
+  expect(queries).toEqual(["?tail=200&plans=ref", "?older_cursor=one&plans=ref", "?older_cursor=two&plans=ref"]);
 });
 
 async function pickFoldedHit() {

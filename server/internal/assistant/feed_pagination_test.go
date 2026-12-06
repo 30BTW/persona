@@ -100,7 +100,8 @@ func TestFeedPaginationSnapshotZeroOmitsRepeatedSnapshotsOnContinuationPages(t *
 	for i := 499; i >= 0; i-- {
 		s.tasks.feed["page-chat"] = append(s.tasks.feed["page-chat"], FeedItem{ID: fmt.Sprintf("page-%03d", i), Conversation: "page-chat", At: old, Kind: feedMessage, Body: body})
 	}
-	s.tasks.feed["page-chat"] = append(s.tasks.feed["page-chat"], FeedItem{ID: "plan-item-2", Conversation: "page-chat", At: since.Add(time.Minute), Kind: feedPlan, Ref: "plan-page-two"})
+	s.tasks.feed["page-chat"] = append(s.tasks.feed["page-chat"], FeedItem{ID: "plan-item-2", Conversation: "page-chat", At: since.Add(time.Minute),
+		Kind: feedPlan, Ref: "plan-page-two", Body: json.RawMessage(`{"plan":{"id":"plan-page-two","conversation":"page-chat","state":"started","tasks":[]}}`)})
 	s.tasks.mu.Unlock()
 
 	path := "/api/v1/assistant/conversations/page-chat/feed"
@@ -140,12 +141,12 @@ func TestFeedPaginationSnapshotZeroOmitsRepeatedSnapshotsOnContinuationPages(t *
 	}
 
 	// Continuation page with snapshot=0 omits conversation-wide snapshot fields while keeping page-local items & plans.
-	code, slimSecond := inboxCall(t, s, "GET", path+"?cursor="+url.QueryEscape(cursor)+"&snapshot=0", "")
+	code, slimSecond := inboxCall(t, s, "GET", path+"?cursor="+url.QueryEscape(cursor)+"&snapshot=0&plans=ref", "")
 	if code != 200 {
 		t.Fatalf("slim second page: %d %v", code, slimSecond)
 	}
 	items := pageItems(t, slimSecond)
-	if len(items) != 1 || items[0].ID != "plan-item-2" || slimSecond["next_cursor"] != "" {
+	if len(items) != 1 || items[0].ID != "plan-item-2" || len(items[0].Body) != 0 || slimSecond["next_cursor"] != "" {
 		t.Fatalf("slim second page items/cursor: %d %v", len(items), slimSecond)
 	}
 	for _, key := range []string{"views", "view_actions", "view_blocks", "pending_plan_ids"} {

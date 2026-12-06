@@ -7032,6 +7032,10 @@ evidence stay together. Plans without feed entries can still appear in `plans`. 
 An item already in the first page's `items` is represented there. A historical page can revisit an item from the
 pending set. Pending status and plan and task projections reflect current state when each page is served.
 
+Add `plans=ref` to any feed read to omit `body.plan` from a plan item when the same response's `plans` contains
+its `ref` for the same conversation. This applies to both `items` and `pending_items`. Clients read the plan by
+`ref` and fall back to `body.plan` when it is absent from the index. Older managers ignore the parameter.
+
 The RFC3339 `watermark` on the initial tail or incremental page is the manager's upper change-window boundary.
 Use it verbatim as `since` for the next refresh, independently of the timestamps on timeline, pending and live items.
 With `paginate=1`, follow `next_cursor` until it is empty before using the incremental page's watermark. Each cursor

@@ -16,6 +16,7 @@ import {
   mergeInto,
   quickResult,
   receiptState,
+  recordPlanDecision,
   sendRouted,
   setFeedClearFloor,
   setRoute,
@@ -91,7 +92,7 @@ describe("negotiated feed windows", () => {
       release(Response.json({ managers: [legacy, manager], default: legacy.id }));
       await Promise.all([roster, opening]);
     }
-    expect(paths).toEqual(["/api/v1/managers", `/api/v1/assistant/conversations/${conversation}/feed?tail=200`]);
+    expect(paths).toEqual(["/api/v1/managers", `/api/v1/assistant/conversations/${conversation}/feed?tail=200&plans=ref`]);
   });
 
   it("opens with a tail, completes the pending snapshot, then refreshes from server watermarks", async () => {
@@ -100,6 +101,7 @@ describe("negotiated feed windows", () => {
     const draft = { ...item(conversation, "draft", "05"), kind: "message" };
     const evidence = { ...item(conversation, "report", "06"), kind: "report" };
     const plan: TaskPlan = { id: "open-from-continuation", conversation, tasks: [], state: "open" };
+    const planItem = { ...item(conversation, "pending-plan-card", "07"), kind: "plan", ref: plan.id };
     const card = { id: "task:pending", at: at("01"), updated_at: at("06"), state: "working", report_id: evidence.id };
     const firstWatermark = "2026-11-10T08:31:00.123456789Z";
     const nextWatermark = at("32");
@@ -107,7 +109,7 @@ describe("negotiated feed windows", () => {
     const replies = [
       { items: [recent], pending_items: [draft], pending_cursor: "pending+2", older_cursor: "history", watermark: firstWatermark,
         pending_plan_ids: [], view_blocks: ["choice"] },
-      { items: [], pending_items: [evidence], pending_plan_ids: [plan.id], plans: { [plan.id]: plan }, task_cards: [card] },
+      { items: [], pending_items: [evidence, planItem], pending_plan_ids: [plan.id], plans: { [plan.id]: plan }, task_cards: [card] },
       { items: [], watermark: nextWatermark, next_cursor: "delta" },
       { items: [], next_cursor: "" },
       { items: [], watermark: latestWatermark, next_cursor: "" },
@@ -117,8 +119,8 @@ describe("negotiated feed windows", () => {
     const queries = setup(conversation, () => Response.json(replies.shift()));
     await loadToday(conversation);
     await loadFeed(conversation);
-    expect(queries).toEqual(["?tail=200", "?pending_cursor=pending%2B2"]);
-    expect(getFeedState().feeds[conversation].slice(0, 3)).toEqual([draft, evidence, recent]);
+    expect(queries).toEqual(["?tail=200&plans=ref", "?pending_cursor=pending%2B2&plans=ref"]);
+    expect(getFeedState().feeds[conversation].slice(0, 4)).toEqual([draft, evidence, planItem, recent]);
     expect(getFeedState().plans[plan.id]?.state).toBe("open");
     expect(getFeedState().taskCards[conversation]).toEqual([card]);
     expect(conversationCards(conversation).blocks.choice).toBe(true);
@@ -131,6 +133,23 @@ describe("negotiated feed windows", () => {
       `?paginate=1&since=${encodeURIComponent(nextWatermark)}`, `?paginate=1&since=${encodeURIComponent(latestWatermark)}`,
       `?paginate=1&since=${encodeURIComponent(latestWatermark)}`,
     ]);
+  });
+
+  it.each(["started", "dismissed"] as const)("recovers a missed %s decision from the tail plan index", async (state) => {
+    const conversation = `tail-missed-${state}`;
+    const open: TaskPlan = { id: `missed-${state}`, conversation, tasks: [], state: "open" };
+    recordPlanDecision(open, manager.id);
+    const card: FeedItem = { ...item(conversation, "plan-card", "15"), kind: "plan", ref: open.id };
+    const plan = { ...open, state };
+    const queries = setup(conversation, () => Response.json({
+      items: [card], plans: { [plan.id]: plan }, watermark: at("31"),
+    }));
+
+    await loadFeed(conversation);
+
+    expect(queries).toEqual(["?tail=200&plans=ref"]);
+    expect(getFeedState().feeds[conversation]).toEqual([card]);
+    expect(getFeedState().plans[plan.id]).toEqual({ ...plan, manager: manager.id });
   });
 
   it("pages through equal times and pending duplicates while keeping live updates", async () => {
@@ -149,7 +168,7 @@ describe("negotiated feed windows", () => {
     });
     await loadFeed(conversation);
     await loadEarlierFeed(conversation, Date.parse(at("40")));
-    expect(queries).toEqual(["?tail=200"]);
+    expect(queries).toEqual(["?tail=200&plans=ref"]);
     let socket!: Socket;
     class Socket {
       onmessage?: (message: { data: string }) => void;
@@ -168,7 +187,7 @@ describe("negotiated feed windows", () => {
       socket.onmessage?.({ data: JSON.stringify({ type: "assistant_feed", item: live, manager: manager.id }) });
       release(Response.json({ items: [duplicate, overlap], older_cursor: "two" }));
       await earlier;
-      expect(queries.slice(1)).toEqual(["?older_cursor=one", "?older_cursor=two"]);
+      expect(queries.slice(1)).toEqual(["?older_cursor=one&plans=ref", "?older_cursor=two&plans=ref"]);
       expect(getFeedState().feeds[conversation]).toEqual([pending, old, equal, live, overlap, recent]);
     } finally {
       disconnect();
@@ -217,7 +236,7 @@ describe("negotiated feed windows", () => {
       await earlier;
     }
     await loadFeed(conversation);
-    expect(queries).toEqual(["?tail=200", "?older_cursor=invalidated", "?tail=200", `?paginate=1&since=${encodeURIComponent(at("41"))}`]);
+    expect(queries).toEqual(["?tail=200&plans=ref", "?older_cursor=invalidated&plans=ref", "?tail=200&plans=ref", `?paginate=1&since=${encodeURIComponent(at("41"))}`]);
     expect(getFeedState().feeds[conversation]).toEqual([after]);
   });
 
@@ -243,7 +262,7 @@ describe("negotiated feed windows", () => {
       await earlier;
     }
     await loadFeed(conversation);
-    expect(queries).toEqual(["?tail=200", `?paginate=1&since=${encodeURIComponent(at("31"))}`, "?tail=200", "?older_cursor=after-clear"]);
+    expect(queries).toEqual(["?tail=200&plans=ref", `?paginate=1&since=${encodeURIComponent(at("31"))}`, "?tail=200&plans=ref", "?older_cursor=after-clear&plans=ref"]);
     expect(getFeedState().feeds[conversation]).toBeUndefined();
   });
 });

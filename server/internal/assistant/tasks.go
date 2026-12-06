@@ -869,6 +869,24 @@ func (s *Service) presentFeedItem(ctx context.Context, it FeedItem, current *Tas
 	return it
 }
 
+// withoutEmbeddedPlan uses the response's projected plan in place of the embedded copy.
+func withoutEmbeddedPlan(it FeedItem) FeedItem {
+	if len(it.Body) == 0 {
+		return it
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(it.Body, &body); err != nil || body["plan"] == nil {
+		return it
+	}
+	delete(body, "plan")
+	if len(body) == 0 {
+		it.Body = nil
+	} else if raw, err := json.Marshal(body); err == nil {
+		it.Body = raw
+	}
+	return it
+}
+
 // feedItems is a conversation's items after since, oldest first (with the message cards sent after since: the client
 // has them, not that they went out), without the plans they name: for readers that look only at the items.
 func (s *Service) feedItems(ctx context.Context, conversation string, since time.Time) ([]FeedItem, error) {
@@ -1584,10 +1602,15 @@ func (s *Service) taskRoutes() {
 			plans[id] = s.planWithSpace(r.Context(), s.planWithSuggestion(r.Context(), p, s.requestLang(r)))
 		}
 		// Extension visibility checks both the stored snapshot and the current plan.
-		// Replace the embedded snapshot only once the item has passed that check.
+		// Refresh or omit the embedded snapshot only once the item has passed that check.
+		planRefsOnly := query.Get("plans") == "ref"
 		for i, item := range items {
-			if item.Kind == feedPlan && plans[item.Ref] != nil {
-				items[i] = s.presentFeedItem(r.Context(), item, plans[item.Ref])
+			if plan := plans[item.Ref]; item.Kind == feedPlan && plan != nil {
+				if planRefsOnly && plan.Conversation == item.Conversation {
+					items[i] = withoutEmbeddedPlan(item)
+				} else {
+					items[i] = s.presentFeedItem(ctx, item, plan)
+				}
 			}
 		}
 		if items == nil {

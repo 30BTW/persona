@@ -115,10 +115,10 @@ describe("reading a conversation's feed", () => {
     await loadFeed("c1");
     await loadEarlierFeed("c1", Date.parse(at));
     expect(feedRequests()).toEqual([
-      [`${feedPath}?tail=200`, manager],
-      [`${feedPath}?pending_cursor=pending`, manager],
+      [`${feedPath}?tail=200&plans=ref`, manager],
+      [`${feedPath}?pending_cursor=pending&plans=ref`, manager],
       [`${feedPath}?paginate=1&since=${encodeURIComponent(at)}`, manager],
-      [`${feedPath}?older_cursor=history`, manager],
+      [`${feedPath}?older_cursor=history&plans=ref`, manager],
     ]);
   });
 
@@ -136,7 +136,7 @@ describe("reading a conversation's feed", () => {
     await loadFeed("c1");
     expect(getFeedState().feeds.c1).toEqual([item]);
     expect(feedRequests()).toEqual([
-      [`${feedPath}?tail=200`, "assistant"],
+      [`${feedPath}?tail=200&plans=ref`, "assistant"],
       [`${feedPath}?paginate=1`, null],
       [`${feedPath}?paginate=1&since=${encodeURIComponent(at)}`, null],
     ]);
