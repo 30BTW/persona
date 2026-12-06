@@ -7846,7 +7846,8 @@ The web shows a prefs change at once and then PUTs it. When the PUT fails (other
 ## Navigation
 
 The page the apps open on (#9071), the sidebar's arrangement and Overview's (its extension cards, #9745, and its own sections, #10905): `GET /api/v1/navigation` / `PUT /api/v1/navigation`, answered by the default manager
-(`server/internal/assistant/navigation.go`, relayed by the hub like the other `assistantwire.Routes`) and kept in its
+(`server/internal/assistant/navigation_route.go`, the record's shape and checks in `server/internal/assistant/navprefs`,
+relayed by the hub like the other `assistantwire.Routes`) and kept in its
 settings table under the key `navigation`, `{"start":"<page>"}`. A hub has one owner, so this is the user's choice and
 every device of theirs follows it.
 
