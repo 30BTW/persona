@@ -1405,7 +1405,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	if slices.Contains(toolfold.TaskKernelToolNames, name) && s.tasksKernelEnabled(ctx) {
 		return s.toolKernelTask(ctx, machine, self, name, args)
 	}
-	if s.kernel != nil { // the components' tools (kernel/seam): owner_messages (owner_agent_words.go)
+	if s.kernel != nil { // the components' tools (kernel/seam): owner_messages, home_terminal_read (owner_agent_words.go)
 		if out, ok, err := s.kernel.RunTool(ctx, name, args); ok {
 			return out, err
 		}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -240,7 +241,7 @@ func TestMachineFallbackReconnectNoSplitBrainAndEpochFenceProtectsManualChange(t
 	// 3) Old segment on server received session.close via ClosePending.
 	waitFor(t, "retired segment server/main-chat to be closed on reconnect", func() bool {
 		r.s.logicalSweep(ctx)
-		return containsString(r.closedSessions(), "server/main-chat")
+		return slices.Contains(r.closedSessions(), "server/main-chat")
 	})
 
 	// 4) Epoch fence: a stale failover batch with an outdated ExpectedEpoch is refused and never overwrites.
@@ -389,13 +390,4 @@ func TestMachineFallbackSettingsValidation(t *testing.T) {
 	if got := machineFallbackMinutesOf(r.s.settings(ctx)); got != 7 {
 		t.Fatalf("saved machine_fallback_minutes: got %d, want 7", got)
 	}
-}
-
-func containsString(list []string, target string) bool {
-	for _, v := range list {
-		if v == target {
-			return true
-		}
-	}
-	return false
 }

@@ -136,6 +136,7 @@ go server/internal/assistant/fleetview core
 go server/internal/assistant/foldadapt core
 go server/internal/assistant/handoffstats core
 go server/internal/assistant/histguard core
+go server/internal/assistant/hometerm core
 go server/internal/assistant/inboxage core
 go server/internal/assistant/inboxfollow core
 go server/internal/assistant/inboxfollow/inboxfollowadapt core

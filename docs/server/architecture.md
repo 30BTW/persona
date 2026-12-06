@@ -1247,9 +1247,14 @@ func (Module) Name() seam.ModuleName { return seam.NewModuleName("saved") }
   single underscores (`owner_messages`), and a nil `fn`; `Kernel.Tool` refuses a name another module registered.
   `Service.runTool` asks `Registry.RunTool` after its own cases and before the feature modules' tools, so a call has
   passed every check `Service.tool` runs first (availability, visibility, guards, the caller in the context). Only
-  the answer moves: the tool's description stays in `internal/prompts` and its place in the assistant's list in
-  `toolNames`. The component holds its state in its registration's closure, so the `Service` keeps no field for it;
-  the first is owner_messages (`server/internal/assistant/owner_agent_words.go`, #22324).
+  the answer moves: the tool's description stays in `internal/prompts`, and package `assistant` still lists the tool
+  itself, since the listing front door `registerTools` (step 5 above) does not exist. The first, owner_messages
+  (`server/internal/assistant/owner_agent_words.go`, #22324), is in `toolNames`, which takes no new name since (the
+  archguard central list `assistant_tool_names`). A newer one is listed per conversation, in the nodes' discovery
+  (`sessionMCPTools`) and the hub's `ToolsFor`, which keeps it out of the default list, and its calls from the nodes
+  are let through beside the other per-conversation tools in `mcpCallWithOrigin` (all in `fleet_tools.go` but
+  `ToolsFor`, in `dispatch_guard.go`): home_terminal_read (`server/internal/assistant/hometerm`, #24424). The
+  component holds its state in its registration's closure, so the `Service` keeps no field for it.
 - **Settled turn.** `Kernel.TurnSettled(func(ctx, agentref.Ref))`: `turnEnded` parses the session once with
   `agentrefadapt.FromWire` and, inside its `!meeting` branch, runs the hooks after the settle delay
   (`server/internal/assistant/seam_slots.go`). Ids that name no session run no hook and are logged as they came: that

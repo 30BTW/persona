@@ -14,15 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func verifyCards(posts []string) (n int) {
-	for _, p := range posts {
-		if strings.Contains(p, "请验收") {
-			n++
-		}
-	}
-	return n
-}
-
 // The hub's commit: the build's (without -dirty), else the -g<hash> of its version; nothing when neither says.
 func TestHubCommitOf(t *testing.T) {
 	for _, tc := range []struct{ version, commit, want string }{
@@ -66,7 +57,7 @@ func TestMergedNotDeployedIsHeldUntilTheHubHasIt(t *testing.T) {
 	if a := askOf(s, todo.ID); a != nil {
 		t.Fatalf("asked to verify work not deployed: %+v", a)
 	}
-	if n := verifyCards(posts()); n != 0 {
+	if n := countAcceptCards(posts()); n != 0 {
 		t.Fatalf("%d 请验收 cards", n)
 	}
 
@@ -91,7 +82,7 @@ func TestMergedNotDeployedIsHeldUntilTheHubHasIt(t *testing.T) {
 		t.Fatalf("stage %q", got.Stage)
 	}
 	waitReportQueue(t, s)
-	if n := verifyCards(posts()); n != 0 {
+	if n := countAcceptCards(posts()); n != 0 {
 		t.Fatalf("%d 请验收 cards to the owner for a small task", n)
 	}
 	s.reports.mu.Lock()
@@ -152,7 +143,7 @@ func TestDeployedInTheRunningHub(t *testing.T) {
 	if got := todoNow(s, todo.ID); got.Stage != "verify" || got.Delivery != nil && got.Delivery.held() {
 		t.Fatalf("todo %q %+v", got.Stage, got.Delivery)
 	}
-	if n := verifyCards(posts()); n != 0 {
+	if n := countAcceptCards(posts()); n != 0 {
 		t.Fatalf("%d 请验收 cards", n)
 	}
 
@@ -187,7 +178,7 @@ func TestDeployCheckFailingIsNotDeployed(t *testing.T) {
 		t.Fatalf("todo %q %+v", got.Stage, got.Delivery)
 	}
 	waitReportQueue(t, s)
-	if askOf(s, todo.ID) != nil || verifyCards(posts()) != 0 {
+	if askOf(s, todo.ID) != nil || countAcceptCards(posts()) != 0 {
 		t.Fatal("asked to verify work the check could not confirm")
 	}
 
@@ -297,7 +288,7 @@ func TestMergedPRIsNotAPRToMerge(t *testing.T) {
 	if got.Delivery == nil || got.Delivery.State != deliveryLive || got.Stage != "deploy" {
 		t.Fatalf("deployed: %q %+v", got.Stage, got.Delivery)
 	}
-	if askOf(s, "todo_m") != nil || verifyCards(posts()) != 0 {
+	if askOf(s, "todo_m") != nil || countAcceptCards(posts()) != 0 {
 		t.Fatal("asked to verify a to-do no turn said deployed")
 	}
 

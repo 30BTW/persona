@@ -49,8 +49,8 @@ func TestDeployedCommitsWithoutGitHub(t *testing.T) {
 		a := askOf(s, todo.ID)
 		return a != nil && !a.AcceptedAt.IsZero() && todoNow(s, todo.ID).Stage == "verify"
 	})
-	if forge.calls != 0 || verifyCards(posts()) != 0 {
-		t.Fatalf("%d GitHub calls, %d cards", forge.calls, verifyCards(posts()))
+	if forge.calls != 0 || countAcceptCards(posts()) != 0 {
+		t.Fatalf("%d GitHub calls, %d cards", forge.calls, countAcceptCards(posts()))
 	}
 
 	s2, f2, _, hub2, forge2 := deployService(t)

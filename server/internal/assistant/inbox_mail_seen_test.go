@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -102,7 +103,7 @@ func TestInboxMailReadOnArrivalIsFiled(t *testing.T) {
 	if n := len(model.asked()); n != asked {
 		t.Fatalf("%d model call(s) about mail filed on arrival", n-asked)
 	}
-	if kinds := h.chainKinds(it); !hasKind(kinds, ChainReceived) || !hasKind(kinds, ChainDone) {
+	if kinds := h.chainKinds(it); !slices.Contains(kinds, ChainReceived) || !slices.Contains(kinds, ChainDone) {
 		t.Fatalf("chain %v", kinds)
 	}
 

@@ -210,7 +210,7 @@ func TestTierLookupFollowsTheToolList(t *testing.T) {
 	s, st := boundedService(t)
 	ctx := context.Background()
 	for _, name := range tierLookupTools {
-		if !containsTool(s.ToolsFor(ctx, "server", "main"), name) {
+		if !toolListed(s.ToolsFor(ctx, "server", "main"), name) {
 			t.Fatalf("the assistant's tool list has no %s: tierLookupTools names a tool that is gone", name)
 		}
 	}
@@ -222,7 +222,7 @@ func TestTierLookupFollowsTheToolList(t *testing.T) {
 	}
 	// A round lists roundToolNames only, no lookup among them: its snapshot keeps the purposes.
 	for _, name := range tierLookupTools {
-		if containsTool(roundTools(s.ToolsFor(ctx, "server", "back")), name) {
+		if toolListed(roundTools(s.ToolsFor(ctx, "server", "back")), name) {
 			t.Fatalf("a round now lists %s, so its snapshot goes short by itself: update the round halves of this test and of TestContextTiersByToolList", name)
 		}
 	}
@@ -257,15 +257,6 @@ func TestTierLookupFollowsTheToolList(t *testing.T) {
 	if got := s.tierLookup(ctx, "server", "main", false); got != "model_profiles_list" {
 		t.Errorf("another conversation's rule changed the main conversation's lookup to %q", got)
 	}
-}
-
-func containsTool(tools []proto.Tool, name string) bool {
-	for _, tool := range tools {
-		if tool.Name == name {
-			return true
-		}
-	}
-	return false
 }
 
 // Context, as the node asks it before each message: the main conversation's profile line names the tiers and the

@@ -220,6 +220,7 @@ func (s *Service) ToolsFor(ctx context.Context, machine, session string) []proto
 	tools := append(s.Tools(ctx), s.healthTools(ctx, machine, session)...)
 	tools = append(tools, s.externalSourceTools(ctx, machine, session)...)
 	tools = append(tools, s.externalWatchTools(ctx, machine, session)...)
+	tools = append(tools, s.homeTerminalTools(ctx, machine, session)...)
 	tools = append(tools, s.inboxReconcileTools(ctx, machine, session)...)
 	return visibility.Filter(append(s.guardTools(ctx, machine, session, tools), s.spaceTools(ctx, machine, session)...), compat.MCPToolIdentity)
 }
@@ -461,6 +462,9 @@ func (s *Service) guardDiscoveryCursor(ctx context.Context, machine, session str
 	}
 	if s.externalSourceToolCaller(ctx, machine, session) {
 		base += ":external-sources"
+	}
+	if s.homeTerminalListed(ctx, machine, session) {
+		base += ":home-terminal" // a conversation's start noted it is not the owner's (an aside's): it lists again
 	}
 	denied := s.guardDeniedForDiscovery(ctx, machine, session)
 	if len(denied) == 0 {

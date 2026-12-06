@@ -541,6 +541,14 @@ A pane terminal is a full shell on that computer, stricter than an Agent-session
 - WebSocket `terminal_subscribe` with `pane:` **rejects every non-`full` role, even View Only** (Agent-session terminals remain viewable to `answer`, requiring `full` only for control); `panes.new` and the home space's `panes.home` also `full`-only.
 - HTTP can't bypass it: `GET …/sessions/{mid}/{sid}/screen` (extensions with `agents.read` can read Agent screens) requires `full` for a `pane:` sid (`paneAddressFullOnly`).
 - Control, `attach_busy`, `taken`, 75-second lease and restoration to computer size all unchanged from section 11.
+- The assistant's `home_terminal_read` (#24424, `docs/assistant/assistant.md` "Reading the owner's terminal") reads a
+  pane's screen through the node, not through these routes, so it holds itself to the same bar: it reads only the
+  plain shells of the computer's home space (My terminals), and only for a turn every message of which the owner's own
+  app sent from a `full` device, as the hub vouched. What it reads is cleaned, masked (`transcript.MaskSecrets`), cut
+  to about 8 KB and becomes a tool result of that conversation, so it is as visible as the conversation's other items
+  (like a `mail_read` result): a device with a weaker role that may read the conversation (the watch, an extension
+  with `agents.read`) can see that text, though none of them can start the read. This is a decision, not an
+  oversight: the owner asked for that output in that conversation.
 
 ### Web
 

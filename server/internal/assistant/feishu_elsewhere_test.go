@@ -103,7 +103,7 @@ func TestElsewhereOpensATopicAndATodo(t *testing.T) {
 			t.Fatalf("runs %+v", runs)
 		}
 		// The original message is marked taken; the group it is in is told nothing.
-		if !contains(reactions(e.f), "om_ask1") {
+		if !slices.Contains(reactions(e.f), "om_ask1") {
 			t.Fatalf("no emoji on the original message: %v", reactions(e.f))
 		}
 		if got := textsTo(e.f, askSrc); len(got) != 0 {
@@ -117,15 +117,6 @@ func TestElsewhereOpensATopicAndATodo(t *testing.T) {
 			t.Fatal("the topic's first message is not known as the one to reply under")
 		}
 	})
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // The same, through the hub's call (feishu.message with the marker): handled in order with the others, once per message.
@@ -332,7 +323,7 @@ func TestElsewhereWithNoHomeGroupIsTakenInThePrivateChat(t *testing.T) {
 			t.Fatalf("runs %+v", runs)
 		}
 		// The original message is marked taken, and so is the first message by the run.
-		if got := reactions(e.f); !contains(got, "om_nh1") || !contains(got, "om_dm1") {
+		if got := reactions(e.f); !slices.Contains(got, "om_nh1") || !slices.Contains(got, "om_dm1") {
 			t.Fatalf("reactions %v", got)
 		}
 	})
@@ -1252,7 +1243,7 @@ func TestElsewhereRichTextCommand(t *testing.T) {
 	if todo := onlyTodo(e.s); todo.Title != "修登录崩溃" || todo.Source == nil || todo.Source.MessageID != "om_post1" {
 		t.Fatalf("todo %+v", todo)
 	}
-	if !contains(reactions(e.f), "om_post1") {
+	if !slices.Contains(reactions(e.f), "om_post1") {
 		t.Fatalf("no emoji on the original message: %v", reactions(e.f))
 	}
 }

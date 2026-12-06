@@ -294,14 +294,6 @@ func callRoutineApproval(ctx context.Context, s *Service, machine, session strin
 	results <- routineApprovalResult{allowed: allowed, err: err}
 }
 
-func answerRoutineQuestion(t *testing.T, s *Service, id string, allow bool) {
-	t.Helper()
-	raw, _ := json.Marshal(proto.Resolution{Allow: &allow})
-	if _, err := s.Action(context.Background(), Action{Op: "answer", InteractionID: id, Answer: raw}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func receiveRoutineApproval(t *testing.T, results <-chan routineApprovalResult) routineApprovalResult {
 	t.Helper()
 	select {
@@ -331,7 +323,7 @@ func TestRoutineCheckConcurrentIdenticalApprovalsShareDecision(t *testing.T) {
 	if len(cards) != 1 {
 		t.Fatalf("identical in-flight run_if produced %d cards, want 1: %+v", len(cards), cards)
 	}
-	answerRoutineQuestion(t, s, cards[0].ID, false)
+	answerDirectionSettingCard(t, s, cards[0].ID, false)
 	for range 2 {
 		if result := receiveRoutineApproval(t, results); result.err != nil || result.allowed {
 			t.Fatalf("shared denial = %+v, want unapproved without error", result)
@@ -364,7 +356,7 @@ func TestRoutineCheckConcurrentCallerCancellationKeepsSharedApproval(t *testing.
 		t.Fatalf("second caller ended when the first caller cancelled: %+v", result)
 	default:
 	}
-	answerRoutineQuestion(t, s, cards[0].ID, true)
+	answerDirectionSettingCard(t, s, cards[0].ID, true)
 	if result := receiveRoutineApproval(t, results); result.err != nil || !result.allowed {
 		t.Fatalf("remaining caller = %+v, want shared approval", result)
 	}
@@ -413,7 +405,7 @@ func TestRoutineCheckCompletedApprovalIsNotReused(t *testing.T) {
 	go callRoutineApproval(ctx, s, "server", "conv1", check, results)
 	waitFor(t, "the first run_if card", func() bool { return len(s.pendingQuestions()) == 1 })
 	first := s.pendingQuestions()[0]
-	answerRoutineQuestion(t, s, first.ID, true)
+	answerDirectionSettingCard(t, s, first.ID, true)
 	if result := receiveRoutineApproval(t, results); result.err != nil || !result.allowed {
 		t.Fatalf("first approval = %+v, want allowed", result)
 	}
@@ -424,7 +416,7 @@ func TestRoutineCheckCompletedApprovalIsNotReused(t *testing.T) {
 	if second.ID == first.ID {
 		t.Fatalf("completed approval was reused: %+v", second)
 	}
-	answerRoutineQuestion(t, s, second.ID, false)
+	answerDirectionSettingCard(t, s, second.ID, false)
 	if result := receiveRoutineApproval(t, results); result.err != nil || result.allowed {
 		t.Fatalf("second decision = %+v, want a new denial", result)
 	}

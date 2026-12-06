@@ -108,7 +108,7 @@ func foldGroup(name string) string {
 		return "health"
 	case strings.HasPrefix(name, "cloud_") || strings.HasPrefix(name, "machine"):
 		return "machines"
-	case strings.HasPrefix(name, "computer_") || strings.HasPrefix(name, "browser_"):
+	case strings.HasPrefix(name, "computer_") || strings.HasPrefix(name, "browser_") || name == "home_terminal_read":
 		return "computer"
 	case strings.HasPrefix(name, "space_"):
 		return "spaces"

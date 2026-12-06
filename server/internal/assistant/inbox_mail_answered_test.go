@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -34,15 +35,6 @@ func (h *inboxHub) chainKinds(it *InboxItem) []string {
 	return kinds
 }
 
-func hasKind(kinds []string, k string) bool {
-	for _, x := range kinds {
-		if x == k {
-			return true
-		}
-	}
-	return false
-}
-
 func TestInboxMailAnsweredElsewhereIsFiledAsReplied(t *testing.T) {
 	h, it := offPageHub(t, TierAction, time.Now().Add(-time.Hour))
 	h.markMail(true, true)
@@ -50,7 +42,7 @@ func TestInboxMailAnsweredElsewhereIsFiledAsReplied(t *testing.T) {
 	if open, read, by := h.itemState(it); open || !read || by != "replied" {
 		t.Fatalf("answered elsewhere: open %v, read %v, done_by %q; want filed as replied", open, read, by)
 	}
-	if kinds := h.chainKinds(it); !hasKind(kinds, ChainSelfReplied) {
+	if kinds := h.chainKinds(it); !slices.Contains(kinds, ChainSelfReplied) {
 		t.Fatalf("chain %v has no self_replied entry", kinds)
 	}
 }

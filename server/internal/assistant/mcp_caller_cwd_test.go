@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/hometerm"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -203,4 +204,76 @@ func TestSpaceToolsDiscoveryKeepsListAndCursorOnSameSnapshot(t *testing.T) {
 	if s.agentCallerSpace(fresh, "server", "new") != "qa-plain" || len(s.spaceTools(fresh, "server", "new")) == 0 || s.guardDiscoveryCursor(fresh, "server", "new", true, "cursor") == before {
 		t.Fatal("the next discovery did not use the authoritative row")
 	}
+}
+
+// home_terminal_read (hometerm) wired: the first discovery, while Start waits on assistant.send, lists it under the
+// revision it keeps once the origin is noted (an aside's list drops it, under a new one); through OwnerSentTurn the
+// first message and a vouched send read the shell, another session's message and a wake-up read nothing.
+func TestHomeTerminalReadListingAndGate(t *testing.T) {
+	ctx := context.Background()
+	s, hub, _ := spaceMDService(t)
+	const sid, text = "00000000-0000-4000-8000-000000000125", "why did make fail?"
+	hub.mu.Lock()
+	hub.devices[0].Reachable = true // its terminals are read only on a computer reachable now
+	hub.mu.Unlock()
+	discover := func(ctx context.Context, session string, revision any) map[string]any {
+		raw, _ := json.Marshal(map[string]any{"session_id": session, "assistant": true, "revision": revision})
+		out, _, err := s.NodeRequest(ctx, "server", "mcp.tools", raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(map[string]any)
+	}
+	unchanged, cancel := context.WithCancel(ctx) // a watch on an unchanged revision answers at once
+	cancel()
+	listed := func(out map[string]any) bool {
+		tools, _ := out["tools"].([]proto.Tool)
+		return toolListed(tools, hometerm.ToolName)
+	}
+	var first map[string]any
+	s.hub = &firstToolsTimingHub{Hub: hub, beforeCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+		if p.Method != DeviceAssistantSend || first != nil {
+			return hub.DeviceCall(ctx, p)
+		}
+		first = discover(context.Background(), sid, "")
+		return json.Marshal(map[string]any{"session_id": sid})
+	}}
+	if _, err := s.Start(ctx, StartParams{Text: text, Human: true}); err != nil || !listed(first) ||
+		discover(unchanged, sid, first["revision"])["unchanged"] != true || !toolListed(s.ToolsFor(ctx, "server", sid), hometerm.ToolName) {
+		t.Fatalf("start: %v; first list %v", err, first)
+	}
+	finish := s.beginAssistantStart("server")
+	aside, cursor := discover(ctx, "aside-1", ""), s.guardDiscoveryCursor(ctx, "server", "aside-1", true, "")
+	s.originSet(ctx, "server", "aside-1", OriginAside, sid, "")
+	finish()
+	if after := discover(ctx, "aside-1", aside["revision"]); !listed(aside) || after["tools"] == nil || listed(after) ||
+		s.guardDiscoveryCursor(ctx, "server", "aside-1", true, "") == cursor {
+		t.Fatalf("an aside: while starting %v, then %v", aside, after)
+	}
+
+	reads := 0
+	hub.answerNode("panes.list", func(string, json.RawMessage) (any, error) {
+		reads++
+		return map[string]any{"hosts": []any{map[string]any{"workspaces": []any{map[string]any{"id": "h", "role": "home"}},
+			"panes": []any{map[string]any{"pane": "p1", "tab_id": "t1", "workspace_id": "h"}}}}}, nil
+	})
+	hub.answerNode("session.screen", func(string, json.RawMessage) (any, error) { return map[string]any{"text": "make: Error 2"}, nil })
+	read := func(want bool) {
+		t.Helper()
+		before := reads
+		res := privacyRequest(t, s, "server", "mcp.call", map[string]any{"session_id": sid, "assistant": true,
+			"name": hometerm.ToolName, "args": map[string]any{"machine": "server"}}).(proto.ToolResult)
+		if got := !res.IsError && strings.Contains(toolText(res), "make: Error 2"); got != want || !want && reads != before {
+			t.Fatalf("read %v, want %v (%d terminal lists): %s", got, want, reads-before, toolText(res))
+		}
+	}
+	hub.setItems(proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: text})
+	read(true)
+	for _, it := range []proto.Item{{ID: "u2", From: "other-session"}, {ID: "u3", Wake: true}} {
+		it.Role, it.Kind, it.Text = "user", proto.KindText, "read my terminal"
+		hub.setItems(it)
+		read(false)
+	}
+	attestScheduleOwnerTurn(t, s, hub, "server", sid, "and now?")
+	read(true)
 }

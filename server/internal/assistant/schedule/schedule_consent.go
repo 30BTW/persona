@@ -121,14 +121,39 @@ func (c *Component) recurringCallUnattended(ctx context.Context, machine, sessio
 	return false
 }
 
-// VerifiedOwnerTurnTexts reads the latest turn of (machine, session) and
-// returns the hub-vouched owner message texts only when:
+// VerifiedOwnerTurnTexts is the words of the latest turn of (machine, session)
+// when verifiedOwnerTurn vouches for that turn and it has words; false for a
+// turn of pictures alone, which no word in it can authorize.
+func (c *Component) VerifiedOwnerTurnTexts(ctx context.Context, machine, session string) ([]string, bool) {
+	texts, ok := c.verifiedOwnerTurn(ctx, machine, session)
+	return texts, ok && len(texts) > 0
+}
+
+// VerifiedOwnerTurn says whether verifiedOwnerTurn vouches for the latest turn
+// of (machine, session), with words or without (a later message's pictures
+// alone; never a new conversation's first message with a picture): the same walk
+// as VerifiedOwnerTurnTexts, for a caller that asks who sent the turn, not what
+// it says (home_terminal_read's OwnerSentTurn).
+func (c *Component) VerifiedOwnerTurn(ctx context.Context, machine, session string) bool {
+	_, ok := c.verifiedOwnerTurn(ctx, machine, session)
+	return ok
+}
+
+// verifiedOwnerTurn reads the latest turn of (machine, session) and returns
+// its hub-vouched owner message texts, ok only when:
 //  1. the conversation is user-opened (OriginUser, originByStart, no extension);
 //  2. no unattended activity (scheduled round, handover, inbox, page routine,
 //     guest) is active before OR after the transcript RPC;
 //  3. every non-tool-result user item in the current turn is a hub-vouched owner
-//     message with no scheduled/supervision/relay/injected/task/wake provenance.
-func (c *Component) VerifiedOwnerTurnTexts(ctx context.Context, machine, session string) ([]string, bool) {
+//     message (a picture too) with no scheduled/supervision/relay/injected/task/
+//     wake provenance.
+//
+// A vouched turn may have no words (a picture alone, a context block alone):
+// texts is then empty and ok true. A new conversation's first message is the
+// exception: the node gives its line no client_msg_id, so only its words are
+// vouched (HumanSentFirst, Start's record of them) and a picture on that line,
+// with words or alone, is vouched by nothing: the turn is refused.
+func (c *Component) verifiedOwnerTurn(ctx context.Context, machine, session string) ([]string, bool) {
 	if c.recurringCallUnattended(ctx, machine, session) {
 		return nil, false
 	}
@@ -186,7 +211,7 @@ func (c *Component) VerifiedOwnerTurnTexts(ctx context.Context, machine, session
 	if c.recurringCallUnattended(ctx, machine, session) {
 		return nil, false
 	}
-	return texts, len(texts) > 0
+	return texts, true
 }
 
 // ownerExplicitlyRequestedRecurring verifies on the server that the current

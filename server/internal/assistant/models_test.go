@@ -765,7 +765,7 @@ func TestLaunchersListHideRestoreDelete(t *testing.T) {
 		{Name: "mine", BaseURL: "https://gw.example.com", Model: "m", Source: "persona", Pi: true}}) {
 		t.Fatalf("picker: %+v", picker)
 	}
-	if rec := request(s, "POST", "/api/v1/launchers/alpha/restore", ""); rec.Code != 200 || slicesContain(s.models().HiddenLaunchers(ctx), "alpha") {
+	if rec := request(s, "POST", "/api/v1/launchers/alpha/restore", ""); rec.Code != 200 || slices.Contains(s.models().HiddenLaunchers(ctx), "alpha") {
 		t.Fatalf("%d %v", rec.Code, s.models().HiddenLaunchers(ctx))
 	}
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.mine"})
@@ -835,15 +835,6 @@ func TestDeletingLastAutomaticProviderStillProtectsBuiltinPurposes(t *testing.T)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), p.Name) {
 		t.Fatalf("deleting the last automatic provider was not protected: %d %s", rec.Code, rec.Body.String())
 	}
-}
-
-func slicesContain(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // A node's new connection gets the launchers added in Persona with their keys (main.go's devices NodeCalls), not
