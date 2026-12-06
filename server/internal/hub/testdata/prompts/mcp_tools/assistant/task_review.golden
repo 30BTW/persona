@@ -1,6 +1,6 @@
 {
   "name": "task_review",
-  "description": "Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope+follow_up_todo_id. Queryable waits: read-only evidence.watch; else short timer. Non-main: accept/cancel.",
+  "description": "Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope+follow_up_todo_id. Queryable waits: evidence.watch; chat replies: evidence.wake_on; else short timer. Non-main: accept/cancel.",
   "input_schema": {
     "type": "object",
     "required": [
@@ -46,7 +46,7 @@
       },
       "findings_review": {
         "type": "object",
-        "description": "read or confirm findings",
+        "description": "findings",
         "required": [
           "version"
         ],
@@ -77,7 +77,7 @@
                 },
                 "needs_user_todo_id": {
                   "type": "string",
-                  "description": "needs_user child"
+                  "description": "needs_user"
                 },
                 "wait_target": {
                   "type": "string"
@@ -88,7 +88,7 @@
                 },
                 "owner_drop_decision_id": {
                   "type": "string",
-                  "description": "drop decision id"
+                  "description": "drop id"
                 }
               }
             }
@@ -122,12 +122,12 @@
             },
             "evidence": {
               "type": "string",
-              "description": "proof or gap"
+              "description": "proof"
             },
             "artifacts": {
               "type": "array",
               "maxItems": 8,
-              "description": "checked artifacts",
+              "description": "artifacts",
               "items": {
                 "type": "object",
                 "required": [
@@ -194,7 +194,7 @@
       },
       "visual_evidence": {
         "type": "object",
-        "description": "collapsed visual proof",
+        "description": "visual proof",
         "properties": {
           "screenshots": {
             "type": "array",
@@ -226,7 +226,7 @@
           "external_event",
           "date"
         ],
-        "description": "parked (req)"
+        "description": "parked (req); someone_else: prefer wake_on for chat reply"
       },
       "until": {
         "type": "string",
@@ -262,7 +262,7 @@
           "properties": {
             "label": {
               "type": "string",
-              "description": "button label"
+              "description": "label"
             },
             "leads_to": {
               "type": "string",
@@ -297,7 +297,7 @@
                   "type": "string"
                 }
               },
-              "description": "bot send on pick"
+              "description": "bot send"
             }
           }
         },
@@ -309,7 +309,7 @@
       },
       "question_quote": {
         "type": "string",
-        "description": "verbatim Agent question"
+        "description": "Agent question"
       },
       "can_wait": {
         "type": "boolean",
@@ -333,7 +333,7 @@
       },
       "user_check": {
         "type": "boolean",
-        "description": "owner Pass required"
+        "description": "owner Pass"
       },
       "deferred_scope": {
         "type": "string",
@@ -342,7 +342,7 @@
       },
       "follow_up_todo_id": {
         "type": "string",
-        "description": "follow-up for deferred_scope"
+        "description": "deferred follow-up"
       },
       "reversible": {
         "type": "boolean",
@@ -384,17 +384,17 @@
               "external",
               "owner"
             ],
-            "description": "owner: use needs_user"
+            "description": "owner-\u003eneeds_user"
           },
           "url": {
             "type": "string",
             "maxLength": 2000,
-            "description": "PR/MR or event URL"
+            "description": "URL"
           },
           "interaction_id": {
             "type": "string",
             "maxLength": 200,
-            "description": "pending request id"
+            "description": "request id"
           },
           "pr_event": {
             "type": "string",
@@ -451,7 +451,7 @@
                 "maxLength": 2048
               }
             },
-            "description": "Prefer read-only status checks: {machine: computer, command: gh run view 42 --json status, trigger: changed}"
+            "description": "read-only check: {machine,command,trigger}"
           },
           "deploy_contains": {
             "type": "object",
@@ -498,7 +498,7 @@
               "url": {
                 "type": "string",
                 "maxLength": 2000,
-                "description": "sent-message URL"
+                "description": "URL"
               },
               "sender": {
                 "type": "string",
@@ -520,7 +520,7 @@
                 ]
               }
             },
-            "description": "sent request"
+            "description": "sent"
           },
           "ready": {
             "type": "boolean",
@@ -528,6 +528,35 @@
               true
             ],
             "description": "PR ready"
+          },
+          "wake_on": {
+            "type": "object",
+            "required": [
+              "source",
+              "chat"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "larkx",
+                  "larkcli"
+                ]
+              },
+              "chat": {
+                "type": "string"
+              },
+              "thread": {
+                "type": "string"
+              },
+              "from": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "someone_else: auto-wake on chat reply (from req in groups)"
           },
           "reply": {
             "type": "object",
@@ -563,7 +592,7 @@
               },
               "person_open_id": {
                 "type": "string",
-                "description": "expected person"
+                "description": "person"
               },
               "chat_id": {
                 "type": "string"
@@ -579,7 +608,7 @@
             "description": "exact lark-cli ids"
           }
         },
-        "description": "parked: prefer kind=watch for queryable config, releases, CI, PRs or approvals"
+        "description": "parked: kind=watch for queryable state; someone_else: prefer wake_on for Lark/IM replies"
       }
     }
   }
