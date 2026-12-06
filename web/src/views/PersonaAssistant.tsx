@@ -38,6 +38,7 @@ import { conversationTitle } from "./assistant/conversations";
 import { t } from "../i18n";
 import { useAssistantTitle, useShownOffline } from "./ManagerParts";
 import { chosenManager, defaultManager, noteConversation, noteRoutedConversation, ownerHeaders, sameManager, shownManager, useShownManager } from "../lib/manager-choice";
+import { rosterMain, useRoster } from "../lib/managers";
 import type { AssistantInfo, Session } from "../lib/types";
 
 /** Every computer's tokens a day under the things to ask (#9506): a lazy chunk, not on the first screen. */
@@ -177,12 +178,14 @@ export function PersonaAssistant({ sid, fresh, routed, at, onToggleSidebar }: { 
     const page = readFeedCache(scope);
     return page && (page.manager ?? "") === manager ? page : null;
   }, [scope, manager, sid, fresh, assistant]);
-  const main = assistant?.main ?? cached?.sessionID;
+  const roster = useRoster();
+  const hinted = !sid && !fresh && !assistant && !cached ? rosterMain(roster, manager) : null;
+  const main = assistant?.main ?? cached?.sessionID ?? hinted?.sessionID;
   // this tab cleared the main conversation's context (/clear, lib/main-clear.ts): until the next one starts, its page
   // keeps the conversation's layout
   const cleared = useMainCleared(manager);
   const ownConvMachine = sid ? assistant?.conversations.find((c) => c.session_id === sid)?.machine_id : undefined;
-  const machine = home ? homeMachine || read.machine : ((sid && sid !== main ? (ownConvMachine || assistant?.machine_id) : mainConversationMachine(assistant)) ?? cached?.machineID);
+  const machine = home ? homeMachine || read.machine : ((sid && sid !== main ? (ownConvMachine || assistant?.machine_id) : mainConversationMachine(assistant)) ?? cached?.machineID ?? hinted?.machineID);
   const id = sid ?? main;
   const mainPage = !fresh && !sid;
   const waitingForAssistant = !loaded && !assistant && !assistantError;

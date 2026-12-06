@@ -2,11 +2,42 @@
 // Settings › Managers' words (docs/assistant/managers.md): where one runs, its status line, why Delete is off, and the hub's refusals.
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, errorText } from "./api";
-import { deleteBlocked, deployText, hostedManagerAttention, hostedManagersForMachine, listManagers, managerError, managerVersionLag, minutesLeft, statusLine, unsupported, validName, whereText, type Manager, type ManagerList } from "./managers";
+import { deleteBlocked, deployText, hostedManagerAttention, hostedManagersForMachine, listManagers, managerError, managerVersionLag, minutesLeft, rosterMain, statusLine, unsupported, validName, whereText, type Manager, type ManagerList } from "./managers";
 import { extensionInfoAccessMode } from "./scoped-extension-trust";
 
 const NOW = Date.parse("2026-11-05T12:00:00Z");
 const m = (over: Partial<Manager>): Manager => ({ id: "m-1", name: "工作", online: false, ...over });
+
+describe("rosterMain", () => {
+  const roster: ManagerList = {
+    default: "default-manager",
+    managers: [
+      m({ id: "other-manager", online: true, main: "other-chat", main_machine_id: "other-node" }),
+      m({ id: "default-manager", online: true, main: "default-chat", main_machine_id: "default-node" }),
+    ],
+  };
+
+  it("reads the default manager when no manager is selected", () => {
+    expect(rosterMain(roster, "")).toEqual({ sessionID: "default-chat", machineID: "default-node" });
+  });
+
+  it("reads the explicitly selected manager without falling back to the default", () => {
+    expect(rosterMain(roster, "other-manager")).toEqual({ sessionID: "other-chat", machineID: "other-node" });
+    expect(rosterMain(roster, "unknown-manager")).toBeNull();
+  });
+
+  it("ignores a hint from an offline manager", () => {
+    expect(rosterMain({ default: "m-1", managers: [m({ main: "chat", main_machine_id: "node" })] }, "")).toBeNull();
+  });
+
+  it.each<Partial<Manager>>([{}, { main: "chat" }, { main_machine_id: "node" }])("requires both hint fields with %j", (fields) => {
+    expect(rosterMain({ default: "m-1", managers: [m({ online: true, ...fields })] }, "")).toBeNull();
+  });
+
+  it("returns no hint without a roster", () => {
+    expect(rosterMain(null, "")).toBeNull();
+  });
+});
 
 it("recognizes only an explicit true capability for the owning assistant in the roster response", async () => {
   const response = {

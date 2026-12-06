@@ -32,7 +32,7 @@ vi.mock("../lib/first-screen-gate", { spy: true });
 vi.mock("../ui/MarkdownOnDemand", { spy: true });
 // Keep the roster and the starter's persona art from making their own startup reads.
 vi.mock("../lib/managers", async (load) => ({
-  ...await load<typeof import("../lib/managers")>(), subscribeRoster: () => () => {},
+  ...await load<typeof import("../lib/managers")>(), subscribeRoster: () => () => {}, useRoster: () => null,
 }));
 vi.mock("./assistant/Persona", async (load) => ({
   ...await load<typeof import("./assistant/Persona")>(), usePersona: () => ({ name: "Persona" }), PersonaAvatar: () => null,

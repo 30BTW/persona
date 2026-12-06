@@ -13,6 +13,8 @@ export interface Manager {
   id: string;
   name: string;
   online: boolean;
+  main?: string;
+  main_machine_id?: string;
   module_features?: string[];
   default?: boolean;
   /** The assistant the hub runs itself. */
@@ -63,6 +65,13 @@ export interface ManagerList {
   default: string;
   /** Matching bot identities across managers, without exposing account identifiers or secrets. */
   bot_conflicts?: BotConflict[];
+}
+
+/** The main conversation hint from the current manager's online roster row. */
+export function rosterMain(roster: ManagerList | null, page: string): { sessionID: string; machineID: string } | null {
+  const manager = roster?.managers.find((m) => m.id === (page || roster.default));
+  if (!manager?.online || !manager.main || !manager.main_machine_id) return null;
+  return { sessionID: manager.main, machineID: manager.main_machine_id };
 }
 
 export interface BotConflict {
