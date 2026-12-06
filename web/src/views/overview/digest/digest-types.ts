@@ -28,6 +28,7 @@ export interface DigestPriorityItem {
   reasons?: DigestReason[];
   age_seconds?: number;
   waiting_seconds?: number;
+  observed_at?: string;
   board_bucket?: string;
   lifecycle_state?: string;
   priority?: string;

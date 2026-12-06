@@ -58,6 +58,7 @@ func TestWireJSONShape(t *testing.T) {
 		`"kind":"ask"`,
 		`"lifecycle_state":"needs_recheck"`,
 		`"code":"owner_decision_waiting_age"`,
+		`"observed_at":"2026-12-04T10:00:00Z"`,
 		`"age_days":1`,
 		`"code":"lifecycle_needs_recheck"`,
 		`"code":"blocks_children"`,

@@ -94,6 +94,9 @@ type OverviewPriorityItem struct {
 	AgeSeconds int64 `json:"age_seconds,omitempty"`
 	// WaitingSeconds is how long an owner decision has been waiting (AskedAt or the row's creation).
 	WaitingSeconds int64 `json:"waiting_seconds,omitempty"`
+	// ObservedAt is when the underlying owner decision was asked. It dates the values in Title; it is not a claim
+	// that those values were refreshed at GeneratedAt. Older managers omit it, and older clients ignore it.
+	ObservedAt time.Time `json:"observed_at,omitzero"`
 	// BoardBucket is the server board projection section key (needs_you, in_progress, ...).
 	BoardBucket string `json:"board_bucket,omitempty"`
 	// LifecycleState is the persisted lifecycle observation state.
@@ -207,6 +210,10 @@ type OverviewDigestItem struct {
 	Project     string
 
 	CreatedAt time.Time
+	// MergedInto is the existing explicit topology edge, never an inferred prose/title relationship. ReopenedAt
+	// keeps an owner's later reopen fail-open as a separate current matter.
+	MergedInto OverviewDigestID
+	ReopenedAt time.Time
 
 	// WaitingSince is when the owner decision/ask started waiting (TodoDecisionAsk.AskedAt); the zero value
 	// falls back to CreatedAt for waiting cards.

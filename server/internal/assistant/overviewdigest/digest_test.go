@@ -723,3 +723,90 @@ func TestAllReasonCodesAreStable(t *testing.T) {
 		}
 	}
 }
+
+func digestObservation(id, mergedInto string, at time.Time) assistantwire.OverviewDigestItem {
+	return assistantwire.OverviewDigestItem{
+		ID: assistantwire.OverviewDigestID(id), Kind: assistantwire.OverviewDigestKindAsk,
+		Title: "Choose a cleanup option", Open: true, CreatedAt: at, AskWaiting: true, WaitingSince: at,
+		MergedInto: assistantwire.OverviewDigestID(mergedInto),
+	}
+}
+
+// An explicit two-node merge is one current matter for ranking. Its source remains stored history; no lifecycle
+// state is changed. The surviving observation carries its own asked-at clock, not the digest generation clock.
+func TestTopNExplicitObservationSupersession(t *testing.T) {
+	older, newer := hoursAgo(20), hoursAgo(2)
+	in := baseInput()
+	in.Items = []assistantwire.OverviewDigestItem{
+		digestObservation("todo_ask_old", "todo_ask_new", older),
+		digestObservation("todo_ask_new", "", newer),
+	}
+	d := overviewdigest.Build(in)
+	if got := topIDs(d); len(got) != 1 || got[0] != "todo_ask_new" {
+		t.Fatalf("explicitly linked observations ranked as %v, want only todo_ask_new", got)
+	}
+	current := findItem(t, d, "todo_ask_new")
+	if !current.ObservedAt.Equal(newer) {
+		t.Fatalf("current observation time = %s, want %s", current.ObservedAt, newer)
+	}
+}
+
+// Prose is not a relationship. Exactly identical titles remain independent rows.
+func TestTopNUnrelatedObservationsNeverGroup(t *testing.T) {
+	in := baseInput()
+	in.Items = []assistantwire.OverviewDigestItem{
+		digestObservation("todo_ask_old", "", hoursAgo(20)),
+		digestObservation("todo_ask_new", "", hoursAgo(2)),
+	}
+	if got := topIDs(overviewdigest.Build(in)); len(got) != 2 {
+		t.Fatalf("unrelated same-title observations grouped: %v", got)
+	}
+}
+
+// Every weak or ambiguous relationship fails open: the owner can inspect and decide each row independently.
+func TestTopNAmbiguousObservationLinksFailOpen(t *testing.T) {
+	older, newer := hoursAgo(20), hoursAgo(2)
+	reopened := digestObservation("todo_ask_old", "todo_ask_new", older)
+	reopened.ReopenedAt = hoursAgo(1)
+	crossKindTarget := digestObservation("todo_ask_new", "", newer)
+	crossKindTarget.Kind = assistantwire.OverviewDigestKindDecision
+	tests := []struct {
+		name  string
+		items []assistantwire.OverviewDigestItem
+		want  []string
+	}{
+		{name: "dangling target", items: []assistantwire.OverviewDigestItem{
+			digestObservation("todo_ask_old", "todo_ask_missing", older), digestObservation("todo_ask_new", "", newer),
+		}, want: []string{"todo_ask_new", "todo_ask_old"}},
+		{name: "chain", items: []assistantwire.OverviewDigestItem{
+			digestObservation("todo_ask_a", "todo_ask_b", hoursAgo(30)),
+			digestObservation("todo_ask_b", "todo_ask_c", older), digestObservation("todo_ask_c", "", newer),
+		}, want: []string{"todo_ask_a", "todo_ask_b", "todo_ask_c"}},
+		{name: "cycle", items: []assistantwire.OverviewDigestItem{
+			digestObservation("todo_ask_old", "todo_ask_new", older), digestObservation("todo_ask_new", "todo_ask_old", newer),
+		}, want: []string{"todo_ask_new", "todo_ask_old"}},
+		{name: "fan in", items: []assistantwire.OverviewDigestItem{
+			digestObservation("todo_ask_a", "todo_ask_c", hoursAgo(30)),
+			digestObservation("todo_ask_b", "todo_ask_c", older), digestObservation("todo_ask_c", "", newer),
+		}, want: []string{"todo_ask_a", "todo_ask_b", "todo_ask_c"}},
+		{name: "owner reopened source", items: []assistantwire.OverviewDigestItem{
+			reopened, digestObservation("todo_ask_new", "", newer),
+		}, want: []string{"todo_ask_new", "todo_ask_old"}},
+		{name: "cross kind", items: []assistantwire.OverviewDigestItem{
+			digestObservation("todo_ask_old", "todo_ask_new", older), crossKindTarget,
+		}, want: []string{"todo_ask_new", "todo_ask_old"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			in := baseInput()
+			in.Items = tc.items
+			got := topIDs(overviewdigest.Build(in))
+			slices.Sort(got)
+			want := slices.Clone(tc.want)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("ranked ids = %v, want fail-open %v", got, want)
+			}
+		})
+	}
+}

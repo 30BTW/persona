@@ -152,11 +152,12 @@ func Build(in assistantwire.OverviewDigestInput) assistantwire.OverviewDigest {
 		}
 	}
 
+	superseded := supersededObservationSources(in.Items)
 	candidates := make([]assistantwire.OverviewPriorityItem, 0, len(in.Items)+len(in.Tasks))
 	clusterScore := make(map[string]int)
 	for i := range in.Items {
 		it := in.Items[i]
-		if !it.Open {
+		if !it.Open || superseded[it.ID] {
 			continue
 		}
 		key, _ := clusterKey(it, axis)
@@ -206,6 +207,51 @@ func Build(in assistantwire.OverviewDigestInput) assistantwire.OverviewDigest {
 	return d
 }
 
+// supersededObservationSources honors only an existing, unambiguous two-node merge edge between open owner
+// observations. A normal topology merge already closes its source; this read-only guard also covers a restored or
+// legacy open source without changing lifecycle state. Missing targets, chains, cycles, fan-ins, duplicate ids,
+// cross-kind edges and explicit reopens fail open as separate matters. Titles and observation values never participate.
+func supersededObservationSources(items []assistantwire.OverviewDigestItem) map[assistantwire.OverviewDigestID]bool {
+	out := map[assistantwire.OverviewDigestID]bool{}
+	open := map[assistantwire.OverviewDigestID]assistantwire.OverviewDigestItem{}
+	duplicate := map[assistantwire.OverviewDigestID]bool{}
+	for _, it := range items {
+		if !it.Open || it.Kind != assistantwire.OverviewDigestKindAsk && it.Kind != assistantwire.OverviewDigestKindDecision {
+			continue
+		}
+		if _, exists := open[it.ID]; exists {
+			duplicate[it.ID] = true
+			continue
+		}
+		open[it.ID] = it
+	}
+
+	// Degree pins the whole open merge component to exactly two nodes. In particular, a two-node chain suffix must
+	// not disappear while its predecessor remains separately ranked.
+	degree := map[assistantwire.OverviewDigestID]int{}
+	for id, it := range open {
+		targetID := assistantwire.OverviewDigestID(strings.TrimSpace(string(it.MergedInto)))
+		if targetID == "" || targetID == id || duplicate[id] || duplicate[targetID] {
+			continue
+		}
+		if _, exists := open[targetID]; !exists {
+			continue
+		}
+		degree[id]++
+		degree[targetID]++
+	}
+	for id, it := range open {
+		targetID := assistantwire.OverviewDigestID(strings.TrimSpace(string(it.MergedInto)))
+		target, exists := open[targetID]
+		if !exists || !it.ReopenedAt.IsZero() || strings.TrimSpace(string(target.MergedInto)) != "" ||
+			target.Kind != it.Kind || degree[id] != 1 || degree[targetID] != 1 {
+			continue
+		}
+		out[id] = true
+	}
+	return out
+}
+
 // comparePriority is the deterministic Top-N order: score desc, waiting age desc, item age desc, id asc.
 func comparePriority(a, b assistantwire.OverviewPriorityItem) int {
 	return cmp.Or(
@@ -227,13 +273,14 @@ func scoreItem(it assistantwire.OverviewDigestItem, now time.Time, blockedChildr
 		ageSec = max(int64(now.Sub(it.CreatedAt).Seconds()), 0)
 	}
 	waitingSec := int64(0)
+	observedAt := time.Time{}
 	if it.AskWaiting {
-		since := it.WaitingSince
-		if since.IsZero() {
-			since = it.CreatedAt
+		observedAt = it.WaitingSince
+		if observedAt.IsZero() {
+			observedAt = it.CreatedAt
 		}
-		if !since.IsZero() {
-			waitingSec = max(int64(now.Sub(since).Seconds()), 0)
+		if !observedAt.IsZero() {
+			waitingSec = max(int64(now.Sub(observedAt).Seconds()), 0)
 		}
 	}
 
@@ -338,6 +385,7 @@ func scoreItem(it assistantwire.OverviewDigestItem, now time.Time, blockedChildr
 		Reasons:         reasons,
 		AgeSeconds:      ageSec,
 		WaitingSeconds:  waitingSec,
+		ObservedAt:      observedAt,
 		BoardBucket:     it.BoardBucket,
 		LifecycleState:  it.LifecycleState,
 		Priority:        it.Priority,

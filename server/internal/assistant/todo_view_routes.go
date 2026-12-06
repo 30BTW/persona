@@ -518,7 +518,7 @@ func (s *Service) OverviewDigestInput(ctx context.Context) (assistantwire.Overvi
 			PartOf:         strings.TrimSpace(t.PartOf),
 			After:          slices.Clone(t.After),
 			ConversationID: wireids.ConversationID(t.ConversationID),
-			Origin:         t.Origin,
+			Origin:         t.Origin, MergedInto: assistantwire.OverviewDigestID(t.MergedInto), ReopenedAt: overviewdigest.TimeValue(t.ReopenedAt),
 		}
 		if lr, ok := life[t.ID]; ok {
 			item.LifecycleState = assistantwire.OverviewLifecycleState(lr.State())

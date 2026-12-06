@@ -14,6 +14,7 @@
   "hide_history": "隐藏历史",
   "history_empty": "没有活跃项目簇。显示历史可查看已完成工作。",
   "blocked_badge": "阻塞 {count} 子项",
+  "observed_at": "观测时间 {time}",
   "loading": "正在汇总总览摘要…",
   "error_load": "总览摘要加载失败",
   "retry": "重试",

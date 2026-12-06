@@ -14,6 +14,7 @@
   "hide_history": "Hide history",
   "history_empty": "No open project clusters. Show history to review completed work.",
   "blocked_badge": "blocks {count} children",
+  "observed_at": "Observed {time}",
   "loading": "Building the overview digest…",
   "error_load": "Could not load the overview digest",
   "retry": "Retry",

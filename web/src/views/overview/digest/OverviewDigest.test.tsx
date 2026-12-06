@@ -29,6 +29,7 @@ const fixture: DigestData = {
       title: "Approve the digest rollout",
       score: 124,
       waiting_seconds: 86_400,
+      observed_at: "2026-12-05T11:00:00Z",
       reasons: [
         { code: "owner_decision_waiting_age", params: { age_days: 1 } },
         { code: "p0_card" },
@@ -83,6 +84,8 @@ describe("OverviewDigest", () => {
     expect(host.textContent).toContain("P0 卡片");
     expect(host.textContent).toContain("决策卡");
     expect(host.textContent).toContain("1 天");
+    expect(host.textContent).toContain("观测时间");
+    expect(host.querySelector('time[datetime="2026-12-05T11:00:00Z"]')).not.toBeNull();
     expect(host.textContent).toContain("Engineering");
     expect(host.textContent).toContain("1 活跃");
     expect(host.textContent).toContain("2 项");

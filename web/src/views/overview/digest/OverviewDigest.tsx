@@ -3,7 +3,7 @@
 // switchable grouping axis (category/direction/project) and lazy ExtensionChart distributions. All scoring and
 // grouping is the Go overviewdigest package; this component only fetches, localizes and renders.
 import { useEffect, useMemo, useState } from "react";
-import { t } from "../../../i18n";
+import { formatDate, t } from "../../../i18n";
 import { href, onLinkClick } from "../../../lib/router";
 import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
@@ -222,6 +222,7 @@ function AxisSwitch({ axis, onChange }: { axis: DigestAxis; onChange: (a: Digest
 function TopNRow({ item, rank }: { item: DigestPriorityItem; rank: number }) {
   const route = digestRoute(item);
   const waiting = item.waiting_seconds ? durationPart(item.waiting_seconds) : null;
+  const observedAt = item.observed_at && Number.isFinite(Date.parse(item.observed_at)) ? item.observed_at : undefined;
   const body = (
     <>
       <span className="mt-0.5 w-5 shrink-0 text-right text-meta tabular-nums text-ink-3" aria-hidden>
@@ -243,6 +244,11 @@ function TopNRow({ item, rank }: { item: DigestPriorityItem; rank: number }) {
           {(item.reasons ?? []).map((r) => (
             <ReasonChip key={r.code} reason={r} />
           ))}
+          {observedAt ? (
+            <time dateTime={observedAt} className="text-submeta text-ink-3">
+              {t("overview-digest.observed_at", { time: formatDate(observedAt, { dateStyle: "short", timeStyle: "short" }) })}
+            </time>
+          ) : null}
           {waiting ? (
             <span className="text-submeta text-ink-3">{t(waiting.key, { count: waiting.count })}</span>
           ) : null}
