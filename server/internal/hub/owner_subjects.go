@@ -2,15 +2,23 @@ package hub
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type ownerAuthStore interface {
@@ -22,7 +30,181 @@ type ownerAuthStore interface {
 	AdmitOwner(context.Context, string, string) (db.OwnerBinding, func(), error)
 }
 
-func (h *Hub) ownerAuthStore() ownerAuthStore { s, _ := h.store.(ownerAuthStore); return s }
+type ownerRenameStore interface {
+	RenameOwnerSubject(context.Context, string, string, string, string, string, int64) (db.OwnerSubject, error)
+}
+
+type ownerSubjectsResponse struct {
+	Subjects []db.OwnerSubject `json:"subjects"`
+}
+
+type adminOwnerDevice struct {
+	CredentialID    string     `json:"credential_id"`
+	Name            string     `json:"name"`
+	Kind            string     `json:"kind"`
+	Role            string     `json:"role"`
+	Status          string     `json:"status"`
+	BindingRevision int64      `json:"binding_revision"`
+	LastSeen        *time.Time `json:"last_seen,omitempty"`
+	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
+}
+
+type adminOwnerSession struct {
+	MachineID     string     `json:"machine_id"`
+	MachineName   string     `json:"machine_name"`
+	SessionID     string     `json:"session_id"`
+	Title         string     `json:"title"`
+	UpdatedAt     *time.Time `json:"updated_at,omitempty"`
+	OwnerRevision int64      `json:"owner_revision"`
+	AttributedAt  *time.Time `json:"attributed_at,omitempty"`
+}
+
+type adminOwnerShare struct {
+	ShareID           string    `json:"share_id"`
+	MachineID         string    `json:"machine_id"`
+	MachineName       string    `json:"machine_name"`
+	SessionID         string    `json:"session_id"`
+	SessionTitle      string    `json:"session_title"`
+	Status            string    `json:"status"`
+	PublicationStatus string    `json:"publication_status"`
+	SelectionCount    int       `json:"selection_count"`
+	IncludeFuture     bool      `json:"include_future"`
+	ShowTools         bool      `json:"show_tools"`
+	CreatedAt         time.Time `json:"created_at"`
+	ExpiresAt         time.Time `json:"expires_at"`
+}
+
+type adminOwnerSubjectDetail struct {
+	OwnerSubject string              `json:"owner_subject"`
+	Label        string              `json:"label"`
+	Revision     int64               `json:"revision"`
+	Devices      []adminOwnerDevice  `json:"devices"`
+	Sessions     []adminOwnerSession `json:"sessions"`
+	Shares       []adminOwnerShare   `json:"shares"`
+}
+
+type adminOwnerOverviewResponse struct {
+	Subjects         []adminOwnerSubjectDetail `json:"subjects"`
+	InventoryPartial bool                      `json:"inventory_partial,omitempty"`
+}
+
+type managerInventorySession struct {
+	MachineID     string     `json:"machine_id"`
+	SessionID     string     `json:"session_id"`
+	Title         string     `json:"title"`
+	Agent         string     `json:"agent,omitempty"`
+	AgentLabel    string     `json:"agent_label,omitempty"`
+	Status        string     `json:"status,omitempty"`
+	Cwd           string     `json:"cwd,omitempty"`
+	UpdatedAt     *time.Time `json:"updated_at,omitempty"`
+	OwnerSubject  *string    `json:"owner_subject"`
+	OwnerRevision int64      `json:"owner_revision"`
+	AttributedAt  *time.Time `json:"attributed_at,omitempty"`
+}
+
+type managerInventoryShare struct {
+	ShareID           string    `json:"share_id"`
+	OwnerSubject      string    `json:"owner_subject"`
+	MachineID         string    `json:"machine_id"`
+	SessionID         string    `json:"session_id"`
+	SessionTitle      string    `json:"session_title"`
+	Status            string    `json:"status"`
+	PublicationStatus string    `json:"publication_status"`
+	SelectionCount    int       `json:"selection_count"`
+	IncludeFuture     bool      `json:"include_future"`
+	ShowTools         bool      `json:"show_tools"`
+	CreatedAt         time.Time `json:"created_at"`
+	ExpiresAt         time.Time `json:"expires_at"`
+}
+
+type managerInventoryResponse struct {
+	Ownerships []managerInventorySession `json:"ownerships"`
+	Sessions   []managerInventorySession `json:"sessions,omitempty"`
+	Shares     []managerInventoryShare   `json:"shares,omitempty"`
+}
+
+func (h *Hub) ownerAuthStore() ownerAuthStore     { s, _ := h.store.(ownerAuthStore); return s }
+func (h *Hub) ownerRenameStore() ownerRenameStore { s, _ := h.store.(ownerRenameStore); return s }
+
+func (h *Hub) sharingCapableManagers() []string {
+	h.bus.mu.Lock()
+	defer h.bus.mu.Unlock()
+	var ids []string
+	for id, c := range h.bus.current {
+		if c != nil && !c.ended && !c.replaced && slices.Contains(c.presence.Capabilities, devicewire.SharingCapability) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func (h *Hub) fetchManagerSharingInventory(ctx context.Context, managerID, adminHash, machineID string, includeShares bool) (managerInventoryResponse, bool) {
+	var out managerInventoryResponse
+	if managerID == "" || !h.shareManagerCapable(managerID) {
+		return out, false
+	}
+	q := url.Values{}
+	if machineID != "" {
+		q.Set("machine_id", machineID)
+	}
+	if includeShares {
+		q.Set("include_shares", "1")
+	} else {
+		q.Set("include_shares", "0")
+	}
+	caller := devicewire.Caller{
+		Kind:         devicewire.CallerKindAdmin,
+		Issuer:       h.hubID(),
+		CredentialID: devicewire.CredentialID(adminHash),
+		AdmissionID:  devicewire.AdmissionID(rand.Text()),
+	}
+	req := assistantwire.HTTPRequest{
+		Method: http.MethodGet,
+		Path:   "/api/v1/admin/sharing/inventory",
+		Query:  q.Encode(),
+		Caller: &caller,
+		Header: map[string][]string{
+			assistantwire.RoleHeader:  {string(caller.Kind)},
+			assistantwire.AdminHeader: {"1"},
+		},
+	}
+	res, err := buswire.Call(ctx, h.managerCaller(managerID), assistantwire.HTTPMethod, req)
+	if err != nil || res.Status != http.StatusOK || len(res.Body) > 4<<20 {
+		return out, false
+	}
+	if err := json.Unmarshal(res.Body, &out); err != nil {
+		return out, false
+	}
+	return out, true
+}
+
+func (h *Hub) machineNamesAndLiveSessions() (map[string]string, map[string]proto.Session) {
+	names := map[string]string{}
+	for _, m := range h.adminMachines() {
+		if m.Name != "" {
+			names[m.ID] = m.Name
+		}
+	}
+	live := map[string]proto.Session{}
+	for _, m := range h.machinesNow() {
+		if (names[m.cfg.ID] == "" || names[m.cfg.ID] == m.cfg.ID) && m.cfg.Name != "" {
+			names[m.cfg.ID] = m.cfg.Name
+		}
+		if names[m.cfg.ID] == "" {
+			names[m.cfg.ID] = m.cfg.ID
+		}
+		for _, s := range m.keptSessions() {
+			live[m.cfg.ID+"\x00"+s.SessionID] = s
+		}
+	}
+	for _, m := range h.adminMachines() {
+		if names[m.ID] == "" {
+			names[m.ID] = m.ID
+		}
+	}
+	return names, live
+}
 
 func sharingJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
@@ -73,6 +255,7 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 		writeErrCode(w, 404, "not_found", i18n.Err("sharing.not_found"))
 	}
 	mux.HandleFunc("GET /api/v1/admin/owner-subjects", wrap(func(w http.ResponseWriter, r *http.Request, s ownerAuthStore, _ string) {
+		shareHeaders(w)
 		subjects, err := s.OwnerSubjects(r.Context(), h.hubID())
 		if err != nil {
 			fail(w, err)
@@ -81,9 +264,168 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 		if subjects == nil {
 			subjects = []db.OwnerSubject{}
 		}
-		writeJSON(w, map[string]any{"subjects": subjects})
+		writeJSON(w, ownerSubjectsResponse{Subjects: subjects})
+	}))
+	mux.HandleFunc("GET /api/v1/admin/owner-subjects/overview", wrap(func(w http.ResponseWriter, r *http.Request, s ownerAuthStore, admin string) {
+		shareHeaders(w)
+		issuer := h.hubID()
+		subjects, err := s.OwnerSubjects(r.Context(), issuer)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		details := make([]adminOwnerSubjectDetail, 0, len(subjects))
+		indexBySub := make(map[string]int, len(subjects))
+		for _, sub := range subjects {
+			indexBySub[sub.Subject] = len(details)
+			details = append(details, adminOwnerSubjectDetail{
+				OwnerSubject: sub.Subject,
+				Label:        sub.Label,
+				Revision:     sub.Revision,
+				Devices:      []adminOwnerDevice{},
+				Sessions:     []adminOwnerSession{},
+				Shares:       []adminOwnerShare{},
+			})
+		}
+
+		// Attach bound devices (active & revoked) in two batch Hub DB queries.
+		if bs := h.ownerBindingsStore(); bs != nil && h.store != nil {
+			tokens, err := h.store.DeviceTokens(r.Context())
+			if err != nil {
+				writeErrCode(w, http.StatusInternalServerError, "internal_error", i18n.Err("sharing.unavailable"))
+				return
+			}
+			bindings, err := bs.OwnerBindings(r.Context(), issuer)
+			if err != nil {
+				writeErrCode(w, http.StatusInternalServerError, "internal_error", i18n.Err("sharing.unavailable"))
+				return
+			}
+			tokByID := make(map[string]db.DeviceToken, len(tokens))
+			for _, tok := range tokens {
+				tokByID[tok.ID] = tok
+			}
+			for _, b := range bindings {
+				if b.Issuer != issuer || b.Subject == nil {
+					continue
+				}
+				idx, ok := indexBySub[*b.Subject]
+				if !ok {
+					continue
+				}
+				tok, hasTok := tokByID[b.CredentialID]
+				if !hasTok {
+					continue
+				}
+				status := "active"
+				if b.Revoked || tok.RevokedAt != nil {
+					status = "revoked"
+				}
+				details[idx].Devices = append(details[idx].Devices, adminOwnerDevice{
+					CredentialID:    tok.ID,
+					Name:            tok.Name,
+					Kind:            tok.Kind,
+					Role:            tok.Role,
+					Status:          status,
+					BindingRevision: b.Revision,
+					LastSeen:        tok.LastSeen,
+					RevokedAt:       tok.RevokedAt,
+				})
+			}
+			for i := range details {
+				sort.SliceStable(details[i].Devices, func(a, b int) bool {
+					if details[i].Devices[a].Status != details[i].Devices[b].Status {
+						return details[i].Devices[a].Status == "active"
+					}
+					return details[i].Devices[a].Name < details[i].Devices[b].Name
+				})
+			}
+		}
+
+		// Gather sessions and tokenless shares across connected sharing-capable managers (1 RPC per manager).
+		machineNames, liveSessions := h.machineNamesAndLiveSessions()
+		partial := false
+		managers := h.sharingCapableManagers()
+		if len(managers) == 0 && len(h.machinesNow()) > 0 {
+			partial = true
+		}
+		for _, managerID := range managers {
+			inv, ok := h.fetchManagerSharingInventory(r.Context(), managerID, admin, "", true)
+			if !ok {
+				partial = true
+				continue
+			}
+			for _, o := range inv.Ownerships {
+				if o.OwnerSubject == nil {
+					continue
+				}
+				idx, ok := indexBySub[*o.OwnerSubject]
+				if !ok {
+					continue
+				}
+				title := o.Title
+				updatedAt := o.UpdatedAt
+				if live, ok := liveSessions[o.MachineID+"\x00"+o.SessionID]; ok {
+					if title == "" {
+						title = live.Title
+					}
+					if updatedAt == nil && !live.UpdatedAt.IsZero() {
+						u := live.UpdatedAt
+						updatedAt = &u
+					}
+				}
+				mName := machineNames[o.MachineID]
+				if mName == "" {
+					mName = o.MachineID
+				}
+				details[idx].Sessions = append(details[idx].Sessions, adminOwnerSession{
+					MachineID:     o.MachineID,
+					MachineName:   mName,
+					SessionID:     o.SessionID,
+					Title:         title,
+					UpdatedAt:     updatedAt,
+					OwnerRevision: o.OwnerRevision,
+					AttributedAt:  o.AttributedAt,
+				})
+			}
+			for _, sh := range inv.Shares {
+				idx, ok := indexBySub[sh.OwnerSubject]
+				if !ok {
+					continue
+				}
+				mName := machineNames[sh.MachineID]
+				if mName == "" {
+					mName = sh.MachineID
+				}
+				title := sh.SessionTitle
+				if title == "" {
+					if live, ok := liveSessions[sh.MachineID+"\x00"+sh.SessionID]; ok {
+						title = live.Title
+					}
+				}
+				details[idx].Shares = append(details[idx].Shares, adminOwnerShare{
+					ShareID:           sh.ShareID,
+					MachineID:         sh.MachineID,
+					MachineName:       mName,
+					SessionID:         sh.SessionID,
+					SessionTitle:      title,
+					Status:            sh.Status,
+					PublicationStatus: sh.PublicationStatus,
+					SelectionCount:    sh.SelectionCount,
+					IncludeFuture:     sh.IncludeFuture,
+					ShowTools:         sh.ShowTools,
+					CreatedAt:         sh.CreatedAt,
+					ExpiresAt:         sh.ExpiresAt,
+				})
+			}
+		}
+
+		writeJSON(w, adminOwnerOverviewResponse{
+			Subjects:         details,
+			InventoryPartial: partial,
+		})
 	}))
 	mux.HandleFunc("POST /api/v1/admin/owner-subjects", wrap(func(w http.ResponseWriter, r *http.Request, s ownerAuthStore, admin string) {
+		shareHeaders(w)
 		var p struct {
 			Label  string `json:"label"`
 			Reason string `json:"reason"`
@@ -97,6 +439,34 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 			return
 		}
 		w.WriteHeader(201)
+		writeJSON(w, out)
+	}))
+	mux.HandleFunc("PUT /api/v1/admin/owner-subjects/{subject}", wrap(func(w http.ResponseWriter, r *http.Request, _ ownerAuthStore, admin string) {
+		shareHeaders(w)
+		rs := h.ownerRenameStore()
+		if rs == nil {
+			writeErrCode(w, 503, "authority_unavailable", i18n.Err("sharing.unavailable"))
+			return
+		}
+		var p struct {
+			Label    string `json:"label"`
+			Expected int64  `json:"expected_revision"`
+			Reason   string `json:"reason"`
+		}
+		if !sharingJSON(w, r, &p) {
+			return
+		}
+		label := strings.TrimSpace(p.Label)
+		reason := strings.TrimSpace(p.Reason)
+		if label == "" || len(label) > 120 || reason == "" || len(reason) > 1000 {
+			writeErrCode(w, 400, "invalid_request", i18n.Err("sharing.invalid_request"))
+			return
+		}
+		out, err := rs.RenameOwnerSubject(r.Context(), h.hubID(), r.PathValue("subject"), label, admin, reason, p.Expected)
+		if err != nil {
+			fail(w, err)
+			return
+		}
 		writeJSON(w, out)
 	}))
 	mux.HandleFunc("GET /api/v1/admin/devices/{credential_id}/owner", wrap(func(w http.ResponseWriter, r *http.Request, s ownerAuthStore, _ string) {

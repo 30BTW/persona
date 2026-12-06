@@ -6,7 +6,7 @@ import { HubUnreachableError, isNetworkFailure } from "../lib/network-failure";
 import { currentLanguage, t } from "../i18n";
 import { previewConsent } from "../lib/extension-model";
 import { catalogOf, catalogQuery, marketView, type Catalog, type Market, type ExtensionRemovalResult } from "../lib/extension-market";
-import type { AddedMachine, AdminExtension, AdminExtensions, ConnectorRepair, DeviceOwnerBinding, ExtensionMetrics, ExtensionPreview, LinkPair, LogLine, LogsPage, MeshView, MetricsOverview, MetricsWindow, OwnerSubject, UsageSource, UsageSourceInput, UsageSources, UsageSourceType, UsageTestResult } from "./types";
+import type { AddedMachine, AdminExtension, AdminExtensions, AdminOwnerOverviewResponse, AdminSessionsResponse, ConnectorRepair, DeviceOwnerBinding, ExtensionMetrics, ExtensionPreview, LinkPair, LogLine, LogsPage, MeshView, MetricsOverview, MetricsWindow, OwnerSubject, OwnershipInspection, SessionAttributionResult, UsageSource, UsageSourceInput, UsageSources, UsageSourceType, UsageTestResult } from "./types";
 
 export class AdminError extends Error {
   status: number;
@@ -124,6 +124,14 @@ const MESSAGES: Record<string, string> = {
   too_large: t("admin-api.err_too_large"),
   confirm_required: t("admin-api.err_confirm_required"),
   no_markets: t("admin-api.err_no_markets"),
+  enrollment_conflict: t("admin-api.err_enrollment_conflict"),
+  inspection_changed: t("admin-api.err_inspection_changed"),
+  ownership_conflict: t("admin-api.err_ownership_conflict"),
+  source_incomplete: t("admin-api.err_source_incomplete"),
+  source_unsupported: t("admin-api.err_source_unsupported"),
+  source_limit: t("admin-api.err_source_limit"),
+  authority_unavailable: t("admin-api.err_authority_unavailable"),
+  manager_unsupported: t("admin-api.err_manager_unsupported"),
 };
 
 // errorText is what a person reads for a failed call. Codes not listed here (pair_failed, member_hub,
@@ -326,9 +334,24 @@ export const testUsageSource = (s: { id?: string; type: UsageSourceType; url: st
 // ── trusted sharing ownership (docs/server/agent-sharing.md "Trusted ownership") ──
 
 export const getOwnerSubjects = () => adminApi<{ subjects?: OwnerSubject[] }>("/owner-subjects").then((r) => r.subjects ?? []);
+export const getOwnerSubjectsOverview = () => adminApi<AdminOwnerOverviewResponse>("/owner-subjects/overview");
 export const createOwnerSubject = (label: string, reason: string) => adminApi<OwnerSubject>("/owner-subjects", "POST", { label, reason });
+export const renameOwnerSubject = (subject: string, label: string, expectedRevision: number, reason: string) =>
+  adminApi<OwnerSubject>(`/owner-subjects/${enc(subject)}`, "PUT", { label, expected_revision: expectedRevision, reason });
 export const getDeviceOwner = (credentialId: string) => adminApi<DeviceOwnerBinding>(`/devices/${enc(credentialId)}/owner`);
 export const enrollDeviceOwner = (credentialId: string, ownerSubject: string, expectedRevision: number, reason: string) =>
   adminApi<DeviceOwnerBinding>(`/devices/${enc(credentialId)}/owner`, "PUT", { owner_subject: ownerSubject, expected_revision: expectedRevision, reason });
 export const withdrawDeviceOwner = (credentialId: string, expectedRevision: number, reason: string) =>
   adminApi<DeviceOwnerBinding>(`/devices/${enc(credentialId)}/owner`, "DELETE", { expected_revision: expectedRevision, reason });
+export const getAdminSessions = (machineId: string, q?: string) => {
+  const params = new URLSearchParams({ machine_id: machineId });
+  if (q && q.trim()) params.set("q", q.trim());
+  return adminApi<AdminSessionsResponse>(`/sessions?${params.toString()}`);
+};
+export const inspectSessionOwnership = (machineId: string, sessionId: string) =>
+  adminApi<OwnershipInspection>(`/sessions/${enc(machineId)}/${enc(sessionId)}/ownership-inspection`);
+export const attributeSessionOwner = (
+  machineId: string,
+  sessionId: string,
+  payload: { verification_id: string; verification_version: string; owner_subject: string; expected_owner_revision: 0; confirmed: true; reason: string },
+) => adminApi<SessionAttributionResult>(`/sessions/${enc(machineId)}/${enc(sessionId)}/owner`, "POST", payload);

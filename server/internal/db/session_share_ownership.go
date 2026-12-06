@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -20,6 +21,11 @@ type SessionShareOwnership struct {
 	AuditID     string `json:"audit_id"`
 }
 type SessionCreationIntent struct{ CreationID, Incarnation string }
+
+type AdminSessionOwnership struct {
+	SessionShareOwnership
+	AttributedAt time.Time `json:"attributed_at"`
+}
 
 func (d *DB) BeginSessionCreation(ctx context.Context, machine string, caller devicewire.Caller, authority devicewire.ShareAuthority) (SessionCreationIntent, error) {
 	var intent SessionCreationIntent
@@ -61,4 +67,39 @@ func (d *DB) PutShareSubmission(ctx context.Context, id, machine, session, incar
 func (d *DB) SettleShareSubmission(ctx context.Context, id, machine, session, state string) error {
 	_, err := d.pool.Exec(ctx, `UPDATE share_submission_receipts SET session_id=$3,delivery_state=$4 WHERE submission_id=$1 AND machine_id=$2 AND delivery_state='pending'`, id, machine, session, state)
 	return err
+}
+
+// AdminSessionOwnerships returns bounded session ownership records for one authority
+// (optionally narrowed to a single machine) in a single query.
+func (d *DB) AdminSessionOwnerships(ctx context.Context, issuer, machine string) ([]AdminSessionOwnership, error) {
+	if issuer == "" {
+		return []AdminSessionOwnership{}, nil
+	}
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if machine != "" {
+		rows, err = d.pool.Query(ctx,
+			`SELECT machine_id,session_id,issuer,owner_subject::text,incarnation,assignment_generation,owner_revision,audit_id::text,attributed_at
+			 FROM session_share_ownership
+			 WHERE issuer=$1 AND machine_id=$2
+			 ORDER BY attributed_at DESC, session_id
+			 LIMIT 5000`, issuer, machine)
+	} else {
+		rows, err = d.pool.Query(ctx,
+			`SELECT machine_id,session_id,issuer,owner_subject::text,incarnation,assignment_generation,owner_revision,audit_id::text,attributed_at
+			 FROM session_share_ownership
+			 WHERE issuer=$1
+			 ORDER BY attributed_at DESC, machine_id, session_id
+			 LIMIT 5000`, issuer)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (AdminSessionOwnership, error) {
+		var o AdminSessionOwnership
+		err := r.Scan(&o.Machine, &o.SessionID, &o.Issuer, &o.Subject, &o.Incarnation, &o.Generation, &o.Revision, &o.AuditID, &o.AttributedAt)
+		return o, err
+	})
 }

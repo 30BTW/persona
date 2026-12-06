@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -45,6 +46,32 @@ func (d *DB) CreateOwnerSubject(ctx context.Context, issuer, label, administrato
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO owner_enrollment_audit(issuer,subject,revision,action,administrator,reason) VALUES($1,$2,1,'subject_created',$3,$4)`, issuer, s.Subject, administrator, reason)
+		return err
+	})
+	return s, err
+}
+
+// RenameOwnerSubject updates an owner subject's display label with optimistic
+// revision checking and an append-only administrator audit record.
+func (d *DB) RenameOwnerSubject(ctx context.Context, issuer, subject, label, administrator, reason string, expected int64) (OwnerSubject, error) {
+	var s OwnerSubject
+	label = strings.TrimSpace(label)
+	reason = strings.TrimSpace(reason)
+	if issuer == "" || subject == "" || administrator == "" || label == "" || len(label) > 120 || reason == "" || len(reason) > 1000 || expected < 1 {
+		return s, ErrEnrollmentConflict
+	}
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		var current OwnerSubject
+		if err := tx.QueryRow(ctx, `SELECT subject::text, label, revision FROM owner_subjects WHERE issuer=$1 AND subject::text=$2 FOR UPDATE`, issuer, subject).Scan(&current.Subject, &current.Label, &current.Revision); err != nil {
+			return err
+		}
+		if current.Revision != expected {
+			return ErrEnrollmentConflict
+		}
+		if err := tx.QueryRow(ctx, `UPDATE owner_subjects SET label=$3, revision=revision+1 WHERE issuer=$1 AND subject::text=$2 RETURNING subject::text, label, revision`, issuer, subject, label).Scan(&s.Subject, &s.Label, &s.Revision); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO owner_enrollment_audit(issuer,subject,revision,action,administrator,reason) VALUES($1,$2,$3,'subject_renamed',$4,$5)`, issuer, s.Subject, s.Revision, administrator, reason)
 		return err
 	})
 	return s, err

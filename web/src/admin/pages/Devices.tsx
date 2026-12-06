@@ -9,7 +9,7 @@ import { adminApi, AdminError, createOwnerSubject, enrollDeviceOwner, errorText,
 import { AdminIcon, type AdminIconName } from "../icons";
 import { activeDevices, centerName, countdown, dateTime, deviceKindLabel, deviceSharingState, isOrdinaryOwnerCredential, roleLabel } from "../logic";
 import type { Device, DeviceOwnerBinding, OwnerSubject, PhonePair } from "../types";
-import { devDialog } from "../router";
+import { devDialog, navigate } from "../router";
 import { useShared } from "../store";
 import { Card, ConfirmButton, CopyValue, EmptyState, ErrorBox, Field, Loader, Notice, PageHeader, Qr, Tag, useLoad } from "../parts";
 import { PasswordLoginSettings } from "./PasswordLogin";
@@ -143,7 +143,23 @@ export function Devices() {
         loading ? <Loader /> : <ErrorBox error={error} onRetry={reload} />
       ) : (
         <>
-          <Notice tone="gray" icon="info" title={t("admin-pages-devices.sharing_note_title")}>
+          <Notice
+            tone="gray"
+            icon="info"
+            title={t("admin-pages-devices.sharing_note_title")}
+            action={
+              <Button
+                size="sm"
+                tone="quiet"
+                onClick={() => {
+                  history.pushState(null, "", "/admin/sharing?tab=claim");
+                  navigate("sharing");
+                }}
+              >
+                {t("admin-pages-sharing.tab_claim")}
+              </Button>
+            }
+          >
             {t("admin-pages-devices.sharing_note_body")}
           </Notice>
           {!data.sharingAvailable && (

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { addUsageSource, createOwnerSubject, editUsageSource, enrollDeviceOwner, getDeviceOwner, getOwnerSubjects, getUsageSources, removeUsageSource, saveUsageSettings, testUsageSource, addLinkMachine, addServiceMachine, adminApi, AdminError, errorText, handleLoginRequired, getExtensions, getMarkets, installExtension, linkPair, previewExtension, repairConnector, resetExtensionRoot, setCenter, setCsrf, setTransport, uninstallExtension, uploadExtension, withdrawDeviceOwner } from "./api";
+import { addUsageSource, attributeSessionOwner, createOwnerSubject, editUsageSource, enrollDeviceOwner, getAdminSessions, getDeviceOwner, getOwnerSubjects, getOwnerSubjectsOverview, getUsageSources, inspectSessionOwnership, removeUsageSource, renameOwnerSubject, saveUsageSettings, testUsageSource, addLinkMachine, addServiceMachine, adminApi, AdminError, errorText, handleLoginRequired, getExtensions, getMarkets, installExtension, linkPair, previewExtension, repairConnector, resetExtensionRoot, setCenter, setCsrf, setTransport, uninstallExtension, uploadExtension, withdrawDeviceOwner } from "./api";
 
 type Call = { url: string; init: RequestInit };
 
@@ -220,6 +220,42 @@ describe("trusted sharing ownership (docs/server/agent-sharing.md「Trusted owne
     expect(JSON.parse(String(calls[3].init.body))).toEqual({ owner_subject: "sub-1", expected_revision: 0, reason: "Enrolled" });
     expect(JSON.parse(String(calls[4].init.body))).toEqual({ expected_revision: 1, reason: "Withdrawn" });
     for (const c of [calls[1], calls[3], calls[4]]) {
+      expect((c.init.headers as Record<string, string>)["X-Persona-CSRF"]).toBe("tok");
+    }
+  });
+
+  it("loads owner overview, renames owners, lists machine sessions, inspects and attributes with CSRF on writes", async () => {
+    setCsrf("tok");
+    const calls = stub(200, { subjects: [], sessions: [], total: 0 });
+    await getOwnerSubjectsOverview();
+    await renameOwnerSubject("sub/1", "Alice", 1, "Renamed");
+    await getAdminSessions("box/1", "legacy");
+    await inspectSessionOwnership("box/1", "sess/1");
+    await attributeSessionOwner("box/1", "sess/1", {
+      verification_id: "ver-1",
+      verification_version: "v-1",
+      owner_subject: "sub/1",
+      expected_owner_revision: 0,
+      confirmed: true,
+      reason: "Claimed",
+    });
+    expect(calls.map((c) => `${c.init.method} ${c.url.replace("/api/v1/admin", "")}`)).toEqual([
+      "GET /owner-subjects/overview",
+      "PUT /owner-subjects/sub%2F1",
+      "GET /sessions?machine_id=box%2F1&q=legacy",
+      "GET /sessions/box%2F1/sess%2F1/ownership-inspection",
+      "POST /sessions/box%2F1/sess%2F1/owner",
+    ]);
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({ label: "Alice", expected_revision: 1, reason: "Renamed" });
+    expect(JSON.parse(String(calls[4].init.body))).toEqual({
+      verification_id: "ver-1",
+      verification_version: "v-1",
+      owner_subject: "sub/1",
+      expected_owner_revision: 0,
+      confirmed: true,
+      reason: "Claimed",
+    });
+    for (const c of [calls[1], calls[4]]) {
       expect((c.init.headers as Record<string, string>)["X-Persona-CSRF"]).toBe("tok");
     }
   });

@@ -20,6 +20,7 @@ import { Machines } from "./pages/Machines";
 import { Network } from "./pages/Network";
 import { OverviewPage } from "./pages/Overview";
 import { Peers } from "./pages/Peers";
+import { Sharing } from "./pages/Sharing";
 import { UsageSourcesPage } from "./pages/UsageSources";
 
 export function Shell({ hubName, onLogout }: { hubName: string; onLogout: () => void }) {
@@ -107,6 +108,7 @@ export function Shell({ hubName, onLogout }: { hubName: string; onLogout: () => 
             {page === "machines" && <Machines />}
             {page === "peers" && <Peers />}
             {page === "devices" && <Devices />}
+            {page === "sharing" && <Sharing />}
             {page === "extensions" && <Extensions />}
             {page === "assistant" && <Assistant />}
             {page === "usage" && <UsageSourcesPage />}

@@ -112,10 +112,13 @@ session, access scope, JSON write checks and `X-Persona-CSRF` protection.
 | Administrative request | JSON fields / result |
 | --- | --- |
 | `GET /api/v1/admin/owner-subjects` | `{subjects:[{owner_subject,label,revision}]}` |
+| `GET /api/v1/admin/owner-subjects/overview` | `{subjects:[{owner_subject,label,revision,devices,sessions,shares}],inventory_partial?}`; batch overview across Hub DB and connected sharing-capable managers; share entries carry status/expiry metadata only, never tokens or token hashes |
 | `POST /api/v1/admin/owner-subjects` | `{label,reason}` → 201 `{owner_subject,revision,label}` |
+| `PUT /api/v1/admin/owner-subjects/{subject}` | `{label,expected_revision,reason}` → `{owner_subject,label,revision}`; advances revision and records an append-only `subject_renamed` audit entry |
 | `GET /api/v1/admin/devices/{credential_id}/owner` | `{credential_id,owner_subject:null or UUID,binding_revision,revoked}` |
 | `PUT /api/v1/admin/devices/{credential_id}/owner` | `{owner_subject,expected_revision,reason}` → binding |
 | `DELETE /api/v1/admin/devices/{credential_id}/owner` | `{expected_revision,reason}` → retired binding; credential revoked atomically |
+| `GET /api/v1/admin/sessions?machine_id={mid}&q={query}&limit={n}` | `{machine?,sessions:[{machine_id,machine_name,session_id,title,agent?,status?,cwd?,updated_at?,owner_subject,owner_label?,owner_revision,attributed_at?}],total,inventory_partial?}`; single batch ownership lookup per manager |
 | `GET /api/v1/admin/sessions/{mid}/{sid}/ownership-inspection` | `{verification_id,verification_version,incarnation,owner_subject,owner_revision,source_kind,complete,message_count,preview,expires_at}` |
 | `POST /api/v1/admin/sessions/{mid}/{sid}/owner` | `{verification_id,verification_version,owner_subject,expected_owner_revision:0,confirmed:true,reason}` → `{owner_subject,owner_revision,incarnation,audit_id}` |
 
@@ -127,6 +130,42 @@ revision. Every existing SQL credential-revocation path retires its binding.
 Replacement during token exchange never inherits the replaced credential's subject.
 Multiple explicitly enrolled credentials can share a subject; revoking one does
 not revoke the subject's publications or the other credentials.
+
+Owner subjects can be created and renamed (with `expected_revision` and an audit
+reason), but **retirement and merging of owner subjects are intentionally not
+supported**. Every subject UUID is an immutable audit and BOLA isolation anchor
+referenced by `owner_bindings`, `owner_enrollment_audit`, `session_share_ownership`,
+`session_attribution_audit`, and `agent_shares` across independent manager
+databases. Retiring a subject would require cascading revocation semantics across
+distributed managers, and merging subjects would rewrite immutable ownership
+history or violate the non-merging invariant across enrolling authorities. To
+stop a specific device from managing or creating shares, withdraw that device's
+binding on Hub Admin › `Devices` (which atomically revokes its credential).
+
+### Hub Admin sharing management
+
+On the primary hub, Hub Admin provides two coordinated surfaces (member hubs
+refuse mutations with `409 member_hub` and direct administrators to the primary
+hub):
+
+- **Hub Admin › `Devices`** (`web/src/admin/pages/Devices.tsx`): shows per-device
+  sharing enrollment status, enrolls eligible full-access credentials, and
+  withdraws enrollment (revoking the credential).
+- **Hub Admin › `Sharing`** (`web/src/admin/pages/Sharing.tsx`):
+  - **Sharing owners**: lists every owner subject with its bound devices (active
+    and revoked), attributed sessions (computer and title), and tokenless
+    sharing links (status and expiry only), and provides create and audited
+    rename dialogs.
+  - **Claim sessions**: lets administrators browse and search sessions by
+    computer without hand-typing IDs, displays each session's title, recent
+    activity, and current owner status, requires loading `ownership-inspection`
+    (source type, completeness, message count, sanitized preview, and expiry
+    countdown), and requires choosing an owner plus confirming in a dedicated
+    confirmation dialog before calling `POST /api/v1/admin/sessions/{mid}/{sid}/owner`
+    with an automatically populated audit `reason`. Conflict responses (`409`
+    for `inspection_changed`, `source_incomplete`, `source_unsupported`,
+    `source_limit`, `ownership_conflict`, and `authority_unavailable`) are
+    surfaced without relaxing preview or immutability checks.
 
 Members refuse local enrollment and attribution. App management travels through
 the existing member-to-center boundary; only the center produces trusted caller

@@ -18,6 +18,8 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -291,7 +293,7 @@ func (h *Hub) shareRelay(w http.ResponseWriter, r *http.Request, id string, c de
 			Code string `json:"code"`
 		}
 		_ = json.Unmarshal(res.Body, &e)
-		allowed := map[string]bool{"share_changed": true, "revision_conflict": true, "creation_already_committed": true, "idempotency_conflict": true, "owner_enrollment_required": true, "ownership_unbound": true, "snapshot_changed": true, "preview_required": true, "preview_changed": true, "public_origin_unavailable": true, "insecure_transport_ack_required": true, "invalid_request": true, "invalid_selection": true, "invalid_expiry": true, "source_limit": true, "share_limit": true, "not_found": true, "authority_unavailable": true, "inspection_changed": true, "ownership_conflict": true}
+		allowed := map[string]bool{"share_changed": true, "revision_conflict": true, "creation_already_committed": true, "idempotency_conflict": true, "owner_enrollment_required": true, "ownership_unbound": true, "snapshot_changed": true, "preview_required": true, "preview_changed": true, "public_origin_unavailable": true, "insecure_transport_ack_required": true, "invalid_request": true, "invalid_selection": true, "invalid_expiry": true, "source_limit": true, "source_incomplete": true, "source_unsupported": true, "share_limit": true, "not_found": true, "authority_unavailable": true, "inspection_changed": true, "ownership_conflict": true}
 		if !allowed[e.Code] {
 			e.Code = "authority_unavailable"
 		}
@@ -518,7 +520,233 @@ func (h *Hub) sharingDispatcher(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+type adminSessionMachine struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Online bool   `json:"online"`
+}
+
+type adminSessionRow struct {
+	MachineID     string     `json:"machine_id"`
+	MachineName   string     `json:"machine_name"`
+	SessionID     string     `json:"session_id"`
+	Title         string     `json:"title"`
+	Agent         string     `json:"agent,omitempty"`
+	AgentLabel    string     `json:"agent_label,omitempty"`
+	Status        string     `json:"status,omitempty"`
+	Cwd           string     `json:"cwd,omitempty"`
+	UpdatedAt     *time.Time `json:"updated_at,omitempty"`
+	OwnerSubject  *string    `json:"owner_subject"`
+	OwnerLabel    string     `json:"owner_label,omitempty"`
+	OwnerRevision int64      `json:"owner_revision"`
+	AttributedAt  *time.Time `json:"attributed_at,omitempty"`
+}
+
+type adminSessionsResponse struct {
+	Machine          *adminSessionMachine `json:"machine,omitempty"`
+	Sessions         []adminSessionRow    `json:"sessions"`
+	Total            int                  `json:"total"`
+	InventoryPartial bool                 `json:"inventory_partial,omitempty"`
+}
+
 func (h *Hub) adminShareRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/admin/sessions", func(w http.ResponseWriter, r *http.Request) {
+		shareHeaders(w)
+		if h.memberRefuses(w) {
+			return
+		}
+		session, ok := h.adminSession(w, r)
+		if !ok {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+
+		mid := strings.TrimSpace(r.URL.Query().Get("machine_id"))
+		q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+		limit := 200
+		if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+			n, err := strconv.Atoi(rawLimit)
+			if err != nil || n < 1 || n > 500 {
+				h.shareTransportError(w, r, 400, "invalid_request")
+				return
+			}
+			limit = n
+		}
+
+		var targets []*Machine
+		var machineSummary *adminSessionMachine
+		machineNames, _ := h.machineNamesAndLiveSessions()
+		if mid != "" {
+			m := h.localMachine(mid)
+			if m == nil {
+				writeErrCode(w, http.StatusNotFound, "not_found", i18n.Err("sharing.not_found"))
+				return
+			}
+			targets = []*Machine{m}
+			name := machineNames[mid]
+			if name == "" {
+				name = mid
+			}
+			online := false
+			for _, am := range h.adminMachines() {
+				if am.ID == mid {
+					online = am.Online
+					break
+				}
+			}
+			machineSummary = &adminSessionMachine{ID: mid, Name: name, Online: online}
+		} else {
+			targets = h.machinesNow()
+		}
+
+		// Resolve owner labels in 1 Hub DB query.
+		labelBySub := map[string]string{}
+		if auth := h.ownerAuthStore(); auth != nil && h.hubID() != "" {
+			if subs, err := auth.OwnerSubjects(ctx, h.hubID()); err == nil {
+				for _, s := range subs {
+					labelBySub[s.Subject] = s.Label
+				}
+			}
+		}
+
+		// Batch-query ownership once per owning manager (zero N+1).
+		byManager := map[string][]string{}
+		for _, m := range targets {
+			ownerMgr := h.machineOwner(m.cfg.ID)
+			byManager[ownerMgr] = append(byManager[ownerMgr], m.cfg.ID)
+		}
+		ownershipByKey := map[string]managerInventorySession{}
+		extraSessions := map[string]managerInventorySession{}
+		partial := false
+		for mgrID, mids := range byManager {
+			filter := ""
+			if len(mids) == 1 {
+				filter = mids[0]
+			}
+			inv, ok := h.fetchManagerSharingInventory(ctx, mgrID, session.IDHash, filter, false)
+			if !ok {
+				partial = true
+				continue
+			}
+			for _, o := range inv.Ownerships {
+				ownershipByKey[o.MachineID+"\x00"+o.SessionID] = o
+			}
+			for _, s := range inv.Sessions {
+				extraSessions[s.MachineID+"\x00"+s.SessionID] = s
+			}
+		}
+
+		rows := make([]adminSessionRow, 0)
+		seen := map[string]bool{}
+		for _, m := range targets {
+			mName := machineNames[m.cfg.ID]
+			if mName == "" {
+				mName = m.cfg.ID
+			}
+			for _, s := range m.keptSessions() {
+				if s.Assistant {
+					continue
+				}
+				key := m.cfg.ID + "\x00" + s.SessionID
+				seen[key] = true
+				row := adminSessionRow{
+					MachineID:   m.cfg.ID,
+					MachineName: mName,
+					SessionID:   s.SessionID,
+					Title:       s.Title,
+					Agent:       s.Agent,
+					AgentLabel:  s.AgentLabel,
+					Status:      s.Status,
+					Cwd:         s.Cwd,
+				}
+				if !s.UpdatedAt.IsZero() {
+					u := s.UpdatedAt
+					row.UpdatedAt = &u
+				}
+				if o, ok := ownershipByKey[key]; ok && o.OwnerSubject != nil {
+					sub := *o.OwnerSubject
+					row.OwnerSubject = &sub
+					row.OwnerLabel = labelBySub[sub]
+					row.OwnerRevision = o.OwnerRevision
+					row.AttributedAt = o.AttributedAt
+				}
+				rows = append(rows, row)
+			}
+		}
+		for key, s := range extraSessions {
+			if seen[key] {
+				continue
+			}
+			if mid != "" && s.MachineID != mid {
+				continue
+			}
+			mName := machineNames[s.MachineID]
+			if mName == "" {
+				mName = s.MachineID
+			}
+			row := adminSessionRow{
+				MachineID:     s.MachineID,
+				MachineName:   mName,
+				SessionID:     s.SessionID,
+				Title:         s.Title,
+				Agent:         s.Agent,
+				AgentLabel:    s.AgentLabel,
+				Status:        s.Status,
+				Cwd:           s.Cwd,
+				UpdatedAt:     s.UpdatedAt,
+				OwnerSubject:  s.OwnerSubject,
+				OwnerRevision: s.OwnerRevision,
+				AttributedAt:  s.AttributedAt,
+			}
+			if row.OwnerSubject != nil {
+				row.OwnerLabel = labelBySub[*row.OwnerSubject]
+			}
+			rows = append(rows, row)
+		}
+
+		if q != "" {
+			filtered := rows[:0]
+			for _, r := range rows {
+				if strings.Contains(strings.ToLower(r.Title), q) ||
+					strings.Contains(strings.ToLower(r.Cwd), q) ||
+					strings.Contains(strings.ToLower(r.Agent), q) ||
+					strings.Contains(strings.ToLower(r.AgentLabel), q) ||
+					strings.Contains(strings.ToLower(r.OwnerLabel), q) ||
+					strings.Contains(strings.ToLower(r.MachineName), q) ||
+					strings.Contains(strings.ToLower(r.SessionID), q) {
+					filtered = append(filtered, r)
+				}
+			}
+			rows = filtered
+		}
+
+		sort.SliceStable(rows, func(i, j int) bool {
+			ti, tj := time.Time{}, time.Time{}
+			if rows[i].UpdatedAt != nil {
+				ti = *rows[i].UpdatedAt
+			}
+			if rows[j].UpdatedAt != nil {
+				tj = *rows[j].UpdatedAt
+			}
+			if !ti.Equal(tj) {
+				return ti.After(tj)
+			}
+			return rows[i].SessionID < rows[j].SessionID
+		})
+		total := len(rows)
+		if len(rows) > limit {
+			rows = rows[:limit]
+		}
+		writeJSON(w, adminSessionsResponse{
+			Machine:          machineSummary,
+			Sessions:         rows,
+			Total:            total,
+			InventoryPartial: partial,
+		})
+	})
+
 	for _, pattern := range []string{"GET /api/v1/admin/sessions/{mid}/{sid}/ownership-inspection", "POST /api/v1/admin/sessions/{mid}/{sid}/owner"} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			shareHeaders(w)

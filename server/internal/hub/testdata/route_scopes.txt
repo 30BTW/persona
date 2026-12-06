@@ -164,9 +164,11 @@ todos.write          DELETE /api/v1/todos/{id}/spaces/{mid}/{space...}
 -                    GET /api/v1/admin/network
 -                    GET /api/v1/admin/overview
 -                    GET /api/v1/admin/owner-subjects
+-                    GET /api/v1/admin/owner-subjects/overview
 -                    GET /api/v1/admin/password-login
 -                    GET /api/v1/admin/peers
 -                    GET /api/v1/admin/routes
+-                    GET /api/v1/admin/sessions
 -                    GET /api/v1/admin/state
 -                    GET /api/v1/admin/usage-sources
 -                    GET /api/v1/agent-shares
@@ -1094,6 +1096,7 @@ todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 -                    PUT /api/v1/admin/machines/{id}
 -                    PUT /api/v1/admin/network/access
 -                    PUT /api/v1/admin/network/public
+-                    PUT /api/v1/admin/owner-subjects/{subject}
 -                    PUT /api/v1/admin/password-login
 -                    PUT /api/v1/admin/usage-sources
 -                    PUT /api/v1/admin/usage-sources/{id}
