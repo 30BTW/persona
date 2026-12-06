@@ -141,6 +141,8 @@
   "prompt_worker_slim_unchanged": "作業エージェントへの短い指示の設定は変更されていません。",
   "bad_prompt_worker_slim": "作業エージェントへの短い指示には true または false を指定してください。",
   "change_approval_plain_explain": "承認リクエストのAI解説：{before} → {after}",
+  "title_prompt_runtime_slim": "アシスタントの指示を短縮",
+  "change_prompt_runtime_slim": "アシスタントの指示を短縮：{before} → {after}",
   "title_prompt_context_dedup": "アシスタントのコンテキストの重複を減らす",
   "change_prompt_context_dedup": "アシスタントのコンテキストの重複を減らします（{before} → {after}）。タスクのフォローアップと圧縮後の復元に適用されます。",
   "title_supervision_triage": "定期フォローアップをブリーフィングで確認",

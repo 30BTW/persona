@@ -81,7 +81,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	}
 	// AGENTS.md supplies the bounded entry. Codex has no native .agents/rules loader, so the exact remainder
 	// travels on both start and resume through its authoritative developer-instruction channel.
-	remainder, err := assistantInstructionRemainder(cwd)
+	remainder, err := assistantInstructionRemainder(cwd, true)
 	if err != nil {
 		return err
 	}

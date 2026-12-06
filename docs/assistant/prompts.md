@@ -458,6 +458,13 @@ Descriptions live in iOS `apple/Persona/PhoneTools/*Tool.swift` (collected by `P
 
 ## Template rules
 
+With `assistant.prompt_runtime_slim` enabled, the shared Assistant directory receives separate Claude and non-Claude
+instruction variants. Persona Link writes the variants to `CLAUDE.md` and `AGENTS.md` and to their corresponding
+rule directories. This lets conversations on different runtimes share the same working directory. Older Persona Link
+versions use the Claude variant for both. The shared instructions retain task ownership, external-data and owner
+approval rules because some conversations never receive a separate supervision policy. Detailed role routing and
+supervision procedures stay in the per-conversation policy. The setting defaults to off.
+
 - Template names are paths without `.md` (`inbox/triage`); one prompt references another with `{{template "shared/user_rules" .}}`.
   Compose an Agent's sections (body, optional sections, lists) with `{{if}}` / `{{range}}` / `{{template}}` inside the template, not string concatenation in Go.
 - **The file's final newline does not count** (editors always add one). Leave a final blank line if the prompt itself must end in a newline. `TestFilesEndWithANewline` requires every file to end with a newline.

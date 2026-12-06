@@ -50,6 +50,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "what Persona knows about the user (" + i18n.T(i18n.Default, "assistant-settings_tool.label_notes_path") + "), Markdown appended to the assistant's instructions; new conversations read it",
 			Value: "a string (Markdown; the whole text)",
 		},
+		"assistant.prompt_runtime_slim": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_prompt_runtime_slim"),
+			About: "off by default; enable shorter Assistant instructions tailored to the active runtime. Applies when the conversation loads its instructions again",
+			Value: "true or false",
+		},
 		"assistant.main_tasks_quiet": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_main_tasks_quiet"),
 			About: "on (the default): tasks the main conversation opens (task_plan, agent_start) send no pushes, stay off the Live Activity and " +

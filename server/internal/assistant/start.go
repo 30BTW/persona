@@ -90,7 +90,8 @@ func (s *Service) assistantPrompt(ctx context.Context, here string, larkCLI bool
 	hello := s.hello(ctx)
 	d := prompts.AssistantClaudeMD{ModelLed: settings.modelLedOn(), Owner: strings.TrimSpace(hello.Owner), Notes: s.notes(ctx), ExtraDirs: s.knowledge.ExtraDirs(ctx),
 		KnowledgeDir: s.knowledge.Dir(), LarkCLI: larkCLI, Language: answerLanguage(hello.Locale), VisualAnswersDensity: assistantsettings.VisualAnswersDensityMode(settings.VisualAnswersDensity),
-		BackgroundSupervisor: s.backgroundOn(settings), UrgentCall: s.urgentPrompt(ctx)}
+		BackgroundSupervisor: s.backgroundOn(settings), UrgentCall: s.urgentPrompt(ctx),
+		PromptRuntimeSlim: assistantsettings.BoolOn(settings.PromptRuntimeSlim)}
 	for _, tool := range s.phoneTools(ctx) {
 		if strings.HasPrefix(tool.Name, "phone_") && !strings.HasPrefix(tool.Name, "phone_write_queue_") &&
 			!strings.HasPrefix(tool.Name, "phone_calendar_") {
@@ -122,6 +123,19 @@ func (s *Service) assistantPrompt(ctx context.Context, here string, larkCLI bool
 			AgentsOnly: !local && !(d.OnHub && m.Kind == "ssh")})
 	}
 	return d
+}
+
+func renderAssistantInstructionVariants(d prompts.AssistantClaudeMD, workGuide bool) nodeproto.AssistantInstructionVariants {
+	var variants nodeproto.AssistantInstructionVariants
+	d.FullViewGuide = true
+	variants.Full = prompts.RenderAssistantClaudeMD(d)
+	if workGuide {
+		d.WorkGuide = true
+		variants.WorkGuide = prompts.RenderAssistantClaudeMD(d)
+	}
+	d.FullViewGuide = false
+	variants.Views = prompts.RenderAssistantClaudeMD(d)
+	return variants
 }
 
 // prepare tells machine's node what it needs before a message to the assistant (node assistant.prepare) and answers
@@ -183,17 +197,16 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 	// conversation restarts for it anyway) instead of restarting it on their own (extmgr extension_assistant_data.go).
 	pluginParams := map[string]any{"machine_id": machine}
 	var own, onDemand, viewsGuide string
+	var nonClaude nodeproto.AssistantInstructionVariants
 	settings := s.settings(ctx)
 	if tmpl == trackTemplateAssistant {
 		d := s.assistantPrompt(ctx, machine, conns.LarkCLI, settings)
-		viewsGuide = prompts.RenderAssistantClaudeMD(d)
-		d.FullViewGuide = true
-		own = prompts.RenderAssistantClaudeMD(d)
-		if settings.workGuideOn() {
-			d.WorkGuide = true
-			onDemand = prompts.RenderAssistantClaudeMD(d)
-			d.FullViewGuide = false
-			viewsGuide = prompts.RenderAssistantClaudeMD(d)
+		workGuide := settings.workGuideOn()
+		variants := renderAssistantInstructionVariants(d, workGuide)
+		own, onDemand, viewsGuide = variants.Full, variants.WorkGuide, variants.Views
+		if d.PromptRuntimeSlim {
+			d.NonClaude = true
+			nonClaude = renderAssistantInstructionVariants(d, workGuide)
 		}
 		sum := sha256.Sum256([]byte(own))
 		pluginParams["base_digest"] = hex.EncodeToString(sum[:16])
@@ -265,6 +278,14 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 	}
 	if viewsGuide != "" {
 		params["views_guide_md"] = viewsGuide + plugins.Instructions
+	}
+	if nonClaude.Full != "" {
+		nonClaude.Full += plugins.Instructions
+		nonClaude.Views += plugins.Instructions
+		if nonClaude.WorkGuide != "" {
+			nonClaude.WorkGuide += plugins.Instructions
+		}
+		params["non_claude_instructions"] = nonClaude
 	}
 	if tmpl == trackTemplateSpace {
 		params["space"] = map[string]any{"slug": track.Slug, "initial_space_md": s.initialSpaceMD(ctx, track)}

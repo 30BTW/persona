@@ -26,7 +26,7 @@ func instructionsDigest(dir string) string {
 		fmt.Fprintf(h, "%s\x00%d\x00", name, len(b))
 		h.Write(b)
 	}
-	remainder, err := assistantInstructionRemainder(dir)
+	remainder, err := assistantInstructionRemainder(dir, false)
 	if err != nil {
 		fmt.Fprintf(h, "remainder error\x00%s\x00", err)
 	} else {

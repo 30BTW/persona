@@ -199,12 +199,12 @@ func TestCodexStartAndResumeReceiveSplitInstructions(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			rules := filepath.Join(cwd, ".claude", "rules")
+			rules := filepath.Join(cwd, ".agents", "rules")
 			if err := os.MkdirAll(rules, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			for part, text := range map[int]string{2: second, 3: third} {
-				if err := os.WriteFile(filepath.Join(rules, testInstructionRuleName(part)), []byte(testInstructionRuleMarker+text), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(rules, testInstructionRuleName(part)), []byte(antigravityInstructionHeader+testInstructionRuleMarker+text), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -267,7 +267,7 @@ func TestInstructionRemainderRejectsDamagedGeneratedPart(t *testing.T) {
 	if err := os.WriteFile(generated, []byte("damaged generated content\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := assistantInstructionRemainder(cwd); err == nil {
+	if _, err := assistantInstructionRemainder(cwd, false); err == nil {
 		t.Error("a damaged contiguous generated part was silently ignored")
 	}
 	if err := os.WriteFile(generated, []byte(testInstructionRuleMarker+"complete remainder\n"), 0o600); err != nil {
@@ -276,7 +276,7 @@ func TestInstructionRemainderRejectsDamagedGeneratedPart(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rules, testInstructionRuleName(999999)), []byte("user-owned rule\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := assistantInstructionRemainder(cwd)
+	got, err := assistantInstructionRemainder(cwd, false)
 	if err != nil || got != "complete remainder\n" {
 		t.Errorf("remainder = %q, %v; a user-owned non-generated file must be ignored", got, err)
 	}

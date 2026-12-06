@@ -141,6 +141,8 @@
   "prompt_worker_slim_unchanged": "精简任务执行指引的设置没有变化。",
   "bad_prompt_worker_slim": "精简任务执行指引的值必须为 true 或 false。",
   "change_approval_plain_explain": "AI 辅助解读审批：{before} → {after}",
+  "title_prompt_runtime_slim": "精简助手指令",
+  "change_prompt_runtime_slim": "精简助手指令：{before} → {after}",
   "title_prompt_context_dedup": "减少助手上下文重复",
   "change_prompt_context_dedup": "减少助手上下文重复（{before} → {after}）。适用于督办消息及压缩后恢复。",
   "title_supervision_triage": "在早晚报里查看例行跟进",

@@ -661,7 +661,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		// Antigravity loads .agents/rules on every turn. Other generic runtimes have no verified native
 		// rule-directory contract, so carry the exact split remainder alongside their bounded AGENTS.md.
 		if h.agent() != "agy" {
-			remainder, err := assistantInstructionRemainder(cwd)
+			remainder, err := assistantInstructionRemainder(cwd, h.agent() != "claude")
 			if err != nil {
 				return "", err
 			}
@@ -1081,7 +1081,12 @@ func (n *Node) restoreAssistantInstructionFallback(cwd string) {
 		n.logger.Printf("assistant: restore complete instructions: %v", err)
 		return
 	}
-	if err := writeAssistantInstructionFiles(cwd, string(full)); err != nil {
+	nonClaude, err := os.ReadFile(filepath.Join(cwd, assistantNonClaudeFallback))
+	if err != nil && !os.IsNotExist(err) {
+		n.logger.Printf("assistant: restore complete non-Claude instructions: %v", err)
+		return
+	}
+	if err := writeAssistantInstructionFiles(cwd, string(full), string(nonClaude)); err != nil {
 		n.logger.Printf("assistant: restore complete instructions: %v", err)
 		return
 	}
