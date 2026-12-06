@@ -132,6 +132,7 @@ go server/internal/assistant/filetransfer core
 go server/internal/assistant/fleetcount core
 go server/internal/assistant/fleetcount/fleetcountadapt core
 go server/internal/assistant/fleetcount/fleetcounttest core
+go server/internal/assistant/fleetinventory core
 go server/internal/assistant/fleetview core
 go server/internal/assistant/foldadapt core
 go server/internal/assistant/handoffstats core
@@ -166,6 +167,7 @@ go server/internal/assistant/mcpdedup core
 go server/internal/assistant/memrecall core
 go server/internal/assistant/modeleval core
 go server/internal/assistant/models core
+go server/internal/assistant/navprefs core
 go server/internal/assistant/overviewdigest core
 go server/internal/assistant/ownercard core
 go server/internal/assistant/ownerwords core
