@@ -1,5 +1,6 @@
 package persona.feature.chat
 
+import persona.core.domain.tasks.TrayDraft
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column

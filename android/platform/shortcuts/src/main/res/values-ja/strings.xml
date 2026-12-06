@@ -57,6 +57,10 @@
     <string name="shortcuts_main_chat_pending_question">質問があります</string>
     <string name="shortcuts_main_chat_pending_screen">ターミナルで対応が必要です</string>
     <string name="shortcuts_main_chat_pending_default">要対応</string>
+    <string name="shortcuts_main_chat_pending_task">対応待ち：%1$s</string>
+    <string name="shortcuts_main_chat_pending_plan_titled">開始待ちのプラン：%1$s</string>
+    <string name="shortcuts_main_chat_pending_draft">送信待ち：%1$s</string>
+    <string name="shortcuts_main_chat_pending_draft_untitled">送信待ちの下書きがあります</string>
     <string name="shortcuts_main_chat_todo_needs_you">要対応</string>
     <string name="shortcuts_main_chat_todo_review">確認待ち</string>
     <string name="shortcuts_main_chat_todo_stuck">停止中</string>

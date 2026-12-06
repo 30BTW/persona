@@ -62,7 +62,8 @@ import persona.core.domain.tasks.hold
 import persona.core.domain.tasks.TriageStatus
 import persona.core.domain.tasks.NeedsYouEntry
 import persona.core.domain.tasks.NeedsYouGroup
-import persona.core.domain.tasks.needsYouGroups
+import persona.core.domain.tasks.TrayDraft
+import persona.core.domain.tasks.trayNeedsYou
 import persona.core.domain.tasks.RunningEntry
 import persona.core.domain.tasks.TaskState
 import persona.core.domain.tasks.Interruption
@@ -242,26 +243,6 @@ internal fun trayProgress(todos: List<Todo>, plans: List<TaskPlan>, host: Assist
         .distinctBy { it.id }.sortedBy { it.done || it.cancelled }
 }
 
-internal sealed interface TrayDraft {
-    val id: String
-    val title: String
-    val text: String
-    data class Inbox(val draft: AssistantInboxDraft) : TrayDraft {
-        override val id get() = draft.itemId
-        override val title get() = draft.title
-        override val text get() = draft.suggestion.text
-    }
-    data class Feed(val item: FeedItem) : TrayDraft {
-        override val id get() = item.field("item_id") ?: item.ref ?: item.id
-        override val title get() = item.field("chat") ?: item.field("title").orEmpty()
-        override val text get() = item.field("draft").orEmpty()
-    }
-}
-
-internal fun trayDrafts(inbox: List<AssistantInboxDraft>, feed: List<FeedItem>): List<TrayDraft> =
-    (inbox.map { TrayDraft.Inbox(it) } + feed.filter { it.kind == "message" && it.canSend && it.field("draft")?.isNotBlank() == true }
-        .map { TrayDraft.Feed(it) }).distinctBy { it.id }
-
 /**
  * Maximum scrollable list height for an expanded [AssistantTrays] panel: bounded by [AssistantTrayTokens.maximumHeight],
  * [AssistantTrayTokens.maximumHeightFraction] of [page], and the vertical room left after [header], [bottomInset],
@@ -381,22 +362,17 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
         assistantEntries(host.conversation, main, todos, host.sessions, requests, plans.values, visibleFeed, clock, restoredMap, hierarchy)
     }
     // "Later" is only a local, card-scoped choice; it never hides a newer draft for the same source item.
-    // the conversation's own cards (Persona asking) are always the user's; they come first after the asking rows
-    val own = remember(requests, host.conversation) { requests.filter { it.sessionId == host.conversation && !it.isDisplayMirror && !it.isSupervisorHeld } }
-    val asking = remember(entries.needsYou) {
-        entries.needsYou.filter { (it as? NeedsYouEntry.Task)?.asks?.isNotEmpty() == true || (it as? NeedsYouEntry.Agent)?.asks?.isNotEmpty() == true }
+    // The rows, their order and their count come from the shared projection the home-screen widget reads too (#23995).
+    val needs = remember(entries, requests, inbox, host.conversation, groupByOrigin) {
+        trayNeedsYou(host.conversation, entries, requests, inbox, groupByOrigin)
     }
-    val plansWaiting = remember(entries.needsYou) { entries.needsYou.filterIsInstance<NeedsYouEntry.Plan>() }
-    val deciding = remember(entries.needsYou, asking) {
-        entries.needsYou.filter { it is NeedsYouEntry.Task && it !in asking }.map { it as NeedsYouEntry.Task }
-    }
-    val drafts = remember(inbox, entries.needsYou) {
-        trayDrafts(inbox, entries.needsYou.filterIsInstance<NeedsYouEntry.Message>().map { it.item })
-    }
-    val needsCount = asking.size + own.size + plansWaiting.size + deciding.size + drafts.size
-    val needsGroups = remember(entries.needsYou, host.conversation, groupByOrigin) {
-        needsYouGroups(entries.needsYou, host.conversation, groupByOrigin)
-    }
+    val own = needs.own
+    val asking = needs.asking
+    val plansWaiting = needs.plans
+    val deciding = needs.deciding
+    val drafts = needs.drafts
+    val needsCount = needs.count
+    val needsGroups = needs.groups
     val shownRequests = remember(own, asking) {
         own + asking.flatMap { (it as? NeedsYouEntry.Task)?.asks ?: (it as NeedsYouEntry.Agent).asks }
     }

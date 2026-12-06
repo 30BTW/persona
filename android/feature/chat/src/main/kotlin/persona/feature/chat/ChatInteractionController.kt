@@ -1,5 +1,6 @@
 package persona.feature.chat
 
+import persona.core.domain.tasks.TrayDraft
 import android.content.res.Resources
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect

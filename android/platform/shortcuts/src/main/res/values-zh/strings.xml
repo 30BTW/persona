@@ -57,6 +57,10 @@
     <string name="shortcuts_main_chat_pending_question">在问你</string>
     <string name="shortcuts_main_chat_pending_screen">终端等你处理</string>
     <string name="shortcuts_main_chat_pending_default">等你处理</string>
+    <string name="shortcuts_main_chat_pending_task">待你确认：%1$s</string>
+    <string name="shortcuts_main_chat_pending_plan_titled">待开始的计划：%1$s</string>
+    <string name="shortcuts_main_chat_pending_draft">待发送：%1$s</string>
+    <string name="shortcuts_main_chat_pending_draft_untitled">有草稿待发送</string>
     <string name="shortcuts_main_chat_todo_needs_you">等你处理</string>
     <string name="shortcuts_main_chat_todo_review">待验收</string>
     <string name="shortcuts_main_chat_todo_stuck">已卡住</string>

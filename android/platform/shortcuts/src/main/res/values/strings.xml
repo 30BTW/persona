@@ -61,6 +61,10 @@
     <string name="shortcuts_main_chat_pending_question">Has a question</string>
     <string name="shortcuts_main_chat_pending_screen">Terminal needs you</string>
     <string name="shortcuts_main_chat_pending_default">Needs you</string>
+    <string name="shortcuts_main_chat_pending_task">Waiting on you: %1$s</string>
+    <string name="shortcuts_main_chat_pending_plan_titled">Plan to start: %1$s</string>
+    <string name="shortcuts_main_chat_pending_draft">Draft to send: %1$s</string>
+    <string name="shortcuts_main_chat_pending_draft_untitled">A draft is ready to send</string>
     <string name="shortcuts_main_chat_todo_needs_you">Needs you</string>
     <string name="shortcuts_main_chat_todo_review">To verify</string>
     <string name="shortcuts_main_chat_todo_stuck">Stuck</string>
