@@ -268,12 +268,16 @@ func TestAssistantEmptyRuntimeStartWaitsForFirstMessage(t *testing.T) {
 			const id = "session-empty-start"
 			cwd := filepath.Join(n.home, ".persona", "assistant")
 			const remainder = "The generic runtime must retain this split instruction section.\n"
-			rules := filepath.Join(cwd, ".claude", "rules")
-			if err := os.MkdirAll(rules, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(rules, testInstructionRuleName(2)), []byte(testInstructionRuleMarker+remainder), 0o600); err != nil {
-				t.Fatal(err)
+			// The remainder in both loaders' rule files, as assistant.prepare writes it: a non-Claude runtime such as dsh
+			// reads the .agents copy (#24135).
+			for runtimeDir, header := range map[string]string{".claude": "", ".agents": antigravityInstructionHeader} {
+				rules := filepath.Join(cwd, runtimeDir, "rules")
+				if err := os.MkdirAll(rules, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(rules, testInstructionRuleName(2)), []byte(header+testInstructionRuleMarker+remainder), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			host.mu.Lock()
 			host.answer = func(method string, _ json.RawMessage) (any, error) {
