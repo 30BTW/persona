@@ -582,6 +582,12 @@ func startFakeResidentNode(t *testing.T, uid, sessionID, sessionTitle string, tr
 
 func sendRawConnect(t *testing.T, addr string, tlsCfg *tls.Config, reqLine, hostHeader string) (int, net.Conn, *bufio.Reader) {
 	t.Helper()
+	status, _, conn, br := sendRawConnectResp(t, addr, tlsCfg, reqLine, hostHeader)
+	return status, conn, br
+}
+
+func sendRawConnectResp(t *testing.T, addr string, tlsCfg *tls.Config, reqLine, hostHeader string) (int, http.Header, net.Conn, *bufio.Reader) {
+	t.Helper()
 	raw, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	if err != nil {
 		t.Fatalf("dial %s: %v", addr, err)
@@ -608,7 +614,7 @@ func sendRawConnect(t *testing.T, addr string, tlsCfg *tls.Config, reqLine, host
 		t.Fatalf("read CONNECT response: %v", err)
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return resp.StatusCode, conn, br
+	return resp.StatusCode, resp.Header, conn, br
 }
 
 // Test 4 + h2 ALPN / PROXY v2 check: CONNECT to any target other than the primary hub is refused,
@@ -1412,5 +1418,523 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 	eventually(t, 10*time.Second, "persona-link disconnected after computer deletion", func() bool {
 		s, ok := lastStatus.Load().(link.Status)
 		return ok && s.State != "connected"
+	})
+}
+
+func startMeshDevicesManager(t *testing.T, primary *realTunnelHub, store *meshStore) {
+	t.Helper()
+	if primary.h.busStore() == nil {
+		primary.h.bus.idents = &memIdents{}
+	}
+	var mu sync.Mutex
+	over := false
+	logf := func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !over {
+			t.Logf("mesh-manager: "+format, args...)
+		}
+	}
+	t.Cleanup(func() { mu.Lock(); over = true; mu.Unlock() })
+	host := &busHost{}
+	var tok string
+	httpClient := &http.Client{Timeout: 15 * time.Second}
+	var svc atomic.Pointer[assistant.Service]
+	d := devices.New(devices.Options{
+		Hub:   host,
+		Logf:  logf,
+		Store: store,
+		Answer: func(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
+			s := svc.Load()
+			if s == nil {
+				return nil, false, nil
+			}
+			if out, ok, err := s.NodeAnswer(ctx, machine, method, params); ok {
+				return out, ok, err
+			}
+			return s.NodeRequest(ctx, machine, method, params)
+		},
+		Event: func(machine, event string, params json.RawMessage) bool {
+			if s := svc.Load(); s != nil {
+				return s.NodeEvent(machine, event, params)
+			}
+			return true
+		},
+		Detached: func(machine string) {
+			if s := svc.Load(); s != nil {
+				s.NodeDetached(machine)
+			}
+		},
+		DialRelay: func(ctx context.Context, query string) (devices.Relay, error) {
+			return bus.DialAt(ctx, "http://"+primary.plainAddr, tok, httpClient, devicewire.RelayPath, query)
+		},
+		Connected: func() bool { c := host.client(); return c != nil && c.Peer() != nil },
+	})
+	a := dialAssistant(t, primary.h, "http://"+primary.plainAddr, false, func(o *assistant.BusOptions) {
+		o.Devices = d
+		o.HTTPClient = httpClient
+		o.Logf = logf
+	})
+	tok = a.token
+	svc.Store(a.svc)
+	host.bh.Store(a.bh)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = d.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		a.stop()
+		<-a.done
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("mesh-manager did not stop")
+		}
+	})
+	eventually(t, 10*time.Second, "devices manager connected on primary", func() bool {
+		return primary.h.busConnOf(devicesOwner) != nil
+	})
+}
+
+func tunnelSlotCounts(h *Hub) (entryN, entryIPs, primaryTotal int) {
+	h.tunnel.mu.Lock()
+	defer h.tunnel.mu.Unlock()
+	return h.tunnel.entryN, len(h.tunnel.entryByIP), h.tunnel.total
+}
+
+func TestAcquireEntryTunnelSlotCaps(t *testing.T) {
+	h := &Hub{}
+	var releases []func()
+	// Fill the member's global cap (64) across 16 distinct client source keys (4 each).
+	numClients := maxLinkTunnelsPerMember / maxLinkTunnelsPerIP
+	for i := range numClients {
+		key := fmt.Sprintf("203.0.113.%d", i+1)
+		for j := range maxLinkTunnelsPerIP {
+			rel, status, ok := h.acquireEntryTunnelSlot(key)
+			if !ok || status != 0 || rel == nil {
+				t.Fatalf("client %s slot %d/%d failed: status=%d ok=%v", key, j+1, maxLinkTunnelsPerIP, status, ok)
+			}
+			releases = append(releases, rel)
+		}
+		// One extra slot from the same client hits the per-IP cap (429).
+		if _, status, ok := h.acquireEntryTunnelSlot(key); ok || status != http.StatusTooManyRequests {
+			t.Fatalf("client %s over per-IP cap: status=%d ok=%v, want 429 false", key, status, ok)
+		}
+	}
+	// A fresh distinct client hits the global member cap (503).
+	if _, status, ok := h.acquireEntryTunnelSlot("198.51.100.1"); ok || status != http.StatusServiceUnavailable {
+		t.Fatalf("fresh client over global cap: status=%d ok=%v, want 503 false", status, ok)
+	}
+	// Releasing one slot frees room for a new client; double release is a no-op.
+	releases[0]()
+	releases[0]()
+	relNew, status, ok := h.acquireEntryTunnelSlot("198.51.100.1")
+	if !ok || status != 0 {
+		t.Fatalf("fresh client after 1 release: status=%d ok=%v, want ok", status, ok)
+	}
+	releases = append(releases[1:], relNew)
+	for _, rel := range releases {
+		rel()
+	}
+	en, ips, _ := tunnelSlotCounts(h)
+	if en != 0 || ips != 0 {
+		t.Fatalf("after releasing all slots: entryN=%d entryIPs=%d, want 0 0", en, ips)
+	}
+}
+
+// Availability hardening tests:
+// 1) Entry hub enforces a per-client-IP cap (after PROXY protocol v2) so one IP filling its cap cannot starve another IP.
+// 2) Primary hub's in-memory tunnel server does not allow unauthenticated or non-long-lived requests to hold a slot idle.
+// 3) An already-paired computer's link + node stream stay connected past the short pre-auth timeout even while another IP saturates its cap.
+func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
+	entryCerts := makeTunnelTestCerts(t, "entry.example.test")
+	restoreRoots := link.UseRootsForTesting(entryCerts.rootPool)
+	defer restoreRoots()
+
+	primaryStore := newMeshStore()
+	primary := startRealTunnelHub(t, realTunnelHubOpts{
+		id:          hubB,
+		name:        "Primary",
+		store:       primaryStore,
+		unreachable: true,
+	})
+	entry := startRealTunnelHub(t, realTunnelHubOpts{
+		id:    hubA,
+		name:  "Entry",
+		store: newMeshStore(),
+		certs: &entryCerts,
+	})
+	startMeshDevicesManager(t, primary, primaryStore)
+	pairPrimaryToEntry(t, primary, entry)
+
+	primaryPort, primaryFP := primary.h.tlsPin()
+	validTarget := fmt.Sprintf("%s.persona.invalid:%d", hubB, primaryPort)
+	proxyTLS := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: entryCerts.rootPool, ServerName: "127.0.0.1"}
+
+	// Separate L4 PROXY protocol v2 forwarders carrying distinct client IPs to the same entry hub TLS listener.
+	attackerV4Addr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("203.0.113.10"), nil)
+	otherV4Addr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("203.0.113.11"), nil)
+	attackerV6AAddr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("2001:db8:1::1"), nil)
+	attackerV6BAddr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("2001:db8:1::2"), nil)
+	otherV6Addr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("2001:db8:2::1"), nil)
+
+	checkInnerHealth := func(t *testing.T, addr string) {
+		t.Helper()
+		status, _, conn, _ := sendRawConnectResp(t, addr, proxyTLS, validTarget, validTarget)
+		defer conn.Close()
+		if status != http.StatusOK {
+			t.Fatalf("CONNECT via %s = %d, want 200", addr, status)
+		}
+		inner := tls.Client(conn, &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			NextProtos:         []string{"http/1.1"},
+			ServerName:         hubB + ".persona.invalid",
+			InsecureSkipVerify: true,
+		})
+		if err := inner.Handshake(); err != nil {
+			t.Fatalf("inner TLS handshake via %s: %v", addr, err)
+		}
+		if cs := inner.ConnectionState(); len(cs.PeerCertificates) == 0 || link.Pin(cs.PeerCertificates[0]) != primaryFP {
+			t.Fatalf("wrong primary pin")
+		}
+		if _, err := io.WriteString(inner, "GET /api/v1/health HTTP/1.1\r\nHost: "+validTarget+"\r\n\r\n"); err != nil {
+			t.Fatalf("write health via %s: %v", addr, err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(inner), &http.Request{Method: http.MethodGet})
+		if err != nil {
+			t.Fatalf("read health via %s: %v", addr, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("inner /api/v1/health via %s = %d, want 200", addr, resp.StatusCode)
+		}
+	}
+
+	t.Run("per-client IP cap via PROXY protocol v2 isolates one IP from another", func(t *testing.T) {
+		var held []net.Conn
+		closeHeld := func() {
+			for _, c := range held {
+				_ = c.Close()
+			}
+			held = nil
+		}
+		defer closeHeld()
+
+		// Fill attacker IPv4's per-IP cap.
+		for i := range maxLinkTunnelsPerIP {
+			status, _, conn, _ := sendRawConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
+			if status != http.StatusOK {
+				_ = conn.Close()
+				t.Fatalf("attacker IPv4 tunnel %d/%d = %d, want 200", i+1, maxLinkTunnelsPerIP, status)
+			}
+			held = append(held, conn)
+		}
+		if entryN, entryIPs, _ := tunnelSlotCounts(entry.h); entryN != maxLinkTunnelsPerIP || entryIPs != 1 {
+			t.Fatalf("entry active tunnels = %d (%d IPs), want %d (1 IP)", entryN, entryIPs, maxLinkTunnelsPerIP)
+		}
+
+		// 5th concurrent tunnel from the same IPv4 must be refused with 429 + Retry-After.
+		status, hdr, conn, _ := sendRawConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
+		_ = conn.Close()
+		if status != http.StatusTooManyRequests {
+			t.Fatalf("over-cap CONNECT from same IPv4 = %d, want 429", status)
+		}
+		if retry := strings.TrimSpace(hdr.Get("Retry-After")); retry == "" {
+			t.Fatalf("over-cap CONNECT (%d) missing Retry-After header", status)
+		}
+
+		// A different IPv4 is completely unaffected while attacker IPv4 holds its cap.
+		checkInnerHealth(t, otherV4Addr)
+
+		// IPv6 clients are grouped by /64: filling via ::1 refuses ::2 in the same /64, while another /64 succeeds.
+		for i := range maxLinkTunnelsPerIP {
+			status, _, conn, _ := sendRawConnectResp(t, attackerV6AAddr, proxyTLS, validTarget, validTarget)
+			if status != http.StatusOK {
+				_ = conn.Close()
+				t.Fatalf("attacker IPv6 tunnel %d/%d = %d, want 200", i+1, maxLinkTunnelsPerIP, status)
+			}
+			held = append(held, conn)
+		}
+		status, hdr, conn, _ = sendRawConnectResp(t, attackerV6BAddr, proxyTLS, validTarget, validTarget)
+		_ = conn.Close()
+		if status != http.StatusTooManyRequests {
+			t.Fatalf("over-cap CONNECT from same IPv6 /64 = %d, want 429", status)
+		}
+		if retry := strings.TrimSpace(hdr.Get("Retry-After")); retry == "" {
+			t.Fatalf("over-cap IPv6 /64 CONNECT (%d) missing Retry-After header", status)
+		}
+		checkInnerHealth(t, otherV6Addr)
+
+		// Releasing attacker tunnels frees all slots and lets attacker IPv4 connect again.
+		closeHeld()
+		eventually(t, 3*time.Second, "entry and primary tunnel slots released after closing held tunnels", func() bool {
+			en, ips, _ := tunnelSlotCounts(entry.h)
+			_, _, pt := tunnelSlotCounts(primary.h)
+			return en == 0 && ips == 0 && pt == 0
+		})
+		checkInnerHealth(t, attackerV4Addr)
+		eventually(t, 3*time.Second, "slots released after recovery health check", func() bool {
+			en, ips, _ := tunnelSlotCounts(entry.h)
+			_, _, pt := tunnelSlotCounts(primary.h)
+			return en == 0 && ips == 0 && pt == 0
+		})
+	})
+
+	t.Run("unauthenticated idle tunneled connections close and release slots quickly", func(t *testing.T) {
+		// Case 1: GET /api/v1/health with Connection: keep-alive must NOT idle for 120s.
+		status, _, conn, _ := sendRawConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
+		if status != http.StatusOK {
+			_ = conn.Close()
+			t.Fatalf("CONNECT for keep-alive health = %d, want 200", status)
+		}
+		defer conn.Close()
+		inner := tls.Client(conn, &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			NextProtos:         []string{"http/1.1"},
+			ServerName:         hubB + ".persona.invalid",
+			InsecureSkipVerify: true,
+		})
+		if err := inner.Handshake(); err != nil {
+			t.Fatalf("inner TLS handshake: %v", err)
+		}
+		if _, err := io.WriteString(inner, "GET /api/v1/health HTTP/1.1\r\nHost: "+validTarget+"\r\nConnection: keep-alive\r\n\r\n"); err != nil {
+			t.Fatalf("write health: %v", err)
+		}
+		br := bufio.NewReader(inner)
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
+		if err != nil {
+			t.Fatalf("read health: %v", err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("health status = %d, want 200", resp.StatusCode)
+		}
+		if !resp.Close {
+			t.Fatalf("expected primary tunnel server to send Connection: close on non-upgrade health response")
+		}
+		_ = inner.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var one [1]byte
+		if n, err := br.Read(one[:]); err == nil || n > 0 {
+			t.Fatalf("expected server to close tunneled health connection immediately, read n=%d err=%v", n, err)
+		}
+		eventually(t, 2*time.Second, "slots released immediately after /api/v1/health response", func() bool {
+			en, ips, _ := tunnelSlotCounts(entry.h)
+			_, _, pt := tunnelSlotCounts(primary.h)
+			return en == 0 && ips == 0 && pt == 0
+		})
+
+		// Case 2: unauthenticated GET /api/v1/link (401) with Connection: keep-alive also closes immediately.
+		status, _, conn401, _ := sendRawConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
+		if status != http.StatusOK {
+			_ = conn401.Close()
+			t.Fatalf("CONNECT for unauth link = %d, want 200", status)
+		}
+		defer conn401.Close()
+		inner401 := tls.Client(conn401, &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			NextProtos:         []string{"http/1.1"},
+			ServerName:         hubB + ".persona.invalid",
+			InsecureSkipVerify: true,
+		})
+		if err := inner401.Handshake(); err != nil {
+			t.Fatalf("inner401 TLS handshake: %v", err)
+		}
+		if _, err := io.WriteString(inner401, "GET "+link.Path+" HTTP/1.1\r\nHost: "+validTarget+"\r\nConnection: keep-alive\r\n\r\n"); err != nil {
+			t.Fatalf("write unauth link: %v", err)
+		}
+		br401 := bufio.NewReader(inner401)
+		resp401, err := http.ReadResponse(br401, &http.Request{Method: http.MethodGet})
+		if err != nil {
+			t.Fatalf("read unauth link: %v", err)
+		}
+		_, _ = io.Copy(io.Discard, resp401.Body)
+		_ = resp401.Body.Close()
+		if resp401.StatusCode != http.StatusUnauthorized || !resp401.Close {
+			t.Fatalf("unauth /api/v1/link = %d close=%v, want 401 close=true", resp401.StatusCode, resp401.Close)
+		}
+		eventually(t, 2*time.Second, "slots released immediately after 401 /api/v1/link", func() bool {
+			en, ips, _ := tunnelSlotCounts(entry.h)
+			_, _, pt := tunnelSlotCounts(primary.h)
+			return en == 0 && ips == 0 && pt == 0
+		})
+
+		// Case 3 & 4 (concurrent): idle after inner TLS before sending HTTP headers, and idle right after CONNECT before TLS.
+		// Both must be closed by primary within the short pre-auth timeout (< 7s; old server waited 10s).
+		status, _, connPreHdr, _ := sendRawConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
+		if status != http.StatusOK {
+			_ = connPreHdr.Close()
+			t.Fatalf("CONNECT for pre-header idle = %d, want 200", status)
+		}
+		defer connPreHdr.Close()
+		innerPreHdr := tls.Client(connPreHdr, &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			NextProtos:         []string{"http/1.1"},
+			ServerName:         hubB + ".persona.invalid",
+			InsecureSkipVerify: true,
+		})
+		if err := innerPreHdr.Handshake(); err != nil {
+			t.Fatalf("pre-header inner TLS handshake: %v", err)
+		}
+
+		status, _, connPreTLS, _ := sendRawConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
+		if status != http.StatusOK {
+			_ = connPreTLS.Close()
+			t.Fatalf("CONNECT for pre-TLS idle = %d, want 200", status)
+		}
+		defer connPreTLS.Close()
+
+		// Confirm both slots are currently held, then verify primary closes both and releases slots within 7s.
+		if en, _, _ := tunnelSlotCounts(entry.h); en != 2 {
+			t.Fatalf("expected 2 held pre-auth idle tunnels on entry, got %d", en)
+		}
+		eventually(t, 7*time.Second, "pre-TLS and pre-header idle tunnels closed and slots released", func() bool {
+			en, ips, _ := tunnelSlotCounts(entry.h)
+			_, _, pt := tunnelSlotCounts(primary.h)
+			return en == 0 && ips == 0 && pt == 0
+		})
+	})
+
+	t.Run("paired computer link stays connected past short timeout while another IP fills its cap", func(t *testing.T) {
+		const machineID = "mac-hardened"
+		const sessionID = "sess-hardened-01"
+		primary.h.cfg.Machines = []MachineConfig{{ID: machineID, Name: "Mac Hardened", Kind: kindLink}}
+		primary.h.addMachineLive(primary.h.cfg.Machines[0])
+		pairCode, err := primary.h.newPairCode(context.Background(), machineID)
+		if err != nil {
+			t.Fatalf("newPairCode: %v", err)
+		}
+
+		macProxyAddr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("203.0.113.20"), nil)
+		linkPath := filepath.Join(t.TempDir(), "link.json")
+		if err := link.SetProxy(linkPath, "https://"+macProxyAddr); err != nil {
+			t.Fatalf("set proxy: %v", err)
+		}
+		if err := link.SetProxyAlways(linkPath, true); err != nil {
+			t.Fatalf("set proxy always: %v", err)
+		}
+		if _, err := link.Pair(context.Background(), pairCode.PairURL, machineID, "Mac Hardened", linkPath); err != nil {
+			t.Fatalf("link.Pair via tunnel: %v", err)
+		}
+
+		sockPath, gotSent := startFakeResidentNode(t, "11111111-2222-4333-8444-555555555555", sessionID, "Hardened Session", []string{
+			`{"type":"user","timestamp":"2026-12-06T00:00:00Z","message":{"role":"user","content":"hello"}}`,
+		})
+		linkCtx, linkCancel := context.WithCancel(context.Background())
+		linkDone := make(chan struct{})
+		var lastStatus atomic.Value
+		go func() {
+			defer close(linkDone)
+			_ = link.Run(linkCtx, link.Options{
+				Path:        linkPath,
+				Target:      sockPath,
+				Version:     "test",
+				PingEvery:   300 * time.Millisecond,
+				PingTimeout: 2 * time.Second,
+				Logf:        func(string, ...any) {},
+				Status:      func(s link.Status) { lastStatus.Store(s) },
+			})
+		}()
+		t.Cleanup(func() {
+			linkCancel()
+			<-linkDone
+		})
+
+		apiHTTP := &http.Client{Timeout: 10 * time.Second}
+		callPrimary := func(method, path, body string) (int, []byte) {
+			t.Helper()
+			req, err := http.NewRequest(method, "http://"+primary.plainAddr+path, strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+primary.adminToken)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(ManagerHeader, devicesOwner)
+			resp, err := apiHTTP.Do(req)
+			if err != nil {
+				t.Fatalf("primary %s %s: %v", method, path, err)
+			}
+			defer resp.Body.Close()
+			b, _ := io.ReadAll(resp.Body)
+			return resp.StatusCode, b
+		}
+
+		eventually(t, 15*time.Second, "paired computer online via tunnel with live session", func() bool {
+			s, ok := lastStatus.Load().(link.Status)
+			if !ok || s.State != "connected" {
+				return false
+			}
+			code, b := callPrimary(http.MethodGet, "/api/v1/sessions", "")
+			return code == http.StatusOK && strings.Contains(string(b), sessionID)
+		})
+		initialStatus := lastStatus.Load().(link.Status)
+
+		// Open an unauthenticated pre-header idle witness tunnel after the paired computer is connected and wait
+		// for the primary's pre-auth timeout to close it. Once that witness closes, the paired computer has
+		// demonstrably outlived the pre-auth timeout without any fixed sleep.
+		witnessStatus, _, witnessConn, _ := sendRawConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
+		if witnessStatus != http.StatusOK {
+			_ = witnessConn.Close()
+			t.Fatalf("witness CONNECT = %d, want 200", witnessStatus)
+		}
+		defer witnessConn.Close()
+		witnessTLS := tls.Client(witnessConn, &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			NextProtos:         []string{"http/1.1"},
+			ServerName:         hubB + ".persona.invalid",
+			InsecureSkipVerify: true,
+		})
+		if err := witnessTLS.Handshake(); err != nil {
+			t.Fatalf("witness inner TLS handshake: %v", err)
+		}
+		_ = witnessTLS.SetReadDeadline(time.Now().Add(7 * time.Second))
+		var witnessBuf [1]byte
+		if n, err := witnessTLS.Read(witnessBuf[:]); err == nil || n > 0 {
+			t.Fatalf("expected unauthenticated witness tunnel to close on pre-auth timeout, got n=%d err=%v", n, err)
+		} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			t.Fatalf("unauthenticated witness tunnel did not close within 7s pre-auth limit: %v", err)
+		}
+
+		// Simultaneously let attacker IPv4 saturate its per-IP cap.
+		var attackerHeld []net.Conn
+		defer func() {
+			for _, c := range attackerHeld {
+				_ = c.Close()
+			}
+		}()
+		for i := range maxLinkTunnelsPerIP {
+			status, _, conn, _ := sendRawConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
+			if status != http.StatusOK {
+				_ = conn.Close()
+				t.Fatalf("attacker fill %d/%d = %d, want 200", i+1, maxLinkTunnelsPerIP, status)
+			}
+			attackerHeld = append(attackerHeld, conn)
+		}
+		status, hdr, overConn, _ := sendRawConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
+		_ = overConn.Close()
+		if status != http.StatusTooManyRequests {
+			t.Fatalf("attacker 5th CONNECT = %d, want 429", status)
+		}
+		if strings.TrimSpace(hdr.Get("Retry-After")) == "" {
+			t.Fatalf("attacker 5th CONNECT missing Retry-After")
+		}
+
+		// Paired computer must still be connected on the exact same connection generation and answer live RPCs.
+		afterStatus := lastStatus.Load().(link.Status)
+		if afterStatus.State != "connected" || afterStatus.Conn != initialStatus.Conn {
+			t.Fatalf("paired computer link interrupted: before=%+v after=%+v", initialStatus, afterStatus)
+		}
+		if code, b := callPrimary(http.MethodGet, "/api/v1/sessions", ""); code != http.StatusOK || !strings.Contains(string(b), sessionID) {
+			t.Fatalf("GET /api/v1/sessions after timeout + attacker cap = %d %s", code, b)
+		}
+		if code, b := callPrimary(http.MethodPost, "/api/v1/sessions/"+machineID+"/"+sessionID+"/messages", `{"text":"ping-through-hardened-tunnel"}`); code != http.StatusOK {
+			t.Fatalf("POST message through hardened tunnel = %d %s", code, b)
+		}
+		if sent := gotSent(); !slices.Contains(sent, "ping-through-hardened-tunnel") {
+			t.Fatalf("resident node did not receive live message through tunnel: got %v", sent)
+		}
 	})
 }

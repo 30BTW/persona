@@ -32,21 +32,28 @@ import (
 const (
 	linkTunnelUpgrade = "persona-link-tunnel"
 
-	linkTunnelOpenWait      = 15 * time.Second
-	linkTunnelAcceptWait    = 5 * time.Second
+	linkTunnelOpenWait          = 15 * time.Second
+	linkTunnelAcceptWait        = 5 * time.Second
+	linkTunnelReadHeaderTimeout = 5 * time.Second
+	// maxLinkTunnelsPerIP caps concurrent inbound CONNECT tunnels from one client IP (IPv4 /32 or IPv6 /64).
+	// One computer holds 2 steady-state tunnels (/api/v1/link control + /api/v1/link/stream node stream), so 4 leaves
+	// full overlap headroom during reconnect/stream replacement (or 2 steady-state computers behind one NAT IP) while
+	// preventing a single client from consuming more than 4 of the member's 64 global tunnel slots.
+	maxLinkTunnelsPerIP     = 4
 	maxLinkTunnelsPerMember = 64
 	maxLinkTunnelsTotal     = 256
 )
 
 type linkTunnelState struct {
-	mu       sync.Mutex
-	ln       *chanListener
-	srv      *http.Server
-	active   map[string]int // member hub_id -> open tunnels accepted on primary
-	total    int            // total open tunnels accepted on primary
-	entryN   int            // total open inbound CONNECT tunnels on member
-	graceful atomic.Bool    // set by serveHTTP so graceful shutdown drains WebSockets before closing srv
-	handler  atomic.Pointer[http.Handler]
+	mu        sync.Mutex
+	ln        *chanListener
+	srv       *http.Server
+	active    map[string]int // member hub_id -> open tunnels accepted on primary
+	total     int            // total open tunnels accepted on primary
+	entryByIP map[string]int // client source key (IPv4 /32 or IPv6 /64) -> open inbound CONNECT tunnels on member
+	entryN    int            // total open inbound CONNECT tunnels on member
+	graceful  atomic.Bool    // set by serveHTTP so graceful shutdown drains WebSockets before closing srv
+	handler   atomic.Pointer[http.Handler]
 }
 
 // linkTunnelHost returns the synthetic DNS name that identifies a hub on a mesh link tunnel.
@@ -122,6 +129,12 @@ func (h *Hub) startLinkTunnelServer(ctx context.Context) {
 		},
 	}
 	srv := newHubHTTPServer("link-tunnel", h.linkTunnelHandler())
+	// Do not let unauthenticated or non-upgraded requests (/api/v1/health, /api/v1/auth/tokens, 401/403/404)
+	// hold a tunnel slot open on HTTP keep-alive; authenticated /api/v1/link and /api/v1/link/stream WebSocket
+	// upgrades reply 101 Switching Protocols and hijack the connection, so long-lived links are unaffected.
+	srv.ReadHeaderTimeout = linkTunnelReadHeaderTimeout
+	srv.IdleTimeout = linkTunnelReadHeaderTimeout
+	srv.SetKeepAlivesEnabled(false)
 	srv.ErrorLog = log.New(&handshakeNoise{logf: h.logf}, "", 0)
 	srv.BaseContext = func(net.Listener) context.Context { return context.WithoutCancel(ctx) }
 	// Force sourcePublic on every tunneled connection so a compromised member cannot spoof loopback or LAN trust.
@@ -223,24 +236,36 @@ func (h *Hub) acquirePrimaryTunnelSlot(member string) (func(), bool) {
 	}, true
 }
 
-func (h *Hub) acquireEntryTunnelSlot() (func(), bool) {
+func (h *Hub) acquireEntryTunnelSlot(sourceKey string) (func(), int, bool) {
 	ts := &h.tunnel
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	if ts.entryN >= maxLinkTunnelsPerMember {
-		return nil, false
+	if ts.entryByIP[sourceKey] >= maxLinkTunnelsPerIP {
+		return nil, http.StatusTooManyRequests, false
 	}
+	if ts.entryN >= maxLinkTunnelsPerMember {
+		return nil, http.StatusServiceUnavailable, false
+	}
+	if ts.entryByIP == nil {
+		ts.entryByIP = make(map[string]int)
+	}
+	ts.entryByIP[sourceKey]++
 	ts.entryN++
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			ts.mu.Lock()
+			if ts.entryByIP[sourceKey] > 1 {
+				ts.entryByIP[sourceKey]--
+			} else {
+				delete(ts.entryByIP, sourceKey)
+			}
 			if ts.entryN > 0 {
 				ts.entryN--
 			}
 			ts.mu.Unlock()
 		})
-	}, true
+	}, 0, true
 }
 
 // tunnelConn wraps a hijacked mesh peer stream for the primary hub's in-memory TLS listener.
@@ -422,10 +447,10 @@ func (h *Hub) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, errors.New("CONNECT target is not the primary hub"))
 		return
 	}
-	release, ok := h.acquireEntryTunnelSlot()
+	release, status, ok := h.acquireEntryTunnelSlot(authSourceKey(r))
 	if !ok {
 		w.Header().Set("Retry-After", "1")
-		writeErr(w, http.StatusServiceUnavailable, errors.New("too many open link tunnels"))
+		writeErr(w, status, errors.New("too many open link tunnels"))
 		return
 	}
 	defer release()
@@ -449,6 +474,9 @@ func (h *Hub) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
 	reqCanceled := !stopReq()
 	if err != nil {
 		if !reqCanceled {
+			if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {
+				w.Header().Set("Retry-After", "1")
+			}
 			writeErr(w, status, err)
 		}
 		return
