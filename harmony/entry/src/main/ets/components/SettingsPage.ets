@@ -40,6 +40,9 @@ import { UrgentCallSettingsPage } from './UrgentCallSettingsPage';
 import { LabsSettingsPage } from './LabsSettingsPage';
 import { AssistantWatchesPage } from './AssistantWatchesPage';
 import { IntegrationsV2Page } from './IntegrationsV2Page';
+import { SettingsV2View } from './SettingsV2View';
+import { isSettingsV2CategoryPage, parseSettingsV2CategoryPage } from '../core/SettingsV2Registry';
+import { settingsV2StateStore, SettingsV2StateStore } from '../models/SettingsV2State';
 import type { HarmonySettingsConflict } from '../core/IntegrationsV2';
 import { INTEGRATIONS_MANAGER_HEADER, parseSettingsMovedConflict } from '../core/IntegrationsV2';
 import { extractCodeIntelContributionsFromExtension } from '../core/CodeIntelligence';
@@ -152,6 +155,8 @@ export struct SettingsPage {
   @Event onNewSession: (row: ResourceRow) => void = () => {};
   @Event onComputer: (row: ResourceRow) => void = () => {};
   @Event onChat: (row: ResourceRow) => void = () => {};
+  @Event onStartFirstChat: () => void = () => {};
+  @Local private settingsV2Store: SettingsV2StateStore = settingsV2StateStore;
   @Local management: ManagementModel = new ManagementModel();
   @Local extensionConfigFieldsBindings: BoundRow<ManagementInput>[] = [];
   @Local extensionSecretFieldsBindings: BoundRow<ManagementInput>[] = [];
@@ -267,7 +272,7 @@ export struct SettingsPage {
     return index < 0 ? 0 : index;
   }
 
-  aboutToAppear(): void { this.mounted = true; this.appearanceRevision++; this.syncCatalogRows(); this.syncManagementRows(); this.syncInputRows(); this.loadSettingsPage(); this.loadLook(); }
+  aboutToAppear(): void { this.mounted = true; this.appearanceRevision++; this.settingsV2Store.sync(this.model); this.syncCatalogRows(); this.syncManagementRows(); this.syncInputRows(); this.loadSettingsPage(); this.loadLook(); }
   private async loadLook(): Promise<void> {
     if (!this.mounted || !this.active || this.page !== 'appearance') return;
     const owner = this.model, scope = owner.scope(), generation = owner.connectionGeneration(), pairing = owner.pairingRevision();
@@ -284,7 +289,8 @@ export struct SettingsPage {
   private basePage(): string { return this.page==='models' ? 'models_catalog' : this.page === 'extension_detail' || this.page === 'extension_catalog' ? 'extensions' : this.page === 'connector_detail' ? 'connectors' : this.page === 'channel_detail' ? 'channels' : this.page; }
   private async loadSettingsPage(): Promise<void> {
     if (!this.mounted || !this.active) return;
-    if (this.page === 'integrations' || this.page === 'assistant_watches') return;
+    if (this.page === 'integrations' || this.page === 'assistant_watches' || this.page === 'settings_v2' ||
+      isSettingsV2CategoryPage(this.page) || (this.page === '' && this.settingsV2Store.isEnabled(this.model))) return;
     if (this.page === 'machines') { await this.loadMachineDirectory(); return; }
     const page = this.page, owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), revision = ++this.machineRevision, target = owner.selected;
     const sessionTarget = owner.target(target);
@@ -337,8 +343,9 @@ export struct SettingsPage {
   aboutToDisappear(): void { this.mounted = false; this.appearanceRevision++; this.machineRevision++; this.approvalExplainSeq++; this.approvalExplainWriteSeq++; this.stopConnectorStartPoll(); if (this.page === 'appearance') this.look.bind(undefined); }
   @Monitor('management.extensionDetailMissing') extensionRemoved(): void { if (this.mounted && this.active && this.page === 'extension_detail' && this.management.extensionDetailMissing) this.onBack(); }
   @Monitor('active') machineVisibilityChanged(): void { this.appearanceRevision++; if (!this.active) { this.machineRevision++; this.stopConnectorStartPoll(); if (this.page === 'appearance') this.look.bind(undefined); } else if (this.mounted) { this.loadSettingsPage(); this.loadLook(); this.syncConnectorStartPoll(); } }
-  @Monitor('model.connected') settingsConnectionChanged(): void { if (this.mounted && this.active) { if (this.model.connected) this.loadSettingsPage(); this.loadLook(); } this.syncConnectorStartPoll(); }
-  @Monitor('model.profile', 'model.forgottenEpoch', 'model.connected') scheduleOwnerChanged(): void { this.appearanceRevision++; this.approvalPlainExplain = undefined; this.approvalExplainManager = ''; this.approvalExplainSeq++; this.approvalExplainWriteSeq++; this.syncCatalogRows(); this.syncManagementRows(); this.management.scheduleReceiptChat(this.model); this.loadLook(); this.syncConnectorStartPoll(); }
+  @Monitor('model.connected') settingsConnectionChanged(): void { if (this.mounted && this.active) { this.settingsV2Store.sync(this.model); if (this.model.connected) this.loadSettingsPage(); this.loadLook(); } this.syncConnectorStartPoll(); }
+  @Monitor('model.profile', 'model.forgottenEpoch', 'model.connected') scheduleOwnerChanged(): void { this.appearanceRevision++; this.settingsV2Store.sync(this.model); this.approvalPlainExplain = undefined; this.approvalExplainManager = ''; this.approvalExplainSeq++; this.approvalExplainWriteSeq++; this.syncCatalogRows(); this.syncManagementRows(); this.management.scheduleReceiptChat(this.model); this.loadLook(); this.syncConnectorStartPoll(); }
+  @Monitor('model.assistantSettingsRevision') settingsV2RevisionChanged(): void { this.settingsV2Store.sync(this.model); }
   @Monitor('page') settingsPageChanged(): void { this.appearanceRevision++; if (this.mounted && this.active && ['session_model', 'session_effort', 'session_permissions', 'session_speed'].includes(this.page)) this.loadSettingsPage(); else if (this.mounted && this.active && ['models', 'privacy'].includes(this.page)) void this.loadApprovalPlainExplain(this.model); this.syncConnectorStartPoll(); }
   @Monitor('management.catalogRows') catalogRowsChanged(): void { this.syncCatalogRows(); }
 
@@ -4716,8 +4723,17 @@ export struct SettingsPage {
       else if (this.page === 'urgent_calls') UrgentCallSettingsPage({ model: this.model, active: this.active })
       else if (this.page === 'privacy') this.privacyPage()
       else if (this.page === 'diagnostics') this.diagnosticsPage()
+      else if (this.page === 'settings_v2' || isSettingsV2CategoryPage(this.page) ||
+        (this.page === '' && this.settingsV2Store.isEnabled(this.model))) {
+        SettingsV2View({
+          model: this.model,
+          category: parseSettingsV2CategoryPage(this.page),
+          onOpen: (targetPage: string) => this.onOpen(targetPage),
+          onStartFirstChat: () => this.onStartFirstChat()
+        })
+      }
       else this.delegatedPage()
-      if (this.management.error && !['models', 'translation', 'session_permissions', 'session_effort', 'session_model', 'session_speed', 'machines', 'schedules', 'triage', 'labs', 'assistant_watches', 'integrations', 'urgent_calls', 'extensions', 'connectors', 'channels', 'ledger', 'extension_detail', 'connector_detail', 'channel_detail', 'extension_catalog'].includes(this.page))
+      if (this.management.error && !['models', 'translation', 'session_permissions', 'session_effort', 'session_model', 'session_speed', 'machines', 'schedules', 'triage', 'labs', 'assistant_watches', 'integrations', 'urgent_calls', 'extensions', 'connectors', 'channels', 'ledger', 'extension_detail', 'connector_detail', 'channel_detail', 'extension_catalog', 'settings_v2'].includes(this.page) && !isSettingsV2CategoryPage(this.page))
         Text(trError(this.management.error))
           .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('secondary'))

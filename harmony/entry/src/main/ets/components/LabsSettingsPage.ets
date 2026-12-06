@@ -38,6 +38,7 @@ import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
+import { settingsV2StateStore } from '../models/SettingsV2State';
 import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
@@ -183,6 +184,7 @@ export struct LabsSettingsPage {
 
   private applyExtendedAssistantMetadata(assistant: Record<string, Object> | undefined): void {
     if (!assistant || Object.keys(assistant).length === 0) return;
+    settingsV2StateStore.ingestAssistantRecord(this.model, assistant);
     this.settingsV2Supported = isSettingsV2Supported(assistant);
     this.settingsV2 = resolveSettingsV2Enabled(assistant, false);
     this.settingsV2Error = '';
@@ -297,6 +299,7 @@ export struct LabsSettingsPage {
         return;
       }
       this.settingsV2 = nextValue;
+      settingsV2StateStore.ingestAssistantRecord(owner, result);
       toastCenter.success(tr('labs_settings_v2_saved'));
       owner.refreshAssistantSettings().catch(() => undefined);
     } catch (error) {

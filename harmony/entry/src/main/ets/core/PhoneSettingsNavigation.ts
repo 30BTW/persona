@@ -1,3 +1,5 @@
+import { isSettingsV2CategoryPage } from './SettingsV2Registry.ts';
+
 export const phoneAppearancePages: string[] = [
   'phone_look_color', 'phone_look_style', 'phone_look_navigation', 'phone_look_layout', 'phone_look_scheme'
 ];
@@ -41,6 +43,7 @@ export function phoneAppearancePage(page: string): boolean {
 
 export function phoneSettingsLink(page: string): string {
   if (page === 'phone_agent_layout') return 'phone_look_layout';
+  if (isSettingsV2CategoryPage(page)) return page;
   if (phoneAppearancePage(page) || ['labs','assistant_watches','integrations','phone_agent_options','phone_language_options','phone_meeting_options','phone_knowledge_selection',
     'machines','phone_settings_advanced','phone_inbox_sources','phone_default_permissions','phone_hubs','about','storage','phone_pairing','phone_live_screen','phone_native_alarms','phone_health_reports','phone_xiaoyi'].includes(page)) return page;
   return '';
