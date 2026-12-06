@@ -6,7 +6,7 @@ import ja from "../../../i18n/locales/ja/todo-journey.json";
 import zh from "../../../i18n/locales/zh-Hans/todo-journey.json";
 import { journeyEventFixture as event, journeyFixture } from "./journey-fixtures";
 import {
-  isMinimalJourney, journeyActionText, journeyAgeText, journeyEventText, journeyEventView, journeyReasonText, journeyStageSteps, journeyTarget,
+  isMinimalJourney, journeyActionText, journeyAgeText, journeyEventText, journeyEventView, journeyReasonText, journeyStageSteps, journeyTarget, journeyWaitDetail,
 } from "./journey-model";
 
 beforeAll(async () => { await initI18n("en"); });
@@ -29,6 +29,12 @@ describe("todo journey presentation model", () => {
     expect(session.session).toEqual({ machineID: "m", sessionID: "s" });
     expect(journeyReasonText("accepted_user_check")).toContain("verification");
     expect(journeyActionText("verify_work")).toBe("Verify work");
+    expect(journeyActionText("review_wait")).toBe("Review wait");
+    expect(journeyReasonText("supervision_parked")).toContain("Parked");
+    expect(journeyReasonText("task_waiting")).toContain("Waiting");
+    expect(journeyWaitDetail({ reason: "Provider result", wake_at: "2026-12-06T14:00:00Z" })).toContain("Provider result");
+    expect(journeyWaitDetail({ reason: "Provider result", wake_at: "2026-12-06T14:00:00Z" })).toContain("Wake");
+    expect(journeyTarget("wait")).toBe("todo-detail-focus-chip-wait");
     expect(journeyTarget("agents")).toBe("todo-current-agents");
     expect(journeyAgeText(0)).toBe("now");
     expect(journeyAgeText(120)).toBe("2 min");
@@ -42,6 +48,7 @@ describe("todo journey presentation model", () => {
     expect(isMinimalJourney(journeyFixture(), true)).toBe(true);
     expect(isMinimalJourney(journeyFixture(), false)).toBe(false);
     expect(isMinimalJourney(journeyFixture({ progress: { ...journeyFixture().progress, runs: { total: 1, active: 1, succeeded: 0, failed: 0 } } }), true)).toBe(false);
+    expect(isMinimalJourney(journeyFixture({ next_action: { action: "review_wait", reason: "supervision_parked", target: "wait", age_seconds: 1 } }), true)).toBe(false);
     expect(isMinimalJourney(journeyFixture(), true, true)).toBe(false);
   });
 

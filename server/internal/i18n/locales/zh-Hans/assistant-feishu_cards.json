@@ -250,6 +250,7 @@
   "overview_status_unset": "未设置",
   "overview_kind_todo": "待办",
   "overview_kind_ask": "提问",
+  "overview_kind_acceptance": "验收",
   "overview_kind_decision": "决策",
   "overview_kind_task": "定期任务",
   "overview_series_open": "待办事项",

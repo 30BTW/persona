@@ -250,6 +250,7 @@
   "overview_status_unset": "未設定",
   "overview_kind_todo": "To-do",
   "overview_kind_ask": "質問",
+  "overview_kind_acceptance": "検証",
   "overview_kind_decision": "決定",
   "overview_kind_task": "定期タスク",
   "overview_series_open": "オープン項目",

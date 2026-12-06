@@ -250,6 +250,7 @@
   "overview_status_unset": "Unset",
   "overview_kind_todo": "To-do",
   "overview_kind_ask": "Question",
+  "overview_kind_acceptance": "Verification",
   "overview_kind_decision": "Decision",
   "overview_kind_task": "Routine",
   "overview_series_open": "Open items",

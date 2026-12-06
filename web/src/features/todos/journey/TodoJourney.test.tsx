@@ -68,6 +68,30 @@ describe("todo journey components", () => {
     expect(onFocus).toHaveBeenCalledWith("plan");
   });
 
+  it("renders a recorded wait with its reason and wake, and focuses the existing wait chip", async () => {
+    const onFocus = vi.fn(() => true);
+    const journey = journeyFixture({
+      next_action: {
+        action: "review_wait", reason: "supervision_parked", target: "wait", age_seconds: 93_600,
+        wait: { reason: "Waiting for an upstream result", wake_at: "2026-12-06T14:00:00Z" },
+      },
+    });
+    const view = await render(<TodoJourneySummary journey={journey} onFocus={onFocus} />);
+    expect(view.querySelector("[data-action='review_wait']")).toBeTruthy();
+    expect(view.textContent).toContain("Review wait");
+    expect(view.querySelector("[data-testid='todo-journey-wait-detail']")?.textContent).toContain("Waiting for an upstream result");
+    expect(view.querySelector("[data-testid='todo-journey-wait-detail']")?.textContent).toContain("Wake");
+    await click(view.querySelector("[data-testid='todo-journey-action']"));
+    expect(onFocus).toHaveBeenCalledWith("wait");
+
+    const chip = document.createElement("button");
+    chip.dataset.testid = "todo-detail-focus-chip-wait";
+    chip.scrollIntoView = vi.fn();
+    document.body.append(chip);
+    expect(focusJourneyTarget("wait")).toBe(true);
+    expect(chip.scrollIntoView).toHaveBeenCalled();
+  });
+
   it("scroll-focuses an existing decision control with the decisions fallback", () => {
     const button = document.createElement("button");
     button.dataset.testid = "todo-decisions";

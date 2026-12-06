@@ -21,6 +21,7 @@ export interface DigestDeepLink {
 export interface DigestPriorityItem {
   id: string;
   kind?: string;
+  wait_kind?: "decision" | "acceptance" | (string & {});
   title?: string;
   cluster_key?: string;
   cluster_label?: string;
@@ -55,6 +56,7 @@ export interface DigestTotals {
   items?: number;
   open?: number;
   waiting_on_owner?: number;
+  acceptance_pending?: number;
   top_n?: number;
   clusters?: number;
 }

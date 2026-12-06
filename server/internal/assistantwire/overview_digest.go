@@ -28,10 +28,20 @@ type OverviewDigestID string
 type OverviewDigestKind string
 
 const (
-	OverviewDigestKindTodo     OverviewDigestKind = "todo"
-	OverviewDigestKindAsk      OverviewDigestKind = "ask"
-	OverviewDigestKindDecision OverviewDigestKind = "decision"
-	OverviewDigestKindTask     OverviewDigestKind = "task"
+	OverviewDigestKindTodo       OverviewDigestKind = "todo"
+	OverviewDigestKindAsk        OverviewDigestKind = "ask"
+	OverviewDigestKindAcceptance OverviewDigestKind = "acceptance"
+	OverviewDigestKindDecision   OverviewDigestKind = "decision"
+	OverviewDigestKindTask       OverviewDigestKind = "task"
+)
+
+// OverviewDigestWaitKind distinguishes an owner decision from owner verification of accepted work.
+type OverviewDigestWaitKind string
+
+const (
+	OverviewDigestWaitNone       OverviewDigestWaitKind = ""
+	OverviewDigestWaitDecision   OverviewDigestWaitKind = "decision"
+	OverviewDigestWaitAcceptance OverviewDigestWaitKind = "acceptance"
 )
 
 // OverviewLifecycleState is the persisted item-lifecycle observation state (PR #22879).
@@ -66,8 +76,10 @@ type OverviewDigestTotals struct {
 	Items int `json:"items,omitempty"`
 	// Open is the number of still-open items.
 	Open int `json:"open,omitempty"`
-	// WaitingOnOwner is the number of open ask/decision cards waiting on the owner.
+	// WaitingOnOwner is the number of open ask/decision cards waiting on an owner decision.
 	WaitingOnOwner int `json:"waiting_on_owner,omitempty"`
+	// AcceptancePending is the number of open accepted-work cards waiting on owner verification.
+	AcceptancePending int `json:"acceptance_pending,omitempty"`
 	// TopN is the number of ranked items returned.
 	TopN int `json:"top_n,omitempty"`
 	// Clusters is the number of non-empty clusters returned.
@@ -92,10 +104,12 @@ type OverviewPriorityItem struct {
 	Reasons []OverviewReason `json:"reasons,omitempty"`
 	// AgeSeconds is the item's age since creation where relevant.
 	AgeSeconds int64 `json:"age_seconds,omitempty"`
-	// WaitingSeconds is how long an owner decision has been waiting (AskedAt or the row's creation).
+	// WaitingSeconds is how long an owner decision or verification has been waiting (AskedAt or creation).
 	WaitingSeconds int64 `json:"waiting_seconds,omitempty"`
-	// ObservedAt is when the underlying owner decision was asked. It dates the values in Title; it is not a claim
-	// that those values were refreshed at GeneratedAt. Older managers omit it, and older clients ignore it.
+	// WaitKind says whether WaitingSeconds belongs to a decision or accepted-work verification.
+	WaitKind OverviewDigestWaitKind `json:"wait_kind,omitempty"`
+	// ObservedAt is when the underlying owner decision or verification was asked. It dates the values in Title;
+	// it does not claim they were refreshed at GeneratedAt. Older managers omit it, and older clients ignore it.
 	ObservedAt time.Time `json:"observed_at,omitzero"`
 	// BoardBucket is the server board projection section key (needs_you, in_progress, ...).
 	BoardBucket string `json:"board_bucket,omitempty"`
@@ -215,11 +229,13 @@ type OverviewDigestItem struct {
 	MergedInto OverviewDigestID
 	ReopenedAt time.Time
 
-	// WaitingSince is when the owner decision/ask started waiting (TodoDecisionAsk.AskedAt); the zero value
+	// WaitingSince is when the owner decision/verification started waiting (TodoDecisionAsk.AskedAt); the zero value
 	// falls back to CreatedAt for waiting cards.
 	WaitingSince time.Time
-	// AskWaiting marks an open ask/decision card currently waiting on the owner.
-	AskWaiting bool
+	// WaitingKind is the typed owner wait. AskWaiting is the legacy decision-only fallback for existing in-process
+	// callers; production hydration sets WaitingKind explicitly so acceptance never becomes a decision.
+	WaitingKind OverviewDigestWaitKind
+	AskWaiting  bool
 
 	// Priority is the persisted todo priority; PushLevel is a readily available push-grading level ("p0"/"p1")
 	// when the root has one, else empty.

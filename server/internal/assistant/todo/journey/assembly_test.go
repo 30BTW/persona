@@ -243,7 +243,10 @@ func TestTodoJourneyHTTPAssembly(t *testing.T) {
 	enabled := true
 	mustAssembly(t, database.PutSetting(ctx, "assistant", assistant.Settings{Main: "journey-main", MachineID: "journey-machine", TodosV2: &enabled}))
 	store := repositorystore.New(database)
-	service := assistant.New(assistant.Options{Hub: assemblyHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	hub := assemblyHub{sessions: map[string][]proto.Session{"journey-machine": {
+		{SessionID: "journey-session", State: proto.StateWorking, Status: proto.StatusWorking},
+	}}}
+	service := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	if !slices.Contains(service.Routes(), assistantwire.RouteTodoJourney) || !slices.Contains(assistantwire.Routes, assistantwire.RouteTodoJourney) {
 		t.Fatal("journey route is not registered through assistant.New and assistantwire.Routes")
 	}
@@ -293,7 +296,7 @@ func TestTodoJourneyHTTPAssembly(t *testing.T) {
 		!got.Lifecycle.LastReviewedAt.Equal(reviewed) || !got.Lifecycle.ReviewAt.Equal(nextReview) || !got.Lifecycle.ExpiresAt.Equal(expires) {
 		t.Fatalf("db lifecycle columns did not reach the contract: %+v", got.Lifecycle)
 	}
-	if got.Progress.Runs.Total != 1 || got.Progress.Runs.Active != 1 || got.NextAction.Action != assistantwire.TodoJourneyActionMonitorRunning {
+	if got.Progress.Runs.Total != 1 || got.Progress.Runs.Active != 1 || got.Progress.Runs.Unreleased != 1 || got.NextAction.Action != assistantwire.TodoJourneyActionMonitorRunning {
 		t.Fatalf("run projection/action = %+v / %+v", got.Progress.Runs, got.NextAction)
 	}
 	codes := map[assistantwire.TodoJourneyEventCode]bool{}

@@ -82,6 +82,23 @@ describe("journey client", () => {
     expect((await fetchTodoJourney("t"))?.freshness_signals).toBeUndefined();
   });
 
+  it("preserves typed wait details and unreleased-link counts from backend JSON", async () => {
+    mocks.api.mockResolvedValue({
+      ...journeyFixture(),
+      progress: { ...journeyFixture().progress, runs: { total: 1, active: 0, unreleased: 1, succeeded: 0, failed: 0 } },
+      next_action: {
+        action: "review_wait", reason: "supervision_parked", target: "wait", age_seconds: 93_600,
+        wait: { reason: "Waiting for an upstream result", wake_at: "2026-12-06T14:00:00Z", until: "2026-12-06T14:00:00Z" },
+      },
+    });
+    const got = await fetchTodoJourney("todo_synthetic_park");
+    expect(got?.progress.runs).toMatchObject({ total: 1, active: 0, unreleased: 1 });
+    expect(got?.next_action).toMatchObject({
+      action: "review_wait", target: "wait",
+      wait: { reason: "Waiting for an upstream result", wake_at: "2026-12-06T14:00:00Z" },
+    });
+  });
+
   it("maps missing or unsupported routes to null and propagates other failures", async () => {
     mocks.api.mockRejectedValueOnce(new mocks.ApiError(404, "todo_not_found"));
     expect(await fetchTodoJourney("missing")).toBeNull();

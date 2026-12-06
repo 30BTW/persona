@@ -21,6 +21,8 @@ func digestFixture() assistantwire.OverviewDigest {
 				DeepLink: &assistantwire.OverviewDeepLink{TodoID: "todo_second"}},
 			{ID: "todo_first", Kind: assistantwire.OverviewDigestKindAsk, Title: "First in server order", Score: 5,
 				AgeSeconds: 3600, DeepLink: &assistantwire.OverviewDeepLink{TodoID: "todo_first"}},
+			{ID: "todo_verification", Kind: assistantwire.OverviewDigestKindAcceptance, Title: "Synthetic verification", Score: 4,
+				DeepLink: &assistantwire.OverviewDeepLink{TodoID: "todo_verification"}},
 		},
 		Clusters: []assistantwire.OverviewCluster{
 			{Key: "cat_a", Label: "Alpha", Open: 3, Lifecycle: map[string]int{"active": 2, "needs_recheck": 1}},
@@ -53,7 +55,7 @@ func TestAppendDigestStructureOrderAndFallback(t *testing.T) {
 	if !strings.Contains(raw, "https://hub.example/todos/todo_second") {
 		t.Fatalf("missing deep link: %s", raw)
 	}
-	if !strings.Contains(raw, `"color":"orange"`) || !strings.Contains(raw, "Recheck") {
+	if !strings.Contains(raw, `"color":"orange"`) || !strings.Contains(raw, "Recheck") || !strings.Contains(raw, "Verification") {
 		t.Fatalf("missing lifecycle status: %s", raw)
 	}
 	if !strings.Contains(plain, "Second in server order") || !strings.Contains(plain, "Active") || strings.Contains(plain, "&#") {

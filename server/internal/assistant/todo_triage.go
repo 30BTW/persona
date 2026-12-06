@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -450,10 +451,7 @@ func triageExecuting(t Todo, look triageLookup) bool {
 		if a.ReleasedAt != nil || a.StartError != "" {
 			continue
 		}
-		if s, ok := look(a.MachineID, a.SessionID); ok &&
-			(triageStateOf(s) == proto.StateWorking || s.Starting || s.BackgroundWorking || backgroundRunning(s) ||
-				s.Children().Working > 0 ||
-				s.Work != nil && s.Work.Phase == proto.WorkWorking) {
+		if s, ok := look(a.MachineID, a.SessionID); ok && todoruntime.SessionActive(s) {
 			return true
 		}
 	}

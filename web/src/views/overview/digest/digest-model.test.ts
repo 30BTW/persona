@@ -26,6 +26,7 @@ describe("reasonKey", () => {
   it("maps every stable Go code to its catalog key", () => {
     for (const code of [
       "owner_decision_waiting_age",
+      "acceptance_waiting_age",
       "irreversible",
       "overdue",
       "lifecycle_expired",
@@ -47,8 +48,9 @@ describe("reasonKey", () => {
 });
 
 describe("kindKey", () => {
-  it("maps the four kinds and defaults unknown to todo", () => {
+  it("maps the five kinds and defaults unknown to todo", () => {
     expect(kindKey("ask")).toBe("overview-digest.kind_ask");
+    expect(kindKey("acceptance")).toBe("overview-digest.kind_acceptance");
     expect(kindKey("decision")).toBe("overview-digest.kind_decision");
     expect(kindKey("task")).toBe("overview-digest.kind_task");
     expect(kindKey("todo")).toBe("overview-digest.kind_todo");
@@ -70,10 +72,14 @@ describe("durationPart", () => {
 });
 
 describe("digestRoute", () => {
-  it("links todo/ask/decision items to the to-do detail", () => {
+  it("links todo/ask/acceptance/decision items to the to-do detail", () => {
     expect(digestRoute({ id: "todo_ask_1", kind: "ask", deep_link: { todo_id: "todo_ask_1" } })).toEqual({
       name: "todos",
       id: "todo_ask_1",
+    });
+    expect(digestRoute({ id: "todo_verify_1", kind: "acceptance", deep_link: { todo_id: "todo_verify_1" } })).toEqual({
+      name: "todos",
+      id: "todo_verify_1",
     });
   });
 

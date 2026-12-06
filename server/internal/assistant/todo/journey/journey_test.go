@@ -72,7 +72,8 @@ func TestBuildSynthesizesTypedOrderedEvents(t *testing.T) {
 	if got.NextAction.Action != assistantwire.TodoJourneyActionVerifyWork || got.NextAction.Target != assistantwire.TodoJourneyTargetVerification {
 		t.Fatalf("next_action = %+v", got.NextAction)
 	}
-	if len(got.HistoryLimits) != 5 || !slices.Contains(got.HistoryLimits, assistantwire.TodoJourneyHistoryFieldEdits) {
+	if len(got.HistoryLimits) != 6 || !slices.Contains(got.HistoryLimits, assistantwire.TodoJourneyHistoryFieldEdits) ||
+		!slices.Contains(got.HistoryLimits, assistantwire.TodoJourneyHistoryRunOutcomes) || !slices.Contains(got.HistoryLimits, assistantwire.TodoJourneyHistoryRunActivity) {
 		t.Fatalf("history limits = %+v", got.HistoryLimits)
 	}
 	raw, err := json.Marshal(got)
@@ -110,7 +111,7 @@ func TestNextActionPrecedence(t *testing.T) {
 	now := t0.Add(2 * time.Hour)
 	accepted := &Supervision{State: "user_check", UpdatedAt: t1, Reviews: []Review{{At: t1, Verdict: "accepted", UserCheck: true}}}
 	needsUser := &Supervision{State: "needs_user", UpdatedAt: t1, Reviews: []Review{{At: t1, Verdict: "needs_user"}}}
-	activeAgent := []Agent{{MachineID: "m", SessionID: "s", LinkedAt: t1}}
+	activeAgent := []Agent{{MachineID: "m", SessionID: "s", LinkedAt: t1, ObservedActive: true}}
 	activeBlocker := []Blocker{{ID: "b", State: "active", CreatedAt: t1}}
 	tests := []struct {
 		name, reason string
@@ -249,13 +250,74 @@ func TestGraphEdgesPointFromCauseToConsequence(t *testing.T) {
 func TestRunCountsConservative(t *testing.T) {
 	released, dismissed := t1, t1
 	got := runCounts([]Agent{
-		{MachineID: "active"},
+		{MachineID: "active", ObservedActive: true},
 		{MachineID: "failed", StartError: "no launcher"},
 		{MachineID: "released", ReleasedAt: released},
 		{MachineID: "dismissed", DismissedAt: dismissed},
 	})
-	want := assistantwire.TodoJourneyRunCounts{Total: 4, Active: 1, Succeeded: 1, Failed: 1}
+	want := assistantwire.TodoJourneyRunCounts{Total: 4, Active: 1, Unreleased: 1, Succeeded: 1, Failed: 1}
 	if got != want {
 		t.Fatalf("run counts = %+v, want %+v", got, want)
+	}
+}
+
+func TestParkedOldLinkReviewsRecordedWait(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	linked, parkedAt, wake := now.Add(-20*24*time.Hour), now.Add(-26*time.Hour), now.Add(2*time.Hour)
+	got := Build(Input{Now: now, Todo: Todo{
+		ID: "todo_synthetic_park", Title: "Synthetic parked work", CreatedAt: linked, UpdatedAt: parkedAt,
+		Agents: []Agent{{MachineID: "machine-a", SessionID: "session-old", LinkedAt: linked}},
+		Supervision: &Supervision{State: "parked", UpdatedAt: parkedAt,
+			Parked:  &Parked{Reason: "Waiting for an upstream result", WaitingOn: "external_event", Until: wake},
+			Reviews: []Review{{At: parkedAt, Verdict: "parked", Reason: "Waiting for an upstream result", Until: wake}}},
+	}})
+	if got.Progress.Runs != (assistantwire.TodoJourneyRunCounts{Total: 1, Unreleased: 1}) {
+		t.Fatalf("old link became active work: %+v", got.Progress.Runs)
+	}
+	action := got.NextAction
+	if action.Action != assistantwire.TodoJourneyActionReviewWait || action.Reason != assistantwire.TodoJourneyReasonParked ||
+		action.Target != assistantwire.TodoJourneyTargetWait || action.AgeSeconds != int64(26*time.Hour/time.Second) {
+		t.Fatalf("parked next action = %+v", action)
+	}
+	if action.Wait == nil || action.Wait.Reason != "Waiting for an upstream result" || !action.Wait.WakeAt.Equal(wake) || !action.Wait.Until.Equal(wake) {
+		t.Fatalf("recorded wait details = %+v", action.Wait)
+	}
+	if !slices.Contains(got.HistoryLimits, assistantwire.TodoJourneyHistoryRunOutcomes) ||
+		!slices.Contains(got.HistoryLimits, assistantwire.TodoJourneyHistoryRunActivity) {
+		t.Fatalf("run provenance missing: %+v", got.HistoryLimits)
+	}
+}
+
+func TestWaitingActionAndObservedRunPrecedence(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	linked, wake := now.Add(-20*24*time.Hour), now.Add(time.Hour)
+	in := Input{Now: now, Todo: Todo{
+		ID: "todo_synthetic_wait", CreatedAt: linked, UpdatedAt: linked.Add(time.Hour), Phase: assistantwire.TaskPhaseWaiting,
+		WaitState: &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Reason: "Waiting for a provider response",
+			Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetURL, Ref: "https://example.test/result", Summary: "Provider result"}, Until: wake},
+		Agents: []Agent{{MachineID: "machine-a", SessionID: "session-old", LinkedAt: linked}},
+	}}
+	got := Build(in)
+	if got.Progress.Runs.Active != 0 || got.Progress.Runs.Unreleased != 1 || got.NextAction.Action != assistantwire.TodoJourneyActionReviewWait ||
+		got.NextAction.Reason != assistantwire.TodoJourneyReasonWaiting || got.NextAction.Wait == nil || got.NextAction.Wait.Target != "Provider result" ||
+		!got.NextAction.Wait.WakeAt.Equal(wake) {
+		t.Fatalf("waiting projection = runs %+v action %+v", got.Progress.Runs, got.NextAction)
+	}
+
+	withoutStateInput := in
+	withoutStateInput.Todo.WaitState = nil
+	withoutStateInput.Todo.WaitingKind = assistantwire.TodoJourneyWaitingExternal
+	withoutStateInput.Todo.WaitingOn = "  Provider result  "
+	withoutState := Build(withoutStateInput)
+	if withoutState.NextAction.Action != assistantwire.TodoJourneyActionReviewWait || withoutState.NextAction.Wait == nil ||
+		withoutState.NextAction.Wait.Target != "Provider result" {
+		t.Fatalf("waiting_on fallback was lost: %+v", withoutState.NextAction)
+	}
+
+	in.Todo.Agents[0].ObservedActive = true
+	running := Build(in)
+	if running.Progress.Runs.Active != 1 || running.NextAction.Action != assistantwire.TodoJourneyActionMonitorRunning ||
+		running.NextAction.Reason != assistantwire.TodoJourneyReasonRunning || running.NextAction.Target != assistantwire.TodoJourneyTargetAgents {
+		t.Fatalf("actual active run lost = runs %+v action %+v", running.Progress.Runs, running.NextAction)
 	}
 }

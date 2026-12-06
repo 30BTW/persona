@@ -69,6 +69,35 @@ func KindForID(id string, hasAsk bool) assistantwire.OverviewDigestKind {
 	}
 }
 
+// WaitKindForAsk applies the same decision boundary as attention metrics: expired ask_user/outside cards and
+// explicit decide/why_owner asks are decisions; every other hydrated acceptance card waits for verification.
+func WaitKindForAsk(id string, ask assistantwire.TodoDecisionAsk) assistantwire.OverviewDigestWaitKind {
+	if strings.HasPrefix(id, "todo_ask_") || strings.HasPrefix(id, "todo_od_") ||
+		strings.TrimSpace(ask.WhyOwner) != "" || strings.EqualFold(strings.TrimSpace(ask.Outcome), "decide") {
+		return assistantwire.OverviewDigestWaitDecision
+	}
+	return assistantwire.OverviewDigestWaitAcceptance
+}
+
+// ApplyAskHydration maps the typed backend ask into digest signals without conflating acceptance with a decision.
+func ApplyAskHydration(item *assistantwire.OverviewDigestItem, id string, ask assistantwire.TodoDecisionAsk) {
+	wait := WaitKindForAsk(id, ask)
+	item.WaitingKind = wait
+	item.AskWaiting = wait == assistantwire.OverviewDigestWaitDecision
+	if wait == assistantwire.OverviewDigestWaitAcceptance {
+		item.Kind = assistantwire.OverviewDigestKindAcceptance
+	} else {
+		item.Kind = KindForID(id, true)
+	}
+	if !ask.AskedAt.IsZero() {
+		item.WaitingSince = ask.AskedAt
+	}
+	if why := strings.TrimSpace(ask.WhyOwner); why != "" {
+		item.PushLevel = PushLevelForWhyOwner(why)
+		item.Irreversible, item.Outward = HintsFromWhyOwner(why)
+	}
+}
+
 // PushLevelForWhyOwner maps a decision's why_owner class to the deterministic push level the root escalation rule
 // assigns (the low-distraction P0 set: irreversible, outward, only-owner-knows; any other non-empty why is P1;
 // empty stays no level). Returned lowercase to match the digest PushLevel contract.

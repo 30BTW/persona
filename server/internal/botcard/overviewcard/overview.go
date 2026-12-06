@@ -258,13 +258,15 @@ func statusLabel(lang i18n.Lang, item assistantwire.OverviewPriorityItem) (strin
 	switch item.Kind {
 	case assistantwire.OverviewDigestKindAsk:
 		key = "ask"
+	case assistantwire.OverviewDigestKindAcceptance:
+		key = "acceptance"
 	case assistantwire.OverviewDigestKindDecision:
 		key = "decision"
 	case assistantwire.OverviewDigestKindTask:
 		key = "task"
 	}
 	color := botcard.Blue
-	if item.Kind == assistantwire.OverviewDigestKindAsk || item.Kind == assistantwire.OverviewDigestKindDecision {
+	if item.Kind == assistantwire.OverviewDigestKindAsk || item.Kind == assistantwire.OverviewDigestKindAcceptance || item.Kind == assistantwire.OverviewDigestKindDecision {
 		color = botcard.Orange
 	}
 	return i18n.T(lang, "assistant-feishu_cards.overview_kind_"+key), color

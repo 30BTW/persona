@@ -15,6 +15,7 @@ import (
 // Stable reason codes. Clients map these to localized labels; unknown codes are ignored by older clients.
 const (
 	CodeOwnerDecisionWaitingAge = "owner_decision_waiting_age"
+	CodeAcceptanceWaitingAge    = "acceptance_waiting_age"
 	CodeIrreversible            = "irreversible"
 	CodeOverdue                 = "overdue"
 	CodeLifecycleExpired        = "lifecycle_expired"
@@ -29,10 +30,11 @@ const (
 
 // Item kinds used in PriorityItem.Kind.
 const (
-	KindTodo     = "todo"
-	KindAsk      = "ask"
-	KindDecision = "decision"
-	KindTask     = "task"
+	KindTodo       = "todo"
+	KindAsk        = "ask"
+	KindAcceptance = "acceptance"
+	KindDecision   = "decision"
+	KindTask       = "task"
 )
 
 // Grouping axes.
@@ -137,15 +139,18 @@ func Build(in assistantwire.OverviewDigestInput) assistantwire.OverviewDigest {
 
 	// Blocked-child counts from part_of edges among open rows (the same edge the board folding uses).
 	childCounts := make(map[string]int, len(in.Items))
-	openCount, waitingOwner := 0, 0
+	openCount, waitingOwner, acceptancePending := 0, 0, 0
 	for i := range in.Items {
 		it := &in.Items[i]
 		if !it.Open {
 			continue
 		}
 		openCount++
-		if it.AskWaiting {
+		switch digestWaitKind(*it) {
+		case assistantwire.OverviewDigestWaitDecision:
 			waitingOwner++
+		case assistantwire.OverviewDigestWaitAcceptance:
+			acceptancePending++
 		}
 		if parent := strings.TrimSpace(it.PartOf); parent != "" {
 			childCounts[parent]++
@@ -198,13 +203,29 @@ func Build(in assistantwire.OverviewDigestInput) assistantwire.OverviewDigest {
 	d.Clusters = buildClusters(in.Items, axis, now, in.CategoryNames, in.DirectionNames, clusterScore, allCandidates)
 
 	d.Totals = &assistantwire.OverviewDigestTotals{
-		Items:          len(in.Items),
-		Open:           openCount,
-		WaitingOnOwner: waitingOwner,
-		TopN:           len(d.TopN),
-		Clusters:       len(d.Clusters),
+		Items:             len(in.Items),
+		Open:              openCount,
+		WaitingOnOwner:    waitingOwner,
+		AcceptancePending: acceptancePending,
+		TopN:              len(d.TopN),
+		Clusters:          len(d.Clusters),
 	}
 	return d
+}
+
+// digestWaitKind keeps legacy in-process callers decision-compatible while requiring new hydration to be explicit.
+func digestWaitKind(it assistantwire.OverviewDigestItem) assistantwire.OverviewDigestWaitKind {
+	switch it.WaitingKind {
+	case assistantwire.OverviewDigestWaitDecision, assistantwire.OverviewDigestWaitAcceptance:
+		return it.WaitingKind
+	case assistantwire.OverviewDigestWaitNone:
+		if it.AskWaiting {
+			return assistantwire.OverviewDigestWaitDecision
+		}
+		return assistantwire.OverviewDigestWaitNone
+	default:
+		return assistantwire.OverviewDigestWaitNone
+	}
 }
 
 // supersededObservationSources honors only an existing, unambiguous two-node merge edge between open owner
@@ -274,7 +295,8 @@ func scoreItem(it assistantwire.OverviewDigestItem, now time.Time, blockedChildr
 	}
 	waitingSec := int64(0)
 	observedAt := time.Time{}
-	if it.AskWaiting {
+	waitKind := digestWaitKind(it)
+	if waitKind != assistantwire.OverviewDigestWaitNone {
 		observedAt = it.WaitingSince
 		if observedAt.IsZero() {
 			observedAt = it.CreatedAt
@@ -323,11 +345,15 @@ func scoreItem(it assistantwire.OverviewDigestItem, now time.Time, blockedChildr
 		score += weightLifecycleExpired
 	}
 
-	// 3. An open owner decision/ask card waiting on the owner, with its age.
-	if it.AskWaiting {
+	// 3. An open owner decision or accepted-work verification card, with identical deterministic waiting-age scoring.
+	if waitKind != assistantwire.OverviewDigestWaitNone {
 		ageDays := waitingSec / 86400
 		ageHours := waitingSec / 3600
-		reasons = append(reasons, reason(CodeOwnerDecisionWaitingAge, &assistantwire.OverviewReasonParams{
+		code := CodeOwnerDecisionWaitingAge
+		if waitKind == assistantwire.OverviewDigestWaitAcceptance {
+			code = CodeAcceptanceWaitingAge
+		}
+		reasons = append(reasons, reason(code, &assistantwire.OverviewReasonParams{
 			AgeSeconds: waitingSec,
 			AgeHours:   ageHours,
 			AgeDays:    ageDays,
@@ -385,6 +411,7 @@ func scoreItem(it assistantwire.OverviewDigestItem, now time.Time, blockedChildr
 		Reasons:         reasons,
 		AgeSeconds:      ageSec,
 		WaitingSeconds:  waitingSec,
+		WaitKind:        waitKind,
 		ObservedAt:      observedAt,
 		BoardBucket:     it.BoardBucket,
 		LifecycleState:  it.LifecycleState,

@@ -51,14 +51,14 @@ export interface TodoJourneyEvent {
   deep_link?: string;
 }
 
-export type TodoJourneyAction = "recipient_invalid" | "expired" | "verify_work" | "answer_decision" | "unblock" | "recheck_stale" | "monitor_running" | "start_or_plan" | "closed" | (string & {});
-export type TodoJourneyTarget = "verification" | "decision" | "blockers" | "agents" | "plan" | undefined;
+export type TodoJourneyAction = "recipient_invalid" | "expired" | "verify_work" | "answer_decision" | "unblock" | "recheck_stale" | "review_wait" | "monitor_running" | "start_or_plan" | "closed" | (string & {});
+export type TodoJourneyTarget = "verification" | "decision" | "blockers" | "wait" | "agents" | "plan" | undefined;
 
 export interface TodoJourneyProgress {
   stage?: string;
   stage_kind?: string;
   stage_done: boolean;
-  runs: { total: number; active: number; succeeded: number; failed: number };
+  runs: { total: number; active: number; unreleased?: number; succeeded: number; failed: number };
   reviews: number;
   decisions: number;
 }
@@ -103,6 +103,7 @@ export interface TodoJourney {
     since?: string;
     age_seconds: number;
     ref?: string;
+    wait?: { reason?: string; target?: string; wake_at?: string; until?: string };
   };
   graph: {
     nodes: { id: string; kind: "todo" | "conversation" | "pr" | "session" | (string & {}); label: string; status?: string; deep_link?: string }[];
@@ -177,6 +178,12 @@ export async function fetchTodoJourney(id: string, signal?: AbortSignal, manager
         ...(typeof raw.next_action.target === "string" ? { target: raw.next_action.target as TodoJourneyTarget } : {}),
         ...(typeof raw.next_action.since === "string" ? { since: raw.next_action.since } : {}),
         ...(typeof raw.next_action.ref === "string" ? { ref: raw.next_action.ref } : {}),
+        ...(isRecord(raw.next_action.wait) ? { wait: {
+          ...(typeof raw.next_action.wait.reason === "string" ? { reason: raw.next_action.wait.reason } : {}),
+          ...(typeof raw.next_action.wait.target === "string" ? { target: raw.next_action.wait.target } : {}),
+          ...(typeof raw.next_action.wait.wake_at === "string" ? { wake_at: raw.next_action.wait.wake_at } : {}),
+          ...(typeof raw.next_action.wait.until === "string" ? { until: raw.next_action.wait.until } : {}),
+        } } : {}),
       },
       graph: {
         nodes: raw.graph.nodes as TodoJourney["graph"]["nodes"],

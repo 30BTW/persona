@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -712,19 +713,4 @@ func backgroundIsWork(sess proto.Session) bool {
 	})
 }
 
-func backgroundRunning(sess proto.Session) bool {
-	if len(sess.Background) > 0 {
-		return true
-	}
-	for _, a := range sess.Subagents {
-		if a.Running {
-			return true
-		}
-	}
-	for _, w := range sess.Workflows { // a running one is in Background too; not from every source
-		if w.Running {
-			return true
-		}
-	}
-	return false
-}
+func backgroundRunning(sess proto.Session) bool { return todoruntime.BackgroundRunning(sess) }

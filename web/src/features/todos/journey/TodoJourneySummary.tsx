@@ -1,5 +1,5 @@
 import type { TodoJourney, TodoJourneyTarget } from "./journey-client";
-import { journeyActionText, journeyActionTone, journeyAgeText, journeyReasonText, journeyStageSteps, journeyTarget } from "./journey-model";
+import { journeyActionText, journeyActionTone, journeyAgeText, journeyReasonText, journeyStageSteps, journeyTarget, journeyWaitDetail } from "./journey-model";
 import { t } from "../../../i18n";
 import { Button, cx } from "../../../ui/atoms";
 import { scrollBehavior } from "../../../ui/stream/motion";
@@ -22,7 +22,7 @@ const TONE_BADGE = {
 
 export function focusJourneyTarget(target: TodoJourneyTarget): boolean {
   const primary = journeyTarget(target);
-  const ids = target === "decision" ? [primary, "todo-decisions"] : [primary];
+  const ids = target === "decision" ? [primary, "todo-decisions"] : target === "wait" ? [primary, "todo-detail-focus-banner"] : [primary];
   for (const id of ids) {
     if (!id) continue;
     const element = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -43,6 +43,8 @@ export function TodoJourneySummary({ journey, onFocus = focusJourneyTarget }: { 
   const tone = journeyActionTone(action.action);
   const steps = journeyStageSteps(journey.progress);
   const label = journeyActionText(action.action);
+  const reason = journeyReasonText(action.reason);
+  const waitDetail = journeyWaitDetail(action.wait);
   return (
     <section
       data-testid="todo-journey-summary"
@@ -62,8 +64,9 @@ export function TodoJourneySummary({ journey, onFocus = focusJourneyTarget }: { 
           />
         ))}
       </ol>
-      <p className={cx("min-w-0 flex-1 truncate text-label", TONE_TEXT[tone])} title={journeyReasonText(action.reason)}>
-        {journeyReasonText(action.reason)}
+      <p className={cx("min-w-0 flex-1 truncate text-label", TONE_TEXT[tone])} title={[reason, waitDetail].filter(Boolean).join(" · ")}>
+        {reason}
+        {waitDetail && <span data-testid="todo-journey-wait-detail"> · {waitDetail}</span>}
       </p>
       <span data-testid="todo-journey-age" className={cx("shrink-0 rounded-chip px-1.5 py-0.5 text-submeta tabular-nums", TONE_BADGE[tone])}>
         {journeyAgeText(action.age_seconds)}

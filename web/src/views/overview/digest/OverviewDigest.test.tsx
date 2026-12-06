@@ -142,6 +142,30 @@ describe("OverviewDigest", () => {
     await act(async () => { direction!.click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(host.querySelector('[data-testid="digest-charts"]')).toBeNull();
   });
+
+  it("renders acceptance as verification, not an owner decision, and keeps its to-do deep link", async () => {
+    fetchMock.mockResolvedValue({
+      top_n: [{
+        id: "todo_synthetic_verification",
+        kind: "acceptance",
+        wait_kind: "acceptance",
+        title: "Synthetic accepted work",
+        score: 126,
+        waiting_seconds: 93_600,
+        reasons: [{ code: "acceptance_waiting_age", params: { age_hours: 26 } }],
+        deep_link: { todo_id: "todo_synthetic_verification" },
+      }],
+      totals: { waiting_on_owner: 0, acceptance_pending: 1, top_n: 1 },
+    } satisfies DigestData);
+    act(() => root.render(<OverviewDigest />));
+    await flush();
+
+    expect(host.textContent).toContain("等你验收");
+    expect(host.textContent).toContain("待验收");
+    expect(host.textContent).not.toContain("等你决策");
+    expect(host.querySelector('a[data-digest-item="todo_synthetic_verification"]')?.getAttribute("href")).toBe("/todos?id=todo_synthetic_verification");
+  });
+
   it("shows the quiet empty state when nothing is ranked or clustered", async () => {
     fetchMock.mockResolvedValue({ top_n: [], clusters: [] } satisfies DigestData);
     act(() => root.render(<OverviewDigest />));

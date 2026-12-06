@@ -178,10 +178,11 @@ type TodoJourneyLifecycle struct {
 }
 
 type TodoJourneyRunCounts struct {
-	Total     int `json:"total"`
-	Active    int `json:"active"`
-	Succeeded int `json:"succeeded"`
-	Failed    int `json:"failed"`
+	Total      int `json:"total"`
+	Active     int `json:"active"`
+	Unreleased int `json:"unreleased,omitempty"`
+	Succeeded  int `json:"succeeded"`
+	Failed     int `json:"failed"`
 }
 
 type TodoJourneyProgress struct {
@@ -202,6 +203,7 @@ const (
 	TodoJourneyActionAnswerDecision   TodoJourneyAction = "answer_decision"
 	TodoJourneyActionUnblock          TodoJourneyAction = "unblock"
 	TodoJourneyActionRecheckStale     TodoJourneyAction = "recheck_stale"
+	TodoJourneyActionReviewWait       TodoJourneyAction = "review_wait"
 	TodoJourneyActionMonitorRunning   TodoJourneyAction = "monitor_running"
 	TodoJourneyActionStartOrPlan      TodoJourneyAction = "start_or_plan"
 	TodoJourneyActionClosed           TodoJourneyAction = "closed"
@@ -216,6 +218,8 @@ const (
 	TodoJourneyReasonDecision         TodoJourneyReason = "owner_decision_pending"
 	TodoJourneyReasonBlocker          TodoJourneyReason = "active_blocker"
 	TodoJourneyReasonNeedsRecheck     TodoJourneyReason = "lifecycle_needs_recheck"
+	TodoJourneyReasonParked           TodoJourneyReason = "supervision_parked"
+	TodoJourneyReasonWaiting          TodoJourneyReason = "task_waiting"
 	TodoJourneyReasonRunning          TodoJourneyReason = "agent_running"
 	TodoJourneyReasonStartFailed      TodoJourneyReason = "start_failed"
 	TodoJourneyReasonQueued           TodoJourneyReason = "execution_queued"
@@ -231,17 +235,27 @@ const (
 	TodoJourneyTargetVerification TodoJourneyTarget = "verification"
 	TodoJourneyTargetDecision     TodoJourneyTarget = "decision"
 	TodoJourneyTargetBlockers     TodoJourneyTarget = "blockers"
+	TodoJourneyTargetWait         TodoJourneyTarget = "wait"
 	TodoJourneyTargetAgents       TodoJourneyTarget = "agents"
 	TodoJourneyTargetPlan         TodoJourneyTarget = "plan"
 )
 
+// TodoJourneyWaitDetails carries the recorded reason and wake clock for review_wait; clients render no raw wait kind.
+type TodoJourneyWaitDetails struct {
+	Reason string    `json:"reason,omitempty"`
+	Target string    `json:"target,omitempty"`
+	WakeAt time.Time `json:"wake_at,omitzero"`
+	Until  time.Time `json:"until,omitzero"`
+}
+
 type TodoJourneyNextAction struct {
-	Action     TodoJourneyAction `json:"action"`
-	Reason     TodoJourneyReason `json:"reason"`
-	Target     TodoJourneyTarget `json:"target,omitempty"`
-	Since      time.Time         `json:"since,omitzero"`
-	AgeSeconds int64             `json:"age_seconds"`
-	Ref        string            `json:"ref,omitempty"`
+	Action     TodoJourneyAction       `json:"action"`
+	Reason     TodoJourneyReason       `json:"reason"`
+	Target     TodoJourneyTarget       `json:"target,omitempty"`
+	Since      time.Time               `json:"since,omitzero"`
+	AgeSeconds int64                   `json:"age_seconds"`
+	Ref        string                  `json:"ref,omitempty"`
+	Wait       *TodoJourneyWaitDetails `json:"wait,omitempty"`
 }
 
 type TodoJourneyNodeKind string
@@ -292,5 +306,6 @@ const (
 	TodoJourneyHistoryReviewsBounded    TodoJourneyHistoryLimit = "reviews_bounded"
 	TodoJourneyHistoryFieldEdits        TodoJourneyHistoryLimit = "field_edits_unavailable"
 	TodoJourneyHistoryRunOutcomes       TodoJourneyHistoryLimit = "run_outcomes_from_current_links"
+	TodoJourneyHistoryRunActivity       TodoJourneyHistoryLimit = "run_activity_from_current_sessions"
 	TodoJourneyHistoryTopologyCurrent   TodoJourneyHistoryLimit = "topology_current_only"
 )

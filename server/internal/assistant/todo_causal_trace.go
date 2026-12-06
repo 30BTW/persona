@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/freshness"
 	"github.com/nwverse/persona/server/internal/assistant/todo/journey"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	todovisual "github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -151,6 +152,7 @@ func (s *Service) todoJourneyInput(ctx context.Context, todo Todo, lifecycleAndG
 	if !lifecycleAndGraph {
 		return in, nil
 	}
+	todoruntime.ObserveJourneyRuns(ctx, &in, s.todoRunSessions)
 	if ask, ok := s.askCopy(todo.ID); ok && (decisionOpen(&ask, todo) || s.outsideBackingPending(todo.ID)) {
 		in.AskWaiting, in.AskAskedAt = true, ask.AskedAt
 	} else if a, ok := s.askTodoOf(ctx, todo.ID); ok && todo.DoneAt == nil && !a.ByDefault && a.AnsweredAt.IsZero() && a.DroppedAt.IsZero() && !a.held(time.Now()) {
