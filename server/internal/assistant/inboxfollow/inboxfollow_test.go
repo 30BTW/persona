@@ -11,11 +11,11 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
 )
 
-func mustTaskID(t *testing.T, raw string) inboxfollow.TaskID {
+func mustTaskID(t *testing.T, raw string) inboxfollow.FollowTaskID {
 	t.Helper()
-	v, fail := outcome.Unpack(inboxfollow.ParseTaskID(raw))
+	v, fail := outcome.Unpack(inboxfollow.ParseFollowTaskID(raw))
 	if fail != nil {
-		t.Fatalf("ParseTaskID(%q) failed: %v", raw, fail)
+		t.Fatalf("ParseFollowTaskID(%q) failed: %v", raw, fail)
 	}
 	return v
 }
@@ -31,11 +31,11 @@ func mustExternalRef(t *testing.T, raw string) inboxfollow.ExternalRef {
 
 type targetProbe struct {
 	kind inboxfollow.TargetKind
-	task opt.Option[inboxfollow.TaskID]
+	task opt.Option[inboxfollow.FollowTaskID]
 	ref  opt.Option[inboxfollow.ExternalRef]
 }
 
-func (p *targetProbe) VisitTarget(kind inboxfollow.TargetKind, task opt.Option[inboxfollow.TaskID], ref opt.Option[inboxfollow.ExternalRef]) {
+func (p *targetProbe) VisitTarget(kind inboxfollow.TargetKind, task opt.Option[inboxfollow.FollowTaskID], ref opt.Option[inboxfollow.ExternalRef]) {
 	p.kind, p.task, p.ref = kind, task, ref
 }
 
@@ -49,7 +49,7 @@ func TestTargetResolutionAndConflicts(t *testing.T) {
 	t.Run("omitted defaults to counterparty", func(t *testing.T) {
 		target, fail := outcome.Unpack(inboxfollow.NewTarget(
 			opt.None[inboxfollow.TargetKind](),
-			opt.None[inboxfollow.TaskID](),
+			opt.None[inboxfollow.FollowTaskID](),
 			opt.None[inboxfollow.ExternalRef](),
 		))
 		if fail != nil {
@@ -85,7 +85,7 @@ func TestTargetResolutionAndConflicts(t *testing.T) {
 		ref := mustExternalRef(t, "github:pr/org/repo#12")
 		target, fail := outcome.Unpack(inboxfollow.NewTarget(
 			opt.None[inboxfollow.TargetKind](),
-			opt.None[inboxfollow.TaskID](),
+			opt.None[inboxfollow.FollowTaskID](),
 			opt.Some(ref),
 		))
 		if fail != nil {
@@ -99,14 +99,14 @@ func TestTargetResolutionAndConflicts(t *testing.T) {
 	cases := []struct {
 		name string
 		kind opt.Option[inboxfollow.TargetKind]
-		task opt.Option[inboxfollow.TaskID]
+		task opt.Option[inboxfollow.FollowTaskID]
 		ref  opt.Option[inboxfollow.ExternalRef]
 	}{
 		{"counterparty with task_id", opt.Some(inboxfollow.TargetKindCounterparty()), opt.Some(mustTaskID(t, "t1")), opt.None[inboxfollow.ExternalRef]()},
-		{"counterparty with external_ref", opt.Some(inboxfollow.TargetKindCounterparty()), opt.None[inboxfollow.TaskID](), opt.Some(mustExternalRef(t, "pr#1"))},
-		{"task without task_id", opt.Some(inboxfollow.TargetKindTask()), opt.None[inboxfollow.TaskID](), opt.None[inboxfollow.ExternalRef]()},
+		{"counterparty with external_ref", opt.Some(inboxfollow.TargetKindCounterparty()), opt.None[inboxfollow.FollowTaskID](), opt.Some(mustExternalRef(t, "pr#1"))},
+		{"task without task_id", opt.Some(inboxfollow.TargetKindTask()), opt.None[inboxfollow.FollowTaskID](), opt.None[inboxfollow.ExternalRef]()},
 		{"task with external_ref", opt.Some(inboxfollow.TargetKindTask()), opt.Some(mustTaskID(t, "t1")), opt.Some(mustExternalRef(t, "pr#1"))},
-		{"external_entity without ref", opt.Some(inboxfollow.TargetKindExternalEntity()), opt.None[inboxfollow.TaskID](), opt.None[inboxfollow.ExternalRef]()},
+		{"external_entity without ref", opt.Some(inboxfollow.TargetKindExternalEntity()), opt.None[inboxfollow.FollowTaskID](), opt.None[inboxfollow.ExternalRef]()},
 		{"external_entity with task_id", opt.Some(inboxfollow.TargetKindExternalEntity()), opt.Some(mustTaskID(t, "t1")), opt.Some(mustExternalRef(t, "pr#1"))},
 		{"both task_id and external_ref without kind", opt.None[inboxfollow.TargetKind](), opt.Some(mustTaskID(t, "t1")), opt.Some(mustExternalRef(t, "pr#1"))},
 	}
@@ -123,9 +123,9 @@ func TestClampCheckAtAndSafetyWindows(t *testing.T) {
 	nowTime := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	now := instant.At(nowTime)
 
-	cpTarget, _ := outcome.Unpack(inboxfollow.NewTarget(opt.Some(inboxfollow.TargetKindCounterparty()), opt.None[inboxfollow.TaskID](), opt.None[inboxfollow.ExternalRef]()))
+	cpTarget, _ := outcome.Unpack(inboxfollow.NewTarget(opt.Some(inboxfollow.TargetKindCounterparty()), opt.None[inboxfollow.FollowTaskID](), opt.None[inboxfollow.ExternalRef]()))
 	taskTarget, _ := outcome.Unpack(inboxfollow.NewTarget(opt.Some(inboxfollow.TargetKindTask()), opt.Some(mustTaskID(t, "t1")), opt.None[inboxfollow.ExternalRef]()))
-	extTarget, _ := outcome.Unpack(inboxfollow.NewTarget(opt.Some(inboxfollow.TargetKindExternalEntity()), opt.None[inboxfollow.TaskID](), opt.Some(mustExternalRef(t, "ticket:1"))))
+	extTarget, _ := outcome.Unpack(inboxfollow.NewTarget(opt.Some(inboxfollow.TargetKindExternalEntity()), opt.None[inboxfollow.FollowTaskID](), opt.Some(mustExternalRef(t, "ticket:1"))))
 
 	if got := inboxfollow.ClampCheckAt(now, opt.None[instant.Instant](), cpTarget); got != instant.At(nowTime.Add(24*time.Hour)) {
 		t.Fatalf("counterparty default did not equal now+24h")

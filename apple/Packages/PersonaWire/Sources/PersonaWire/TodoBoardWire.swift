@@ -1336,6 +1336,7 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
     public var summary: String?
     public var recommend: String?
     public var link: String?
+    public var links: [TodoCardLink]?
     public var askedAt: String
     public var risk: String?
     public var resumeTerminal: TodoDecisionTerminal?
@@ -1370,12 +1371,13 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
     /// before #24104.
     public var card: PendingCard?
 
-    public init(outcome: String? = nil, verdict: String = "", summary: String? = nil, recommend: String? = nil, link: String? = nil, askedAt: String = "", risk: String? = nil, resumeTerminal: TodoDecisionTerminal? = nil, terminalOption: String? = nil, question: String? = nil, headline: String? = nil, detail: String? = nil, followUpPreview: String? = nil, whyOwner: String? = nil, options: [TodoDecisionOption]? = nil, costOfWaiting: String? = nil, from: TodoDecisionOrigin? = nil, outside: TodoDecisionOutside? = nil, stands: String? = nil, background: String? = nil, deadline: String? = nil, `default`: String? = nil, responses: [String]? = nil, response: String? = nil, suggestion: TodoDecisionRuleSuggestion? = nil, forBriefing: Bool? = nil, card: PendingCard? = nil) {
+    public init(outcome: String? = nil, verdict: String = "", summary: String? = nil, recommend: String? = nil, link: String? = nil, links: [TodoCardLink]? = nil, askedAt: String = "", risk: String? = nil, resumeTerminal: TodoDecisionTerminal? = nil, terminalOption: String? = nil, question: String? = nil, headline: String? = nil, detail: String? = nil, followUpPreview: String? = nil, whyOwner: String? = nil, options: [TodoDecisionOption]? = nil, costOfWaiting: String? = nil, from: TodoDecisionOrigin? = nil, outside: TodoDecisionOutside? = nil, stands: String? = nil, background: String? = nil, deadline: String? = nil, `default`: String? = nil, responses: [String]? = nil, response: String? = nil, suggestion: TodoDecisionRuleSuggestion? = nil, forBriefing: Bool? = nil, card: PendingCard? = nil) {
         self.outcome = outcome
         self.verdict = verdict
         self.summary = summary
         self.recommend = recommend
         self.link = link
+        self.links = links
         self.askedAt = askedAt
         self.risk = risk
         self.resumeTerminal = resumeTerminal
@@ -1406,6 +1408,7 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
         case summary
         case recommend
         case link
+        case links
         case askedAt = "asked_at"
         case risk
         case resumeTerminal = "resume_terminal"
@@ -1437,6 +1440,7 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
         self.summary = try? c.decodeIfPresent(String.self, forKey: .summary)
         self.recommend = try? c.decodeIfPresent(String.self, forKey: .recommend)
         self.link = try? c.decodeIfPresent(String.self, forKey: .link)
+        self.links = try? c.decodeIfPresent([TodoCardLink].self, forKey: .links)
         self.askedAt = (try? c.decodeIfPresent(String.self, forKey: .askedAt)) ?? ""
         self.risk = try? c.decodeIfPresent(String.self, forKey: .risk)
         self.resumeTerminal = try? c.decodeIfPresent(TodoDecisionTerminal.self, forKey: .resumeTerminal)

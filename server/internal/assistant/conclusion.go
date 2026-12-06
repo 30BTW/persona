@@ -21,7 +21,7 @@ import (
 // Conclusion cards (#1226, docs/extensions/bots.md "Conclusions"): the owner hands out many tasks and wants one thing of
 // each, its conclusion. When the main conversation's review of a supervised task gives a result (task_review accepted, or
 // needs_user), the task gets one card: a verdict (done / cannot be done / needs your decision), one sentence of why and
-// one link (the PR, the page, the document or the agent's conversation). A decision carries the option the supervisor
+// labeled links (PRs, pages, documents or the agent's conversation). A decision carries the option the supervisor
 // recommends, and "OK" takes it. The conclusion is kept as the task's ask in the acceptance book, the same as a deployed
 // task's "Please verify" (acceptance.go), so the briefing, the board and the web app list it the same way, with the same
 // verdict line; a deployed task keeps its "Please verify" card, which says the verdict on top of its three lines.
@@ -170,15 +170,23 @@ func (s *Service) conclusionCard(ctx context.Context, t Todo, a acceptAsk) *botc
 	if line := notMetLine(l, s.resultOfTodo(t.ID)); line != "" {
 		c.Markdown(line)
 	}
-	if a.Link != "" {
+	if len(a.Links) == 0 && a.Link != "" {
 		c.Markdown(i18n.T(l, "assistant-reports.verdict_link", i18n.Args{"link": "[" + botcard.EscapeMarkdown(clip(a.Link, 80)) + "](" + a.Link + ")"}))
+	} else {
+		for _, link := range normalizedCardLinks(a.Link, a.Links) {
+			c.Markdown("[" + botcard.EscapeMarkdown(link.Label) + "](" + link.URL + ")")
+		}
 	}
 	if !a.AcceptedAt.IsZero() {
 		return c.Note(acceptedNote(l, &a))
 	}
 	bs := []botcard.Button{botcard.Btn(i18n.T(l, "assistant-reports.verdict_ack"), botcard.Primary, map[string]any{"a": "accept", "id": t.ID})}
-	if b := safeLinkButton(i18n.T(l, "assistant-reports.accept_open"), strings.TrimSpace(a.Link)); b != nil {
-		bs = append(bs, b)
+	for _, link := range normalizedCardLinks(a.Link, a.Links) {
+		label := link.Label
+		if len(a.Links) == 0 {
+			label = i18n.T(l, "assistant-reports.accept_open")
+		}
+		bs = append(bs, safeLinkButton(label, link.URL))
 	}
 	c.Buttons(bs...)
 	return c.Note(i18n.T(l, "assistant-reports.verdict_reply_hint"))
@@ -359,8 +367,14 @@ func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptAs
 	appendLinksTo := func(dst *botcard.Card) {
 		todoBtn, todoURL := s.todoPageButton(ctx, t.ID)
 		dst.AppendToLinks(todoBtn)
-		if ext := strings.TrimSpace(a.Link); ext != "" && !sameWebURL(ext, todoURL) {
-			dst.AppendToLinks(safeLinkButton(i18n.T(l, "assistant-reports.accept_open"), ext))
+		for _, link := range normalizedCardLinks(a.Link, a.Links) {
+			if !sameWebURL(link.URL, todoURL) {
+				label := link.Label
+				if len(a.Links) == 0 {
+					label = i18n.T(l, "assistant-reports.accept_open")
+				}
+				dst.AppendToLinks(safeLinkButton(label, link.URL))
+			}
 		}
 	}
 
@@ -612,6 +626,7 @@ type conclusionInput struct {
 	Reason         string          // one sentence of why (the review's note when it gave none; legacy decision question)
 	EvidenceDetail string          // optional longer rationale / verification numbers (collapsed on Feishu cards)
 	VisualEvidence *visualEvidence // optional structured screenshots, before/after metrics, and preview links
+	Links          []visualLink    // individually actionable deliverables, separate from folded evidence
 	Link           string          // the link it gave ("" or not a web address: one is found, see conclusionLink)
 	Recommend      string          // a decision's recommended option
 	Note           string
@@ -703,6 +718,9 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 	a := acceptAsk{Conclusion: true, Outcome: in.Outcome, Headline: headline, Reason: cleanedReason,
 		EvidenceDetail: evidenceDetail, Recommend: clipWordSafe(oneLine(in.Recommend), 120),
 		Link: s.conclusionLink(ctx, t, in), AskedAt: askedAt, Earlier: earlier}
+	if len(in.Links) > 0 {
+		a.Links = normalizedCardLinks(in.Link, in.Links)
+	}
 	if in.Outcome == outcomeDecide && a.Recommend != "" {
 		a.Deadline, a.Reversible = in.Deadline, in.Reversible
 	}

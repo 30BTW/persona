@@ -10,7 +10,7 @@ import { openTask } from "../../lib/handoff";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
-import { EvidenceLink } from "./EvidenceLink";
+import { EvidenceLinks } from "./EvidenceLink";
 import { DecisionReply, decisionReplyTarget } from "./DecisionReply";
 import { acceptBrief, type AskAnswer } from "../../lib/accept-brief";
 import { clock, when } from "../../lib/format";
@@ -196,6 +196,7 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
   }, [todo.id, ask.asked_at]);
   const questionClamp = useClamped<HTMLParagraphElement>(expanded, "y", question);
   const canExpand = expanded || questionClamp.cut || Boolean(detail || source.length || ask.background || followUp);
+  const hasLinks = Boolean(ask.link || ask.links?.length);
   // what makes it the owner's call, in the decision queue's words (todos.decision_queue_*)
   const mark = ask.why_owner === "irreversible" ? t("assistant-decisionrow.irreversible") : ask.why_owner === "visible_to_others" ? t("assistant-decisionrow.visible_to_others") : "";
 
@@ -245,9 +246,9 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
           <span className="text-label leading-snug whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{followUp}</span>
         </div>
       )}
-      {(ask.link || mark || canExpand) && (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <EvidenceLink link={ask.link} todoId={todo.id} chip={dock ? "field" : "surface"} />
+      {(hasLinks || mark || canExpand) && (
+        <div data-decision-links className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <EvidenceLinks ask={ask} todoId={todo.id} chip={dock ? "field" : "surface"} />
           {mark && (
             <span data-decision-mark={ask.why_owner} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-orange-tint px-2 py-0.5 text-label font-medium text-orange">
               <Icon name={ask.why_owner === "irreversible" ? "warning" : "users"} size={12} className="shrink-0" />

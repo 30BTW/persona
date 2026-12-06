@@ -87,6 +87,7 @@ func (r *runner) Body(f *modapi.BriefSnapshot, title string) modapi.BriefBody {
 		out.Title, out.Detail, out.AskedAt = x.ID, cmp.Or(x.Detail, f.Changed[x.ID]), x.Asked
 		out.EvidenceLink = x.EvidenceLink
 		if a, ok := f.Asks[x.ID]; ok {
+			out.Links = a.Links
 			out.Verdict, out.Outcome = a.Verdict, a.Outcome
 			if a.Decide {
 				out.Recommend = a.Recommend

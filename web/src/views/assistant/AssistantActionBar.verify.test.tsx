@@ -157,6 +157,7 @@ describe("To verify (user_check) visual layering and one-click Pass", () => {
     const pr = "https://github.com/example/report/pull/42";
     const deployment = "https://example.com/report-preview";
     const evidence = "https://example.com/report-notes";
+    const moreEvidence = "https://example.com/report-supplement";
     todos = [{
       id: "preview",
       title: "Weekly report",
@@ -180,7 +181,7 @@ describe("To verify (user_check) visual layering and one-click Pass", () => {
           ],
         }],
       },
-      ask: { verdict: "Report ready", asked_at: at, link: evidence },
+      ask: { verdict: "Report ready", asked_at: at, link: evidence, links: [{ label: "Notes", url: evidence }, { label: "Supplement", url: moreEvidence }] },
       view: { phase: "ready", section: "just_finished", reason: "finished_unseen", rank: 0 },
     }];
     await act(async () => {
@@ -218,7 +219,7 @@ describe("To verify (user_check) visual layering and one-click Pass", () => {
     expect(footer.classList.contains("sticky")).toBe(true);
     expect(footer.classList.contains("bottom-0")).toBe(true);
     const footerStart = footer.querySelector("[data-verify-drawer-footer-start]")!;
-    expect(footerStart.querySelector("a")?.getAttribute("href")).toBe(evidence);
+    expect(Array.from(footerStart.querySelectorAll("a"), (a) => a.getAttribute("href"))).toEqual([evidence, moreEvidence]);
     expect(footerStart.querySelector("button")?.textContent).toBe(t("assistant-taskpanel.follow_up"));
     expect(Array.from(footer.querySelectorAll("button"), (button) => button.textContent)).toEqual([t("assistant-taskpanel.follow_up"), "Pass", "Return"]);
     expect(scroller.firstElementChild?.querySelector(`a[href="${evidence}"]`)).toBeNull();

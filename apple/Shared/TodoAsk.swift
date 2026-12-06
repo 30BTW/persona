@@ -38,6 +38,9 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
         case explainFirst = "explain_first"
     }
 
+    var link: String?
+    var links: [TodoCardLink]?
+
     var outcome: String?
     var verdict: String?
     var recommend: String?
@@ -67,7 +70,7 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
     var suggestion: TodoDecisionRuleSuggestion?
 
     enum CodingKeys: String, CodingKey {
-        case outcome, verdict, recommend, question, options, background, deadline, responses, response, suggestion
+        case outcome, verdict, recommend, question, options, background, deadline, responses, response, suggestion, link, links
         case askedAt = "asked_at", whyOwner = "why_owner", costOfWaiting = "cost_of_waiting", defaultAction = "default"
         case forBriefing = "for_briefing"
     }
@@ -75,7 +78,10 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
     init(outcome: String? = nil, verdict: String? = nil, recommend: String? = nil, askedAt: String,
          question: String? = nil, whyOwner: String? = nil, options: [Option]? = nil, costOfWaiting: String? = nil,
          background: String? = nil, deadline: String? = nil, defaultAction: String? = nil, responses: [String]? = nil,
-         response: String? = nil, forBriefing: Bool? = nil, suggestion: TodoDecisionRuleSuggestion? = nil) {
+         response: String? = nil, forBriefing: Bool? = nil, suggestion: TodoDecisionRuleSuggestion? = nil,
+         link: String? = nil, links: [TodoCardLink]? = nil) {
+        self.link = link
+        self.links = links
         self.outcome = outcome
         self.verdict = verdict
         self.recommend = recommend
@@ -95,6 +101,8 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        link = try? c.decodeIfPresent(String.self, forKey: .link)
+        links = try? c.decodeIfPresent([TodoCardLink].self, forKey: .links)
         // As before #3804: an ask without its round, or with one of these in another shape, is no ask.
         outcome = try c.decodeIfPresent(String.self, forKey: .outcome)
         verdict = try c.decodeIfPresent(String.self, forKey: .verdict)
@@ -120,7 +128,7 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
         let waited = JSON.parseDate(askedAt).map { Int(max(0, Date.now.timeIntervalSince($0))) } ?? 0
         return BriefBody.Row(id: todo.id, title: todo.title, waitedS: waited, askedAt: askedAt,
                              verdict: verdict, outcome: outcome, recommend: recommend,
-                             forBriefing: isForBriefing, suggestion: suggestion)
+                             forBriefing: isForBriefing, suggestion: suggestion, evidenceLink: link, links: links)
     }
 }
 
@@ -178,5 +186,23 @@ nonisolated extension TodoAsk {
         style.calendar = calendar
         let day = date.formatted(style)
         return String(localized: "\(day), \(time)")
+    }
+}
+
+/// Display-ready destinations, validated before SwiftUI arranges the card's rows.
+nonisolated struct TodoCardLinkTarget: Hashable, Sendable {
+    var label: String
+    var url: URL
+
+    /// Structured links replace the old single link; an absent or empty list keeps older hubs working.
+    static func targets(links: [TodoCardLink]?, legacy: String? = nil) -> [Self] {
+        let candidates: [TodoCardLink]
+        if let links, !links.isEmpty { candidates = links }
+        else { candidates = legacy.map { [TodoCardLink(label: "", url: $0)] } ?? [] }
+        return candidates.compactMap { link in
+            guard let raw = Elicitation.urlTarget(link.url), let url = URL(string: raw) else { return nil }
+            let label = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Self(label: label.isEmpty ? (url.host() ?? raw) : label, url: url)
+        }
     }
 }

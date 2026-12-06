@@ -46,6 +46,21 @@ const (
 
 // interactionCard is the card asking ix, with the app's choices; v is what the core says of it (Host.AskView).
 func interactionCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView) *botcard.Card {
+	c := interactionCardBody(l, ix, v)
+	if ix.Delegate != nil {
+		for i, link := range ix.Delegate.Links {
+			if i >= 4 {
+				break
+			}
+			if u, ok := botcard.NormalizeVisualURL(strings.TrimSpace(link.URL)); ok {
+				c.AppendToLinks(botcard.LinkBtn(clip(strings.Join(strings.Fields(link.Label), " "), 60), u))
+			}
+		}
+	}
+	return c
+}
+
+func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView) *botcard.Card {
 	place, secondary := feishuAgentPlace(v)
 	place = ixTaskPlace(v, place)
 	where := botcard.EscapeMarkdown(place)

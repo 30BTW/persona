@@ -21,6 +21,11 @@ func cmpOr(s, fallback string) string {
 // terminal last.
 func interactionText(ix proto.Interaction) string {
 	parts := []string{ix.Summary}
+	if ix.Delegate != nil {
+		for _, link := range ix.Delegate.Links {
+			parts = append(parts, link.Label, link.URL)
+		}
+	}
 	for _, q := range ix.Questions {
 		parts = append(parts, q.Header, q.Question)
 		for _, o := range q.Options {

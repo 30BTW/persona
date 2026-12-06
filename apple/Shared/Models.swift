@@ -3785,6 +3785,7 @@ nonisolated struct SenderOption: Codable, Hashable, Sendable, Identifiable {
 /// The context the assistant filled in when it left a question to the user (`Interaction.delegate`, the hub's
 /// proto.Delegate). Every field may be missing; an odd one never drops the card.
 nonisolated struct Delegate: Codable, Hashable, Sendable {
+    var links: [TodoCardLink]?
     var what: String?
     var whyNow: String?
     /// For a card with options, an option's exact label (several questions: their answers joined by `；`).
@@ -3794,12 +3795,13 @@ nonisolated struct Delegate: Codable, Hashable, Sendable {
     var deadline: Date?
 
     enum CodingKeys: String, CodingKey {
-        case what, recommend, cost, reason, deadline
+        case what, recommend, cost, reason, deadline, links
         case whyNow = "why_now"
     }
 
     init(what: String? = nil, whyNow: String? = nil, recommend: String? = nil, cost: String? = nil, reason: String? = nil,
-         deadline: Date? = nil) {
+         deadline: Date? = nil, links: [TodoCardLink]? = nil) {
+        self.links = links
         self.what = what
         self.whyNow = whyNow
         self.recommend = recommend
@@ -3810,6 +3812,7 @@ nonisolated struct Delegate: Codable, Hashable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try? decoder.container(keyedBy: CodingKeys.self)
+        links = (try? c?.decodeIfPresent([TodoCardLink].self, forKey: .links)).flatMap { $0 }
         what = (try? c?.decodeIfPresent(String.self, forKey: .what)).flatMap { $0 }
         whyNow = (try? c?.decodeIfPresent(String.self, forKey: .whyNow)).flatMap { $0 }
         recommend = (try? c?.decodeIfPresent(String.self, forKey: .recommend)).flatMap { $0 }

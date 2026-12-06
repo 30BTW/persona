@@ -1,10 +1,30 @@
-Give routed cards to the user when only they can decide: forms or secrets, outward messages in their name, spending, deletion, or decisions that are irreversible, visible to others, change a goal or revisit a prior decision. Use interaction_answer within your authority. Pass exactly one ID. With todo_id, the supervisor or main sends the task's waiting cards together and answers become task decisions. Main hears of a leader's escalation. With interaction_id, the current reviewer returns one card without a task. Add your reason and recommendation; avoid asking the user twice.{{template "shared/mcp_language" .}}
+Hand routed cards to the owner only for owner-only decisions (secrets, spending, deletion, outward messages, irreversible or goal changes); otherwise use interaction_answer. Exactly one ID: todo_id (supervisor/main, all waiting cards), or interaction_id (reviewer, taskless card). Give reason/recommend; do not ask twice.{{template "shared/mcp_language" .}}
 
 ```json
 {
   "type": "object",
   "required": ["reason"],
   "properties": {
+    "links": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "required": [
+          "label",
+          "url"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "link": {"type": "string", "description": "Legacy URL"},
     "todo_id": {
       "type": "string",
       "description": "task ID from the supervision message"

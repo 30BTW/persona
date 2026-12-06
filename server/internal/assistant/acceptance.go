@@ -33,15 +33,16 @@ type acceptAsk struct {
 	Messages  []string `json:"messages,omitempty"` // every card asking it (the first and the reminders)
 	// Earlier are the cards of the task's rounds before this one (#4853): dead, so a press or a reply on one is answered
 	// "already handled" and never accepts this round or reaches the chat.
-	Earlier    []string  `json:"earlier,omitempty"`
-	MachineID  string    `json:"machine_id"`
-	SessionID  string    `json:"session_id"`
-	Changed    string    `json:"changed"`
-	Link       string    `json:"link,omitempty"`
-	How        string    `json:"how"`
-	AskedAt    time.Time `json:"asked_at"`
-	RemindedAt time.Time `json:"reminded_at,omitzero"`
-	AcceptedAt time.Time `json:"accepted_at,omitzero"`
+	Earlier    []string     `json:"earlier,omitempty"`
+	MachineID  string       `json:"machine_id"`
+	SessionID  string       `json:"session_id"`
+	Changed    string       `json:"changed"`
+	Link       string       `json:"link,omitempty"`
+	Links      []visualLink `json:"links,omitempty"`
+	How        string       `json:"how"`
+	AskedAt    time.Time    `json:"asked_at"`
+	RemindedAt time.Time    `json:"reminded_at,omitzero"`
+	AcceptedAt time.Time    `json:"accepted_at,omitzero"`
 	// BySupervisor: passed by the task's supervisor, whose task_review accepted it having checked the evidence, not by
 	// the owner (supervisorVerified, #3240).
 	BySupervisor bool `json:"by_supervisor,omitempty"`

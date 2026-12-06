@@ -13,7 +13,7 @@ import type {
 } from "../../../lib/todo-board-wire";
 import { Button, cx, Dialog } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
-import { EvidenceLink } from "../../../views/assistant/EvidenceLink";
+import { EvidenceLinks } from "../../../views/assistant/EvidenceLink";
 
 import { fetchTodoDecisionGroups, submitTodoDecisionsBatch } from "./decision-queue-api";
 
@@ -701,11 +701,11 @@ export function DecisionQueuePanel({
                         )}
 
                         {/* Clickable evidence link (PR / Issue / safe URL) directly under the options */}
-                        {ask.link && (
+                        {(ask.link || ask.links?.length) ? (
                           <div data-testid="decision-queue-evidence" className="mt-1.5">
-                            <EvidenceLink link={ask.link} todoId={td.todo_id} />
+                            <EvidenceLinks ask={ask} todoId={td.todo_id} />
                           </div>
-                        )}
+                        ) : null}
 
                         {/* Recommendation hint when there are no structured option buttons */}
                         {!settled && options.length === 0 && recommendLabel && (

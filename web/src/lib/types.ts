@@ -1286,6 +1286,7 @@ export interface Interaction {
 
 /** The assistant's context on a question it left to the user (Interaction.delegate). */
 export interface Delegate {
+  links?: import("./card-links-wire").TodoCardLink[];
   what?: string;
   why_now?: string;
   /** The answer it recommends: an option's label when the question has options. */

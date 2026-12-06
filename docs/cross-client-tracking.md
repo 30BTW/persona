@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [labeled-task-deliverables](#labeled-task-deliverables) | `P1` | `sync-fix` | `gap` | `gap` | `gap` | `gap` | `gap` |
 | [settings-v2](#settings-v2) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `gap` |
 | [tasks-kernel](#tasks-kernel) | `P1` | `api-migration` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
 | [todos-v2](#todos-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `gap` | `shipped` | `shipped` |
@@ -41,6 +42,26 @@
 | [file-archive-preview](#file-archive-preview) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 
 ## Item profiles
+
+### labeled-task-deliverables
+
+**Title:** Multiple labeled links on task conclusion and decision cards · **Priority:** `P1` · **Kind:** `sync-fix`
+
+1. **Client changes** (`sync-fix`):
+   - Preserve optional links on task asks and delegated interactions while retaining the legacy single URL.
+   - Show each safe labeled deliverable as an independently actionable destination.
+2. **Impact**: Owners cannot inspect every deliverable when one task spans multiple repositories if a client retains only the primary URL.
+3. **Rollout**: Additive optional links field; absent or empty lists retain the legacy link. Draft implementation requires native and deployed acceptance before release.
+4. **Client status**:
+   - **Server** (`gap`): Draft implementation shares the visual-evidence link value, stores task links and projects delegated links; local verification in progress, not deployed.
+   - **Web** (`gap`): Draft renderer and local full-app mobile/desktop light/dark screenshots with synthetic data; no live acceptance yet.
+   - **iOS** (`gap`): Draft handwritten models and shared link rows; code and unit tests only, not run on macOS; runtime evidence is an accepted delivery gap.
+   - **Android** (`gap`): Draft models and shared link actions cover task asks, stored briefings, decision queues and escalated cards; focused contract, projection, Compose action and chat compilation tests pass on the merged tree, with no device or deployed acceptance.
+   - **Harmony** (`gap`): Generated link contract only; existing single-link rendering remains compatible but does not display all structured links.
+5. **Exit bar**: Task-review and escalated cards retain every labeled destination, pass compatibility and remove-implementation regression checks, and receive native plus deployed visual acceptance.
+6. **Evidence**:
+   - Issues: [#22595](https://github.com/nwverse/persona/issues/22595)
+   - Paths: `schema/wire/card-links.schema.json`, `server/internal/assistant/card_links.go`, `web/src/views/assistant/EvidenceLink.tsx`, `apple/Persona/Views/Interactions/DelegateViews.swift`
 
 ### settings-v2
 

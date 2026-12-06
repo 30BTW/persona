@@ -702,3 +702,15 @@ describe("todos_v2 DecisionRow integration and HeldForBriefing dismissal (#18345
     expect(textarea.placeholder).toBe(t("assistant-decisionrow.reply_placeholder"));
   });
 });
+
+
+it.each([undefined, "done", "decide"] as const)("shows every evidence link in the legacy panel for %s (#22595)", (outcome) => {
+  const ask = { outcome, verdict: "Ready to review", asked_at: ASKED, links: [
+    { label: "Preview", url: "https://example.com/preview" },
+    { label: "Report", url: "https://example.com/report" },
+  ] };
+  act(() => root.render(<TodoAskPanel todo={todo({ ask })} />));
+  expect([...host.querySelectorAll<HTMLAnchorElement>("a[data-decision-link]")].map(a => a.href)).toEqual([
+    "https://example.com/preview", "https://example.com/report",
+  ]);
+});

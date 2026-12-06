@@ -710,3 +710,17 @@ describe("DecisionQueuePanel (#15757)", () => {
     ).toBe("false");
   });
 });
+
+
+it("shows each evidence link without a legacy link in the decision queue (#22595)", async () => {
+  const item = makeDecisionTodo("multi", "Review the demo");
+  const ask = { ...item.ask, link: undefined, links: [
+    { label: "Preview", url: "https://example.com/preview" },
+    { label: "Report", url: "https://example.com/report" },
+  ] };
+  await act(async () => root.render(<DecisionQueuePanel open items={[{ ...item, ask }]} onClose={() => {}} onFetchGroups={async () => ({ groups: [], total_pending: 1 })} />));
+  await flush();
+  expect([...document.querySelectorAll<HTMLAnchorElement>('[data-testid="decision-queue-evidence"] a')].map(a => a.href)).toEqual([
+    "https://example.com/preview", "https://example.com/report",
+  ]);
+});

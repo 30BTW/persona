@@ -26,6 +26,7 @@ import persona.core.contracts.BriefTake
 import persona.core.contracts.FeedItem
 import persona.core.contracts.brief
 import persona.core.designsystem.JButton
+import persona.core.designsystem.TodoCardLinks
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
 import persona.core.designsystem.JCard
@@ -212,6 +213,7 @@ private fun BriefAcceptRow(row: BriefRow, host: AssistantTaskHost) {
         row.recommend?.takeIf(String::isNotBlank)?.let {
             Text(stringResource(R.string.chat_tray_recommended, it), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
         }
+        TodoCardLinks(row.links, row.evidenceLink)
         Text(briefMeta(row), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
         if (outcome != null) {
             val text = when (outcome) {

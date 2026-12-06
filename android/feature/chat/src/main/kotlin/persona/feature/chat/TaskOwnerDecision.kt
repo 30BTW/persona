@@ -100,6 +100,7 @@ internal fun TaskOwnerDecision(
                     }
                 }
             }
+            TodoCardLinks(ask.links, ask.link)
             if (ask.askedAt.isNotBlank() && (ask.outcome != "decide" || !ask.recommend.isNullOrBlank())) {
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                     JButton(
@@ -200,6 +201,7 @@ private fun TaskDecisionRecommendation(todo: Todo, ask: TodoAsk, host: Assistant
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             if (onOpen != null) Text(todo.title, style = PersonaTheme.type.bodyStrong, color = PersonaTheme.palette.ink)
             Text(parsed.text, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink)
+            TodoCardLinks(ask.links, ask.link)
             ask.recommend?.takeIf(String::isNotBlank)?.let {
                 Text(stringResource(R.string.chat_tray_recommended, it), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
             }

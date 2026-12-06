@@ -1,3 +1,4 @@
+import type { TodoDecisionAsk } from "../../lib/todo-board-wire";
 import { t } from "../../i18n";
 import { BASE, stripBase } from "../../lib/base";
 import { safeWebURL } from "../../lib/format";
@@ -54,9 +55,10 @@ function evidenceLink(raw: string | undefined, todoId: string): DecisionEvidence
   return { href: target && route ? `${BASE}${target.path}` : parsed.href, label, icon, external, route };
 }
 
-export function EvidenceLink({ link, todoId, verification = false, chip }: { link?: string; todoId: string; verification?: boolean; /** A capsule, as a decision card's meta line draws it (#23243), in the fill that stands out from what it sits on. */ chip?: "field" | "surface" }) {
+export function EvidenceLink({ link, label, todoId, verification = false, chip }: { link?: string; label?: string; todoId: string; verification?: boolean; /** A capsule, as a decision card's meta line draws it (#23243), in the fill that stands out from what it sits on. */ chip?: "field" | "surface" }) {
   const evidence = evidenceLink(link, todoId);
   if (!evidence || (verification && evidence.route?.name === "session")) return null;
+  evidence.label = label?.trim() || evidence.label;
   return (
     <div className={cx("flex min-w-0 items-center", chip && "max-w-full")}>
       <a
@@ -71,9 +73,12 @@ export function EvidenceLink({ link, todoId, verification = false, chip }: { lin
         } : undefined}
         title={evidence.href}
         aria-label={t("assistant-decisionrow.open_link_aria", { label: evidence.label })}
-        className={chip
-          ? cx("touch-hit inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-label font-medium text-ink hover:bg-hover", chip === "field" ? "bg-field" : "bg-surface")
-          : "touch-hit inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-control text-label font-medium text-accent-ink hover:underline"}
+        className={cx(
+          chip
+            ? cx("touch-hit inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-label font-medium text-ink hover:bg-hover", chip === "field" ? "bg-field" : "bg-surface")
+            : "touch-hit inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-control text-label font-medium text-accent-ink hover:underline",
+          label !== undefined && !chip && "min-h-11",
+        )}
       >
         <Icon name={evidence.icon} size={12} className="shrink-0" />
         <span className="truncate">{evidence.label}</span>
@@ -81,4 +86,17 @@ export function EvidenceLink({ link, todoId, verification = false, chip }: { lin
       </a>
     </div>
   );
+}
+
+/** Optional structured evidence, compatible with hubs that still send only `link`. */
+export function EvidenceLinks({ ask, todoId, verification = false, chip }: {
+  ask: Pick<TodoDecisionAsk, "link" | "links">; todoId: string; verification?: boolean; chip?: "field" | "surface";
+}) {
+  const links = ask.links;
+  if (!Array.isArray(links) || links.length === 0) {
+    return <EvidenceLink link={ask.link} todoId={todoId} verification={verification} chip={chip} />;
+  }
+  return <>{links.map((link, index) => (
+    <EvidenceLink key={index} link={link.url} label={link.label} todoId={todoId} verification={verification} chip={chip} />
+  ))}</>;
 }

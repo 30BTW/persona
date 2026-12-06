@@ -2,6 +2,7 @@
 // To-do v2 read contract: The server-owned to-do board, row projections, decision groups, and optional settings and write-delta metadata (#18465).
 
 import type { PendingCard } from "./card-actions-wire";
+import type { TodoCardLink } from "./card-links-wire";
 import type { ConversationID, MachineID, SessionID, TodoID } from "./ids-wire";
 import type { TodoSummary } from "./todo-view-wire";
 import type { TodoBlockerID, TodoPrimaryWait, TodoRepositoryID } from "./todo-wait-wire";
@@ -470,6 +471,7 @@ export interface TodoDecisionAsk {
   summary?: string;
   recommend?: string;
   link?: string;
+  links?: TodoCardLink[];
   asked_at: string;
   risk?: string;
   resume_terminal?: TodoDecisionTerminal;

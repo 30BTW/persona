@@ -1,5 +1,38 @@
 schema_version: 1
 items:
+  - id: labeled-task-deliverables
+    title: Multiple labeled links on task conclusion and decision cards
+    priority: P1
+    kind: sync-fix
+    client_changes:
+      - Preserve optional links on task asks and delegated interactions while retaining the legacy single URL.
+      - Show each safe labeled deliverable as an independently actionable destination.
+    impact: Owners cannot inspect every deliverable when one task spans multiple repositories if a client retains only the primary URL.
+    rollout: Additive optional links field; absent or empty lists retain the legacy link. Draft implementation requires native and deployed acceptance before release.
+    clients:
+      server:
+        status: gap
+        note: Draft implementation shares the visual-evidence link value, stores task links and projects delegated links; local verification in progress, not deployed.
+      web:
+        status: gap
+        note: Draft renderer and local full-app mobile/desktop light/dark screenshots with synthetic data; no live acceptance yet.
+      ios:
+        status: gap
+        note: Draft handwritten models and shared link rows; code and unit tests only, not run on macOS; runtime evidence is an accepted delivery gap.
+      android:
+        status: gap
+        note: Draft models and shared link actions cover task asks, stored briefings, decision queues and escalated cards; focused contract, projection, Compose action and chat compilation tests pass on the merged tree, with no device or deployed acceptance.
+      harmony:
+        status: gap
+        note: Generated link contract only; existing single-link rendering remains compatible but does not display all structured links.
+    exit_bar: Task-review and escalated cards retain every labeled destination, pass compatibility and remove-implementation regression checks, and receive native plus deployed visual acceptance.
+    evidence:
+      issues: [22595]
+      paths:
+        - schema/wire/card-links.schema.json
+        - server/internal/assistant/card_links.go
+        - web/src/views/assistant/EvidenceLink.tsx
+        - apple/Persona/Views/Interactions/DelegateViews.swift
   - id: settings-v2
     title: Settings v2 preview
     priority: P2

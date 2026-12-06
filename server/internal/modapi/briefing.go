@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -344,6 +345,7 @@ type BriefBoardRow struct {
 
 // BriefAsk is the briefing's read-only view of an acceptance ask for a to-do.
 type BriefAsk struct {
+	Links         []proto.TodoCardLink
 	Changed       string
 	Conclusion    bool
 	Outcome       string
@@ -684,7 +686,8 @@ type BriefBodyRow struct {
 	MachineID string    `json:"machine_id,omitempty"`
 	SessionID string    `json:"session_id,omitempty"`
 
-	EvidenceLink string `json:"evidence_link,omitempty"`
+	EvidenceLink string               `json:"evidence_link,omitempty"`
+	Links        []proto.TodoCardLink `json:"links,omitempty"`
 }
 
 // BriefBodyDone is a task closed in the window in a `brief` item.

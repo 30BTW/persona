@@ -162,8 +162,13 @@ func (s *Service) todoAsksInZone(ctx context.Context, loc *time.Location, ids ma
 		var agents []TodoAgent
 		if !w.ask.Conclusion {
 			a.Summary, a.Link = w.verificationDetails(web, a.Verdict)
+			a.Links = append([]visualLink(nil), w.ask.Links...)
+			if w.review != nil {
+				a.Links = append([]visualLink(nil), w.review.Links...)
+			}
 		} else {
 			a.Link = askEvidenceLink(w.ask.Link, web, w.todo)
+			a.Links = append([]visualLink(nil), w.ask.Links...)
 		}
 		if decideAsk(&w.ask) {
 			a.Recommend = w.ask.Recommend

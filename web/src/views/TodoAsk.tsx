@@ -5,7 +5,7 @@ import { GoalReturn } from "./assistant/TaskGoal";
 // POST /todos/{id}/accept, the route the briefing's Accept takes (Brief.tsx) — OK takes a decision's recommendation, Got it
 // acknowledges a conclusion, Accept verifies a deployed to-do. On the to-do's page a decision can be answered in words.
 import { VerificationFollowUp } from "./assistant/VerificationFollowUp";
-import { EvidenceLink } from "./assistant/EvidenceLink";
+import { EvidenceLinks } from "./assistant/EvidenceLink";
 import { DecisionReply, decisionReplyTarget } from "./assistant/DecisionReply";
 import { lazy, Suspense, useId, useRef, useState } from "react";
 import { t } from "../i18n";
@@ -257,7 +257,7 @@ function AskPanel({ todo, ask, onOpenConversation, ...controls }: TodoAskPanelPr
       </div>
       <p className={cx("mt-2 text-[13.5px] font-medium leading-[1.55] select-text [overflow-wrap:anywhere]", TONE[tone])}>{ask.verdict}</p>
       {!ask.outcome && ask.summary && <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-ink-2 select-text [overflow-wrap:anywhere]" title={ask.summary}>{ask.summary}</p>}
-      {!ask.outcome && <EvidenceLink verification link={ask.link} todoId={todo.id} />}
+      <EvidenceLinks verification={!ask.outcome} ask={ask} todoId={todo.id} />
       {ask.recommend && <p className="mt-1 text-[13px] leading-[1.55] text-ink select-text [overflow-wrap:anywhere]">{t("assistant-brief.recommend", { option: ask.recommend })}</p>}
       {!ask.outcome && !settled && <div className="mt-2"><VerificationFollowUp todo={todo} textLink /></div>}
       {(what || controlledConversation) && !replyDone && (

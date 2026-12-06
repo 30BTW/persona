@@ -56,6 +56,15 @@ func (s *Service) askAcceptanceRound(t Todo, machine, session, reply string, aga
 	if r := triageLatestReview(t.Supervision); r != nil && again && r.UserCheck && r.DeferredScope != "" {
 		a.How = clip(r.DeferredScope, 120)
 	}
+	if r := triageLatestReview(t.Supervision); r != nil && r.UserCheck {
+		a.Links = append([]visualLink(nil), r.Links...)
+		if r.Link != "" {
+			a.Link = r.Link
+		}
+		if len(a.Links) > 0 {
+			a.Link = a.Links[0].URL
+		}
+	}
 	a.MachineID, a.SessionID, a.AskedAt, a.Earlier = machine, session, time.Now().UTC(), earlier
 	if !s.ownerVerifies(t) {
 		s.assistantAccepts(ctx, t, a)
@@ -258,12 +267,21 @@ func (s *Service) acceptCard(ctx context.Context, t Todo, a acceptAsk, again boo
 	}
 	c.Markdown(i18n.T(l, "assistant-reports.accept_lines", i18n.Args{"changed": botcard.EscapeMarkdown(a.Changed), "link": link,
 		"how": botcard.EscapeMarkdown(how)}))
+	for _, item := range normalizedCardLinks(a.Link, a.Links) {
+		if item.URL != a.Link {
+			c.Markdown("[" + botcard.EscapeMarkdown(item.Label) + "](" + item.URL + ")")
+		}
+	}
 	if !a.AcceptedAt.IsZero() {
 		return c.Note(acceptedNote(l, &a))
 	}
 	bs := []botcard.Button{botcard.Btn(i18n.T(l, "assistant-reports.accept_pass"), botcard.Primary, map[string]any{"a": "accept", "id": t.ID})}
-	if a.Link != "" {
-		bs = append(bs, botcard.LinkBtn(i18n.T(l, "assistant-reports.accept_open"), a.Link))
+	for _, item := range normalizedCardLinks(a.Link, a.Links) {
+		label := item.Label
+		if len(a.Links) == 0 {
+			label = i18n.T(l, "assistant-reports.accept_open")
+		}
+		bs = append(bs, botcard.LinkBtn(label, item.URL))
 	}
 	c.Buttons(bs...)
 	return c.Note(i18n.T(l, "assistant-reports.accept_reply_hint"))

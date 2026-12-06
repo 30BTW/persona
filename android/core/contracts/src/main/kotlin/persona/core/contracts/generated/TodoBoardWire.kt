@@ -757,6 +757,7 @@ data class TodoDecisionAsk(
     val summary: String? = null,
     val recommend: String? = null,
     val link: String? = null,
+    val links: List<TodoCardLink>? = null,
     @SerialName("asked_at") val askedAt: String = "",
     val risk: String? = null,
     @SerialName("resume_terminal") val resumeTerminal: TodoDecisionTerminal? = null,

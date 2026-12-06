@@ -1145,6 +1145,7 @@ type askEscalateArgs struct {
 	RawTodoID             string
 	TodoID, InteractionID string
 	Reason, Recommend     string
+	Links                 []visualLink
 	WhyOwner              string
 	P0                    bool
 }
@@ -1153,12 +1154,14 @@ type askEscalateArgs struct {
 // why_owner and a reason. The notify judgment evaluation reads the model's calls with it too.
 func parseAskEscalateArgs(args json.RawMessage) (askEscalateArgs, error) {
 	var a struct {
-		TodoID        string `json:"todo_id"`
-		InteractionID string `json:"interaction_id"`
-		Reason        string `json:"reason"`
-		Recommend     string `json:"recommend"`
-		WhyOwner      string `json:"why_owner"`
-		P0            bool   `json:"p0"`
+		Link          string       `json:"link"`
+		Links         []visualLink `json:"links"`
+		TodoID        string       `json:"todo_id"`
+		InteractionID string       `json:"interaction_id"`
+		Reason        string       `json:"reason"`
+		Recommend     string       `json:"recommend"`
+		WhyOwner      string       `json:"why_owner"`
+		P0            bool         `json:"p0"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return askEscalateArgs{}, fmt.Errorf("arguments: %w", err)
@@ -1176,7 +1179,7 @@ func parseAskEscalateArgs(args json.RawMessage) (askEscalateArgs, error) {
 	if reason == "" {
 		return askEscalateArgs{}, errors.New("reason is required: in a sentence, what the user is to decide")
 	}
-	return askEscalateArgs{RawTodoID: a.TodoID, TodoID: todoID, InteractionID: interactionID, Reason: reason, Recommend: recommend, WhyOwner: a.WhyOwner, P0: a.P0}, nil
+	return askEscalateArgs{RawTodoID: a.TodoID, TodoID: todoID, InteractionID: interactionID, Reason: reason, Recommend: recommend, Links: normalizedCardLinks(a.Link, a.Links), WhyOwner: a.WhyOwner, P0: a.P0}, nil
 }
 
 // toolAskEscalate hands the user a task's waiting cards or one taskless card held by the caller.
@@ -1187,7 +1190,7 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	}
 	todoID, interactionID, reason, recommend := p.TodoID, p.InteractionID, p.Reason, p.Recommend
 	a := p
-	d := proto.Delegate{Reason: reason, Recommend: recommend}
+	d := proto.Delegate{Reason: reason, Recommend: recommend, Links: p.Links}
 	esc := escalation{level: escalateLevel(a.WhyOwner, a.P0), whyOwner: a.WhyOwner}
 	esc.held = esc.level != assistantwire.LevelP0 && s.quietModeOn(ctx)
 	if interactionID != "" {

@@ -358,6 +358,7 @@
         "summary": {"type": "string"},
         "recommend": {"type": "string"},
         "link": {"type": "string"},
+        "links": {"type": "array", "items": {"$ref": "card-links.schema.json#/$defs/TodoCardLink"}},
         "asked_at": {"type": "string", "format": "date-time"},
         "risk": {"type": "string"},
         "resume_terminal": {"$ref": "#/$defs/TodoDecisionTerminal"},

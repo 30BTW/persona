@@ -2,6 +2,7 @@
 
 package persona.core.contracts
 
+import persona.core.contracts.generated.TodoCardLink
 import persona.core.contracts.CoreText.Key
 import persona.core.contracts.CoreText
 import persona.core.contracts.api.ExtensionView
@@ -1517,6 +1518,7 @@ data class Delegate(
     @SerialName("cost") val cost: String? = null,
     @SerialName("reason") val reason: String? = null,
     @WireTime @SerialName("deadline") val deadline: String? = null,
+    val links: List<TodoCardLink>? = null,
 )
 
 @KeepGeneratedSerializer

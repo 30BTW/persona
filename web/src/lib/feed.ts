@@ -1,3 +1,4 @@
+import type { TodoCardLink } from "./card-links-wire";
 import { conversationDeletionScope, deletedConversationID, onConversationDeleted } from "./conversation-deleted";
 // Tasks dispatched from an assistant conversation (docs/assistant/unified-entry.md, iOS TasksStore / Shared/Tasks.swift): the plans,
 // each conversation's feed (what the hub inserted into it), where those go among the chat's lines, the day lines and
@@ -145,6 +146,7 @@ export interface TodayBody {
 /** `brief`: the fixed part of a morning or evening run (docs/protocol/protocol.md), as the hub worked it out when the run started. */
 export interface BriefRow {
   evidence_link?: string;
+  links?: TodoCardLink[];
   /** The card (waiting), the to-do (accept). */
   id: string;
   title: string;

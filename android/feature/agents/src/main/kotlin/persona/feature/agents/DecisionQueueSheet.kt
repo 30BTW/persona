@@ -32,6 +32,7 @@ import persona.core.contracts.TodoDecisionBatchResult
 import persona.core.contracts.generated.TodoDecisionCauseKind
 import persona.core.designsystem.ContentTokens
 import persona.core.designsystem.JButton
+import persona.core.designsystem.TodoCardLinks
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
 import persona.core.designsystem.JCard
@@ -766,7 +767,8 @@ private fun DecisionCardContextBody(item: PendingDecisionItem) {
     item.ask.costOfWaiting?.trim()?.takeIf(String::isNotEmpty)?.let { cost ->
         Text(cost, style = PersonaTheme.type.caption, color = palette.cautionText)
     }
-    item.safeLink?.let { url ->
+    if (!item.ask.links.isNullOrEmpty()) TodoCardLinks(item.ask.links)
+    else item.safeLink?.let { url ->
         Row(
             modifier = Modifier
                 .clip(PersonaTheme.shapes.controlShape)

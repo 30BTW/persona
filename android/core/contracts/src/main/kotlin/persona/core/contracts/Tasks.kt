@@ -1,5 +1,6 @@
 package persona.core.contracts
 
+import persona.core.contracts.generated.TodoCardLink
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -396,6 +397,7 @@ data class TodoAsk(
     val suggestion: RuleSuggestion? = null,
     val summary: String? = null,
     val link: String? = null,
+    val links: List<TodoCardLink>? = null,
 )
 
 /** Fresh observed facts for one PR of a task (#7935); older hubs omit them. */

@@ -428,6 +428,7 @@ internal fun InteractionForm(
         val hasStatus = deliveryUncertain || (!readOnly && !interaction.answerLocked && busy) || (delivery == null && refusal != null)
         val hasExpiryLine = readOnly || (full && delivery == null && !uncertain && !busy)
         if (interaction.kind == "question") DelegateNotes(interaction, recommendationOnOptions)
+        TodoCardLinks(interaction.delegate?.links)
         // In the conversation's dock the session is the page itself and the countdown is in the dock's header.
         if (full) Text(interactionSource(interaction, machine), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
         sourceLabel?.let { Text(it.text(), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2) }

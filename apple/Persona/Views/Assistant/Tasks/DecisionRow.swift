@@ -367,6 +367,7 @@ struct DecisionRow: View {
                 // the exact same measured height as the previous one.
                 DecisionRowTextBody(ask: ask, options: options)
                     .id(ask.askedAt)
+                TodoCardLinks(links: ask.links, legacy: ask.link)
                 // Held for the briefing (#5803): nothing was pushed for it, which is why it did not ring.
                 if ask.isForBriefing, state?.ended != true { BriefHeldMark(id: todo.id) }
                 footer.padding(.top, Theme.Space.xs)

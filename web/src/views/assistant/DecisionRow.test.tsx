@@ -1010,3 +1010,15 @@ describe("a decision in the Needs you tray", () => {
     }
   });
 });
+
+
+it("shows every evidence link on a decision row (#22595)", async () => {
+  ask = { ...decision, ...{ links: [
+    { label: "Preview", url: "https://example.com/preview" },
+    { label: "Report", url: "https://example.com/report" },
+  ] } };
+  await mount();
+  expect([...host.querySelectorAll<HTMLAnchorElement>("a[data-decision-link]")].map(a => a.href)).toEqual([
+    "https://example.com/preview", "https://example.com/report",
+  ]);
+});

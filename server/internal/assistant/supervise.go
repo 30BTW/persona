@@ -157,8 +157,9 @@ type TaskReview struct {
 	Note                string           `json:"note,omitempty"`
 	// UserCheck: an accepted review that still wants the owner to look themselves (task_review user_check): its
 	// "Please verify" waits for them instead of being passed by the supervisor (acceptance_supervisor.go, #3240).
-	UserCheck bool   `json:"user_check,omitempty"`
-	Link      string `json:"link,omitempty"` // Deliverable named by the supervisor for owner verification.
+	UserCheck bool         `json:"user_check,omitempty"`
+	Links     []visualLink `json:"links,omitempty"`
+	Link      string       `json:"link,omitempty"` // Deliverable named by the supervisor for owner verification.
 	// VerifiedDelivery keeps the checked delivery when acceptance is deferred to the owner's Pass.
 	VerifiedDelivery *reviewDelivery `json:"verified_delivery,omitempty"`
 	// UnconfirmedOwnerInstructions records the number of linked sessions with an owner instruction outside the last assignment.

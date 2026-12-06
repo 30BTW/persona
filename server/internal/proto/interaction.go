@@ -319,12 +319,13 @@ type Interaction struct {
 // Delegate is the assistant's context on a question it left to the user (Interaction.Delegate): it is a red line or
 // about the goal itself, or the assistant could not tell.
 type Delegate struct {
-	What      string     `json:"what,omitempty"`      // what this is about, in a line
-	WhyNow    string     `json:"why_now,omitempty"`   // why the agent asks now
-	Recommend string     `json:"recommend,omitempty"` // the answer it recommends (an option's label when there is one)
-	Cost      string     `json:"cost,omitempty"`      // what not taking the recommendation costs
-	Reason    string     `json:"reason,omitempty"`    // why it is the user's to answer
-	Deadline  *time.Time `json:"deadline,omitempty"`  // by when: 24 hours, or the card's expiry when that is sooner
+	Links     []TodoCardLink `json:"links,omitempty"`
+	What      string         `json:"what,omitempty"`      // what this is about, in a line
+	WhyNow    string         `json:"why_now,omitempty"`   // why the agent asks now
+	Recommend string         `json:"recommend,omitempty"` // the answer it recommends (an option's label when there is one)
+	Cost      string         `json:"cost,omitempty"`      // what not taking the recommendation costs
+	Reason    string         `json:"reason,omitempty"`    // why it is the user's to answer
+	Deadline  *time.Time     `json:"deadline,omitempty"`  // by when: 24 hours, or the card's expiry when that is sooner
 }
 
 // Field is one input of a card (Interaction.Fields).

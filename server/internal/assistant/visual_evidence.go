@@ -76,11 +76,7 @@ type visualMetricRow struct {
 }
 
 // visualLink is one preview, recording, dashboard, diff, or report direct link (http/https only).
-type visualLink struct {
-	Label string `json:"label"`
-	URL   string `json:"url"`
-	Kind  string `json:"kind,omitempty"`
-}
+type visualLink = proto.TodoCardLink
 
 // todoVisualEvidence is the sanitized client-facing visual evidence payload exposed on todoAsk.
 // It deliberately omits raw local filesystem paths, machine IDs, and internal upload error markers.
@@ -224,13 +220,12 @@ func normalizeVisualMetricStatus(raw string) string {
 	}
 }
 
-func normalizeVisualLinkKind(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "preview", "recording", "report", "dashboard", "diff":
-		return strings.ToLower(strings.TrimSpace(raw))
-	default:
-		return ""
+func normalizeVisualLinkKind(raw proto.TodoCardLinkKind) proto.TodoCardLinkKind {
+	normalized := proto.TodoCardLinkKind(strings.ToLower(strings.TrimSpace(string(raw))))
+	if normalized.Valid() {
+		return normalized
 	}
+	return ""
 }
 
 func visualLinkFallbackLabel(u string) string {
@@ -360,9 +355,9 @@ func validateVisualEvidence(in *visualEvidence) (*visualEvidence, error) {
 		if !ok {
 			return nil, fmt.Errorf("visual_evidence.links[%d].url: must be a valid http(s) URL without whitespace or control characters", idx)
 		}
-		rawKind := strings.TrimSpace(lk.Kind)
+		rawKind := lk.Kind
 		kind := normalizeVisualLinkKind(rawKind)
-		if rawKind != "" && kind == "" {
+		if strings.TrimSpace(string(rawKind)) != "" && kind == "" {
 			return nil, fmt.Errorf("visual_evidence.links[%d].kind: must be one of preview, recording, report, dashboard, diff", idx)
 		}
 		if seenURLs[normURL] {
@@ -934,7 +929,7 @@ func visualEvidencePanelTitle(l i18n.Lang, ve *visualEvidence, hasFollowUp bool)
 	return i18n.T(l, "assistant-reports.decision_details_visual_title", i18n.Args{"summary": summary})
 }
 
-func visualLinkKindLabel(l i18n.Lang, kind string) string {
+func visualLinkKindLabel(l i18n.Lang, kind proto.TodoCardLinkKind) string {
 	switch normalizeVisualLinkKind(kind) {
 	case "preview":
 		return i18n.T(l, "assistant-reports.decision_visual_link_kind_preview")

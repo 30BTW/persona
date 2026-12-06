@@ -484,6 +484,7 @@ type TodoDecisionAsk struct {
 	Summary        string                `json:"summary,omitempty"`
 	Recommend      string                `json:"recommend,omitempty"`
 	Link           string                `json:"link,omitempty"`
+	Links          []proto.TodoCardLink  `json:"links,omitempty"`
 	AskedAt        time.Time             `json:"asked_at"`
 	Risk           string                `json:"risk,omitempty"`
 	ResumeTerminal *TodoDecisionTerminal `json:"resume_terminal,omitempty"`

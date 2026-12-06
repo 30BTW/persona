@@ -135,6 +135,7 @@ internal fun TaskDecisionAnswers(
                 )
             }
             if (ask.forBriefing) ForBriefingMark()
+            TodoCardLinks(ask.links, ask.link)
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.sm)) {
                 options.forEachIndexed { index, option ->
                     val isArmed = ask.confirmsOptions && armed == index && answered == null

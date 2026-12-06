@@ -24,7 +24,7 @@ export interface DelegateLine {
 
 const FIELDS = ["what", "why_now", "recommend", "cost", "reason", "deadline"] as const;
 
-function fieldLabel(key: keyof Delegate): string {
+function fieldLabel(key: Exclude<keyof Delegate, "links">): string {
   switch (key) {
     case "what":
       return t("chat-delegate.field_what");

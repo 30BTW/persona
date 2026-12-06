@@ -317,7 +317,14 @@ def criterion_evidence():
         yield c["expected"]["definition"], f"{where}.expected.value", c["expected"]["value"]
 
 
-SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch, "card-actions.schema.json": card_actions,
+def card_links():
+    for where, c in domain_cases("card-links"):
+        yield c["expected"]["definition"], f"{where}.expected.value", c["expected"]["value"]
+
+
+SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
+           "card-actions.schema.json": card_actions,
+           "card-links.schema.json": card_links,
            "criterion-evidence.schema.json": criterion_evidence,
            "device-prefs.schema.json": device_pref_frames,
            "extension-notifications.schema.json": extension_notifications,

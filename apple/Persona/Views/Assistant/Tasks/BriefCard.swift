@@ -342,6 +342,7 @@ struct BriefAcceptRow: View {
                 if showsTitle { Text(row.title).font(Theme.Font.secondaryMedium) }
                 if let verdict = row.verdict, !verdict.isEmpty { Text(verdict).font(Theme.Font.caption) }
                 if let detail = row.detail, !detail.isEmpty { Text(detail).font(Theme.Font.caption).foregroundStyle(.secondary) }
+                TodoCardLinks(links: row.links, legacy: row.evidenceLink)
                 if let option = row.recommend, !option.isEmpty {
                     Text("Recommended: \(option)").font(Theme.Font.caption).foregroundStyle(.secondary)
                 }

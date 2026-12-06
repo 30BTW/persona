@@ -1,4 +1,5 @@
 import SwiftUI
+import PersonaWire
 
 /// What a question card shows about the assistant (#544, docs/assistant/assistant.md "Assistant answers questions
 /// first"): that it is looking at the card, and what it found for you to decide with.
@@ -7,10 +8,11 @@ struct DelegateNotes: View {
 
     var body: some View {
         let lines = Delegated.context(interaction).lines
-        if interaction.isDelegating || !lines.isEmpty {
+        if interaction.isDelegating || !lines.isEmpty || interaction.delegate?.links?.isEmpty == false {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 if interaction.isDelegating { looking }
                 if !lines.isEmpty { context(lines) }
+                TodoCardLinks(links: interaction.delegate?.links)
             }
         }
     }
@@ -363,6 +365,44 @@ struct DelegatedHistorySection: View {
                 }
             } header: {
                 Text("Questions the assistant answered")
+            }
+        }
+    }
+}
+
+/// Labelled evidence uses the same button and in-app browser as a task's waiting source.
+struct TodoCardLinks: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openLink) private var openLink
+    @State private var opened: LinkTarget?
+    let targets: [TodoCardLinkTarget]
+
+    init(links: [TodoCardLink]?, legacy: String? = nil) {
+        targets = TodoCardLinkTarget.targets(links: links, legacy: legacy)
+    }
+
+    var body: some View {
+        if !targets.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                ForEach(targets.indices, id: \.self) { index in
+                    let target = targets[index]
+                    Button {
+                        if let openLink { openLink(target.url) }
+                        else { opened = LinkTarget(url: target.url) }
+                    } label: {
+                        Label {
+                            Text(target.label).lineLimit(1)
+                        } icon: {
+                            ThemedIcon(Theme.Icon.link)
+                        }
+                        .font(Theme.Font.captionStrong)
+                    }
+                    .themedButton()
+                    .accessibilityIdentifier("todo.card.link.\(index)")
+                }
+            }
+            .sheet(item: $opened) { target in
+                LinkSheet(target: target, key: model.assistantMain ?? model.assistantCurrent)
             }
         }
     }

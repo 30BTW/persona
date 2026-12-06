@@ -631,3 +631,15 @@ it("keeps live-round evidence beside historical brief guards without exposing an
     act(() => updateTodoCache(() => ({ todos: before })));
   }
 });
+
+it.each([undefined, "done", "decide"] as const)("keeps every evidence link in a Brief conclusion for %s (#22595)", (outcome) => {
+  const links = [{ label: "Preview", url: "https://example.com/preview" }, { label: "Report", url: "https://example.com/report" }];
+  drawDecision({ id: "demo", title: "Review the plan", waited_s: 0, asked_at: ASKED, verdict: "Ready", outcome, links });
+  expect([...host.querySelectorAll<HTMLAnchorElement>("a[data-decision-link]")].map(a => [a.textContent, a.href])).toEqual(links.map(link => [link.label, link.url]));
+});
+
+it("renders both canonical links from a stored serialized briefing", () => {
+  const links = [{ label: "Search change", url: "https://example.com/search" }, { label: "API change", url: "https://example.com/api" }];
+  draw(item(body({ waiting: [], failed: [], done: [], accept: [{ id: "stored-links", title: "Review changes", waited_s: 0, asked_at: ASKED, verdict: "Ready", links }] })));
+  expect([...host.querySelectorAll<HTMLAnchorElement>("a[data-decision-link]")].map(a => [a.textContent?.trim(), a.href])).toEqual(links.map(link => [link.label, link.url]));
+});

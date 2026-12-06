@@ -84,7 +84,7 @@ func batchRecommendEligible(t Todo, a *acceptAsk) bool {
 	if _, findingDrop := findingDropID(a.Reason); findingDrop {
 		return false
 	}
-	if a.VisualEvidence.HasAny() {
+	if a.VisualEvidence.HasAny() || len(a.Links) > 1 {
 		return false
 	}
 	return askRisk(a, t.Agents) == assistantwire.OwnerAskRiskSafe
@@ -526,6 +526,11 @@ func buildBatchGroupBlock(l i18n.Lang, g batchDecisionSection) renderedBatchBloc
 			"headline":  botcard.EscapeMarkdown(shortHead),
 			"recommend": botcard.EscapeMarkdown(shortRec),
 		})
+		for _, evidence := range item.ask.Links {
+			if evidence.URL != item.evidenceLink && botcard.MarkdownLinkOK(evidence.URL) {
+				line += " · [" + botcard.EscapeMarkdown(evidence.Label) + "](" + evidence.URL + ")"
+			}
+		}
 		if i < inlineCount {
 			lines = append(lines, line)
 		}
@@ -608,6 +613,11 @@ func buildIndividualReviewBlock(l i18n.Lang, items []batchDecisionEntry) rendere
 		if botcard.MarkdownLinkOK(link) {
 			line += " · [" + botcard.EscapeMarkdown(i18n.T(l, "assistant-reports.accept_open")) + "](" + link + ")"
 		}
+		for _, evidence := range item.ask.Links {
+			if evidence.URL != item.evidenceLink && botcard.MarkdownLinkOK(evidence.URL) {
+				line += " · [" + botcard.EscapeMarkdown(evidence.Label) + "](" + evidence.URL + ")"
+			}
+		}
 		if i < inlineCount {
 			lines = append(lines, line)
 		}
@@ -662,6 +672,11 @@ func formatBatchItemDetail(l i18n.Lang, item batchDecisionEntry, showRec bool) s
 		parts = append(parts, i18n.T(l, "assistant-reports.verdict_link", i18n.Args{
 			"link": "[" + botcard.EscapeMarkdown(clip(link, 80)) + "](" + link + ")",
 		}))
+	}
+	for _, evidence := range item.ask.Links {
+		if evidence.URL != item.evidenceLink && botcard.MarkdownLinkOK(evidence.URL) {
+			parts = append(parts, "["+botcard.EscapeMarkdown(evidence.Label)+"]("+evidence.URL+")")
+		}
 	}
 	return strings.Join(parts, "\n")
 }
