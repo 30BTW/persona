@@ -46,6 +46,7 @@ func (s *Service) todosSessionsChanged(ctx context.Context, d DeviceSessions) {
 		s.todosChanged(ctx)
 	}
 	s.updateTodoAgentSnapshots(ctx, d.MachineID, d.Sessions)
+	s.drainStoppedWorkspaceHolders(ctx, d.MachineID, d.Sessions)
 	s.syncTodoTokens(d.MachineID, d.Connected, tokenRows(d.Sessions))
 }
 

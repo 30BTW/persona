@@ -524,6 +524,9 @@ type tasksState struct {
 	// workspaceQueueMu serializes deterministic FIFO dequeues for occupied existing workspaces (task_workspace_queue.go).
 	workspaceQueueMu     sync.Mutex
 	workspaceDispatching map[string]bool
+	// stoppedHolders: the (machine, session) Agents of open to-dos last seen ended in their machine's list, so their
+	// folder's waiters are drained once on that transition (drainStoppedWorkspaceHolders).
+	stoppedHolders       map[[2]string]bool
 	lastWorkspaceQueueAt time.Time
 	// turns: the turns completion handling took up, kept in the database (task_turns.go).
 	turns turnsState

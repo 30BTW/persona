@@ -77,7 +77,7 @@ An explicit `new` on that older node requires engine checkout support.
 A Git source with no starting commit cannot produce a checkout (#5548). An inferred `new` then reuses
 a free source directory and refuses an occupied one. An explicit `new` returns the missing-commit error.
 An explicit `workspace` overrides inference. When a caller knows a particular checkout, it should name it with `existing`.
-When an explicit `existing` workspace is occupied by another open task and the caller either sets `workspace.queue: true` or names that occupying task in `after`, the hub parks the task in a durable workspace queue (`TaskQueue` with key `workspace_occupied`) instead of failing into a start-error card (#13142). When the occupying task completes, is accepted/cancelled, or otherwise releases the workspace, the hub deterministically dequeues and auto-starts the next FIFO waiter on that `(machine, workspace)` whose `after` prerequisites are satisfied, without polling timers. Without `queue: true` or a matching `after` prerequisite, occupancy still refuses immediately naming the occupying task.
+When an explicit `existing` workspace is occupied by another open task and the caller either sets `workspace.queue: true` or names that occupying task in `after`, the hub parks the task in a durable workspace queue (`TaskQueue` with key `workspace_occupied`) instead of failing into a start-error card (#13142). When the occupying task completes, is accepted/cancelled, or otherwise releases the workspace, the hub deterministically dequeues and auto-starts the next FIFO waiter on that `(machine, workspace)` whose `after` prerequisites are satisfied, without polling timers. Since occupancy is folder overlap (#22426), a release also wakes waiters queued on a folder inside or around the released one, and an Agent whose session ends while its to-do stays open wakes them on the session list that shows it ended. Without `queue: true` or a matching `after` prerequisite, occupancy still refuses immediately naming the occupying task.
 Saved repository bindings may also declare an optional `task_workflow` preference (`"isolated"` / unset by default, or `"shared_branch"`, #13204). When `workspace` is omitted on a writable task targeting a `"shared_branch"` repository, default resolution reuses the checkout with `queue: true` (cooperating with #13142 instead of splitting to `new` or failing on occupancy) and uses a `container` workspace when a to-do binds multiple repositories (cooperating with #13143); `"isolated"` or unset preserves the existing defaults unchanged, and any explicit `workspace` overrides inference.
 For an explicit `new.branch`, admission first asks the node whether that branch already has a checkout in the same repository.
 It reuses that checkout only after a successful clean-tree check, complete live-Agent inventory, and the hub's unfinished-task
@@ -94,6 +94,13 @@ task directories with the two spellings folded (`taskDirKey` in `server/internal
 occupied under one spelling is occupied under the other. The leftover a refusal names for `{"existing": "<path>"}` gets portable
 git links before the refusal, and any linked worktree `workspace.resolve` hands to a terminal gets them too, so git works
 there in a terminal that sees only the home's spelling.
+Occupancy is a folder overlap, not a string match (#22426, `taskWorkspaceOwner`): a writer in a folder occupies that folder,
+every folder inside it and every folder it is inside, while siblings stay free. The filesystem root, the home and the folders
+above the home are containers, not workspaces: an Agent there does not occupy the projects below, and a project does not
+occupy the home. The hold follows the run, not the stored row: an Agent occupies its folder while its to-do is open and not
+cancelled, its link is neither released nor dismissed, it has no start error, and its session is not confirmed ended
+(listed stopped or archived, or its computer gone from the hub). An Agent waiting on its owner keeps the folder, and one
+whose state is unknown stays fail-closed as occupying it.
 Inference uses the node's `worktree.status`; if the node cannot answer, the plan reports the error and asks for an explicit choice.
 The same preference is available through `persona_settings` as `assistant.task_workspace_preference`.
 

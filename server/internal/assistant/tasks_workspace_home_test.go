@@ -62,21 +62,21 @@ func TestTaskWorkspaceOwnerFoldsLinkedHomeSpellings(t *testing.T) {
 	ctx := context.Background()
 	owner := physicalWriter(t, s)
 	for _, cwd := range []string{"/home/me/code/app", "/home/me/code/app/", "/data/home/me/code/app"} {
-		if got := s.taskWorkspaceOwner(ctx, "box", cwd, "", false); got == nil || got.ID != owner.ID {
+		if got := s.taskWorkspaceOwner(ctx, "box", cwd, ""); got == nil || got.ID != owner.ID {
 			t.Errorf("%s: owner = %v, want %s", cwd, got, owner.ID)
 		}
 	}
-	if got := s.taskWorkspaceOwner(ctx, "box", "/home/me/code", "", true); got == nil || got.ID != owner.ID {
+	if got := s.taskWorkspaceOwner(ctx, "box", "/home/me/code", ""); got == nil || got.ID != owner.ID {
 		t.Errorf("a checkout root above the writer under the other spelling: owner = %v", got)
 	}
-	if got := s.taskWorkspaceOwner(ctx, "box", "/home/me/code/other", "", false); got != nil {
+	if got := s.taskWorkspaceOwner(ctx, "box", "/home/me/code/other", ""); got != nil {
 		t.Errorf("another folder is busy: %v", got)
 	}
 	// A claim made under the home's spelling (admission before the Agent is linked) holds the resolved one too.
 	s.tasks.mu.Lock()
 	s.tasks.workspaceClaims = map[string]string{"box\x00" + s.taskDirKey(ctx, "box")("/home/me/code/claimed"): owner.ID}
 	s.tasks.mu.Unlock()
-	if got := s.taskWorkspaceOwner(ctx, "box", "/data/home/me/code/claimed", "", false); got == nil || got.ID != owner.ID {
+	if got := s.taskWorkspaceOwner(ctx, "box", "/data/home/me/code/claimed", ""); got == nil || got.ID != owner.ID {
 		t.Errorf("claim under the home's spelling not found from the resolved one: %v", got)
 	}
 }

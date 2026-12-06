@@ -400,7 +400,7 @@ func TestTodosV2BlockerGuardRunPlanTaskStartFromWorkspaceAndGatewayClaims(t *tes
 		if !admissionReleased {
 			t.Fatal("expected admissionRelease to be called on blocker defer")
 		}
-		if owner := s.taskWorkspaceOwner(ctx, "server", "/work/app", "", false); owner != nil {
+		if owner := s.taskWorkspaceOwner(ctx, "server", "/work/app", ""); owner != nil {
 			t.Fatalf("expected workspace claim released, still owned by %+v", owner)
 		}
 		reloaded, err := s.loadPlan(ctx, plan.ID)

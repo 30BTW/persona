@@ -436,7 +436,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			effMachine := s.effectiveBoardMachine(t.Machine)
 			wsPath := t.WorkspaceResolved.Path
 			wsKey := effMachine + "\x00" + s.taskDirKey(ctx, t.Machine)(wsPath)
-			owner := s.taskWorkspaceOwner(ctx, t.Machine, wsPath, t.TodoID, false)
+			owner := s.taskWorkspaceOwner(ctx, t.Machine, wsPath, t.TodoID)
 			if owner == nil {
 				if prev, ok := planOwners[wsKey]; ok {
 					cp := prev
