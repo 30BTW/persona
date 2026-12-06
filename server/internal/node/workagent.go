@@ -335,6 +335,9 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 	}
 	rawCmd := workAgentCommandWithSettings(command, program, model, effort, mode, settingsJSON)
 	if kind == agyAgent && uuidRe.MatchString(resumeConv) {
+		n.mu.Lock()
+		n.removeAgyClearedLocked(pane, resumeConv)
+		n.mu.Unlock()
 		rawCmd = workAgentResume(agyAgent, rawCmd, resumeConv)
 	}
 	cmd := withHerdrAgent(typedHerdrAgent(launch, herdrName, shells...), rawCmd)

@@ -190,22 +190,22 @@ func (n *Node) agyHasRawPaneAttribution(conversation string) bool {
 		if a.PaneID == "" {
 			continue
 		}
-		if reportedAgyConversation(a) == conversation || n.agyReports[a.PaneID].conversation == conversation {
+		if n.agyHerdrReportedLocked(a) == conversation || n.agyHookReportedLocked(a.PaneID) == conversation {
 			return true
 		}
-		if b := n.agyBound[a.PaneID]; b.verified && b.conversation == conversation {
+		if b := n.agyBound[a.PaneID]; b.verified && b.conversation == conversation && !n.agyIsClearedLocked(a.PaneID, conversation) {
 			return true
 		}
 	}
 	for _, agents := range n.hostAgents {
 		for _, a := range agents {
-			if a.PaneID != "" && reportedAgyConversation(a) == conversation {
+			if a.PaneID != "" && n.agyHerdrReportedLocked(a) == conversation {
 				return true
 			}
 		}
 	}
-	for _, rep := range n.agyReports {
-		if rep.conversation == conversation && time.Since(rep.at) <= agyReportGrace {
+	for pane, rep := range n.agyReports {
+		if n.agyHookReportedLocked(pane) == conversation && time.Since(rep.at) <= agyReportGrace {
 			return true
 		}
 	}

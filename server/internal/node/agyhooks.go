@@ -332,6 +332,36 @@ func (n *Node) agyHookKind(req sockRequest) map[string]any {
 		return map[string]any{"ok": false}
 	}
 	n.mu.Lock()
+	var checked map[string]bool
+	for {
+		if n.agyIsClearedLocked(req.Pane, identity.Conversation) {
+			n.mu.Unlock()
+			return map[string]any{"ok": true}
+		}
+		var unchecked map[string]bool
+		for parent := range n.agyCleared[req.Pane] {
+			if !checked[parent] {
+				if unchecked == nil {
+					unchecked = map[string]bool{}
+				}
+				unchecked[parent] = true
+			}
+		}
+		if len(unchecked) == 0 {
+			break
+		}
+		n.mu.Unlock()
+		if n.agyIsSubagentOfCleared(identity.Conversation, unchecked) {
+			return map[string]any{"ok": true}
+		}
+		if checked == nil {
+			checked = map[string]bool{}
+		}
+		for parent := range unchecked {
+			checked[parent] = true
+		}
+		n.mu.Lock()
+	}
 	if n.agyReports == nil {
 		n.agyReports = map[string]agyHookReport{}
 	}

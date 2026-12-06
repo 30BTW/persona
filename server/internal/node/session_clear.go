@@ -18,6 +18,7 @@ import (
 
 type sessionClearLaunch struct {
 	id, launcher, engine, cwd, mode, effort, agyConversation string
+	agyCleared                                               []string
 	execution                                                modelExecution
 	previous                                                 sessionState
 	title                                                    string
@@ -226,6 +227,10 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 		if p.agyConversation == "" {
 			return nil, clearUnsupported("the original Antigravity conversation could not be identified for recovery")
 		}
+		p.agyCleared = []string{p.agyConversation}
+		if raw := reportedAgyConversation(a); raw != "" && raw != p.agyConversation {
+			p.agyCleared = append(p.agyCleared, raw)
+		}
 		if p.execution.Model == "" {
 			p.execution.Model = n.agyTranscriptModel(id, a.PaneID)
 		}
@@ -269,13 +274,34 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 		delete(n.codexWaiting, a.PaneID)
 	}
 	if p.engine == agyAgent {
+		candidates := append([]string(nil), p.agyCleared...)
+		p.agyCleared = nil
+		addCleared := func(conv string) {
+			if conv == "" || n.agyIsClearedLocked(a.PaneID, conv) {
+				return
+			}
+			n.addAgyClearedLocked(a.PaneID, conv)
+			p.agyCleared = append(p.agyCleared, conv)
+		}
+		for _, conv := range candidates {
+			addCleared(conv)
+		}
+		addCleared(p.agyConversation)
+		addCleared(reportedAgyConversation(a))
+		addCleared(n.agyReports[a.PaneID].conversation)
+		for _, byPane := range n.hostAgyRaw {
+			addCleared(byPane[a.PaneID])
+		}
+		for _, agents := range n.hostAgents {
+			for _, raw := range agents {
+				if raw.PaneID == a.PaneID {
+					addCleared(reportedAgyConversation(raw))
+				}
+			}
+		}
 		delete(n.agyReports, a.PaneID)
 		delete(n.agyBound, a.PaneID)
 		delete(n.agyShown, p.id)
-		if n.agyCleared == nil {
-			n.agyCleared = make(map[string]string)
-		}
-		n.agyCleared[a.PaneID] = p.agyConversation
 	}
 	mark := n.personaTabLocked(a)
 	n.mu.Unlock()
@@ -311,6 +337,13 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 		}
 		n.logf("session %s: clear start failed: %v; recovery: %v", p.id, startErr, err)
 		if err != nil {
+			if p.engine == agyAgent {
+				n.mu.Lock()
+				for _, conv := range p.agyCleared {
+					n.removeAgyClearedLocked(a.PaneID, conv)
+				}
+				n.mu.Unlock()
+			}
 			return "", refusal(proto.CodeClearFailedStopped, fmt.Sprintf("the fresh start failed (%v), and the previous session could not resume (%v)", startErr, err), nil)
 		}
 		return "", refusal(proto.CodeClearFailed, "the fresh start failed and the previous session resumed in its terminal", nil)
@@ -356,7 +389,9 @@ func (n *Node) restoreClearedSession(ctx context.Context, p *sessionClearLaunch,
 		return n.resumeCodex(ctx, launch, p.id, st, argv, "", a.WorkspaceID, "")
 	case agyAgent:
 		n.mu.Lock()
-		delete(n.agyCleared, a.PaneID) // rollback deliberately resumes the conversation that was excluded
+		for _, conv := range p.agyCleared {
+			n.removeAgyClearedLocked(a.PaneID, conv) // rollback deliberately resumes the conversation that was excluded
+		}
 		n.mu.Unlock()
 		launch, err := n.launcherFor(h.Kind())
 		if err != nil {

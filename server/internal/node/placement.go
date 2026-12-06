@@ -133,6 +133,9 @@ func (n *Node) evictHerdrPane(h *herdrHost, pane string) {
 	if agents, ok := n.hostAgents[host.Herdr]; ok {
 		n.hostAgents[host.Herdr] = withoutPane(agents, pane)
 	}
+	if raw := n.hostAgyRaw[host.Herdr]; raw != nil {
+		delete(raw, pane)
+	}
 	if l, ok := n.layouts[host.Herdr]; ok {
 		l.panes = withoutPane(l.panes, pane)
 		l.paneIndex = maps.Clone(l.paneIndex)
@@ -197,6 +200,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 		kind   string
 		seq    uint64
 		agents []host.Agent
+		agyRaw map[string]string
 		full   bool
 		err    error
 	}
@@ -208,7 +212,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 			defer wg.Done()
 			o := &outs[i]
 			o.host, o.kind, o.seq = h, h.Kind(), seq
-			o.agents, o.full, o.err = n.lookAtSnapshot(ctx, h, epoch, seq, strict, "", &o.traex)
+			o.agents, o.agyRaw, o.full, o.err = n.lookAtSnapshotWithRaw(ctx, h, epoch, seq, strict, "", &o.traex)
 		}(i, h, seqs[i])
 	}
 	wg.Wait()
@@ -258,6 +262,9 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 	if n.hostAgents == nil {
 		n.hostAgents = map[string][]host.Agent{}
 	}
+	if n.hostAgyRaw == nil {
+		n.hostAgyRaw = map[string]map[string]string{}
+	}
 	if n.hostAgentsSeq == nil {
 		n.hostAgentsSeq = map[string]uint64{}
 	}
@@ -294,6 +301,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 		}
 		n.hostAgentsSeq[o.kind] = o.seq
 		n.hostAgents[o.kind] = o.agents
+		n.hostAgyRaw[o.kind] = o.agyRaw
 		n.saveTraexHostEvidence(o.kind, o.traex)
 	}
 	if !answered {
@@ -345,7 +353,7 @@ func (n *Node) refreshHostForPaneStrict(ctx context.Context, h host.Host, paneID
 	seq := n.nextHostSnapSeqLocked(h.Kind())
 	n.mu.Unlock()
 	var proof traexHostEvidence
-	agents, full, err := n.lookAtSnapshot(ctx, h, epoch, seq, true, paneID, &proof)
+	agents, agyRaw, full, err := n.lookAtSnapshotWithRaw(ctx, h, epoch, seq, true, paneID, &proof)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -353,7 +361,7 @@ func (n *Node) refreshHostForPaneStrict(ctx context.Context, h host.Host, paneID
 		if !errors.Is(err, host.ErrNotRunning) {
 			return fmt.Errorf("incomplete host inventory %s: %w", h.Kind(), err)
 		}
-		agents, full, err = nil, true, nil
+		agents, agyRaw, full, err = nil, nil, true, nil
 	}
 	if !full {
 		return fmt.Errorf("incomplete host inventory %s: full snapshot unavailable", h.Kind())
@@ -373,11 +381,15 @@ func (n *Node) refreshHostForPaneStrict(ctx context.Context, h host.Host, paneID
 	if n.hostAgents == nil {
 		n.hostAgents = map[string][]host.Agent{}
 	}
+	if n.hostAgyRaw == nil {
+		n.hostAgyRaw = map[string]map[string]string{}
+	}
 	// A newer snapshot of this host already in hostAgents stays (#2133); the merge below still runs, so the caller reads
 	// agents at least as new as this snapshot (refreshHostInventoryWithFailures, #17826).
 	if seq >= n.hostAgentsSeq[h.Kind()] {
 		n.hostAgentsSeq[h.Kind()] = seq
 		n.hostAgents[h.Kind()] = agents
+		n.hostAgyRaw[h.Kind()] = agyRaw
 		n.saveTraexHostEvidence(h.Kind(), proof)
 	}
 	n.agentsGen++
@@ -414,6 +426,11 @@ func (n *Node) lookAt(ctx context.Context, h host.Host, epoch uint64) (agents []
 }
 
 func (n *Node) lookAtSnapshot(ctx context.Context, h host.Host, epoch, seq uint64, strict bool, targetPane string, evidence *traexHostEvidence) (agents []host.Agent, full bool, err error) {
+	agents, _, full, err = n.lookAtSnapshotWithRaw(ctx, h, epoch, seq, strict, targetPane, evidence)
+	return agents, full, err
+}
+
+func (n *Node) lookAtSnapshotWithRaw(ctx context.Context, h host.Host, epoch, seq uint64, strict bool, targetPane string, evidence *traexHostEvidence) (agents []host.Agent, agyRaw map[string]string, full bool, err error) {
 	var (
 		snap *host.Layout
 		serr error
@@ -431,17 +448,17 @@ func (n *Node) lookAtSnapshot(ctx context.Context, h host.Host, epoch, seq uint6
 			snap, serr = h.Snapshot(ctx)
 		}
 		if serr != nil {
-			return nil, false, serr
+			return nil, nil, false, serr
 		}
 	} else {
 		snap, serr = h.Snapshot(ctx)
 		if serr != nil {
 			agents, aerr := h.Agents(ctx)
 			if aerr != nil {
-				return nil, false, serr
+				return nil, nil, false, serr
 			}
-			n.enrichAgyPresence(ctx, h, agents)
-			return agents, false, nil
+			agyRaw = n.enrichAgyPresence(ctx, h, agents)
+			return agents, agyRaw, false, nil
 		}
 	}
 	panes := snap.Panes
@@ -459,11 +476,11 @@ func (n *Node) lookAtSnapshot(ctx context.Context, h host.Host, epoch, seq uint6
 	n.mu.Lock()
 	if n.engEpoch != epoch {
 		n.mu.Unlock()
-		return nil, false, errEngineChanged
+		return nil, nil, false, errEngineChanged
 	}
 	if !n.hostCurrent(h) {
 		n.mu.Unlock()
-		return nil, false, errHostGone
+		return nil, nil, false, errHostGone
 	}
 	if n.hostLayoutSeq == nil {
 		n.hostLayoutSeq = map[string]uint64{}
@@ -480,9 +497,9 @@ func (n *Node) lookAtSnapshot(ctx context.Context, h host.Host, epoch, seq uint6
 	n.mu.Unlock()
 	// Panes running an agent the host does not detect (a compatible CLI) become agents of our own.
 	agents = append(snap.Agents, n.traexSnapshotAgents(ctx, panes, snap.Agents, evidence)...)
-	n.enrichAgyPresence(ctx, h, agents)
+	agyRaw = n.enrichAgyPresence(ctx, h, agents)
 	// Retain active Claude agents when Herdr temporarily drops agent detection during tool or subshell execution (#1641).
-	return append(agents, n.claudeGraceAgents(panes, agents)...), true, nil
+	return append(agents, n.claudeGraceAgents(panes, agents)...), agyRaw, true, nil
 }
 
 // claudeGraceAgents recovers live Claude agents whose terminal panes are still open in snap.Panes
@@ -976,6 +993,44 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 		row, listed := agyRowOfPane(m, pane)
 		if listed && row.Agent != agyAgent || !listed && time.Since(r.at) > agyReportGrace {
 			delete(n.agyReports, pane)
+		}
+	}
+	for pane, cleared := range n.agyCleared {
+		if len(cleared) == 0 {
+			delete(n.agyCleared, pane)
+			continue
+		}
+		kind := host.ParsePane(pane).Kind
+		if heard != nil && !heard[kind] {
+			continue
+		}
+		row, listed := agyRowOfPane(m, pane)
+		switch {
+		case listed && row.Agent != agyAgent:
+			delete(n.agyCleared, pane)
+		case listed && row.Agent == agyAgent:
+			if b := n.agyBound[pane]; b.conversation != "" && !cleared[b.conversation] {
+				for old := range cleared {
+					if reportedAgyConversation(row) != old && !n.agyPaneHasRawLocked(pane, old) {
+						delete(cleared, old)
+					}
+				}
+				if len(cleared) == 0 {
+					delete(n.agyCleared, pane)
+				}
+			}
+		case !listed:
+			if n.restarting(otherSession(host.Agent{Agent: agyAgent, PaneID: pane})) {
+				continue
+			}
+			for old := range cleared {
+				if !n.agyPaneHasRawLocked(pane, old) {
+					delete(cleared, old)
+				}
+			}
+			if len(cleared) == 0 {
+				delete(n.agyCleared, pane)
+			}
 		}
 	}
 	// herdr's omp integration reports the session file: what resuming a stopped one needs (ompresume.go).

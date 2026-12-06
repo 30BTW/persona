@@ -164,9 +164,10 @@ type agyCompanionAttribution struct {
 
 // agyPaneClaim is what the node's raw local sources say about one pane's Antigravity conversation.
 type agyPaneClaim struct {
-	rowID string // n.agents row key that stops it, "" when only a raw snapshot names the pane
-	raw   []string
-	bound string // verified parent conversation already bound to the pane (agypane.go)
+	rowID   string // n.agents row key that stops it, "" when only a raw snapshot names the pane
+	raw     []string
+	bound   string // verified parent conversation already bound to the pane (agypane.go)
+	cleared bool   // conversation was excluded by session.clear on this pane (session_clear.go)
 }
 
 // hasRaw reports whether id is already among the pane's raw claims.
@@ -225,9 +226,10 @@ func (n *Node) agyCompanionAttributedPanes(conversation string) (attributed map[
 		}
 		c := claim(a.PaneID)
 		c.rowID = id
-		addRaw(c, reportedAgyConversation(a))
-		addRaw(c, n.agyReports[a.PaneID].conversation)
-		if b := n.agyBound[a.PaneID]; b.verified && b.conversation != "" {
+		c.cleared = n.agyIsClearedLocked(a.PaneID, conversation)
+		addRaw(c, n.agyHerdrReportedLocked(a))
+		addRaw(c, n.agyHookReportedLocked(a.PaneID))
+		if b := n.agyBound[a.PaneID]; b.verified && b.conversation != "" && !n.agyIsClearedLocked(a.PaneID, b.conversation) {
 			c.bound = b.conversation
 		}
 	}
@@ -237,14 +239,15 @@ func (n *Node) agyCompanionAttributedPanes(conversation string) (attributed map[
 				continue
 			}
 			c := claim(a.PaneID)
-			addRaw(c, reportedAgyConversation(a))
-			addRaw(c, n.agyReports[a.PaneID].conversation)
+			c.cleared = n.agyIsClearedLocked(a.PaneID, conversation)
+			addRaw(c, n.agyHerdrReportedLocked(a))
+			addRaw(c, n.agyHookReportedLocked(a.PaneID))
 		}
 	}
 	// A hook report for a pane no row or raw snapshot lists cannot place a stop; fresh it only vetoes
 	// "gone" (the next snapshot can lag the hook), stale it says nothing.
 	for pane, rep := range n.agyReports {
-		if rep.conversation != conversation {
+		if n.agyHookReportedLocked(pane) != conversation {
 			continue
 		}
 		if _, known := panes[pane]; known {
@@ -260,7 +263,7 @@ func (n *Node) agyCompanionAttributedPanes(conversation string) (attributed map[
 	attributed = map[string]string{} // pane -> its n.agents row id ("" when unplaced)
 	for pane, c := range panes {
 		yes := c.bound == conversation
-		if !yes {
+		if !yes && !c.cleared {
 			for _, r := range c.raw {
 				if r == conversation {
 					yes = true
@@ -268,7 +271,7 @@ func (n *Node) agyCompanionAttributedPanes(conversation string) (attributed map[
 				}
 			}
 		}
-		if !yes {
+		if !yes && !c.cleared {
 			for _, r := range c.raw {
 				if r == "" || r == conversation {
 					continue

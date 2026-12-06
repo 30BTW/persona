@@ -354,25 +354,40 @@ var agyPresenceHosts = map[string]bool{host.Herdr: true, host.Orca: true}
 // herdr's antigravity_cli integration nor Persona's own agy hook has reported a conversation for the pane (e.g.
 // integration missing, agent_session replaced by custom:persona, hooks opted out, or after a node restart). Without
 // it an Orca pane's conversation stayed unknown, so a message to it met the lock with no pane and was refused (#16531).
-func (n *Node) enrichAgyPresence(ctx context.Context, h host.Host, agents []host.Agent) {
+// Returns the pre-enrichment host-reported conversation per pane so n.agyCleared eviction still observes stale host
+// reports after AgentSession is replaced with the fresh presence lock.
+func (n *Node) enrichAgyPresence(ctx context.Context, h host.Host, agents []host.Agent) map[string]string {
 	if h == nil || !agyPresenceHosts[h.Kind()] || !agyPresenceScanSupported() {
-		return
+		return nil
 	}
+	var rawByPane map[string]string
 	for i := range agents {
 		a := agents[i]
-		if a.Agent != agyAgent || a.PaneID == "" || reportedAgyConversation(a) != "" {
+		if a.Agent != agyAgent || a.PaneID == "" {
 			continue
 		}
+		if raw := reportedAgyConversation(a); raw != "" {
+			if rawByPane == nil {
+				rawByPane = map[string]string{}
+			}
+			rawByPane[a.PaneID] = raw
+		}
 		n.mu.Lock()
-		hasHook := n.agyReports[a.PaneID].conversation != ""
+		hasReport := n.agyHerdrReportedLocked(a) != "" || n.agyHookReportedLocked(a.PaneID) != ""
 		n.mu.Unlock()
-		if hasHook {
+		if hasReport {
 			continue
 		}
 		if sess := agyPresenceForPane(ctx, h, a.PaneID); sess != nil {
-			agents[i].AgentSession = sess
+			n.mu.Lock()
+			cleared := n.agyIsClearedLocked(a.PaneID, sess.Value)
+			n.mu.Unlock()
+			if !cleared {
+				agents[i].AgentSession = sess
+			}
 		}
 	}
+	return rawByPane
 }
 
 // procLocksHasDevIno reports whether a Linux /proc/locks snapshot contains a held FLOCK WRITE lock on the inode

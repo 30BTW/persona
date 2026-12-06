@@ -350,9 +350,15 @@ func (n *Node) dropHostKinds(kinds []string, why string) {
 	}
 	for _, kind := range kinds {
 		delete(n.hostAgents, kind)
+		delete(n.hostAgyRaw, kind)
 		delete(n.layouts, kind)
 		delete(n.hostLayoutSeq, kind)
 		delete(n.hostAgentsSeq, kind)
+	}
+	for pane := range n.agyCleared {
+		if gone(pane) {
+			delete(n.agyCleared, pane)
+		}
 	}
 	for id, a := range n.agents {
 		if gone(a.PaneID) {
@@ -428,8 +434,8 @@ func (n *Node) useEngineChoice(ctx context.Context, c proto.EngineChoice) error 
 	epoch := n.engEpoch
 	n.traexEvidence = nil
 	n.agentsGen++
-	n.hostAgents, n.hostLayoutSeq, n.hostAgentsSeq, n.layouts, n.agents, n.panePIDs, n.codexPanePIDs, n.lastList = nil, nil, nil, nil, map[string]host.Agent{}, map[string]panePID{}, nil, ""
-	n.processSessions, n.lastPanes, n.onAgentsList, n.agyBound, n.agyReports = nil, nil, nil, nil, nil
+	n.hostAgents, n.hostAgyRaw, n.hostLayoutSeq, n.hostAgentsSeq, n.layouts, n.agents, n.panePIDs, n.codexPanePIDs, n.lastList = nil, nil, nil, nil, nil, map[string]host.Agent{}, map[string]panePID{}, nil, ""
+	n.processSessions, n.lastPanes, n.onAgentsList, n.agyBound, n.agyReports, n.agyCleared = nil, nil, nil, nil, nil, nil
 	n.sessionProbeList, n.sessionProbeAt = nil, time.Time{}
 	n.mu.Unlock()
 	n.sent.forget() // the new engine's list goes once even when the old one's was the same (sessions_sent.go)
