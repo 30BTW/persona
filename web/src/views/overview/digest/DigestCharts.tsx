@@ -4,6 +4,7 @@
 import { Suspense } from "react";
 import { ChartFrame, LABEL_H, plotHeight } from "../../extensions/ChartFrame";
 import { ExtensionChart } from "../../extensions/view-sections-lazy";
+import { t } from "../../../i18n";
 import type { UIItem } from "../../../lib/extension-ui";
 import type { DigestCluster } from "./digest-types";
 import { ageChartItem, bucketChartItem, lifecycleChartItem } from "./digest-model";
@@ -37,6 +38,12 @@ export interface DigestChartLabels {
 
 export function DigestClusterCharts({ cluster, labels }: { cluster: DigestCluster; labels: DigestChartLabels }) {
   const stateItem = bucketChartItem(cluster, labels.stateTitle, labels.buckets);
+  const done = cluster.buckets?.done ?? 0;
+  const cancelled = cluster.buckets?.cancelled ?? 0;
+  stateItem.detail = [
+    t("overview-digest.chart_buckets_scope"),
+    done + cancelled > 0 ? t("overview-digest.chart_history", { done, cancelled }) : "",
+  ].filter(Boolean).join(" ");
   const ageItem = ageChartItem(cluster, labels.ageTitle, labels.ages);
   const lifeItem = lifecycleChartItem(cluster, labels.lifecycleTitle, labels.lifecycle);
   return (

@@ -60,11 +60,11 @@ function backendWindow(days: 7 | 30): AttentionWindow {
         { key: "gt_30d", decision: 1, acceptance: 0, total: 1 },
       ],
       response_samples: thirty ? 18 : 9, median_response_seconds: thirty ? 5400 : 3720,
-      decision_response_samples: thirty ? 10 : 5, median_decision_response_seconds: 3600,
-      acceptance_response_samples: thirty ? 8 : 4, median_acceptance_response_seconds: 7200,
+      decision_response_samples: thirty ? 10 : 5, median_decision_response_seconds: thirty ? 3600 : 1800,
+      acceptance_response_samples: thirty ? 8 : 4, median_acceptance_response_seconds: thirty ? 7200 : 10800,
     },
     guardrails: {
-      auto_close: { available: true, closed: thirty ? 22 : 10, reopened: thirty ? 3 : 1, reopen_rate: thirty ? 3 / 22 : 0.1 },
+      auto_close: { available: true, closed: thirty ? 82 : 4, reopened: thirty ? 13 : 0, reopen_rate: thirty ? 13 / 82 : 0 },
       reconcile: thirty
         ? { available: false, proposed: 0, confirmed: 0, dismissed: 0, pending: 0 }
         : { available: true, proposed: 8, confirmed: 5, dismissed: 2, pending: 1, dismissal_rate: 2 / 7 },
@@ -125,8 +125,16 @@ describe("AttentionMetricsCard", () => {
     expect(fetchMock).toHaveBeenCalled();
     expect(host.querySelector("[data-window='7']")).not.toBeNull();
     expect(host.textContent).toContain(t("overview-attention.interruptions"));
-    expect(host.textContent).toContain("10%");
+    expect(host.textContent).toContain("0%");
     expect(host.textContent).toContain("29%");
+    expect(host.querySelector('[data-guardrail-comparison="30"]')?.textContent).toContain("13/82");
+    expect(host.querySelector('[data-guardrail-comparison="30"]')?.textContent).toContain("16%");
+    expect([...host.querySelectorAll("[data-sample-caution]")].some((node) => node.textContent === t("overview-attention.small_sample_caution", { count: 4 }))).toBe(true);
+    const decision = host.querySelector('[data-response-kind="decision"]');
+    const acceptance = host.querySelector('[data-response-kind="acceptance"]');
+    expect(decision?.textContent).toContain(t("overview-attention.duration_minutes", { value: 30 }));
+    expect(acceptance?.textContent).toContain(t("overview-attention.duration_hours", { value: 3 }));
+    expect(host.querySelector("[data-response-breakdown]")?.textContent).not.toContain(t("overview-attention.duration_hours", { value: 1 }));
     expect(host.textContent).not.toContain(t("overview-attention.push_partial"));
     expect(host.querySelector("[data-overview-chart-placeholder]")).toBeNull();
     const labels = [...host.querySelectorAll("svg[role='img']")].map((svg) => svg.getAttribute("aria-label") ?? "");
@@ -139,8 +147,24 @@ describe("AttentionMetricsCard", () => {
     expect(host.querySelector("[data-window='30']")).not.toBeNull();
     expect(host.textContent).toContain(t("overview-attention.push_partial"));
     expect(host.textContent).toContain(t("overview-attention.reconcile_unavailable"));
-    expect(host.textContent).toContain("14%");
+    expect(host.querySelector('[data-guardrail-comparison="7"]')?.textContent).toContain("0/4");
+    expect(host.querySelector('[data-guardrail-comparison="7"]')?.textContent).toContain("0%");
   }, 60_000);
+
+  it("falls back to the pooled median for older responses without kind samples", async () => {
+    const legacy = structuredClone(backendAnswer);
+    legacy.window_7d.queue.decision_response_samples = 0;
+    legacy.window_7d.queue.acceptance_response_samples = 0;
+    legacy.window_7d.queue.median_decision_response_seconds = undefined;
+    legacy.window_7d.queue.median_acceptance_response_seconds = undefined;
+    legacy.window_7d.queue.response_samples = 2;
+    legacy.window_7d.queue.median_response_seconds = 3600;
+    fetchMock.mockResolvedValue({ metrics: legacy, pushes: null });
+    await draw();
+    await until(() => expect(host.textContent).toContain(t("overview-attention.response_detail", { samples: 2 })));
+    expect(host.querySelector("[data-response-breakdown]")).toBeNull();
+    expect(host.querySelector("dl")?.textContent).toContain(t("overview-attention.duration_hours", { value: 1 }));
+  });
 
   it("still renders hub-only push data when the manager read fails", async () => {
     await ExtensionChart.preload();

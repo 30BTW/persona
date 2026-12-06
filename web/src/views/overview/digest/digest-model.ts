@@ -78,6 +78,7 @@ export const BOARD_BUCKETS = [
   "done",
   "cancelled",
 ] as const;
+export const OPEN_BOARD_BUCKETS = BOARD_BUCKETS.filter((key) => key !== "done" && key !== "cancelled");
 export const LIFECYCLE_STATES = [
   "active",
   "needs_recheck",
@@ -109,7 +110,7 @@ export function ageChartItem(c: DigestCluster, title: string, labels: Record<str
 }
 
 export function bucketChartItem(c: DigestCluster, title: string, labels: Record<string, string>): UIItem {
-  const p = pointsFor(BOARD_BUCKETS, c.buckets, labels);
+  const p = pointsFor(OPEN_BOARD_BUCKETS, c.buckets, labels);
   return barChartItem(title, p.labels, p.values);
 }
 

@@ -98,6 +98,47 @@ describe("OverviewDigest", () => {
     expect(fetchMock).toHaveBeenLastCalledWith("direction", 10);
   });
 
+  it("hides zero-open project history until explicitly requested", async () => {
+    const projectFixture: DigestData = {
+      axis: "project",
+      top_n: [],
+      clusters: [
+        { key: "active", label: "Active project", total: 3, open: 2, buckets: { in_progress: 2, done: 1 } },
+        { key: "legacy", label: "Legacy project", total: 1 },
+        { key: "historical", label: "Historical project", total: 128, open: 0, buckets: { done: 121, cancelled: 7 } },
+      ],
+    };
+    fetchMock.mockImplementation((axis: string) => Promise.resolve(axis === "project" ? projectFixture : fixture));
+    act(() => root.render(<OverviewDigest />));
+    await flush();
+    const project = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("项目"));
+    await act(async () => { project!.click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(host.textContent).toContain("Active project");
+    expect(host.textContent).toContain("Legacy project");
+    expect(host.textContent).not.toContain("Historical project");
+    const toggle = host.querySelector<HTMLButtonElement>("[data-history-toggle]");
+    expect(toggle).not.toBeNull();
+    await act(async () => { toggle!.click(); });
+    expect(host.textContent).toContain("Historical project");
+    await act(async () => { toggle!.click(); });
+    expect(host.textContent).not.toContain("Historical project");
+  });
+
+  it("suppresses a category chart with only one ungrouped cluster", async () => {
+    fetchMock.mockResolvedValue({ axis: "category", top_n: [], clusters: [{ key: "ungrouped", total: 3, open: 1 }] });
+    act(() => root.render(<OverviewDigest />));
+    await flush();
+    expect(host.querySelector('[data-testid="digest-charts"]')).toBeNull();
+  });
+
+  it("suppresses a direction chart with only one ungrouped cluster", async () => {
+    act(() => root.render(<OverviewDigest />));
+    await flush();
+    fetchMock.mockResolvedValue({ axis: "direction", top_n: [], clusters: [{ key: "ungrouped", total: 3, open: 1 }] });
+    const direction = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("方向"));
+    await act(async () => { direction!.click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(host.querySelector('[data-testid="digest-charts"]')).toBeNull();
+  });
   it("shows the quiet empty state when nothing is ranked or clustered", async () => {
     fetchMock.mockResolvedValue({ top_n: [], clusters: [] } satisfies DigestData);
     act(() => root.render(<OverviewDigest />));

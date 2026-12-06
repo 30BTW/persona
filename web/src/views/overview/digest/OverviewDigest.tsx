@@ -28,6 +28,7 @@ export function OverviewDigest() {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string>("");
+  const [showHistory, setShowHistory] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -50,7 +51,10 @@ export function OverviewDigest() {
   }, [axis, reload]);
 
   const topN = topNOf(digest);
-  const clusters = clustersOf(digest);
+  const allClusters = clustersOf(digest);
+  const historical = axis === "project" ? allClusters.filter((cluster) => (cluster.open ?? cluster.total) === 0) : [];
+  const clusters = axis === "project" && !showHistory ? allClusters.filter((cluster) => (cluster.open ?? cluster.total) > 0) : allClusters;
+  const chartsSuppressed = axis !== "project" && clusters.length === 1 && clusters[0]?.key === CLUSTER_UNGROUPED;
   const selected = useMemo(
     () => clusters.find((c) => c.key === selectedKey) ?? clusters[0] ?? null,
     [clusters, selectedKey],
@@ -129,13 +133,25 @@ export function OverviewDigest() {
             </ol>
           )}
 
-          {clusters.length > 0 && (
+          {allClusters.length > 0 && (
             <div className="mt-8">
               <div className="mb-3 flex flex-wrap items-center gap-3">
                 <h3 className="text-meta font-semibold text-ink-2">{t("overview-digest.clusters_title")}</h3>
                 <span className="h-px min-w-4 flex-1 bg-line" aria-hidden />
-                <AxisSwitch axis={axis} onChange={setAxis} />
+                <AxisSwitch axis={axis} onChange={(next) => { setAxis(next); setShowHistory(false); }} />
+                {axis === "project" && historical.length > 0 && (
+                  <button
+                    type="button"
+                    data-history-toggle
+                    aria-pressed={showHistory}
+                    onClick={() => setShowHistory((shown) => !shown)}
+                    className="rounded-control bg-field px-2.5 py-1 text-label font-medium text-ink-2 hover:bg-hover"
+                  >
+                    {t(showHistory ? "overview-digest.hide_history" : "overview-digest.show_history", { count: historical.length })}
+                  </button>
+                )}
               </div>
+              {clusters.length === 0 && historical.length > 0 && <Quiet>{t("overview-digest.history_empty")}</Quiet>}
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {clusters.map((c) => {
                   const active = selected?.key === c.key;
@@ -173,7 +189,7 @@ export function OverviewDigest() {
                   );
                 })}
               </div>
-              {selected && <div className="mt-4"><DigestClusterCharts cluster={selected} labels={chartLabels} /></div>}
+              {selected && !chartsSuppressed && <div className="mt-4"><DigestClusterCharts cluster={selected} labels={chartLabels} /></div>}
             </div>
           )}
         </>

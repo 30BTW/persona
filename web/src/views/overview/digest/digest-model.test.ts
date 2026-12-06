@@ -98,7 +98,7 @@ describe("chart builders", () => {
   const cluster = {
     key: "cat_eng",
     total: 6,
-    buckets: { needs_you: 2, in_progress: 1, done: 3 },
+    buckets: { needs_you: 2, in_progress: 1, done: 3, cancelled: 4 },
     age_buckets: { lt_1d: 1, d1_7: 2, d7_30: 3 },
     lifecycle: { active: 4, expired: 2 },
   };
@@ -121,11 +121,12 @@ describe("chart builders", () => {
     expect(AGE_BUCKETS).toHaveLength(4);
   });
 
-  it("bucket chart drops zero-count sections and localizes present ones", () => {
+  it("bucket chart keeps active work separate from done/cancelled history", () => {
     const item = bucketChartItem(cluster, "State", labels.buckets);
     const points = item.series?.[0].points ?? [];
-    expect(points.map((p) => p.label)).toEqual(["Needs you", "In progress", "Done"]);
-    expect(points.map((p) => p.value)).toEqual([2, 1, 3]);
+    expect(points.map((p) => p.label)).toEqual(["Needs you", "In progress"]);
+    expect(points.map((p) => p.value)).toEqual([2, 1]);
+    expect(points.some((p) => p.label === "Done")).toBe(false);
   });
 
   it("lifecycle chart maps the state counts", () => {
