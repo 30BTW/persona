@@ -48,6 +48,7 @@ module briefing
 module weekly-review
 module personal-todos
 module task-workspace
+module second-opinion
 
 # Module roots: each directory below them is the module of that name.
 go server/internal/modules/*/... *
@@ -95,6 +96,7 @@ go server/internal/assistant/agentlistview/agentlistviewadapt core
 go server/internal/assistant/approvalexplain core
 go server/internal/assistant/agentview core
 go server/internal/assistant/aisearch core
+go server/internal/assistant/archiveread core
 go server/internal/assistant/archiverecovery core
 go server/internal/assistant/asktimeout core
 go server/internal/assistant/askround core
@@ -109,6 +111,7 @@ go server/internal/assistant/cardburst core
 go server/internal/assistant/cardpolicy core
 go server/internal/assistant/chatsearch core
 go server/internal/assistant/closedtasks core
+go server/internal/assistant/codereview core
 go server/internal/assistant/commandgate core
 go server/internal/assistant/conversationtopics core
 go server/internal/assistant/conversationtopics/conversationtopicsadapt core
@@ -122,6 +125,7 @@ go server/internal/assistant/externalwatch core
 go server/internal/assistant/exttools core
 go server/internal/assistant/feedwindow core
 go server/internal/assistant/feishutier core
+go server/internal/assistant/filetransfer core
 go server/internal/assistant/fleetcount core
 go server/internal/assistant/fleetcount/fleetcountadapt core
 go server/internal/assistant/fleetcount/fleetcounttest core
@@ -130,6 +134,8 @@ go server/internal/assistant/foldadapt core
 go server/internal/assistant/handoffstats core
 go server/internal/assistant/histguard core
 go server/internal/assistant/inboxage core
+go server/internal/assistant/inboxfollow core
+go server/internal/assistant/inboxfollow/inboxfollowadapt core
 go server/internal/assistant/inboxoffer core
 go server/internal/assistant/inboxoffer/inboxofferadapt core
 go server/internal/assistant/inboxoffer/inboxoffertest core
@@ -137,6 +143,7 @@ go server/internal/assistant/inboxreconcile core
 go server/internal/assistant/inboxview core
 go server/internal/assistant/infotagwait core
 go server/internal/assistant/inturn core
+go server/internal/assistant/isolatedreview core
 go server/internal/assistant/kblark core
 go server/internal/assistant/kbsent core
 go server/internal/assistant/keptwatch core
@@ -150,6 +157,7 @@ go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core
 go server/internal/assistant/freshness core
 go server/internal/assistant/lifecycle core
+go server/internal/assistant/logicalrow core
 go server/internal/assistant/mcpdedup core
 go server/internal/assistant/memrecall core
 go server/internal/assistant/modeleval core
@@ -184,9 +192,11 @@ go server/internal/assistant/schedulebackoff core
 go server/internal/assistant/scheduledrun core
 go server/internal/assistant/schedulewatch core
 go server/internal/assistant/screencard core
+go server/internal/assistant/secondopinionadapt core
 go server/internal/assistant/segmentrotate core
 go server/internal/assistant/settingcard core
 go server/internal/assistant/settings core
+go server/internal/assistant/sharedelegation core
 go server/internal/assistant/spaceorder core
 go server/internal/assistant/spaceorder/spaceorderadapt core
 go server/internal/assistant/spaceprofile core
@@ -453,6 +463,7 @@ apple apple/AboutVersionAccessibilityHost core
 apple apple/AboutVersionAccessibilityUITests core
 apple apple/IslandPeer core
 apple apple/LiveActivity core
+apple apple/Mac core
 apple apple/Modules core
 apple apple/Modules/Health health
 apple apple/Modules/ScreenShare screen-share
