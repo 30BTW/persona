@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 )
 
 // The whole path (#5320's reproduction): a due one-off whose send fails is pushed and its retry armed; what the owner
@@ -23,7 +25,7 @@ func TestAOneOffRunAgainOrMovedAfterItFailedIsNotRetried(t *testing.T) {
 		{"untouched", func(*testing.T, *Service, time.Time) {}, false, true},
 		{"run now", func(t *testing.T, h *Service, _ time.Time) {
 			cur, _ := taskByID(h, "fu")
-			if _, err := h.runTask(cur, time.Now(), time.Now(), true, false); err != nil {
+			if _, err := h.schedule().RunTask(cur, time.Now(), time.Now(), true, false); err != nil {
 				t.Fatal(err)
 			}
 		}, false, false},
@@ -40,12 +42,12 @@ func TestAOneOffRunAgainOrMovedAfterItFailedIsNotRetried(t *testing.T) {
 			h.runRetry = 300 * time.Millisecond
 			// A day ahead of the wall clock: the moved times are never due for the real scheduler either.
 			clock := time.Now().Add(24 * time.Hour).Truncate(time.Second)
-			h.retryNow = func() time.Time { return clock }
+			h.schedule().SetRetryNow(func() time.Time { return clock })
 			n.mu.Lock()
 			n.failAssistant = errors.New("machine is offline")
 			n.mu.Unlock()
-			setTasks(h, Task{ID: "fu", Title: "看一眼 CI", Prompt: "看一眼 CI", Repeat: repeatOnce, At: time.Now().Add(-time.Minute), Enabled: true})
-			h.runDue(context.Background(), time.Now())
+			setTasks(h, schedule.Task{ID: "fu", Title: "看一眼 CI", Prompt: "看一眼 CI", Repeat: schedule.RepeatOnce, At: time.Now().Add(-time.Minute), Enabled: true})
+			h.schedule().RunDue(context.Background(), time.Now())
 			waitRuns(t, h, 1)
 
 			n.mu.Lock()
@@ -55,11 +57,11 @@ func TestAOneOffRunAgainOrMovedAfterItFailedIsNotRetried(t *testing.T) {
 			time.Sleep(700 * time.Millisecond)
 
 			runs := waitRuns(t, h, 1)
-			if got := slices.ContainsFunc(runs, func(r ScheduleRun) bool { return r.Retried }); got != c.retried {
+			if got := slices.ContainsFunc(runs, func(r schedule.ScheduleRun) bool { return r.Retried }); got != c.retried {
 				t.Fatalf("retried %v, runs %+v", c.retried, runs)
 			}
 			if c.runDue {
-				h.runDue(context.Background(), time.Now())
+				h.schedule().RunDue(context.Background(), time.Now())
 				waitFor(t, "the re-armed one-off to run once through runDue", func() bool { return n.sent() == 1 })
 				time.Sleep(700 * time.Millisecond)
 				if got := n.sent(); got != 1 {
@@ -72,18 +74,10 @@ func TestAOneOffRunAgainOrMovedAfterItFailedIsNotRetried(t *testing.T) {
 
 // moveTask is the owner giving a one-off another time in the app (it is on again).
 func moveTask(h *Service, id string, at time.Time) {
-	sc := h.loadSchedule(context.Background())
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	if i := sc.indexLocked(id); i >= 0 {
-		sc.tasks[i].At, sc.tasks[i].Enabled = at.UTC(), true
-	}
-}
-func TestDisabledTransitionResetsBackoffOnEnable(t *testing.T) {
-	old := Task{Enabled: false}
-	got := Task{Enabled: true, DeterministicFails: 2, FailureBackoffUntil: time.Now().Add(time.Hour)}
-	disabledTransition(old, &got, time.Now())
-	if got.DeterministicFails != 0 || !got.FailureBackoffUntil.IsZero() {
-		t.Fatalf("re-enable must reset the deterministic backoff: %+v", got)
+	sc := h.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	defer sc.Mu.Unlock()
+	if i := sc.IndexLocked(id); i >= 0 {
+		sc.Tasks[i].At, sc.Tasks[i].Enabled = at.UTC(), true
 	}
 }

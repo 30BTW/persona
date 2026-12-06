@@ -50,9 +50,7 @@ func (s *Service) idle(ctx context.Context) (bool, string) {
 	if s.taskStarting.Load() > 0 {
 		return false, "a task's agent is starting"
 	}
-	s.sched.mu.Lock()
-	sending := len(s.sched.sending)
-	s.sched.mu.Unlock()
+	sending := s.schedule().SendingCount()
 	if sending > 0 {
 		return false, "a scheduled task's message is going out"
 	}

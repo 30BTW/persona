@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -109,7 +110,7 @@ func TestScheduledPromptDeliveryThroughNode(t *testing.T) {
 	}
 	create := func(field, prompt string) string {
 		t.Helper()
-		var res struct{ Task assistant.Task }
+		var res struct{ Task schedule.Task }
 		// Recurring tasks default to quiet push=asked (#21152); request every-run pushes so a follow-up scheduled from
 		// this conversation continues in the same conversation instead of isolating out of a quiet task.
 		request(http.MethodPost, "/api/v1/assistant/tasks", map[string]any{
@@ -167,7 +168,7 @@ func TestScheduledPromptDeliveryThroughNode(t *testing.T) {
 	}); result.IsError {
 		t.Fatalf("schedule follow-up: %+v", result)
 	}
-	var list struct{ Followups []assistant.Task }
+	var list struct{ Followups []schedule.Task }
 	request(http.MethodGet, "/api/v1/assistant/followups", nil, &list)
 	if len(list.Followups) != 1 || list.Followups[0].Prompt != followupPrompt || list.Followups[0].PromptSelections {
 		t.Fatalf("tool did not save a literal follow-up: %+v", list)
@@ -292,7 +293,7 @@ func TestScheduledPromptFirstUseOfDefaultDirectory(t *testing.T) {
 	assertMissing(missing)
 	assertMissing(cwd)
 	type inputContext struct {
-		Execution assistant.TaskExecution
+		Execution schedule.TaskExecution
 		TaskInput bool `json:"task_input"`
 		Catalog   assistantskills.Catalog
 	}
@@ -324,7 +325,7 @@ func TestScheduledPromptFirstUseOfDefaultDirectory(t *testing.T) {
 	}
 	assertMissing(cwd)
 	prompt := fmt.Sprintf(`<persona-context kind="skill" ref="%s">fixture-review</persona-context>`, skill)
-	var saved struct{ Task assistant.Task }
+	var saved struct{ Task schedule.Task }
 	decode(call(http.MethodPost, "/api/v1/assistant/tasks", map[string]any{
 		"title": "Review", "repeat": "daily", "time": "09:00", "enabled": true,
 		"execution_machine_id": f.n.machineID, "structured_prompt": prompt,
@@ -406,7 +407,7 @@ func TestScheduledRunInALinkedDataDirectoryKeepsItsSelections(t *testing.T) {
 		}
 	}
 	var preview struct {
-		Execution assistant.TaskExecution
+		Execution schedule.TaskExecution
 		Catalog   assistantskills.Catalog
 	}
 	decode(call(http.MethodPost, "/api/v1/assistant/tasks/input-context", map[string]any{
@@ -429,7 +430,7 @@ func TestScheduledRunInALinkedDataDirectoryKeepsItsSelections(t *testing.T) {
 	writeFile(t, file, "Synthetic notes")
 	prompt := fmt.Sprintf(`<persona-context kind="skill" ref="%s">fixture-review</persona-context>`, skill) + "\n" +
 		fmt.Sprintf(`<persona-context kind="file" path="notes.txt" machine="%s" cwd="%s" launcher="claude">Notes</persona-context>`, f.n.machineID, cwd)
-	var saved struct{ Task assistant.Task }
+	var saved struct{ Task schedule.Task }
 	decode(call(http.MethodPost, "/api/v1/assistant/tasks", map[string]any{
 		"title": "Review", "repeat": "daily", "time": "09:00", "enabled": true,
 		"execution_machine_id": f.n.machineID, "structured_prompt": prompt,
@@ -494,10 +495,10 @@ func TestScheduledInboxSourceRefusesSelectedFilesWithoutChangingTask(t *testing.
 		service.ServeHTTP(rec, httptest.NewRequest(method, route, bytes.NewReader(raw)).WithContext(t.Context()))
 		return rec
 	}
-	getTask := func() assistant.Task {
+	getTask := func() schedule.Task {
 		t.Helper()
 		rec := call(http.MethodGet, "/api/v1/assistant/followups", nil)
-		var list struct{ Followups []assistant.Task }
+		var list struct{ Followups []schedule.Task }
 		if err := json.Unmarshal(rec.Body.Bytes(), &list); rec.Code != http.StatusOK || err != nil || len(list.Followups) != 1 {
 			t.Fatalf("follow-ups: %d %s (%v)", rec.Code, rec.Body, err)
 		}
@@ -661,10 +662,10 @@ func TestScheduledRuntimeSourceRejectsFileSelection(t *testing.T) {
 		service.ServeHTTP(w, req)
 		return w
 	}
-	getTask := func() assistant.Task {
+	getTask := func() schedule.Task {
 		t.Helper()
 		w := request(http.MethodGet, "/api/v1/assistant/followups", nil)
-		var list struct{ Followups []assistant.Task }
+		var list struct{ Followups []schedule.Task }
 		if err := json.Unmarshal(w.Body.Bytes(), &list); w.Code != 200 || err != nil || len(list.Followups) != 1 {
 			t.Fatalf("follow-ups: %d %s (%v)", w.Code, w.Body, err)
 		}

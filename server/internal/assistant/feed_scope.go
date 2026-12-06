@@ -420,15 +420,15 @@ func (f *extFeedDigestFilter) ensureScheduleLoaded() {
 	}
 	f.scheduleLoaded = true
 	f.routineSessions = map[string]string{}
-	sc, err := f.s.lockedSchedule(f.ctx)
+	sc, err := f.s.schedule().LockedSchedule(f.ctx)
 	if err != nil {
 		return
 	}
 	f.scheduleOK = true
-	for _, t := range sc.tasks {
+	for _, t := range sc.Tasks {
 		f.routineSessions[t.ID] = t.SessionID
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 }
 
 func (f *extFeedDigestFilter) lookupInteraction(id string) *db.InteractionRecord {

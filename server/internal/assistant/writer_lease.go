@@ -35,12 +35,6 @@ type settingRevisionCAS interface {
 	CompareSettingRevision(ctx context.Context, key string, expectedRev int64, value any) (int64, bool, error)
 }
 
-// settingBatchRevisionCAS extends settingRevisionCAS with atomic multi-key revision-checked writes.
-type settingBatchRevisionCAS interface {
-	settingRevisionCAS
-	CompareSettingsRevisions(ctx context.Context, expected map[string]int64, values map[string]any) (map[string]int64, bool, error)
-}
-
 func writerLeaseHolderID(managerID string) string {
 	if managerID == "" {
 		managerID = "assistant"
@@ -239,7 +233,7 @@ func (s *Service) drainInflight(timeout time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
 		var wg sync.WaitGroup
-		wg.Go(s.sched.inflight.Wait)
+		wg.Go(s.schedule().WaitInflight)
 		wg.Go(s.relays.inflight.Wait)
 		wg.Go(s.supervise.sentinelWg.Wait) // off-loop sentinel resume/nudge deliveries (#19627 ARK R6 P2)
 		wg.Go(s.stopSuperviseTimers)
@@ -255,7 +249,7 @@ func (s *Service) drainInflight(timeout time.Duration) bool {
 		return true
 	case <-timer.C:
 		s.logf("shutdown: timed out after %s waiting for in-flight work (%d scheduled task(s), %d relay handler(s) still running)",
-			timeout, s.sched.inflightCount.Load(), s.relays.inflightCount.Load())
+			timeout, s.schedule().InflightCount(), s.relays.inflightCount.Load())
 		return false
 	}
 }

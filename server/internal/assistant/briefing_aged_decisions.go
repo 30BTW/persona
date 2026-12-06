@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/lifecycle"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -42,8 +43,8 @@ func (s *Service) agedDecisionBrief(ctx context.Context, now time.Time) string {
 }
 
 // The routine may run in its own chat. Put its decision list in the main feed after dispatch.
-func (s *Service) writeAgedDecisionBrief(run ScheduleRun, task Task) {
-	if task.agedDecisions == "" || run.SessionID == "" {
+func (s *Service) writeAgedDecisionBrief(run schedule.ScheduleRun, task schedule.Task) {
+	if task.AgedDecisions == "" || run.SessionID == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -53,7 +54,7 @@ func (s *Service) writeAgedDecisionBrief(run ScheduleRun, task Task) {
 		return
 	}
 	day := run.Due.In(s.location(ctx)).Format(time.DateOnly)
-	if _, err := s.appendFeedOnce(ctx, "feed_aged_decisions_"+day, main, feedNotice, "", noticeBody{Text: task.agedDecisions}); err != nil {
+	if _, err := s.appendFeedOnce(ctx, "feed_aged_decisions_"+day, main, feedNotice, "", noticeBody{Text: task.AgedDecisions}); err != nil {
 		s.logf("routine %s: write aged decisions to main: %v", run.RefID, err)
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 )
 
 // countingHub is the fake hub counting its hellos: each turn of scheduleLoop asks for one.
@@ -27,11 +29,11 @@ func TestStandbyScheduleLoopDoesNotSpinOnAPastTask(t *testing.T) {
 	f.hello.Assistant.Standby = true
 	h := &countingHub{fakeHub: f}
 	s := withSettings(t, f, New(Options{Hub: h, Logf: testLogf(t)}))
-	setTasks(s, Task{ID: "fu_1", Repeat: repeatOnce, At: time.Now().Add(-time.Minute), Prompt: "x", Enabled: true})
+	setTasks(s, schedule.Task{ID: "fu_1", Repeat: schedule.RepeatOnce, At: time.Now().Add(-time.Minute), Prompt: "x", Enabled: true})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	s.scheduleLoop(ctx)
+	s.schedule().ScheduleLoop(ctx)
 
 	if n := h.hellos.Load(); n > 3 {
 		t.Fatalf("the standby loop woke %d times in 1.5 s; it should sleep until the idle wake-up", n)

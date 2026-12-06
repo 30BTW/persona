@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -218,7 +219,7 @@ func validRhythm(r assistantwire.TrackRhythm) error {
 	if r.Prompt == "" || len(r.Prompt) > 4000 {
 		return errors.New("prompt: empty or longer than 4000 bytes")
 	}
-	if _, err := parseCron(r.Cron); err != nil {
+	if _, err := schedule.ParseCron(r.Cron); err != nil {
 		return fmt.Errorf("cron: %w", err)
 	}
 	if r.TZ != "" {

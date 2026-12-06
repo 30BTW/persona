@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -36,7 +37,7 @@ const (
 	runNotificationPrefix     = "run:"
 	// runNotificationDedupAfter spans runWatchTimeout (30m) plus doneDelay/jitter so notifications
 	// emitted late in a long routine turn still correlate to their ScheduleRun.
-	runNotificationDedupAfter = runWatchTimeout + 5*time.Minute
+	runNotificationDedupAfter = schedule.RunWatchTimeout + 5*time.Minute
 	// pendingDeliveryFailureMaxAge bounds how long an early push.delivery_failed event waits in memory for its
 	// corresponding recordNotification call before being swept.
 	pendingDeliveryFailureMaxAge = 10 * time.Minute
@@ -207,25 +208,25 @@ func (s *Service) scheduledTaskForSession(ctx context.Context, machine, session 
 	if session == "" {
 		return "", "", false
 	}
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		return "", "", false
 	}
-	defer sc.mu.Unlock()
+	defer sc.Mu.Unlock()
 	l := s.lang(ctx)
-	for _, t := range sc.tasks {
+	for _, t := range sc.Tasks {
 		if t.RunSessionID == session && (machine == "" || t.RunMachineID == "" || t.RunMachineID == machine) {
-			return t.ID, t.labelIn(l), true
+			return t.ID, t.LabelIn(l), true
 		}
 	}
 	return "", "", false
 }
 
-func scheduleRunEligible(run ScheduleRun) bool {
-	return run.ID != "" && !run.OwnerSkipped && !run.ConditionSkipped && !run.Ended && run.Status != runSkipped
+func scheduleRunEligible(run schedule.ScheduleRun) bool {
+	return run.ID != "" && !run.OwnerSkipped && !run.ConditionSkipped && !run.Ended && run.Status != schedule.RunSkipped
 }
 
-func scheduleRunMatchesSession(run ScheduleRun, machine, session string) bool {
+func scheduleRunMatchesSession(run schedule.ScheduleRun, machine, session string) bool {
 	if session == "" || run.SessionID != session {
 		return false
 	}
@@ -234,15 +235,15 @@ func scheduleRunMatchesSession(run ScheduleRun, machine, session string) bool {
 
 // scheduleRunForSession returns the latest executed ScheduleRun in (machine, session) that
 // owns a turn starting at turnStart (when known) and finishing or notifying at at.
-func (s *Service) scheduleRunForSession(ctx context.Context, machine, session string, turnStart, at time.Time) (ScheduleRun, bool) {
+func (s *Service) scheduleRunForSession(ctx context.Context, machine, session string, turnStart, at time.Time) (schedule.ScheduleRun, bool) {
 	if session == "" {
-		return ScheduleRun{}, false
+		return schedule.ScheduleRun{}, false
 	}
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
-		return ScheduleRun{}, false
+		return schedule.ScheduleRun{}, false
 	}
-	defer sc.mu.Unlock()
+	defer sc.Mu.Unlock()
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
@@ -250,9 +251,9 @@ func (s *Service) scheduleRunForSession(ctx context.Context, machine, session st
 	if !turnStart.IsZero() {
 		ref = turnStart
 	}
-	var best ScheduleRun
+	var best schedule.ScheduleRun
 	found := false
-	for _, run := range sc.runs {
+	for _, run := range sc.Runs {
 		if !scheduleRunEligible(run) || run.At.IsZero() || !scheduleRunMatchesSession(run, machine, session) {
 			continue
 		}
@@ -601,7 +602,7 @@ func (s *Service) PushDeliveryFailed(ctx context.Context, ev PushDeliveryFailed)
 	s.processNotificationDeliveryFailure(wctx, matchedID)
 }
 
-func sessionRunBounds(runs []ScheduleRun, target ScheduleRun) (prevAt, nextAt time.Time) {
+func sessionRunBounds(runs []schedule.ScheduleRun, target schedule.ScheduleRun) (prevAt, nextAt time.Time) {
 	if target.SessionID == "" || target.At.IsZero() {
 		return time.Time{}, time.Time{}
 	}
@@ -625,7 +626,7 @@ func sessionRunBounds(runs []ScheduleRun, target ScheduleRun) (prevAt, nextAt ti
 	return prevAt, nextAt
 }
 
-func notificationCoversRun(items []assistantwire.NotificationRecord, run ScheduleRun, prevRunAt, nextRunAt time.Time) bool {
+func notificationCoversRun(items []assistantwire.NotificationRecord, run schedule.ScheduleRun, prevRunAt, nextRunAt time.Time) bool {
 	for _, it := range items {
 		if run.ID != "" && string(it.RunID) == run.ID {
 			return true
@@ -655,11 +656,11 @@ func notificationCoversRun(items []assistantwire.NotificationRecord, run Schedul
 	return false
 }
 
-func runToNotification(run ScheduleRun, acked, reopened map[string]time.Time) assistantwire.NotificationRecord {
+func runToNotification(run schedule.ScheduleRun, acked, reopened map[string]time.Time) assistantwire.NotificationRecord {
 	var ack assistantwire.NotificationAck
 	if at, ok := acked[run.ID]; ok && !at.IsZero() {
 		ack = assistantwire.HandledNotificationAck(at)
-	} else if _, ok := reopened[run.ID]; ok || run.Status == runFailed {
+	} else if _, ok := reopened[run.ID]; ok || run.Status == schedule.RunFailed {
 		ack = assistantwire.UnhandledNotificationAck()
 	} else {
 		ack = assistantwire.HandledNotificationAck(run.At) // ran and told nobody anything: nothing to do
@@ -711,28 +712,28 @@ func (s *Service) listNotifications(w http.ResponseWriter, r *http.Request) {
 	// runs mirrored directly to a channel), skipping owner/condition skips, ended markers, runs that ended as nothing to
 	// report (schedule_quiet.go) and dashboard routines.
 	var runEntries []assistantwire.NotificationRecord
-	if sc, err := s.lockedSchedule(ctx); err == nil {
+	if sc, err := s.schedule().LockedSchedule(ctx); err == nil {
 		pageTasks := make(map[string]bool)
-		for _, t := range sc.tasks {
+		for _, t := range sc.Tasks {
 			if t.PageID != "" {
 				pageTasks[t.ID] = true
 			}
 		}
-		for i := len(sc.runs) - 1; i >= 0; i-- {
-			run := sc.runs[i]
+		for i := len(sc.Runs) - 1; i >= 0; i-- {
+			run := sc.Runs[i]
 			if run.ID == "" || run.OwnerSkipped || run.ConditionSkipped || run.Ended || run.Quiet || pageTasks[run.RefID] {
 				continue
 			}
-			if run.SessionID == "" && run.Status != runFailed {
+			if run.SessionID == "" && run.Status != schedule.RunFailed {
 				continue
 			}
-			prevAt, nextAt := sessionRunBounds(sc.runs, run)
+			prevAt, nextAt := sessionRunBounds(sc.Runs, run)
 			if notificationCoversRun(recorded, run, prevAt, nextAt) {
 				continue
 			}
 			runEntries = append(runEntries, runToNotification(run, ackedRuns, reopenedRuns))
 		}
-		sc.mu.Unlock()
+		sc.Mu.Unlock()
 	}
 
 	out := make([]assistantwire.NotificationRecord, 0, len(recorded)+len(runEntries))
@@ -807,17 +808,17 @@ func (s *Service) ackNotification(w http.ResponseWriter, r *http.Request) {
 			apierr.Write(w, http.StatusNotFound, errors.New("notification not found"))
 			return
 		}
-		var foundRun ScheduleRun
+		var foundRun schedule.ScheduleRun
 		found := false
-		if sc, err := s.lockedSchedule(ctx); err == nil {
-			for i := len(sc.runs) - 1; i >= 0; i-- {
-				if sc.runs[i].ID == runID {
-					foundRun = sc.runs[i]
+		if sc, err := s.schedule().LockedSchedule(ctx); err == nil {
+			for i := len(sc.Runs) - 1; i >= 0; i-- {
+				if sc.Runs[i].ID == runID {
+					foundRun = sc.Runs[i]
 					found = true
 					break
 				}
 			}
-			sc.mu.Unlock()
+			sc.Mu.Unlock()
 		}
 		if !found {
 			apierr.Write(w, http.StatusNotFound, errors.New("notification not found"))

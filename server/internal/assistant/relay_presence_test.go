@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -213,21 +214,21 @@ func TestScheduledRunWaitsForTheOwner(t *testing.T) {
 	s, f := newQuietService(t)
 	ctx := context.Background()
 	due := time.Now().Add(-time.Second)
-	setTasks(s, Task{ID: "fu_1", Title: "look again", Prompt: "look at the build again", Repeat: repeatOnce, At: due, Enabled: true,
+	setTasks(s, schedule.Task{ID: "fu_1", Title: "look again", Prompt: "look at the build again", Repeat: schedule.RepeatOnce, At: due, Enabled: true,
 		MachineID: "server", SessionID: "conv1"})
 	s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
 	now := time.Now()
-	s.runDue(ctx, now)
-	s.sched.inflight.Wait()
+	s.schedule().RunDue(ctx, now)
+	s.schedule().SchedState().Inflight.Wait()
 	if task, _ := taskByID(s, "fu_1"); !task.Enabled || !task.LastRun.IsZero() || f.sentTo("conv1") != 0 {
 		t.Fatalf("while the owner talks: %+v, %d sent", task, f.sentTo("conv1"))
 	}
-	if next := s.nextDue(ctx, now); !next.After(now) || next.After(now.Add(300*time.Millisecond)) {
+	if next := s.schedule().NextDue(ctx, now); !next.After(now) || next.After(now.Add(300*time.Millisecond)) {
 		t.Fatalf("looked at again %s after now, want when the hold ends", next.Sub(now))
 	}
 	waitFor(t, "the owner's hold to end", func() bool { return len(s.ownersPresent(time.Now())) == 0 })
-	s.runDue(ctx, time.Now())
-	s.sched.inflight.Wait()
+	s.schedule().RunDue(ctx, time.Now())
+	s.schedule().SchedState().Inflight.Wait()
 	if task, _ := taskByID(s, "fu_1"); task.Enabled || f.sentTo("conv1") != 1 {
 		t.Fatalf("after the hold: %+v, %d sent", task, f.sentTo("conv1"))
 	}
@@ -238,18 +239,18 @@ func TestScheduledRunWaitsForTheOwner(t *testing.T) {
 	present := map[string]time.Time{"conv1": at.Add(-30 * time.Second), "own1": at.Add(-30 * time.Second)}
 	for _, tc := range []struct {
 		name string
-		t    Task
+		t    schedule.Task
 		due  time.Time
 		want time.Duration
 	}{
-		{"into the conversation the owner talks in", Task{SessionID: "conv1"}, at, 90 * time.Second},
-		{"into its own conversation the owner talks in", Task{RunSessionID: "own1"}, at, 90 * time.Second},
-		{"fresh recurring task does not interrupt its source", Task{SessionID: "conv1", Repeat: repeatInterval, FreshEachRun: true}, at, 0},
-		{"one-off still waits for its source", Task{SessionID: "conv1", Repeat: repeatOnce, FreshEachRun: true}, at, 90 * time.Second},
-		{"due 4 minutes ago: one more", Task{SessionID: "conv1"}, at.Add(-4 * time.Minute), time.Minute},
-		{"due 5 minutes ago: it runs", Task{SessionID: "conv1"}, at.Add(-5 * time.Minute), 0},
-		{"into another conversation", Task{SessionID: "conv9"}, at, 0},
-		{"into a new conversation", Task{}, at, 0},
+		{"into the conversation the owner talks in", schedule.Task{SessionID: "conv1"}, at, 90 * time.Second},
+		{"into its own conversation the owner talks in", schedule.Task{RunSessionID: "own1"}, at, 90 * time.Second},
+		{"fresh recurring task does not interrupt its source", schedule.Task{SessionID: "conv1", Repeat: schedule.RepeatInterval, FreshEachRun: true}, at, 0},
+		{"one-off still waits for its source", schedule.Task{SessionID: "conv1", Repeat: schedule.RepeatOnce, FreshEachRun: true}, at, 90 * time.Second},
+		{"due 4 minutes ago: one more", schedule.Task{SessionID: "conv1"}, at.Add(-4 * time.Minute), time.Minute},
+		{"due 5 minutes ago: it runs", schedule.Task{SessionID: "conv1"}, at.Add(-5 * time.Minute), 0},
+		{"into another conversation", schedule.Task{SessionID: "conv9"}, at, 0},
+		{"into a new conversation", schedule.Task{}, at, 0},
 	} {
 		if got := runHold(present, tc.t, tc.due, at); got != tc.want {
 			t.Errorf("%s: held %s, want %s", tc.name, got, tc.want)

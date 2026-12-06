@@ -2,7 +2,7 @@
  * Pure TypeScript 5-field scheduled task cron parser, validator, visual builder,
  * local next-run fallback, and strict wire payload builder.
  *
- * Wire contract aligned with `server/internal/assistant/schedule.go` and `schedule_cron.go`:
+ * Wire contract aligned with `server/internal/assistant/schedule/schedule.go` and `schedule_cron.go`:
  *   - repeat: 'once' | 'daily' | 'interval' | 'cron'
  *   - cron: '<5-field>' or supported alias (@yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly)
  *   - NEVER emits `schedule_kind` or `tz` wire fields.

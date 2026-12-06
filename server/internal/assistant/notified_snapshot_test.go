@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -326,14 +327,14 @@ func TestRoutineDoneIsRecordedWithTheDeliveryResult(t *testing.T) {
 		now := time.Now().UTC().Truncate(time.Second)
 		ft.sessions("mac", proto.Session{MachineID: "mac", SessionID: "sess-r", Title: "Morning brief", Assistant: true,
 			Status: proto.StatusDone, LastText: "Brief is ready", UpdatedAt: now})
-		task := Task{ID: "job-r", Title: "Morning brief", RunMachineID: "mac", RunSessionID: "sess-r"}
+		task := schedule.Task{ID: "job-r", Title: "Morning brief", RunMachineID: "mac", RunSessionID: "sess-r"}
 		s.fleetTakeSnapshot(Snapshot{Tasks: []assistantwire.TaskView{{ID: task.ID, Label: task.Title, RunMachineID: "mac", RunSessionID: "sess-r"}}})
-		sc, err := s.lockedSchedule(context.Background())
+		sc, err := s.schedule().LockedSchedule(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		sc.tasks = []Task{task}
-		sc.mu.Unlock()
+		sc.Tasks = []schedule.Task{task}
+		sc.Mu.Unlock()
 		tb := s.turnsBook()
 		tb.working("mac/sess-r", now.Add(-time.Minute))
 		gen := tb.ended("mac/sess-r", now.Add(-time.Second), false)

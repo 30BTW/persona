@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -117,21 +118,21 @@ func TestUrgentOrMissingChangesNothing(t *testing.T) {
 // Nothing shows the queue unless a morning or evening routine would run with facts on: then urgent false is ignored, the
 // report goes as an urgent one, and the answer says so first.
 func TestLaterNeedsABriefingThatListsIt(t *testing.T) {
-	routine := func(id string, enabled, facts bool, repeat string) Task {
-		return Task{ID: id, Title: id, Prompt: "p", Repeat: repeat, Time: "09:00", Enabled: enabled, Facts: facts}
+	routine := func(id string, enabled, facts bool, repeat string) schedule.Task {
+		return schedule.Task{ID: id, Title: id, Prompt: "p", Repeat: repeat, Time: "09:00", Enabled: enabled, Facts: facts}
 	}
 	for _, c := range []struct {
 		name   string
-		tasks  []Task
+		tasks  []schedule.Task
 		queued bool
 	}{
-		{"the morning briefing", []Task{routine("morning", true, true, repeatDaily)}, true},
-		{"only the evening review", []Task{routine("morning", false, true, repeatDaily), routine("evening", true, true, repeatDaily)}, true},
-		{"both switched off", []Task{routine("morning", false, true, repeatDaily), routine("evening", false, true, repeatDaily)}, false},
-		{"a routine without facts", []Task{routine("morning", true, false, repeatDaily)}, false},
+		{"the morning briefing", []schedule.Task{routine("morning", true, true, schedule.RepeatDaily)}, true},
+		{"only the evening review", []schedule.Task{routine("morning", false, true, schedule.RepeatDaily), routine("evening", true, true, schedule.RepeatDaily)}, true},
+		{"both switched off", []schedule.Task{routine("morning", false, true, schedule.RepeatDaily), routine("evening", false, true, schedule.RepeatDaily)}, false},
+		{"a routine without facts", []schedule.Task{routine("morning", true, false, schedule.RepeatDaily)}, false},
 		{"no routine at all", nil, false},
-		{"a task every half hour", []Task{{ID: "morning", Title: "m", Prompt: "p", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, Facts: true}}, false},
-		{"a daily routine with no time of day", []Task{{ID: "morning", Title: "m", Prompt: "p", Repeat: repeatDaily, Enabled: true, Facts: true}}, false},
+		{"a task every half hour", []schedule.Task{{ID: "morning", Title: "m", Prompt: "p", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, Facts: true}}, false},
+		{"a daily routine with no time of day", []schedule.Task{{ID: "morning", Title: "m", Prompt: "p", Repeat: schedule.RepeatDaily, Enabled: true, Facts: true}}, false},
 	} {
 		s, f, _ := laterTask(t)
 		setTasks(s, c.tasks...)

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -110,18 +111,18 @@ func (s *Service) mainTargetMachine(ctx context.Context, cfg Settings, to string
 
 // pendingOneOffRetry reports whether a one-off task whose initial attempt already flipped Enabled=false still has
 // an automatic retry eligible to run (so main handover must migrate it too instead of leaving the retry on the old main).
-func pendingOneOffRetry(t Task, runs []ScheduleRun, now time.Time) bool {
-	if !t.done() {
+func pendingOneOffRetry(t schedule.Task, runs []schedule.ScheduleRun, now time.Time) bool {
+	if !t.Done() {
 		return false
 	}
 	for _, r := range slices.Backward(runs) {
 		if r.RefID != t.ID {
 			continue
 		}
-		if r.Status != runFailed || r.Manual || r.Retried || r.DeliveryUnknown {
+		if r.Status != schedule.RunFailed || r.Manual || r.Retried || r.DeliveryUnknown {
 			return false
 		}
-		return retryCancelled(t, true, r, runs, now) == ""
+		return schedule.RetryCancelled(t, true, r, runs, now) == ""
 	}
 	return false
 }
@@ -136,22 +137,22 @@ func (s *Service) handOverMainScheduledTasks(ctx context.Context, from, to strin
 	}
 	cfg := s.settings(ctx)
 	toMachine := s.mainTargetMachine(ctx, cfg, to)
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		return 0
 	}
 	now := time.Now().UTC()
-	tasks := slices.Clone(sc.tasks)
+	tasks := slices.Clone(sc.Tasks)
 	moved := 0
 	for i := range tasks {
 		t := &tasks[i]
 		if t.SessionID != from || t.WorkoutID != "" {
 			continue
 		}
-		if t.done() && !sc.sending[t.ID] && !pendingOneOffRetry(*t, sc.runs, now) {
+		if t.Done() && !sc.Sending[t.ID] && !pendingOneOffRetry(*t, sc.Runs, now) {
 			continue
 		}
-		if t.pushesOnlyAsked() || t.Repeat != repeatOnce || (t.Space != "" && s.trackPolicy(ctx, t.Space).ConfirmOutbound) {
+		if t.PushesOnlyAsked() || t.Repeat != schedule.RepeatOnce || (t.Space != "" && s.trackPolicy(ctx, t.Space).ConfirmOutbound) {
 			t.SessionID = ""
 		} else {
 			t.SessionID = to
@@ -162,16 +163,16 @@ func (s *Service) handOverMainScheduledTasks(ctx context.Context, from, to strin
 		moved++
 	}
 	if moved == 0 {
-		sc.mu.Unlock()
+		sc.Mu.Unlock()
 		return 0
 	}
-	if err := s.saveLocked(sc, tasks); err != nil {
-		sc.mu.Unlock()
+	if err := s.schedule().SaveLocked(sc, tasks); err != nil {
+		sc.Mu.Unlock()
 		s.logf("assistant: hand over %d scheduled task(s) from %s to %s: %v", moved, short(from), short(to), err)
 		return 0
 	}
-	sc.mu.Unlock()
-	s.broadcastSchedule()
+	sc.Mu.Unlock()
+	s.schedule().BroadcastSchedule()
 	s.logf("assistant: %d scheduled task(s) of the replaced main conversation %s handed to %s", moved, short(from), short(to))
 	return moved
 }
@@ -180,7 +181,7 @@ func (s *Service) handOverMainScheduledTasks(ctx context.Context, from, to strin
 // if a replacement main conversation already exists, a non-quiet one-off follow-up targets it; otherwise
 // (including the gap after POST /api/v1/assistant/main/new or /clear before the new main starts, or legacy
 // quiet/repeating tasks) the run falls back to its own conversation on the current assistant configuration.
-func (s *Service) retargetFormerMainTask(ctx context.Context, t *Task, run *ScheduleRun) {
+func (s *Service) retargetFormerMainTask(ctx context.Context, t *schedule.Task, run *schedule.ScheduleRun) {
 	if t.SessionID == "" || t.WorkoutID != "" || s.isLeaderRef(t.SessionID) || s.isLeader(ctx, t.SessionID) {
 		return
 	}
@@ -188,7 +189,7 @@ func (s *Service) retargetFormerMainTask(ctx context.Context, t *Task, run *Sche
 	if cfg.Main == t.SessionID || !slices.ContainsFunc(cfg.Former, func(f FormerMain) bool { return f.SessionID == t.SessionID }) {
 		return
 	}
-	if cfg.Main != "" && !t.pushesOnlyAsked() && t.Repeat == repeatOnce && !(t.Space != "" && s.trackPolicy(ctx, t.Space).ConfirmOutbound) {
+	if cfg.Main != "" && !t.PushesOnlyAsked() && t.Repeat == schedule.RepeatOnce && !(t.Space != "" && s.trackPolicy(ctx, t.Space).ConfirmOutbound) {
 		t.SessionID = cfg.Main
 		if m := s.mainTargetMachine(ctx, cfg, cfg.Main); m != "" {
 			t.MachineID = m
@@ -196,7 +197,7 @@ func (s *Service) retargetFormerMainTask(ctx context.Context, t *Task, run *Sche
 		return
 	}
 	t.SessionID = ""
-	if cfg.Main == "" && !t.pushesOnlyAsked() && t.Repeat == repeatOnce && run != nil {
+	if cfg.Main == "" && !t.PushesOnlyAsked() && t.Repeat == schedule.RepeatOnce && run != nil {
 		run.ConversationReason = "source_unavailable"
 	}
 }

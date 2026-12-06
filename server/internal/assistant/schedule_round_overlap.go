@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -17,7 +18,7 @@ func (s *Service) noteRoundOverlap(ctx context.Context, machine, session string,
 	if !errors.As(err, &overlap) || overlap.todoID == "" {
 		return
 	}
-	round, ok := s.scheduledRoundOf(ctx, machine, session)
+	round, ok := s.schedule().ScheduledRoundOf(ctx, machine, session)
 	if !ok {
 		return
 	}
@@ -25,14 +26,14 @@ func (s *Service) noteRoundOverlap(ctx context.Context, machine, session string,
 	if !ok || todo.Origin == "" || todo.Origin == session {
 		return
 	}
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		return
 	}
-	var current ScheduleRun
+	var current schedule.ScheduleRun
 	var found, earlier bool
-	for i := len(sc.runs) - 1; i >= 0; i-- {
-		r := sc.runs[i]
+	for i := len(sc.Runs) - 1; i >= 0; i-- {
+		r := sc.Runs[i]
 		if r.RefID != round.ID {
 			continue
 		}
@@ -43,9 +44,9 @@ func (s *Service) noteRoundOverlap(ctx context.Context, machine, session string,
 			earlier = true
 		}
 	}
-	sc.mu.Unlock()
-	if !found || !earlier || current.Status != runOK {
+	sc.Mu.Unlock()
+	if !found || !earlier || current.Status != schedule.RunOK {
 		return
 	}
-	s.updateRun(current, runSkipped, i18n.Err("assistant-schedule.previous_round_task_running", i18n.Args{"title": todo.Title}).Error())
+	s.schedule().UpdateRun(current, schedule.RunSkipped, i18n.Err("assistant-schedule.previous_round_task_running", i18n.Args{"title": todo.Title}).Error())
 }

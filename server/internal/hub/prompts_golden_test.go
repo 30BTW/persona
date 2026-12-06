@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -170,11 +171,11 @@ func snapshotHubOn(t *testing.T, full bool, store Store) *Hub {
 	goldenKB(t, h)
 	at := time.Date(2099, 1, 2, 1, 30, 0, 0, time.UTC)
 	seedTasks(t, h, // the assistant's, which it reports to the hub
-		assistant.Task{ID: "a", Title: "看 CI", Repeat: "once", At: at, Enabled: true},
-		assistant.Task{ID: "b", Prompt: "巡检一下各台电脑上的 Agent 有没有卡住的，这句话会被截断", Repeat: "interval", EveryMinutes: 30, At: at, Enabled: true},
-		assistant.Task{ID: "c", Title: "早报", Repeat: "daily", Time: "09:00", Enabled: true},
-		assistant.Task{ID: "d", Title: "停了的", Repeat: "once", At: at, Enabled: false},
-		assistant.Task{ID: "e", Repeat: "interval", EveryMinutes: 120, At: at, Enabled: true, Prompt: "x"},
+		schedule.Task{ID: "a", Title: "看 CI", Repeat: "once", At: at, Enabled: true},
+		schedule.Task{ID: "b", Prompt: "巡检一下各台电脑上的 Agent 有没有卡住的，这句话会被截断", Repeat: "interval", EveryMinutes: 30, At: at, Enabled: true},
+		schedule.Task{ID: "c", Title: "早报", Repeat: "daily", Time: "09:00", Enabled: true},
+		schedule.Task{ID: "d", Title: "停了的", Repeat: "once", At: at, Enabled: false},
+		schedule.Task{ID: "e", Repeat: "interval", EveryMinutes: 120, At: at, Enabled: true, Prompt: "x"},
 	)
 	connectAssistant(t, h)
 	return h

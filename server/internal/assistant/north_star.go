@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -478,21 +479,21 @@ func readNorthStar(ctx context.Context, st northStarStore, q northStarQuery) (No
 		SessionID string    `json:"session_id"`
 		Error     string    `json:"error"`
 	}
-	if _, err := st.Setting(ctx, runsKey, &runs); err != nil {
+	if _, err := st.Setting(ctx, schedule.RunsKey, &runs); err != nil {
 		return ns, err
 	}
 	var attempts []nsAttempt
-	truncated := len(runs) >= maxRuns && !recorded(q.Since)
+	truncated := len(runs) >= schedule.MaxRuns && !recorded(q.Since)
 	for _, r := range runs {
 		if r.At.Before(q.Since) {
 			truncated = false // the kept runs reach back past the window's start
 		}
 		role := roles.of(r.SessionID)
-		if role == "" || r.At.Before(q.Since) || r.At.After(q.Until) || recorded(r.At) || (r.Status != runOK && r.Status != runFailed) {
+		if role == "" || r.At.Before(q.Since) || r.At.After(q.Until) || recorded(r.At) || (r.Status != schedule.RunOK && r.Status != schedule.RunFailed) {
 			continue
 		}
 		a := nsAttempt{At: r.At, SessionID: r.SessionID, Role: role, Op: "resume", Origin: originScheduledRun, Outcome: outcomeOK}
-		if r.Status == runFailed {
+		if r.Status == schedule.RunFailed {
 			a.Outcome, a.Reason = outcomeFailed, sendReason("", r.Error)
 		}
 		attempts = append(attempts, a)
@@ -1081,7 +1082,7 @@ func (b briefNorthStar) body(lines []string) modapi.BriefBodyNorthStar {
 // with the north star; a daily report (Task.Report, such as a dot's) has the north star's lines alone; any other task
 // none. Without the briefing module (modules.go) a routine with facts on opens with none, and a daily report with the
 // north star's lines alone, keeping no snapshot for a fallback.
-func (s *Service) runFacts(ctx context.Context, t Task, now time.Time) string {
+func (s *Service) runFacts(ctx context.Context, t schedule.Task, now time.Time) string {
 	switch {
 	case !s.briefingOn():
 		if t.Report {

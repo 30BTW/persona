@@ -186,7 +186,7 @@ func (s *Service) memoryDream(ctx context.Context) {
 		return
 	}
 	if body != "" {
-		if s.sessionBusy(ctx, machine, cfg.Main) {
+		if s.schedule().SessionBusy(ctx, machine, cfg.Main) {
 			return
 		}
 		if err := s.call(ctx, machine, DeviceAssistantMemory, map[string]any{

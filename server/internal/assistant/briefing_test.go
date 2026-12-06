@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-func briefFallbackID(run ScheduleRun) string {
+func briefFallbackID(run schedule.ScheduleRun) string {
 	sum := sha256.Sum256([]byte(run.RefID + "\x00" + run.Due.UTC().Format(time.RFC3339Nano)))
 	return hex.EncodeToString(sum[:16])
 }
@@ -59,13 +60,13 @@ func TestBriefWindowIsTwelveHours(t *testing.T) {
 	e.closed("todo_out", "刚好出窗口", 12*time.Hour+time.Minute, "")
 	e.closed("todo_fail_in", "没开起来在窗口里", 12*time.Hour-time.Minute, "machine offline")
 	e.closed("todo_fail_out", "没开起来出窗口", 12*time.Hour+time.Minute, "machine offline")
-	sc := e.s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	sc.runs = []ScheduleRun{
-		{ID: "run_in", RefID: "r_in", Title: "窗口里的巡检", At: e.clk.Now().Add(-12*time.Hour + time.Minute), Status: runFailed, Error: "503"},
-		{ID: "run_out", RefID: "r_out", Title: "窗口外的巡检", At: e.clk.Now().Add(-12*time.Hour - time.Minute), Status: runFailed, Error: "503"},
+	sc := e.s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	sc.Runs = []schedule.ScheduleRun{
+		{ID: "run_in", RefID: "r_in", Title: "窗口里的巡检", At: e.clk.Now().Add(-12*time.Hour + time.Minute), Status: schedule.RunFailed, Error: "503"},
+		{ID: "run_out", RefID: "r_out", Title: "窗口外的巡检", At: e.clk.Now().Add(-12*time.Hour - time.Minute), Status: schedule.RunFailed, Error: "503"},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	f := e.s.briefFactsAt(context.Background(), e.clk.Now(), "")
 	if len(f.Done) != 1 || f.Done[0].ID != "todo_in" {
@@ -91,14 +92,14 @@ func TestBriefSortsDoneFailedAndSkipped(t *testing.T) {
 	at := e.clk.Now().Add(-time.Hour)
 	e.s.todos.todos["todo_verify"].DoneAt, e.s.todos.todos["todo_verify"].DoneBy = &at, db.DoneByAuto // closed by the judge, the owner still verifies
 	e.s.todos.todos["todo_open"] = &Todo{ID: "todo_open", Title: "还在做的", Origin: "conv1"}
-	sc := e.s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	sc.runs = []ScheduleRun{
-		{ID: "run_ok", RefID: "r_ok", Title: "好的", At: e.clk.Now().Add(-4 * time.Hour), Status: runOK},
-		{ID: "run_failed", RefID: "r_failed", Title: "坏的", At: e.clk.Now().Add(-5 * time.Hour), Status: runFailed, Error: "503"},
-		{ID: "run_skipped", RefID: "r_skipped", Title: "错过的", At: e.clk.Now().Add(-6 * time.Hour), Status: runSkipped, Error: "Persona was down"},
+	sc := e.s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	sc.Runs = []schedule.ScheduleRun{
+		{ID: "run_ok", RefID: "r_ok", Title: "好的", At: e.clk.Now().Add(-4 * time.Hour), Status: schedule.RunOK},
+		{ID: "run_failed", RefID: "r_failed", Title: "坏的", At: e.clk.Now().Add(-5 * time.Hour), Status: schedule.RunFailed, Error: "503"},
+		{ID: "run_skipped", RefID: "r_skipped", Title: "错过的", At: e.clk.Now().Add(-6 * time.Hour), Status: schedule.RunSkipped, Error: "Persona was down"},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	f := e.s.briefFactsAt(context.Background(), e.clk.Now(), "")
 	if len(f.Done) != 1 || f.Done[0].ID != "todo_done" || f.DoneTotal != 1 {
@@ -120,13 +121,13 @@ func TestBriefSortsDoneFailedAndSkipped(t *testing.T) {
 // pushed when it happened. Another routine's failure in the window is still told.
 func TestBriefLeavesOutTheRoutinesOwnFailedAttempt(t *testing.T) {
 	e := newBriefEnv(t)
-	sc := e.s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	sc.runs = []ScheduleRun{
-		{ID: "run_own", RefID: "morning", Title: "早报", At: e.clk.Now().Add(-4 * time.Minute), Status: runFailed, Error: "503"},
-		{ID: "run_other", RefID: "patrol", Title: "巡检", At: e.clk.Now().Add(-time.Hour), Status: runFailed, Error: "503"},
+	sc := e.s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	sc.Runs = []schedule.ScheduleRun{
+		{ID: "run_own", RefID: "morning", Title: "早报", At: e.clk.Now().Add(-4 * time.Minute), Status: schedule.RunFailed, Error: "503"},
+		{ID: "run_other", RefID: "patrol", Title: "巡检", At: e.clk.Now().Add(-time.Hour), Status: schedule.RunFailed, Error: "503"},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	f := e.s.briefFactsAt(context.Background(), e.clk.Now(), "morning")
 	if len(f.Failed) != 1 || f.Failed[0].ID != "patrol" || f.FailedTotal != 1 {

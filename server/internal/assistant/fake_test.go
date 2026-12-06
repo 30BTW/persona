@@ -1184,7 +1184,7 @@ func (f *fakeHub) itemsReadAfter(from int) bool {
 	return false
 }
 
-// watcherReadAfter is the goroutine ("goroutine N") of the first run watcher (watchScheduledRun, through
+// watcherReadAfter is the goroutine ("goroutine N") of the first run watcher (WatchScheduledRun, through
 // waitTurnEnd's poll) that read sid's session after the first `from` calls, or "" when none did yet. Calls are logged
 // under the lock the sessions are, so that read saw every change made before `from` was taken.
 func (f *fakeHub) watcherReadAfter(from int, sid string) string {
@@ -1205,7 +1205,7 @@ func runWatcherGoroutine() (string, bool) {
 	buf := make([]byte, 1<<14)
 	stack := string(buf[:runtime.Stack(buf, false)])
 	header, _, _ := strings.Cut(stack, " [")
-	return header, strings.Contains(stack, ".watchScheduledRun(")
+	return header, strings.Contains(stack, ".WatchScheduledRun(")
 }
 
 func (f *fakeHub) callCount() int {

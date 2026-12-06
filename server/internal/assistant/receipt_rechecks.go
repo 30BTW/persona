@@ -4,21 +4,12 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 )
 
-// receiptRecheck binds a delayed look to the exact task-agent association that needed it. A session later linked to
-// another task, or the same task reopened for another stretch, must not inherit the old look.
-type receiptRecheck struct {
-	MachineID  string     `json:"machine_id"`
-	SessionID  string     `json:"session_id"`
-	TodoID     string     `json:"todo_id"`
-	LinkedAt   time.Time  `json:"linked_at"`
-	ReopenedAt *time.Time `json:"reopened_at,omitempty"`
-}
-
-func (s *Service) newReceiptRecheck(ctx context.Context, machine, sid string, at time.Time) delayedWait {
-	r := &receiptRecheck{MachineID: machine, SessionID: sid}
+func (s *Service) newReceiptRecheck(ctx context.Context, machine, sid string, at time.Time) schedule.DelayedWait {
+	r := schedule.ReceiptRecheckFor(machine, sid)
 	if t, ok := s.taskOf(ctx, machine, sid); ok {
 		for _, a := range t.Agents {
 			if a.MachineID == machine && a.SessionID == sid && a.ReleasedAt == nil && a.DismissedAt == nil {
@@ -31,12 +22,12 @@ func (s *Service) newReceiptRecheck(ctx context.Context, machine, sid string, at
 			}
 		}
 	}
-	return delayedWait{ID: scheduledrun.ReceiptWaitID(machine, sid, at), Kind: delayedReceiptRecheck, At: at, Receipt: r}
+	return schedule.DelayedWait{ID: scheduledrun.ReceiptWaitID(machine, sid, at), Kind: schedule.DelayedReceiptRecheck, At: at, Receipt: r}
 }
 
 // armReceiptRecheck retains the existing earliest-deadline map semantics. Superseded persisted timers lose their
 // claim, so replacing the map value cannot make a later look run ahead of the earliest one.
-func (s *Service) armReceiptRecheck(w delayedWait, persisted bool) {
+func (s *Service) armReceiptRecheck(w schedule.DelayedWait, persisted bool) {
 	if w.Receipt == nil {
 		return
 	}
@@ -45,7 +36,7 @@ func (s *Service) armReceiptRecheck(w delayedWait, persisted bool) {
 	if s.tasks.limitLooks == nil {
 		s.tasks.limitLooks = map[SessionRef]time.Time{}
 	}
-	if pending, ok := s.tasks.limitLooks[ref]; ok && !pending.After(w.At) && !w.replace {
+	if pending, ok := s.tasks.limitLooks[ref]; ok && !pending.After(w.At) && !w.Replace {
 		s.tasks.mu.Unlock()
 		return
 	}
@@ -113,7 +104,7 @@ func (s *Service) stopReceiptRechecks() {
 	s.stopTaskSettleTimers()
 }
 
-func (s *Service) runReceiptRecheck(ctx context.Context, w delayedWait, persisted bool) {
+func (s *Service) runReceiptRecheck(ctx context.Context, w schedule.DelayedWait, persisted bool) {
 	if ctx.Err() != nil || w.Receipt == nil {
 		return
 	}
@@ -122,7 +113,7 @@ func (s *Service) runReceiptRecheck(ctx context.Context, w delayedWait, persiste
 		return
 	}
 	token := randomHex(16)
-	claimed, ok, err := s.claimDelayedWait(ctx, w.ID, token, time.Now())
+	claimed, ok, err := s.schedule().ClaimDelayedWait(ctx, w.ID, token, time.Now())
 	if err != nil {
 		s.rearmReceiptRecheckAfterClaimError(ctx, w, err)
 		return
@@ -130,7 +121,7 @@ func (s *Service) runReceiptRecheck(ctx context.Context, w delayedWait, persiste
 	if !ok {
 		return
 	}
-	current, err := s.receiptRecheckCurrent(ctx, claimed.Receipt)
+	current, err := s.receiptRecheckCurrent(ctx, claimed)
 	if err != nil {
 		s.retryClaimedReceiptRecheck(ctx, claimed, token)
 		return
@@ -150,7 +141,8 @@ func (s *Service) runReceiptRecheck(ctx context.Context, w delayedWait, persiste
 	s.completeReceiptRecheck(claimed, token)
 }
 
-func (s *Service) receiptRecheckCurrent(ctx context.Context, r *receiptRecheck) (bool, error) {
+func (s *Service) receiptRecheckCurrent(ctx context.Context, w schedule.DelayedWait) (bool, error) {
+	r := w.Receipt
 	if r == nil || r.TodoID == "" {
 		return true, nil
 	}
@@ -176,37 +168,37 @@ func sameOptionalTime(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
-func (s *Service) rearmReceiptRecheckAfterClaimError(ctx context.Context, w delayedWait, why error) {
+func (s *Service) rearmReceiptRecheckAfterClaimError(ctx context.Context, w schedule.DelayedWait, why error) {
 	if ctx.Err() != nil {
 		return
 	}
 	s.logf("claim receipt recheck %s: %v", w.ID, why)
-	nextAt := delayedWaitRetryAt()
-	rescheduled, err := s.rescheduleDelayedWait(ctx, w, nextAt, false)
+	nextAt := schedule.DelayedWaitRetryAt()
+	rescheduled, err := s.schedule().RescheduleDelayedWait(ctx, w, nextAt, false)
 	if err != nil {
 		s.logf("rearm receipt recheck %s: %v", w.ID, err)
-		s.afterReceiptRecheck(delayedWaitRecoveryDelay, func(ctx context.Context) { s.rearmReceiptRecheckAfterClaimError(ctx, w, why) })
+		s.afterReceiptRecheck(schedule.DelayedWaitRecoveryDelay, func(ctx context.Context) { s.rearmReceiptRecheckAfterClaimError(ctx, w, why) })
 		return
 	}
 	if rescheduled {
 		// The failed callback may already have removed or replaced its map entry. Persist first, then force the new
 		// timer past any older entry so this recheck cannot disappear until the next manager restart.
-		w.At, w.replace = nextAt, true
+		w.At, w.Replace = nextAt, true
 		s.armReceiptRecheck(w, true)
 	}
 }
 
-func (s *Service) retryClaimedReceiptRecheck(ctx context.Context, w delayedWait, token string) {
+func (s *Service) retryClaimedReceiptRecheck(ctx context.Context, w schedule.DelayedWait, token string) {
 	if ctx.Err() != nil {
 		return
 	}
 	nextAt := time.Now().Add(receiptRetryAfter)
-	released, err := s.releaseReceiptRecheck(ctx, w, token, nextAt)
+	released, err := s.schedule().ReleaseReceiptRecheck(ctx, w, token, nextAt)
 	if err != nil {
 		s.logf("retain receipt recheck %s: %v", w.ID, err)
 		// This manager still owns the claim. Retry the release instead of arming a second local callback or
 		// leaving the claimed row stranded until an unrelated restart.
-		s.afterReceiptRecheck(delayedWaitRecoveryDelay, func(ctx context.Context) { s.retryClaimedReceiptRecheck(ctx, w, token) })
+		s.afterReceiptRecheck(schedule.DelayedWaitRecoveryDelay, func(ctx context.Context) { s.retryClaimedReceiptRecheck(ctx, w, token) })
 		return
 	}
 	if released {
@@ -215,8 +207,8 @@ func (s *Service) retryClaimedReceiptRecheck(ctx context.Context, w delayedWait,
 	}
 }
 
-func (s *Service) completeReceiptRecheck(w delayedWait, token string) {
-	if err := s.completeDelayedWait(context.Background(), w.ID, token); err != nil {
+func (s *Service) completeReceiptRecheck(w schedule.DelayedWait, token string) {
+	if err := s.schedule().CompleteDelayedWait(context.Background(), w.ID, token); err != nil {
 		s.logf("finish receipt recheck %s: %v", w.ID, err)
 	}
 }

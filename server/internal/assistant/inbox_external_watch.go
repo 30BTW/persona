@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/externalwatch"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -64,7 +65,7 @@ func (s *Service) activeExternalWatchWake(machine, session string, now time.Time
 		return externalWatchWakeMark{}, false
 	}
 	mark := raw.(externalWatchWakeMark)
-	if !externalwatch.WakeLive(mark.machine, mark.watchID, mark.at, machine, now, reportLead, runWatchTimeout) {
+	if !externalwatch.WakeLive(mark.machine, mark.watchID, mark.at, machine, now, reportLead, schedule.RunWatchTimeout) {
 		return externalWatchWakeMark{}, false
 	}
 	return mark, true
@@ -216,7 +217,7 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 		if err == nil {
 			return nil
 		}
-		if !taskSourceDefinitelyUnsent(err, string(watch.SessionID)) {
+		if !schedule.TaskSourceDefinitelyUnsent(err, string(watch.SessionID)) {
 			// Ambiguous delivery after the hit was durably claimed: do not risk opening a duplicate conversation.
 			s.logf("inbox: external watch %s wake into %s uncertain: %v", watch.ID, short(string(watch.SessionID)), err)
 			return nil

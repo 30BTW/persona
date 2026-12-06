@@ -174,6 +174,7 @@ go server/internal/assistant/repositorystore core
 go server/internal/assistant/routinecheck core
 go server/internal/assistant/runtimebusy core
 go server/internal/assistant/saved core
+go server/internal/assistant/schedule core
 go server/internal/assistant/schedulebackoff core
 go server/internal/assistant/scheduledrun core
 go server/internal/assistant/schedulewatch core

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -260,12 +261,12 @@ func TestNewMainConversationHandsOverScheduledFollowups(t *testing.T) {
 	})
 	now := time.Now().UTC()
 	setTasks(s,
-		Task{ID: "fu_pending", Title: "Check deploy", Prompt: "check", Repeat: repeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"},
-		Task{ID: "fu_done", Title: "Old follow-up", Prompt: "old", Repeat: repeatOnce, At: now.Add(-time.Hour), Enabled: false, LastRun: now.Add(-time.Minute), MachineID: "server", SessionID: "conv1"},
-		Task{ID: "fu_quiet", Title: "Quiet follow-up", Prompt: "quiet", Repeat: repeatOnce, At: now.Add(time.Hour), Enabled: true, Push: pushAsked, MachineID: "server", SessionID: "conv1"},
-		Task{ID: "fu_repeat", Title: "Legacy patrol", Prompt: "patrol", Repeat: repeatInterval, EveryMinutes: 30, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"},
-		Task{ID: "fu_side", Title: "Side follow-up", Prompt: "side", Repeat: repeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "side1"},
-		Task{ID: "fu_leader", Title: "Leader follow-up", Prompt: "lead", Repeat: repeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "lead1"},
+		schedule.Task{ID: "fu_pending", Title: "Check deploy", Prompt: "check", Repeat: schedule.RepeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"},
+		schedule.Task{ID: "fu_done", Title: "Old follow-up", Prompt: "old", Repeat: schedule.RepeatOnce, At: now.Add(-time.Hour), Enabled: false, LastRun: now.Add(-time.Minute), MachineID: "server", SessionID: "conv1"},
+		schedule.Task{ID: "fu_quiet", Title: "Quiet follow-up", Prompt: "quiet", Repeat: schedule.RepeatOnce, At: now.Add(time.Hour), Enabled: true, Push: schedule.PushAsked, MachineID: "server", SessionID: "conv1"},
+		schedule.Task{ID: "fu_repeat", Title: "Legacy patrol", Prompt: "patrol", Repeat: schedule.RepeatInterval, EveryMinutes: 30, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"},
+		schedule.Task{ID: "fu_side", Title: "Side follow-up", Prompt: "side", Repeat: schedule.RepeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "side1"},
+		schedule.Task{ID: "fu_leader", Title: "Leader follow-up", Prompt: "lead", Repeat: schedule.RepeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "lead1"},
 	)
 
 	if old, _, err := s.newMain(ctx, false, "conv1"); err != nil || old != "conv1" {
@@ -312,7 +313,7 @@ func TestClearMainHandsOverScheduledFollowupsOnNextStart(t *testing.T) {
 	s, _, todo, _, _, _ := handoverFixture(t)
 	ctx := context.Background()
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1"; v.MainMachineID = "server" })
-	setTasks(s, Task{ID: "fu_clear", Title: "After clear", Prompt: "check", Repeat: repeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"})
+	setTasks(s, schedule.Task{ID: "fu_clear", Title: "After clear", Prompt: "check", Repeat: schedule.RepeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"})
 
 	if old, err := s.clearMain(ctx, "conv1"); err != nil || old != "conv1" {
 		t.Fatalf("clearMain: %q %v", old, err)
@@ -357,7 +358,7 @@ func TestRunTaskDoesNotResurrectArchivedFormerMainBeforeNewMainStarts(t *testing
 	s := newTestService(t, f)
 	ctx := context.Background()
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1"; v.MainMachineID = "server" })
-	setTasks(s, Task{ID: "fu_gap", Title: "Due during gap", Prompt: "check", Repeat: repeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"})
+	setTasks(s, schedule.Task{ID: "fu_gap", Title: "Due during gap", Prompt: "check", Repeat: schedule.RepeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"})
 
 	if old, _, err := s.newMain(ctx, false, "conv1"); err != nil || old != "conv1" {
 		t.Fatalf("newMain: %q %v", old, err)
@@ -385,9 +386,9 @@ func TestSettingsMainSwitchAndFormerPassHandOverScheduledFollowups(t *testing.T)
 		v.Leaders = []string{"conv0"}
 	})
 	setTasks(s,
-		Task{ID: "fu_put", Title: "Settings switch", Prompt: "check", Repeat: repeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"},
-		Task{ID: "fu_former", Title: "Former pass", Prompt: "check", Repeat: repeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv_old"},
-		Task{ID: "fu_leader_former", Title: "Leader former", Prompt: "check", Repeat: repeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv0"},
+		schedule.Task{ID: "fu_put", Title: "Settings switch", Prompt: "check", Repeat: schedule.RepeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"},
+		schedule.Task{ID: "fu_former", Title: "Former pass", Prompt: "check", Repeat: schedule.RepeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv_old"},
+		schedule.Task{ID: "fu_leader_former", Title: "Leader former", Prompt: "check", Repeat: schedule.RepeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv0"},
 	)
 
 	w, view := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", "", "full", `{"main":"conv2"}`)
@@ -428,8 +429,8 @@ func TestMainHandoverResolvesTargetMachineWhenMainMachineIDUnset(t *testing.T) {
 		v.Former = []FormerMain{{MachineID: "server", SessionID: "conv1", Until: now}}
 	})
 	setTasks(s,
-		Task{ID: "fu_run", Title: "Direct run", Prompt: "check", Repeat: repeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"},
-		Task{ID: "fu_pass", Title: "Former pass", Prompt: "check", Repeat: repeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"},
+		schedule.Task{ID: "fu_run", Title: "Direct run", Prompt: "check", Repeat: schedule.RepeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"},
+		schedule.Task{ID: "fu_pass", Title: "Former pass", Prompt: "check", Repeat: schedule.RepeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"},
 	)
 
 	// Before handover runs, runTask must still retarget conv1 -> ("box", "conv2"), not ("server", "conv2").
@@ -456,9 +457,9 @@ func TestFormerMainGapDoesNotMarkIsolatedTasksSourceUnavailable(t *testing.T) {
 	now := time.Now().UTC()
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1"; v.MainMachineID = "server" })
 	setTasks(s,
-		Task{ID: "patrol_legacy", Title: "Legacy patrol", Prompt: "patrol", Repeat: repeatInterval, EveryMinutes: 30, At: now.Add(time.Hour), Enabled: true,
+		schedule.Task{ID: "patrol_legacy", Title: "Legacy patrol", Prompt: "patrol", Repeat: schedule.RepeatInterval, EveryMinutes: 30, At: now.Add(time.Hour), Enabled: true,
 			MachineID: "server", SessionID: "conv1", RunMachineID: "server", RunSessionID: "own-1", RunLauncher: "claude"},
-		Task{ID: "fu_quiet_gap", Title: "Quiet follow-up", Prompt: "quiet", Repeat: repeatOnce, At: now.Add(time.Hour), Enabled: true, Push: pushAsked,
+		schedule.Task{ID: "fu_quiet_gap", Title: "Quiet follow-up", Prompt: "quiet", Repeat: schedule.RepeatOnce, At: now.Add(time.Hour), Enabled: true, Push: schedule.PushAsked,
 			MachineID: "server", SessionID: "conv1"},
 	)
 
@@ -471,12 +472,12 @@ func TestFormerMainGapDoesNotMarkIsolatedTasksSourceUnavailable(t *testing.T) {
 	if ran, err := runNow(t, s, "fu_quiet_gap"); err != nil || ran.SessionID == "conv1" {
 		t.Fatalf("fu_quiet_gap ran in %q err=%v, must not resurrect conv1", ran.SessionID, err)
 	}
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runs := append([]ScheduleRun(nil), sc.runs...)
-	sc.mu.Unlock()
+	runs := append([]schedule.ScheduleRun(nil), sc.Runs...)
+	sc.Mu.Unlock()
 	for _, r := range runs {
 		switch r.RefID {
 		case "patrol_legacy":
@@ -501,7 +502,7 @@ func TestSettingsMainAfterClearAndPendingOneOffRetryHandOver(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1"; v.MainMachineID = "server" })
-	setTasks(s, Task{ID: "fu_after_clear", Title: "After clear", Prompt: "check", Repeat: repeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"})
+	setTasks(s, schedule.Task{ID: "fu_after_clear", Title: "After clear", Prompt: "check", Repeat: schedule.RepeatOnce, At: now.Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"})
 
 	if old, err := s.clearMain(ctx, "conv1"); err != nil || old != "conv1" {
 		t.Fatalf("clearMain: %q %v", old, err)
@@ -515,11 +516,11 @@ func TestSettingsMainAfterClearAndPendingOneOffRetryHandOver(t *testing.T) {
 	}
 
 	// Failed one-off waiting for automatic retry (t.done() == true) must still migrate when PUT switches main.
-	sc := setTasks(s, Task{ID: "fu_retry", Title: "Retry me", Prompt: "check", Repeat: repeatOnce, At: now.Add(-time.Minute),
-		Enabled: false, LastRun: now.Add(-30 * time.Second), LastStatus: runFailed, MachineID: "server", SessionID: "conv2"})
-	sc.mu.Lock()
-	sc.runs = append(sc.runs, ScheduleRun{ID: "run_fail", Kind: "followup", RefID: "fu_retry", At: now.Add(-30 * time.Second), Status: runFailed, Error: "offline"})
-	sc.mu.Unlock()
+	sc := setTasks(s, schedule.Task{ID: "fu_retry", Title: "Retry me", Prompt: "check", Repeat: schedule.RepeatOnce, At: now.Add(-time.Minute),
+		Enabled: false, LastRun: now.Add(-30 * time.Second), LastStatus: schedule.RunFailed, MachineID: "server", SessionID: "conv2"})
+	sc.Mu.Lock()
+	sc.Runs = append(sc.Runs, schedule.ScheduleRun{ID: "run_fail", Kind: "followup", RefID: "fu_retry", At: now.Add(-30 * time.Second), Status: schedule.RunFailed, Error: "offline"})
+	sc.Mu.Unlock()
 	w, view = permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", "", "full", `{"main":"conv1"}`)
 	if w.Code != 200 || view.Main != "conv1" {
 		t.Fatalf("PUT main back to conv1: %d %s", w.Code, w.Body.String())

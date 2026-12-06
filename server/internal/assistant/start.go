@@ -2075,7 +2075,7 @@ func (s *Service) startedByTask(sid string) bool {
 
 // isTaskConversation: sid on machine is a scheduled task's own conversation.
 func (s *Service) isTaskConversation(ctx context.Context, machine, sid string) bool {
-	return slices.ContainsFunc(s.taskViews(ctx), func(t TaskView) bool { return t.RunSessionID == sid && t.RunMachineID == machine })
+	return slices.ContainsFunc(s.schedule().TaskViews(ctx), func(t TaskView) bool { return t.RunSessionID == sid && t.RunMachineID == machine })
 }
 
 // Rename is assistant.rename: the user renames conversation p.SessionID in the app ({title?, tab_name?}). The main

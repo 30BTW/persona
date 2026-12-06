@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -98,36 +99,36 @@ func TestGoldenTaskPrompt(t *testing.T) {
 	due := time.Date(2026, 10, 31, 1, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		name      string
-		task      Task
+		task      schedule.Task
 		late      time.Duration
 		manual    bool
 		kb        bool
 		continued bool
 	}{
-		{"once_late", Task{Title: "看 CI", Prompt: "看看 CI 跑完没有", Repeat: repeatOnce}, 25 * time.Minute, false, true, false},
-		{"once_untitled", Task{Prompt: "提醒我喝水", Repeat: repeatOnce}, time.Minute, false, true, false},
-		{"interval_late", Task{Prompt: "巡检各台电脑上的 Agent，有卡住的告诉我", Repeat: repeatInterval, EveryMinutes: 120}, 3 * time.Hour, false, false, false},
-		{"interval_manual", Task{Title: "巡检", Prompt: "巡检", Repeat: repeatInterval, EveryMinutes: 30}, 3 * time.Hour, true, true, false},
-		{"daily_kb", Task{Title: "早报", Prompt: "给我今天的早报", Repeat: repeatDaily}, 2 * time.Hour, false, true, false},
-		{"daily_nokb", Task{Title: "早报", Prompt: "给我今天的早报", Repeat: repeatDaily}, 0, false, false, false},
+		{"once_late", schedule.Task{Title: "看 CI", Prompt: "看看 CI 跑完没有", Repeat: schedule.RepeatOnce}, 25 * time.Minute, false, true, false},
+		{"once_untitled", schedule.Task{Prompt: "提醒我喝水", Repeat: schedule.RepeatOnce}, time.Minute, false, true, false},
+		{"interval_late", schedule.Task{Prompt: "巡检各台电脑上的 Agent，有卡住的告诉我", Repeat: schedule.RepeatInterval, EveryMinutes: 120}, 3 * time.Hour, false, false, false},
+		{"interval_manual", schedule.Task{Title: "巡检", Prompt: "巡检", Repeat: schedule.RepeatInterval, EveryMinutes: 30}, 3 * time.Hour, true, true, false},
+		{"daily_kb", schedule.Task{Title: "早报", Prompt: "给我今天的早报", Repeat: schedule.RepeatDaily}, 2 * time.Hour, false, true, false},
+		{"daily_nokb", schedule.Task{Title: "早报", Prompt: "给我今天的早报", Repeat: schedule.RepeatDaily}, 0, false, false, false},
 		// Later runs in the task's own conversation: no knowledge-base hint or "don't reschedule" again.
-		{"daily_continued", Task{Title: "早报", Prompt: "给我今天的早报", Repeat: repeatDaily}, 0, false, true, true},
-		{"interval_continued_late", Task{Title: "巡检", Prompt: "巡检", Repeat: repeatInterval, EveryMinutes: 30}, 3 * time.Hour, false, true, true},
+		{"daily_continued", schedule.Task{Title: "早报", Prompt: "给我今天的早报", Repeat: schedule.RepeatDaily}, 0, false, true, true},
+		{"interval_continued_late", schedule.Task{Title: "巡检", Prompt: "巡检", Repeat: schedule.RepeatInterval, EveryMinutes: 30}, 3 * time.Hour, false, true, true},
 		// A task that pushes only what the run sends (#2396): the run is told so above its prompt.
-		{"interval_push_asked", Task{Title: "新邮件", Prompt: "看看邮箱有没有新邮件，有就告诉我", Repeat: repeatInterval, EveryMinutes: 5, Push: pushAsked}, 0, false, false, false},
-		{"interval_inbox_worthy", Task{Title: "价格监控", Prompt: "看看我关注的商品有没有降价", Repeat: repeatInterval, EveryMinutes: 30, Push: pushAsked, Inbox: inboxWorthy}, 0, false, false, false},
-		{"daily_inbox_every", Task{Title: "早报", Prompt: "给我今天的早报", Repeat: repeatDaily, Time: "09:00", Inbox: inboxEvery}, 0, false, false, false},
-		{"daily_continued_push_asked", Task{Title: "日报", Prompt: "有要紧的事才告诉我", Repeat: repeatDaily, Push: pushAsked}, 0, false, true, true},
+		{"interval_push_asked", schedule.Task{Title: "新邮件", Prompt: "看看邮箱有没有新邮件，有就告诉我", Repeat: schedule.RepeatInterval, EveryMinutes: 5, Push: schedule.PushAsked}, 0, false, false, false},
+		{"interval_inbox_worthy", schedule.Task{Title: "价格监控", Prompt: "看看我关注的商品有没有降价", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Push: schedule.PushAsked, Inbox: schedule.InboxWorthy}, 0, false, false, false},
+		{"daily_inbox_every", schedule.Task{Title: "早报", Prompt: "给我今天的早报", Repeat: schedule.RepeatDaily, Time: "09:00", Inbox: schedule.InboxEvery}, 0, false, false, false},
+		{"daily_continued_push_asked", schedule.Task{Title: "日报", Prompt: "有要紧的事才告诉我", Repeat: schedule.RepeatDaily, Push: schedule.PushAsked}, 0, false, true, true},
 		// A run that may end as nothing to report (#20495): told when, and for an asked task instead of "say a short line".
-		{"interval_quiet", Task{Title: "看 CI", Prompt: "看看 main 的 CI，只在失败时告诉我", Repeat: repeatInterval, EveryMinutes: 30, quietOK: true}, 0, false, false, true},
-		{"interval_push_asked_quiet", Task{Title: "新邮件", Prompt: "看看邮箱有没有新邮件，有就告诉我", Repeat: repeatInterval, EveryMinutes: 5, Push: pushAsked, quietOK: true}, 0, false, false, false},
+		{"interval_quiet", schedule.Task{Title: "看 CI", Prompt: "看看 main 的 CI，只在失败时告诉我", Repeat: schedule.RepeatInterval, EveryMinutes: 30, QuietOK: true}, 0, false, false, true},
+		{"interval_push_asked_quiet", schedule.Task{Title: "新邮件", Prompt: "看看邮箱有没有新邮件，有就告诉我", Repeat: schedule.RepeatInterval, EveryMinutes: 5, Push: schedule.PushAsked, QuietOK: true}, 0, false, false, false},
 	} {
-		golden(t, "task_prompt."+c.name, taskPrompt(c.task, due, due.Add(c.late), loc, c.manual, c.kb, c.continued))
+		golden(t, "task_prompt."+c.name, schedule.TaskPrompt(c.task, due, due.Add(c.late), loc, c.manual, c.kb, c.continued))
 	}
 }
 
 func TestGoldenDefaultRoutines(t *testing.T) {
-	for _, r := range defaultRoutines("") {
+	for _, r := range schedule.DefaultRoutines("") {
 		golden(t, "routine."+r.ID, r.Prompt)
 	}
 }
@@ -148,7 +149,7 @@ func TestGoldenBriefFacts(t *testing.T) {
 	golden(t, "routine_facts.later", prompts.RenderBriefFacts(prompts.BriefFacts{Hours: 12, LaterTotal: 2}))
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	due := time.Date(2026, 10, 31, 1, 0, 0, 0, time.UTC)
-	golden(t, "task_prompt.daily_facts", taskPrompt(Task{Title: "早报", Prompt: prompts.RenderMorningRoutine(), Repeat: repeatDaily, Facts: true, factsText: facts},
+	golden(t, "task_prompt.daily_facts", schedule.TaskPrompt(schedule.Task{Title: "早报", Prompt: prompts.RenderMorningRoutine(), Repeat: schedule.RepeatDaily, Facts: true, FactsText: facts},
 		due, due, loc, false, false, false))
 }
 

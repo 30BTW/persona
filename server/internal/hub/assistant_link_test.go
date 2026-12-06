@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -176,7 +177,7 @@ func TestAssistantLinkDeviceCall(t *testing.T) {
 
 // seedTasks gives the assistant its scheduled tasks as if it had saved them. It reads them on first use, so this is
 // for a hub whose assistant has not looked at its schedule yet; a hub without a database gets one in memory.
-func seedTasks(t *testing.T, h *Hub, tasks ...assistant.Task) {
+func seedTasks(t *testing.T, h *Hub, tasks ...schedule.Task) {
 	t.Helper()
 	if h.store == nil {
 		h.store = &settingsStore{vals: map[string][]byte{}}

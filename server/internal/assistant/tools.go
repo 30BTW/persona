@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -452,15 +453,15 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	case "conversation_send":
 		return s.toolConversationSend(ctx, self, args)
 	case "schedule_state_set":
-		return s.toolScheduleStateSet(ctx, machine, self, args)
-	case scheduleRunQuietTool:
-		return s.toolScheduleRunQuiet(ctx, machine, self, args)
+		return s.schedule().ToolScheduleStateSet(ctx, machine, self, args)
+	case schedule.ScheduleRunQuietTool:
+		return s.schedule().ToolScheduleRunQuiet(ctx, machine, self, args)
 	case "list_followups":
 		callerSpace, scope, err := s.resolveListScopeJSON(ctx, self, args)
 		if err != nil {
 			return "", err
 		}
-		return s.describeScheduleScope(ctx, callerSpace, scope), nil
+		return s.schedule().DescribeScheduleScope(ctx, callerSpace, scope), nil
 	case "schedule_routine", "schedule_followup":
 		// A conversation the policy limits may not change the schedule: new or changed tasks could alter its own
 		// class or open another run.
@@ -468,9 +469,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", err
 		}
 		if name == "schedule_routine" {
-			return s.toolScheduleRoutine(ctx, machine, self, args)
+			return s.schedule().ToolScheduleRoutine(ctx, machine, self, args)
 		}
-		return s.toolScheduleFollowup(ctx, machine, self, args)
+		return s.schedule().ToolScheduleFollowup(ctx, machine, self, args)
 	case "delete_routine", "cancel_followup":
 		// A conversation the policy limits may not delete its own scheduled task either (dispatch_policy.go).
 		if err := s.dispatchScheduleGuard(ctx, machine, self); err != nil {
@@ -479,7 +480,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		var a struct{ ID string }
 		_ = json.Unmarshal(args, &a)
 		space, _ := s.knownSpace(ctx, self)
-		if err := s.scheduleTaskAccess(ctx, machine, self, space, a.ID, name, args); err != nil {
+		if err := s.schedule().ScheduleTaskAccess(ctx, machine, self, space, a.ID, name, args); err != nil {
 			return "", err
 		}
 		if task, ok := s.pageRoutineTask(ctx, a.ID); ok && task.PageID != "" {
@@ -491,7 +492,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				}
 			}
 		}
-		ok, err := s.deleteTaskFrom(ctx, a.ID, self) // this conversation may ask for it again (scheduleOwn)
+		ok, err := s.schedule().DeleteTaskFrom(ctx, a.ID, self) // this conversation may ask for it again (scheduleOwn)
 		if err != nil {
 			return "", err
 		}

@@ -469,7 +469,7 @@ func (s *Service) pendingUnseenResult(sess *proto.Session, quiet map[string]quie
 		return false
 	}
 	return assistantwire.NormalFinish(*sess) && backgroundState(proto.StateUnread, *sess) == proto.StateUnread &&
-		!(sess.Assistant && s.quietRuns.holds(*sess))
+		!(sess.Assistant && s.schedule().QuietRunHolds(*sess))
 }
 
 // backgroundState is an agent's state once its background work counts (#2228): a Claude whose turn ended while its

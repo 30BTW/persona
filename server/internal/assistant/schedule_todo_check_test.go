@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -28,7 +29,7 @@ func toolCall(id, name, input string, at time.Time) proto.Item {
 }
 
 // checkFixture is a supervised to-do with one Agent (box/worker) whose latest turn is items, and a check linked to it.
-func checkFixture(t *testing.T, lang i18n.Lang) (*Service, *fakeHub, Todo, Task, *[]proto.Item) {
+func checkFixture(t *testing.T, lang i18n.Lang) (*Service, *fakeHub, Todo, schedule.Task, *[]proto.Item) {
 	t.Helper()
 	s, f, todo := scheduledTodoFixture(t)
 	f.mu.Lock()
@@ -160,13 +161,13 @@ func TestScheduledTodoNoProgressReasonIsEvidence(t *testing.T) {
 				addCalls(f, items, toolCall("p1", "Bash", `{"command":"sleep 300"}`, now),
 					toolCall("p2", "Bash", `{"command":"sleep 300"}`, now))
 			})
-			for _, r := range []ScheduleTodoAssessment{first, second} {
+			for _, r := range []schedule.ScheduleTodoAssessment{first, second} {
 				if r.State != "no_progress" || strings.Contains(r.Reason, "working normally") {
 					t.Fatalf("the reason is not the hub's evidence: %+v", r)
 				}
 			}
 			current, _ := taskByID(s, task.ID)
-			if want := scheduleEvidence(lang, s.location(t.Context()), current.TodoProgress.Since, run.At, 2); second.Reason != want {
+			if want := schedule.ScheduleEvidence(lang, s.location(t.Context()), current.TodoProgress.Since, run.At, 2); second.Reason != want {
 				t.Fatalf("the streak's waits are not its reason: %q, want %q", second.Reason, want)
 			}
 			cur, _ := s.todoNow(todo.ID)
@@ -204,10 +205,10 @@ func TestScheduledTodoAskWaitsForTheFloor(t *testing.T) {
 		t.Fatalf("the floor is not the no_progress signal's: %v", s.scheduleAskAfter(cur))
 	}
 	// 136 minutes without progress.
-	sc := s.loadSchedule(t.Context())
-	sc.mu.Lock()
-	sc.tasks[sc.indexLocked(task.ID)].TodoProgress.Since = time.Now().Add(-136 * time.Minute)
-	sc.mu.Unlock()
+	sc := s.schedule().LoadSchedule(t.Context())
+	sc.Mu.Lock()
+	sc.Tasks[sc.IndexLocked(task.ID)].TodoProgress.Since = time.Now().Add(-136 * time.Minute)
+	sc.Mu.Unlock()
 	_, third := assessTodoRun(t, s, task.ID, nil)
 	if cur, _ = s.todoNow(todo.ID); third.NoProgress != 3 || cur.Supervision.State != reviewNeedsUser {
 		t.Fatalf("a stall past the floor did not reach the owner: %+v %+v", third, cur.Supervision)

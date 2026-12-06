@@ -123,17 +123,17 @@ func TestUnacceptedInTheMorningBriefing(t *testing.T) {
 	if len(got) != 1 || total != 1 || got[0].Changed != "飞书机器人多了任务进展开关" || got[0].Link != "https://hub.example.com/settings?tab=feishu" {
 		t.Fatalf("unaccepted %+v", got)
 	}
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range sc.tasks {
-		if sc.tasks[i].ID == "morning" {
-			sc.tasks[i].Time, sc.tasks[i].Enabled = "08:30", true
-			sc.tasks[i].Facts = false // a briefing with facts waits an hour more for itself (briefing_card_test.go)
+	for i := range sc.Tasks {
+		if sc.Tasks[i].ID == "morning" {
+			sc.Tasks[i].Time, sc.Tasks[i].Enabled = "08:30", true
+			sc.Tasks[i].Facts = false // a briefing with facts waits an hour more for itself (briefing_card_test.go)
 		}
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 	if hh, mm := s.briefingClock(ctx); hh != 8 || mm != 30 {
 		t.Fatalf("briefing at %d:%02d", hh, mm)
 	}

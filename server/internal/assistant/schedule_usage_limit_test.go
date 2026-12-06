@@ -23,7 +23,7 @@ func TestUsageLimitScheduledRunIsRetriedAfterTheReset(t *testing.T) {
 	h.runRetry = time.Hour // an ordinary failure's retry: not within this test
 	var mu sync.Mutex
 	var resets []time.Time
-	h.sched.limitWait = func(reset, now time.Time) time.Duration {
+	h.schedule().SchedState().LimitWait = func(reset, now time.Time) time.Duration {
 		mu.Lock()
 		resets = append(resets, reset)
 		mu.Unlock()
@@ -44,7 +44,7 @@ func TestUsageLimitScheduledRunThatResumesByItselfIsNotRetried(t *testing.T) {
 	n := newFakeHub().withMachine()
 	h := newStorelessService(t, n)
 	h.runRetry = 50 * time.Millisecond
-	h.sched.limitWait = func(time.Time, time.Time) time.Duration { return 50 * time.Millisecond }
+	h.schedule().SchedState().LimitWait = func(time.Time, time.Time) time.Duration { return 50 * time.Millisecond }
 	reset := time.Now().Add(time.Hour)
 	limitRun(t, n, h, func(c *proto.Session) {
 		c.TurnError, c.TurnErrorKind, c.TurnErrorResetsAt, c.TurnErrorResumes = limitText, proto.TurnErrorUsageLimit, &reset, true
@@ -60,7 +60,7 @@ func TestLimitRetryWait(t *testing.T) {
 	h := newStorelessService(t, newFakeHub())
 	now := time.Now()
 	for _, reset := range []time.Time{now.Add(2 * time.Hour), now.Add(-time.Hour)} {
-		d := h.limitRetryWait(reset, now)
+		d := h.schedule().LimitRetryWait(reset, now)
 		from := max(reset.Sub(now), 0)
 		if d < from+limitContinueAfter || d >= from+limitContinueAfter+limitContinueSpread {
 			t.Errorf("reset %v from now: waits %v", reset.Sub(now), d)
@@ -74,7 +74,7 @@ func TestUsageLimitScheduledRunThatWentOnIsNotRetried(t *testing.T) {
 	n := newFakeHub().withMachine()
 	h := newStorelessService(t, n)
 	h.runRetry = time.Hour
-	h.sched.limitWait = func(time.Time, time.Time) time.Duration {
+	h.schedule().SchedState().LimitWait = func(time.Time, time.Time) time.Duration {
 		n.mu.Lock()
 		for i := range n.sessions["server"] {
 			n.sessions["server"][i].UpdatedAt = time.Now().Add(time.Minute) // a later turn ended meanwhile
@@ -122,7 +122,7 @@ func TestUsageLimitScheduledRunThatWentOnAfterMissingSessionIsNotRetried(t *test
 		}
 		return map[string]any{"ok": false}, nil
 	})
-	h.sched.limitWait = func(time.Time, time.Time) time.Duration {
+	h.schedule().SchedState().LimitWait = func(time.Time, time.Time) time.Duration {
 		n.mu.Lock()
 		hide = false
 		for i := range n.sessions["server"] {

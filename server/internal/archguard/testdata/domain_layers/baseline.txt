@@ -28,7 +28,7 @@ internal/ai app-exported-record 6
 internal/ai app-named-primitive 1
 internal/apns app-exported-record 4
 internal/approval app-exported-record 2
-internal/assistant app-exported-record 139
+internal/assistant app-exported-record 131
 internal/assistant app-exported-record ConcernDirection #15068
 internal/assistant app-exported-record ConcernView #15068
 internal/assistant app-exported-record ConcernWord #15068
@@ -52,7 +52,7 @@ internal/assistant app-exported-record WatchSchedule #13882 #13914 #14029 #14104
 internal/assistant app-exported-record WatchTable #13882 #13914 #14029 #14104 #14362 #14995
 internal/assistant app-exported-record WatchView #13882 #13914 #14029 #14104 #14362 #14995
 internal/assistant app-lifecycle-write 30
-internal/assistant app-named-primitive 24
+internal/assistant app-named-primitive 23
 internal/assistant app-named-primitive ModelPurposeStatusCode #12300 #12307
 internal/assistant app-named-primitive launcherFit #12300 #12307
 internal/assistant app-named-primitive scopeHeadingKind #13820 #13912
@@ -78,6 +78,8 @@ internal/assistant/repository app-exported-record 10
 internal/assistant/repositorystore app-exported-record 2
 internal/assistant/saved app-exported-record 8
 internal/assistant/saved app-named-primitive 1
+internal/assistant/schedule app-exported-record 22
+internal/assistant/schedule app-named-primitive 1
 internal/assistant/todo/conflict app-exported-record 2
 internal/assistant/todo/mergetrain app-exported-record 4
 internal/assistant/todo/mergetrain app-named-primitive 3

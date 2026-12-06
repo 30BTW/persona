@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -16,7 +17,7 @@ func TestTaskAntigravityCompanionUnavailable(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.launcherList = []proto.Launcher{{Name: "agy", Agent: "agy", Source: "zshrc"}}
 	s := newTestService(t, f)
-	known, err := s.checkTaskLauncher(context.Background(), "server", "agy", &TaskExecution{MachineID: "server", Launcher: "agy", Agent: "agy"})
+	known, err := s.schedule().CheckTaskLauncher(context.Background(), "server", "agy", &schedule.TaskExecution{MachineID: "server", Launcher: "agy", Agent: "agy"})
 	if !known || err == nil {
 		t.Fatalf("disconnected companion admitted: %v %v", known, err)
 	}
@@ -29,7 +30,7 @@ func TestTaskAntigravityCompanionUnavailable(t *testing.T) {
 	}
 	f.launcherList = []proto.Launcher{{Name: "agy", Agent: "agy", Source: "agy", Assistant: true}}
 	s.models().InvalidateLauncherListCache("server")
-	known, err = s.checkTaskLauncher(context.Background(), "server", "agy", &TaskExecution{MachineID: "server", Launcher: "agy", Agent: "agy"})
+	known, err = s.schedule().CheckTaskLauncher(context.Background(), "server", "agy", &schedule.TaskExecution{MachineID: "server", Launcher: "agy", Agent: "agy"})
 	if !known || err != nil {
 		t.Fatalf("restored companion refused: %v %v", known, err)
 	}
@@ -39,7 +40,7 @@ func TestTaskOtherIncompatibleLauncherKeepsRefusal(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.launcherList = []proto.Launcher{{Name: "other", Agent: "dsh", Source: "zshrc"}}
 	s := newTestService(t, f)
-	known, err := s.checkTaskLauncher(context.Background(), "server", "other")
+	known, err := s.schedule().CheckTaskLauncher(context.Background(), "server", "other")
 	if !known || err == nil {
 		t.Fatalf("unsupported launcher admitted: %v %v", known, err)
 	}
@@ -53,7 +54,7 @@ func TestTaskAntigravityReconnectResumesConversation(t *testing.T) {
 	connected := []proto.Launcher{{Name: "agy", Agent: "agy", Source: "agy", Assistant: true}}
 	f.launcherList = connected
 	s := newTestService(t, f)
-	setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+	setTasks(s, schedule.Task{ID: "job", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 	setModel(t, s, "task.job", ModelBinding{Provider: "launcher.agy"})
 	first, err := runNow(t, s, "job")
 	if err != nil {
@@ -86,7 +87,7 @@ func TestTaskUnboundAntigravityKeepsRefusal(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.launcherList = []proto.Launcher{{Name: "agy", Agent: "agy", Source: "zshrc"}}
 	s := newTestService(t, f)
-	known, err := s.checkTaskLauncher(context.Background(), "server", "agy")
+	known, err := s.schedule().CheckTaskLauncher(context.Background(), "server", "agy")
 	if !known || err == nil {
 		t.Fatalf("unsupported launcher admitted: %v %v", known, err)
 	}

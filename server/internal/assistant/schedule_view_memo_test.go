@@ -11,10 +11,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func taskViewFixture(t *testing.T) (*Service, *fakeHub, []Task) {
+func taskViewFixture(t *testing.T) (*Service, *fakeHub, []schedule.Task) {
 	t.Helper()
 	f := newFakeHub().withMachine()
 	f.ownModels = true // Task views use discovery RPCs only.
@@ -30,7 +31,7 @@ func taskViewFixture(t *testing.T) (*Service, *fakeHub, []Task) {
 	s := newTestService(t, f)
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.wrap", Model: "main-model", Effort: "high"})
 	setModel(t, s, "task.remote-pinned", ModelBinding{Provider: "launcher.wrap", Model: "pinned-model", Effort: "low"})
-	tasks := []Task{
+	tasks := []schedule.Task{
 		{ID: "local", ExecutionMachineID: "server"},
 		{ID: "remote-pinned", ExecutionMachineID: "remote", Cwd: "/work/pinned"},
 		{ID: "local-health", ExecutionMachineID: "server", Space: SpaceHealth},
@@ -38,7 +39,7 @@ func taskViewFixture(t *testing.T) (*Service, *fakeHub, []Task) {
 		{ID: "invalid-space", ExecutionMachineID: "remote", Space: SpaceHealth, Cwd: "/work/invalid"},
 	}
 	for i := range tasks {
-		tasks[i].Repeat, tasks[i].EveryMinutes = repeatInterval, 30
+		tasks[i].Repeat, tasks[i].EveryMinutes = schedule.RepeatInterval, 30
 	}
 	setTasks(s, tasks...)
 	return s, f, tasks
@@ -68,7 +69,7 @@ func TestTasksViewMemoSharesDiscovery(t *testing.T) {
 
 	var trace []DeviceCall
 	ctx := context.WithValue(t.Context(), deviceCallsForTest{}, &trace)
-	got := s.tasksView(ctx, nil)
+	got := s.schedule().TasksView(ctx, nil)
 	if devices, lists := taskViewReadsIn(trace); devices != 1 || lists["server"] != 1 || lists["remote"] != 1 || len(lists) != 2 {
 		t.Errorf("list read devices %d times and launchers %v, want one device read and one catalog per machine", devices, lists)
 	}
@@ -76,7 +77,7 @@ func TestTasksViewMemoSharesDiscovery(t *testing.T) {
 		t.Fatalf("got %d tasks, want %d", len(got), len(tasks))
 	}
 	for i, task := range tasks {
-		want, err := s.taskExecution(t.Context(), task, false)
+		want, err := s.schedule().TaskExecution(t.Context(), task, false)
 		view := got[i]
 		if view.ID != task.ID {
 			t.Fatalf("task %d has id %q, want %q", i, view.ID, task.ID)
@@ -101,7 +102,7 @@ func TestTaskViewResolvesOnlyRequestedTask(t *testing.T) {
 	s, _, _ := taskViewFixture(t)
 	var trace []DeviceCall
 	ctx := context.WithValue(t.Context(), deviceCallsForTest{}, &trace)
-	view, ok := s.taskView(ctx, "local")
+	view, ok := s.schedule().TaskView(ctx, "local")
 	if !ok || view.ID != "local" || view.Execution == nil {
 		t.Fatalf("local task view = %+v, found %v", view, ok)
 	}
@@ -109,7 +110,7 @@ func TestTaskViewResolvesOnlyRequestedTask(t *testing.T) {
 		t.Errorf("single task read devices %d times and launchers %v, want one device read and only the local catalog", devices, lists)
 	}
 	trace = nil
-	if _, ok := s.taskView(ctx, "missing"); ok || len(trace) != 0 {
+	if _, ok := s.schedule().TaskView(ctx, "missing"); ok || len(trace) != 0 {
 		t.Errorf("missing task: found %v, calls %v", ok, trace)
 	}
 }
@@ -125,7 +126,7 @@ func TestTasksViewMemoSkipsLauncherRecovery(t *testing.T) {
 	f.mu.Lock()
 	f.zshrc["remote"] = []proto.Launcher{{Name: "codex", Agent: "codex"}}
 	f.mu.Unlock()
-	setTasks(s, Task{ID: "remote", Repeat: repeatInterval, EveryMinutes: 30, ExecutionMachineID: "remote"})
+	setTasks(s, schedule.Task{ID: "remote", Repeat: schedule.RepeatInterval, EveryMinutes: 30, ExecutionMachineID: "remote"})
 	if fit := s.models().MainChatFitState(t.Context(), "remote", "wrap", false); fit.Fit != models.MainChatGone || !fit.Transient {
 		t.Fatalf("fixture does not need launcher recovery: %+v", fit)
 	}
@@ -133,7 +134,7 @@ func TestTasksViewMemoSkipsLauncherRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	var trace []DeviceCall
-	got := s.tasksView(context.WithValue(ctx, deviceCallsForTest{}, &trace), nil)
+	got := s.schedule().TasksView(context.WithValue(ctx, deviceCallsForTest{}, &trace), nil)
 	for _, call := range trace {
 		if call.Method == DeviceLaunchersList && strings.Contains(string(call.Params), `"refresh":true`) {
 			t.Errorf("task view tried fresh launcher discovery on %s", call.Device)
@@ -151,7 +152,7 @@ func TestTasksViewMemoSkipsLauncherRecovery(t *testing.T) {
 		return map[string]any{"launchers": launchers}, nil
 	})
 	task, _ := taskByID(s, "remote")
-	ex, err := s.taskExecution(t.Context(), task, true)
+	ex, err := s.schedule().TaskExecution(t.Context(), task, true)
 	if err != nil || ex.Launcher != "wrap" {
 		t.Fatalf("live validation did not use the recovered launcher: execution = %+v, error = %v", ex, err)
 	}
@@ -167,7 +168,7 @@ func TestTasksViewMemoLeavesFailedDiscoveryUnknown(t *testing.T) {
 
 	var trace []DeviceCall
 	ctx := context.WithValue(t.Context(), deviceCallsForTest{}, &trace)
-	got := s.tasksView(ctx, func(task Task) bool { return task.ID == "remote" || task.ID == "remote-pinned" })
+	got := s.schedule().TasksView(ctx, func(task schedule.Task) bool { return task.ID == "remote" || task.ID == "remote-pinned" })
 	if _, lists := taskViewReadsIn(trace); len(lists) != 1 || lists["remote"] != 1 {
 		t.Errorf("failed catalog reads = %v, want one attempt for both rows", lists)
 	}
@@ -187,7 +188,7 @@ func TestTasksViewMemoLeavesFailedDiscoveryUnknown(t *testing.T) {
 	// The launcher cache remembers the failed read for launcherlist.FailureTTL (#22271), so a view does not wait on a
 	// failing computer again; the request memo keeps nothing, so the first request past that window reads it anew.
 	advance(launcherlist.FailureTTL)
-	view, ok := s.taskView(ctx, "remote")
+	view, ok := s.schedule().TaskView(ctx, "remote")
 	if !ok || view.Execution == nil || view.Execution.Fingerprint == "" || view.Execution.Agent != "claude" {
 		t.Fatalf("next request did not observe the recovered catalog: %+v", view.Execution)
 	}

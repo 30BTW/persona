@@ -395,7 +395,7 @@ items:
       issues: [18026, 23392]
       paths:
         - server/internal/cronrule/cronrule.go
-        - server/internal/assistant/schedule_cron.go
+        - server/internal/assistant/schedule/schedule_cron.go
         - web/src/views/assistant/cron-schedule.ts
         - web/src/views/assistant/CronScheduleFields.tsx
         - apple/Packages/PersonaNavigationSchedules/Sources/PersonaNavigationSchedules/CronSchedule.swift

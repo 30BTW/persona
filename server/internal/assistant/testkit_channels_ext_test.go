@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -398,7 +399,7 @@ func channelPushService(t *testing.T, main bool) (*Service, *fakeHub) {
 	}
 	s.chans.mu.Unlock()
 	if !main {
-		setTasks(s, Task{ID: "task1", Title: "Status report", RunMachineID: "server", RunSessionID: "s1"})
+		setTasks(s, schedule.Task{ID: "task1", Title: "Status report", RunMachineID: "server", RunSessionID: "s1"})
 	}
 	return s, f
 }

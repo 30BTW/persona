@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -45,7 +46,7 @@ func TestAssistantOverTheBus(t *testing.T) {
 	if err := store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "server", Main: "main-1", Timezone: "Asia/Shanghai"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutSetting(ctx, "assistant.tasks", []assistant.Task{{ID: "r1", Title: "早报", Prompt: "给我今天的早报",
+	if err := store.PutSetting(ctx, "assistant.tasks", []schedule.Task{{ID: "r1", Title: "早报", Prompt: "给我今天的早报",
 		Repeat: "once", At: now.Add(-time.Second), Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}

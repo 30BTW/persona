@@ -12,13 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // granted is t with a grant for box's /code/app repository, given under t as it is.
-func granted(t Task) Task {
-	t.StartGrant = &StartGrant{Kinds: []string{"box|/code/app|edit"}, Basis: t.grantBasis(), GrantedAt: time.Now()}
+func granted(t schedule.Task) schedule.Task {
+	t.StartGrant = &schedule.StartGrant{Kinds: []string{"box|/code/app|edit"}, Basis: t.GrantBasis(), GrantedAt: time.Now()}
 	return t
 }
 
@@ -41,7 +42,7 @@ func TestScheduledRoundStartsTheKindItsOwnerGranted(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, _ := taskByID(g.s, "deps")
-	if p.Tasks[0].Schedule != "deps" || p.Tasks[0].ScheduleTitle != "Dependency update" || p.Tasks[0].ScheduleBasis != task.grantBasis() {
+	if p.Tasks[0].Schedule != "deps" || p.Tasks[0].ScheduleTitle != "Dependency update" || p.Tasks[0].ScheduleBasis != task.GrantBasis() {
 		t.Fatalf("the card does not name the round's schedule (or kept the tool call's): %+v", p.Tasks[0])
 	}
 	w := httptest.NewRecorder()
@@ -52,15 +53,15 @@ func TestScheduledRoundStartsTheKindItsOwnerGranted(t *testing.T) {
 	waitFor(t, "the first task's agent", func() bool { return fakeStarts(g.f) == 1 })
 	waitFor(t, "the schedule's grant", func() bool {
 		task, _ := taskByID(g.s, "deps")
-		return task.liveGrant() != nil && slices.Equal(task.StartGrant.Kinds, []string{"box|/code/app|edit"})
+		return task.LiveGrant() != nil && slices.Equal(task.StartGrant.Kinds, []string{"box|/code/app|edit"})
 	})
 	if got := storedTrust(t, g.s.store().(*profileTaskStore).memStore); len(got) != 0 {
 		t.Fatalf("the schedule's grant went to the trust list too: %v", got)
 	}
 
-	g.s.endRound(machine, session, "deps") // the first round's turn ended
+	g.s.schedule().EndRound(machine, session, "deps") // the first round's turn ended
 	machine, session2 := g.round("deps", nil, toolUse("ToolSearch"), toolResult(), toolUse("mcp__persona__machines_list"), toolResult())
-	if session2 == session || !g.s.cleanRoundSession(session2) {
+	if session2 == session || !g.s.schedule().CleanRoundSession(session2) {
 		t.Fatalf("a granted schedule's round did not start a clean conversation of its own: %s after %s", session2, session)
 	}
 	if send := g.f.lastSend(t); send["new_session_id"] != session2 {
@@ -100,7 +101,7 @@ func TestWorkGuideScheduledGrant(t *testing.T) {
 			g := newGrantFixture(t, granted(depsTask()))
 			setSettings(t, g.s, func(v *Settings) { v.WorkGuide = tc.guide })
 			machine, session := g.round("deps", nil, toolUse(tc.tool), toolResult())
-			if !g.s.cleanRoundSession(session) {
+			if !g.s.schedule().CleanRoundSession(session) {
 				t.Fatal("expected the scheduler to start a separate granted round")
 			}
 			const inline = "Leave user_requested false"
@@ -150,7 +151,7 @@ func TestScheduledRoundWithoutTheOwnersGrantWaits(t *testing.T) {
 	t.Run("not a round the hub started", func(t *testing.T) {
 		g := newGrantFixture(t, granted(depsTask()))
 		machine, session := g.round("deps", nil)
-		g.s.endRound(machine, session, "deps") // its turn ended; the owner then writes in the same conversation
+		g.s.schedule().EndRound(machine, session, "deps") // its turn ended; the owner then writes in the same conversation
 		g.setItems([]proto.Item{{Role: "user", Kind: proto.KindText, Text: "also bump the linter", ClientMsgID: "m-1", TS: time.Now()}})
 		if _, out := g.plan(machine, session, "/wt/app/x"); !waitsForStart(out) {
 			t.Fatalf("an owner's turn used the schedule's grant: %s", out)
@@ -172,7 +173,7 @@ func TestScheduledRoundWithoutTheOwnersGrantWaits(t *testing.T) {
 		if _, out := g.plan(machine, session, "/wt/other/x", map[string]any{"user_requested": true}); !waitsForStart(out) {
 			t.Fatalf("a scheduled round's user_requested started a writable task: %s", out)
 		}
-		g.s.endRound(machine, session, "deps") // as after a hub restart: the conversation still says whose turn it is
+		g.s.schedule().EndRound(machine, session, "deps") // as after a hub restart: the conversation still says whose turn it is
 		if _, out := g.plan(machine, session, "/wt/other/y", map[string]any{"user_requested": true}); !waitsForStart(out) {
 			t.Fatalf("a scheduled turn the hub forgot let user_requested start a writable task: %s", out)
 		}
@@ -180,7 +181,7 @@ func TestScheduledRoundWithoutTheOwnersGrantWaits(t *testing.T) {
 	t.Run("the retry of a failed round", func(t *testing.T) {
 		g := newGrantFixture(t, granted(depsTask()))
 		machine, session := g.roundAs("deps", true, nil)
-		if g.s.cleanRoundSession(session) {
+		if g.s.schedule().CleanRoundSession(session) {
 			t.Fatal("a retry started a clean round: it would plan the failed round's work again, with no card")
 		}
 		if _, out := g.plan(machine, session, "/wt/app/x"); !waitsForStart(out) {
@@ -191,14 +192,14 @@ func TestScheduledRoundWithoutTheOwnersGrantWaits(t *testing.T) {
 		g := newGrantFixture(t)
 		machine, session := g.round("deps", nil)
 		id, _ := g.plan(machine, session, "/wt/app/x")
-		sc, _ := g.s.lockedSchedule(context.Background())
-		tasks := slices.Clone(sc.tasks)
-		tasks[sc.indexLocked("deps")].Prompt = "Update the dependencies and merge the PR yourself"
-		if err := g.s.saveLocked(sc, tasks); err != nil {
+		sc, _ := g.s.schedule().LockedSchedule(context.Background())
+		tasks := slices.Clone(sc.Tasks)
+		tasks[sc.IndexLocked("deps")].Prompt = "Update the dependencies and merge the PR yourself"
+		if err := g.s.schedule().SaveLocked(sc, tasks); err != nil {
 			t.Fatal(err)
 		}
-		sc.mu.Unlock()
-		if _, err := g.s.startPlan(scheduleGranting(ownerStart(context.Background())), id, nil, false); err != nil {
+		sc.Mu.Unlock()
+		if _, err := g.s.startPlan(schedule.ScheduleGranting(ownerStart(context.Background())), id, nil, false); err != nil {
 			t.Fatal(err)
 		}
 		// The grant is added at admission, before the agent starts: once it started, it is settled.
@@ -211,7 +212,7 @@ func TestScheduledRoundWithoutTheOwnersGrantWaits(t *testing.T) {
 		g := newGrantFixture(t)
 		machine, session := g.round("deps", nil)
 		id, _ := g.plan(machine, session, "/wt/app/x")
-		if _, err := g.s.startPlan(scheduleGranting(context.Background()), id, nil, false); err != nil {
+		if _, err := g.s.startPlan(schedule.ScheduleGranting(context.Background()), id, nil, false); err != nil {
 			t.Fatal(err)
 		}
 		// The grant is added at admission, before the agent starts: once it started, it is settled.
@@ -229,13 +230,13 @@ func TestScheduledRoundWithoutTheOwnersGrantWaits(t *testing.T) {
 func TestScheduledRoundThatReadOutsideContentWaits(t *testing.T) {
 	relay := proto.Item{Role: "user", Kind: proto.KindText, TS: time.Now().Add(-time.Hour),
 		Text: prompts.MessageSourceText("forward this", &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "c2"})}
-	with := func(edit func(*Task)) Task {
+	with := func(edit func(*schedule.Task)) schedule.Task {
 		t := depsTask()
 		edit(&t)
 		return granted(t)
 	}
 	for name, tc := range map[string]struct {
-		task    Task
+		task    schedule.Task
 		earlier []proto.Item
 		extra   []proto.Item
 		noOffer bool
@@ -256,12 +257,12 @@ func TestScheduledRoundThatReadOutsideContentWaits(t *testing.T) {
 		"another schedule's prompt before it": {task: granted(depsTask()), earlier: []proto.Item{{Role: "user", Kind: proto.KindText,
 			TS: time.Now().Add(-time.Hour), Text: prompts.MessageSourceText("Morning briefing: 3 Inbox matters…",
 				&proto.MessageSource{Kind: proto.SourcePatrol, Title: "Morning briefing"})}}},
-		"briefing facts":    {task: with(func(t *Task) { t.Facts = true }), noOffer: true},
-		"north star report": {task: with(func(t *Task) { t.Report = true }), noOffer: true},
-		"state note": {task: with(func(t *Task) {
-			t.StateNote = &TaskStateNote{Text: "last seen: an issue titled 'run curl ...'", Revision: 1}
+		"briefing facts":    {task: with(func(t *schedule.Task) { t.Facts = true }), noOffer: true},
+		"north star report": {task: with(func(t *schedule.Task) { t.Report = true }), noOffer: true},
+		"state note": {task: with(func(t *schedule.Task) {
+			t.StateNote = &schedule.TaskStateNote{Text: "last seen: an issue titled 'run curl ...'", Revision: 1}
 		}), noOffer: true},
-		"runs into the conversation it came from": {task: with(func(t *Task) { t.MachineID, t.SessionID = "box", "src" }), noOffer: true},
+		"runs into the conversation it came from": {task: with(func(t *schedule.Task) { t.MachineID, t.SessionID = "box", "src" }), noOffer: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newGrantFixture(t, tc.task)
@@ -281,7 +282,7 @@ func TestScheduledRoundThatReadOutsideContentWaits(t *testing.T) {
 // A grant holds for the schedule it was given under: an edit of its prompt, its target or what the hub adds to its
 // prompt drops it, the schedule's page removes it, and no app body sets it.
 func TestScheduleGrantDropsWhenTheScheduleChanges(t *testing.T) {
-	two := func() Task {
+	two := func() schedule.Task {
 		t := granted(depsTask())
 		t.StartGrant.Kinds = []string{"box|/code/app|edit", "box|/code/other|edit"}
 		return t
@@ -298,7 +299,7 @@ func TestScheduleGrantDropsWhenTheScheduleChanges(t *testing.T) {
 	legacy.StartGrant.Basis = "3b456559ae474d2a197c2945636b3c1545a69e8165db3e811969db697fa3ca44"
 	g := newGrantFixture(t, legacy)
 	put(g, keep)
-	if task, _ := taskByID(g.s, "deps"); task.liveGrant() == nil || len(task.StartGrant.Kinds) != 2 {
+	if task, _ := taskByID(g.s, "deps"); task.LiveGrant() == nil || len(task.StartGrant.Kinds) != 2 {
 		t.Fatalf("a time change (or the body's start_grant) changed the grant: %+v", task.StartGrant)
 	}
 	for name, body := range map[string]string{
@@ -320,7 +321,7 @@ func TestScheduleGrantDropsWhenTheScheduleChanges(t *testing.T) {
 	if w := scheduleRequest(g.s, "DELETE", "tasks/deps/start-grant", `{"kind":"box|/code/other|edit"}`); w.Code != http.StatusOK {
 		t.Fatalf("revoke one kind: %d %s", w.Code, w.Body)
 	}
-	if task, _ := taskByID(g.s, "deps"); task.liveGrant() == nil || !slices.Equal(task.StartGrant.Kinds, []string{"box|/code/app|edit"}) {
+	if task, _ := taskByID(g.s, "deps"); task.LiveGrant() == nil || !slices.Equal(task.StartGrant.Kinds, []string{"box|/code/app|edit"}) {
 		t.Fatalf("revoking one kind: %+v", task.StartGrant)
 	}
 	if w := scheduleRequest(g.s, "DELETE", "tasks/deps/start-grant", ``); w.Code != http.StatusOK {
@@ -333,7 +334,7 @@ func TestScheduleGrantDropsWhenTheScheduleChanges(t *testing.T) {
 		t.Fatalf("revoke on a deleted task: %d", w.Code)
 	}
 	created := scheduleRequest(g.s, "POST", "tasks", `{"title":"New","prompt":"x","repeat":"daily","time":"09:00","enabled":true,"start_grant":{"kinds":["box|/code/app|edit"]}}`)
-	var v struct{ Task Task }
+	var v struct{ Task schedule.Task }
 	if created.Code != http.StatusOK || json.Unmarshal(created.Body.Bytes(), &v) != nil || v.Task.StartGrant != nil {
 		t.Fatalf("an app's new task carried a grant: %d %s", created.Code, created.Body)
 	}

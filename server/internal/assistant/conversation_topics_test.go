@@ -1272,19 +1272,19 @@ func TestConversationTopicsContextIsolationAndCleanRound(t *testing.T) {
 	}
 
 	// 7. Granted cleanRound scheduled turn gets 0 topics even on a session that has a board.
-	s.sched.mu.Lock()
-	if s.sched.clean == nil {
-		s.sched.clean = map[string]string{}
+	s.schedule().SchedState().Mu.Lock()
+	if s.schedule().SchedState().Clean == nil {
+		s.schedule().SchedState().Clean = map[string]string{}
 	}
-	s.sched.clean["main-chat"] = "sched-task-1"
-	s.sched.mu.Unlock()
+	s.schedule().SchedState().Clean["main-chat"] = "sched-task-1"
+	s.schedule().SchedState().Mu.Unlock()
 	cleanCtx := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "main-chat"}).Text
 	if strings.Contains(cleanCtx, "Main secret pending") || strings.Contains(cleanCtx, "Conversation topics") {
 		t.Fatalf("cleanRound must never inject conversation topics:\n%s", cleanCtx)
 	}
-	s.sched.mu.Lock()
-	delete(s.sched.clean, "main-chat")
-	s.sched.mu.Unlock()
+	s.schedule().SchedState().Mu.Lock()
+	delete(s.schedule().SchedState().Clean, "main-chat")
+	s.schedule().SchedState().Mu.Unlock()
 
 	// 8. Direction firstAfterClear turn gets no topics.
 	clearCtx := context.WithValue(ctx, directionClearFirstTurnKey{}, true)

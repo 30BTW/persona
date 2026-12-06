@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -398,7 +399,7 @@ func TestImportHideCheck(t *testing.T) {
 			name: "a scheduled task runs on it",
 			rc:   map[string][]proto.Launcher{"m1": laptop},
 			setup: func(t *testing.T, s *Service) {
-				addScheduledTask(t, s, Task{ID: "t1", Title: "Nightly check", Prompt: "x", Repeat: repeatDaily, Time: "09:00", Enabled: true})
+				addScheduledTask(t, s, schedule.Task{ID: "t1", Title: "Nightly check", Prompt: "x", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true})
 				if err := s.models().SaveModelRecord(context.Background(), "task.t1", 0, ModelBinding{Provider: "launcher.acc"}); err != nil {
 					t.Fatal(err)
 				}
@@ -693,12 +694,12 @@ func agentUses(t *testing.T, s *Service, alias string) []string {
 	return uses
 }
 
-func addScheduledTask(t *testing.T, s *Service, task Task) {
+func addScheduledTask(t *testing.T, s *Service, task schedule.Task) {
 	t.Helper()
-	sc := s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	if err := s.saveLocked(sc, append(sc.tasks, task)); err != nil {
+	sc := s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	defer sc.Mu.Unlock()
+	if err := s.schedule().SaveLocked(sc, append(sc.Tasks, task)); err != nil {
 		t.Fatal(err)
 	}
 }

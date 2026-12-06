@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -437,7 +438,7 @@ func TestTriageModelInUseByPlugins(t *testing.T) {
 
 func TestSixModelCategoriesCatalog(t *testing.T) {
 	s, _, _ := modelService(t)
-	setTasks(s, Task{ID: "one", Title: "不应出现在模型配置里的任务", Enabled: true})
+	setTasks(s, schedule.Task{ID: "one", Title: "不应出现在模型配置里的任务", Enabled: true})
 	r := modelRequest(s, "GET", "", "")
 	if r.Code != http.StatusOK {
 		t.Fatal(r.Body.String())
@@ -476,7 +477,7 @@ func TestSixModelCategoriesCatalog(t *testing.T) {
 func TestModelUsesAreReadOnlyAndIgnoreDeprecatedOverrides(t *testing.T) {
 	s, _, _ := modelService(t)
 	ctx := context.Background()
-	setTasks(s, Task{ID: "one", Title: "任务", Launcher: "old-task", Model: "old-model", Effort: "low", Enabled: true})
+	setTasks(s, schedule.Task{ID: "one", Title: "任务", Launcher: "old-task", Model: "old-model", Effort: "low", Enabled: true})
 	bindings := map[string]ModelBinding{
 		"assistant":    {Provider: "launcher.conversation", Model: "conversation", Effort: "high"},
 		"agent.new":    {Provider: "launcher.agent", Model: "agent", Effort: "xhigh"},
@@ -518,8 +519,8 @@ func TestModelUsesAreReadOnlyAndIgnoreDeprecatedOverrides(t *testing.T) {
 func TestATaskCanOverrideMainChatAndOtherTasksFollowIt(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := context.Background()
-	setTasks(s, Task{ID: "job", Title: "发布守护", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true},
-		Task{ID: "other", Title: "巡检", Repeat: repeatInterval, EveryMinutes: 60, Enabled: true})
+	setTasks(s, schedule.Task{ID: "job", Title: "发布守护", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true},
+		schedule.Task{ID: "other", Title: "巡检", Repeat: schedule.RepeatInterval, EveryMinutes: 60, Enabled: true})
 	f.zshrc = map[string][]proto.Launcher{"server": {{Name: "cheap", Model: "cheap-default"}}}
 	main := ModelBinding{Provider: "launcher.claude", Model: "claude-opus-5-5", Effort: "high"}
 	setModel(t, s, "assistant", main)
@@ -570,16 +571,16 @@ func TestATaskCanOverrideMainChatAndOtherTasksFollowIt(t *testing.T) {
 	}
 	// The schedule tools' sparse fields: a launcher alone takes that launcher's default model, and "" clears.
 	text := func(v string) *string { return &v }
-	if err := s.setTaskModel(ctx, "other", text("cheap"), nil, nil); err != nil {
+	if err := s.schedule().SetTaskModel(ctx, "other", text("cheap"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := s.models().ResolveModel(ctx, "task.other"); b.Provider != "launcher.cheap" || b.Model != "" || b.Effort != "" {
 		t.Fatalf("tool launcher: %+v", b)
 	}
-	if err := s.setTaskModel(ctx, "other", text("no-such-launcher"), nil, nil); err == nil {
+	if err := s.schedule().SetTaskModel(ctx, "other", text("no-such-launcher"), nil, nil); err == nil {
 		t.Fatal("an unknown launcher was accepted")
 	}
-	if err := s.setTaskModel(ctx, "other", text(""), nil, nil); err != nil {
+	if err := s.schedule().SetTaskModel(ctx, "other", text(""), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := s.models().ResolveModel(ctx, "task.other"); b != main {
@@ -587,7 +588,7 @@ func TestATaskCanOverrideMainChatAndOtherTasksFollowIt(t *testing.T) {
 	}
 	// A model alone pins the launcher the task runs on now, so a later Main chat change cannot pair it with another
 	// agent; clearing returns it to whatever Main chat is then.
-	if err := s.setTaskModel(ctx, "other", nil, text("pinned-model"), nil); err != nil {
+	if err := s.schedule().SetTaskModel(ctx, "other", nil, text("pinned-model"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := s.models().ResolveModel(ctx, "task.other"); b.Provider != "launcher.claude" || b.Model != "pinned-model" {
@@ -598,7 +599,7 @@ func TestATaskCanOverrideMainChatAndOtherTasksFollowIt(t *testing.T) {
 	if b, _ := s.models().ResolveModel(ctx, "task.other"); b.Provider != "launcher.claude" || b.Model != "pinned-model" {
 		t.Fatalf("a later Main chat change moved the task: %+v", b)
 	}
-	if err := s.setTaskModel(ctx, "other", text(""), nil, nil); err != nil {
+	if err := s.schedule().SetTaskModel(ctx, "other", text(""), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := s.models().ResolveModel(ctx, "task.other"); b != later {
@@ -621,18 +622,18 @@ func TestScheduleToolsSetATasksOwnModel(t *testing.T) {
 		}
 		return out
 	}
-	task := func(title string) Task {
+	task := func(title string) schedule.Task {
 		t.Helper()
-		sc := s.loadSchedule(ctx)
-		sc.mu.Lock()
-		defer sc.mu.Unlock()
-		for _, t := range sc.tasks {
+		sc := s.schedule().LoadSchedule(ctx)
+		sc.Mu.Lock()
+		defer sc.Mu.Unlock()
+		for _, t := range sc.Tasks {
 			if t.Title == title {
 				return t
 			}
 		}
 		t.Fatalf("no task %q", title)
-		return Task{}
+		return schedule.Task{}
 	}
 	attestScheduleOwner(t, s, "server", "main")
 	tool("schedule_routine", `{"title":"巡检","prompt":"看看","time":"09:00","launcher":"cheap","model":"cheap-model","effort":"low","user_requested":true}`)
@@ -651,16 +652,16 @@ func TestScheduleToolsSetATasksOwnModel(t *testing.T) {
 		json.RawMessage(`{"title":"坏的","prompt":"看看","time":"10:00","launcher":"no-such-launcher","user_requested":true}`)); err == nil {
 		t.Fatal("an unknown launcher was accepted")
 	}
-	if _, ok := func() (Task, bool) {
-		sc := s.loadSchedule(ctx)
-		sc.mu.Lock()
-		defer sc.mu.Unlock()
-		for _, t := range sc.tasks {
+	if _, ok := func() (schedule.Task, bool) {
+		sc := s.schedule().LoadSchedule(ctx)
+		sc.Mu.Lock()
+		defer sc.Mu.Unlock()
+		for _, t := range sc.Tasks {
 			if t.Title == "坏的" {
 				return t, true
 			}
 		}
-		return Task{}, false
+		return schedule.Task{}, false
 	}(); ok {
 		t.Fatal("a routine that could not take its launcher was left behind")
 	}
@@ -677,16 +678,16 @@ func TestScheduleToolsSetATasksOwnModel(t *testing.T) {
 		json.RawMessage(`{"title":"跟进的","prompt":"看看","at":"30m","launcher":"cheap"}`)); err == nil {
 		t.Fatal("a model override for a follow-up into this conversation was accepted")
 	}
-	if _, ok := func() (Task, bool) {
-		sc := s.loadSchedule(ctx)
-		sc.mu.Lock()
-		defer sc.mu.Unlock()
-		for _, t := range sc.tasks {
+	if _, ok := func() (schedule.Task, bool) {
+		sc := s.schedule().LoadSchedule(ctx)
+		sc.Mu.Lock()
+		defer sc.Mu.Unlock()
+		for _, t := range sc.Tasks {
 			if t.Title == "跟进的" {
 				return t, true
 			}
 		}
-		return Task{}, false
+		return schedule.Task{}, false
 	}(); ok {
 		t.Fatal("a refused follow-up was saved")
 	}

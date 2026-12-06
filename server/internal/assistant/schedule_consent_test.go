@@ -11,6 +11,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -134,7 +135,7 @@ func TestScheduleConsentCurrentTurnOwnerRequestDirect(t *testing.T) {
 		if pending := s.pendingInteractions(); len(pending) != 0 {
 			t.Fatalf("expected 0 pending cards, got %+v", pending)
 		}
-		tasks := s.tasksView(t.Context(), nil)
+		tasks := s.schedule().TasksView(t.Context(), nil)
 		if len(tasks) != 1 || tasks[0].Title != "早报" || tasks[0].Time != "09:00" {
 			t.Fatalf("saved tasks = %+v", tasks)
 		}
@@ -168,7 +169,7 @@ func TestScheduleConsentCurrentTurnOwnerRequestDirect(t *testing.T) {
 	t.Run("schedule_routine edit explicitly requested this turn", func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		s := newStorelessService(t, f)
-		setTasks(s, Task{ID: "rt_brief", Title: "早报", Prompt: "旧早报", Repeat: repeatDaily, Time: "09:00", Enabled: true})
+		setTasks(s, schedule.Task{ID: "rt_brief", Title: "早报", Prompt: "旧早报", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true})
 		attestScheduleOwnerTurn(t, s, f, "server", "chat-1", "把早报改成每天 08:30，顺便加上天气")
 
 		args, _ := json.Marshal(map[string]any{
@@ -193,7 +194,7 @@ func TestScheduleConsentCurrentTurnOwnerRequestDirect(t *testing.T) {
 	t.Run("schedule_routine re-enable explicitly requested this turn", func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		s := newStorelessService(t, f)
-		setTasks(s, Task{ID: "rt_brief", Title: "早报", Prompt: "发早报", Repeat: repeatDaily, Time: "09:00", Enabled: false})
+		setTasks(s, schedule.Task{ID: "rt_brief", Title: "早报", Prompt: "发早报", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: false})
 		attestScheduleOwnerTurn(t, s, f, "server", "chat-1", "把早报重新打开")
 
 		args, _ := json.Marshal(map[string]any{
@@ -230,8 +231,8 @@ func TestScheduleConsentCurrentTurnOwnerRequestDirect(t *testing.T) {
 		if pending := s.pendingInteractions(); len(pending) != 0 {
 			t.Fatalf("expected 0 pending cards, got %+v", pending)
 		}
-		tasks := s.tasksView(t.Context(), nil)
-		if len(tasks) != 1 || tasks[0].Repeat != repeatInterval || tasks[0].EveryMinutes != 30 {
+		tasks := s.schedule().TasksView(t.Context(), nil)
+		if len(tasks) != 1 || tasks[0].Repeat != schedule.RepeatInterval || tasks[0].EveryMinutes != 30 {
 			t.Fatalf("saved tasks = %+v", tasks)
 		}
 	})
@@ -321,7 +322,7 @@ func TestScheduleConsentModelInferredRequiresCard(t *testing.T) {
 			if !strings.Contains(card.Summary, tc.wantTitle) {
 				t.Fatalf("card summary %q missing title %q", card.Summary, tc.wantTitle)
 			}
-			if tasks := s.tasksView(t.Context(), nil); len(tasks) != 0 {
+			if tasks := s.schedule().TasksView(t.Context(), nil); len(tasks) != 0 {
 				t.Fatalf("task persisted before approval: %+v", tasks)
 			}
 			answerConsentCard(t, s, card.ID, false)
@@ -329,7 +330,7 @@ func TestScheduleConsentModelInferredRequiresCard(t *testing.T) {
 			if res.err != nil {
 				t.Fatalf("unexpected error on deny: %v", res.err)
 			}
-			if tasks := s.tasksView(t.Context(), nil); len(tasks) != 0 {
+			if tasks := s.schedule().TasksView(t.Context(), nil); len(tasks) != 0 {
 				t.Fatalf("task persisted after deny: %+v", tasks)
 			}
 		})
@@ -348,7 +349,7 @@ func TestScheduleConsentModelInferredRequiresCard(t *testing.T) {
 			if res.err != nil {
 				t.Fatalf("unexpected error on allow: %v", res.err)
 			}
-			if tasks := s.tasksView(t.Context(), nil); len(tasks) != 1 || tasks[0].Title != tc.wantTitle {
+			if tasks := s.schedule().TasksView(t.Context(), nil); len(tasks) != 1 || tasks[0].Title != tc.wantTitle {
 				t.Fatalf("task not saved after allow: %+v (out=%q)", tasks, res.out)
 			}
 		})
@@ -365,7 +366,7 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 		setTasks(s)
 		registerLiveSession(s, f, "server", "chat-1")
 		attestScheduleOwnerTurn(t, s, f, "server", "chat-1", "每天早上9点帮我发早报")
-		s.noteRound("server", "chat-1", "rt_existing", "", time.Now())
+		s.schedule().NoteRound("server", "chat-1", "rt_existing", "", time.Now())
 
 		done := startConsentToolCall(t.Context(), s, "server", "chat-1", "schedule_routine", map[string]any{
 			"title": "早报", "prompt": "发早报", "time": "09:00", "user_requested": true,
@@ -376,7 +377,7 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 		if res.err != nil {
 			t.Fatalf("deny err = %v", res.err)
 		}
-		if tasks := s.tasksView(t.Context(), nil); len(tasks) != 0 {
+		if tasks := s.schedule().TasksView(t.Context(), nil); len(tasks) != 0 {
 			t.Fatalf("unattended scheduled round saved task: %+v", tasks)
 		}
 	})
@@ -388,7 +389,7 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 		registerLiveSession(s, f, "server", "chat-1")
 		attestScheduleOwnerTurn(t, s, f, "server", "chat-1", "每隔30分钟帮我巡检一次部署")
 		f.answerNode(DeviceSessionItems, func(_ string, _ json.RawMessage) (any, error) {
-			s.noteRound("server", "chat-1", "rt_race", "", time.Now())
+			s.schedule().NoteRound("server", "chat-1", "rt_race", "", time.Now())
 			return map[string]any{"items": f.items}, nil
 		})
 
@@ -398,7 +399,7 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 		card := waitConsentCard(t, s, done)
 		answerConsentCard(t, s, card.ID, false)
 		awaitConsentResult(t, done)
-		if tasks := s.tasksView(t.Context(), nil); len(tasks) != 0 {
+		if tasks := s.schedule().TasksView(t.Context(), nil); len(tasks) != 0 {
 			t.Fatalf("raced scheduled round saved task: %+v", tasks)
 		}
 	})
@@ -426,7 +427,7 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 		card := waitConsentCard(t, s, done)
 		answerConsentCard(t, s, card.ID, false)
 		awaitConsentResult(t, done)
-		if tasks := s.tasksView(t.Context(), nil); len(tasks) != 0 {
+		if tasks := s.schedule().TasksView(t.Context(), nil); len(tasks) != 0 {
 			t.Fatalf("supervision wake saved task: %+v", tasks)
 		}
 	})
@@ -448,7 +449,7 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 		card := waitConsentCard(t, s, done)
 		answerConsentCard(t, s, card.ID, false)
 		awaitConsentResult(t, done)
-		if tasks := s.tasksView(t.Context(), nil); len(tasks) != 0 {
+		if tasks := s.schedule().TasksView(t.Context(), nil); len(tasks) != 0 {
 			t.Fatalf("handed-over direction lead saved task: %+v", tasks)
 		}
 	})
@@ -466,7 +467,7 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 		card := waitConsentCard(t, s, done)
 		answerConsentCard(t, s, card.ID, false)
 		awaitConsentResult(t, done)
-		if tasks := s.tasksView(t.Context(), nil); len(tasks) != 0 {
+		if tasks := s.schedule().TasksView(t.Context(), nil); len(tasks) != 0 {
 			t.Fatalf("inbox session saved task: %+v", tasks)
 		}
 	})
@@ -475,8 +476,8 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 		f := newFakeHub().withMachine()
 		s := newStorelessService(t, f)
 		prompt := "检查一次线上状态"
-		setTasks(s, Task{ID: "fu_once", Title: "线上检查", Prompt: prompt, Repeat: repeatOnce, At: time.Now().Add(-time.Minute), LastRun: time.Now(), MachineID: "server"})
-		s.recordRun(ScheduleRun{Kind: "followup", RefID: "fu_once", Status: runOK, MachineID: "server", SessionID: "run-1"})
+		setTasks(s, schedule.Task{ID: "fu_once", Title: "线上检查", Prompt: prompt, Repeat: schedule.RepeatOnce, At: time.Now().Add(-time.Minute), LastRun: time.Now(), MachineID: "server"})
+		s.schedule().RecordRun(schedule.ScheduleRun{Kind: "followup", RefID: "fu_once", Status: schedule.RunOK, MachineID: "server", SessionID: "run-1"})
 		registerLiveSession(s, f, "server", "run-1")
 
 		done := startConsentToolCall(t.Context(), s, "server", "run-1", "schedule_followup", map[string]any{
@@ -486,7 +487,7 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 		answerConsentCard(t, s, card.ID, false)
 		awaitConsentResult(t, done)
 		got, _ := taskByID(s, "fu_once")
-		if got.Repeat != repeatOnce || got.EveryMinutes != 0 {
+		if got.Repeat != schedule.RepeatOnce || got.EveryMinutes != 0 {
 			t.Fatalf("denied promotion mutated task: %+v", got)
 		}
 
@@ -501,7 +502,7 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 			t.Fatalf("allow promotion err = %v", res2.err)
 		}
 		got, _ = taskByID(s, "fu_once")
-		if got.Repeat != repeatInterval || got.EveryMinutes != 30 {
+		if got.Repeat != schedule.RepeatInterval || got.EveryMinutes != 30 {
 			t.Fatalf("approved promotion did not apply: %+v", got)
 		}
 	})
@@ -509,8 +510,8 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 	t.Run("scheduleOwn modifying existing recurring task in unattended run", func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		s := newStorelessService(t, f)
-		setTasks(s, Task{ID: "fu_rep", Title: "巡检", Prompt: "旧巡检", Repeat: repeatInterval, EveryMinutes: 30, At: time.Now().Add(30 * time.Minute), Enabled: true, Push: pushAsked, MachineID: "server"})
-		s.recordRun(ScheduleRun{Kind: "routine", RefID: "fu_rep", Status: runOK, MachineID: "server", SessionID: "run-2"})
+		setTasks(s, schedule.Task{ID: "fu_rep", Title: "巡检", Prompt: "旧巡检", Repeat: schedule.RepeatInterval, EveryMinutes: 30, At: time.Now().Add(30 * time.Minute), Enabled: true, Push: schedule.PushAsked, MachineID: "server"})
+		s.schedule().RecordRun(schedule.ScheduleRun{Kind: "routine", RefID: "fu_rep", Status: schedule.RunOK, MachineID: "server", SessionID: "run-2"})
 		registerLiveSession(s, f, "server", "run-2")
 
 		done := startConsentToolCall(t.Context(), s, "server", "run-2", "schedule_followup", map[string]any{
@@ -520,7 +521,7 @@ func TestScheduleConsentUnattendedTurnsRequireCard(t *testing.T) {
 		answerConsentCard(t, s, card.ID, false)
 		awaitConsentResult(t, done)
 		got, _ := taskByID(s, "fu_rep")
-		if got.Prompt != "旧巡检" || got.Push != pushAsked {
+		if got.Prompt != "旧巡检" || got.Push != schedule.PushAsked {
 			t.Fatalf("denied unattended scheduleOwn edit mutated task: %+v", got)
 		}
 	})
@@ -542,7 +543,7 @@ func TestScheduleConsentCrossTurnEditRequiresCard(t *testing.T) {
 	if out, err := s.runTool(t.Context(), "server", "chat-1", "schedule_routine", createArgs); err != nil || !strings.Contains(out, "Saved ") {
 		t.Fatalf("turn 1 create failed: out=%q err=%v", out, err)
 	}
-	created := s.tasksView(t.Context(), nil)[0]
+	created := s.schedule().TasksView(t.Context(), nil)[0]
 
 	// Turn 2: Owner sends an unrelated message; model tries cross-turn edit claiming user_requested: true.
 	attestScheduleOwnerTurn(t, s, f, "server", "chat-1", "谢谢，顺便帮我查一下今天下午的会议")
@@ -554,7 +555,7 @@ func TestScheduleConsentCrossTurnEditRequiresCard(t *testing.T) {
 	awaitConsentResult(t, done)
 
 	got, _ := taskByID(s, created.ID)
-	if got.Time != "09:00" || got.Prompt != "汇总今天的日程" || got.Push != pushAsked {
+	if got.Time != "09:00" || got.Prompt != "汇总今天的日程" || got.Push != schedule.PushAsked {
 		t.Fatalf("cross-turn edit mutated task after deny: %+v", got)
 	}
 
@@ -581,8 +582,8 @@ func TestScheduleConsentPauseAndDeleteStayCardless(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newStorelessService(t, f)
 	setTasks(s,
-		Task{ID: "rt_1", Title: "早报", Prompt: "发早报", Repeat: repeatDaily, Time: "09:00", Enabled: true},
-		Task{ID: "rt_2", Title: "周报", Prompt: "写周报", Repeat: repeatDaily, Time: "17:00", Weekdays: []int{5}, Enabled: true},
+		schedule.Task{ID: "rt_1", Title: "早报", Prompt: "发早报", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true},
+		schedule.Task{ID: "rt_2", Title: "周报", Prompt: "写周报", Repeat: schedule.RepeatDaily, Time: "17:00", Weekdays: []int{5}, Enabled: true},
 	)
 	registerLiveSession(s, f, "server", "unattended-1")
 
@@ -633,7 +634,7 @@ func TestScheduleConsentPauseAndDeleteStayCardless(t *testing.T) {
 	}
 
 	// cancel_followup also executes directly with 0 cards even in an unattended session.
-	setTasks(s, Task{ID: "fu_del", Title: "巡检", Prompt: "巡检", Repeat: repeatInterval, EveryMinutes: 30, At: time.Now().Add(30 * time.Minute), Enabled: true})
+	setTasks(s, schedule.Task{ID: "fu_del", Title: "巡检", Prompt: "巡检", Repeat: schedule.RepeatInterval, EveryMinutes: 30, At: time.Now().Add(30 * time.Minute), Enabled: true})
 	cancelOut, err := s.runTool(t.Context(), "server", "unattended-1", "cancel_followup", json.RawMessage(`{"id":"fu_del"}`))
 	if err != nil || !strings.Contains(cancelOut, "Cancelled") {
 		t.Fatalf("cancel_followup failed: out=%q err=%v", cancelOut, err)
@@ -660,8 +661,8 @@ func TestScheduleConsentOneOffFollowupUnchanged(t *testing.T) {
 	if pending := s.pendingInteractions(); len(pending) != 0 {
 		t.Fatalf("one-off followup created card: %+v", pending)
 	}
-	tasks := s.tasksView(t.Context(), nil)
-	if len(tasks) != 1 || tasks[0].Repeat != repeatOnce {
+	tasks := s.schedule().TasksView(t.Context(), nil)
+	if len(tasks) != 1 || tasks[0].Repeat != schedule.RepeatOnce {
 		t.Fatalf("expected one-off task, got %+v", tasks)
 	}
 }
@@ -689,7 +690,7 @@ func TestScheduleConsentPreparedCardWaitDetachAndExpiry(t *testing.T) {
 			ft.waitPending(1)
 
 			// Before 75s: task is not created yet.
-			if tasks := ft.s.tasksView(context.Background(), nil); len(tasks) != 0 {
+			if tasks := ft.s.schedule().TasksView(context.Background(), nil); len(tasks) != 0 {
 				t.Fatalf("task created before approval: %+v", tasks)
 			}
 
@@ -703,7 +704,7 @@ func TestScheduleConsentPreparedCardWaitDetachAndExpiry(t *testing.T) {
 			if len(pending) != 1 || pending[0].ToolName != "schedule_routine" {
 				t.Fatalf("expected retained pending card, got %+v", pending)
 			}
-			if tasks := ft.s.tasksView(context.Background(), nil); len(tasks) != 0 {
+			if tasks := ft.s.schedule().TasksView(context.Background(), nil); len(tasks) != 0 {
 				t.Fatalf("task created on detach: %+v", tasks)
 			}
 
@@ -713,7 +714,7 @@ func TestScheduleConsentPreparedCardWaitDetachAndExpiry(t *testing.T) {
 				t.Fatalf("late Allow failed: %v", err)
 			}
 			ft.waitPending(0)
-			tasks := ft.s.tasksView(context.Background(), nil)
+			tasks := ft.s.schedule().TasksView(context.Background(), nil)
 			if len(tasks) != 1 || tasks[0].Title != "晚间总结" || tasks[0].Time != "21:00" {
 				t.Fatalf("late Allow did not create routine: %+v", tasks)
 			}
@@ -747,7 +748,7 @@ func TestScheduleConsentPreparedCardWaitDetachAndExpiry(t *testing.T) {
 
 			elapse(approvalWaitingWindow + time.Second)
 			ft.waitPending(0)
-			if tasks := ft.s.tasksView(context.Background(), nil); len(tasks) != 0 {
+			if tasks := ft.s.schedule().TasksView(context.Background(), nil); len(tasks) != 0 {
 				t.Fatalf("expired card created task: %+v", tasks)
 			}
 		})
@@ -756,7 +757,7 @@ func TestScheduleConsentPreparedCardWaitDetachAndExpiry(t *testing.T) {
 	t.Run("stale concurrent edit is rejected on late Allow without overwriting", func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		s := newStorelessService(t, f)
-		setTasks(s, Task{ID: "rt_stale", Title: "早报", Prompt: "原早报", Repeat: repeatDaily, Time: "09:00", Enabled: true})
+		setTasks(s, schedule.Task{ID: "rt_stale", Title: "早报", Prompt: "原早报", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true})
 		registerLiveSession(s, f, "server", "chat-stale")
 
 		done := startConsentToolCall(t.Context(), s, "server", "chat-stale", "schedule_routine", map[string]any{
@@ -765,11 +766,11 @@ func TestScheduleConsentPreparedCardWaitDetachAndExpiry(t *testing.T) {
 		card := waitConsentCard(t, s, done)
 
 		// Owner edits the routine concurrently before answering the card.
-		sc := s.loadSchedule(t.Context())
-		sc.mu.Lock()
-		sc.tasks[0].Time = "07:45"
-		sc.tasks[0].Prompt = "主人手改"
-		sc.mu.Unlock()
+		sc := s.schedule().LoadSchedule(t.Context())
+		sc.Mu.Lock()
+		sc.Tasks[0].Time = "07:45"
+		sc.Tasks[0].Prompt = "主人手改"
+		sc.Mu.Unlock()
 
 		answerConsentCard(t, s, card.ID, true)
 		res := awaitConsentResult(t, done)
@@ -808,8 +809,8 @@ func TestScheduleConsentPreparedCardWaitDetachAndExpiry(t *testing.T) {
 		if res.err != nil || !strings.Contains(res.out, "Saved ") {
 			t.Fatalf("approved combined card failed: out=%q err=%v", res.out, res.err)
 		}
-		tasks := s.tasksView(t.Context(), nil)
-		if len(tasks) != 1 || tasks[0].RunIf == nil || tasks[0].RunIf.Command != "test -f /tmp/ready" || tasks[0].Inbox != inboxWorthy {
+		tasks := s.schedule().TasksView(t.Context(), nil)
+		if len(tasks) != 1 || tasks[0].RunIf == nil || tasks[0].RunIf.Command != "test -f /tmp/ready" || tasks[0].Inbox != schedule.InboxWorthy {
 			t.Fatalf("saved combined routine = %+v", tasks)
 		}
 	})

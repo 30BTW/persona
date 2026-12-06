@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -190,11 +191,11 @@ func TestNorthStarBeforeRecordingIsUnknown(t *testing.T) {
 	} {
 		mustDo(t, database.InsertInteraction(ctx, ix))
 	}
-	mustDo(t, database.PutSetting(ctx, runsKey, []map[string]any{
-		{"at": midnight.Add(3 * time.Hour), "status": runOK, "session_id": "dot-chat"},
-		{"at": midnight.Add(4 * time.Hour), "status": runFailed, "session_id": "dot-chat", "error": "No conversation found with session ID x"},
-		{"at": midnight.Add(5 * time.Hour), "status": runSkipped, "session_id": "dot-chat"},
-		{"at": midnight.Add(5 * time.Hour), "status": runOK, "session_id": "another-routine"},
+	mustDo(t, database.PutSetting(ctx, schedule.RunsKey, []map[string]any{
+		{"at": midnight.Add(3 * time.Hour), "status": schedule.RunOK, "session_id": "dot-chat"},
+		{"at": midnight.Add(4 * time.Hour), "status": schedule.RunFailed, "session_id": "dot-chat", "error": "No conversation found with session ID x"},
+		{"at": midnight.Add(5 * time.Hour), "status": schedule.RunSkipped, "session_id": "dot-chat"},
+		{"at": midnight.Add(5 * time.Hour), "status": schedule.RunOK, "session_id": "another-routine"},
 	}))
 	st := s.store().(northStarStore)
 	extra := []nsAttempt{{At: midnight.Add(6 * time.Hour), SessionID: "main-chat", Role: roleMain, Op: "resume", Origin: originAppOps, Outcome: outcomeFailed, Reason: "conversation_not_found"}}
@@ -213,11 +214,11 @@ func TestNorthStarBeforeRecordingIsUnknown(t *testing.T) {
 		t.Fatalf("gaps: %v", av.Gaps)
 	}
 	// A full run list that starts after the window's start lost the window's first runs: said, not hidden.
-	full := make([]map[string]any, maxRuns)
+	full := make([]map[string]any, schedule.MaxRuns)
 	for i := range full {
-		full[i] = map[string]any{"at": midnight.Add(time.Duration(10+i) * time.Second), "status": runOK, "session_id": "dot-chat"}
+		full[i] = map[string]any{"at": midnight.Add(time.Duration(10+i) * time.Second), "status": schedule.RunOK, "session_id": "dot-chat"}
 	}
-	mustDo(t, database.PutSetting(ctx, runsKey, full))
+	mustDo(t, database.PutSetting(ctx, schedule.RunsKey, full))
 	cut, err := readNorthStar(ctx, st, northStarQuery{Since: midnight, Until: now, Loc: loc})
 	mustDo(t, err)
 	if strings.Join(cut.Availability.Gaps, ",") != "manager_sends_before_recording,app_sends_before_recording,scheduled_runs_truncated" {
@@ -462,15 +463,15 @@ func TestNorthStarOpensOnlyADailyReport(t *testing.T) {
 	mustDo(t, database.PutSetting(ctx, northStarSinceKey, northStarSince{At: now.Add(-72 * time.Hour)}))
 	mustDo(t, database.AddWorkEvent(ctx, db.WorkEvent{At: now.Add(-time.Minute), MachineID: "pc", SessionID: "dot-chat", Kind: sendEvent,
 		Detail: map[string]any{"op": "resume", "origin": originManager, "role": roleDot, "outcome": outcomeOK}}))
-	reminder := Task{ID: "fu_reminder", Title: "Stand up", Repeat: repeatDaily, Time: "10:00", SessionID: "dot-chat", Prompt: "Remind me to stand up."}
+	reminder := schedule.Task{ID: "fu_reminder", Title: "Stand up", Repeat: schedule.RepeatDaily, Time: "10:00", SessionID: "dot-chat", Prompt: "Remind me to stand up."}
 	if got := s.runFacts(ctx, reminder, now); got != "" {
 		t.Fatalf("a daily reminder in a leader conversation got the north star:\n%s", got)
 	}
 	attestScheduleOwner(t, s, "pc", "dot-chat")
 	out, err := s.runTool(ctx, "pc", "dot-chat", "schedule_routine", json.RawMessage(`{"title":"Dot daily report","prompt":"Write today's report.","time":"18:00","report":true,"user_requested":true}`))
 	mustDo(t, err)
-	var report Task
-	for _, x := range s.tasksView(ctx, nil) {
+	var report schedule.Task
+	for _, x := range s.schedule().TasksView(ctx, nil) {
 		if x.Title == "Dot daily report" {
 			report = x
 		}
@@ -481,15 +482,15 @@ func TestNorthStarOpensOnlyADailyReport(t *testing.T) {
 	if _, err := s.runTool(ctx, "pc", "dot-chat", "schedule_routine", json.RawMessage(`{"id":"`+report.ID+`","time":"18:30","user_requested":true}`)); err != nil {
 		t.Fatal(err)
 	}
-	if kept, _ := s.taskView(ctx, report.ID); !kept.Report {
+	if kept, _ := s.schedule().TaskView(ctx, report.ID); !kept.Report {
 		t.Fatal("a change that left report out cleared it")
 	}
 	facts := s.runFacts(ctx, report, now)
 	if !strings.HasPrefix(facts, "Persona 算好的北极星指标") || !strings.Contains(facts, "\n- ") || !strings.Contains(facts, "100%") {
 		t.Fatalf("daily report facts:\n%s", facts)
 	}
-	report.factsText = facts
-	prompt := taskPrompt(report, now, now, time.UTC, false, false, false)
+	report.FactsText = facts
+	prompt := schedule.TaskPrompt(report, now, now, time.UTC, false, false, false)
 	if i, j := strings.Index(prompt, "北极星指标"), strings.Index(prompt, "Write today's report."); i < 0 || i > j {
 		t.Fatalf("the report does not open with the north star:\n%s", prompt)
 	}

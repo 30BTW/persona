@@ -57,6 +57,16 @@ var movedClusters = []struct {
 	{"assistant", "assistant/views", []string{"pages_actions", "pages_alert", "pages_events", "pages_from_view",
 		"pages_history", "pages_overview", "pages_patch", "pages_tool", "pages_ui", "pages_watch_ui", "timeline_highlights",
 		"timeline_importance", "view_actions", "views.go", "views_inline"}, nil},
+	// The schedule component (#23799): the scheduler, its tasks, runs and delayed waits, a task's execution, delivery,
+	// grant and consent, quiet runs, streaks, failure notices and the linked to-do's assessment. The schedule_ files
+	// that stay in the root (schedule_direction_todos.go, schedule_ready.go, schedule_round_overlap.go,
+	// schedule_todo_evidence.go, schedule_wire.go) match none of these prefixes; the briefing, north-star,
+	// availability and health files that stay too are named in scripts/assistant_extract/schedule.map.
+	{"assistant", "assistant/schedule", []string{"schedule.go", "schedule_briefing_preflight", "schedule_cas",
+		"schedule_check", "schedule_consent", "schedule_cron", "schedule_delivery", "schedule_dispatch", "schedule_execution",
+		"schedule_failure_notices", "schedule_grant", "schedule_input", "schedule_limit_retry", "schedule_model",
+		"schedule_push", "schedule_quiet", "schedule_skip_next", "schedule_space", "schedule_state", "schedule_streak",
+		"schedule_tier", "schedule_todo.go", "schedule_wake_on", "delayed_waits"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

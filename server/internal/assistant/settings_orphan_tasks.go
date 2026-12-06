@@ -56,7 +56,7 @@ func (s *Service) orphanTaskOwnSetting(ctx context.Context, key string) (ownSett
 }
 
 func (s *Service) orphanTaskID(ctx context.Context, id string) (bool, error) {
-	tasks := s.taskViews(ctx)
+	tasks := s.schedule().TaskViews(ctx)
 	if tasks == nil {
 		return false, i18n.Err("assistant-models.err_read_tasks")
 	}

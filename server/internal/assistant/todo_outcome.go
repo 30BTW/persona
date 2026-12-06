@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -210,7 +211,7 @@ func (s *Service) outcomeAgents(ctx context.Context, t Todo) (out []outcomeAgent
 				cwd = resolved.Cwd
 			}
 		}
-		if text = strings.TrimSpace(text); text == "" || cutOff(text) {
+		if text = strings.TrimSpace(text); text == "" || schedule.CutOff(text) {
 			continue
 		}
 		out = append(out, outcomeAgent{MachineID: a.MachineID, Machine: name, SessionID: a.SessionID, Cwd: cwd, Text: text})

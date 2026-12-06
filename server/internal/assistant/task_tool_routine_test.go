@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -37,14 +38,14 @@ func TestSavedRoutinesKeepLegacyTodoTools(t *testing.T) {
 				strings.Contains(before.Content[0].Text, "Other work") {
 				t.Fatalf("unexpected legacy list scope: %+v", before)
 			}
-			routine := Task{
-				ID: "saved-audit", Title: "Audit routine", Repeat: repeatDaily, Time: "09:00", Enabled: true, CreatedBy: "assistant",
+			routine := schedule.Task{
+				ID: "saved-audit", Title: "Audit routine", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true, CreatedBy: "assistant",
 				Prompt: "Use todo_list to find the request, then use todo_create with part_of " + parent.ID,
 			}
 			if tc.hasGrant {
-				routine.StartGrant = &StartGrant{Kinds: []string{"server|/work|edit"}, Basis: routine.grantBasis(), GrantedAt: time.Now()}
+				routine.StartGrant = &schedule.StartGrant{Kinds: []string{"server|/work|edit"}, Basis: routine.GrantBasis(), GrantedAt: time.Now()}
 			}
-			if err := st.PutSetting(ctx, tasksKey, []Task{routine}); err != nil {
+			if err := st.PutSetting(ctx, schedule.TasksKey, []schedule.Task{routine}); err != nil {
 				t.Fatal(err)
 			}
 			restarted := newServiceOn(t, e.f, st)
@@ -55,11 +56,11 @@ func TestSavedRoutinesKeepLegacyTodoTools(t *testing.T) {
 				t.Fatalf("persisted routine: %+v", saved)
 			}
 			now := time.Now()
-			session, err := restarted.runTask(saved, now, now, true, false)
+			session, err := restarted.schedule().RunTask(saved, now, now, true, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if restarted.cleanRoundSession(session.SessionID) != tc.hasGrant {
+			if restarted.schedule().CleanRoundSession(session.SessionID) != tc.hasGrant {
 				t.Fatalf("unexpected clean-round state for %s", session.SessionID)
 			}
 			query, err := json.Marshal(map[string]any{"assistant": true, "session_id": session.SessionID})

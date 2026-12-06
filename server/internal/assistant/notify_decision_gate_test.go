@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -136,19 +137,19 @@ func TestPhoneNotifyDecisionGateAndPushCap(t *testing.T) {
 		t.Fatalf("create qa-k: %d %s", w.Code, w.Body.String())
 	}
 	// Seed one owner-created daily lunch routine and one supervised to-do patrol.
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sc.tasks = []Task{
+	sc.Tasks = []schedule.Task{
 		{
 			ID:           "rt_lunch",
 			Title:        "Daily lunch suggestion",
 			Prompt:       "Suggest lunch",
-			Repeat:       repeatDaily,
+			Repeat:       schedule.RepeatDaily,
 			Time:         "11:30",
 			Enabled:      true,
-			Push:         pushAsked,
+			Push:         schedule.PushAsked,
 			RunMachineID: "server",
 			RunSessionID: "lunch-chat",
 		},
@@ -156,17 +157,17 @@ func TestPhoneNotifyDecisionGateAndPushCap(t *testing.T) {
 			ID:           "rt_patrol",
 			Title:        "Supervised todo patrol",
 			Prompt:       "Check worker progress",
-			Repeat:       repeatInterval,
+			Repeat:       schedule.RepeatInterval,
 			EveryMinutes: 15,
 			Enabled:      true,
-			Push:         pushAsked,
+			Push:         schedule.PushAsked,
 			TodoID:       "todo_sup_1",
 			CreatedBy:    "assistant",
 			RunMachineID: "server",
 			RunSessionID: "patrol-chat",
 		},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 	before := time.Now().UTC().Add(-time.Second)
 
 	// 1. Uncategorized assistant phone_notify: must NOT call AppPhone, must record held notification + tell model.
@@ -376,16 +377,16 @@ func TestOwnerSubscribedScheduledTaskLiveRoundAndInternalExclusion(t *testing.T)
 		v.Main = "main-chat"
 		v.BackgroundSupervisor = "bg-sup"
 	})
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sc.tasks = []Task{
+	sc.Tasks = []schedule.Task{
 		{
 			ID:        "fu_once",
 			Title:     "Remind me when PR merges",
 			Prompt:    "Check PR",
-			Repeat:    repeatOnce,
+			Repeat:    schedule.RepeatOnce,
 			At:        now.Add(-time.Minute),
 			Enabled:   true,
 			MachineID: "server",
@@ -396,7 +397,7 @@ func TestOwnerSubscribedScheduledTaskLiveRoundAndInternalExclusion(t *testing.T)
 			ID:           "rt_internal",
 			Title:        "Internal background check",
 			Prompt:       "Internal",
-			Repeat:       repeatInterval,
+			Repeat:       schedule.RepeatInterval,
 			EveryMinutes: 30,
 			Enabled:      true,
 			CreatedBy:    "assistant",
@@ -405,20 +406,20 @@ func TestOwnerSubscribedScheduledTaskLiveRoundAndInternalExclusion(t *testing.T)
 			RunSessionID: "internal-chat",
 		},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	// Before a live round starts, user-chat is not executing fu_once.
 	if _, ok := s.ownerSubscribedScheduledTask(ctx, "server", "user-chat", now); ok {
 		t.Fatal("user-chat should not match fu_once before round starts")
 	}
 	// While fu_once's round is active, notify_user classifies as PushGateSubscribed (cardNotifyScheduled).
-	s.noteRound("server", "user-chat", "fu_once", "", now)
+	s.schedule().NoteRound("server", "user-chat", "fu_once", "", now)
 	d := s.classifyNotifyAlert(ctx, "server", "user-chat", "", "", cardNotifyUser, now)
 	if d.GateClass != assistantwire.PushGateSubscribed || d.CardSource != cardNotifyScheduled {
 		t.Fatalf("during live round: decision = %+v, want subscribed/notify_scheduled", d)
 	}
 	// Once the round finishes, subsequent turns in user-chat do NOT inherit scheduled-task status.
-	s.endRound("server", "user-chat", "fu_once")
+	s.schedule().EndRound("server", "user-chat", "fu_once")
 	d = s.classifyNotifyAlert(ctx, "server", "user-chat", "", "", cardNotifyUser, now)
 	if d.GateClass != assistantwire.PushGateSilent {
 		t.Fatalf("after endRound: decision = %+v, want silent", d)
@@ -507,24 +508,24 @@ func TestPhoneNotifyMainChatGateWhenPushGradingOn(t *testing.T) {
 		v.MachineID = "server"
 		v.Main = "main-chat"
 	})
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sc.tasks = []Task{
+	sc.Tasks = []schedule.Task{
 		{
 			ID:           "rt_lunch_on",
 			Title:        "Daily lunch suggestion",
 			Prompt:       "Suggest lunch",
-			Repeat:       repeatDaily,
+			Repeat:       schedule.RepeatDaily,
 			Time:         "11:30",
 			Enabled:      true,
-			Push:         pushAsked,
+			Push:         schedule.PushAsked,
 			RunMachineID: "server",
 			RunSessionID: "lunch-chat",
 		},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	// 1. Unrequested main-chat phone_notify -> held as ln_p1_held, must NOT call AppPhone.
 	res := s.mcpCall(ctx, "server", "main-chat", "phone_notify", json.RawMessage(`{"title":"Main progress","body":"Halfway done"}`), true)

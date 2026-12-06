@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -21,18 +22,18 @@ func TestUnattendedAssistantPermissionRoutesAndAnswers(t *testing.T) {
 			to := "conv1"
 			switch origin {
 			case "schedule-book":
-				sc := e.s.loadSchedule(ctx)
-				sc.mu.Lock()
-				sc.tasks = append(sc.tasks, Task{ID: "task_example", Title: "Daily report", Prompt: "inspect status", Repeat: repeatInterval,
+				sc := e.s.schedule().LoadSchedule(ctx)
+				sc.Mu.Lock()
+				sc.Tasks = append(sc.Tasks, schedule.Task{ID: "task_example", Title: "Daily report", Prompt: "inspect status", Repeat: schedule.RepeatInterval,
 					EveryMinutes: 30, Enabled: true, RunMachineID: "server", RunSessionID: ix.SessionID})
-				sc.mu.Unlock()
+				sc.Mu.Unlock()
 			case "scheduled-side-chat":
 				e.s.originSet(ctx, "server", ix.SessionID, OriginUser, "", "")
-				sc := e.s.loadSchedule(ctx)
-				sc.mu.Lock()
-				sc.tasks = append(sc.tasks, Task{ID: "task_example", Title: "Daily report", Prompt: "inspect status", Repeat: repeatInterval,
+				sc := e.s.schedule().LoadSchedule(ctx)
+				sc.Mu.Lock()
+				sc.Tasks = append(sc.Tasks, schedule.Task{ID: "task_example", Title: "Daily report", Prompt: "inspect status", Repeat: schedule.RepeatInterval,
 					EveryMinutes: 30, Enabled: true, MachineID: "server", SessionID: ix.SessionID})
-				sc.mu.Unlock()
+				sc.Mu.Unlock()
 			case "persisted-origin":
 				e.s.originSet(ctx, "server", ix.SessionID, OriginTask, "task_example", "")
 				e.s.origins.mu.Lock()
@@ -147,10 +148,10 @@ func TestScheduledConversationOwnerTurnKeepsImmediateApproval(t *testing.T) {
 		t.Run(map[bool]string{false: "later owner turn", true: "owner joins scheduled turn"}[queued], func(t *testing.T) {
 			e, ix := unattendedPermissionEnv(t, OriginTask)
 			// Keep the routine binding too: both historical markers must lose to current owner input.
-			sc := e.s.loadSchedule(context.Background())
-			sc.mu.Lock()
-			sc.tasks = append(sc.tasks, Task{ID: "task_example", RunMachineID: "server", RunSessionID: ix.SessionID})
-			sc.mu.Unlock()
+			sc := e.s.schedule().LoadSchedule(context.Background())
+			sc.Mu.Lock()
+			sc.Tasks = append(sc.Tasks, schedule.Task{ID: "task_example", RunMachineID: "server", RunSessionID: ix.SessionID})
+			sc.Mu.Unlock()
 			e.f.mu.Lock()
 			e.f.items = append(e.f.items, proto.Item{ID: "owner-input", ClientMsgID: "owner-message", Role: "user", Kind: proto.KindText,
 				Text: "Please investigate this with me", Queued: queued})

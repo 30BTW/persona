@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feishutier"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -99,11 +100,11 @@ func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session stri
 		return
 	}
 	main := s.isMainOn(ctx, machine, session)
-	task, delivery := s.taskDeliveryForConversation(ctx, machine, session)
+	task, delivery := s.schedule().TaskDeliveryForConversation(ctx, machine, session)
 	if task == "" {
 		task = s.taskOfConversation(ctx, machine, session)
 	}
-	hasThreadDelivery := isFeishuThreadDelivery(delivery)
+	hasThreadDelivery := schedule.IsFeishuThreadDelivery(delivery)
 	if !(f.Sync || f.Pushes || hasThreadDelivery) {
 		return
 	}
@@ -127,7 +128,7 @@ func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session stri
 	label := i18n.T(lang, "assistant-feishu_cards.main_chat")
 	if !main {
 		label = i18n.T(lang, "assistant-feishu_cards.scheduled_task", i18n.Args{"task": task})
-		cut := sess.TurnError != "" || cutOff(answer)
+		cut := sess.TurnError != "" || schedule.CutOff(answer)
 		if s.briefFailure(session, asked, cut) {
 			return // the scheduled-run watcher sends the one-per-occurrence facts fallback
 		}
@@ -143,7 +144,7 @@ func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session stri
 	to := s.larkMirror(machine, session, label, main, answer, turn, delivery)
 	mt := assistantwire.LarkMirrorTurn{Asked: asked, Question: clip(oneLine(stripContext(asked)), 80), Answer: answer, Turn: turn}
 	// Feishu-PR1: routine task results coalesce; decisions/errors and the kill switch stay on Mirror.
-	if !main && !isFeishuThreadDelivery(delivery) && s.taskDigestTier(ctx, sess, answer).Coalesce() {
+	if !main && !schedule.IsFeishuThreadDelivery(delivery) && s.taskDigestTier(ctx, sess, answer).Coalesce() {
 		layer.TaskDigestMirror(ctx, to, mt)
 		return
 	}
@@ -151,11 +152,11 @@ func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session stri
 }
 func (s *Service) taskDigestTier(ctx context.Context, sess proto.Session, answer string) feishutier.Decision {
 	failed, blocked := doneAlertState(sess)
-	return feishutier.Classify(feishutier.WithEnabled(feishutier.Enabled(ctx, s.store())), feishutier.WithFailed(failed || cutOff(answer)), feishutier.WithBlocked(blocked), feishutier.WithAwaitingReply(sess.AwaitsReply), feishutier.WithAsk(sess.AwaitsReply))
+	return feishutier.Classify(feishutier.WithEnabled(feishutier.Enabled(ctx, s.store())), feishutier.WithFailed(failed || schedule.CutOff(answer)), feishutier.WithBlocked(blocked), feishutier.WithAwaitingReply(sess.AwaitsReply), feishutier.WithAsk(sess.AwaitsReply))
 }
 
 // larkMirror carries the latest-turn and push-ledger checks into a retry without exposing either ledger to the module.
-func (s *Service) larkMirror(machine, session, label string, main bool, answer, turn string, delivery *TaskDelivery) assistantwire.LarkMirror {
+func (s *Service) larkMirror(machine, session, label string, main bool, answer, turn string, delivery *schedule.TaskDelivery) assistantwire.LarkMirror {
 	m := assistantwire.LarkMirror{
 		SessionRef: assistantwire.SessionRef{MachineID: machine, SessionID: session},
 		Main:       main,
@@ -164,14 +165,14 @@ func (s *Service) larkMirror(machine, session, label string, main bool, answer, 
 			if s.quietTaskTurn(ctx, machine, session) {
 				return false
 			}
-			if pushes && !isFeishuThreadDelivery(delivery) && s.pushedLately(channel.Feishu, machine, session) {
+			if pushes && !schedule.IsFeishuThreadDelivery(delivery) && s.pushedLately(channel.Feishu, machine, session) {
 				return false
 			}
 			_, current, last, ok := s.channelLastTurnOf(ctx, machine, session)
 			return ok && current == answer && last == turn
 		},
 	}
-	if isFeishuThreadDelivery(delivery) {
+	if schedule.IsFeishuThreadDelivery(delivery) {
 		m.ThreadChatID = delivery.ChatID
 		m.ThreadID = delivery.ThreadID
 	}

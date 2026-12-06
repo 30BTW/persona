@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -20,8 +21,8 @@ type (
 	briefRun   = modapi.BriefRun
 )
 
-func (s *Service) briefTaskInfo(ctx context.Context, t Task) modapi.BriefTaskInfo {
-	label := t.label()
+func (s *Service) briefTaskInfo(ctx context.Context, t schedule.Task) modapi.BriefTaskInfo {
+	label := t.Label()
 	fallbackLabel := label
 	if s.exitPolicy(ctx, label, t.SessionID, t.Space).Redact {
 		fallbackLabel, _ = s.redactedNotice(ctx, s.lang(ctx), t.Space)
@@ -30,7 +31,7 @@ func (s *Service) briefTaskInfo(ctx context.Context, t Task) modapi.BriefTaskInf
 		ID:            t.ID,
 		Label:         label,
 		FallbackLabel: fallbackLabel,
-		Contributions: t.routineContributions,
+		Contributions: t.RoutineContributions,
 		Facts:         t.Facts,
 		Report:        t.Report,
 		SessionID:     t.SessionID,
@@ -39,7 +40,7 @@ func (s *Service) briefTaskInfo(ctx context.Context, t Task) modapi.BriefTaskInf
 	}
 }
 
-func briefScheduleRun(r ScheduleRun) modapi.BriefScheduleRun {
+func briefScheduleRun(r schedule.ScheduleRun) modapi.BriefScheduleRun {
 	return modapi.BriefScheduleRun{
 		ID:        r.ID,
 		RefID:     r.RefID,
@@ -51,7 +52,7 @@ func briefScheduleRun(r ScheduleRun) modapi.BriefScheduleRun {
 	}
 }
 
-func (s *Service) briefStart(ctx context.Context, t Task, now time.Time) string {
+func (s *Service) briefStart(ctx context.Context, t schedule.Task, now time.Time) string {
 	r, ok := s.briefingRunner()
 	if !ok {
 		return ""
@@ -59,7 +60,7 @@ func (s *Service) briefStart(ctx context.Context, t Task, now time.Time) string 
 	return r.Start(ctx, s.briefTaskInfo(ctx, t), now)
 }
 
-func (s *Service) briefReportStart(ctx context.Context, t Task, now time.Time) string {
+func (s *Service) briefReportStart(ctx context.Context, t schedule.Task, now time.Time) string {
 	r, ok := s.briefingRunner()
 	if !ok {
 		return ""
@@ -67,7 +68,7 @@ func (s *Service) briefReportStart(ctx context.Context, t Task, now time.Time) s
 	return r.StartReport(ctx, s.briefTaskInfo(ctx, t), now)
 }
 
-func (s *Service) briefSent(run ScheduleRun) {
+func (s *Service) briefSent(run schedule.ScheduleRun) {
 	if r, ok := s.briefingRunner(); ok {
 		r.Sent(briefScheduleRun(run))
 	}
@@ -97,14 +98,14 @@ func (s *Service) briefFailure(session, asked string, cut bool) bool {
 	return r.IsFailure(session, asked, cut)
 }
 
-func (s *Service) briefFallback(ctx context.Context, scheduled ScheduleRun, t Task, m Device) {
+func (s *Service) briefFallback(ctx context.Context, scheduled schedule.ScheduleRun, t schedule.Task, m Device) {
 	if r, ok := s.briefingRunner(); ok {
 		t = taskWithNoticeOrigin(t, scheduled)
 		r.Fallback(ctx, briefScheduleRun(scheduled), s.briefTaskInfo(ctx, t), modapi.BriefDevice{ID: m.ID, Name: m.Name})
 	}
 }
 
-func (s *Service) briefNotStarted(ctx context.Context, t Task, failed ScheduleRun, retry bool) {
+func (s *Service) briefNotStarted(ctx context.Context, t schedule.Task, failed schedule.ScheduleRun, retry bool) {
 	if r, ok := s.briefingRunner(); ok {
 		t = taskWithNoticeOrigin(t, failed)
 		r.NotStarted(ctx, s.briefTaskInfo(ctx, t), briefScheduleRun(failed), retry)
@@ -113,9 +114,9 @@ func (s *Service) briefNotStarted(ctx context.Context, t Task, failed ScheduleRu
 
 // taskWithNoticeOrigin restores the source conversation captured before runTask changed its destination. Briefing
 // fallbacks need it for the same Space/session redaction decision as failure routing.
-func taskWithNoticeOrigin(t Task, run ScheduleRun) Task {
-	if run.noticeOriginSet {
-		t.MachineID, t.SessionID = run.noticeOrigin.MachineID, run.noticeOrigin.SessionID
+func taskWithNoticeOrigin(t schedule.Task, run schedule.ScheduleRun) schedule.Task {
+	if run.NoticeOriginSet {
+		t.MachineID, t.SessionID = run.NoticeOrigin.MachineID, run.NoticeOrigin.SessionID
 	}
 	return t
 }
@@ -145,7 +146,7 @@ func (s *Service) briefingGrace(ctx context.Context, local time.Time, start int)
 // briefMirror sends the cards of a routine with facts in place of its answer's cards (feishuMirror): the model's answer
 // on top, the facts under it. Required owner waits continue onto more cards rather than crossing Feishu's physical
 // budget. The push port's per-index key makes every continuation retry independently and idempotently.
-func (s *Service) briefMirror(ctx context.Context, machine, session, label string, run *briefRun, answer, turn string, delivery *TaskDelivery) {
+func (s *Service) briefMirror(ctx context.Context, machine, session, label string, run *briefRun, answer, turn string, delivery *schedule.TaskDelivery) {
 	openLabel, openURL := s.openLink(ctx, machine, session)
 	cards, _, shown := s.scheduleCards(run.Facts, run.Label, answer, "", openLabel, openURL)
 	if len(cards) == 0 {

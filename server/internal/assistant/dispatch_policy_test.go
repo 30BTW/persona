@@ -92,10 +92,10 @@ func TestDispatchPolicyRefusesScheduledConversationDispatch(t *testing.T) {
 
 	// Deleting, cancelling or scheduling tasks is refused too: changing the schedule would let the still-running
 	// turn alter or drop its scheduled class and bypass the policy.
-	sc := d.s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	beforeCount := len(sc.tasks)
-	sc.mu.Unlock()
+	sc := d.s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	beforeCount := len(sc.Tasks)
+	sc.Mu.Unlock()
 	for _, tc := range []struct {
 		name string
 		args string
@@ -110,16 +110,16 @@ func TestDispatchPolicyRefusesScheduledConversationDispatch(t *testing.T) {
 			t.Fatalf("%s: refusal expected, got %+v", tc.name, res)
 		}
 	}
-	sc = d.s.loadSchedule(context.Background())
-	sc.mu.Lock()
+	sc = d.s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
 	kept := false
-	for _, task := range sc.tasks {
+	for _, task := range sc.Tasks {
 		if task.ID == "task_patrol" {
 			kept = true
 		}
 	}
-	afterCount := len(sc.tasks)
-	sc.mu.Unlock()
+	afterCount := len(sc.Tasks)
+	sc.Mu.Unlock()
 	if !kept {
 		t.Fatal("the refused call deleted the scheduled task")
 	}
@@ -128,10 +128,10 @@ func TestDispatchPolicyRefusesScheduledConversationDispatch(t *testing.T) {
 	}
 
 	// Even once the task is gone (deleted by the owner in the app), the origin book keeps the turn's class.
-	sc = d.s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	sc.tasks = nil
-	sc.mu.Unlock()
+	sc = d.s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	sc.Tasks = nil
+	sc.Mu.Unlock()
 	d.s.originSet(context.Background(), "server", d.patrolID, OriginTask, "task_patrol", "")
 	if got := d.s.dispatchConversationClass(context.Background(), "server", d.patrolID); got != dispatchClassScheduled {
 		t.Fatalf("the turn dropped to %q after its task was deleted", got)

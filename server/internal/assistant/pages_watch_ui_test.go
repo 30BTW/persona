@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -108,15 +109,15 @@ func keptWatchPage(t *testing.T, database *db.DB, title, icon string, watchJSON 
 	return row
 }
 
-func saveTestRoutine(t *testing.T, s *Service, task Task) {
+func saveTestRoutine(t *testing.T, s *Service, task schedule.Task) {
 	t.Helper()
 	ctx := context.Background()
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = s.saveLocked(sc, append(append([]Task(nil), sc.tasks...), task))
-	sc.mu.Unlock()
+	err = s.schedule().SaveLocked(sc, append(append([]schedule.Task(nil), sc.Tasks...), task))
+	sc.Mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,8 +148,8 @@ func TestWatchPageDrawingAndFooter(t *testing.T) {
 	if !nextRun.After(now) {
 		nextRun = nextRun.AddDate(0, 0, 1)
 	}
-	saveTestRoutine(t, s, Task{
-		ID: "rt_rent", Title: "Check rent", Prompt: "Check Elm Street rent", Repeat: repeatDaily,
+	saveTestRoutine(t, s, schedule.Task{
+		ID: "rt_rent", Title: "Check rent", Prompt: "Check Elm Street rent", Repeat: schedule.RepeatDaily,
 		Time: nextRun.Format("15:04"), Enabled: true, Push: "asked", CreatedBy: "assistant", CreatedAt: now.Add(-time.Hour),
 	})
 	if _, _, err := database.BindAssistantPageRoutine(ctx, rent.ID, "rt_rent", now); err != nil {
@@ -294,14 +295,14 @@ func TestWatchManualRefreshLifecycleRateLimitAndTiming(t *testing.T) {
 		logs = append(logs, fmt.Sprintf(format, args...))
 		logMu.Unlock()
 	})
-	s.turnPoll = 10 * time.Millisecond
+	s.schedule().SetTurnPoll(10 * time.Millisecond)
 	ctx := context.Background()
 	now := time.Now().UTC()
 
 	watchJSON := `{"question":"Rent for a 1-bed on Elm Street","display":"number","unit":"USD","alert":{"when":"below","value":2000}}`
 	p := keptWatchPage(t, database, "Elm Street rent", "money", watchJSON, "", false, false, now.Add(-time.Hour))
-	saveTestRoutine(t, s, Task{
-		ID: "rt_refresh", Title: "Check rent", Prompt: "Check Elm Street rent", Repeat: repeatDaily,
+	saveTestRoutine(t, s, schedule.Task{
+		ID: "rt_refresh", Title: "Check rent", Prompt: "Check Elm Street rent", Repeat: schedule.RepeatDaily,
 		Time: "20:00", Enabled: true, Push: "asked", CreatedBy: "assistant", CreatedAt: now.Add(-time.Hour),
 		RunMachineID: "server", RunSessionID: "rt-sess-1", RunLauncher: "claude",
 	})

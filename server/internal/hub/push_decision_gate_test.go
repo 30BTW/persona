@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -206,7 +207,7 @@ func TestDecisionGateEndToEndAssistantAndHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Seed one owner-created watch task ("new mail alert") and one supervised to-do patrol task.
-	if err := st.PutSetting(ctx, "assistant.tasks", []assistant.Task{
+	if err := st.PutSetting(ctx, "assistant.tasks", []schedule.Task{
 		{
 			ID:           "rt_mail_watch",
 			Title:        "New mail alert",
@@ -438,7 +439,7 @@ func TestMainConversationNotifyUserGateWhenPushGradingOn(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSetting(ctx, "assistant.tasks", []assistant.Task{
+	if err := st.PutSetting(ctx, "assistant.tasks", []schedule.Task{
 		{
 			ID:           "rt_mail_watch_on",
 			Title:        "New mail alert",

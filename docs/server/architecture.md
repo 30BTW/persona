@@ -1430,6 +1430,27 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   through its `hooks.go`; the 19 tests that need no root code (the page events' budget, the page preview, the watch
   fixture's draws, the view replies' checks, the importance judge's payload, answers and evaluation, offline and live
   under the `eval` tag, the feed snapshot's memo) are the component's own, on a `platformtest.FakeBase`.
+- **The schedule component** is `assistant/schedule` (#23799): the scheduler, its tasks, routines, follow-ups and runs,
+  the delayed waits that outlive a restart, a task's execution, delivery, grant and consent, quiet runs, streaks and
+  failure notices, the `run_if` checks, the wake-ons and the linked to-do's assessment, 27 files moved with the same
+  codemod (`server/scripts/assistant_extract/schedule.map` has the replay command): 26 of its issue's list, and
+  `schedule_cas.go`, which the preparation split from `state_cas.go`. Its state (the schedule, the delayed waits'
+  recovery, the routine checks' cards, the wake-ons, the quiet runs, and the two clocks and the turn poll tests set) is
+  the component's; the root reaches it through `s.schedule()` (`schedule_wire.go`, with its `Host`), which makes it on
+  first use like `s.models()`. Its `Host` hands it two sibling components whole, `Models()` and `Knowledge()`, so it is
+  the one component that imports others (`assistant/models`, `assistant/knowledge`): it calls 30 of the models' methods
+  (a task's model record, launchers and tiers) and holds the models' lock (`LockModels`) around a task's model edit, as
+  it did before the move, and asks the knowledge base for its `Dir` and `Get`. What the scheduler reads of the rest of
+  the root stays there behind the `Host`: the linked to-do's own reads (`schedule_todo_evidence.go`), the direction
+  to-dos, the readiness and the round overlap, and a run's facts (`routine_contributions.go`, the briefing's). The
+  root's one device-call path (`callDevice`) stays there too; the component only waits out a task execution's
+  compatibility refusals (`WaitTaskExecution`). The briefing (`briefing.go`, `briefing_waits.go`, `later.go`,
+  `today.go`), the north-star readout (`north_star.go`), the availability metrics (`availability.go`) and the health
+  files (`health.go`, `health_tell.go`, `workouts.go`) stay in the root for moves of their own: each is a cluster of its
+  own (the availability metrics name nothing of the schedule, the others read it or answer its `Host`), and moving it
+  with the schedule would widen the `Host` (`schedule.map` lists them with the numbers). The root's integration tests
+  seed and read the schedule's state through its `hooks.go`; its tests that need no root production code are internal
+  tests of the component.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

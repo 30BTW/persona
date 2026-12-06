@@ -26,7 +26,7 @@ func (s *Service) loadToolPlan(ctx context.Context, self string, tools []proto.T
 	cfg := s.settings(ctx)
 	taskKernel := cfg.tasksKernelOn()
 	guide := deferring && cfg.workGuideOn() && toolSetOf(ctx) == ""
-	cleanRound := guide && s.cleanRoundSession(self)
+	cleanRound := guide && s.schedule().CleanRoundSession(self)
 	loadAll := cfg.LoadAllTools != nil && *cfg.LoadAllTools
 	deferring = deferring && !loadAll
 	opts := []toolfold.Option{

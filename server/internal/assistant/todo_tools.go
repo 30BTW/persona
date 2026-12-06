@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -1035,7 +1036,7 @@ func todoDue(t Todo, now time.Time, loc *time.Location) string {
 		if t.overdue(now, loc) {
 			fmt.Fprintf(&b, " (overdue, %s)", ago(by))
 		} else {
-			fmt.Fprintf(&b, " (%s)", until(by))
+			fmt.Fprintf(&b, " (%s)", schedule.Until(by))
 		}
 	}
 	return b.String()
@@ -1051,7 +1052,7 @@ func readToolTime(v string, now time.Time, loc *time.Location) (time.Time, bool,
 	if t, err := time.ParseInLocation("2006-01-02T15:04", v, loc); err == nil {
 		return t, false, nil
 	}
-	t, err := parseWhen(v, now, loc)
+	t, err := schedule.ParseWhen(v, now, loc)
 	return t, false, err
 }
 

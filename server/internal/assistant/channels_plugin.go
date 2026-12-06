@@ -1087,7 +1087,7 @@ func (s *Service) isMainOn(ctx context.Context, machine, session string) bool {
 
 // taskOfConversation is the name of the scheduled task whose own conversation this is, or "".
 func (s *Service) taskOfConversation(ctx context.Context, machine, session string) string {
-	for _, t := range s.taskViews(ctx) {
+	for _, t := range s.schedule().TaskViews(ctx) {
 		if t.RunSessionID == session && t.RunMachineID == machine {
 			return t.Label
 		}

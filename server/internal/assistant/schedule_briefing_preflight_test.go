@@ -11,18 +11,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func briefingPreflightFixture(t *testing.T, routine string, opts Options, edit func(*Task)) (*Service, *fakeHub, *selfCheckTestStore, time.Time) {
+func briefingPreflightFixture(t *testing.T, routine string, opts Options, edit func(*schedule.Task)) (*Service, *fakeHub, *selfCheckTestStore, time.Time) {
 	t.Helper()
 	loc, err := time.LoadLocation("Pacific/Auckland")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tasks := tasksFrom(defaultRoutines(i18n.En), nil)
+	tasks := schedule.TasksFrom(schedule.DefaultRoutines(i18n.En), nil)
 	var hour, minute int
 	for i := range tasks {
 		task := &tasks[i]
@@ -41,7 +42,7 @@ func briefingPreflightFixture(t *testing.T, routine string, opts Options, edit f
 	f := readyHub()
 	f.settings = &Settings{Timezone: loc.String()}
 	st := &selfCheckTestStore{memStore: &memStore{}}
-	if err := st.PutSetting(t.Context(), tasksKey, tasks); err != nil {
+	if err := st.PutSetting(t.Context(), schedule.TasksKey, tasks); err != nil {
 		t.Fatal(err)
 	}
 	s := newServiceOnOpts(t, f, st, opts)
@@ -49,10 +50,10 @@ func briefingPreflightFixture(t *testing.T, routine string, opts Options, edit f
 	return s, f, st, time.Date(2026, 11, 5, hour, minute, 0, 0, loc)
 }
 
-func runDueBriefing(t *testing.T, s *Service, id string, now time.Time) ScheduleRun {
+func runDueBriefing(t *testing.T, s *Service, id string, now time.Time) schedule.ScheduleRun {
 	t.Helper()
-	s.runDue(t.Context(), now)
-	s.sched.inflight.Wait()
+	s.schedule().RunDue(t.Context(), now)
+	s.schedule().SchedState().Inflight.Wait()
 	return lastRunOf(t, s, id)
 }
 
@@ -62,14 +63,14 @@ func TestBriefingPreflightSkipsWithLocalizedHistory(t *testing.T) {
 		t.Run(id, func(t *testing.T) {
 			s, f, st, now := briefingPreflightFixture(t, id, Options{}, nil)
 			run := runDueBriefing(t, s, id, now)
-			if !run.quietBriefingSkip() || run.Error == "" || run.SessionID != "" || run.Execution != nil || counted(run) || run.StreakTold {
+			if !run.QuietBriefingSkip() || run.Error == "" || run.SessionID != "" || run.Execution != nil || schedule.Counted(run) || run.StreakTold {
 				t.Fatalf("quiet history = %+v", run)
 			}
 			if f.sent() != 0 || len(f.modelCalls()) != 0 || len(f.pushed()) != 0 || s.briefTaskRunCount() != 0 {
 				t.Fatalf("quiet dispatch: %d sends, %d model calls, %d pushes, %d retained facts", f.sent(), len(f.modelCalls()), len(f.pushed()), s.briefTaskRunCount())
 			}
-			var runs []ScheduleRun
-			if _, err := st.Setting(t.Context(), runsKey, &runs); err != nil || len(runs) != 1 || !runs[0].quietBriefingSkip() {
+			var runs []schedule.ScheduleRun
+			if _, err := st.Setting(t.Context(), schedule.RunsKey, &runs); err != nil || len(runs) != 1 || !runs[0].QuietBriefingSkip() {
 				t.Fatalf("stored history = %+v, %v", runs, err)
 			}
 			for lang, want := range map[string]string{
@@ -81,7 +82,7 @@ func TestBriefingPreflightSkipsWithLocalizedHistory(t *testing.T) {
 				req.Header.Set("Accept-Language", lang)
 				w := httptest.NewRecorder()
 				s.ServeHTTP(w, req)
-				var got struct{ Runs []ScheduleRun }
+				var got struct{ Runs []schedule.ScheduleRun }
 				if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil || len(got.Runs) != 1 || got.Runs[0].Error != want {
 					t.Fatalf("history %s: HTTP %d, %s, %v", lang, w.Code, w.Body, err)
 				}
@@ -97,7 +98,7 @@ func TestBriefingPreflightFourthWeekdayRunsAfterRestart(t *testing.T) {
 	needsBriefingModule(t)
 	s, f, st, thursday := briefingPreflightFixture(t, "morning", Options{}, nil)
 	for _, offset := range []int{0, 1, 4} { // Thursday, Friday, Monday
-		if got := runDueBriefing(t, s, "morning", thursday.AddDate(0, 0, offset)); !got.quietBriefingSkip() {
+		if got := runDueBriefing(t, s, "morning", thursday.AddDate(0, 0, offset)); !got.QuietBriefingSkip() {
 			t.Fatalf("weekday %+v did not skip: %+v", offset, got)
 		}
 	}
@@ -106,10 +107,10 @@ func TestBriefingPreflightFourthWeekdayRunsAfterRestart(t *testing.T) {
 	}
 	restartedHub := readyHub()
 	s = newServiceOn(t, restartedHub, st)
-	if got := runDueBriefing(t, s, "morning", thursday.AddDate(0, 0, 5)); got.Status != runOK || got.Quiet || got.SessionID == "" || restartedHub.sent() != 1 {
+	if got := runDueBriefing(t, s, "morning", thursday.AddDate(0, 0, 5)); got.Status != schedule.RunOK || got.Quiet || got.SessionID == "" || restartedHub.sent() != 1 {
 		t.Fatalf("fourth weekday after restart: %+v, %d sends", got, restartedHub.sent())
 	}
-	if got := runDueBriefing(t, s, "morning", thursday.AddDate(0, 0, 6)); !got.quietBriefingSkip() || restartedHub.sent() != 1 {
+	if got := runDueBriefing(t, s, "morning", thursday.AddDate(0, 0, 6)); !got.QuietBriefingSkip() || restartedHub.sent() != 1 {
 		t.Fatalf("regular run did not reset quiet streak: %+v, %d sends", got, restartedHub.sent())
 	}
 }
@@ -118,12 +119,12 @@ func TestBriefingPreflightLetsSignalsAndUnknownsRun(t *testing.T) {
 	needsBriefingModule(t)
 	for _, tc := range []struct {
 		name        string
-		edit        func(*Task)
+		edit        func(*schedule.Task)
 		input       func(*Service, *fakeHub, *selfCheckTestStore)
 		wantFailure string
 	}{
 		{name: "routine failure", input: func(s *Service, _ *fakeHub, _ *selfCheckTestStore) {
-			s.recordRun(ScheduleRun{ID: "failed-run", RefID: "patrol", Status: runFailed, At: time.Now().Add(-time.Minute)})
+			s.schedule().RecordRun(schedule.ScheduleRun{ID: "failed-run", RefID: "patrol", Status: schedule.RunFailed, At: time.Now().Add(-time.Minute)})
 		}},
 		{name: "active agent", input: func(_ *Service, f *fakeHub, _ *selfCheckTestStore) {
 			f.setSessions("server", proto.Session{SessionID: "working", State: proto.StateWorking, Status: proto.StatusWorking})
@@ -149,8 +150,8 @@ func TestBriefingPreflightLetsSignalsAndUnknownsRun(t *testing.T) {
 		{name: "unreadable facts", input: func(_ *Service, _ *fakeHub, st *selfCheckTestStore) {
 			st.FailKey(acceptanceKey, errors.New("temporarily unavailable"))
 		}},
-		{name: "custom prompt", edit: func(task *Task) { task.Prompt = "Review the latest notes." }},
-		{name: "ordinary task with facts", edit: func(task *Task) { task.ID = "my-review" }},
+		{name: "custom prompt", edit: func(task *schedule.Task) { task.Prompt = "Review the latest notes." }},
+		{name: "ordinary task with facts", edit: func(task *schedule.Task) { task.ID = "my-review" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, st, now := briefingPreflightFixture(t, "morning", Options{}, tc.edit)
@@ -163,7 +164,7 @@ func TestBriefingPreflightLetsSignalsAndUnknownsRun(t *testing.T) {
 			}
 			got := runDueBriefing(t, s, id, now)
 			if tc.wantFailure != "" {
-				if got.Status != runFailed || got.Quiet || got.Error != tc.wantFailure {
+				if got.Status != schedule.RunFailed || got.Quiet || got.Error != tc.wantFailure {
 					t.Fatalf("run failure was lost: %+v", got)
 				}
 				if len(f.pushedBy(time.Now().Add(time.Second))) == 0 {
@@ -171,69 +172,33 @@ func TestBriefingPreflightLetsSignalsAndUnknownsRun(t *testing.T) {
 				}
 				return
 			}
-			if got.Status != runOK || got.Quiet || got.SessionID == "" || f.sent() != 1 {
+			if got.Status != schedule.RunOK || got.Quiet || got.SessionID == "" || f.sent() != 1 {
 				t.Fatalf("dispatch: %+v, sends=%d", got, f.sent())
 			}
 		})
 	}
 }
 
-func TestBriefingPreflightIncludesLocalFollowups(t *testing.T) {
-	loc := time.UTC
-	at := time.Date(2026, 11, 5, 9, 0, 0, 0, loc)
-	morning := ScheduleRun{RefID: "morning", At: at}
-	evening := ScheduleRun{RefID: "evening", At: at.Add(12 * time.Hour)}
-	followups := []Task{{Repeat: repeatOnce, Enabled: true, At: at.Add(2 * time.Hour)}}
-	if !briefingHasScheduledFollowup(followups, morning, loc) {
-		t.Fatal("the morning brief missed a follow-up later today")
-	}
-	followups[0].At = at.AddDate(0, 0, 1)
-	if briefingHasScheduledFollowup(followups, morning, loc) || !briefingHasScheduledFollowup(followups, evening, loc) {
-		t.Fatal("tomorrow's follow-up belongs to the evening review")
-	}
-}
-
 func TestBriefingPreflightPreservesShellCheck(t *testing.T) {
 	needsBriefingModule(t)
 	for _, result := range []int{0, 1} {
-		s, f, _, now := briefingPreflightFixture(t, "morning", Options{}, func(task *Task) {
-			task.RunIf = &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 1}}
+		s, f, _, now := briefingPreflightFixture(t, "morning", Options{}, func(task *schedule.Task) {
+			task.RunIf = &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 1}}
 		})
 		f.answerNode(proto.MethodRoutineCheck, func(string, json.RawMessage) (any, error) {
 			return proto.RoutineCheckResult{ExitCode: result, Reason: "Owner's condition"}, nil
 		})
 		got := runDueBriefing(t, s, "morning", now)
-		if got.Quiet || result == 0 && (got.Status != runOK || f.sent() != 1) ||
+		if got.Quiet || result == 0 && (got.Status != schedule.RunOK || f.sent() != 1) ||
 			result == 1 && (!got.ConditionSkipped || got.Error != "Owner's condition" || f.sent() != 0) {
 			t.Fatalf("shell exit %d: %+v, sends=%d", result, got, f.sent())
 		}
 	}
 }
 
-func TestBriefingPreflightFloorRequiresConsecutiveWeekdays(t *testing.T) {
-	loc := time.UTC
-	thursday := time.Date(2026, 11, 5, 9, 0, 0, 0, loc)
-	task := Task{ID: "morning"}
-	quiet := func(day int) ScheduleRun {
-		return ScheduleRun{RefID: task.ID, Due: thursday.AddDate(0, 0, day), Quiet: true, Status: runSkipped, ConditionSkipped: true}
-	}
-	tuesday := thursday.AddDate(0, 0, 5)
-	friday, saturday := quiet(1), quiet(2)
-	friday.Status, friday.Quiet = runFailed, false
-	for _, runs := range [][]ScheduleRun{
-		{quiet(0), quiet(1), saturday},
-		{quiet(0), friday, quiet(4)},
-		{quiet(0), quiet(0), quiet(4)},
-	} {
-		if quietBriefingFloorDue(runs, task, tuesday, loc) {
-			t.Fatalf("interrupted weekdays triggered a run: %+v", runs)
-		}
-	}
-}
-
 func TestBriefingPreflightUnavailableModulePreservesDispatch(t *testing.T) {
 	s, f, _, now := briefingPreflightFixture(t, "morning", Options{ModulesOff: withOptIn("briefing")}, nil)
-	if got := runDueBriefing(t, s, "morning", now); got.Status != runOK || got.Quiet || got.SessionID == "" || f.sent() != 1 {
+	if got := runDueBriefing(t, s, "morning", now); got.Status != schedule.RunOK || got.Quiet || got.SessionID == "" || f.sent() != 1 {
 		t.Fatalf("dispatch without a briefing runner: %+v, sends=%d", got, f.sent())
 	}
 }
@@ -241,7 +206,7 @@ func TestBriefingPreflightUnavailableModulePreservesDispatch(t *testing.T) {
 func TestBriefingPreflightRunNowStillDispatches(t *testing.T) {
 	needsBriefingModule(t)
 	s, f, _, now := briefingPreflightFixture(t, "morning", Options{}, nil)
-	sess, err := s.runTaskNow(t.Context(), "morning", now)
+	sess, err := s.schedule().RunTaskNow(t.Context(), "morning", now)
 	if err != nil || sess.SessionID == "" || f.sent() != 1 || !lastRunOf(t, s, "morning").Manual {
 		t.Fatalf("manual dispatch: %+v, %v, sends=%d", sess, err, f.sent())
 	}
@@ -258,7 +223,7 @@ func TestBriefingPreflightRunsIfQuietReceiptCannotBeSaved(t *testing.T) {
 	_, _, st, now := briefingPreflightFixture(t, "morning", Options{}, nil)
 	f := readyHub()
 	s := newServiceOn(t, f, quietBriefingWriteFailure{st})
-	if got := runDueBriefing(t, s, "morning", now); got.Status != runOK || got.Quiet || f.sent() != 1 {
+	if got := runDueBriefing(t, s, "morning", now); got.Status != schedule.RunOK || got.Quiet || f.sent() != 1 {
 		t.Fatalf("dispatch after rejected receipt: %+v, sends=%d", got, f.sent())
 	}
 }

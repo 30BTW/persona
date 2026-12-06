@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -37,9 +38,9 @@ func TestScheduledTaskRecoversInheritedDefaultLauncher(t *testing.T) {
 			f := readyHub()
 			f.zshrc = map[string][]proto.Launcher{"server": {{Name: "primary-shell", Agent: "claude", Source: "zshrc"}}}
 			s := newTestService(t, f)
-			task := Task{ID: "job", Prompt: "Check files", Repeat: repeatDaily, Time: "09:00", Enabled: true}
+			task := schedule.Task{ID: "job", Prompt: "Check files", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true}
 			if tc.wantLauncher == "standby" && tc.override == (ModelBinding{}) {
-				task.StartGrant = &StartGrant{Basis: task.grantBasis(), Kinds: []string{"server|example|edit"}}
+				task.StartGrant = &schedule.StartGrant{Basis: task.GrantBasis(), Kinds: []string{"server|example|edit"}}
 			}
 			setTasks(s, task)
 			if tc.override != (ModelBinding{}) {
@@ -75,7 +76,7 @@ func TestScheduledTaskRecoversInheritedDefaultLauncher(t *testing.T) {
 			s.models().InvalidateLauncherListCache("server")
 
 			now := time.Now()
-			got, err := s.runTask(task, now, now, false, false)
+			got, err := s.schedule().RunTask(task, now, now, false, false)
 			if tc.override == (ModelBinding{}) && !refreshed.Load() {
 				t.Error("a missing inherited launcher did not prompt fresh discovery")
 			}

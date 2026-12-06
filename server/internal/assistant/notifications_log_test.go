@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -169,26 +170,26 @@ func TestNotificationsLogMergesAndDeduplicatesScheduledRuns(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatalf("lockedSchedule: %v", err)
 	}
-	sc.tasks = []Task{
+	sc.Tasks = []schedule.Task{
 		{ID: "job-1", Title: "Morning digest", RunMachineID: "mac", RunSessionID: "sess-job-1"},
 		{ID: "job-2", Title: "Nightly check", RunMachineID: "mac", RunSessionID: "sess-job-2"},
 		{ID: "page-job", Title: "Dashboard refresh", PageID: "page-1", RunMachineID: "mac", RunSessionID: "sess-page"},
 	}
-	sc.runs = []ScheduleRun{
+	sc.Runs = []schedule.ScheduleRun{
 		// Covered by a recorded notify_user in the same session window: must not duplicate.
-		{ID: "r1", Kind: "routine", RefID: "job-1", Title: "Morning digest", At: now.Add(-2 * time.Minute), Status: runOK, MachineID: "mac", SessionID: "sess-job-1"},
+		{ID: "r1", Kind: "routine", RefID: "job-1", Title: "Morning digest", At: now.Add(-2 * time.Minute), Status: schedule.RunOK, MachineID: "mac", SessionID: "sess-job-1"},
 		// Standalone historical run: must appear as routine_push and be ackable via run:r2.
-		{ID: "r2", Kind: "routine", RefID: "job-2", Title: "Nightly check", At: now.Add(-15 * time.Minute), Status: runFailed, Error: "upstream timeout", MachineID: "mac", SessionID: "sess-job-2"},
+		{ID: "r2", Kind: "routine", RefID: "job-2", Title: "Nightly check", At: now.Add(-15 * time.Minute), Status: schedule.RunFailed, Error: "upstream timeout", MachineID: "mac", SessionID: "sess-job-2"},
 		// Dashboard routine run: never pushes, must be excluded.
-		{ID: "r3", Kind: "routine", RefID: "page-job", Title: "Dashboard refresh", At: now.Add(-5 * time.Minute), Status: runOK, MachineID: "mac", SessionID: "sess-page"},
+		{ID: "r3", Kind: "routine", RefID: "page-job", Title: "Dashboard refresh", At: now.Add(-5 * time.Minute), Status: schedule.RunOK, MachineID: "mac", SessionID: "sess-page"},
 		// Owner-skipped run: must be excluded.
-		{ID: "r4", Kind: "routine", RefID: "job-2", Title: "Nightly check", At: now.Add(-20 * time.Minute), Status: runSkipped, OwnerSkipped: true, MachineID: "mac", SessionID: "sess-job-2"},
+		{ID: "r4", Kind: "routine", RefID: "job-2", Title: "Nightly check", At: now.Add(-20 * time.Minute), Status: schedule.RunSkipped, OwnerSkipped: true, MachineID: "mac", SessionID: "sess-job-2"},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	s.recordNotification(ctx, notificationEntry{
 		id:        "ntf_morning",
@@ -328,19 +329,19 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 		UpdatedAt: now,
 	})
 
-	longTask := Task{ID: "job-long", Title: "Deep audit", RunMachineID: "mac", RunSessionID: "sess-long"}
-	legacyTask := Task{ID: "job-legacy", Title: "Legacy check", RunMachineID: "mac", RunSessionID: "sess-legacy"}
+	longTask := schedule.Task{ID: "job-long", Title: "Deep audit", RunMachineID: "mac", RunSessionID: "sess-long"}
+	legacyTask := schedule.Task{ID: "job-legacy", Title: "Legacy check", RunMachineID: "mac", RunSessionID: "sess-legacy"}
 	s.fleetTakeSnapshot(Snapshot{Tasks: []assistantwire.TaskView{
 		{ID: longTask.ID, Label: longTask.Title, RunMachineID: longTask.RunMachineID, RunSessionID: longTask.RunSessionID},
 		{ID: legacyTask.ID, Label: legacyTask.Title, RunMachineID: legacyTask.RunMachineID, RunSessionID: legacyTask.RunSessionID},
 	}})
 
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatalf("lockedSchedule: %v", err)
 	}
-	sc.tasks = []Task{longTask, legacyTask}
-	sc.runs = []ScheduleRun{
+	sc.Tasks = []schedule.Task{longTask, legacyTask}
+	sc.Runs = []schedule.ScheduleRun{
 		// 20-minute routine run whose finish arrives via notifyFinishedNow well past the old 10m window.
 		{
 			ID:        "r-long",
@@ -348,7 +349,7 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 			RefID:     "job-long",
 			Title:     "Deep audit",
 			At:        now.Add(-20 * time.Minute),
-			Status:    runOK,
+			Status:    schedule.RunOK,
 			MachineID: "mac",
 			SessionID: "sess-long",
 		},
@@ -359,7 +360,7 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 			RefID:     "job-legacy",
 			Title:     "Legacy check",
 			At:        now.Add(-25 * time.Minute),
-			Status:    runOK,
+			Status:    schedule.RunOK,
 			MachineID: "mac",
 			SessionID: "sess-legacy",
 		},
@@ -370,12 +371,12 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 			RefID:     "job-legacy",
 			Title:     "Legacy check",
 			At:        now.Add(-5 * time.Minute),
-			Status:    runOK,
+			Status:    schedule.RunOK,
 			MachineID: "mac",
 			SessionID: "sess-legacy",
 		},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	// Seed a legacy persisted routine_done record (empty RunID) 18m after r-legacy-1 started.
 	s.notifs.mu.Lock()
@@ -540,17 +541,17 @@ func TestNotificationsLogScheduledRunsStartHandledUnlessTheyNeedTheOwner(t *test
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatalf("lockedSchedule: %v", err)
 	}
-	sc.tasks = []Task{{ID: "job-1", Title: "Evening review", RunMachineID: "mac", RunSessionID: "sess-1"},
+	sc.Tasks = []schedule.Task{{ID: "job-1", Title: "Evening review", RunMachineID: "mac", RunSessionID: "sess-1"},
 		{ID: "job-2", Title: "Weekly report", RunMachineID: "mac", RunSessionID: "sess-2"}}
-	sc.runs = []ScheduleRun{
-		{ID: "ok1", Kind: "routine", RefID: "job-1", Title: "Evening review", At: now.Add(-3 * time.Hour), Status: runOK, MachineID: "mac", SessionID: "sess-1"},
-		{ID: "bad1", Kind: "routine", RefID: "job-2", Title: "Weekly report", At: now.Add(-2 * time.Hour), Status: runFailed, Error: "calendar sign-in expired", MachineID: "mac", SessionID: "sess-2"},
+	sc.Runs = []schedule.ScheduleRun{
+		{ID: "ok1", Kind: "routine", RefID: "job-1", Title: "Evening review", At: now.Add(-3 * time.Hour), Status: schedule.RunOK, MachineID: "mac", SessionID: "sess-1"},
+		{ID: "bad1", Kind: "routine", RefID: "job-2", Title: "Weekly report", At: now.Add(-2 * time.Hour), Status: schedule.RunFailed, Error: "calendar sign-in expired", MachineID: "mac", SessionID: "sess-2"},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	got := listNotificationsForTest(t, s)
 	if ack := got["run:ok1"].Ack; !ack.Handled() || !ack.At.Equal(now.Add(-3*time.Hour)) {

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -412,9 +413,9 @@ func (s *Service) ownersPresent(now time.Time) map[string]time.Time {
 // (present: ownersPresent) in the conversation it goes into: the one it came from, else its own. A run has a time
 // the owner set, so it waits relayDecisionMax past that time at most, as a message that waits on a decision does;
 // "Run now" is the owner's own and is not held (it does not come through runDue).
-func runHold(present map[string]time.Time, t Task, due, now time.Time) time.Duration {
+func runHold(present map[string]time.Time, t schedule.Task, due, now time.Time) time.Duration {
 	id := t.RunSessionID
-	if t.continuesSource() {
+	if t.ContinuesSource() {
 		id = t.SessionID
 	}
 	spoke, ok := present[id]

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -51,15 +52,15 @@ func newFanoutTestService(t *testing.T, st Store, f *fakeHub, ids ...string) (*S
 	return s, ctx, cancel
 }
 
-func fanoutWaitsOf(t *testing.T, s *Service) []delayedWait {
+func fanoutWaitsOf(t *testing.T, s *Service) []schedule.DelayedWait {
 	t.Helper()
-	doc, err := s.readDelayedWaits(context.Background())
+	doc, err := s.schedule().ReadDelayedWaits(context.Background())
 	if err != nil {
 		t.Fatalf("readDelayedWaits: %v", err)
 	}
-	var out []delayedWait
+	var out []schedule.DelayedWait
 	for _, w := range doc.Waits {
-		if w.Kind == delayedFanoutWake {
+		if w.Kind == schedule.DelayedFanoutWake {
 			out = append(out, w)
 		}
 	}
@@ -355,13 +356,13 @@ func TestConversationSendExplicitWakeFalseNeverWakesLater(t *testing.T) {
 
 	// Defense-in-depth: even if a stale delayedFanoutWake fires for ("main", "lead3") while only an explicit
 	// wake:false message from "main" sits in Later["lead3"], it must not wake lead3 or remove that quiet message.
-	stale := delayedWait{
+	stale := schedule.DelayedWait{
 		ID:     "fanout_stale_quiet_only",
-		Kind:   delayedFanoutWake,
+		Kind:   schedule.DelayedFanoutWake,
 		At:     time.Now().Add(-time.Second).UTC(),
-		Fanout: &fanoutWake{Sender: "main", Target: "lead3", MachineID: "server"},
+		Fanout: schedule.FanoutWakeFor("main", "lead3", "server"),
 	}
-	if err := s.updateDelayedWaits(ctx, func(doc *delayedWaitDoc) (bool, error) {
+	if err := s.schedule().UpdateDelayedWaits(ctx, func(doc *schedule.DelayedWaitDoc) (bool, error) {
 		doc.Waits = append(doc.Waits, stale)
 		return true, nil
 	}); err != nil {
@@ -418,7 +419,7 @@ func TestConversationSendDeferredWakeSurvivesHubRestart(t *testing.T) {
 	}
 	f.mu.Unlock()
 
-	if !second.restoreDelayedWaits(ctx2) {
+	if !second.schedule().RestoreDelayedWaits(ctx2) {
 		t.Fatal("restoreDelayedWaits returned false")
 	}
 	restored := fanoutWaitsOf(t, second)
@@ -460,7 +461,7 @@ func TestConversationSendDeferredWakeSurvivesHubRestart(t *testing.T) {
 	// A third restart must not re-fire anything.
 	third, ctx3, cancel3 := newFanoutTestService(t, st, f, "lead1", "lead2", "lead3", "lead4")
 	defer cancel3()
-	if !third.restoreDelayedWaits(ctx3) {
+	if !third.schedule().RestoreDelayedWaits(ctx3) {
 		t.Fatal("third restoreDelayedWaits returned false")
 	}
 	select {
@@ -488,10 +489,10 @@ func TestConversationSendDeferredWakeCrashWhileClaimedRecovery(t *testing.T) {
 		}); !ok {
 			t.Fatal("keepRelayLater failed")
 		}
-		if err := first.updateDelayedWaits(ctx1, func(doc *delayedWaitDoc) (bool, error) {
-			doc.Waits = append(doc.Waits, delayedWait{
-				ID: "fanout_crashed_1", Kind: delayedFanoutWake, At: time.Now().Add(-time.Second).UTC(),
-				Claim: "dead-manager", Fanout: &fanoutWake{Sender: "main", Target: "lead3", MachineID: "server"},
+		if err := first.schedule().UpdateDelayedWaits(ctx1, func(doc *schedule.DelayedWaitDoc) (bool, error) {
+			doc.Waits = append(doc.Waits, schedule.DelayedWait{
+				ID: "fanout_crashed_1", Kind: schedule.DelayedFanoutWake, At: time.Now().Add(-time.Second).UTC(),
+				Claim: "dead-manager", Fanout: schedule.FanoutWakeFor("main", "lead3", "server"),
 			})
 			return true, nil
 		}); err != nil {
@@ -501,7 +502,7 @@ func TestConversationSendDeferredWakeCrashWhileClaimedRecovery(t *testing.T) {
 
 		second, ctx2, cancel2 := newFanoutTestService(t, st, f, "lead3")
 		defer cancel2()
-		if !second.restoreDelayedWaits(ctx2) {
+		if !second.schedule().RestoreDelayedWaits(ctx2) {
 			t.Fatal("restoreDelayedWaits returned false")
 		}
 		waitFor(t, "recovered claimed wake to deliver once", func() bool {
@@ -514,10 +515,10 @@ func TestConversationSendDeferredWakeCrashWhileClaimedRecovery(t *testing.T) {
 		st := withDelayedWaitCAS(&memStore{})
 		f := newFakeHub().withMachine()
 		first, ctx1, cancel1 := newFanoutTestService(t, st, f, "lead3")
-		if err := first.updateDelayedWaits(ctx1, func(doc *delayedWaitDoc) (bool, error) {
-			doc.Waits = append(doc.Waits, delayedWait{
-				ID: "fanout_crashed_2", Kind: delayedFanoutWake, At: time.Now().Add(-time.Second).UTC(),
-				Claim: "dead-manager", Fanout: &fanoutWake{Sender: "main", Target: "lead3", MachineID: "server"},
+		if err := first.schedule().UpdateDelayedWaits(ctx1, func(doc *schedule.DelayedWaitDoc) (bool, error) {
+			doc.Waits = append(doc.Waits, schedule.DelayedWait{
+				ID: "fanout_crashed_2", Kind: schedule.DelayedFanoutWake, At: time.Now().Add(-time.Second).UTC(),
+				Claim: "dead-manager", Fanout: schedule.FanoutWakeFor("main", "lead3", "server"),
 			})
 			return true, nil
 		}); err != nil {
@@ -527,7 +528,7 @@ func TestConversationSendDeferredWakeCrashWhileClaimedRecovery(t *testing.T) {
 
 		second, ctx2, cancel2 := newFanoutTestService(t, st, f, "lead3")
 		defer cancel2()
-		if !second.restoreDelayedWaits(ctx2) {
+		if !second.schedule().RestoreDelayedWaits(ctx2) {
 			t.Fatal("restoreDelayedWaits returned false")
 		}
 		waitFor(t, "stale claimed wake to be dropped", func() bool { return len(fanoutWaitsOf(t, second)) == 0 })

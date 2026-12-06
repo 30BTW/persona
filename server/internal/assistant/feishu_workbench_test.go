@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -500,7 +501,7 @@ func TestWorkbenchScheduledTaskNoticeKeepsItsKind(t *testing.T) {
 	e.f.setSessions("box", session)
 	e.f.setItems(proto.Item{ID: "q1", Role: "user", Kind: proto.KindText, Text: "Check status"},
 		proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Everything is up to date"})
-	setTasks(e.s, Task{ID: "task1", Title: "Status report", RunMachineID: "box", RunSessionID: session.SessionID})
+	setTasks(e.s, schedule.Task{ID: "task1", Title: "Status report", RunMachineID: "box", RunSessionID: session.SessionID})
 	before, _, _, _ := e.counts()
 	e.s.feishuMirror(t.Context(), "box", session.SessionID)
 	if after, _, _, _ := e.counts(); after != before {

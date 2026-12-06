@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -467,16 +468,16 @@ func TestBriefDisabledRoutinesUseDisableTimeNotLastRun(t *testing.T) {
 	s := newTestService(t, newFakeHub().withMachine())
 	disabledReport, disabledPatrol := now.Add(-2*time.Hour), now.Add(-3*time.Hour)
 	setTasks(s,
-		Task{ID: "morning-off", Title: "Morning report", Repeat: repeatDaily, Time: "09:00", Facts: true, SessionID: "main",
+		schedule.Task{ID: "morning-off", Title: "Morning report", Repeat: schedule.RepeatDaily, Time: "09:00", Facts: true, SessionID: "main",
 			RunMachineID: "server", RunSessionID: "main", DisabledAt: disabledReport, LastRun: now.Add(-10 * time.Minute)},
-		Task{ID: "legacy-off", Title: "Legacy evening report", Repeat: repeatDaily, Time: "21:00", Report: true, SessionID: "main",
+		schedule.Task{ID: "legacy-off", Title: "Legacy evening report", Repeat: schedule.RepeatDaily, Time: "21:00", Report: true, SessionID: "main",
 			RunMachineID: "server", RunSessionID: "main", LastRun: now.Add(-5 * time.Minute)},
-		Task{ID: "patrol-off", Title: "Deploy patrol", Repeat: repeatInterval, EveryMinutes: 30, SessionID: "lead",
+		schedule.Task{ID: "patrol-off", Title: "Deploy patrol", Repeat: schedule.RepeatInterval, EveryMinutes: 30, SessionID: "lead",
 			RunMachineID: "server", RunSessionID: "lead", DisabledAt: disabledPatrol},
-		Task{ID: "cron-off", Title: "Quota patrol", Repeat: repeatCron, Cron: "*/30 * * * *", SessionID: "lead", DisabledAt: disabledPatrol},
-		Task{ID: "once-off", Title: "One-off reminder", Repeat: repeatOnce, DisabledAt: disabledReport},
-		Task{ID: "ordinary-daily-off", Title: "Daily reminder", Repeat: repeatDaily, Time: "12:00", DisabledAt: disabledReport},
-		Task{ID: "enabled", Title: "Enabled patrol", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+		schedule.Task{ID: "cron-off", Title: "Quota patrol", Repeat: schedule.RepeatCron, Cron: "*/30 * * * *", SessionID: "lead", DisabledAt: disabledPatrol},
+		schedule.Task{ID: "once-off", Title: "One-off reminder", Repeat: schedule.RepeatOnce, DisabledAt: disabledReport},
+		schedule.Task{ID: "ordinary-daily-off", Title: "Daily reminder", Repeat: schedule.RepeatDaily, Time: "12:00", DisabledAt: disabledReport},
+		schedule.Task{ID: "enabled", Title: "Enabled patrol", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 	got := s.briefDisabledRoutines(ctx, now, i18n.ZhHans, map[string]string{"main": "主对话", "lead": "平台"})
 	if len(got) != 4 {
 		t.Fatalf("disabled routines = %+v", got)
@@ -503,18 +504,18 @@ func TestRoutineDisabledAtTracksTransitionsAndExpiry(t *testing.T) {
 	now := time.Now().UTC()
 	for _, tc := range []struct {
 		name string
-		old  Task
-		next Task
+		old  schedule.Task
+		next schedule.Task
 		want time.Time
 	}{
-		{name: "created disabled", old: Task{}, next: Task{ID: "r"}, want: now},
-		{name: "POST created disabled", old: Task{ID: "r", CreatedAt: now}, next: Task{ID: "r", CreatedAt: now}, want: now},
-		{name: "enabled to disabled", old: Task{ID: "r", Enabled: true}, next: Task{ID: "r"}, want: now},
-		{name: "legacy stays unknown", old: Task{ID: "r", CreatedAt: now.Add(-24 * time.Hour)}, next: Task{ID: "r", CreatedAt: now.Add(-24 * time.Hour)}},
-		{name: "reenable clears", old: Task{ID: "r", DisabledAt: now.Add(-time.Hour)}, next: Task{ID: "r", Enabled: true, DisabledAt: now.Add(-time.Hour)}},
+		{name: "created disabled", old: schedule.Task{}, next: schedule.Task{ID: "r"}, want: now},
+		{name: "POST created disabled", old: schedule.Task{ID: "r", CreatedAt: now}, next: schedule.Task{ID: "r", CreatedAt: now}, want: now},
+		{name: "enabled to disabled", old: schedule.Task{ID: "r", Enabled: true}, next: schedule.Task{ID: "r"}, want: now},
+		{name: "legacy stays unknown", old: schedule.Task{ID: "r", CreatedAt: now.Add(-24 * time.Hour)}, next: schedule.Task{ID: "r", CreatedAt: now.Add(-24 * time.Hour)}},
+		{name: "reenable clears", old: schedule.Task{ID: "r", DisabledAt: now.Add(-time.Hour)}, next: schedule.Task{ID: "r", Enabled: true, DisabledAt: now.Add(-time.Hour)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rearm(tc.old, &tc.next, now)
+			schedule.Rearm(tc.old, &tc.next, now)
 			if !tc.next.DisabledAt.Equal(tc.want) {
 				t.Fatalf("DisabledAt = %s, want %s", tc.next.DisabledAt, tc.want)
 			}
@@ -522,10 +523,10 @@ func TestRoutineDisabledAtTracksTransitionsAndExpiry(t *testing.T) {
 	}
 
 	s := newStorelessService(t, newFakeHub().withMachine())
-	setTasks(s, Task{ID: "expiring", Title: "Temporary patrol", Prompt: "check", Repeat: repeatInterval, EveryMinutes: 30,
+	setTasks(s, schedule.Task{ID: "expiring", Title: "Temporary patrol", Prompt: "check", Repeat: schedule.RepeatInterval, EveryMinutes: 30,
 		Enabled: true, At: now.Add(-time.Hour), Until: now.Add(-time.Minute)})
-	s.runDue(context.Background(), now)
-	s.sched.inflight.Wait()
+	s.schedule().RunDue(context.Background(), now)
+	s.schedule().SchedState().Inflight.Wait()
 	got, ok := taskByID(s, "expiring")
 	if !ok || got.Enabled || !got.DisabledAt.Equal(now) {
 		t.Fatalf("Until expiry did not record its disable time: %+v", got)

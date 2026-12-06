@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -326,23 +327,23 @@ func briefWaitLine(l i18n.Lang, w prompts.BriefWait, now time.Time, loc *time.Lo
 // disabled tasks have no DisabledAt: their line says so, never substituting LastRun. Ordinary one-off follow-ups and
 // unrelated daily reminders stay out.
 func (s *Service) briefDisabledRoutines(ctx context.Context, now time.Time, l i18n.Lang, names map[string]string) []prompts.BriefDisabledRoutine {
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		return nil
 	}
-	defer sc.mu.Unlock()
+	defer sc.Mu.Unlock()
 	cfg := s.settings(ctx)
 	web := s.webBase(ctx)
 	var out []prompts.BriefDisabledRoutine
-	for _, t := range sc.tasks {
-		if t.Enabled || t.Repeat == repeatOnce {
+	for _, t := range sc.Tasks {
+		if t.Enabled || t.Repeat == schedule.RepeatOnce {
 			continue
 		}
 		kind := ""
 		switch {
 		case t.Facts || t.Report:
 			kind = "report"
-		case t.Repeat == repeatInterval || t.Repeat == repeatCron:
+		case t.Repeat == schedule.RepeatInterval || t.Repeat == schedule.RepeatCron:
 			kind = "patrol"
 		default:
 			continue
@@ -355,7 +356,7 @@ func (s *Service) briefDisabledRoutines(ctx context.Context, now time.Time, l i1
 		if name == "" {
 			name = direction
 		}
-		r := prompts.BriefDisabledRoutine{ID: t.ID, Title: t.labelIn(l), Direction: name, Kind: kind,
+		r := prompts.BriefDisabledRoutine{ID: t.ID, Title: t.LabelIn(l), Direction: name, Kind: kind,
 			Link: sessionLink(web, t.RunMachineID, t.RunSessionID, true)}
 		if !t.DisabledAt.IsZero() {
 			at := t.DisabledAt

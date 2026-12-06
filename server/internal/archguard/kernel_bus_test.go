@@ -129,7 +129,7 @@ func TestModuleBusEventsGuardFindsPlantedCases(t *testing.T) {
 
 // The knowledge base's bus calls, events, loops and hello and stop hooks come through its kernel module (#22702,
 // internal/assistant/knowledge/module.go), so the central lines that wired them name it no more: bus.go (BusHub.request,
-// event, onHello and Serve) and Service.Run (schedule.go) use no identifier with "knowledge" in it, in any case.
+// event, onHello and Serve) and Service.Run (service_run.go) use no identifier with "knowledge" in it, in any case.
 // Comments do not count. The rest of the root may still call the component as the port it is (s.knowledge.Get, Dir).
 const knowledgeCentralHint = "register the knowledge base's entry through its module instead " +
 	"(internal/assistant/knowledge/module.go: Kernel.Bus, Event, Loop, Helloed, Stopped; " +
@@ -139,19 +139,19 @@ const knowledgeCentralHint = "register the knowledge base's entry through its mo
 func TestCentralLinesNameNoKnowledgeCode(t *testing.T) {
 	fset := token.NewFileSet()
 	files := assistantFiles(t, fset)
-	bus, schedule := files["bus.go"], files["schedule.go"]
-	if bus == nil || schedule == nil {
-		t.Fatalf("%s/bus.go or schedule.go is gone: move this guard with its lines", assistantDir)
+	bus, service := files["bus.go"], files["service_run.go"]
+	if bus == nil || service == nil {
+		t.Fatalf("%s/bus.go or service_run.go is gone: move this guard with its lines", assistantDir)
 	}
 	var run *ast.FuncDecl
-	for _, d := range schedule.Decls {
+	for _, d := range service.Decls {
 		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "Run" && fn.Recv != nil && len(fn.Recv.List) == 1 &&
 			receiverType(fn.Recv.List[0].Type) == "Service" {
 			run = fn
 		}
 	}
 	if run == nil {
-		t.Fatalf("%s/schedule.go has no Service.Run: move this guard with its loops", assistantDir)
+		t.Fatalf("%s/service_run.go has no Service.Run: move this guard with its loops", assistantDir)
 	}
 	for _, c := range []struct {
 		where string

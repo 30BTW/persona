@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -423,7 +424,7 @@ func TestReportedNextStepBelongsToLatestAnswer(t *testing.T) {
 		items []proto.Item
 		want  string
 	}{
-		{"terminal report", []proto.Item{owner, reply, {Kind: turnDurationKind}}, step},
+		{"terminal report", []proto.Item{owner, reply, {Kind: schedule.TurnDurationKind}}, step},
 		{"plain question", []proto.Item{owner, assistantText("Shall I draft a summary?")}, ""},
 		{"later answer", []proto.Item{reply, assistantText("That suggestion is withdrawn.")}, ""},
 		{"later user", []proto.Item{reply, owner}, ""},

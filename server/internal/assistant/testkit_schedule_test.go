@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -113,7 +114,7 @@ func briefRunEnvWith(t *testing.T, facts bool, more func(e *briefRunEnv)) *brief
 	e.s.fleet.interactions = map[string]*pending{}
 	e.s.todos.loaded, e.s.todos.todos, e.s.todos.activeBySession = true, map[string]*Todo{}, map[[2]string]string{}
 	e.s.accept.loaded, e.s.accept.asks = true, map[string]*acceptAsk{}
-	setTasks(e.s, Task{ID: "morning", Title: "早报", Prompt: "给我今天的早报", Repeat: repeatDaily, Time: "09:00", Enabled: true, Facts: facts})
+	setTasks(e.s, schedule.Task{ID: "morning", Title: "早报", Prompt: "给我今天的早报", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true, Facts: facts})
 
 	e.waiting("ix_old", "旧的问题", 90*time.Minute)
 	e.waiting("ix_new", "新的问题", 5*time.Minute)
@@ -884,7 +885,7 @@ type grantFixture struct {
 	plans int // task_plan calls so far: each after the first is a task of its own (see plan)
 }
 
-func newGrantFixture(t *testing.T, tasks ...Task) *grantFixture {
+func newGrantFixture(t *testing.T, tasks ...schedule.Task) *grantFixture {
 	t.Helper()
 	st := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
 	f := newFakeHub().withMachine() // the assistant's own machine, where a round's conversation starts
@@ -893,7 +894,7 @@ func newGrantFixture(t *testing.T, tasks ...Task) *grantFixture {
 	s := newServiceOn(t, f, st)
 	repoMachine(f, nil)
 	if len(tasks) == 0 {
-		tasks = []Task{depsTask()}
+		tasks = []schedule.Task{depsTask()}
 	}
 	setTasks(s, tasks...)
 	g := &grantFixture{t: t, s: s, f: f}
@@ -912,8 +913,8 @@ func (g *grantFixture) setItems(items []proto.Item) {
 	g.mu.Unlock()
 }
 
-func depsTask() Task {
-	return Task{ID: "deps", Title: "Dependency update", Prompt: "Update the app's dependencies and open a PR", Repeat: repeatDaily,
+func depsTask() schedule.Task {
+	return schedule.Task{ID: "deps", Title: "Dependency update", Prompt: "Update the app's dependencies and open a PR", Repeat: schedule.RepeatDaily,
 		Time: "09:00", Enabled: true, CreatedBy: "assistant"}
 }
 
@@ -933,13 +934,13 @@ func (g *grantFixture) roundAs(id string, retried bool, earlier []proto.Item, ex
 		g.t.Fatalf("no task %s", id)
 	}
 	now := time.Now()
-	sess, err := g.s.runTask(task, now, now, true, retried) // Run now: a round the hub starts too
+	sess, err := g.s.schedule().RunTask(task, now, now, true, retried) // Run now: a round the hub starts too
 	if err != nil {
 		g.t.Fatal(err)
 	}
 	text, _ := g.f.lastSend(g.t)["text"].(string)
 	if !strings.Contains(text, "message-source") {
-		text = prompts.MessageSourceText(text, taskMessageSource(task))
+		text = prompts.MessageSourceText(text, schedule.TaskMessageSource(task))
 	}
 	items := slices.Clone(earlier)
 	items = append(items, proto.Item{Role: "user", Kind: proto.KindText, Text: text, TS: time.Now()})
@@ -997,20 +998,20 @@ func roundTaskPlan(g *grantFixture, machine, session, cwd string) (string, error
 }
 
 // newestRun is the newest run of task id in session.
-func newestRun(t *testing.T, s *Service, id, session string) ScheduleRun {
+func newestRun(t *testing.T, s *Service, id, session string) schedule.ScheduleRun {
 	t.Helper()
-	sc, err := s.lockedSchedule(context.Background())
+	sc, err := s.schedule().LockedSchedule(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sc.mu.Unlock()
-	for i := len(sc.runs) - 1; i >= 0; i-- {
-		if sc.runs[i].RefID == id && sc.runs[i].SessionID == session {
-			return sc.runs[i]
+	defer sc.Mu.Unlock()
+	for i := len(sc.Runs) - 1; i >= 0; i-- {
+		if sc.Runs[i].RefID == id && sc.Runs[i].SessionID == session {
+			return sc.Runs[i]
 		}
 	}
 	t.Fatalf("no run of %s in %s", id, session)
-	return ScheduleRun{}
+	return schedule.ScheduleRun{}
 }
 
 // run is what runDue does for one due task: read it as it is now, then run it.
@@ -1021,7 +1022,7 @@ func runNow(t *testing.T, h *Service, id string) (proto.Session, error) {
 		t.Fatalf("no task %s", id)
 	}
 	now := time.Date(2026, 11, 2, 1, 0, 0, 0, time.UTC)
-	return h.runTask(task, now, now, false, false)
+	return h.schedule().RunTask(task, now, now, false, false)
 }
 
 // transcriptChat is a conversation's transcript file in one of the two formats the nodes read, paged by the real
@@ -1121,11 +1122,11 @@ func (c *transcriptChat) page(turns int) []proto.Item {
 	return items
 }
 
-func scheduleState(s *Service) ([]Task, []ScheduleRun) {
-	sc := s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	return append([]Task{}, sc.tasks...), append([]ScheduleRun{}, sc.runs...)
+func scheduleState(s *Service) ([]schedule.Task, []schedule.ScheduleRun) {
+	sc := s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	defer sc.Mu.Unlock()
+	return append([]schedule.Task{}, sc.Tasks...), append([]schedule.ScheduleRun{}, sc.Runs...)
 }
 
 func scheduleRequest(s *Service, method, path, body string) *httptest.ResponseRecorder {
@@ -1142,22 +1143,22 @@ func readyHub() *fakeHub {
 	return f
 }
 
-func setTasks(s *Service, tasks ...Task) *schedule {
-	sc := s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	sc.tasks = tasks
-	sc.mu.Unlock()
+func setTasks(s *Service, tasks ...schedule.Task) *schedule.Schedule {
+	sc := s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	sc.Tasks = tasks
+	sc.Mu.Unlock()
 	return sc
 }
 
-func taskByID(s *Service, id string) (Task, bool) {
-	sc := s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	if i := sc.indexLocked(id); i >= 0 {
-		return sc.tasks[i], true
+func taskByID(s *Service, id string) (schedule.Task, bool) {
+	sc := s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	defer sc.Mu.Unlock()
+	if i := sc.IndexLocked(id); i >= 0 {
+		return sc.Tasks[i], true
 	}
-	return Task{}, false
+	return schedule.Task{}, false
 }
 
 func scheduleStore(t *testing.T) *db.DB {
@@ -1174,7 +1175,7 @@ func scheduleStore(t *testing.T) *db.DB {
 	database.UseTodoState(statestore.Machine{}) // tests write to-dos and ledgers through it directly
 	// The process shares one database (dbtest.Main), so also forget the settings an earlier test saved: a main
 	// conversation left there reroutes this test's schedule notices (scheduleFailureTarget) away from the owner push.
-	for _, k := range []string{tasksKey, routinesKey, followupsKey, runsKey, settingsKey} {
+	for _, k := range []string{schedule.TasksKey, schedule.RoutinesKey, schedule.FollowupsKey, schedule.RunsKey, settingsKey} {
 		if err := database.PutSetting(context.Background(), k, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -1182,14 +1183,14 @@ func scheduleStore(t *testing.T) *db.DB {
 	return database
 }
 
-func waitRuns(t *testing.T, s *Service, n int) []ScheduleRun {
+func waitRuns(t *testing.T, s *Service, n int) []schedule.ScheduleRun {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		sc := s.loadSchedule(context.Background())
-		sc.mu.Lock()
-		runs := append([]ScheduleRun(nil), sc.runs...)
-		sc.mu.Unlock()
+		sc := s.schedule().LoadSchedule(context.Background())
+		sc.Mu.Lock()
+		runs := append([]schedule.ScheduleRun(nil), sc.Runs...)
+		sc.Mu.Unlock()
 		if len(runs) >= n {
 			return runs
 		}
@@ -1244,23 +1245,23 @@ func agentAtWork(f *fakeHub, todo Todo) {
 	f.setSessions(c.MachineID, c)
 }
 
-func todoProgressTask(todoID string) Task {
-	return Task{ID: "progress-check", Title: "Backfill check", Prompt: "Advance the backfill",
-		TodoID: todoID, Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, Push: pushAsked}
+func todoProgressTask(todoID string) schedule.Task {
+	return schedule.Task{ID: "progress-check", Title: "Backfill check", Prompt: "Advance the backfill",
+		TodoID: todoID, Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, Push: schedule.PushAsked}
 }
 
-func assessTodoRun(t *testing.T, s *Service, id string, change func()) (ScheduleRun, ScheduleTodoAssessment) {
+func assessTodoRun(t *testing.T, s *Service, id string, change func()) (schedule.ScheduleRun, schedule.ScheduleTodoAssessment) {
 	t.Helper()
 	task, _ := taskByID(s, id)
-	before, _ := s.scheduledTodoSnapshot(t.Context(), task, ScheduleRun{})
-	task.todoBefore = &before
-	run := ScheduleRun{RefID: task.ID, At: time.Now().UTC(), Status: runOK, MachineID: "server", SessionID: "check",
-		TodoProgress: &ScheduleTodoAssessment{TodoID: task.TodoID, State: "pending"}}
-	run.ID = s.recordRun(run)
+	before, _ := s.scheduledTodoSnapshot(t.Context(), task, schedule.ScheduleRun{})
+	task.TodoBefore = &before
+	run := schedule.ScheduleRun{RefID: task.ID, At: time.Now().UTC(), Status: schedule.RunOK, MachineID: "server", SessionID: "check",
+		TodoProgress: &schedule.ScheduleTodoAssessment{TodoID: task.TodoID, State: "pending"}}
+	run.ID = s.schedule().RecordRun(run)
 	if change != nil {
 		change()
 	}
-	s.finishScheduledTodo(t.Context(), task, run)
+	s.schedule().FinishScheduledTodo(t.Context(), task, run)
 	_, runs := scheduleState(s)
 	for _, r := range runs {
 		if r.ID == run.ID && r.TodoProgress != nil {
@@ -1268,7 +1269,7 @@ func assessTodoRun(t *testing.T, s *Service, id string, change func()) (Schedule
 		}
 	}
 	t.Fatal("missing assessment")
-	return run, ScheduleTodoAssessment{}
+	return run, schedule.ScheduleTodoAssessment{}
 }
 
 // assessTodoBaseline runs task id's first linked check, which only sets the baseline the next one compares with.
@@ -1283,9 +1284,9 @@ func assessTodoBaseline(t *testing.T, s *Service, id string) {
 // then as end makes it. It returns once the run is recorded failed.
 func limitRun(t *testing.T, n *fakeHub, h *Service, end func(*proto.Session)) {
 	t.Helper()
-	h.turnPoll = 200 * time.Millisecond
+	h.schedule().SetTurnPoll(200 * time.Millisecond)
 	n.items = []proto.Item{{Role: "assistant", Kind: "text", Text: limitText}}
-	setTasks(h, Task{ID: "p", Title: "值守", Prompt: "go", Repeat: repeatInterval, EveryMinutes: 30, At: time.Now().Add(-time.Minute), Enabled: true,
+	setTasks(h, schedule.Task{ID: "p", Title: "值守", Prompt: "go", Repeat: schedule.RepeatInterval, EveryMinutes: 30, At: time.Now().Add(-time.Minute), Enabled: true,
 		MachineID: "server", CreatedBy: "assistant"})
 	n.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true,
 		Cwd: "/home/me/.persona/assistant"})
@@ -1293,7 +1294,7 @@ func limitRun(t *testing.T, n *fakeHub, h *Service, end func(*proto.Session)) {
 		t.Fatal(err)
 	}
 	go func() {
-		time.Sleep(3 * h.turnPoll / 2) // sleep-ok: ends the session after one and a half turn polls; moved unchanged from schedule_usage_limit_test.go (#22704)
+		time.Sleep(3 * h.schedule().TurnPoll() / 2) // sleep-ok: ends the session after one and a half turn polls; moved unchanged from schedule_usage_limit_test.go (#22704)
 		n.mu.Lock()
 		for i := range n.sessions["server"] {
 			c := &n.sessions["server"][i]
@@ -1305,11 +1306,11 @@ func limitRun(t *testing.T, n *fakeHub, h *Service, end func(*proto.Session)) {
 		n.mu.Unlock()
 	}()
 	waitFor(t, "the failed run", func() bool {
-		sc := h.loadSchedule(context.Background())
-		sc.mu.Lock()
-		defer sc.mu.Unlock()
-		return slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool {
-			return r.RefID == "p" && r.Status == runFailed && strings.Contains(r.Error, "You've hit your")
+		sc := h.schedule().LoadSchedule(context.Background())
+		sc.Mu.Lock()
+		defer sc.Mu.Unlock()
+		return slices.ContainsFunc(sc.Runs, func(r schedule.ScheduleRun) bool {
+			return r.RefID == "p" && r.Status == schedule.RunFailed && strings.Contains(r.Error, "You've hit your")
 		})
 	})
 	if p := n.pushedBy(time.Now().Add(2 * time.Second)); len(p) == 0 || p[0].Title != "定时任务失败：值守" {
@@ -1318,8 +1319,8 @@ func limitRun(t *testing.T, n *fakeHub, h *Service, end func(*proto.Session)) {
 }
 
 func retried(h *Service) bool {
-	sc := h.loadSchedule(context.Background())
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	return slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool { return r.RefID == "p" && r.Retried })
+	sc := h.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	defer sc.Mu.Unlock()
+	return slices.ContainsFunc(sc.Runs, func(r schedule.ScheduleRun) bool { return r.RefID == "p" && r.Retried })
 }

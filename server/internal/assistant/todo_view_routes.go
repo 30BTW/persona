@@ -536,7 +536,7 @@ func (s *Service) OverviewDigestInput(ctx context.Context) (assistantwire.Overvi
 		}
 		in.Items = append(in.Items, item)
 	}
-	for _, task := range s.tasksView(ctx, nil) {
+	for _, task := range s.schedule().TasksView(ctx, nil) {
 		in.Tasks = append(in.Tasks, assistantwire.OverviewDigestTask{
 			ID:                  assistantwire.OverviewDigestID(task.ID),
 			Title:               task.Title,

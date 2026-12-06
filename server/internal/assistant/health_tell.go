@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -104,7 +105,7 @@ func (s *Service) trainingChat(ctx context.Context, day string) (SessionRef, boo
 	if err := s.conversationAvailable(ctx, v.MachineID, v.SessionID); err != nil {
 		return SessionRef{}, false
 	}
-	_, ok = s.taskSourceCwd(ctx, Task{Space: SpaceHealth, MachineID: v.MachineID, SessionID: v.SessionID})
+	_, ok = s.schedule().TaskSourceCwd(ctx, schedule.Task{Space: SpaceHealth, MachineID: v.MachineID, SessionID: v.SessionID})
 	return SessionRef{MachineID: v.MachineID, SessionID: v.SessionID}, ok
 }
 
@@ -239,7 +240,7 @@ func (s *Service) deliverHealthTell(ctx context.Context, st healthTellStore, r d
 			}
 			var refusal *rpc.Error
 			deleted := errors.As(err, &refusal) && refusal.Code == "conversation_deleted"
-			if !taskSourceDefinitelyUnsent(err, ref.SessionID) && !deleted {
+			if !schedule.TaskSourceDefinitelyUnsent(err, ref.SessionID) && !deleted {
 				return s.healthTellAttempt(ctx, st, r, err, false)
 			}
 		}

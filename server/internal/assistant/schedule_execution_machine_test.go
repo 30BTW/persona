@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -17,7 +18,7 @@ import (
 func TestRecurringTaskKeepsItsConversationDuringLauncherDiscoveryFailure(t *testing.T) {
 	f := readyHub()
 	s := newTestService(t, f)
-	setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, At: time.Now().UTC(), Enabled: true})
+	setTasks(s, schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, At: time.Now().UTC(), Enabled: true})
 	setModel(t, s, "task.job", ModelBinding{Provider: "launcher.codex", Model: "task-model"})
 
 	catalog := func(baseURL string) {
@@ -26,18 +27,18 @@ func TestRecurringTaskKeepsItsConversationDuringLauncherDiscoveryFailure(t *test
 			return map[string]any{"launchers": []proto.Launcher{{Name: "codex", Agent: "codex", Source: "zshrc", BaseURL: baseURL}}}, nil
 		})
 	}
-	run := func(number int) ScheduleRun {
+	run := func(number int) schedule.ScheduleRun {
 		t.Helper()
 		task, _ := taskByID(s, "job")
-		s.runDue(t.Context(), task.At)
-		s.sched.inflight.Wait()
+		s.schedule().RunDue(t.Context(), task.At)
+		s.schedule().SchedState().Inflight.Wait()
 		got := waitRuns(t, s, number)[number-1]
-		if got.Manual || got.Status != runOK || got.Execution == nil || got.SessionID == "" {
+		if got.Manual || got.Status != schedule.RunOK || got.Execution == nil || got.SessionID == "" {
 			t.Fatalf("scheduled run %d did not dispatch: %+v", number, got)
 		}
 		return got
 	}
-	assertResumed := func(got, first ScheduleRun) {
+	assertResumed := func(got, first schedule.ScheduleRun) {
 		t.Helper()
 		send := f.lastSend(t)
 		if got.SessionID != first.SessionID || got.Conversation != "resumed" || got.ConversationReason != "" ||
@@ -47,7 +48,7 @@ func TestRecurringTaskKeepsItsConversationDuringLauncherDiscoveryFailure(t *test
 				first.SessionID, got, got.Execution.Fingerprint, send)
 		}
 	}
-	assertReplaced := func(got, previous ScheduleRun) {
+	assertReplaced := func(got, previous schedule.ScheduleRun) {
 		t.Helper()
 		if got.SessionID == previous.SessionID || got.Conversation != "new" || got.ConversationReason != "execution_changed" {
 			t.Fatalf("changed execution reused %s: %+v", previous.SessionID, got)
@@ -128,7 +129,7 @@ func TestTaskExecutionInheritsOnItsComputer(t *testing.T) {
 			}
 			s := newTestService(t, f)
 			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.shared", Model: "main-only", Effort: "high"})
-			setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, ExecutionMachineID: "remote"})
+			setTasks(s, schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, ExecutionMachineID: "remote"})
 			b, err := s.models().ResolveModel(context.Background(), "task.job")
 			if err != nil || b.Provider != models.LauncherProvider(name) || b.Model != "" || b.Effort != "" {
 				t.Fatalf("wrong computer's inheritance: %+v %v", b, err)
@@ -171,7 +172,7 @@ func TestTaskExecutionRuntimeReusesScheduledAndManualRuns(t *testing.T) {
 	f.launcherList = []proto.Launcher{{Name: "dsh", Agent: "dsh", Source: "dsh", Assistant: true}}
 	s := newTestService(t, f)
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.dsh"})
-	setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+	setTasks(s, schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 	starts, sends := 0, 0
 	unknown := false
 	f.answerNode(DeviceAssistantSend, func(_ string, raw json.RawMessage) (any, error) {
@@ -217,7 +218,7 @@ func TestTaskExecutionMovingComputersKeepsInheritanceSparse(t *testing.T) {
 	}
 	s := newTestService(t, f)
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.main-agent", Model: "main-only"})
-	setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+	setTasks(s, schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 	for _, machine := range []string{"first", "second"} {
 		r := request(s, "PUT", "/api/v1/assistant/tasks/job", `{"title":"Check","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,"execution_machine_id":"`+machine+`"}`)
 		if r.Code != 200 {

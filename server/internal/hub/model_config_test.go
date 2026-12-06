@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -71,7 +71,7 @@ func modelRequest(mux http.Handler, method, id, body string) *httptest.ResponseR
 func TestTaskModelConfigurationSurvivesOrdinaryTaskSave(t *testing.T) {
 	h, mux := modelTestHub(t)
 	setManagerJSON(t, h, "assistant.launcher", "claude")
-	seedTasks(t, h, assistant.Task{ID: "one", Title: "任务", Prompt: "x", Repeat: "interval", EveryMinutes: 30, Enabled: true})
+	seedTasks(t, h, schedule.Task{ID: "one", Title: "任务", Prompt: "x", Repeat: "interval", EveryMinutes: 30, Enabled: true})
 	connectAssistant(t, h)
 	r := modelRequest(mux, "PATCH", "assistant", `{"revision":0,"provider":"launcher.claude","model":"exact","effort":"high"}`)
 	if r.Code != 200 {

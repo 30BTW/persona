@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -109,19 +110,19 @@ func TestWorkoutReceiptSurvivesRestartAndDeletion(t *testing.T) {
 	if err := s.acceptWorkout(ctx, v); err != nil {
 		t.Fatal(err)
 	}
-	tasks := s.tasksView(ctx, nil)
-	if len(tasks) != 1 || tasks[0].Space != SpaceHealth || tasks[0].Repeat != repeatOnce {
+	tasks := s.schedule().TasksView(ctx, nil)
+	if len(tasks) != 1 || tasks[0].Space != SpaceHealth || tasks[0].Repeat != schedule.RepeatOnce {
 		t.Fatalf("tasks: %+v", tasks)
 	}
 	s = boot()
-	if _, err := s.deleteTask(ctx, tasks[0].ID); err != nil {
+	if _, err := s.schedule().DeleteTask(ctx, tasks[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	s = boot()
 	if err := s.acceptWorkout(ctx, v); err != nil {
 		t.Fatal(err)
 	}
-	if tasks := s.tasksView(ctx, nil); len(tasks) != 0 {
+	if tasks := s.schedule().TasksView(ctx, nil); len(tasks) != 0 {
 		t.Fatal("retry recreated deleted report")
 	}
 }

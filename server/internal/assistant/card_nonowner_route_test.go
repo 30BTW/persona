@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -679,18 +680,18 @@ func TestScheduleFailedGoesToSupervisorOrMainAndBriefFallbackStillPushes(t *test
 	ctx := context.Background()
 
 	// Unowned one-off follow-up fails -> main conversation (conv1), no owner push.
-	s.oneOffFailed(ctx,
-		Task{ID: "fu_main", Title: "Check batch", Repeat: repeatOnce},
-		ScheduleRun{ID: "run_1", Error: "machine offline"},
+	s.schedule().OneOffFailed(ctx,
+		schedule.Task{ID: "fu_main", Title: "Check batch", Repeat: schedule.RepeatOnce},
+		schedule.ScheduleRun{ID: "run_1", Error: "machine offline"},
 	)
 	if !hasRelayFrom(s, "conv1", cardScheduleFailed, "fu_main") {
 		t.Fatalf("unowned schedule_failed did not go to main conv1: %+v", laterFor(s, "conv1"))
 	}
 
 	// Leader-owned one-off follow-up fails -> leader (lead1), no owner push.
-	s.oneOffFailed(ctx,
-		Task{ID: "fu_lead", Title: "Leader patrol", Repeat: repeatOnce, SessionID: "lead1"},
-		ScheduleRun{ID: "run_2", Error: "upstream 503"},
+	s.schedule().OneOffFailed(ctx,
+		schedule.Task{ID: "fu_lead", Title: "Leader patrol", Repeat: schedule.RepeatOnce, SessionID: "lead1"},
+		schedule.ScheduleRun{ID: "run_2", Error: "upstream 503"},
 	)
 	if !hasRelayFrom(s, "lead1", cardScheduleFailed, "fu_lead") {
 		t.Fatalf("leader schedule_failed did not go to lead1: %+v", laterFor(s, "lead1"))
@@ -705,11 +706,11 @@ func TestScheduleFailedGoesToSupervisorOrMainAndBriefFallbackStillPushes(t *test
 	}
 
 	// Six-class briefing fallback (owner-subscribed briefing failed to start) still pushes.
-	briefTask := Task{ID: "brief_1", Title: "Morning briefing", Repeat: repeatDaily, Facts: true}
+	briefTask := schedule.Task{ID: "brief_1", Title: "Morning briefing", Repeat: schedule.RepeatDaily, Facts: true}
 	now := time.Now()
 	s.briefReportStart(ctx, briefTask, now)
 	s.briefNotStarted(ctx, briefTask,
-		ScheduleRun{ID: "run_3", RefID: briefTask.ID, Due: now, Error: "machine offline"},
+		schedule.ScheduleRun{ID: "run_3", RefID: briefTask.ID, Due: now, Error: "machine offline"},
 		false,
 	)
 	if !s.modules.Loaded("briefing") {

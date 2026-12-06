@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -35,14 +36,14 @@ func trackSettingsService(t *testing.T) (*Service, *fakeHub) {
 }
 
 // scheduledTasks are the assistant's scheduled tasks as it keeps them.
-func scheduledTasks(t *testing.T, s *Service) []Task {
+func scheduledTasks(t *testing.T, s *Service) []schedule.Task {
 	t.Helper()
-	sc, err := s.lockedSchedule(context.Background())
+	sc, err := s.schedule().LockedSchedule(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sc.mu.Unlock()
-	return slices.Clone(sc.tasks)
+	defer sc.Mu.Unlock()
+	return slices.Clone(sc.Tasks)
 }
 
 // A kind made of config alone takes effect (#13472, acceptance item 23): a new track of it gets its rhythm as a
@@ -54,13 +55,13 @@ func TestTrackKindSettingsTakeEffect(t *testing.T) {
 	s, f := trackSettingsService(t)
 
 	// The rhythm: one cron task in the track, a new conversation each run, on.
-	var made []Task
+	var made []schedule.Task
 	for _, task := range scheduledTasks(t, s) {
 		if task.Space == "qa-k" {
 			made = append(made, task)
 		}
 	}
-	if len(made) != 1 || made[0].Repeat != repeatCron || made[0].Cron != "0 21 * * *" || !made[0].Enabled || !made[0].FreshEachRun ||
+	if len(made) != 1 || made[0].Repeat != schedule.RepeatCron || made[0].Cron != "0 21 * * *" || !made[0].Enabled || !made[0].FreshEachRun ||
 		made[0].Title != "Daily check-in" || made[0].Prompt != "Ask how the day went" || made[0].CreatedBy != trackRhythmCreatedBy {
 		t.Fatalf("the rhythm's tasks: %+v", made)
 	}

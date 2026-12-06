@@ -1368,7 +1368,7 @@ func (s *Service) taskTurnEndedAfter(ctx context.Context, machine, sid string, a
 	persisted := false
 	if w.Receipt.TodoID != "" && s.store() != nil {
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		selected, arm, err := s.persistReceiptRecheck(pctx, w)
+		selected, arm, err := s.schedule().PersistReceiptRecheck(pctx, w)
 		cancel()
 		if err != nil {
 			s.logf("persist receipt recheck %s/%s: %v", machine, sid, err)

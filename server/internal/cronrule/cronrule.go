@@ -1,5 +1,5 @@
 // Package cronrule parses and matches the standard 5-field cron rule shared by the owner's Scheduled tasks
-// (server/internal/assistant/schedule_cron.go) and the extension jobs the extension host runs
+// (server/internal/assistant/schedule/schedule_cron.go) and the extension jobs the extension host runs
 // (server/internal/extension and server/internal/extmgr). Both must apply exactly the same rule, and neither side
 // imports the other. This is a pure library: it owns no store, route, process or model call.
 //

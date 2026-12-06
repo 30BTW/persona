@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -775,12 +776,12 @@ func TestPageToolCallers(t *testing.T) {
 	}
 	s.guests.m["guest-1"] = &guestConv{MachineID: "server", Tools: []string{"lark_agent_reply"}, At: time.Now()}
 	s.guests.mu.Unlock()
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sc.tasks = append(sc.tasks, Task{ID: "digest", RunMachineID: "server", RunSessionID: "routine-1"})
-	sc.mu.Unlock()
+	sc.Tasks = append(sc.Tasks, schedule.Task{ID: "digest", RunMachineID: "server", RunSessionID: "routine-1"})
+	sc.Mu.Unlock()
 
 	for _, writer := range []struct{ machine, session string }{
 		{"server", "main-1"},

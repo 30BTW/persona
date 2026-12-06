@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -155,12 +156,12 @@ func TestSnapshotNewConversationHasNoTasks(t *testing.T) {
 func TestSnapshotScopeKeepsTheWholeListForTheMainConversationsStandIns(t *testing.T) {
 	s, _ := scopeFixture(t)
 	ctx := context.Background()
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sc.tasks = append(sc.tasks, Task{ID: "digest", RunSessionID: "routine"})
-	sc.mu.Unlock()
+	sc.Tasks = append(sc.Tasks, schedule.Task{ID: "digest", RunSessionID: "routine"})
+	sc.Mu.Unlock()
 	for id, want := range map[string]string{"main": "", "bg": "", "routine": "", "": "", "side": "side", "lead": "lead"} {
 		if got := s.snapshotScope(ctx, id); got != want {
 			t.Errorf("scope of %q = %q, want %q", id, got, want)

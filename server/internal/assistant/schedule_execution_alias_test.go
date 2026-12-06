@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -41,7 +42,7 @@ func TestTaskExecutionFoldedAliasKeepsModelEffortChecks(t *testing.T) {
 
 	t.Run("stored run", func(t *testing.T) {
 		s, f := setup(t)
-		setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+		setTasks(s, schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 		setModel(t, s, "task.job", ModelBinding{Provider: "launcher.claude", Model: "test-alias", Effort: "high"})
 		before := f.sent()
 		if _, err := runNow(t, s, "job"); err == nil {
@@ -56,7 +57,7 @@ func TestTaskExecutionFoldedAliasKeepsModelEffortChecks(t *testing.T) {
 		s, f := setup(t)
 		body := `{"title":"Check","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,"model":"test-alias","effort":"low"}`
 		r := request(s, "POST", "/api/v1/assistant/tasks", body)
-		var saved struct{ Task Task }
+		var saved struct{ Task schedule.Task }
 		if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &saved) != nil {
 			t.Fatalf("supported alias save: %d %s", r.Code, r.Body.String())
 		}

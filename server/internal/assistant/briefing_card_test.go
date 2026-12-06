@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -260,15 +261,15 @@ func TestBriefCardIsForTheRunsOwnTurnOnly(t *testing.T) {
 // day the routine does not run, and never past midnight.
 func TestBriefReminderGraceOnlyWhenTheCardCanGoOut(t *testing.T) {
 	needsLarkLayer(t)
-	setMorning := func(e *briefRunEnv, change func(t *Task)) {
-		sc := e.s.loadSchedule(context.Background())
-		sc.mu.Lock()
-		for i := range sc.tasks {
-			if sc.tasks[i].ID == "morning" {
-				change(&sc.tasks[i])
+	setMorning := func(e *briefRunEnv, change func(t *schedule.Task)) {
+		sc := e.s.schedule().LoadSchedule(context.Background())
+		sc.Mu.Lock()
+		for i := range sc.Tasks {
+			if sc.Tasks[i].ID == "morning" {
+				change(&sc.Tasks[i])
 			}
 		}
-		sc.mu.Unlock()
+		sc.Mu.Unlock()
 	}
 
 	t.Run("a day it does not run", func(t *testing.T) {
@@ -277,7 +278,7 @@ func TestBriefReminderGraceOnlyWhenTheCardCanGoOut(t *testing.T) {
 		if today == 0 {
 			today = 7
 		}
-		setMorning(e, func(t *Task) {
+		setMorning(e, func(t *schedule.Task) {
 			for d := 1; d <= 7; d++ {
 				if d != today {
 					t.Weekdays = append(t.Weekdays, d)
@@ -291,7 +292,7 @@ func TestBriefReminderGraceOnlyWhenTheCardCanGoOut(t *testing.T) {
 	})
 	t.Run("a late briefing", func(t *testing.T) {
 		e := newBriefRunEnv(t, true)
-		setMorning(e, func(t *Task) { t.Time = "23:30" })
+		setMorning(e, func(t *schedule.Task) { t.Time = "23:30" })
 		e.s.remindAcceptance(e.at(23, 59))
 		if e.reminded() != 1 {
 			t.Fatalf("%d reminders at 23:59 for a briefing at 23:30, want 1", e.reminded())

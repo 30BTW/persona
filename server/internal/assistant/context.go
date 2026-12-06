@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -42,7 +43,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	background := s.isBackgroundSession(ctx, p.SessionID)
 	snapshot := ""
 	var revision int64
-	cleanRound := s.cleanRoundSession(p.SessionID)
+	cleanRound := s.schedule().CleanRoundSession(p.SessionID)
 	dedup := memrecall.NewTurnDedup()
 	if firstAfterClear {
 		snapshot = s.directionClearSnapshotWith(ctx, p.MachineID, p.SessionID, dedup)
@@ -327,12 +328,12 @@ func (s *Service) snapshotScope(ctx context.Context, id string) string {
 
 // runsScheduledTask: session is a scheduled task's own conversation (Task.RunSessionID).
 func (s *Service) runsScheduledTask(ctx context.Context, session string) bool {
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		return false
 	}
-	defer sc.mu.Unlock()
-	for _, t := range sc.tasks {
+	defer sc.Mu.Unlock()
+	for _, t := range sc.Tasks {
 		if t.RunSessionID == session {
 			return true
 		}
@@ -654,7 +655,7 @@ func runningWorkflows(c proto.Session, now time.Time) []prompts.SnapshotWorkflow
 		sw := prompts.SnapshotWorkflow{Name: cmp.Or(w.Name, w.Summary, w.TaskID.String()), Phase: w.Phase.String(), PhaseIndex: w.PhaseIndex,
 			Phases: len(w.Phases), Done: w.AgentsDone, Started: w.AgentsStarted}
 		if d := now.Sub(w.StartedAt); !w.StartedAt.IsZero() && d >= time.Minute {
-			sw.For = humanDuration(d)
+			sw.For = schedule.HumanDuration(d)
 		}
 		out = append(out, sw)
 	}
@@ -794,22 +795,22 @@ func (s *Service) snapshotFollowing(ctx context.Context, loc *time.Location) ([]
 // for a status are the template's (prompts/assistant/snapshot.md).
 func (s *Service) snapshotSchedule(ctx context.Context, loc *time.Location, now time.Time) (follow []prompts.SnapshotFollowup,
 	followTotal int, routines []prompts.SnapshotRoutine, routinesTotal int, misses []prompts.SnapshotMiss, missed int) {
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		return nil, 0, nil, 0, nil, 0
 	}
-	defer sc.mu.Unlock()
-	for _, t := range sc.tasks {
+	defer sc.Mu.Unlock()
+	for _, t := range sc.Tasks {
 		if !t.Enabled {
 			continue
 		}
-		if t.calendar() {
+		if t.Calendar() {
 			routinesTotal++
 			if len(routines) < 8 {
-				r := prompts.SnapshotRoutine{Label: clip(t.label(), 30), Rule: ruleText(t, loc)}
-				if at := t.lastShown(); !at.IsZero() { // the outcome's own run, not one still starting (#10182)
+				r := prompts.SnapshotRoutine{Label: clip(t.Label(), 30), Rule: schedule.RuleText(t, loc)}
+				if at := t.LastShown(); !at.IsZero() { // the outcome's own run, not one still starting (#10182)
 					r.LastAt, r.LastStatus = at.In(loc), t.LastStatus
-					if t.LastStatus == runFailed || t.LastStatus == runSkipped {
+					if t.LastStatus == schedule.RunFailed || t.LastStatus == schedule.RunSkipped {
 						r.LastWhy = clip(oneLine(t.LastError), 60)
 					}
 				}
@@ -817,9 +818,9 @@ func (s *Service) snapshotSchedule(ctx context.Context, loc *time.Location, now 
 			}
 			continue
 		}
-		f := prompts.SnapshotFollowup{At: t.At.In(loc), Label: clip(oneLine(t.label()), 30)}
-		if t.Repeat == repeatInterval {
-			f.Every = everyText(t.EveryMinutes)
+		f := prompts.SnapshotFollowup{At: t.At.In(loc), Label: clip(oneLine(t.Label()), 30)}
+		if t.Repeat == schedule.RepeatInterval {
+			f.Every = schedule.EveryText(t.EveryMinutes)
 		}
 		follow = append(follow, f)
 	}
@@ -828,9 +829,9 @@ func (s *Service) snapshotSchedule(ctx context.Context, loc *time.Location, now 
 	// Runs are kept in the order they ended, At is when they started: a long run recorded late sits after a later
 	// one, so the whole history (at most maxRuns) is looked through, not cut at the first run before since.
 	var all []prompts.SnapshotMiss
-	for _, r := range sc.missedRuns(since) {
+	for _, r := range sc.MissedRuns(since) {
 		all = append(all, prompts.SnapshotMiss{At: r.At.In(loc), Label: clip(r.Title, 30), Why: clip(oneLine(r.Error), 60),
-			Skipped: r.Status == runSkipped})
+			Skipped: r.Status == schedule.RunSkipped})
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].At.After(all[j].At) }) // newest first
 	missed = len(all)

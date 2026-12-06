@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -166,12 +167,12 @@ func (s *Service) unattendedAssistantConversation(ctx context.Context, machine, 
 	defer cancel()
 	machine = s.canonical(machine)
 	cfg := s.settings(ctx)
-	if sc, err := s.lockedSchedule(ctx); err == nil {
-		found := slices.ContainsFunc(sc.tasks, func(task Task) bool {
+	if sc, err := s.schedule().LockedSchedule(ctx); err == nil {
+		found := slices.ContainsFunc(sc.Tasks, func(task schedule.Task) bool {
 			return task.RunSessionID == sid && s.canonical(task.RunMachineID) == machine ||
 				task.SessionID == sid && s.canonical(cmp.Or(task.MachineID, cfg.MachineID)) == machine
 		})
-		sc.mu.Unlock()
+		sc.Mu.Unlock()
 		if found {
 			return true
 		}

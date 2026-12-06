@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -32,10 +33,10 @@ func TestTaskExecutionManagedEligibilityBeforeSend(t *testing.T) {
 			putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed", Agent: agent, BaseURL: "https://provider.example"}, Share: models.ShareAll, ScopeMachines: []string{"remote"}})
 			main := ModelBinding{Provider: "launcher.managed", Model: "selected-model", Effort: "high"}
 			setModel(t, s, "assistant", main)
-			if b, err := s.taskModelBaseline(context.Background(), "remote"); err != nil || b != main {
+			if b, err := s.schedule().TaskModelBaseline(context.Background(), "remote"); err != nil || b != main {
 				t.Fatalf("fixture did not retain the managed baseline: %+v %v", b, err)
 			}
-			setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, ExecutionMachineID: "remote"})
+			setTasks(s, schedule.Task{ID: "job", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, ExecutionMachineID: "remote"})
 			_, err := runNow(t, s, "job")
 			if target == "compatible" || target == "work" || target == "managed-codex" {
 				if err != nil {
@@ -81,7 +82,7 @@ func TestTaskExecutionSavedLauncherCatalogAuthority(t *testing.T) {
 			}
 			st := &memStore{}
 			s := newServiceOn(t, f, st)
-			setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+			setTasks(s, schedule.Task{ID: "job", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 			setModel(t, s, "task.job", ModelBinding{Provider: "launcher.saved"})
 			if catalog == "unknown-managed" {
 				st.FailKey(models.LaunchersManagedKey, errors.New("provider catalog unavailable"))

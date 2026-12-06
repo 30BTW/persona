@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -166,12 +167,12 @@ func (s *Service) todayFailures(ctx context.Context, conversation string, since 
 		out = append(out, todayFailed{Kind: assistantwire.TodayFailureKindTask, ID: assistantwire.TodayFailureID(t.ID), Title: t.Title, At: t.DoneAt.In(loc),
 			Why: clip(oneLine(t.StartError), 60)})
 	}
-	if sc, err := s.lockedSchedule(ctx); err == nil {
-		for _, r := range sc.missedRuns(since) {
+	if sc, err := s.schedule().LockedSchedule(ctx); err == nil {
+		for _, r := range sc.MissedRuns(since) {
 			out = append(out, todayFailed{Kind: assistantwire.TodayFailureKindRoutine, ID: assistantwire.TodayFailureID(r.RefID), Ref: r.ID, Title: clip(r.Title, 60),
-				At: r.At.In(loc), Why: clip(oneLine(r.Error), 60), Skipped: r.Status == runSkipped})
+				At: r.At.In(loc), Why: clip(oneLine(r.Error), 60), Skipped: r.Status == schedule.RunSkipped})
 		}
-		sc.mu.Unlock()
+		sc.Mu.Unlock()
 	}
 	slices.SortStableFunc(out, func(a, b todayFailed) int { return b.At.Compare(a.At) })
 	total := len(out)

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -104,7 +105,7 @@ func placeholderTurn(t Todo, last proto.Session, items []proto.Item, text string
 	if strings.TrimSpace(last.TurnError) != "" || last.TurnErrorKind != "" || transientRateLimited(last) {
 		return false
 	}
-	if cutOff(text) {
+	if schedule.CutOff(text) {
 		return false
 	}
 	if nativeLoopStart(items).NativeLoopID != "" {

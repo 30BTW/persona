@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -18,10 +19,10 @@ const trackRhythmCreatedBy = "track"
 
 // rhythmTask is the scheduled task rhythm r gives track slug: a cron task in the track, a new conversation each run
 // for topic_policy new and one continued for continue.
-func rhythmTask(slug string, r assistantwire.TrackRhythm, now time.Time) Task {
-	t := Task{ID: "rt_" + randomHex(4), Title: r.Title, Repeat: repeatCron, Cron: r.Cron, Enabled: r.Enabled, Space: slug,
+func rhythmTask(slug string, r assistantwire.TrackRhythm, now time.Time) schedule.Task {
+	t := schedule.Task{ID: "rt_" + randomHex(4), Title: r.Title, Repeat: schedule.RepeatCron, Cron: r.Cron, Enabled: r.Enabled, Space: slug,
 		FreshEachRun: r.TopicPolicy == "new", CreatedBy: trackRhythmCreatedBy, CreatedAt: now.UTC()}
-	t.setLiteralPrompt(r.Prompt)
+	t.SetLiteralPrompt(r.Prompt)
 	return t
 }
 
@@ -33,28 +34,28 @@ func (s *Service) createTrackRhythms(ctx context.Context, e trackEntry) error {
 		return nil
 	}
 	loc, now := s.location(ctx), time.Now()
-	made := make([]Task, 0, len(e.Config.Rhythms))
+	made := make([]schedule.Task, 0, len(e.Config.Rhythms))
 	for _, r := range e.Config.Rhythms {
 		if r.TZ != "" && r.TZ != loc.String() {
 			s.logf("tracks: %q: rhythm %q asks for %s; it runs in the user's time zone (%s)", e.Slug, r.Title, r.TZ, loc)
 		}
 		t := rhythmTask(e.Slug, r, now)
-		if err := checkTask(&t, now); err != nil {
+		if err := schedule.CheckTask(&t, now); err != nil {
 			return err
 		}
-		rearm(Task{}, &t, now)
+		schedule.Rearm(schedule.Task{}, &t, now)
 		made = append(made, t)
 	}
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		return err
 	}
-	tasks := append(slices.Clone(sc.tasks), made...)
-	err = s.saveLocked(sc, tasks)
-	sc.mu.Unlock()
+	tasks := append(slices.Clone(sc.Tasks), made...)
+	err = s.schedule().SaveLocked(sc, tasks)
+	sc.Mu.Unlock()
 	if err != nil {
 		return err
 	}
-	s.broadcastSchedule()
+	s.schedule().BroadcastSchedule()
 	return nil
 }

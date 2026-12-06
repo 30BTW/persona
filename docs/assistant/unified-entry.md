@@ -1727,7 +1727,7 @@ Table `task_plans`: `id`, `conversation`, `tasks` (JSON: each item's `title`, `n
 
 A round the hub starts for a scheduled task (a routine, a follow-up, Run now) has no message from the owner, so a
 writable task it hands out used to wait on its card however much the owner wanted the schedule to do that work
-(#8045). The owner's consent to a schedule is now recorded on the schedule itself (`assistant/schedule_grant.go`):
+(#8045). The owner's consent to a schedule is now recorded on the schedule itself (`assistant/schedule/schedule_grant.go`):
 
 - **Set**: only by the owner, on the card of one of that schedule's own rounds: "Let “<scheduled task>” start these by
   itself" (`schedule_grant: true` on Start). Each writable task's kind, as "Start These Directly" names it (computer +

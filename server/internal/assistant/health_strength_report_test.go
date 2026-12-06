@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/healthhost"
@@ -147,7 +148,7 @@ func TestStrengthWorkoutTaskAssemblesAtExecutionAndFallsBack(t *testing.T) {
 	if _, err := d.HealthStrengthSetAdd(ctx, []assistantwire.StrengthSet{{ID: strengthReportTestID("just-before-run"), ExerciseID: e.ID, Weight: 47.5, Reps: 9, At: v.End.Add(-time.Minute)}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.runTask(task, time.Now(), time.Now(), true, false); err != nil {
+	if _, err := s.schedule().RunTask(task, time.Now(), time.Now(), true, false); err != nil {
 		t.Fatal(err)
 	}
 	text, _ := f.lastSend(t)["text"].(string)
@@ -174,7 +175,7 @@ func TestStrengthWorkoutTaskAssemblesAtExecutionAndFallsBack(t *testing.T) {
 		}
 		task.ID = "fallback-" + randomHex(4)
 		setTasks(s, task)
-		if _, err := s.runTask(task, time.Now(), time.Now(), true, true); err != nil {
+		if _, err := s.schedule().RunTask(task, time.Now(), time.Now(), true, true); err != nil {
 			t.Fatal(err)
 		}
 		text, _ = f.lastSend(t)["text"].(string)
@@ -184,7 +185,7 @@ func TestStrengthWorkoutTaskAssemblesAtExecutionAndFallsBack(t *testing.T) {
 	}
 	running := sampleWorkout()
 	raw, _ := json.Marshal(running)
-	plain := Task{Space: SpaceHealth, WorkoutID: running.ID, Prompt: string(raw)}
+	plain := schedule.Task{Space: SpaceHealth, WorkoutID: running.ID, Prompt: string(raw)}
 	if got, day := s.workoutPromptNow(ctx, plain); got.Prompt != plain.Prompt || day != "" {
 		t.Fatal("ordinary report changed")
 	}
@@ -204,7 +205,7 @@ func TestStrengthWorkoutAbsentModuleKeepsStoredReport(t *testing.T) {
 		t.Fatal("missing legacy task")
 	}
 	stored := task.Prompt
-	if _, err := s.runTask(task, time.Now(), time.Now(), true, false); err != nil {
+	if _, err := s.schedule().RunTask(task, time.Now(), time.Now(), true, false); err != nil {
 		t.Fatal(err)
 	}
 	text, _ := f.lastSend(t)["text"].(string)

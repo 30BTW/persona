@@ -339,7 +339,7 @@ func (s *Service) collectSource(ctx context.Context, src assistantwire.InboxSour
 	// The conversations that wrote into a batch's chat as the user hear of it (chat_reply.go); the batch goes on as it is.
 	s.tellChatWriters(ctx, src)
 	// Follow-ups waiting for a reply in one of these chats look at it now (schedule_wake_on.go); the things go on as they are.
-	s.noteWakeOnThings(src)
+	s.schedule().NoteWakeOnThings(src)
 	// State reports update their existing events; batches of new messages go to the model, not the list.
 	things, changed := s.applyGroupStates(ctx, src, s.prepareOwnerPromises(ctx, src))
 	things = s.relateBatches(ctx, src, things)

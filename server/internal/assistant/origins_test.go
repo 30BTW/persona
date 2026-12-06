@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -84,7 +85,7 @@ func TestOriginNotedAtStart(t *testing.T) {
 	}
 
 	// A scheduled task: task, of the task, titled after it at once.
-	setTasks(s, Task{ID: "r", Title: "早报", Prompt: "给我今天的早报", Repeat: repeatDaily, Time: "09:00", Enabled: true})
+	setTasks(s, schedule.Task{ID: "r", Title: "早报", Prompt: "给我今天的早报", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true})
 	run, err := runNow(t, s, "r")
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +204,7 @@ func TestBackfillOrigins(t *testing.T) {
 	it := actionItem("mail:1", time.Now())
 	it.Title, it.Agent = "李四的周报", &InboxAgent{State: AgentDrafted, SessionID: "old-inbox"}
 	h.inbox.items[it.ID] = it
-	setTasks(h.Service, Task{ID: "r", Title: "早报", Repeat: repeatDaily, Time: "09:00", Enabled: true, RunSessionID: "old-task"})
+	setTasks(h.Service, schedule.Task{ID: "r", Title: "早报", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true, RunSessionID: "old-task"})
 
 	started, err := h.Start(ctx, StartParams{Text: "x", Origin: OriginExtension, OriginRef: "github"})
 	if err != nil {

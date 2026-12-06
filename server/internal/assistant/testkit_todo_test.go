@@ -30,6 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
@@ -1287,7 +1288,7 @@ type delayedWaitTestStore struct {
 func (st *delayedWaitTestStore) CompareSetting(ctx context.Context, key string, revision int64, value any) (bool, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	var current delayedWaitDoc
+	var current schedule.DelayedWaitDoc
 	if _, err := st.Store.Setting(ctx, key, &current); err != nil {
 		return false, err
 	}
@@ -4092,7 +4093,7 @@ func briefingOn(s *Service, enabled bool) {
 // briefingIn is briefingOn with the routine's next run in (to the minute, earlier), and every day at that time.
 func briefingIn(s *Service, in time.Duration, enabled bool) {
 	at := time.Now().Add(in).In(s.location(context.Background()))
-	setTasks(s, Task{ID: "morning", Title: "morning", Prompt: "p", Repeat: repeatDaily, Time: at.Format("15:04"), Enabled: enabled, Facts: true})
+	setTasks(s, schedule.Task{ID: "morning", Title: "morning", Prompt: "p", Repeat: schedule.RepeatDaily, Time: at.Format("15:04"), Enabled: enabled, Facts: true})
 }
 
 // waitingDecision is rolloutDecision marked can_wait.

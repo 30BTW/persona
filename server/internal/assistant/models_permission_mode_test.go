@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -414,11 +415,11 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 		}
 
 		// Scheduled task inherits assistant permission_mode unless task explicitly sets PermissionMode
-		ex, err := s.taskExecution(ctx, Task{ID: "t1"}, false, ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"})
+		ex, err := s.schedule().TaskExecution(ctx, schedule.Task{ID: "t1"}, false, ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"})
 		if err != nil || ex.PermissionMode != "acceptEdits" {
 			t.Fatalf("scheduled task inherited mode: %+v err=%v", ex, err)
 		}
-		exExplicit, err := s.taskExecution(ctx, Task{ID: "t1", PermissionMode: "plan"}, false, ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"})
+		exExplicit, err := s.schedule().TaskExecution(ctx, schedule.Task{ID: "t1", PermissionMode: "plan"}, false, ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"})
 		if err != nil || exExplicit.PermissionMode != "plan" {
 			t.Fatalf("scheduled task explicit mode: %+v err=%v", exExplicit, err)
 		}

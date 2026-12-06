@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -196,7 +198,7 @@ func (s *Service) forgetSourceWait(id string) {
 //
 // Until then, background work counts across the handoff's exchanges, as runBackground counts a
 // run's: a continuation for one of several tasks is still an interim answer. A Monitor reports
-// events, not an end, so it is not awaited (startsBackground). Tool results still identify
+// events, not an end, so it is not awaited (schedulewatch.StartsBackground). Tool results still identify
 // background work after its run is gone.
 //
 // A continuation that a matching wake started waits up to channel.HeldMost until its turn ends,
@@ -244,16 +246,16 @@ func sourceMainReplyItems(items []proto.Item, heldThrough int, idle bool) ([]pro
 		return items[i].Seq
 	}
 	for i, it := range items {
-		if it.Task != nil && taskEnded(it.Task.Status) {
+		if it.Task != nil && schedulewatch.TaskEnded(it.Task.Status) {
 			background = slices.DeleteFunc(background, func(launch proto.Item) bool {
-				return launchedIn([]proto.Item{launch}, it.Task)
+				return schedule.LaunchedIn([]proto.Item{launch}, it.Task)
 			})
 		}
 		if it.Wake {
 			if owned {
 				end(i, before(i), false)
 			}
-			if launchedIn(calls, it.Task) {
+			if schedule.LaunchedIn(calls, it.Task) {
 				owned, start = true, i+1
 				reply, wait = nil, channel.HeldMost
 			}
@@ -274,11 +276,11 @@ func sourceMainReplyItems(items []proto.Item, heldThrough int, idle bool) ([]pro
 		case proto.KindToolResult:
 			if !it.IsError && transcript.LaunchedBackgroundID(it.Text) != "" {
 				calls = append(calls, it)
-				if startsBackground(it.Text) {
+				if schedulewatch.StartsBackground(it.Text) {
 					background = append(background, it)
 				}
 			}
-		case turnDurationKind:
+		case schedule.TurnDurationKind:
 			end(i+1, it.Seq, false)
 		}
 	}

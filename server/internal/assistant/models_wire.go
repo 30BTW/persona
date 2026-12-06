@@ -176,14 +176,14 @@ func (h modelsHost) SupervisionPickerLaunchers(list []ConfiguredLauncher, unavai
 }
 
 func (h modelsHost) TaskModelBaseline(ctx context.Context, machine string) (ModelBinding, error) {
-	return h.s.taskModelBaseline(ctx, machine)
+	return h.s.schedule().TaskModelBaseline(ctx, machine)
 }
 
 func (h modelsHost) TaskTierCandidates(ctx context.Context, tier string, machine string, candidates []assistantwire.TierCandidate, requireCatalog bool) ([]assistantwire.TierCandidate, error) {
-	return h.s.taskTierCandidates(ctx, tier, machine, candidates, requireCatalog)
+	return h.s.schedule().TaskTierCandidates(ctx, tier, machine, candidates, requireCatalog)
 }
 
-func (h modelsHost) TaskViews(ctx context.Context) []TaskView     { return h.s.taskViews(ctx) }
+func (h modelsHost) TaskViews(ctx context.Context) []TaskView     { return h.s.schedule().TaskViews(ctx) }
 func (h modelsHost) LimitOfTurn(sess proto.Session) proto.Session { return limitOfTurn(sess) }
 
 func (h modelsHost) UsageLimitReset(sess proto.Session) (time.Time, bool) {

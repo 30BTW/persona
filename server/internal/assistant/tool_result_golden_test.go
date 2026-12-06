@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -164,7 +165,7 @@ func TestGoldenTaskReviewResults(t *testing.T) {
 		if day == 0 {
 			day = 7
 		}
-		setTasks(s, Task{ID: "morning", Title: "morning", Prompt: "p", Repeat: repeatDaily, Time: "12:00", Weekdays: []int{day}, Enabled: true, Facts: true})
+		setTasks(s, schedule.Task{ID: "morning", Title: "morning", Prompt: "p", Repeat: schedule.RepeatDaily, Time: "12:00", Weekdays: []int{day}, Enabled: true, Facts: true})
 	}, func() map[string]any {
 		a := waitingDecision()
 		a["deadline"], a["reversible"] = "120h", true

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -110,7 +111,7 @@ func TestTaskExecutionUnavailableDoesNotSend(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			f := newFakeHub().withMachine()
 			s := newTestService(t, f)
-			setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+			setTasks(s, schedule.Task{ID: "job", Title: "Check", Prompt: "Check", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 			r := request(s, "PUT", "/api/v1/assistant/tasks/job", `{"title":"Check","prompt":"Check","repeat":"interval","every_minutes":30,"enabled":true,"cwd":"/work/project"}`)
 			// The fake validates the directory without touching this machine's filesystem.
 			if r.Code != http.StatusOK {
@@ -140,9 +141,9 @@ func TestTaskExecutionSaveIsAtomicAndRevisionChecked(t *testing.T) {
 	f := newFakeHub().withMachine()
 	st := newSettingsFaultStore()
 	s := newServiceOn(t, f, st)
-	setTasks(s, Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+	setTasks(s, schedule.Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 	body := `{"title":"After","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,"model":"test-model","model_revision":0,"cwd":"/work/project"}`
-	st.setFailBatch(tasksKey)
+	st.setFailBatch(schedule.TasksKey)
 	if r := request(s, "PUT", "/api/v1/assistant/tasks/job", body); r.Code == http.StatusOK {
 		t.Fatal("failed transaction was accepted")
 	}
@@ -160,7 +161,7 @@ func TestTaskExecutionSaveIsAtomicAndRevisionChecked(t *testing.T) {
 	}
 	// Reconstruct the service to prove both settings survive a restart.
 	restarted := newServiceOn(t, f, st)
-	view, ok := restarted.taskView(context.Background(), "job")
+	view, ok := restarted.schedule().TaskView(context.Background(), "job")
 	if !ok || view.Model != "test-model" || view.Launcher != "claude" || view.Cwd != "/work/project" || view.ExecutionMachineID != "server" || view.ModelRevision != 1 {
 		t.Fatalf("restart: %+v", view)
 	}
@@ -168,7 +169,7 @@ func TestTaskExecutionSaveIsAtomicAndRevisionChecked(t *testing.T) {
 
 func TestTaskExecutionRevisionOnlyEditRejectsStaleSave(t *testing.T) {
 	s := newTestService(t, newFakeHub().withMachine())
-	setTasks(s, Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+	setTasks(s, schedule.Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 	setModel(t, s, "task.job", ModelBinding{Provider: "launcher.claude", Model: "test-model"})
 	before := modelRecordOf(t, s, "task.job")
 	edit := func(revision int64) *httptest.ResponseRecorder {
@@ -235,7 +236,7 @@ func TestTaskExecutionLegacyEditMergesConcurrentRun(t *testing.T) {
 			defer release()
 			s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
 			now := time.Now().UTC()
-			setTasks(s, Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, At: now})
+			setTasks(s, schedule.Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, At: now})
 			const path = "/api/v1/assistant/tasks/job"
 			r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(`{"title":"Updated","prompt":"New prompt","repeat":"interval","every_minutes":30,"enabled":true}`))
 			r = r.WithContext(context.WithValue(r.Context(), taskEditReadKey{}, true))
@@ -252,9 +253,9 @@ func TestTaskExecutionLegacyEditMergesConcurrentRun(t *testing.T) {
 
 			switch tc.name {
 			case "runs while editing":
-				s.runDue(t.Context(), now)
-				s.sched.inflight.Wait()
-				if run := waitRuns(t, s, 1)[0]; run.Status != runOK || run.Manual || run.SessionID == "" {
+				s.schedule().RunDue(t.Context(), now)
+				s.schedule().SchedState().Inflight.Wait()
+				if run := waitRuns(t, s, 1)[0]; run.Status != schedule.RunOK || run.Manual || run.SessionID == "" {
 					t.Fatalf("concurrent due run: %+v", run)
 				}
 			case "deleted while editing":
@@ -327,9 +328,9 @@ func TestTaskExecutionSaveAllowsConcurrentScheduleActivity(t *testing.T) {
 			now := time.Now()
 			jobRuns := tc.name == "same task runs"
 			setTasks(s,
-				Task{ID: "job", Title: "Before", Prompt: "Check", Repeat: repeatInterval, EveryMinutes: 30, Enabled: jobRuns, At: now},
-				Task{ID: "manual", Title: "Manual", Prompt: "Check", Repeat: repeatInterval, EveryMinutes: 30},
-				Task{ID: "due", Title: "Due", Prompt: "Check", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, At: now})
+				schedule.Task{ID: "job", Title: "Before", Prompt: "Check", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: jobRuns, At: now},
+				schedule.Task{ID: "manual", Title: "Manual", Prompt: "Check", Repeat: schedule.RepeatInterval, EveryMinutes: 30},
+				schedule.Task{ID: "due", Title: "Due", Prompt: "Check", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, At: now})
 			body := fmt.Sprintf(`{"title":"Slow edit","prompt":"Check","repeat":"interval","every_minutes":30,"enabled":%t,"cwd":"/work/project","model":"slow-model","model_revision":0}`, jobRuns)
 			slow := make(chan *httptest.ResponseRecorder, 1)
 			go func() { slow <- request(s, tc.method, tc.path, body) }()
@@ -352,8 +353,8 @@ func TestTaskExecutionSaveAllowsConcurrentScheduleActivity(t *testing.T) {
 					progress <- err
 					return
 				}
-				s.runDue(context.Background(), now)
-				s.sched.inflight.Wait()
+				s.schedule().RunDue(context.Background(), now)
+				s.schedule().SchedState().Inflight.Wait()
 				wantSends := 2
 				if jobRuns {
 					wantSends++
@@ -424,7 +425,7 @@ func TestTaskExecutionModelAndComputerChangesStartFresh(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.sessions["remote"] = nil
 	s := newTestService(t, f)
-	setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+	setTasks(s, schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 	first, err := runNow(t, s, "job")
 	if err != nil {
 		t.Fatal(err)
@@ -464,7 +465,7 @@ func TestTaskExecutionLegacySDKContextStartsFreshCLI(t *testing.T) {
 	f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}}
 	st := newSettingsFaultStore()
 	s := newServiceOn(t, f, st)
-	setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+	setTasks(s, schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 	first, err := runNow(t, s, "job")
 	if err != nil {
 		t.Fatal(err)
@@ -475,7 +476,7 @@ func TestTaskExecutionLegacySDKContextStartsFreshCLI(t *testing.T) {
 		t.Fatal("missing execution snapshot")
 	}
 	stored.RunExecution.Runtime = "agentsdk" // an older task's saved execution context
-	if err := st.PutSetting(ctx, tasksKey, []Task{stored}); err != nil {
+	if err := st.PutSetting(ctx, schedule.TasksKey, []schedule.Task{stored}); err != nil {
 		t.Fatal(err)
 	}
 	restarted := newServiceOn(t, f, st)
@@ -508,7 +509,7 @@ func TestTaskExecutionLegacyDefaultsRemainInherited(t *testing.T) {
 	st := newSettingsFaultStore()
 	// Persist a pre-configuration record with none of the new execution fields.
 	legacy := []map[string]any{{"id": "legacy", "title": "Old task", "prompt": "Check files", "repeat": "interval", "every_minutes": 30, "enabled": true}}
-	if err := st.PutSetting(ctx, tasksKey, legacy); err != nil {
+	if err := st.PutSetting(ctx, schedule.TasksKey, legacy); err != nil {
 		t.Fatal(err)
 	}
 	s := newServiceOn(t, f, st)
@@ -517,7 +518,7 @@ func TestTaskExecutionLegacyDefaultsRemainInherited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, ok := s.taskView(ctx, "legacy")
+	view, ok := s.schedule().TaskView(ctx, "legacy")
 	if !ok || view.Execution == nil || view.Execution.Launcher != "claude" || view.Execution.Model != main.Model || view.Execution.Effort != main.Effort {
 		t.Fatalf("legacy defaults: %+v", view)
 	}
@@ -537,7 +538,7 @@ func TestTaskExecutionLegacyDefaultsRemainInherited(t *testing.T) {
 	// An older stored conversation has no execution snapshot; defaults still resume it after a restart.
 	stored, _ := taskByID(s, "legacy")
 	stored.RunExecution = nil
-	if err := st.PutSetting(ctx, tasksKey, []Task{stored}); err != nil {
+	if err := st.PutSetting(ctx, schedule.TasksKey, []schedule.Task{stored}); err != nil {
 		t.Fatal(err)
 	}
 	restarted := newServiceOn(t, f, st)
@@ -565,7 +566,7 @@ func TestTaskExecutionLegacyExplicitChoicesStartFresh(t *testing.T) {
 			f := newFakeHub().withMachine()
 			f.known["legacy-chat"] = true
 			s := newTestService(t, f)
-			setTasks(s, Task{ID: "legacy", Title: "Old task", Prompt: "Check", Repeat: repeatInterval, EveryMinutes: 30,
+			setTasks(s, schedule.Task{ID: "legacy", Title: "Old task", Prompt: "Check", Repeat: schedule.RepeatInterval, EveryMinutes: 30,
 				RunSessionID: "legacy-chat", RunMachineID: "server", RunLauncher: "claude", ExecutionMachineID: tc.machine, Cwd: tc.cwd})
 			if tc.binding != (ModelBinding{}) {
 				setModel(t, s, "task.legacy", tc.binding)
@@ -611,7 +612,7 @@ func TestTaskRunResolvesItsDefaultDirectory(t *testing.T) {
 			if r.Code != http.StatusOK {
 				t.Fatalf("create: %d %s", r.Code, r.Body.String())
 			}
-			var got struct{ Task Task }
+			var got struct{ Task schedule.Task }
 			if err := json.Unmarshal(r.Body.Bytes(), &got); err != nil || got.Task.ID == "" || got.Task.Cwd != "" {
 				t.Fatalf("saved: %+v (%v)", got.Task, err)
 			}
@@ -656,7 +657,7 @@ func TestTaskExecutionStrictContextsRefuseAnOlderNode(t *testing.T) {
 			f.hello.Assistant.TaskExecutionWaitSeconds = ptr(1)
 			st := &memStore{}
 			s := withSettings(t, f, New(Options{Hub: olderTaskNodeHub{f}, Store: func() Store { return st }, Logf: testLogf(t)}))
-			task := Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true}
+			task := schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true}
 			switch name {
 			case "directory":
 				task.Cwd = "/work/project"
@@ -674,7 +675,7 @@ func TestTaskExecutionStrictContextsRefuseAnOlderNode(t *testing.T) {
 				f.known["own"] = true
 				task.RunSessionID, task.RunMachineID, task.RunLauncher = "own", "server", "claude"
 				// A previous run's snapshot has no opt-in to the old-node protocol.
-				ex, err := s.taskExecution(t.Context(), task, true, ModelBinding{Provider: "launcher.claude"})
+				ex, err := s.schedule().TaskExecution(t.Context(), task, true, ModelBinding{Provider: "launcher.claude"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -715,7 +716,7 @@ func TestTaskExecutionDefaultRunsOnAnOlderNode(t *testing.T) {
 				h = olderTaskNodeHub{f}
 			}
 			s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return nil }, Logf: testLogf(t)}))
-			setTasks(s, Task{ID: "job", Title: "Default task", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, At: time.Now()})
+			setTasks(s, schedule.Task{ID: "job", Title: "Default task", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, At: time.Now()})
 			var session string
 			for i := 1; i <= 3; i++ {
 				task, _ := taskByID(s, "job")
@@ -724,10 +725,10 @@ func TestTaskExecutionDefaultRunsOnAnOlderNode(t *testing.T) {
 					task.RunExecution = nil
 					setTasks(s, task)
 				}
-				s.runDue(t.Context(), task.At)
-				s.sched.inflight.Wait()
+				s.schedule().RunDue(t.Context(), task.At)
+				s.schedule().SchedState().Inflight.Wait()
 				got := waitRuns(t, s, i)[i-1]
-				if got.Status != runOK || got.SessionID == "" || i > 1 && (got.SessionID != session || got.Conversation != "resumed") {
+				if got.Status != schedule.RunOK || got.SessionID == "" || i > 1 && (got.SessionID != session || got.Conversation != "resumed") {
 					t.Fatalf("default scheduled run %d: %+v", i, got)
 				}
 				sent := f.lastSend(t)
@@ -762,14 +763,14 @@ func TestTaskExecutionUndiscoveredCatalogSaveAndDispatch(t *testing.T) {
 				s := newTestService(t, f)
 				id := "job"
 				if existing {
-					setTasks(s, Task{ID: id, Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+					setTasks(s, schedule.Task{ID: id, Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 					setModel(t, s, "task."+id, ModelBinding{Provider: "launcher.unseen-custom", Model: "test-model", Effort: "low"})
 				} else {
 					r := request(s, "POST", "/api/v1/assistant/tasks", `{"title":"Check","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,"launcher":"unseen-custom","model":"test-model","effort":"low","model_revision":0}`)
 					if r.Code != http.StatusOK {
 						t.Fatalf("save undiscovered launcher: %d %s", r.Code, r.Body.String())
 					}
-					var saved struct{ Task Task }
+					var saved struct{ Task schedule.Task }
 					if err := json.Unmarshal(r.Body.Bytes(), &saved); err != nil {
 						t.Fatal(err)
 					}
@@ -785,8 +786,8 @@ func TestTaskExecutionUndiscoveredCatalogSaveAndDispatch(t *testing.T) {
 				}
 				waitRuns(t, s, 1)
 				task, _ := taskByID(s, id)
-				s.runDue(context.Background(), task.At)
-				s.sched.inflight.Wait()
+				s.schedule().RunDue(context.Background(), task.At)
+				s.schedule().SchedState().Inflight.Wait()
 				for i, run := range waitRuns(t, s, 2) {
 					if run.Execution == nil || run.Execution.Launcher != "unseen-custom" || run.Execution.Model != "test-model" || run.Execution.Effort != "low" || run.Manual != (i == 0) {
 						t.Errorf("dispatch history substituted the configured binding: %+v", run)
@@ -810,7 +811,7 @@ func TestTaskExecutionLegacySourceEcho(t *testing.T) {
 			f.known["origin"] = true
 			s := newTestService(t, f)
 			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Effort: "high"})
-			setTasks(s, Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, MachineID: "server", SessionID: "origin"})
+			setTasks(s, schedule.Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, MachineID: "server", SessionID: "origin"})
 			if binding != (ModelBinding{}) {
 				setModel(t, s, "task.job", binding)
 			}
@@ -856,10 +857,10 @@ func TestTaskViewShowsManagedExecutionAgentWithoutNodeCatalog(t *testing.T) {
 		ManagedLauncher: proto.ManagedLauncher{Name: "task-wrapper", Agent: "codex", BaseURL: "https://provider.example"},
 		Share:           models.ShareAll,
 	})
-	setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+	setTasks(s, schedule.Task{ID: "job", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 	setModel(t, s, "task.job", ModelBinding{Provider: "launcher.task-wrapper", Model: "test-model"})
 
-	view, ok := s.taskView(t.Context(), "job")
+	view, ok := s.schedule().TaskView(t.Context(), "job")
 	if !ok || view.ExecutionError != "" || view.Execution == nil ||
 		view.Execution.Launcher != "task-wrapper" || view.Execution.Agent != "codex" {
 		t.Fatalf("task execution view: found=%t execution=%+v error=%q", ok, view.Execution, view.ExecutionError)
@@ -888,7 +889,7 @@ func TestTaskExecutionUnknownCatalogRetainsValidation(t *testing.T) {
 			if r := request(s, "POST", "/api/v1/assistant/tasks", string(body)); r.Code != http.StatusBadRequest {
 				t.Fatalf("invalid override saved: %d %s", r.Code, r.Body.String())
 			}
-			setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
+			setTasks(s, schedule.Task{ID: "job", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
 			setModel(t, s, "task.job", b)
 			if _, err := runNow(t, s, "job"); err == nil || f.sent() != 0 {
 				t.Fatalf("invalid stored override sent: error=%v sends=%d", err, f.sent())
@@ -911,7 +912,7 @@ func TestTaskExecutionLegacyCreationKeepsComputerInherited(t *testing.T) {
 			if r.Code != http.StatusOK {
 				t.Fatalf("legacy create: %d %s", r.Code, r.Body.String())
 			}
-			var saved struct{ Task Task }
+			var saved struct{ Task schedule.Task }
 			if err := json.Unmarshal(r.Body.Bytes(), &saved); err != nil {
 				t.Fatal(err)
 			}
@@ -926,7 +927,7 @@ func TestTaskExecutionLegacyCreationKeepsComputerInherited(t *testing.T) {
 				t.Fatalf("task did not follow the new computer: %+v %v", got, err)
 			}
 			stored, _ := taskByID(s, saved.Task.ID)
-			if stored.ExecutionMachineID != "" || s.taskMachine(ctx, stored) != "remote" {
+			if stored.ExecutionMachineID != "" || s.schedule().TaskMachine(ctx, stored) != "remote" {
 				t.Fatalf("run persisted an inherited computer: %+v", stored)
 			}
 		})
@@ -940,7 +941,7 @@ func TestTaskExecutionLegacyExplicitClear(t *testing.T) {
 				f := newFakeHub().withMachine()
 				s := newTestService(t, f)
 				setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Effort: "high"})
-				setTasks(s, Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, MachineID: "server", SessionID: source})
+				setTasks(s, schedule.Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, MachineID: "server", SessionID: source})
 				binding := ModelBinding{Effort: "high"}
 				if field == "launcher" {
 					binding.Provider = "launcher.claude"
@@ -1012,7 +1013,7 @@ func TestHealthStartCannotSkipCanonicalPreparation(t *testing.T) {
 
 func TestTaskExecutionHealthRejectsDirectoryOnSave(t *testing.T) {
 	s, f, _ := healthExecutionService(t)
-	setTasks(s, Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Repeat: repeatDaily, Time: "09:00", Enabled: true})
+	setTasks(s, schedule.Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true})
 	r := request(s, "PUT", "/api/v1/assistant/tasks/health", `{"title":"Changed","prompt":"Check the summary","repeat":"daily","time":"09:00","enabled":true,"cwd":"/work/project","model":"test-model","model_revision":0}`)
 	t.Logf("save result: %d %s", r.Code, r.Body)
 	if r.Code != http.StatusBadRequest {
@@ -1033,9 +1034,9 @@ func TestTaskExecutionHealthRejectsStoredDirectoryBeforeDispatch(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			s, f, prepared := healthExecutionService(t)
-			task := Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Cwd: "/work/project", Repeat: repeatOnce, At: time.Now(), Enabled: true}
+			task := schedule.Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Cwd: "/work/project", Repeat: schedule.RepeatOnce, At: time.Now(), Enabled: true}
 			setTasks(s, task)
-			_, err := s.runTask(task, time.Now(), time.Now(), manual, false)
+			_, err := s.schedule().RunTask(task, time.Now(), time.Now(), manual, false)
 			t.Logf("run result: %v", err)
 			if err == nil || f.sent() != 0 || len(*prepared) != 0 {
 				t.Fatalf("stored health override reached execution: err=%v sends=%d prepared=%v", err, f.sent(), *prepared)
@@ -1046,13 +1047,13 @@ func TestTaskExecutionHealthRejectsStoredDirectoryBeforeDispatch(t *testing.T) {
 
 func TestTaskExecutionHealthCanClearDirectoryAndKeepExecutionChoices(t *testing.T) {
 	s, f, prepared := healthExecutionService(t)
-	setTasks(s, Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Cwd: "/old/project", Repeat: repeatDaily, Time: "09:00", Enabled: true})
+	setTasks(s, schedule.Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Cwd: "/old/project", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true})
 	r := request(s, "PUT", "/api/v1/assistant/tasks/health", `{"title":"Health check","prompt":"Check the summary","repeat":"daily","time":"09:00","enabled":true,"cwd":"","execution_machine_id":"remote","launcher":"codex","model":"test-model","effort":"low","model_revision":0}`)
 	if r.Code != http.StatusOK {
 		t.Fatalf("clear and configure: %d %s", r.Code, r.Body)
 	}
 	task, _ := taskByID(s, "health")
-	sess, err := s.runTask(task, time.Now(), time.Now(), true, false)
+	sess, err := s.schedule().RunTask(task, time.Now(), time.Now(), true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1088,10 +1089,10 @@ func TestTaskExecutionHealthToolCreationKeepsSpaceDirectory(t *testing.T) {
 			t.Fatalf("%s: %s", tool.name, out)
 		}
 	}
-	sc := s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	tasks := append([]Task(nil), sc.tasks...)
-	sc.mu.Unlock()
+	sc := s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	tasks := append([]schedule.Task(nil), sc.Tasks...)
+	sc.Mu.Unlock()
 	count := 0
 	for _, task := range tasks {
 		if task.Space != SpaceHealth {
@@ -1101,8 +1102,8 @@ func TestTaskExecutionHealthToolCreationKeepsSpaceDirectory(t *testing.T) {
 		if task.Cwd != "" || task.SessionID != "" {
 			t.Fatalf("tool retained an arbitrary execution directory: %+v", task)
 		}
-		manual := task.Repeat != repeatOnce
-		if _, err := s.runTask(task, time.Now(), time.Now(), manual, false); err != nil {
+		manual := task.Repeat != schedule.RepeatOnce
+		if _, err := s.schedule().RunTask(task, time.Now(), time.Now(), manual, false); err != nil {
 			t.Fatal(err)
 		}
 		p := f.lastSend(t)
@@ -1122,14 +1123,14 @@ func TestTaskExecutionHealthToolCreationKeepsSpaceDirectory(t *testing.T) {
 
 func TestTaskExecutionLegacyHealthPreparesBeforeResume(t *testing.T) {
 	s, f, prepared := healthExecutionService(t)
-	task := Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Repeat: repeatDaily, Time: "09:00", Enabled: true}
+	task := schedule.Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true}
 	setTasks(s, task)
-	first, err := s.runTask(task, time.Now(), time.Now(), true, false)
+	first, err := s.schedule().RunTask(task, time.Now(), time.Now(), true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := len(*prepared)
-	second, err := s.runTask(task, time.Now(), time.Now(), true, false)
+	second, err := s.schedule().RunTask(task, time.Now(), time.Now(), true, false)
 	if err != nil || second.SessionID != first.SessionID || len(*prepared) <= before {
 		t.Fatalf("legacy health resume: %+v %v preparations=%d", second, err, len(*prepared))
 	}
@@ -1157,9 +1158,9 @@ func TestTaskExecutionHealthChecksSourceDirectory(t *testing.T) {
 			}
 			f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "legacy-source", Cwd: cwd, Space: tc.space, Assistant: tc.assistant, Agent: "claude"})
 			f.known["legacy-source"] = true
-			task := Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, MachineID: "server", SessionID: "legacy-source", Repeat: repeatOnce, At: time.Now(), Enabled: true}
+			task := schedule.Task{ID: "health", Title: "Health check", Prompt: "Check the summary", Space: SpaceHealth, MachineID: "server", SessionID: "legacy-source", Repeat: schedule.RepeatOnce, At: time.Now(), Enabled: true}
 			setTasks(s, task)
-			_, err := s.runTask(task, time.Now(), time.Now(), true, false)
+			_, err := s.schedule().RunTask(task, time.Now(), time.Now(), true, false)
 			if err != nil {
 				t.Fatal(err)
 			}

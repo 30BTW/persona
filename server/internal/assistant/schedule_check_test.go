@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -63,18 +64,18 @@ func TestRoutineCheckRun(t *testing.T) {
 			h := &routineCheckHub{fakeHub: f, result: tc.result, err: tc.err}
 			st := &memStore{}
 			s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
-			task := Task{ID: "test", Title: "Brief", Prompt: "Summarize", Repeat: repeatDaily, Time: "09:00", Facts: tc.skipped,
-				RunIf: &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 1}, OnError: tc.policy}}
+			task := schedule.Task{ID: "test", Title: "Brief", Prompt: "Summarize", Repeat: schedule.RepeatDaily, Time: "09:00", Facts: tc.skipped,
+				RunIf: &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 1}, OnError: tc.policy}}
 			now := time.Now()
 			if tc.once {
-				task.Repeat, task.At = repeatOnce, now
+				task.Repeat, task.At = schedule.RepeatOnce, now
 			}
 			setTasks(s, task)
-			if _, err := s.runTask(task, now, now, tc.manual, tc.retried); err != nil {
+			if _, err := s.schedule().RunTask(task, now, now, tc.manual, tc.retried); err != nil {
 				t.Fatal(err)
 			}
 			r := lastRunOf(t, s, task.ID)
-			if r.ConditionSkipped != tc.skipped || (r.RunIfError != "") != tc.warned || (r.Status == runSkipped) != tc.skipped {
+			if r.ConditionSkipped != tc.skipped || (r.RunIfError != "") != tc.warned || (r.Status == schedule.RunSkipped) != tc.skipped {
 				t.Fatalf("unexpected run: %+v", r)
 			}
 			if (h.calls == 0) != (tc.manual || tc.once || tc.retried) {
@@ -83,7 +84,7 @@ func TestRoutineCheckRun(t *testing.T) {
 			if !tc.skipped && (len(f.sends) == 0 || r.Retried != tc.retried) {
 				t.Fatalf("run was not dispatched as expected: %+v", r)
 			}
-			if tc.skipped && (len(f.sends) != 0 || len(f.pushed()) != 0 || counted(r)) {
+			if tc.skipped && (len(f.sends) != 0 || len(f.pushed()) != 0 || schedule.Counted(r)) {
 				t.Fatalf("skip started work or counted as failure: %+v", r)
 			}
 			if tc.skipped {
@@ -105,7 +106,7 @@ func TestRoutineCheckApprovalUnaffectedByReversibleSettingsSwitch(t *testing.T) 
 	go answerArchiveCard(t, s, false, shown)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	approved, err := s.approveRoutineCheck(ctx, "server", "conv1", &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 1}})
+	approved, err := s.schedule().ApproveRoutineCheck(ctx, "server", "conv1", &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 1}})
 	if err != nil || approved {
 		t.Fatalf("run_if approval = %v, %v", approved, err)
 	}
@@ -122,12 +123,12 @@ func TestRoutineCheckUsesTaskExecutionComputer(t *testing.T) {
 			h := &routineCheckHub{fakeHub: f, result: proto.RoutineCheckResult{ExitCode: 1, Reason: "nothing new"}}
 			st := &memStore{}
 			s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
-			task := Task{ID: "scoped", Title: "Check files", Prompt: "Summarize", Repeat: repeatDaily, Time: "09:00",
+			task := schedule.Task{ID: "scoped", Title: "Check files", Prompt: "Summarize", Repeat: schedule.RepeatDaily, Time: "09:00",
 				ExecutionMachineID: "other", RunMachineID: previous,
-				RunIf: &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 1}}}
+				RunIf: &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 1}}}
 			setTasks(s, task)
 			now := time.Now()
-			if _, err := s.runTask(task, now, now, false, false); err != nil {
+			if _, err := s.schedule().RunTask(task, now, now, false, false); err != nil {
 				t.Fatal(err)
 			}
 			if h.calls != 1 || h.machine != "other" {
@@ -174,7 +175,7 @@ func TestRoutineCheckUpdatePreservesAndClears(t *testing.T) {
 			t.Fatalf("wrong default: %+v", task.RunIf)
 		}
 		if tc.field != "" && tc.want {
-			if _, err := s.toolScheduleRoutine(t.Context(), "", "", json.RawMessage(`{"id":"daily","enabled":false}`)); err != nil {
+			if _, err := s.schedule().ToolScheduleRoutine(t.Context(), "", "", json.RawMessage(`{"id":"daily","enabled":false}`)); err != nil {
 				t.Fatal(err)
 			}
 			task, _ := taskByID(s, "daily")
@@ -221,7 +222,7 @@ func TestRoutineCheckUpdateUnchangedDoesNotAskAgain(t *testing.T) {
 			before, _ := taskByID(s, "daily")
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
-			out, err := s.toolScheduleRoutine(ctx, "server", "conv1", routineUpdateArgs(tc.update))
+			out, err := s.schedule().ToolScheduleRoutine(ctx, "server", "conv1", routineUpdateArgs(tc.update))
 			if err != nil || !strings.Contains(out, "Saved") {
 				t.Fatalf("unchanged run_if asked again or failed: out=%q err=%v pending=%+v", out, err, s.pendingQuestions())
 			}
@@ -247,7 +248,7 @@ func TestRoutineCheckUpdateNewOrChangedAlwaysAsks(t *testing.T) {
 			s := saveRoutineCheckForUpdateTest(t, tc.saved)
 			shown := make(chan proto.Interaction, 1)
 			go answerArchiveCard(t, s, true, shown)
-			out, err := s.toolScheduleRoutine(t.Context(), "server", "conv1", routineUpdateArgs(tc.update))
+			out, err := s.schedule().ToolScheduleRoutine(t.Context(), "server", "conv1", routineUpdateArgs(tc.update))
 			if err != nil || !strings.Contains(out, "Saved") {
 				t.Fatalf("changed run_if was not approved and saved: out=%q err=%v", out, err)
 			}
@@ -255,7 +256,7 @@ func TestRoutineCheckUpdateNewOrChangedAlwaysAsks(t *testing.T) {
 			if card.ToolName != "schedule_routine" {
 				t.Fatalf("approval card = %+v", card)
 			}
-			want, err := parseRoutineCheck(json.RawMessage(tc.update))
+			want, err := schedule.ParseRoutineCheck(json.RawMessage(tc.update))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -272,7 +273,7 @@ func TestRoutineCheckUpdateDeniedDoesNotChangeTask(t *testing.T) {
 	before, _ := taskByID(s, "daily")
 	shown := make(chan proto.Interaction, 1)
 	go answerArchiveCard(t, s, false, shown)
-	out, err := s.toolScheduleRoutine(t.Context(), "server", "conv1", routineUpdateArgs(`{"command":"changed"}`))
+	out, err := s.schedule().ToolScheduleRoutine(t.Context(), "server", "conv1", routineUpdateArgs(`{"command":"changed"}`))
 	if err != nil || !strings.Contains(out, "did not approve") {
 		t.Fatalf("denied update: out=%q err=%v", out, err)
 	}
@@ -288,8 +289,8 @@ type routineApprovalResult struct {
 	err     error
 }
 
-func callRoutineApproval(ctx context.Context, s *Service, machine, session string, check *routineCheck, results chan<- routineApprovalResult) {
-	allowed, err := s.approveRoutineCheck(ctx, machine, session, check)
+func callRoutineApproval(ctx context.Context, s *Service, machine, session string, check *schedule.RoutineCheck, results chan<- routineApprovalResult) {
+	allowed, err := s.schedule().ApproveRoutineCheck(ctx, machine, session, check)
 	results <- routineApprovalResult{allowed: allowed, err: err}
 }
 
@@ -313,7 +314,7 @@ func receiveRoutineApproval(t *testing.T, results <-chan routineApprovalResult) 
 }
 
 func routineApprovalWaiters(s *Service) int {
-	return s.routineChecks.Waiters()
+	return s.schedule().RoutineCheckState().Waiters()
 }
 
 func TestRoutineCheckConcurrentIdenticalApprovalsShareDecision(t *testing.T) {
@@ -321,7 +322,7 @@ func TestRoutineCheckConcurrentIdenticalApprovalsShareDecision(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	results := make(chan routineApprovalResult, 2)
-	check := &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 30}, OnError: "skip"}
+	check := &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 30}, OnError: "skip"}
 	go callRoutineApproval(ctx, s, "server", "conv1", check, results)
 	waitFor(t, "the first run_if card", func() bool { return len(s.pendingQuestions()) == 1 })
 	go callRoutineApproval(ctx, s, "server", "conv1", check, results)
@@ -345,7 +346,7 @@ func TestRoutineCheckConcurrentCallerCancellationKeepsSharedApproval(t *testing.
 	secondCtx, cancelSecond := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancelSecond()
 	results := make(chan routineApprovalResult, 2)
-	check := &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 30}}
+	check := &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 30}}
 	go callRoutineApproval(firstCtx, s, "server", "conv1", check, results)
 	waitFor(t, "the first run_if card", func() bool { return len(s.pendingQuestions()) == 1 })
 	go callRoutineApproval(secondCtx, s, "server", "conv1", check, results)
@@ -384,13 +385,13 @@ func TestRoutineCheckConcurrentDifferentApprovalsDoNotShare(t *testing.T) {
 			s, _ := newReversibleSettingService(t, true)
 			ctx, cancel := context.WithCancel(t.Context())
 			results := make(chan routineApprovalResult, 2)
-			go callRoutineApproval(ctx, s, "server", "conv1", &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 30}}, results)
+			go callRoutineApproval(ctx, s, "server", "conv1", &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 30}}, results)
 			waitFor(t, "the first run_if card", func() bool { return len(s.pendingQuestions()) == 1 })
 			timeout := tc.timeout
 			if timeout == 0 {
 				timeout = 30
 			}
-			check := &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: tc.command, Timeout: timeout}, OnError: tc.onError}
+			check := &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: tc.command, Timeout: timeout}, OnError: tc.onError}
 			go callRoutineApproval(ctx, s, tc.machine, tc.session, check, results)
 			waitFor(t, "a separate run_if card", func() bool { return len(s.pendingQuestions()) == 2 })
 			cancel()
@@ -408,7 +409,7 @@ func TestRoutineCheckCompletedApprovalIsNotReused(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	results := make(chan routineApprovalResult, 1)
-	check := &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 30}}
+	check := &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 30}}
 	go callRoutineApproval(ctx, s, "server", "conv1", check, results)
 	waitFor(t, "the first run_if card", func() bool { return len(s.pendingQuestions()) == 1 })
 	first := s.pendingQuestions()[0]
@@ -535,14 +536,14 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 
 	t.Run("patch updates launcher and model for this run", func(t *testing.T) {
 		f, h, s := newFixture(t)
-		task := Task{
+		task := schedule.Task{
 			ID:      "patrol",
 			Title:   "Patrol",
 			Prompt:  "Check status",
-			Repeat:  repeatDaily,
+			Repeat:  schedule.RepeatDaily,
 			Time:    "09:00",
 			Enabled: true,
-			RunIf:   &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 5}},
+			RunIf:   &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 5}},
 		}
 		setTasks(s, task)
 		setModel(t, s, "task.patrol", ModelBinding{Provider: "launcher.claude", Model: "old-model", Effort: "low"})
@@ -556,7 +557,7 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 		}
 
 		now := time.Now()
-		if _, err := s.runTask(task, now, now, false, false); err != nil {
+		if _, err := s.schedule().RunTask(task, now, now, false, false); err != nil {
 			t.Fatal(err)
 		}
 		if h.calls != 1 {
@@ -567,7 +568,7 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 			t.Fatalf("run used stale pre-run_if model: sent=%v", sent)
 		}
 		r := lastRunOf(t, s, task.ID)
-		if r.Status != runOK || r.Execution == nil || r.Execution.Launcher != "codex" || r.Execution.Model != "new-model" || r.Execution.Effort != "high" {
+		if r.Status != schedule.RunOK || r.Execution == nil || r.Execution.Launcher != "codex" || r.Execution.Model != "new-model" || r.Execution.Effort != "high" {
 			t.Fatalf("unexpected run execution evidence: %+v", r)
 		}
 	})
@@ -575,21 +576,21 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 	t.Run("patch from existing run session starts new conversation on updated model", func(t *testing.T) {
 		f, h, s := newFixture(t)
 		f.known["prior-sess"] = true
-		task := Task{
+		task := schedule.Task{
 			ID:           "patrol",
 			Title:        "Patrol",
 			Prompt:       "Check status",
-			Repeat:       repeatDaily,
+			Repeat:       schedule.RepeatDaily,
 			Time:         "09:00",
 			Enabled:      true,
 			RunMachineID: "server",
 			RunSessionID: "prior-sess",
 			RunLauncher:  "claude",
-			RunIf:        &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 5}},
+			RunIf:        &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 5}},
 		}
 		setTasks(s, task)
 		setModel(t, s, "task.patrol", ModelBinding{Provider: "launcher.claude", Model: "old-model"})
-		prevExec, err := s.taskExecution(t.Context(), task, true, ModelBinding{Provider: "launcher.claude", Model: "old-model"})
+		prevExec, err := s.schedule().TaskExecution(t.Context(), task, true, ModelBinding{Provider: "launcher.claude", Model: "old-model"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -609,7 +610,7 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 		}
 
 		now := time.Now()
-		sess, err := s.runTask(task, now, now, false, false)
+		sess, err := s.schedule().RunTask(task, now, now, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -621,7 +622,7 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 			t.Fatalf("unexpected send params after run_if model change: %v", sent)
 		}
 		r := lastRunOf(t, s, task.ID)
-		if r.Status != runOK || r.Conversation != "new" || r.ConversationReason != "execution_changed" ||
+		if r.Status != schedule.RunOK || r.Conversation != "new" || r.ConversationReason != "execution_changed" ||
 			r.Execution == nil || r.Execution.Launcher != "codex" || r.Execution.Model != "new-model" {
 			t.Fatalf("unexpected run record: %+v", r)
 		}
@@ -630,17 +631,17 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 	t.Run("fresh_each_run task with source session stays in its own conversation after reload", func(t *testing.T) {
 		f, h, s := newFixture(t)
 		f.known["source-conv"] = true
-		task := Task{
+		task := schedule.Task{
 			ID:           "patrol",
 			Title:        "Patrol",
 			Prompt:       "Check status",
-			Repeat:       repeatDaily,
+			Repeat:       schedule.RepeatDaily,
 			Time:         "09:00",
 			Enabled:      true,
 			MachineID:    "server",
 			SessionID:    "source-conv",
 			FreshEachRun: true,
-			RunIf:        &routineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 5}},
+			RunIf:        &schedule.RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "check", Timeout: 5}},
 		}
 		setTasks(s, task)
 
@@ -653,7 +654,7 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 		}
 
 		now := time.Now()
-		sess, err := s.runTask(task, now, now, false, false)
+		sess, err := s.schedule().RunTask(task, now, now, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -665,7 +666,7 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 			t.Fatalf("unexpected send params for fresh_each_run after run_if model change: %v", sent)
 		}
 		r := lastRunOf(t, s, task.ID)
-		if r.Status != runOK || r.Conversation != "new" || r.Execution == nil ||
+		if r.Status != schedule.RunOK || r.Conversation != "new" || r.Execution == nil ||
 			r.Execution.Launcher != "codex" || r.Execution.Model != "new-model" {
 			t.Fatalf("unexpected run record: %+v", r)
 		}

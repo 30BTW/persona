@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -37,7 +38,7 @@ func TestTaskDeliveryAPIValidationAndBackwardCompatibility(t *testing.T) {
 		t.Fatalf("POST task: %d %s", w.Code, w.Body.String())
 	}
 	var created struct {
-		Task Task `json:"task"`
+		Task schedule.Task `json:"task"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
@@ -54,7 +55,7 @@ func TestTaskDeliveryAPIValidationAndBackwardCompatibility(t *testing.T) {
 		t.Fatalf("PUT legacy: %d %s", w.Code, w.Body.String())
 	}
 	var updated struct {
-		Task Task `json:"task"`
+		Task schedule.Task `json:"task"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &updated)
 	if updated.Task.Delivery == nil || updated.Task.Delivery.ThreadID != "omt_standup" {
@@ -67,7 +68,7 @@ func TestTaskDeliveryAPIValidationAndBackwardCompatibility(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("PUT clear: %d %s", w.Code, w.Body.String())
 	}
-	updated.Task = Task{}
+	updated.Task = schedule.Task{}
 	_ = json.Unmarshal(w.Body.Bytes(), &updated)
 	if updated.Task.Delivery != nil {
 		t.Fatalf("PUT null did not clear delivery: %+v", updated.Task.Delivery)
@@ -100,8 +101,8 @@ func TestScheduleToolsAcceptDeliveryAnchor(t *testing.T) {
 		t.Fatalf("expected invalid delivery error")
 	}
 
-	tasks := s.tasksView(ctx, nil)
-	byTitle := map[string]Task{}
+	tasks := s.schedule().TasksView(ctx, nil)
+	byTitle := map[string]schedule.Task{}
 	for _, tk := range tasks {
 		byTitle[tk.Title] = tk
 	}
@@ -144,16 +145,16 @@ func TestScheduledTaskThreadDeliveryPostsInThreadAndCapturesReply(t *testing.T) 
 
 	// Record a scheduled task whose execution conversation is sched_conv_1 and delivery anchor is testChat/testThread.
 	// Use a root message ID as thread_id fallback, or seed anchor via an earlier message; test both via anchor lookup.
-	setTasks(e.s, Task{
+	setTasks(e.s, schedule.Task{
 		ID:           "rt_metrics",
 		Title:        "Daily metrics",
 		Prompt:       "Check metrics",
-		Repeat:       repeatDaily,
+		Repeat:       schedule.RepeatDaily,
 		Time:         "09:00",
 		Enabled:      true,
 		RunMachineID: "server",
 		RunSessionID: "sched_conv_1",
-		Delivery:     &TaskDelivery{Channel: channel.Feishu, ChatID: assistantwire.FeishuChatID(testChat), ThreadID: assistantwire.FeishuThreadID("om_origin_root")},
+		Delivery:     &schedule.TaskDelivery{Channel: channel.Feishu, ChatID: assistantwire.FeishuChatID(testChat), ThreadID: assistantwire.FeishuThreadID("om_origin_root")},
 	})
 
 	// Scheduled run finishes -> feishuMirror delivers into the source Feishu thread.
@@ -202,16 +203,16 @@ func TestScheduledTaskThreadDeliveryRefusesNonOptedInChat(t *testing.T) {
 		proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Done"},
 	)
 	e.sessions("server", proto.Session{SessionID: "sched_conv_2", Assistant: true})
-	setTasks(e.s, Task{
+	setTasks(e.s, schedule.Task{
 		ID:           "rt_denied",
 		Title:        "Denied",
 		Prompt:       "Check",
-		Repeat:       repeatDaily,
+		Repeat:       schedule.RepeatDaily,
 		Time:         "09:00",
 		Enabled:      true,
 		RunMachineID: "server",
 		RunSessionID: "sched_conv_2",
-		Delivery:     &TaskDelivery{Channel: channel.Feishu, ChatID: assistantwire.FeishuChatID(testChat), ThreadID: assistantwire.FeishuThreadID("om_origin_root")},
+		Delivery:     &schedule.TaskDelivery{Channel: channel.Feishu, ChatID: assistantwire.FeishuChatID(testChat), ThreadID: assistantwire.FeishuThreadID("om_origin_root")},
 	})
 
 	e.s.feishuMirror(context.Background(), "server", "sched_conv_2")

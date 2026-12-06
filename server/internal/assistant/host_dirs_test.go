@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -258,7 +259,7 @@ func TestRoundInHomeIsStillSkippedForItsPreviousRound(t *testing.T) {
 	w := httptest.NewRecorder()
 	g.s.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/task-plans/"+planIDPattern.FindString(out)+"/start", strings.NewReader(`{"schedule_grant":true}`)))
 	waitFor(t, "the first round's agent", func() bool { return fakeStarts(g.f) == 1 && len(onlyTodo(g.s).Agents) == 1 })
-	g.s.endRound(machine, session, "deps")
+	g.s.schedule().EndRound(machine, session, "deps")
 
 	machine, session2 := g.round("deps", nil)
 	_, err = roundTaskPlan(g, machine, session2, "~")
@@ -266,7 +267,7 @@ func TestRoundInHomeIsStillSkippedForItsPreviousRound(t *testing.T) {
 	if !errors.As(err, &overlap) || overlap.certainty != assistantwire.PlanOverlapCertaintySuspected {
 		t.Fatalf("the next round's same task in the home while the first runs: %v (%+v), want a suspected overlap", err, overlap)
 	}
-	if run := newestRun(t, g.s, "deps", session2); run.Status != runSkipped || !strings.Contains(run.Error, "Update dependencies") {
+	if run := newestRun(t, g.s, "deps", session2); run.Status != schedule.RunSkipped || !strings.Contains(run.Error, "Update dependencies") {
 		t.Fatalf("the refused round's run = %+v, want skipped with the previous round's task named", run)
 	}
 }

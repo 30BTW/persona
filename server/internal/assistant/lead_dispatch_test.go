@@ -83,7 +83,7 @@ func setupScheduledTurn(f *fakeHub, s *Service, machine, session, sourceKind str
 		return map[string]any{"items": []proto.Item{item}, "has_more": false}, nil
 	})
 	if noteActiveRound {
-		s.noteRound(machine, session, "fu_checkin", "", now)
+		s.schedule().NoteRound(machine, session, "fu_checkin", "", now)
 	}
 }
 
@@ -186,7 +186,7 @@ func TestSupervisorPlanStartsAtOnceInScheduledFollowup(t *testing.T) {
 			f.known[tc.session] = true
 			f.mu.Unlock()
 			setupScheduledTurn(f, s, "server", tc.session, tc.sourceKind, tc.noteActiveRound)
-			if !s.inScheduledTurn(ctx, "server", tc.session) {
+			if !s.schedule().InScheduledTurn(ctx, "server", tc.session) {
 				t.Fatalf("expected %s to be recognized as inScheduledTurn", tc.session)
 			}
 
@@ -260,7 +260,7 @@ func TestSupervisorFollowupPlanPreservesGuardrails(t *testing.T) {
 				f.known["lead1"] = true
 				f.mu.Unlock()
 				setupScheduledTurn(f, s, "server", self, proto.SourceFollowup, true)
-				if !s.inScheduledTurn(ctx, "server", self) {
+				if !s.schedule().InScheduledTurn(ctx, "server", self) {
 					t.Fatalf("%s %s: expected inScheduledTurn", self, step)
 				}
 

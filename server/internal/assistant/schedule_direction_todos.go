@@ -6,14 +6,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-func (s *Service) directionTaskPrompt(ctx context.Context, t Task, due, now time.Time, loc *time.Location, manual, kb bool) string {
-	if t.Repeat != repeatOnce && s.isLeader(ctx, t.SessionID) {
-		t.directionTodos = s.directionUnassignedTodos(ctx, t.SessionID)
+func (s *Service) directionTaskPrompt(ctx context.Context, t schedule.Task, due, now time.Time, loc *time.Location, manual, kb bool) string {
+	if t.Repeat != schedule.RepeatOnce && s.isLeader(ctx, t.SessionID) {
+		t.DirectionTodos = s.directionUnassignedTodos(ctx, t.SessionID)
 	}
-	return taskPrompt(t, due, now, loc, manual, kb, false)
+	return schedule.TaskPrompt(t, due, now, loc, manual, kb, false)
 }
 
 func (s *Service) directionUnassignedTodos(ctx context.Context, lead string) string {

@@ -32,8 +32,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
-	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistant/turnchanges"
 	"github.com/nwverse/persona/server/internal/assistant/views"
@@ -214,6 +214,9 @@ type Service struct {
 	// viewsComponent is the views component (views_wire.go: viewsComp() reads it, and makes it for a Service a test
 	// builds as a literal).
 	viewsComponent atomic.Pointer[views.Component]
+	// scheduleComponent is the schedule component (schedule_wire.go: schedule() reads it, and makes it for a Service a
+	// test builds as a literal): the tasks, runs and delayed waits, and what the scheduler keeps of them (#23799).
+	scheduleComponent atomic.Pointer[schedule.Component]
 	// refs is the provider extensions' values for launcher keys that are references (launcher_secrets.go); nil: none.
 	refs models.LauncherSecrets
 	// trans reaches the transcription contributions (meeting_transcribe_ext.go): the extensions' when they offer it
@@ -232,7 +235,6 @@ type Service struct {
 	originDevices  conversationOriginDevices
 	storeApprovals storeApprovals
 	ownerWaits     ownerActionWaits
-	routineChecks  routinecheck.ApprovalBook
 	preparedExec   preparedExecutorBook
 
 	hubMu       sync.Mutex
@@ -252,8 +254,6 @@ type Service struct {
 	runWorkerOutcome func(func())
 	// runRetry is how long after a failed run the retry goes (0: runRetryDelay; tests shorten it).
 	runRetry time.Duration
-	// turnPoll is how often a run's watcher reads its turn (0: turnPollInterval; tests shorten it).
-	turnPoll time.Duration
 	// taskRetry is how long a task waits before its one retry after a dropped link (0: taskStartRetryDelay; tests
 	// shorten it).
 	taskRetry time.Duration
@@ -278,11 +278,6 @@ type Service struct {
 	// logicalInputClock is the clock a logical input's delivery deadline is checked against (logical_undelivered.go;
 	// nil: time.Now, tests set it).
 	logicalInputClock func() time.Time
-	// retryNow is the clock a due retry checks the task's time against (retryStillDue; nil: time.Now, tests set it).
-	retryNow func() time.Time
-	// failureNoticeNow is the clock failure-notice settlement and backoff read (schedule_failure_notices.go; nil:
-	// time.Now, tests set it).
-	failureNoticeNow func() time.Time
 	// machineNow is the clock collectMachineSnapshots checks sample freshness and silent-node age against (nil: time.Now, tests set it).
 	machineNow func() time.Time
 	// backlogHintNow is the clock wait-state backlog hint dedup reads (orchestration_policy.go; nil: time.Now, tests set it).
@@ -369,7 +364,6 @@ type Service struct {
 	quietMessages    keptwatch.RateBook     // quiet_messages.go: external quiet note rate limiting
 	eventLaunches    sync.Map               // event ID to systemEventLaunchWait
 	chatReplies      chatReplyBook          // chat_reply.go: what conversations that wrote as the user were told of the chats
-	wakeOns          wakeOnBook             // schedule_wake_on.go: the chats follow-ups wait on for a reply
 	undelivered      undeliveredBook        // undelivered.go: the owner's messages that could not go in
 	quotes           quoteBook              // relay_quote.go: the owner's messages relays carried, verified
 	handovers        handoverBook           // relay_handover.go: the owner's words handed to and from a direction's lead
@@ -448,19 +442,13 @@ type Service struct {
 	repoRootsMu       sync.Mutex              // pr_number_ref.go: one write of the repository roots at a time
 	repoMirrors       repoMirrorSyncState     // repo_mirrors.go: opt-in low-frequency periodic mirror sync
 	// ownerVerifiesAll: every deployed task asks the owner to verify, not only the big ones (ownerVerifies; tests).
-	ownerVerifiesAll         bool
-	visualEvidenceRoot       string       // optional contained artifact root for local visual evidence reads (visual_evidence.go)
-	later                    laterBook    // later.go: questions that can wait for a briefing
-	reporters                reporterBook // reporters.go
-	sched                    schedule     // schedule.go
-	delayedMu                sync.Mutex   // delayed_waits.go: one local writer to the durable wait backlog
-	delayedRecoveryMu        sync.Mutex   // one restore pass; tracks entries already armed by this incarnation
-	delayedReceiptsRecovered bool         // initial receipt-claim requeue has completed for this incarnation
-	delayedRestored          map[string]bool
-	delayedRestoredDone      atomic.Bool   // true once restoreDelayedWaits succeeded for this incarnation
-	tasks                    tasksState    // tasks.go
-	taskSpaces               taskSpaceBook // task_space.go: herdr leader-task placement and ownership
-	questions                questions     // tools.go (ask_user)
+	ownerVerifiesAll   bool
+	visualEvidenceRoot string        // optional contained artifact root for local visual evidence reads (visual_evidence.go)
+	later              laterBook     // later.go: questions that can wait for a briefing
+	reporters          reporterBook  // reporters.go
+	tasks              tasksState    // tasks.go
+	taskSpaces         taskSpaceBook // task_space.go: herdr leader-task placement and ownership
+	questions          questions     // tools.go (ask_user)
 	// deadlineSweeping: a sweep of the decisions past their deadline is running (decision_deadline.go).
 	deadlineSweeping   atomic.Bool
 	askTodos           askTodoBook                  // ask_todo.go: the questions nobody answered, now to-dos
@@ -510,7 +498,6 @@ type Service struct {
 	conversationSwitches conversationSwitchBook    // Assistant conversation batch switches (conversations_switch.go)
 	fleet                fleetBook                 // what comes from the nodes (fleet.go)
 	convAttention        conversationAttentionBook // the main conversation's silent-round unread cache
-	quietRuns            quietRunBook              // scheduled runs with nothing to report (schedule_quiet.go)
 	nextSug              nextSuggestBook           // suggest_next.go: the hub-made next-message suggestions
 	askUp                escalationBook            // cards that reached the user through an escalation (ask_route.go), under fleet.mu
 	qTimeout             asktimeout.Book           // due questions left waiting for the owner (ask_timeout.go)
@@ -676,8 +663,8 @@ func New(o Options) *Service {
 	s.skillRoutes()
 	s.workoutRoutes()
 	s.healthRoutes() // the Health module (health_layer.go)
-	s.scheduleRoutes()
-	s.scheduleGrantRoutes()
+	s.schedule().ScheduleRoutes()
+	s.schedule().ScheduleGrantRoutes()
 	s.overviewDigestRoutes() // PR-D2: server-owned overview digest (overviewdigest component)
 	s.placeRoutes()
 	reg := s.newRegistry() // the typed seam the modules register through (seam_ports.go)
@@ -1412,7 +1399,7 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 			}
 		}
 	}
-	snap.Tasks = s.taskViews(ctx)
+	snap.Tasks = s.schedule().TaskViews(ctx)
 	snap.Partial = snap.Partial || snap.Tasks == nil
 	snap.Todos = s.todoReport(ctx)
 	snap.Partial = snap.Partial || snap.Todos == nil

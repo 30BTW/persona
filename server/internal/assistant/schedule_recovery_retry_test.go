@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -101,18 +102,18 @@ func TestScheduledProviderFailureRetriesAtAdvertisedRecoveryTime(t *testing.T) {
 				st := withDelayedWaitCAS(&memStore{})
 				f := newFakeHub().withMachine()
 				s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
-				s.turnPoll = time.Second
+				s.schedule().SetTurnPoll(time.Second)
 				now := time.Now().UTC()
 
-				task := Task{ID: "p", Title: "Example check", Prompt: "Check the example", Repeat: repeatInterval,
+				task := schedule.Task{ID: "p", Title: "Example check", Prompt: "Check the example", Repeat: schedule.RepeatInterval,
 					EveryMinutes: 60, At: now.Add(2 * time.Hour), Enabled: true, MachineID: "server", CreatedBy: "assistant"}
 				sc := setTasks(s, task)
-				sc.mu.Lock()
-				if err := s.saveLocked(sc, sc.tasks); err != nil {
-					sc.mu.Unlock()
+				sc.Mu.Lock()
+				if err := s.schedule().SaveLocked(sc, sc.Tasks); err != nil {
+					sc.Mu.Unlock()
 					t.Fatal(err)
 				}
-				sc.mu.Unlock()
+				sc.Mu.Unlock()
 
 				f.items = []proto.Item{{ID: "prompt-1", Role: "user", Kind: proto.KindText, Text: "Check the example"}}
 				sess := proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusWorking, State: proto.StateWorking,
@@ -123,17 +124,17 @@ func TestScheduledProviderFailureRetriesAtAdvertisedRecoveryTime(t *testing.T) {
 				s.putWork(context.Background(), db.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: now,
 					Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: now, At: now}})
 
-				run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, of: now}
-				run.ID = s.recordRun(run)
+				run := schedule.ScheduleRun{RefID: task.ID, Status: schedule.RunOK, MachineID: "server", SessionID: "s1", Due: now, At: now, Of: now}
+				run.ID = s.schedule().RecordRun(run)
 
 				done := make(chan struct{})
 				go func() {
-					s.watchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
+					s.schedule().WatchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
 					close(done)
 				}()
 				synctest.Wait()
 				// Let waitTurnEnd observe the working turn before it ends with the terminal error.
-				<-time.After(2 * s.turnPoll)
+				<-time.After(2 * s.schedule().TurnPoll())
 				synctest.Wait()
 
 				turnAt := time.Now().UTC()
@@ -146,11 +147,11 @@ func TestScheduledProviderFailureRetriesAtAdvertisedRecoveryTime(t *testing.T) {
 					tc.setupSess(&sess, turnAt, wantRecovery)
 				}
 				f.setSessions("server", sess)
-				<-time.After(3 * s.turnPoll)
+				<-time.After(3 * s.schedule().TurnPoll())
 				synctest.Wait()
 
 				// Confirm the delayed wait was persisted for the recovery window (+ safety margin), not 3 minutes.
-				doc, err := s.readDelayedWaits(context.Background())
+				doc, err := s.schedule().ReadDelayedWaits(context.Background())
 				if err != nil || len(doc.Waits) != 1 {
 					t.Fatalf("persisted delayed waits = %+v, err=%v; want 1", doc.Waits, err)
 				}
@@ -195,12 +196,12 @@ func TestScheduledProviderFailureRetriesAtAdvertisedRecoveryTime(t *testing.T) {
 				sess.Status, sess.State = proto.StatusDone, proto.StateIdle
 				sess.UpdatedAt = time.Now().UTC()
 				f.setSessions("server", sess)
-				<-time.After(3 * s.turnPoll)
+				<-time.After(3 * s.schedule().TurnPoll())
 				synctest.Wait()
 				if got := f.sent(); got != 1 {
 					t.Fatalf("failed retry triggered another send: total sent=%d, want 1", got)
 				}
-				doc, err = s.readDelayedWaits(context.Background())
+				doc, err = s.schedule().ReadDelayedWaits(context.Background())
 				if err != nil || len(doc.Waits) != 0 {
 					t.Fatalf("failed retry persisted another delayed wait: %+v, err=%v", doc.Waits, err)
 				}
@@ -225,7 +226,7 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 	n := newFakeHub().withMachine()
 	first := newServiceOn(t, n, st)
 	first.runRetry = time.Hour
-	first.turnPoll = 50 * time.Millisecond
+	first.schedule().SetTurnPoll(50 * time.Millisecond)
 
 	recovery := time.Now().UTC().Add(45 * time.Minute).Truncate(time.Minute)
 	errText := "API Error: 503 · no account available; an account becomes available again at " +
@@ -233,7 +234,7 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 
 	var waitMu sync.Mutex
 	var recordedRecovery time.Time
-	first.sched.limitWait = func(reset, _ time.Time) time.Duration {
+	first.schedule().SchedState().LimitWait = func(reset, _ time.Time) time.Duration {
 		waitMu.Lock()
 		recordedRecovery = reset
 		waitMu.Unlock()
@@ -245,28 +246,28 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 	releaseOld := make(chan struct{})
 	oldExited := make(chan struct{})
 	var once sync.Once
-	first.retryNow = func() time.Time {
+	first.schedule().SetRetryNow(func() time.Time {
 		once.Do(func() { close(oldAtDeadline) })
 		<-releaseOld
 		defer close(oldExited)
 		runtime.Goexit()
 		panic("unreachable")
-	}
+	})
 	t.Cleanup(func() {
 		close(releaseOld)
 		<-oldExited
 	})
 
 	due := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
-	task := Task{ID: "morning", Title: "Morning check", Prompt: "Check status", Repeat: repeatDaily, Time: "09:00",
+	task := schedule.Task{ID: "morning", Title: "Morning check", Prompt: "Check status", Repeat: schedule.RepeatDaily, Time: "09:00",
 		Enabled: true, MachineID: "server", CreatedBy: "assistant", Facts: true}
 	sc := setTasks(first, task)
-	sc.mu.Lock()
-	if err := first.saveLocked(sc, sc.tasks); err != nil {
-		sc.mu.Unlock()
+	sc.Mu.Lock()
+	if err := first.schedule().SaveLocked(sc, sc.Tasks); err != nil {
+		sc.Mu.Unlock()
 		t.Fatal(err)
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	turnAt := time.Now().UTC().Add(-time.Minute)
 	n.items = []proto.Item{{ID: "p1", Role: "user", Kind: proto.KindText, Text: "Check status"}}
@@ -276,12 +277,12 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 	first.putWork(context.Background(), db.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: turnAt,
 		Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: turnAt, At: turnAt}})
 
-	run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: due, At: turnAt, of: turnAt}
-	run.ID = first.recordRun(run)
+	run := schedule.ScheduleRun{RefID: task.ID, Status: schedule.RunOK, MachineID: "server", SessionID: "s1", Due: due, At: turnAt, Of: turnAt}
+	run.ID = first.schedule().RecordRun(run)
 
-	go first.watchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
+	go first.schedule().WatchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
 	go func() {
-		<-time.After(2 * first.turnPoll)
+		<-time.After(2 * first.schedule().TurnPoll())
 		n.setItems(proto.Item{ID: "e1", Role: "assistant", Kind: proto.KindText, Text: errText})
 		n.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, State: proto.StateIdle,
 			Assistant: true, Cwd: "/home/me/.persona/assistant", LastText: errText, TurnError: errText,
@@ -304,7 +305,7 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 	}
 
 	// Verify the persisted wait exists in the durable store before manager #2 starts.
-	doc, err := first.readDelayedWaits(context.Background())
+	doc, err := first.schedule().ReadDelayedWaits(context.Background())
 	if err != nil || len(doc.Waits) != 1 || doc.Waits[0].Retry == nil || !doc.Waits[0].Retry.Run.Due.Equal(due) {
 		t.Fatalf("persisted wait = %+v, err=%v", doc.Waits, err)
 	}
@@ -318,7 +319,7 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 	t.Cleanup(stop)
 	second := newServiceOn(t, n, st)
 	second.runRetry = time.Hour
-	second.turnPoll = 20 * time.Millisecond
+	second.schedule().SetTurnPoll(20 * time.Millisecond)
 	go second.Run(runCtx)
 
 	select {
@@ -327,22 +328,22 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 		t.Fatalf("replacement manager did not dispatch the restored recovery retry; sends=%d", n.sent())
 	}
 	waitFor(t, "the restored retry run to record with preserved Due", func() bool {
-		sc := second.loadSchedule(context.Background())
-		sc.mu.Lock()
-		defer sc.mu.Unlock()
-		return slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool {
+		sc := second.schedule().LoadSchedule(context.Background())
+		sc.Mu.Lock()
+		defer sc.Mu.Unlock()
+		return slices.ContainsFunc(sc.Runs, func(r schedule.ScheduleRun) bool {
 			return r.RefID == task.ID && r.Retried && r.Due.Equal(due)
 		})
 	})
 	waitFor(t, "the restored retry to retain its durable watcher", func() bool {
-		doc, err := second.readDelayedWaits(context.Background())
+		doc, err := second.schedule().ReadDelayedWaits(context.Background())
 		return err == nil && len(doc.Waits) == 1 && doc.Waits[0].Dispatch != nil && doc.Waits[0].Dispatch.RunID != ""
 	})
 	n.setItems(proto.Item{ID: "retry-ok", Role: "assistant", Kind: proto.KindText, Text: "Recovered"})
 	n.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, State: proto.StateIdle,
 		Assistant: true, Cwd: "/home/me/.persona/assistant", LastText: "Recovered", UpdatedAt: time.Now()})
 	waitFor(t, "the completed retry to leave delayed_waits", func() bool {
-		doc, err := second.readDelayedWaits(context.Background())
+		doc, err := second.schedule().ReadDelayedWaits(context.Background())
 		return err == nil && len(doc.Waits) == 0
 	})
 	if got := n.sent(); got != 1 {
@@ -352,7 +353,7 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 	// Manager #3 starting from the same store must never dispatch again.
 	third := newServiceOn(t, n, st)
 	third.runRetry = time.Hour
-	third.restoreDelayedWaits(context.Background())
+	third.schedule().RestoreDelayedWaits(context.Background())
 	if got := n.sent(); got != 1 {
 		t.Fatalf("third manager dispatched again: sends=%d, want 1", got)
 	}
@@ -366,11 +367,11 @@ func TestScheduledProviderRecoveryPendingTransientWakeNeverReplays(t *testing.T)
 		st := withDelayedWaitCAS(&memStore{})
 		f := newFakeHub().withMachine()
 		s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
-		s.turnPoll = time.Second
+		s.schedule().SetTurnPoll(time.Second)
 		now := time.Now().UTC()
 		errText := "API Error: 503 Service Unavailable (Retry-After: 1800)"
 
-		task := Task{ID: "p", Title: "Example check", Prompt: "Check the example", Repeat: repeatInterval,
+		task := schedule.Task{ID: "p", Title: "Example check", Prompt: "Check the example", Repeat: schedule.RepeatInterval,
 			EveryMinutes: 60, At: now.Add(2 * time.Hour), Enabled: true, MachineID: "server"}
 		setTasks(s, task)
 
@@ -382,12 +383,12 @@ func TestScheduledProviderRecoveryPendingTransientWakeNeverReplays(t *testing.T)
 		f.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, State: proto.StateUnread,
 			Assistant: true, TurnError: errText, TurnErrorKind: proto.TurnErrorTransient, UpdatedAt: now})
 
-		run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, of: now}
-		run.ID = s.recordRun(run)
+		run := schedule.ScheduleRun{RefID: task.ID, Status: schedule.RunOK, MachineID: "server", SessionID: "s1", Due: now, At: now, Of: now}
+		run.ID = s.schedule().RecordRun(run)
 
 		done := make(chan struct{})
 		go func() {
-			s.watchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
+			s.schedule().WatchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
 			close(done)
 		}()
 		synctest.Wait()
@@ -395,7 +396,7 @@ func TestScheduledProviderRecoveryPendingTransientWakeNeverReplays(t *testing.T)
 		// Wait well past 3 minutes while transient recovery is still pending: no failure, no delayed wait, no replay.
 		<-time.After(5 * time.Minute)
 		synctest.Wait()
-		doc, err := s.readDelayedWaits(context.Background())
+		doc, err := s.schedule().ReadDelayedWaits(context.Background())
 		if err != nil || len(doc.Waits) != 0 {
 			t.Fatalf("pending transient wake still created delayed wait: %+v, err=%v", doc.Waits, err)
 		}
@@ -409,7 +410,7 @@ func TestScheduledProviderRecoveryPendingTransientWakeNeverReplays(t *testing.T)
 			Assistant: true, LastText: "Recovered answer", UpdatedAt: time.Now().UTC()})
 		select {
 		case <-done:
-		case <-time.After(10 * s.turnPoll):
+		case <-time.After(10 * s.schedule().TurnPoll()):
 			t.Fatal("watcher did not exit after transient recovery succeeded")
 		}
 		synctest.Wait()
@@ -425,11 +426,11 @@ func TestScheduledProviderRecoveryPendingTransientWakeNeverReplays(t *testing.T)
 		wakeAt := time.Now().UTC().Add(time.Minute)
 		s.putWork(context.Background(), db.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: w.Retry.LimitTurn, WakeAt: &wakeAt,
 			Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: w.Retry.LimitTurn, At: w.Retry.LimitTurn, WakeAt: wakeAt}})
-		s.runScheduledLimitRetry(context.Background(), w, true)
+		s.schedule().RunScheduledLimitRetry(context.Background(), w, true)
 		if got := n.sent(); got != 0 {
 			t.Fatalf("persisted retry dispatched %d times despite pending transient wake", got)
 		}
-		doc, err := s.readDelayedWaits(context.Background())
+		doc, err := s.schedule().ReadDelayedWaits(context.Background())
 		if err != nil || len(doc.Waits) != 0 {
 			t.Fatalf("cancelled delayed wait remained in store: %+v, err=%v", doc.Waits, err)
 		}
@@ -497,11 +498,11 @@ func TestScheduledProviderFailureFallbackOnMissingMalformedOrPastMetadata(t *tes
 				st := withDelayedWaitCAS(&memStore{})
 				f := newFakeHub().withMachine()
 				s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
-				s.turnPoll = time.Second
+				s.schedule().SetTurnPoll(time.Second)
 				now := time.Now().UTC()
 				errText := tc.errText(now)
 
-				task := Task{ID: "p", Title: "Example check", Prompt: "Check the example", Repeat: repeatInterval,
+				task := schedule.Task{ID: "p", Title: "Example check", Prompt: "Check the example", Repeat: schedule.RepeatInterval,
 					EveryMinutes: 60, At: now.Add(2 * time.Hour), Enabled: true, MachineID: "server"}
 				setTasks(s, task)
 
@@ -512,16 +513,16 @@ func TestScheduledProviderFailureFallbackOnMissingMalformedOrPastMetadata(t *tes
 				s.putWork(context.Background(), db.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: now,
 					Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: now, At: now}})
 
-				run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, of: now}
-				run.ID = s.recordRun(run)
+				run := schedule.ScheduleRun{RefID: task.ID, Status: schedule.RunOK, MachineID: "server", SessionID: "s1", Due: now, At: now, Of: now}
+				run.ID = s.schedule().RecordRun(run)
 
 				done := make(chan struct{})
 				go func() {
-					s.watchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
+					s.schedule().WatchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
 					close(done)
 				}()
 				synctest.Wait()
-				<-time.After(2 * s.turnPoll)
+				<-time.After(2 * s.schedule().TurnPoll())
 				synctest.Wait()
 
 				sess.Status, sess.State = proto.StatusDone, proto.StateIdle
@@ -531,17 +532,17 @@ func TestScheduledProviderFailureFallbackOnMissingMalformedOrPastMetadata(t *tes
 					tc.setupSess(&sess, sess.UpdatedAt)
 				}
 				f.setSessions("server", sess)
-				<-time.After(3 * s.turnPoll)
+				<-time.After(3 * s.schedule().TurnPoll())
 				synctest.Wait()
 
 				// No durable recovery-time wait should have been created.
-				doc, err := s.readDelayedWaits(context.Background())
+				doc, err := s.schedule().ReadDelayedWaits(context.Background())
 				if err != nil || len(doc.Waits) != 0 {
 					t.Fatalf("unexpected durable delayed wait for fallback case: %+v, err=%v", doc.Waits, err)
 				}
 
 				// Before 3 minutes: not retried yet.
-				<-time.After(runRetryDelay - 10*time.Second)
+				<-time.After(schedule.RunRetryDelay - 10*time.Second)
 				synctest.Wait()
 				if got := f.sent(); got != 0 || retried(s) {
 					t.Fatalf("retried before fixed runRetryDelay: sent=%d retried=%v", got, retried(s))
@@ -564,7 +565,7 @@ func TestScheduledProviderFailureFallbackOnMissingMalformedOrPastMetadata(t *tes
 				sess.LastText, sess.TurnError, sess.TurnErrorKind, sess.TurnErrorResetsAt = "Done", "", "", nil
 				sess.UpdatedAt = time.Now().UTC()
 				f.setSessions("server", sess)
-				<-time.After(3 * s.turnPoll)
+				<-time.After(3 * s.schedule().TurnPoll())
 				synctest.Wait()
 			})
 		})
@@ -579,12 +580,12 @@ func TestScheduledProviderRecoveryRetainsTaskRevalidationOnMissingSession(t *tes
 		st := withDelayedWaitCAS(&memStore{})
 		f := newFakeHub().withMachine()
 		s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
-		s.turnPoll = time.Second
+		s.schedule().SetTurnPoll(time.Second)
 		now := time.Now().UTC().Truncate(time.Minute)
 		recovery := now.Add(30 * time.Minute)
 		errText := "API Error: 503 available again at " + recovery.Format("2006-01-02 15:04") + " UTC"
 
-		task := Task{ID: "p", Title: "Example check", Prompt: "Check the example", Repeat: repeatInterval,
+		task := schedule.Task{ID: "p", Title: "Example check", Prompt: "Check the example", Repeat: schedule.RepeatInterval,
 			EveryMinutes: 60, At: now.Add(2 * time.Hour), Enabled: true, MachineID: "server"}
 		setTasks(s, task)
 
@@ -620,25 +621,25 @@ func TestScheduledProviderRecoveryRetainsTaskRevalidationOnMissingSession(t *tes
 
 		s.putWork(context.Background(), db.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: now,
 			Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: now, At: now}})
-		run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, of: now}
-		run.ID = s.recordRun(run)
+		run := schedule.ScheduleRun{RefID: task.ID, Status: schedule.RunOK, MachineID: "server", SessionID: "s1", Due: now, At: now, Of: now}
+		run.ID = s.schedule().RecordRun(run)
 
 		done := make(chan struct{})
 		go func() {
-			s.watchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
+			s.schedule().WatchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
 			close(done)
 		}()
 		synctest.Wait()
-		<-time.After(2 * s.turnPoll)
+		<-time.After(2 * s.schedule().TurnPoll())
 		synctest.Wait()
 
 		f.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, State: proto.StateIdle,
 			Assistant: true, LastText: errText, TurnError: errText, UpdatedAt: now})
-		<-time.After(3 * s.turnPoll)
+		<-time.After(3 * s.schedule().TurnPoll())
 		synctest.Wait()
 
 		// Confirm durable wait was created even though session lookup was hidden.
-		doc, err := s.readDelayedWaits(context.Background())
+		doc, err := s.schedule().ReadDelayedWaits(context.Background())
 		if err != nil || len(doc.Waits) != 1 {
 			t.Fatalf("delayed waits = %+v, err=%v; want 1", doc.Waits, err)
 		}
@@ -663,7 +664,7 @@ func TestScheduledProviderRecoveryRetainsTaskRevalidationOnMissingSession(t *tes
 		if got := f.sent(); got != 0 || retried(s) {
 			t.Fatalf("advanced conversation still retried: sent=%d retried=%v", got, retried(s))
 		}
-		doc, err = s.readDelayedWaits(context.Background())
+		doc, err = s.schedule().ReadDelayedWaits(context.Background())
 		if err != nil || len(doc.Waits) != 0 {
 			t.Fatalf("cancelled wait remained in store: %+v, err=%v", doc.Waits, err)
 		}

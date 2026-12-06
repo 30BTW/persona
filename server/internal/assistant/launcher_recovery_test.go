@@ -348,13 +348,13 @@ func TestTaskBaselineUsesOnlyConfiguredRemoteFallback(t *testing.T) {
 	f.hello.Models.LauncherRecovery = map[string]LauncherRecovery{
 		"remote": {WaitSeconds: 1},
 	}
-	if got, err := s.taskModelBaseline(context.Background(), "remote"); err != nil || got.Provider != "launcher.main" {
+	if got, err := s.schedule().TaskModelBaseline(context.Background(), "remote"); err != nil || got.Provider != "launcher.main" {
 		t.Fatalf("unconfigured remote fallback: %+v, err %v", got, err)
 	}
 	f.hello.Models.LauncherRecovery = map[string]LauncherRecovery{
 		"remote": {WaitSeconds: 1, Fallbacks: map[string][]string{"main": {"remote"}}},
 	}
-	if got, err := s.taskModelBaseline(context.Background(), "remote"); err != nil || got.Provider != "launcher.remote" {
+	if got, err := s.schedule().TaskModelBaseline(context.Background(), "remote"); err != nil || got.Provider != "launcher.remote" {
 		t.Fatalf("configured remote fallback: %+v, err %v", got, err)
 	}
 	refreshes := 0
@@ -388,7 +388,7 @@ func TestTaskBaselineWaitsForRemoteLauncherRecovery(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		binding, err := s.taskModelBaseline(context.Background(), "remote")
+		binding, err := s.schedule().TaskModelBaseline(context.Background(), "remote")
 		done <- result{binding: binding, err: err}
 	}()
 	waitFor(t, "a fresh remote launcher read", func() bool {

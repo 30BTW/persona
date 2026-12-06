@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -235,8 +236,8 @@ func TestDecisionTerminalScheduleLeavesRefusalForSupervisor(t *testing.T) {
 	ag := todo.Agents[0]
 	refuseResumeForDecision(t, s, f, todo.Origin, stoppedWithCause(ag.SessionID, proto.StopUser))
 	now := time.Now().UTC()
-	task := Task{ID: "schedule-check", TodoID: todo.ID, TodoProgress: &scheduleTodoProgress{Since: now.Add(-2 * time.Hour)}}
-	s.escalateScheduledTodo(t.Context(), task, ScheduleRun{ID: "check-run", At: now}, ScheduleTodoAssessment{NoProgress: 2, Reason: "No new result"})
+	task := schedule.Task{ID: "schedule-check", TodoID: todo.ID, TodoProgress: &schedule.ScheduleTodoProgress{Since: now.Add(-2 * time.Hour)}}
+	s.schedule().EscalateScheduledTodo(t.Context(), task, schedule.ScheduleRun{ID: "check-run", At: now}, schedule.ScheduleTodoAssessment{NoProgress: 2, Reason: "No new result"})
 	if a := askOf(s, todo.ID); a == nil || a.Check != task.ID || a.ResumeTerminal != nil {
 		t.Fatalf("schedule's decision: %+v", a)
 	}

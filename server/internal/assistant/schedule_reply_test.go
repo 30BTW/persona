@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -36,7 +37,7 @@ func scheduledReplyFleet(t *testing.T, st Store) (*Service, *fakeHub, *fleetDevs
 
 func TestProseReplyQuietFreshRunDoesNotBecomeBusy(t *testing.T) {
 	s, f, d := scheduledReplyFleet(t, nil)
-	x := newQuietFixture(t, s, f, func(task *Task) { task.FreshEachRun = true })
+	x := newQuietFixture(t, s, f, func(task *schedule.Task) { task.FreshEachRun = true })
 	machine, _ := s.fleetMachine("server")
 	x.done.Cwd = machine.assistantCwd()
 	working := x.done
@@ -48,19 +49,19 @@ func TestProseReplyQuietFreshRunDoesNotBecomeBusy(t *testing.T) {
 	// This is a future self-directed plan, not a request for the owner to decide.
 	const reply = "下一步：开盘后重新看区间，再决定要不要开仓。"
 	x.done.LastText = reply
-	x.end(x.done, quietUse("q1", scheduleRunQuietTool), quietResult("q1", false), quietReply(reply))
+	x.end(x.done, quietUse("q1", schedule.ScheduleRunQuietTool), quietResult("q1", false), quietReply(reply))
 	d.setSessions("server", []proto.Session{x.done})
 	if !x.quiet(x.done) {
 		t.Fatal("completed scheduled turn was not quiet")
 	}
-	run := ScheduleRun{Kind: "routine", RefID: x.task.ID, Title: x.task.Title, At: time.Now(), Status: runOK, MachineID: "server", SessionID: x.done.SessionID}
-	run.ID = s.recordRun(run)
-	call, ok := s.quietRunTurn(t.Context(), "server", x.done)
+	run := schedule.ScheduleRun{Kind: "routine", RefID: x.task.ID, Title: x.task.Title, At: time.Now(), Status: schedule.RunOK, MachineID: "server", SessionID: x.done.SessionID}
+	run.ID = s.schedule().RecordRun(run)
+	call, ok := s.schedule().QuietRunTurn(t.Context(), "server", x.done)
 	if !ok {
 		t.Fatal("quiet receipt missing")
 	}
-	s.recordQuietRun(run, call, "server", x.done)
-	if got := runByID(t, s, run.ID); !got.Quiet || got.Status != runOK {
+	s.schedule().RecordQuietRun(run, call, "server", x.done)
+	if got := runByID(t, s, run.ID); !got.Quiet || got.Status != schedule.RunOK {
 		t.Fatalf("run not completed quietly: %+v", got)
 	}
 	s.publish(t.Context())
@@ -68,7 +69,7 @@ func TestProseReplyQuietFreshRunDoesNotBecomeBusy(t *testing.T) {
 	if row.State == proto.StateNeedsYou || row.PendingInteractions != 0 {
 		t.Fatalf("prose plan became Needs you: %+v", row)
 	}
-	if s.sessionBusy(t.Context(), "server", x.done.SessionID) {
+	if s.schedule().SessionBusy(t.Context(), "server", x.done.SessionID) {
 		t.Fatal("finished prose plan is busy")
 	}
 	next, err := runNow(t, s, x.task.ID)
@@ -95,7 +96,7 @@ func inferredCardLegacyUpgrade(t *testing.T, by string) {
 	done := proto.Session{SessionID: sid, Cwd: machine.assistantCwd(), Status: proto.StatusDone, UpdatedAt: now}
 	f.setSessions("server", done)
 	d.setSessions("server", []proto.Session{done})
-	task := Task{ID: "routine", Title: "Patrol", Prompt: "Check for changes.", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, FreshEachRun: true, RunMachineID: "server", RunSessionID: sid, RunLauncher: "claude"}
+	task := schedule.Task{ID: "routine", Title: "Patrol", Prompt: "Check for changes.", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, FreshEachRun: true, RunMachineID: "server", RunSessionID: sid, RunLauncher: "claude"}
 	setTasks(s, task)
 	w := proto.WorkState{By: by, Phase: proto.WorkBlocked, On: proto.WaitUser, TurnAt: now, InteractionID: "work_legacy_plan", Questions: []proto.Question{{Question: "再决定要不要开仓。"}}}
 	e := db.SessionWork{MachineID: "server", SessionID: sid, TurnAt: now, UpdatedAt: now, InteractionID: string(w.InteractionID), Work: w}
@@ -119,7 +120,7 @@ func inferredCardLegacyUpgrade(t *testing.T, by string) {
 	}
 	s.publish(t.Context())
 	row := listed(t, s, "server", sid)
-	if row.State == proto.StateNeedsYou || row.PendingInteractions != 0 || s.sessionBusy(t.Context(), "server", sid) {
+	if row.State == proto.StateNeedsYou || row.PendingInteractions != 0 || s.schedule().SessionBusy(t.Context(), "server", sid) {
 		t.Fatalf("upgrade left scheduled session blocked: %+v", row)
 	}
 	rec, err := st.InteractionRecord(t.Context(), ix.ID)
@@ -139,7 +140,7 @@ func TestProseReplyFreshRunStillWaitsForRealApproval(t *testing.T) {
 	done := proto.Session{SessionID: "approval-run", Cwd: machine.assistantCwd(), Status: proto.StatusDone, UpdatedAt: time.Now()}
 	f.setSessions("server", done)
 	d.setSessions("server", []proto.Session{done})
-	setTasks(s, Task{ID: "routine", Title: "Patrol", Prompt: "Check for changes.", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, FreshEachRun: true, RunMachineID: "server", RunSessionID: done.SessionID, RunLauncher: "claude"})
+	setTasks(s, schedule.Task{ID: "routine", Title: "Patrol", Prompt: "Check for changes.", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, FreshEachRun: true, RunMachineID: "server", RunSessionID: done.SessionID, RunLauncher: "claude"})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() {
@@ -150,10 +151,10 @@ func TestProseReplyFreshRunStillWaitsForRealApproval(t *testing.T) {
 	if row := listed(t, s, "server", done.SessionID); row.State != proto.StateNeedsYou {
 		t.Fatalf("real approval not Needs you: %+v", row)
 	}
-	if !s.sessionBusy(t.Context(), "server", done.SessionID) {
+	if !s.schedule().SessionBusy(t.Context(), "server", done.SessionID) {
 		t.Fatal("real approval is not busy")
 	}
-	if _, err := runNow(t, s, "routine"); !errors.Is(err, errTaskBusy) {
+	if _, err := runNow(t, s, "routine"); !errors.Is(err, schedule.ErrTaskBusy) {
 		t.Fatalf("fresh run bypassed real approval: %v", err)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -210,7 +211,7 @@ func (s *Service) originMachine(ctx context.Context, id string) string {
 }
 
 // taskOwnOrigin verifies that the saved destination belongs to an ordinary task conversation.
-func (s *Service) taskOwnOrigin(ctx context.Context, t Task) bool {
+func (s *Service) taskOwnOrigin(ctx context.Context, t schedule.Task) bool {
 	b := &s.origins
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -263,24 +264,24 @@ func (s *Service) gatherOriginEvidence(ctx context.Context) originEvidence {
 		}
 		b.mu.Unlock()
 	}
-	if sc, err := s.lockedSchedule(ctx); err == nil {
+	if sc, err := s.schedule().LockedSchedule(ctx); err == nil {
 		into := map[string]bool{} // conversations tasks send into: the user's, not the task's
-		for _, t := range sc.tasks {
+		for _, t := range sc.Tasks {
 			if t.SessionID != "" {
 				into[t.SessionID] = true
 			}
 		}
-		for _, t := range sc.tasks {
+		for _, t := range sc.Tasks {
 			if t.RunSessionID != "" {
 				ev.tasks[t.RunSessionID] = t.ID
 			}
 		}
-		for _, r := range sc.runs {
+		for _, r := range sc.Runs {
 			if r.SessionID != "" && !into[r.SessionID] && ev.tasks[r.SessionID] == "" {
 				ev.tasks[r.SessionID] = r.RefID
 			}
 		}
-		sc.mu.Unlock()
+		sc.Mu.Unlock()
 	}
 	return ev
 }

@@ -41,7 +41,7 @@ func TestExternalCannotBeConfiguredForAnyPurpose(t *testing.T) {
 	binding := ModelBinding{Provider: models.LauncherProvider(l.Name), Model: "vendor/model-one"}
 	st := s.store().(*memStore)
 	_ = s.models().ModelProviders(t.Context())
-	_ = s.taskViews(t.Context())
+	_ = s.schedule().TaskViews(t.Context())
 	// Provider discovery also initializes the enabled node's external directory asynchronously.
 	// Finish that observable cache write before checking that every rejected edit writes nothing.
 	waitFor(t, "the fixture's external directory initialization", func() bool {

@@ -31,7 +31,7 @@ func testScheduledUsageLimitRetryRestoredAfterRestart(t *testing.T, st Store) {
 	n := newFakeHub().withMachine()
 	first := newServiceOn(t, n, st)
 	first.runRetry = time.Hour
-	first.sched.limitWait = func(time.Time, time.Time) time.Duration { return 0 } // already overdue
+	first.schedule().SchedState().LimitWait = func(time.Time, time.Time) time.Duration { return 0 } // already overdue
 
 	// Hold the old watcher after its original wait but before it can claim or send the retry. This models losing the
 	// process without letting the old manager win the race against its replacement.
@@ -39,13 +39,13 @@ func testScheduledUsageLimitRetryRestoredAfterRestart(t *testing.T, st Store) {
 	releaseOld := make(chan struct{})
 	oldExited := make(chan struct{})
 	var once sync.Once
-	first.retryNow = func() time.Time {
+	first.schedule().SetRetryNow(func() time.Time {
 		once.Do(func() { close(oldAtDeadline) })
 		<-releaseOld
 		defer close(oldExited)
 		runtime.Goexit() // abandon this old-manager watcher without dispatching it
 		panic("unreachable")
-	}
+	})
 	t.Cleanup(func() {
 		close(releaseOld)
 		// Only a watcher parked at its deadline is waited for. A test that failed before one got there must stay a
@@ -69,16 +69,16 @@ func testScheduledUsageLimitRetryRestoredAfterRestart(t *testing.T, st Store) {
 
 	// runNow in limitRun does not advance the ordinary interval schedule. Put its next ordinary run safely in the
 	// future so only restoration of the failed run's retry can dispatch on the replacement manager.
-	sc := first.loadSchedule(context.Background())
-	sc.mu.Lock()
-	i := sc.indexLocked("p")
+	sc := first.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	i := sc.IndexLocked("p")
 	if i < 0 {
-		sc.mu.Unlock()
+		sc.Mu.Unlock()
 		t.Fatal("the scheduled task disappeared")
 	}
-	sc.tasks[i].At = time.Now().Add(time.Hour)
-	err := first.saveLocked(sc, sc.tasks)
-	sc.mu.Unlock()
+	sc.Tasks[i].At = time.Now().Add(time.Hour)
+	err := first.schedule().SaveLocked(sc, sc.Tasks)
+	sc.Mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}

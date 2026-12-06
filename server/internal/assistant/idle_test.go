@@ -65,13 +65,13 @@ func TestManagerIdle(t *testing.T) {
 	busy("2 event(s)")
 	b.pending.Add(-2)
 
-	s.sched.mu.Lock()
-	s.sched.sending = map[string]bool{"t1": true}
-	s.sched.mu.Unlock()
+	s.schedule().SchedState().Mu.Lock()
+	s.schedule().SchedState().Sending = map[string]bool{"t1": true}
+	s.schedule().SchedState().Mu.Unlock()
 	busy("scheduled task")
-	s.sched.mu.Lock()
-	delete(s.sched.sending, "t1")
-	s.sched.mu.Unlock()
+	s.schedule().SchedState().Mu.Lock()
+	delete(s.schedule().SchedState().Sending, "t1")
+	s.schedule().SchedState().Mu.Unlock()
 
 	s.chans.mu.Lock()
 	s.chans.answering = map[string]bool{"r1": true}

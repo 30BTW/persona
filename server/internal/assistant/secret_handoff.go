@@ -584,6 +584,32 @@ func (h *humanSends) has(session, id, text string, picture bool, line string) bo
 	return true
 }
 
+// hasFirst verifies the very first human message of a brand-new user-opened
+// conversation (recorded by Start under firstReplySendID because the first
+// transcript line has no client_msg_id; #5200). It succeeds only while no
+// subsequent SendParams has been recorded for the session, so a later turn can
+// never reuse the first message.
+func (h *humanSends) hasFirst(session, text, line string) bool {
+	if session == "" || line == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := h.m[session]
+	if len(ids) != 1 {
+		return false
+	}
+	sent, ok := ids[firstReplySendID]
+	if !ok || sent.words == "" || !sent.matches(text, false, line) {
+		return false
+	}
+	if sent.line == "" {
+		sent.line = line
+		ids[firstReplySendID] = sent
+	}
+	return true
+}
+
 func (sent humanSend) matches(text string, picture bool, line string) bool {
 	return line != "" && !sent.void && time.Since(sent.at) <= humanSendsKeep &&
 		(sent.line == "" || sent.line == line) &&

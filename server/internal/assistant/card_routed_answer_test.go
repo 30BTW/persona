@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -31,14 +32,14 @@ func routedRoute(t *testing.T, e *routeEnv, id string) askRoute {
 func scheduledRoutineRouteEnv(t *testing.T) (*routeEnv, proto.Interaction) {
 	t.Helper()
 	e, ix := unattendedPermissionEnv(t, "")
-	sc := e.s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	sc.tasks = append(sc.tasks, Task{
+	sc := e.s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	sc.Tasks = append(sc.Tasks, schedule.Task{
 		ID: "task_daily_report", Title: "Daily report", Prompt: "inspect status",
-		Repeat: repeatInterval, EveryMinutes: 30, Enabled: true,
+		Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true,
 		RunMachineID: "server", RunSessionID: ix.SessionID,
 	})
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 	return e, ix
 }
 
@@ -129,12 +130,12 @@ func TestRoutedScheduledPermissionToMainAllows(t *testing.T) {
 	e.f.items = []proto.Item{{ID: "routine-input", Role: "user", Kind: proto.KindText,
 		Text: "Inspect the daily report", Source: &proto.MessageSource{Kind: proto.SourcePatrol}}}
 	e.f.mu.Unlock()
-	sc := e.s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	sc.tasks = append(sc.tasks, Task{ID: "task_routine", Title: "Daily report", Prompt: "inspect status",
-		Repeat: repeatInterval, EveryMinutes: 30, Enabled: true,
+	sc := e.s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	sc.Tasks = append(sc.Tasks, schedule.Task{ID: "task_routine", Title: "Daily report", Prompt: "inspect status",
+		Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true,
 		RunMachineID: "server", RunSessionID: "routine-run"})
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	ix := askPermission("ix_routine_main", "routine-run")
 	ix.MachineID, ix.SessionTitle = "server", "assistant"
@@ -462,14 +463,14 @@ func TestScheduleBoundSupervisorOwnerPermissionStillRefused(t *testing.T) {
 
 	// The schedule is bound to the leader conversation itself (the
 	// Task.SessionID binding a follow-up created from that conversation keeps).
-	sc := e.s.loadSchedule(context.Background())
-	sc.mu.Lock()
-	sc.tasks = append(sc.tasks, Task{
+	sc := e.s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	sc.Tasks = append(sc.Tasks, schedule.Task{
 		ID: "task_lead_followup", Title: "Leader follow-up", Prompt: "continue the review",
-		Repeat: repeatInterval, EveryMinutes: 30, Enabled: true,
+		Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true,
 		MachineID: "server", SessionID: leadSID,
 	})
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	// The raising turn is a background supervision round: at routing time the
 	// card is not owner-started, so the #18719 owner shortcut does not fire and

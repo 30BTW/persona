@@ -24,7 +24,7 @@ func (s *Service) startModelSource(ctx context.Context, p StartParams, main bool
 	case main:
 	case p.Origin == OriginTask && p.OriginRef != "":
 		source.Role, source.Routine = "routine", p.OriginRef
-		if task, ok := s.scheduledTask(ctx, p.OriginRef); ok {
+		if task, ok := s.schedule().ScheduledTask(ctx, p.OriginRef); ok {
 			source.Todo = task.TodoID
 		}
 	case p.Origin == OriginInbox || p.Purpose == models.PurposeSupervise || p.Origin == OriginTask:
@@ -66,7 +66,7 @@ func (s *Service) conversationModelSource(ctx context.Context, machine, id strin
 	switch {
 	case origin == OriginTask && ref != "":
 		source.Role, source.Routine = "routine", ref
-		if task, ok := s.scheduledTask(ctx, ref); ok {
+		if task, ok := s.schedule().ScheduledTask(ctx, ref); ok {
 			source.Todo = task.TodoID
 		}
 	case origin == OriginInbox || origin == OriginTask:

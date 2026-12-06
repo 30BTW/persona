@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -675,23 +676,24 @@ func TestScheduledRunEndTellsTheSetupBlock(t *testing.T) {
 			f := newFakeHub().withMachine()
 			st := ruleStore{&memStore{}}
 			s := New(Options{Hub: f, Logf: testLogf(t), Store: func() Store { return st }})
-			s.turnPoll, s.runRetry = time.Second, time.Hour
-			task := Task{ID: "morning", Title: "Morning", Prompt: "Brief me", Repeat: repeatDaily, Time: "08:00", Enabled: true,
+			s.schedule().SetTurnPoll(time.Second)
+			s.runRetry = time.Hour
+			task := schedule.Task{ID: "morning", Title: "Morning", Prompt: "Brief me", Repeat: schedule.RepeatDaily, Time: "08:00", Enabled: true,
 				MachineID: "server", Facts: true}
 			setTasks(s, task)
 			block := &setupBlock{Week: "2026-W46", Suggestions: []setupSuggestion{{ID: setupDelegate, Count: 4, Text: "line"}}}
 			s.briefSetSessionRun("s1", &briefRun{Facts: &briefFacts{At: time.Now(), Lang: string(i18n.En), Loc: time.UTC, Setup: toBriefSetup(block)}})
 			f.items = []proto.Item{{ID: "ask", Role: "user", Kind: proto.KindText, Text: "⏰ Brief me"}}
 			f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true})
-			run := ScheduleRun{RefID: task.ID, Status: runOK, SessionID: "s1", Retried: true}
-			run.ID = s.recordRun(run)
+			run := schedule.ScheduleRun{RefID: task.ID, Status: schedule.RunOK, SessionID: "s1", Retried: true}
+			run.ID = s.schedule().RecordRun(run)
 			done := make(chan struct{})
 			go func() {
-				s.watchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
+				s.schedule().WatchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
 				close(done)
 			}()
 			synctest.Wait()
-			<-time.After(2 * s.turnPoll)
+			<-time.After(2 * s.schedule().TurnPoll())
 			ended := proto.Session{SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle, Assistant: true, UpdatedAt: time.Now()}
 			f.items = append(f.items, proto.Item{ID: "answer", Role: "assistant", Kind: proto.KindText, Text: "Good morning"})
 			if failed {
@@ -700,7 +702,7 @@ func TestScheduledRunEndTellsTheSetupBlock(t *testing.T) {
 			f.setSessions("server", ended)
 			select {
 			case <-done:
-			case <-time.After(20 * s.turnPoll):
+			case <-time.After(20 * s.schedule().TurnPoll()):
 				t.Fatal("the watch did not end")
 			}
 			synctest.Wait()

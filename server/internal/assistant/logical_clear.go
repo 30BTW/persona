@@ -477,7 +477,7 @@ func (s *Service) rejectDirectionClear(ctx context.Context, st logicalSwitchStor
 }
 
 func (s *Service) resumeDirectionClearDeliveries(machine, session string) {
-	s.wakeSchedule()
+	s.schedule().WakeSchedule()
 	s.wakeRelaysFor(machine, session)
 }
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -274,15 +275,15 @@ func TestPhoneNotifyRefusedInPageRoutineConversation(t *testing.T) {
 	s := newServiceOn(t, f, st)
 	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
 
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatalf("lockedSchedule: %v", err)
 	}
-	sc.tasks = []Task{
+	sc.Tasks = []schedule.Task{
 		{ID: "rt_page", PageID: "page-1", Title: "Health Poll", RunMachineID: "server", RunSessionID: "rt-page-1"},
 		{ID: "rt_plain", Title: "Plain Poll", RunMachineID: "server", RunSessionID: "rt-plain-1"},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	// Tool listing hides phone_notify alongside notify_user for a page-bound routine conversation.
 	listed := s.sessionMCPTools(ctx, "server", "rt-page-1", true, false)

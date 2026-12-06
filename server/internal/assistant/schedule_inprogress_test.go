@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -24,9 +25,9 @@ import (
 const inProgressPrevErr = "write /home/me/.persona/launcher-settings.json: no space left on device"
 
 // inProgressTask is the daily task as stored before 11-16 08:45, by a hub from before StatusRun: its 11-15 run failed.
-func inProgressTask(prev time.Time) Task {
-	return Task{ID: "brief", Title: "早报", Prompt: "整理今天的日程和待办", Repeat: repeatDaily, Time: "08:45", Enabled: true,
-		LastRun: prev.UTC(), LastStatus: runFailed, LastError: inProgressPrevErr}
+func inProgressTask(prev time.Time) schedule.Task {
+	return schedule.Task{ID: "brief", Title: "早报", Prompt: "整理今天的日程和待办", Repeat: schedule.RepeatDaily, Time: "08:45", Enabled: true,
+		LastRun: prev.UTC(), LastStatus: schedule.RunFailed, LastError: inProgressPrevErr}
 }
 
 // lastRunShown is what one view of the task says of its last run.
@@ -44,12 +45,12 @@ func checkLastRunShown(t *testing.T, s lastRunShown, prev, begin time.Time) {
 	case s.at.IsZero():
 		t.Errorf("%s: no last run shown, the 11-15 run failed: %+v", s.view, s)
 	case !s.at.Before(begin):
-		if s.status == runFailed || strings.Contains(s.reason, "no space") {
+		if s.status == schedule.RunFailed || strings.Contains(s.reason, "no space") {
 			t.Errorf("%s: this run's start %s is shown with the 11-15 run's failure (status %q, %q)", s.view,
 				s.at.Format(time.RFC3339), s.status, s.reason)
 		}
 	case s.at.Equal(prev):
-		if s.status != runFailed || !strings.Contains(s.reason, "no space") {
+		if s.status != schedule.RunFailed || !strings.Contains(s.reason, "no space") {
 			t.Errorf("%s: the 11-15 run's time with another outcome: %+v", s.view, s)
 		}
 	default:
@@ -123,8 +124,8 @@ func TestARunInProgressDoesNotShowTheLastRunsFailure(t *testing.T) {
 		run  func(h *Service, start time.Time)
 	}{
 		{"scheduled", func(h *Service, start time.Time) {
-			h.runDue(context.Background(), start)
-			h.sched.inflight.Wait()
+			h.schedule().RunDue(context.Background(), start)
+			h.schedule().SchedState().Inflight.Wait()
 		}},
 		{"run now", func(h *Service, _ time.Time) {
 			rec := httptest.NewRecorder()
@@ -161,7 +162,7 @@ func TestARunInProgressDoesNotShowTheLastRunsFailure(t *testing.T) {
 					seen = true
 					snap, text = snapshotShown(t, h, loc, begin)
 					app, _ = appShown(t, h, "GET /api/v1/assistant/tasks")
-					desc = h.describeSchedule(context.Background(), "")
+					desc = h.schedule().DescribeSchedule(context.Background(), "")
 				})
 			}
 			tc.run(h, start)
@@ -169,7 +170,7 @@ func TestARunInProgressDoesNotShowTheLastRunsFailure(t *testing.T) {
 				t.Fatal("the run never reached assistant.send")
 			}
 			checkLastRunShown(t, snap, prev, begin)
-			if !snap.at.Before(begin) && snap.status == runFailed {
+			if !snap.at.Before(begin) && snap.status == schedule.RunFailed {
 				t.Errorf("the run's own snapshot says it failed: %s", text)
 			}
 			checkLastRunShown(t, app, prev, begin)
@@ -197,13 +198,13 @@ func TestARunCutShortByARestartDoesNotShowTheLastRunsFailure(t *testing.T) {
 	f1 := readyHub()
 	f1.settings = &Settings{Timezone: "Asia/Shanghai"}
 	h1 := newServiceOn(t, f1, store)
-	sc := h1.loadSchedule(context.Background())
-	sc.mu.Lock()
-	if err := h1.saveLocked(sc, []Task{inProgressTask(prev)}); err != nil {
-		sc.mu.Unlock()
+	sc := h1.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	if err := h1.schedule().SaveLocked(sc, []schedule.Task{inProgressTask(prev)}); err != nil {
+		sc.Mu.Unlock()
 		t.Fatal(err)
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	// The first hub holds the run inside assistant.send; the second one comes up on the same database meanwhile.
 	sending, release := make(chan struct{}), make(chan struct{})
@@ -214,10 +215,10 @@ func TestARunCutShortByARestartDoesNotShowTheLastRunsFailure(t *testing.T) {
 			<-release
 		}
 	}
-	go h1.runDue(context.Background(), start)
+	go h1.schedule().RunDue(context.Background(), start)
 	t.Cleanup(func() {
 		close(release)
-		h1.sched.inflight.Wait()
+		h1.schedule().SchedState().Inflight.Wait()
 	})
 	select {
 	case <-sending:
@@ -231,7 +232,7 @@ func TestARunCutShortByARestartDoesNotShowTheLastRunsFailure(t *testing.T) {
 	later := start.Add(time.Hour)
 	snap, text := snapshotShown(t, h2, loc, later)
 	checkLastRunShown(t, snap, prev, start)
-	if snap.status != runOK && snap.status != runFailed && snap.status != runSkipped {
+	if snap.status != schedule.RunOK && snap.status != schedule.RunFailed && snap.status != schedule.RunSkipped {
 		t.Errorf("after the restart the snapshot shows a status that is no outcome (the run is gone): %+v", snap)
 	}
 	if strings.Contains(text, "上次11-16 08:45 失败") {
@@ -240,7 +241,7 @@ func TestARunCutShortByARestartDoesNotShowTheLastRunsFailure(t *testing.T) {
 
 	app, fields := appShown(t, h2, "GET /api/v1/assistant/tasks after the restart")
 	checkLastRunShown(t, app, prev, start)
-	if app.status != runOK && app.status != runFailed && app.status != runSkipped {
+	if app.status != schedule.RunOK && app.status != schedule.RunFailed && app.status != schedule.RunSkipped {
 		t.Errorf("after the restart last_status is no outcome (the run is gone): %+v", app)
 	}
 	for k, v := range fields {
@@ -252,7 +253,7 @@ func TestARunCutShortByARestartDoesNotShowTheLastRunsFailure(t *testing.T) {
 		t.Errorf("status_run is the hub's own, never sent: %v", fields)
 	}
 
-	if d := h2.describeSchedule(context.Background(), ""); strings.Contains(d, "last run 11-16 08:45 failed") {
+	if d := h2.schedule().DescribeSchedule(context.Background(), ""); strings.Contains(d, "last run 11-16 08:45 failed") {
 		t.Errorf("list_followups pairs the lost run with the earlier failure: %s", d)
 	}
 }
@@ -267,21 +268,21 @@ func TestAnOutcomeKeepsItsOwnRunsTime(t *testing.T) {
 	h := newStorelessService(t, f)
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	at := func(day, hh, mm int) time.Time { return time.Date(2026, 11, day, hh, mm, 0, 0, loc).UTC() }
-	setTasks(h, Task{ID: "r", Title: "日报", Prompt: "x", Repeat: repeatDaily, Time: "08:45", Enabled: true})
+	setTasks(h, schedule.Task{ID: "r", Title: "日报", Prompt: "x", Repeat: schedule.RepeatDaily, Time: "08:45", Enabled: true})
 	start := func(now time.Time) {
-		sc := h.loadSchedule(context.Background())
-		sc.mu.Lock()
-		sc.tasks[sc.indexLocked("r")].started(now)
-		sc.mu.Unlock()
+		sc := h.schedule().LoadSchedule(context.Background())
+		sc.Mu.Lock()
+		sc.Tasks[sc.IndexLocked("r")].Started(now)
+		sc.Mu.Unlock()
 	}
 	shown := func(when string, wantAt time.Time, wantStatus string) {
 		t.Helper()
 		r, _ := taskByID(h, "r")
-		if got := r.lastShown(); !got.Equal(wantAt) || r.LastStatus != wantStatus {
+		if got := r.LastShown(); !got.Equal(wantAt) || r.LastStatus != wantStatus {
 			t.Errorf("%s: shown %s %q, want %s %q", when, got.In(loc).Format("01-02 15:04"), r.LastStatus,
 				wantAt.In(loc).Format("01-02 15:04"), wantStatus)
 		}
-		views := h.tasksView(context.Background(), nil)
+		views := h.schedule().TasksView(context.Background(), nil)
 		if len(views) != 1 || !views[0].LastRun.Equal(wantAt) || views[0].LastStatus != wantStatus {
 			t.Errorf("%s: the tasks API shows %+v, want last_run %s with %q", when, views, wantAt, wantStatus)
 		}
@@ -289,19 +290,19 @@ func TestAnOutcomeKeepsItsOwnRunsTime(t *testing.T) {
 
 	// The LastRun == of boundary: the run of the current LastRun records its outcome, and the next start keeps it.
 	start(at(14, 8, 45))
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runOK, SessionID: "s1", of: at(14, 8, 45)})
+	h.schedule().RecordRun(schedule.ScheduleRun{Kind: "routine", RefID: "r", Status: schedule.RunOK, SessionID: "s1", Of: at(14, 8, 45)})
 	start(at(15, 8, 45))
-	shown("the next run starting", at(14, 8, 45), runOK)
+	shown("the next run starting", at(14, 8, 45), schedule.RunOK)
 
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runFailed, Error: "launcher failed", of: at(15, 8, 45)})
-	shown("the daily run failed", at(15, 8, 45), runFailed)
+	h.schedule().RecordRun(schedule.ScheduleRun{Kind: "routine", RefID: "r", Status: schedule.RunFailed, Error: "launcher failed", Of: at(15, 8, 45)})
+	shown("the daily run failed", at(15, 8, 45), schedule.RunFailed)
 	// A Run now that never started its conversation: no session, so it does not cancel the daily run's retry.
 	start(at(15, 10, 0))
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runFailed, Error: "no machine", Manual: true, of: at(15, 10, 0)})
-	shown("the Run now failed to start", at(15, 10, 0), runFailed)
+	h.schedule().RecordRun(schedule.ScheduleRun{Kind: "routine", RefID: "r", Status: schedule.RunFailed, Error: "no machine", Manual: true, Of: at(15, 10, 0)})
+	shown("the Run now failed to start", at(15, 10, 0), schedule.RunFailed)
 	// The daily run's automatic retry succeeds: its outcome goes with its own time, not the Run now's.
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runOK, SessionID: "s3", Retried: true, of: at(15, 10, 5)})
-	shown("the retry succeeded", at(15, 10, 5), runOK)
+	h.schedule().RecordRun(schedule.ScheduleRun{Kind: "routine", RefID: "r", Status: schedule.RunOK, SessionID: "s3", Retried: true, Of: at(15, 10, 5)})
+	shown("the retry succeeded", at(15, 10, 5), schedule.RunOK)
 	start(at(16, 8, 45))
-	shown("the next day's run starting", at(15, 10, 5), runOK)
+	shown("the next day's run starting", at(15, 10, 5), schedule.RunOK)
 }

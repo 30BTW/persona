@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -318,18 +319,18 @@ func (s *casTestStore) compareSettingsRevisionsWithLease(ctx context.Context, l 
 
 func TestConcurrentScheduleWritersPreserveIndependentTaskEdits(t *testing.T) {
 	st := newCASTestStore()
-	seed := []Task{
-		{ID: "task-a", Title: "Alpha v1", Prompt: "Prompt A", Repeat: repeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true},
-		{ID: "task-b", Title: "Beta v1", Prompt: "Prompt B", Repeat: repeatDaily, Time: "18:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true},
+	seed := []schedule.Task{
+		{ID: "task-a", Title: "Alpha v1", Prompt: "Prompt A", Repeat: schedule.RepeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true},
+		{ID: "task-b", Title: "Beta v1", Prompt: "Prompt B", Repeat: schedule.RepeatDaily, Time: "18:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true},
 	}
-	if err := st.PutSetting(t.Context(), tasksKey, seed); err != nil {
+	if err := st.PutSetting(t.Context(), schedule.TasksKey, seed); err != nil {
 		t.Fatal(err)
 	}
 
 	s1 := newServiceOn(t, readyHub(), st)
 	s2 := newServiceOn(t, readyHub(), st)
-	s1.loadSchedule(t.Context())
-	s2.loadSchedule(t.Context())
+	s1.schedule().LoadSchedule(t.Context())
+	s2.schedule().LoadSchedule(t.Context())
 
 	w1 := scheduleRequest(s1, http.MethodPut, "tasks/task-a", `{"title":"Alpha v2","prompt":"Prompt A2","repeat":"daily","time":"09:30","weekdays":[1,2,3,4,5],"enabled":true}`)
 	if w1.Code != http.StatusOK {
@@ -341,12 +342,12 @@ func TestConcurrentScheduleWritersPreserveIndependentTaskEdits(t *testing.T) {
 		t.Fatalf("writer 2 edit task-b failed: %d %s", w2.Code, w2.Body.String())
 	}
 
-	var stored []Task
-	if ok, err := st.Setting(t.Context(), tasksKey, &stored); err != nil || !ok {
+	var stored []schedule.Task
+	if ok, err := st.Setting(t.Context(), schedule.TasksKey, &stored); err != nil || !ok {
 		t.Fatalf("read stored tasks: ok=%v err=%v", ok, err)
 	}
-	idxA := slices.IndexFunc(stored, func(x Task) bool { return x.ID == "task-a" })
-	idxB := slices.IndexFunc(stored, func(x Task) bool { return x.ID == "task-b" })
+	idxA := slices.IndexFunc(stored, func(x schedule.Task) bool { return x.ID == "task-a" })
+	idxB := slices.IndexFunc(stored, func(x schedule.Task) bool { return x.ID == "task-b" })
 	if idxA < 0 || idxB < 0 {
 		t.Fatalf("missing tasks in stored state: %+v", stored)
 	}
@@ -360,29 +361,29 @@ func TestConcurrentScheduleWritersPreserveIndependentTaskEdits(t *testing.T) {
 
 func TestConcurrentScheduleRunRecordersPreserveBothRuns(t *testing.T) {
 	st := newCASTestStore()
-	seed := []Task{
-		{ID: "task-a", Title: "Alpha", Prompt: "A", Repeat: repeatDaily, Time: "09:00", Enabled: true},
-		{ID: "task-b", Title: "Beta", Prompt: "B", Repeat: repeatDaily, Time: "10:00", Enabled: true},
+	seed := []schedule.Task{
+		{ID: "task-a", Title: "Alpha", Prompt: "A", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true},
+		{ID: "task-b", Title: "Beta", Prompt: "B", Repeat: schedule.RepeatDaily, Time: "10:00", Enabled: true},
 	}
-	if err := st.PutSetting(t.Context(), tasksKey, seed); err != nil {
+	if err := st.PutSetting(t.Context(), schedule.TasksKey, seed); err != nil {
 		t.Fatal(err)
 	}
 
 	s1 := newServiceOn(t, readyHub(), st)
 	s2 := newServiceOn(t, readyHub(), st)
-	s1.loadSchedule(t.Context())
-	s2.loadSchedule(t.Context())
+	s1.schedule().LoadSchedule(t.Context())
+	s2.schedule().LoadSchedule(t.Context())
 
 	now := time.Now().UTC()
-	s1.recordRun(ScheduleRun{ID: "run-a", Kind: "routine", RefID: "task-a", Title: "Alpha", At: now, Status: runOK})
-	s2.recordRun(ScheduleRun{ID: "run-b", Kind: "routine", RefID: "task-b", Title: "Beta", At: now.Add(time.Second), Status: runOK})
+	s1.schedule().RecordRun(schedule.ScheduleRun{ID: "run-a", Kind: "routine", RefID: "task-a", Title: "Alpha", At: now, Status: schedule.RunOK})
+	s2.schedule().RecordRun(schedule.ScheduleRun{ID: "run-b", Kind: "routine", RefID: "task-b", Title: "Beta", At: now.Add(time.Second), Status: schedule.RunOK})
 
-	var stored []ScheduleRun
-	if ok, err := st.Setting(t.Context(), runsKey, &stored); err != nil || !ok {
+	var stored []schedule.ScheduleRun
+	if ok, err := st.Setting(t.Context(), schedule.RunsKey, &stored); err != nil || !ok {
 		t.Fatalf("read stored runs: ok=%v err=%v", ok, err)
 	}
-	hasA := slices.ContainsFunc(stored, func(r ScheduleRun) bool { return r.ID == "run-a" })
-	hasB := slices.ContainsFunc(stored, func(r ScheduleRun) bool { return r.ID == "run-b" })
+	hasA := slices.ContainsFunc(stored, func(r schedule.ScheduleRun) bool { return r.ID == "run-a" })
+	hasB := slices.ContainsFunc(stored, func(r schedule.ScheduleRun) bool { return r.ID == "run-b" })
 	if !hasA || !hasB {
 		t.Fatalf("expected both run-a and run-b to survive concurrent writes, got %+v", stored)
 	}
@@ -390,17 +391,17 @@ func TestConcurrentScheduleRunRecordersPreserveBothRuns(t *testing.T) {
 
 func TestConcurrentScheduleSameTaskFieldMergeAndFallbackReceiptIdempotency(t *testing.T) {
 	st := newCASTestStore()
-	seed := []Task{
-		{ID: "task-a", Title: "Alpha v1", Prompt: "Prompt A", Repeat: repeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true},
+	seed := []schedule.Task{
+		{ID: "task-a", Title: "Alpha v1", Prompt: "Prompt A", Repeat: schedule.RepeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true},
 	}
-	if err := st.PutSetting(t.Context(), tasksKey, seed); err != nil {
+	if err := st.PutSetting(t.Context(), schedule.TasksKey, seed); err != nil {
 		t.Fatal(err)
 	}
 
 	s1 := newServiceOn(t, readyHub(), st)
 	s2 := newServiceOn(t, readyHub(), st)
-	s1.loadSchedule(t.Context())
-	s2.loadSchedule(t.Context())
+	s1.schedule().LoadSchedule(t.Context())
+	s2.schedule().LoadSchedule(t.Context())
 
 	// Writer 1 updates Title/Time while Writer 2 (on stale snapshot) records a run outcome for the same task.
 	w1 := scheduleRequest(s1, http.MethodPut, "tasks/task-a", `{"title":"Alpha v2","prompt":"Prompt A","repeat":"daily","time":"10:15","weekdays":[1,2,3,4,5],"enabled":true}`)
@@ -408,16 +409,16 @@ func TestConcurrentScheduleSameTaskFieldMergeAndFallbackReceiptIdempotency(t *te
 		t.Fatalf("writer 1 edit failed: %d %s", w1.Code, w1.Body.String())
 	}
 	now := time.Now().UTC()
-	s2.recordRun(ScheduleRun{ID: "run-same", Kind: "routine", RefID: "task-a", Title: "Alpha v1", At: now, Status: runOK, SessionID: "sess-1", of: now})
+	s2.schedule().RecordRun(schedule.ScheduleRun{ID: "run-same", Kind: "routine", RefID: "task-a", Title: "Alpha v1", At: now, Status: schedule.RunOK, SessionID: "sess-1", Of: now})
 
-	var stored []Task
-	if ok, err := st.Setting(t.Context(), tasksKey, &stored); err != nil || !ok || len(stored) != 1 {
+	var stored []schedule.Task
+	if ok, err := st.Setting(t.Context(), schedule.TasksKey, &stored); err != nil || !ok || len(stored) != 1 {
 		t.Fatalf("read stored tasks: ok=%v err=%v tasks=%+v", ok, err, stored)
 	}
 	if stored[0].Title != "Alpha v2" || stored[0].Time != "10:15" {
 		t.Fatalf("title/time edit lost during same-task run outcome replay: %+v", stored[0])
 	}
-	if stored[0].LastStatus != runOK || stored[0].LastSessionID != "sess-1" {
+	if stored[0].LastStatus != schedule.RunOK || stored[0].LastSessionID != "sess-1" {
 		t.Fatalf("run outcome lost during same-task replay: %+v", stored[0])
 	}
 
@@ -690,8 +691,8 @@ func TestWriterLeaseTakeoverFencesStaleManagerAndCancelsRun(t *testing.T) {
 	c1 := base.client()
 	c2 := base.client()
 
-	seed := []Task{{ID: "task-a", Title: "Initial", Prompt: "P", Repeat: repeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true}}
-	if err := base.PutSetting(t.Context(), tasksKey, seed); err != nil {
+	seed := []schedule.Task{{ID: "task-a", Title: "Initial", Prompt: "P", Repeat: schedule.RepeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true}}
+	if err := base.PutSetting(t.Context(), schedule.TasksKey, seed); err != nil {
 		t.Fatal(err)
 	}
 
@@ -708,7 +709,7 @@ func TestWriterLeaseTakeoverFencesStaleManagerAndCancelsRun(t *testing.T) {
 
 	s1 := newServiceOn(t, readyHub(), c1)
 	s2 := newServiceOn(t, readyHub(), c2)
-	s1.loadSchedule(t.Context())
+	s1.schedule().LoadSchedule(t.Context())
 	s1.relays.mu.Lock()
 	_ = s1.relayLocked(t.Context())
 	s1.relays.mu.Unlock()
@@ -733,7 +734,7 @@ func TestWriterLeaseTakeoverFencesStaleManagerAndCancelsRun(t *testing.T) {
 		t.Fatalf("manager 2 takeover: lease=%+v err=%v", l2, err)
 	}
 	c2.SetWriterLease(l2)
-	s2.loadSchedule(t.Context())
+	s2.schedule().LoadSchedule(t.Context())
 
 	// Manager 2 writes a valid update under epoch 2.
 	w2 := scheduleRequest(s2, http.MethodPut, "tasks/task-a", `{"title":"Manager 2","prompt":"P2","repeat":"daily","time":"11:00","weekdays":[1,2,3,4,5],"enabled":true}`)
@@ -763,8 +764,8 @@ func TestWriterLeaseTakeoverFencesStaleManagerAndCancelsRun(t *testing.T) {
 	}
 
 	// Manager 2's committed state remains completely intact.
-	var storedTasks []Task
-	if ok, err := base.Setting(t.Context(), tasksKey, &storedTasks); err != nil || !ok || len(storedTasks) != 1 || storedTasks[0].Title != "Manager 2" {
+	var storedTasks []schedule.Task
+	if ok, err := base.Setting(t.Context(), schedule.TasksKey, &storedTasks); err != nil || !ok || len(storedTasks) != 1 || storedTasks[0].Title != "Manager 2" {
 		t.Fatalf("manager 2 task state was corrupted by stale manager 1: %+v", storedTasks)
 	}
 	var storedRelay relayState
@@ -830,8 +831,8 @@ func newDrainTestHarness(t *testing.T, taskID, taskTitle, relayText string) *dra
 		}
 	}}
 	past := time.Now().Add(-time.Minute).UTC()
-	if err := st.PutSetting(t.Context(), tasksKey, []Task{{
-		ID: taskID, Title: taskTitle, Prompt: "Check status", Repeat: repeatOnce, At: past, Enabled: true,
+	if err := st.PutSetting(t.Context(), schedule.TasksKey, []schedule.Task{{
+		ID: taskID, Title: taskTitle, Prompt: "Check status", Repeat: schedule.RepeatOnce, At: past, Enabled: true,
 		MachineID: "server", SessionID: "conv-sched",
 	}}); err != nil {
 		t.Fatal(err)
@@ -875,8 +876,8 @@ func TestShutdownDrainsInflightScheduledAndRelayWork(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Service.Run did not finish after in-flight scheduled task and relay handler completed")
 	}
-	var storedRuns []ScheduleRun
-	if ok, err := h.st.Setting(t.Context(), runsKey, &storedRuns); err != nil || !ok || len(storedRuns) == 0 {
+	var storedRuns []schedule.ScheduleRun
+	if ok, err := h.st.Setting(t.Context(), schedule.RunsKey, &storedRuns); err != nil || !ok || len(storedRuns) == 0 {
 		t.Fatalf("expected scheduled run outcome persisted before shutdown returned: ok=%v err=%v runs=%+v", ok, err, storedRuns)
 	}
 	var storedRelay relayState
@@ -910,7 +911,7 @@ func TestShutdownDrainGivesUpAtItsDeadline(t *testing.T) {
 		t.Fatal("Service.Run did not respect bounded shutdown drain deadline")
 	}
 	h.releaseAll()
-	h.s.sched.inflight.Wait()
+	h.s.schedule().SchedState().Inflight.Wait()
 	h.s.relays.inflight.Wait()
 }
 

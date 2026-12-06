@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/lifecycle"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/larkhost"
@@ -333,16 +334,16 @@ func (s *Service) remindAcceptance(now time.Time) {
 // briefingClock is when the morning briefing goes out (the enabled "Morning briefing" routine's time), else acceptMorningHour: the
 // reminders come with it, and the briefing lists what waits (snapshotUnaccepted).
 func (s *Service) briefingClock(ctx context.Context) (int, int) {
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		return acceptMorningHour, 0
 	}
-	defer sc.mu.Unlock()
-	for _, t := range sc.tasks {
-		if t.ID != "morning" || !t.Enabled || t.Repeat != repeatDaily {
+	defer sc.Mu.Unlock()
+	for _, t := range sc.Tasks {
+		if t.ID != "morning" || !t.Enabled || t.Repeat != schedule.RepeatDaily {
 			continue
 		}
-		if m := hhmm.FindStringSubmatch(t.Time); m != nil {
+		if m := schedule.Hhmm.FindStringSubmatch(t.Time); m != nil {
 			hh, _ := strconv.Atoi(m[1])
 			mm, _ := strconv.Atoi(m[2])
 			return hh, mm

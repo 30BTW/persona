@@ -124,7 +124,7 @@ func (h viewsHost) IsTimelineImportanceEligible(ctx context.Context, machine str
 }
 
 func (h viewsHost) LastTurnAPIError(ctx context.Context, machine string, sid string) string {
-	return h.s.lastTurnAPIError(ctx, machine, sid)
+	return h.s.schedule().LastTurnAPIError(ctx, machine, sid)
 }
 
 func (h viewsHost) LoadHighlightItemMeta(ctx context.Context, machine string, session string, history string, inputs []proto.UserInputPosition, stars []saved.Star) map[string]db.ConversationItemSummary {
@@ -194,7 +194,7 @@ func (h viewsHost) RoutineConversation(ctx context.Context, machine string, sess
 }
 
 func (h viewsHost) RunTaskNow(ctx context.Context, id string, now time.Time) (proto.Session, error) {
-	return h.s.runTaskNow(ctx, id, now)
+	return h.s.schedule().RunTaskNow(ctx, id, now)
 }
 
 func (h viewsHost) SameMachine(a string, b string) bool { return h.s.sameMachine(a, b) }
@@ -230,7 +230,7 @@ func (h viewsHost) TimelineImportancePurposeModel() *ai.Client {
 func (h viewsHost) UserSpoke(ctx context.Context, r SessionRef) { h.s.UserSpoke(ctx, r) }
 
 func (h viewsHost) WaitTurnEndTracked(ctx context.Context, machine string, sid string, onReady func(), rebuilt bool, baselines ...scheduledrun.Baseline) (bool, bool) {
-	return h.s.waitTurnEndTracked(ctx, machine, sid, onReady, rebuilt, baselines...)
+	return h.s.schedule().WaitTurnEndTracked(ctx, machine, sid, onReady, rebuilt, baselines...)
 }
 
 func (h viewsHost) ZoneName(ctx context.Context) string { return h.s.zoneName(ctx) }

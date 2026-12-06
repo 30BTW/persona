@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/promptcontent"
@@ -44,12 +45,24 @@ func TestTaskInputContextUsesDraftExecutionWithoutSaving(t *testing.T) {
 	if r.Code != 200 || !strings.Contains(r.Body.String(), `"task_input":true`) || !strings.Contains(r.Body.String(), `"machine_id":"remote"`) || catalog["cwd"] != "/work/project" || catalog["launcher"] != "codex" {
 		t.Fatalf("context: %d %s %+v", r.Code, r.Body.String(), catalog)
 	}
-	if len(s.tasksView(context.Background(), nil)) != 0 {
+	if len(s.schedule().TasksView(context.Background(), nil)) != 0 {
 		t.Fatal("discovery saved a task")
 	}
 	b, _ := s.models().ModelRecord(context.Background(), "task.__input_draft")
 	if b.Revision != 0 {
 		t.Fatal("discovery saved a model override")
+	}
+}
+
+// An input-context preview with a topic_policy that is not one is refused as a bad request (400), not as the node's
+// failure (502).
+func TestTaskInputContextBadTopicPolicy(t *testing.T) {
+	s := newTestService(t, newFakeHub().withMachine())
+	setTasks(s)
+	for _, body := range []string{`{"topic_policy":"sometimes"}`, `{"topic_policy":1}`} {
+		if w := request(s, "POST", "/api/v1/assistant/tasks/input-context", body); w.Code != 400 {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body.String())
+		}
 	}
 }
 
@@ -65,7 +78,7 @@ func TestTaskInputSourceUsesOneSkillEnvironment(t *testing.T) {
 	f.known[source] = true
 	f.setSessions(machine, proto.Session{SessionID: source, Cwd: cwd, Launcher: launcher, Assistant: true})
 	f.zshrc = map[string][]proto.Launcher{machine: {{Name: "claude", Agent: "claude"}, {Name: launcher, Agent: "claude"}}}
-	task := Task{ID: "review", Title: "Review", Prompt: "Read the notes", Repeat: repeatOnce,
+	task := schedule.Task{ID: "review", Title: "Review", Prompt: "Read the notes", Repeat: schedule.RepeatOnce,
 		At: time.Now().Add(time.Hour), Enabled: true, MachineID: machine, SessionID: source}
 	setTasks(s, task)
 
@@ -136,7 +149,7 @@ func TestTaskInputContentUsesManagerOriginDecision(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newStorelessService(t, f)
 	const machine, source = "server", "inbox-source"
-	target := taskInputTarget{TaskExecution: TaskExecution{MachineID: machine, Cwd: "/work", Launcher: "claude"}, session: source}
+	target := schedule.TaskInputTarget{TaskExecution: schedule.TaskExecution{MachineID: machine, Cwd: "/work", Launcher: "claude"}, Session: source}
 	for _, tc := range []struct{ stored, expected string }{{OriginInbox, OriginInbox}, {OriginUser, ""}} {
 		s.originSet(t.Context(), machine, source, tc.stored, "", "")
 		f.answerNode("assistant.content", func(node string, raw json.RawMessage) (any, error) {
@@ -149,7 +162,7 @@ func TestTaskInputContentUsesManagerOriginDecision(t *testing.T) {
 			}
 			return map[string]bool{"valid": true}, nil
 		})
-		if err := s.checkTaskContent(t.Context(), target, ""); err != nil {
+		if err := s.schedule().CheckTaskContent(t.Context(), target, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -167,9 +180,9 @@ func TestTaskInputPreviewMatchesSavedCronDestination(t *testing.T) {
 		wantSession  string
 		wantDir      string
 	}{
-		{"legacy one-off echo", repeatOnce, nil, oldCron, "", ownDir},
-		{"explicit one-off", repeatOnce, new(""), "", "origin", sourceDir},
-		{"explicit cron update", repeatCron, new("@hourly"), "@hourly", "", ownDir},
+		{"legacy one-off echo", schedule.RepeatOnce, nil, oldCron, "", ownDir},
+		{"explicit one-off", schedule.RepeatOnce, new(""), "", "origin", sourceDir},
+		{"explicit cron update", schedule.RepeatCron, new("@hourly"), "@hourly", "", ownDir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := readyHub()
@@ -197,7 +210,7 @@ func TestTaskInputPreviewMatchesSavedCronDestination(t *testing.T) {
 				return map[string]bool{"valid": true}, nil
 			})
 			s := newTestService(t, f)
-			old := Task{ID: "job", Title: "Review", Prompt: "Original", Repeat: repeatCron, Cron: oldCron,
+			old := schedule.Task{ID: "job", Title: "Review", Prompt: "Original", Repeat: schedule.RepeatCron, Cron: oldCron,
 				Enabled: true, MachineID: "server", SessionID: "origin", FreshEachRun: true}
 			setTasks(s, old)
 
@@ -230,8 +243,8 @@ func TestTaskInputPreviewMatchesSavedCronDestination(t *testing.T) {
 				t.Fatalf("save: %d %s", saved.Code, saved.Body.String())
 			}
 			task, _ := taskByID(s, old.ID)
-			if task.Cron != tc.wantRule || task.continuesSource() != (tc.wantSession != "") || !task.PromptSelections {
-				t.Fatalf("saved rule or destination differs from preview: repeat %q, cron %q, continues source %t", task.Repeat, task.Cron, task.continuesSource())
+			if task.Cron != tc.wantRule || task.ContinuesSource() != (tc.wantSession != "") || !task.PromptSelections {
+				t.Fatalf("saved rule or destination differs from preview: repeat %q, cron %q, continues source %t", task.Repeat, task.Cron, task.ContinuesSource())
 			}
 
 			run := request(s, "POST", "/api/v1/assistant/tasks/"+old.ID+"/run", "{}")
@@ -247,15 +260,6 @@ func TestTaskInputPreviewMatchesSavedCronDestination(t *testing.T) {
 	}
 	if scopes["legacy one-off echo"] != scopes["explicit cron update"] || scopes["explicit one-off"] == scopes["explicit cron update"] {
 		t.Fatal("catalog scope must follow the resolved conversation, including when the schedule changes")
-	}
-}
-
-func TestTaskPromptKeepsSelectionsBeforeScheduleHeader(t *testing.T) {
-	block := `<persona-context kind="skill" ref="selected">Review</persona-context>`
-	got := taskPrompt(Task{Title: "Review", PromptSelections: true, Prompt: block + "\n\nCheck files", Repeat: repeatInterval, EveryMinutes: 30}, time.Now(), time.Now(), time.UTC, false, false, false)
-	refs, err := assistantskills.References(got)
-	if err != nil || len(refs) != 1 || refs[0] != "selected" || !strings.Contains(got, "Check files") {
-		t.Fatalf("lost selection: %s %v", got, err)
 	}
 }
 
@@ -307,13 +311,13 @@ func TestTaskInputSaveReopenAndBothRunPaths(t *testing.T) {
 	if r.Code != 200 {
 		t.Fatalf("save: %d %s", r.Code, r.Body.String())
 	}
-	var reply struct{ Task Task }
+	var reply struct{ Task schedule.Task }
 	_ = json.Unmarshal(r.Body.Bytes(), &reply)
 	if reply.Task.Prompt != prompt || !reply.Task.PromptSelections || content != 1 {
 		t.Fatalf("save lost references: %+v", reply)
 	}
 	restarted := newServiceOn(t, f, s.store())
-	reopened := restarted.tasksView(context.Background(), nil)
+	reopened := restarted.schedule().TasksView(context.Background(), nil)
 	if len(reopened) != 1 || reopened[0].Prompt != prompt || !reopened[0].PromptSelections {
 		t.Fatalf("reopen: %+v", reopened)
 	}
@@ -333,7 +337,7 @@ func TestTaskInputSaveReopenAndBothRunPaths(t *testing.T) {
 	resumedSession = first.SessionID
 	preview(map[string]any{"id": reply.Task.ID})
 	task, _ := taskByID(s, reply.Task.ID)
-	if _, err := s.runTask(task, time.Now(), time.Now(), false, false); err != nil {
+	if _, err := s.schedule().RunTask(task, time.Now(), time.Now(), false, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.lastSend(t); got["task_input"] != true || got["skill_owner"] != s.skillOwner() || got["session_id"] != resumedSession || !strings.Contains(got["text"].(string), `ref="review"`) {
@@ -356,30 +360,10 @@ func TestTaskInputSaveReopenAndBothRunPaths(t *testing.T) {
 	}
 }
 
-func TestTaskInputDoesNotGrantUnattendedStarts(t *testing.T) {
-	for _, kind := range []string{"file", "skill"} {
-		t.Run(kind, func(t *testing.T) {
-			task := Task{PromptSelections: true, Prompt: `<persona-context kind="` + kind + `">Selection</persona-context> Read the notes`}
-			if task.grantEligible() {
-				t.Fatal("mutable reference admitted a clean-round start grant")
-			}
-			plain := task
-			plain.PromptSelections = false
-			plain.StartGrant = &StartGrant{Basis: plain.grantBasis(), Kinds: []string{"edit"}}
-			task.StartGrant = plain.StartGrant
-			updated := []Task{task}
-			dropEditedTaskGrants([]Task{plain}, updated)
-			if updated[0].StartGrant != nil {
-				t.Fatal("authorizing a reference retained its former literal prompt grant")
-			}
-		})
-	}
-}
-
 func TestTaskInputOfflineRefusalIsAtomic(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newTestService(t, f)
-	setTasks(s, Task{ID: "offline", Title: "Plain", Prompt: "Notes", Repeat: repeatInterval, EveryMinutes: 30})
+	setTasks(s, schedule.Task{ID: "offline", Title: "Plain", Prompt: "Notes", Repeat: schedule.RepeatInterval, EveryMinutes: 30})
 	f.devices = []Device{{ID: "server", Online: false}}
 	prompt := `<persona-context kind="file" machine="server" path="notes" cwd="/work" launcher="claude">Notes</persona-context>`
 	body, _ := json.Marshal(map[string]any{"title": "Changed", "structured_prompt": prompt, "repeat": "interval", "every_minutes": 30})
@@ -403,19 +387,19 @@ func TestTaskInputLiteralPromptsStayLiteral(t *testing.T) {
 	}
 	attestScheduleOwner(t, s, "server", "source")
 	routine, _ := json.Marshal(map[string]any{"title": "Routine", "prompt": prompt, "time": "12:00", "user_requested": true})
-	if _, err := s.toolScheduleRoutine(t.Context(), "server", "source", routine); err != nil {
+	if _, err := s.schedule().ToolScheduleRoutine(t.Context(), "server", "source", routine); err != nil {
 		t.Fatal(err)
 	}
 	followup, _ := json.Marshal(map[string]any{"prompt": prompt, "at": "30m"})
-	if _, err := s.toolScheduleFollowup(t.Context(), "server", "source", followup); err != nil {
+	if _, err := s.schedule().ToolScheduleFollowup(t.Context(), "server", "source", followup); err != nil {
 		t.Fatal(err)
 	}
-	tasks := s.tasksView(t.Context(), nil)
+	tasks := s.schedule().TasksView(t.Context(), nil)
 	if len(tasks) != 3 {
 		t.Fatalf("expected three independent tasks, got %d", len(tasks))
 	}
 	for _, task := range tasks {
-		msg := taskPrompt(task, time.Now(), time.Now(), time.UTC, true, false, false)
+		msg := schedule.TaskPrompt(task, time.Now(), time.Now(), time.UTC, true, false, false)
 		refs, err := assistantskills.References(msg)
 		if task.Prompt != prompt || task.PromptSelections || !strings.Contains(msg, prompt) || err != nil || len(refs) != 0 {
 			t.Fatalf("literal task promoted to a selection: %+v %s", task, msg)
@@ -448,7 +432,7 @@ func TestTaskInputDispatchKeepsLiteralFileExample(t *testing.T) {
 	t.Run("saved task starts and resumes its own chat", func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		s := newStorelessService(t, f)
-		task := Task{ID: "legacy", Title: "Review", Prompt: prompt, Repeat: repeatDaily, Time: "12:00", Enabled: true}
+		task := schedule.Task{ID: "legacy", Title: "Review", Prompt: prompt, Repeat: schedule.RepeatDaily, Time: "12:00", Enabled: true}
 		setTasks(s, task)
 		first, err := runNow(t, s, task.ID)
 		if err != nil || first.SessionID == "" {
@@ -470,10 +454,10 @@ func TestTaskInputDispatchKeepsLiteralFileExample(t *testing.T) {
 		f.setSessions("server", proto.Session{SessionID: source, Assistant: true, Cwd: "/work", Launcher: "claude"})
 		setTasks(s)
 		args, _ := json.Marshal(map[string]any{"title": "Review", "prompt": prompt, "at": "30m"})
-		if _, err := s.toolScheduleFollowup(t.Context(), "server", source, args); err != nil {
+		if _, err := s.schedule().ToolScheduleFollowup(t.Context(), "server", source, args); err != nil {
 			t.Fatal(err)
 		}
-		tasks := s.tasksView(t.Context(), nil)
+		tasks := s.schedule().TasksView(t.Context(), nil)
 		if len(tasks) != 1 || tasks[0].Prompt != prompt || tasks[0].PromptSelections || tasks[0].SessionID != source {
 			t.Fatalf("tool did not save the literal follow-up: %+v", tasks)
 		}
@@ -490,17 +474,17 @@ func TestTaskInputToolPromptEditsAreLiteral(t *testing.T) {
 		t.Run(tool, func(t *testing.T) {
 			s := newStorelessService(t, newFakeHub())
 			const prefix = `<persona-context kind="skill" ref="example">Example</persona-context>`
-			task := Task{ID: "job", Title: "Review", Prompt: prefix + "\n\nReview notes", PromptSelections: true, Repeat: repeatDaily, Time: "12:00", Enabled: true}
+			task := schedule.Task{ID: "job", Title: "Review", Prompt: prefix + "\n\nReview notes", PromptSelections: true, Repeat: schedule.RepeatDaily, Time: "12:00", Enabled: true}
 			setTasks(s, task)
-			run := ScheduleRun{Kind: "routine", RefID: task.ID, Title: task.Title, Status: runOK, MachineID: "server", SessionID: "run"}
-			s.recordRun(run)
-			rendered := taskPrompt(task, time.Now(), time.Now(), time.UTC, false, false, false)
-			if !sameText(rendered, task.Prompt) || !copiesRun(run, "", rendered) {
+			run := schedule.ScheduleRun{Kind: "routine", RefID: task.ID, Title: task.Title, Status: schedule.RunOK, MachineID: "server", SessionID: "run"}
+			s.schedule().RecordRun(run)
+			rendered := schedule.TaskPrompt(task, time.Now(), time.Now(), time.UTC, false, false, false)
+			if !schedule.SameText(rendered, task.Prompt) || !schedule.CopiesRun(run, "", rendered) {
 				t.Fatalf("run header no longer identifies its task: %q", rendered)
 			}
 
 			metadata, _ := json.Marshal(map[string]any{"id": task.ID, "title": task.Title})
-			if _, err := s.toolScheduleRoutine(t.Context(), "server", "run", metadata); err != nil {
+			if _, err := s.schedule().ToolScheduleRoutine(t.Context(), "server", "run", metadata); err != nil {
 				t.Fatal(err)
 			}
 			kept, _ := taskByID(s, task.ID)
@@ -511,19 +495,19 @@ func TestTaskInputToolPromptEditsAreLiteral(t *testing.T) {
 			if tool == "followup" {
 				args, _ := json.Marshal(map[string]any{"at": "30m", "prompt": rendered})
 				if _, err := withConsentApproved(t, s, func() (string, error) {
-					return s.toolScheduleFollowup(t.Context(), "server", "run", args)
+					return s.schedule().ToolScheduleFollowup(t.Context(), "server", "run", args)
 				}); err != nil {
 					t.Fatal(err)
 				}
 			} else {
 				args, _ := json.Marshal(map[string]any{"id": task.ID, "prompt": task.Prompt})
 				if _, err := withConsentApproved(t, s, func() (string, error) {
-					return s.toolScheduleRoutine(t.Context(), "server", "run", args)
+					return s.schedule().ToolScheduleRoutine(t.Context(), "server", "run", args)
 				}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			tasks := s.tasksView(t.Context(), nil)
+			tasks := s.schedule().TasksView(t.Context(), nil)
 			if len(tasks) != 1 || tasks[0].ID != task.ID || tasks[0].Prompt != task.Prompt || tasks[0].PromptSelections {
 				t.Fatalf("tool write must save literal text on the existing task: %+v", tasks)
 			}
@@ -533,7 +517,7 @@ func TestTaskInputToolPromptEditsAreLiteral(t *testing.T) {
 
 func TestTaskInputToolCannotChangeApprovedRun(t *testing.T) {
 	s := newStorelessService(t, newFakeHub())
-	task := Task{ID: "job", Title: "Review", Prompt: "Example selection", PromptSelections: true, Repeat: repeatDaily, Time: "12:00", Enabled: true, Until: time.Now().Add(-time.Hour)}
+	task := schedule.Task{ID: "job", Title: "Review", Prompt: "Example selection", PromptSelections: true, Repeat: schedule.RepeatDaily, Time: "12:00", Enabled: true, Until: time.Now().Add(-time.Hour)}
 	setTasks(s, task)
 	for _, edit := range []struct {
 		field string
@@ -547,7 +531,7 @@ func TestTaskInputToolCannotChangeApprovedRun(t *testing.T) {
 	} {
 		t.Run(edit.field, func(t *testing.T) {
 			args, _ := json.Marshal(map[string]any{"id": task.ID, edit.field: edit.value})
-			if _, err := s.toolScheduleRoutine(t.Context(), "server", "", args); !errors.Is(err, errTaskSelectionsOwner) {
+			if _, err := s.schedule().ToolScheduleRoutine(t.Context(), "server", "", args); !errors.Is(err, schedule.ErrTaskSelectionsOwner) {
 				t.Fatalf("task run settings require owner authorization, got %v", err)
 			}
 			kept, _ := taskByID(s, task.ID)
@@ -556,20 +540,20 @@ func TestTaskInputToolCannotChangeApprovedRun(t *testing.T) {
 			}
 		})
 	}
-	if _, err := s.toolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"id":"job","enabled":false}`)); err != nil {
+	if _, err := s.schedule().ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"id":"job","enabled":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	disabled, _ := taskByID(s, task.ID)
 	if disabled.Enabled || !disabled.PromptSelections || !disabled.Until.Equal(task.Until) {
 		t.Fatal("disabling the task changed the approved run settings")
 	}
-	if _, err := s.toolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"id":"job","enabled":true}`)); !errors.Is(err, errTaskSelectionsOwner) {
+	if _, err := s.schedule().ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"id":"job","enabled":true}`)); !errors.Is(err, schedule.ErrTaskSelectionsOwner) {
 		t.Fatalf("reactivation requires owner authorization, got %v", err)
 	}
 	// This is the last model-write check after the schedule lock was released.
 	// The owner may have saved selections in between those operations.
 	inherit := ""
-	if err := s.setTaskModel(t.Context(), task.ID, &inherit, nil, nil); !errors.Is(err, errTaskSelectionsOwner) {
+	if err := s.schedule().SetTaskModel(t.Context(), task.ID, &inherit, nil, nil); !errors.Is(err, schedule.ErrTaskSelectionsOwner) {
 		t.Fatalf("late model write was not refused: %v", err)
 	}
 }
@@ -577,8 +561,8 @@ func TestTaskInputToolCannotChangeApprovedRun(t *testing.T) {
 func TestTaskInputOwnerMetadataKeepsSelections(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newTestService(t, f)
-	task := Task{ID: "job", Title: "Review", Prompt: `<persona-context kind="skill" ref="example">Example</persona-context>` + "\n\nReview notes",
-		PromptSelections: true, Repeat: repeatDaily, Time: "12:00", Enabled: true}
+	task := schedule.Task{ID: "job", Title: "Review", Prompt: `<persona-context kind="skill" ref="example">Example</persona-context>` + "\n\nReview notes",
+		PromptSelections: true, Repeat: schedule.RepeatDaily, Time: "12:00", Enabled: true}
 	setTasks(s, task)
 	f.answerNode("assistant.directory", func(string, json.RawMessage) (any, error) {
 		return map[string]string{"cwd": "/work/project"}, nil
@@ -590,7 +574,7 @@ func TestTaskInputOwnerMetadataKeepsSelections(t *testing.T) {
 		path string
 		body any
 	}{
-		{"existing client", "/api/v1/assistant/routines", map[string]any{"routines": []Task{task}}},
+		{"existing client", "/api/v1/assistant/routines", map[string]any{"routines": []schedule.Task{task}}},
 		{"omitted prompt", "/api/v1/assistant/tasks/" + task.ID, map[string]any{"title": "Updated", "repeat": task.Repeat, "time": task.Time, "enabled": true}},
 	}
 	for _, update := range updates {
@@ -623,8 +607,8 @@ func TestTaskInputOwnerCanPauseWithUnavailableReferences(t *testing.T) {
 				checks++
 				return nil, errors.New("the selected skill was removed")
 			})
-			task := Task{ID: "job", Title: "Review", Prompt: prompt, PromptSelections: true, Enabled: true,
-				Repeat: repeatDaily, Time: "12:00", Weekdays: []int{1, 3}, ExecutionMachineID: "server"}
+			task := schedule.Task{ID: "job", Title: "Review", Prompt: prompt, PromptSelections: true, Enabled: true,
+				Repeat: schedule.RepeatDaily, Time: "12:00", Weekdays: []int{1, 3}, ExecutionMachineID: "server"}
 			for _, edit := range []struct {
 				name, path string
 				body       any
@@ -634,7 +618,7 @@ func TestTaskInputOwnerCanPauseWithUnavailableReferences(t *testing.T) {
 					"session_id": "", "time": task.Time, "weekdays": task.Weekdays, "enabled": false, "every_minutes": 0, "permission_mode": ""}, false},
 				{"legacy task client", path, map[string]any{"title": task.Title, "prompt": prompt, "repeat": task.Repeat,
 					"time": task.Time, "weekdays": task.Weekdays, "execution_machine_id": task.ExecutionMachineID, "enabled": false}, false},
-				{"legacy routines client", "/api/v1/assistant/routines", map[string]any{"routines": []Task{{
+				{"legacy routines client", "/api/v1/assistant/routines", map[string]any{"routines": []schedule.Task{{
 					ID: task.ID, Title: task.Title, Prompt: prompt, Time: task.Time, Weekdays: task.Weekdays, Enabled: false,
 				}}}, false},
 				{"sparse pause", path, map[string]any{"enabled": false}, false},
@@ -694,10 +678,10 @@ func TestTaskInputPauseKeepsSourceConversation(t *testing.T) {
 	s := newTestService(t, f)
 	f.devices = []Device{{ID: "server", Online: false}}
 	setSettings(t, s, func(settings *Settings) { settings.Main = "source" })
-	task := Task{ID: "job", Title: "Review", Prompt: `<persona-context kind="skill" ref="review">Review</persona-context>` + "\n\nReview notes",
-		PromptSelections: true, Enabled: true, Repeat: repeatDaily, Time: "12:00", MachineID: "server", SessionID: "source"}
+	task := schedule.Task{ID: "job", Title: "Review", Prompt: `<persona-context kind="skill" ref="review">Review</persona-context>` + "\n\nReview notes",
+		PromptSelections: true, Enabled: true, Repeat: schedule.RepeatDaily, Time: "12:00", MachineID: "server", SessionID: "source"}
 	setTasks(s, task)
-	if !s.mayBeMain(t.Context(), task.SessionID) {
+	if !s.schedule().MayBeMain(t.Context(), task.SessionID) {
 		t.Fatal("the fixture must be unable to exclude the source from main chat")
 	}
 	r := request(s, "PUT", "/api/v1/assistant/tasks/job", `{"enabled":false}`)
@@ -711,7 +695,7 @@ func TestTaskInputOwnerEnableValidatesSavedSelections(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newTestService(t, f)
 	const prefix = `<persona-context kind="skill" ref="review">Review</persona-context>`
-	task := Task{ID: "job", Title: "Review", Prompt: prefix + "\n\nReview notes", PromptSelections: true, Repeat: repeatDaily, Time: "12:00"}
+	task := schedule.Task{ID: "job", Title: "Review", Prompt: prefix + "\n\nReview notes", PromptSelections: true, Repeat: schedule.RepeatDaily, Time: "12:00"}
 	setTasks(s, task)
 	f.answerNode("assistant.directory", func(string, json.RawMessage) (any, error) {
 		return map[string]string{"cwd": "/work"}, nil
@@ -728,7 +712,7 @@ func TestTaskInputOwnerEnableValidatesSavedSelections(t *testing.T) {
 
 	legacy := task
 	legacy.Enabled = true
-	body, _ := json.Marshal(map[string]any{"routines": []Task{legacy}})
+	body, _ := json.Marshal(map[string]any{"routines": []schedule.Task{legacy}})
 	r := request(s, "PUT", "/api/v1/assistant/routines", string(body))
 	kept, _ := taskByID(s, task.ID)
 	if r.Code != 400 || kept.Enabled || checks != 0 {
@@ -746,10 +730,10 @@ func TestTaskInputLegacyBatchKeepsStoredApproval(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newTestService(t, f)
 	const approved = `<persona-context kind="skill" ref="review">Review</persona-context>` + "\n\nReview notes"
-	task := Task{ID: "review", Title: "Review", Prompt: approved, PromptSelections: true, Repeat: repeatDaily, Time: "12:00", Enabled: true}
-	plain := Task{ID: "plain", Title: "Plain", Prompt: "Summarize yesterday", Repeat: repeatDaily, Time: "09:00", Enabled: true}
+	task := schedule.Task{ID: "review", Title: "Review", Prompt: approved, PromptSelections: true, Repeat: schedule.RepeatDaily, Time: "12:00", Enabled: true}
+	plain := schedule.Task{ID: "plain", Title: "Plain", Prompt: "Summarize yesterday", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true}
 	setTasks(s, task, plain)
-	batch := func(tasks ...Task) int {
+	batch := func(tasks ...schedule.Task) int {
 		body, _ := json.Marshal(map[string]any{"routines": tasks})
 		return request(s, "PUT", "/api/v1/assistant/routines", string(body)).Code
 	}
@@ -798,7 +782,7 @@ func TestTaskInputDiscoveryNeedsTargetAcknowledgement(t *testing.T) {
 		payload, _ := json.Marshal(map[string]any{"catalog": catalog, "cwd": "/work/project"})
 		w := request(s, "POST", "/api/v1/assistant/tasks/input-context", string(payload))
 		var reply struct {
-			Execution  TaskExecution
+			Execution  schedule.TaskExecution
 			TaskInput  *bool  `json:"task_input"`
 			InputError string `json:"input_error"`
 		}
@@ -819,26 +803,26 @@ func TestScheduledPromptLabelsKeepReferenceOnlyTasksVisible(t *testing.T) {
 		name, repeat, title, prompt, label string
 		selections                         bool
 	}{
-		{"interval with only references", repeatInterval, "", refs, "Scheduled task", true},
-		{"cron with only references", repeatCron, "", refs + "\n\n  ", "Scheduled task", true},
-		{"explicit title wins", repeatInterval, "My review", refs, "My review", true},
-		{"selected prompt with text", repeatCron, "", refs + "\n\nReview drafts", "Review drafts", true},
-		{"ordinary text", repeatInterval, "", "Check the build", "Check the build", false},
-		{"follow-up", repeatOnce, "", refs, "Follow-up", true},
+		{"interval with only references", schedule.RepeatInterval, "", refs, "Scheduled task", true},
+		{"cron with only references", schedule.RepeatCron, "", refs + "\n\n  ", "Scheduled task", true},
+		{"explicit title wins", schedule.RepeatInterval, "My review", refs, "My review", true},
+		{"selected prompt with text", schedule.RepeatCron, "", refs + "\n\nReview drafts", "Review drafts", true},
+		{"ordinary text", schedule.RepeatInterval, "", "Check the build", "Check the build", false},
+		{"follow-up", schedule.RepeatOnce, "", refs, "Follow-up", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			task := Task{ID: "review", Title: tc.title, Repeat: tc.repeat, Enabled: true, Prompt: tc.prompt,
+			task := schedule.Task{ID: "review", Title: tc.title, Repeat: tc.repeat, Enabled: true, Prompt: tc.prompt,
 				PromptSelections: tc.selections, EveryMinutes: 30, Cron: "@hourly"}
-			if got := task.labelIn(i18n.En); got != tc.label {
+			if got := task.LabelIn(i18n.En); got != tc.label {
 				t.Errorf("display label = %q, want %q", got, tc.label)
 			}
-			label := taskMessageSource(task).Title
+			label := schedule.TaskMessageSource(task).Title
 			setTasks(s, task)
-			if views := s.taskViews(t.Context()); len(views) != 1 || views[0].Label != label {
+			if views := s.schedule().TaskViews(t.Context()); len(views) != 1 || views[0].Label != label {
 				t.Errorf("task snapshot does not carry run label %q: %+v", label, views)
 			}
 			now := time.Now()
-			header := taskPrompt(task, now, now, time.UTC, false, false, false)
+			header := schedule.TaskPrompt(task, now, now, time.UTC, false, false, false)
 			if label == "" || !strings.Contains(header, label) {
 				t.Errorf("schedule header %q does not carry run label %q", header, label)
 			}

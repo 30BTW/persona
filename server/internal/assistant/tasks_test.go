@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -241,16 +242,16 @@ func TestTodayCardListsWhatFailed(t *testing.T) {
 	waitFor(t, "the task to fail", func() bool { return onlyTodo(s).StartError != "" })
 	failed := onlyTodo(s)
 	now := time.Now()
-	sc := s.loadSchedule(ctx)
-	sc.mu.Lock()
-	sc.runs = []ScheduleRun{
-		{ID: "run_old", RefID: "p", Title: "巡检", At: now.Add(-40 * time.Hour), Status: runFailed, Error: "前天的，不算"},
-		{ID: "run_ok", RefID: "m", Title: "早报", At: now.Add(-2 * time.Hour), Status: runOK},
-		{ID: "run_skip", RefID: "w", Title: "值守", At: now.Add(-90 * time.Minute), Status: runSkipped, Error: "Persona 停机，错过了时间"},
-		{ID: "run_fail", RefID: "p", Title: "巡检", At: now.Add(-time.Hour), Status: runFailed,
+	sc := s.schedule().LoadSchedule(ctx)
+	sc.Mu.Lock()
+	sc.Runs = []schedule.ScheduleRun{
+		{ID: "run_old", RefID: "p", Title: "巡检", At: now.Add(-40 * time.Hour), Status: schedule.RunFailed, Error: "前天的，不算"},
+		{ID: "run_ok", RefID: "m", Title: "早报", At: now.Add(-2 * time.Hour), Status: schedule.RunOK},
+		{ID: "run_skip", RefID: "w", Title: "值守", At: now.Add(-90 * time.Minute), Status: schedule.RunSkipped, Error: "Persona 停机，错过了时间"},
+		{ID: "run_fail", RefID: "p", Title: "巡检", At: now.Add(-time.Hour), Status: schedule.RunFailed,
 			Error: "API Error: 503 upstream attempt budget is exhausted, " + strings.Repeat("重试也一样", 20)},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	it, _, err := s.ensureToday(ctx, "conv1")
 	if err != nil {
@@ -289,12 +290,12 @@ func TestTodayCardListsWhatFailed(t *testing.T) {
 	// later one still counted: the history is in the order runs ended, not by At.
 	// Then ten more overnight: the scheduled runs are the hub's, so another conversation's card shows them too (not
 	// conv1's task), the newest eight and how many there are.
-	sc.mu.Lock()
-	sc.runs = append(sc.runs, ScheduleRun{ID: "run_late", RefID: "q", Title: "慢的", At: now.Add(-30 * time.Hour), Status: runFailed})
+	sc.Mu.Lock()
+	sc.Runs = append(sc.Runs, schedule.ScheduleRun{ID: "run_late", RefID: "q", Title: "慢的", At: now.Add(-30 * time.Hour), Status: schedule.RunFailed})
 	for i := 0; i < 10; i++ {
-		sc.runs = append(sc.runs, ScheduleRun{ID: "run_x", RefID: "x", Title: "值守", At: now.Add(-time.Duration(10-i) * time.Minute), Status: runFailed})
+		sc.Runs = append(sc.Runs, schedule.ScheduleRun{ID: "run_x", RefID: "x", Title: "值守", At: now.Add(-time.Duration(10-i) * time.Minute), Status: schedule.RunFailed})
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 	it2, _, err := s.ensureToday(ctx, "conv2")
 	if err != nil {
 		t.Fatal(err)

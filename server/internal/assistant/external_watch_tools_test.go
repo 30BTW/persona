@@ -220,7 +220,7 @@ func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.
 
 	// 4. Unattended scheduled round MUST open a confirmation card even if user_requested=true and prior turn was vouched.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Tell me when Carol emails me")
-	f.noteRound("server", "main", "task_unattended", "", time.Now())
+	f.schedule().NoteRound("server", "main", "task_unattended", "", time.Now())
 	unattendedRes := make(chan proto.ToolResult, 1)
 	go func() {
 		unattendedRes <- f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
@@ -243,7 +243,7 @@ func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.
 	if approved.Watch == nil || approved.Watch.ID == "" {
 		t.Fatalf("approved unattended watch missing: %+v", approved)
 	}
-	f.endRound("server", "main", "task_unattended")
+	f.schedule().EndRound("server", "main", "task_unattended")
 }
 
 func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
@@ -265,7 +265,7 @@ func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
 	}
 
 	// Pause MUST stay cardless even during an unattended scheduled round.
-	f.noteRound("server", "main", "task_unattended_pause", "", time.Now())
+	f.schedule().NoteRound("server", "main", "task_unattended_pause", "", time.Now())
 	paused := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "pause",
 		"watch_id": "`+string(created.ID)+`"
@@ -276,7 +276,7 @@ func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
 	if len(f.pendingQuestions()) != 0 {
 		t.Fatalf("pause opened a confirmation card: %+v", f.pendingQuestions())
 	}
-	f.endRound("server", "main", "task_unattended_pause")
+	f.schedule().EndRound("server", "main", "task_unattended_pause")
 
 	// Resume on an unrelated owner turn MUST open a confirmation card even with user_requested=true.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "What is on my calendar today?")
@@ -312,8 +312,8 @@ func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
 	}
 
 	// Delete MUST stay cardless even during an unattended scheduled round.
-	f.noteRound("server", "main", "task_unattended_delete", "", time.Now())
-	defer f.endRound("server", "main", "task_unattended_delete")
+	f.schedule().NoteRound("server", "main", "task_unattended_delete", "", time.Now())
+	defer f.schedule().EndRound("server", "main", "task_unattended_delete")
 	deleted := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "delete",
 		"watch_id": "`+string(created.ID)+`"

@@ -150,13 +150,13 @@ func TestBriefAcceptRoute(t *testing.T) {
 func TestBriefRetryAddsNoSecondItem(t *testing.T) {
 	e := newBriefRunEnv(t, true)
 	task, _ := taskByID(e.s, "morning")
-	if _, err := e.s.runTask(task, time.Now(), time.Now(), false, true); err != nil {
+	if _, err := e.s.schedule().RunTask(task, time.Now(), time.Now(), false, true); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(e.briefItems()); n != 1 {
 		t.Fatalf("%d items after the retry, want 1", n)
 	}
-	if _, err := e.s.runTask(task, time.Now(), time.Now(), false, false); err != nil {
+	if _, err := e.s.schedule().RunTask(task, time.Now(), time.Now(), false, false); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(e.briefItems()); n != 2 {

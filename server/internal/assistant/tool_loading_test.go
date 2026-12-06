@@ -266,7 +266,7 @@ func TestWorkGuideLoadingScopeAndScheduledGrant(t *testing.T) {
 	set := func(on, all bool) { setSettings(t, s, func(v *Settings) { v.WorkGuide = &on; v.LoadAllTools = &all }) }
 	ctx := t.Context()
 	tools := []proto.Tool{{Name: "todo_get"}, {Name: "task_plan"}, {Name: "todo_extension"}, {Name: "ask_user"}}
-	s.noteCleanRound("scheduled", "task-1")
+	s.schedule().NoteCleanRound("scheduled", "task-1")
 	for _, tc := range []struct {
 		name                  string
 		ctx                   context.Context
@@ -308,7 +308,7 @@ func TestWorkGuideLoadingScopeAndScheduledGrant(t *testing.T) {
 func TestWorkGuideScheduledPreflightKeepsOriginalTools(t *testing.T) {
 	s := newFleetTest(t).s
 	ctx := t.Context()
-	s.noteCleanRound("grant", "task")
+	s.schedule().NoteCleanRound("grant", "task")
 	tools := []proto.Tool{{Name: "task_plan"}}
 	for name := range toolfold.GrantSafeTools {
 		tools = append(tools, proto.Tool{Name: name})

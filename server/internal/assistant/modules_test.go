@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -169,10 +170,10 @@ func assertBriefingAbsent(t *testing.T, s *Service) {
 	requireUnavailableBriefingAction(t, s, "get", `null`)
 	requireUnavailableBriefingAction(t, s, "set", `null`)
 	now := time.Now()
-	if got := s.runFacts(ctx, Task{ID: "morning", Facts: true}, now); got != "" {
+	if got := s.runFacts(ctx, schedule.Task{ID: "morning", Facts: true}, now); got != "" {
 		t.Errorf("a routine with facts on opened with facts: %q", got)
 	}
-	if got, want := s.runFacts(ctx, Task{ID: "dot", Report: true}, now), s.northStarRunFacts(ctx, now); got != want {
+	if got, want := s.runFacts(ctx, schedule.Task{ID: "dot", Report: true}, now), s.northStarRunFacts(ctx, now); got != want {
 		t.Errorf("a daily report's facts = %q, want the north star's lines %q", got, want)
 	}
 	if runs := s.briefTaskRunCount(); runs != 0 {
@@ -185,7 +186,7 @@ func assertBriefingAbsent(t *testing.T, s *Service) {
 		t.Errorf("acceptance reminders wait %d minutes for a briefing that does not come", g)
 	}
 	// The hooks of a scheduled run find no briefing run and do nothing.
-	s.briefSent(ScheduleRun{RefID: "morning", SessionID: "sess", Due: now})
+	s.briefSent(schedule.ScheduleRun{RefID: "morning", SessionID: "sess", Due: now})
 	s.briefReached("sess")
 	if push := s.briefPush("sess", s.botLang(ctx), true); push != "" {
 		t.Errorf("a push for a briefing without the module: %q", push)

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -17,26 +18,26 @@ func TestScheduleRunPersistenceDoesNotReadAnotherTasksGrantModel(t *testing.T) {
 	st := newSettingsFaultStore()
 	s := newServiceOn(t, newFakeHub().withMachine(), st)
 	guarded := granted(depsTask())
-	setTasks(s, guarded, Task{ID: "other", Title: "Other", Prompt: "Check progress", Repeat: repeatDaily, Time: "09:00"})
-	run := ScheduleRun{RefID: "other", Status: runFailed}
-	run.ID = s.recordRun(run)
+	setTasks(s, guarded, schedule.Task{ID: "other", Title: "Other", Prompt: "Check progress", Repeat: schedule.RepeatDaily, Time: "09:00"})
+	run := schedule.ScheduleRun{RefID: "other", Status: schedule.RunFailed}
+	run.ID = s.schedule().RecordRun(run)
 	if run.ID == "" {
 		t.Fatal("run was not recorded")
 	}
 	key := models.ModelRecordKey("task." + guarded.ID)
 	reads := st.readCount(key)
 	st.setFailRead(key)
-	if _, err := s.updateRunResult(run, runOK, "", true); err != nil {
+	if _, err := s.schedule().UpdateRunResult(run, schedule.RunOK, "", true); err != nil {
 		t.Fatalf("an unrelated grant model prevented saving the run result: %v", err)
 	}
 	if got := st.readCount(key); got != reads {
 		t.Fatalf("runtime save read another task's model %d more times", got-reads)
 	}
-	var stored []Task
-	if found, err := st.Setting(t.Context(), tasksKey, &stored); err != nil || !found {
+	var stored []schedule.Task
+	if found, err := st.Setting(t.Context(), schedule.TasksKey, &stored); err != nil || !found {
 		t.Fatalf("read saved tasks: found=%t error=%v", found, err)
 	}
-	if len(stored) != 2 || stored[0].liveGrant() == nil || stored[1].LastStatus != runOK {
+	if len(stored) != 2 || stored[0].LiveGrant() == nil || stored[1].LastStatus != schedule.RunOK {
 		t.Fatalf("runtime persistence lost the unrelated grant or run outcome: %+v", stored)
 	}
 }
@@ -64,7 +65,7 @@ func TestScheduleGrantModelEditsRevokeAuthorization(t *testing.T) {
 			if !waitsForStart(out) {
 				t.Fatal("first round bypassed authorization")
 			}
-			if _, err := g.s.startPlan(scheduleGranting(ownerStart(context.Background())), id, nil, false); err != nil {
+			if _, err := g.s.startPlan(schedule.ScheduleGranting(ownerStart(context.Background())), id, nil, false); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "first authorized start", func() bool { return fakeStarts(g.f) == 1 })
@@ -94,7 +95,7 @@ func TestScheduleGrantModelEditsRevokeAuthorization(t *testing.T) {
 			if edited.StartGrant != nil || fakeStarts(g.f) != 1 {
 				t.Errorf("old pending plan changed the grant or started work: %+v starts=%d", edited.StartGrant, fakeStarts(g.f))
 			}
-			g.s.endRound(machine, session, "deps")
+			g.s.schedule().EndRound(machine, session, "deps")
 			machine, session = g.round("deps", nil)
 			if send := g.f.lastSend(t); send[field] != value || send["task_execution"] != true {
 				t.Fatalf("next round did not consume the saved override: %v", send)
@@ -103,7 +104,7 @@ func TestScheduleGrantModelEditsRevokeAuthorization(t *testing.T) {
 			if !waitsForStart(out) || fakeStarts(g.f) != 1 {
 				t.Fatalf("edited round consumed old authorization: %s starts=%d", out, fakeStarts(g.f))
 			}
-			if _, err := g.s.startPlan(scheduleGranting(ownerStart(context.Background())), id, nil, false); err != nil {
+			if _, err := g.s.startPlan(schedule.ScheduleGranting(ownerStart(context.Background())), id, nil, false); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "newly authorized start", func() bool { return fakeStarts(g.f) == 2 })
@@ -111,7 +112,7 @@ func TestScheduleGrantModelEditsRevokeAuthorization(t *testing.T) {
 			if unchanged, _ := taskByID(g.s, "deps"); unchanged.StartGrant == nil {
 				t.Fatal("a sparse timing edit revoked the unchanged model grant")
 			}
-			g.s.endRound(machine, session, "deps")
+			g.s.schedule().EndRound(machine, session, "deps")
 			// Reconstruct from persisted settings: a newly authorized binding remains usable.
 			g.s = newServiceOn(t, g.f, g.s.store())
 			machine, session = g.round("deps", nil)
@@ -126,7 +127,7 @@ func TestScheduleGrantModelEditsRevokeAuthorization(t *testing.T) {
 			if err != nil || record.Binding != (ModelBinding{}) || cleared.StartGrant != nil {
 				t.Fatalf("clear did not restore inheritance/revoke: %+v %+v %v", cleared, record, err)
 			}
-			g.s.endRound(machine, session, "deps")
+			g.s.schedule().EndRound(machine, session, "deps")
 			machine, session = g.round("deps", nil)
 			base, err := g.s.models().ResolveModel(context.Background(), "assistant")
 			if err != nil {
@@ -176,7 +177,7 @@ func TestScheduleGrantDoesNotRebindAnInFlightRound(t *testing.T) {
 	if !waitsForStart(out) {
 		t.Fatalf("new model reused old grant: %s", out)
 	}
-	if _, err := g.s.startPlan(scheduleGranting(ownerStart(context.Background())), id, nil, false); err != nil {
+	if _, err := g.s.startPlan(schedule.ScheduleGranting(ownerStart(context.Background())), id, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "new model's authorized start", func() bool { return fakeStarts(g.f) == 1 })
@@ -185,7 +186,7 @@ func TestScheduleGrantDoesNotRebindAnInFlightRound(t *testing.T) {
 	if _, out := g.plan(machine, session, "/wt/app/old-round"); !waitsForStart(out) || fakeStarts(g.f) != 1 {
 		t.Fatalf("old round adopted the new binding's grant: %s", out)
 	}
-	g.s.endRound(newMachine, newSession, "deps")
+	g.s.schedule().EndRound(newMachine, newSession, "deps")
 	machine, session = g.round("deps", nil)
 	if _, out := g.plan(machine, session, "/wt/app/new-round"); waitsForStart(out) {
 		t.Fatalf("new round could not consume its own grant: %s", out)

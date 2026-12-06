@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -221,7 +222,7 @@ func (s *Service) reportedNextStep(ctx context.Context, machine, sid string, ite
 	_, last := splitLastTurn(items)
 	for i := len(last) - 1; i >= 0; i-- {
 		it := last[i]
-		if it.Kind == turnDurationKind || it.Kind == proto.KindNotice && !it.IsError && it.Text != userStoppedNotice && it.ModelRefusal == nil {
+		if it.Kind == schedule.TurnDurationKind || it.Kind == proto.KindNotice && !it.IsError && it.Text != userStoppedNotice && it.ModelRefusal == nil {
 			continue
 		}
 		if !proposalAnswer(it) {

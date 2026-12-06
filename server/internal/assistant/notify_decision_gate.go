@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -59,7 +60,7 @@ func isDecisionGateHeldReason(reason string) bool {
 // isOwnerSubscribedTask reports whether scheduled task t is an owner-subscribed routine, watch, or follow-up
 // reminder rather than a dashboard refresh, supervised to-do progress patrol, device workout report, or
 // internal background/inbox task.
-func isOwnerSubscribedTask(t Task) bool {
+func isOwnerSubscribedTask(t schedule.Task) bool {
 	if t.PageID != "" || t.TodoID != "" || t.WorkoutID != "" || t.Internal {
 		return false
 	}
@@ -85,15 +86,15 @@ func (s *Service) isInternalScheduleCaller(ctx context.Context, machine, session
 // ownerSubscribedScheduledTask reports whether (machine, session) is currently executing an owner-subscribed
 // scheduled or watch task: either the task's own conversation (RunSessionID / OriginTask) or an active
 // scheduled round in a source conversation (liveRound or a recent un-ended same-chat ScheduleRun).
-func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, session string, now time.Time) (Task, bool) {
+func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, session string, now time.Time) (schedule.Task, bool) {
 	if session == "" {
-		return Task{}, false
+		return schedule.Task{}, false
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
 	// Check live round first (does not require holding sc.mu across helpers).
-	round, hasLiveRound := s.liveRound(machine, session, now)
+	round, hasLiveRound := s.schedule().LiveRound(machine, session, now)
 	var originTaskID string
 	if origins, ok := s.conversationOrigins(); ok {
 		if o, found := origins[session]; found && o.origin == OriginTask && (machine == "" || o.machine == "" || o.machine == machine) {
@@ -101,38 +102,38 @@ func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, ses
 		}
 	}
 
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
-		return Task{}, false
+		return schedule.Task{}, false
 	}
-	defer sc.mu.Unlock()
+	defer sc.Mu.Unlock()
 
 	// 1. Dedicated task conversation (RunSessionID).
-	for _, t := range sc.tasks {
+	for _, t := range sc.Tasks {
 		if t.RunSessionID == session && (machine == "" || t.RunMachineID == "" || t.RunMachineID == machine) {
 			return t, isOwnerSubscribedTask(t)
 		}
 	}
 	// 2. Active scheduled round currently running in this conversation (same-chat follow-up or watch).
 	if hasLiveRound {
-		if i := sc.indexLocked(round.task); i >= 0 {
-			t := sc.tasks[i]
+		if i := sc.IndexLocked(round.Task); i >= 0 {
+			t := sc.Tasks[i]
 			return t, isOwnerSubscribedTask(t)
 		}
 	}
 	// 3. FreshEachRun or rotated conversation whose recorded origin is OriginTask.
 	if originTaskID != "" {
-		if i := sc.indexLocked(originTaskID); i >= 0 {
-			t := sc.tasks[i]
+		if i := sc.IndexLocked(originTaskID); i >= 0 {
+			t := sc.Tasks[i]
 			return t, isOwnerSubscribedTask(t)
 		}
 	}
 	// 4. Post-restart fallback for a same-chat follow-up whose liveRound was cleared before turn end.
-	endedAt := sc.endedRounds[roundKey(machine, session)]
-	var bestRun ScheduleRun
-	var bestTask Task
+	endedAt := sc.EndedRounds[schedule.RoundKey(machine, session)]
+	var bestRun schedule.ScheduleRun
+	var bestTask schedule.Task
 	foundRun := false
-	for _, run := range sc.runs {
+	for _, run := range sc.Runs {
 		if !scheduleRunEligible(run) || run.At.IsZero() || !scheduleRunMatchesSession(run, machine, session) {
 			continue
 		}
@@ -140,14 +141,14 @@ func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, ses
 			continue
 		}
 		delta := now.Sub(run.At)
-		if delta < -reportLead || delta > runWatchTimeout {
+		if delta < -reportLead || delta > schedule.RunWatchTimeout {
 			continue
 		}
-		idx := sc.indexLocked(run.RefID)
+		idx := sc.IndexLocked(run.RefID)
 		if idx < 0 {
 			continue
 		}
-		t := sc.tasks[idx]
+		t := sc.Tasks[idx]
 		if t.SessionID != session || t.RunSessionID != "" {
 			continue
 		}
@@ -158,7 +159,7 @@ func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, ses
 	if foundRun {
 		return bestTask, isOwnerSubscribedTask(bestTask)
 	}
-	return Task{}, false
+	return schedule.Task{}, false
 }
 
 // cappedNotifyLevel applies a track's push_cap (track_attention.go) to a notify_user or phone_notify level.

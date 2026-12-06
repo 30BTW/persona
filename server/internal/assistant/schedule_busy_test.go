@@ -28,13 +28,13 @@ func TestSessionBusyWhileItWaitsForTheUser(t *testing.T) {
 	}()
 	waitFor(t, "the approval card", func() bool { _, ok := s.pendingIx("ix_card"); return ok })
 	ctx := context.Background()
-	if !s.sessionBusy(ctx, "mac", "dialog") {
+	if !s.schedule().SessionBusy(ctx, "mac", "dialog") {
 		t.Error("held by a terminal dialog: busy")
 	}
-	if !s.sessionBusy(ctx, "mac", "card") {
+	if !s.schedule().SessionBusy(ctx, "mac", "card") {
 		t.Error("waiting on an approval card: busy")
 	}
-	if s.sessionBusy(ctx, "mac", "done") {
+	if s.schedule().SessionBusy(ctx, "mac", "done") {
 		t.Error("a finished turn is not busy")
 	}
 }

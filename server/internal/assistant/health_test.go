@@ -161,7 +161,7 @@ func TestHealthSpaceTasksAndRefusals(t *testing.T) {
 		t.Fatalf("schedule_followup from the assistant's own: %s", out)
 	}
 	health, own := 0, 0
-	for _, task := range s.loadSchedule(ctx).tasks {
+	for _, task := range s.schedule().LoadSchedule(ctx).Tasks {
 		switch {
 		case task.Space == SpaceHealth:
 			health++
@@ -233,7 +233,7 @@ func TestHealthSpaceOutbound(t *testing.T) {
 		t.Fatal("assistant routine")
 	}
 	var healthID, ownID string
-	for _, task := range s.loadSchedule(ctx).tasks {
+	for _, task := range s.schedule().LoadSchedule(ctx).Tasks {
 		switch task.Title {
 		case "睡眠周报":
 			healthID = task.ID

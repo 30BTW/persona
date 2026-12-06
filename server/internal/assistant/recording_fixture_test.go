@@ -261,14 +261,14 @@ func dayLines(base, revision int64) map[string]any {
 // setEvening sets the evening routine's time (enabled or not, it is the recap time's).
 func setEvening(t *testing.T, s *Service, at string, enabled bool) {
 	t.Helper()
-	sc, err := s.lockedSchedule(context.Background())
+	sc, err := s.schedule().LockedSchedule(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sc.mu.Unlock()
-	for i := range sc.tasks {
-		if sc.tasks[i].ID == "evening" {
-			sc.tasks[i].Time, sc.tasks[i].Enabled = at, enabled
+	defer sc.Mu.Unlock()
+	for i := range sc.Tasks {
+		if sc.Tasks[i].ID == "evening" {
+			sc.Tasks[i].Time, sc.Tasks[i].Enabled = at, enabled
 			return
 		}
 	}

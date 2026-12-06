@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -201,12 +202,12 @@ func TestDirectionClearFreezesDeliveriesAndFollowups(t *testing.T) {
 	s, d, devices := clearTestFixture(t, proto.StatusIdle, true)
 	now := time.Now().UTC()
 	const followup = "due-followup"
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = s.saveLocked(sc, []Task{{ID: followup, MachineID: "server", SessionID: "lead-chat", Title: "Check pending work", Prompt: "Continue the follow-up", Repeat: repeatOnce, Enabled: true, At: now}})
-	sc.mu.Unlock()
+	err = s.schedule().SaveLocked(sc, []schedule.Task{{ID: followup, MachineID: "server", SessionID: "lead-chat", Title: "Check pending work", Prompt: "Continue the follow-up", Repeat: schedule.RepeatOnce, Enabled: true, At: now}})
+	sc.Mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,15 +230,15 @@ func TestDirectionClearFreezesDeliveriesAndFollowups(t *testing.T) {
 	if err := s.call(ctx, "server", DeviceAssistantSend, p, &queued); err != nil || !queued.Queued {
 		t.Fatalf("input was not held: %+v %v", queued, err)
 	}
-	s.runDue(ctx, now.Add(time.Second))
-	sc.inflight.Wait()
-	sc, err = s.lockedSchedule(ctx)
+	s.schedule().RunDue(ctx, now.Add(time.Second))
+	sc.Inflight.Wait()
+	sc, err = s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := sc.indexLocked(followup)
-	stillDue := i >= 0 && sc.tasks[i].Enabled && sc.tasks[i].LastRun.IsZero()
-	sc.mu.Unlock()
+	i := sc.IndexLocked(followup)
+	stillDue := i >= 0 && sc.Tasks[i].Enabled && sc.Tasks[i].LastRun.IsZero()
+	sc.Mu.Unlock()
 	if !stillDue || len(devices.callsTo("server", DeviceAssistantSend)) != 0 {
 		t.Fatalf("follow-up was consumed or something sent before activation: due=%v sends=%s", stillDue, devices.callsTo("server", DeviceAssistantSend))
 	}
@@ -254,8 +255,8 @@ func TestDirectionClearFreezesDeliveriesAndFollowups(t *testing.T) {
 	if len(calls) != 1 || !strings.Contains(string(calls[0]), `"session_id":"empty-chat"`) || !strings.Contains(string(calls[0]), `"text":"message while clearing"`) {
 		t.Fatalf("held message did not reach the empty segment exactly once: %s", calls)
 	}
-	s.runDue(ctx, now.Add(2*time.Second))
-	sc.inflight.Wait()
+	s.schedule().RunDue(ctx, now.Add(2*time.Second))
+	sc.Inflight.Wait()
 	calls = devices.callsTo("server", DeviceAssistantSend)
 	if len(calls) != 2 || !strings.Contains(string(calls[1]), `"session_id":"empty-chat"`) || !strings.Contains(string(calls[1]), "Continue the follow-up") {
 		t.Fatalf("follow-up did not reach the new physical segment: %s", calls)

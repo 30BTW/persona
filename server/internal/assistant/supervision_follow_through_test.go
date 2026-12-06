@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -85,10 +86,10 @@ func TestScheduledDirectionListsUnassignedToDos(t *testing.T) {
 		s.todos.todos[item.ID] = &item
 	}
 	s.todos.mu.Unlock()
-	task := Task{ID: "direction-check", Title: "Patrol", Prompt: "Check the milestone list.", Repeat: repeatInterval,
+	task := schedule.Task{ID: "direction-check", Title: "Patrol", Prompt: "Check the milestone list.", Repeat: schedule.RepeatInterval,
 		EveryMinutes: 30, Enabled: true, SessionID: lead, MachineID: "server"}
 	setTasks(s, task)
-	run, err := s.runTask(task, now, now, true, false)
+	run, err := s.schedule().RunTask(task, now, now, true, false)
 	if err != nil || run.SessionID != lead {
 		t.Fatalf("send to direction: %+v %v", run, err)
 	}
@@ -144,10 +145,10 @@ func TestDailyBriefingListsAgedIrreversibleDecisionsInMain(t *testing.T) {
 	s.accept.mu.Unlock()
 	s.todos.mu.Unlock()
 
-	task := Task{ID: "morning", Title: "Morning briefing", Prompt: "Summarize today's work.", Repeat: repeatDaily,
+	task := schedule.Task{ID: "morning", Title: "Morning briefing", Prompt: "Summarize today's work.", Repeat: schedule.RepeatDaily,
 		Time: "09:00", Enabled: true, Facts: true, MachineID: "server"}
 	setTasks(s, task)
-	run, err := s.runTask(task, now, now, true, false)
+	run, err := s.schedule().RunTask(task, now, now, true, false)
 	if err != nil || run.SessionID == "" || run.SessionID == "main" {
 		t.Fatalf("run the briefing in its own conversation: %+v %v", run, err)
 	}
