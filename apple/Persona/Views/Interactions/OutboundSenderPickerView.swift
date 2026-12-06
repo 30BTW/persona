@@ -251,7 +251,7 @@ struct OutboundPermissionForm: View {
             if let diff = PermissionDiff(interaction) {
                 PermissionDiffView(diff: diff, key: interaction.id)
             } else if interaction.format == "markdown" {
-                InteractionMarkdown(text: interaction.permissionSubject ?? "")
+                CardMarkdown(text: interaction.permissionSubject ?? "", title: tool)
             } else if let subject = interaction.permissionSubject, !subject.isEmpty {
                 CardCode(text: subject, title: tool, id: "permission-command")
             }

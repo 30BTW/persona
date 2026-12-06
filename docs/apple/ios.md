@@ -786,7 +786,10 @@ Chat page:
 - Terminal needs you (AskUserQuestion/permissions not caught by hooks, `ScreenForm`): parse screen dialog (`ScreenParser.dialog`: ☐ heading, │ quoted question,
   numbered choices and indented descriptions, "Type something.", "Chat about this"), render like question card titled Terminal has a question; choice sends number,
   Other answer… first number for Type something then text+Enter (`Resolution.preKeys`), Chat instead sends Chat about this number; raw terminal,
-  keys/input under View terminal; unparseable dialog shows terminal directly. DEBUG `-showSampleScreen YES`.
+  keys/input under View terminal; unparseable dialog shows terminal directly: its end, where the prompt is, at most six rows tall however its lines wrap,
+  the top row fading when more lies above, with Show All N Lines opening the whole screen in the full-text sheet (`CardTerminal`, #24269; it was a
+  box scrolling both ways inside the card, every line cut at its right edge). DEBUG `-showSampleScreen YES`,
+  `-showSampleRawScreen YES` (no dialog read).
   A command's permission prompt (the hub's `dialog.command`, #5266) reads as a tool approval instead: "Claude Wants to Run a Command", the agent's words,
   the command (`ScreenCommandAskBody`, eight lines until Show All N Lines opens it whole, fewer when the card is short, two in Beautiful UI; `CardCode`, #6605), the warning in plain words (Show Original: Claude Code's own), the countdown running
   (`ScreenCountdown`), Deny / Allow for its No / Yes (`ScreenParser.Dialog.allowDeny`). Mock: `MOCK_SCREEN_DANGER=before|after`.

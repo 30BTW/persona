@@ -154014,6 +154014,29 @@
       },
       "extractionState": "manual"
     },
+    "Picture: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Picture: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图片：%1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Pictures for Each State": {
       "extractionState": "manual",
       "localizations": {

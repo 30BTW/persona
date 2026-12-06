@@ -1,4 +1,5 @@
 import MarkdownUI
+import PersonaKit
 import SwiftUI
 
 // MARK: - A pending card's long words, folded (#6605)
@@ -263,5 +264,95 @@ struct CardPlan: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .givesCardRoom()
+    }
+}
+
+/// An approval card's text when the card says it is Markdown (`format: "markdown"`): its first lines (`CardFold`, as a
+/// plan's), and Show Full Text opening it whole in a sheet (#24269, #6605). It was drawn whole, so a long one made the
+/// card scroll. Drawn strictly (`OutwardMarkdown`): what an approval sends or runs hides nothing, so a picture is a
+/// link naming its host and never loads, a link shows its host, and raw HTML stays literal.
+struct CardMarkdown: View {
+    var text: String
+    /// The sheet's title: the tool, as the command card's is.
+    var title: String
+    var lines = CardMarkdown.lines
+    @State private var showsAll = false
+
+    static let lines = 8
+    /// The text's first lines laid out in the card, as a plan's (`CardPlan`).
+    private static let startLines = 30
+
+    /// The words of the picture's link: "Picture: <host>".
+    static func picture(_ host: String) -> String { String(localized: "Picture: \(host)") }
+
+    var body: some View {
+        let strict = OutwardMarkdown.apply(text, picture: Self.picture)
+        let all = ToolTextMemo.codeLines(strict)
+        let start = all.count > Self.startLines ? all.prefix(Self.startLines).joined(separator: "\n") : strict
+        CardFold(lines: lines, font: Theme.Font.body, level: .body, box: .none, more: start.count < strict.count, reading: true,
+                 kind: .full, id: "permission-markdown", open: { showsAll = true }) {
+            InteractionMarkdown(text: start)
+        }
+        .sheet(isPresented: $showsAll) { PlanTextSheet(plan: strict, title: title) { showsAll = false } }
+        .givesCardRoom()
+    }
+}
+
+/// A terminal's screen in a card when no dialog was read off it: its end, where the prompt is, at most `rows` rows tall
+/// however its lines wrap, the first row shown fading when there is more above, in the terminal's colors; and Show All
+/// N Lines opening the whole screen in the full-text sheet (#24269, #6605). It was a box 220 pt tall that scrolled both
+/// ways inside the card, cutting every line at its right edge.
+struct CardTerminal: View {
+    var screen: String
+    var title: String
+    var rows = CardTerminal.rows
+    @State private var showsAll = false
+    @State private var cap: CGFloat = 0
+    @State private var full: CGFloat = 0
+
+    static let rows = 6
+    /// The screen's last lines laid out: more than its rows take even where every line wraps once.
+    private static let tailLines = 24
+
+    private var font: Font { Theme.Font.label.monospaced() }
+    private var clipped: Bool { cap > 0 && full > cap + 1 }
+
+    var body: some View {
+        let all = screen.components(separatedBy: "\n")
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            Text(all.suffix(Self.tailLines).joined(separator: "\n"))
+                .font(font)
+                .foregroundStyle(Theme.terminalText)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0 }
+                .frame(maxWidth: .infinity, maxHeight: cap > 0 ? cap : nil, alignment: .bottomLeading)
+                .clipped()
+                .mask { if clipped { TopFadeMask(line: cap / CGFloat(max(rows, 1))) } else { Rectangle() } }
+                .background(alignment: .top) { FoldLinesProbe(lines: rows, font: font, level: nil) { cap = $0 } }
+                .padding(Theme.Space.m)
+                .background(Theme.terminalBackground, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
+                .accessibilityIdentifier("screen-card-terminal-text")
+            if clipped || all.count > Self.tailLines {
+                FoldToggle(open: false, prefix: "screen-terminal", kind: .all(all.count, unit: .lines)) {
+                    Haptics.tap()
+                    showsAll = true
+                }
+            }
+        }
+        .sheet(isPresented: $showsAll) { FullOutputSheet(text: screen, title: title) }
+        .givesCardRoom()
+    }
+}
+
+/// A fold shown by its end: its first row fades in, as more lies above it (`CardTerminal`).
+private struct TopFadeMask: View {
+    var line: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: line)
+            Rectangle()
+        }
     }
 }
