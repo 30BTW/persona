@@ -39,6 +39,16 @@ func (l accountLock) acquire(ctx context.Context) error {
 	}
 }
 
+// tryAcquire takes the lock without blocking, reporting whether it succeeded.
+func (l accountLock) tryAcquire() bool {
+	select {
+	case l <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
 // release gives the lock back; the caller must hold it.
 func (l accountLock) release() { <-l }
 

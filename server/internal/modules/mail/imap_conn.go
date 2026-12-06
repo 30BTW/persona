@@ -21,6 +21,10 @@ type conn struct {
 	lastUsed  time.Time
 }
 
+func (c *conn) aged(now time.Time, maxAge time.Duration) bool {
+	return !c.createdAt.IsZero() && now.Sub(c.createdAt) >= maxAge
+}
+
 // connProbe is when getConn checks a cached connection before handing it out: one unused for longer than after
 // must answer a NOOP within wait, or it is dropped and dialed again. A NAT or firewall that silently forgot an idle
 // flow would otherwise leave the next command hanging for the whole networkTimeout.
@@ -68,7 +72,7 @@ func (s *Service) getConn(ctx context.Context, a *MailAccount) (*imapclient.Clie
 	// A connection that ended while it sat in the cache (the server hung up, or a reply after the last command could
 	// not be read) needs no NOOP, and no try of the operation is spent on it.
 	gone := cached != nil && ended(cached.c)
-	aged := cached != nil && !cached.createdAt.IsZero() && now.Sub(cached.createdAt) >= maxAge
+	aged := cached != nil && cached.aged(now, maxAge)
 	if cached != nil && !gone && !aged {
 		if idle := now.Sub(cached.lastUsed); idle <= idleTimeout {
 			p := s.probeLimits()
@@ -151,6 +155,30 @@ func (s *Service) getConn(ctx context.Context, a *MailAccount) (*imapclient.Clie
 	return c, nil
 }
 
+// releaseAccount finishes an account's IMAP turn while still holding l. A cached
+// connection that crossed maxConnAge while active is closed and removed now instead
+// of lingering until the next sweep; otherwise, when used is true, lastUsed is
+// refreshed so active command time is not counted as idle time.
+func (s *Service) releaseAccount(id string, l accountLock, used bool) {
+	now := s.now()
+	maxAge := s.connMaxAge()
+	s.mu.Lock()
+	var expired *conn
+	if c := s.conns[id]; c != nil {
+		if c.aged(now, maxAge) {
+			expired = c
+			delete(s.conns, id)
+		} else if used {
+			c.lastUsed = now
+		}
+	}
+	s.mu.Unlock()
+	if expired != nil {
+		expired.c.Close()
+	}
+	l.release()
+}
+
 // dropConn removes the cached connection for an account, closing it.
 func (s *Service) dropConn(id string) {
 	s.mu.Lock()
@@ -208,7 +236,8 @@ func (s *Service) withConnTimeoutRetry(ctx context.Context, a *MailAccount, op s
 	if err := mu.acquire(ctx); err != nil {
 		return err
 	}
-	defer mu.release()
+	used := false
+	defer func() { s.releaseAccount(a.ID.String(), mu, used) }()
 
 	// The operation's own time starts once the account is free, on purpose: a
 	// slow mailbox ahead in the queue must not eat it.
@@ -235,6 +264,7 @@ func (s *Service) withConnTimeoutRetry(ctx context.Context, a *MailAccount, op s
 
 	maxTries := connTries
 	for try := 1; ; try++ {
+		used = false
 		c, err := s.getConn(opCtx, a)
 		if opCtx.Err() != nil {
 			return timeoutError()
@@ -245,6 +275,7 @@ func (s *Service) withConnTimeoutRetry(ctx context.Context, a *MailAccount, op s
 		step, why := "connect", ""
 		var lost, retryable bool
 		if err == nil {
+			used = true
 			err = run(c)
 			if err == nil {
 				return nil

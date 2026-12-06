@@ -170,16 +170,25 @@ func (s *Service) connMaxAge() time.Duration {
 	return defaultMaxConnAge
 }
 
-// sweepOnce closes every cached connection that has been idle past idleTimeout or alive past maxConnAge.
+// sweepOnce closes every idle cached connection that has been unused past idleTimeout or alive past maxConnAge.
+// Connections whose account currently holds its IMAP lock are skipped so in-flight commands are not interrupted.
 func (s *Service) sweepOnce() {
 	now := s.now()
 	maxAge := s.connMaxAge()
 	s.mu.Lock()
 	var stale []*conn
 	for id, c := range s.conns {
-		if now.Sub(c.lastUsed) > idleTimeout || (!c.createdAt.IsZero() && now.Sub(c.createdAt) >= maxAge) {
-			stale = append(stale, c)
-			delete(s.conns, id)
+		if now.Sub(c.lastUsed) <= idleTimeout && !c.aged(now, maxAge) {
+			continue
+		}
+		l := s.opMu[id]
+		if l != nil && !l.tryAcquire() {
+			continue
+		}
+		stale = append(stale, c)
+		delete(s.conns, id)
+		if l != nil {
+			l.release()
 		}
 	}
 	s.mu.Unlock()

@@ -262,7 +262,8 @@ func (s *Service) moveMessagesChecked(ctx context.Context, accountID string, req
 	if err := mu.acquire(ctx); err != nil {
 		return BatchMoveResult{}, err
 	}
-	defer mu.release()
+	used := false
+	defer func() { s.releaseAccount(a.ID.String(), mu, used) }()
 
 	numChunks := (len(candidates) + batchMoveChunkSize - 1) / batchMoveChunkSize
 	batchCtx, batchCancel := context.WithTimeout(ctx, batchMoveTimeout(numChunks))
@@ -297,6 +298,7 @@ func (s *Service) moveMessagesChecked(ctx context.Context, accountID string, req
 	// Pre-write phase: check capabilities, LIST, SELECT+UIDVALIDITY, and fetch existence.
 	// A connection failure before any write command may reconnect at most once (connTries).
 	for try := 1; ; try++ {
+		used = false
 		stepCtx, stepCancel := context.WithTimeout(batchCtx, batchPreviewTimeout(len(candidates)))
 		connClient, err := s.getConn(stepCtx, a)
 		if stepCtx.Err() != nil {
@@ -307,6 +309,7 @@ func (s *Service) moveMessagesChecked(ctx context.Context, accountID string, req
 		step, why := "connect", ""
 		var lost, retryable bool
 		if err == nil {
+			used = true
 			var (
 				stepCaps   imap.CapSet
 				stepSource string
