@@ -416,8 +416,10 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
             .readingContent() // what is typed grows past the interface's cap, as in Messages
             .font(Theme.Font.body)
             .overlay(alignment: .leading) {
-                // The placeholder is interface text: capped with it, one line, shrunk before it is cut ("Ask Per…").
-                // While focused and empty with unconsumed clipboard content, offers an inline tap-to-paste prompt.
+                // The placeholder stays at the leading edge (unobscured by the insertion caret), capped as interface
+                // text and shrunk before truncation ("Ask Per…"). While focused and empty with unconsumed clipboard
+                // content, `ComposerPastePlaceholder` adds a trailing paste capsule inside `fieldRightInset`, staying
+                // clear of the top-trailing expand button.
                 if text.isEmpty {
                     ComposerPastePlaceholder(
                         placeholder: placeholder,

@@ -1,4 +1,3 @@
-import BeautifulUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -160,28 +159,24 @@ import UniformTypeIdentifiers
     }
 }
 
-/// Inline placeholder for an empty composer text field: draws the ordinary placeholder normally, and while the field
-/// is focused with unconsumed clipboard content replaces it with a single-line muted prompt backed by the system
-/// `PasteButton` (tinted to the composer surface) so tapping counts as OS paste consent with no "Allow Paste?" alert.
-/// Disappears immediately on typing.
+/// Inline placeholder for an empty composer text field: always draws the ordinary placeholder at the leading edge
+/// (never colliding with the blinking insertion caret), and while focused with unconsumed clipboard content places a
+/// compact capsule system `PasteButton` at the trailing edge so tapping counts as OS paste consent with no "Allow
+/// Paste?" alert. Disappears immediately on typing or after pasting.
 struct ComposerPastePlaceholder: View {
     var placeholder: String
     var focused: Bool
     var pasteText: (String) -> Void
     var pasteImage: ((UIImage) -> Void)?
     @State private var board = PasteboardImages.shared
-    @Environment(\.buiTheme) private var buiTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var activeOffer: PasteboardImages.Offer? {
-        guard focused, let offer = board.offer else { return nil }
-        if offer == .image, pasteImage == nil { return nil }
-        return offer
+        Self.activeOffer(focused: focused, offer: board.offer, supportsImage: pasteImage != nil)
     }
 
     var body: some View {
-        if let offer = activeOffer {
-            inlinePrompt(offer)
-        } else {
+        HStack(alignment: .center, spacing: Theme.Space.s) {
             Text(placeholder)
                 .font(Theme.Font.body)
                 .foregroundStyle(.tertiary)
@@ -189,42 +184,41 @@ struct ComposerPastePlaceholder: View {
                 .minimumScaleFactor(0.5)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+            if let offer = activeOffer {
+                Spacer(minLength: Theme.Space.xs)
+                pasteControl(offer)
+                    .transition(.opacity)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(reduceMotion ? nil : Theme.Motion.state, value: activeOffer)
     }
 
-    @ViewBuilder private func inlinePrompt(_ offer: PasteboardImages.Offer) -> some View {
-        HStack(spacing: Theme.Space.xs) {
+    @ViewBuilder private func pasteControl(_ offer: PasteboardImages.Offer) -> some View {
+        HStack(alignment: .center, spacing: Theme.Space.xs) {
             if offer == .image {
                 ThemedIcon(Theme.Icon.photo)
-                    .font(Theme.Font.caption)
-                    .foregroundStyle(.secondary)
-                    .scaledFrame(width: Theme.Size.iconS, height: Theme.Size.iconS)
-                    .background(Theme.Fill.chip, in: .rect(cornerRadius: Theme.Radius.badge, style: .continuous))
+                    .font(Theme.Font.labelStrong)
+                    .foregroundStyle(Theme.accent)
+                    .scaledFrame(width: Theme.Size.icon, height: Theme.Size.icon)
+                    .background(Theme.accentTint, in: .circle)
+                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
             pasteButton(offer)
-            Text(offer == .image ? "image [Inline Paste]" : "clipboard [Inline Paste]")
-                .font(Theme.Font.body)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .minimumScaleFactor(0.75)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
         }
-        .padding(.leading, offer == .image ? Theme.Space.s : Theme.Space.xxs)
-        .tapTargetHeight(alignment: .leading)
+        .fixedSize()
     }
 
     @ViewBuilder private func pasteButton(_ offer: PasteboardImages.Offer) -> some View {
-        let button = PasteButton(supportedContentTypes: offer == .image ? [.image] : [.plainText, .url]) { providers in
+        let button = PasteButton(supportedContentTypes: Self.supportedContentTypes(for: offer)) { providers in
             handlePaste(offer, providers: providers)
         }
-        .buttonBorderShape(.roundedRectangle(radius: Theme.Radius.badge))
-        .tint(ComposerInk.surface(buiTheme))
-        .foregroundStyle(ComposerInk.muted(buiTheme))
+        .controlSize(.small)
+        .buttonBorderShape(.capsule)
+        .tint(Theme.accent)
         .lineLimit(1)
-        .accessibilityIdentifier(offer == .image ? "composer-paste-image" : "composer-paste-text")
+        .accessibilityIdentifier(Self.accessibilityIdentifier(for: offer))
         .fixedSize()
         .id(offer)
         if offer == .image {
@@ -254,5 +248,24 @@ struct ComposerPastePlaceholder: View {
                 }
             }
         }
+    }
+}
+
+extension ComposerPastePlaceholder {
+    /// Whether the inline paste capsule should be shown for the current focus, clipboard offer, and image handler.
+    static func activeOffer(focused: Bool, offer: PasteboardImages.Offer?, supportsImage: Bool) -> PasteboardImages.Offer? {
+        guard focused, let offer else { return nil }
+        if offer == .image, !supportsImage { return nil }
+        return offer
+    }
+
+    /// Stable accessibility identifier for UI tests (`PasteImageTests`).
+    static func accessibilityIdentifier(for offer: PasteboardImages.Offer) -> String {
+        offer == .image ? "composer-paste-image" : "composer-paste-text"
+    }
+
+    /// Content types requested from `PasteButton` for the active clipboard offer.
+    static func supportedContentTypes(for offer: PasteboardImages.Offer) -> [UTType] {
+        offer == .image ? [.image] : [.plainText, .url]
     }
 }

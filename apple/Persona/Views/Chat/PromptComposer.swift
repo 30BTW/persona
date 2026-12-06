@@ -635,7 +635,8 @@ final class Dictation {
 }
 
 /// Isolates `PasteboardImages` observation from `PromptComposer.body` (P5): hides `PromptBar`'s placeholder and draws
-/// `ComposerPastePlaceholder` in its input row only while focused, empty, and holding unconsumed clipboard content.
+/// `ComposerPastePlaceholder` across its input row (placeholder leading, compact paste capsule trailing) only while
+/// focused, empty, and holding unconsumed clipboard content.
 private struct PromptComposerPasteHost<Content: View>: View {
     var placeholder: String
     var focused: Bool
@@ -645,13 +646,12 @@ private struct PromptComposerPasteHost<Content: View>: View {
     @State private var board = PasteboardImages.shared
 
     private var offersPaste: Bool {
-        guard focused, let offer = board.offer else { return false }
-        return offer != .image || pasteImage != nil
+        ComposerPastePlaceholder.activeOffer(focused: focused, offer: board.offer, supportsImage: pasteImage != nil) != nil
     }
 
     var body: some View {
         content(offersPaste ? "" : placeholder)
-            .overlay(alignment: .topLeading) {
+            .overlay(alignment: .top) {
                 if offersPaste {
                     ComposerPastePlaceholder(
                         placeholder: placeholder,
@@ -659,8 +659,9 @@ private struct PromptComposerPasteHost<Content: View>: View {
                         pasteText: pasteText,
                         pasteImage: pasteImage
                     )
-                    .padding(.leading, Theme.Space.m)
-                    .padding(.top, Theme.Space.xs)
+                    .scaledFrame(minHeight: Theme.Size.wellM)
+                    .padding(.horizontal, Theme.Space.m)
+                    .padding(.top, Theme.Space.sm)
                 }
             }
     }

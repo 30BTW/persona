@@ -42,6 +42,7 @@ struct ComposerRow<MenuItems: View>: View {
                 TextField("", text: $text, selection: $selection, axis: .vertical)
                     .accessibilityLabel(placeholder)
                     .readingContent() // what is typed grows past the interface's cap, as in Messages
+                    .font(Theme.Font.body)
                     .overlay(alignment: .leading) {
                         if text.isEmpty {
                             ComposerPastePlaceholder(

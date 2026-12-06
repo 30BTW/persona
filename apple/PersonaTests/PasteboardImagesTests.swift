@@ -338,6 +338,20 @@ import XCTest
         XCTAssertFalse(board.gateTimedOut)
     }
 
+    func testPastePlaceholderOfferEligibilityAndMetadata() {
+        XCTAssertNil(ComposerPastePlaceholder.activeOffer(focused: false, offer: .text, supportsImage: true))
+        XCTAssertNil(ComposerPastePlaceholder.activeOffer(focused: false, offer: .image, supportsImage: true))
+        XCTAssertNil(ComposerPastePlaceholder.activeOffer(focused: true, offer: nil, supportsImage: true))
+        XCTAssertNil(ComposerPastePlaceholder.activeOffer(focused: true, offer: .image, supportsImage: false))
+        XCTAssertEqual(ComposerPastePlaceholder.activeOffer(focused: true, offer: .text, supportsImage: false), .text)
+        XCTAssertEqual(ComposerPastePlaceholder.activeOffer(focused: true, offer: .image, supportsImage: true), .image)
+
+        XCTAssertEqual(ComposerPastePlaceholder.accessibilityIdentifier(for: .text), "composer-paste-text")
+        XCTAssertEqual(ComposerPastePlaceholder.accessibilityIdentifier(for: .image), "composer-paste-image")
+        XCTAssertEqual(ComposerPastePlaceholder.supportedContentTypes(for: .text), [.plainText, .url])
+        XCTAssertEqual(ComposerPastePlaceholder.supportedContentTypes(for: .image), [.image])
+    }
+
     private func makeModel() -> (PasteboardImages, FakePasteboard, NotificationCenter) {
         let board = FakePasteboard()
         let center = NotificationCenter()
