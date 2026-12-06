@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -71,7 +72,7 @@ func TestWeeklyReviewDigestReading(t *testing.T) {
 			user("c-trip", 25, "Tomorrow's words"),
 		},
 		events: []db.WorkEvent{
-			{At: at(14), MachineID: "mbp", SessionID: "a-app", Kind: replyWaitEvent},
+			{At: at(14), MachineID: "mbp", SessionID: "a-app", Kind: availability.ReplyWaitEvent},
 			told("mbp", "a-app", at(12), "Make the sign-in button obvious."),
 			told("mbp", "a-health", at(12), "Log today's run."),
 			told("server", "c-trip", at(12), "A message to an Assistant conversation."),

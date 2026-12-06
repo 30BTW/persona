@@ -2462,7 +2462,7 @@ an app or a briefing yet. Each number in one sentence:
 - **Ask outcome** (`ask_outcome`): per card kind, how many cards each of the owner, a supervisor, the delegate, a
   standing authorization or the default at a decision's deadline answered, and after how many seconds.
 
-How they are recorded (`server/internal/assistant/availability.go`): each is a row in `session_work_events`, kept 30
+How they are recorded (`server/internal/assistant/availability/availability.go`): each is a row in `session_work_events`, kept 30
 days as the triage statistics are, with no new table, no model call and no transcript read. One row per answered
 owner message (`reply_wait`), per ended round (`round`), per delivered queued message (`queue_wait`) and per ended
 card (`ask_outcome`); the read joins `ask_outcome` with the `delegate_start` and `standing_authorized` events that
@@ -2741,7 +2741,7 @@ day. The count is **output tokens only** (no input, no cache reads or writes, wh
 cost) and is **the conversation's whole output**: for the main conversation that includes its talk with the owner, for
 the background supervisor nearly all of it is supervision.
 
-How they are recorded (`server/internal/assistant/availability_supervision.go`), as work events with no new table:
+How they are recorded (`server/internal/assistant/availability/availability_supervision.go`), as work events with no new table:
 
 - One `task_reviewed` row per `task_review` (any verdict). An acceptance is written once it closed the task: not for
   a task that was closed already, nor when the close failed or closed nothing (a concern, which only its report

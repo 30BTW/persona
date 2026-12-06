@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelretry"
@@ -209,7 +210,7 @@ func (s *Service) limitFallbackEligible(ctx context.Context, machine, sid string
 		return true
 	}
 	round, ok := s.availLastRound(machine, sid)
-	return ok && round.source == roundOwner
+	return ok && round.source == availability.RoundOwner
 }
 
 // limitFallbackBlocked says why machine's conversation sid does not fall back now: a fallback of it is not over yet

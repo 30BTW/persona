@@ -276,6 +276,11 @@ func (s *Service) directionsSoon() {
 	time.AfterFunc(directionsSettle, f)
 }
 
+// directionMachineNow is the computer hosting conversation id, by the settings as they are (directionMachine).
+func (s *Service) directionMachineNow(ctx context.Context, id string) string {
+	return s.directionMachine(ctx, s.settings(ctx), id)
+}
+
 // directionMachine is the authoritative computer hosting conversation id: the main conversation's
 // routed machine, the background supervisor's machine, the persisted direction record's machine for a
 // conversation-backed direction, else the computer listing id as an assistant conversation, else cfg.MachineID.

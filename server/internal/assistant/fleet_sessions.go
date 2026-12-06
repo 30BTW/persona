@@ -55,8 +55,8 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 	for _, sess := range list {
 		// Any agent (herdr or headless, started by Persona or not) finishing a turn may notify the phone.
 		was, key := before[sess.SessionID], machine+"/"+sess.SessionID
-		s.noteUpstreamRow(machine, sess, now) // consecutive upstream 5xx / pool-exhaustion turns (fleet_upstream.go)
-		s.availSeen(machine, &sess, was, now) // the owner's wait for a reply (availability.go)
+		s.noteUpstreamRow(machine, sess, now)                                     // consecutive upstream 5xx / pool-exhaustion turns (fleet_upstream.go)
+		s.availability().AvailSeen(machine, &sess, was.Status, was.LastText, now) // the owner's wait for a reply (availability/availability.go)
 		prev := was.Status
 		s.projectReviewSession(s.runCtx(), sess, prev)
 		wasWorking := prev == proto.StatusWorking || was.WorkingBeforeUnknown
@@ -145,15 +145,15 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 				s.clearAutopullReplenishTurn(machine, sess.SessionID)
 			}
 			if id := sess.SessionID; prev == proto.StatusWorking { // by id: a closure over sess would put every row on the heap
-				s.inOrder(func() { s.availStopped(machine, id, now) }) // its round is over (availability.go)
+				s.inOrder(func() { s.availability().AvailStopped(machine, id, now) }) // its round is over (availability/availability.go)
 			}
 		}
 		if sess.Status == proto.StatusWorking && backgroundRunning(sess) && !s.meetingTurnNow(machine, sess.SessionID) {
 			s.turnsBook().sawBackground(key, now)
 		}
 	}
-	s.availSweep(machine, list, now) // the waits of conversations no longer listed (availability.go)
-	s.pruneGoneQuiet(machine)        // the verdicts and Stops of task Agents no longer listed (silent_turns.go)
+	s.availability().AvailSweep(machine, list, now) // the waits of conversations no longer listed (availability/availability.go)
+	s.pruneGoneQuiet(machine)                       // the verdicts and Stops of task Agents no longer listed (silent_turns.go)
 	s.pruneGoneUpstream(machine, list)
 	s.pruneAutopullGoneTurns(machine, list)
 	s.observeIdleSessions(machine, list, connected)

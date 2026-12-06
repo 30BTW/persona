@@ -60,6 +60,7 @@ internal/assistant app-named-primitive spawnDecision #13760
 internal/assistant app-named-primitive taskWorkflowKind #12286
 internal/assistant/archiverecovery app-exported-record 3
 internal/assistant/archiverecovery app-named-primitive 1
+internal/assistant/availability app-exported-record 3
 internal/assistant/chatsearch core-collection 4
 internal/assistant/chatsearch core-constructor 5
 internal/assistant/chatsearch core-package-var 15

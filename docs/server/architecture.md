@@ -1445,12 +1445,30 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   to-dos, the readiness and the round overlap, and a run's facts (`routine_contributions.go`, the briefing's). The
   root's one device-call path (`callDevice`) stays there too; the component only waits out a task execution's
   compatibility refusals (`WaitTaskExecution`). The briefing (`briefing.go`, `briefing_waits.go`, `later.go`,
-  `today.go`), the north-star readout (`north_star.go`), the availability metrics (`availability.go`) and the health
-  files (`health.go`, `health_tell.go`, `workouts.go`) stay in the root for moves of their own: each is a cluster of its
-  own (the availability metrics name nothing of the schedule, the others read it or answer its `Host`), and moving it
-  with the schedule would widen the `Host` (`schedule.map` lists them with the numbers). The root's integration tests
+  `today.go`), the north-star readout (`north_star.go`) and the health files (`health.go`, `health_tell.go`,
+  `workouts.go`) stay in the root for moves of their own: each is a cluster of its own that reads the schedule or
+  answers its `Host`, and moving it with the schedule would widen the `Host` (`schedule.map` lists them with the
+  numbers); the availability metrics, which name nothing of the schedule, moved next (below). The root's integration tests
   seed and read the schedule's state through its `hooks.go`; its tests that need no root production code are internal
   tests of the component.
+- **The availability component** is `assistant/availability` (#24055): the owner's wait for an assistant
+  conversation's reply, what its rounds are spent on, how long system messages wait in its queue, who answers the
+  cards, and what supervision costs per accepted task, two files moved with the same codemod
+  (`server/scripts/assistant_extract/availability.map` has the replay command). Its state (the conversations an input
+  was noted for, the inputs, the owner's messages still without a reply and the ids of those seen sent) is the
+  component's; the root reaches it through `s.availability()` (`availability_wire.go`, with its `Host`), which makes
+  it on first use like `s.schedule()`. What the metrics read of the rest of the root stays there behind the `Host`:
+  the acceptance book's answered task cards, the open to-dos, the conversations with system messages waiting, the
+  window's work events and the machine a conversation runs on. The rounds the manager saw stay in the root too
+  (`availBook`, `availRound`), with the four methods the component reaches them through, because
+  `supervise_background_test.go` seeds a round through the `Service` and reads its source back and #19908's lane owns
+  that file; the same reason keeps five one-line forwarders in `availability_wire.go` (`availStartedBy` and the
+  constants `roundEvent`, `roundOther`, `askByOwner`, `taskReviewedEvent`) and the answered task cards' shim
+  `acceptedAsk` / `availabilityAsks` (`supervise_withdraw_needs_user_test.go` reads the cards by those names). All of
+  them go once those files can name the component, and with them the two comments there that still give the old paths
+  (`supervise_background.go`, `supervise_review.go`). The root's integration tests of the metrics stay in the root
+  while they build a `Service`, reading the waits through its `hooks.go`; the two tests that need no root production
+  code (the availability and the supervision read over a window of work events) are the component's own.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

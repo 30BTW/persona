@@ -367,7 +367,7 @@ type Service struct {
 	undelivered      undeliveredBook        // undelivered.go: the owner's messages that could not go in
 	quotes           quoteBook              // relay_quote.go: the owner's messages relays carried, verified
 	handovers        handoverBook           // relay_handover.go: the owner's words handed to and from a direction's lead
-	avail            availBook              // availability.go
+	avail            availBook              // availability_wire.go: the rounds the manager saw, and the component
 	quiet            quietBook              // quiet.go
 	supervise        superviseBook          // supervise_signals.go
 	progress         progressBook           // supervise_progress.go
@@ -656,7 +656,7 @@ func New(o Options) *Service {
 	s.entriesRoutes()
 	s.skillImportRoutes()
 	s.readinessRoutes()
-	s.availabilityRoutes()
+	s.availability().AvailabilityRoutes()
 	s.handle(assistantwire.RouteHandoffLatency, handoffstats.Handler(s.location, func() any { return s.workDB() }, s.handoffsPending))
 	s.interactiveTurnWake = make(chan struct{}, 2)
 	s.startRoutes()
@@ -933,9 +933,9 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		if text, ok := p["text"].(string); ok {
 			source, _ := p["message_source"].(*proto.MessageSource)
 			if id, _ := p["session_id"].(string); source != nil && method == DeviceAssistantSend {
-				// What the round it starts is spent on (availability.go). Only a source the sender named: a relay
+				// What the round it starts is spent on (availability/availability.go). Only a source the sender named: a relay
 				// without one is noted by deliverRelay, and one read off the text below is not what started it.
-				s.availInput(device, id, source.Kind, time.Now())
+				s.availability().AvailInput(device, id, source.Kind, time.Now())
 			}
 			if source == nil {
 				source = prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: text})
@@ -1483,7 +1483,7 @@ func (s *Service) userSpokeMessage(ctx context.Context, r SessionRef, text, clie
 	s.rememberSessionActivity(ctx, r.MachineID, r.SessionID)
 	s.recordSessionUserMessage(ctx, r.MachineID, r.SessionID)
 	s.clearSpawnedDone(r.MachineID, r.SessionID)
-	s.availOwnerSpoke(r, time.Now()) // before anything else: what the conversation is doing as the message comes (availability.go)
+	s.availability().AvailOwnerSpoke(r, time.Now()) // before anything else: what the conversation is doing as the message comes (availability/availability.go)
 	s.noteMainAutoCompactInput(r.MachineID, r.SessionID)
 	if exitText(text) {
 		s.retireTodoWork([2]string{r.MachineID, r.SessionID}) // /exit or /quit starts no turn that could cancel the wake
@@ -1530,7 +1530,7 @@ func (s *Service) turnStartedObserved(ctx context.Context, r SessionRef, newTurn
 	s.quietTurnOver(r.MachineID, r.SessionID) // a turn with no output before this one is over (silent_turns.go)
 	s.taskWorking(ctx, r.MachineID, r.SessionID, row)
 	s.workStartedObserved(ctx, r.MachineID, r.SessionID, time.Now(), newTurn)
-	s.availTurnStarted(r.MachineID, r.SessionID, newTurn, time.Now())
+	s.availability().AvailTurnStarted(r.MachineID, r.SessionID, newTurn, time.Now())
 	s.viewsComp().PageTurnStarted(r.MachineID, r.SessionID, time.Now()) // a tap on a page it took up (views/pages_actions.go)
 }
 
@@ -1560,8 +1560,8 @@ func (s *Service) turnEnded(ctx context.Context, r SessionRef, meeting bool) {
 	if !meeting {
 		s.infoTagTurnEnded(ctx, r.SessionID) // its categories are not known until it is tagged (info_use.go)
 		s.backgroundRoundTurnEnded(ctx, r.SessionID, time.Now())
-		s.availTurnEnded(ctx, r.MachineID, r.SessionID, time.Now())       // an assistant conversation's round (availability.go)
-		s.viewsComp().PageTurnEnded(r.MachineID, r.SessionID, time.Now()) // the taps on pages it took up are answered (views/pages_actions.go)
+		s.availability().AvailTurnEnded(ctx, r.MachineID, r.SessionID, time.Now()) // an assistant conversation's round (availability/availability.go)
+		s.viewsComp().PageTurnEnded(r.MachineID, r.SessionID, time.Now())          // the taps on pages it took up are answered (views/pages_actions.go)
 		s.scheduleTaskTurnSettle(context.WithoutCancel(ctx), r.MachineID, r.SessionID)
 		// A review's reviewer answered (supervise_autoreview.go, agents_session_review.go).
 		go s.autoReviewTurnEnded(context.WithoutCancel(ctx), r.MachineID, r.SessionID)
@@ -1612,7 +1612,7 @@ func (s *Service) InteractionResolved(ctx context.Context, r InteractionResolved
 	if f := s.ixResolved; f != nil {
 		f(r)
 	}
-	s.availAskEnded(r, time.Now()) // who answered it, and after how long (availability.go)
+	s.availability().AvailAskEnded(r, time.Now()) // who answered it, and after how long (availability/availability.go)
 	s.taskPlanApproval()
 	s.taskAnswered(ctx, r.Interaction, r.Resolution, r.Status)
 	s.cardDecisions(ctx, r.Interaction, r.Resolution, r.Status)

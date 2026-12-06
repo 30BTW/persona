@@ -477,9 +477,9 @@ func TestLimitFallbackLeavesWhatItShould(t *testing.T) {
 		{name: "coding agent", id: "coding-agent", row: func(row *proto.Session) { row.PaneID = "pane-1" }},
 		{name: "side chat a schedule started", id: "side-chat", set: func(r *conversationSwitchTestRig) {
 			now := time.Now()
-			r.s.availInput("server", "side-chat", proto.SourceScheduledTask, now)
-			r.s.availTurnStarted("server", "side-chat", true, now)
-			r.s.availTurnEnded(ctx, "server", "side-chat", now)
+			r.s.availability().AvailInput("server", "side-chat", proto.SourceScheduledTask, now)
+			r.s.availability().AvailTurnStarted("server", "side-chat", true, now)
+			r.s.availability().AvailTurnEnded(ctx, "server", "side-chat", now)
 		}},
 		{name: "no backup but its own", id: "main-chat", set: func(r *conversationSwitchTestRig) {
 			setSettings(t, r.s, func(cfg *Settings) { cfg.LimitFallbacks = []string{"sub"} })
@@ -715,9 +715,9 @@ func TestLimitFallbackTakesTheOwnersSideChat(t *testing.T) {
 	limitRow(r, "side-chat", usageLimitTurn(time.Now().Add(2*time.Hour)))
 	limitRow(r, "side-chat", func(row *proto.Session) { row.Archived = false })
 	now := time.Now()
-	r.s.availOwnerSpoke(SessionRef{MachineID: "server", SessionID: "side-chat"}, now)
-	r.s.availTurnStarted("server", "side-chat", true, now)
-	r.s.availTurnEnded(ctx, "server", "side-chat", now)
+	r.s.availability().AvailOwnerSpoke(SessionRef{MachineID: "server", SessionID: "side-chat"}, now)
+	r.s.availability().AvailTurnStarted("server", "side-chat", true, now)
+	r.s.availability().AvailTurnEnded(ctx, "server", "side-chat", now)
 	r.s.limitFallbackTurnSettled(ctx, "server", "side-chat")
 	fallbacks, _ := limitFallbackBatches(limitFallbackState(t, r.s))
 	if len(fallbacks) != 1 || fallbacks[0].Items[0].ConversationID != "side-chat" || fallbacks[0].Items[0].Target.Launcher != "backup" {

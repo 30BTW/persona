@@ -67,6 +67,11 @@ var movedClusters = []struct {
 		"schedule_failure_notices", "schedule_grant", "schedule_input", "schedule_limit_retry", "schedule_model",
 		"schedule_push", "schedule_quiet", "schedule_skip_next", "schedule_space", "schedule_state", "schedule_streak",
 		"schedule_tier", "schedule_todo.go", "schedule_wake_on", "delayed_waits"}, nil},
+	// The availability component (#24055): the owner's wait for a reply, what the rounds are spent on, the queue
+	// waits, who answers the cards and what supervision costs. availability_wire.go is the root's side of that
+	// boundary (the acceptance book's answered cards, the open to-dos, the queued conversations, the window's work
+	// events and the rounds the manager saw) and matches neither of these names.
+	{"assistant", "assistant/availability", []string{"availability.go", "availability_supervision.go"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

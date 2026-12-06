@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -552,19 +553,19 @@ func TestQueueWaitOfAHeldMessage(t *testing.T) {
 	if q, sent := s.queuedFor("conv1"), f.sentTo("conv1"); q != 1 || sent != 0 {
 		t.Fatalf("while the owner talks: %d queued, %d sent", q, sent)
 	}
-	if len(availEvents(s, queueWaitEvent)) != 0 {
+	if len(availEvents(s, availability.QueueWaitEvent)) != 0 {
 		t.Fatal("a queue wait recorded before the message went in")
 	}
-	waitFor(t, "the held message's queue wait", func() bool { return len(availEvents(s, queueWaitEvent)) == 1 })
+	waitFor(t, "the held message's queue wait", func() bool { return len(availEvents(s, availability.QueueWaitEvent)) == 1 })
 	longest := time.Since(queued).Seconds()
-	e := availEvents(s, queueWaitEvent)[0]
+	e := availEvents(s, availability.QueueWaitEvent)[0]
 	// From the owner's message to the end of the hold it waited ownerPresentFor, less what passed before it queued.
 	if wait, _ := e["wait"].(float64); wait < 0.2 || wait > longest || e["kind"] != proto.SourceConversation || e["depth"] != 1 {
 		t.Fatalf("queue wait %v, want between 0.2 and %.2f seconds", e, longest)
 	}
 	// One that goes straight in once the owner is quiet waited in no queue.
 	s.relayOrQueue(ctx, "conv1", relayMsg{From: "c2", FromTitle: "Research", Tool: "conversation_send", Text: "straight in", At: time.Now().UTC()})
-	if n := len(availEvents(s, queueWaitEvent)); f.sentTo("conv1") != 2 || n != 1 {
+	if n := len(availEvents(s, availability.QueueWaitEvent)); f.sentTo("conv1") != 2 || n != 1 {
 		t.Fatalf("%d sent, %d queue waits", f.sentTo("conv1"), n)
 	}
 }
@@ -594,7 +595,7 @@ func TestQueueWaitOfReRankedMessages(t *testing.T) {
 			idle := []proto.Session{{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}}
 			for i := range 3 {
 				s.drainRelays("server", idle)
-				waitFor(t, "the next queue wait", func() bool { return len(availEvents(s, queueWaitEvent)) == i+1 })
+				waitFor(t, "the next queue wait", func() bool { return len(availEvents(s, availability.QueueWaitEvent)) == i+1 })
 			}
 			notices := f.notices()
 			if len(notices) != 3 {
@@ -606,7 +607,7 @@ func TestQueueWaitOfReRankedMessages(t *testing.T) {
 				if !strings.Contains(notices[i], names[selected]) {
 					t.Fatalf("message %d is %q, want %s", i, notices[i], names[selected])
 				}
-				e := availEvents(s, queueWaitEvent)[i]
+				e := availEvents(s, availability.QueueWaitEvent)[i]
 				want := tc.ages[selected].Seconds()
 				if wait, _ := e["wait"].(float64); e["kind"] != kinds[selected] || e["depth"] != selected+1 || wait < want || wait > want+30 {
 					t.Fatalf("queue wait %d is %v, want kind %s depth %d wait %.0f", i, e, kinds[selected], selected+1, want)

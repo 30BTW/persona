@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -119,8 +120,8 @@ func (p weeklyReviewPort) Todos(ctx context.Context) ([]modapi.WeeklyReviewTodo,
 	return out, nil
 }
 
-// OwnerMessages reads the reply-wait events (availability.go): one for each message the owner sent to an assistant
-// conversation, at the moment its reply began or the wait ended. Those events are kept 30 days.
+// OwnerMessages reads the reply-wait events (availability/availability.go): one for each message the owner sent to an
+// assistant conversation, at the moment its reply began or the wait ended. Those events are kept 30 days.
 func (p weeklyReviewPort) OwnerMessages(ctx context.Context, from, to time.Time) ([]time.Time, error) {
 	st := p.s.workDB()
 	if st == nil {
@@ -132,7 +133,7 @@ func (p weeklyReviewPort) OwnerMessages(ctx context.Context, from, to time.Time)
 	}
 	var out []time.Time
 	for _, e := range events {
-		if e.Kind == replyWaitEvent && !e.At.Before(from) && e.At.Before(to) {
+		if e.Kind == availability.ReplyWaitEvent && !e.At.Before(from) && e.At.Before(to) {
 			out = append(out, e.At)
 		}
 	}

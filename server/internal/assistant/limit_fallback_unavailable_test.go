@@ -115,9 +115,9 @@ func TestLimitFallbackUnknownModelScopes(t *testing.T) {
 				setSettings(t, r.s, func(cfg *Settings) { cfg.BackgroundSupervisor = tc.id })
 			}
 			if tc.scheduled {
-				r.s.availInput("server", tc.id, proto.SourceScheduledTask, at)
-				r.s.availTurnStarted("server", tc.id, true, at)
-				r.s.availTurnEnded(ctx, "server", tc.id, at)
+				r.s.availability().AvailInput("server", tc.id, proto.SourceScheduledTask, at)
+				r.s.availability().AvailTurnStarted("server", tc.id, true, at)
+				r.s.availability().AvailTurnEnded(ctx, "server", tc.id, at)
 			}
 			r.s.workTurnSettled(ctx, "server", tc.id)
 			if e, ok := r.s.workEntry([2]string{"server", tc.id}); ok && e.WakeAt != nil {

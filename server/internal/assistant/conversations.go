@@ -331,7 +331,7 @@ type relayMsg struct {
 	// it into a running assistant turn and move foreground work to the background. It is never persisted in the relay queue.
 	Interject bool `json:"interject,omitempty"`
 	// QueuedAt and Depth are when it was first queued and how long the queue was with it then (the queue wait,
-	// availability.go): kept by a message that takes its place (queuedAs).
+	// availability/availability.go): kept by a message that takes its place (queuedAs).
 	QueuedAt time.Time `json:"queued_at,omitzero"`
 	Depth    int       `json:"depth,omitempty"`
 	// DecisionAt is when it began to wait on a decision, where that is later than QueuedAt: it took the place of a
@@ -1300,7 +1300,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 		}
 		ctx = context.WithValue(ctx, routedWakeKey{}, routedWake{To: to, Card: msg.Card, At: msg.At, Routed: msg.CardRouted})
 	}
-	s.availInput(machine, to, relayKind(msg), time.Now())
+	s.availability().AvailInput(machine, to, relayKind(msg), time.Now())
 	var res superviseRoundReply
 	if msg.Tool == superviseTool || msg.standalonePermission() {
 		if hold {
@@ -1978,7 +1978,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 				s.restoreDigest(replay, time.Time{}, time.Time{})
 			}
 			if taken && !stale && err == nil {
-				s.availQueueDelivered(machine, id, msg, time.Now())
+				s.availability().AvailQueueDelivered(machine, id, relayKind(msg), msg.QueuedAt, msg.Depth, time.Now())
 			}
 			if taken {
 				s.publish(context.Background()) // it no longer shows waiting

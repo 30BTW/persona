@@ -199,7 +199,7 @@ func (s *Service) recordManagerSend(machine string, p map[string]any, res []byte
 // appSendRefused: the manager refused an app's message to one of its conversations before the hub sent it
 // (SendParams), so the hub never tells ConversationSent; it is a failed resume all the same.
 func (s *Service) appSendRefused(machine, session string, err error) {
-	s.availOwnerFailed(machine, session) // availability.go
+	s.availability().AvailOwnerFailed(machine, session) // availability/availability.go
 	s.recordSendAsync(machine, session, "resume", originApp, false, outcomeFailed, errCode(err), err.Error())
 }
 
@@ -228,7 +228,7 @@ func (s *Service) ConversationSent(ctx context.Context, r ConversationSent) {
 		outcome = outcomeUnknown
 	}
 	if outcome == outcomeFailed {
-		s.availOwnerFailed(r.MachineID, r.SessionID) // nothing was sent: no reply to wait for (availability.go)
+		s.availability().AvailOwnerFailed(r.MachineID, r.SessionID) // nothing was sent: no reply to wait for (availability/availability.go)
 	}
 	// A direction's notes block counts as given only once the node took the send (direction_notes.go).
 	s.notesOwnerOutcome(ctx, r.SessionID, r.ClientMsgID, outcome != outcomeFailed)
@@ -515,7 +515,7 @@ func readNorthStar(ctx context.Context, st northStarStore, q northStarQuery) (No
 		attempts = append(attempts, nsAttempt{At: e.At, SessionID: e.SessionID, Role: role, Op: str("op"), Origin: str("origin"),
 			Build: str("build"), Outcome: str("outcome"), Reason: str("reason")})
 	}
-	ns.Availability = availability(q, roles, attempts, ns.RecordingSince)
+	ns.Availability = northStarAvailability(q, roles, attempts, ns.RecordingSince)
 	if truncated {
 		ns.Availability.Gaps = append(ns.Availability.Gaps, "scheduled_runs_truncated") // only the newest maxRuns are kept
 	}
@@ -740,7 +740,7 @@ func interruptions(q northStarQuery, roles convRoles, cards []db.NorthStarCard, 
 	return in
 }
 
-func availability(q northStarQuery, roles convRoles, attempts []nsAttempt, recordingSince *time.Time) Availability {
+func northStarAvailability(q northStarQuery, roles convRoles, attempts []nsAttempt, recordingSince *time.Time) Availability {
 	av := Availability{Conversations: []AvailabilityConversation{}, ByOp: map[string]*Tally{}, ByRole: map[string]*Tally{},
 		ByOrigin: map[string]*Tally{}, ByBuild: map[string]*Tally{}, Failures: []FailureReason{}, FailuresByRole: map[string]map[string]int{}, Gaps: []string{}}
 	if roles.Main != "" {

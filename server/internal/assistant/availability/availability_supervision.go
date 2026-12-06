@@ -1,4 +1,4 @@
-package assistant
+package availability
 
 import (
 	"cmp"
@@ -21,46 +21,47 @@ import (
 // supervision message gathers several tasks' signals, the token counts are per conversation or per machine), so the
 // read puts a conversation's day of output next to that day's acceptances and leaves the division to the reader.
 const (
-	// taskReviewedEvent: a conversation or a task leader's agent gave a task_review. Detail: todo, verdict (as
+	// TaskReviewedEvent: a conversation or a task leader's agent gave a task_review. Detail: todo, verdict (as
 	// written: a rework past its rounds is needs_user), round (the task's rework rounds so far in all, as its ledger
 	// counts them), rework_rounds (those since the task was last accepted: what this acceptance took), conversation
-	// (the reviewer), role (the supervisor* constants), model and effort (what the reviewer ran on, supervisorRuns;
+	// (the reviewer), role (the supervisor* constants), model and effort (what the reviewer ran on, SupervisorRuns;
 	// absent when not known). An acceptance is recorded once it closed the task: not of a task that was closed
 	// already, nor when the close failed or closed nothing (a concern).
-	taskReviewedEvent = "task_reviewed"
+	TaskReviewedEvent = "task_reviewed"
 )
 
-// supervisionReopenWithin: a reopen this soon after an acceptance counts against it, and an acceptance younger than
-// this is not settled yet. The work stats' wrong_done uses the same day for the judge's closes.
-const supervisionReopenWithin = wrongDoneWithin
+// SupervisionReopenWithin: a reopen this soon after an acceptance counts against it, and an acceptance younger than
+// this is not settled yet. The work stats' wrong_done uses the same day for the judge's closes (wrongDoneWithin,
+// agents_work_wrong_done.go).
+const SupervisionReopenWithin = 24 * time.Hour
 
 // Which supervisor a reviewing conversation is.
 const (
-	supervisorMain       = "main"
-	supervisorBackground = "background"
-	supervisorLeader     = "leader"
-	supervisorOther      = "conversation" // a side conversation reviewing what it handed out
-	supervisorTaskLeader = "task_leader"  // a task leader's agent reviewing its workers (task_leader.go)
+	SupervisorMain       = "main"
+	SupervisorBackground = "background"
+	SupervisorLeader     = "leader"
+	SupervisorOther      = "conversation" // a side conversation reviewing what it handed out
+	SupervisorTaskLeader = "task_leader"  // a task leader's agent reviewing its workers (task_leader.go)
 )
 
 // supervisorRole is which supervisor conversation id is.
-func (s *Service) supervisorRole(ctx context.Context, id string) string {
+func (c *Component) supervisorRole(ctx context.Context, id string) string {
 	switch {
-	case s.isMain(ctx, id):
-		return supervisorMain
-	case s.isBackground(ctx, id):
-		return supervisorBackground
-	case s.isLeader(ctx, id):
-		return supervisorLeader
+	case c.host.IsMain(ctx, id):
+		return SupervisorMain
+	case c.host.IsBackground(ctx, id):
+		return SupervisorBackground
+	case c.host.IsLeader(ctx, id):
+		return SupervisorLeader
 	}
-	return supervisorOther
+	return SupervisorOther
 }
 
-// supervisorRuns is the model and effort conversation id (of role) runs on: what its node lists for it, else, for the
+// SupervisorRuns is the model and effort conversation id (of role) runs on: what its node lists for it, else, for the
 // main conversation and the background supervisor, what their purpose is set to. Either may be "" (the launcher's
 // own default, which nothing here can name).
-func (s *Service) supervisorRuns(ctx context.Context, id, role string) (model, effort string) {
-	if c, ok := s.nodeSession(s.directionMachine(ctx, s.settings(ctx), id), id); ok {
+func (s *Component) SupervisorRuns(ctx context.Context, id, role string) (model, effort string) {
+	if c, ok := s.host.NodeSession(s.host.ConversationMachine(ctx, id), id); ok {
 		model, effort = c.Model, c.Effort
 	}
 	if model != "" && effort != "" {
@@ -68,54 +69,39 @@ func (s *Service) supervisorRuns(ctx context.Context, id, role string) (model, e
 	}
 	purpose := ""
 	switch role {
-	case supervisorMain:
+	case SupervisorMain:
 		purpose = "assistant"
-	case supervisorBackground:
+	case SupervisorBackground:
 		purpose = models.PurposeSupervise
 	}
 	if purpose != "" {
-		if b, err := s.models().ResolveModel(ctx, purpose); err == nil {
+		if b, err := s.host.Models().ResolveModel(ctx, purpose); err == nil {
 			model, effort = cmp.Or(model, b.Model), cmp.Or(effort, b.Effort)
 		}
 	}
 	return model, effort
 }
 
-// reworkedSinceAccepted is how many times the task was sent back since it was last accepted (by anyone: a
-// conversation, a task leader, the independent reviewer), the review just written counted when it is a rework and
-// passed over when it is the acceptance being recorded. Out of the ledger's reviews, of which it keeps the last 20.
-func (v Supervision) reworkedSinceAccepted() int {
-	n := 0
-	for i := len(v.Reviews) - 1; i >= 0; i-- {
-		switch r := v.Reviews[i]; {
-		case r.Verdict == reviewRework:
-			n++
-		case r.Verdict == reviewAccepted && i < len(v.Reviews)-1:
-			return n
-		}
-	}
-	return n
+// TaskReviewed records conversation self's review of task todo: verdict as written, round the task's rework rounds
+// so far in all and rework those since it was last accepted.
+func (c *Component) TaskReviewed(ctx context.Context, self, todo, verdict string, round, rework int) {
+	role := c.supervisorRole(ctx, self)
+	model, effort := c.SupervisorRuns(ctx, self, role)
+	c.reviewRecorded(todo, verdict, round, rework, self, role, model, effort)
 }
 
-// taskReviewed records conversation self's review of task todo: verdict as written, v the task's ledger after it.
-func (s *Service) taskReviewed(ctx context.Context, self, todo, verdict string, v Supervision) {
-	role := s.supervisorRole(ctx, self)
-	model, effort := s.supervisorRuns(ctx, self, role)
-	s.reviewRecorded(todo, verdict, v, self, role, model, effort)
-}
-
-// leaderTaskReviewed records task leader agent lead's review of its worker task todo, by what the agent's node lists
-// it running on.
-func (s *Service) leaderTaskReviewed(lead TodoAgent, todo, verdict string, v Supervision) {
+// LeaderTaskReviewed records the review a task leader's agent (machine's session) gave its worker task todo, by what
+// the agent's node lists it running on.
+func (s *Component) LeaderTaskReviewed(machine, session, todo, verdict string, round, rework int) {
 	var model, effort string
-	if c, ok := s.nodeSession(lead.MachineID, lead.SessionID); ok {
+	if c, ok := s.host.NodeSession(machine, session); ok {
 		model, effort = c.Model, c.Effort
 	}
-	s.reviewRecorded(todo, verdict, v, lead.SessionID, supervisorTaskLeader, model, effort)
+	s.reviewRecorded(todo, verdict, round, rework, session, SupervisorTaskLeader, model, effort)
 }
 
-func (s *Service) reviewRecorded(todo, verdict string, v Supervision, reviewer, role, model, effort string) {
-	detail := map[string]any{"todo": todo, "verdict": verdict, "round": v.Round, "rework_rounds": v.reworkedSinceAccepted(),
+func (c *Component) reviewRecorded(todo, verdict string, round, rework int, reviewer, role, model, effort string) {
+	detail := map[string]any{"todo": todo, "verdict": verdict, "round": round, "rework_rounds": rework,
 		"conversation": reviewer, "role": role}
 	if model != "" {
 		detail["model"] = model
@@ -123,14 +109,14 @@ func (s *Service) reviewRecorded(todo, verdict string, v Supervision, reviewer, 
 	if effort != "" {
 		detail["effort"] = effort
 	}
-	s.workEvent("", "", taskReviewedEvent, detail)
+	c.host.WorkEvent("", "", TaskReviewedEvent, detail)
 }
 
-// roundRan adds to a round event's detail what machine's conversation session ran on as the round ended, as its node
+// RoundRan adds to a round event's detail what machine's conversation session ran on as the round ended, as its node
 // lists it: model, effort, and output_tokens, the output it has generated so far in all (Session.OutputTokensValue; the
 // read takes the difference between two rounds). Each is left out while not known.
-func (s *Service) roundRan(machine, session string, detail map[string]any) map[string]any {
-	c, ok := s.nodeSession(machine, session)
+func (s *Component) RoundRan(machine, session string, detail map[string]any) map[string]any {
+	c, ok := s.host.NodeSession(machine, session)
 	if !ok {
 		return detail
 	}
@@ -161,8 +147,8 @@ type supervisorModel struct {
 	// Accepted: the acceptances in the window: a task_review that accepted a task and closed it. A task accepted,
 	// reopened and accepted again is two.
 	Accepted int `json:"accepted"`
-	// Settled: those of them made at least supervisionReopenWithin before the read, whose day to be reopened in is
-	// over. Reopened: the settled ones whose task was reopened within supervisionReopenWithin of the acceptance,
+	// Settled: those of them made at least SupervisionReopenWithin before the read, whose day to be reopened in is
+	// over. Reopened: the settled ones whose task was reopened within SupervisionReopenWithin of the acceptance,
 	// whichever way. Reopened over Settled is the same rule for every row, however long ago its model was in use.
 	Settled  int `json:"settled"`
 	Reopened int `json:"reopened"`
@@ -189,10 +175,10 @@ type supervisorDay struct {
 	OutputTokens int `json:"output_tokens"`
 }
 
-// summarizeSupervision reads supervisionStats out of events (oldest first; those before since only give a
+// SummarizeSupervision reads supervisionStats out of events (oldest first; those before since only give a
 // conversation's output count to take the window's first difference from, and are otherwise not counted). now is the
-// time of the read: an acceptance is settled supervisionReopenWithin before it.
-func summarizeSupervision(since, now time.Time, events []db.WorkEvent, loc *time.Location) supervisionStats {
+// time of the read: an acceptance is settled SupervisionReopenWithin before it.
+func SummarizeSupervision(since, now time.Time, events []db.WorkEvent, loc *time.Location) supervisionStats {
 	out := supervisionStats{ByModel: []supervisorModel{}, Days: []supervisorDay{}}
 	type accepted struct {
 		at       time.Time
@@ -226,7 +212,7 @@ func summarizeSupervision(since, now time.Time, events []db.WorkEvent, loc *time
 			return 0, false
 		}
 		switch e.Kind {
-		case roundEvent:
+		case RoundEvent:
 			total, ok := num("output_tokens")
 			k := [2]string{e.MachineID, e.SessionID}
 			prev, seen := lastOut[k]
@@ -247,12 +233,12 @@ func summarizeSupervision(since, now time.Time, events []db.WorkEvent, loc *time
 			default: // a new transcript: it counts from zero again
 				d.OutputTokens += int(total)
 			}
-		case taskReviewedEvent:
+		case TaskReviewedEvent:
 			if e.At.Before(since) {
 				continue
 			}
 			isAccepted := str("verdict") == reviewAccepted
-			if role := str("role"); role != supervisorTaskLeader { // an agent: by_model only
+			if role := str("role"); role != SupervisorTaskLeader { // an agent: by_model only
 				conversation := str("conversation")
 				roles[conversation] = role
 				d := day(e, conversation)
@@ -275,7 +261,7 @@ func summarizeSupervision(since, now time.Time, events []db.WorkEvent, loc *time
 			m.Accepted++
 			rounds, _ := num("rework_rounds")
 			m.ReworkRounds += int(rounds)
-			a := &accepted{at: e.At, key: k, settled: !now.Before(e.At.Add(supervisionReopenWithin))}
+			a := &accepted{at: e.At, key: k, settled: !now.Before(e.At.Add(SupervisionReopenWithin))}
 			if a.settled {
 				m.Settled++
 			}
@@ -285,7 +271,7 @@ func summarizeSupervision(since, now time.Time, events []db.WorkEvent, loc *time
 			// within its day.
 			list := byTodo[str("todo")]
 			if n := len(list); n > 0 && list[n-1].settled && !list[n-1].reopened && !e.At.Before(list[n-1].at) &&
-				e.At.Before(list[n-1].at.Add(supervisionReopenWithin)) {
+				e.At.Before(list[n-1].at.Add(SupervisionReopenWithin)) {
 				list[n-1].reopened = true
 				models[list[n-1].key].Reopened++
 			}

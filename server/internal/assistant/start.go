@@ -1599,7 +1599,7 @@ func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (
 	approvalCreatedAt, _ := p.Params["approval_reply_created_at"].(string)
 	delete(p.Params, "approval_reply_created_at")
 	if id, _ := p.Params["client_msg_id"].(string); id != "" {
-		s.availOwnerSent(p.MachineID, p.SessionID, id, time.Now()) // a replay opens no reply wait (availability.go)
+		s.availability().AvailOwnerSent(p.MachineID, p.SessionID, id, time.Now()) // a replay opens no reply wait (availability/availability.go)
 	}
 	s.noteMainAutoCompactInput(p.MachineID, p.SessionID)
 	text, said := p.Params["text"].(string)

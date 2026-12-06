@@ -105,6 +105,21 @@ func anyDecision(list []superviseSignal) bool {
 	return slices.ContainsFunc(list, func(g superviseSignal) bool { return g.waitsOnDecision() })
 }
 
+// relayKind is what a queued message counts as in the availability metrics (availability/availability.go): its message
+// source, else a notice.
+func relayKind(msg relayMsg) string {
+	if src := msg.source(); src != nil {
+		return src.Kind
+	}
+	return roundNotice
+}
+
+// queuedAs is msg taking queued message old's place: it has waited since old was queued.
+func (msg relayMsg) queuedAs(old relayMsg) relayMsg {
+	msg.QueuedAt, msg.Depth = old.QueuedAt, old.Depth
+	return msg
+}
+
 // replacing is msg taking queued message old's place at now. It has waited since old was queued (queuedAs), so a
 // message replaced again and again still comes to the end of its hold and its queue wait is the whole wait. One that
 // only now waits on a decision counts its relayDecisionMax from now: it starts with the decision, not with the

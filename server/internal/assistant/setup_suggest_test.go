@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -37,13 +38,13 @@ func boxScope(string) (string, string, bool) { return "box", "/code/app", true }
 
 func TestSetupCountRetiredLeaderRecommendation(t *testing.T) {
 	round := func(daysAgo float64, source string, main bool, seconds any) db.WorkEvent {
-		return setupEvent(roundEvent, daysAgo, map[string]any{"source": source, "main": main, "seconds": seconds})
+		return setupEvent(availability.RoundEvent, daysAgo, map[string]any{"source": source, "main": main, "seconds": seconds})
 	}
 	got := setupCounted(setupEvidence{events: []db.WorkEvent{
 		round(1, proto.SourceSupervision, true, 120.0),
-		round(2, proto.SourceSupervision, true, 60), // as recorded, before the store's JSON
-		round(2, roundOwner, true, 500.0),           // the owner's own round
-		round(2, proto.SourceFollowup, true, 500.0), // a scheduled round: no leader takes it
+		round(2, proto.SourceSupervision, true, 60),    // as recorded, before the store's JSON
+		round(2, availability.RoundOwner, true, 500.0), // the owner's own round
+		round(2, proto.SourceFollowup, true, 500.0),    // a scheduled round: no leader takes it
 		round(3, proto.SourceSupervision, false, 90.0),
 		round(8, proto.SourceSupervision, true, 90.0), // before the window
 	}})

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/deeplink"
@@ -369,7 +370,7 @@ func (s *Service) setupRead(ctx context.Context, now time.Time) (setupEvidence, 
 		return ev, err
 	}
 	ev.events = append(recent, marks...)
-	if ev.reviews, err = st.WorkEventsBetween(ctx, back, now, []string{taskReviewedEvent, todoReopenedEvent}); err != nil {
+	if ev.reviews, err = st.WorkEventsBetween(ctx, back, now, []string{availability.TaskReviewedEvent, todoReopenedEvent}); err != nil {
 		return ev, err
 	}
 	if ev.decisions, err = st.TodoDecisionsSince(ctx, back); err != nil {
