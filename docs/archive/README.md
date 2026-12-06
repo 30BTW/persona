@@ -41,6 +41,7 @@ Place necessary historical text under its module directory and list it below.
 | `assistant/assistant-rich-ui-predeployment-2026-11-06.md` | Main chat rich UI: pre-deployment acceptance |
 | `assistant/assistant-records.md` | Main chat before the 2026-10-26 capability upgrade, the tests added for it, and the capability measurements and retest on the production hub (2026-10-26 to 2026-10-31) |
 | `assistant/voice-plan.md` | Voice mode phase one: work breakdown, acceptance and test plan, risks and the design-review answers (2026-11-05 / 06) |
+| `extensions/2026-12-imessage-provider-16271.md` | Isolated-hub Linux verification of the iMessage built-in hand-off to the signed official package (#16271) |
 | `extensions/feishu-records.md` | Lark gateway topic paging: read-only review of the gateway's source (2026-10-31) |
 | `extensions/plan-telegram.md` | Plan: Telegram connector (the user's own account) |
 | `extensions/source-extension-migration-2026-11-07.md` | Server-rendered source extensions: migration and acceptance record |
