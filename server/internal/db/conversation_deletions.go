@@ -60,10 +60,22 @@ func (d *DB) PutConversationDeletion(ctx context.Context, machine, session strin
 				if err = dropConversationHistoryTx(ctx, tx, seg.MachineID, seg.SessionID); err != nil {
 					return err
 				}
+				if _, err = revokeConversationSharesTx(ctx, tx, seg.MachineID, seg.SessionID); err != nil {
+					return err
+				}
+			}
+			if _, err = revokeConversationSharesTx(ctx, tx, c.MachineID, c.SessionID); err != nil {
+				return err
 			}
 			if _, err = tx.Exec(ctx, `DELETE FROM logical_conversations WHERE machine_id=$1 AND session_id=$2`, c.MachineID, c.SessionID); err != nil {
 				return err
 			}
+		}
+		if _, err := revokeConversationSharesTx(ctx, tx, machine, session); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM assistant_share_receipts WHERE machine_id=$1 AND session_id=$2`, machine, session); err != nil {
+			return err
 		}
 		if err := dropSearchConversationTx(ctx, tx, machine, session); err != nil {
 			return err

@@ -240,6 +240,7 @@ go server/internal/assistant/visualanswers core
 go server/internal/assistant/webbundlereview core
 go server/internal/assistant/writerlease core
 go server/internal/assistantskills core
+go server/internal/assistantshare core
 go server/internal/assistantwire core
 go server/internal/botcard core
 go server/internal/botcard/overviewcard core
