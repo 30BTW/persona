@@ -62,8 +62,7 @@ type taskDetailRow struct {
 	ExternalRun     *assistantwire.TaskExternalRun `json:"external_run,omitempty"`
 }
 
-// taskStartFailureOf is why t's Agent did not start, for the task page (startfailure.Of, #24265), and the launchers
-// its plan task suggests instead; nil with no start_error.
+// taskStartFailureOf is t's start failure for the task page (startfailure) and the launchers suggested instead, or nil.
 func (s *Service) taskStartFailureOf(ctx context.Context, t Todo) (*startfailure.Failure, []string) {
 	if t.StartError == "" {
 		return nil, nil
@@ -72,7 +71,8 @@ func (s *Service) taskStartFailureOf(ctx context.Context, t Todo) (*startfailure
 	if p, i, err := s.currentPlanAssignment(ctx, t); err == nil && p != nil && i >= 0 && i < len(p.Tasks) {
 		pt = p.Tasks[i]
 	}
-	return startfailure.Of(t.StartError, pt.ErrorCode, pt.ErrorArgs, s.machineName(pt.Machine), pt.RetryWith, t.failedStart(), t.Origin != "")
+	f, with := startfailure.Of(t.StartError, pt.ErrorCode, pt.ErrorArgs, s.machineName(pt.Machine), pt.RetryWith, t.failedStart(), t.Origin != "")
+	return f.SignedInAgain(ctx, s.models(), pt.Machine, t.DoneAt), with // Retry once signed in there again (#24471)
 }
 
 func writeTaskNotFound(w http.ResponseWriter) {

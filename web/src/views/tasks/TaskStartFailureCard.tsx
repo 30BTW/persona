@@ -36,8 +36,13 @@ export function TaskStartFailureCard({
 }) {
   const features = useStore((s) => s.features);
   const coded = failure?.code ? { error_code: failure.code, error_args: failure.args } : undefined;
-  const why = startFailureCodeLine(coded, failure?.machine) ?? startFailurePlain(startError);
-  const help = startFailureHelp(coded) ?? (why ? undefined : t("tasks-core.start_failed_unknown"));
+  // refused as signed out, and the hub has since found that launcher signed in there: Retry, said so (#24471)
+  const signedInAgain = Boolean(failure?.retry) && (failure?.code === "claude_not_logged_in" || failure?.code === "codex_not_logged_in");
+  const agent = failure?.code === "codex_not_logged_in" ? "Codex" : "Claude Code";
+  const why = signedInAgain
+    ? failure?.machine ? t("tasks-core.start_signed_in_again_line", { agent, machine: failure.machine }) : t("tasks-core.start_signed_in_again_line_unnamed", { agent })
+    : startFailureCodeLine(coded, failure?.machine) ?? startFailurePlain(startError);
+  const help = signedInAgain ? t("tasks-core.start_signed_in_again_help") : startFailureHelp(coded) ?? (why ? undefined : t("tasks-core.start_failed_unknown"));
   const instead = failure ? retryLauncher({ retry_with: retryWith }, features) : undefined;
   const canRetry = failure ? failure.retry : true;
   const facts = [

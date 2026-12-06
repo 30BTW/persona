@@ -89,6 +89,19 @@ describe("TaskStartFailureCard", () => {
     expect(onRetry).toHaveBeenCalledWith("claude");
   });
 
+  it("offers Retry once the hub finds the launcher signed in again, and says so (#24471)", () => {
+    const onRetry = vi.fn();
+    const card = show({
+      startError: SIGN_IN_SCREEN,
+      failure: { code: "claude_not_logged_in", args: { launcher: "claude" }, machine: "box", retry: true },
+      onRetry,
+    });
+    expect(text(card, "task-start-error-line")).toBe("Didn't start: Claude Code wasn't signed in on box");
+    expect(text(card, "task-start-error-help")).toBe("It's signed in there now, so you can start it again.");
+    click(card.querySelector('[data-testid="task-start-retry"]'));
+    expect(onRetry).toHaveBeenCalledWith();
+  });
+
   it("offers Retry where the hub says it can help, and only to someone who may write", () => {
     const onRetry = vi.fn();
     let card = show({ startError: "the disk is full", failure: { args: { launcher: "work" }, machine: "box", retry: true }, onRetry });

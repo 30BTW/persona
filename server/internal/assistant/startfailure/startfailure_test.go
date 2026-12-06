@@ -1,6 +1,7 @@
 package startfailure
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -159,5 +160,52 @@ func TestOfGoesOutAsTheTaskPageReadsIt(t *testing.T) {
 	f, with = Of("the disk is full", "", nil, "", []string{"claude"}, false, true)
 	if raw, _ = json.Marshal(f); string(raw) != `{"retry":false}` || with != nil {
 		t.Fatalf("a cancelled start: %s %v", raw, with)
+	}
+}
+
+// checks are launcher checks in a test: when each machine/launcher was last found signed in.
+type checks map[string]time.Time
+
+func (c checks) SignedInSince(_ context.Context, machine, launcher string, since time.Time) bool {
+	at, ok := c[machine+"/"+launcher]
+	return ok && !at.Before(since)
+}
+
+// A start refused as signed out offers Retry once the hub's check found that launcher signed in there after the
+// failure (#24471); an older check, another launcher, another code or a cancelled start do not.
+func TestSignedInAgainOffersRetry(t *testing.T) {
+	failedAt := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	signedOut := func(code string, failed bool) *Failure {
+		f, _ := Of("x", code, map[string]string{"launcher": "claude"}, "Mac Studio", nil, failed, true)
+		return f
+	}
+	retry := func(f *Failure) string {
+		raw, _ := json.Marshal(f)
+		return string(raw)
+	}
+	after := checks{"m1/claude": failedAt.Add(time.Minute)}
+	if got := retry(signedOut(proto.CodeClaudeNotLoggedIn, true).SignedInAgain(t.Context(), after, "m1", &failedAt)); !strings.Contains(got, `"retry":true`) {
+		t.Fatalf("signed in after the failure: %s", got)
+	}
+	if got := retry(signedOut(proto.CodeCodexNotLoggedIn, true).SignedInAgain(t.Context(), after, "m1", &failedAt)); !strings.Contains(got, `"retry":true`) {
+		t.Fatalf("codex signed in after the failure: %s", got)
+	}
+	for name, c := range map[string]struct {
+		f       *Failure
+		records checks
+		machine string
+	}{
+		"an older check":      {signedOut(proto.CodeClaudeNotLoggedIn, true), checks{"m1/claude": failedAt.Add(-time.Minute)}, "m1"},
+		"another computer":    {signedOut(proto.CodeClaudeNotLoggedIn, true), after, "m2"},
+		"another code":        {signedOut(DirectoryMissing, true), after, "m1"},
+		"a cancelled start":   {signedOut(proto.CodeClaudeNotLoggedIn, false), after, "m1"},
+		"no computer on file": {signedOut(proto.CodeClaudeNotLoggedIn, true), after, ""},
+	} {
+		if got := retry(c.f.SignedInAgain(t.Context(), c.records, c.machine, &failedAt)); !strings.Contains(got, `"retry":false`) {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	if got := (*Failure)(nil).SignedInAgain(t.Context(), after, "m1", &failedAt); got != nil {
+		t.Fatalf("no start failure: %+v", got)
 	}
 }

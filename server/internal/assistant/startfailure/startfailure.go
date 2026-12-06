@@ -1,6 +1,7 @@
 package startfailure
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"strings"
@@ -109,6 +110,8 @@ type Failure struct {
 	args    map[string]string
 	machine string
 	retry   bool
+	// open: a failed start (not cancelled) from a conversation, which Retry may start again once its code allows it.
+	open bool
 }
 
 // Of is the start failure of a task whose start_error is text, from its plan task's code, details, computer name and
@@ -118,7 +121,27 @@ func Of(text, code string, args map[string]string, machine string, retryWith []s
 	if !failed {
 		retryWith = nil
 	}
-	return &Failure{code: code, args: args, machine: machine, retry: RetryHelps(failed, fromConversation, code)}, retryWith
+	return &Failure{code: code, args: args, machine: machine, retry: RetryHelps(failed, fromConversation, code), open: failed && fromConversation}, retryWith
+}
+
+// SignInRecords are the hub's launcher checks: whether launcher on machine was found signed in at or after since
+// (launcher health, models.(*Component).SignedInSince, #24290).
+type SignInRecords interface {
+	SignedInSince(ctx context.Context, machine, launcher string, since time.Time) bool
+}
+
+// SignedInAgain is f with Retry on when its start was refused as signed out (claude_not_logged_in,
+// codex_not_logged_in) and records hold a passing check of the launcher it ran on machine (its id) since failedAt
+// (#24471): the hub's verdict that signing in there helped, never the owner's word. f as it is otherwise.
+func (f *Failure) SignedInAgain(ctx context.Context, records SignInRecords, machine string, failedAt *time.Time) *Failure {
+	signedOut := f != nil && (f.code == proto.CodeClaudeNotLoggedIn || f.code == proto.CodeCodexNotLoggedIn)
+	if !signedOut || f.retry || !f.open || failedAt == nil || machine == "" || f.args["launcher"] == "" ||
+		!records.SignedInSince(ctx, machine, f.args["launcher"], *failedAt) {
+		return f
+	}
+	again := *f
+	again.retry = true
+	return &again
 }
 
 // MarshalJSON writes f as the task page reads it.
