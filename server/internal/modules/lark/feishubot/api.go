@@ -109,13 +109,27 @@ func (c *Client) fetchTenantToken(ctx context.Context) (string, time.Time, error
 		Token  string `json:"tenant_access_token"`
 		Expire int    `json:"expire"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := decodeBoundedJSON(resp.Body, controlResponseLimit, &out); err != nil {
 		return "", time.Time{}, fmt.Errorf("feishu token: HTTP %d: %w", resp.StatusCode, err)
 	}
 	if out.Code != 0 || out.Token == "" {
 		return "", time.Time{}, &APIError{Op: "token", Code: out.Code, Msg: out.Msg}
 	}
 	return out.Token, time.Now().Add(time.Duration(max(out.Expire-300, 60)) * time.Second), nil
+}
+
+const controlResponseLimit = 1 << 20
+
+// decodeBoundedJSON rejects an over-limit body, including a valid JSON prefix followed by padding.
+func decodeBoundedJSON(r io.Reader, limit int64, out any) error {
+	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(raw)) > limit {
+		return fmt.Errorf("JSON response exceeds %d bytes", limit)
+	}
+	return json.Unmarshal(raw, out)
 }
 
 const (

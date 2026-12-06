@@ -106,6 +106,46 @@ type errBody struct{ error }
 func (b errBody) Read([]byte) (int, error) { return 0, b.error }
 func (b errBody) Close() error             { return nil }
 
+type countingBody struct {
+	r io.Reader
+	n int64
+}
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	b.n += int64(n)
+	return n, err
+}
+func (b *countingBody) Close() error { return nil }
+
+func TestDecodeBoundedJSONBoundary(t *testing.T) {
+	const limit = 16
+	exact := `{"x":"` + strings.Repeat("a", limit-len(`{"x":""}`)) + `"}`
+	var out map[string]string
+	if err := decodeBoundedJSON(strings.NewReader(exact), limit, &out); err != nil || out["x"] != strings.Repeat("a", 8) {
+		t.Fatalf("exact-limit JSON: out=%v err=%v", out, err)
+	}
+	for _, body := range []string{exact + " ", `{}` + `{}`} {
+		if err := decodeBoundedJSON(strings.NewReader(body), limit, &out); err == nil {
+			t.Fatalf("invalid or over-limit body succeeded: %q", body)
+		}
+	}
+}
+
+func TestFetchTenantTokenRejectsOversizedResponse(t *testing.T) {
+	body := &countingBody{r: strings.NewReader(`{"code":0,"tenant_access_token":"tok","expire":7200}` + strings.Repeat(" ", controlResponseLimit))}
+	c := New("cli_x", "secret", "https://feishu.example.com").WithHTTP(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})})
+	token, expires, err := c.fetchTenantToken(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "feishu token") || token != "" || !expires.IsZero() {
+		t.Fatalf("token=%q expires=%v err=%v, want a closed empty result", token, expires, err)
+	}
+	if body.n > controlResponseLimit+1 {
+		t.Fatalf("read %d bytes, want at most %d", body.n, controlResponseLimit+1)
+	}
+}
+
 // A failing connection and a body read that fails both use all three attempts and return the last error, for a JSON
 // call and for a download alike.
 func TestCallTransportFailuresBounded(t *testing.T) {

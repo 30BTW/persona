@@ -42,12 +42,16 @@ type clientConfig struct {
 }
 
 const (
-	defaultPing   = 2 * time.Minute
-	pongGrace     = 5 * time.Second
-	minBackoff    = 2 * time.Second
-	maxBackoff    = time.Minute
-	partsLifetime = 10 * time.Second
-	maxParts      = 1024
+	defaultPing          = 2 * time.Minute
+	pongGrace            = 5 * time.Second
+	minBackoff           = 2 * time.Second
+	maxBackoff           = time.Minute
+	partsLifetime        = 10 * time.Second
+	maxPartialAge        = 2 * time.Minute
+	maxParts             = 1024
+	maxCombinedBytes     = 16 << 20
+	maxPartialTotalBytes = 32 << 20
+	maxPartialMessages   = 64
 )
 
 // Conn is one app's long connection.
@@ -56,16 +60,19 @@ type Conn struct {
 	handler Handler
 	logf    func(string, ...any)
 
-	mu    sync.Mutex
-	state ConnState
-	ping  time.Duration
-	parts map[string]*partial
-	now   func() time.Time // the current moment (time.Now; overridable in tests)
+	mu           sync.Mutex
+	state        ConnState
+	ping         time.Duration
+	parts        map[string]*partial
+	partialBytes int              // retained message IDs and payload bytes
+	now          func() time.Time // the current moment (time.Now; overridable in tests)
 }
 
 type partial struct {
-	bufs [][]byte
-	at   time.Time
+	bufs      [][]byte
+	bytes     int // payload bytes; the global count also includes the message ID
+	at        time.Time
+	createdAt time.Time
 }
 
 func NewConn(api *Client, handler Handler, logf func(string, ...any)) *Conn {
@@ -132,7 +139,7 @@ func (c *Conn) endpoint(ctx context.Context) (string, *clientConfig, bool, error
 			ClientConfig *clientConfig `json:"ClientConfig"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := decodeBoundedJSON(resp.Body, controlResponseLimit, &out); err != nil {
 		return "", nil, false, fmt.Errorf("endpoint: HTTP %d: %w", resp.StatusCode, err)
 	}
 	if out.Code != 0 || out.Data == nil || out.Data.URL == "" {
@@ -192,6 +199,7 @@ func (c *Conn) once(ctx context.Context) error {
 	ws.SetReadLimit(16 << 20)
 	c.mu.Lock()
 	clear(c.parts) // a partial from a previous connection cannot inherit this connection's proof
+	c.partialBytes = 0
 	c.state.Connected, c.state.Since, c.state.Error = true, time.Now(), ""
 	c.mu.Unlock()
 	c.logf("feishu bot: connected")
@@ -338,8 +346,8 @@ func (c *Conn) data(ctx context.Context, f *Frame, write func(*Frame) error) {
 }
 
 // combine collects the parts of a split message; it returns the whole payload once every part is in.
-// The expiry clock restarts with every arriving part: a part proves the sender is still sending the
-// message, so a slow link must not discard a message whose parts arrive more than partsLifetime apart.
+// The idle clock restarts with every accepted part, so a slow link can cross partsLifetime. A hard
+// absolute age and per-message / aggregate budgets keep retransmissions from retaining state forever.
 func (c *Conn) combine(ctx context.Context, id string, sum, seq int, b []byte) []byte {
 	now := c.now()
 	c.mu.Lock()
@@ -347,43 +355,74 @@ func (c *Conn) combine(ctx context.Context, id string, sum, seq int, b []byte) [
 	if ctx.Err() != nil || id == "" || sum < 2 || sum > maxParts || seq < 0 || seq >= sum {
 		return nil
 	}
+	if p := c.parts[id]; p != nil && now.Sub(p.createdAt) > maxPartialAge {
+		c.dropPartial(id)
+		return nil
+	}
+	for k, q := range c.parts {
+		if k != id && (now.Sub(q.at) > partsLifetime || now.Sub(q.createdAt) > maxPartialAge) {
+			c.dropPartial(k)
+		}
+	}
 	if b == nil {
 		b = []byte{}
 	}
 	p := c.parts[id]
-	if p == nil || len(p.bufs) != sum {
-		p = &partial{bufs: make([][]byte, sum)}
+	messageBytes := len(b)
+	if p != nil && len(p.bufs) == sum {
+		messageBytes = p.bytes - len(p.bufs[seq]) + len(b)
+	}
+	totalBytes := c.partialBytes + messageBytes
+	if p == nil {
+		totalBytes += len(id)
+	} else {
+		totalBytes -= p.bytes
+	}
+	if messageBytes > maxCombinedBytes {
+		c.dropPartial(id)
+		return nil
+	}
+	if totalBytes > maxPartialTotalBytes || p == nil && len(c.parts) >= maxPartialMessages {
+		return nil
+	}
+	if p == nil {
+		p = &partial{bufs: make([][]byte, sum), createdAt: now}
 		c.parts[id] = p
+	} else if len(p.bufs) != sum {
+		p.bufs = make([][]byte, sum)
 	}
-	p.at = now
-	p.bufs[seq] = b
-	// Other messages' partials expire against the clock of their own last arriving part; the id a
-	// part just arrived for is live by definition and is deleted below when the message is complete.
-	for k, q := range c.parts {
-		if k != id && now.Sub(q.at) > partsLifetime {
-			delete(c.parts, k)
-		}
-	}
-	all := []byte{}
+	p.at, p.bytes, p.bufs[seq] = now, messageBytes, b
+	c.partialBytes = totalBytes
 	for _, part := range p.bufs {
 		if part == nil {
 			return nil
 		}
+	}
+	all := make([]byte, 0, p.bytes)
+	for _, part := range p.bufs {
 		all = append(all, part...)
 	}
-	delete(c.parts, id)
+	c.dropPartial(id)
 	return all
 }
 
-// sweepParts drops partials whose last part arrived more than partsLifetime ago. The ping tick
-// calls it so abandoned partials are reaped even when no more split frames arrive.
+// dropPartial removes one entry and releases its exact share of the aggregate budget; c.mu is held.
+func (c *Conn) dropPartial(id string) {
+	if p := c.parts[id]; p != nil {
+		c.partialBytes -= p.bytes + len(id)
+		delete(c.parts, id)
+	}
+}
+
+// sweepParts drops partials whose last part arrived more than partsLifetime ago or whose absolute
+// age passed maxPartialAge. The ping tick calls it so abandoned partials are reaped with no data frames.
 func (c *Conn) sweepParts() {
 	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for k, p := range c.parts {
-		if now.Sub(p.at) > partsLifetime {
-			delete(c.parts, k)
+		if now.Sub(p.at) > partsLifetime || now.Sub(p.createdAt) > maxPartialAge {
+			c.dropPartial(k)
 		}
 	}
 }
