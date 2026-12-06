@@ -53,6 +53,7 @@ func TestExpiredQuestionReversibleDeadlineDefaultIsNotAnotherOwnerDecision(t *te
 	if code := answerExpiredQuestion(e, todo.ID, ix.CreatedAt, map[string]any{"option": "Wait"}); code != 409 {
 		t.Fatalf("the default already answered the question: HTTP %d", code)
 	}
+	waitFor(t, "its default recorded, after the close (askround.FinishDefault)", func() bool { return len(decisionsOf(t, database, todo.ID)) > 0 })
 	rows, err := database.ListTodoDecisions(context.Background(), todo.ID, true)
 	if err != nil || len(rows) != 1 || rows[0].Source != db.DecisionAgent || len(e.told("c1x1x1")) != 1 {
 		t.Fatalf("only the default must be recorded and relayed: rows=%+v err=%v", rows, err)
