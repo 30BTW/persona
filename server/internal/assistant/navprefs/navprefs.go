@@ -74,10 +74,10 @@ func (r Record) Check() error {
 	return nil
 }
 
-// Apply takes into r the fields body carries, and says what to tell the apps: only those fields, so an app holding an
-// unsent change of another keeps it. Overview keeps the sections a list of only cards does not name (KeepSections).
-func (r *Record) Apply(body Record) map[string]any {
-	ev := map[string]any{"type": "navigation"}
+// Apply takes into r the fields body carries and writes each of them into ev, the event the apps are told: only those
+// fields, so an app holding an unsent change of another keeps it. Its caller gives ev its event type, which the hub's
+// TestBroadcastTypes reads at the send. Overview keeps the sections a list of only cards does not name (KeepSections).
+func (r *Record) Apply(body Record, ev map[string]any) {
 	if body.Start != nil {
 		r.Start = body.Start
 		ev["start"] = *r.Start
@@ -99,7 +99,6 @@ func (r *Record) Apply(body Record) map[string]any {
 		r.Tabs = body.Tabs
 		ev["tabs"] = *r.Tabs
 	}
-	return ev
 }
 
 // OverviewPlace is one of Overview's cards (an extension's overview_card, docs/extensions/extensions.md "UI slots") as

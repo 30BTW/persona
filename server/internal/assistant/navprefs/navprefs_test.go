@@ -123,7 +123,8 @@ func TestRecordCheckAndApply(t *testing.T) {
 	}
 	kept := navprefs.Pages{Order: []string{"kb"}}
 	n := navprefs.Record{Start: &start, Pages: &kept}
-	ev := n.Apply(navprefs.Record{Tabs: &tabs})
+	ev := map[string]any{"type": "navigation"}
+	n.Apply(navprefs.Record{Tabs: &tabs}, ev)
 	if n.Start != &start || n.Pages != &kept || n.Tabs == nil || (*n.Tabs)[0] != "inbox" {
 		t.Fatalf("applying the tabs changed another field: %+v", n)
 	}
@@ -132,7 +133,8 @@ func TestRecordCheckAndApply(t *testing.T) {
 	}
 	sections := []navprefs.OverviewPlace{{Section: "needs_you"}, {Extension: "example", ID: "a"}}
 	n.Overview = &sections
-	ev = n.Apply(navprefs.Record{Overview: &[]navprefs.OverviewPlace{{Extension: "example", ID: "b"}}})
+	ev = map[string]any{"type": "navigation"}
+	n.Apply(navprefs.Record{Overview: &[]navprefs.OverviewPlace{{Extension: "example", ID: "b"}}}, ev)
 	if got := *n.Overview; len(got) != 2 || got[0].Section != "needs_you" || got[1].ID != "b" {
 		t.Fatalf("a list of only cards lost the sections: %+v", got)
 	}

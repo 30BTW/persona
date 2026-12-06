@@ -59,13 +59,13 @@ func (s *Service) putNavigation(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	ev := n.Apply(body)
+	ev := map[string]any{"type": "navigation"}
+	n.Apply(body, ev)
 	if err := st.PutSetting(r.Context(), navigationKey, n); err != nil {
 		apierr.Write(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	// every app follows at once: its copy decides the next opening and draws the sidebar and Overview before the hub
-	// answers. Only what changed goes out, so an app holding a change of another field it has not sent yet keeps it.
+	// every app follows at once, and only what changed goes out (navprefs.Record.Apply)
 	s.event(r.Context(), ev)
 	apierr.WriteJSON(w, n)
 }
