@@ -933,10 +933,37 @@ extension ChatLines {
     }
 
     /// Whether to hold unanchored assistant feed cards and what timestamp cutoff clips historical cards.
-    /// Mirrors Web `holdUnanchoredFeed` (`web/src/views/chat/ChatView.tsx`) and `loadedFrom` (`web/src/lib/feed.ts`):
-    /// while a cold conversation has not loaded its first page yet, or while a non-destructive reload or partial window
-    /// lacks a meaningful timestamp anchor, historical feed cards stay withheld instead of flooding ahead of `GET /items`.
-    /// Once `loadedOnce` is true for a genuinely empty complete conversation (`!hasMore`), feed cards render normally.
+    /// Mirrors Web `holdUnanchoredFeed` (`web/src/views/chat/ChatView.tsx`) and `loadedFrom` (`web/src/lib/feed.ts`),
+    /// and evaluates against the generation-matched transcript blocks snapshot on iOS: while the initial authoritative
+    /// read is in flight (including disk-cache previews, unanchored incremental pushes, and in-flight async rebuilds),
+    /// feed cards stay withheld so `TodayCard` does not briefly flash and disappear before the anchored transcript
+    /// lands. Once `loadedOnce && anchored` is true—or once an unanchored read has settled into an offline/failed or
+    /// degraded-fallback state (`settledUnanchored`)—available feed cards render against the safe window.
+    static func feedWindow(
+        assistant: Bool,
+        viewingBranchHistory: Bool,
+        loadedOnce: Bool,
+        hasMore: Bool,
+        reloadingHistory: Bool,
+        earliestTimestamp: Date?,
+        anchored: Bool = true,
+        settledUnanchored: Bool = false
+    ) -> FeedWindow {
+        guard assistant, !viewingBranchHistory else {
+            return FeedWindow(holdUnanchored: false, earliest: nil)
+        }
+        guard (loadedOnce && anchored) || settledUnanchored else {
+            return FeedWindow(holdUnanchored: true, earliest: nil)
+        }
+        guard hasMore || reloadingHistory else {
+            return FeedWindow(holdUnanchored: false, earliest: nil)
+        }
+        guard let anchor = earliestTimestamp else {
+            return FeedWindow(holdUnanchored: !settledUnanchored, earliest: nil)
+        }
+        return FeedWindow(holdUnanchored: false, earliest: hasMore ? anchor : nil)
+    }
+
     static func feedWindow<S: Collection>(
         assistant: Bool,
         viewingBranchHistory: Bool,
@@ -944,21 +971,19 @@ extension ChatLines {
         hasMore: Bool,
         reloadingHistory: Bool,
         items: S,
-        anchored: Bool = true
+        anchored: Bool = true,
+        settledUnanchored: Bool = false
     ) -> FeedWindow where S.Element == Item {
-        guard assistant, !viewingBranchHistory else {
-            return FeedWindow(holdUnanchored: false, earliest: nil)
-        }
-        if (!loadedOnce || !anchored) && items.isEmpty {
-            return FeedWindow(holdUnanchored: true, earliest: nil)
-        }
-        guard hasMore || reloadingHistory else {
-            return FeedWindow(holdUnanchored: false, earliest: nil)
-        }
-        guard let anchor = loadedFrom(items) else {
-            return FeedWindow(holdUnanchored: true, earliest: nil)
-        }
-        return FeedWindow(holdUnanchored: false, earliest: hasMore ? anchor : nil)
+        feedWindow(
+            assistant: assistant,
+            viewingBranchHistory: viewingBranchHistory,
+            loadedOnce: loadedOnce,
+            hasMore: hasMore,
+            reloadingHistory: reloadingHistory,
+            earliestTimestamp: loadedFrom(items),
+            anchored: anchored,
+            settledUnanchored: settledUnanchored
+        )
     }
 
     /// The lines with what the hub added to an assistant conversation (docs/assistant/unified-entry.md) among them: an item

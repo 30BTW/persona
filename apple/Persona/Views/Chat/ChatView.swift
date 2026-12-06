@@ -1028,15 +1028,32 @@ struct ChatView: View {
         // Frozen: the items up to the snapshot (they are in transcript order); what comes after waits.
         let cut = branchView != nil ? items.count : (frozen.map { f in Self.prefixCount(items) { ($0.seq, $0.part) <= (f.seq, f.part) } } ?? items.count)
         let visibleItems = items.prefix(cut)
-        let feedWindow = ChatLines.feedWindow(
-            assistant: style == .assistant,
-            viewingBranchHistory: branchView?.viewingHistory == true,
-            loadedOnce: store.loadedOnce,
-            hasMore: store.hasMore,
-            reloadingHistory: store.isReloadingHistory,
-            items: visibleItems,
-            anchored: store.anchored
-        )
+        let usesPublishedBlocks = branchView == nil && !(frozen != nil && (cut < items.count || store.isRebuilding))
+        let feedWindow: ChatLines.FeedWindow
+        if usesPublishedBlocks {
+            let window = store.blocksWindow
+            feedWindow = ChatLines.feedWindow(
+                assistant: style == .assistant,
+                viewingBranchHistory: false,
+                loadedOnce: window.loadedOnce || window.anchored,
+                hasMore: window.hasMore,
+                reloadingHistory: store.isReloadingHistory,
+                earliestTimestamp: window.earliestTimestamp,
+                anchored: window.anchored,
+                settledUnanchored: store.unanchoredFeedSettled
+            )
+        } else {
+            feedWindow = ChatLines.feedWindow(
+                assistant: style == .assistant,
+                viewingBranchHistory: branchView?.viewingHistory == true,
+                loadedOnce: store.loadedOnce || store.anchored,
+                hasMore: store.hasMore,
+                reloadingHistory: store.isReloadingHistory,
+                items: visibleItems,
+                anchored: store.anchored,
+                settledUnanchored: store.unanchoredFeedSettled
+            )
+        }
         let allFeed: [FeedItem]
         if feedWindow.holdUnanchored {
             allFeed = []
@@ -3824,7 +3841,7 @@ struct ChatView: View {
             switch ChatLines.placeholder(lines: lines, hasTranscript: !backgroundActivity && (!rows.isEmpty || !store.tailBranches.isEmpty || editBranches.viewingHistory),
                                          hasPending: !kept.isEmpty || !pending.isEmpty || !store.pending.isEmpty || !store.arriving.isEmpty,
                                          hasLiveText: drawsLive && !(frozen?.text ?? store.liveText).isEmpty,
-                                         loadedOnce: store.loadedOnce, historyNotFound: store.historyNotFound) {
+                                         loadedOnce: store.blocksWindow.loadedOnce || store.blocksWindow.anchored, historyNotFound: store.historyNotFound) {
             case .loading:
                 ChatSkeleton().flippedBack().accessibilityIdentifier("chat-loading-placeholder")
             case .empty:

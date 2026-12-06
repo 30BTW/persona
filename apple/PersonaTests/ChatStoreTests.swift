@@ -989,4 +989,204 @@ struct TurnTests {
         s.stopCaching()
         await CacheWrites.drain()
     }
+
+    @Test func blocksWindowPublishesAtomicallyWithBlocksAcrossColdLoadReloadAndRapidReplacements() async throws {
+        func dated(_ seq: Int, at ts: Date, role: String = "assistant", text: String) -> Item {
+            Item(id: "\(seq)#0", seq: seq, ts: ts, role: role, kind: .text, text: text,
+                 toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil)
+        }
+        func feedWindow(for store: ChatStore) -> ChatLines.FeedWindow {
+            let w = store.blocksWindow
+            return ChatLines.feedWindow(
+                assistant: true,
+                viewingBranchHistory: false,
+                loadedOnce: w.loadedOnce || w.anchored,
+                hasMore: w.hasMore,
+                reloadingHistory: store.isReloadingHistory,
+                earliestTimestamp: w.earliestTimestamp,
+                anchored: w.anchored,
+                settledUnanchored: store.unanchoredFeedSettled
+            )
+        }
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "blocks-window-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let dayStart = Date(timeIntervalSince1970: 1_800_000_000)
+        let yesterday = dayStart.addingTimeInterval(-3600)
+        let morningLate = dayStart.addingTimeInterval(8 * 3600 + 1800)
+        let morningEarly = dayStart.addingTimeInterval(8 * 3600)
+        let todayCard = FeedItem(id: "today", conversation: "main", at: dayStart, kind: .today, ref: "2027-01-15", body: nil)
+
+        // 1. Cold empty store: authoritative backlog commits `items` synchronously while `blocksWindow` stays
+        // unanchored until the async rebuild publishes `blocks` and `blocksWindow` in the same MainActor pass.
+        let cold = ChatStore(key: SessionKey(machineID: "test", sessionID: "cold-" + UUID().uuidString), cacheFolder: folder)
+        #expect(!cold.blocksWindow.anchored && feedWindow(for: cold).holdUnanchored)
+        let latePage = [
+            dated(80, at: morningLate, role: "user", text: "Late morning"),
+            dated(81, at: morningLate.addingTimeInterval(30), text: "Reply"),
+        ]
+        _ = cold.apply(latePage, span: ItemSpan(history: "h1", from: nil, to: 81), backlog: true, hasMore: true)
+        #expect(cold.anchored && cold.isRebuilding)
+        #expect(!cold.blocksWindow.anchored && feedWindow(for: cold).holdUnanchored)
+        #expect(ChatLines.placeholder(lines: [], hasTranscript: false, hasPending: false, hasLiveText: false,
+                                      loadedOnce: cold.blocksWindow.loadedOnce || cold.blocksWindow.anchored) == .loading)
+        for _ in 0..<50 where cold.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(cold.blocksWindow == ChatStore.BlocksWindowSnapshot(
+            hasItems: true, earliestTimestamp: morningLate, hasMore: true, loadedOnce: true, anchored: true, partial: false
+        ))
+        #expect(feedWindow(for: cold) == ChatLines.FeedWindow(holdUnanchored: false, earliest: morningLate))
+        #expect(!ChatLines.mergeFeed(ChatLines(openWork: []).build(cold.blocks, live: nil), [todayCard], earliest: feedWindow(for: cold).earliest)
+            .contains { $0.id == "feed-today" })
+
+        // 2. Already-anchored session `replace` (reconnect / reload): `items` and `hasMore` switch synchronously to
+        // a full window (hasMore == false), while `blocks` and `blocksWindow` BOTH remain on Generation 1 until
+        // Generation 2's rebuild completes—so TodayCard cannot flash early over Generation 1 blocks.
+        let fullToday = [
+            dated(10, at: morningEarly, role: "user", text: "First today"),
+            dated(11, at: morningEarly.addingTimeInterval(30), text: "Reply today"),
+        ]
+        cold.replace(with: fullToday, hasMore: false, span: ItemSpan(history: "h2", from: nil, to: 11))
+        #expect(cold.isRebuilding && !cold.hasMore)
+        #expect(cold.blocksWindow.hasMore && cold.blocksWindow.earliestTimestamp == morningLate)
+        #expect(feedWindow(for: cold) == ChatLines.FeedWindow(holdUnanchored: false, earliest: morningLate))
+        for _ in 0..<50 where cold.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(cold.blocksWindow == ChatStore.BlocksWindowSnapshot(
+            hasItems: true, earliestTimestamp: morningEarly, hasMore: false, loadedOnce: true, anchored: true, partial: false
+        ))
+        #expect(feedWindow(for: cold) == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+        let gen2Merged = ChatLines.mergeFeed(ChatLines(openWork: []).build(cold.blocks, live: nil), [todayCard], earliest: feedWindow(for: cold).earliest)
+        #expect(gen2Merged.first?.id == "feed-today" && gen2Merged.contains { $0.id == "10#0" })
+
+        // 3. Consecutive rapid replacements (`rebuildRevision` supersedes the earlier snapshot): final published
+        // `blocks` and `blocksWindow` must match the second replacement, never the superseded first one.
+        let superseded = [dated(50, at: yesterday, role: "user", text: "Superseded")]
+        let winner = [
+            dated(200, at: morningLate, role: "user", text: "Winner"),
+            dated(201, at: morningLate.addingTimeInterval(15), text: "Winner reply"),
+        ]
+        cold.replace(with: superseded, hasMore: true, span: ItemSpan(history: "h3", from: nil, to: 50))
+        cold.replace(with: winner, hasMore: false, span: ItemSpan(history: "h4", from: nil, to: 201))
+        for _ in 0..<50 where cold.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(cold.blocksWindow == ChatStore.BlocksWindowSnapshot(
+            hasItems: true, earliestTimestamp: morningLate, hasMore: false, loadedOnce: true, anchored: true, partial: false
+        ))
+        #expect(cold.rows.map(\.id) == ["200#0", "201#0"])
+
+        // 4. Older pagination (`prepend`) and live incremental append keep `blocksWindow` consistent with `blocks`.
+        cold.replace(with: latePage, hasMore: true, span: ItemSpan(history: "h5", from: nil, to: 81))
+        for _ in 0..<50 where cold.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        cold.prepend([dated(1, at: yesterday, role: "user", text: "Older")], hasMore: false)
+        #expect(cold.isRebuilding && cold.blocksWindow.hasMore && cold.blocksWindow.earliestTimestamp == morningLate)
+        for _ in 0..<50 where cold.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!cold.blocksWindow.hasMore && cold.blocksWindow.earliestTimestamp == yesterday && cold.blocksWindow.anchored)
+
+        _ = cold.apply([dated(82, at: morningLate.addingTimeInterval(60), role: "user", text: "Live")],
+                       span: ItemSpan(history: "h5", from: 81, to: 82), backlog: false)
+        #expect(cold.blocksWindow.anchored && !feedWindow(for: cold).holdUnanchored)
+        for _ in 0..<50 where cold.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(cold.blocksWindow.anchored)
+        cold.stopCaching()
+
+        // 5. Identical-page authoritative confirmation arriving while an unanchored rebuild is still in flight
+        // must still publish `anchored == true` when that rebuild completes (no permanent hold).
+        let race = ChatStore(key: SessionKey(machineID: "test", sessionID: "same-page-race-" + UUID().uuidString), cacheFolder: folder)
+        let sameItems = [dated(1, at: morningEarly, role: "user", text: "Pushed first")]
+        _ = race.apply(sameItems, span: ItemSpan(history: "hr", from: 0, to: 1), backlog: false, hasMore: false, moreAfter: true)
+        #expect(!race.anchored && race.isRebuilding)
+        _ = race.apply(sameItems, span: ItemSpan(history: "hr", from: nil, to: 1), backlog: true, hasMore: false)
+        #expect(race.anchored)
+        for _ in 0..<50 where race.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(race.blocksWindow.anchored && race.blocksWindow.loadedOnce && !feedWindow(for: race).holdUnanchored)
+        race.stopCaching()
+
+        // 6. Authoritative empty conversation anchors synchronously (no rebuild needed).
+        let empty = ChatStore(key: SessionKey(machineID: "test", sessionID: "empty-" + UUID().uuidString), cacheFolder: folder)
+        _ = empty.apply([], span: ItemSpan(history: "h0", from: nil, to: 0), backlog: true, hasMore: false)
+        #expect(empty.blocksWindow.anchored && empty.blocksWindow.loadedOnce && !empty.isRebuilding)
+        #expect(feedWindow(for: empty) == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+        empty.stopCaching()
+        await CacheWrites.drain()
+    }
+
+    @Test func unanchoredFeedSettlesOnOfflineFailureRetryExhaustionFallbackAndRecovers() async throws {
+        func dated(_ seq: Int, at ts: Date, role: String = "assistant", text: String) -> Item {
+            Item(id: "\(seq)#0", seq: seq, ts: ts, role: role, kind: .text, text: text,
+                 toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil)
+        }
+        func feedWindow(for store: ChatStore) -> ChatLines.FeedWindow {
+            let w = store.blocksWindow
+            return ChatLines.feedWindow(
+                assistant: true,
+                viewingBranchHistory: false,
+                loadedOnce: w.loadedOnce || w.anchored,
+                hasMore: w.hasMore,
+                reloadingHistory: store.isReloadingHistory,
+                earliestTimestamp: w.earliestTimestamp,
+                anchored: w.anchored,
+                settledUnanchored: store.unanchoredFeedSettled
+            )
+        }
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "offline-settle-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let dayStart = Date(timeIntervalSince1970: 1_800_000_000)
+        let yesterday = dayStart.addingTimeInterval(-3600)
+        let morning = dayStart.addingTimeInterval(8 * 3600)
+
+        // 1. Cached store: starts unanchored and held while initial read / auto-retries are pending, settles once
+        // retries exhaust, and transitions cleanly to authoritative once connectivity returns.
+        let cachedKey = SessionKey(machineID: "test", sessionID: "offline-cached-" + UUID().uuidString)
+        let cachedItems = [dated(1, at: yesterday, role: "user", text: "Yesterday"), dated(2, at: yesterday.addingTimeInterval(30), text: "Reply")]
+        ChatCache.save(cachedKey, items: cachedItems, hasMore: true, history: "hc", covered: 2, in: folder)
+        let cached = ChatStore(key: cachedKey, cacheFolder: folder)
+        #expect(!cached.blocksWindow.anchored && !cached.unanchoredFeedSettled)
+        #expect(feedWindow(for: cached).holdUnanchored)
+
+        let offlineFailure = try #require(ItemsLoadErrorClassifier.classify(URLError(.notConnectedToInternet)))
+        cached.recordItemsLoadError(offlineFailure)
+        cached.setAutoRetryPending(true)
+        #expect(!cached.unanchoredFeedSettled && feedWindow(for: cached).holdUnanchored)
+
+        cached.setAutoRetryPending(false)
+        #expect(cached.unanchoredFeedSettled)
+        #expect(feedWindow(for: cached) == ChatLines.FeedWindow(holdUnanchored: false, earliest: yesterday))
+
+        // Recovery after network returns: authoritative tail replaces cached window atomically.
+        _ = cached.apply([dated(90, at: morning, role: "user", text: "Morning")],
+                         span: ItemSpan(history: "hc", from: nil, to: 90), backlog: true, hasMore: true)
+        for _ in 0..<50 where cached.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(cached.blocksWindow.anchored && !cached.unanchoredFeedSettled)
+        #expect(feedWindow(for: cached) == ChatLines.FeedWindow(holdUnanchored: false, earliest: morning))
+        cached.stopCaching()
+
+        // 2. Uncached empty store: retries exhausted settles and releases available feed cards (avoiding permanent hide).
+        let uncached = ChatStore(key: SessionKey(machineID: "test", sessionID: "offline-empty-" + UUID().uuidString), cacheFolder: folder)
+        #expect(feedWindow(for: uncached).holdUnanchored)
+        uncached.recordItemsLoadError(offlineFailure)
+        uncached.setAutoRetryPending(false)
+        #expect(uncached.unanchoredFeedSettled)
+        #expect(feedWindow(for: uncached) == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+        uncached.stopCaching()
+
+        // 3. Degraded fallback snapshot settles only after its blocks rebuild finishes, and clips safely to its window.
+        let degraded = ChatStore(key: SessionKey(machineID: "test", sessionID: "fallback-settle-" + UUID().uuidString), cacheFolder: folder)
+        _ = degraded.apply([dated(90, at: morning, role: "user", text: "Fallback tail")],
+                           span: ItemSpan(history: "hf", from: nil, to: 90), backlog: true, hasMore: true, fallback: true)
+        #expect(degraded.isRebuilding && !degraded.blocksWindow.partial && !degraded.unanchoredFeedSettled)
+        #expect(feedWindow(for: degraded).holdUnanchored)
+        for _ in 0..<50 where degraded.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(degraded.blocksWindow.partial && !degraded.blocksWindow.anchored && degraded.unanchoredFeedSettled)
+        #expect(feedWindow(for: degraded) == ChatLines.FeedWindow(holdUnanchored: false, earliest: morning))
+        degraded.stopCaching()
+
+        // 4. Cached store whose authoritative empty replacement clears stale blocks waits for rebuild before settling.
+        let cleared = ChatStore(key: cachedKey, cacheFolder: folder)
+        cleared.replace(with: [], hasMore: false, span: ItemSpan(history: "hc2", from: nil, to: 0))
+        #expect(cleared.isRebuilding && !cleared.blocksWindow.anchored && feedWindow(for: cleared).holdUnanchored)
+        for _ in 0..<50 where cleared.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(cleared.blocksWindow.anchored && !cleared.blocksWindow.hasItems && cleared.blocks.isEmpty)
+        #expect(feedWindow(for: cleared) == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+        cleared.stopCaching()
+        await CacheWrites.drain()
+    }
 }

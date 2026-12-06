@@ -836,6 +836,191 @@ struct ChatLinesTests {
             == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
     }
 
+    @Test func feedWindowWithholdsUnanchoredInitialLoadAndSettlesOfflineOrFallback() {
+        let dayStart = Date(timeIntervalSince1970: 1_800_000_000)
+        let yesterday = dayStart.addingTimeInterval(-7200)
+        let morning = dayStart.addingTimeInterval(8 * 3600)
+        let yesterdayItems = [
+            sent(10, at: yesterday),
+            sent(11, at: yesterday.addingTimeInterval(60), role: "assistant"),
+        ]
+        let morningTailItems = [
+            sent(90, at: morning),
+            sent(91, at: morning.addingTimeInterval(60), role: "assistant"),
+        ]
+        let fullDayItems = [
+            sent(20, at: dayStart.addingTimeInterval(60)),
+            sent(21, at: dayStart.addingTimeInterval(120), role: "assistant"),
+        ]
+        let todayCard = FeedItem(id: "today-card", conversation: "main", at: dayStart, kind: .today, ref: "2027-01-15", body: nil)
+        let morningTask = FeedItem(id: "morning-task", conversation: "main", at: morning.addingTimeInterval(30), kind: .task, ref: "t1", body: nil)
+        let feed = [todayCard, morningTask]
+
+        // While the initial authoritative read is in flight, stale disk cache (both hasMore false/true) and
+        // unanchored incremental pushes withhold TodayCard so it cannot flash before the anchored tail commits.
+        for cachedHasMore in [false, true] {
+            let cachedWindow = ChatLines.feedWindow(
+                assistant: true,
+                viewingBranchHistory: false,
+                loadedOnce: false,
+                hasMore: cachedHasMore,
+                reloadingHistory: false,
+                items: yesterdayItems,
+                anchored: false,
+                settledUnanchored: false
+            )
+            #expect(cachedWindow == ChatLines.FeedWindow(holdUnanchored: true, earliest: nil))
+        }
+
+        let unanchoredPush = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: false,
+            hasMore: false,
+            reloadingHistory: false,
+            items: [sent(99, at: morning.addingTimeInterval(3600))],
+            anchored: false,
+            settledUnanchored: false
+        )
+        #expect(unanchoredPush == ChatLines.FeedWindow(holdUnanchored: true, earliest: nil))
+
+        // When offline or /items retries are exhausted, cached windows release feed cards clipped to the cached tail.
+        let offlineCachedPartial = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: false,
+            hasMore: true,
+            reloadingHistory: false,
+            earliestTimestamp: yesterday,
+            anchored: false,
+            settledUnanchored: true
+        )
+        #expect(offlineCachedPartial == ChatLines.FeedWindow(holdUnanchored: false, earliest: yesterday))
+
+        let offlineCachedFull = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: false,
+            hasMore: false,
+            reloadingHistory: false,
+            earliestTimestamp: yesterday,
+            anchored: false,
+            settledUnanchored: true
+        )
+        #expect(offlineCachedFull == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+
+        // Offline/failed without cache still releases available feed cards so the screen is not stuck on skeleton.
+        let offlineEmpty = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: false,
+            hasMore: false,
+            reloadingHistory: false,
+            earliestTimestamp: nil,
+            anchored: false,
+            settledUnanchored: true
+        )
+        #expect(offlineEmpty == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+        let offlineLines = ChatLines.mergeFeed([], feed, earliest: offlineEmpty.earliest)
+        #expect(offlineLines.map(\.id) == ["feed-today-card", "feed-morning-task"])
+        #expect(ChatLines.placeholder(lines: offlineLines, hasTranscript: false, hasPending: false, hasLiveText: false, loadedOnce: false) == .none)
+
+        // Settled degraded fallback with a morning tail clips TodayCard cleanly while showing current-window cards.
+        let settledFallback = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: false,
+            hasMore: true,
+            reloadingHistory: false,
+            earliestTimestamp: morning,
+            anchored: false,
+            settledUnanchored: true
+        )
+        #expect(settledFallback == ChatLines.FeedWindow(holdUnanchored: false, earliest: morning))
+        let tailLines = ChatLines(openWork: []).build(blocks(morningTailItems), live: nil)
+        let mergedFallback = ChatLines.mergeFeed(tailLines, feed, earliest: settledFallback.earliest)
+        #expect(!mergedFallback.contains { $0.id == "feed-today-card" })
+        #expect(mergedFallback.contains { $0.id == "feed-morning-task" })
+
+        // Settled empty or undated degraded/offline windows with hasMore == true still release available feed cards
+        // instead of permanently hiding all feed.
+        let settledEmptyFallback = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: false,
+            hasMore: true,
+            reloadingHistory: false,
+            earliestTimestamp: nil,
+            anchored: false,
+            settledUnanchored: true
+        )
+        #expect(settledEmptyFallback == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+
+        let undatedItems = [
+            Item(id: "50#0", seq: 50, ts: nil, role: "user", kind: .text, text: "Undated", toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil),
+        ]
+        let settledUndatedPartial = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: false,
+            hasMore: true,
+            reloadingHistory: false,
+            items: undatedItems,
+            anchored: false,
+            settledUnanchored: true
+        )
+        #expect(settledUndatedPartial == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+
+        // Anchored partial tail clips TodayCard cleanly; full anchored history and empty anchored chats show it.
+        let anchoredPartial = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: true,
+            hasMore: true,
+            reloadingHistory: false,
+            items: morningTailItems,
+            anchored: true
+        )
+        #expect(anchoredPartial == ChatLines.FeedWindow(holdUnanchored: false, earliest: morning))
+
+        let anchoredFull = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: true,
+            hasMore: false,
+            reloadingHistory: false,
+            items: fullDayItems,
+            anchored: true
+        )
+        #expect(anchoredFull == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+        let fullLines = ChatLines(openWork: []).build(blocks(fullDayItems), live: nil)
+        #expect(ChatLines.mergeFeed(fullLines, feed, earliest: anchoredFull.earliest).first?.id == "feed-today-card")
+
+        let anchoredEmpty = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: true,
+            hasMore: false,
+            reloadingHistory: false,
+            items: [],
+            anchored: true
+        )
+        #expect(anchoredEmpty == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+        #expect(ChatLines.mergeFeed([], feed, earliest: anchoredEmpty.earliest).first?.id == "feed-today-card")
+
+        // Non-destructive reload on an already-anchored chat preserves visible TodayCard without flicker.
+        let reloadingFull = ChatLines.feedWindow(
+            assistant: true,
+            viewingBranchHistory: false,
+            loadedOnce: true,
+            hasMore: false,
+            reloadingHistory: true,
+            items: fullDayItems,
+            anchored: true
+        )
+        #expect(reloadingFull == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
+    }
+
     @Test func stackRowsFlattensPendingUndeliveredAndLinesInNewestFirstOrder() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let lines = ChatLines(openWork: []).build(blocks([
