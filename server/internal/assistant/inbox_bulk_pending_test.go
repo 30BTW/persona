@@ -51,11 +51,11 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 					filingConversation(h, it, "filing-session")
 					it.Agent.Pending, it.Agent.told = nil, 0
 					if first.reopen {
-						h.inbox.file(it, time.Now().Add(-time.Minute), "user")
-						h.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
+						h.Service.inbox.file(it, time.Now().Add(-time.Minute), "user")
+						h.Service.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
 						it.Agent.Pending = nil
 					}
-					if failed := h.saveInbox(context.Background(), []*InboxItem{it}); len(failed) != 0 {
+					if failed := h.Service.saveInbox(context.Background(), []*InboxItem{it}); len(failed) != 0 {
 						t.Fatal("seeding the existing stored row failed")
 					}
 					before := stateOf(h, it)
@@ -82,7 +82,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 							competing = out
 						})
 					}}
-					h.setStore(func() Store { return probe })
+					h.Service.setStore(func() Store { return probe })
 					code, out := inboxCall(t, mux, "POST", first.path, first.body)
 					wantCode := 200
 					if fail && !first.bulk {
@@ -103,7 +103,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 							t.Fatal("the failed first request changed its existing row or nested state")
 						}
 					}
-					h.deliverNotes(context.Background(), it)
+					h.Service.deliverNotes(context.Background(), it)
 					wantNotes := 0
 					if !fail && !first.reopen {
 						wantNotes = 1
@@ -118,7 +118,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 					if fail && len(retry["changed"].([]any)) != 1 || !fail && !filter && !slices.Equal(jsonIDs(retry["unchanged"]), []string{it.ID}) {
 						t.Fatalf("retry did not distinguish committed from failed filing: %v", retry)
 					}
-					h.deliverNotes(context.Background(), it)
+					h.Service.deliverNotes(context.Background(), it)
 					wantNotes = 0
 					if !second.reopen {
 						wantNotes = 1
@@ -144,7 +144,7 @@ func TestInboxBulkPendingFilingDoesNotBlockOtherSuccesses(t *testing.T) {
 		t.Run(fmt.Sprint("firstFail=", fail), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
 			pending, other := filingItem(h, "item"), filingItem(h, "other")
-			if failed := h.saveInbox(context.Background(), []*InboxItem{pending, other}); len(failed) != 0 {
+			if failed := h.Service.saveInbox(context.Background(), []*InboxItem{pending, other}); len(failed) != 0 {
 				t.Fatal("seeding stored rows failed")
 			}
 			if fail {
@@ -165,7 +165,7 @@ func TestInboxBulkPendingFilingDoesNotBlockOtherSuccesses(t *testing.T) {
 					waitForItem(t, h, other.ID, func(it *InboxItem) bool { return it.DoneBy == "dismissed" })
 				})
 			}}
-			h.setStore(func() Store { return probe })
+			h.Service.setStore(func() Store { return probe })
 			inboxCall(t, mux, "POST", "/api/v1/inbox/item/done", `{"done":true}`)
 			select {
 			case out := <-second:
@@ -197,14 +197,14 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 				t.Run(fmt.Sprintf("bulk=%v/action=%s/firstFail=%v", bulk, action, fail), func(t *testing.T) {
 					h, st := newBulkFailHub(t)
 					it := filingItem(h, "item")
-					h.inbox.file(it, time.Now().Add(-time.Minute), "user")
-					h.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
+					h.Service.inbox.file(it, time.Now().Add(-time.Minute), "user")
+					h.Service.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
 					arrived, source, tier := filingItem(h, "arrived"), filingItem(h, "source"), filingItem(h, "tier")
 					for _, item := range []*InboxItem{it, arrived, source, tier} {
 						item.Tier, item.Last = TierFYI, "1"
 					}
 					source.Source, tier.Tier = "example-source", TierAction
-					if failed := h.saveInbox(context.Background(), []*InboxItem{it, arrived, source, tier}); len(failed) != 0 {
+					if failed := h.Service.saveInbox(context.Background(), []*InboxItem{it, arrived, source, tier}); len(failed) != 0 {
 						t.Fatal("seeding existing stored rows failed")
 					}
 					if fail {
@@ -236,11 +236,11 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 							if err != nil {
 								t.Fatal(err)
 							}
-							h.inbox.mu.Lock()
+							h.Service.inbox.mu.Lock()
 							arrived.Last = "2" // a listed row receives new content after that list
 							late = filingItem(h, "late")
 							late.Tier, late.Last, late.ArrivedOf, late.ArrivedAt = TierFYI, "1", "1", listedAt.Add(time.Second)
-							h.inbox.mu.Unlock()
+							h.Service.inbox.mu.Unlock()
 							body = fmt.Sprintf(`{"action":%q,"filter":{"source":"mail","tier":"fyi"},"as_of":%q}`, action, asOf)
 							code, competing = inboxCall(t, mux, "POST", "/api/v1/inbox/bulk", body)
 							if code != 200 {
@@ -248,7 +248,7 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 							}
 						})
 					}}
-					h.setStore(func() Store { return probe })
+					h.Service.setStore(func() Store { return probe })
 					path, firstBody := "/api/v1/inbox/item/done", `{"done":false}`
 					if bulk {
 						path, firstBody = "/api/v1/inbox/bulk", `{"action":"reopen","ids":["item"]}`

@@ -30,14 +30,14 @@ const (
 func newReplayMuteHandoffHub(t *testing.T, mutes ...InboxMute) *inboxHub {
 	t.Helper()
 	h := newInboxHub(t)
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	setSettings(t, h.Service, func(s *Settings) { s.Main = "m1" })
 	h.f.setSessions("server", proto.Session{SessionID: "m1", Assistant: true, Status: proto.StatusIdle})
-	h.inbox.mu.Lock()
-	h.inbox.mutes = append([]InboxMute(nil), mutes...)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.mutes = append([]InboxMute(nil), mutes...)
+	h.Service.inbox.mu.Unlock()
 	return h
 }
 
@@ -75,10 +75,10 @@ type replayMuteItemState struct {
 }
 
 func replayMuteItemsByThread(h *inboxHub) map[string]replayMuteItemState {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	out := map[string]replayMuteItemState{}
-	for _, it := range h.inbox.items {
+	for _, it := range h.Service.inbox.items {
 		if it.Source == replayMuteSource && it.Connector != nil {
 			out[it.Connector.Thread] = replayMuteItemState{
 				found: true, open: it.open(), done: it.DoneAt != nil, doneBy: it.DoneBy, tier: it.Tier,
@@ -122,9 +122,9 @@ func TestInboxReplayAlertMuteKeepsOwnerHandoffOpen(t *testing.T) {
 	if starts := h.f.started(); len(starts) != 0 {
 		t.Fatalf("processing agent started for replayed items: %+v", starts)
 	}
-	h.inbox.mu.Lock()
-	gotMutes := append([]InboxMute(nil), h.inbox.mutes...)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	gotMutes := append([]InboxMute(nil), h.Service.inbox.mutes...)
+	h.Service.inbox.mu.Unlock()
 	if len(gotMutes) != 1 || gotMutes[0] != mute {
 		t.Fatalf("replay changed the configured mute: %+v", gotMutes)
 	}

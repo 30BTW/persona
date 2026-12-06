@@ -157,7 +157,7 @@ func TestInboxJudgeRelinksAClosedTask(t *testing.T) {
 	in := newFakeInbox()
 	f.inbox, in.svc = in, s
 	h := &inboxHub{Service: s, f: f, in: in}
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	a := supervisedTodo(t, s, "核查会话关联")
@@ -168,10 +168,10 @@ func TestInboxJudgeRelinksAClosedTask(t *testing.T) {
 	in.setModel(model)
 	it := actionItem("lark:f1:12", time.Now())
 	it.Agent = &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "handling-1", Of: "11", TodoID: a.ID}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
-	h.handPass(ctx)
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
+	h.Service.handPass(ctx)
 	if len(calls()) != 1 || linkOf(s, it) != a.ID {
 		t.Fatalf("closed-task judge: calls=%d linked=%q, want 1 call and unchanged %q", len(calls()), linkOf(s, it), a.ID)
 	}

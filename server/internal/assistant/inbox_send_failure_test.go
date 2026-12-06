@@ -51,8 +51,8 @@ func sendFailureCall(t *testing.T, h *inboxHub, path, body string) (int, string,
 func keepLogs(h *inboxHub) func() string {
 	var mu sync.Mutex
 	var lines []string
-	prev := h.logf
-	h.logf = func(format string, args ...any) {
+	prev := h.Service.logf
+	h.Service.logf = func(format string, args ...any) {
 		mu.Lock()
 		lines = append(lines, fmt.Sprintf(format, args...))
 		mu.Unlock()
@@ -121,9 +121,9 @@ func TestInboxSuggestionSendFailureReasons(t *testing.T) {
 			}
 			noSendSecrets(t, "the log", l)
 			// The event keeps its failed send (Needs you), as before.
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
 			state := it.Handling.State
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			if state != HandlingFailed {
 				t.Fatalf("handling %q", state)
 			}
@@ -204,22 +204,22 @@ func TestInboxHandedSuggestionSendFailure(t *testing.T) {
 // The reply box's Send shares the reasons; an item with no way to answer it is inbox_cannot_reply (409) here.
 func TestInboxReplySendFailureReasons(t *testing.T) {
 	h := newInboxHub(t)
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
 	it := &InboxItem{ID: "lark:example:1", Source: "lark", Kind: "review_requested", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &InboxConnector{Thread: "example-org/example-repo#12", CanReply: false}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 	status, raw, _ := sendFailureCall(t, h, "/api/v1/inbox/"+it.ID+"/reply", `{"text":"好的"}`)
 	if status != http.StatusConflict || !strings.Contains(raw, `"code":"`+assistantwire.CodeInboxCannotReply+`"`) || !strings.Contains(raw, `"retryable":false`) {
 		t.Fatalf("an item that cannot be replied to: %d %s", status, raw)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Connector.CanReply = true
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	h.in.mu.Lock()
 	h.in.conns = []connector.Connector{&codedReplier{err: &rpc.Error{Code: assistantwire.CodeInboxSendDenied, Message: sendFailureLeak}}}
 	h.in.mu.Unlock()

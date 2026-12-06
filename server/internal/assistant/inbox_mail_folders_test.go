@@ -14,13 +14,13 @@ import (
 func TestInboxMailFolderUIDs(t *testing.T) {
 	h := newInboxHub(t)
 	ctx := t.Context()
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	h.in.mail = &fakeMail{bodies: map[uint32]assistantwire.InboxMailMessage{9000: {Text: "build result"}}}
-	h.inbox.mu.Lock()
-	h.inbox.mailBaselines = map[string]uint32{"a1": 9000}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.mailBaselines = map[string]uint32{"a1": 9000}
+	h.Service.inbox.mu.Unlock()
 	mailPage := func(box string, uid uint32, seen bool) assistantwire.InboxMailSummary {
 		m := seenMail(uid, "CI failed", seen, time.Minute, "me@example.test")
 		m.Mailbox = box
@@ -29,21 +29,21 @@ func TestInboxMailFolderUIDs(t *testing.T) {
 	round := func(inbox, folder []assistantwire.InboxMailSummary) {
 		a := assistantwire.InboxMailAccount{ID: "a1", Email: "me@example.test", Messages: inbox,
 			Folders: []assistantwire.InboxMailFolder{{Name: "GitHub", UIDValidity: 8, Messages: folder}}}
-		h.collectMail(ctx, &assistantwire.InboxMailRead{Accounts: []assistantwire.InboxMailAccount{a}})
+		h.Service.collectMail(ctx, &assistantwire.InboxMailRead{Accounts: []assistantwire.InboxMailAccount{a}})
 	}
 	inbox := []assistantwire.InboxMailSummary{mailPage("INBOX", 9000, false)}
 	round(inbox, nil)
 	legacyID := "mail:a1:" + mailThread("CI failed") + ":9000"
-	if h.inbox.items[legacyID] == nil {
+	if h.Service.inbox.items[legacyID] == nil {
 		t.Fatal("legacy INBOX item ID changed")
 	}
 	// A read-on-arrival UID lower than the other mailbox's baseline is still a new message.
 	github := []assistantwire.InboxMailSummary{mailPage("GitHub", 50, true)}
 	round(inbox, github)
-	if len(h.inbox.items) != 2 {
-		t.Fatalf("got %d items, want one per folder", len(h.inbox.items))
+	if len(h.Service.inbox.items) != 2 {
+		t.Fatalf("got %d items, want one per folder", len(h.Service.inbox.items))
 	}
-	for _, item := range h.inbox.items {
+	for _, item := range h.Service.inbox.items {
 		if item.ID != legacyID && (item.Mail.Mailbox != "GitHub" || item.open() || item.DoneBy != "read") {
 			t.Fatalf("rule-delivered seen mail: %+v", item)
 		}
@@ -52,10 +52,10 @@ func TestInboxMailFolderUIDs(t *testing.T) {
 	github = append(github, mailPage("GitHub", 9000, false))
 	round(inbox, github)
 	round(inbox, github)
-	if len(h.inbox.items) != 3 {
-		t.Fatalf("same UID twice or repeat poll: got %d items", len(h.inbox.items))
+	if len(h.Service.inbox.items) != 3 {
+		t.Fatalf("same UID twice or repeat poll: got %d items", len(h.Service.inbox.items))
 	}
-	for _, item := range h.inbox.items {
+	for _, item := range h.Service.inbox.items {
 		if item.Mail.UIDs[0] == 9000 && !item.open() {
 			t.Fatalf("filed the other folder's mail: %+v", item)
 		}
@@ -67,7 +67,7 @@ func TestInboxMailFolderUIDs(t *testing.T) {
 func TestInboxMailFoldersOffPageAndRenumber(t *testing.T) {
 	h := newInboxHub(t)
 	ctx := t.Context()
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	h.in.mail = &fakeMail{bodies: map[uint32]assistantwire.InboxMailMessage{7: {Text: "body"}}, box: map[uint32]bool{}}
@@ -76,14 +76,14 @@ func TestInboxMailFoldersOffPageAndRenumber(t *testing.T) {
 	f := assistantwire.InboxMailFolder{Name: "GitHub", UIDValidity: 8, Messages: []assistantwire.InboxMailSummary{msg}}
 	collect := func(folders ...assistantwire.InboxMailFolder) {
 		a.Folders = folders
-		h.collectMail(ctx, &assistantwire.InboxMailRead{Accounts: []assistantwire.InboxMailAccount{a}})
+		h.Service.collectMail(ctx, &assistantwire.InboxMailRead{Accounts: []assistantwire.InboxMailAccount{a}})
 	}
 	collect(f)
 	if len(h.in.mail.bodyAsks) != 2 || !slices.Contains(h.in.mail.bodyAsks, assistantwire.InboxMailRef{AccountID: a.ID, Mailbox: f.Name, UID: 7}) {
 		t.Fatalf("body targets = %+v", h.in.mail.bodyAsks)
 	}
 	var old, inbox *InboxItem
-	for _, it := range h.inbox.items {
+	for _, it := range h.Service.inbox.items {
 		if it.Mail.Mailbox == f.Name {
 			old = it
 		} else {
@@ -106,10 +106,10 @@ func TestInboxMailFoldersOffPageAndRenumber(t *testing.T) {
 	f.UIDValidity, f.Messages = 9, []assistantwire.InboxMailSummary{msg}
 	collect(f)
 	collect(f)
-	if len(h.inbox.items) != 3 || len(old.Mail.UIDs) != 0 || old.listed().Mail.UIDs == nil || mailTarget(*old) != nil || len(inbox.Mail.UIDs) != 1 || inbox.Read {
-		t.Fatalf("renumber disturbed history or another folder: old=%+v inbox=%+v total=%d", old.Mail, inbox.Mail, len(h.inbox.items))
+	if len(h.Service.inbox.items) != 3 || len(old.Mail.UIDs) != 0 || old.listed().Mail.UIDs == nil || mailTarget(*old) != nil || len(inbox.Mail.UIDs) != 1 || inbox.Read {
+		t.Fatalf("renumber disturbed history or another folder: old=%+v inbox=%+v total=%d", old.Mail, inbox.Mail, len(h.Service.inbox.items))
 	}
-	for _, it := range h.inbox.items {
+	for _, it := range h.Service.inbox.items {
 		if it != old && it != inbox && (!it.open() || it.Read || it.Mail.Mailbox != f.Name || !slices.Equal(it.Mail.UIDs, []uint32{7})) {
 			t.Fatalf("bad new generation: %+v", it)
 		}
@@ -120,22 +120,22 @@ func TestInboxMailFoldersOffPageAndRenumber(t *testing.T) {
 func TestInboxMailFolderTranslation(t *testing.T) {
 	h := newInboxHub(t)
 	ctx := t.Context()
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	msg := seenMail(1, "Receipt", false, time.Minute, "me@example.test")
 	a := assistantwire.InboxMailAccount{ID: "acc", Folders: []assistantwire.InboxMailFolder{{Name: "Receipts", Messages: []assistantwire.InboxMailSummary{msg}}}}
-	items := h.inbox.applyMail(a, nil, time.Now())
+	items := h.Service.inbox.applyMail(a, nil, time.Now())
 	if len(items) != 1 {
 		t.Fatal(items)
 	}
 	items[0].Translations = map[string]*InboxTranslation{"zh-Hans": {Of: items[0].Last, Text: "收据", ModelFingerprint: "model"}}
 	ref := assistantwire.InboxMailRef{AccountID: "acc", UID: 1}
-	if _, ok := h.storedMailTranslation(ctx, ref, "zh-Hans", "model"); ok {
+	if _, ok := h.Service.storedMailTranslation(ctx, ref, "zh-Hans", "model"); ok {
 		t.Fatal("INBOX returned another folder's translation")
 	}
 	ref.Mailbox = "Receipts"
-	if got, ok := h.storedMailTranslation(ctx, ref, "zh-Hans", "model"); !ok || got.Text != "收据" {
+	if got, ok := h.Service.storedMailTranslation(ctx, ref, "zh-Hans", "model"); !ok || got.Text != "收据" {
 		t.Fatalf("folder translation = %+v, %v", got, ok)
 	}
 }
@@ -144,11 +144,11 @@ func TestInboxMailFolderTranslation(t *testing.T) {
 func TestInboxMailFolderBelowCompletedThread(t *testing.T) {
 	h := newInboxHub(t)
 	now := time.Now()
-	if err := h.inboxReady(t.Context()); err != nil {
+	if err := h.Service.inboxReady(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	a := assistantwire.InboxMailAccount{ID: "acc", Messages: []assistantwire.InboxMailSummary{seenMail(9000, "CI failed", false, time.Minute, "me@example.test")}}
-	items := h.inbox.applyMail(a, a.Messages, now)
+	items := h.Service.inbox.applyMail(a, a.Messages, now)
 	if len(items) != 1 {
 		t.Fatalf("got %d INBOX items", len(items))
 	}
@@ -157,12 +157,12 @@ func TestInboxMailFolderBelowCompletedThread(t *testing.T) {
 	for _, name := range []string{"Rules/GitHub", "Rules/github"} {
 		a.Folders = append(a.Folders, assistantwire.InboxMailFolder{Name: name, Messages: []assistantwire.InboxMailSummary{msg}})
 	}
-	items = h.inbox.applyMail(a, a.Messages, now)
+	items = h.Service.inbox.applyMail(a, a.Messages, now)
 	if len(items) != 2 || items[0].ID == items[1].ID || atomOf(items[0]) == atomOf(items[1]) || !items[0].open() || !items[1].open() {
 		t.Fatalf("expected independent items in case-sensitive folders, got %+v", items)
 	}
 	a.ID, a.Messages = "other", nil
-	if other := h.inbox.applyMail(a, nil, now); len(other) != 2 || other[0].ID == items[0].ID {
+	if other := h.Service.inbox.applyMail(a, nil, now); len(other) != 2 || other[0].ID == items[0].ID {
 		t.Fatalf("other account = %+v", other)
 	}
 }

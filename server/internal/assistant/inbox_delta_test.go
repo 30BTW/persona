@@ -58,11 +58,11 @@ func byID(t *testing.T, items []json.RawMessage) map[string]string {
 
 // change changes the item as the inbox does: the item, then its kept bytes forgotten.
 func change(h *inboxHub, id string, f func(*InboxItem)) {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
-	if it := h.inbox.items[id]; it != nil {
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
+	if it := h.Service.inbox.items[id]; it != nil {
 		f(it)
-		h.inbox.forgetListed([]*InboxItem{it})
+		h.Service.inbox.forgetListed([]*InboxItem{it})
 	}
 }
 
@@ -80,10 +80,10 @@ func TestInboxSinceIsTheDifference(t *testing.T) {
 	change(h, "mail-1", func(it *InboxItem) { it.Title = "changed"; it.UpdatedAt = now.Add(time.Second) })
 	aged := now.Add(-inboxKeepDone - time.Minute)
 	change(h, "done-1", func(it *InboxItem) { it.DoneAt = &aged })
-	h.inbox.mu.Lock()
-	h.inbox.items["new-1"] = &InboxItem{ID: "new-1", Source: "mail", Kind: KindMail, Title: "new", Last: "u", UpdatedAt: now}
-	h.inbox.drop("lark-1")
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items["new-1"] = &InboxItem{ID: "new-1", Source: "mail", Kind: KindMail, Title: "new", Last: "u", UpdatedAt: now}
+	h.Service.inbox.drop("lark-1")
+	h.Service.inbox.mu.Unlock()
 
 	d := getSince(t, h, first.Cursor, true)
 	if !d.Delta || d.Cursor == "" || d.Cursor == first.Cursor {

@@ -18,7 +18,7 @@ func TestGoldenSharedKBAtInboxStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, e := newInboxHubKB(t)
 			h.enableTwin()
-			if err := h.inboxReady(t.Context()); err != nil {
+			if err := h.Service.inboxReady(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			waitNeedsYouIdle(t, h.Service)
@@ -38,8 +38,8 @@ func TestGoldenSharedKBAtInboxStart(t *testing.T) {
 			}
 			it := actionItem("lark:f1:42", time.Now())
 			it.Agent = &InboxAgent{State: AgentQueued, Task: "Original task #42"}
-			h.inbox.items[it.ID] = it
-			h.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
+			h.Service.inbox.items[it.ID] = it
+			h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			p := h.f.lastSend(t)
 			text, _ := p["text"].(string)
 			if it.Agent.SessionID == "" || p["origin"] != OriginInbox || !strings.Contains(text, chatID) {

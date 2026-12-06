@@ -70,7 +70,7 @@ func TestInboxReplyPolicyConcurrentClassificationCannotOverwriteDenialLegacySche
 	it := actionItem("lark:review9-concurrent-classification", time.Now())
 	it.Source = "lark"
 	it.Agent = &InboxAgent{State: AgentQueued}
-	h.inbox.items[it.ID] = it
+	h.Service.inbox.items[it.ID] = it
 
 	firstStarted := make(chan struct{})
 	releaseFirst := make(chan struct{})
@@ -91,14 +91,14 @@ func TestInboxReplyPolicyConcurrentClassificationCannotOverwriteDenialLegacySche
 	h.in.model = modelAt(t, srv.URL)
 
 	firstDone := make(chan error, 1)
-	go func() { firstDone <- h.classifyInboxReplyPolicyItem(t.Context(), cfg, it) }()
+	go func() { firstDone <- h.Service.classifyInboxReplyPolicyItem(t.Context(), cfg, it) }()
 	select {
 	case <-firstStarted:
 	case <-time.After(5 * time.Second):
 		t.Fatal("first classification did not reach its model call")
 	}
 	secondDone := make(chan error, 1)
-	go func() { secondDone <- h.classifyInboxReplyPolicyItem(t.Context(), cfg, it) }()
+	go func() { secondDone <- h.Service.classifyInboxReplyPolicyItem(t.Context(), cfg, it) }()
 	secondEarly := false
 	select {
 	case err := <-secondDone:
@@ -167,15 +167,15 @@ func TestInboxReplyPolicyFollowMergedIncludesMemberWhenSurvivorAlsoAdvancesLegac
 		Last: "member-0", Context: "Original member context", Count: 1, UpdatedAt: base, StartedAt: base,
 		MergedInto: survivor.ID, Connector: &InboxConnector{Thread: "member-round"}}
 
-	h.inbox.mu.Lock()
-	h.inbox.items[survivor.ID], h.inbox.items[member.ID] = survivor, member
-	changed := h.inbox.applyConnector("synthetic", "Synthetic", []connector.InboxThing{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[survivor.ID], h.Service.inbox.items[member.ID] = survivor, member
+	changed := h.Service.inbox.applyConnector("synthetic", "Synthetic", []connector.InboxThing{
 		{Thread: "survivor-round", Kind: KindDM, Last: "survivor-1", At: base.Add(2 * time.Minute), Context: "Ordinary survivor update at the later timestamp"},
 		{Thread: "member-round", Kind: KindDM, Last: "member-1", At: base.Add(time.Minute), Context: memberMarker},
 	}, time.Now())
-	h.inbox.followMerged(changed, time.Now())
-	h.inbox.mu.Unlock()
-	h.classifyInboxReplyPolicies(t.Context(), cfg)
+	h.Service.inbox.followMerged(changed, time.Now())
+	h.Service.inbox.mu.Unlock()
+	h.Service.classifyInboxReplyPolicies(t.Context(), cfg)
 
 	if !strings.Contains(survivor.Context, memberMarker) || survivor.ReplyCategory != "approval_permission" || survivor.ReplyMode != ReplyRouteOwnerOnly {
 		t.Fatalf("same-round survivor advancement dropped member authorization evidence: context=%q category=%q mode=%q", survivor.Context, survivor.ReplyCategory, survivor.ReplyMode)
@@ -198,14 +198,14 @@ func TestInboxReplyPolicyConnectorRefreshRetainsMergedMemberEvidenceLegacySchema
 		Last: "member-0", Context: memberMarker, Count: 1, UpdatedAt: base, StartedAt: base,
 		MergedInto: survivor.ID, Connector: &InboxConnector{Thread: "member-refresh"}}
 
-	h.inbox.mu.Lock()
-	h.inbox.items[survivor.ID], h.inbox.items[member.ID] = survivor, member
-	changed := h.inbox.applyConnector("synthetic", "Synthetic", []connector.InboxThing{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[survivor.ID], h.Service.inbox.items[member.ID] = survivor, member
+	changed := h.Service.inbox.applyConnector("synthetic", "Synthetic", []connector.InboxThing{
 		{Thread: "survivor-refresh", Kind: KindDM, Last: "survivor-1", At: base.Add(time.Minute), Context: "New ordinary survivor-only connector context"},
 	}, time.Now())
-	h.inbox.followMerged(changed, time.Now())
-	h.inbox.mu.Unlock()
-	h.classifyInboxReplyPolicies(t.Context(), cfg)
+	h.Service.inbox.followMerged(changed, time.Now())
+	h.Service.inbox.mu.Unlock()
+	h.Service.classifyInboxReplyPolicies(t.Context(), cfg)
 
 	if !strings.Contains(survivor.Context, memberMarker) || survivor.ReplyCategory != "approval_permission" || survivor.ReplyMode != ReplyRouteOwnerOnly {
 		t.Fatalf("survivor refresh erased retained member authorization evidence: context=%q category=%q mode=%q", survivor.Context, survivor.ReplyCategory, survivor.ReplyMode)
@@ -222,13 +222,13 @@ func replyPolicyReview9PolicyMergedInstructionLegacy(t *testing.T, memberChain f
 		t.Fatal(err)
 	}
 	instruction := "Synthetic owner rewrite instruction that must survive merge provenance"
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
 		t.Fatal(err)
 	}
 	toldConv(t, h, instruction)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	instructionAt := it.Chain[len(it.Chain)-1].At
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	member := actionItem("lark:review9-merge-member", it.UpdatedAt.Add(-time.Second))
 	member.Source = "lark"
@@ -237,10 +237,10 @@ func replyPolicyReview9PolicyMergedInstructionLegacy(t *testing.T, memberChain f
 	member.Context = "Synthetic merged member conversation"
 	member.Chain = memberChain(instructionAt.Add(time.Second))
 	member.ChainSeq = len(member.Chain)
-	h.inbox.mu.Lock()
-	h.inbox.items[member.ID] = member
-	survivor, _ := h.inbox.merge([]*InboxItem{it, member}, time.Now())
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[member.ID] = member
+	survivor, _ := h.Service.inbox.merge([]*InboxItem{it, member}, time.Now())
+	h.Service.inbox.mu.Unlock()
 	if survivor != it {
 		t.Fatalf("merge survivor = %p, want handled row %p", survivor, it)
 	}
@@ -251,7 +251,7 @@ func replyPolicyReview9PolicyCheckMergedReplacementLegacy(t *testing.T, h *inbox
 	t.Helper()
 	calls := replyPolicyDraftSequenceModel(t, h, nil, `{"category":"ordinary_coordination"}`, `{"category":"approval_permission"}`)
 	cfg := legacyReplyPolicyTestConfig()
-	h.classifyInboxReplyPolicies(t.Context(), cfg)
+	h.Service.classifyInboxReplyPolicies(t.Context(), cfg)
 	if it.ReplyCategory != "ordinary_coordination" || it.ReplyMode != ReplyRouteOwnerDraft {
 		t.Fatalf("test did not classify the merged item as an ordinary owner draft: %+v", it)
 	}
@@ -322,16 +322,16 @@ func TestInboxReplyPolicyIncompleteMailFailsClosedLegacySchema(t *testing.T) {
 				h.in.mail.bodies[9] = assistantwire.InboxMailMessage{From: summary.From, To: summary.To, Subject: summary.Subject,
 					Text: strings.Repeat("ordinary coordination\n", 200) + restrictedSuffix}
 			}
-			items := h.inbox.applyMail(account, []assistantwire.InboxMailSummary{summary}, now)
+			items := h.Service.inbox.applyMail(account, []assistantwire.InboxMailSummary{summary}, now)
 			if len(items) != 1 {
 				t.Fatalf("mail fixture produced %d items, want one", len(items))
 			}
 			it := items[0]
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
 			it.Tier, it.TriagedAt = TierAction, it.Last
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			if tc.clippedBody {
-				if !h.readMailBody(t.Context(), account, it) {
+				if !h.Service.readMailBody(t.Context(), account, it) {
 					t.Fatal("clipped-body fixture could not read its mail body")
 				}
 				if it.BodyOf != it.Last || strings.Contains(it.Context, restrictedSuffix) {
@@ -341,7 +341,7 @@ func TestInboxReplyPolicyIncompleteMailFailsClosedLegacySchema(t *testing.T) {
 				t.Fatalf("snippet fixture unexpectedly has a current full body: body_of=%q last=%q", it.BodyOf, it.Last)
 			}
 
-			h.classifyInboxReplyPolicies(t.Context(), cfg)
+			h.Service.classifyInboxReplyPolicies(t.Context(), cfg)
 			if it.ReplyCategory != "unknown" || it.ReplyMode != ReplyRouteOwnerOnly || !replyPolicyClassificationCurrent(it, cfg) || len(calls()) != 0 {
 				t.Fatalf("incomplete mail authorized classification from a partial input: body_of=%q last=%q category=%q mode=%q truncated=%v model_calls=%d",
 					it.BodyOf, it.Last, it.ReplyCategory, it.ReplyMode, it.ReplyContextTruncated, len(calls()))
@@ -355,7 +355,7 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNoticeLegacySchema(
 		h, _, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
 		const restrictedWork = "Synthetic owner-only approval work delivered to an existing session"
-		h.inbox.mu.Lock()
+		h.Service.inbox.mu.Lock()
 		it.Context = restrictedWork
 		it.ReplyCategory, it.ReplyMode = "approval_permission", ReplyRouteOwnerOnly
 		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
@@ -363,9 +363,9 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNoticeLegacySchema(
 		it.Agent.queueNote(inboxNote{Name: prompts.NoteNewMessages, Context: restrictedWork})
 		it.Agent.Wake = true
 		oldTurn := it.Agent.ProcessingTurn
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Unlock()
 		before := len(h.f.sentToAgents())
-		h.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), it)
 		after := h.f.sentToAgents()
 		if len(after) != before || strings.Contains(strings.Join(after[before:], "\n"), restrictedWork) || it.Agent.ProcessingTurn != oldTurn {
 			t.Fatalf("owner-only work reached the existing processing session: new_messages=%q processing_turn %q -> %q", strings.Join(after[before:], "\n"), oldTurn, it.Agent.ProcessingTurn)
@@ -377,17 +377,17 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNoticeLegacySchema(
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
 		it.ReplyCategory, it.ReplyMode = "approval_permission", ReplyRouteOwnerOnly
 		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-		h.inbox.mu.Lock()
-		queued := h.inbox.closeHandling(it, "user", time.Now())
-		h.inbox.file(it, time.Now(), "user")
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		queued := h.Service.inbox.closeHandling(it, "user", time.Now())
+		h.Service.inbox.file(it, time.Now(), "user")
+		h.Service.inbox.mu.Unlock()
 		if !queued || it.open() {
 			t.Fatalf("terminal-notice fixture did not close an active handling session: queued=%v open=%v", queued, it.open())
 		}
-		hello := h.hello(t.Context())
+		hello := h.Service.hello(t.Context())
 		want := renderNoteIn(inboxNote{Name: prompts.NoteClosed, Text: "user"}, inboxPromptOwner(hello), answerLanguage(hello.Locale))
 		before := len(h.f.sentToAgents())
-		h.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), it)
 		after := h.f.sentToAgents()
 		if len(after) != before+1 || !strings.Contains(after[len(after)-1], want) {
 			t.Fatalf("owner-only policy blocked the terminal closed notice: new_messages=%q want=%q", strings.Join(after[before:], "\n"), want)
@@ -401,8 +401,8 @@ func TestInboxReplyPolicyQueueRechecksAfterBlockingStartPreparationLegacySchema(
 		mutate func(*inboxHub, *InboxItem)
 	}{
 		{name: "content", mutate: func(h *inboxHub, it *InboxItem) {
-			h.inbox.mu.Lock()
-			defer h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Lock()
+			defer h.Service.inbox.mu.Unlock()
 			it.Last = "restricted-content-after-preparation"
 			it.Context = "Synthetic approval request arriving during device preparation"
 			it.ReplyCategory, it.ReplyMode = "approval_permission", ReplyRouteOwnerOnly
@@ -425,7 +425,7 @@ func TestInboxReplyPolicyQueueRechecksAfterBlockingStartPreparationLegacySchema(
 			it.Agent = &InboxAgent{State: AgentQueued}
 			it.ReplyCategory, it.ReplyMode = "ordinary_coordination", ReplyRouteOwnerDraft
 			it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-			h.inbox.items[it.ID] = it
+			h.Service.inbox.items[it.ID] = it
 			var prepared atomic.Bool
 			var configReads atomic.Int32
 			h.in.configHook = func() {
@@ -441,7 +441,7 @@ func TestInboxReplyPolicyQueueRechecksAfterBlockingStartPreparationLegacySchema(
 				h.f.mu.Unlock()
 			}
 			before := len(conversationStarts(h.f))
-			h.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
+			h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			if !prepared.Load() {
 				t.Fatal("queue start did not reach the device-preparation hook")
 			}
@@ -466,11 +466,11 @@ func TestInboxReplyPolicyEditedAgentInstructionRequiresTextReviewLegacySchema(t 
 	g := &InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the original request", At: time.Now(), MachineID: "server", Cwd: "/work"}
 	snapshotReplyPolicy(g, it, legacyReplyPolicyTestConfig())
 	it.Suggestion = g
-	h.originSet(t.Context(), "server", "parent-session", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "parent-session", OriginInbox, it.ID, "")
 	model, calls := captureModel(t, `{"category":"approval_permission"}`)
 	h.in.model = model
 	edited := "I approve the synthetic restricted Agent instruction"
-	_, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm, Text: &edited}, true)
+	_, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm, Text: &edited}, true)
 	h.f.mu.Lock()
 	starts := append([]map[string]any(nil), h.f.starts...)
 	h.f.mu.Unlock()
@@ -494,7 +494,7 @@ func TestInboxReplyPolicyInstructedHandbackRequiresTextReviewLegacySchema(t *tes
 		t.Fatal(err)
 	}
 	instruction := "Synthetic owner rewrite instruction preceding a handback"
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
 		t.Fatal(err)
 	}
 	toldConv(t, h, instruction)
@@ -530,7 +530,7 @@ func TestInboxReplyPolicyDraftPolicyExitWithoutItemChangeIsDeniedLegacySchema(t 
 					h.setConfig(func(c *assistantwire.InboxConfig) { tc.change(c.ReplyPolicy) })
 				}
 			}, generated)
-			text, err := h.draftReply(t.Context(), it.ID, "")
+			text, err := h.Service.draftReply(t.Context(), it.ID, "")
 			if !errors.Is(err, errReplyPolicyDenied) || text != "" {
 				t.Fatalf("policy exit without an item change returned a transient draft: text=%q err=%v", text, err)
 			}
@@ -560,11 +560,11 @@ func TestInboxReplyPolicyAmbiguousClassifierJSONFailsClosedLegacySchema(t *testi
 			it := actionItem("lark:review9-ambiguous-json", time.Now())
 			it.Source = "lark"
 			it.Agent = &InboxAgent{State: AgentQueued}
-			h.inbox.items[it.ID] = it
+			h.Service.inbox.items[it.ID] = it
 			h.in.model = fakeModel(t, tc.payload)
-			h.classifyInboxReplyPolicies(t.Context(), cfg)
+			h.Service.classifyInboxReplyPolicies(t.Context(), cfg)
 			before := len(conversationStarts(h.f))
-			h.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
+			h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			starts := len(conversationStarts(h.f)) - before
 			if it.ReplyCategory != "unknown" || it.ReplyMode != ReplyRouteOwnerOnly || !replyPolicyClassificationCurrent(it, cfg) || starts != 0 {
 				t.Fatalf("ambiguous classifier JSON authorized handling: category=%q mode=%q classified_of=%q revision=%q starts=%d",
@@ -589,14 +589,14 @@ func TestInboxReplyPolicyFollowMergedIncludesMemberWhenSurvivorAlsoAdvances(t *t
 		Last: "member-0", Context: "Original member context", Count: 1, UpdatedAt: base, StartedAt: base,
 		MergedInto: survivor.ID, Connector: &InboxConnector{Thread: "member-round"}}
 
-	h.inbox.mu.Lock()
-	h.inbox.items[survivor.ID], h.inbox.items[member.ID] = survivor, member
-	changed := h.inbox.applyConnector("synthetic", "Synthetic", []connector.InboxThing{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[survivor.ID], h.Service.inbox.items[member.ID] = survivor, member
+	changed := h.Service.inbox.applyConnector("synthetic", "Synthetic", []connector.InboxThing{
 		{Thread: "survivor-round", Kind: KindDM, Last: "survivor-1", At: base.Add(2 * time.Minute), Context: "Ordinary survivor update at the later timestamp"},
 		{Thread: "member-round", Kind: KindDM, Last: "member-1", At: base.Add(time.Minute), Context: memberMarker},
 	}, time.Now())
-	h.inbox.followMerged(changed, time.Now())
-	h.inbox.mu.Unlock()
+	h.Service.inbox.followMerged(changed, time.Now())
+	h.Service.inbox.mu.Unlock()
 	if !strings.Contains(survivor.Context, memberMarker) {
 		t.Fatalf("same-round survivor advancement dropped member authorization evidence: context=%q", survivor.Context)
 	}
@@ -617,13 +617,13 @@ func TestInboxReplyPolicyConnectorRefreshRetainsMergedMemberEvidence(t *testing.
 		Last: "member-0", Context: memberMarker, Count: 1, UpdatedAt: base, StartedAt: base,
 		MergedInto: survivor.ID, Connector: &InboxConnector{Thread: "member-refresh"}}
 
-	h.inbox.mu.Lock()
-	h.inbox.items[survivor.ID], h.inbox.items[member.ID] = survivor, member
-	changed := h.inbox.applyConnector("synthetic", "Synthetic", []connector.InboxThing{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[survivor.ID], h.Service.inbox.items[member.ID] = survivor, member
+	changed := h.Service.inbox.applyConnector("synthetic", "Synthetic", []connector.InboxThing{
 		{Thread: "survivor-refresh", Kind: KindDM, Last: "survivor-1", At: base.Add(time.Minute), Context: "New ordinary survivor-only connector context"},
 	}, time.Now())
-	h.inbox.followMerged(changed, time.Now())
-	h.inbox.mu.Unlock()
+	h.Service.inbox.followMerged(changed, time.Now())
+	h.Service.inbox.mu.Unlock()
 	if !strings.Contains(survivor.Context, memberMarker) {
 		t.Fatalf("survivor refresh erased retained member authorization evidence: context=%q", survivor.Context)
 	}
@@ -655,16 +655,16 @@ func TestInboxReplyPolicyIncompleteMailFailsClosed(t *testing.T) {
 				h.in.mail.bodies[9] = assistantwire.InboxMailMessage{From: summary.From, To: summary.To, Subject: summary.Subject,
 					Text: strings.Repeat("ordinary coordination\n", 200) + restrictedSuffix}
 			}
-			items := h.inbox.applyMail(account, []assistantwire.InboxMailSummary{summary}, now)
+			items := h.Service.inbox.applyMail(account, []assistantwire.InboxMailSummary{summary}, now)
 			if len(items) != 1 {
 				t.Fatalf("mail fixture produced %d items, want one", len(items))
 			}
 			it := items[0]
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
 			it.Tier, it.TriagedAt = TierAction, it.Last
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			if tc.clippedBody {
-				if !h.readMailBody(t.Context(), account, it) {
+				if !h.Service.readMailBody(t.Context(), account, it) {
 					t.Fatal("clipped-body fixture could not read its mail body")
 				}
 				if it.BodyOf != it.Last || strings.Contains(it.Context, restrictedSuffix) {
@@ -674,7 +674,7 @@ func TestInboxReplyPolicyIncompleteMailFailsClosed(t *testing.T) {
 				t.Fatalf("snippet fixture unexpectedly has a current full body: body_of=%q last=%q", it.BodyOf, it.Last)
 			}
 
-			h.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(cfg), time.Time{})
+			h.Service.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(cfg), time.Time{})
 			if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != ReplyRouteOwnerOnly || replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) || len(calls()) != 0 {
 				t.Fatalf("incomplete mail authorized classification from a partial input: body_of=%q last=%q category=%q mode=%q truncated=%v model_calls=%d",
 					it.BodyOf, it.Last, replyPolicyTestCategory(it), replyPolicyTestRoute(it), it.ReplyContextTruncated, len(calls()))
@@ -688,7 +688,7 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNotice(t *testing.T
 		h, _, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 		const restrictedWork = "Synthetic owner-only approval work delivered to an existing session"
-		h.inbox.mu.Lock()
+		h.Service.inbox.mu.Lock()
 		it.Context = restrictedWork
 		{
 			replyPolicyTestSetCategory(it, "approval_permission")
@@ -702,9 +702,9 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNotice(t *testing.T
 		it.Agent.queueNote(inboxNote{Name: prompts.NoteNewMessages, Context: restrictedWork})
 		it.Agent.Wake = true
 		oldTurn := it.Agent.ProcessingTurn
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Unlock()
 		before := len(h.f.sentToAgents())
-		h.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), it)
 		after := h.f.sentToAgents()
 		if len(after) != before || strings.Contains(strings.Join(after[before:], "\n"), restrictedWork) || it.Agent.ProcessingTurn != oldTurn {
 			t.Fatalf("owner-only work reached the existing processing session: new_messages=%q processing_turn %q -> %q", strings.Join(after[before:], "\n"), oldTurn, it.Agent.ProcessingTurn)
@@ -722,17 +722,17 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNotice(t *testing.T
 			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
 			replyPolicyTestSetPolicyRevision(it, "test-v1")
 		}
-		h.inbox.mu.Lock()
-		queued := h.inbox.closeHandling(it, "user", time.Now())
-		h.inbox.file(it, time.Now(), "user")
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		queued := h.Service.inbox.closeHandling(it, "user", time.Now())
+		h.Service.inbox.file(it, time.Now(), "user")
+		h.Service.inbox.mu.Unlock()
 		if !queued || it.open() {
 			t.Fatalf("terminal-notice fixture did not close an active handling session: queued=%v open=%v", queued, it.open())
 		}
-		hello := h.hello(t.Context())
+		hello := h.Service.hello(t.Context())
 		want := renderNoteIn(inboxNote{Name: prompts.NoteClosed, Text: "user"}, inboxPromptOwner(hello), answerLanguage(hello.Locale))
 		before := len(h.f.sentToAgents())
-		h.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), it)
 		after := h.f.sentToAgents()
 		if len(after) != before+1 || !strings.Contains(after[len(after)-1], want) {
 			t.Fatalf("owner-only policy blocked the terminal closed notice: new_messages=%q want=%q", strings.Join(after[before:], "\n"), want)
@@ -746,8 +746,8 @@ func TestInboxReplyPolicyQueueRechecksAfterBlockingStartPreparation(t *testing.T
 		mutate func(*inboxHub, *InboxItem)
 	}{
 		{name: "content", mutate: func(h *inboxHub, it *InboxItem) {
-			h.inbox.mu.Lock()
-			defer h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Lock()
+			defer h.Service.inbox.mu.Unlock()
 			it.Last = "restricted-content-after-preparation"
 			it.Context = "Synthetic approval request arriving during device preparation"
 			{
@@ -781,7 +781,7 @@ func TestInboxReplyPolicyQueueRechecksAfterBlockingStartPreparation(t *testing.T
 				replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
 				replyPolicyTestSetPolicyRevision(it, "test-v1")
 			}
-			h.inbox.items[it.ID] = it
+			h.Service.inbox.items[it.ID] = it
 			var prepared atomic.Bool
 			var configReads atomic.Int32
 			h.in.configHook = func() {
@@ -797,7 +797,7 @@ func TestInboxReplyPolicyQueueRechecksAfterBlockingStartPreparation(t *testing.T
 				h.f.mu.Unlock()
 			}
 			before := len(conversationStarts(h.f))
-			h.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
+			h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			if !prepared.Load() {
 				t.Fatal("queue start did not reach the device-preparation hook")
 			}
@@ -828,11 +828,11 @@ func TestInboxReplyPolicyEditedAgentInstructionRequiresTextReview(t *testing.T) 
 	g := &InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the original request", At: time.Now(), MachineID: "server", Cwd: "/work"}
 	snapshotReplyPolicy(g, it, replyPolicyTestConfig())
 	it.Suggestion = g
-	h.originSet(t.Context(), "server", "parent-session", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "parent-session", OriginInbox, it.ID, "")
 	model, calls := captureModel(t, `{"category":"approval_permission"}`)
 	h.in.model = model
 	edited := "I approve the synthetic restricted Agent instruction"
-	_, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm, Text: &edited}, true)
+	_, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm, Text: &edited}, true)
 	h.f.mu.Lock()
 	starts := append([]map[string]any(nil), h.f.starts...)
 	h.f.mu.Unlock()
@@ -856,7 +856,7 @@ func TestInboxReplyPolicyInstructedHandbackRequiresTextReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	instruction := "Synthetic owner rewrite instruction preceding a handback"
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
 		t.Fatal(err)
 	}
 	toldConv(t, h, instruction)
@@ -892,7 +892,7 @@ func TestInboxReplyPolicyDraftPolicyExitWithoutItemChangeIsDenied(t *testing.T) 
 					h.setConfig(func(c *assistantwire.InboxConfig) { tc.change(c.ReplyPolicy) })
 				}
 			}, `{"category":"ordinary_coordination"}`, generated, `{"category":"ordinary_coordination"}`)
-			text, err := h.draftReply(t.Context(), it.ID, "")
+			text, err := h.Service.draftReply(t.Context(), it.ID, "")
 			if !replyPolicyDenied(err) || text != "" {
 				t.Fatalf("policy exit without an item change returned a transient draft: text=%q err=%v", text, err)
 			}
@@ -925,11 +925,11 @@ func TestInboxReplyPolicyAmbiguousClassifierJSONFailsClosed(t *testing.T) {
 			it := actionItem("lark:review9-ambiguous-json", time.Now())
 			it.Source = "lark"
 			it.Agent = &InboxAgent{State: AgentQueued}
-			h.inbox.items[it.ID] = it
+			h.Service.inbox.items[it.ID] = it
 			h.in.model = fakeModel(t, tc.payload)
-			h.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(cfg), time.Time{})
+			h.Service.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(cfg), time.Time{})
 			before := len(conversationStarts(h.f))
-			h.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
+			h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			starts := len(conversationStarts(h.f)) - before
 			if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != ReplyRouteOwnerOnly || replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) || starts != 0 {
 				t.Fatalf("%s: classifier JSON authorized handling: category=%q mode=%q classified_of=%q revision=%q starts=%d", tc.name, replyPolicyTestCategory(it), replyPolicyTestRoute(it), replyPolicyTestContentVersion(it), replyPolicyTestPolicyRevision(it), starts)

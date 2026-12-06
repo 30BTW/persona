@@ -52,12 +52,12 @@ func TestInboxVisibilityBlocksCompiledReplyPolicyClassification(t *testing.T) {
 		group.Title = "ORDINARY-GROUP-TITLE"
 		group.Context = "ORDINARY-GROUP-QUEUE-BODY"
 
-		h.inbox.mu.Lock()
-		h.inbox.items[dm.ID] = dm
-		h.inbox.items[group.ID] = group
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.items[dm.ID] = dm
+		h.Service.inbox.items[group.ID] = group
+		h.Service.inbox.mu.Unlock()
 
-		h.handPass(t.Context())
+		h.Service.handPass(t.Context())
 
 		for _, call := range calls() {
 			if strings.Contains(call.System+"\n"+call.User, "SECRET-PRIVATE-DM-QUEUE-BODY") ||
@@ -65,10 +65,10 @@ func TestInboxVisibilityBlocksCompiledReplyPolicyClassification(t *testing.T) {
 				t.Fatalf("excluded private DM body leaked to compiled reply_policy classifier: %+v", call)
 			}
 		}
-		h.inbox.mu.Lock()
+		h.Service.inbox.mu.Lock()
 		dmExcluded, dmSnap := dm.VisibilityExcluded, dm.ReplyPolicy
 		groupSnap := group.ReplyPolicy
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Unlock()
 		if !dmExcluded {
 			t.Fatal("excluded private DM was not quarantined")
 		}
@@ -87,7 +87,7 @@ func TestInboxVisibilityBlocksCompiledReplyPolicyClassification(t *testing.T) {
 		{
 			name: "gateReplyPolicyQueue",
 			run: func(t *testing.T, h *inboxHub, cfg *assistantwire.InboxReplyPolicyConfig, _ *InboxItem) {
-				h.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(cfg), time.Now().Add(-time.Hour))
+				h.Service.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(cfg), time.Now().Add(-time.Hour))
 			},
 		},
 	}
@@ -148,9 +148,9 @@ func TestInboxVisibilityBlocksCompiledReplyPolicyClassification(t *testing.T) {
 				it.Source = "lark"
 				it.Lark = &InboxLark{FeedID: "synthetic-allowed", IsGroup: true}
 				it.Context = "SECRET-COMPILED-DIRECT-BODY"
-				h.inbox.mu.Lock()
-				h.inbox.items[it.ID] = it
-				h.inbox.mu.Unlock()
+				h.Service.inbox.mu.Lock()
+				h.Service.inbox.items[it.ID] = it
+				h.Service.inbox.mu.Unlock()
 
 				tc.setup(h, it, policyCfg)
 				ep.run(t, h, policyCfg, it)
@@ -158,9 +158,9 @@ func TestInboxVisibilityBlocksCompiledReplyPolicyClassification(t *testing.T) {
 				if got := len(calls()); got != 0 {
 					t.Fatalf("excluded/unverifiable item reached compiled reply_policy model %d times: %+v", got, calls())
 				}
-				h.inbox.mu.Lock()
+				h.Service.inbox.mu.Lock()
 				snap := it.ReplyPolicy
-				h.inbox.mu.Unlock()
+				h.Service.inbox.mu.Unlock()
 				if tc.wantErr {
 					if snap == nil || snap.Error == "" || snap.Route != assistantwire.ReplyRouteOwnerOnly {
 						t.Fatalf("config error did not persist fail-closed owner_only snapshot: %+v", snap)

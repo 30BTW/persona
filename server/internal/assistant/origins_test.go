@@ -149,8 +149,8 @@ func TestInboxAgentOriginAndTitle(t *testing.T) {
 	it := actionItem("lark:f1:11", time.Now())
 	it.Title = "张三问 1013 合了吗"
 	it.Agent = &InboxAgent{State: AgentQueued, Task: "查 1013 是否合入"}
-	h.inbox.items[it.ID] = it
-	h.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
+	h.Service.inbox.items[it.ID] = it
+	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 	id := it.Agent.SessionID
 	if o, ref := originOf(h.f, id); o != OriginInbox || ref != it.ID {
 		t.Fatalf("origin %q %q", o, ref)
@@ -203,15 +203,15 @@ func TestBackfillOrigins(t *testing.T) {
 	dir := "/home/me/.persona/assistant"
 	it := actionItem("mail:1", time.Now())
 	it.Title, it.Agent = "李四的周报", &InboxAgent{State: AgentDrafted, SessionID: "old-inbox"}
-	h.inbox.items[it.ID] = it
+	h.Service.inbox.items[it.ID] = it
 	setTasks(h.Service, schedule.Task{ID: "r", Title: "早报", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true, RunSessionID: "old-task"})
 
-	started, err := h.Start(ctx, StartParams{Text: "x", Origin: OriginExtension, OriginRef: "github"})
+	started, err := h.Service.Start(ctx, StartParams{Text: "x", Origin: OriginExtension, OriginRef: "github"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	relay := prompts.RenderRelay(prompts.Relay{FromID: "main", FromTitle: "主对话", Tool: "conversation_new", Hop: 1, MaxHops: 3, Text: "去查"})
-	h.titleNew("server", "old-spawned", time.Now())
+	h.Service.titleNew("server", "old-spawned", time.Now())
 	f.setItems(proto.Item{Role: "user", Kind: proto.KindText, Text: relay})
 	list := []proto.Session{
 		{SessionID: "main", Cwd: dir, Title: "早"},
@@ -223,7 +223,7 @@ func TestBackfillOrigins(t *testing.T) {
 		{SessionID: started.SessionID, Cwd: dir, Title: "x"},
 		{SessionID: "agent", Cwd: "/home/me/code/app", PaneID: "w1:p1", Title: "这是收件箱里的一件事"}, // not an assistant conversation
 	}
-	res, err := h.backfillOrigins(ctx, "server", list, false)
+	res, err := h.Service.backfillOrigins(ctx, "server", list, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,16 +246,16 @@ func TestBackfillOrigins(t *testing.T) {
 		t.Errorf("the AI 分身's old conversation is named after its item: %q", got)
 	}
 
-	again, err := h.backfillOrigins(ctx, "server", list, false)
+	again, err := h.Service.backfillOrigins(ctx, "server", list, false)
 	if err != nil || again.Checked != 0 || len(again.Filled) != 0 {
 		t.Fatalf("a second run: %+v %v", again, err)
 	}
 	// A redo over the hub's decorated list (titles over the first messages, the item forgotten) keeps what it found.
-	delete(h.inbox.items, it.ID)
+	delete(h.Service.inbox.items, it.ID)
 	f.setItems()
 	decorated := []proto.Session{{SessionID: "old-spawned", Cwd: dir, Assistant: true, Title: "1105 | 研究 | 竞品"},
 		{SessionID: "old-inbox", Cwd: dir, Assistant: true, Title: "1105 | 收件箱 | 李四的周报"}}
-	if _, err := h.backfillOrigins(ctx, "server", decorated, true); err != nil {
+	if _, err := h.Service.backfillOrigins(ctx, "server", decorated, true); err != nil {
 		t.Fatal(err)
 	}
 	if o, _ := originOf(f, "old-spawned"); o != OriginSpawned {

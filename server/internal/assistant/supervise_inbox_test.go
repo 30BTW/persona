@@ -185,7 +185,7 @@ func TestInboxSignalFromTheTwinsPass(t *testing.T) {
 			in := newFakeInbox() // before anything runs in the background that reads the hub
 			f.inbox, in.svc = in, s
 			h := &inboxHub{Service: s, f: f, in: in}
-			if err := h.inboxReady(ctx); err != nil {
+			if err := h.Service.inboxReady(ctx); err != nil {
 				t.Fatal(err)
 			}
 			if on {
@@ -197,22 +197,22 @@ func TestInboxSignalFromTheTwinsPass(t *testing.T) {
 			in.setModel(model)
 			it := actionItem("lark:f1:12", time.Now())
 			it.Source, it.Title, it.Sender, it.Preview = "lark", "客户端发版群", "陈晓", "登录那个崩溃今天能修好吗？"
-			h.inbox.mu.Lock()
-			h.inbox.items[it.ID] = it
-			h.inbox.mu.Unlock()
-			h.handPass(ctx)
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.items[it.ID] = it
+			h.Service.inbox.mu.Unlock()
+			h.Service.handPass(ctx)
+			h.Service.inbox.mu.Lock()
 			cleanSuggested := it.Agent != nil && it.Agent.TodoID == ""
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			if !cleanSuggested {
 				t.Fatalf("suggested judge link polluted TodoID: %+v", it.Agent)
 			}
 			if g, ok := pendingInbox(s, todo.ID); ok || len(f.notices()) != 0 {
 				t.Fatalf("suggested judge link woke supervisor: %+v %v", g.Inbox, f.notices())
 			}
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
 			it.Agent.TodoID = todo.ID
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			s.superviseInbox(ctx, []*InboxItem{it}, map[*InboxItem]bool{it: true})
 			if !on {
 				if g, ok := pendingInbox(s, todo.ID); ok {

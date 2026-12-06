@@ -333,7 +333,7 @@ func TestExternalWatchesHTTPPauseResumeDeleteAndLiveEvents(t *testing.T) {
 	setSettings(t, f.Service, func(cfg *Settings) { cfg.Main = "main"; cfg.MachineID = "server" })
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Tell me when Bob emails me")
 	toolBefore := countWatchEvents()
-	created := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+	created := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "create",
 		"title": "Bob emails",
 		"external_ref": {"provider": "mail", "channel": "work"},
@@ -344,16 +344,16 @@ func TestExternalWatchesHTTPPauseResumeDeleteAndLiveEvents(t *testing.T) {
 	if created == nil || countWatchEvents() != toolBefore+1 {
 		t.Fatalf("watch_source create did not broadcast: events=%d want=%d", countWatchEvents(), toolBefore+1)
 	}
-	decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"pause","watch_id":"`+string(created.ID)+`"}`), true))
+	decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"pause","watch_id":"`+string(created.ID)+`"}`), true))
 	if countWatchEvents() != toolBefore+2 {
 		t.Fatalf("watch_source pause did not broadcast: events=%d want=%d", countWatchEvents(), toolBefore+2)
 	}
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Resume the Bob emails watch")
-	decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"resume","watch_id":"`+string(created.ID)+`","user_requested":true}`), true))
+	decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"resume","watch_id":"`+string(created.ID)+`","user_requested":true}`), true))
 	if countWatchEvents() != toolBefore+3 {
 		t.Fatalf("watch_source resume did not broadcast: events=%d want=%d", countWatchEvents(), toolBefore+3)
 	}
-	decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"delete","watch_id":"`+string(created.ID)+`"}`), true))
+	decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"delete","watch_id":"`+string(created.ID)+`"}`), true))
 	if countWatchEvents() != toolBefore+4 {
 		t.Fatalf("watch_source delete did not broadcast: events=%d want=%d", countWatchEvents(), toolBefore+4)
 	}

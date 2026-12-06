@@ -53,8 +53,8 @@ func recordedHandoffTarget(t *testing.T, out map[string]any) SessionRef {
 }
 
 func recordedChainForSession(h *inboxHub, it *InboxItem, kind, sid string) []InboxChainEntry {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	var out []InboxChainEntry
 	for _, e := range it.Chain {
 		if e.Kind == kind && e.Link != nil && e.Link.SessionID == sid {
@@ -67,8 +67,8 @@ func recordedChainForSession(h *inboxHub, it *InboxItem, kind, sid string) []Inb
 // recordedProcessingSnapshot includes the state that recording a hand-off must leave alone. JSON gives the pointer
 // fields a deep, deterministic snapshot rather than one that would change with the item.
 func recordedProcessingSnapshot(h *inboxHub, it *InboxItem) string {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	return string(rawJSON(map[string]any{
 		"status":     it.status(),
 		"done_at":    it.DoneAt,
@@ -90,10 +90,10 @@ func TestInboxRecordOfferedConversationCanWriteBack(t *testing.T) {
 	h, _, it := handoffHub(t)
 	d := newFleetDevs()
 	d.add("server", "Studio")
-	h.devs = d
-	machine, _ := h.fleetMachine("server")
+	h.Service.devs = d
+	machine, _ := h.Service.fleetMachine("server")
 	d.setSessions(machine.ID, []proto.Session{{SessionID: "side-chat", Cwd: machine.assistantCwd(), Title: "Project notes", Status: proto.StatusIdle}})
-	offers := h.inboxHandoffOffers(t.Context(), it, "en", false)
+	offers := h.Service.inboxHandoffOffers(t.Context(), it, "en", false)
 	if len(offers.Conversations) != 1 {
 		t.Fatalf("expected an existing conversation, got %+v", offers.Conversations)
 	}
@@ -110,9 +110,9 @@ func TestInboxRecordOfferedConversationCanWriteBack(t *testing.T) {
 	if count, _ := recordedHandoffCounts(h, it); count != 1 || recordedProcessingSnapshot(h, it) != before {
 		t.Fatal("recording twice changed the processing state or wrote two hand-offs")
 	}
-	h.inbox.mu.Lock()
-	_, from, err := h.inbox.handedItem(it.ID, want.SessionID)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	_, from, err := h.Service.inbox.handedItem(it.ID, want.SessionID)
+	h.Service.inbox.mu.Unlock()
 	if err != nil || from == nil || *from != want {
 		t.Fatalf("write-back from the offered conversation: %+v, %v", from, err)
 	}
@@ -151,11 +151,11 @@ func TestInboxRecordHandoffKinds(t *testing.T) {
 				t.Fatalf("listed status moved from %q: %v", beforeStatus, listedItem["status"])
 			}
 
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
 			stored := append([]InboxHandoff(nil), it.Handoffs...)
 			status, doneAt, doneBy := it.status(), it.DoneAt, it.DoneBy
 			agent, handling, suggestion := it.Agent, it.Handling, it.Suggestion
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			if len(stored) != 1 || stored[0].MachineID != "server" || stored[0].SessionID != tt.session ||
 				stored[0].Op != strings.ToLower(tt.clientID) || stored[0].At.IsZero() {
 				t.Fatalf("stored hand-offs: %+v", stored)
@@ -248,9 +248,9 @@ func TestInboxRecordHandoffReplaysNormalizedClientID(t *testing.T) {
 	if entries := recordedChainForSession(h, it, ChainHandling, "replacement-target"); len(entries) != 0 {
 		t.Fatalf("replay added the replacement target: %+v", entries)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	op := it.Handoffs[0].Op
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if op != clientID {
 		t.Fatalf("stored client id %q, want normalized %q", op, clientID)
 	}
@@ -267,9 +267,9 @@ func TestInboxRecordHandoffDerivesStableClientID(t *testing.T) {
 		t.Fatalf("the session ids were not trimmed: %+v", target)
 	}
 	_, chainBefore := recordedHandoffCounts(h, it)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	derived := it.Handoffs[0].Op
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if !validClientID(derived) {
 		t.Fatalf("derived client id %q is not valid", derived)
 	}
@@ -289,9 +289,9 @@ func TestInboxRecordHandoffDerivesStableClientID(t *testing.T) {
 	if handoffs != 2 || chainAfterOtherKind != chainBefore+1 {
 		t.Fatalf("the other kind was not recorded once: %d hand-offs, chain %d -> %d", handoffs, chainBefore, chainAfterOtherKind)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	firstOp, secondOp := it.Handoffs[0].Op, it.Handoffs[1].Op
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if firstOp != derived || secondOp == derived || !validClientID(secondOp) {
 		t.Fatalf("derived ops %q and %q", firstOp, secondOp)
 	}
@@ -406,9 +406,9 @@ func TestInboxRecordHandoffPreservesProcessingState(t *testing.T) {
 
 		t.Fatal(err)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	populated := it.Agent != nil && it.Handling != nil && it.Suggestion != nil
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if !populated {
 		t.Fatal("the fixture did not populate Agent, Handling, and Suggestion")
 	}
@@ -431,9 +431,9 @@ func TestInboxRecordHandoffConversationCanSuggest(t *testing.T) {
 	const session = "write-back-conversation"
 	mustRecordSessionHandoff(t, h, it.ID,
 		recordedHandoffBody("server", session, "conversation", "负责报价的对话", "10000000-0000-4000-8000-000000000013"))
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	suggestion := it.Suggestion
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if suggestion != nil {
 		t.Fatalf("recording itself created a suggestion: %+v", suggestion)
 	}
@@ -450,11 +450,11 @@ func TestInboxRecordHandoffConversationCanSuggest(t *testing.T) {
 	if _, err := mainSuggest(h, session, args); err != nil {
 		t.Fatalf("the recorded conversation could not write back: %v", err)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	g := it.Suggestion
 	agent, handling := it.Agent, it.Handling
 	entry := it.Chain[len(it.Chain)-1]
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if g == nil || g.Version != 1 || g.Kind != SuggestReply || g.Text != "可以，周五上午给你" ||
 		g.Conversation == nil || g.Conversation.MachineID != "server" || g.Conversation.SessionID != session {
 		t.Fatalf("suggestion does not name the recorded conversation: %+v", g)
@@ -515,17 +515,17 @@ func TestInboxRecordHandoffOnAFiledItem(t *testing.T) {
 	if code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/done", `{"done":true}`); code != 200 {
 		t.Fatalf("done: %d %v", code, out)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	doneAt, doneBy := it.DoneAt, it.DoneBy
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if doneAt == nil {
 		t.Fatal("the fixture did not file the item")
 	}
 	out := mustRecordSessionHandoff(t, h, it.ID,
 		recordedHandoffBody("server", "filed-conversation", "conversation", "已结束的事", "20000000-0000-4000-8000-000000000002"))
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	after, by, handoffs, chain := it.DoneAt, it.DoneBy, len(it.Handoffs), len(it.Chain)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if after == nil || !after.Equal(*doneAt) || by != doneBy {
 		t.Fatalf("recording changed the filing: %v %q (was %v %q)", after, by, doneAt, doneBy)
 	}
@@ -546,8 +546,8 @@ func TestInboxRecordHandoffKeepsTheLatest(t *testing.T) {
 		mustRecordSessionHandoff(t, h, it.ID,
 			recordedHandoffBody("server", session, "conversation", "第几次", "20000000-0000-4000-8000-00000000010"+string(rune('0'+i))))
 	}
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	if len(it.Handoffs) != handoffsMax {
 		t.Fatalf("%d hand-offs kept", len(it.Handoffs))
 	}
@@ -575,11 +575,11 @@ func TestInboxRecordHandoffAgentWritesBack(t *testing.T) {
 	if _, err := mainSuggest(h, agent, `{"item":"lark:f1:100","kind":"reply","text":"周五给你","recap":"问清了"}`); err != nil {
 		t.Fatalf("the recorded Agent could not write back: %v", err)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	g := it.Suggestion
 	e := it.Chain[len(it.Chain)-1]
 	handling := it.Handling
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if g == nil || g.Conversation == nil || g.Conversation.MachineID != "server" || g.Conversation.SessionID != agent {
 		t.Fatalf("the suggestion does not name the Agent: %+v", g)
 	}
@@ -603,9 +603,9 @@ func TestInboxRecordHandoffEmptySessionObject(t *testing.T) {
 	if code != 400 {
 		t.Fatalf("an empty session: %d %v", code, out)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	handoffs, chain := len(it.Handoffs), len(it.Chain)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if handoffs != 0 || chain != 0 {
 		t.Fatalf("an empty session recorded %d hand-offs and %d chain entries", handoffs, chain)
 	}

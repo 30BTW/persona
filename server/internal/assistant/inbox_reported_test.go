@@ -27,8 +27,8 @@ func reportedSuggest(t *testing.T, h *inboxHub, args map[string]any) (string, er
 }
 
 func reportedChain(h *inboxHub, it *InboxItem) []InboxChainEntry {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	return append([]InboxChainEntry(nil), it.Chain...)
 }
 
@@ -48,17 +48,17 @@ func reportedWrites(h *inboxHub, id string) int {
 }
 
 func reportedSnapshot(h *inboxHub, it *InboxItem) (string, int) {
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	before := string(itemState(it))
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	return before, reportedWrites(h, it.ID)
 }
 
 func reportedAssertUnchanged(t *testing.T, h *inboxHub, it *InboxItem, before string, writes int) {
 	t.Helper()
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	after := string(itemState(it))
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if after != before {
 		t.Fatalf("a refused reported step changed the item:\nbefore: %s\nafter:  %s", before, after)
 	}
@@ -70,7 +70,7 @@ func reportedAssertUnchanged(t *testing.T, h *inboxHub, it *InboxItem, before st
 // A reported step is enough on its own; omitting by records the assistant.
 func TestInboxReportedOnlyDefaultsToAssistant(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.inbox.lang = func() i18n.Lang { return i18n.En }
+	h.Service.inbox.lang = func() i18n.Lang { return i18n.En }
 	if _, err := reportedSuggest(t, h, map[string]any{
 		"reported": map[string]any{"text": "Requester confirmed the schedule"},
 	}); err != nil {
@@ -81,9 +81,9 @@ func TestInboxReportedOnlyDefaultsToAssistant(t *testing.T) {
 		e.Text != "Assistant says: Requester confirmed the schedule" {
 		t.Fatalf("reported step: %+v", e)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	open, suggestion := it.open(), it.Suggestion
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if !open || suggestion != nil {
 		t.Fatalf("a reported-only call changed the item's work: open %v, suggestion %+v", open, suggestion)
 	}
@@ -106,7 +106,7 @@ func TestInboxReportedLocalizedText(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, it := handledHub(t)
-			h.inbox.lang = func() i18n.Lang { return tc.lang }
+			h.Service.inbox.lang = func() i18n.Lang { return tc.lang }
 			if _, err := reportedSuggest(t, h, map[string]any{
 				"reported": map[string]any{"text": "Requester confirmed", "by": tc.by},
 			}); err != nil {
@@ -133,7 +133,7 @@ func TestInboxReportedNormalizesAndClipsText(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, it := handledHub(t)
-			h.inbox.lang = func() i18n.Lang { return i18n.En }
+			h.Service.inbox.lang = func() i18n.Lang { return i18n.En }
 			if _, err := reportedSuggest(t, h, map[string]any{
 				"reported": map[string]any{"text": tc.text},
 			}); err != nil {
@@ -165,9 +165,9 @@ func TestInboxReportedWithRecapAndNaming(t *testing.T) {
 	if e.Kind != ChainReported || e.Via != ViaAgent || e.Detail != "Checked with the requester" {
 		t.Fatalf("reported step: %+v", e)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	recap, title, summary, titleBy := it.Recap, it.Title, it.Summary, it.TitleBy
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if recap != "The schedule is confirmed" || title != "Schedule confirmed" ||
 		summary != "The requester confirmed Friday" || titleBy != TitleByAssistant {
 		t.Fatalf("recap %q, title %q, summary %q, title_by %q", recap, title, summary, titleBy)
@@ -200,9 +200,9 @@ func TestInboxReportedWithKind(t *testing.T) {
 	if reported != 1 || handling == 0 {
 		t.Fatalf("chain after kind and reported: %v", chainKinds(it))
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	suggestion := it.Suggestion
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if suggestion == nil || suggestion.Kind != SuggestReply || suggestion.Text != "Friday works for me" {
 		t.Fatalf("suggestion: %+v", suggestion)
 	}
@@ -258,9 +258,9 @@ func TestInboxReportedBeforeConclusionDone(t *testing.T) {
 		concluded.Kind != ChainConcluded || done.Kind != ChainDone {
 		t.Fatalf("chain suffix: reported %+v, concluded %+v, done %+v", reported, concluded, done)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	open, suggestion := it.open(), it.Suggestion
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if open || suggestion != nil {
 		t.Fatalf("done conclusion: open %v, suggestion %+v", open, suggestion)
 	}
@@ -269,9 +269,9 @@ func TestInboxReportedBeforeConclusionDone(t *testing.T) {
 // Every call carrying reported is refused on a filed item without a mutation or a save. A kind alone keeps its old error.
 func TestInboxReportedFiledRefusal(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.inbox.mu.Lock()
-	h.inbox.file(it, time.Now().UTC(), "user")
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.file(it, time.Now().UTC(), "user")
+	h.Service.inbox.mu.Unlock()
 	before, writes := reportedSnapshot(h, it)
 
 	for _, tc := range []struct {
@@ -386,9 +386,9 @@ func TestInboxReportedFromHandoff(t *testing.T) {
 	if e.Kind != ChainReported || e.Via != ViaAgent || e.Detail != "Checked the request" {
 		t.Fatalf("reported step: %+v", e)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	open, suggestion := it.open(), it.Suggestion
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if !open || suggestion != nil {
 		t.Fatalf("handed reported-only call: open %v, suggestion %+v", open, suggestion)
 	}
@@ -402,9 +402,9 @@ func TestInboxReportedListedJSON(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	listed := it.listed()
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if len(listed.Chain) == 0 {
 		t.Fatal("the listed item has no chain")
 	}
@@ -464,11 +464,11 @@ func TestInboxReportedRejectsBlankTextAndInvalidBy(t *testing.T) {
 // comes before any write.
 func TestInboxReportedWithRefusedChangeKeepsNothing(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Doc = &InboxDoc{Rows: []DocRow{{Ref: "r1", Status: []DocStatus{{Field: "状态", Options: []DocOption{{Name: "完成"}}}}}}}
 	before := len(it.Chain)
-	h.inbox.mu.Unlock()
-	_, refused, _, _, _ := h.suggestFrom(t.Context(), "s1", suggestIn{
+	h.Service.inbox.mu.Unlock()
+	_, refused, _, _, _ := h.Service.suggestFrom(t.Context(), "s1", suggestIn{
 		Kind:     SuggestReply,
 		Text:     "改好了",
 		Changes:  []DocChange{{Ref: "r1", Field: "状态", Value: "不存在的值"}},
@@ -477,9 +477,9 @@ func TestInboxReportedWithRefusedChangeKeepsNothing(t *testing.T) {
 	if refused == nil {
 		t.Fatal("a change the item does not offer was taken")
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	after, kinds := len(it.Chain), chainKinds(it)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if after != before {
 		t.Fatalf("a refused change added chain entries: %v", kinds)
 	}
@@ -535,12 +535,12 @@ func TestInboxReportedOnlyKeepsWaiting(t *testing.T) {
 	h, _, it := handledHub(t)
 	now := time.Now().UTC()
 	at := now.Add(4 * time.Hour)
-	h.inbox.mu.Lock()
-	h.inbox.waitForOtherSide(it, &InboxFollow{Who: "张三", CheckAt: &at}, ViaAssistant, now, time.UTC, false)
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.waitForOtherSide(it, &InboxFollow{Who: "张三", CheckAt: &at}, ViaAssistant, now, time.UTC, false)
 	// The look the turn came from: the conversation is looking, and its place before was waiting.
 	it.Handling.State = HandlingLooking
 	it.Agent.Back, it.Agent.Wake = HandlingWaiting, true
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if _, err := reportedSuggest(t, h, map[string]any{
 		"reported": map[string]any{"text": "Called the supplier", "by": ViaAgent},
 	}); err != nil {
@@ -553,9 +553,9 @@ func TestInboxReportedOnlyKeepsWaiting(t *testing.T) {
 	if state != HandlingWaiting || wake || back != HandlingWaiting {
 		t.Fatalf("handling %q, wake %v, back %q, want it back to waiting as a recap-only turn leaves it", state, wake, back)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	follow, suggestion := it.Follow, it.Suggestion
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if follow == nil || follow.CheckAt == nil || suggestion != nil {
 		t.Fatalf("follow %+v, suggestion %+v", follow, suggestion)
 	}

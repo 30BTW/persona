@@ -116,7 +116,7 @@ func replyPolicyReview8WorkbenchAction(h *inboxHub, value map[string]any, form m
 	action.Action.Value = value
 	action.Action.FormValue = form
 	action.Context.MessageID = mid
-	h.workbenchInboxAction(context.Background(), action)
+	h.Service.workbenchInboxAction(context.Background(), action)
 }
 
 func replyPolicyReview8OrdinaryItemLegacy(h *inboxHub, it *InboxItem) {
@@ -133,8 +133,8 @@ func TestInboxReplyPolicyWorkbenchDraftCardBindsGeneratedTextAndVersionLegacySch
 	posts := replyPolicyReview8DraftPosts(h)
 	const generated = "Synthetic generation whose text must stay bound to its own version"
 	calls := replyPolicyDraftSequenceModel(t, h, nil, generated)
-	h.inbox.workbenchDraftHook = func() {
-		h.inbox.workbenchDraftHook = nil
+	h.Service.inbox.workbenchDraftHook = func() {
+		h.Service.inbox.workbenchDraftHook = nil
 		it.Lark.FeedID = "synthetic-new-recipient"
 		finalReviewInstallMirror(h, it, "A newer replacement installed before Workbench renders")
 	}
@@ -168,7 +168,7 @@ func TestInboxReplyPolicyIdenticalReplacementRequiresFreshIndependentReviewLegac
 		t.Fatal(err)
 	}
 	instruction := "Synthetic owner instruction whose replacement later needs independent review"
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
 		t.Fatal(err)
 	}
 	toldConv(t, h, instruction)
@@ -181,7 +181,7 @@ func TestInboxReplyPolicyIdenticalReplacementRequiresFreshIndependentReviewLegac
 		t.Fatal(err)
 	}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy.RequireIndependentReview = true })
-	h.classifyInboxReplyPolicies(t.Context(), h.in.cfg.ReplyPolicy)
+	h.Service.classifyInboxReplyPolicies(t.Context(), h.in.cfg.ReplyPolicy)
 	if !it.ReplyReviewed {
 		t.Fatal("test setup did not reclassify the original item with independent review")
 	}
@@ -206,7 +206,7 @@ func TestInboxReplyPolicyReportedProgressCannotEvictRewriteAuthorizationLegacySc
 		t.Fatal(err)
 	}
 	instruction := "Synthetic owner rewrite instruction that progress must not evict"
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
 		t.Fatal(err)
 	}
 	toldConv(t, h, instruction)
@@ -215,11 +215,11 @@ func TestInboxReplyPolicyReportedProgressCannotEvictRewriteAuthorizationLegacySc
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"`+ordinary+`"}`); err != nil {
 		t.Fatal(err)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	for i := 0; i < chainMax; i++ {
-		h.inbox.chainAdd(it, InboxChainEntry{Kind: ChainReported, Detail: "synthetic-progress-" + strconv.Itoa(i)})
+		h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainReported, Detail: "synthetic-progress-" + strconv.Itoa(i)})
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Changed replacement after rewrite instruction eviction"}`); !errors.Is(err, errReplyPolicyDenied) {
 		t.Fatalf("evicted rewrite instruction authorized an unclassified replacement: %v", err)
 	}
@@ -244,18 +244,18 @@ func TestInboxReplyPolicyFailedPublicationMarkerSurvivesConcurrentMetadataReload
 	h.in.model = fakeModel(t, "Synthetic draft whose failed-publication marker must persist")
 	st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
 	st.before = func() {
-		h.inbox.mu.Lock()
-		h.inbox.touched(it.ID)
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.touched(it.ID)
+		h.Service.inbox.mu.Unlock()
 	}
-	h.setStore(func() Store { return st })
-	h.inbox.onDemandDraftSaveHook = func() {
-		h.inbox.onDemandDraftSaveHook = nil
+	h.Service.setStore(func() Store { return st })
+	h.Service.inbox.onDemandDraftSaveHook = func() {
+		h.Service.inbox.onDemandDraftSaveHook = nil
 		if _, err := suggestTool(t, h, `{"recap":"Concurrent metadata persisted before the failure tombstone"}`); err != nil {
 			t.Errorf("concurrent metadata write failed: %v", err)
 		}
 	}
-	if text, err := h.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
+	if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
 		t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
 	}
 	restarted := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})
@@ -291,7 +291,7 @@ func TestInboxReplyPolicyUnversionedWorkbenchRedraftFailsClosedLegacySchema(t *t
 	updated := replyPolicyEnableWorkbench(h)
 	const oldText = "Old unversioned Workbench draft"
 	finalReviewInstallMirror(h, it, oldText)
-	value := replyPolicyWorkbenchActionValue(t, h.draftCard(context.Background(), *it, oldText, nil, "").JSON(), "redraft")
+	value := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, oldText, nil, "").JSON(), "redraft")
 	delete(value, "version")
 	const current = "Current replacement that an old card must not supersede"
 	finalReviewInstallMirror(h, it, current)
@@ -329,14 +329,14 @@ func replyPolicyReview8NonLarkLegacy(t *testing.T) (*inboxHub, *replyPolicyRevie
 	cfg := legacyReplyPolicyTestConfig()
 	cfg.Sources = nil
 	h.setConfig(func(out *assistantwire.InboxConfig) { out.ReplyPolicy = cfg })
-	h.inbox.mu.Lock()
-	delete(h.inbox.items, it.ID)
+	h.Service.inbox.mu.Lock()
+	delete(h.Service.inbox.items, it.ID)
 	it.ID = "synthetic:omitted-sources"
 	it.Source = "synthetic"
 	it.Lark = nil
 	it.Connector = &InboxConnector{Thread: "omitted-sources", ReplyTo: "synthetic-target", CanReply: true}
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 	it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
 	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 	return h, c, it
@@ -348,11 +348,11 @@ func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStagesLegacySchema(t *test
 		it.Agent = &InboxAgent{State: AgentQueued}
 		it.Handling = nil
 		before := len(conversationStarts(h.f))
-		h.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
+		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 		if got := len(conversationStarts(h.f)); got != before {
 			t.Errorf("omitted sources excluded a non-Lark restricted queue item: %d conversations started", got-before)
 		}
-		checkPolicyReleased(t, it, h.inbox.userLang())
+		checkPolicyReleased(t, it, h.Service.inbox.userLang())
 	})
 	t.Run("suggestion", func(t *testing.T) {
 		h, _, it := replyPolicyReview8NonLarkLegacy(t)
@@ -380,10 +380,10 @@ func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStagesLegacySchema(t *test
 				once.mu.Unlock()
 			}
 		}()
-		h.inbox.replies.Store(it.ID, once)
+		h.Service.inbox.replies.Store(it.ID, once)
 		result := make(chan error, 1)
 		go func() {
-			_, err := h.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil)
+			_, err := h.Service.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil)
 			result <- err
 		}()
 		select {
@@ -462,7 +462,7 @@ func TestInboxReplyPolicyWorkbenchFeishuActionDispatchLegacySchema(t *testing.T)
 	updated := replyPolicyEnableWorkbench(h)
 	const text = "Synthetic rendered card submitted through FeishuAction"
 	finalReviewInstallMirror(h, it, text)
-	value := replyPolicyWorkbenchActionValue(t, h.draftCard(context.Background(), *it, text, nil, "").JSON(), "send")
+	value := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, text, nil, "").JSON(), "send")
 	action := &botcard.CardAction{}
 	action.Action.Value = value
 	action.Action.FormValue = map[string]any{"text": text}
@@ -471,7 +471,7 @@ func TestInboxReplyPolicyWorkbenchFeishuActionDispatchLegacySchema(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.FeishuAction(t.Context(), FeishuAction{Event: event, Action: "oa_option"}); err != nil {
+	if _, err := h.Service.FeishuAction(t.Context(), FeishuAction{Event: event, Action: "oa_option"}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -504,8 +504,8 @@ func TestInboxReplyPolicyWorkbenchDraftCardBindsGeneratedTextAndVersion(t *testi
 	posts := replyPolicyReview8DraftPosts(h)
 	const generated = "Synthetic generation whose text must stay bound to its own version"
 	calls := replyPolicyDraftSequenceModel(t, h, nil, `{"category":"ordinary_coordination"}`, generated, `{"category":"ordinary_coordination"}`)
-	h.inbox.workbenchDraftHook = func() {
-		h.inbox.workbenchDraftHook = nil
+	h.Service.inbox.workbenchDraftHook = func() {
+		h.Service.inbox.workbenchDraftHook = nil
 		it.Lark.FeedID = "synthetic-new-recipient"
 		finalReviewInstallMirror(h, it, "A newer replacement installed before Workbench renders")
 	}
@@ -539,7 +539,7 @@ func TestInboxReplyPolicyIdenticalReplacementRequiresFreshIndependentReview(t *t
 		t.Fatal(err)
 	}
 	instruction := "Synthetic owner instruction whose replacement later needs independent review"
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
 		t.Fatal(err)
 	}
 	toldConv(t, h, instruction)
@@ -574,7 +574,7 @@ func TestInboxReplyPolicyReportedProgressCannotEvictRewriteAuthorization(t *test
 		t.Fatal(err)
 	}
 	instruction := "Synthetic owner rewrite instruction that progress must not evict"
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
 		t.Fatal(err)
 	}
 	toldConv(t, h, instruction)
@@ -583,11 +583,11 @@ func TestInboxReplyPolicyReportedProgressCannotEvictRewriteAuthorization(t *test
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"`+ordinary+`"}`); err != nil {
 		t.Fatal(err)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	for i := 0; i < chainMax; i++ {
-		h.inbox.chainAdd(it, InboxChainEntry{Kind: ChainReported, Detail: "synthetic-progress-" + strconv.Itoa(i)})
+		h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainReported, Detail: "synthetic-progress-" + strconv.Itoa(i)})
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Changed replacement after rewrite instruction eviction"}`); !replyPolicyDenied(err) {
 		t.Fatalf("evicted rewrite instruction authorized an unclassified replacement: %v", err)
 	}
@@ -616,18 +616,18 @@ func TestInboxReplyPolicyFailedPublicationMarkerSurvivesConcurrentMetadataReload
 	replyPolicyOrdinaryDraftModel(t, h, "Synthetic draft whose failed-publication marker must persist")
 	st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
 	st.before = func() {
-		h.inbox.mu.Lock()
-		h.inbox.touched(it.ID)
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.touched(it.ID)
+		h.Service.inbox.mu.Unlock()
 	}
-	h.setStore(func() Store { return st })
-	h.inbox.onDemandDraftSaveHook = func() {
-		h.inbox.onDemandDraftSaveHook = nil
+	h.Service.setStore(func() Store { return st })
+	h.Service.inbox.onDemandDraftSaveHook = func() {
+		h.Service.inbox.onDemandDraftSaveHook = nil
 		if _, err := suggestTool(t, h, `{"recap":"Concurrent metadata persisted before the failure tombstone"}`); err != nil {
 			t.Errorf("concurrent metadata write failed: %v", err)
 		}
 	}
-	if text, err := h.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
+	if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
 		t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
 	}
 	restarted := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})
@@ -663,7 +663,7 @@ func TestInboxReplyPolicyUnversionedWorkbenchRedraftFailsClosed(t *testing.T) {
 	updated := replyPolicyEnableWorkbench(h)
 	const oldText = "Old unversioned Workbench draft"
 	finalReviewInstallMirror(h, it, oldText)
-	value := replyPolicyWorkbenchActionValue(t, h.draftCard(context.Background(), *it, oldText, nil, "").JSON(), "redraft")
+	value := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, oldText, nil, "").JSON(), "redraft")
 	delete(value, "version")
 	const current = "Current replacement that an old card must not supersede"
 	finalReviewInstallMirror(h, it, current)
@@ -693,14 +693,14 @@ func replyPolicyReview8NonLark(t *testing.T) (*inboxHub, *replyPolicyReview8Conn
 	cfg := replyPolicyTestConfig()
 	cfg.Sources = nil
 	h.setConfig(func(out *assistantwire.InboxConfig) { out.ReplyPolicy = cfg })
-	h.inbox.mu.Lock()
-	delete(h.inbox.items, it.ID)
+	h.Service.inbox.mu.Lock()
+	delete(h.Service.inbox.items, it.ID)
 	it.ID = "synthetic:omitted-sources"
 	it.Source = "synthetic"
 	it.Lark = nil
 	it.Connector = &InboxConnector{Thread: "omitted-sources", ReplyTo: "synthetic-target", CanReply: true}
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 	{
 		replyPolicyTestSetCategory(it, "approval_permission")
 		replyPolicyTestSetRoute(it, "owner_only")
@@ -718,11 +718,11 @@ func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStages(t *testing.T) {
 		it.Agent = &InboxAgent{State: AgentQueued}
 		it.Handling = nil
 		before := len(conversationStarts(h.f))
-		h.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
+		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 		if got := len(conversationStarts(h.f)); got != before {
 			t.Errorf("omitted sources excluded a non-Lark restricted queue item: %d conversations started", got-before)
 		}
-		checkReplyPolicyReleased(t, it, h.inbox.userLang())
+		checkReplyPolicyReleased(t, it, h.Service.inbox.userLang())
 	})
 	t.Run("suggestion", func(t *testing.T) {
 		h, _, it := replyPolicyReview8NonLark(t)
@@ -759,10 +759,10 @@ func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStages(t *testing.T) {
 				once.mu.Unlock()
 			}
 		}()
-		h.inbox.replies.Store(it.ID, once)
+		h.Service.inbox.replies.Store(it.ID, once)
 		result := make(chan error, 1)
 		go func() {
-			_, err := h.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil)
+			_, err := h.Service.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil)
 			result <- err
 		}()
 		select {
@@ -848,7 +848,7 @@ func TestInboxReplyPolicyWorkbenchFeishuActionDispatch(t *testing.T) {
 	const text = "Synthetic rendered card submitted through FeishuAction"
 	finalReviewInstallMirror(h, it, text)
 	h.in.setModel(fakeModel(t, `{"category":"ordinary_coordination"}`))
-	value := replyPolicyWorkbenchActionValue(t, h.draftCard(context.Background(), *it, text, nil, "").JSON(), "send")
+	value := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, text, nil, "").JSON(), "send")
 	action := &botcard.CardAction{}
 	action.Action.Value = value
 	action.Action.FormValue = map[string]any{"text": text}
@@ -857,7 +857,7 @@ func TestInboxReplyPolicyWorkbenchFeishuActionDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.FeishuAction(t.Context(), FeishuAction{Event: event, Action: "oa_option"}); err != nil {
+	if _, err := h.Service.FeishuAction(t.Context(), FeishuAction{Event: event, Action: "oa_option"}); err != nil {
 		t.Fatal(err)
 	}
 	select {

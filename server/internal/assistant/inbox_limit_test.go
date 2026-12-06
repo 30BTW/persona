@@ -43,27 +43,27 @@ func TestInboxTriageWaitsOutAnExhaustedQuota(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	h := newInboxHub(t)
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	waitNeedsYouIdle(t, h.Service)
 	var logs logBuffer
-	h.logf = logs.logf
+	h.Service.logf = logs.logf
 	h.in.model = ai.New(ai.Config{BaseURL: srv.URL, APIKey: "k", Model: "m"})
 	const items = 20
 	for i := range items {
 		id := fmt.Sprintf("lark:g%d:1", i)
-		h.inbox.items[id] = &InboxItem{ID: id, Kind: KindGroup, Last: "1", Context: "张三：周五灰度", UpdatedAt: time.Now()}
+		h.Service.inbox.items[id] = &InboxItem{ID: id, Kind: KindGroup, Last: "1", Context: "张三：周五灰度", UpdatedAt: time.Now()}
 	}
 	pass := func() {
-		h.triageInbox(ctx)
-		h.inbox.triaging.Lock() // the pass runs in the background: wait for it
-		h.inbox.triaging.Unlock()
+		h.Service.triageInbox(ctx)
+		h.Service.inbox.triaging.Lock() // the pass runs in the background: wait for it
+		h.Service.inbox.triaging.Unlock()
 	}
 	triaged := func() (n int) {
-		h.inbox.mu.Lock()
-		defer h.inbox.mu.Unlock()
-		for _, it := range h.inbox.items {
+		h.Service.inbox.mu.Lock()
+		defer h.Service.inbox.mu.Unlock()
+		for _, it := range h.Service.inbox.items {
 			if it.TriagedAt == it.Last && it.Summary == "周五灰度" {
 				n++
 			}
@@ -75,13 +75,13 @@ func TestInboxTriageWaitsOutAnExhaustedQuota(t *testing.T) {
 	if n := sent.Load(); n < 1 || n > triageConcurrency {
 		t.Fatalf("sent %d request(s) in the first pass", n)
 	}
-	h.inbox.mu.Lock()
-	for _, it := range h.inbox.items {
+	h.Service.inbox.mu.Lock()
+	for _, it := range h.Service.inbox.items {
 		if it.TriagedAt != "" || it.Tier != TierFYI || it.Reason != "按规则" {
 			t.Errorf("item %s: tier %q reason %q triaged %q", it.ID, it.Tier, it.Reason, it.TriagedAt)
 		}
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if strings.Contains(logs.String(), "triage") {
 		t.Fatalf("logged:\n%s", logs.String())
 	}
@@ -112,15 +112,15 @@ func TestInboxJudgePutOffQuietly(t *testing.T) {
 	t.Cleanup(srv.Close)
 	h := agentHub(t)
 	var logs logBuffer
-	h.logf = logs.logf
+	h.Service.logf = logs.logf
 	h.in.model = ai.New(ai.Config{BaseURL: srv.URL, APIKey: "k", Model: "m"})
 	for _, id := range []string{"x", "y"} {
 		it := actionItem(id, time.Now())
-		h.inbox.mu.Lock()
-		h.inbox.items[id] = it
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.items[id] = it
+		h.Service.inbox.mu.Unlock()
 		it.Agent = &InboxAgent{State: AgentQueued}
-		if h.linkTask(context.Background(), it, []prompts.InboxTask{{ID: "todo_1", Title: "示例"}}) || it.Agent.TodoID != "" {
+		if h.Service.linkTask(context.Background(), it, []prompts.InboxTask{{ID: "todo_1", Title: "示例"}}) || it.Agent.TodoID != "" {
 			t.Fatalf("linked on a put-off call: %+v", it.Agent)
 		}
 	}

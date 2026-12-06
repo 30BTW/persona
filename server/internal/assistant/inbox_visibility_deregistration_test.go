@@ -23,15 +23,15 @@ func TestInboxVisibilityResultFailsClosedWhenProviderDisappears(t *testing.T) {
 		sources:          map[string]string{"acme_search": "acme"},
 		preflight:        map[string]bool{"acme_search": true},
 	}
-	h.SetExtensions(ext)
+	h.Service.SetExtensions(ext)
 	h.setConfig(func(c *assistantwire.InboxConfig) {
 		c.Agent.ReadProfile = "source_only"
 		c.Agent.ConnectorTools = []string{"acme_search"}
 		c.Visibility = &assistantwire.InboxVisibilityConfig{Sources: []string{"acme"}, Chats: []string{"oc_excluded"}}
 	})
-	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	base.afterCall = func() { delete(ext.sources, "acme_search") }
-	res := h.mcpCallWithOrigin(t.Context(), "server", "s1", "acme_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
+	res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "acme_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
 	if !res.IsError || toolText(res) != inboxVisibilityUnverifiedResult || strings.Contains(toolText(res), "DEREGISTERED-SECRET") {
 		t.Fatalf("provider deregistration bypassed result filtering: %+v", res)
 	}

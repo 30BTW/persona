@@ -1919,7 +1919,7 @@ func newOwnerStyleHub(t *testing.T) (*inboxHub, *kb.Engine, *ownerStyleMemLedger
 	in.svc = s
 	setModel(t, s, models.PurposeTranslate, ModelBinding{Provider: "legacy.kb"})
 	h := &inboxHub{Service: s, f: f, in: in, st: mem}
-	h.inbox.init()
+	h.Service.inbox.init()
 	e := kbEng(t, s)
 	return h, e, ledger
 }

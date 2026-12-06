@@ -126,13 +126,13 @@ func inboxWakeSlotsWirePublicItem(now time.Time) *InboxItem {
 func inboxWakeSlotsWireHub(t *testing.T, item *InboxItem) *inboxHub {
 	t.Helper()
 	h := newInboxHub(t)
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatalf("prepare the inbox: %v", err)
 	}
 	waitNeedsYouIdle(t, h.Service)
-	h.inbox.mu.Lock()
-	h.inbox.items[item.ID] = item
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[item.ID] = item
+	h.Service.inbox.mu.Unlock()
 	return h
 }
 

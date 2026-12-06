@@ -238,31 +238,31 @@ func testOutwardInboxSend(t *testing.T, mode string) {
 	h.addConnector(c, false)
 	h.collectInbox(ctx, roundPoll)
 	it := openItem(t, h)
-	task, err := h.createTodo(ctx, "Example linked task", "", "conv1", "")
+	task, err := h.Service.createTodo(ctx, "Example linked task", "", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.todos.mu.Lock()
-	h.todos.todos[task.ID].Thread = &TodoThread{Channel: channel.Feishu, ChatID: "oc_work", ThreadID: "omt_work"}
-	h.todos.mu.Unlock()
-	h.inbox.mu.Lock()
+	h.Service.todos.mu.Lock()
+	h.Service.todos.todos[task.ID].Thread = &TodoThread{Channel: channel.Feishu, ChatID: "oc_work", ThreadID: "omt_work"}
+	h.Service.todos.mu.Unlock()
+	h.Service.inbox.mu.Lock()
 	it.Connector.URL = "https://github.com/example/project/issues/17"
 	it.Agent = &InboxAgent{TodoID: task.ID}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	text := "I'll share the results within 2 hours."
 	g := &InboxSuggestion{Kind: SuggestReply, Version: 1, Text: text, At: now}
 	switch mode {
 	case "comment":
-		_, err = h.replyInboxAs(ctx, it.ID, text, "")
+		_, err = h.Service.replyInboxAs(ctx, it.ID, text, "")
 	case "confirm":
-		_, err = h.confirmReply(ctx, it, g, text, false, it.Last, "")
+		_, err = h.Service.confirmReply(ctx, it, g, text, false, it.Last, "")
 	case "handoff confirm":
-		_, err = h.confirmHandedReply(ctx, it, g, text, false, "", SessionRef{SessionID: "conv1"}, "Example thread")
+		_, err = h.Service.confirmHandedReply(ctx, it, g, text, false, "", SessionRef{SessionID: "conv1"}, "Example thread")
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := outwardReceipts(t, h.store())
+	got := outwardReceipts(t, h.Service.store())
 	if len(got) != 1 || got[0].Reply.URL != it.Connector.URL || got[0].Reply.Text != text || got[0].Reply.TodoID != task.ID {
 		t.Fatalf("successful connector comment omitted its task commitment: %+v", got)
 	}
@@ -434,17 +434,17 @@ func TestOutboundPromiseOldInboxReceiptCannotFulfillANewerPromise(t *testing.T) 
 	h.in.mu.Lock()
 	h.in.inDoubt = true
 	h.in.mu.Unlock()
-	if _, err := h.replyInboxDo(ctx, it.ID, first, "first-receipt", false, false); err == nil {
+	if _, err := h.Service.replyInboxDo(ctx, it.ID, first, "first-receipt", false, false); err == nil {
 		t.Fatal("fixture did not lose the first send's confirmation")
 	}
 	second := "I'll post an update within 3 hours."
-	if _, err := h.replyInboxDo(ctx, it.ID, second, "second-receipt", false, false); err != nil {
+	if _, err := h.Service.replyInboxDo(ctx, it.ID, second, "second-receipt", false, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.replyInboxDo(ctx, it.ID, first, "first-receipt", false, false); err != nil {
+	if _, err := h.Service.replyInboxDo(ctx, it.ID, first, "first-receipt", false, false); err != nil {
 		t.Fatal(err)
 	}
-	got := outwardReceipts(t, h.store())
+	got := outwardReceipts(t, h.Service.store())
 	found := false
 	for _, e := range got {
 		if e.Reply.Text == second {
@@ -610,9 +610,9 @@ func outwardReviewInbox(t *testing.T) (*inboxHub, *InboxItem, *replyRacingConnec
 	h.addConnector(c, false)
 	h.collectInbox(context.Background(), roundPoll)
 	it := openItem(t, h)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Connector.URL = "https://github.com/example/project/issues/17"
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	return h, it, c
 }
 
@@ -623,35 +623,35 @@ func TestOutboundPromiseInboxLocalRepeatIsNotAnotherDelivery(t *testing.T) {
 			h, it, c := outwardReviewInbox(t)
 			if source == "mail" {
 				h.in.mail = &fakeMail{}
-				h.inbox.mu.Lock()
+				h.Service.inbox.mu.Lock()
 				it.Connector = nil
 				it.Mail = &InboxMail{AccountID: "example", Mailbox: "INBOX", UIDs: []uint32{1}}
-				h.inbox.mu.Unlock()
+				h.Service.inbox.mu.Unlock()
 			}
 			text := "I'll share the results later."
-			if _, err := h.replyInboxDo(ctx, it.ID, text, "11111111-1111-4111-8111-111111111111", false, false); err != nil {
+			if _, err := h.Service.replyInboxDo(ctx, it.ID, text, "11111111-1111-4111-8111-111111111111", false, false); err != nil {
 				t.Fatal(err)
 			}
-			original := outwardReceipts(t, h.store())
+			original := outwardReceipts(t, h.Service.store())
 			if len(original) != 1 || original[0].SentAt.IsZero() {
 				t.Fatalf("missing initial delivery: %+v", original)
 			}
 			// A second client request is a local repeat by text, not a new
 			// provider delivery or a readback for that second send ID.
-			if _, err := h.replyInboxDo(ctx, it.ID, text, "22222222-2222-4222-8222-222222222222", false, false); err != nil {
+			if _, err := h.Service.replyInboxDo(ctx, it.ID, text, "22222222-2222-4222-8222-222222222222", false, false); err != nil {
 				t.Fatal(err)
 			}
-			got := outwardReceipts(t, h.store())
+			got := outwardReceipts(t, h.Service.store())
 			if len(got) != 1 || !got[0].SentAt.Equal(original[0].SentAt) || !got[0].FulfilledAt.IsZero() {
 				t.Fatalf("local duplicate was recorded as another delivery: %+v", got)
 			}
 			if source == "connector" && len(c.replies) != 1 || source == "mail" && len(h.in.mail.sent) != 1 {
 				t.Fatal("a local duplicate was sent to the provider")
 			}
-			if _, err := h.replyInboxDo(ctx, it.ID, "Here are the results.", "actual-update", false, false); err != nil {
+			if _, err := h.Service.replyInboxDo(ctx, it.ID, "Here are the results.", "actual-update", false, false); err != nil {
 				t.Fatal(err)
 			}
-			if got := outwardReceipts(t, h.store()); got[0].FulfilledAt.IsZero() {
+			if got := outwardReceipts(t, h.Service.store()); got[0].FulfilledAt.IsZero() {
 				t.Fatal("a genuinely new provider delivery did not fulfill the promise")
 			}
 		})
@@ -667,10 +667,10 @@ func TestOutboundPromiseInboxFreshDeliveryUsesActualSendTime(t *testing.T) {
 			topicURL := it.Connector.URL
 			if source == "mail" {
 				h.in.mail = &fakeMail{}
-				h.inbox.mu.Lock()
+				h.Service.inbox.mu.Lock()
 				it.Connector = nil
 				it.Mail = &InboxMail{AccountID: "example", Mailbox: "INBOX", UIDs: []uint32{1}}
-				h.inbox.mu.Unlock()
+				h.Service.inbox.mu.Unlock()
 				topic = it.Source + "/" + it.Account + "/" + it.ID
 				topicURL = "/inbox/" + it.ID
 			}
@@ -680,14 +680,14 @@ func TestOutboundPromiseInboxFreshDeliveryUsesActualSendTime(t *testing.T) {
 				"reply":   map[string]any{"id": replySendID(it.ID, text, clientID, nil), "topic": topic, "url": topicURL, "text": text},
 				"promise": true, "prepared_at": time.Now().Add(-3 * time.Hour).UTC(),
 			}}
-			if err := h.store().PutSetting(ctx, "assistant.outbound_commitments", intent); err != nil {
+			if err := h.Service.store().PutSetting(ctx, "assistant.outbound_commitments", intent); err != nil {
 				t.Fatal(err)
 			}
 			before := time.Now()
-			if _, err := h.replyInboxDo(ctx, it.ID, text, clientID, false, false); err != nil {
+			if _, err := h.Service.replyInboxDo(ctx, it.ID, text, clientID, false, false); err != nil {
 				t.Fatal(err)
 			}
-			got := outwardReceipts(t, h.store())
+			got := outwardReceipts(t, h.Service.store())
 			if len(got) != 1 || got[0].SentAt.Before(before) || got[0].SentAt.After(time.Now()) ||
 				!got[0].DueAt.Equal(got[0].SentAt.Add(24*time.Hour)) {
 				t.Fatalf("fresh provider delivery was backdated to an older intent: %+v", got)
@@ -702,7 +702,7 @@ func TestOutboundPromiseUnsupportedInboxReplyLeavesNoIntent(t *testing.T) {
 			ctx := context.Background()
 			h, it, c := outwardReviewInbox(t)
 			var changes []DocChange
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
 			switch source {
 			case "read-only connector":
 				it.Connector.CanReply = false
@@ -722,27 +722,27 @@ func TestOutboundPromiseUnsupportedInboxReplyLeavesNoIntent(t *testing.T) {
 			case "unsupported":
 				it.Connector = nil
 			}
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			const clientID = "33333333-3333-4333-8333-333333333333"
-			if _, err := h.replyInboxDo(ctx, it.ID, "I'll share the results later.", clientID, false, false, changes...); err == nil {
+			if _, err := h.Service.replyInboxDo(ctx, it.ID, "I'll share the results later.", clientID, false, false, changes...); err == nil {
 				t.Fatal("fixture unexpectedly supported this reply")
 			}
-			if got := outwardReceipts(t, h.store()); len(got) != 0 {
+			if got := outwardReceipts(t, h.Service.store()); len(got) != 0 {
 				t.Fatalf("reply rejected before a provider attempt left an outward intent: %+v", got)
 			}
 			if len(c.replies) != 0 {
 				t.Fatal("unsupported reply reached the provider")
 			}
 			if it.Connector != nil {
-				h.inbox.mu.Lock()
+				h.Service.inbox.mu.Lock()
 				it.Connector.CanReply = true
-				h.inbox.mu.Unlock()
+				h.Service.inbox.mu.Unlock()
 				// Reusing the request ID after correcting the unsupported
 				// action must not confirm the text that was never sent.
-				if _, err := h.replyInboxDo(ctx, it.ID, "Here are the results.", clientID, false, false); err != nil {
+				if _, err := h.Service.replyInboxDo(ctx, it.ID, "Here are the results.", clientID, false, false); err != nil {
 					t.Fatal(err)
 				}
-				if got := outwardReceipts(t, h.store()); len(got) != 0 {
+				if got := outwardReceipts(t, h.Service.store()); len(got) != 0 {
 					t.Fatalf("a later valid reply confirmed an unsent promise: %+v", got)
 				}
 			}
@@ -978,7 +978,7 @@ func outwardReplayReviewHub(t *testing.T, store Store, in *fakeInbox) *inboxHub 
 	}
 	f.inbox, in.svc = in, s
 	h := &inboxHub{Service: s, f: f, in: in}
-	h.inbox.init()
+	h.Service.inbox.init()
 	return h
 }
 
@@ -998,7 +998,7 @@ func TestOutboundPromiseReceiptWriteFailureCannotFulfillNewerPromise(t *testing.
 			it := openItem(t, h)
 			send := func(text, id string) {
 				t.Helper()
-				if _, err := h.replyInboxDo(ctx, it.ID, text, id, false, false); err != nil {
+				if _, err := h.Service.replyInboxDo(ctx, it.ID, text, id, false, false); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1020,7 +1020,7 @@ func TestOutboundPromiseReceiptWriteFailureCannotFulfillNewerPromise(t *testing.
 			}
 			if restart {
 				h = outwardReplayReviewHub(t, st, h.in)
-				if err := h.inboxReady(ctx); err != nil {
+				if err := h.Service.inboxReady(ctx); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1059,13 +1059,13 @@ func TestOutboundPromiseUntrackedOldProviderReplayCannotFulfillNewerPromise(t *t
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.replyInboxDo(ctx, it.ID, "I'll share the results later.", "new-promise", false, false); err != nil {
+	if _, err := h.Service.replyInboxDo(ctx, it.ID, "I'll share the results later.", "new-promise", false, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.replyInboxDo(ctx, it.ID, oldText, "old-untracked-update", false, false); err != nil {
+	if _, err := h.Service.replyInboxDo(ctx, it.ID, oldText, "old-untracked-update", false, false); err != nil {
 		t.Fatal(err)
 	}
-	got := outwardReceipts(t, h.store())
+	got := outwardReceipts(t, h.Service.store())
 	if len(c.replies) != 2 || len(got) != 2 || !got[0].FulfilledAt.IsZero() || got[1].SentAt.IsZero() {
 		t.Fatalf("old provider readback with a later intent fulfilled the new promise: sends=%d entries=%+v", len(c.replies), got)
 	}

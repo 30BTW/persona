@@ -104,7 +104,7 @@ func (s *interactiveLatencyStore) RecoverAssistantTurns(context.Context, time.Ti
 
 func useInteractiveLatencyStore(h *inboxHub) *interactiveLatencyStore {
 	st := &interactiveLatencyStore{inboxMemStore: h.st}
-	h.setStore(func() Store { return st })
+	h.Service.setStore(func() Store { return st })
 	return st
 }
 
@@ -151,7 +151,7 @@ func TestInteractiveTurnStartEffortAfterClear(t *testing.T) {
 						if err != nil || row == nil {
 							t.Fatalf("claim: %v %v", row, err)
 						}
-						h.runInteractiveTurn(t.Context(), store, *row)
+						h.Service.runInteractiveTurn(t.Context(), store, *row)
 						code, reply = inboxCall(t, h.Service, http.MethodGet, "/api/v1/assistant/turns/"+handoffClient, "")
 						if reply["state"] != "done" {
 							t.Fatalf("start receipt: %d %v", code, reply)
@@ -200,7 +200,7 @@ func TestInteractiveTurnAdmissionAndReplayWhileStarting(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		h.runInteractiveTurn(t.Context(), st, *row)
+		h.Service.runInteractiveTurn(t.Context(), st, *row)
 	}()
 	t.Cleanup(func() { <-done })
 	select {
@@ -258,7 +258,7 @@ func TestInteractiveInboxHandoffPersistsDeliveryBeforeRetryingRecord(t *testing.
 		if err != nil || row == nil {
 			t.Fatalf("claim %+v %v", row, err)
 		}
-		h.runInteractiveTurn(t.Context(), st, *row)
+		h.Service.runInteractiveTurn(t.Context(), st, *row)
 		recorded, _ := st.AssistantTurn(t.Context(), row.ID)
 		return recorded.State
 	}
@@ -276,9 +276,9 @@ func TestInteractiveInboxHandoffPersistsDeliveryBeforeRetryingRecord(t *testing.
 	}
 	// New email arrived before the Inbox record could commit. Record the turn
 	// that went in, but leave the newer item unread and open.
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Last = "101"
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	st.imu.Lock()
 	st.down = nil
 	st.imu.Unlock()
@@ -306,7 +306,7 @@ func TestInteractiveTurnReceiptIsScopedToSubmittingDevice(t *testing.T) {
 	r := httptest.NewRequest("POST", path, strings.NewReader(post))
 	r.Header.Set(assistantwire.DeviceIDHeader, "dev_example")
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
+	h.Service.ServeHTTP(w, r)
 	if w.Code != 202 {
 		t.Fatalf("owner admission status %d: %s", w.Code, w.Body)
 	}
@@ -317,7 +317,7 @@ func TestInteractiveTurnReceiptIsScopedToSubmittingDevice(t *testing.T) {
 	r = httptest.NewRequest("GET", receipt, nil)
 	r.Header.Set(assistantwire.DeviceIDHeader, "dev_example")
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, r)
+	h.Service.ServeHTTP(w, r)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"queued"`) {
 		t.Fatalf("owner receipt status %d: %s", w.Code, w.Body)
 	}

@@ -172,33 +172,33 @@ func TestInboxSendersRouteLazyResolutionAndDefaultPolicy(t *testing.T) {
 	mux := h.routes()
 	now := time.Now().UTC()
 
-	h.inbox.mu.Lock()
-	h.inbox.items["mail:1"] = &InboxItem{ID: "mail:1", Source: "mail", Kind: KindMail, Last: "u1", UpdatedAt: now, Mail: &InboxMail{AccountID: "a1", Mailbox: "INBOX", UIDs: []uint32{1}}}
-	h.inbox.items["doc:1"] = &InboxItem{ID: "doc:1", Source: "lark", Kind: KindDoc, Last: "d1", UpdatedAt: now, Doc: &InboxDoc{NoticeID: "n1"}}
-	h.inbox.items["moment:1"] = &InboxItem{ID: "moment:1", Source: "lark", Kind: KindMoment, Last: "m1", UpdatedAt: now, Moment: &InboxMoment{PostID: "p1"}}
-	h.inbox.items["gh:1"] = &InboxItem{ID: "gh:1", Source: "github", Kind: KindGroup, Last: "g1", UpdatedAt: now, Connector: &InboxConnector{Thread: "org/repo#1", CanReply: true}}
-	h.inbox.items["ro:1"] = &InboxItem{ID: "ro:1", Source: "larkcli", Kind: KindGroup, Last: "om_1", UpdatedAt: now, Connector: &InboxConnector{Thread: "larkcli:chat:oc_example_group", CanReply: false}}
-	h.inbox.items["lark:plain"] = &InboxItem{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items["mail:1"] = &InboxItem{ID: "mail:1", Source: "mail", Kind: KindMail, Last: "u1", UpdatedAt: now, Mail: &InboxMail{AccountID: "a1", Mailbox: "INBOX", UIDs: []uint32{1}}}
+	h.Service.inbox.items["doc:1"] = &InboxItem{ID: "doc:1", Source: "lark", Kind: KindDoc, Last: "d1", UpdatedAt: now, Doc: &InboxDoc{NoticeID: "n1"}}
+	h.Service.inbox.items["moment:1"] = &InboxItem{ID: "moment:1", Source: "lark", Kind: KindMoment, Last: "m1", UpdatedAt: now, Moment: &InboxMoment{PostID: "p1"}}
+	h.Service.inbox.items["gh:1"] = &InboxItem{ID: "gh:1", Source: "github", Kind: KindGroup, Last: "g1", UpdatedAt: now, Connector: &InboxConnector{Thread: "org/repo#1", CanReply: true}}
+	h.Service.inbox.items["ro:1"] = &InboxItem{ID: "ro:1", Source: "larkcli", Kind: KindGroup, Last: "om_1", UpdatedAt: now, Connector: &InboxConnector{Thread: "larkcli:chat:oc_example_group", CanReply: false}}
+	h.Service.inbox.items["lark:plain"] = &InboxItem{
 		ID: "lark:plain", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 	}
-	h.inbox.items["lark:topic"] = &InboxItem{
+	h.Service.inbox.items["lark:topic"] = &InboxItem{
 		ID: "lark:topic", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999", ThreadKind: LarkThreadTopic},
 	}
-	h.inbox.items["lark:missingacct"] = &InboxItem{
+	h.Service.inbox.items["lark:missingacct"] = &InboxItem{
 		ID: "lark:missingacct", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 99, FeedID: "700123456", ReplyTo: "700999"},
 	}
-	h.inbox.items["lark:merged"] = &InboxItem{
+	h.Service.inbox.items["lark:merged"] = &InboxItem{
 		ID: "lark:merged", Source: "lark", Kind: KindGroup, Last: "700998", UpdatedAt: now, MergedInto: "lark:plain",
 	}
-	h.inbox.items["cli:plain"] = &InboxItem{
+	h.Service.inbox.items["cli:plain"] = &InboxItem{
 		ID: "cli:plain", Source: "larkcli", Kind: KindGroup, Last: "om_100", UpdatedAt: now,
 		Connector:  &InboxConnector{Thread: "larkcli:chat:oc_example_group", CanReply: true},
 		Suggestion: &InboxSuggestion{Version: 3, Kind: SuggestTodo, Text: "Follow up"},
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	t.Run("non-IM, read-only, and non-reply version return empty list with zero prepare calls", func(t *testing.T) {
 		for _, path := range []string{
@@ -307,8 +307,8 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 	mux := h.routes()
 	now := time.Now().UTC()
 
-	h.inbox.mu.Lock()
-	h.inbox.items["lark:s1"] = &InboxItem{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items["lark:s1"] = &InboxItem{
 		ID: "lark:s1", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{
@@ -316,7 +316,7 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 			Mentions: []InboxMention{{ID: "ou_alice_1", Name: "Alice"}, {ID: "700111", Name: "Bob"}},
 		},
 	}
-	h.inbox.items["lark:s2"] = &InboxItem{
+	h.Service.inbox.items["lark:s2"] = &InboxItem{
 		ID: "lark:s2", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{
@@ -324,17 +324,17 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 			Mentions: []InboxMention{{ID: "ou_alice_1", Name: "Alice"}, {ID: "700111", Name: "Bob"}},
 		},
 	}
-	h.inbox.items["lark:unknown"] = &InboxItem{
+	h.Service.inbox.items["lark:unknown"] = &InboxItem{
 		ID: "lark:unknown", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark:       &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "Uncertain"},
 	}
-	h.inbox.items["mail:s1"] = &InboxItem{
+	h.Service.inbox.items["mail:s1"] = &InboxItem{
 		ID: "mail:s1", Source: "mail", Kind: KindMail, Last: "u1", UpdatedAt: now,
 		Mail:       &InboxMail{AccountID: "a1", Mailbox: "INBOX", UIDs: []uint32{1}},
 		Suggestion: &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "Mail reply"},
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	t.Run("answer-only, unknown/disabled sender, non-IM, and non-confirm reject fail-closed without mutating attempts", func(t *testing.T) {
 		connState.mu.Lock()
@@ -364,9 +364,9 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 				t.Fatalf("%s: got %d %v, want 400 invalid_sender_selection", tc.name, code, out)
 			}
 		}
-		h.inbox.mu.Lock()
-		attempts := len(h.inbox.items["lark:s1"].SuggestionAttempts)
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		attempts := len(h.Service.inbox.items["lark:s1"].SuggestionAttempts)
+		h.Service.inbox.mu.Unlock()
 		if attempts != 0 || len(larkCLI.sentList()) != 0 || len(larkPlug.sentList()) != 0 {
 			t.Fatalf("rejected confirms mutated state: attempts=%d cli=%d plug=%d",
 				attempts, len(larkCLI.sentList()), len(larkPlug.sentList()))
@@ -482,16 +482,16 @@ func TestInboxReplySelectedSenderDispatchAndLegacyCompat(t *testing.T) {
 	mux := h.routes()
 	now := time.Now().UTC()
 
-	h.inbox.mu.Lock()
-	h.inbox.items["lark:r1"] = &InboxItem{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items["lark:r1"] = &InboxItem{
 		ID: "lark:r1", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 	}
-	h.inbox.items["mail:r1"] = &InboxItem{
+	h.Service.inbox.items["mail:r1"] = &InboxItem{
 		ID: "mail:r1", Source: "mail", Kind: KindMail, Last: "u1", UpdatedAt: now,
 		Mail: &InboxMail{AccountID: "a1", Mailbox: "INBOX", UIDs: []uint32{1}},
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	t.Run("guards: answer-only 403, invalid/non-IM/changes 400, expected_sender_identity 409", func(t *testing.T) {
 		if code, _ := inboxCallWithRole(t, mux, "POST", "/api/v1/inbox/lark:r1/reply",
@@ -543,12 +543,12 @@ func TestInboxReplySelectedSenderDispatchAndLegacyCompat(t *testing.T) {
 
 	t.Run("empty selected_sender preserves legacy connectorReply path", func(t *testing.T) {
 		h.in.conns = []connector.Connector{legacyCLI}
-		h.inbox.mu.Lock()
-		h.inbox.items["cli:legacy"] = &InboxItem{
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.items["cli:legacy"] = &InboxItem{
 			ID: "cli:legacy", Source: "larkcli", Kind: KindGroup, Last: "om_1", UpdatedAt: now,
 			Connector: &InboxConnector{Thread: "larkcli:chat:oc_example_group", CanReply: true},
 		}
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Unlock()
 		code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/cli:legacy/reply", `{"text":"Legacy path"}`)
 		if code != http.StatusOK || out["done_by"] != "replied" || len(legacyCLI.got) != 1 || legacyCLI.got[0].Text != "Legacy path" {
 			t.Fatalf("legacy reply = %d %v got=%+v", code, out, legacyCLI.got)
@@ -559,11 +559,11 @@ func TestInboxReplySelectedSenderDispatchAndLegacyCompat(t *testing.T) {
 func TestInboxHandoffCardSelectedSender(t *testing.T) {
 	h, _, it := handoffHub(t)
 	st := &outboundMemoryStore{inboxMemStore: h.st}
-	h.setStore(func() Store { return st })
+	h.Service.setStore(func() Store { return st })
 	larkPlug, larkCLI, _ := makeLarkDualConnectors(t)
 	h.in.conns = []connector.Connector{larkPlug, larkCLI}
 
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Lark = &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"}
 	it.Suggestion = &InboxSuggestion{
 		Version:      1,
@@ -571,7 +571,7 @@ func TestInboxHandoffCardSelectedSender(t *testing.T) {
 		Text:         "Quote will arrive Friday.",
 		Conversation: &SessionRef{MachineID: "server", SessionID: "m1"},
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	mux := h.routes()
 	// Invalid selected_sender fails closed without closing item or notifying m1.
@@ -714,7 +714,7 @@ func TestInboxTaskDraftCardSelectedSender(t *testing.T) {
 	in := newFakeInbox()
 	f.inbox, in.svc = in, s
 	h := &inboxHub{Service: s, f: f, in: in, st: base.inboxMemStore}
-	h.inboxReady(context.Background())
+	h.Service.inboxReady(context.Background())
 	larkPlug, larkCLI, _ := makeLarkDualConnectors(t)
 	h.in.conns = []connector.Connector{larkPlug, larkCLI}
 	todo := startedTask(t, s, f)
@@ -723,9 +723,9 @@ func TestInboxTaskDraftCardSelectedSender(t *testing.T) {
 		Lark:  &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Agent: &InboxAgent{State: AgentRunning, SessionID: "s1", TodoID: todo.ID},
 	}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 
 	mux := h.routes()
 	draft(t, h, "Fix is live, please verify.")
@@ -776,7 +776,7 @@ func TestInboxLegacyReplyPolicyPassthroughWithSelectedSender(t *testing.T) {
 	h.in.conns = []connector.Connector{larkPlug, larkCLI}
 	now := time.Now().UTC()
 
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it := &InboxItem{
 		ID: "lark:rp1", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Preview: "Please confirm ETA",
@@ -795,8 +795,8 @@ func TestInboxLegacyReplyPolicyPassthroughWithSelectedSender(t *testing.T) {
 		ReplyReviewed:     it.ReplyReviewed,
 		SourceOf:          suggestionReplyTarget(it),
 	}
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 
 	mux := h.routes()
 	// 1) Invalid selected_sender through /reply -> routeLegacyReplyConfirmation -> actOnSuggestion fails closed 400.
@@ -849,13 +849,13 @@ func TestInboxOwnFullDeviceHeaderEnforcement(t *testing.T) {
 	mux := h.routes()
 	now := time.Now().UTC()
 
-	h.inbox.mu.Lock()
-	h.inbox.items["lark:dev1"] = &InboxItem{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items["lark:dev1"] = &InboxItem{
 		ID: "lark:dev1", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark:       &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "Device check"},
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	rejectedHeaders := []struct {
 		name string
@@ -898,13 +898,13 @@ func TestInboxOutboundMentionSmugglingProseOnlyAndConflicts(t *testing.T) {
 	mux := h.routes()
 	now := time.Now().UTC()
 
-	h.inbox.mu.Lock()
-	h.inbox.items["lark:at1"] = &InboxItem{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items["lark:at1"] = &InboxItem{
 		ID: "lark:at1", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark:       &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "OK"},
 	}
-	h.inbox.items["lark:conflict"] = &InboxItem{
+	h.Service.inbox.items["lark:conflict"] = &InboxItem{
 		ID: "lark:conflict", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{
@@ -914,7 +914,7 @@ func TestInboxOutboundMentionSmugglingProseOnlyAndConflicts(t *testing.T) {
 			Mentions: []InboxMention{{ID: "ou_alice_1", Name: "Alice"}, {ID: "ou_alice_2", Name: "Alice"}},
 		},
 	}
-	h.inbox.items["lark:cf_name"] = &InboxItem{
+	h.Service.inbox.items["lark:cf_name"] = &InboxItem{
 		ID: "lark:cf_name", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{
@@ -925,7 +925,7 @@ func TestInboxOutboundMentionSmugglingProseOnlyAndConflicts(t *testing.T) {
 		},
 	}
 	proseMsg := "Hi @Alice, see `@Bob`, [doc](https://example.com/@Bob), https://example.com/@Bob, user@Bob.example.com, @Bobhttps://example.com, @allhttps://example.com\n```\n@Bob\n```"
-	h.inbox.items["lark:prose_cli"] = &InboxItem{
+	h.Service.inbox.items["lark:prose_cli"] = &InboxItem{
 		ID: "lark:prose_cli", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{
@@ -938,7 +938,7 @@ func TestInboxOutboundMentionSmugglingProseOnlyAndConflicts(t *testing.T) {
 			},
 		},
 	}
-	h.inbox.items["lark:prose_plug"] = &InboxItem{
+	h.Service.inbox.items["lark:prose_plug"] = &InboxItem{
 		ID: "lark:prose_plug", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{
@@ -951,7 +951,7 @@ func TestInboxOutboundMentionSmugglingProseOnlyAndConflicts(t *testing.T) {
 			},
 		},
 	}
-	h.inbox.items["lark:url_adj"] = &InboxItem{
+	h.Service.inbox.items["lark:url_adj"] = &InboxItem{
 		ID: "lark:url_adj", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{
@@ -959,7 +959,7 @@ func TestInboxOutboundMentionSmugglingProseOnlyAndConflicts(t *testing.T) {
 			Mentions: []InboxMention{{ID: "ou_alice_1", Name: "Alice"}, {ID: "all", Name: "all"}},
 		},
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	// 1) Raw <at ...> XML smuggling rejected fail-closed on both /suggestion and /reply for both larkcli and plugin.
 	for _, rawText := range []string{
@@ -1022,27 +1022,27 @@ func TestInboxSendersAndReplyVisibilityFreshConfigMergedAndDoneGuards(t *testing
 	now := time.Now().UTC()
 	doneAt := now.Add(-time.Minute)
 
-	h.inbox.mu.Lock()
-	h.inbox.items["lark:vis"] = &InboxItem{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items["lark:vis"] = &InboxItem{
 		ID: "lark:vis", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		VisibilityExcluded: true,
 		Lark:               &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 	}
-	h.inbox.items["lark:orphan_merged"] = &InboxItem{
+	h.Service.inbox.items["lark:orphan_merged"] = &InboxItem{
 		ID: "lark:orphan_merged", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		MergedInto: "lark:missing_survivor",
 		Lark:       &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 	}
-	h.inbox.items["lark:done"] = &InboxItem{
+	h.Service.inbox.items["lark:done"] = &InboxItem{
 		ID: "lark:done", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		DoneAt: &doneAt, DoneBy: "replied",
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 	}
-	h.inbox.items["lark:open"] = &InboxItem{
+	h.Service.inbox.items["lark:open"] = &InboxItem{
 		ID: "lark:open", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	// 1) Persisted VisibilityExcluded=true with nil inboxCfg.Visibility: GET returns [] (0 prepares), POST refused (0 sends).
 	code, out := inboxCall(t, mux, "GET", "/api/v1/inbox/lark:vis/senders", "")
@@ -1116,28 +1116,28 @@ func TestInboxSelectedSenderPrePrepareReceiptAuditSettlementAndCrossThreadGuard(
 	mux := h.routes()
 	now := time.Now().UTC()
 
-	h.inbox.mu.Lock()
-	h.inbox.items["cli:thread1"] = &InboxItem{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items["cli:thread1"] = &InboxItem{
 		ID: "cli:thread1", Source: "larkcli", Kind: KindGroup, Last: "om_123", UpdatedAt: now,
 		Connector: &InboxConnector{Thread: "larkcli:chat:oc_example_group:thread:omt_1", CanReply: true},
 	}
-	h.inbox.items["cli:m2"] = &InboxItem{
+	h.Service.inbox.items["cli:m2"] = &InboxItem{
 		ID: "cli:m2", Source: "larkcli", Kind: KindGroup, Last: "om_123", UpdatedAt: now,
 		Connector: &InboxConnector{Thread: "larkcli:chat:oc_example_group", CanReply: true},
 	}
-	h.inbox.items["cli:m2_unk"] = &InboxItem{
+	h.Service.inbox.items["cli:m2_unk"] = &InboxItem{
 		ID: "cli:m2_unk", Source: "larkcli", Kind: KindGroup, Last: "om_123", UpdatedAt: now,
 		Connector: &InboxConnector{Thread: "larkcli:chat:oc_example_group", CanReply: true},
 	}
-	h.inbox.items["cli:m3_outcome"] = &InboxItem{
+	h.Service.inbox.items["cli:m3_outcome"] = &InboxItem{
 		ID: "cli:m3_outcome", Source: "larkcli", Kind: KindGroup, Last: "om_123", UpdatedAt: now,
 		Connector: &InboxConnector{Thread: "larkcli:chat:oc_example_group", CanReply: true},
 	}
-	h.inbox.items["cli:m3_audit"] = &InboxItem{
+	h.Service.inbox.items["cli:m3_audit"] = &InboxItem{
 		ID: "cli:m3_audit", Source: "larkcli", Kind: KindGroup, Last: "om_123", UpdatedAt: now,
 		Connector: &InboxConnector{Thread: "larkcli:chat:oc_example_group", CanReply: true},
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	// 1) m1: cross-connector reply_in_thread=true disabled on GET /senders and rejected 400 before SentAsUser insert.
 	code, out := inboxCall(t, mux, "GET", "/api/v1/inbox/cli:thread1/senders", "")
@@ -1250,8 +1250,8 @@ func TestInboxSendersHintAndNumericMentionParity(t *testing.T) {
 	mux := h.routes()
 	now := time.Now().UTC()
 
-	h.inbox.mu.Lock()
-	h.inbox.items["lark:num_plug"] = &InboxItem{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items["lark:num_plug"] = &InboxItem{
 		ID: "lark:num_plug", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{
@@ -1262,7 +1262,7 @@ func TestInboxSendersHintAndNumericMentionParity(t *testing.T) {
 			},
 		},
 	}
-	h.inbox.items["lark:num_cli"] = &InboxItem{
+	h.Service.inbox.items["lark:num_cli"] = &InboxItem{
 		ID: "lark:num_cli", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{
@@ -1273,7 +1273,7 @@ func TestInboxSendersHintAndNumericMentionParity(t *testing.T) {
 			},
 		},
 	}
-	h.inbox.items["lark:boundary_hint"] = &InboxItem{
+	h.Service.inbox.items["lark:boundary_hint"] = &InboxItem{
 		ID: "lark:boundary_hint", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 		Suggestion: &InboxSuggestion{
@@ -1286,7 +1286,7 @@ func TestInboxSendersHintAndNumericMentionParity(t *testing.T) {
 			},
 		},
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	// Disable larkcli bot so we verify hints attach ONLY to enabled larkcli options (user), never disabled bot or lark plugin.
 	connState.mu.Lock()

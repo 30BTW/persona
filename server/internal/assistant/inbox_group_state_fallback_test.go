@@ -17,7 +17,7 @@ func TestInboxGroupStateFallbackReopensHandledEvent(t *testing.T) {
 	g := &groupLark{batch: groupBatch(), placed: map[string]bool{}, fallback: connector.GroupFallbackResult{
 		Assign: []connector.GroupAssign{{Message: "m1060", Event: "lark:F1:900"}, {Message: "m1061", Event: "lark:F1:900"}}}}
 	h, _ := groupHub(t, g, nil)
-	item := h.inbox.items["lark:F1:900"]
+	item := h.Service.inbox.items["lark:F1:900"]
 	item.Count = 1
 	h.collectInbox(context.Background(), roundPoll)
 	h.waitGrouping()
@@ -33,8 +33,8 @@ func TestInboxGroupStateFallbackReopensHandledEvent(t *testing.T) {
 	if len(kinds) < 2 || kinds[0] != ChainReceived || kinds[1] != ChainReopened {
 		t.Fatalf("chain %v", kinds)
 	}
-	if len(h.inbox.items) != 2 || h.inbox.items["lark:F1:1060"] != nil {
-		t.Fatalf("the assignment opened another event: %v", h.inbox.items)
+	if len(h.Service.inbox.items) != 2 || h.Service.inbox.items["lark:F1:1060"] != nil {
+		t.Fatalf("the assignment opened another event: %v", h.Service.inbox.items)
 	}
 }
 

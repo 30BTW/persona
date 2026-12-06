@@ -36,10 +36,10 @@ func TestInboxReplyPolicyLegacyMirrorRetryAfterLostSuccessUsesCompletedReceiptLe
 	if a.Status != suggestionSent {
 		t.Fatalf("first mirror confirmation did not complete: %+v", a)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	open := it.open()
 	current := currentSuggestion(it)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if !open || current != nil {
 		t.Fatalf("test setup did not leave an open item with a completed receipt: open=%t suggestion=%+v", open, current)
 	}
@@ -66,11 +66,11 @@ func TestInboxReplyPolicyRejectedOnDemandDraftCannotBecomeDirectReplyLegacySchem
 		if code != http.StatusOK {
 			t.Fatalf("rejecting the mirror failed: code=%d out=%+v", code, out)
 		}
-		h.inbox.mu.Lock()
+		h.Service.inbox.mu.Lock()
 		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
 		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 		it.ReplyReviewed = false
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Unlock()
 		return h, lark, it
 	}
 
@@ -96,11 +96,11 @@ func TestInboxReplyPolicyRejectedOnDemandDraftCannotBecomeDirectReplyLegacySchem
 
 func TestInboxReplyPolicyLegacyChangesOnlyMirrorConfirmationPreservesEmptyTextLegacySchema(t *testing.T) {
 	h, lark, it := handledHub(t)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Lark = nil
 	it.Kind = KindDoc
 	it.Doc = &InboxDoc{NoticeID: "synthetic-document"}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	replyPolicyReview8OrdinaryItemLegacy(h, it)
 	const generated = "Synthetic AI comment that a changes-only confirmation must not post"
 	if g := finalReviewInstallMirror(h, it, generated); g == nil {
@@ -132,19 +132,19 @@ func TestInboxReplyPolicyFailedPublicationUnmarkedRowCannotSendAfterReloadLegacy
 		h.in.model = fakeModel(t, generated)
 		st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
 		st.before = func() {
-			h.inbox.mu.Lock()
-			h.inbox.touched(it.ID)
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.touched(it.ID)
+			h.Service.inbox.mu.Unlock()
 		}
-		h.setStore(func() Store { return st })
+		h.Service.setStore(func() Store { return st })
 		return h, c, it
 	}
 
 	t.Run("restart before tombstone", func(t *testing.T) {
 		h, c, it := newFailedPublication(t)
 		var restarted *Service
-		h.inbox.onDemandDraftSaveHook = func() {
-			h.inbox.onDemandDraftSaveHook = nil
+		h.Service.inbox.onDemandDraftSaveHook = func() {
+			h.Service.inbox.onDemandDraftSaveHook = nil
 			if _, err := suggestTool(t, h, `{"recap":"Metadata persisted in the publication gap"}`); err != nil {
 				t.Errorf("persisting the intermediate row failed: %v", err)
 				return
@@ -164,7 +164,7 @@ func TestInboxReplyPolicyFailedPublicationUnmarkedRowCannotSendAfterReloadLegacy
 				restarted = nil
 			}
 		}
-		if text, err := h.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
+		if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
 			t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
 		}
 		if restarted == nil {
@@ -181,20 +181,20 @@ func TestInboxReplyPolicyFailedPublicationUnmarkedRowCannotSendAfterReloadLegacy
 
 	t.Run("tombstone write fails", func(t *testing.T) {
 		h, c, it := newFailedPublication(t)
-		h.inbox.onDemandDraftSaveHook = func() {
-			h.inbox.onDemandDraftSaveHook = nil
-			h.setStore(func() Store { return h.st })
+		h.Service.inbox.onDemandDraftSaveHook = func() {
+			h.Service.inbox.onDemandDraftSaveHook = nil
+			h.Service.setStore(func() Store { return h.st })
 			if _, err := suggestTool(t, h, `{"recap":"Metadata persisted before the failing tombstone"}`); err != nil {
 				t.Errorf("persisting the intermediate row failed: %v", err)
 			}
-			h.setStore(func() Store {
+			h.Service.setStore(func() Store {
 				return &replyPolicyDraftFailStore{inboxMemStore: h.st, before: func() {}}
 			})
 		}
-		if text, err := h.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
+		if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
 			t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
 		}
-		h.setStore(func() Store { return h.st })
+		h.Service.setStore(func() Store { return h.st })
 		restarted := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})
 		if err := restarted.inboxReady(t.Context()); err != nil {
 			t.Fatal(err)
@@ -231,8 +231,8 @@ func TestInboxReplyPolicyWorkbenchTransientDraftDoesNotBorrowLiveMirrorVersionLe
 	// The old path sends A as an edit of B. Both the outer edit veto and the attempt-side veto need a classification.
 	replyPolicyDraftSequenceModel(t, h, nil, generated,
 		`{"category":"ordinary_coordination"}`, `{"category":"ordinary_coordination"}`)
-	h.inbox.workbenchDraftHook = func() {
-		h.inbox.workbenchDraftHook = nil
+	h.Service.inbox.workbenchDraftHook = func() {
+		h.Service.inbox.workbenchDraftHook = nil
 		replyPolicyReview8OrdinaryItemLegacy(h, it)
 		finalReviewInstallMirror(h, it, replacement)
 	}
@@ -269,11 +269,11 @@ func TestInboxReplyPolicyWorkbenchTransientSendRechecksPolicyAfterMutexWaitLegac
 		t.Run(tc.name, func(t *testing.T) {
 			h, lark, it := handledHub(t)
 			h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.ReplyPolicy = nil })
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
 			it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
 			it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 			it.ReplyReviewed = false
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			if mirroredLegacyReply(it) != nil {
 				t.Fatal("test setup unexpectedly has a mirror")
 			}
@@ -286,10 +286,10 @@ func TestInboxReplyPolicyWorkbenchTransientSendRechecksPolicyAfterMutexWaitLegac
 					once.mu.Unlock()
 				}
 			}()
-			h.inbox.replies.Store(it.ID, once)
+			h.Service.inbox.replies.Store(it.ID, once)
 			result := make(chan error, 1)
 			go func() {
-				_, err := h.replyInboxFromVersion(t.Context(), it.ID, "Synthetic transient AI draft", "feishu-workbench-review9-policy-wait", true, 0)
+				_, err := h.Service.replyInboxFromVersion(t.Context(), it.ID, "Synthetic transient AI draft", "feishu-workbench-review9-policy-wait", true, 0)
 				result <- err
 			}()
 			select {
@@ -340,10 +340,10 @@ func TestInboxReplyPolicyUnversionedWorkbenchCardCannotRetryFailedAttemptLegacyS
 		replyPolicyReview8OrdinaryItemLegacy(h, it)
 		updated := replyPolicyEnableWorkbench(h)
 		finalReviewInstallMirror(h, it, text)
-		oldValue := replyPolicyWorkbenchActionValue(t, h.draftCard(t.Context(), *it, text, nil, "").JSON(), "send")
+		oldValue := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(t.Context(), *it, text, nil, "").JSON(), "send")
 		delete(oldValue, "version")
 		finalReviewInstallMirror(h, it, text)
-		currentValue := replyPolicyWorkbenchActionValue(t, h.draftCard(t.Context(), *it, text, nil, "").JSON(), "send")
+		currentValue := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(t.Context(), *it, text, nil, "").JSON(), "send")
 		if version := replyPolicyReview8Version(currentValue["version"]); version != 2 {
 			t.Fatalf("test setup did not render replacement version 2: version=%d", version)
 		}
@@ -428,10 +428,10 @@ func TestInboxReplyPolicyLegacyMirrorRetryAfterLostSuccessUsesCompletedReceipt(t
 	if a.Status != suggestionSent {
 		t.Fatalf("first mirror confirmation did not complete: %+v", a)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	open := it.open()
 	current := currentSuggestion(it)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if !open || current != nil {
 		t.Fatalf("test setup did not leave an open item with a completed receipt: open=%t suggestion=%+v", open, current)
 	}
@@ -461,7 +461,7 @@ func TestInboxReplyPolicyRejectedOnDemandDraftCannotBecomeDirectReply(t *testing
 		if code != http.StatusOK {
 			t.Fatalf("rejecting the mirror failed: code=%d out=%+v", code, out)
 		}
-		h.inbox.mu.Lock()
+		h.Service.inbox.mu.Lock()
 		{
 			replyPolicyTestSetCategory(it, "approval_permission")
 			replyPolicyTestSetRoute(it, "owner_only")
@@ -473,7 +473,7 @@ func TestInboxReplyPolicyRejectedOnDemandDraftCannotBecomeDirectReply(t *testing
 		{
 			replyPolicyTestSetReviewed(it, false)
 		}
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Unlock()
 		return h, lark, it
 	}
 
@@ -499,11 +499,11 @@ func TestInboxReplyPolicyRejectedOnDemandDraftCannotBecomeDirectReply(t *testing
 
 func TestInboxReplyPolicyLegacyChangesOnlyMirrorConfirmationPreservesEmptyText(t *testing.T) {
 	h, lark, it := handledHub(t)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Lark = nil
 	it.Kind = KindDoc
 	it.Doc = &InboxDoc{NoticeID: "synthetic-document"}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	replyPolicyReview8OrdinaryItem(h, it)
 	const generated = "Synthetic AI comment that a changes-only confirmation must not post"
 	if g := finalReviewInstallMirror(h, it, generated); g == nil {
@@ -536,19 +536,19 @@ func TestInboxReplyPolicyFailedPublicationUnmarkedRowCannotSendAfterReload(t *te
 		replyPolicyOrdinaryDraftModel(t, h, generated)
 		st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
 		st.before = func() {
-			h.inbox.mu.Lock()
-			h.inbox.touched(it.ID)
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.touched(it.ID)
+			h.Service.inbox.mu.Unlock()
 		}
-		h.setStore(func() Store { return st })
+		h.Service.setStore(func() Store { return st })
 		return h, c, it
 	}
 
 	t.Run("restart before tombstone", func(t *testing.T) {
 		h, c, it := newFailedPublication(t)
 		var restarted *Service
-		h.inbox.onDemandDraftSaveHook = func() {
-			h.inbox.onDemandDraftSaveHook = nil
+		h.Service.inbox.onDemandDraftSaveHook = func() {
+			h.Service.inbox.onDemandDraftSaveHook = nil
 			if _, err := suggestTool(t, h, `{"recap":"Metadata persisted in the publication gap"}`); err != nil {
 				t.Errorf("persisting the intermediate row failed: %v", err)
 				return
@@ -568,7 +568,7 @@ func TestInboxReplyPolicyFailedPublicationUnmarkedRowCannotSendAfterReload(t *te
 				restarted = nil
 			}
 		}
-		if text, err := h.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
+		if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
 			t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
 		}
 		if restarted == nil {
@@ -585,20 +585,20 @@ func TestInboxReplyPolicyFailedPublicationUnmarkedRowCannotSendAfterReload(t *te
 
 	t.Run("tombstone write fails", func(t *testing.T) {
 		h, c, it := newFailedPublication(t)
-		h.inbox.onDemandDraftSaveHook = func() {
-			h.inbox.onDemandDraftSaveHook = nil
-			h.setStore(func() Store { return h.st })
+		h.Service.inbox.onDemandDraftSaveHook = func() {
+			h.Service.inbox.onDemandDraftSaveHook = nil
+			h.Service.setStore(func() Store { return h.st })
 			if _, err := suggestTool(t, h, `{"recap":"Metadata persisted before the failing tombstone"}`); err != nil {
 				t.Errorf("persisting the intermediate row failed: %v", err)
 			}
-			h.setStore(func() Store {
+			h.Service.setStore(func() Store {
 				return &replyPolicyDraftFailStore{inboxMemStore: h.st, before: func() {}}
 			})
 		}
-		if text, err := h.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
+		if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
 			t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
 		}
-		h.setStore(func() Store { return h.st })
+		h.Service.setStore(func() Store { return h.st })
 		restarted := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})
 		if err := restarted.inboxReady(t.Context()); err != nil {
 			t.Fatal(err)
@@ -635,8 +635,8 @@ func TestInboxReplyPolicyWorkbenchTransientDraftDoesNotBorrowLiveMirrorVersion(t
 	// The old path sends A as an edit of B. Both the outer edit veto and the attempt-side veto need a classification.
 	replyPolicyDraftSequenceModel(t, h, nil, generated,
 		`{"category":"ordinary_coordination"}`, `{"category":"ordinary_coordination"}`)
-	h.inbox.workbenchDraftHook = func() {
-		h.inbox.workbenchDraftHook = nil
+	h.Service.inbox.workbenchDraftHook = func() {
+		h.Service.inbox.workbenchDraftHook = nil
 		replyPolicyReview8OrdinaryItem(h, it)
 		finalReviewInstallMirror(h, it, replacement)
 	}
@@ -674,7 +674,7 @@ func TestInboxReplyPolicyWorkbenchTransientSendRechecksPolicyAfterMutexWait(t *t
 		t.Run(tc.name, func(t *testing.T) {
 			h, lark, it := handledHub(t)
 			h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.ReplyPolicy = &assistantwire.InboxReplyPolicyConfig{} })
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
 			{
 				replyPolicyTestSetCategory(it, "approval_permission")
 				replyPolicyTestSetRoute(it, "owner_only")
@@ -686,7 +686,7 @@ func TestInboxReplyPolicyWorkbenchTransientSendRechecksPolicyAfterMutexWait(t *t
 			{
 				replyPolicyTestSetReviewed(it, false)
 			}
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			if mirroredLegacyReply(it) != nil {
 				t.Fatal("test setup unexpectedly has a mirror")
 			}
@@ -699,10 +699,10 @@ func TestInboxReplyPolicyWorkbenchTransientSendRechecksPolicyAfterMutexWait(t *t
 					once.mu.Unlock()
 				}
 			}()
-			h.inbox.replies.Store(it.ID, once)
+			h.Service.inbox.replies.Store(it.ID, once)
 			result := make(chan error, 1)
 			go func() {
-				_, err := h.replyInboxFromVersion(t.Context(), it.ID, "Synthetic transient AI draft", "feishu-workbench-review9-policy-wait", true, 0)
+				_, err := h.Service.replyInboxFromVersion(t.Context(), it.ID, "Synthetic transient AI draft", "feishu-workbench-review9-policy-wait", true, 0)
 				result <- err
 			}()
 			select {
@@ -753,11 +753,11 @@ func TestInboxReplyPolicyUnversionedWorkbenchCardCannotRetryFailedAttempt(t *tes
 		replyPolicyReview8OrdinaryItem(h, it)
 		updated := replyPolicyEnableWorkbench(h)
 		finalReviewInstallMirror(h, it, text)
-		oldValue := replyPolicyWorkbenchActionValue(t, h.draftCard(t.Context(), *it, text, nil, "").JSON(), "send")
+		oldValue := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(t.Context(), *it, text, nil, "").JSON(), "send")
 		delete(oldValue, "version")
 		finalReviewInstallMirror(h, it, text)
 		h.in.setModel(fakeModel(t, `{"category":"ordinary_coordination"}`))
-		currentValue := replyPolicyWorkbenchActionValue(t, h.draftCard(t.Context(), *it, text, nil, "").JSON(), "send")
+		currentValue := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(t.Context(), *it, text, nil, "").JSON(), "send")
 		if version := replyPolicyReview8Version(currentValue["version"]); version != 2 {
 			t.Fatalf("test setup did not render replacement version 2: version=%d", version)
 		}

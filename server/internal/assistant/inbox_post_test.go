@@ -17,7 +17,7 @@ import (
 func postHub(t *testing.T) *inboxHub {
 	t.Helper()
 	h := newInboxHub(t)
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	waitNeedsYouIdle(t, h.Service)
@@ -25,9 +25,9 @@ func postHub(t *testing.T) *inboxHub {
 }
 
 func postItems(h *inboxHub) (out []*InboxItem) {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
-	for _, it := range h.inbox.items {
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
+	for _, it := range h.Service.inbox.items {
 		if it.Source == inboxPostSource {
 			out = append(out, it)
 		}
@@ -38,7 +38,7 @@ func postItems(h *inboxHub) (out []*InboxItem) {
 func TestInboxPostMakesAGenericRow(t *testing.T) {
 	ctx := context.Background()
 	h := postHub(t)
-	out, err := h.toolInboxPost(ctx, "m1", "s1", json.RawMessage(`{"title":"Price drop","summary":"20% off until Sunday","tier":"action","reason":"you asked to hear about drops"}`))
+	out, err := h.Service.toolInboxPost(ctx, "m1", "s1", json.RawMessage(`{"title":"Price drop","summary":"20% off until Sunday","tier":"action","reason":"you asked to hear about drops"}`))
 	if err != nil || !strings.Contains(out, "Added") {
 		t.Fatalf("post: %q %v", out, err)
 	}
@@ -65,7 +65,7 @@ func TestInboxPostKeepsMarkdownInBody(t *testing.T) {
 	ctx := context.Background()
 	h := postHub(t)
 	md := "**Morning briefing · Mon**\nToday: one tutorial.\n\n## Classes\n- **Tutorial: 10:30–12:20**, room B2\n- Short quiz, `no` make-up\n"
-	if _, err := h.postToInbox(ctx, "m1", "s1", inboxPostArgs{Title: "Morning briefing", Summary: md, Reason: "daily"}, time.Now()); err != nil {
+	if _, err := h.Service.postToInbox(ctx, "m1", "s1", inboxPostArgs{Title: "Morning briefing", Summary: md, Reason: "daily"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	items := postItems(h)
@@ -101,7 +101,7 @@ func TestInboxPostKeepsMarkdownInBody(t *testing.T) {
 
 	// A long briefing: the summary is cut for the row, the body keeps all of it.
 	long := "# Weekly\n" + strings.Repeat("- **item** with a few words\n", 60)
-	if _, err := h.postToInbox(ctx, "m1", "s2", inboxPostArgs{Title: "Weekly", Summary: long, Reason: "weekly"}, time.Now()); err != nil {
+	if _, err := h.Service.postToInbox(ctx, "m1", "s2", inboxPostArgs{Title: "Weekly", Summary: long, Reason: "weekly"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, it := range postItems(h) {
@@ -120,19 +120,19 @@ func TestInboxPostRepeatUpdatesOneRow(t *testing.T) {
 	h := postHub(t)
 	now := time.Now()
 	a := inboxPostArgs{Title: "Briefing", Summary: "first", Reason: "daily"}
-	if _, err := h.postToInbox(ctx, "m1", "s1", a, now); err != nil {
+	if _, err := h.Service.postToInbox(ctx, "m1", "s1", a, now); err != nil {
 		t.Fatal(err)
 	}
 	// Handled meanwhile: the repeat opens it again with the newest content.
-	h.inbox.mu.Lock()
-	for _, it := range h.inbox.items {
+	h.Service.inbox.mu.Lock()
+	for _, it := range h.Service.inbox.items {
 		if it.Source == inboxPostSource {
 			it.done(now, "user")
 		}
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	a.Summary = "second"
-	got, err := h.postToInbox(ctx, "m1", "s1", a, now.Add(10*time.Minute))
+	got, err := h.Service.postToInbox(ctx, "m1", "s1", a, now.Add(10*time.Minute))
 	if err != nil || !got.updated {
 		t.Fatalf("repeat: %+v %v", got, err)
 	}
@@ -141,10 +141,10 @@ func TestInboxPostRepeatUpdatesOneRow(t *testing.T) {
 		t.Fatalf("one row, open, newest content: %d %+v", len(items), items)
 	}
 	// Past the window: a row of its own; another conversation: another row.
-	if got, err := h.postToInbox(ctx, "m1", "s1", a, now.Add(10*time.Minute+inboxPostWindow+time.Minute)); err != nil || got.updated {
+	if got, err := h.Service.postToInbox(ctx, "m1", "s1", a, now.Add(10*time.Minute+inboxPostWindow+time.Minute)); err != nil || got.updated {
 		t.Fatalf("after the window: %+v %v", got, err)
 	}
-	if _, err := h.postToInbox(ctx, "m1", "s2", a, now); err != nil {
+	if _, err := h.Service.postToInbox(ctx, "m1", "s2", a, now); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(postItems(h)); n != 3 {
@@ -156,15 +156,15 @@ func TestInboxPostRefusals(t *testing.T) {
 	ctx := context.Background()
 	h := postHub(t)
 	for _, args := range []string{`{"title":"x","summary":"y"}`, `{"summary":"y","reason":"r"}`, `{"title":"x","summary":"y","reason":"r","tier":"noise"}`} {
-		if _, err := h.toolInboxPost(ctx, "m1", "s1", json.RawMessage(args)); err == nil {
+		if _, err := h.Service.toolInboxPost(ctx, "m1", "s1", json.RawMessage(args)); err == nil {
 			t.Errorf("%s: want an error", args)
 		}
 	}
 	off := false
-	if _, err := h.updateSettings(ctx, func(v *Settings) error { v.InboxPost = &off; return nil }); err != nil {
+	if _, err := h.Service.updateSettings(ctx, func(v *Settings) error { v.InboxPost = &off; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	out, err := h.toolInboxPost(ctx, "m1", "s1", json.RawMessage(`{"title":"x","summary":"y","reason":"r"}`))
+	out, err := h.Service.toolInboxPost(ctx, "m1", "s1", json.RawMessage(`{"title":"x","summary":"y","reason":"r"}`))
 	if err != nil || !strings.Contains(out, "turned off") || len(postItems(h)) != 0 {
 		t.Fatalf("switch off: %q %v, %d rows", out, err, len(postItems(h)))
 	}

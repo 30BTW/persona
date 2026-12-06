@@ -61,7 +61,7 @@ func inboxTool(t *testing.T, h *inboxHub, session, name, args string) proto.Tool
 	if args == "" {
 		args = `{}`
 	}
-	return h.Tool(t.Context(), ToolCall{MachineID: "server", SessionID: session, Name: name, Arguments: json.RawMessage(args)})
+	return h.Service.Tool(t.Context(), ToolCall{MachineID: "server", SessionID: session, Name: name, Arguments: json.RawMessage(args)})
 }
 
 func requireInboxRefusal(t *testing.T, res proto.ToolResult, name string) {
@@ -80,8 +80,8 @@ func TestInboxModelOutboundToolsDenied(t *testing.T) {
 		"mail_send": false, "github_comment": false, "github_review": false,
 		"lark_image": false, "lark_agent_reply": false, "example_future_write": false, "computer_run": false,
 	}}
-	h.SetExtensions(ext)
-	h.originSet(t.Context(), "server", "s1", OriginInbox, "lark:f1:100", "")
+	h.Service.SetExtensions(ext)
+	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, "lark:f1:100", "")
 
 	own := []string{
 		"notify_user", "ask_user", "agent_start", "agent_send", "conversation_send",
@@ -98,7 +98,7 @@ func TestInboxModelOutboundToolsDenied(t *testing.T) {
 	}
 	for _, name := range extensionWrites {
 		t.Run(name, func(t *testing.T) {
-			res := h.mcpCallWithOrigin(t.Context(), "server", "s1", name, json.RawMessage(`{}`), true, OriginInbox)
+			res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", name, json.RawMessage(`{}`), true, OriginInbox)
 			requireInboxRefusal(t, res, name)
 		})
 	}
@@ -123,17 +123,17 @@ func TestInboxModelOutboundToolsDenied(t *testing.T) {
 func TestInboxModelReadOnlyInvestigationAndSuggestion(t *testing.T) {
 	h, lark, it := handledHub(t)
 	ext := &policyExtensions{read: map[string]bool{"lark_chats": true, "lark_image": true, "mail_search": true, "subscription_list": true}}
-	h.SetExtensions(ext)
-	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.SetExtensions(ext)
+	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 
 	for _, name := range []string{"lark_chats", "lark_image", "mail_search", "subscription_list"} {
-		res := h.mcpCallWithOrigin(t.Context(), "server", "s1", name, json.RawMessage(`{}`), true, OriginInbox)
+		res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", name, json.RawMessage(`{}`), true, OriginInbox)
 		if res.IsError || toolText(res) != "read "+name {
 			t.Fatalf("read-only %s: %+v", name, res)
 		}
 	}
-	h.knowledge = newKnowledge(h.Service, &knowledge.Options{Dir: t.TempDir()})
-	t.Cleanup(h.knowledge.End)
+	h.Service.knowledge = newKnowledge(h.Service, &knowledge.Options{Dir: t.TempDir()})
+	t.Cleanup(h.Service.knowledge.End)
 	h.f.hello.KB = &KBSettings{ReadOnly: true}
 	if res := inboxTool(t, h, "s1", "kb_search", `{"query":"project context"}`); res.IsError {
 		t.Fatalf("KB read through the model entry point: %+v", res)
@@ -141,13 +141,13 @@ func TestInboxModelReadOnlyInvestigationAndSuggestion(t *testing.T) {
 	h.f.answerApp(assistantwire.AppPhone, assistantwire.PhoneCall, func(json.RawMessage) (any, error) {
 		return proto.TextResult(`{"events":[]}`, false), nil
 	})
-	if res := h.mcpCallWithOrigin(t.Context(), "server", "s1", "phone_calendar_events", json.RawMessage(`{}`), true, OriginInbox); res.IsError {
+	if res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "phone_calendar_events", json.RawMessage(`{}`), true, OriginInbox); res.IsError {
 		t.Fatalf("phone read through the model entry point: %+v", res)
 	}
 	if calls := h.f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall); len(calls) != 1 {
 		t.Fatalf("phone read executed %d times, want 1", len(calls))
 	}
-	if _, refused := h.inboxModelRefusal(t.Context(), "server", "s1", OriginInbox, "agents_list"); refused {
+	if _, refused := h.Service.inboxModelRefusal(t.Context(), "server", "s1", OriginInbox, "agents_list"); refused {
 		t.Fatal("read-only Agent investigation was refused")
 	}
 	turn := inboxTestProcessingTurn(h, "s1")
@@ -155,9 +155,9 @@ func TestInboxModelReadOnlyInvestigationAndSuggestion(t *testing.T) {
 	if res := inboxTool(t, h, "s1", "inbox_suggest", args); res.IsError {
 		t.Fatalf("inbox_suggest: %+v", res)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	suggestion := it.Suggestion
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if suggestion == nil || suggestion.Text != "Suggested reply" || len(lark.got) != 0 {
 		t.Fatalf("suggestion=%+v, outbound replies=%v", suggestion, lark.got)
 	}
@@ -166,17 +166,17 @@ func TestInboxModelReadOnlyInvestigationAndSuggestion(t *testing.T) {
 func TestSourceOnlyInboxToolPolicy(t *testing.T) {
 	h, _, it := handledHub(t)
 	ext := &policyExtensions{read: map[string]bool{"lark_messages": true, "lark_chats": true, "lark_search": true}}
-	h.SetExtensions(ext)
+	h.Service.SetExtensions(ext)
 	h.setConfig(func(c *assistantwire.InboxConfig) {
 		c.Agent.ReadProfile = "source_only"
 		c.Agent.ConnectorTools = []string{"lark_messages", "lark_search"}
 	})
-	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	for _, name := range []string{
 		"kb_search", "kb_get", "kb_update", "conversation_read", "agent_read", "agents_list",
 		"lark_search", "lark_chats", "phone_calendar_events", "inbox_folders",
 	} {
-		res := h.mcpCallWithOrigin(t.Context(), "server", "s1", name, json.RawMessage(`{}`), true, OriginInbox)
+		res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", name, json.RawMessage(`{}`), true, OriginInbox)
 		if !res.IsError {
 			t.Errorf("source_only allowed %s: %+v", name, res)
 		}
@@ -185,11 +185,11 @@ func TestSourceOnlyInboxToolPolicy(t *testing.T) {
 		t.Fatalf("refused source_only connector calls executed: %v", ext.calls)
 	}
 	for _, name := range []string{"inbox_suggest", "inbox_draft"} {
-		if _, refused := h.inboxModelRefusal(t.Context(), "server", "s1", OriginInbox, name); refused {
+		if _, refused := h.Service.inboxModelRefusal(t.Context(), "server", "s1", OriginInbox, name); refused {
 			t.Errorf("source_only refused the suggestion tool %s", name)
 		}
 	}
-	res := h.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_messages", json.RawMessage(`{"chat_id":"synthetic-group"}`), true, OriginInbox)
+	res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_messages", json.RawMessage(`{"chat_id":"synthetic-group"}`), true, OriginInbox)
 	if res.IsError || toolText(res) != "read lark_messages" || len(ext.calls) != 1 {
 		t.Fatalf("allowlisted source read: %+v, calls=%v", res, ext.calls)
 	}
@@ -201,13 +201,13 @@ func TestSourceOnlyInboxToolPolicyRejectsSubscriptionReads(t *testing.T) {
 		read:       map[string]bool{"subscription_get": true},
 		connectors: map[string]bool{"subscription_get": false},
 	}
-	h.SetExtensions(ext)
+	h.Service.SetExtensions(ext)
 	h.setConfig(func(c *assistantwire.InboxConfig) {
 		c.Agent.ReadProfile = "source_only"
 		c.Agent.ConnectorTools = []string{"subscription_get"}
 	})
-	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
-	res := h.mcpCallWithOrigin(t.Context(), "server", "s1", "subscription_get", json.RawMessage(`{}`), true, OriginInbox)
+	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "subscription_get", json.RawMessage(`{}`), true, OriginInbox)
 	if !res.IsError {
 		t.Fatalf("source_only allowed a non-connector subscription read: %+v", res)
 	}
@@ -219,14 +219,14 @@ func TestSourceOnlyInboxToolPolicyRejectsSubscriptionReads(t *testing.T) {
 func TestUnknownInboxReadProfileFailsClosed(t *testing.T) {
 	h, _, it := handledHub(t)
 	ext := &policyExtensions{read: map[string]bool{"lark_messages": true}}
-	h.SetExtensions(ext)
+	h.Service.SetExtensions(ext)
 	h.setConfig(func(c *assistantwire.InboxConfig) {
 		c.Agent.ReadProfile = "misspelled"
 		c.Agent.ConnectorTools = []string{"lark_messages"}
 	})
-	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	for _, name := range []string{"lark_messages", "kb_search", "inbox_folders"} {
-		if _, refused := h.inboxModelRefusal(t.Context(), "server", "s1", OriginInbox, name); !refused {
+		if _, refused := h.Service.inboxModelRefusal(t.Context(), "server", "s1", OriginInbox, name); !refused {
 			t.Errorf("an unknown read profile allowed %s", name)
 		}
 	}
@@ -237,9 +237,9 @@ func TestUnknownInboxReadProfileFailsClosed(t *testing.T) {
 func TestInboxNativeChildAgentCannotSend(t *testing.T) {
 	h, _, _ := handledHub(t)
 	ext := &policyExtensions{read: map[string]bool{"mail_send": false}}
-	h.SetExtensions(ext)
+	h.Service.SetExtensions(ext)
 	for _, name := range []string{"agent_send", "conversation_send", "mail_send"} {
-		res := h.mcpCallWithOrigin(t.Context(), "server", "s1", name, json.RawMessage(`{}`), true, OriginInbox)
+		res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", name, json.RawMessage(`{}`), true, OriginInbox)
 		requireInboxRefusal(t, res, name)
 	}
 	if len(ext.calls) != 0 {
@@ -253,7 +253,7 @@ func TestInboxOriginHintDeniesBeforeOriginBook(t *testing.T) {
 	h := agentHub(t)
 	h.f.setSessions("server", proto.Session{SessionID: "early-session", Status: proto.StatusWorking})
 	for _, name := range []string{"notify_user", "agent_start", "conversation_send"} {
-		res := h.mcpCallWithOrigin(t.Context(), "server", "early-session", name, json.RawMessage(`{}`), true, OriginInbox)
+		res := h.Service.mcpCallWithOrigin(t.Context(), "server", "early-session", name, json.RawMessage(`{}`), true, OriginInbox)
 		requireInboxRefusal(t, res, name)
 	}
 }
@@ -274,7 +274,7 @@ func TestOrdinaryOriginsKeepNotifyDelegationAndConversationSend(t *testing.T) {
 			h.f.setSessions("server",
 				proto.Session{SessionID: caller, Assistant: true, Status: proto.StatusWorking, Cwd: "/work"},
 				proto.Session{SessionID: target, Assistant: true, Status: proto.StatusWorking, Cwd: "/work"})
-			h.originSet(t.Context(), "server", caller, origin.origin, "", "")
+			h.Service.originSet(t.Context(), "server", caller, origin.origin, "", "")
 			if res := inboxTool(t, h, caller, "notify_user", `{"title":"Update","body":"Read-only work is done"}`); res.IsError {
 				t.Fatalf("notify_user: %+v", res)
 			}
@@ -301,7 +301,7 @@ func TestInboxStartUsesOnlyItsOwnPermissionOverride(t *testing.T) {
 	h := agentHub(t)
 	start := func(p StartParams) (map[string]any, proto.Session) {
 		t.Helper()
-		sess, err := h.Start(t.Context(), p)
+		sess, err := h.Service.Start(t.Context(), p)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -364,9 +364,9 @@ func TestInboxLaterSendReattestsManagerOrigin(t *testing.T) {
 	h := agentHub(t)
 	const session = "inbox-after-node-restart"
 	h.f.setSessions("server", proto.Session{SessionID: session, Assistant: true, Status: proto.StatusWorking, Cwd: "/work"})
-	h.originSet(t.Context(), "server", session, OriginInbox, "lark:real-item:1", "")
+	h.Service.originSet(t.Context(), "server", session, OriginInbox, "lark:real-item:1", "")
 	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
-	params, err := h.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: session,
+	params, err := h.Service.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: session,
 		Params: map[string]any{"text": "Continue", "origin": OriginUser, "origin_known": false, "permission_mode": proto.ModePlan, "inbox_permission_mode": proto.ModeDefault}})
 	if err != nil {
 		t.Fatal(err)
@@ -383,12 +383,12 @@ func TestInboxLaterSendReattestsManagerOrigin(t *testing.T) {
 // Re-attest there too: the manager's origin book, not a caller-supplied field or the node's pre-reload memory, is authoritative.
 func TestInboxDeliverNotesReattestsSessionSendOrigin(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
-	h.inbox.mu.Lock()
-	h.inbox.tell(it, inboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
-	h.inbox.mu.Unlock()
-	h.deliverNotes(t.Context(), it)
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
+	h.Service.inbox.mu.Unlock()
+	h.Service.deliverNotes(t.Context(), it)
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
 	if len(h.f.agentSent) != 1 {
@@ -409,13 +409,13 @@ func TestInboxAttestationStoreErrorStaysUnknown(t *testing.T) {
 	noDirectionsTimers(h.Service)
 	const session = "inbox-origin-store-error"
 	h.f.setSessions("server", proto.Session{SessionID: session, Assistant: true, Status: proto.StatusWorking, Cwd: "/work"})
-	h.originSet(t.Context(), "server", session, OriginInbox, "lark:real-item:1", "")
-	waitFor(t, "the backfill's read of the to-dos", h.spaceBackfillScanIdle)
-	h.origins.mu.Lock()
-	h.origins.loaded, h.origins.m = false, nil
-	h.origins.mu.Unlock()
-	h.setStore(func() Store { return originErrorStore{h.st} })
-	params, err := h.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: session,
+	h.Service.originSet(t.Context(), "server", session, OriginInbox, "lark:real-item:1", "")
+	waitFor(t, "the backfill's read of the to-dos", h.Service.spaceBackfillScanIdle)
+	h.Service.origins.mu.Lock()
+	h.Service.origins.loaded, h.Service.origins.m = false, nil
+	h.Service.origins.mu.Unlock()
+	h.Service.setStore(func() Store { return originErrorStore{h.st} })
+	params, err := h.Service.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: session,
 		Params: map[string]any{"text": "Continue", "origin": OriginUser, "origin_known": true}})
 	if err != nil {
 		t.Fatal(err)
@@ -426,7 +426,7 @@ func TestInboxAttestationStoreErrorStaysUnknown(t *testing.T) {
 	if _, set := params["origin_known"]; set {
 		t.Fatalf("store error produced an explicit ordinary decision: %v", params)
 	}
-	if err := h.call(t.Context(), "server", DeviceSessionSend, map[string]any{"session_id": session, "text": "Continue", "origin": OriginUser, "origin_known": true}, nil); err != nil {
+	if err := h.Service.call(t.Context(), "server", DeviceSessionSend, map[string]any{"session_id": session, "text": "Continue", "origin": OriginUser, "origin_known": true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	h.f.mu.Lock()
@@ -448,7 +448,7 @@ func TestInboxAttestationMissingOriginStaysUnknown(t *testing.T) {
 	h := agentHub(t)
 	const session = "legacy-before-origin-backfill"
 	h.f.setSessions("server", proto.Session{SessionID: session, Assistant: true, Status: proto.StatusWorking, Cwd: "/work"})
-	params, err := h.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: session,
+	params, err := h.Service.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: session,
 		Params: map[string]any{"text": "Continue", "origin": OriginUser, "origin_known": true}})
 	if err != nil {
 		t.Fatal(err)
@@ -459,8 +459,8 @@ func TestInboxAttestationMissingOriginStaysUnknown(t *testing.T) {
 	if _, set := params["origin_known"]; set {
 		t.Fatalf("missing origin record was attested ordinary before backfill: %v", params)
 	}
-	h.originSet(t.Context(), "server", session, OriginUser, "", "")
-	params, err = h.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: session, Params: map[string]any{"text": "Continue"}})
+	h.Service.originSet(t.Context(), "server", session, OriginUser, "", "")
+	params, err = h.Service.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: session, Params: map[string]any{"text": "Continue"}})
 	if err != nil || params["origin_known"] != true {
 		t.Fatalf("a positive ordinary origin record was not attested: %v %v", params, err)
 	}
@@ -472,8 +472,8 @@ func TestInboxSendOnceReattestsManagerOrigin(t *testing.T) {
 	h := agentHub(t)
 	const session = "inbox-send-once"
 	h.f.setSessions("server", proto.Session{SessionID: session, Assistant: true, Status: proto.StatusWorking, Cwd: "/work"})
-	h.originSet(t.Context(), "server", session, OriginInbox, "lark:real-item:1", "")
-	if err := h.call(t.Context(), "server", DeviceSessionSendOnce, map[string]any{
+	h.Service.originSet(t.Context(), "server", session, OriginInbox, "lark:real-item:1", "")
+	if err := h.Service.call(t.Context(), "server", DeviceSessionSendOnce, map[string]any{
 		"session_id": session, "text": "Continue", "client_msg_id": "send-once-1", "origin": OriginUser, "origin_known": false,
 	}, nil); err != nil {
 		t.Fatal(err)
@@ -492,7 +492,7 @@ func TestInboxSendOnceReattestsManagerOrigin(t *testing.T) {
 // Owner-confirmed reply execution is separate from the model-call guard even while the handling conversation is Inbox.
 func TestInboxOwnerConfirmedReplyRuns(t *testing.T) {
 	h, lark, it := handledHub(t)
-	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Owner-approved reply"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -508,9 +508,9 @@ func TestInboxOwnerConfirmedAgentRuns(t *testing.T) {
 		h := agentHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 		it := disabledTwinItem(h, "item", HandlingDone, AgentSkipped, "parent-session")
-		h.originSet(t.Context(), "server", "parent-session", OriginInbox, it.ID, "")
+		h.Service.originSet(t.Context(), "server", "parent-session", OriginInbox, it.ID, "")
 		it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the request", At: time.Now(), MachineID: "server", Cwd: "/work"}
-		if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err != nil {
+		if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -527,11 +527,11 @@ func TestInboxOwnerConfirmedAgentRuns(t *testing.T) {
 func TestInboxOwnerConfirmedTodoRuns(t *testing.T) {
 	h := muteHub(t)
 	mergeItems(h)
-	it := h.inbox.items["b"]
+	it := h.Service.inbox.items["b"]
 	it.Agent = &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "s1"}
-	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestTodo, Text: "Send Ana the numbers", At: time.Now()}
-	out, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true)
+	out, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true)
 	if err != nil || out.DoneBy != doneByTodo {
 		t.Fatalf("confirmTodo: %v %+v", err, out)
 	}
@@ -539,7 +539,7 @@ func TestInboxOwnerConfirmedTodoRuns(t *testing.T) {
 	if last.Link == nil {
 		t.Fatal("confirmTodo did not link the new to-do")
 	}
-	if todo, ok := h.todoNow(last.Link.ID); !ok || todo.Title != "Send Ana the numbers" {
+	if todo, ok := h.Service.todoNow(last.Link.ID); !ok || todo.Title != "Send Ana the numbers" {
 		t.Fatalf("confirmTodo todo=%+v present=%v", todo, ok)
 	}
 }
@@ -550,29 +550,29 @@ func TestInboxOwnerConfirmedTodoRuns(t *testing.T) {
 func TestAgyInboxSessionPersonaMCPPolicyEnforcement(t *testing.T) {
 	h, lark, it := handledHub(t)
 	const agySid = "agy-22222222-2222-2222-2222-222222222222"
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Agent.SessionID = agySid
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	ext := &policyExtensions{read: map[string]bool{
 		"lark_messages": true,
 		"message_send":  false,
 		"mail_send":     false,
 	}}
-	h.SetExtensions(ext)
-	h.originSet(t.Context(), "server", agySid, OriginInbox, it.ID, "")
+	h.Service.SetExtensions(ext)
+	h.Service.originSet(t.Context(), "server", agySid, OriginInbox, it.ID, "")
 
 	// Read-only connector/assistant tools + inbox_suggest are allowed for attested origin:inbox agy sessions.
-	if res := h.mcpCallWithOrigin(t.Context(), "server", agySid, "lark_messages", json.RawMessage(`{"chat_id":"c1"}`), true, OriginInbox); res.IsError || toolText(res) != "read lark_messages" {
+	if res := h.Service.mcpCallWithOrigin(t.Context(), "server", agySid, "lark_messages", json.RawMessage(`{"chat_id":"c1"}`), true, OriginInbox); res.IsError || toolText(res) != "read lark_messages" {
 		t.Fatalf("agy inbox read-only lark_messages refused: %+v", res)
 	}
 	for _, readTool := range []string{"kb_get", "todo_get", "inbox_suggest", "inbox_draft"} {
-		if _, refused := h.inboxModelRefusal(t.Context(), "server", agySid, OriginInbox, readTool); refused {
+		if _, refused := h.Service.inboxModelRefusal(t.Context(), "server", agySid, OriginInbox, readTool); refused {
 			t.Fatalf("agy inbox refused allowed tool %s", readTool)
 		}
 	}
 	turn := inboxTestProcessingTurn(h, agySid)
 	args := fmt.Sprintf(`{"processing_turn":%q,"kind":"reply","text":"Drafted via agy","recap":"Ready for owner"}`, turn)
-	if res := h.mcpCallWithOrigin(t.Context(), "server", agySid, "inbox_suggest", json.RawMessage(args), true, OriginInbox); res.IsError {
+	if res := h.Service.mcpCallWithOrigin(t.Context(), "server", agySid, "inbox_suggest", json.RawMessage(args), true, OriginInbox); res.IsError {
 		t.Fatalf("agy inbox inbox_suggest refused: %+v", res)
 	}
 	if len(lark.got) != 0 {
@@ -581,7 +581,7 @@ func TestAgyInboxSessionPersonaMCPPolicyEnforcement(t *testing.T) {
 
 	// Outbound writes and delegations MUST still be hard-refused by inbox_policy.go.
 	for _, denied := range []string{"message_send", "mail_send", "agent_send", "agent_start", "conversation_send", "task_plan", "notify_user"} {
-		res := h.mcpCallWithOrigin(t.Context(), "server", agySid, denied, json.RawMessage(`{}`), true, OriginInbox)
+		res := h.Service.mcpCallWithOrigin(t.Context(), "server", agySid, denied, json.RawMessage(`{}`), true, OriginInbox)
 		requireInboxRefusal(t, res, denied)
 	}
 	if len(ext.calls) != 1 || ext.calls[0] != "lark_messages" {

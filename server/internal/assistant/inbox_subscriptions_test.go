@@ -73,10 +73,10 @@ func caughtUp(t *testing.T) subscriptionSource {
 }
 
 func subscriptionItems(h *inboxHub, source string) []*InboxItem {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	var out []*InboxItem
-	for _, it := range h.inbox.items {
+	for _, it := range h.Service.inbox.items {
 		if it.Source == source {
 			out = append(out, it)
 		}

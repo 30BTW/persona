@@ -82,10 +82,10 @@ func TestTranslateSaysTheModelIsBusy(t *testing.T) {
 			ai.SetBusyPauseForTest(t, c.pause)
 			h, _, _, _ := translateHub(t)
 			var logs logBuffer
-			h.logf = logs.logf
+			h.Service.logf = logs.logf
 			sent := busyTranslateModel(t, h, 1<<20, "")
 			res, err := serveHTTP(context.Background(), h.Service, assistantwire.HTTPRequest{Method: "POST", Path: "/api/v1/translate/message",
-				Header: map[string][]string{"Accept-Language": {"ja"}}, Body: []byte(translateReplyRequest)}, h.lang)
+				Header: map[string][]string{"Accept-Language": {"ja"}}, Body: []byte(translateReplyRequest)}, h.Service.lang)
 			if err != nil {
 				t.Fatal(err)
 			}

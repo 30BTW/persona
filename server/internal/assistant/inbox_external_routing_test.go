@@ -29,8 +29,8 @@ func externalPush(thread, cursor, summary string) connector.InboxThing {
 
 func TestExternalInboxLegacyForwardCutoverAndRollback(t *testing.T) {
 	f := newExternalRoutingFixture(t)
-	f.inbox.handing.Lock()
-	defer f.inbox.handing.Unlock()
+	f.Service.inbox.handing.Lock()
+	defer f.Service.inbox.handing.Unlock()
 	target := f.todo(t, "todo_legacy_forward", "legacy_agent")
 	const link = "https://github.com/example/repo/pull/83"
 	if _, _, err := f.store.ImportTodoRepositoryLinkDetails(t.Context(), string(target.ID),
@@ -49,8 +49,8 @@ func TestExternalInboxLegacyForwardCutoverAndRollback(t *testing.T) {
 		t.Helper()
 		thing.Last, thing.At = id, time.Now()
 		now := f.collect(t, w.InboxSource{ID: source, Via: "github", Things: []connector.InboxThing{thing}})
-		f.inbox.forwarding.Lock()
-		f.inbox.forwarding.Unlock()
+		f.Service.inbox.forwarding.Lock()
+		f.Service.inbox.forwarding.Unlock()
 		f.sweep(t, now)
 		activity := f.feed(t, target)
 		scoped := slices.DeleteFunc(activity, func(row db.FeedRow) bool {
@@ -69,7 +69,7 @@ func TestExternalInboxLegacyForwardCutoverAndRollback(t *testing.T) {
 	f.policy(t, path[0], w.ExternalPolicy{})
 	collect("another", "comment:2", 2, 1) // rollback does not send an already scoped event via legacy
 	collect("github", "comment:4", 3, 1)
-	if !f.inboxTodoForwardOn(t.Context()) {
+	if !f.Service.inboxTodoForwardOn(t.Context()) {
 		t.Fatal("cutover or rollback changed the legacy setting")
 	}
 }
@@ -80,13 +80,13 @@ func TestExternalInboxLarkTopicKeepsNativeOwnerMessageAndRoutesNewUpdatesOnce(t 
 	target := f.todo(t, "todo_topic", "topic_agent")
 	ref := w.ExternalRef{Provider: "lark", Container: externalNode("chat", testChat), Item: externalNode("thread", testThread)}
 	thread := TodoThread{Channel: "feishu", ChatID: testChat, ThreadID: testThread}
-	if _, err := f.bindThread(t.Context(), string(target.ID), thread, nil); err != nil {
+	if _, err := f.Service.bindThread(t.Context(), string(target.ID), thread, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.hub.mu.Lock()
 	f.hub.hello.Owner = "ou_owner"
 	f.hub.mu.Unlock()
-	f.inbox.externalTriage = func(_ context.Context, in externalTriageInput) ([]externalVerdict, error) {
+	f.Service.inbox.externalTriage = func(_ context.Context, in externalTriageInput) ([]externalVerdict, error) {
 		if len(in.Candidates) != 1 {
 			t.Fatalf("a single topic binding must go through one candidate: %+v", in)
 		}
@@ -117,7 +117,7 @@ func TestExternalInboxLarkTopicKeepsNativeOwnerMessageAndRoutesNewUpdatesOnce(t 
 	for _, id := range []string{"om_chatter", "om_update"} {
 		f.sweep(t, collect(id, "ou_other"))
 	}
-	queued, _ := f.queuedRelays()
+	queued, _ := f.Service.queuedRelays()
 	if got := f.feed(t, target); len(got) != 1 || len(f.sent()) != 0 || len(queued) != 0 {
 		t.Fatalf("topic chatter was not filtered or FYI was not passive: %+v, %+v", got, queued)
 	}
@@ -131,7 +131,7 @@ func TestExternalInboxMostSpecificAndConservativeDefaults(t *testing.T) {
 	item := container
 	item.Item = externalNode("item", "alert")
 	f.bind(t, item, b, w.ExternalPolicy{})
-	f.inbox.externalTriage = func(_ context.Context, in externalTriageInput) ([]externalVerdict, error) {
+	f.Service.inbox.externalTriage = func(_ context.Context, in externalTriageInput) ([]externalVerdict, error) {
 		if len(in.Candidates) != 1 || in.Candidates[0].externalTarget != b || !strings.Contains(in.Summaries[0], "Warning for @me") {
 			t.Fatalf("prefilter admitted the wrong event: %+v", in)
 		}
@@ -169,10 +169,10 @@ func TestExternalInboxGitHubRolesDedupAndRestart(t *testing.T) {
 	delivery := f.todo(t, "todo_delivery", "delivery_agent")
 	reference := f.todo(t, "todo_reference_work", "reference_agent")
 	closed := f.todo(t, "todo_closed_delivery", "")
-	if _, err := f.editTodo(t.Context(), string(closed.ID), db.TodoEdit{Done: new(true)}); err != nil {
+	if _, err := f.Service.editTodo(t.Context(), string(closed.ID), db.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
-	f.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
+	f.Service.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
 		t.Fatal("PR or issue with one open delivery task called triage")
 		return nil, nil
 	}
@@ -235,7 +235,7 @@ func TestExternalInboxTriageCoalescesWithLiveOwner(t *testing.T) {
 	f.bind(t, scope, fyi, w.ExternalPolicy{Mode: new(w.ExternalForwardMode("realtime"))})
 
 	calls := 0
-	f.inbox.externalTriage = func(_ context.Context, input externalTriageInput) ([]externalVerdict, error) {
+	f.Service.inbox.externalTriage = func(_ context.Context, input externalTriageInput) ([]externalVerdict, error) {
 		calls++
 		raw, err := json.Marshal(input)
 		if err != nil || len(input.Candidates) != 3 || len(input.Summaries) != 1 ||
@@ -262,11 +262,11 @@ func TestExternalInboxTriageCoalescesWithLiveOwner(t *testing.T) {
 	if len(f.feed(t, b)) != 0 || len(f.feed(t, fyi)) != 2 {
 		t.Fatal("second owner received a dispatch, or the read-only FYI was duplicated or lost")
 	}
-	f.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
+	f.Service.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
 		return []externalVerdict{{Disposition: "assign", Owner: &fyi}}, nil
 	}
 	now := post("different", "third")
-	if err := f.sweepExternalInbox(t.Context(), now); err == nil || len(f.sent()) != 2 {
+	if err := f.Service.sweepExternalInbox(t.Context(), now); err == nil || len(f.sent()) != 2 {
 		t.Fatalf("invalid triage verdict reached an Agent: %v, %v", err, f.sent())
 	}
 }
@@ -281,7 +281,7 @@ func TestExternalInboxDigestNewWorkAndChatter(t *testing.T) {
 	f.policy(t, scope, w.ExternalPolicy{Mode: new(w.ExternalForwardMode("digest")), DigestIntervalMinutes: new(60),
 		ActionRole: new(w.ExternalActionRole("owner"))})
 	calls := 0
-	f.inbox.externalTriage = func(_ context.Context, input externalTriageInput) ([]externalVerdict, error) {
+	f.Service.inbox.externalTriage = func(_ context.Context, input externalTriageInput) ([]externalVerdict, error) {
 		calls++
 		var out []externalVerdict
 		for _, summary := range input.Summaries {
@@ -312,24 +312,24 @@ func TestExternalInboxDigestNewWorkAndChatter(t *testing.T) {
 	if calls != 1 || len(f.routingTodos(t)) != 1 {
 		t.Fatalf("calls = %d, default new policy created a to-do", calls)
 	}
-	f.inbox.mu.Lock()
+	f.Service.inbox.mu.Lock()
 	var ask *InboxItem
-	for _, it := range f.inbox.items {
+	for _, it := range f.Service.inbox.items {
 		if it.Suggestion != nil {
 			if ask != nil {
-				f.inbox.mu.Unlock()
+				f.Service.inbox.mu.Unlock()
 				t.Fatal("chatter also produced a confirmation")
 			}
 			ask = it
 		}
 	}
 	if ask == nil || ask.nowKey() != NowConfirmTodo {
-		f.inbox.mu.Unlock()
+		f.Service.inbox.mu.Unlock()
 		t.Fatal("new work did not produce an Inbox confirmation")
 	}
 	id, version := ask.ID, ask.Suggestion.Version
-	f.inbox.mu.Unlock()
-	if _, err := f.actOnSuggestion(t.Context(), id, suggestionReq{Action: suggestConfirm, Version: version}, true); err != nil {
+	f.Service.inbox.mu.Unlock()
+	if _, err := f.Service.actOnSuggestion(t.Context(), id, suggestionReq{Action: suggestConfirm, Version: version}, true); err != nil {
 		t.Fatalf("confirm without the Inbox twin: %v", err)
 	}
 
@@ -382,7 +382,7 @@ func TestExternalInboxDirectionReusesTheSupervisorConversation(t *testing.T) {
 	f.hub.sessions["server"] = []proto.Session{{SessionID: "dir_source", Assistant: true, Status: proto.StatusWorking}}
 	f.hub.mu.Unlock()
 	f.sweep(t, externalCodeSignal(f, t, "merge_conflict"))
-	queued, ok := f.queuedRelays()
+	queued, ok := f.Service.queuedRelays()
 	if !ok || len(queued["dir_source"]) != 1 || len(f.sent()) != 0 || len(f.feed(t, target)) != 1 {
 		t.Fatalf("direction update did not append once to its supervisor: %+v", queued)
 	}
@@ -392,14 +392,14 @@ func TestExternalInboxGroupedEventsWithASharedCursor(t *testing.T) {
 	f := newExternalRoutingFixture(t)
 	todo := f.todo(t, "todo_delivery", "delivery_agent")
 	f.bind(t, externalPushRef(), todo, externalRealtime())
-	f.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
+	f.Service.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
 		return []externalVerdict{{Disposition: "assign", Owner: &todo}}, nil
 	}
 	f.collect(t)
 	source := w.InboxSource{ID: "push", Group: true}
 	batch := externalPush("group", "shared_cursor", "A grouped message")
 	batch.Group = &connector.ThingGroup{Batch: "batch", New: []string{"one", "two"}}
-	f.writeGroup(t.Context(), source, batch, &groupPlan{events: []plannedEvent{
+	f.Service.writeGroup(t.Context(), source, batch, &groupPlan{events: []plannedEvent{
 		{messages: []string{"one"}, title: "First request"},
 		{messages: []string{"two"}, title: "Second request"},
 	}})

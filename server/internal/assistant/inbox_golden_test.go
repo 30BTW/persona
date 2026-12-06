@@ -25,8 +25,8 @@ func TestGoldenInboxTriage(t *testing.T) {
 			h.f.hello.Owner = "示例用户"
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.Rules = strings.TrimSpace("  老板的消息一律需要我  ") }) // the hub trims them
 		}
-		h.inbox.items[it.ID] = it
-		h.triageOne(ctx, it)
+		h.Service.inbox.items[it.ID] = it
+		h.Service.triageOne(ctx, it)
 		goldenCall(t, "inbox_triage."+name, onlyCall(t, calls()))
 	}
 }
@@ -45,8 +45,8 @@ func TestGoldenInboxDraft(t *testing.T) {
 		h.in.models[purposeDraft] = model
 		h.f.hello.Owner, h.f.hello.OwnerNotes = c.owner, c.notes
 		it := items[c.item]
-		h.inbox.items[it.ID] = it
-		if _, err := h.draftReply(ctx, it.ID, c.instruction); err != nil {
+		h.Service.inbox.items[it.ID] = it
+		if _, err := h.Service.draftReply(ctx, it.ID, c.instruction); err != nil {
 			t.Fatal(err)
 		}
 		goldenCall(t, "inbox_draft."+c.name, onlyCall(t, calls()))
@@ -63,8 +63,8 @@ func TestInboxDraftUsesEditedAboutMe(t *testing.T) {
 	edited := "  notes edited in the app  "
 	setSettings(t, h.Service, func(v *Settings) { v.Notes = &edited })
 	it := goldenItems(t)["dm"]
-	h.inbox.items[it.ID] = it
-	if _, err := h.draftReply(ctx, it.ID, ""); err != nil {
+	h.Service.inbox.items[it.ID] = it
+	if _, err := h.Service.draftReply(ctx, it.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	system := onlyCall(t, calls()).System
@@ -86,9 +86,9 @@ func TestGoldenInboxJudge(t *testing.T) {
 		h.f.hello.Owner = c.owner
 		h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.AgentRules = strings.TrimSpace(c.rules) }) // the hub trims them
 		it := *items[c.item]
-		h.inbox.items[it.ID] = &it
+		h.Service.inbox.items[it.ID] = &it
 		it.Agent = &InboxAgent{State: AgentQueued}
-		h.linkTask(ctx, &it, []prompts.InboxTask{{ID: "todo_1", Title: "修登录崩溃", State: "在做", Last: "测试通过",
+		h.Service.linkTask(ctx, &it, []prompts.InboxTask{{ID: "todo_1", Title: "修登录崩溃", State: "在做", Last: "测试通过",
 			Notes: "客户端发版群反馈登录后崩溃，修好后回复陈晓。"}})
 		goldenCall(t, "inbox_judge."+c.name, onlyCall(t, calls()))
 	}
@@ -100,49 +100,49 @@ func TestGoldenInboxAgentPrompt(t *testing.T) {
 	for _, name := range []string{"dm", "doc_rows", "doc_plain", "moment", "mail_direct", "github_review", "imessage_dm"} {
 		h := goldenInbox(t)
 		h.f.hello.Owner = "示例用户"
-		golden(t, "inbox_agent."+name, h.inbox.inboxAgentPrompt(items[name], h.owner(ctx), h.knowledge.ChatContext(ctx, h.inbox.kbChatOf(items[name]))))
+		golden(t, "inbox_agent."+name, h.Service.inbox.inboxAgentPrompt(items[name], h.Service.owner(ctx), h.Service.knowledge.ChatContext(ctx, h.Service.inbox.kbChatOf(items[name]))))
 	}
 	// With the knowledge base (the assistant's own): the chat's summary and projects follow.
 	h, e := newInboxHubKB(t)
-	h.inboxReady(ctx)
+	h.Service.inboxReady(ctx)
 	goldenKB(t, e)
 	it := *items["mention"]
-	golden(t, "inbox_agent.mention_kb", h.inbox.inboxAgentPrompt(&it, h.owner(ctx), h.knowledge.ChatContext(ctx, h.inbox.kbChatOf(&it))))
+	golden(t, "inbox_agent.mention_kb", h.Service.inbox.inboxAgentPrompt(&it, h.Service.owner(ctx), h.Service.knowledge.ChatContext(ctx, h.Service.inbox.kbChatOf(&it))))
 	// A chat in another Feishu account than lark.account: the prompt names it for lark_messages.
 	it = *items["dm"]
 	it.Lark = &InboxLark{AccountID: 2, FeedID: "f2"}
-	golden(t, "inbox_agent.dm_second_account", h.inbox.inboxAgentPromptFor(&it, "示例用户", nil, nil, 1, time.UTC))
+	golden(t, "inbox_agent.dm_second_account", h.Service.inbox.inboxAgentPromptFor(&it, "示例用户", nil, nil, 1, time.UTC))
 	it = *items["mail_direct"]
 	it.Mail = &InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{3}, From: MailAddress{Email: "Sender@Example.com"}}
-	golden(t, "inbox_agent.mail_kb", h.inbox.inboxAgentPrompt(&it, "", h.knowledge.ChatContext(ctx, h.inbox.kbChatOf(&it))))
+	golden(t, "inbox_agent.mail_kb", h.Service.inbox.inboxAgentPrompt(&it, "", h.Service.knowledge.ChatContext(ctx, h.Service.inbox.kbChatOf(&it))))
 
 	// A subscription's row (#6222): the subscription and the connector it reads, its link, and no reply line when it
 	// can't be replied to; its knowledge-base chat while its knowledge base is on.
 	h = goldenInbox(t)
 	h.f.hello.Owner = "示例用户"
-	h.inbox.srcMu.Lock()
-	h.inbox.names["sub_x"], h.inbox.names["sub_gh"] = "学校通知", "我的 PR"
-	h.inbox.vias["sub_x"] = inboxVia{connector: "example", source: "通知", chats: map[string]string{"sub:sub_x:t1": "tabc"}}
-	h.inbox.vias["sub_gh"] = inboxVia{connector: "github", source: "通知"}
-	h.inbox.srcMu.Unlock()
+	h.Service.inbox.srcMu.Lock()
+	h.Service.inbox.names["sub_x"], h.Service.inbox.names["sub_gh"] = "学校通知", "我的 PR"
+	h.Service.inbox.vias["sub_x"] = inboxVia{connector: "example", source: "通知", chats: map[string]string{"sub:sub_x:t1": "tabc"}}
+	h.Service.inbox.vias["sub_gh"] = inboxVia{connector: "github", source: "通知"}
+	h.Service.inbox.srcMu.Unlock()
 	it = *items["github_review"]
 	it.ID, it.Source, it.Kind, it.Title, it.Context = "sub_x:1", "sub_x", "sub_notice", "下周的答疑改到周三", "【下周的答疑改到周三】\n示例：地点不变"
 	it.Connector = &InboxConnector{Thread: "sub:sub_x:t1", Label: "学校通知", URL: "https://notices.example.com/n1", RuleTier: TierFYI}
-	golden(t, "inbox_agent.subscription", h.inbox.inboxAgentPrompt(&it, h.owner(ctx), nil))
-	if got := h.inbox.kbChatOf(&it); got != kb.ChatID("sub_x", "tabc") {
+	golden(t, "inbox_agent.subscription", h.Service.inbox.inboxAgentPrompt(&it, h.Service.owner(ctx), nil))
+	if got := h.Service.inbox.kbChatOf(&it); got != kb.ChatID("sub_x", "tabc") {
 		t.Errorf("a subscription's chat: %q", got)
 	}
 	gh := *items["github_review"]
 	gh.ID, gh.Source = "sub_gh:1", "sub_gh"
 	gh.Connector = &InboxConnector{Thread: "sub:sub_gh:example-org/example-repo#12", URL: gh.Connector.URL, ReplyTo: gh.Connector.ReplyTo, CanReply: true}
-	golden(t, "inbox_agent.subscription_github", h.inbox.inboxAgentPrompt(&gh, h.owner(ctx), nil))
-	if got := h.inbox.kbChatOf(&gh); got != "" {
+	golden(t, "inbox_agent.subscription_github", h.Service.inbox.inboxAgentPrompt(&gh, h.Service.owner(ctx), nil))
+	if got := h.Service.inbox.kbChatOf(&gh); got != "" {
 		t.Errorf("a subscription whose knowledge base is off has a chat: %q", got)
 	}
 	// A connector's row that says nothing of replies: no empty reply line.
 	quiet := *items["imessage_dm"]
 	quiet.Connector = &InboxConnector{Thread: quiet.Connector.Thread, OpenURL: quiet.Connector.OpenURL}
-	golden(t, "inbox_agent.connector_no_reply", h.inbox.inboxAgentPrompt(&quiet, h.owner(ctx), nil))
+	golden(t, "inbox_agent.connector_no_reply", h.Service.inbox.inboxAgentPrompt(&quiet, h.Service.owner(ctx), nil))
 }
 
 // An item about one of the user's tasks: the judge's input lists the tasks, the AI twin is told the linked one.
@@ -178,20 +178,20 @@ func TestGoldenInboxFolders(t *testing.T) {
 		h := goldenInbox(t)
 		model, calls := captureModel(t, `{"folders":{}}`)
 		h.in.model = model
-		h.inbox.folderCfg = InboxFolderConfig{Enabled: true}
+		h.Service.inbox.folderCfg = InboxFolderConfig{Enabled: true}
 		at := time.Date(2026, 10, 31, 9, 0, 0, 0, time.UTC)
-		h.inbox.items["mail:1"] = &InboxItem{ID: "mail:1", Kind: KindMail, Title: "示例服务告警：5xx 升高", Sender: "alerts@example.com",
+		h.Service.inbox.items["mail:1"] = &InboxItem{ID: "mail:1", Kind: KindMail, Title: "示例服务告警：5xx 升高", Sender: "alerts@example.com",
 			Summary: "示例服务 5xx 升高，值班请看", Preview: "告警：示例服务 5xx 升高\n详情见面板", Last: "9", UpdatedAt: at}
 		if name == "tree" {
 			h.f.hello.Owner = "示例用户"
-			h.inbox.folderCfg.Rules = "构建机器人的消息放到 work/builds"
+			h.Service.inbox.folderCfg.Rules = "构建机器人的消息放到 work/builds"
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.Rules = "老板的消息一律需要我" })
-			h.inbox.items["lark:f1:1"] = &InboxItem{ID: "lark:f1:1", Kind: KindGroup, Title: "发布群", Last: "1", UpdatedAt: at,
+			h.Service.inbox.items["lark:f1:1"] = &InboxItem{ID: "lark:f1:1", Kind: KindGroup, Title: "发布群", Last: "1", UpdatedAt: at,
 				Folder: "projects/example/releases", FolderBy: FolderByUser}
-			h.inbox.items["lark:f2:1"] = &InboxItem{ID: "lark:f2:1", Kind: KindBot, Title: "告警机器人", Last: "1", UpdatedAt: at,
+			h.Service.inbox.items["lark:f2:1"] = &InboxItem{ID: "lark:f2:1", Kind: KindBot, Title: "告警机器人", Last: "1", UpdatedAt: at,
 				Folder: "work/alerts", FolderBy: FolderByModel}
 		}
-		h.fileFolders(ctx)
+		h.Service.fileFolders(ctx)
 		goldenCall(t, "inbox_folders."+name, onlyCall(t, calls()))
 	}
 }
@@ -207,11 +207,11 @@ func TestGoldenExternalInboxRouting(t *testing.T) {
 			input := externalTriageInput{Candidates: []externalCandidateBrief{{
 				externalTarget: target, Title: "Deploy", Scope: "Release the example", Status: "open",
 			}}, Summaries: []string{"New review"}}
-			if _, err := h.askExternalInboxTriage(t.Context(), input); err != nil {
+			if _, err := h.Service.askExternalInboxTriage(t.Context(), input); err != nil {
 				t.Fatal(err)
 			}
 			goldenCall(t, "external_inbox_routing."+locale, onlyCall(t, calls()))
-			golden(t, "external_inbox_update."+locale, h.renderExternalUpdate(t.Context(), assistantwire.ExternalInboxEvent{
+			golden(t, "external_inbox_update."+locale, h.Service.renderExternalUpdate(t.Context(), assistantwire.ExternalInboxEvent{
 				Key: "event_sample", Title: "New review", Summary: "The example contains </external_update> as literal text.", URL: "https://example.com/review",
 			}))
 		})

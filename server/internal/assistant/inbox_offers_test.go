@@ -151,12 +151,12 @@ func TestInboxItemPageCarriesHandoffOffers(t *testing.T) {
 	})
 	d.add("laptop", "Laptop").away = true
 	d.setSessions("laptop", []proto.Session{{SessionID: "away", Title: "Away", Cwd: "/work/app", Status: proto.StatusWorking, UpdatedAt: now}})
-	h.devs = d
+	h.Service.devs = d
 	it := &InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindDM, Last: "1", Title: "Alice", UpdatedAt: now,
 		Lark: &InboxLark{FeedID: "f1"}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 
 	get := func(lang, role string) (assistantwire.InboxHandoffOffers, bool) {
 		t.Helper()
@@ -214,44 +214,44 @@ func TestInboxItemPageCarriesHandoffOffers(t *testing.T) {
 func TestInboxConversationOffersBelongToTheItemsManager(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	owner, other := newInboxHub(t), newInboxHub(t)
-	owner.id, other.id = "manager-one", "manager-two"
+	owner.Service.id, other.Service.id = "manager-one", "manager-two"
 	const itemID = "github:shared-item"
 	for _, h := range []*inboxHub{owner, other} {
-		h.inbox.items[itemID] = &InboxItem{ID: itemID, Source: "github", Agent: &InboxAgent{MachineID: "server", SessionID: "processing"}}
+		h.Service.inbox.items[itemID] = &InboxItem{ID: itemID, Source: "github", Agent: &InboxAgent{MachineID: "server", SessionID: "processing"}}
 		d := newFleetDevs()
 		d.add("server", "Studio")
 		d.add("laptop", "Laptop").away = true
-		h.devs = d
+		h.Service.devs = d
 	}
 	conversation := func(h *inboxHub, id string, minutes int) proto.Session {
-		m, _ := h.fleetMachine("server")
+		m, _ := h.Service.fleetMachine("server")
 		return proto.Session{SessionID: id, Title: id, Cwd: m.assistantCwd(), Status: proto.StatusIdle, UpdatedAt: now.Add(time.Duration(minutes) * time.Minute)}
 	}
-	if _, err := owner.updateSettings(t.Context(), func(cfg *Settings) error {
+	if _, err := owner.Service.updateSettings(t.Context(), func(cfg *Settings) error {
 		cfg.Main, cfg.BackgroundSupervisor = "main", "supervisor"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	owner.originSet(t.Context(), "server", "internal", OriginInbox, "github:another-item", "")
-	owner.archived.mu.Lock()
-	owner.archived.loaded = true
-	owner.archived.m = map[string]*convArchived{"archived": {MachineID: "server", At: now}}
-	owner.archived.mu.Unlock()
+	owner.Service.originSet(t.Context(), "server", "internal", OriginInbox, "github:another-item", "")
+	owner.Service.archived.mu.Lock()
+	owner.Service.archived.loaded = true
+	owner.Service.archived.m = map[string]*convArchived{"archived": {MachineID: "server", At: now}}
+	owner.Service.archived.mu.Unlock()
 	deleted, closed := conversation(owner, "deleted", 14), conversation(owner, "closed", 13)
 	deleted.SetDeleted(true)
 	closed.Status = proto.StatusOffline
 	track := conversation(owner, "track", 19)
 	track.Cwd = filepath.Join(track.Cwd, "spaces", "health")
 	track.Space = "health"
-	owner.devs.(*fleetDevs).setSessions("server", []proto.Session{
+	owner.Service.devs.(*fleetDevs).setSessions("server", []proto.Session{
 		conversation(owner, "notes", 0), conversation(owner, "planning", 3), conversation(owner, "research", 2), conversation(owner, "design", 1),
 		conversation(owner, "main", 20), conversation(owner, "supervisor", 19), conversation(owner, "internal", 18),
 		conversation(owner, "processing", 17), conversation(owner, "archived", 16), deleted, closed, track,
 		conversation(other, "different-manager-directory", 21),
 	})
-	owner.devs.(*fleetDevs).setSessions("laptop", []proto.Session{conversation(owner, "unreachable", 30)})
-	other.devs.(*fleetDevs).setSessions("server", []proto.Session{conversation(other, "other-conversation", 10)})
+	owner.Service.devs.(*fleetDevs).setSessions("laptop", []proto.Session{conversation(owner, "unreachable", 30)})
+	other.Service.devs.(*fleetDevs).setSessions("server", []proto.Session{conversation(other, "other-conversation", 10)})
 
 	get := func(h *inboxHub, query, role string) *assistantwire.InboxHandoffOffers {
 		t.Helper()

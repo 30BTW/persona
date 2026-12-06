@@ -20,13 +20,13 @@ func inboxVisibilityResultHub(t *testing.T, tool, raw string, cfg *assistantwire
 		results: map[string]proto.ToolResult{tool: proto.TextResult(raw, false)},
 	}
 	ext := &visibilityPreflightExtensions{policyExtensions: base, tools: map[string]bool{tool: true}}
-	h.SetExtensions(ext)
+	h.Service.SetExtensions(ext)
 	h.setConfig(func(c *assistantwire.InboxConfig) {
 		c.Agent.ReadProfile = "source_only"
 		c.Agent.ConnectorTools = []string{tool}
 		c.Visibility = cfg
 	})
-	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	return h, base
 }
 
@@ -61,7 +61,7 @@ func TestInboxVisibilityResultFilteringThroughToolDispatch(t *testing.T) {
 			h, ext := inboxVisibilityResultHub(t, tc.tool, tc.raw, &assistantwire.InboxVisibilityConfig{
 				Sources: []string{source}, Chats: []string{"oc_excluded"},
 			})
-			res := h.mcpCallWithOrigin(t.Context(), "server", "s1", tc.tool, json.RawMessage(tc.args), true, OriginInbox)
+			res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", tc.tool, json.RawMessage(tc.args), true, OriginInbox)
 			if res.IsError || len(ext.calls) != 1 {
 				t.Fatalf("filtered call = %+v, calls=%v", res, ext.calls)
 			}
@@ -106,7 +106,7 @@ func TestInboxVisibilityResultDirectAndMalformedRows(t *testing.T) {
 		`{"chat_id":"oc_missing_message_id","chat_type":"group","content":{"text":"VISIBLE-WITHOUT-ID"}}` +
 		`],"total":60}`
 	h, _ := inboxVisibilityResultHub(t, "larkcli_search", raw, &assistantwire.InboxVisibilityConfig{DirectChats: true})
-	res := h.mcpCallWithOrigin(t.Context(), "server", "s1", "larkcli_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
+	res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "larkcli_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
 	text := toolText(res)
 	if res.IsError || !strings.Contains(text, "VISIBLE-GROUP") || !strings.Contains(text, "VISIBLE-NULL-FLAG") || !strings.Contains(text, "VISIBLE-WITHOUT-ID") {
 		t.Fatalf("valid rows did not survive malformed siblings: %+v", res)
@@ -140,14 +140,14 @@ func TestInboxVisibilityResultRejectsUnverifiableContent(t *testing.T) {
 			h, _, _ := handledHub(t)
 			base := &policyExtensions{read: map[string]bool{"lark_search": true}, results: map[string]proto.ToolResult{"lark_search": tc.result}}
 			ext := &visibilityPreflightExtensions{policyExtensions: base, tools: map[string]bool{"lark_search": true}}
-			h.SetExtensions(ext)
+			h.Service.SetExtensions(ext)
 			h.setConfig(func(c *assistantwire.InboxConfig) {
 				c.Agent.ReadProfile = "source_only"
 				c.Agent.ConnectorTools = []string{"lark_search"}
 				c.Visibility = &assistantwire.InboxVisibilityConfig{Chats: []string{"oc_excluded"}}
 			})
-			h.originSet(t.Context(), "server", "s1", OriginInbox, "synthetic-item", "")
-			res := h.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
+			h.Service.originSet(t.Context(), "server", "s1", OriginInbox, "synthetic-item", "")
+			res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
 			text := toolText(res)
 			if !res.IsError || text != inboxVisibilityUnverifiedResult {
 				t.Fatalf("unverifiable result = %+v", res)
@@ -183,7 +183,7 @@ func TestInboxVisibilityResultUsesFreshBoundaryAndStripsViews(t *testing.T) {
 			c.Visibility = &assistantwire.InboxVisibilityConfig{Sources: []string{"larkcli"}, Chats: []string{"oc_excluded"}}
 		})
 	}
-	res := h.mcpCallWithOrigin(t.Context(), "server", "s1", "larkcli_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
+	res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "larkcli_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
 	if res.IsError || strings.Contains(toolText(res), "LATE-EXCLUDED-SECRET") || !strings.Contains(toolText(res), "VISIBLE") {
 		t.Fatalf("result did not use the boundary enabled during the call: %+v", res)
 	}
@@ -199,7 +199,7 @@ func TestInboxVisibilityResultWithoutControlsPreservesProviderBytes(t *testing.T
 		c.Agent.ReadProfile = ""
 		c.Agent.ConnectorTools = nil
 	})
-	res := h.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
+	res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
 	if res.IsError || toolText(res) != raw {
 		t.Fatalf("no-controls result changed: %+v", res)
 	}

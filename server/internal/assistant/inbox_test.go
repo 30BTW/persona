@@ -25,11 +25,11 @@ func TestInboxMailReplyTargetConflict(t *testing.T) {
 	h := newInboxHub(t)
 	mux := h.routes()
 	item := &InboxItem{ID: "mail-item", Mail: &InboxMail{AccountID: "account", Mailbox: "INBOX", UIDs: []uint32{7}, MessageID: "original@example.com", From: MailAddress{Email: "sender@example.com"}}}
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	waitNeedsYouIdle(t, h.Service)
-	h.inbox.items[item.ID] = item
+	h.Service.inbox.items[item.ID] = item
 	get := httptest.NewRecorder()
 	mux.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/api/v1/inbox/mail-item", nil))
 	var detail struct {
@@ -138,14 +138,14 @@ func TestInboxMailRoundReadsTheText(t *testing.T) {
 			To: []MailAddress{{Email: "me@example.com"}}, Subject: "示例周报", Text: "这周做完了示例的上线"}},
 	}
 	h.collectInbox(context.Background(), roundFull)
-	list := h.inboxList(false)
+	list := h.Service.inboxList(false)
 	if len(list) != 1 || list[0].Preview != "这周做完了示例的上线" || list[0].Source != "mail" || !list[0].Mail.Direct {
 		t.Fatalf("the list: %+v", list)
 	}
-	h.inbox.mu.Lock()
-	it := h.inbox.items[list[0].ID]
+	h.Service.inbox.mu.Lock()
+	it := h.Service.inbox.items[list[0].ID]
 	bodyOf, context_ := it.BodyOf, it.Context
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if bodyOf != "9" || !strings.Contains(context_, "这周做完了示例的上线") || !strings.Contains(context_, "邮箱 me@example.com") {
 		t.Fatalf("read into the item: body_of %q, context %q", bodyOf, context_)
 	}
@@ -155,7 +155,7 @@ func TestInboxMailRoundReadsTheText(t *testing.T) {
 	}
 	// A poll round does not read mail: the item stays as it is.
 	h.collectInbox(context.Background(), roundPoll)
-	if n := len(h.inboxList(false)); n != 1 {
+	if n := len(h.Service.inboxList(false)); n != 1 {
 		t.Fatalf("%d items after a poll", n)
 	}
 }
@@ -189,14 +189,14 @@ func TestInboxRuleTier(t *testing.T) {
 func TestInboxKeptAcrossRestarts(t *testing.T) {
 	h := newInboxHub(t)
 	ctx := context.Background()
-	h.inboxReady(ctx)
+	h.Service.inboxReady(ctx)
 	it := &InboxItem{ID: "example:1", Source: "example", Kind: "review_requested", Title: "示例", Last: "a", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{Thread: "t1"}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
-	h.saveInbox(ctx, []*InboxItem{it})
-	if _, _, err := h.addMute(ctx, InboxMute{Source: "example", Tag: "repo", Value: "x", Name: "x"}); err != nil {
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
+	h.Service.saveInbox(ctx, []*InboxItem{it})
+	if _, _, err := h.Service.addMute(ctx, InboxMute{Source: "example", Tag: "repo", Value: "x", Name: "x"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -247,24 +247,24 @@ func TestInboxForgetsASource(t *testing.T) {
 		{Mailbox: "INBOX", UID: 3, Subject: "示例", From: MailAddress{Email: "x@example.com"}, Date: time.Now().UTC().Format(time.RFC3339)}}}},
 		bodies: map[uint32]assistantwire.InboxMailMessage{3: {Text: "示例正文"}}}
 	h.collectInbox(ctx, roundFull)
-	if n := len(h.inboxList(true)); n != 2 {
+	if n := len(h.Service.inboxList(true)); n != 2 {
 		t.Fatalf("%d items", n)
 	}
 	h.in.off["example"] = true
 	h.collectInbox(ctx, roundPoll)
-	if n := len(h.inboxList(true)); n != 2 {
+	if n := len(h.Service.inboxList(true)); n != 2 {
 		t.Fatalf("a source read with nothing lost its items: %d left", n)
 	}
-	h.inbox.triaging.Lock() // the mail's triage pass runs in the background, writing the store and telling the apps: wait for it (#4236)
-	h.inbox.triaging.Unlock()
+	h.Service.inbox.triaging.Lock() // the mail's triage pass runs in the background, writing the store and telling the apps: wait for it (#4236)
+	h.Service.inbox.triaging.Unlock()
 	before := len(h.in.changes())
-	if n, err := h.InboxForget(ctx, "example"); err != nil || n != 1 {
+	if n, err := h.Service.InboxForget(ctx, "example"); err != nil || n != 1 {
 		t.Fatalf("forget: %d %v", n, err)
 	}
-	if list := h.inboxList(true); len(list) != 1 || list[0].Source != "mail" || len(h.st.rows) != 1 || len(h.in.changes()) != before+1 {
+	if list := h.Service.inboxList(true); len(list) != 1 || list[0].Source != "mail" || len(h.st.rows) != 1 || len(h.in.changes()) != before+1 {
 		t.Fatalf("after forgetting: %+v, %d rows stored", list, len(h.st.rows))
 	}
-	if n, _ := h.InboxForget(ctx, "example"); n != 0 {
+	if n, _ := h.Service.InboxForget(ctx, "example"); n != 0 {
 		t.Fatalf("forgot %d again", n)
 	}
 }
@@ -279,9 +279,9 @@ func TestInboxDropsAStaleRound(t *testing.T) {
 			Sources: []assistantwire.InboxSource{{ID: "example", Name: "Example", Things: []connector.InboxThing{thing(last, time.Now())}}}}
 	}
 	last := func() string {
-		h.inbox.mu.Lock()
-		defer h.inbox.mu.Unlock()
-		for _, it := range h.inbox.items {
+		h.Service.inbox.mu.Lock()
+		defer h.Service.inbox.mu.Unlock()
+		for _, it := range h.Service.inbox.items {
 			if it.Source == "example" {
 				return it.Last
 			}
@@ -294,7 +294,7 @@ func TestInboxDropsAStaleRound(t *testing.T) {
 		last  string
 		want  string
 	}{{"e1", 2, "b", "b"}, {"e1", 1, "a", "b"}, {"e1", 2, "a", "b"}, {"e1", 3, "c", "c"}, {"e2", 1, "d", "d"}} {
-		if err := h.InboxCollected(ctx, round(c.epoch, c.seq, c.last)); err != nil {
+		if err := h.Service.InboxCollected(ctx, round(c.epoch, c.seq, c.last)); err != nil {
 			t.Fatal(err)
 		}
 		if got := last(); got != c.want {
@@ -310,10 +310,10 @@ func TestInboxKnowsThePluginsFromTheStart(t *testing.T) {
 	h := newInboxHub(t)
 	ctx := context.Background()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Extensions = []string{"telegram"} })
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	b := &h.inbox
+	b := &h.Service.inbox
 	for _, source := range []string{"telegram", "later"} {
 		if got := b.ruleTier(&InboxItem{Source: source, Connector: &InboxConnector{Thread: "t"}}); got != "" {
 			t.Fatalf("%s's item without a model: %q", source, got)
@@ -332,13 +332,13 @@ func TestInboxKnowsThePluginsFromTheStart(t *testing.T) {
 func TestInboxReplyInDoubtIsSentOnce(t *testing.T) {
 	h := newInboxHub(t)
 	mux := h.routes()
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	item := &InboxItem{ID: "mail-item", Source: "mail", Kind: KindMail, Last: "7", Mail: &InboxMail{AccountID: "account", Mailbox: "INBOX", UIDs: []uint32{7}}}
-	h.inbox.mu.Lock()
-	h.inbox.items[item.ID] = item
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[item.ID] = item
+	h.Service.inbox.mu.Unlock()
 	h.in.mail = &fakeMail{}
 	h.in.inDoubt = true
 	code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/mail-item/reply", `{"text":"收到"}`)
@@ -365,9 +365,9 @@ func TestInboxReplyInDoubtIsSentOnce(t *testing.T) {
 func TestInboxDraftRouteWithoutAModel(t *testing.T) {
 	h := agentHub(t)
 	it := actionItem("lark:f1:11", time.Now())
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 	code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/lark:f1:11/draft", `{}`)
 	if msg, _ := out["error"].(string); code != http.StatusServiceUnavailable || out["code"] != assistantwire.CodeModelUnavailable ||
 		!strings.Contains(msg, "设置 › 模型供应商") {
@@ -398,8 +398,8 @@ func changedTo(h *inboxHub, id string) bool {
 
 // stateOf is the item's stored form, under the inbox lock.
 func stateOf(h *inboxHub, it *InboxItem) string {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	return string(itemState(it))
 }
 
@@ -407,12 +407,12 @@ func stateOf(h *inboxHub, it *InboxItem) string {
 func handlingItem(h *inboxHub, id string) *InboxItem {
 	now := time.Now()
 	it := actionItem(id, now)
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
-	h.inbox.items[id] = it
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.items[id] = it
 	it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1", Of: it.Last, StartedAt: &now}
-	h.inbox.noteHandling(it, "server", "s1")
-	h.inbox.setHandling(it, HandlingLooking, "", now)
+	h.Service.inbox.noteHandling(it, "server", "s1")
+	h.Service.inbox.setHandling(it, HandlingLooking, "", now)
 	return it
 }
 
@@ -445,15 +445,15 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		h, st := newBulkFailHub(t)
 		now := time.Now()
 		it := actionItem("a", now)
-		h.inbox.items["a"] = it
+		h.Service.inbox.items["a"] = it
 		before := stateOf(h, it)
 		st.failAll = true
-		h.saveWrites(ctx, h.inbox.escalate(now.Add(-time.Hour), now), "its escalation")
+		h.Service.saveWrites(ctx, h.Service.inbox.escalate(now.Add(-time.Hour), now), "its escalation")
 		if stateOf(h, it) != before || it.Agent != nil || it.Handling != nil || st.hasRow("a") || changedTo(h, "a") {
 			t.Fatalf("the failed escalation stuck: agent %+v handling %+v chain %d", it.Agent, it.Handling, len(it.Chain))
 		}
 		st.failAll = false
-		if ws := h.inbox.escalate(now.Add(-time.Hour), now); len(ws) != 1 || len(h.saveWrites(ctx, ws, "")) != 0 || !st.hasRow("a") {
+		if ws := h.Service.inbox.escalate(now.Add(-time.Hour), now); len(ws) != 1 || len(h.Service.saveWrites(ctx, ws, "")) != 0 || !st.hasRow("a") {
 			t.Fatal("the next pass did not escalate it again")
 		}
 	})
@@ -462,17 +462,17 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		h.enableTwin()
 		it := actionItem("a", time.Now())
 		it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-		h.inbox.items["a"] = it
+		h.Service.inbox.items["a"] = it
 		before := stateOf(h, it)
-		h.originSet(ctx, "server", "s-found", OriginInbox, it.ID, "")
+		h.Service.originSet(ctx, "server", "s-found", OriginInbox, it.ID, "")
 		h.f.setSessions("server", proto.Session{SessionID: "s-found", Status: proto.StatusIdle})
 		st.failAll = true
-		h.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
+		h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
 		if stateOf(h, it) != before || it.Agent.SessionID != "" || h.f.made != 0 {
 			t.Fatalf("the failed adoption stuck: %+v", it.Agent)
 		}
 		st.failAll = false
-		h.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
+		h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
 		if it.Agent.SessionID != "s-found" || !st.hasRow("a") || h.f.made != 0 {
 			t.Fatalf("the next pass did not adopt it: %+v", it.Agent)
 		}
@@ -482,15 +482,15 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		h.enableTwin()
 		it := actionItem("a", time.Now())
 		it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-		h.inbox.items["a"] = it
+		h.Service.inbox.items["a"] = it
 		st.failAll = true
-		h.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
+		h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
 		// Undone, the next pass would start a second conversation with a fresh attempt budget.
 		if a := it.Agent; a.State != AgentRunning || a.SessionID == "" || a.Attempts != 1 || h.f.made != 1 || st.hasRow("a") {
 			t.Fatalf("the failed start lost the live conversation: %+v (made %d)", a, h.f.made)
 		}
 		st.failAll = false
-		h.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
+		h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
 		if h.f.made != 1 {
 			t.Fatalf("the next pass started another conversation: %d", h.f.made)
 		}
@@ -500,12 +500,12 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		h.enableTwin()
 		it := actionItem("a", time.Now())
 		it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-		h.inbox.items["a"] = it
+		h.Service.inbox.items["a"] = it
 		h.f.mu.Lock()
 		h.f.failAssistant = errors.New("network down") // an unknown result: a conversation may exist
 		h.f.mu.Unlock()
 		st.failAll = true
-		h.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
+		h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
 		// Its backoff and spent attempt survive the failed row: the attempt budget holds.
 		if a := it.Agent; a.State != AgentQueued || a.RetryAfter == nil || a.Attempts != 1 {
 			t.Fatalf("the temporary refusal lost its backoff: %+v", a)
@@ -518,12 +518,12 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		it.Agent.StartedAt = &old
 		before := stateOf(h, it)
 		st.failAll = true
-		h.sweepInboxAgents(ctx, InboxAgentConfig{}, time.Now())
+		h.Service.sweepInboxAgents(ctx, InboxAgentConfig{}, time.Now())
 		if stateOf(h, it) != before || it.Handling.State != HandlingLooking || st.hasRow("a") {
 			t.Fatalf("the failed timeout stuck: %+v %+v", it.Agent, it.Handling)
 		}
 		st.failAll = false
-		h.sweepInboxAgents(ctx, InboxAgentConfig{}, time.Now())
+		h.Service.sweepInboxAgents(ctx, InboxAgentConfig{}, time.Now())
 		if it.Handling.State != HandlingFailed || !st.hasRow("a") {
 			t.Fatalf("the next sweep did not settle it: %+v", it.Handling)
 		}
@@ -534,19 +534,19 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		agent := it.Agent
 		before := stateOf(h, it)
 		st.failAll = true
-		if _, _, err := h.suggest(ctx, "s1", suggestIn{Kind: SuggestReply, Text: "好的，周五前给"}); !errors.Is(err, errInboxNotPersisted) {
+		if _, _, err := h.Service.suggest(ctx, "s1", suggestIn{Kind: SuggestReply, Text: "好的，周五前给"}); !errors.Is(err, errInboxNotPersisted) {
 			t.Fatalf("the conversation was not told the suggestion failed: %v", err)
 		}
 		if stateOf(h, it) != before || it.Suggestion != nil || it.Handling.State != HandlingLooking || it.Agent != agent || changedTo(h, "a") {
 			t.Fatalf("the failed suggestion stuck: %+v %+v", it.Suggestion, it.Handling)
 		}
 		// The older inbox_draft says the same, not that the conversation is not an inbox one.
-		if _, err := h.runTool(ctx, "server", "s1", "inbox_draft", json.RawMessage(`{"text":"好的"}`)); err == nil ||
+		if _, err := h.Service.runTool(ctx, "server", "s1", "inbox_draft", json.RawMessage(`{"text":"好的"}`)); err == nil ||
 			strings.Contains(err.Error(), "not started for an inbox item") || stateOf(h, it) != before {
 			t.Fatalf("inbox_draft with the store down: %v", err)
 		}
 		st.failAll = false
-		if _, _, err := h.suggest(ctx, "s1", suggestIn{Kind: SuggestReply, Text: "好的，周五前给"}); err != nil || it.Suggestion == nil || !st.hasRow("a") {
+		if _, _, err := h.Service.suggest(ctx, "s1", suggestIn{Kind: SuggestReply, Text: "好的，周五前给"}); err != nil || it.Suggestion == nil || !st.hasRow("a") {
 			t.Fatalf("handing it in again: %v %+v", err, it.Suggestion)
 		}
 	})
@@ -555,16 +555,16 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		h.in.setModel(fakeModel(t, `{"tier":"fyi","summary":"s","reason":"r"}`))
 		it := actionItem("a", time.Now())
 		it.Tier, it.TriagedAt, it.Read = "", "", true // read elsewhere: triage files it, and a failed save reopens it
-		h.inbox.items["a"] = it
+		h.Service.inbox.items["a"] = it
 		before := stateOf(h, it)
 		st.failAll = true
-		w := h.triage(ctx, it)
-		h.saveWrites(ctx, []*inboxWrite{w}, "its triage")
+		w := h.Service.triage(ctx, it)
+		h.Service.saveWrites(ctx, []*inboxWrite{w}, "its triage")
 		if w == nil || stateOf(h, it) != before || !it.open() || it.TriagedAt != "" || st.hasRow("a") || changedTo(h, "a") {
 			t.Fatalf("the failed triage stuck: %+v", it)
 		}
 		st.failAll = false
-		h.saveWrites(ctx, []*inboxWrite{h.triage(ctx, it)}, "its triage")
+		h.Service.saveWrites(ctx, []*inboxWrite{h.Service.triage(ctx, it)}, "its triage")
 		if it.open() || !st.hasRow("a") {
 			t.Fatalf("the next pass did not converge: open=%v", it.open())
 		}
@@ -576,7 +576,7 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		now := time.Now()
 		old := &InboxItem{ID: "example:th#m1", Source: "example", Kind: KindGroup, Tier: TierFYI, Last: "m0",
 			TriagedAt: "m0", UpdatedAt: now, Context: "(m1)", Group: &InboxGroup{Connector: "example", Thread: "th"}}
-		h.inbox.items[old.ID] = old
+		h.Service.inbox.items[old.ID] = old
 		c := assistantwire.InboxSource{ID: "example", Name: "Example"}
 		thing := connector.InboxThing{Kind: KindGroup, Thread: "th", At: now, Last: "batch",
 			Group: &connector.ThingGroup{New: []string{"m1", "m2"}}, Context: "(m1)\n(m2)"}
@@ -585,12 +585,12 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 			{messages: []string{"m2"}, title: "T2", tier: TierFYI, reason: "r"},
 		}}
 		st.failAll = true
-		h.writeGroup(ctx, c, thing, plan)
-		if h.inbox.items["example:th#m2"] == nil || old.Last != "batch" || st.hasRow("example:th#m1") {
-			t.Fatalf("the events were undone: m2=%v old.Last=%q", h.inbox.items["example:th#m2"], old.Last)
+		h.Service.writeGroup(ctx, c, thing, plan)
+		if h.Service.inbox.items["example:th#m2"] == nil || old.Last != "batch" || st.hasRow("example:th#m1") {
+			t.Fatalf("the events were undone: m2=%v old.Last=%q", h.Service.inbox.items["example:th#m2"], old.Last)
 		}
 		st.failAll = false
-		h.saveInbox(ctx, []*InboxItem{old})
+		h.Service.saveInbox(ctx, []*InboxItem{old})
 		if !st.hasRow("example:th#m1") {
 			t.Fatal("the next save did not catch the row up")
 		}
@@ -602,7 +602,7 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		id := "example:th#m1"
 		old := &InboxItem{ID: id, Source: "example", Kind: KindGroup, Tier: TierFYI, Last: "m0",
 			TriagedAt: "m0", UpdatedAt: now, Context: "(m1)", Group: &InboxGroup{Connector: "example", Thread: "th"}}
-		h.inbox.items[id] = old
+		h.Service.inbox.items[id] = old
 		c := assistantwire.InboxSource{ID: "example", Name: "Example"}
 		thing := connector.InboxThing{Kind: KindGroup, Thread: "th", At: now, Last: "batch",
 			Group: &connector.ThingGroup{New: []string{"m1", "m2"}}, Context: "(m1)\n(m2)"}
@@ -618,11 +618,11 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 			}()
 			waitForItem(t, h, failedID, func(it *InboxItem) bool { return it.DoneBy == "dismissed" })
 		}
-		h.writeGroup(ctx, c, thing, plan)
+		h.Service.writeGroup(ctx, c, thing, plan)
 		if code := <-second; code != 200 {
 			t.Fatalf("the concurrent dismiss: %d, want 200", code)
 		}
-		if it := h.inbox.items[id]; it.open() || it.DoneBy != "dismissed" || st.doneAt(id) == nil {
+		if it := h.Service.inbox.items[id]; it.open() || it.DoneBy != "dismissed" || st.doneAt(id) == nil {
 			t.Fatalf("the event's rollback rewound the dismissal: %+v", it)
 		}
 	})
@@ -630,12 +630,12 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		h, st := newBulkFailHub(t)
 		mux := h.routes()
 		seedFailItems(h, "a")
-		before := stateOf(h, h.inbox.items["a"])
+		before := stateOf(h, h.Service.inbox.items["a"])
 		st.failAll = true
 		if code, _ := inboxCall(t, mux, "POST", "/api/v1/inbox/mutes", `{"item_id":"a","tag":"sender"}`); code != http.StatusInternalServerError {
 			t.Fatalf("mute with the store down: %d, want 500", code)
 		}
-		if it := h.inbox.items["a"]; !it.open() || stateOf(h, it) != before || st.hasRow("a") {
+		if it := h.Service.inbox.items["a"]; !it.open() || stateOf(h, it) != before || st.hasRow("a") {
 			t.Fatalf("the failed mute filed the item in memory (chain %d) or wrote a row", len(it.Chain))
 		}
 		st.failAll = false
@@ -646,19 +646,19 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 	t.Run("mute in a round", func(t *testing.T) {
 		h, st := newBulkFailHub(t)
 		seedFailItems(h, "a")
-		it := h.inbox.items["a"]
+		it := h.Service.inbox.items["a"]
 		o := mutesOf(it)[0]
-		h.inbox.mutes = []InboxMute{{ID: "m1", Source: it.Source, Tag: o.Tag, Value: o.Value, Name: "x"}}
+		h.Service.inbox.mutes = []InboxMute{{ID: "m1", Source: it.Source, Tag: o.Tag, Value: o.Value, Name: "x"}}
 		before := stateOf(h, it)
 		st.failAll = true
-		if err := h.InboxCollected(ctx, assistantwire.InboxRound{Round: roundPoll}); err != nil {
+		if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Round: roundPoll}); err != nil {
 			t.Fatal(err)
 		}
 		if !it.open() || stateOf(h, it) != before || st.hasRow("a") {
 			t.Fatalf("the round's failed mute filing stuck: done %v chain %d", it.DoneAt, len(it.Chain))
 		}
 		st.failAll = false
-		if err := h.InboxCollected(ctx, assistantwire.InboxRound{Round: roundPoll}); err != nil || it.open() || !st.hasRow("a") {
+		if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Round: roundPoll}); err != nil || it.open() || !st.hasRow("a") {
 			t.Fatalf("the next round did not file it: %v open=%v", err, it.open())
 		}
 	})
@@ -667,14 +667,14 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		h.in.setModel(fakeModel(t, `{"task_id":"todo_1","evidence":"Fix the login crash"}`))
 		now := time.Now()
 		it := actionItem("a", now)
-		h.inbox.items["a"] = it
+		h.Service.inbox.items["a"] = it
 		before := stateOf(h, it)
-		ws := h.inbox.escalate(now.Add(-time.Hour), now)
-		if len(ws) != 1 || !h.linkTaskFor(ctx, it, []prompts.InboxTask{{ID: "todo_1", Title: "Fix the login crash"}}, ws[0]) || it.Agent.TodoID != "" {
+		ws := h.Service.inbox.escalate(now.Add(-time.Hour), now)
+		if len(ws) != 1 || !h.Service.linkTaskFor(ctx, it, []prompts.InboxTask{{ID: "todo_1", Title: "Fix the login crash"}}, ws[0]) || it.Agent.TodoID != "" {
 			t.Fatalf("unexpected judge link state: %+v", it.Agent)
 		}
 		st.failAll = true
-		h.saveWrites(ctx, ws, "its escalation")
+		h.Service.saveWrites(ctx, ws, "its escalation")
 		if stateOf(h, it) != before || it.Agent != nil {
 			t.Fatalf("the linked escalation was not undone: %+v", it.Agent)
 		}
@@ -698,7 +698,7 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		if code := <-second; code != 200 {
 			t.Fatalf("the concurrent dismiss: %d, want 200", code)
 		}
-		if it := h.inbox.items["a"]; it.open() || it.DoneBy != "dismissed" || st.doneAt("a") == nil {
+		if it := h.Service.inbox.items["a"]; it.open() || it.DoneBy != "dismissed" || st.doneAt("a") == nil {
 			t.Fatalf("the rollback rewound the dismissal: %+v", it)
 		}
 	})
@@ -710,25 +710,25 @@ func TestInboxWriteRestoreKeepsRecords(t *testing.T) {
 	h, _ := newBulkFailHub(t)
 	it := handlingItem(h, "a")
 	agent, handling := it.Agent, it.Handling
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	w := beginWrite(it)
-	h.inbox.tell(it, inboxNote{Name: "new_messages", Context: "x"}, true, time.Now())
-	h.inbox.failHandling(it, "timeout", time.Now())
-	h.inbox.settle(w)
-	held := h.inbox.holds(w)
-	h.inbox.restore(w)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.tell(it, inboxNote{Name: "new_messages", Context: "x"}, true, time.Now())
+	h.Service.inbox.failHandling(it, "timeout", time.Now())
+	h.Service.inbox.settle(w)
+	held := h.Service.inbox.holds(w)
+	h.Service.inbox.restore(w)
+	h.Service.inbox.mu.Unlock()
 	if !held || it.Agent != agent || it.Handling != handling || it.Handling.State != HandlingLooking || len(it.Agent.Pending) != 0 || it.Agent.told != 0 {
 		t.Fatalf("restore: held=%v agent %+v handling %+v", held, it.Agent, it.Handling)
 	}
 	// Something else moved it since: it is not the change's to undo.
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	w = beginWrite(it)
 	it.Recap = "a"
-	h.inbox.settle(w)
+	h.Service.inbox.settle(w)
 	it.Recap = "b"
-	held = h.inbox.holds(w)
-	h.inbox.mu.Unlock()
+	held = h.Service.inbox.holds(w)
+	h.Service.inbox.mu.Unlock()
 	if held {
 		t.Fatal("a moved item still holds the change")
 	}
@@ -785,21 +785,21 @@ func TestInboxTranslateRollsBackAFailedRow(t *testing.T) {
 	h, en, _, translated := translateHub(t)
 	ctx := context.Background()
 	h.st.writeFails(true)
-	h.translateInbox(ctx)
+	h.Service.translateInbox(ctx)
 	h.passOver()
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	kept := en.Translations
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if kept != nil || h.st.saved(en.ID) || changedTo(h, en.ID) || translated() != 1 {
 		t.Fatalf("the failed translation stuck: %+v (stored %v, %d asked)", kept, h.st.saved(en.ID), translated())
 	}
 
 	h.st.writeFails(false)
-	h.translateInbox(ctx)
+	h.Service.translateInbox(ctx)
 	h.passOver()
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	tr := en.Translations["zh-Hans"]
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if tr == nil || tr.Of != en.Last || !h.st.saved(en.ID) || !changedTo(h, en.ID) || translated() != 1 {
 		t.Fatalf("the next pass: %+v (stored %v, %d asked)", tr, h.st.saved(en.ID), translated())
 	}
@@ -844,10 +844,10 @@ func storedItem(t *testing.T, st *inboxPutFailStore, id string) InboxItem {
 
 // mailItemsOf are the inbox's mail items.
 func mailItemsOf(h *inboxHub) []*InboxItem {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	var out []*InboxItem
-	for _, it := range h.inbox.items {
+	for _, it := range h.Service.inbox.items {
 		if it.Mail != nil {
 			out = append(out, it)
 		}
@@ -868,11 +868,11 @@ func roundHub(t *testing.T, extension bool, things ...connector.InboxThing) (*in
 func (h *inboxHub) round(t *testing.T, kind string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := h.InboxCollected(ctx, h.in.read(ctx, kind)); err != nil {
+	if err := h.Service.InboxCollected(ctx, h.in.read(ctx, kind)); err != nil {
 		t.Fatal(err)
 	}
-	h.inbox.triaging.Lock()
-	h.inbox.triaging.Unlock()
+	h.Service.inbox.triaging.Lock()
+	h.Service.inbox.triaging.Unlock()
 	h.passOver()
 }
 
@@ -963,9 +963,9 @@ func TestInboxRoundRollsBackFailedRows(t *testing.T) {
 		h.addConnector(&settlingConnector{}, false)
 		old := thing("a", now)
 		old.Thread, old.Tier = "old:1", TierFYI
-		h.inbox.mu.Lock()
-		h.inbox.applyConnector("example", "Example", []connector.InboxThing{old}, now)
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.applyConnector("example", "Example", []connector.InboxThing{old}, now)
+		h.Service.inbox.mu.Unlock()
 		it := itemOf(h, "example", old.Thread)
 		before := stateOf(h, it)
 		st.failAll = true
@@ -989,9 +989,9 @@ func TestInboxRoundRollsBackFailedRows(t *testing.T) {
 		h.round(t, roundPoll)
 		it := itemOf(h, "example", thread)
 		before := stateOf(h, it)
-		h.inbox.mu.Lock()
-		h.inbox.mutes = []InboxMute{{ID: "m1", Source: "example", Tag: connector.TagSender, Value: "bob", Name: "bob"}}
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.mutes = []InboxMute{{ID: "m1", Source: "example", Tag: connector.TagSender, Value: "bob", Name: "bob"}}
+		h.Service.inbox.mu.Unlock()
 		c.things = []connector.InboxThing{tagged("b", now)}
 		st.failAll = true
 		h.round(t, roundPoll)
@@ -1106,10 +1106,10 @@ func TestInboxStoredSourcesCoverAllRetainedHistory(t *testing.T) {
 	if err := h.st.PutInboxItem(context.Background(), "larkcli:old", []byte(`{"id":"larkcli:old","source":"larkcli","kind":"dm"}`), old, &old); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.inbox.items) != 0 {
+	if len(h.Service.inbox.items) != 0 {
 		t.Fatal("the completed item older than inboxForget is unexpectedly in memory")
 	}
 	stored, listed := readInboxStoredSources(t, h, "?sources=all")
@@ -1119,10 +1119,10 @@ func TestInboxStoredSourcesCoverAllRetainedHistory(t *testing.T) {
 
 	now := time.Now()
 	mail := &InboxItem{ID: "mail:open", Source: "mail", Kind: KindMail, UpdatedAt: now}
-	h.inbox.mu.Lock()
-	h.inbox.items[mail.ID] = mail
-	h.inbox.mu.Unlock()
-	h.saveInbox(context.Background(), []*InboxItem{mail})
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[mail.ID] = mail
+	h.Service.inbox.mu.Unlock()
+	h.Service.saveInbox(context.Background(), []*InboxItem{mail})
 	stored, _ = readInboxStoredSources(t, h, "?sources=all")
 	if stored == nil || !stored.Lark || !stored.Mail {
 		t.Fatalf("stored_sources %+v, want Lark and mail", stored)
@@ -1138,7 +1138,7 @@ func TestInboxStoredSourcesCoverAllRetainedHistory(t *testing.T) {
 
 func TestInboxStoredSourcesEmptyAndUnknown(t *testing.T) {
 	h := newInboxHub(t)
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	stored, _ := readInboxStoredSources(t, h, "")
@@ -1161,7 +1161,7 @@ func TestInboxSaysWhichSourceCouldNotBeRead(t *testing.T) {
 	names := map[string]string{"example": "Example"}
 	ok := assistantwire.InboxRound{Round: roundPoll, Names: names,
 		Sources: []assistantwire.InboxSource{{ID: "example", Name: "Example", Things: []connector.InboxThing{thing("a", time.Now())}}}}
-	if err := h.InboxCollected(ctx, ok); err != nil {
+	if err := h.Service.InboxCollected(ctx, ok); err != nil {
 		t.Fatal(err)
 	}
 	before := len(openItems(h))
@@ -1170,21 +1170,21 @@ func TestInboxSaysWhichSourceCouldNotBeRead(t *testing.T) {
 	}
 	failed := assistantwire.InboxRound{Round: roundPoll, Names: names,
 		Sources: []assistantwire.InboxSource{{ID: "example", Name: "Example", Things: []connector.InboxThing{}, ReadError: assistantwire.ReadFailed}}}
-	if err := h.InboxCollected(ctx, failed); err != nil {
+	if err := h.Service.InboxCollected(ctx, failed); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(openItems(h)); n != before {
 		t.Fatalf("a source that could not be read lost its items: %d, had %d", n, before)
 	}
-	tr := h.inboxTriage()
+	tr := h.Service.inboxTriage()
 	if len(tr.Sources) != 1 || tr.Sources[0].Source != "example" || tr.Sources[0].ReadError != assistantwire.ReadFailed ||
 		tr.Sources[0].ReadReason == "" || tr.Sources[0].Name != "Example" || tr.Waiting != 0 || tr.State != "ok" {
 		t.Fatalf("triage after a failed read: %+v", tr)
 	}
-	if err := h.InboxCollected(ctx, ok); err != nil {
+	if err := h.Service.InboxCollected(ctx, ok); err != nil {
 		t.Fatal(err)
 	}
-	if tr := h.inboxTriage(); len(tr.Sources) != 0 {
+	if tr := h.Service.inboxTriage(); len(tr.Sources) != 0 {
 		t.Fatalf("a source read again still says it failed: %+v", tr)
 	}
 }
@@ -1198,20 +1198,20 @@ func TestInboxAppliesThingsAFailedSourceCarries(t *testing.T) {
 	names := map[string]string{"example": "Example"}
 	r := assistantwire.InboxRound{Round: roundPoll, Names: names, Sources: []assistantwire.InboxSource{{ID: "example", Name: "Example",
 		Things: []connector.InboxThing{thing("a", time.Now())}, ReadError: assistantwire.ReadFailed}}}
-	if err := h.InboxCollected(ctx, r); err != nil {
+	if err := h.Service.InboxCollected(ctx, r); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(openItems(h)); n != 1 {
 		t.Fatalf("the things a failed source carried were dropped: %d items", n)
 	}
-	if tr := h.inboxTriage(); len(tr.Sources) != 1 || tr.Sources[0].ReadError != assistantwire.ReadFailed {
+	if tr := h.Service.inboxTriage(); len(tr.Sources) != 1 || tr.Sources[0].ReadError != assistantwire.ReadFailed {
 		t.Fatalf("the failure does not show: %+v", tr)
 	}
 	r.Sources[0].Things, r.Sources[0].ReadError = []connector.InboxThing{}, "a_code_from_a_newer_hub"
-	if err := h.InboxCollected(ctx, r); err != nil {
+	if err := h.Service.InboxCollected(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	if tr := h.inboxTriage(); len(tr.Sources) != 1 || tr.Sources[0].ReadError != assistantwire.ReadFailed ||
+	if tr := h.Service.inboxTriage(); len(tr.Sources) != 1 || tr.Sources[0].ReadError != assistantwire.ReadFailed ||
 		tr.Sources[0].ReadReason == "" || tr.Sources[0].ReadReason == "assistant-inbox_admit.read_a_code_from_a_newer_hub" {
 		t.Fatalf("an unknown code: %+v", tr.Sources)
 	}
@@ -1319,14 +1319,14 @@ func TestInboxMailClippedReachesTheItemPage(t *testing.T) {
 			if err := h.st.PutInboxItem(ctx, stored.ID, raw, stored.UpdatedAt, stored.DoneAt); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.inboxReady(ctx); err != nil {
+			if err := h.Service.inboxReady(ctx); err != nil {
 				t.Fatal(err)
 			}
 			waitNeedsYouIdle(t, h.Service)
 			live := item("mail:live")
-			h.inbox.mu.Lock()
-			h.inbox.items[live.ID] = live
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.items[live.ID] = live
+			h.Service.inbox.mu.Unlock()
 			mux := h.routes()
 			for _, id := range []string{"mail:live", "mail:stored"} {
 				out := mailClippedDetail(t, mux, id)
@@ -1374,7 +1374,7 @@ func TestInboxMailClippedFollowsTheBodyRead(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newInboxHub(t)
-			if err := h.inboxReady(t.Context()); err != nil {
+			if err := h.Service.inboxReady(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			waitNeedsYouIdle(t, h.Service)
@@ -1384,7 +1384,7 @@ func TestInboxMailClippedFollowsTheBodyRead(t *testing.T) {
 			summary := assistantwire.InboxMailSummary{Mailbox: "INBOX", UID: 9, Subject: "Example", From: from, To: to,
 				Date: now.Add(-time.Hour).Format(time.RFC3339), Snippet: "A snippet"}
 			h.in.mail = &fakeMail{bodies: map[uint32]assistantwire.InboxMailMessage{9: {From: from, To: to, Subject: "Example", Date: summary.Date, Text: c.text}}}
-			items := h.inbox.applyMail(account, []assistantwire.InboxMailSummary{summary}, now)
+			items := h.Service.inbox.applyMail(account, []assistantwire.InboxMailSummary{summary}, now)
 			if len(items) != 1 {
 				t.Fatalf("%d items, want one", len(items))
 			}
@@ -1392,7 +1392,7 @@ func TestInboxMailClippedFollowsTheBodyRead(t *testing.T) {
 			// An earlier read's answer must not outlive a read that stored no text.
 			stale := true
 			it.MailBodyTruncated = &stale
-			if !h.readMailBody(t.Context(), account, it) {
+			if !h.Service.readMailBody(t.Context(), account, it) {
 				t.Fatal("the body was not read")
 			}
 			out := mailClippedDetail(t, h.routes(), it.ID)

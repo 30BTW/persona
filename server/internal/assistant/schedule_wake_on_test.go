@@ -287,8 +287,8 @@ func TestAnInboxRoundInAWaitedChatReadsItAndLeavesTheItem(t *testing.T) {
 	chat.set("dm")
 	setTasks(h.Service, schedule.Task{ID: "fu_1", Prompt: "p", Repeat: schedule.RepeatOnce, At: time.Now().Add(time.Hour), Enabled: true,
 		WakeOn: &schedule.TaskWakeOn{Source: "larkx", Chat: "c1", Direct: true, Since: time.Now()}})
-	h.schedule().CheckWakeOns(t.Context(), time.Now()) // the chat is watched
-	kicks := h.schedule().WakeOnState().Kicks()
+	h.Service.schedule().CheckWakeOns(t.Context(), time.Now()) // the chat is watched
+	kicks := h.Service.schedule().WakeOnState().Kicks()
 	select {
 	case <-kicks:
 	default:

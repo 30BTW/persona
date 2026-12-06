@@ -15,14 +15,14 @@ import (
 func TestInboxReplayToolForwardsBoundedReplay(t *testing.T) {
 	h := newInboxHub(t)
 	ctx := context.Background()
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	h.in.mu.Lock()
 	h.in.asked = nil
 	h.in.mu.Unlock()
 	args := `{"chat_id":"oc_example_chat","start":"2026-11-13T10:00:00Z","end":"2026-11-13T10:30:00Z","message_ids":["om_first","om_second"]}`
-	if _, err := h.toolInboxReplay(ctx, json.RawMessage(args)); err != nil {
+	if _, err := h.Service.toolInboxReplay(ctx, json.RawMessage(args)); err != nil {
 		t.Fatal(err)
 	}
 	h.in.mu.Lock()
@@ -51,16 +51,16 @@ func TestInboxReplayToolForwardsBoundedReplay(t *testing.T) {
 func TestInboxReplayToolReadOnlyFiltersExactRetainedItems(t *testing.T) {
 	h := newInboxHub(t)
 	ctx := context.Background()
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	base := "larkcli:chat:oc_example_chat"
 	now := time.Now()
 	add := func(id, source, thread, last, body string) {
-		h.inbox.items[id] = &InboxItem{ID: id, Source: source, Last: last, Context: body,
+		h.Service.inbox.items[id] = &InboxItem{ID: id, Source: source, Last: last, Context: body,
 			UpdatedAt: now, Connector: &InboxConnector{Thread: thread}}
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	add("root", "larkcli", base, "om_target", "root om_real")
 	add("topic", "larkcli", base+":thread:omt_topic", "om_target", "topic om_real")
 	add("handoff", "larkcli", base+":handoff:om_target", "om_target", "handoff om_real")
@@ -68,12 +68,12 @@ func TestInboxReplayToolReadOnlyFiltersExactRetainedItems(t *testing.T) {
 	add("wrong-last", "larkcli", base, "om_other", "wrong message")
 	add("wrong-source", "lark", base, "om_target", "wrong source")
 	add("bad-thread-prefix", "larkcli", base+":threadish:omt_topic", "om_target", "wrong thread prefix")
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	h.in.mu.Lock()
 	h.in.asked = nil
 	h.in.mu.Unlock()
 	args := `{"chat_id":"oc_example_chat","start":"2026-11-13T10:00:00Z","end":"2026-11-13T10:30:00Z","message_ids":["om_target"],"read_only":true}`
-	raw, err := h.toolInboxReplay(ctx, json.RawMessage(args))
+	raw, err := h.Service.toolInboxReplay(ctx, json.RawMessage(args))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,14 +101,14 @@ func TestInboxReplayToolReadOnlyFiltersExactRetainedItems(t *testing.T) {
 func TestInboxReplayToolBlocksOutwardReaders(t *testing.T) {
 	h := newInboxHub(t)
 	ctx := context.Background()
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	h.in.mu.Lock()
 	h.in.asked = nil
 	h.in.mu.Unlock()
 	args := json.RawMessage(`{"chat_id":"oc_example_chat","start":"2026-11-13T10:00:00Z","end":"2026-11-13T10:30:00Z","message_ids":["om_target"]}`)
-	if _, err := h.toolInboxReplay(withOutwardReader(ctx), args); err == nil {
+	if _, err := h.Service.toolInboxReplay(withOutwardReader(ctx), args); err == nil {
 		t.Fatal("outward reader replay was allowed")
 	}
 	h.in.mu.Lock()
@@ -122,7 +122,7 @@ func TestInboxReplayToolBlocksOutwardReaders(t *testing.T) {
 
 func TestInboxReplayToolValidatesBoundsAndIDs(t *testing.T) {
 	h := newInboxHub(t)
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range []string{
@@ -133,7 +133,7 @@ func TestInboxReplayToolValidatesBoundsAndIDs(t *testing.T) {
 		`{"chat_id":"oc_example_chat","start":"2026-11-13T10:00:00Z","end":"2026-11-13T10:30:00Z","message_ids":["not-an-id"]}`,
 		`{"chat_id":"oc_example_chat","start":"2026-11-13T10:00:00Z","end":"2026-11-13T10:30:00Z","message_ids":["om_target"],"unexpected":true}`,
 	} {
-		if _, err := h.toolInboxReplay(context.Background(), json.RawMessage(args)); err == nil {
+		if _, err := h.Service.toolInboxReplay(context.Background(), json.RawMessage(args)); err == nil {
 			t.Errorf("accepted invalid args: %s", args)
 		}
 	}

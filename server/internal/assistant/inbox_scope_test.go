@@ -58,9 +58,9 @@ func TestConnectorThingChannelIsKept(t *testing.T) {
 	h := newInboxHub(t)
 	now := time.Now()
 	apply := func(things ...connector.InboxThing) {
-		h.inbox.mu.Lock()
-		defer h.inbox.mu.Unlock()
-		h.inbox.applyConnector("example", "Example", things, now)
+		h.Service.inbox.mu.Lock()
+		defer h.Service.inbox.mu.Unlock()
+		h.Service.inbox.applyConnector("example", "Example", things, now)
 	}
 	apply(
 		channelThing("t1", &connectorwire.ThingChannel{ID: "room-1", Kind: "group", Name: " Release room "}, now.Add(-time.Hour)),
@@ -142,18 +142,18 @@ func TestInboxScopeMatch(t *testing.T) {
 func TestInboxScopedList(t *testing.T) {
 	h := newInboxHub(t)
 	now := time.Now()
-	h.inbox.mu.Lock()
-	h.inbox.applyConnector("example", "Example", []connector.InboxThing{
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.applyConnector("example", "Example", []connector.InboxThing{
 		channelThing("t1", &connectorwire.ThingChannel{ID: "room-1", Kind: "group", Name: "Release room"}, now.Add(-time.Hour)),
 		channelThing("t2", &connectorwire.ThingChannel{ID: "room-2", Kind: "direct"}, now.Add(-time.Hour)),
 		channelThing("t3", nil, now.Add(-time.Hour)),
 	}, now)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	const id = "ext/agents/agent:reviewer"
 	down, asked := false, 0
 	scope := modapi.InboxScope{ID: modapi.InboxScopeID(id), Name: "Reviewer", Provider: "Agents", ProviderID: "ext/agents"}
-	h.ext = fakeScopeExtensions{ExtensionTools: h.ext, scopes: []modapi.InboxScope{scope},
+	h.Service.ext = fakeScopeExtensions{ExtensionTools: h.Service.ext, scopes: []modapi.InboxScope{scope},
 		channels: map[modapi.InboxScopeID][]modapi.InboxScopeChannel{modapi.InboxScopeID(id): {{Source: "example", ID: "room-1"}}}, down: &down, asked: &asked}
 	mux := h.routes()
 
@@ -211,17 +211,17 @@ func TestInboxScopedList(t *testing.T) {
 
 	// A failure is not kept, and is never an empty or unfiltered list.
 	down = true
-	h.inbox.scopes.mu.Lock()
-	h.inbox.scopes.channels = nil
-	h.inbox.scopes.mu.Unlock()
+	h.Service.inbox.scopes.mu.Lock()
+	h.Service.inbox.scopes.channels = nil
+	h.Service.inbox.scopes.mu.Unlock()
 	code, out = inboxCall(t, mux, "GET", scoped, "")
 	if code != 503 || out["code"] != assistantwire.CodeInboxScopeUnavailable || out["items"] != nil {
 		t.Fatalf("provider down: %d %v", code, out)
 	}
 	// The scope list names the provider that could not be asked, and that read is not kept either.
-	h.inbox.scopes.mu.Lock()
-	h.inbox.scopes.listAt = time.Time{}
-	h.inbox.scopes.mu.Unlock()
+	h.Service.inbox.scopes.mu.Lock()
+	h.Service.inbox.scopes.listAt = time.Time{}
+	h.Service.inbox.scopes.mu.Unlock()
 	code, out = inboxCall(t, mux, "GET", "/api/v1/inbox/scopes", "")
 	gone, _ := out["unavailable"].([]any)
 	if scopes, _ := out["scopes"].([]any); code != 200 || len(scopes) != 0 || len(gone) != 1 || gone[0].(map[string]any)["provider_id"] != "ext/agents" {

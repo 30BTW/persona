@@ -25,13 +25,13 @@ func githubIssueItem(id string) *InboxItem {
 // judgeTodo makes an open task with notes for the judge.
 func judgeTodo(t *testing.T, h *inboxHub, title, notes string) Todo {
 	t.Helper()
-	todo, err := h.createTodo(context.Background(), title, "", "conv1", "")
+	todo, err := h.Service.createTodo(context.Background(), title, "", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.todos.mu.Lock()
-	h.todos.todos[todo.ID].Notes = notes
-	h.todos.mu.Unlock()
+	h.Service.todos.mu.Lock()
+	h.Service.todos.todos[todo.ID].Notes = notes
+	h.Service.todos.mu.Unlock()
 	return todo
 }
 
@@ -55,17 +55,17 @@ func TestInboxJudgeGitHubItemNeedsItsRepository(t *testing.T) {
 			model, calls := captureModel(t, reply)
 			h.in.setModel(model)
 			it := githubIssueItem("github:issue12")
-			h.inbox.mu.Lock()
-			h.inbox.items[it.ID] = it
-			h.inbox.mu.Unlock()
-			h.handPass(ctx)
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.items[it.ID] = it
+			h.Service.inbox.mu.Unlock()
+			h.Service.handPass(ctx)
 			got := calls()
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
 			linked := ""
 			if it.Agent != nil {
 				linked = it.Agent.TodoID
 			}
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			if !named {
 				if len(got) != 0 || linked != "" {
 					t.Fatalf("judge calls=%d linked=%q: a task that never names the repository was offered", len(got), linked)
@@ -103,10 +103,10 @@ func TestInboxJudgeNeedsEvidence(t *testing.T) {
 			h.in.setModel(fakeModel(t, `{"task_id":"todo_1","evidence":"`+c.evidence+`"}`))
 			it := actionItem("lark:f1:12", time.Now())
 			it.Agent = &InboxAgent{State: AgentQueued}
-			h.inbox.mu.Lock()
-			h.inbox.items[it.ID] = it
-			h.inbox.mu.Unlock()
-			if got := h.linkTask(ctx, it, []prompts.InboxTask{task}); got != c.linked || it.Agent.TodoID != "" {
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.items[it.ID] = it
+			h.Service.inbox.mu.Unlock()
+			if got := h.Service.linkTask(ctx, it, []prompts.InboxTask{task}); got != c.linked || it.Agent.TodoID != "" {
 				t.Fatalf("linked=%v (%q), want %v (TodoID empty)", got, it.Agent.TodoID, c.linked)
 			}
 		})
@@ -131,10 +131,10 @@ func TestInboxJudgeThreadNarrowsCandidates(t *testing.T) {
 			it.Connector = &InboxConnector{Thread: "larkcli:chat:oc_chat456:thread:omt_thread123",
 				Tags: []connector.Tag{{Key: "chat", Value: "oc_chat456", Name: "Group"}}}
 			it.Agent = &InboxAgent{State: AgentQueued}
-			h.inbox.mu.Lock()
-			h.inbox.items[it.ID] = it
-			h.inbox.mu.Unlock()
-			if !h.linkTask(ctx, it, h.activeTasks(ctx)) || it.Agent.TodoID != "" {
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.items[it.ID] = it
+			h.Service.inbox.mu.Unlock()
+			if !h.Service.linkTask(ctx, it, h.Service.activeTasks(ctx)) || it.Agent.TodoID != "" {
 				t.Fatalf("not suggested cleanly: %+v", it.Agent)
 			}
 			if c := onlyCall(t, calls()); strings.Contains(c.User, first.ID) == named {
@@ -149,23 +149,23 @@ func TestInboxJudgeThreadNarrowsCandidates(t *testing.T) {
 func TestInboxStaleGitHubLinkIsCleared(t *testing.T) {
 	ctx := context.Background()
 	h, st := newBulkFailHub(t)
-	wrong, err := h.createTodo(ctx, "Session coverage wrap-up", "", "conv1", "")
+	wrong, err := h.Service.createTodo(ctx, "Session coverage wrap-up", "", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	right, err := h.createTodo(ctx, "Fix idle dots in example/project", "", "conv1", "")
+	right, err := h.Service.createTodo(ctx, "Fix idle dots in example/project", "", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	stale, kept := githubIssueItem("github:stale"), githubIssueItem("github:kept")
 	stale.Agent, kept.Agent = &InboxAgent{State: AgentSkipped, TodoID: wrong.ID}, &InboxAgent{State: AgentSkipped, TodoID: right.ID}
-	h.inbox.mu.Lock()
-	h.inbox.items[stale.ID], h.inbox.items[kept.ID] = stale, kept
-	h.inbox.mu.Unlock()
-	h.linkInboxTaskURLs(ctx)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[stale.ID], h.Service.inbox.items[kept.ID] = stale, kept
+	h.Service.inbox.mu.Unlock()
+	h.Service.linkInboxTaskURLs(ctx)
+	h.Service.inbox.mu.Lock()
 	staleID, keptID := stale.Agent.TodoID, kept.Agent.TodoID
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if staleID != "" || keptID != right.ID {
 		t.Fatalf("stale=%q kept=%q", staleID, keptID)
 	}

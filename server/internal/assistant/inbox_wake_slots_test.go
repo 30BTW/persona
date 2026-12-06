@@ -35,22 +35,22 @@ func TestInboxWakeSlotsDeferredSettledStopSurvivesSweep(t *testing.T) {
 	cfg := InboxAgentConfig{Enabled: true, Concurrency: 1, TimeoutMinutes: 1}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent = cfg })
 	busy := wakeSlotsOccupyOnlySlot(h, "wake-slots-round1-sweep-busy")
-	if !h.recordInboxAgentStops(ctx, sess) {
+	if !h.Service.recordInboxAgentStops(ctx, sess) {
 		t.Fatal("the Agent stop was not recorded")
 	}
 	started := time.Now().Add(-5 * time.Minute)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Agent.StartedAt = &started
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
-	h.sweepInboxAgents(ctx, cfg, time.Now())
+	h.Service.sweepInboxAgents(ctx, cfg, time.Now())
 
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	state := it.Handling.State
 	deferredAt := it.Agent.DeferredAt
 	deferred := wakeSlotsDeferredNotes(it)
 	kinds := chainKinds(it)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if state != HandlingAgent || deferredAt == nil || len(deferred) != 1 || deferred[0].Name != prompts.NoteAgentStopped {
 		t.Fatalf("the sweep settled or damaged a held stop: handling %q, deferred_at %v, notes %+v", state, deferredAt, deferred)
 	}
@@ -61,8 +61,8 @@ func TestInboxWakeSlotsDeferredSettledStopSurvivesSweep(t *testing.T) {
 	}
 
 	wakeSlotsAgentTestRelease(t, h, busy)
-	h.checkInboxFollowUps(ctx, cfg, time.Now())
-	h.deliverPending(ctx)
+	h.Service.checkInboxFollowUps(ctx, cfg, time.Now())
+	h.Service.deliverPending(ctx)
 	toldConv(t, h, sess.LastText)
 	if got := wakeSlotsAgentTestDeliveries(h, sess.LastText); got != 1 {
 		t.Fatalf("the held stop was delivered %d times after capacity freed, want once", got)
@@ -77,51 +77,51 @@ func TestInboxWakeSlotsMissingChatRecoveryCarriesDeferredWake(t *testing.T) {
 	cfg := InboxAgentConfig{Enabled: true, Concurrency: 1}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent = cfg })
 	busy := wakeSlotsOccupyOnlySlot(h, "wake-slots-round1-recovery-busy")
-	if !h.recordInboxAgentStops(ctx, sess) {
+	if !h.Service.recordInboxAgentStops(ctx, sess) {
 		t.Fatal("the Agent stop was not recorded")
 	}
 	const informational = "Synthetic informational reply"
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Recap = "Synthetic recovery recap"
-	h.inbox.tell(it, inboxNote{Name: prompts.NoteSent, Text: informational}, false, time.Now())
-	h.inbox.mu.Unlock()
+	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteSent, Text: informational}, false, time.Now())
+	h.Service.inbox.mu.Unlock()
 	h.f.setSessions("server")
 	h.f.mu.Lock()
 	h.f.failSend = fmt.Errorf("no such session")
 	h.f.mu.Unlock()
 
-	h.deliverNotes(ctx, it)
+	h.Service.deliverNotes(ctx, it)
 
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	a := it.Agent
 	deferred := wakeSlotsDeferredNotes(it)
 	if a.SessionID != "" || a.State != AgentQueued || !a.Wake || a.DeferredAt == nil || !a.lost("s1") ||
 		len(deferred) != 1 || deferred[0].Name != prompts.NoteAgentStopped {
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Unlock()
 		t.Fatalf("gone-chat recovery lost the held wake: agent %+v, deferred notes %+v", a, deferred)
 	}
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	starts := h.f.made
 	h.f.mu.Lock()
 	h.f.failSend = nil
 	h.f.mu.Unlock()
-	h.startInboxAgents(ctx, cfg)
+	h.Service.startInboxAgents(ctx, cfg)
 	if got := h.f.made; got != starts {
 		t.Fatalf("recovery bypassed the occupied slot: starts %d -> %d", starts, got)
 	}
 
 	wakeSlotsAgentTestRelease(t, h, busy)
-	h.startInboxAgents(ctx, cfg)
+	h.Service.startInboxAgents(ctx, cfg)
 	if got := h.f.made; got != starts+1 {
 		t.Fatalf("recovery starts after capacity freed = %d, want %d", got, starts+1)
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	a = it.Agent
 	left := append([]inboxNote(nil), a.Pending...)
 	deferredAt := it.Agent.DeferredAt
 	session := a.SessionID
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if session == "" || deferredAt != nil || len(left) != 0 {
 		t.Fatalf("the replacement conversation did not carry the held work: session %q, deferred_at %v, pending %+v", session, deferredAt, left)
 	}
@@ -166,9 +166,9 @@ func TestInboxWakeSlotsNonWakingRepliesPreserveDeferredWork(t *testing.T) {
 		{
 			name: "direct reply",
 			prepare: func(t *testing.T, h *inboxHub, it *InboxItem) {
-				h.inbox.mu.Lock()
-				h.inbox.setHandling(it, HandlingWaiting, "", time.Now())
-				h.inbox.mu.Unlock()
+				h.Service.inbox.mu.Lock()
+				h.Service.inbox.setHandling(it, HandlingWaiting, "", time.Now())
+				h.Service.inbox.mu.Unlock()
 			},
 			act: func(t *testing.T, h *inboxHub, it *InboxItem) (int, map[string]any) {
 				return inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/reply", `{"text":"Synthetic direct reply"}`)
@@ -178,31 +178,31 @@ func TestInboxWakeSlotsNonWakingRepliesPreserveDeferredWork(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			h, _, it := handledHub(t)
-			h.inbox.handing.Lock()
-			t.Cleanup(h.inbox.handing.Unlock)
+			h.Service.inbox.handing.Lock()
+			t.Cleanup(h.Service.inbox.handing.Unlock)
 			tc.prepare(t, h, it)
 			wakeSlotsBypassTestFillCapacity(t, h)
 			held := inboxNote{Name: prompts.NoteSelfRead}
-			h.inbox.mu.Lock()
-			h.inbox.queueInboxWake(it, held, false, time.Now())
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.queueInboxWake(it, held, false, time.Now())
+			h.Service.inbox.mu.Unlock()
 
 			code, out := tc.act(t, h, it)
 			if code != 200 {
 				t.Fatalf("non-waking action: %d %v", code, out)
 			}
-			h.deliverPending(ctx)
+			h.Service.deliverPending(ctx)
 
-			h.inbox.mu.Lock()
+			h.Service.inbox.mu.Lock()
 			deferredAt := it.Agent.DeferredAt
 			wake := it.Agent.Wake
 			deferred := wakeSlotsDeferredNotes(it)
 			pending := append([]inboxNote(nil), it.Agent.Pending...)
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			if deferredAt == nil || wake || len(deferred) != 1 || deferred[0].Name != prompts.NoteSelfRead || len(pending) != 1 {
 				t.Fatalf("the informational action consumed held work: deferred_at %v, wake %v, pending %+v", deferredAt, wake, pending)
 			}
-			readyOnly := renderNote(held, h.owner(ctx))
+			readyOnly := renderNote(held, h.Service.owner(ctx))
 			if sent := strings.Join(h.f.sentToAgents(), "\n"); strings.Contains(sent, readyOnly) {
 				t.Fatalf("the deferred source note was delivered without admission:\n%s", sent)
 			}
@@ -219,21 +219,21 @@ func TestInboxWakeSlotsSourceAdmissionSkipsTerminalDueCheck(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent = cfg })
 	queued := actionItem("wake-slots-round1-terminal-queued", now)
 	queued.Agent = &InboxAgent{State: AgentQueued, Task: "Inspect the synthetic queued matter", Of: queued.Last}
-	h.inbox.mu.Lock()
-	h.inbox.items[queued.ID] = queued
-	h.inbox.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfRead}, false, now)
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[queued.ID] = queued
+	h.Service.inbox.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfRead}, false, now)
 	beforeKinds := append([]string(nil), chainKinds(it)...)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
-	h.checkInboxFollowUps(ctx, cfg, now)
-	h.startInboxAgents(ctx, cfg)
+	h.Service.checkInboxFollowUps(ctx, cfg, now)
+	h.Service.startInboxAgents(ctx, cfg)
 
 	state, wake, _ := handlingNow(h, it)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	running := inboxConversationRunning(it)
 	f := it.Follow
 	kinds := append([]string(nil), chainKinds(it)...)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if state != HandlingLooking || !wake || !running || h.f.made != 0 {
 		t.Fatalf("the admitted source wake lost its slot: handling %q, wake %v, running %v, starts %d", state, wake, running, h.f.made)
 	}
@@ -249,10 +249,10 @@ func wakeSlotsOccupyOnlySlot(h *inboxHub, id string) *InboxItem {
 	now := time.Now().UTC()
 	busy := actionItem(id, now)
 	busy.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: id + "-session", Of: busy.Last}
-	h.inbox.mu.Lock()
-	h.inbox.items[busy.ID] = busy
-	h.inbox.setHandling(busy, HandlingLooking, "", now)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[busy.ID] = busy
+	h.Service.inbox.setHandling(busy, HandlingLooking, "", now)
+	h.Service.inbox.mu.Unlock()
 	return busy
 }
 
@@ -263,12 +263,12 @@ func TestInboxWakeSlotsInstructAfterDeferredStopDoesNotRestoreAgent(t *testing.T
 	h, it, sess := newInboxAgentStoppedHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled, c.Agent.Concurrency = true, 1 })
 	wakeSlotsOccupyOnlySlot(h, "wake-slots-adversarial-instruct-busy")
-	if !h.recordInboxAgentStops(ctx, sess) {
+	if !h.Service.recordInboxAgentStops(ctx, sess) {
 		t.Fatal("the Agent stop was not recorded")
 	}
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	deferred := it.Agent.DeferredAt != nil
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	if !deferred {
 		t.Fatal("the test stop did not wait for the occupied slot")
 	}
@@ -278,7 +278,7 @@ func TestInboxWakeSlotsInstructAfterDeferredStopDoesNotRestoreAgent(t *testing.T
 		t.Fatalf("uncapped instruction at full capacity: %d %v", code, out)
 	}
 	toldConv(t, h, "Investigate after the stop") // the user's note and the held stop are both delivered immediately
-	if _, _, err := h.suggest(ctx, "s1", suggestIn{ProcessingTurn: inboxTestProcessingTurn(h, "s1"), Recap: "Recap after the instruction and Agent result"}); err != nil {
+	if _, _, err := h.Service.suggest(ctx, "s1", suggestIn{ProcessingTurn: inboxTestProcessingTurn(h, "s1"), Recap: "Recap after the instruction and Agent result"}); err != nil {
 		t.Fatal(err)
 	}
 	state, _, back := handlingNow(h, it)
@@ -292,36 +292,36 @@ func TestInboxWakeSlotsInstructAfterDeferredStopDoesNotRestoreAgent(t *testing.T
 func TestInboxWakeSlotsStopThenReplyAdmissionRestoresWaiting(t *testing.T) {
 	ctx := context.Background()
 	h := inboxGroupStateTestHub(t, true)
-	h.inbox.handing.Lock()
-	t.Cleanup(h.inbox.handing.Unlock)
+	h.Service.inbox.handing.Lock()
+	t.Cleanup(h.Service.inbox.handing.Unlock)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled, c.Agent.Concurrency = true, 1 })
 	it := inboxGroupStateTestItem(h, "wake-slots-adversarial-stop-reply", true)
-	h.inboxAgentStarted(ctx, "session-1", "box", "agent-session", "synthetic Agent task")
+	h.Service.inboxAgentStarted(ctx, "session-1", "box", "agent-session", "synthetic Agent task")
 	busy := wakeSlotsOccupyOnlySlot(h, "wake-slots-adversarial-stop-reply-busy")
 	sess := proto.Session{MachineID: "box", SessionID: "agent-session", Status: proto.StatusIdle,
 		LastText: "Synthetic Agent result", UpdatedAt: time.Now().UTC()}
-	if !h.recordInboxAgentStops(ctx, sess) {
+	if !h.Service.recordInboxAgentStops(ctx, sess) {
 		t.Fatal("the Agent stop was not recorded")
 	}
 	report := inboxGroupStateReport(it, false, connector.DoneReplied)
-	rest, changed := h.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
+	rest, changed := h.Service.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
 	requireInboxGroupStateChange(t, rest, changed, it)
 
-	h.inbox.mu.Lock()
-	h.inbox.setHandling(busy, HandlingWaiting, "", time.Now().UTC())
-	h.inbox.mu.Unlock()
-	h.checkInboxFollowUps(ctx, InboxAgentConfig{Enabled: true, Concurrency: 1}, time.Now())
-	h.deliverPending(ctx)
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.setHandling(busy, HandlingWaiting, "", time.Now().UTC())
+	h.Service.inbox.mu.Unlock()
+	h.Service.checkInboxFollowUps(ctx, InboxAgentConfig{Enabled: true, Concurrency: 1}, time.Now())
+	h.Service.deliverPending(ctx)
 	if state, _, _ := handlingNow(h, it); state != HandlingLooking {
 		t.Fatalf("the held notifications were not admitted after capacity freed: handling %q", state)
 	}
 
 	started := time.Now().Add(-2 * time.Minute)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Agent.StartedAt = &started
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 	h.f.setSessions("server", proto.Session{SessionID: "session-1", Status: proto.StatusIdle})
-	h.sweepInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 1}, time.Now())
+	h.Service.sweepInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 1}, time.Now())
 	state, _, back := handlingNow(h, it)
 	if state != HandlingWaiting {
 		t.Fatalf("an empty combined stop/reply turn lost its follow: handling %q, back %q; want waiting", state, back)
@@ -331,8 +331,8 @@ func TestInboxWakeSlotsStopThenReplyAdmissionRestoresWaiting(t *testing.T) {
 
 func wakeSlotsLatestAgentLink(t *testing.T, h *inboxHub, it *InboxItem) InboxChainLink {
 	t.Helper()
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	link := inboxLatestAgentLink(it)
 	if link == nil {
 		t.Fatal("the item has no current Agent link")
@@ -348,7 +348,7 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	cfg := InboxAgentConfig{Enabled: true, Concurrency: 1, TimeoutMinutes: 1}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent = cfg })
 	busy := wakeSlotsOccupyOnlySlot(h, "wake-slots-stale-stop-busy")
-	if !h.recordInboxAgentStops(ctx, sessA) {
+	if !h.Service.recordInboxAgentStops(ctx, sessA) {
 		t.Fatal("Agent A's stop was not recorded")
 	}
 	if _, err := suggestTool(t, h, `{"kind":"agent","text":"Synthetic Agent B instruction","machine":"box"}`); err != nil {
@@ -361,7 +361,7 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	if code != 200 {
 		t.Fatalf("confirm Agent B: %d %v", code, out)
 	}
-	h.deliverNotes(ctx, it) // finish the confirmation's informational send before counting Agent A's result
+	h.Service.deliverNotes(ctx, it) // finish the confirmation's informational send before counting Agent A's result
 	linkB := wakeSlotsLatestAgentLink(t, h, it)
 	if linkB.MachineID != "box" || linkB.SessionID == sessA.SessionID {
 		t.Fatalf("Agent B did not become the latest Agent: %+v", linkB)
@@ -376,19 +376,19 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	h.f.setSessions("box", sessA, sessB)
 
 	wakeSlotsAgentTestRelease(t, h, busy)
-	h.checkInboxFollowUps(ctx, cfg, time.Now())
+	h.Service.checkInboxFollowUps(ctx, cfg, time.Now())
 
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	state := it.Handling.State
 	wake := it.Agent.Wake
 	wakeSlot := it.Agent.WakeSlot
-	running := h.inbox.inboxRunning()
-	h.inbox.mu.Unlock()
+	running := h.Service.inbox.inboxRunning()
+	h.Service.inbox.mu.Unlock()
 	if state != HandlingAgent || wake || wakeSlot || running != 0 {
 		t.Fatalf("stale Agent A consumed B's handling or a capacity slot: handling %q, wake %v, wake_slot %v, running %d", state, wake, wakeSlot, running)
 	}
 
-	h.deliverPending(ctx)
+	h.Service.deliverPending(ctx)
 	toldConv(t, h, sessA.LastText)
 	if got := wakeSlotsAgentTestDeliveries(h, sessA.LastText); got != 1 {
 		t.Fatalf("Agent A's informational result was delivered %d times, want once", got)
@@ -397,7 +397,7 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	if got := len(wakeSlotsAgentTestStopEntries(&stored)); got != 1 {
 		t.Fatalf("Agent A has %d durable stop entries, want exactly one", got)
 	}
-	if _, _, err := h.suggest(ctx, "s1", suggestIn{Recap: "Synthetic recap while Agent B runs", ProcessingTurn: inboxTestProcessingTurn(h, "s1")}); err != nil {
+	if _, _, err := h.Service.suggest(ctx, "s1", suggestIn{Recap: "Synthetic recap while Agent B runs", ProcessingTurn: inboxTestProcessingTurn(h, "s1")}); err != nil {
 		t.Fatal(err)
 	}
 	if state, _, _ := handlingNow(h, it); state != HandlingAgent {
@@ -405,17 +405,17 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	}
 
 	started := time.Now().Add(-5 * time.Minute)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Agent.StartedAt = &started
-	h.inbox.mu.Unlock()
-	h.sweepInboxAgents(ctx, cfg, time.Now())
+	h.Service.inbox.mu.Unlock()
+	h.Service.sweepInboxAgents(ctx, cfg, time.Now())
 	if state, _, _ := handlingNow(h, it); state != HandlingAgent {
 		t.Fatalf("working Agent B did not retain ordinary sweep supervision: %q", state)
 	}
 
 	// A reachable node that no longer has B retains the existing four-timeout failure behavior.
 	h.f.setSessions("box", sessA)
-	h.sweepInboxAgents(ctx, cfg, time.Now())
+	h.Service.sweepInboxAgents(ctx, cfg, time.Now())
 	if state, _, _ := handlingNow(h, it); state != HandlingFailed {
 		t.Fatalf("stale Agent A suppressed current Agent B's timeout: %q", state)
 	}
@@ -442,13 +442,13 @@ func TestInboxWakeSlotsSameSweepDeferredSettledStopSurvives(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent = cfg })
 	busy := wakeSlotsOccupyOnlySlot(h, "wake-slots-same-sweep-busy")
 	started := time.Now().Add(-5 * time.Minute)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Agent.StartedAt = &started
 	it.Agent.Back = ""
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Unlock()
 
 	// Do not record the stop first: this sweep must discover it through the reachable node.
-	h.sweepInboxAgents(ctx, cfg, time.Now())
+	h.Service.sweepInboxAgents(ctx, cfg, time.Now())
 
 	stored := wakeSlotsAgentTestStoredItem(t, h, it.ID)
 	if stored.Agent == nil || stored.Handling == nil {
@@ -476,8 +476,8 @@ func TestInboxWakeSlotsSameSweepDeferredSettledStopSurvives(t *testing.T) {
 	}
 
 	wakeSlotsAgentTestRelease(t, h, busy)
-	h.checkInboxFollowUps(ctx, cfg, time.Now())
-	h.deliverPending(ctx)
+	h.Service.checkInboxFollowUps(ctx, cfg, time.Now())
+	h.Service.deliverPending(ctx)
 	toldConv(t, h, sess.LastText)
 	if got := wakeSlotsAgentTestDeliveries(h, sess.LastText); got != 1 {
 		t.Fatalf("the same-sweep stop was delivered %d times after capacity freed, want once", got)

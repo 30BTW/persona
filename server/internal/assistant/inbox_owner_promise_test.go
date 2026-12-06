@@ -115,18 +115,18 @@ func TestOwnerPromiseUsesOnlyVerifiedTaskCoverage(t *testing.T) {
 	h := newInboxHub(t)
 	ctx := context.Background()
 	p := &connectorwire.OwnerPromise{ChatID: "oc_example_group", TopicID: "omt_example_topic", RequestID: "om_example_request"}
-	request, err := h.createTodoFrom(ctx, "Handle the request", "", connectorInboxItemID("larkcli",
+	request, err := h.Service.createTodoFrom(ctx, "Handle the request", "", connectorInboxItemID("larkcli",
 		"larkcli:chat:"+string(p.ChatID)+":thread:"+string(p.TopicID), string(p.RequestID)), db.TodoEdit{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !h.ownerPromiseCovered(p, "om_example_owner", "item") {
+	if !h.Service.ownerPromiseCovered(p, "om_example_owner", "item") {
 		t.Fatal("a linked open request did not cover the promise")
 	}
-	if _, _, err := h.createTodoForInbox(ctx, "item", "Duplicate", "", db.TodoEdit{}, db.PersonalTodoFieldsEdit{}, p, "om_example_owner"); err == nil {
+	if _, _, err := h.Service.createTodoForInbox(ctx, "item", "Duplicate", "", db.TodoEdit{}, db.PersonalTodoFieldsEdit{}, p, "om_example_owner"); err == nil {
 		t.Fatalf("the click did not recheck coverage: %v", err)
 	}
-	if err := h.deleteTodo(ctx, request.ID); err != nil && !errors.Is(err, db.ErrTodoNotFound) {
+	if err := h.Service.deleteTodo(ctx, request.ID); err != nil && !errors.Is(err, db.ErrTodoNotFound) {
 		t.Fatal(err)
 	}
 }

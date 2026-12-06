@@ -39,20 +39,20 @@ func TestExternalWatchToolDirectCreateOnVerifiedOwnerRequest(t *testing.T) {
 	setSettings(t, f.Service, func(cfg *Settings) { cfg.Main = "main"; cfg.MachineID = "server" })
 
 	// Discoverable in both main and non-main owner Assistant chats, hidden from agents.
-	if !toolListed(f.sessionMCPTools(ctx, "server", "side_trip", true, false), watchSourceTool) ||
-		!toolListed(f.ToolsFor(ctx, "server", "side_trip"), watchSourceTool) {
+	if !toolListed(f.Service.sessionMCPTools(ctx, "server", "side_trip", true, false), watchSourceTool) ||
+		!toolListed(f.Service.ToolsFor(ctx, "server", "side_trip"), watchSourceTool) {
 		t.Fatal("watch_source must be discoverable in non-main owner Assistant conversations")
 	}
-	if toolListed(f.AgentTools(), watchSourceTool) {
+	if toolListed(f.Service.AgentTools(), watchSourceTool) {
 		t.Fatal("watch_source must not be listed for agent sessions")
 	}
-	if res := f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"list"}`), false); !res.IsError {
+	if res := f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"list"}`), false); !res.IsError {
 		t.Fatalf("non-assistant caller reached watch_source: %s", toolText(res))
 	}
 
 	// Missing explicit on_match must be refused (no hidden default).
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "有 Alice 的邮件告诉我")
-	if res := f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+	if res := f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "create",
 		"title": "No action",
 		"external_ref": {"provider": "mail", "channel": "work"},
@@ -63,11 +63,11 @@ func TestExternalWatchToolDirectCreateOnVerifiedOwnerRequest(t *testing.T) {
 	}
 
 	// Verified Chinese current-turn owner request -> direct cardless create, default standing (one_shot=false).
-	f.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
+	f.Service.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
 		t.Fatal("watch routing must never call the external triage model")
 		return nil, nil
 	}
-	notifyWatch := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+	notifyWatch := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "create",
 		"title": "Alice email",
 		"external_ref": {"provider": "mail", "channel": "work"},
@@ -82,7 +82,7 @@ func TestExternalWatchToolDirectCreateOnVerifiedOwnerRequest(t *testing.T) {
 	// Verified English current-turn owner request for wake in a non-main chat, explicit one_shot=true.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "side_trip", "Watch for the next GitHub release mention and summarize it here")
 	registerWatchSession(f, "side_trip")
-	wakeWatch := decodeWatchReply(t, f.mcpCall(ctx, "server", "side_trip", watchSourceTool, json.RawMessage(`{
+	wakeWatch := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "side_trip", watchSourceTool, json.RawMessage(`{
 		"action": "create",
 		"title": "Release summary",
 		"external_ref": {"provider": "github", "container": {"kind": "repository", "id": "example/repo"}},
@@ -95,12 +95,12 @@ func TestExternalWatchToolDirectCreateOnVerifiedOwnerRequest(t *testing.T) {
 	if wakeWatch == nil || !wakeWatch.OneShot || wakeWatch.SessionID != "side_trip" || wakeWatch.OnMatch != w.ExternalWatchActionWake {
 		t.Fatalf("unexpected wake watch: %+v", wakeWatch)
 	}
-	if len(f.pendingQuestions()) != 0 {
-		t.Fatalf("verified owner requests opened confirmation cards: %+v", f.pendingQuestions())
+	if len(f.Service.pendingQuestions()) != 0 {
+		t.Fatalf("verified owner requests opened confirmation cards: %+v", f.Service.pendingQuestions())
 	}
 
 	// Verify both created watches trigger end-to-end (direct push with 0 model calls; wake into side_trip).
-	if err := f.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
+	if err := f.Service.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
 		ID: "work", Email: "owner@example.com",
 		Messages: []w.InboxMailSummary{{
 			UID: 401, Mailbox: "INBOX", MessageID: "<tool-alice@example.com>",
@@ -145,7 +145,7 @@ func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Summarize this PDF for me")
 	forgedRes := make(chan proto.ToolResult, 1)
 	go func() {
-		forgedRes <- f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+		forgedRes <- f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 			"action": "create",
 			"title": "Forged watch",
 			"external_ref": {"provider": "mail", "channel": "work"},
@@ -158,7 +158,7 @@ func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.
 	if !ok || card.Kind != proto.IxPermission {
 		t.Fatalf("expected confirmation card when user_requested=true on unrelated owner turn, got: %+v, %t", card, ok)
 	}
-	if _, err := f.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
+	if _, err := f.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
 		t.Fatal(err)
 	}
 	<-forgedRes
@@ -167,7 +167,7 @@ func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Tell me when Alice emails me")
 	inferredRes := make(chan proto.ToolResult, 1)
 	go func() {
-		inferredRes <- f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+		inferredRes <- f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 			"action": "create",
 			"title": "Inferred watch",
 			"external_ref": {"provider": "mail", "channel": "work"},
@@ -180,7 +180,7 @@ func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.
 	if !ok || card.Kind != proto.IxPermission {
 		t.Fatalf("expected confirmation card for model-inferred watch, got: %+v, %t", card, ok)
 	}
-	if _, err := f.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
+	if _, err := f.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
 		t.Fatal(err)
 	}
 	<-inferredRes
@@ -195,7 +195,7 @@ func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.
 	})
 	unvouchedRes := make(chan proto.ToolResult, 1)
 	go func() {
-		unvouchedRes <- f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+		unvouchedRes <- f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 			"action": "create",
 			"title": "Unvouched watch",
 			"external_ref": {"provider": "mail", "channel": "work"},
@@ -208,22 +208,22 @@ func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.
 	if !ok || card.Kind != proto.IxPermission {
 		t.Fatalf("expected confirmation card for unvouched turn, got: %+v, %t", card, ok)
 	}
-	if _, err := f.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
+	if _, err := f.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
 		t.Fatal(err)
 	}
 	<-unvouchedRes
 
 	// None of the declined watches may persist.
-	if listed := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"list"}`), true)); len(listed.Watches) != 0 {
+	if listed := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"list"}`), true)); len(listed.Watches) != 0 {
 		t.Fatalf("declined watches persisted: %+v", listed.Watches)
 	}
 
 	// 4. Unattended scheduled round MUST open a confirmation card even if user_requested=true and prior turn was vouched.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Tell me when Carol emails me")
-	f.schedule().NoteRound("server", "main", "task_unattended", "", time.Now())
+	f.Service.schedule().NoteRound("server", "main", "task_unattended", "", time.Now())
 	unattendedRes := make(chan proto.ToolResult, 1)
 	go func() {
-		unattendedRes <- f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+		unattendedRes <- f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 			"action": "create",
 			"title": "Unattended watch",
 			"external_ref": {"provider": "mail", "channel": "work"},
@@ -236,14 +236,14 @@ func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.
 	if !ok || card.Kind != proto.IxPermission {
 		t.Fatalf("expected confirmation card for unattended watch, got: %+v, %t", card, ok)
 	}
-	if _, err := f.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":true}`)}); err != nil {
+	if _, err := f.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":true}`)}); err != nil {
 		t.Fatal(err)
 	}
 	approved := decodeWatchReply(t, <-unattendedRes)
 	if approved.Watch == nil || approved.Watch.ID == "" {
 		t.Fatalf("approved unattended watch missing: %+v", approved)
 	}
-	f.schedule().EndRound("server", "main", "task_unattended")
+	f.Service.schedule().EndRound("server", "main", "task_unattended")
 }
 
 func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
@@ -252,7 +252,7 @@ func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
 	setSettings(t, f.Service, func(cfg *Settings) { cfg.Main = "main" })
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Tell me when Carol emails me")
 
-	created := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+	created := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "create",
 		"title": "Carol email",
 		"external_ref": {"provider": "mail", "channel": "work"},
@@ -265,24 +265,24 @@ func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
 	}
 
 	// Pause MUST stay cardless even during an unattended scheduled round.
-	f.schedule().NoteRound("server", "main", "task_unattended_pause", "", time.Now())
-	paused := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+	f.Service.schedule().NoteRound("server", "main", "task_unattended_pause", "", time.Now())
+	paused := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "pause",
 		"watch_id": "`+string(created.ID)+`"
 	}`), true))
 	if paused.Watch == nil || paused.Watch.Status != w.ExternalWatchPaused {
 		t.Fatalf("pause failed: %+v", paused)
 	}
-	if len(f.pendingQuestions()) != 0 {
-		t.Fatalf("pause opened a confirmation card: %+v", f.pendingQuestions())
+	if len(f.Service.pendingQuestions()) != 0 {
+		t.Fatalf("pause opened a confirmation card: %+v", f.Service.pendingQuestions())
 	}
-	f.schedule().EndRound("server", "main", "task_unattended_pause")
+	f.Service.schedule().EndRound("server", "main", "task_unattended_pause")
 
 	// Resume on an unrelated owner turn MUST open a confirmation card even with user_requested=true.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "What is on my calendar today?")
 	resumeForged := make(chan proto.ToolResult, 1)
 	go func() {
-		resumeForged <- f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+		resumeForged <- f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 			"action": "resume",
 			"watch_id": "`+string(created.ID)+`",
 			"user_requested": true
@@ -292,14 +292,14 @@ func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
 	if !ok || card.Kind != proto.IxPermission {
 		t.Fatalf("expected confirmation card for unrequested resume, got: %+v, %t", card, ok)
 	}
-	if _, err := f.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
+	if _, err := f.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
 		t.Fatal(err)
 	}
 	<-resumeForged
 
 	// Resume on a verified explicit owner request succeeds cardless.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "恢复 Carol email 的盯事")
-	resumed := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+	resumed := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "resume",
 		"watch_id": "`+string(created.ID)+`",
 		"user_requested": true
@@ -307,24 +307,24 @@ func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
 	if resumed.Watch == nil || resumed.Watch.Status != w.ExternalWatchActive {
 		t.Fatalf("verified resume failed: %+v", resumed)
 	}
-	if len(f.pendingQuestions()) != 0 {
-		t.Fatalf("verified resume opened a confirmation card: %+v", f.pendingQuestions())
+	if len(f.Service.pendingQuestions()) != 0 {
+		t.Fatalf("verified resume opened a confirmation card: %+v", f.Service.pendingQuestions())
 	}
 
 	// Delete MUST stay cardless even during an unattended scheduled round.
-	f.schedule().NoteRound("server", "main", "task_unattended_delete", "", time.Now())
-	defer f.schedule().EndRound("server", "main", "task_unattended_delete")
-	deleted := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+	f.Service.schedule().NoteRound("server", "main", "task_unattended_delete", "", time.Now())
+	defer f.Service.schedule().EndRound("server", "main", "task_unattended_delete")
+	deleted := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "delete",
 		"watch_id": "`+string(created.ID)+`"
 	}`), true))
 	if !deleted.Deleted {
 		t.Fatalf("delete failed: %+v", deleted)
 	}
-	if len(f.pendingQuestions()) != 0 {
-		t.Fatalf("delete opened a confirmation card: %+v", f.pendingQuestions())
+	if len(f.Service.pendingQuestions()) != 0 {
+		t.Fatalf("delete opened a confirmation card: %+v", f.Service.pendingQuestions())
 	}
-	listed := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"list"}`), true))
+	listed := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"list"}`), true))
 	if len(listed.Watches) != 0 {
 		t.Fatalf("deleted watch still listed: %+v", listed.Watches)
 	}
@@ -337,7 +337,7 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 
 	// 1. Direct watch push carries PushGateSubscribed (#21464) so it rings under the default decision-rights gate.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Tell me when Alice emails me")
-	decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+	decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "create",
 		"title": "Alice mail alert",
 		"external_ref": {"provider": "mail", "channel": "work"},
@@ -346,7 +346,7 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 		"user_requested": true
 	}`), true))
 
-	if err := f.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
+	if err := f.Service.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
 		ID: "work", Email: "owner@example.com",
 		Messages: []w.InboxMailSummary{{
 			UID: 501, Mailbox: "INBOX", MessageID: "<gate-alice@example.com>",
@@ -369,7 +369,7 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 	// while an ordinary un-woken chat's notify_user is held by the default decision-rights gate.
 	registerWatchSession(f, "side_watch")
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "side_watch", "Watch example/repo for billing and summarize it here")
-	decodeWatchReply(t, f.mcpCall(ctx, "server", "side_watch", watchSourceTool, json.RawMessage(`{
+	decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "side_watch", watchSourceTool, json.RawMessage(`{
 		"action": "create",
 		"title": "Billing wake",
 		"external_ref": {"provider": "github", "container": {"kind": "repository", "id": "example/repo"}},
@@ -379,7 +379,7 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 	}`), true))
 
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Start a new chat whenever example/repo mentions outage")
-	newWake := decodeWatchReply(t, f.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+	newWake := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "create",
 		"title": "Outage new chat",
 		"external_ref": {"provider": "github", "container": {"kind": "repository", "id": "example/repo"}},
@@ -402,7 +402,7 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 	f.sweep(t, now)
 
 	// Same-chat woken session -> notify_user classifies as PushGateSubscribed and pushes.
-	res := f.mcpCall(ctx, "server", "side_watch", "notify_user", json.RawMessage(`{"title":"Billing update","body":"Summarized the billing issue"}`), true)
+	res := f.Service.mcpCall(ctx, "server", "side_watch", "notify_user", json.RawMessage(`{"title":"Billing update","body":"Summarized the billing issue"}`), true)
 	if res.IsError {
 		t.Fatalf("notify_user in same-chat watch wake failed: %s", toolText(res))
 	}
@@ -414,9 +414,9 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 	}
 
 	// New-conversation watch wake (OriginTask + a live wake for the watch ID) -> notify_user is subscribed.
-	f.originSet(ctx, "server", "new_watch_chat", OriginTask, string(newWake.ID), "")
+	f.Service.originSet(ctx, "server", "new_watch_chat", OriginTask, string(newWake.ID), "")
 	f.Service.noteExternalWatchWake("server", "new_watch_chat", newWake.ID, now, now)
-	res = f.mcpCall(ctx, "server", "new_watch_chat", "notify_user", json.RawMessage(`{"title":"Outage summary","body":"Investigated outage"}`), true)
+	res = f.Service.mcpCall(ctx, "server", "new_watch_chat", "notify_user", json.RawMessage(`{"title":"Outage summary","body":"Investigated outage"}`), true)
 	if res.IsError {
 		t.Fatalf("notify_user in new-chat watch wake failed: %s", toolText(res))
 	}
@@ -430,7 +430,7 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 	// Once the owner sends a new human message to side_watch, the watch-wake grant clears and unrequested notify_user
 	// classifies as PushGateSilent so the hub decision-rights gate holds it off the phone.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "side_watch", "Thanks, looks good")
-	res = f.mcpCall(ctx, "server", "side_watch", "notify_user", json.RawMessage(`{"title":"FYI","body":"Routine progress"}`), true)
+	res = f.Service.mcpCall(ctx, "server", "side_watch", "notify_user", json.RawMessage(`{"title":"FYI","body":"Routine progress"}`), true)
 	if res.IsError {
 		t.Fatalf("notify_user after owner reply errored: %s", toolText(res))
 	}

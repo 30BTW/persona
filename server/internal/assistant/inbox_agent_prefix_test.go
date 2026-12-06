@@ -189,9 +189,9 @@ func newLarkInboxReplyFixture(t *testing.T, configRaw json.RawMessage) (*inboxHu
 	h.in.mu.Lock()
 	h.in.configRaw = configRaw
 	h.in.mu.Unlock()
-	h.inbox.cfgMu.Lock()
-	h.inbox.cfgAt = time.Time{}
-	h.inbox.cfgMu.Unlock()
+	h.Service.inbox.cfgMu.Lock()
+	h.Service.inbox.cfgAt = time.Time{}
+	h.Service.inbox.cfgMu.Unlock()
 	return h, lark, it
 }
 

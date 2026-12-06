@@ -29,7 +29,7 @@ func TestInboxReplyPolicyReplacementReclassifiesChangedTextLegacySchema(t *testi
 		t.Fatal(err)
 	}
 	instruction := "Synthetic owner instruction shared by successive replacements"
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
 		t.Fatal(err)
 	}
 	toldConv(t, h, instruction)
@@ -163,7 +163,7 @@ func TestInboxReplyPolicyWorkbenchStaleRedraftRejectedLegacySchema(t *testing.T)
 	updated := replyPolicyEnableWorkbench(h)
 	const oldText = "Draft rendered on Workbench card version one"
 	finalReviewInstallMirror(h, it, oldText)
-	actionValue := replyPolicyWorkbenchActionValue(t, h.draftCard(context.Background(), *it, oldText, nil, "").JSON(), "redraft")
+	actionValue := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, oldText, nil, "").JSON(), "redraft")
 	const replacement = "Replacement published before the stale redraft arrived"
 	finalReviewInstallMirror(h, it, replacement)
 	const generated = "Draft generated from the matching Workbench card"
@@ -172,7 +172,7 @@ func TestInboxReplyPolicyWorkbenchStaleRedraftRejectedLegacySchema(t *testing.T)
 	action.Action.Value = actionValue
 	action.Action.FormValue = map[string]any{"text": oldText, "instruction": "Synthetic stale redraft instruction"}
 	action.Context.MessageID = "synthetic-stale-redraft-card"
-	h.workbenchInboxAction(context.Background(), action)
+	h.Service.workbenchInboxAction(context.Background(), action)
 	select {
 	case <-updated:
 	case <-time.After(3 * time.Second):
@@ -190,12 +190,12 @@ func TestInboxReplyPolicyWorkbenchStaleRedraftRejectedLegacySchema(t *testing.T)
 
 	// A current rendered card must still redraft. Without this positive control, rejecting every redraft as stale
 	// would satisfy the negative assertions above without preserving the Workbench operation at all.
-	matchingValue := replyPolicyWorkbenchActionValue(t, h.draftCard(context.Background(), *it, replacement, nil, "").JSON(), "redraft")
+	matchingValue := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, replacement, nil, "").JSON(), "redraft")
 	matching := &botcard.CardAction{}
 	matching.Action.Value = matchingValue
 	matching.Action.FormValue = map[string]any{"text": replacement, "instruction": "Synthetic matching-version redraft instruction"}
 	matching.Context.MessageID = "synthetic-matching-redraft-card"
-	h.workbenchInboxAction(context.Background(), matching)
+	h.Service.workbenchInboxAction(context.Background(), matching)
 	select {
 	case <-updated:
 	case <-time.After(3 * time.Second):
@@ -238,12 +238,12 @@ func TestInboxReplyPolicyFailedDraftCannotSendAfterStoreRecoveryLegacySchema(t *
 		h.in.model = fakeModel(t, generated)
 		st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
 		st.before = func() {
-			h.inbox.mu.Lock()
-			h.inbox.touched(it.ID)
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.touched(it.ID)
+			h.Service.inbox.mu.Unlock()
 		}
-		h.setStore(func() Store { return st })
-		text, err := h.draftReply(t.Context(), it.ID, "")
+		h.Service.setStore(func() Store { return st })
+		text, err := h.Service.draftReply(t.Context(), it.ID, "")
 		if err == nil || text != "" {
 			t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
 		}
@@ -287,7 +287,7 @@ func TestInboxReplyPolicyFailedDraftCannotSendAfterStoreRecoveryLegacySchema(t *
 					t.Errorf("unpublished %s confirmed %s", what, when)
 				}
 			} else {
-				_, err := h.replyInboxChecked(t.Context(), it.ID, g.Text, tc.clientID, false, nil, nil)
+				_, err := h.Service.replyInboxChecked(t.Context(), it.ID, g.Text, tc.clientID, false, nil, nil)
 				if err == nil {
 					t.Errorf("unpublished %s confirmed %s", what, when)
 				}
@@ -308,12 +308,12 @@ func TestInboxReplyPolicyFailedDraftReplacementIsFreshAuthorizationLegacySchema(
 	h.in.model = fakeModel(t, generated)
 	st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
 	st.before = func() {
-		h.inbox.mu.Lock()
-		h.inbox.touched(it.ID)
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.touched(it.ID)
+		h.Service.inbox.mu.Unlock()
 	}
-	h.setStore(func() Store { return st })
-	if text, err := h.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
+	h.Service.setStore(func() Store { return st })
+	if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
 		t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
 	}
 	if g := mirroredLegacyReply(it); g == nil || !g.ReplyPublicationFailed {
@@ -329,7 +329,7 @@ func TestInboxReplyPolicyFailedDraftReplacementIsFreshAuthorizationLegacySchema(
 	if g == nil || g.Version < 2 || g.Text != generated || g.ReplyPublicationFailed {
 		t.Fatalf("fresh replacement coalesced with the failed publication: %+v", g)
 	}
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: g.Version, Action: suggestConfirm, ClientID: recoveryFreshID}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: g.Version, Action: suggestConfirm, ClientID: recoveryFreshID}, true); err != nil {
 		t.Fatalf("freshly authorized replacement could not be confirmed: %v", err)
 	}
 	if len(lark.got) != 1 || lark.got[0].Text != generated {
@@ -350,12 +350,12 @@ func TestInboxReplyPolicyWorkbenchRenderedCardSendLegacySchema(t *testing.T) {
 	updated := replyPolicyEnableWorkbench(h)
 	const text = "Synthetic rendered Workbench draft accepted by its real callback"
 	finalReviewInstallMirror(h, it, text)
-	actionValue := replyPolicyWorkbenchActionValue(t, h.draftCard(context.Background(), *it, text, nil, "").JSON(), "send")
+	actionValue := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, text, nil, "").JSON(), "send")
 	action := &botcard.CardAction{}
 	action.Action.Value = actionValue
 	action.Action.FormValue = map[string]any{"text": text}
 	action.Context.MessageID = "synthetic-matching-workbench-card"
-	h.workbenchInboxAction(context.Background(), action)
+	h.Service.workbenchInboxAction(context.Background(), action)
 	select {
 	case <-updated:
 	case <-time.After(3 * time.Second):
@@ -383,13 +383,13 @@ func TestInboxReplyPolicyOmittedSourcesCoverAllStagesLegacySchema(t *testing.T) 
 		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
 		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 		it.Agent = &InboxAgent{State: AgentQueued}
-		h.inbox.items[it.ID] = it
+		h.Service.inbox.items[it.ID] = it
 		before := len(conversationStarts(h.f))
-		h.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
+		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 		if got := len(conversationStarts(h.f)); got != before {
 			t.Errorf("omitted sources disabled queue authorization: %d conversations started", got-before)
 		}
-		checkPolicyReleased(t, it, h.inbox.userLang())
+		checkPolicyReleased(t, it, h.Service.inbox.userLang())
 	})
 	t.Run("suggestion", func(t *testing.T) {
 		h, _, it := handledHub(t)
@@ -409,7 +409,7 @@ func TestInboxReplyPolicyOmittedSourcesCoverAllStagesLegacySchema(t *testing.T) 
 		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
 		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 		g := finalReviewInstallMirror(h, it, "Restricted mirror with omitted policy sources")
-		if _, err := h.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil); !errors.Is(err, errReplyPolicyDenied) {
+		if _, err := h.Service.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil); !errors.Is(err, errReplyPolicyDenied) {
 			t.Errorf("omitted sources disabled final-send authorization: %v", err)
 		}
 		if len(lark.got) != 0 {
@@ -434,7 +434,7 @@ func TestInboxReplyPolicyReplacementReclassifiesChangedText(t *testing.T) {
 		t.Fatal(err)
 	}
 	instruction := "Synthetic owner instruction shared by successive replacements"
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestInstruct, Text: &instruction}, true); err != nil {
 		t.Fatal(err)
 	}
 	toldConv(t, h, instruction)
@@ -535,7 +535,7 @@ func TestInboxReplyPolicyWorkbenchStaleRedraftRejected(t *testing.T) {
 	updated := replyPolicyEnableWorkbench(h)
 	const oldText = "Draft rendered on Workbench card version one"
 	finalReviewInstallMirror(h, it, oldText)
-	actionValue := replyPolicyWorkbenchActionValue(t, h.draftCard(context.Background(), *it, oldText, nil, "").JSON(), "redraft")
+	actionValue := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, oldText, nil, "").JSON(), "redraft")
 	const replacement = "Replacement published before the stale redraft arrived"
 	finalReviewInstallMirror(h, it, replacement)
 	const generated = "Draft generated from the matching Workbench card"
@@ -544,7 +544,7 @@ func TestInboxReplyPolicyWorkbenchStaleRedraftRejected(t *testing.T) {
 	action.Action.Value = actionValue
 	action.Action.FormValue = map[string]any{"text": oldText, "instruction": "Synthetic stale redraft instruction"}
 	action.Context.MessageID = "synthetic-stale-redraft-card"
-	h.workbenchInboxAction(context.Background(), action)
+	h.Service.workbenchInboxAction(context.Background(), action)
 	select {
 	case <-updated:
 	case <-time.After(3 * time.Second):
@@ -562,12 +562,12 @@ func TestInboxReplyPolicyWorkbenchStaleRedraftRejected(t *testing.T) {
 
 	// A current rendered card must still redraft. Without this positive control, rejecting every redraft as stale
 	// would satisfy the negative assertions above without preserving the Workbench operation at all.
-	matchingValue := replyPolicyWorkbenchActionValue(t, h.draftCard(context.Background(), *it, replacement, nil, "").JSON(), "redraft")
+	matchingValue := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, replacement, nil, "").JSON(), "redraft")
 	matching := &botcard.CardAction{}
 	matching.Action.Value = matchingValue
 	matching.Action.FormValue = map[string]any{"text": replacement, "instruction": "Synthetic matching-version redraft instruction"}
 	matching.Context.MessageID = "synthetic-matching-redraft-card"
-	h.workbenchInboxAction(context.Background(), matching)
+	h.Service.workbenchInboxAction(context.Background(), matching)
 	select {
 	case <-updated:
 	case <-time.After(3 * time.Second):
@@ -601,12 +601,12 @@ func TestInboxReplyPolicyFailedDraftCannotSendAfterStoreRecovery(t *testing.T) {
 		replyPolicyOrdinaryDraftModel(t, h, generated)
 		st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
 		st.before = func() {
-			h.inbox.mu.Lock()
-			h.inbox.touched(it.ID)
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.touched(it.ID)
+			h.Service.inbox.mu.Unlock()
 		}
-		h.setStore(func() Store { return st })
-		text, err := h.draftReply(t.Context(), it.ID, "")
+		h.Service.setStore(func() Store { return st })
+		text, err := h.Service.draftReply(t.Context(), it.ID, "")
 		if err == nil || text != "" {
 			t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
 		}
@@ -650,7 +650,7 @@ func TestInboxReplyPolicyFailedDraftCannotSendAfterStoreRecovery(t *testing.T) {
 					t.Errorf("unpublished %s confirmed %s", what, when)
 				}
 			} else {
-				_, err := h.replyInboxChecked(t.Context(), it.ID, g.Text, tc.clientID, false, nil, nil)
+				_, err := h.Service.replyInboxChecked(t.Context(), it.ID, g.Text, tc.clientID, false, nil, nil)
 				if err == nil {
 					t.Errorf("unpublished %s confirmed %s", what, when)
 				}
@@ -677,12 +677,12 @@ func TestInboxReplyPolicyFailedDraftReplacementIsFreshAuthorization(t *testing.T
 	replyPolicyOrdinaryDraftModel(t, h, generated)
 	st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
 	st.before = func() {
-		h.inbox.mu.Lock()
-		h.inbox.touched(it.ID)
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.touched(it.ID)
+		h.Service.inbox.mu.Unlock()
 	}
-	h.setStore(func() Store { return st })
-	if text, err := h.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
+	h.Service.setStore(func() Store { return st })
+	if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
 		t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
 	}
 	if g := mirroredLegacyReply(it); g == nil || !g.ReplyPublicationFailed {
@@ -698,7 +698,7 @@ func TestInboxReplyPolicyFailedDraftReplacementIsFreshAuthorization(t *testing.T
 	if g == nil || g.Version < 2 || g.Text != generated || g.ReplyPublicationFailed {
 		t.Fatalf("fresh replacement coalesced with the failed publication: %+v", g)
 	}
-	if _, err := h.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: g.Version, Action: suggestConfirm, ClientID: recoveryFreshID}, true); err != nil {
+	if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: g.Version, Action: suggestConfirm, ClientID: recoveryFreshID}, true); err != nil {
 		t.Fatalf("freshly authorized replacement could not be confirmed: %v", err)
 	}
 	if len(lark.got) != 1 || lark.got[0].Text != generated {
@@ -725,13 +725,13 @@ func TestInboxReplyPolicyWorkbenchRenderedCardSend(t *testing.T) {
 	updated := replyPolicyEnableWorkbench(h)
 	const text = "Synthetic rendered Workbench draft accepted by its real callback"
 	finalReviewInstallMirror(h, it, text)
-	actionValue := replyPolicyWorkbenchActionValue(t, h.draftCard(context.Background(), *it, text, nil, "").JSON(), "send")
+	actionValue := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, text, nil, "").JSON(), "send")
 	action := &botcard.CardAction{}
 	action.Action.Value = actionValue
 	action.Action.FormValue = map[string]any{"text": text}
 	action.Context.MessageID = "synthetic-matching-workbench-card"
 	h.in.setModel(fakeModel(t, `{"category":"ordinary_coordination"}`))
-	h.workbenchInboxAction(context.Background(), action)
+	h.Service.workbenchInboxAction(context.Background(), action)
 	select {
 	case <-updated:
 	case <-time.After(3 * time.Second):
@@ -765,13 +765,13 @@ func TestInboxReplyPolicyOmittedSourcesCoverAllStages(t *testing.T) {
 			replyPolicyTestSetPolicyRevision(it, "test-v1")
 		}
 		it.Agent = &InboxAgent{State: AgentQueued}
-		h.inbox.items[it.ID] = it
+		h.Service.inbox.items[it.ID] = it
 		before := len(conversationStarts(h.f))
-		h.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
+		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 		if got := len(conversationStarts(h.f)); got != before {
 			t.Errorf("omitted sources disabled queue authorization: %d conversations started", got-before)
 		}
-		checkReplyPolicyReleased(t, it, h.inbox.userLang())
+		checkReplyPolicyReleased(t, it, h.Service.inbox.userLang())
 	})
 	t.Run("suggestion", func(t *testing.T) {
 		h, _, it := handledHub(t)
@@ -803,7 +803,7 @@ func TestInboxReplyPolicyOmittedSourcesCoverAllStages(t *testing.T) {
 			replyPolicyTestSetPolicyRevision(it, "test-v1")
 		}
 		g := finalReviewInstallMirror(h, it, "Restricted mirror with omitted policy sources")
-		if _, err := h.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil); !replyPolicyDenied(err) {
+		if _, err := h.Service.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil); !replyPolicyDenied(err) {
 			t.Errorf("omitted sources disabled final-send authorization: %v", err)
 		}
 		if len(lark.got) != 0 {

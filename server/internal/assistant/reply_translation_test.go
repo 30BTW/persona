@@ -51,7 +51,7 @@ func TestReplyTranslationDoesNotReuseClippedShortText(t *testing.T) {
 	h.in.models[models.PurposeTranslate] = model
 	h.in.mu.Unlock()
 	text := strings.Repeat("x", translateText+20)
-	if _, err := h.translateTexts(context.Background(), []string{text}, "en"); err != nil {
+	if _, err := h.Service.translateTexts(context.Background(), []string{text}, "en"); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(map[string]string{"text": text, "target": "en"})
@@ -109,7 +109,7 @@ func TestReplyTranslationHonorsIndependentModelChanges(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"content": []any{map[string]string{"type": "text", "text": string(text)}}})
 	}))
 	t.Cleanup(upstream.Close)
-	key, err := h.models().SealKey("translation-test-key")
+	key, err := h.Service.models().SealKey("translation-test-key")
 	if err != nil {
 		t.Fatal(err)
 	}

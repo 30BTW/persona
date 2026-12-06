@@ -17,7 +17,7 @@ import (
 func TestInboxReplyApprovalOverdueNeedsYou(t *testing.T) {
 	h := newInboxHub(t)
 	holdDigest(h.Service)
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
@@ -26,15 +26,15 @@ func TestInboxReplyApprovalOverdueNeedsYou(t *testing.T) {
 		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &InboxSuggestion{
 			Version: 1, Kind: SuggestReply, Text: "Here is the prepared answer.", At: now.Add(-4 * time.Hour)},
 		Connector: &InboxConnector{Thread: "thread-1", URL: "https://example.com/messages/1", CanReply: true}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 	ctx := context.Background()
-	h.superviseWatch(ctx, now.Add(-time.Nanosecond))
+	h.Service.superviseWatch(ctx, now.Add(-time.Nanosecond))
 	if it.Urgent {
 		t.Fatal("draft became overdue before its four-hour threshold")
 	}
-	h.superviseWatch(ctx, now)
+	h.Service.superviseWatch(ctx, now)
 	if !it.Urgent || it.status() != StatusAction || it.nowKey() != NowConfirmReply {
 		t.Fatalf("overdue draft was not actionable in its existing Needs you home: %+v", it.listed())
 	}
@@ -52,7 +52,7 @@ func TestInboxReplyApprovalOverdueNeedsYou(t *testing.T) {
 	if pushes != 1 {
 		t.Fatalf("overdue draft sent %d owner notifications, want 1", pushes)
 	}
-	h.superviseWatch(ctx, now.Add(time.Hour))
+	h.Service.superviseWatch(ctx, now.Add(time.Hour))
 	if len(it.Chain) != before {
 		t.Fatal("unchanged pending draft was reminded twice")
 	}
@@ -67,22 +67,22 @@ func TestInboxReplyApprovalRetriesNotificationWithoutDuplicatingRequest(t *testi
 	h := newInboxHub(t)
 	holdDigest(h.Service)
 	ctx := context.Background()
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
 	it := &InboxItem{ID: "approval-retry", Source: "example", Tier: TierAction, Last: "a",
 		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &InboxSuggestion{
 			Version: 1, Kind: SuggestReply, Text: "Draft", At: now.Add(-5 * time.Hour)}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 	h.f.mu.Lock()
 	h.f.failNotify = 1
 	h.f.mu.Unlock()
-	h.superviseWatch(ctx, now)
+	h.Service.superviseWatch(ctx, now)
 	chain := len(it.Chain)
-	h.superviseWatch(ctx, now.Add(time.Minute))
+	h.Service.superviseWatch(ctx, now.Add(time.Minute))
 	h.f.mu.Lock()
 	pushes := len(h.f.pushes)
 	h.f.mu.Unlock()
@@ -90,14 +90,14 @@ func TestInboxReplyApprovalRetriesNotificationWithoutDuplicatingRequest(t *testi
 		t.Fatalf("retry duplicated the request or lost its notification: pushes=%d chain=%d/%d", pushes, chain, len(it.Chain))
 	}
 	// Replacement gets its own four-hour window; the old receipt cannot silence it.
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
 	it.Suggestion = &InboxSuggestion{Version: 2, Kind: SuggestReply, Text: "Revised draft", At: now}
-	h.inbox.mu.Unlock()
-	h.superviseWatch(ctx, now.Add(4*time.Hour-time.Nanosecond))
+	h.Service.inbox.mu.Unlock()
+	h.Service.superviseWatch(ctx, now.Add(4*time.Hour-time.Nanosecond))
 	if len(it.Chain) != chain-1 || it.Urgent {
 		t.Fatal("replacement inherited the old suggestion's deadline")
 	}
-	h.superviseWatch(ctx, now.Add(4*time.Hour))
+	h.Service.superviseWatch(ctx, now.Add(4*time.Hour))
 	if len(it.Chain) != chain {
 		t.Fatal("old reminder receipt suppressed the replacement's reminder")
 	}
@@ -154,7 +154,7 @@ func TestInboxReplyApprovalSkipsResolvedAndUnrelatedDrafts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newInboxHub(t)
 			holdDigest(h.Service)
-			if err := h.inboxReady(context.Background()); err != nil {
+			if err := h.Service.inboxReady(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			now := time.Now().UTC()
@@ -178,10 +178,10 @@ func TestInboxReplyApprovalSkipsResolvedAndUnrelatedDrafts(t *testing.T) {
 			case "no timestamp":
 				it.Suggestion.At = time.Time{}
 			}
-			h.inbox.mu.Lock()
-			h.inbox.items[it.ID] = it
-			h.inbox.mu.Unlock()
-			h.superviseWatch(context.Background(), now)
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.items[it.ID] = it
+			h.Service.inbox.mu.Unlock()
+			h.Service.superviseWatch(context.Background(), now)
 			if it.Urgent {
 				t.Fatalf("%s acquired an obsolete reply reminder", name)
 			}

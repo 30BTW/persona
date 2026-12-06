@@ -844,17 +844,17 @@ func (s *inboxMemStore) saved(id string) bool {
 // inboxHub is an assistant whose inbox runs on a fakeInbox, under the names the hub's inbox tests used: h.inbox is
 // the inbox's state, h.collectInbox a round of the sources. Its knowledge base is its own (newInboxHubKB).
 type inboxHub struct {
-	*Service
-	f  *fakeHub
-	in *fakeInbox
-	st *inboxMemStore
+	Service *Service
+	f       *fakeHub
+	in      *fakeInbox
+	st      *inboxMemStore
 }
 
 func (h *inboxHub) putItems(items ...*InboxItem) {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	for _, it := range items {
-		h.inbox.items[it.ID] = it
+		h.Service.inbox.items[it.ID] = it
 	}
 }
 
@@ -889,7 +889,7 @@ func newInboxHubWith(t *testing.T, kbo *knowledge.Options) *inboxHub {
 	// This fixture's synthetic translation model is exposed through legacy.kb, independently of screening.
 	setModel(t, s, models.PurposeTranslate, ModelBinding{Provider: "legacy.kb"})
 	h := &inboxHub{Service: s, f: f, in: in, st: st}
-	h.inbox.init()
+	h.Service.inbox.init()
 	return h
 }
 
@@ -906,14 +906,14 @@ func (h *inboxHub) asExtension(id string, on bool) {
 	h.in.mu.Lock()
 	h.in.extension[id] = on
 	h.in.mu.Unlock()
-	h.inbox.init()
-	h.inbox.srcMu.Lock()
+	h.Service.inbox.init()
+	h.Service.inbox.srcMu.Lock()
 	if on {
-		h.inbox.extensions[id] = true
+		h.Service.inbox.extensions[id] = true
 	} else {
-		delete(h.inbox.extensions, id)
+		delete(h.Service.inbox.extensions, id)
 	}
-	h.inbox.srcMu.Unlock()
+	h.Service.inbox.srcMu.Unlock()
 }
 
 // setConfig changes the hub's inbox settings; the inbox reads them again at once.
@@ -921,9 +921,9 @@ func (h *inboxHub) setConfig(fn func(*assistantwire.InboxConfig)) {
 	h.in.mu.Lock()
 	fn(&h.in.cfg)
 	h.in.mu.Unlock()
-	h.inbox.cfgMu.Lock()
-	h.inbox.cfgAt = time.Time{}
-	h.inbox.cfgMu.Unlock()
+	h.Service.inbox.cfgMu.Lock()
+	h.Service.inbox.cfgAt = time.Time{}
+	h.Service.inbox.cfgMu.Unlock()
 }
 
 // enableTwin gives direct queue and start tests the live setting they would have in an enabled handling pass.
@@ -1261,7 +1261,7 @@ func admitHub(t *testing.T, model *ai.Client, cs ...connector.Connector) (*inbox
 
 func agentHub(t *testing.T) *inboxHub {
 	h := newInboxHub(t)
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	waitNeedsYouIdle(t, h.Service)
@@ -1280,16 +1280,16 @@ func cardHub(t *testing.T) (*inboxHub, *replierConnector, *InboxItem) {
 	in := newFakeInbox()
 	f.inbox, in.svc = in, s
 	h := &inboxHub{Service: s, f: f, in: in}
-	h.inboxReady(context.Background())
+	h.Service.inboxReady(context.Background())
 	rc := &replierConnector{}
 	h.addConnector(rc, false)
 	todo := startedTask(t, s, f)
 	it := &InboxItem{ID: "example:1", Source: "example", Last: "m1", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{Thread: "example-org/example-repo#12", CanReply: true},
 		Agent:     &InboxAgent{State: AgentRunning, SessionID: "s1", TodoID: todo.ID}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 	return h, rc, it
 }
 
@@ -1387,7 +1387,7 @@ func thing(last string, at time.Time) connector.InboxThing {
 
 func openItems(h *inboxHub) []*InboxItem {
 	var out []*InboxItem
-	for _, it := range h.inbox.items {
+	for _, it := range h.Service.inbox.items {
 		if it.open() {
 			out = append(out, it)
 		}
@@ -1404,9 +1404,9 @@ func chainKinds(it *InboxItem) []string {
 }
 
 type externalRoutingFixture struct {
-	*Service
-	store *repositorystore.Store
-	hub   *fakeHub
+	Service *Service
+	store   *repositorystore.Store
+	hub     *fakeHub
 }
 
 func newExternalRoutingFixture(t *testing.T) externalRoutingFixture {
@@ -1420,14 +1420,14 @@ func newExternalRoutingFixture(t *testing.T) externalRoutingFixture {
 
 func (f externalRoutingFixture) todo(t *testing.T, id, agent string) externalTarget {
 	t.Helper()
-	if _, err := f.createTaskTodoAs(t.Context(), id, "Work "+id, "A compact scope", "", "", "", "", "", ""); err != nil {
+	if _, err := f.Service.createTaskTodoAs(t.Context(), id, "Work "+id, "A compact scope", "", "", "", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if agent != "" {
 		f.hub.mu.Lock()
 		f.hub.sessions["server"] = append(f.hub.sessions["server"], proto.Session{SessionID: agent, Status: proto.StatusWorking})
 		f.hub.mu.Unlock()
-		if err := f.linkTodoAgent(t.Context(), id, "server", agent, agent, "", "claude"); err != nil {
+		if err := f.Service.linkTodoAgent(t.Context(), id, "server", agent, agent, "", "claude"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1451,7 +1451,7 @@ func (f externalRoutingFixture) policy(t *testing.T, ref assistantwire.ExternalR
 
 func (f externalRoutingFixture) collect(t *testing.T, sources ...assistantwire.InboxSource) time.Time {
 	t.Helper()
-	if err := f.InboxCollected(t.Context(), assistantwire.InboxRound{Sources: sources}); err != nil {
+	if err := f.Service.InboxCollected(t.Context(), assistantwire.InboxRound{Sources: sources}); err != nil {
 		t.Fatal(err)
 	}
 	return time.Now()
@@ -1459,7 +1459,7 @@ func (f externalRoutingFixture) collect(t *testing.T, sources ...assistantwire.I
 
 func (f externalRoutingFixture) sweep(t *testing.T, at time.Time) {
 	t.Helper()
-	if err := f.sweepExternalInbox(t.Context(), at); err != nil {
+	if err := f.Service.sweepExternalInbox(t.Context(), at); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1600,11 +1600,11 @@ func goldenCall(t *testing.T, name string, c capturedCall) {
 func goldenInbox(t *testing.T) *inboxHub {
 	t.Helper()
 	h := agentHub(t)
-	h.inbox.srcMu.Lock()
+	h.Service.inbox.srcMu.Lock()
 	for kind, d := range map[string]string{"dm": "Telegram 里有人私聊用户，还没读", "mention": "Telegram 群里 @ 了用户，或回复了用户的消息"} {
-		h.inbox.kinds["telegram/"+kind] = d
+		h.Service.inbox.kinds["telegram/"+kind] = d
 	}
-	h.inbox.srcMu.Unlock()
+	h.Service.inbox.srcMu.Unlock()
 	return h
 }
 
@@ -1873,12 +1873,12 @@ func groupHub(t *testing.T, g *groupLark, model *ai.Client) (*inboxHub, *inboxMe
 			UpdatedAt: yesterday, DoneAt: &yesterday, DoneBy: "user", Meta: json.RawMessage(`{"messages":["m900"]}`),
 			Group: &InboxGroup{Connector: "lark", Thread: "chat:F1"}, Lark: &InboxLark{AccountID: 1, FeedID: "F1", IsGroup: true}},
 	} {
-		h.inbox.items[it.ID] = it
+		h.Service.inbox.items[it.ID] = it
 	}
 	return h, st
 }
 
-func (h *inboxHub) waitGrouping() { h.inbox.grouping.wg.Wait() }
+func (h *inboxHub) waitGrouping() { h.Service.inbox.grouping.wg.Wait() }
 
 const groupAnswerOK = `{"assign":[{"message":"m1060","event":"lark:F1:1051"},{"message":"m1061","event":"new:1"}],
 	"events":[{"event":"lark:F1:1051","title":"示例 A 方案周四下午评审","summary":"丙说周四下午可以，等你确认","tier":"action","reason":"等你确认"},
@@ -1897,15 +1897,15 @@ func handledHub(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
 		Last: "100", Count: 1, StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "100",
 		Summary: "张三问报价", Reason: "私聊直接提问", Context: "飞书私聊（张三）的新消息：\n[11-05 10:00] 张三：周五前能给报价吗？",
 		Lark: &InboxLark{AccountID: 1, FeedID: "f1", StartPosition: "100"}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
-	h.inbox.escalate(now.Add(-time.Hour), now)
-	h.inbox.mu.Lock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.escalate(now.Add(-time.Hour), now)
+	h.Service.inbox.mu.Lock()
 	it.Agent.State, it.Agent.MachineID, it.Agent.SessionID, it.Agent.Pending, it.Agent.Wake = AgentRunning, "server", "s1", nil, false
-	h.inbox.noteHandling(it, "server", "s1")
-	h.inbox.setHandling(it, HandlingLooking, "", now)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.noteHandling(it, "server", "s1")
+	h.Service.inbox.setHandling(it, HandlingLooking, "", now)
+	h.Service.inbox.mu.Unlock()
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking})
 	return h, lark, it
 }
@@ -1925,13 +1925,13 @@ func suggestTool(t *testing.T, h *inboxHub, args string) (string, error) {
 		}
 		args = string(raw)
 	}
-	return h.runTool(context.Background(), "server", "s1", "inbox_suggest", json.RawMessage(args))
+	return h.Service.runTool(context.Background(), "server", "s1", "inbox_suggest", json.RawMessage(args))
 }
 
 func inboxTestProcessingTurn(h *inboxHub, session string) string {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
-	if it := h.inbox.itemOfAgent(session); it != nil {
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
+	if it := h.Service.inbox.itemOfAgent(session); it != nil {
 		return it.Agent.ProcessingTurn
 	}
 	return ""
@@ -1959,8 +1959,8 @@ func toldConv(t *testing.T, h *inboxHub, want string) string {
 }
 
 func recordedHandoffCounts(h *inboxHub, it *InboxItem) (handoffs, chain int) {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	return len(it.Handoffs), len(it.Chain)
 }
 
@@ -1992,9 +1992,9 @@ func handoffHub(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
 		Last: "100", Count: 1, StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "100",
 		Summary: "张三问报价", Context: "飞书私聊（张三）的新消息：\n[11-05 10:00] 张三：周五前能给报价吗？",
 		Lark: &InboxLark{AccountID: 1, FeedID: "f1", StartPosition: "100"}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
 	setSettings(t, h.Service, func(v *Settings) { v.Main = "m1" })
 	h.f.setSessions("server", proto.Session{SessionID: "m1", Assistant: true, Status: proto.StatusIdle})
 	return h, lark, it
@@ -2014,7 +2014,7 @@ func handOff(t *testing.T, h *inboxHub, it *InboxItem) {
 }
 
 func mainSuggest(h *inboxHub, sid, args string) (string, error) {
-	return h.runTool(context.Background(), "server", sid, "inbox_suggest", json.RawMessage(args))
+	return h.Service.runTool(context.Background(), "server", sid, "inbox_suggest", json.RawMessage(args))
 }
 
 // sendOnces are the session.send_once calls the manager made, their params.
@@ -2110,8 +2110,8 @@ func (c *replyRacingConnector) Reply(ctx context.Context, r connector.InboxReply
 // openItem is the one open item of h's inbox.
 func openItem(t *testing.T, h *inboxHub) *InboxItem {
 	t.Helper()
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
 	open := openItems(h)
 	if len(open) != 1 {
 		t.Fatalf("open items: %d", len(open))
@@ -2184,7 +2184,7 @@ func (*storeDown) Error() string { return "the database is down" }
 func translateHub(t *testing.T) (h *inboxHub, en, zh *InboxItem, translated func() int) {
 	t.Helper()
 	h = newInboxHub(t)
-	h.inboxReady(context.Background())
+	h.Service.inboxReady(context.Background())
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Translate = []string{"zh-Hans"} })
 	model, calls := captureModel(t, `{"subject":"设计评审能改期吗？","text":"你好，周四我要出差。"}`)
 	h.in.mu.Lock()
@@ -2198,9 +2198,9 @@ func translateHub(t *testing.T) (h *inboxHub, en, zh *InboxItem, translated func
 	zh = &InboxItem{ID: "mail:a:u:8", Source: "mail", Kind: KindMail, Title: "下周的分享能不能提前到周二？",
 		Preview: "周四我临时要出差，分享能不能挪到周二下午？", Last: "8", BodyOf: "8", UpdatedAt: time.Now(),
 		Mail: &InboxMail{AccountID: "a", Mailbox: "INBOX", UIDs: []uint32{8}}}
-	h.inbox.mu.Lock()
-	h.inbox.items[en.ID], h.inbox.items[zh.ID] = en, zh
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[en.ID], h.Service.inbox.items[zh.ID] = en, zh
+	h.Service.inbox.mu.Unlock()
 	return h, en, zh, func() int { return len(calls()) }
 }
 

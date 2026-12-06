@@ -37,30 +37,30 @@ func TestLarkCLIDMTriageSeparatesLatestMessageFromResolvedHistory(t *testing.T) 
 					return connector.InboxThing{Thread: "larkcli:chat:oc_example", Kind: "dm", Title: "Example peer",
 						Sender: "Example peer", Preview: preview, Context: text, At: at, Last: last, CanReply: true}
 				}
-				h.inbox.mu.Lock()
-				h.inbox.applyConnector("larkcli", "Lark", []connector.InboxThing{
+				h.Service.inbox.mu.Lock()
+				h.Service.inbox.applyConnector("larkcli", "Lark", []connector.InboxThing{
 					thing("om_old", "Thanks, I can see it.", history, now.Add(-time.Hour)),
 				}, now)
 				it := openItems(h)[0]
-				h.inbox.mu.Unlock()
+				h.Service.inbox.mu.Unlock()
 				h.in.model, _ = captureModel(t, `{"tier":"fyi","summary":"The report was received","reason":"Earlier exchange resolved"}`)
-				if !h.triageOne(context.Background(), it) || it.Tier != TierFYI {
+				if !h.Service.triageOne(context.Background(), it) || it.Tier != TierFYI {
 					t.Fatal("setup: the earlier exchange was not triaged as FYI")
 				}
 
-				h.inbox.mu.Lock()
-				h.inbox.applyConnector("larkcli", "Lark", []connector.InboxThing{
+				h.Service.inbox.mu.Lock()
+				h.Service.inbox.applyConnector("larkcli", "Lark", []connector.InboxThing{
 					thing("om_new", tc.latest, history+"\nExample peer: "+tc.latest, now),
 				}, now)
 				items := openItems(h)
-				h.inbox.mu.Unlock()
+				h.Service.inbox.mu.Unlock()
 				if len(items) != 1 || items[0] != it || it.Last != "om_new" || it.TriagedAt == it.Last {
 					t.Fatal("the new message did not update the same FYI item for triage")
 				}
 
 				model, calls := captureModel(t, tc.answer)
 				h.in.model = model
-				if !h.triageOne(context.Background(), it) {
+				if !h.Service.triageOne(context.Background(), it) {
 					t.Fatal("the new message was not triaged")
 				}
 				call := onlyCall(t, calls())
@@ -121,7 +121,7 @@ func TestOnlyLarkDMTriageNamesLatestPreview(t *testing.T) {
 			if tc.connector {
 				it.Connector = &InboxConnector{}
 			}
-			got := prompts.RenderInboxItem(h.inbox.triagePromptItem(it, ""))
+			got := prompts.RenderInboxItem(h.Service.inbox.triagePromptItem(it, ""))
 			if strings.Contains(got, "本次新消息："+it.Preview) != tc.want || !strings.HasSuffix(strings.TrimSpace(got), it.Context) {
 				t.Fatalf("triage input names the newest preview incorrectly:\n%s", got)
 			}
@@ -142,13 +142,13 @@ func TestLarkDMLatestPreviewDoesNotChangeNonTriageInputs(t *testing.T) {
 				Summary: "Check the new screenshot", Last: "om_new", UpdatedAt: time.Now(),
 				Connector: &InboxConnector{Thread: "larkcli:chat:oc_example", CanReply: true},
 				Agent:     &InboxAgent{State: AgentQueued, Task: "Check the screenshot"}}
-			h.inbox.items[it.ID] = it
+			h.Service.inbox.items[it.ID] = it
 			plain := prompts.InboxItem{Language: answerLanguage(locale), Source: it.Source, Kind: it.Kind, Context: it.Context,
-				Described: h.inbox.kindWords(it.Source, it.Kind)}
+				Described: h.Service.inbox.kindWords(it.Source, it.Kind)}
 
 			model, calls := captureModel(t, "I will check.")
 			h.in.models[purposeDraft] = model
-			if _, err := h.draftReply(ctx, it.ID, "Keep it short"); err != nil {
+			if _, err := h.Service.draftReply(ctx, it.ID, "Keep it short"); err != nil {
 				t.Fatal(err)
 			}
 			want := prompts.RenderInboxDraftInput(prompts.InboxDraftInput{Language: plain.Language, Item: plain, Instruction: "Keep it short"})
@@ -159,7 +159,7 @@ func TestLarkDMLatestPreviewDoesNotChangeNonTriageInputs(t *testing.T) {
 			model, calls = captureModel(t, `{"task_id":"","evidence":""}`)
 			h.in.setModel(model)
 			tasks := []prompts.InboxTask{{ID: "todo_example", Title: "Investigate the screenshot"}}
-			if _, err := h.judgeInboxTask(ctx, it, tasks); err != nil {
+			if _, err := h.Service.judgeInboxTask(ctx, it, tasks); err != nil {
 				t.Fatal(err)
 			}
 			want = prompts.RenderInboxJudgeInput(prompts.InboxJudgeInput{Language: plain.Language, Summary: it.Summary, Item: plain, Tasks: tasks})
@@ -167,10 +167,10 @@ func TestLarkDMLatestPreviewDoesNotChangeNonTriageInputs(t *testing.T) {
 				t.Errorf("the judge input gained triage-only content:\n%s", got)
 			}
 
-			agent := h.inbox.inboxAgentFor(it, "Example owner", nil, 1, time.UTC)
+			agent := h.Service.inbox.inboxAgentFor(it, "Example owner", nil, 1, time.UTC)
 			agent.Item = plain
 			want = prompts.RenderInboxAgent(agent)
-			if got := h.inbox.inboxAgentPrompt(it, "Example owner", nil); got != want {
+			if got := h.Service.inbox.inboxAgentPrompt(it, "Example owner", nil); got != want {
 				t.Errorf("the handling-agent input gained triage-only content:\n%s", got)
 			}
 		})
@@ -185,7 +185,7 @@ func TestLarkDMTriagePreviewKeepsLatestMessageBoundary(t *testing.T) {
 	thing := connector.InboxThing{Thread: "larkcli:chat:oc_example", Kind: KindDM,
 		Preview: "[Image: img_example_new_screenshot]", Last: "om_new", At: time.Now(),
 		Context: "Example peer: Thanks, I can see it.\nExample peer: [Image: img_example_new_screenshot]"}
-	verdicts := h.InboxTriagePreview(context.Background(), assistantwire.InboxTriagePreview{
+	verdicts := h.Service.InboxTriagePreview(context.Background(), assistantwire.InboxTriagePreview{
 		Source: "larkcli", Things: []connector.InboxThing{thing}})
 	if len(verdicts) != 1 || verdicts[0].Tier != TierAction {
 		t.Fatalf("preview verdicts: %+v", verdicts)
@@ -194,9 +194,9 @@ func TestLarkDMTriagePreviewKeepsLatestMessageBoundary(t *testing.T) {
 	if want := "本次新消息：" + thing.Preview + "\n\n会话上下文（含较早消息）：\n" + thing.Context; !strings.Contains(got, want) {
 		t.Fatalf("the preview lost triage's newest-message boundary:\n%s", got)
 	}
-	h.inbox.mu.Lock()
-	n := len(h.inbox.items)
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	n := len(h.Service.inbox.items)
+	h.Service.inbox.mu.Unlock()
 	h.st.imu.Lock()
 	stored := len(h.st.rows)
 	h.st.imu.Unlock()

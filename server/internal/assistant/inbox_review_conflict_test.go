@@ -28,18 +28,18 @@ func TestReviewConflictRestartBeforeForwardResumesStoredItem(t *testing.T) {
 	if _, _, err := f.store.ImportTodoRepositoryLinkDetails(ctx, string(target.ID), []repository.LinkInput{{URL: url, Role: "delivery"}}, "explicit"); err != nil {
 		t.Fatal(err)
 	}
-	f.followStagePRs(ctx, string(target.ID), []string{url})
+	f.Service.followStagePRs(ctx, string(target.ID), []string{url})
 	turnInboxTodoForwardOn(t, f.Service)
 	// At the crash boundary only the row and head receipt survive. Source collection must not
 	// start either of the old service's background passes that can forward the row.
-	oldInbox := &f.inbox
+	oldInbox := &f.Service.inbox
 	oldInbox.handing.Lock()
 	defer oldInbox.handing.Unlock()
 	oldInbox.forwarding.Lock()
 	defer oldInbox.forwarding.Unlock()
 	f.collect(t, w.InboxSource{ID: "github", Extension: true})
 	status := TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "restart-head", BaseOID: "base", CheckedAt: time.Now()}
-	if err := f.publishReviewConflict(ctx, string(target.ID), status); err != nil {
+	if err := f.Service.publishReviewConflict(ctx, string(target.ID), status); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.sent(); len(got) != 0 {
@@ -67,7 +67,7 @@ func TestReviewConflictRestartBeforeForwardResumesStoredItem(t *testing.T) {
 	restart := func() {
 		f.Service = New(Options{Hub: f.hub, Store: func() Store { return f.store }, Logf: testLogf(t)})
 		f.hub.inbox.svc = f.Service
-		if err := f.ensureTodosLoaded(ctx); err != nil {
+		if err := f.Service.ensureTodosLoaded(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -75,12 +75,12 @@ func TestReviewConflictRestartBeforeForwardResumesStoredItem(t *testing.T) {
 	// Only the existing PR observer runs: no new Inbox collection or direct
 	// manual forwarding call is allowed to conceal a lost wake.
 	status.CheckedAt = time.Now().Add(deployRecheck)
-	if err := f.publishReviewConflict(ctx, string(target.ID), status); err != nil {
+	if err := f.Service.publishReviewConflict(ctx, string(target.ID), status); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "persisted conflict delivery after restart", func() bool { return len(f.sent()) > 0 })
-	f.inbox.forwarding.Lock()
-	f.inbox.forwarding.Unlock()
+	f.Service.inbox.forwarding.Lock()
+	f.Service.inbox.forwarding.Unlock()
 	if got := f.sent(); len(got) != 1 || got[0] != "restart_agent" {
 		t.Fatalf("recovered sends: %v", got)
 	}
@@ -104,12 +104,12 @@ func TestReviewConflictRestartBeforeForwardResumesStoredItem(t *testing.T) {
 	// of duplicating the accepted input while the bound Agent is working.
 	restart()
 	for range 3 {
-		if err := f.publishReviewConflict(ctx, string(target.ID), status); err != nil {
+		if err := f.Service.publishReviewConflict(ctx, string(target.ID), status); err != nil {
 			t.Fatal(err)
 		}
 	}
-	f.inbox.forwarding.Lock()
-	f.inbox.forwarding.Unlock()
+	f.Service.inbox.forwarding.Lock()
+	f.Service.inbox.forwarding.Unlock()
 	if got := f.sent(); len(got) != 1 {
 		t.Fatalf("restart replayed a queued delivery: %v", got)
 	}
@@ -128,9 +128,9 @@ func TestReviewConflictExternalCaptureAdmission(t *testing.T) {
 			if _, _, err := f.store.ImportTodoRepositoryLinkDetails(ctx, string(target.ID), []repository.LinkInput{{URL: url, Role: "delivery"}}, "explicit"); err != nil {
 				t.Fatal(err)
 			}
-			f.todos.mu.Lock()
-			f.todos.todos[string(target.ID)].PRURL = url
-			f.todos.mu.Unlock()
+			f.Service.todos.mu.Lock()
+			f.Service.todos.todos[string(target.ID)].PRURL = url
+			f.Service.todos.mu.Unlock()
 			turnInboxTodoForwardOn(t, f.Service)
 			// An ordinary collection enables production external-source capture.
 			if tc.collected {
@@ -144,31 +144,31 @@ func TestReviewConflictExternalCaptureAdmission(t *testing.T) {
 				f.bind(t, path[0], target, externalRealtime())
 			}
 			status := TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "conflict-head", BaseOID: "base-one", CheckedAt: time.Now()}
-			if err := f.publishReviewConflict(ctx, string(target.ID), status); err != nil {
+			if err := f.Service.publishReviewConflict(ctx, string(target.ID), status); err != nil {
 				t.Fatal(err)
 			}
-			f.inbox.forwarding.Lock()
-			f.inbox.forwarding.Unlock()
-			f.inbox.mu.Lock()
+			f.Service.inbox.forwarding.Lock()
+			f.Service.inbox.forwarding.Unlock()
+			f.Service.inbox.mu.Lock()
 			admitted := 0
-			for _, it := range f.inbox.items {
+			for _, it := range f.Service.inbox.items {
 				if it.Kind == "review_conflict" {
 					admitted++
 				}
 				if it.Kind == "review_conflict" && it.externalChecking {
-					f.inbox.mu.Unlock()
+					f.Service.inbox.mu.Unlock()
 					t.Fatal("synthetic conflict is stuck awaiting source admission")
 				}
 				if tc.scoped && it.Kind == "review_conflict" && it.ExternalRouteOf != status.HeadOID {
-					f.inbox.mu.Unlock()
+					f.Service.inbox.mu.Unlock()
 					t.Fatal("synthetic conflict bypassed its configured scoped route")
 				}
 			}
-			f.inbox.mu.Unlock()
+			f.Service.inbox.mu.Unlock()
 			if admitted != 1 {
 				t.Fatalf("synthetic conflict admitted %d Inbox items, want 1", admitted)
 			}
-			f.forwardInboxToTodos(ctx)
+			f.Service.forwardInboxToTodos(ctx)
 			f.sweep(t, time.Now())
 			// A collection-triggered pass may already own the durable delivery
 			// claim; observe its completion rather than race that background pass.
@@ -194,10 +194,10 @@ func TestReviewConflictExternalCaptureAdmission(t *testing.T) {
 			}
 			for range 3 {
 				status.BaseOID = "base-two"
-				if err := f.publishReviewConflict(ctx, string(target.ID), status); err != nil {
+				if err := f.Service.publishReviewConflict(ctx, string(target.ID), status); err != nil {
 					t.Fatal(err)
 				}
-				f.forwardInboxToTodos(ctx)
+				f.Service.forwardInboxToTodos(ctx)
 				f.sweep(t, time.Now().Add(time.Minute))
 			}
 			if got := f.sent(); len(got) != 1 {
@@ -282,9 +282,9 @@ func TestReviewConflictInboxScope(t *testing.T) {
 			h := newInboxHub(t)
 			task := agentTask(t, h.Service, h.f)
 			const url = "https://github.com/example/repo/pull/304"
-			h.todos.mu.Lock()
-			h.todos.todos[task.ID].PRURL = url
-			h.todos.mu.Unlock()
+			h.Service.todos.mu.Lock()
+			h.Service.todos.todos[task.ID].PRURL = url
+			h.Service.todos.mu.Unlock()
 			st := TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "head", BaseOID: "base", CheckedAt: time.Now()}
 			switch tc {
 			case "not-owned":
@@ -300,12 +300,12 @@ func TestReviewConflictInboxScope(t *testing.T) {
 			case "unbound":
 				st.URL = "https://github.com/example/repo/pull/305"
 			case "closed-task":
-				h.todos.mu.Lock()
+				h.Service.todos.mu.Lock()
 				now := time.Now()
-				h.todos.todos[task.ID].DoneAt = &now
-				h.todos.mu.Unlock()
+				h.Service.todos.todos[task.ID].DoneAt = &now
+				h.Service.todos.mu.Unlock()
 			}
-			if err := h.publishReviewConflict(context.Background(), task.ID, st); err != nil {
+			if err := h.Service.publishReviewConflict(context.Background(), task.ID, st); err != nil {
 				t.Fatal(err)
 			}
 			if len(openItems(h)) != 0 {
@@ -385,17 +385,17 @@ func TestReviewConflictInboxRetriesFailedPersistence(t *testing.T) {
 	h := newInboxHub(t)
 	task := agentTask(t, h.Service, h.f)
 	const url = "https://github.com/example/repo/pull/306"
-	h.todos.mu.Lock()
-	h.todos.todos[task.ID].PRURL = url
-	h.todos.mu.Unlock()
+	h.Service.todos.mu.Lock()
+	h.Service.todos.todos[task.ID].PRURL = url
+	h.Service.todos.mu.Unlock()
 	status := TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "head", BaseOID: "base", CheckedAt: time.Now()}
-	if err := h.inboxReady(context.Background()); err != nil {
+	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	h.st.imu.Lock()
 	h.st.down = fmt.Errorf("database unavailable")
 	h.st.imu.Unlock()
-	if err := h.publishReviewConflict(context.Background(), task.ID, status); err == nil {
+	if err := h.Service.publishReviewConflict(context.Background(), task.ID, status); err == nil {
 		t.Fatal("failed write was acknowledged")
 	}
 	if len(openItems(h)) != 0 {
@@ -404,7 +404,7 @@ func TestReviewConflictInboxRetriesFailedPersistence(t *testing.T) {
 	h.st.imu.Lock()
 	h.st.down = nil
 	h.st.imu.Unlock()
-	if err := h.publishReviewConflict(context.Background(), task.ID, status); err != nil {
+	if err := h.Service.publishReviewConflict(context.Background(), task.ID, status); err != nil {
 		t.Fatal(err)
 	}
 	if len(openItems(h)) != 1 {

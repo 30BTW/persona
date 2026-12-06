@@ -76,7 +76,7 @@ func TestOutboundSenderSecurityWhitelistAndNoAutoPromotion(t *testing.T) {
 
 		done := make(chan error, 1)
 		go func() {
-			_, err := h.runTool(context.Background(), "server", "s1", "message_send",
+			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
 				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Deploy complete.","idempotency_key":"sec-1"}`))
 			done <- err
 		}()
@@ -93,7 +93,7 @@ func TestOutboundSenderSecurityWhitelistAndNoAutoPromotion(t *testing.T) {
 			t.Fatalf("DefaultSender = %q, want larkcli:bot (never auto-promote to personal user)", card.DefaultSender)
 		}
 
-		handler := h.fleetHandler(http.NotFoundHandler())
+		handler := h.Service.fleetHandler(http.NotFoundHandler())
 		postResolve := func(body any) int {
 			t.Helper()
 			raw, _ := json.Marshal(body)
@@ -125,10 +125,10 @@ func TestOutboundSenderSecurityWhitelistAndNoAutoPromotion(t *testing.T) {
 			t.Fatalf("deny with selected_sender status = %d, want 400", code)
 		}
 		// 6) Channel resolve omitting selected_sender -> rejected BEFORE consuming owner action; card stays pending.
-		if _, err := h.channelResolveAt(context.Background(), "lark", card.ID, proto.Resolution{Allow: &yes}, "act_1", nil); !errors.Is(err, errInvalidSenderSelection) {
+		if _, err := h.Service.channelResolveAt(context.Background(), "lark", card.ID, proto.Resolution{Allow: &yes}, "act_1", nil); !errors.Is(err, errInvalidSenderSelection) {
 			t.Fatalf("channelResolveAt disabled default = %v, want errInvalidSenderSelection", err)
 		}
-		if _, pending := h.pendingIx(card.ID); !pending {
+		if _, pending := h.Service.pendingIx(card.ID); !pending {
 			t.Fatal("card was consumed after invalid sender resolutions")
 		}
 		if len(plugConn.sentList()) != 0 || len(botConn.sentList()) != 0 || len(st.audit) != 0 {
@@ -172,7 +172,7 @@ func TestOutboundSenderSecurityWhitelistAndNoAutoPromotion(t *testing.T) {
 
 		done := make(chan error, 1)
 		go func() {
-			_, err := h.runTool(context.Background(), "server", "s1", "message_send",
+			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
 				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Hello.","idempotency_key":"sec-2"}`))
 			done <- err
 		}()
@@ -184,13 +184,13 @@ func TestOutboundSenderSecurityWhitelistAndNoAutoPromotion(t *testing.T) {
 			t.Fatalf("DefaultSender = %q, want empty when only user plugin exists", card.DefaultSender)
 		}
 		yes, no := true, false
-		if _, err := h.Action(context.Background(), Action{
+		if _, err := h.Service.Action(context.Background(), Action{
 			Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes}),
 		}); !errors.Is(err, errInvalidSenderSelection) {
 			t.Fatalf("omitted selected_sender with empty default = %v, want errInvalidSenderSelection", err)
 		}
 		// Cleanly deny to finish goroutine.
-		if _, err := h.Action(context.Background(), Action{
+		if _, err := h.Service.Action(context.Background(), Action{
 			Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &no}),
 		}); err != nil {
 			t.Fatal(err)
@@ -300,7 +300,7 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 			err error
 		}, 1)
 		go func() {
-			out, err := h.runTool(context.Background(), "server", "s1", "message_send",
+			out, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
 				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"<at user_id=\"ou_example_alice\">Alice</at> and <at user_id=\"ou_example_bob\">Bob</at> please review.","idempotency_key":"plug-edit-1"}`))
 			done <- struct {
 				out string
@@ -316,7 +316,7 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 			t.Fatalf("EditableText = %q", card.EditableText)
 		}
 		yes := true
-		if _, err := h.Action(context.Background(), Action{
+		if _, err := h.Service.Action(context.Background(), Action{
 			Op:            "answer",
 			InteractionID: card.ID,
 			Answer: standingJSON(t, proto.Resolution{
@@ -383,7 +383,7 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 			err error
 		}, 1)
 		go func() {
-			out, err := h.runTool(context.Background(), "server", "s1", "message_send",
+			out, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
 				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Draft before identity corruption.","idempotency_key":"plug-edit-iderr-1"}`))
 			done <- struct {
 				out string
@@ -399,7 +399,7 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 		}
 		yes := true
 		const edited = "Owner edited text kept on identity read error."
-		if _, err := h.Action(context.Background(), Action{
+		if _, err := h.Service.Action(context.Background(), Action{
 			Op:            "answer",
 			InteractionID: card.ID,
 			Answer:        standingJSON(t, proto.Resolution{Allow: &yes, EditedText: edited}),
@@ -425,7 +425,7 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 	t.Run("builtin larkcli gets PR A1 at-XML wireText", func(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
-			_, err := h.runTool(context.Background(), "server", "s1", "message_send",
+			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
 				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"<at user_id=\"ou_example_alice\">Alice</at> ready.","idempotency_key":"bot-xml-1"}`))
 			done <- err
 		}()
@@ -434,7 +434,7 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 			t.Fatal("missing card")
 		}
 		yes := true
-		if _, err := h.Action(context.Background(), Action{
+		if _, err := h.Service.Action(context.Background(), Action{
 			Op:            "answer",
 			InteractionID: card.ID,
 			Answer:        standingJSON(t, proto.Resolution{Allow: &yes, SelectedSender: "larkcli:bot"}),
@@ -472,7 +472,7 @@ func TestMessageSendStandingGrantNeverSwitchesSenderAndFailureNeverFallsBack(t *
 			},
 		}
 		h.in.conns = []connector.Connector{larkInbox, plugConn}
-		if _, err := h.runTool(context.Background(), "server", "s1", "message_send",
+		if _, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
 			json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Automated update.","idempotency_key":"grant-1"}`)); err != nil {
 			t.Fatalf("standing grant send failed: %v", err)
 		}
@@ -520,7 +520,7 @@ func TestMessageSendStandingGrantNeverSwitchesSenderAndFailureNeverFallsBack(t *
 
 		done := make(chan error, 1)
 		go func() {
-			_, err := h.runTool(context.Background(), "server", "s1", "message_send",
+			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
 				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Try bot only.","idempotency_key":"nofallback-1"}`))
 			done <- err
 		}()
@@ -529,7 +529,7 @@ func TestMessageSendStandingGrantNeverSwitchesSenderAndFailureNeverFallsBack(t *
 			t.Fatal("missing card")
 		}
 		yes := true
-		if _, err := h.Action(context.Background(), Action{
+		if _, err := h.Service.Action(context.Background(), Action{
 			Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes, SelectedSender: "larkcli:bot"}),
 		}); err != nil {
 			t.Fatal(err)
@@ -607,7 +607,7 @@ func TestMessageSendIdempotencyKeyAcrossSendersAndTransitions(t *testing.T) {
 		t.Helper()
 		done := make(chan error, 1)
 		go func() {
-			_, err := h.runTool(context.Background(), "server", "s1", "message_send", json.RawMessage(payload))
+			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send", json.RawMessage(payload))
 			done <- err
 		}()
 		card, ok := awaitCard(h.Service)
@@ -615,7 +615,7 @@ func TestMessageSendIdempotencyKeyAcrossSendersAndTransitions(t *testing.T) {
 			t.Fatal("missing approval card")
 		}
 		yes := true
-		if _, err := h.Action(context.Background(), Action{
+		if _, err := h.Service.Action(context.Background(), Action{
 			Op: "answer", InteractionID: card.ID,
 			Answer: standingJSON(t, proto.Resolution{Allow: &yes, SelectedSender: sender}),
 		}); err != nil {
@@ -681,7 +681,7 @@ func TestMessageSendIdempotencyKeyAcrossSendersAndTransitions(t *testing.T) {
 		h, st, legacyConn, _ := outboundTestHub(t)
 		putMessageGrant(t, st, "assistant_message")
 		payload := `{"channel":"larkcli","target":"oc_example_group","text":"Status update.","idempotency_key":"idem-grant-1"}`
-		if _, err := h.runTool(context.Background(), "server", "s1", "message_send", json.RawMessage(payload)); err != nil {
+		if _, err := h.Service.runTool(context.Background(), "server", "s1", "message_send", json.RawMessage(payload)); err != nil {
 			t.Fatalf("standing grant send failed: %v", err)
 		}
 		if len(legacyConn.got) != 1 {
@@ -768,7 +768,7 @@ func TestMessageSendExternalPluginEditByteLimitThreadMergeAndDefaultIdentityDefe
 		err error
 	}, 1)
 	go func() {
-		out, err := h.runTool(context.Background(), "server", "s1", "message_send",
+		out, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
 			json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Hi <at user_id=\"ou_example_alice\">Alice</at>","idempotency_key":"m1-long-1"}`))
 		done <- struct {
 			out string
@@ -780,7 +780,7 @@ func TestMessageSendExternalPluginEditByteLimitThreadMergeAndDefaultIdentityDefe
 		t.Fatal("missing card")
 	}
 	yes := true
-	if _, err := h.Action(context.Background(), Action{
+	if _, err := h.Service.Action(context.Background(), Action{
 		Op: "answer", InteractionID: card.ID,
 		Answer: standingJSON(t, proto.Resolution{Allow: &yes, SelectedSender: "plugone:user", EditedText: nearLimitEdit}),
 	}); err != nil {
@@ -815,7 +815,7 @@ func TestMessageSendExternalPluginEditByteLimitThreadMergeAndDefaultIdentityDefe
 	sendMode.Store(1)
 	done2 := make(chan error, 1)
 	go func() {
-		_, err := h.runTool(context.Background(), "server", "s1", "message_send",
+		_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
 			json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Replay check","idempotency_key":"m6-already-1"}`))
 		done2 <- err
 	}()
@@ -823,7 +823,7 @@ func TestMessageSendExternalPluginEditByteLimitThreadMergeAndDefaultIdentityDefe
 	if !ok {
 		t.Fatal("missing second card")
 	}
-	if _, err := h.Action(context.Background(), Action{
+	if _, err := h.Service.Action(context.Background(), Action{
 		Op: "answer", InteractionID: card2.ID,
 		Answer: standingJSON(t, proto.Resolution{Allow: &yes, SelectedSender: "plugone:user"}),
 	}); err != nil {
@@ -1107,7 +1107,7 @@ func TestMessageSendForwardsPhase2DispatchTarget(t *testing.T) {
 		err error
 	}, 1)
 	go func() {
-		out, err := h.runTool(context.Background(), "server", "s1", "message_send",
+		out, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
 			json.RawMessage(`{"channel":"larkcli","target":"oc_example_alias_group","text":"Dispatch via phase 2","idempotency_key":"phase2-dispatch-1"}`))
 		done <- struct {
 			out string
@@ -1120,7 +1120,7 @@ func TestMessageSendForwardsPhase2DispatchTarget(t *testing.T) {
 		t.Fatal("missing approval card")
 	}
 	yes := true
-	if err := h.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "peerplug:user"}); err != nil {
+	if err := h.Service.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "peerplug:user"}); err != nil {
 		t.Fatalf("resolve phase-2 peer: %v", err)
 	}
 	res := <-done
@@ -1154,7 +1154,7 @@ func startOutboundSendForTest(t *testing.T, h *inboxHub, args json.RawMessage) (
 	t.Helper()
 	done := make(chan testToolSendResult, 1)
 	go func() {
-		out, err := h.runTool(context.Background(), "server", "s1", "message_send", args)
+		out, err := h.Service.runTool(context.Background(), "server", "s1", "message_send", args)
 		done <- testToolSendResult{out, err}
 	}()
 	card, ok := awaitCard(h.Service)
@@ -1243,7 +1243,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 			t.Fatalf("unexpected sender options: cli=%+v plug=%+v", cliOpt, plugOpt)
 		}
 		yes := true
-		if err := h.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "lark:acct:1:user", EditedText: "请@Alice Chen今天看下，抄送 @Bob"}); err != nil {
+		if err := h.Service.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "lark:acct:1:user", EditedText: "请@Alice Chen今天看下，抄送 @Bob"}); err != nil {
 			t.Fatal(err)
 		}
 		if res := <-done; res.err != nil {
@@ -1269,7 +1269,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 		}
 		h.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusIdle})
 		yes := true
-		if err := h.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "larkcli:bot", EditedText: "请@Alice Chen今天看下，抄送 @Bob"}); err != nil {
+		if err := h.Service.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "larkcli:bot", EditedText: "请@Alice Chen今天看下，抄送 @Bob"}); err != nil {
 			t.Fatal(err)
 		}
 		_ = waitFakeApprovalResult(t, h.f, card.ID)
@@ -1295,7 +1295,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 			}
 		}
 		no := false
-		_ = h.resolve(card.ID, proto.Resolution{Allow: &no, Reason: "test cleanup"})
+		_ = h.Service.resolve(card.ID, proto.Resolution{Allow: &no, Reason: "test cleanup"})
 		<-done
 		validated, err := validateCompositeBotMessage(&compositeBotMessage{
 			Channel: "larkcli", Identity: "bot", Target: "oc_synthetic_group",
@@ -1340,7 +1340,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 					ID: "ix_restart_" + string(tc.selectedSender), DecisionClass: proto.DecisionOutward, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 				}, "replaced", "denied", "unanswered")
 				yes := true
-				if _, err := h.executeDurableMessageSend(context.Background(), *durable, proto.Resolution{
+				if _, err := h.Service.executeDurableMessageSend(context.Background(), *durable, proto.Resolution{
 					Allow: &yes, SelectedSender: tc.selectedSender, EditedText: "请@Alice Chen今天看下，抄送 @Bob",
 				}); err != nil {
 					t.Fatalf("executeDurableMessageSend: %v", err)
@@ -1460,13 +1460,13 @@ esac
 				t.Fatalf("missing larkcli options or summary mentions: opts=%+v summary=%q", card.SenderOptions, card.Summary)
 			}
 			no := false
-			_ = h.resolve(card.ID, proto.Resolution{Allow: &no, Reason: "cleanup"})
+			_ = h.Service.resolve(card.ID, proto.Resolution{Allow: &no, Reason: "cleanup"})
 			<-done
 
 			// /senders endpoint: resolved @Alice Chen excluded from hint; unresolved @Carol present, localized to Accept-Language.
 			h.f.setHello(func(hello *Hello) { hello.Locale = string(i18n.ZhHans) })
-			h.inbox.mu.Lock()
-			h.inbox.items["lark:real_hint"] = &InboxItem{
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.items["lark:real_hint"] = &InboxItem{
 				ID: "lark:real_hint", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: time.Now().UTC(),
 				Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 				Suggestion: &InboxSuggestion{
@@ -1474,7 +1474,7 @@ esac
 					Mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice Chen"}, {ID: "7000000000000000002", Name: "Carol"}},
 				},
 			}
-			h.inbox.mu.Unlock()
+			h.Service.inbox.mu.Unlock()
 			rec := &langCarrierRecorder{ResponseRecorder: httptest.NewRecorder(), lang: tc.lang}
 			h.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/inbox/lark:real_hint/senders?version=1", nil))
 			var resp assistantwire.InboxSendersResponse
@@ -1518,7 +1518,7 @@ esac
 		}
 		h.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusIdle})
 		yes := true
-		if err := h.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "larkcli:bot", EditedText: "请@Alice Chen、@Bob 和 @Helper Bot 今天看下"}); err != nil {
+		if err := h.Service.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "larkcli:bot", EditedText: "请@Alice Chen、@Bob 和 @Helper Bot 今天看下"}); err != nil {
 			t.Fatal(err)
 		}
 		_ = waitFakeApprovalResult(t, h.f, card.ID)
@@ -1540,7 +1540,7 @@ esac
 			t.Fatalf("partial summary = %q, want bound @Alice Chen, @Bob and plain @Carol only", cardPart.Summary)
 		}
 		no := false
-		_ = h2.resolve(cardPart.ID, proto.Resolution{Allow: &no, Reason: "cleanup"})
+		_ = h2.Service.resolve(cardPart.ID, proto.Resolution{Allow: &no, Reason: "cleanup"})
 		<-donePart
 	})
 
@@ -1551,8 +1551,8 @@ esac
 		h.in.conns = []connector.Connector{larkPlug, realCLI}
 		mux := h.routes()
 		now := time.Now().UTC()
-		h.inbox.mu.Lock()
-		h.inbox.items["lark:resolved_confirm"] = &InboxItem{
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.items["lark:resolved_confirm"] = &InboxItem{
 			ID: "lark:resolved_confirm", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 			Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 			Suggestion: &InboxSuggestion{
@@ -1560,7 +1560,7 @@ esac
 				Mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice Chen"}},
 			},
 		}
-		h.inbox.items["larkcli:native_reply"] = &InboxItem{
+		h.Service.inbox.items["larkcli:native_reply"] = &InboxItem{
 			ID: "larkcli:native_reply", Source: "larkcli", Kind: KindGroup, Last: "om_syn_1", UpdatedAt: now,
 			Connector: &InboxConnector{Thread: "larkcli:chat:oc_synthetic_group", CanReply: true},
 			Suggestion: &InboxSuggestion{
@@ -1568,7 +1568,7 @@ esac
 				Mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice Chen"}, {ID: "ou_synthetic_bob_direct", Name: "Bob"}},
 			},
 		}
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Unlock()
 
 		// /senders for resolved @Alice Chen: larkcli options have NO false degradation hint (only reply_as_new).
 		rec := &langCarrierRecorder{ResponseRecorder: httptest.NewRecorder(), lang: i18n.En}

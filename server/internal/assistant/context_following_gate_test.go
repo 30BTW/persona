@@ -43,9 +43,9 @@ func TestSnapshotFollowingDisabledOmitsSectionAndItemTitles(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
 	waiting := followingReviewItem("gate-disabled", &InboxFollow{Who: "对方", Next: "再问一次"},
 		&InboxHandling{State: HandlingWaiting}, TierAction)
-	h.inbox.mu.Lock()
-	h.inbox.items[waiting.ID] = waiting
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[waiting.ID] = waiting
+	h.Service.inbox.mu.Unlock()
 
 	text := followingGateSnapshot(t, h)
 	if strings.Contains(text, "- 在跟的事") {

@@ -110,7 +110,7 @@ func TestOwnerStyleSamplesSelfPollutionAndBoundedLookback(t *testing.T) {
 		db.SentAsUser{ID: 13, At: dayAt(0, 9, 40), Connector: "lark", Target: json.RawMessage(`{"chat":"f_team"}`), Text: "已确认完成，欢迎随时沟通。", MessageRef: "agent_ref_12"},                                                        // i18n-ignore: test fixture
 	)
 
-	got := h.ownerStyleSamples(ctx, "lark", "f_team")
+	got := h.Service.ownerStyleSamples(ctx, "lark", "f_team")
 	want := []string{
 		"先别急着合，等压测结果出来",   // i18n-ignore: test fixture
 		"行，那按这个方案走吧",      // i18n-ignore: test fixture
@@ -154,7 +154,7 @@ func TestOwnerStyleSamplesCapsAndBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := h.ownerStyleSamples(ctx, "telegram", "c_caps")
+	got := h.Service.ownerStyleSamples(ctx, "telegram", "c_caps")
 	if len(got) < ownerStyleMinSamples || len(got) > ownerStyleTargetSamples {
 		t.Fatalf("got %d samples, want [%d, %d]", len(got), ownerStyleMinSamples, ownerStyleTargetSamples)
 	}
@@ -198,7 +198,7 @@ func TestOwnerStyleSamplesCapsAndBounds(t *testing.T) {
 		if _, err := e2.Ingest(ctx, src2, sc2, batchMsgs); err != nil {
 			t.Fatal(err)
 		}
-		got2 := h2.ownerStyleSamples(ctx, "telegram", "c_batch2")
+		got2 := h2.Service.ownerStyleSamples(ctx, "telegram", "c_batch2")
 		if !slices.Equal(got2, wantOlder) {
 			t.Fatalf("batch-2 lookback:\n got = %#v\nwant = %#v", got2, wantOlder)
 		}
@@ -219,7 +219,7 @@ func TestOwnerStyleSamplesCapsAndBounds(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if got3 := h3.ownerStyleSamples(ctx, "telegram", "c_old_only"); len(got3) != 0 {
+		if got3 := h3.Service.ownerStyleSamples(ctx, "telegram", "c_old_only"); len(got3) != 0 {
 			t.Fatalf("messages older than 30d must be excluded, got %#v", got3)
 		}
 
@@ -236,7 +236,7 @@ func TestOwnerStyleSamplesCapsAndBounds(t *testing.T) {
 			t.Fatal(err)
 		}
 		h3.Service.repositoryConfig = cfgPath
-		got4 := h3.ownerStyleSamples(ctx, "telegram", "c_short_ledger")
+		got4 := h3.Service.ownerStyleSamples(ctx, "telegram", "c_short_ledger")
 		want4 := []string{"窗口内的手打消息保留"} // i18n-ignore: test fixture
 		if !slices.Equal(got4, want4) {
 			t.Fatalf("short sent_ledger_days=5 samples = %#v, want %#v", got4, want4)
@@ -246,7 +246,7 @@ func TestOwnerStyleSamplesCapsAndBounds(t *testing.T) {
 		if err := os.WriteFile(cfgPath, []byte(`{"sent_ledger_days":1}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if got5 := h3.ownerStyleSamples(ctx, "telegram", "c_short_ledger"); len(got5) != 0 {
+		if got5 := h3.Service.ownerStyleSamples(ctx, "telegram", "c_short_ledger"); len(got5) != 0 {
 			t.Fatalf("sent_ledger_days=1 must fail safe, got %#v", got5)
 		}
 	})
@@ -271,7 +271,7 @@ func TestOwnerStyleSamplesCapsAndBounds(t *testing.T) {
 		if err := os.WriteFile(todayPath, []byte(bigContent), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		got := h4.ownerStyleSamples(ctx, "telegram", "c_bigday")
+		got := h4.Service.ownerStyleSamples(ctx, "telegram", "c_bigday")
 		want := []string{"昨天的正常手打消息"} // i18n-ignore: test fixture
 		if !slices.Equal(got, want) {
 			t.Fatalf("oversized day skip = %#v, want %#v", got, want)
@@ -300,7 +300,7 @@ func TestOwnerStyleSamplesCapsAndBounds(t *testing.T) {
 		if _, err := e5.Ingest(ctx, ownerStyleKBSource{name: "telegram"}, sc5, msgs); err != nil {
 			t.Fatal(err)
 		}
-		got := h5.ownerStyleSamples(ctx, "telegram", "c_repeats")
+		got := h5.Service.ownerStyleSamples(ctx, "telegram", "c_repeats")
 		want := []string{"上午第一条不同的手打消息", "上午第二条不同的手打消息", "收到"} // i18n-ignore: test fixture
 		if !slices.Equal(got, want) {
 			t.Fatalf("same-day repeat dedupe = %#v, want %#v", got, want)
@@ -313,7 +313,7 @@ func TestOwnerStyleSamplesFailOpen(t *testing.T) {
 
 	t.Run("cold_or_unknown_conversation", func(t *testing.T) {
 		h, _, _ := newOwnerStyleHub(t)
-		if got := h.ownerStyleSamples(ctx, "lark", "unknown_feed"); len(got) != 0 {
+		if got := h.Service.ownerStyleSamples(ctx, "lark", "unknown_feed"); len(got) != 0 {
 			t.Fatalf("want nil for unknown chat, got %v", got)
 		}
 	})
@@ -326,7 +326,7 @@ func TestOwnerStyleSamplesFailOpen(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if got := h.ownerStyleSamples(ctx, "lark", "f_no_ledger"); len(got) != 0 {
+		if got := h.Service.ownerStyleSamples(ctx, "lark", "f_no_ledger"); len(got) != 0 {
 			t.Fatalf("store without ledger must omit samples, got %v", got)
 		}
 	})
@@ -340,7 +340,7 @@ func TestOwnerStyleSamplesFailOpen(t *testing.T) {
 			t.Fatal(err)
 		}
 		ledger.fail = true
-		if got := h.ownerStyleSamples(ctx, "lark", "f_err"); len(got) != 0 {
+		if got := h.Service.ownerStyleSamples(ctx, "lark", "f_err"); len(got) != 0 {
 			t.Fatalf("ledger error must return nil, got %v", got)
 		}
 	})
@@ -357,7 +357,7 @@ func TestOwnerStyleSamplesFailOpen(t *testing.T) {
 		ownerStyleLookupTimeout = 25 * time.Millisecond
 		t.Cleanup(func() { ownerStyleLookupTimeout = orig })
 		ledger.delay = 200 * time.Millisecond
-		if got := h.ownerStyleSamples(ctx, "lark", "f_slow"); len(got) != 0 {
+		if got := h.Service.ownerStyleSamples(ctx, "lark", "f_slow"); len(got) != 0 {
 			t.Fatalf("timed-out ledger must return nil, got %v", got)
 		}
 	})
@@ -398,7 +398,7 @@ func TestOwnerStyleSamplesPrivacyAndCrosswalk(t *testing.T) {
 	}
 
 	// 1. Crosswalk merges larksync + gateway history cleanly for larkcli oc_grp, never leaking feed_other or feed_dm.
-	got := h.ownerStyleSamples(ctx, "larkcli", "oc_grp")
+	got := h.Service.ownerStyleSamples(ctx, "larkcli", "oc_grp")
 	want := []string{"群里老消息，按这个办", "同步过来的新消息，收到"} // i18n-ignore: test fixture
 	if !slices.Equal(got, want) {
 		t.Fatalf("crosswalk samples = %#v, want %#v", got, want)
@@ -408,7 +408,7 @@ func TestOwnerStyleSamplesPrivacyAndCrosswalk(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) {
 		c.Visibility = &assistantwire.InboxVisibilityConfig{Chats: []string{"feed_grp"}}
 	})
-	if got := h.ownerStyleSamples(ctx, "larkcli", "oc_grp"); len(got) != 0 {
+	if got := h.Service.ownerStyleSamples(ctx, "larkcli", "oc_grp"); len(got) != 0 {
 		t.Fatalf("crosswalk alias exclusion leaked samples: %v", got)
 	}
 
@@ -416,10 +416,10 @@ func TestOwnerStyleSamplesPrivacyAndCrosswalk(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) {
 		c.Visibility = &assistantwire.InboxVisibilityConfig{DirectChats: true}
 	})
-	if got := h.ownerStyleSamples(ctx, "lark", "feed_dm"); len(got) != 0 {
+	if got := h.Service.ownerStyleSamples(ctx, "lark", "feed_dm"); len(got) != 0 {
 		t.Fatalf("DirectChats leaked DM samples: %v", got)
 	}
-	if got := h.ownerStyleSamples(ctx, "larkcli", "oc_grp"); !slices.Equal(got, want) {
+	if got := h.Service.ownerStyleSamples(ctx, "larkcli", "oc_grp"); !slices.Equal(got, want) {
 		t.Fatalf("DirectChats should still allow verified group: got %v", got)
 	}
 
@@ -441,11 +441,11 @@ func TestOwnerStyleSamplesPrivacyAndCrosswalk(t *testing.T) {
 		Lark:       &InboxLark{FeedID: "feed_grp", IsGroup: true},
 		MergedFrom: []InboxMergeRef{{ID: member.ID}},
 	}
-	h.inbox.mu.Lock()
-	h.inbox.items[member.ID] = member
-	h.inbox.items[survivor.ID] = survivor
-	h.inbox.mu.Unlock()
-	if got := h.ownerStyleSamples(ctx, "larkcli", "oc_grp"); len(got) != 0 {
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[member.ID] = member
+	h.Service.inbox.items[survivor.ID] = survivor
+	h.Service.inbox.mu.Unlock()
+	if got := h.Service.ownerStyleSamples(ctx, "larkcli", "oc_grp"); len(got) != 0 {
 		t.Fatalf("persisted VisibilityExcluded/MergedInto leaked samples: %v", got)
 	}
 }
@@ -481,15 +481,15 @@ func TestDraftReplyInjectsAndOmitsOwnerStyleSamples(t *testing.T) {
 		Context: "Bob: 晚上有空吗？", UpdatedAt: now, // i18n-ignore: test fixture
 		Lark: &InboxLark{FeedID: "f_cold"},
 	}
-	h.inbox.mu.Lock()
-	h.inbox.items[itWithSamples.ID] = itWithSamples
-	h.inbox.items[itCold.ID] = itCold
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[itWithSamples.ID] = itWithSamples
+	h.Service.inbox.items[itCold.ID] = itCold
+	h.Service.inbox.mu.Unlock()
 
-	if _, err := h.draftReply(ctx, itWithSamples.ID, ""); err != nil {
+	if _, err := h.Service.draftReply(ctx, itWithSamples.ID, ""); err != nil {
 		t.Fatalf("draftReply with samples: %v", err)
 	}
-	if _, err := h.draftReply(ctx, itCold.ID, ""); err != nil {
+	if _, err := h.Service.draftReply(ctx, itCold.ID, ""); err != nil {
 		t.Fatalf("draftReply cold: %v", err)
 	}
 	all := calls()
@@ -523,7 +523,7 @@ func TestInboxAgentInjectsAndOmitsOwnerStyleSamples(t *testing.T) {
 	ctx := context.Background()
 	h, e, ledger := newOwnerStyleHub(t)
 	h.enableTwin()
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	waitNeedsYouIdle(t, h.Service)
@@ -548,10 +548,10 @@ func TestInboxAgentInjectsAndOmitsOwnerStyleSamples(t *testing.T) {
 		Lark:  &InboxLark{FeedID: "f_agent", IsGroup: true},
 		Agent: &InboxAgent{State: AgentQueued, Task: "查明情况并起草回复"}, // i18n-ignore: test fixture
 	}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
-	h.startInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 4})
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.mu.Unlock()
+	h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 4})
 	if it.Agent.SessionID == "" {
 		t.Fatalf("inbox agent did not start: %+v", it.Agent)
 	}
@@ -577,10 +577,10 @@ func TestInboxAgentInjectsAndOmitsOwnerStyleSamples(t *testing.T) {
 		Lark:  &InboxLark{FeedID: "f_agent", IsGroup: true},
 		Agent: &InboxAgent{State: AgentQueued, Task: "确认"}, // i18n-ignore: test fixture
 	}
-	h.inbox.mu.Lock()
-	h.inbox.items[itSourceOnly.ID] = itSourceOnly
-	h.inbox.mu.Unlock()
-	h.startInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 4, ReadProfile: "source_only", ConnectorTools: []string{"lark_messages"}})
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[itSourceOnly.ID] = itSourceOnly
+	h.Service.inbox.mu.Unlock()
+	h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 4, ReadProfile: "source_only", ConnectorTools: []string{"lark_messages"}})
 	if itSourceOnly.Agent.SessionID == "" {
 		t.Fatalf("source_only agent did not start: %+v", itSourceOnly.Agent)
 	}
@@ -597,10 +597,10 @@ func TestInboxAgentInjectsAndOmitsOwnerStyleSamples(t *testing.T) {
 		Lark:  &InboxLark{FeedID: "f_cold_agent", IsGroup: true},
 		Agent: &InboxAgent{State: AgentQueued, Task: "回复"}, // i18n-ignore: test fixture
 	}
-	h.inbox.mu.Lock()
-	h.inbox.items[itCold.ID] = itCold
-	h.inbox.mu.Unlock()
-	h.startInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 4})
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[itCold.ID] = itCold
+	h.Service.inbox.mu.Unlock()
+	h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 4})
 	if itCold.Agent.SessionID == "" {
 		t.Fatalf("cold agent did not start: %+v", itCold.Agent)
 	}
@@ -660,7 +660,7 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 			},
 		)
 
-		got := h.ownerStyleSamples(ctx, "mail", "acc1-alice@example.com")
+		got := h.Service.ownerStyleSamples(ctx, "mail", "acc1-alice@example.com")
 		want := []string{"【周会】下午三点可以，直接发会议号吧"} // i18n-ignore: test fixture
 		if !slices.Equal(got, want) {
 			t.Fatalf("mail samples = %#v, want %#v", got, want)
@@ -683,7 +683,7 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 			Target:     json.RawMessage(`{"account_id":"acc1","to":["bob@example.com"],"subject":"Sync"}`),
 			Text:       "您好，我已帮您同步会议纪要。", // i18n-ignore: test fixture
 		})
-		gotSelf := h.ownerStyleSamples(ctx, "mail", "acc1-owner@example.com")
+		gotSelf := h.Service.ownerStyleSamples(ctx, "mail", "acc1-owner@example.com")
 		wantSelf := []string{"【同步】好的，晚点我把文档发你"} // i18n-ignore: test fixture
 		if !slices.Equal(gotSelf, wantSelf) {
 			t.Fatalf("mail self-session samples = %#v, want %#v", gotSelf, wantSelf)
@@ -696,7 +696,7 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 				Chats:   []string{"acc1-Alice@Example.COM"},
 			}
 		})
-		if gotExcluded := h.ownerStyleSamples(ctx, "mail", "acc1-alice@example.com"); len(gotExcluded) != 0 {
+		if gotExcluded := h.Service.ownerStyleSamples(ctx, "mail", "acc1-alice@example.com"); len(gotExcluded) != 0 {
 			t.Fatalf("case-insensitive mail visCfg.Chats leaked samples: %#v", gotExcluded)
 		}
 	})
@@ -728,12 +728,12 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 			Lark:   &InboxLark{FeedID: "f_health", IsGroup: true},
 			Agent:  &InboxAgent{TodoID: "todo_health"},
 		}
-		h.inbox.mu.Lock()
-		h.inbox.items[it.ID] = it
-		h.inbox.mu.Unlock()
-		h.inbox.loaded.Store(true)
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.items[it.ID] = it
+		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.loaded.Store(true)
 
-		if got := h.ownerStyleSamples(ctx, "lark", "f_health"); len(got) != 0 {
+		if got := h.Service.ownerStyleSamples(ctx, "lark", "f_health"); len(got) != 0 {
 			t.Fatalf("redacted-space Todo leaked owner style samples: %v", got)
 		}
 	})
@@ -761,7 +761,7 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 		if err := h.st.PutInboxItem(ctx, "lark:f_quarantined:1", raw, now, nil); err != nil {
 			t.Fatal(err)
 		}
-		if got := h.ownerStyleSamples(ctx, "lark", "f_quarantined"); len(got) != 0 {
+		if got := h.Service.ownerStyleSamples(ctx, "lark", "f_quarantined"); len(got) != 0 {
 			t.Fatalf("cold-start persisted VisibilityExcluded leaked samples: %v", got)
 		}
 
@@ -773,7 +773,7 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		h2.st.fail = errors.New("inbox db down")
-		if got := h2.ownerStyleSamples(ctx, "lark", "f_dberr"); len(got) != 0 {
+		if got := h2.Service.ownerStyleSamples(ctx, "lark", "f_dberr"); len(got) != 0 {
 			t.Fatalf("inbox store error on cold start leaked samples: %v", got)
 		}
 	})
@@ -799,7 +799,7 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 		if _, err := e.Ingest(ctx, ownerStyleKBSource{name: "telegram"}, kb.SourceChat{ID: "c_cjk", Name: "CJK", Kind: "group"}, msgs); err != nil {
 			t.Fatal(err)
 		}
-		got := h.ownerStyleSamples(ctx, "telegram", "c_cjk")
+		got := h.Service.ownerStyleSamples(ctx, "telegram", "c_cjk")
 		if len(got) < ownerStyleMinSamples || len(got) > ownerStyleTargetSamples {
 			t.Fatalf("got %d CJK samples, want [%d, %d]", len(got), ownerStyleMinSamples, ownerStyleTargetSamples)
 		}
@@ -855,7 +855,7 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 		if err := os.WriteFile(walkPath, []byte(`{"larksync-oc_same":"lark-f_same"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		got := h.ownerStyleSamples(ctx, "lark", "f_same")
+		got := h.Service.ownerStyleSamples(ctx, "lark", "f_same")
 		if len(got) != ownerStyleTargetSamples {
 			t.Fatalf("got %d samples, want %d: %#v", len(got), ownerStyleTargetSamples, got)
 		}
@@ -867,7 +867,7 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 		if err := os.WriteFile(walkPath, []byte(`{corrupt`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if gotCorrupt := h.ownerStyleSamples(ctx, "lark", "f_same"); len(gotCorrupt) != 0 {
+		if gotCorrupt := h.Service.ownerStyleSamples(ctx, "lark", "f_same"); len(gotCorrupt) != 0 {
 			t.Fatalf("corrupt crosswalk must fail closed, got %#v", gotCorrupt)
 		}
 
@@ -880,7 +880,7 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 		if err := os.WriteFile(walkPath, []byte(`{"telegram-tg_secret":"lark-f_same"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		gotFiltered := h.ownerStyleSamples(ctx, "lark", "f_same")
+		gotFiltered := h.Service.ownerStyleSamples(ctx, "lark", "f_same")
 		for _, s := range gotFiltered {
 			if strings.Contains(s, "Telegram秘密消息") { // i18n-ignore: test fixture
 				t.Fatalf("non-Lark crosswalk peer leaked: %#v", gotFiltered)
@@ -913,11 +913,11 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 				Lark:   &InboxLark{FeedID: "f_justme", IsGroup: true},
 				Agent:  &InboxAgent{MachineID: "server", SessionID: "sess_justme"},
 			}
-			h1.inbox.mu.Lock()
-			h1.inbox.items[itJM.ID] = itJM
-			h1.inbox.mu.Unlock()
-			h1.inbox.loaded.Store(true)
-			if got := h1.ownerStyleSamples(ctx, "lark", "f_justme"); len(got) != 0 {
+			h1.Service.inbox.mu.Lock()
+			h1.Service.inbox.items[itJM.ID] = itJM
+			h1.Service.inbox.mu.Unlock()
+			h1.Service.inbox.loaded.Store(true)
+			if got := h1.Service.ownerStyleSamples(ctx, "lark", "f_justme"); len(got) != 0 {
 				t.Fatalf("justMeNow active session leaked samples: %#v", got)
 			}
 		})
@@ -948,11 +948,11 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 			Lark:   &InboxLark{FeedID: "f_ag_health", IsGroup: true},
 			Agent:  &InboxAgent{TodoID: "todo_ag_health"},
 		}
-		h2.inbox.mu.Lock()
-		h2.inbox.items[itAg.ID] = itAg
-		h2.inbox.mu.Unlock()
-		h2.inbox.loaded.Store(true)
-		if got := h2.ownerStyleSamples(ctx, "lark", "f_ag_health"); len(got) != 0 {
+		h2.Service.inbox.mu.Lock()
+		h2.Service.inbox.items[itAg.ID] = itAg
+		h2.Service.inbox.mu.Unlock()
+		h2.Service.inbox.loaded.Store(true)
+		if got := h2.Service.ownerStyleSamples(ctx, "lark", "f_ag_health"); len(got) != 0 {
 			t.Fatalf("Todo.Agents in SpaceHealth leaked samples: %#v", got)
 		}
 
@@ -989,12 +989,12 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 			Lark:       &InboxLark{FeedID: "f_surv", IsGroup: true},
 			MergedFrom: []InboxMergeRef{{ID: member.ID}},
 		}
-		h3.inbox.mu.Lock()
-		h3.inbox.items[member.ID] = member
-		h3.inbox.items[survivor.ID] = survivor
-		h3.inbox.mu.Unlock()
-		h3.inbox.loaded.Store(true)
-		if got := h3.ownerStyleSamples(ctx, "lark", "f_surv"); len(got) != 0 {
+		h3.Service.inbox.mu.Lock()
+		h3.Service.inbox.items[member.ID] = member
+		h3.Service.inbox.items[survivor.ID] = survivor
+		h3.Service.inbox.mu.Unlock()
+		h3.Service.inbox.loaded.Store(true)
+		if got := h3.Service.ownerStyleSamples(ctx, "lark", "f_surv"); len(got) != 0 {
 			t.Fatalf("MergedFrom member with SpaceHealth Todo leaked samples: %#v", got)
 		}
 	})
@@ -1037,11 +1037,11 @@ func TestOwnerStyleColdStartFallbackThresholds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gTrueColdLark := h.ownerStyleGuidance(ctx, "larkcli", "ou_cold_alice")
+	gTrueColdLark := h.Service.ownerStyleGuidance(ctx, "larkcli", "ou_cold_alice")
 	if len(gTrueColdLark.Samples) != 0 || gTrueColdLark.Profile != "短句直说，不客套" { // i18n-ignore: test fixture
 		t.Fatalf("true cold start lark ou_: got %+v", gTrueColdLark)
 	}
-	gTrueColdMail := h.ownerStyleGuidance(ctx, "mail", "alice@example.com")
+	gTrueColdMail := h.Service.ownerStyleGuidance(ctx, "mail", "alice@example.com")
 	if len(gTrueColdMail.Samples) != 0 || gTrueColdMail.Profile != "Concise bullets, direct sign-off." {
 		t.Fatalf("true cold start mail: got %+v", gTrueColdMail)
 	}
@@ -1065,7 +1065,7 @@ func TestOwnerStyleColdStartFallbackThresholds(t *testing.T) {
 	}
 
 	// 0 human samples -> falls back to Person communication_style.
-	g0 := h.ownerStyleGuidance(ctx, "lark", "f_thresh")
+	g0 := h.Service.ownerStyleGuidance(ctx, "lark", "f_thresh")
 	if len(g0.Samples) != 0 || g0.Profile != "偏口语，直接给结论" { // i18n-ignore: test fixture
 		t.Fatalf("0 samples: got %+v", g0)
 	}
@@ -1079,7 +1079,7 @@ func TestOwnerStyleColdStartFallbackThresholds(t *testing.T) {
 	if err := e.Store.PutChat(cThresh); err != nil {
 		t.Fatal(err)
 	}
-	g0Chat := h.ownerStyleGuidance(ctx, "lark", "f_thresh")
+	g0Chat := h.Service.ownerStyleGuidance(ctx, "lark", "f_thresh")
 	if len(g0Chat.Samples) != 0 || g0Chat.Profile != "本会话偏简短确认，不加敬语" { // i18n-ignore: test fixture
 		t.Fatalf("chat priority over person: got %+v", g0Chat)
 	}
@@ -1098,7 +1098,7 @@ func TestOwnerStyleColdStartFallbackThresholds(t *testing.T) {
 		db.SentAsUser{ID: 2, At: now.Add(-44 * time.Minute), Connector: "lark", Target: json.RawMessage(`{"chat":"f_thresh"}`), Text: "好的，请问还有其他需要协助的吗？", MessageRef: "a2"}, // i18n-ignore: test fixture
 		db.SentAsUser{ID: 3, At: now.Add(-43 * time.Minute), Connector: "lark", Target: json.RawMessage(`{"chat":"f_thresh"}`), Text: "感谢反馈，稍后同步您最新进展。", MessageRef: "a3"},  // i18n-ignore: test fixture
 	)
-	g1 := h.ownerStyleGuidance(ctx, "lark", "f_thresh")
+	g1 := h.Service.ownerStyleGuidance(ctx, "lark", "f_thresh")
 	if len(g1.Samples) != 1 || g1.Profile != "本会话偏简短确认，不加敬语" { // i18n-ignore: test fixture
 		t.Fatalf("1 human + 3 agent samples: got %+v", g1)
 	}
@@ -1109,7 +1109,7 @@ func TestOwnerStyleColdStartFallbackThresholds(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	g2 := h.ownerStyleGuidance(ctx, "lark", "f_thresh")
+	g2 := h.Service.ownerStyleGuidance(ctx, "lark", "f_thresh")
 	if len(g2.Samples) != 2 || g2.Profile != "本会话偏简短确认，不加敬语" { // i18n-ignore: test fixture
 		t.Fatalf("2 human samples: got %+v", g2)
 	}
@@ -1120,7 +1120,7 @@ func TestOwnerStyleColdStartFallbackThresholds(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	g3 := h.ownerStyleGuidance(ctx, "lark", "f_thresh")
+	g3 := h.Service.ownerStyleGuidance(ctx, "lark", "f_thresh")
 	if len(g3.Samples) != 3 || g3.Profile != "" {
 		t.Fatalf("3 human samples must suppress cold-start profile: got %+v", g3)
 	}
@@ -1130,7 +1130,7 @@ func TestOwnerStyleColdStartEndToEndDraftReplyAndInboxAgent(t *testing.T) {
 	ctx := context.Background()
 	h, e, _ := newOwnerStyleHub(t)
 	h.enableTwin()
-	if err := h.inboxReady(ctx); err != nil {
+	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	waitNeedsYouIdle(t, h.Service)
@@ -1181,14 +1181,14 @@ func TestOwnerStyleColdStartEndToEndDraftReplyAndInboxAgent(t *testing.T) {
 	it0 := &InboxItem{ID: "lark:f_cs0:1", Source: "lark", Kind: KindGroup, Title: "Cold0", Context: "Alice: 进度咋样", UpdatedAt: now, Lark: &InboxLark{FeedID: "f_cs0", IsGroup: true}} // i18n-ignore: test fixture
 	it2 := &InboxItem{ID: "lark:f_cs2:1", Source: "lark", Kind: KindGroup, Title: "Cold2", Context: "Alice: 帮忙看下", UpdatedAt: now, Lark: &InboxLark{FeedID: "f_cs2", IsGroup: true}} // i18n-ignore: test fixture
 	it3 := &InboxItem{ID: "lark:f_cs3:1", Source: "lark", Kind: KindGroup, Title: "Warm3", Context: "Alice: 确认一下", UpdatedAt: now, Lark: &InboxLark{FeedID: "f_cs3", IsGroup: true}} // i18n-ignore: test fixture
-	h.inbox.mu.Lock()
-	h.inbox.items[it0.ID] = it0
-	h.inbox.items[it2.ID] = it2
-	h.inbox.items[it3.ID] = it3
-	h.inbox.mu.Unlock()
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.items[it0.ID] = it0
+	h.Service.inbox.items[it2.ID] = it2
+	h.Service.inbox.items[it3.ID] = it3
+	h.Service.inbox.mu.Unlock()
 
 	for _, id := range []string{it0.ID, it2.ID, it3.ID} {
-		if _, err := h.draftReply(ctx, id, ""); err != nil {
+		if _, err := h.Service.draftReply(ctx, id, ""); err != nil {
 			t.Fatalf("draftReply(%s): %v", id, err)
 		}
 	}
@@ -1238,14 +1238,14 @@ func TestOwnerStyleColdStartEndToEndDraftReplyAndInboxAgent(t *testing.T) {
 			Lark:  &InboxLark{FeedID: feed, IsGroup: true},
 			Agent: &InboxAgent{State: AgentQueued, Task: "回复"}, // i18n-ignore: test fixture
 		}
-		h.inbox.mu.Lock()
-		h.inbox.items[it.ID] = it
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.items[it.ID] = it
+		h.Service.inbox.mu.Unlock()
 		cfg := InboxAgentConfig{Enabled: true, Concurrency: 4, ReadProfile: readProfile}
 		if readProfile == "source_only" {
 			cfg.ConnectorTools = []string{"lark_messages"}
 		}
-		h.startInboxAgents(ctx, cfg)
+		h.Service.startInboxAgents(ctx, cfg)
 		if it.Agent.SessionID == "" {
 			t.Fatalf("agent %s did not start: %+v", id, it.Agent)
 		}
@@ -1299,7 +1299,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_grp_only"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_grp_only"); g.Profile != "" {
 			t.Fatalf("group chat leaked member Person communication_style: %+v", g)
 		}
 
@@ -1316,7 +1316,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		p2, _ := e.Store.Person(kb.PersonID("lark", "ou_p2"))
 		p2.CommunicationStyle = "P2 风格" // i18n-ignore: test fixture
 		_ = e.Store.PutPerson(p2)
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_dm_ambig"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_dm_ambig"); g.Profile != "" {
 			t.Fatalf("ambiguous multi-person DM leaked profile without contactID: %+v", g)
 		}
 
@@ -1330,7 +1330,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		pBob.CommunicationStyle = "Bob 专属风格" // i18n-ignore: test fixture
 		_ = e.Store.PutPerson(pBob)
 		mismatch := ownerStyleTarget{source: "lark", conversation: "f_dm_bob", contactID: "ou_alice", isDirect: true}
-		if g := h.ownerStyleGuidanceWithVisibility(ctx, mismatch, nil); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidanceWithVisibility(ctx, mismatch, nil); g.Profile != "" {
 			t.Fatalf("same-namespace contactID mismatch leaked Bob's profile: %+v", g)
 		}
 
@@ -1344,7 +1344,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "mail", "acc-bob-alice@example.com"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "mail", "acc-bob-alice@example.com"); g.Profile != "" {
 			t.Fatalf("mail hyphen-suffix collision leaked Alice's profile: %+v", g)
 		}
 	})
@@ -1366,7 +1366,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		h.setConfig(func(c *assistantwire.InboxConfig) {
 			c.Visibility = &assistantwire.InboxVisibilityConfig{Chats: []string{"f_dm_alice"}}
 		})
-		if g := h.ownerStyleGuidance(ctx, "larkcli", "ou_alice"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "larkcli", "ou_alice"); g.Profile != "" {
 			t.Fatalf("ou_alice bypassed excluded DM chat f_dm_alice: %+v", g)
 		}
 
@@ -1383,10 +1383,10 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		h.setConfig(func(c *assistantwire.InboxConfig) {
 			c.Visibility = &assistantwire.InboxVisibilityConfig{DirectChats: true}
 		})
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_dm_alice"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_dm_alice"); g.Profile != "" {
 			t.Fatalf("DirectChats=true leaked archived DM profile: %+v", g)
 		}
-		if g := h.ownerStyleGuidance(ctx, "larkcli", "ou_unarchived"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "larkcli", "ou_unarchived"); g.Profile != "" {
 			t.Fatalf("DirectChats=true leaked unarchived ou_ person profile: %+v", g)
 		}
 	})
@@ -1407,7 +1407,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_sens_chat"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_sens_chat"); g.Profile != "" {
 			t.Fatalf("sensitive chat leaked profile: %+v", g)
 		}
 
@@ -1433,7 +1433,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_dm_doc"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_dm_doc"); g.Profile != "" {
 			t.Fatalf("DM chat linked to health person leaked profile: %+v", g)
 		}
 
@@ -1464,7 +1464,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_proj_sens"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_proj_sens"); g.Profile != "" {
 			t.Fatalf("chat linked to sensitive KB item project leaked profile: %+v", g)
 		}
 
@@ -1479,7 +1479,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_pii_style"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_pii_style"); g.Profile != "" {
 			t.Fatalf("PII communication_style leaked: %+v", g)
 		}
 		if err := e.Store.PutChat(&kb.Chat{
@@ -1492,7 +1492,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_priv_line"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_priv_line"); g.Profile != "" {
 			t.Fatalf("PrivateProfileLine communication_style leaked: %+v", g)
 		}
 
@@ -1526,11 +1526,11 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 			Lark:      &InboxLark{FeedID: "f_todo_health", IsGroup: true},
 			Agent:     &InboxAgent{TodoID: "todo_cs_health"},
 		}
-		h.inbox.mu.Lock()
-		h.inbox.items[itHealth.ID] = itHealth
-		h.inbox.mu.Unlock()
-		h.inbox.loaded.Store(true)
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_todo_health"); g.Profile != "" {
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.items[itHealth.ID] = itHealth
+		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.loaded.Store(true)
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_todo_health"); g.Profile != "" {
 			t.Fatalf("todoPolicyBlocked leaked cold-start profile: %+v", g)
 		}
 
@@ -1557,10 +1557,10 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 				Lark:      &InboxLark{FeedID: "f_jm_cs", IsGroup: true},
 				Agent:     &InboxAgent{MachineID: "server", SessionID: "sess_jm_cs"},
 			}
-			h.inbox.mu.Lock()
-			h.inbox.items[itJM.ID] = itJM
-			h.inbox.mu.Unlock()
-			if g := h.ownerStyleGuidance(ctx, "lark", "f_jm_cs"); g.Profile != "" {
+			h.Service.inbox.mu.Lock()
+			h.Service.inbox.items[itJM.ID] = itJM
+			h.Service.inbox.mu.Unlock()
+			if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_jm_cs"); g.Profile != "" {
 				t.Fatalf("justMeNow leaked cold-start profile: %+v", g)
 			}
 		})
@@ -1598,8 +1598,8 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		h.inbox.mu.Lock()
-		h.inbox.items["lark:f_unarch_dm:1"] = &InboxItem{
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.items["lark:f_unarch_dm:1"] = &InboxItem{
 			ID:                 "lark:f_unarch_dm:1",
 			Source:             "lark",
 			Kind:               KindDM,
@@ -1607,7 +1607,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 			VisibilityExcluded: true,
 			UpdatedAt:          now,
 		}
-		h.inbox.items["mail:acc1:1"] = &InboxItem{
+		h.Service.inbox.items["mail:acc1:1"] = &InboxItem{
 			ID:                 "mail:acc1:1",
 			Source:             "mail",
 			Kind:               KindMail,
@@ -1615,7 +1615,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 			VisibilityExcluded: true,
 			UpdatedAt:          now,
 		}
-		h.inbox.items["telegram:chat_99:1"] = &InboxItem{
+		h.Service.inbox.items["telegram:chat_99:1"] = &InboxItem{
 			ID:                 "telegram:chat_99:1",
 			Source:             "telegram",
 			Kind:               KindDM,
@@ -1623,17 +1623,17 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 			VisibilityExcluded: true,
 			UpdatedAt:          now,
 		}
-		h.inbox.mu.Unlock()
-		h.inbox.loaded.Store(true)
+		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.loaded.Store(true)
 
-		if g := h.ownerStyleGuidance(ctx, "larkcli", "ou_unarch_lark"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "larkcli", "ou_unarch_lark"); g.Profile != "" {
 			t.Fatalf("unarchived quarantined Lark DM bypassed via bare ou_: %+v", g)
 		}
-		if g := h.ownerStyleGuidance(ctx, "mail", "secret.sender@example.com"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "mail", "secret.sender@example.com"); g.Profile != "" {
 			t.Fatalf("unarchived quarantined Mail DM bypassed via bare email: %+v", g)
 		}
 		tgTarget := ownerStyleTarget{source: "telegram", conversation: "chat_other", contactID: "tg_unarch_user", isDirect: true}
-		if g := h.ownerStyleGuidanceWithVisibility(ctx, tgTarget, nil); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidanceWithVisibility(ctx, tgTarget, nil); g.Profile != "" {
 			t.Fatalf("unarchived quarantined Connector DM bypassed via TagSender: %+v", g)
 		}
 
@@ -1656,7 +1656,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "larkcli", "ou_sib_test"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "larkcli", "ou_sib_test"); g.Profile != "" {
 			t.Fatalf("sibling Lark Person #health tag bypassed: %+v", g)
 		}
 		// Priority 1 DM chat whose linked Person is matched by an unarchived quarantined DM item (ou_unarch_lark).
@@ -1671,7 +1671,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_dm_p1_contact_q"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_dm_p1_contact_q"); g.Profile != "" {
 			t.Fatalf("Priority 1 DM chat leaked style despite quarantined linked contact: %+v", g)
 		}
 
@@ -1694,7 +1694,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_corrupt_proj"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_corrupt_proj"); g.Profile != "" {
 			t.Fatalf("corrupt linked project failed open: %+v", g)
 		}
 
@@ -1713,7 +1713,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		}
 		// 4a. Ledger DB error on warm chat -> empty Samples AND empty Profile.
 		ledger.fail = true
-		if g := h.ownerStyleGuidance(ctx, "telegram", "c_warm_fail"); len(g.Samples) != 0 || g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "telegram", "c_warm_fail"); len(g.Samples) != 0 || g.Profile != "" {
 			t.Fatalf("ledger DB error fell back to cold-start profile: %+v", g)
 		}
 		ledger.fail = false
@@ -1723,7 +1723,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.Service.repositoryConfig = badCfg
-		if g := h.ownerStyleGuidance(ctx, "telegram", "c_warm_fail"); len(g.Samples) != 0 || g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "telegram", "c_warm_fail"); len(g.Samples) != 0 || g.Profile != "" {
 			t.Fatalf("corrupt manager.json fell back to cold-start profile: %+v", g)
 		}
 		h.Service.repositoryConfig = ""
@@ -1771,7 +1771,7 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 		if err := os.WriteFile(walkPath, []byte(`{"larksync-oc_cw_conflict":"lark-f_cw_conflict"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.ownerStyleGuidance(ctx, "lark", "f_cw_conflict"); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_cw_conflict"); g.Profile != "" {
 			t.Fatalf("conflicting crosswalk contacts failed open: %+v", g)
 		}
 
@@ -1791,13 +1791,13 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 			Kind:   KindBot,
 			Lark:   &InboxLark{FeedID: "f_bot_chat", IsGroup: false, SenderID: "ou_bot_sender"},
 		}
-		h.inbox.mu.Lock()
-		botTarget := h.inbox.ownerStyleTargetLocked(botItem)
-		h.inbox.mu.Unlock()
+		h.Service.inbox.mu.Lock()
+		botTarget := h.Service.inbox.ownerStyleTargetLocked(botItem)
+		h.Service.inbox.mu.Unlock()
 		if !botTarget.isDirect || !botTarget.isBot || botTarget.contactID != "" {
 			t.Fatalf("KindBot target = %+v, want isDirect=true isBot=true contactID=\"\"", botTarget)
 		}
-		if g := h.ownerStyleGuidanceWithVisibility(ctx, botTarget, nil); g.Profile != "" {
+		if g := h.Service.ownerStyleGuidanceWithVisibility(ctx, botTarget, nil); g.Profile != "" {
 			t.Fatalf("KindBot unexpectedly fell back to Person profile: %+v", g)
 		}
 	})

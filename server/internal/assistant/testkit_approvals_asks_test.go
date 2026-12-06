@@ -849,7 +849,7 @@ func outboundTestHub(t *testing.T) (*inboxHub, *outboundMemoryStore, *outboundCo
 	t.Helper()
 	h, _, it := handledHub(t)
 	st := &outboundMemoryStore{inboxMemStore: h.st}
-	h.setStore(func() Store { return st })
+	h.Service.setStore(func() Store { return st })
 	c := &outboundConnector{}
 	h.in.conns = []connector.Connector{c}
 	it.Source, it.Lark = "larkcli", nil
