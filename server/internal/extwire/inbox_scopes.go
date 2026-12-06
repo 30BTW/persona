@@ -16,6 +16,7 @@ func init() {
 		"POST /api/v1/inbox/bulk":                   ScopeInboxWrite,
 		"POST /api/v1/inbox/merge":                  ScopeInboxWrite,
 		"POST /api/v1/inbox/merge/undo":             ScopeInboxWrite,
+		"GET /api/v1/inbox/groups":                  ScopeInboxRead,
 		"POST /api/v1/inbox/todo":                   ScopeInboxWrite,
 		"POST /api/v1/inbox/todo/undo":              ScopeInboxWrite,
 		"POST /api/v1/inbox/{id}/done":              ScopeInboxWrite,

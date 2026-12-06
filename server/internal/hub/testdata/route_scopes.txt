@@ -363,6 +363,7 @@ inbox.read           GET /api/v1/inbox
 inbox.read           GET /api/v1/inbox/done
 inbox.read           GET /api/v1/inbox/done/days
 inbox.read           GET /api/v1/inbox/folders
+inbox.read           GET /api/v1/inbox/groups
 inbox.read           GET /api/v1/inbox/mutes
 inbox.read           GET /api/v1/inbox/policies
 -                    GET /api/v1/inbox/scopes

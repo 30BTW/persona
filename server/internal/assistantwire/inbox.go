@@ -47,6 +47,7 @@ var InboxRoutes = []string{
 	"POST /api/v1/inbox/bulk",
 	"POST /api/v1/inbox/merge",
 	"POST /api/v1/inbox/merge/undo",
+	"GET /api/v1/inbox/groups",
 	"POST /api/v1/inbox/todo",
 	"POST /api/v1/inbox/todo/undo",
 	"GET /api/v1/inbox/mutes",

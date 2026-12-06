@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -30,35 +30,11 @@ import (
 // InboxMergeRef is the wire shape kept in assistantwire.
 type InboxMergeRef = assistantwire.InboxMergeRef
 
-// inboxVisibilityRefUnion retains each contributor once, including contributors of a row that was itself merged before.
 func inboxVisibilityRefUnion(groups ...[]InboxMergeRef) []InboxMergeRef {
-	var out []InboxMergeRef
-	seen := map[string]bool{}
-	for _, refs := range groups {
-		for _, ref := range refs {
-			key := ref.Source + "\x00" + ref.ID
-			if ref.ID == "" || seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, ref)
-		}
-	}
-	return out
+	return inboxview.VisibilityRefUnion(groups...)
 }
 
-// tierRank orders tiers by how much they need the user: Needs you, FYI, Collapsed, untriaged.
-func tierRank(t string) int {
-	switch t {
-	case TierAction:
-		return 3
-	case TierFYI:
-		return 2
-	case TierNoise:
-		return 1
-	}
-	return 0
-}
+func tierRank(t string) int { return inboxview.TierRank(t) }
 
 const (
 	mergeMax    = 20 // rows one merge takes
@@ -430,27 +406,19 @@ func (s *Service) unmergeInbox(ctx context.Context, id string, now time.Time) ([
 }
 
 func (s *Service) inboxMergeRoutes() {
-	// {"items": [{"id", "version"?}]}: the newest row takes the others in.
 	s.handle("POST /api/v1/inbox/merge", func(w http.ResponseWriter, r *http.Request) {
 		if !s.inboxUp(w, r) {
 			return
 		}
-		var in struct {
-			Items []inboxBulkTarget `json:"items"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
+		raw, ok := inboxview.DecodeMergeRequest(w, r, mergeMax, errBulkTooMany)
+		if !ok {
 			return
 		}
-		switch {
-		case len(in.Items) < 2:
-			apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("inbox-errors.merge_too_few_rows"))
-			return
-		case len(in.Items) > mergeMax:
-			apierr.Write(w, http.StatusRequestEntityTooLarge, errBulkTooMany)
-			return
+		items := make([]inboxBulkTarget, len(raw))
+		for i, t := range raw {
+			items[i] = inboxBulkTarget{ID: t.ID(), Version: t.Version()}
 		}
-		out, err := s.mergeInbox(r.Context(), in.Items, time.Now())
+		out, err := s.mergeInbox(r.Context(), items, time.Now())
 		switch err {
 		case nil:
 			apierr.WriteJSON(w, out)
@@ -460,23 +428,53 @@ func (s *Service) inboxMergeRoutes() {
 			apierr.Write(w, http.StatusServiceUnavailable, err)
 		}
 	})
-	// {"id": the merged row's}: the members have their rows back.
 	s.handle("POST /api/v1/inbox/merge/undo", func(w http.ResponseWriter, r *http.Request) {
 		if !s.inboxUp(w, r) {
 			return
 		}
-		var in struct {
-			ID string `json:"id"`
+		if id, ok := inboxview.DecodeUnmergeRequest(w, r, errNoInboxItem); ok {
+			if changed, err := s.unmergeInbox(r.Context(), id, time.Now()); err != nil {
+				apierr.Write(w, http.StatusNotFound, err)
+			} else {
+				apierr.WriteJSON(w, map[string]any{"changed": changed})
+			}
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&in); err != nil || in.ID == "" {
-			apierr.Write(w, http.StatusBadRequest, errNoInboxItem)
+	})
+	s.handle("GET /api/v1/inbox/groups", func(w http.ResponseWriter, r *http.Request) {
+		if !s.inboxUp(w, r) {
 			return
 		}
-		changed, err := s.unmergeInbox(r.Context(), in.ID, time.Now())
+		q, err := inboxview.ParseGroupQuery(r.URL.Query())
 		if err != nil {
-			apierr.Write(w, http.StatusNotFound, err)
+			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		apierr.WriteJSON(w, map[string]any{"changed": changed})
+		fullCfg, err := s.inboxConfigFresh(r.Context())
+		if err != nil {
+			apierr.Write(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		now := time.Now().UTC()
+		cutoff, b := now.Add(-inboxKeepDone), &s.inbox
+		var rows []inboxview.GroupRow
+		b.mu.Lock()
+		dups := b.larkDuplicates(cutoff, b.listedDoneCut(cutoff, q.AllSources()), q.AllSources())
+		for _, it := range b.items {
+			if it == nil || it.MergedInto != "" || dups.hidden[it.ID] || inboxVisibilityWithMembersExcludedLocked(b, it, fullCfg.Visibility) {
+				continue
+			}
+			if (!q.AllSources() && it.Connector != nil) || (!it.open() && (!q.IncludeDone() || it.DoneAt.Before(cutoff))) {
+				continue
+			}
+			var urls []string
+			if it.Connector != nil {
+				urls = inboxview.ConnectorGroupURLs(it.Connector.URL, it.Connector.OpenURL, it.Connector.Tags)
+			}
+			rows = append(rows, inboxview.NewGroupRow(assistantwire.ExternalInboxItemID(it.ID), it.Source, it.Kind, it.Title, it.Sender,
+				it.Tier, firstNonEmpty(it.Summary, it.Preview), it.UpdatedAt, it.open(), assistantwire.TaskInboxVersion(inboxVersion(it)),
+				slices.Clone(it.ExternalPath), urls, []string{it.Title, it.Summary, it.Preview}))
+		}
+		b.mu.Unlock()
+		apierr.WriteJSON(w, assistantwire.InboxExternalGroupsReply{AsOf: now, Groups: inboxview.GroupByExternalRef(rows, q.Ref(), q.MinItems())})
 	})
 }
