@@ -292,6 +292,35 @@ it("keeps one card slot: the Agent's own card leads and a row opens the task's d
   expect(swap()!.textContent).toContain("Do you want to proceed?");
 });
 
+it("counts the cards behind the decision on the row that swaps them (#24301)", async () => {
+  const round = "2026-11-24T09:00:00Z";
+  const task: Todo = {
+    id: "task2", title: "Release checks", created_at: round, updated_at: round,
+    agents: [{ machine_id: "mac", session_id: "s1", linked_at: round }],
+    ask: { outcome: "decide", asked_at: round, verdict: "Needs your decision", question: "How should the release proceed?",
+      options: [{ label: "Try a staged rollout", leads_to: "" }, { label: "Wait for verification", leads_to: "" }] },
+  };
+  const fallback = fetcher.getMockImplementation() as typeof fetch;
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    const path = new URL(String(url), location.origin).pathname;
+    return path.endsWith("/todos") ? Response.json({ todos: [task] }) : fallback(url, init);
+  });
+  const card = (id: string, question: string) => ({
+    id, machine_id: "mac", session_id: "s1", kind: "screen", screen: ` ${question}\n ❯ 1. Yes\n   2. No`,
+    dialog: { question, rev: id, options: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] },
+  }) as Interaction;
+  Object.assign(getState(), { interactions: [card("scr_mac_s1_a", "Do you want to proceed?"), card("scr_mac_s1_b", "Overwrite the file?")] });
+  const swap = () => host.querySelector<HTMLButtonElement>("[data-chat-dock-above] [data-chat-cards-fold]");
+  await open(<ChatView mid="mac" sid="s1" inPage />, row({ todo: { id: task.id, title: task.title }, status: "needs_you", state: "needs_you" }));
+  await act(async () => { await refreshTodos(); await import("../assistant/TaskDecision"); });
+  await vi.waitFor(() => expect(swap()).not.toBeNull());
+  expect(swap()!.textContent).toContain(t("chat-interactions.pending", { count: 1 }));
+  await act(async () => { swap()!.click(); });
+  await vi.waitFor(() => expect(swap()!.textContent).toContain("Overwrite the file?"));
+  // both cards went behind the decision, and the row says two, not one
+  expect(swap()!.textContent).toContain(t("chat-interactions.pending", { count: 2 }));
+});
+
 it("a completed task remains a labelled, clickable owner, not a prompt to link it again", async () => {
   const router = await import("../../lib/router");
   const navigate = vi.spyOn(router, "navigate").mockImplementation(() => {});

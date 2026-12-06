@@ -3544,8 +3544,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const decisionAsk = decisionTodo && openAsk(decisionTodo);
   const swapRow = bothWait && (
     <FoldRow
-      // the same words the stack's own folded row uses, so one row shape says one thing
-      label={t("chat-interactions.pending", { count: 1 })}
+      // the same words the stack's own folded row uses, so one row shape says one thing; it counts what it stands for:
+      // the decision while the Agent's cards lead, the cards behind it once the decision does
+      label={t("chat-interactions.pending", { count: decisionOpen ? Math.max(1, stacked.length) : 1 })}
       detail={decisionOpen
         ? [...stacked].map(cardLine).join(" · ")
         : `${t("assistant-tasks.review_needs_user")} · ${decisionAsk?.headline || decisionAsk?.question || decisionAsk?.verdict || ""}`}
