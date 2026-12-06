@@ -47,7 +47,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(upload["if"], "always()")
         self.assertIn("unverified artifacts are diagnostic only", str(jobs["cli-web"]))
         self.assertEqual(jobs["android"]["steps"][2]["with"]["packages"], "platform-tools")
-        self.assertEqual(jobs["cli-web"]["steps"][5]["env"]["NODE_OPTIONS"], "--max-old-space-size=4096")
+        # The December typed-web graph outgrew 4096 MB (beta.2 run 47659820187 tsc OOM, #24594);
+        # every release-path web build shares the 8192 MB old-space cap.
+        self.assertEqual(jobs["cli-web"]["steps"][5]["env"]["NODE_OPTIONS"], "--max-old-space-size=8192")
         self.assertIn('--receipt "$RUNNER_TEMP/android-receipt.json"', str(jobs["android"]))
         self.assertEqual(jobs["android"]["steps"][4]["with"]["path"], "${{ runner.temp }}/release-plan")
         self.assertIn('RUNNER_TEMP', str(jobs["android"]))

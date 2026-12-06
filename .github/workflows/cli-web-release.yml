@@ -91,7 +91,9 @@ jobs:
           RUSTUP_TOOLCHAIN: '1.98.0'
           PERSONA_RELEASE_BUILD: ${{ steps.build.outputs.build }}
           # The hosted TypeScript project needs more than Node's default 2 GB; keep the first-screen budget unchanged.
-          NODE_OPTIONS: '--max-old-space-size=4096'
+          # 8192 MB after the December typed-web wave outgrew 4096: beta.2 run 47659820187 died in `tsc -b` at the
+          # 4 GB ceiling (exit 134), reproduced locally with Node v24.22.3 (#24594).
+          NODE_OPTIONS: '--max-old-space-size=8192'
         run: scripts/release/publish.sh
 
       - name: Bind the verified downloads and evidence under release/

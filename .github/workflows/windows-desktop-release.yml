@@ -76,6 +76,11 @@ jobs:
 
       - name: Build the web client bundle for the desktop smoke
         shell: bash
+        # The web `npm run build` runs `tsc -b` over the whole typed src tree; without
+        # an explicit cap it dies at the V8 ~4 GB ceiling on the runner (beta.2 run
+        # 47659815016, exit 134). Match the CLI/Web release cap raised in #24594.
+        env:
+          NODE_OPTIONS: '--max-old-space-size=8192'
         run: scripts/ci/desktop-web.sh
 
       - name: Windows Electron acceptance smoke
