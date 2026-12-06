@@ -196,7 +196,7 @@ try {
       await page.goto(`${base}/shell`);
       if (mode === "old") {
         await page.getByText("Update the hub to use Terminal").waitFor();
-        assert.equal(await page.locator("[data-shell-bar], [data-shell-header] button[aria-haspopup=menu]").count(), 0, "no computer to switch to");
+        assert.equal(await page.locator("[data-shell-bar], [data-shell-switcher]").count(), 0, "no computer to switch to");
         await shot(page, `${tag}-page`);
         await page.goto(`${base}/`);
         await page.getByRole("link", { name: "History", exact: true }).first().waitFor({ state: "attached" });
@@ -287,7 +287,7 @@ try {
       assert.equal((await homeRequests()).length, asked, "a remembered shell is opened, not asked for");
 
       // ── the switcher: the others listed, not picked, with why ──
-      const switcher = page.locator(desktop ? "[data-shell-header] button[aria-haspopup=menu]" : "[data-shell-bar] button[aria-haspopup=menu]");
+      const switcher = page.locator(desktop ? "[data-shell-header] [data-shell-switcher]" : "[data-shell-bar] [data-shell-switcher]");
       await switcher.click();
       await page.getByRole("menuitemradio", { name: new RegExp(SERVER) }).waitFor();
       const menuText = await page.locator('[role="menu"]:has([role="menuitemradio"])').textContent();
@@ -359,13 +359,13 @@ try {
       await prompt(page);
       const header = page.locator("[data-shell-header]");
       assert.equal(await page.locator("[data-shell-bar]").count(), 0, "no bottom bar on a phone on its side");
-      await header.locator("button[aria-haspopup=menu]").waitFor();
+      await header.locator("[data-shell-switcher]").waitFor();
       await header.getByRole("navigation", { name: "My terminals" }).waitFor();
       await header.getByRole("button", { name: "New terminal" }).click();
       await page.waitForURL(`**${SECOND}`);
       await prompt(page);
       assert.equal(await header.getByRole("navigation", { name: "My terminals" }).getByRole("link").count(), 2);
-      await header.locator("button[aria-haspopup=menu]").click();
+      await header.locator("[data-shell-switcher]").click();
       await page.getByRole("menuitemradio", { name: new RegExp(SERVER) }).waitFor();
       await shot(page, "844x390-landscape-switcher");
       await page.keyboard.press("Escape");

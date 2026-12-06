@@ -502,6 +502,7 @@ function ComputerSwitch({ machines, current, listing, rec, name, onPick, big }: 
     <>
       <button
         type="button"
+        data-shell-switcher
         aria-haspopup="menu"
         aria-expanded={Boolean(anchor)}
         title={t("terminal-shellpage.computer")}
