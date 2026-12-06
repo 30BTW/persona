@@ -267,6 +267,8 @@ struct ChatView: View {
     #endif
     /// Offered once this chat's pending card was answered and another conversation needs you (#4348); nil until then.
     @State private var offeredNext: SessionKey?
+    /// Explicit `#1808` session review menu availability and submission state (kept as one reference for stack budget).
+    @State private var sessionReview = SessionReviewMenuModel()
 
     /// `sidePage`: the page is a side session's or subagent's own (`SideSessionPage`, `SubagentDetailPage`), which shows
     /// that session directly without redirecting to its parent. `initialSubagent`: an embedded `parent@agent` subagent to
@@ -434,6 +436,7 @@ struct ChatView: View {
         // sheets this page presents (a tool's detail) are inside it too.
         base
             .background { DismissReader(holder: dismissChat) }
+            .background { SessionReviewMenuObserver(style: style, session: session, reviewModel: sessionReview) }
             .environment(\.rowMemoScope, RowMemo.scope(shownKey))
             // A tap on a word of a message looks it up while a text_lookup extension answers (#10977).
             .textLookupSurface(style == .assistant ? "chat" : "agent")
@@ -4612,6 +4615,9 @@ struct ChatView: View {
             AnyView(AgentActionMenuReader(session: session, currentPane: pane, hosted: host != nil, showsSpace: openSpace != nil,
                                           showsLinkedTodo: host?.showsLinkedTodo ?? true,
                                           sides: sides, handlers: agentMenuHandlers)).stackSegment()
+            if !session.assistant, model.features(session.group).contains(CrossModelReviewWire.sessionReviewFeature) {
+                AnyView(SessionReviewMenu(session: session, interactions: model.interactions(for: key), reviewModel: sessionReview)).stackSegment()
+            }
         } else if session?.canAttach == true {
             Button { Task { await model.attach(key) } } label: { Label("Attach Live", systemImage: Theme.Icon.link).lineLimit(1) }
         }
@@ -4667,6 +4673,9 @@ struct ChatView: View {
                     Button { open(nil) } label: { Label("Review Changes", systemImage: Theme.Icon.reviewChanges).lineLimit(1) }
                 }
                 #endif
+                if let session, !session.assistant, model.features(session.group).contains(CrossModelReviewWire.sessionReviewFeature) {
+                    SessionReviewMenu(session: session, interactions: model.interactions(for: key), reviewModel: sessionReview)
+                }
                 if canPreview {
                     Button { previewing = true } label: { Label("Preview", systemImage: Theme.Icon.servedPage).lineLimit(1) }
                         .accessibilityIdentifier("chat-preview")

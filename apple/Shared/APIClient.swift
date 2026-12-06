@@ -110,6 +110,11 @@ nonisolated struct APIError: LocalizedError, Sendable {
         guard let value = fields["user_message"]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
         return value
     }
+    /// Decodes a structured second-opinion refusal envelope from `rawBody`, if present.
+    var secondOpinionError: SecondOpinionErrorBody? {
+        SecondOpinionPresentation.decodeErrorBody(from: rawBody)
+    }
+
     /// Target computer's display name from the hub error body (`machine_name`), when known.
     var machineName: String? {
         guard let value = fields["machine_name"]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
@@ -3231,6 +3236,40 @@ nonisolated extension APIClient {
 
     func offloadCancel(_ p: OffloadProvider, machine: String, job: String) async throws {
         _ = try await request("DELETE", Self.offloadPath(p) + "/jobs/\(Self.enc(job))", query: ["machine": machine])
+    }
+}
+
+// MARK: Cross-Model Review (#1808, #2173, RFC #24087)
+
+nonisolated extension APIClient {
+    /// Reads whether an explicit independent session review can start, plus available reviewers and defaults.
+    func sessionReviewState(machine: String, session: String) async throws -> SessionReviewStateResponse {
+        let data = try await request("GET", "/api/v1/sessions/\(Self.enc(machine))/\(Self.enc(session))/review")
+        return try JSON.decoder.decode(SessionReviewStateResponse.self, from: data)
+    }
+
+    /// Starts an explicit independent session review for the given session (`POST /api/v1/sessions/{mid}/{sid}/review`).
+    func startSessionReview(machine: String, session: String,
+                            request body: SessionReviewRequest = SessionReviewRequest()) async throws -> SessionReviewStartResponse {
+        let data = try await request("POST", "/api/v1/sessions/\(Self.enc(machine))/\(Self.enc(session))/review",
+                                     body: body, timeout: 60)
+        return try JSON.decoder.decode(SessionReviewStartResponse.self, from: data)
+    }
+
+    /// Reads whether `review.plan` second opinions are configured and the active quota/allowlist policy summary.
+    func secondOpinionStatus(manager: String? = nil) async throws -> SecondOpinionStatus {
+        let scoped = manager != nil ? self.manager(manager) : currentAssistantSettings()
+        let data = try await scoped.request("GET", "/api/v1/modules/second-opinion/status")
+        return try JSON.decoder.decode(SecondOpinionStatus.self, from: data)
+    }
+
+    /// Requests an independent advisory second opinion on a task plan or pending decision.
+    /// Item-scoped: `manager == nil` clears `shownManager` so default-manager items never misroute under multi-manager.
+    /// Non-2xx responses throw `APIError` with `secondOpinionError` decoded from `rawBody`.
+    func requestSecondOpinion(_ body: SecondOpinionRequest, manager: String? = nil) async throws -> SecondOpinionResponse {
+        let scoped = self.manager(manager)
+        let data = try await scoped.request("POST", "/api/v1/modules/second-opinion/review", body: body, timeout: 120)
+        return try JSON.decoder.decode(SecondOpinionResponse.self, from: data)
     }
 }
 

@@ -13,6 +13,7 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
     var cwd: String
     var launcher: String?
     var model: String?
+    var effort: String?
     var permission: String?
     /// Claude Code's ultracode for this task (#12): the assistant's choice; on start, true / false replaces it and left
     /// out keeps it (PlanUltracode.swift).
@@ -53,20 +54,22 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
     var dispatch: Dispatch?
 
     enum CodingKeys: String, CodingKey {
-        case title, prompt, machine, cwd, launcher, model, permission, ultracode, readonly, why, error, queue, brief, schedule, dispatch
+        case title, prompt, machine, cwd, launcher, model, effort, permission, ultracode, readonly, why, error, queue, brief, schedule, dispatch
         case todoID = "todo_id", scheduleTitle = "schedule_title", tier, continues, errorCode = "error_code", errorArgs = "error_args", retryWith = "retry_with"
     }
 
     init(title: String, prompt: String, machine: String, cwd: String, launcher: String? = nil, model: String? = nil,
          permission: String? = nil, ultracode: Bool? = nil, readonly: Bool? = nil, why: String? = nil, todoID: String? = nil,
          error: String? = nil, errorCode: String? = nil, errorArgs: [String: String]? = nil, retryWith: [String]? = nil,
-         brief: TaskBrief? = nil, schedule: String? = nil, scheduleTitle: String? = nil, tier: String? = nil) {
+         brief: TaskBrief? = nil, schedule: String? = nil, scheduleTitle: String? = nil, tier: String? = nil,
+         effort: String? = nil) {
         self.title = title
         self.prompt = prompt
         self.machine = machine
         self.cwd = cwd
         self.launcher = launcher
         self.model = model
+        self.effort = effort
         self.permission = permission
         self.ultracode = ultracode
         self.readonly = readonly
@@ -90,6 +93,7 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
         cwd = try c.decode(String.self, forKey: .cwd)
         launcher = try c.decodeIfPresent(String.self, forKey: .launcher)
         model = try c.decodeIfPresent(String.self, forKey: .model)
+        effort = try c.decodeIfPresent(String.self, forKey: .effort)
         permission = try c.decodeIfPresent(String.self, forKey: .permission)
         ultracode = try c.decodeIfPresent(Bool.self, forKey: .ultracode)
         readonly = try c.decodeIfPresent(Bool.self, forKey: .readonly)
@@ -116,6 +120,7 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
         try c.encode(cwd, forKey: .cwd)
         try c.encodeIfPresent(launcher, forKey: .launcher)
         try c.encodeIfPresent(model, forKey: .model)
+        try c.encodeIfPresent(effort, forKey: .effort)
         try c.encodeIfPresent(permission, forKey: .permission)
         try c.encodeIfPresent(ultracode, forKey: .ultracode)
         try c.encodeIfPresent(readonly, forKey: .readonly)
@@ -129,6 +134,21 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
     var isReadOnly: Bool { readonly ?? false }
     /// The directory's last part, which is how the user names a project.
     var project: String { (cwd as NSString).lastPathComponent }
+
+    /// Canonical draft task projection for Second Opinion hashing and `draft_tasks` payloads.
+    var secondOpinionDraftTask: SecondOpinionDraftTask {
+        SecondOpinionDraftTask(
+            title: title,
+            prompt: prompt,
+            machine: machine,
+            cwd: cwd,
+            launcher: launcher,
+            model: model,
+            effort: effort,
+            permission: permission,
+            readonly: isReadOnly
+        )
+    }
 }
 
 nonisolated struct TaskPlan: Codable, Hashable, Identifiable, Sendable {

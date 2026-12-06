@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 // A task the main conversation supervises (#3124, docs/assistant/unified-entry.md ("Supervision")): what done means, where its review
 // stands, the reviews so far and what its agent last reported (#5112). Only such todos carry `supervision`; an older hub
@@ -79,14 +80,20 @@ nonisolated struct TaskSupervision: Codable, Hashable, Sendable {
     /// When the task entered `pending_review`; nil in every other state, and from an older hub.
     var pendingSince: Date?
     var progress: Progress?
+    /// Latest independent automatic code review run (#2173); nil when none ran or malformed.
+    var autoReview: AutoReview?
+    /// Wire-only projection derived from `autoReview.state == "running"`.
+    var autoReviewRunning: Bool?
 
     enum CodingKeys: String, CodingKey {
         case supervisor, state, round, reviews, progress
         case doneWhen = "done_when", expectMinutes = "expect_minutes", updatedAt = "updated_at", pendingSince = "pending_since"
+        case autoReview = "auto_review", autoReviewRunning = "auto_review_running"
     }
 
     init(supervisor: String = "", doneWhen: [String] = [], expectMinutes: Int? = nil, state: String = "", round: Int = 0,
-         reviews: [Review] = [], updatedAt: Date? = nil, pendingSince: Date? = nil, progress: Progress? = nil) {
+         reviews: [Review] = [], updatedAt: Date? = nil, pendingSince: Date? = nil, progress: Progress? = nil,
+         autoReview: AutoReview? = nil, autoReviewRunning: Bool? = nil) {
         self.supervisor = supervisor
         self.doneWhen = doneWhen
         self.expectMinutes = expectMinutes
@@ -96,6 +103,8 @@ nonisolated struct TaskSupervision: Codable, Hashable, Sendable {
         self.updatedAt = updatedAt
         self.pendingSince = pendingSince
         self.progress = progress
+        self.autoReview = autoReview
+        self.autoReviewRunning = autoReviewRunning
     }
 
     init(from decoder: Decoder) throws {
@@ -109,6 +118,8 @@ nonisolated struct TaskSupervision: Codable, Hashable, Sendable {
         updatedAt = try? c.decodeIfPresent(Date.self, forKey: .updatedAt)
         pendingSince = try? c.decodeIfPresent(Date.self, forKey: .pendingSince)
         progress = try? c.decodeIfPresent(Progress.self, forKey: .progress)
+        autoReview = (try? c.decodeIfPresent(AutoReview.self, forKey: .autoReview)) ?? nil
+        autoReviewRunning = try? c.decodeIfPresent(Bool.self, forKey: .autoReviewRunning)
     }
 
     /// The latest review, if any.

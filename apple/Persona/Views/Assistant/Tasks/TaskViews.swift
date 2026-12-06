@@ -143,6 +143,8 @@ enum TaskPlace {
     /// Let the scheduled task whose run planned this start this kind by itself from now on (#8045).
     var scheduleGrant = false
     var editing = false
+    /// Whether the inline advisory Second Opinion panel is expanded on the open plan card.
+    var showSecondOpinion = false
     /// Each task's ultracode as set on the card (#12), by index; the assistant's where it is not.
     var ultra: [Int: Bool] = [:]
 }
@@ -212,6 +214,7 @@ struct PlanCard: View {
                 }
                 .accessibilityIdentifier("plan.overlap")
             }
+            planSecondOpinion
             if !actionsPinned { PlanActions(plan: plan, choices: picked) }
         }
         .card(padding: Theme.Space.l)
@@ -221,6 +224,34 @@ struct PlanCard: View {
                 let blocked = Ultracode.blockedMachines(edits)
                 let sent = Ultracode.editsToSend(plan, edits: edits, blocked: { blocked.contains($0) })
                 Task { await store.start(plan, edits: sent, remember: plan.rememberStart(picked.remember), scheduleGrant: picked.grantsSchedule(plan)) }
+            }
+        }
+    }
+
+    @ViewBuilder private var planSecondOpinion: some View {
+        let group = AppModel.shared.hub?.group ?? ""
+        if AppModel.shared.features(group).contains(CrossModelReviewWire.secondOpinionFeature) {
+            if picked.showSecondOpinion {
+                SecondOpinionPanel(
+                    target: .plan(plan: plan, draftTasks: nil),
+                    group: group,
+                    manager: AppModel.shared.feedManager(of: plan.conversation, group: group),
+                    autoRun: true
+                ) {
+                    withAnimation(Theme.Motion.standard) { picked.showSecondOpinion = false }
+                }
+            } else {
+                Button {
+                    Haptics.tap()
+                    withAnimation(Theme.Motion.standard) { picked.showSecondOpinion = true }
+                } label: {
+                    Label("Second opinion", systemImage: Theme.Icon.reviewChanges)
+                        .font(Theme.Font.captionStrong)
+                        .foregroundStyle(Theme.accent)
+                }
+                .buttonStyle(.plain)
+                .disabled(store.busyPlans.contains(plan.id))
+                .accessibilityIdentifier("plan.second-opinion.trigger")
             }
         }
     }
@@ -429,6 +460,7 @@ struct PlanEditSheet: View {
     @State private var tasks: [PlanTask] = []
     /// What the sheet opened with: anything else is unsaved.
     @State private var opened: [PlanTask] = []
+    @State private var showSecondOpinion = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -462,6 +494,7 @@ struct PlanEditSheet: View {
                         TextField(String(localized: "First Message"), text: $tasks[i].prompt, axis: .vertical).lineLimit(3...8)
                     }
                 }
+                editSecondOpinionSection
             }
             .navigationTitle("Edit [Task Views 928324]")
             .navigationBarTitleDisplayMode(.inline)
@@ -474,6 +507,32 @@ struct PlanEditSheet: View {
             guard tasks.isEmpty else { return }
             tasks = Ultracode.editsOf(plan, choices: ultracode)
             opened = tasks
+        }
+    }
+
+    @ViewBuilder private var editSecondOpinionSection: some View {
+        let group = AppModel.shared.hub?.group ?? ""
+        if AppModel.shared.features(group).contains(CrossModelReviewWire.secondOpinionFeature), !tasks.isEmpty {
+            Section {
+                if showSecondOpinion {
+                    SecondOpinionPanel(
+                        target: .plan(plan: plan, draftTasks: tasks),
+                        group: group,
+                        manager: AppModel.shared.feedManager(of: plan.conversation, group: group),
+                        autoRun: true
+                    ) {
+                        withAnimation(Theme.Motion.standard) { showSecondOpinion = false }
+                    }
+                } else {
+                    Button {
+                        Haptics.tap()
+                        withAnimation(Theme.Motion.standard) { showSecondOpinion = true }
+                    } label: {
+                        Label("Second opinion", systemImage: Theme.Icon.reviewChanges)
+                    }
+                    .accessibilityIdentifier("plan.edit.second-opinion.trigger")
+                }
+            }
         }
     }
 }

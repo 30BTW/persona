@@ -345,6 +345,11 @@ struct DecisionRow: View {
     var answers: DecisionAnswers = .shared
     /// A Complete Directly the row's round had under way (#3038, as `BriefAcceptRow`'s button): the row waits for it.
     var actions: BriefActions = .shared
+    @State private var showSecondOpinion = false
+
+    private var secondOpinionEnabled: Bool {
+        AppModel.shared.features(group).contains(CrossModelReviewWire.secondOpinionFeature)
+    }
 
     private var options: [TodoAsk.Option] { ask.decisionOptions }
     /// Later, Don't handle, Ask in Main Chat and Other…, as the hub declares them (`CardActions`).
@@ -384,11 +389,37 @@ struct DecisionRow: View {
                 // Held for the briefing (#5803): nothing was pushed for it, which is why it did not ring.
                 if ask.isForBriefing, state?.ended != true { BriefHeldMark(id: todo.id) }
                 footer.padding(.top, Theme.Space.xs)
+                if secondOpinionEnabled, state?.ended != true {
+                    if showSecondOpinion {
+                        SecondOpinionPanel(
+                            target: .decision(todo: todo, ask: ask),
+                            group: group,
+                            manager: AppModel.shared.itemManager(todo.manager),
+                            autoRun: true
+                        ) {
+                            withAnimation(Theme.Motion.standard) { showSecondOpinion = false }
+                        }
+                    } else {
+                        Button {
+                            Haptics.tap()
+                            withAnimation(Theme.Motion.standard) { showSecondOpinion = true }
+                        } label: {
+                            Label("Second opinion", systemImage: Theme.Icon.reviewChanges)
+                                .font(Theme.Font.captionStrong)
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                        .accessibilityIdentifier("decision.second-opinion.\(todo.id)")
+                    }
+                }
                 // A go-ahead the owner gave three times carries a suggested rule (#5802), under the row as on
                 // `BriefAcceptRow`.
                 RuleSuggestionLine(suggestion: ask.suggestion, card: .todo(todo.id, round: ask.askedAt), group: group)
             }
             .padding(.vertical, Theme.Space.xs)
+            .onChange(of: todo.id) { _, _ in showSecondOpinion = false }
+            .onChange(of: ask.askedAt) { _, _ in showSecondOpinion = false }
             .accessibilityElement(children: .contain)
         }
     }
@@ -480,7 +511,8 @@ struct DecisionRow: View {
             .accessibilityIdentifier("decision.other.\(todo.id)")
         }
         if Self.hasMenu(secondary, options: options.count, shown: indices.count, responses: !ask.fixedResponses.isEmpty)
-            || completion == .busy {
+            || completion == .busy
+            || secondOpinionEnabled {
             more(secondary, without: indices)
         }
     }
@@ -563,6 +595,16 @@ struct DecisionRow: View {
             Section(String(localized: "Answer Another Way")) { anotherWay(secondary, without: shown) }
         } else {
             anotherWay(secondary, without: shown)
+        }
+        if secondOpinionEnabled {
+            Section {
+                Button {
+                    withAnimation(Theme.Motion.standard) { showSecondOpinion.toggle() }
+                } label: {
+                    Label(showSecondOpinion ? String(localized: "Hide") : String(localized: "Second opinion"),
+                          systemImage: showSecondOpinion ? Theme.Icon.close : Theme.Icon.reviewChanges)
+                }
+            }
         }
     }
 

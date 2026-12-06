@@ -33,6 +33,7 @@ extension Interaction {
     /// `title`, its agent named as `session`'s row names it where the card names only the engine that runs it
     /// (`agentName(session:)`, #8144).
     func title(session: Session?) -> String {
+        if isSessionReview { return String(localized: "Independent Review") }
         if toolName == "ask_user" { return String(localized: "Persona Has a Question") }
         if isSecretRun { return secretRunTitle }
         if isSecretHandoff {
@@ -230,7 +231,7 @@ struct InteractionPreviewCard: View {
     @ViewBuilder private var quickAnswers: some View {
         switch interaction.kind {
         case .question:
-            if let qs = interaction.questions, qs.count == 1, let q = qs.first, !q.multiSelect, q.options.count <= 4 {
+            if !interaction.isSessionReview, let qs = interaction.questions, qs.count == 1, let q = qs.first, !q.multiSelect, q.options.count <= 4 {
                 FlowButtons(labels: q.options.map(\.label)) { label in
                     Task { await model.resolve(interaction, Resolution(answers: [q.question: label])) }
                 }
@@ -705,7 +706,12 @@ struct InteractionPanel: View {
 
     @ViewBuilder private var answerForm: some View {
         switch interaction.kind {
-        case .question: QuestionForm(interaction: interaction)
+        case .question:
+            if interaction.isSessionReview, let q = interaction.questions?.first, q.options.count == 2 {
+                SessionReviewCard(interaction: interaction).id(interaction.uid)
+            } else {
+                QuestionForm(interaction: interaction)
+            }
         case .plan: PlanForm(interaction: interaction, showFull: $showFullPlan)
         case .permission:
             if interaction.agentName != nil { AgentPermissionForm(interaction: interaction) } else { PermissionForm(interaction: interaction) }
