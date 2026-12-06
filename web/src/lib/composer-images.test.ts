@@ -219,17 +219,20 @@ describe("composer image draft persistence", () => {
     },
   );
 
-  it("evicts the oldest saved draft when image bytes exceed the budget and keeps the live copy", async () => {
+  it("evicts the oldest live copy as well as its disk record under the memory draft bound", async () => {
+    images.setComposerImageMemoryLimitsForTests({ maxDrafts: 1 });
     const blob = new Blob([new Uint8Array(26 * 1024 * 1024)], { type: "image/png" });
     const first = picture("old.png", "old", undefined, blob);
     images.setComposerImages(key, [first]);
     await saved();
-    images.setComposerImages(other, [picture("new.png", "new", undefined, blob)]);
+    const fresh = [picture("new.png", "new", undefined, blob)];
+    images.setComposerImages(other, fresh);
     await saved(other);
     expect((await records()).map((draft) => draft.draftKey)).toEqual([other]);
     expect(hasImageDraft(key)).toBe(false);
-    expect(images.getComposerImages(key)).toEqual([first]);
-    expect(revoke).not.toHaveBeenCalled();
+    expect(images.getComposerImages(key)).toEqual([]);
+    expect(images.getComposerImages(other)).toEqual(fresh);
+    expect(revoke).toHaveBeenCalledWith(first.url);
   });
 
   it("keeps a newer write when an earlier edit is still fetching its original", async () => {

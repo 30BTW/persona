@@ -22,7 +22,7 @@ import { useComposition } from "../../lib/ime";
 import { COMPACT_COMPOSER, COMPOSER_LINES, lineCount, offersExpand } from "./composer-grow";
 import { INPUT_MAX } from "./dock";
 import { imageLimitsFor, pictureRoom } from "../../lib/image-limits";
-import { filesBusy, getComposerFiles, readyFiles, restoreFiles, splitFileTags, takeReadyFiles, useComposerFiles, withFiles } from "../../lib/composer-files";
+import { filesBusy, getComposerFiles, readyFiles, removeFile, restoreFiles, splitFileTags, takeReadyFiles, useComposerFiles, withFiles } from "../../lib/composer-files";
 import { fromDraftImage, getComposerImages, moveComposerImages, setComposerImages, takeComposerImages, useComposerImages, type Attachment } from "../../lib/composer-images";
 import { addComposerPasted, getComposerPasted, moveComposerPasted, removeComposerPasted, takeComposerPasted, useComposerPasted } from "../../lib/composer-pasted";
 import { activateComposer, addContext, getContexts, newContext, registerComposer, removeContext, useContexts, withContexts, type ContextRef, type ComposerHandle } from "../../lib/links";
@@ -301,6 +301,7 @@ export const Composer = memo(function Composer({
   // the caret to put back in the box when the full editor closes
   const collapsedSel = useRef<[number, number] | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const reselectFile = useRef<string | null>(null);
   // text picked in the link panel waits here (lib/links.ts), and "AI edit" sends through this composer
   const chatContexts = useContexts(draftKey);
   const contexts = editor?.refs ?? chatContexts;
@@ -752,6 +753,7 @@ export const Composer = memo(function Composer({
     if (at) replaceAtCaret([], at);
     else setPlusOpen(false);
     if (p.action === "attach") {
+      reselectFile.current = null;
       fileInput.current?.click();
       // from the +, the caret goes back to the box as after any other pick (the dialog hands the focus back to it)
       if (!at && hasFinePointer()) requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
@@ -1156,7 +1158,11 @@ export const Composer = memo(function Composer({
               onOpen={openImagePreview}
               onRemove={removeAttachment}
             />
-            <FileTiles draftKey={draftKey} files={files} />
+            <FileTiles
+              draftKey={draftKey}
+              files={files}
+              onReselect={(id) => { reselectFile.current = id; fileInput.current?.click(); }}
+            />
           </div>
         )}
         {pastedBlocks.length > 0 && (
@@ -1379,7 +1385,20 @@ export const Composer = memo(function Composer({
           </div>
         )}
         <div data-dictating={dictating || undefined} className={cx("flex items-center gap-1 [@media(pointer:coarse)]:gap-2", dictating && "[&>*:not([data-dictation-control])]:!hidden")}>
-          <input ref={fileInput} type="file" multiple hidden onChange={(e) => e.target.files && void addFiles(e.target.files).finally(() => (e.target.value = ""))} />
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              const picked = e.target.files;
+              const replacing = reselectFile.current;
+              reselectFile.current = null;
+              if (replacing && picked?.length) removeFile(draftKey, replacing);
+              if (picked?.length) void addFiles(picked).finally(() => (e.target.value = ""));
+              else e.target.value = "";
+            }}
+          />
           {/* cindy's +: bare until hover, as the model pill; it opens the + / @ panel (files, Plan mode, sessions…) */}
           <button
             type="button"

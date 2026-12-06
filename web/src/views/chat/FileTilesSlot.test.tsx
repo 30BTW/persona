@@ -63,4 +63,13 @@ describe("the composer's file tiles slot", () => {
     expect(host.querySelectorAll("[data-remove]")).toHaveLength(1);
     expect(body.loads).toBe(1);
   });
+
+  it("routes a released failed file to reselection instead of retrying the missing Blob", async () => {
+    const onReselect = vi.fn();
+    const failed = { ...file("failed"), needsFile: true };
+    await act(async () => root.render(<FileTiles draftKey="k" files={[failed]} onReselect={onReselect} />));
+    await settle(() => host.children.length === 1);
+    await act(async () => host.querySelector("button")!.click());
+    expect(onReselect).toHaveBeenCalledWith("failed");
+  });
 });

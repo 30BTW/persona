@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { assistantEntries, type AssistantEntries } from "../../lib/assistant-entries";
 import { isBackgroundSupervisorInteraction } from "../../lib/background-supervisor";
 import { directUserInteraction, directUserWaiting, directWaitingCount } from "../../lib/direct-waiting";
-import { loadFeed, useFeed, type FeedItem } from "../../lib/feed";
+import { loadFeed, retainFeedConversation, useFeed, type FeedItem } from "../../lib/feed";
 import { useShownManager } from "../../lib/manager-choice";
 import { taskSessionLookup, useStore } from "../../lib/store";
 import type { TaskCardMetadata } from "../../lib/task-cards";
@@ -39,7 +39,12 @@ export function useMainWaiting(main?: Session) {
     const id = window.setInterval(() => setTick((n) => n + 1), 60_000);
     return () => window.clearInterval(id);
   }, []);
-  useEffect(() => { if (conversation) void loadFeed(conversation); }, [conversation]);
+  useEffect(() => {
+    if (!conversation) return;
+    const release = retainFeedConversation(conversation);
+    void loadFeed(conversation);
+    return release;
+  }, [conversation]);
   const lookup = useMemo(() => answeredLookup(taskSessionLookup({ sessions, sessionSummaries, taskRows }), interactions, answered),
     [sessions, sessionSummaries, taskRows, interactions, answered]);
   const entries = useMemo(() => conversation ? assistantEntries({

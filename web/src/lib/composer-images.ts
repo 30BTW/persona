@@ -6,6 +6,7 @@ import { conversationDeletionScope, conversationKeyDeleted, onConversationDelete
 import type { DraftImage } from "./drafts";
 import { uuid } from "./format";
 import type { EditedImage } from "./image-edit";
+import { MountReferences } from "./mount-references";
 
 export interface Attachment extends DraftImage {
   id: string;
@@ -25,8 +26,15 @@ interface ImageDraft {
   scope: string;
   generation: number;
   images: Attachment[];
+  pending: number;
 }
+interface ImageMemoryLimits {
+  maxDrafts: number;
+  maxBytes: number;
+}
+let memoryLimits: ImageMemoryLimits = { maxDrafts: 30, maxBytes: 64 * 1024 * 1024 };
 const drafts = new Map<string, ImageDraft>();
+const mounted = new MountReferences();
 const listeners = new Set<() => void>();
 const sending = new Set<{ key: string; images: Attachment[] }>();
 const scope = () => `${credentialOwner()}/${conversationDeletionScope()}`;
@@ -35,6 +43,34 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
+
+function draftBytes(draft: ImageDraft): number {
+  return draft.images.reduce((sum, image) =>
+    sum + 2 * (image.data.length + image.name.length + image.mime.length) + (image.original?.size ?? 0), 0);
+}
+
+/** Evicts unmounted, settled drafts oldest first. The newest draft and in-flight disk reads/writes are retained. */
+export function trimComposerImageMemory(maxDrafts = memoryLimits.maxDrafts, maxBytes = memoryLimits.maxBytes): string[] {
+  let total = 0;
+  for (const draft of drafts.values()) total += draftBytes(draft);
+  const evicted: string[] = [];
+  while (drafts.size > 1 && (drafts.size > maxDrafts || total > maxBytes)) {
+    const victim = [...drafts.entries()].find(([key, draft]) => !mounted.has(key) && draft.pending === 0);
+    if (!victim) break;
+    const [key, draft] = victim;
+    total -= draftBytes(draft);
+    releaseAttachments(draft.images);
+    drafts.delete(key);
+    evicted.push(key);
+  }
+  if (evicted.length) emit();
+  return evicted;
+}
+
+/** Tests use small budgets instead of allocating dozens of megabytes. */
+export function setComposerImageMemoryLimitsForTests(next: Partial<ImageMemoryLimits>) {
+  memoryLimits = { ...memoryLimits, ...next };
+}
 
 export function getComposerImages(key: string): Attachment[] {
   const draft = drafts.get(key);
@@ -50,7 +86,8 @@ const loadDisk = () => disk ??= import("./composer-images-idb").catch((error) =>
 let generation = 0;
 
 function putDraft(key: string, images: Attachment[]): ImageDraft {
-  const draft = { scope: scope(), generation: ++generation, images };
+  const draft = { scope: scope(), generation: ++generation, images, pending: 0 };
+  drafts.delete(key); // insertion order is the memory LRU
   drafts.set(key, draft);
   return draft;
 }
@@ -58,13 +95,16 @@ function putDraft(key: string, images: Attachment[]): ImageDraft {
 // A later mutation supersedes both reads and writes, even if the draft is empty again by the time the read returns.
 async function withDisk(key: string, draft: ImageDraft, work: (store: Awaited<ReturnType<typeof loadDisk>>, current: () => boolean) => Promise<void>) {
   const current = () => drafts.get(key)?.generation === draft.generation && scope() === draft.scope;
+  draft.pending++;
   try {
     const store = await loadDisk();
     if (current()) await work(store, current);
   } catch {
     // Storage is optional. The live draft is still usable.
   } finally {
+    draft.pending--;
     if (!draft.images.length && drafts.get(key) === draft) drafts.delete(key);
+    trimComposerImageMemory();
   }
 }
 
@@ -82,6 +122,11 @@ export function hydrateComposerImages(key: string) {
 
 export function useComposerImages(key: string | null): Attachment[] {
   const images = useSyncExternalStore(subscribe, () => key === null ? EMPTY : getComposerImages(key), () => EMPTY);
+  useEffect(() => {
+    if (key === null) return;
+    mounted.retain(key);
+    return () => { mounted.release(key); };
+  }, [key]);
   useEffect(() => { if (key !== null) void hydrateComposerImages(key); }, [key]);
   return images;
 }
@@ -90,6 +135,7 @@ function put(key: string, images: Attachment[]) {
   if (!images.length && !drafts.has(key) && !hasImageDraft(key)) return;
   const draft = putDraft(key, images);
   void withDisk(key, draft, (store, current) => store.writeImageDraft(key, images, current));
+  trimComposerImageMemory();
   emit();
 }
 

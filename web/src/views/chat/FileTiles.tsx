@@ -10,7 +10,7 @@ import { isChunkError } from "../PageBoundary";
 
 const FileTilesBody = lazyPage(() => import("./FileTilesBody").then((m) => m.FileTiles));
 
-export function FileTiles(props: { draftKey: string; files: ComposerFile[] }) {
+export function FileTiles(props: { draftKey: string; files: ComposerFile[]; onReselect?: (id: string) => void }) {
   const [ready, setReady] = useState(FileTilesBody.ready);
   const some = props.files.length > 0;
   useEffect(() => {

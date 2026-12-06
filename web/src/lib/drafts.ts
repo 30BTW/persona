@@ -179,6 +179,32 @@ export interface QuoteState {
 const EMPTY: QuoteState = { list: [], editing: null, fresh: false };
 const quoteStates = new Map<string, QuoteState>();
 const quoteListeners = new Set<() => void>();
+const MAX_MEMORY_QUOTE_KEYS = 50;
+const MAX_MEMORY_QUOTE_CHARS = 8_000_000;
+
+function quoteMemoryChars(st: QuoteState): number {
+  return st.list.reduce((sum, quote) => sum + quote.text.length +
+    (quote.images?.reduce((n, image) => n + image.data.length + image.name.length, 0) ?? 0), 0);
+}
+
+/** Drops unmounted quote states oldest first. Their text stays in localStorage, but base64 comment images do not. */
+export function trimQuoteMemory(
+  maxKeys = MAX_MEMORY_QUOTE_KEYS,
+  maxChars = MAX_MEMORY_QUOTE_CHARS,
+  protectedKey?: string,
+): string[] {
+  let total = 0;
+  for (const st of quoteStates.values()) total += quoteMemoryChars(st);
+  const evicted: string[] = [];
+  while (quoteStates.size > maxKeys || total > maxChars) {
+    const victim = [...quoteStates.keys()].find((key) => key !== protectedKey && !listeners.has(key));
+    if (!victim) break;
+    total -= quoteMemoryChars(quoteStates.get(victim)!);
+    quoteStates.delete(victim);
+    evicted.push(victim);
+  }
+  return evicted;
+}
 
 /** The composer's quotes (memory, filled from the stored ones the first time a key is asked for). */
 export function getQuotes(key: string): QuoteState {
@@ -187,14 +213,17 @@ export function getQuotes(key: string): QuoteState {
     const list = storedQuotes(key);
     st = list.length ? { list, editing: null, fresh: false } : EMPTY;
     quoteStates.set(key, st);
+    trimQuoteMemory(MAX_MEMORY_QUOTE_KEYS, MAX_MEMORY_QUOTE_CHARS, key);
   }
   return st;
 }
 
 function putQuotes(key: string, st: QuoteState) {
   if (conversationKeyDeleted(key)) st = EMPTY;
+  quoteStates.delete(key); // insertion order is the memory LRU
   quoteStates.set(key, st.list.length ? st : EMPTY);
   storeQuotes(key, st.list);
+  trimQuoteMemory(MAX_MEMORY_QUOTE_KEYS, MAX_MEMORY_QUOTE_CHARS, key);
   quoteListeners.forEach((l) => l());
 }
 

@@ -32,5 +32,6 @@
   "file_waiting": "Waiting",
   "file_failed": "Failed · click to retry",
   "file_cancel": "Cancel upload of {name}",
-  "file_retry": "Retry {name}"
+  "file_retry": "Retry {name}",
+  "file_reselect": "File data released · choose it again"
 }

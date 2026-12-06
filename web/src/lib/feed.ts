@@ -22,6 +22,7 @@ import { canonicalMcpToolName, stripToolResultTimestampHeaders, type ChatLine } 
 import type { Item } from "./types";
 import { upsertTaskCards, type TaskCardMetadata } from "./task-cards";
 import { timeNs } from "./times";
+import { MountReferences } from "./mount-references";
 
 export type TaskWorkspace = "new" | "none" | { existing: string } | { new: { branch?: string } };
 export interface TaskWorkspaceResolved { machine: string; path: string; branch?: string; workspace_id?: string; created?: boolean }
@@ -475,12 +476,71 @@ export function setFeedClearFloor(conversation: string, at: string) {
   delete beforeClearFeeds[conversation];
   delete taskCards[conversation];
   const after = (st.feeds[conversation] ?? []).filter((item) => (timeNs(item.at) ?? 0n) > next);
+  feedChars.set(`after:${conversation}`, after.reduce((sum, item) => sum + feedItemChars(item), 0));
   set({ feeds: { ...st.feeds, [conversation]: after }, beforeClearFeeds, taskCards });
 }
 let feedRevision = 0;
 const itemRevisions = new Map<string, number>();
 // A live plan transition or an owner action wins over an older feed snapshot.
 const planRevisions = new Map<string, number>();
+const MAX_FEED_ITEMS = 2_000;
+const MAX_FEED_CHARS = 4_000_000;
+const MAX_PLANS = 1_000;
+const MAX_REVISIONS = 8_000;
+const feedChars = new Map<string, number>();
+const feedMounts = new MountReferences();
+
+export function retainFeedConversation(conversation: string): () => void {
+  if (!conversation) return () => {};
+  feedMounts.retain(conversation);
+  return () => feedMounts.release(conversation);
+}
+
+export function feedItemChars(item: FeedItem): number {
+  return 64 + (item.ref?.length ?? 0) + JSON.stringify(item.body ?? null).length;
+}
+
+/** Drops the oldest cards, never the newest item, when a conversation exceeds its count or JSON-character budget. */
+export function capFeedItems(items: FeedItem[], maxItems = MAX_FEED_ITEMS, maxChars = MAX_FEED_CHARS): FeedItem[] {
+  let chars = items.reduce((sum, item) => sum + feedItemChars(item), 0);
+  let start = 0;
+  while (start < items.length - 1 && (items.length - start > maxItems || chars > maxChars)) {
+    chars -= feedItemChars(items[start]);
+    start++;
+  }
+  return start ? items.slice(start) : items;
+}
+
+export function capPlans(plans: Record<string, TaskPlan>, max = MAX_PLANS): Record<string, TaskPlan> {
+  const entries = Object.entries(plans);
+  if (entries.length <= max) return plans;
+  // An open plan may still be waiting for the user to start it. Unknown states are protected too; only plans already
+  // started or dismissed are safe to evict, and the map may exceed max when there are not enough of those.
+  const evictable = entries.filter(([, plan]) => plan.state === "started" || plan.state === "dismissed");
+  const protectedCount = entries.length - evictable.length;
+  const keepEnded = Math.max(0, max - protectedCount);
+  const endedIds = new Set(evictable.slice(-keepEnded).map(([id]) => id));
+  const kept = entries.filter(([id, plan]) =>
+    plan.state === "open" || (plan.state !== "started" && plan.state !== "dismissed") || endedIds.has(id));
+  if (kept.length === entries.length) return plans;
+  return Object.fromEntries(kept);
+}
+
+/** Insert/update in LRU order: replacing an existing plan moves it to the newest end. */
+export function mergePlans(current: Record<string, TaskPlan>, updates: Record<string, TaskPlan>, max = MAX_PLANS): Record<string, TaskPlan> {
+  const next = { ...current };
+  for (const [id, plan] of Object.entries(updates)) {
+    delete next[id];
+    next[id] = plan;
+  }
+  return capPlans(next, max);
+}
+
+export function rememberRevision(map: Map<string, number>, key: string, revision: number, max = MAX_REVISIONS) {
+  map.delete(key); // insertion order is the LRU
+  map.set(key, revision);
+  while (map.size > max) map.delete(map.keys().next().value!);
+}
 const draftOwners = new WeakMap<FeedItem, string>();
 const feedKey = (item: FeedItem) => `${item.conversation}/${item.id}`;
 export const currentCard = (card: FeedItem) => st.feeds[card.conversation]?.find((it) => it.id === card.id) ?? card;
@@ -498,8 +558,8 @@ export function setFeedActionBusy(key: string, held: boolean | undefined) {
 }
 
 export function recordPlanDecision(plan: TaskPlan, manager: string | undefined) {
-  planRevisions.set(plan.id, ++feedRevision);
-  set({ plans: { ...st.plans, [plan.id]: { ...plan, manager } } });
+  rememberRevision(planRevisions, plan.id, ++feedRevision);
+  set({ plans: mergePlans(st.plans, { [plan.id]: { ...plan, manager } }) });
 }
 
 export function useFeed<T>(select: (s: FeedState) => T): T {
@@ -568,30 +628,53 @@ function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeCle
       const live = plan && currentPlans[plan.id];
       // A standalone feed update can recover a decision without the separate task_plan event.
       if (plan && (plan.state === "started" || plan.state === "dismissed") && (!live || (!history && live.state === "open"))) {
-        if (currentPlans === st.plans) currentPlans = { ...st.plans };
-        currentPlans[plan.id] = { ...plan, manager: live?.manager ?? draftOwners.get(it) ?? defaultManager() };
+        currentPlans = mergePlans(currentPlans, {
+          [plan.id]: { ...plan, manager: live?.manager ?? draftOwners.get(it) ?? defaultManager() },
+        });
       }
     }
     if (it.kind === "message") {
       const before = feeds[it.conversation]?.find((old) => old.id === it.id);
       const owner = draftOwners.get(it);
       if (before && owner) draftOwners.set(before, owner);
-      if (!before || JSON.stringify(before.body) !== JSON.stringify(it.body)) itemRevisions.set(feedKey(it), ++feedRevision);
+      if (!before || JSON.stringify(before.body) !== JSON.stringify(it.body)) rememberRevision(itemRevisions, feedKey(it), ++feedRevision);
     }
     const group = byConversation.get(it.conversation) ?? new Map<string, FeedItem>();
     group.set(it.id, it); // a later copy of an id wins, as merging one by one did
     byConversation.set(it.conversation, group);
   }
-  for (const [c, group] of byConversation) feeds[c] = mergeInto(feeds[c] ?? [], [...group.values()]);
+  for (const [c, group] of byConversation) {
+    const previous = feeds[c] ?? [];
+    const merged = mergeInto(previous, [...group.values()]);
+    const charKey = `${beforeClear ? "before" : "after"}:${c}`;
+    const previousById = new Map(previous.map((item) => [item.id, item]));
+    let chars = feedChars.get(charKey) ?? previous.reduce((sum, item) => sum + feedItemChars(item), 0);
+    for (const item of group.values()) {
+      const old = previousById.get(item.id);
+      if (old) chars -= feedItemChars(old);
+      chars += feedItemChars(item);
+    }
+    const overBudget = merged.length > MAX_FEED_ITEMS || chars > MAX_FEED_CHARS;
+    if (!feedMounts.has(c) && !loading.has(c) && overBudget) {
+      const kept = capFeedItems(merged);
+      feeds[c] = kept;
+      if (kept.length < merged.length) feedReads.delete(c); // the next mount starts a fresh history read
+      chars = kept.reduce((sum, item) => sum + feedItemChars(item), 0);
+    } else {
+      feeds[c] = merged;
+    }
+    feedChars.set(charKey, Math.max(0, chars));
+  }
   if (plans) {
     // HTTP pages also recover decisions from the index, including when plans=ref omits the embedded plan.
-    if (currentPlans === st.plans) currentPlans = { ...st.plans };
+    const updates: Record<string, TaskPlan> = {};
     for (const [id, plan] of Object.entries(plans)) {
       const live = currentPlans[id];
-      if (plan.state !== "open" || !live || live.state === "open") currentPlans[id] = plan;
+      if (plan.state !== "open" || !live || live.state === "open") updates[id] = plan;
     }
+    currentPlans = mergePlans(currentPlans, updates);
   }
-  set({ ...(beforeClear ? { beforeClearFeeds: feeds } : { feeds }), plans: currentPlans });
+  set({ ...(beforeClear ? { beforeClearFeeds: feeds } : { feeds }), plans: capPlans(currentPlans) });
   if (items.some((i) => i.kind === "task" || i.kind === "receipt")) todosPushed();
 }
 
@@ -1151,6 +1234,11 @@ onConversationDeleted((_mid, sid) => {
   delete beforeClearFeeds[sid]; clearFloors.delete(sid);
   feedReads.delete(sid);
   again.delete(sid); todayAsked.delete(sid);
-  const plans = Object.fromEntries(Object.entries(st.plans).filter(([, plan]) => plan.conversation !== sid));
+  feedChars.delete(`after:${sid}`); feedChars.delete(`before:${sid}`);
+  for (const key of itemRevisions.keys()) if (key.startsWith(`${sid}/`)) itemRevisions.delete(key);
+  const plans = Object.fromEntries(Object.entries(st.plans).filter(([id, plan]) => {
+    if (plan.conversation === sid) { planRevisions.delete(id); return false; }
+    return true;
+  }));
   set({ feeds, beforeClearFeeds, taskCards, routes, plans });
 });

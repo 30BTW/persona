@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { buildTaskIndex } from "../../lib/tasks";
 import { chatLines } from "../../lib/turns";
-import { loadFeed, loadedFrom, useEarlierFeed, useFeed, type FeedItem } from "../../lib/feed";
+import { loadFeed, loadedFrom, retainFeedConversation, useEarlierFeed, useFeed, type FeedItem } from "../../lib/feed";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
 import { useStore } from "../../lib/store";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
@@ -38,7 +38,11 @@ function ActivityBody({ mid, sid, updatedAt, rev, live }: { mid: string; sid: st
   const tr = useTranscript(mid, sid, { assistant: true, updatedAt, rev, readOnly: true });
   const feed = useFeed((s) => s.feeds[sid] ?? NO_FEED);
   const needsYou = useStore((s) => s.interactions.some((ix) => ix.machine_id === mid && ix.session_id === sid));
-  useEffect(() => { void loadFeed(sid); }, [sid]);
+  useEffect(() => {
+    const release = retainFeedConversation(sid);
+    void loadFeed(sid);
+    return release;
+  }, [sid]);
   const oldest = useMemo(() => loadedFrom(tr.items), [tr.items]);
   useEarlierFeed(tr.firstRead ? sid : undefined, oldest);
   const activity = useMemo(
