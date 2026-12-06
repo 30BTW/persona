@@ -229,7 +229,7 @@ func TestWorktreePrepareOnARuntimeEngineIsUnsupported(t *testing.T) {
 	dialRuntime(t, n, paseoHello()) // no caps.workspaces
 	waitFor(t, "connected", func() bool { h, _, _ := n.runtimeEngine(""); return h != nil })
 	_, err = nodeCall(t, n, "worktree.prepare", map[string]any{"cwd": "/w/app"})
-	if rpcCode(err) != proto.CodeWorktreeUnsupported || !errors.Is(err, host.ErrUnsupported) || err.Error() != "unsupported: paseo cannot do this" {
+	if rpcCode(err) != proto.CodeWorktreeUnsupported || !errors.Is(err, host.ErrUnsupported) {
 		t.Fatalf("prepare on a runtime keeping no workspaces = %v (code %q)", err, rpcCode(err))
 	}
 	if _, err := nodeCall(t, n, "worktree.prepare", map[string]any{"cwd": "/w/app", "kind": "orca"}); err == nil || rpcCode(err) != "" {

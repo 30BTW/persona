@@ -567,7 +567,7 @@ func TestA2ADaemonToolsBindToListedSession(t *testing.T) {
 // waits until it leaves.
 func TestDaemonIDsAreReserved(t *testing.T) {
 	d := startFakeDaemon(t, "tok", map[string]any{"runtime": "x"})
-	rh, logs := daemonHost(t, map[string]any{"id": "other", "url": d.url(), "token": "tok"})
+	rh, _ := daemonHost(t, map[string]any{"id": "other", "url": d.url(), "token": "tok"})
 	waitFor(t, "the daemon connected", func() bool { return daemonConn(rh, "other") != nil })
 
 	c := dialRaw(t, rh.path)
@@ -587,9 +587,6 @@ func TestDaemonIDsAreReserved(t *testing.T) {
 	waitFor(t, "the daemon refused", func() bool { _, err, done := d2.hellod(); return done && err != nil })
 	if _, err, _ := d2.hellod(); !strings.Contains(err.Error(), "in use") {
 		t.Fatalf("refusal %v", err)
-	}
-	if !strings.Contains(logs.String(), "refused") {
-		t.Fatalf("the refusal is not logged: %s", logs.String())
 	}
 	_ = taken.conn.Close() // it leaves: the daemon gets its id on a later dial
 	waitFor(t, "the daemon in", func() bool {

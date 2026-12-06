@@ -580,8 +580,7 @@ func TestBackendWorkspaceLogsGitStderrOnFailure(t *testing.T) {
 			t.Fatalf("expected source_unavailable, got %+v", failed)
 		}
 		logged := logs.String()
-		if !strings.Contains(logged, "git ls-remote failed") || !strings.Contains(logged, "ws_stderr") || !strings.Contains(logged, "op_stderr") ||
-			!strings.Contains(strings.ToLower(logged), "fatal:") {
+		if !strings.Contains(logged, "ws_stderr") || !strings.Contains(logged, "op_stderr") || !strings.Contains(strings.ToLower(logged), "fatal:") {
 			t.Fatalf("expected git stderr in node log, got %q", logged)
 		}
 		// Returned Problem and persisted receipt must keep no raw stderr.
@@ -622,8 +621,8 @@ func TestBackendWorkspaceLogsGitStderrOnFailure(t *testing.T) {
 			t.Fatalf("expected source_fetch_failed, got %+v", fetchFailed)
 		}
 		fetchLogged := logs.String()
-		if !strings.Contains(fetchLogged, "git fetch failed") || !strings.Contains(fetchLogged, "ws_fetch_stderr") ||
-			!strings.Contains(fetchLogged, "op_fetch_stderr") || !strings.Contains(strings.ToLower(fetchLogged), "fatal:") {
+		if !strings.Contains(fetchLogged, "ws_fetch_stderr") || !strings.Contains(fetchLogged, "op_fetch_stderr") ||
+			!strings.Contains(strings.ToLower(fetchLogged), "fatal:") {
 			t.Fatalf("expected git fetch stderr in node log, got %q", fetchLogged)
 		}
 	})

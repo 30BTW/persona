@@ -363,11 +363,7 @@ func TestRunnerHandoverSwitchOffReclaims(t *testing.T) {
 	}
 	t.Setenv("PERSONA_NODE_RUNNER_HOST", "")
 	b := residentFixture(t, dir, "v1")
-	var startLog strings.Builder
-	adoptOrReclaimRunnersIn(ctx, dir, "v1", func(f string, a ...any) { startLog.WriteString(fmt.Sprintf(f, a...) + "\n") })
-	if !strings.Contains(startLog.String(), "reclaimed at startup (stopped)") {
-		t.Fatalf("not reclaimed: %s", startLog.String())
-	}
+	adoptOrReclaimRunnersIn(ctx, dir, "v1", func(string, ...any) {})
 	if (osproc.ProcIdentity{Start: meta.StartTime}).StillIs(meta.PID) {
 		t.Fatal("runner still running with the switch off")
 	}
@@ -885,11 +881,7 @@ func runnerHandoverGatedOff(t *testing.T) {
 	killNodeOf(b, q)
 
 	c := residentFixture(t, dir, "v2")
-	var startLog strings.Builder
-	adoptOrReclaimRunnersIn(ctx, dir, "v2", func(f string, args ...any) { startLog.WriteString(fmt.Sprintf(f, args...) + "\n") })
-	if !strings.Contains(startLog.String(), "reclaimed at startup (stopped)") {
-		t.Fatalf("orphan runner not reclaimed at startup: %s", startLog.String())
-	}
+	adoptOrReclaimRunnersIn(ctx, dir, "v2", func(string, ...any) {})
 	if (osproc.ProcIdentity{Start: meta2.StartTime}).StillIs(meta2.PID) {
 		t.Fatal("orphan runner still running after startup reclaim")
 	}

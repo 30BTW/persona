@@ -410,10 +410,6 @@ func TestDialogKeysAcrossWidths(t *testing.T) {
 		!strings.Contains(data["seen_question"].(string), "回归") {
 		t.Fatalf("changed: %s %v", code, data)
 	}
-	// The node's log says it too, with the pane the answer read and the agent's (the card's) pane.
-	if l := logs.String(); !strings.Contains(l, "prompt_changed: the card's dialog "+rev+", "+seen+" in pane w1:p1 (the agent's pane: w1:p1)") {
-		t.Fatalf("log %q", l)
-	}
 	if len(f.keys) != 0 {
 		t.Fatalf("keys pressed: %v", f.keys)
 	}

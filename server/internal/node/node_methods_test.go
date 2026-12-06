@@ -42,7 +42,9 @@ func TestNodeRPCDecodesParamsIntoTheMethodsType(t *testing.T) {
 	}
 	out, err := h(nil, t.Context(), json.RawMessage(`{"count":"two"}`))
 	var cause *json.UnmarshalTypeError
-	if out != nil || err == nil || err.Error() != "bad planted.decode params" || !errors.As(err, &cause) {
+	var refused paramsError
+	if out != nil || !errors.As(err, &refused) || refused.method != "planted.decode" || !errors.As(err, &cause) ||
+		strings.Contains(err.Error(), cause.Error()) {
 		t.Fatalf("undecodable params: %v, %v (want bad planted.decode params, caused by the decoder's error)", out, err)
 	}
 	if len(got) != 3 {

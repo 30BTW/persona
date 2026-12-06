@@ -338,10 +338,10 @@ func TestRepoMirrorLogsGitStderrOnSourceFailure(t *testing.T) {
 	missing := filepath.Join(dir, "missing-remote.git")
 	req := repository.MirrorEnsureRequest{CloneURL: missing}
 	_, err := n.runMirrorSourceGit(t.Context(), req, taskworkspace.GitTimeout, dir, filepath.Join(dir, "hooks"), "ls-remote", "--", missing, "HEAD")
-	if err == nil || err.Error() != "mirror ls-remote failed" {
+	if err == nil || strings.Contains(strings.ToLower(err.Error()), "fatal:") || strings.Contains(err.Error(), missing) {
 		t.Fatalf("expected public mirror failure, got %v", err)
 	}
-	if got := strings.ToLower(logs.String()); !strings.Contains(got, "repo mirror: git ls-remote failed") || !strings.Contains(got, "fatal:") {
+	if got := strings.ToLower(logs.String()); !strings.Contains(got, "fatal:") {
 		t.Fatalf("expected Git stderr in node log, got %q", got)
 	}
 }

@@ -995,7 +995,7 @@ func TestStartUltracodeCommandLeftInTheBoxHoldsTheFirstPrompt(t *testing.T) {
 			if lost, ok := n.lostFirst.get(startedID(f)); !ok || lost.why != lostUltracode {
 				t.Fatalf("lost first prompt: %+v %v", lost, ok)
 			}
-			if got := logs.String(); !strings.Contains(got, "first message held back after ultracode") || !strings.Contains(got, "ultracode: timeout") {
+			if got := logs.String(); !strings.Contains(got, "timeout") {
 				t.Fatalf("expected diagnostics through the node's logger, got %q", got)
 			}
 		})

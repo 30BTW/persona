@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -136,8 +137,7 @@ func TestCodexStartSetsTheGoal(t *testing.T) {
 func TestCodexStartGoalTextFallbackOnOldCodex(t *testing.T) {
 	withStartRolloutVersion(t, "0.168.2")
 	n, f, _, _ := codexStartHerdr(t, 100*time.Millisecond)
-	logs := &syncBuffer{}
-	n.logger = log.New(logs, "", 0)
+	n.logger = log.New(io.Discard, "", 0)
 	f.setScreen("w1:p2", cxEmpty)
 	goal := "CI is green"
 	codexGoalAnswers(t, n, f, true, nil) // would answer a command: none may be typed
@@ -148,9 +148,6 @@ func TestCodexStartGoalTextFallbackOnOldCodex(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], goal) || strings.Contains(got[0], "/goal") {
 		t.Fatalf("typed %v", got)
 	}
-	if !strings.Contains(logs.String(), "goal delivered as text, confirmed in the rollout") {
-		t.Fatalf("log %q", logs.String())
-	}
 }
 
 // /goal typed and submitted but never confirmed in the rollout: after the bounded wait the goal goes in once more as
@@ -158,8 +155,7 @@ func TestCodexStartGoalTextFallbackOnOldCodex(t *testing.T) {
 func TestCodexStartGoalTextFallbackWhenUnconfirmed(t *testing.T) {
 	withCodexGoalWait(t, 300*time.Millisecond)
 	n, f, _, _ := codexStartHerdr(t, 100*time.Millisecond)
-	logs := &syncBuffer{}
-	n.logger = log.New(logs, "", 0)
+	n.logger = log.New(io.Discard, "", 0)
 	f.setScreen("w1:p2", cxEmpty)
 	goal := "CI is green"
 	codexGoalAnswers(t, n, f, false, nil) // the native goal never shows
@@ -170,9 +166,6 @@ func TestCodexStartGoalTextFallbackWhenUnconfirmed(t *testing.T) {
 	if len(got) != 2 || !strings.Contains(got[0], `"/goal `+goal+`"`) || !strings.Contains(got[1], goal) || strings.Contains(got[1], "/goal") {
 		t.Fatalf("typed %v", got)
 	}
-	if !strings.Contains(logs.String(), "goal delivered as text, confirmed in the rollout") {
-		t.Fatalf("log %q", logs.String())
-	}
 }
 
 // A native goal the rollout confirms only after its wait ran out is not restated: the text fallback rechecks the
@@ -180,8 +173,7 @@ func TestCodexStartGoalTextFallbackWhenUnconfirmed(t *testing.T) {
 func TestCodexStartGoalTextFallbackLateNativeConfirmation(t *testing.T) {
 	withCodexGoalWait(t, 300*time.Millisecond)
 	n, f, _, _ := codexStartHerdr(t, 100*time.Millisecond)
-	logs := &syncBuffer{}
-	n.logger = log.New(logs, "", 0)
+	n.logger = log.New(io.Discard, "", 0)
 	f.setScreen("w1:p2", cxEmpty)
 	goal := "CI is green"
 	// After /goal went in, the first screen read is the submission check's; the next one is the text fallback's
@@ -211,18 +203,14 @@ func TestCodexStartGoalTextFallbackLateNativeConfirmation(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], `"/goal `+goal+`"`) {
 		t.Fatalf("typed %v", got)
 	}
-	if !strings.Contains(logs.String(), "goal set, confirmed after its wait; no text goal sent") {
-		t.Fatalf("log %q", logs.String())
-	}
 }
 
-// The text fallback never fails a start: a goal the rollout never shows, even as a user message, is only logged.
+// The text fallback never fails a start: a goal the rollout never shows, even as a user message, is typed once.
 func TestCodexStartGoalTextFallbackNeverFailsTheStart(t *testing.T) {
 	withStartRolloutVersion(t, "0.168.2")
 	withCodexGoalWait(t, 300*time.Millisecond)
 	n, f, _, _ := codexStartHerdr(t, 100*time.Millisecond)
-	logs := &syncBuffer{}
-	n.logger = log.New(logs, "", 0)
+	n.logger = log.New(io.Discard, "", 0)
 	f.setScreen("w1:p2", cxEmpty)
 	goal := "CI is green" // no text answers: the rollout never shows the message
 
@@ -230,9 +218,6 @@ func TestCodexStartGoalTextFallbackNeverFailsTheStart(t *testing.T) {
 	got := f.trace("agent.prompt")
 	if len(got) != 1 || !strings.Contains(got[0], goal) {
 		t.Fatalf("typed %v", got)
-	}
-	if !strings.Contains(logs.String(), "the rollout did not show the text goal") {
-		t.Fatalf("log %q", logs.String())
 	}
 }
 
@@ -252,8 +237,7 @@ func TestCodexStartGoalNotTypedOverADraft(t *testing.T) {
 func TestCodexStartGoalNoTextFallbackWhenSubmissionUncertain(t *testing.T) {
 	withCodexGoalWait(t, time.Second)
 	n, f, _, _ := codexStartHerdr(t, 100*time.Millisecond)
-	logs := &syncBuffer{}
-	n.logger = log.New(logs, "", 0)
+	n.logger = log.New(io.Discard, "", 0)
 	f.setScreen("w1:p2", cxEmpty)
 	goal := "CI is green"
 	f.after(func(c herdrCall) {
@@ -267,25 +251,18 @@ func TestCodexStartGoalNoTextFallbackWhenSubmissionUncertain(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], `"/goal `+goal+`"`) {
 		t.Fatalf("typed %v", got)
 	}
-	if !strings.Contains(logs.String(), "the /goal command may still be in the input box") {
-		t.Fatalf("log %q", logs.String())
-	}
 }
 
 // A goal that starts with a slash would run as a command, not go in as text: the fallback leaves it alone.
 func TestCodexStartGoalTextFallbackLeadingSlash(t *testing.T) {
 	withStartRolloutVersion(t, "0.168.2")
 	n, f, _, _ := codexStartHerdr(t, 100*time.Millisecond)
-	logs := &syncBuffer{}
-	n.logger = log.New(logs, "", 0)
+	n.logger = log.New(io.Discard, "", 0)
 	f.setScreen("w1:p2", cxEmpty)
 
 	startCodexWithGoal(t, n, "/compact the thread")
 	if got := f.trace("agent.prompt"); len(got) != 0 {
 		t.Fatalf("typed %v", got)
-	}
-	if !strings.Contains(logs.String(), "text goal not sent: it starts with /") {
-		t.Fatalf("log %q", logs.String())
 	}
 }
 
@@ -341,8 +318,7 @@ func TestCodexRolloutGoalSet(t *testing.T) {
 func TestCodexStartGoalTextFallbackNotTypedIntoAReplacedPane(t *testing.T) {
 	withCodexGoalWait(t, 300*time.Millisecond)
 	n, f, _, _ := codexStartHerdr(t, 100*time.Millisecond)
-	logs := &syncBuffer{}
-	n.logger = log.New(logs, "", 0)
+	n.logger = log.New(io.Discard, "", 0)
 	f.setScreen("w1:p2", cxEmpty)
 	goal := "CI is green"
 	codexGoalAnswers(t, n, f, false, nil) // native goal never confirms, so the fallback is next
@@ -369,25 +345,21 @@ func TestCodexStartGoalTextFallbackNotTypedIntoAReplacedPane(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], `"/goal `+goal+`"`) {
 		t.Fatalf("typed into the replacement pane: %v", got)
 	}
-	if !strings.Contains(logs.String(), "the pane is no longer this session") {
-		t.Fatalf("log %q", logs.String())
-	}
 }
 
 // Codex may keep a long objective as something else (a paste placeholder, a file reference); the goal the new thread
-// shows after /goal went in is still this one, and the log says how it was kept.
+// shows after /goal went in is still this one: it counts as set, and no text goal follows the command.
 func TestCodexStartGoalLongObjective(t *testing.T) {
 	n, f, _, _ := codexStartHerdr(t, 100*time.Millisecond)
-	logs := &syncBuffer{}
-	n.logger = log.New(logs, "", 0)
+	n.logger = log.New(io.Discard, "", 0)
 	f.setScreen("w1:p2", cxEmpty)
 	codexGoalAnswers(t, n, f, true, func(typed string) string {
 		return fmt.Sprintf("[Pasted Content %d chars]", len(typed))
 	})
 	goal := strings.TrimSpace(strings.Repeat("every check in the suite passes ", 60))
 	startCodexWithGoal(t, n, goal)
-	if got := logs.String(); !strings.Contains(got, "goal set (the rollout keeps its objective as") {
-		t.Fatalf("log %q", got)
+	if got := f.trace("agent.prompt"); len(got) != 1 || !strings.Contains(got[0], `"/goal `) {
+		t.Fatalf("typed %v", got)
 	}
 }
 

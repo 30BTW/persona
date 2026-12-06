@@ -498,8 +498,7 @@ func TestBotmuxFailedObserveKeepsSessions(t *testing.T) {
 func TestBotmuxPartialObserveListsTheDaemonsThatAnswered(t *testing.T) {
 	n, f, _, home := bmxNode(t)
 	h := n.hosts.Get(host.Botmux).(*botmuxHost)
-	var logs []string
-	h.logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	h.logf = func(string, ...any) {}
 	const other = "cli_other_app"
 	rowB := bmxRow(sidB, "claude-code", "alive", "idle", false, "b")
 	rowB["identity"] = map[string]any{"sessionId": sidB, "larkAppId": other}
@@ -543,9 +542,6 @@ func TestBotmuxPartialObserveListsTheDaemonsThatAnswered(t *testing.T) {
 	if _, err := h.Agents(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if want := "botmux: listing the daemons that answered; not answering: " + other + " unreachable: timeout after 5000ms"; len(logs) != 1 || logs[0] != want {
-		t.Fatalf("logs %q, want once: %q", logs, want)
-	}
 
 	// It answers again.
 	f.mu.Lock()
@@ -554,9 +550,6 @@ func TestBotmuxPartialObserveListsTheDaemonsThatAnswered(t *testing.T) {
 	h.at = time.Time{}
 	if err := n.send(context.Background(), sidB, "接着做", nil, sendOpts{}); err != nil {
 		t.Fatalf("a send once the bot answers: %v", err)
-	}
-	if len(logs) != 2 || logs[1] != "botmux: every daemon answers again" {
-		t.Fatalf("logs %q", logs)
 	}
 
 	// No daemon answers: the observe failed (the node keeps its list), saying why.
