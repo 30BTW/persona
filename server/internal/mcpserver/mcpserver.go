@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeclient"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 	"github.com/nwverse/persona/server/internal/toolschema"
 )
 
@@ -357,13 +358,15 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		if p.ProtocolVersion == "" {
 			p.ProtocolVersion = "2025-06-18"
 		}
+		instructions := "Persona tools reach the user's iPhone (phone_* tools: contacts, calendar, reminders, location, health, photos, " +
+			"clipboard, notifications) and email accounts (mail_* tools). phone_* tools need the Persona app to be open on the iPhone. " +
+			"mail_send asks the user to approve on the phone before sending." + assistantInstructions()
+		instructions = foldInstructions(ctx, instructions)
 		return map[string]any{
 			"protocolVersion": p.ProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},
 			"serverInfo":      map[string]any{"name": "persona", "version": version},
-			"instructions": "Persona tools reach the user's iPhone (phone_* tools: contacts, calendar, reminders, location, health, photos, " +
-				"clipboard, notifications) and email accounts (mail_* tools). phone_* tools need the Persona app to be open on the iPhone. " +
-				"mail_send asks the user to approve on the phone before sending." + assistantInstructions(),
+			"instructions":    instructions,
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
@@ -401,7 +404,21 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 			return nil, rerr
 		}
 		p.Name = compat.MCPToolIdentity(p.Name)
-		if p.Name == workSearchName && isAssistant() && !isGuest() && toolSet() == "" {
+		foldVia := false
+		if route := routeFoldCall(ctx, p.Name, p.Arguments); route.matched {
+			if route.rpcErr != nil {
+				return nil, route.rpcErr
+			}
+			if route.answer != nil {
+				return route.answer, nil
+			}
+			// Validated persona_tool_call / persona_call dispatch: unpack to the original tool name and continue
+			// through the exact same mcp.call chain below (param checks already ran on the outer request; the inner
+			// object was validated by routeFoldCall).
+			p.Name = compat.MCPToolIdentity(route.inner)
+			p.Arguments = route.args
+			foldVia = route.via
+		} else if p.Name == workSearchName && isAssistant() && !isGuest() && toolSet() == "" {
 			if result := searchWorkTools(ctx, p.Arguments); result != nil {
 				return result, nil
 			}
@@ -427,6 +444,11 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		call := map[string]any{"kind": "mcp.call", "away_ok": true, "name": p.Name, "args": p.Arguments,
 			"session_id": sessionID(), "assistant": isAssistant(), "guest": isGuest(), "pane": nodeclient.HookPane(os.Getenv),
 			"op_id": newOpID()}
+		if foldVia {
+			// Optional fold-hit statistics marker (#23568 §4.4); older nodes ignore the extra envelope field, and
+			// hub usage/statistics already record the call under the original name.
+			call["via"] = "fold"
+		}
 		if thread := os.Getenv("CODEX_THREAD_ID"); thread != "" {
 			call["codex_thread_id"] = thread
 		}
@@ -600,6 +622,8 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 	}
 	tools := []map[string]any{}
 	var work map[string]bool
+	var foldEntries []toolfold.Entry
+	foldCore := map[string]bool{}
 	for _, t := range res.Tools {
 		if os.Getenv("PERSONA_MCP_EXCLUDE_A2A") == "1" && assistantwire.IsA2ATool(t.Name) {
 			continue
@@ -620,6 +644,20 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 		if t.Name == clipboardSetTool && !isGuest() { // its file argument is read here (clipboard_file.go)
 			schema, description = withClipboardFile(schema, description)
 		}
+		if res.Folding {
+			// ST2 (#23568): the ST1 manager plan marks the fixed scene core eager and every other permitted tool
+			// deferred. The advertisement is the eager core (sorted below) plus the two synthesized meta-tools;
+			// deferred definitions are kept only in the local search snapshot with these exact Portable schemas.
+			// A reply that somehow carries a meta/alias name never duplicates the synthesized advertisement.
+			if foldMetaNames[t.Name] {
+				continue
+			}
+			if t.DeferLoading {
+				foldEntries = append(foldEntries, toolfold.NewEntry(t.Name, foldGroup(t.Name), description, schema))
+				continue
+			}
+			foldCore[t.Name] = true
+		}
 		tool := map[string]any{"name": t.Name, "description": description, "inputSchema": schema}
 		if isAssistant() && !t.DeferLoading {
 			// Claude Code keeps these loaded up front (#5838); the tools the manager deferred and other MCP servers'
@@ -627,6 +665,16 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 			tool["_meta"] = map[string]any{"anthropic/alwaysLoad": true}
 		}
 		tools = append(tools, tool)
+	}
+	if res.Folding {
+		// Reconnects can return the same tools in a different order; the advertised prefix must be canonical and
+		// stable for prompt caching (design §3.2). The two meta-tools follow the sorted core in a fixed order.
+		slices.SortStableFunc(tools, func(a, b map[string]any) int {
+			return strings.Compare(a["name"].(string), b["name"].(string))
+		})
+		tools = append(tools, foldMetaTool(foldSearchTool), foldMetaTool(foldCallTool))
+		return toolSnapshot{Tools: tools, WorkGuide: work, Revision: res.Revision, Session: res.Session.String(),
+			OpIDDedup: res.OpIDDedup, Fold: newFoldState(foldEntries, foldCore)}, nil
 	}
 	if len(work) > 0 {
 		cwd, err := os.Getwd()

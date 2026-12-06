@@ -167,6 +167,24 @@ func searchQuery(entries []Entry, q string, limit int) []Entry {
 	return truncateResultBytes(out, limit)
 }
 
+// MatchCount reports how many entries the query ranking would match (rank >= 0), without the limit or byte
+// truncation Search applies. The ST2 MCP search reply uses it for its "more" hint; it shares rankQuery with Search so
+// the count can never disagree with the ordering. An empty/whitespace query matches every entry.
+func MatchCount(entries []Entry, query string) int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return len(entries)
+	}
+	words := strings.Fields(q)
+	n := 0
+	for _, e := range entries {
+		if rankQuery(e, q, words) >= 0 {
+			n++
+		}
+	}
+	return n
+}
+
 // groupIndexEntries returns index rows (name and group only, schema/description cleared) sorted by group then name.
 // The caller renders them as the group -> names index; EncodeGroupIndex gives the bounded JSON form.
 func groupIndexEntries(entries []Entry) []Entry {

@@ -16,10 +16,17 @@ type toolSnapshot struct {
 	Revision  string
 	Session   string
 	OpIDDedup bool
+	// Fold is the ST2 in-process discovery snapshot when the upstream reply engaged folding. Tools stays the
+	// advertised list (core + meta-tools); Fold.entries holds every permitted folded tool for persona_tools_search
+	// and the call validation. It is intentionally excluded from fingerprint: a change inside the folded set must not
+	// refresh the client's tools/list (prompt-cache prefix stability, #23568).
+	Fold *foldState
 }
 
-// Ignore ordering, but not schema/description changes. A task update that did not
-// change this Agent's tools must not refresh the client's model context.
+// Ignore ordering, but not schema/description changes of the ADVERTISED list. In folding mode Tools is exactly the
+// stable core-plus-meta advertisement, so only a core/meta change (a real permission or role change) notifies
+// tools/list_changed; the folded search snapshot changing alone stays silent. A task update that did not change this
+// Agent's advertised tools must not refresh the client's model context.
 func (s toolSnapshot) fingerprint() string {
 	items := make([]string, 0, len(s.Tools))
 	for _, tool := range s.Tools {
