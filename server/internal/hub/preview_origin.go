@@ -989,9 +989,13 @@ func (h *Hub) isSamePreviewOrigin(orig, label, reqHost string) bool {
 	return false
 }
 
-// previewStrippedCookies are Persona cookies that must never reach a proxied dev server.
+// previewStrippedCookies are Persona cookies (lowercased) that must never reach a proxied dev server.
 var previewStrippedCookies = func() map[string]bool {
-	out := map[string]bool{previewCookieName: true}
+	out := map[string]bool{
+		strings.ToLower(previewCookieName):  true,
+		strings.ToLower(webShellHostCookie): true,
+		strings.ToLower(webShellCookie):     true,
+	}
 	for _, secure := range []bool{false, true} {
 		for _, name := range compat.AdminCookieNames(secure) {
 			out[strings.ToLower(name)] = true
@@ -1024,7 +1028,7 @@ func stripPreviewOutboundCredentials(hdr http.Header) {
 				continue
 			}
 			name, _, _ := strings.Cut(trimmed, "=")
-			if previewStrippedCookies[strings.TrimSpace(name)] {
+			if previewStrippedCookies[strings.ToLower(strings.TrimSpace(name))] {
 				continue
 			}
 			kept = append(kept, trimmed)

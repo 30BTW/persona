@@ -17,7 +17,7 @@
 | 标识 | 旧名／字节 | 新名／字节 | 新服务端接旧端 | 新端接旧服务端 |
 | --- | --- | --- | --- | --- |
 | 能力 | 无 | `persona_contracts_v1` | 缺失时旧默认 | 双读，缺失时发旧默认 |
-| admin CSRF／cookie | `X-Jarvis-CSRF`, `jarvis_admin` | `X-Persona-CSRF`, `persona_admin` | 请求头双读；登录 cookie 双发，读新优先，退出清两套 | 新网页双发相同 CSRF，旧 cookie 仍认证；不放宽来源／会话校验 |
+| admin CSRF / cookie | `X-Jarvis-CSRF`, `jarvis_admin`, `persona_admin_tls` | `X-Persona-CSRF`, `__Host-persona_admin` (TLS) / `persona_admin` (HTTP) | Dual-read CSRF headers; write canonical cookie only, read legacy names only when canonical is absent, fail closed on duplicate same-name cookies, clear canonical + legacy on sign-out | Web sends both CSRF headers; existing signed-in cookies keep working across upgrade without relaxing origin/session checks |
 | HTTP 客户端与幂等头 | `X-Jarvis-Client`, `X-Jarvis-Op-Id` | `X-Persona-Client`, `X-Persona-Op-Id` | 双读、同值可共存、幂等冲突拒绝 | 双发相同值 |
 | hub mesh 转发头 | `X-Jarvis-Peer-{Ttl,Source,Node,From}` | `X-Persona-Peer-{Ttl,Source,Node,From}` | 双读且保留认证／TTL／来源检查 | 双发相同值 |
 | mesh node Upgrade | `jarvis-node` | `persona-node` | 接受两者 | 未协商时使用旧 Upgrade |

@@ -99,11 +99,26 @@ async function dropBuiltInCaches() {
 // When Cookie Store API is available and a custom web_shell cookie is active, skip the cached built-in shell fallback so
 // a slow first bundle RPC cannot lose the race to a stale cached built-in page.
 async function hasActiveCustomShellCookie(): Promise<boolean> {
-  const store = (worker as unknown as { cookieStore?: { get: (name: string) => Promise<{ value?: string } | null> } }).cookieStore;
-  if (!store?.get) return false;
+  const store = (worker as unknown as {
+    cookieStore?: {
+      get?: (name: string) => Promise<{ value?: string } | null>;
+      getAll?: (name: string) => Promise<Array<{ value?: string }>>;
+    };
+  }).cookieStore;
+  const name = worker.location.protocol === "https:" ? "__Host-persona_web_shell" : "persona_web_shell";
   try {
-    const c = await store.get("persona_web_shell");
-    const raw = c?.value ? decodeURIComponent(c.value).trim() : "";
+    let value = "";
+    if (store?.getAll) {
+      const all = await store.getAll(name);
+      if (all.length !== 1) return false;
+      value = all[0]?.value ?? "";
+    } else if (store?.get) {
+      const c = await store.get(name);
+      value = c?.value ?? "";
+    } else {
+      return false;
+    }
+    const raw = value ? decodeURIComponent(value).trim() : "";
     return Boolean(raw) && raw !== "builtin" && raw !== "default" && raw.includes("/");
   } catch {
     return false;

@@ -257,12 +257,35 @@
       return hasFeature("extensions") || hasFeature("plugins");
     }
 
+    function readShellCookie() {
+      const name = location.protocol === "https:" ? "__Host-persona_web_shell" : "persona_web_shell";
+      const matches = [];
+      for (const part of document.cookie.split(";")) {
+        const trimmed = part.trim();
+        if (trimmed.startsWith(`${name}=`)) matches.push(trimmed.slice(name.length + 1));
+      }
+      if (matches.length !== 1) return "";
+      try { return decodeURIComponent(matches[0]).trim(); } catch (_) { return ""; }
+    }
+
     function writeShellCookie(choice) {
-      const sec = location.protocol === "https:" ? "; Secure" : "";
+      const isHTTPS = location.protocol === "https:";
+      if (isHTTPS) {
+        if (!choice || choice === "builtin") {
+          document.cookie = `__Host-persona_web_shell=; Path=/; Max-Age=0; SameSite=Lax; Secure`;
+        } else {
+          document.cookie = `__Host-persona_web_shell=${choice}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`;
+        }
+        document.cookie = `persona_web_shell=; Path=${COOKIE_PATH}; Max-Age=0; SameSite=Lax; Secure`;
+        if (COOKIE_PATH !== "/") {
+          document.cookie = `persona_web_shell=; Path=/; Max-Age=0; SameSite=Lax; Secure`;
+        }
+        return;
+      }
       if (!choice || choice === "builtin") {
-        document.cookie = `persona_web_shell=; Path=${COOKIE_PATH}; Max-Age=0; SameSite=Lax${sec}`;
+        document.cookie = `persona_web_shell=; Path=${COOKIE_PATH}; Max-Age=0; SameSite=Lax`;
       } else {
-        document.cookie = `persona_web_shell=${choice}; Path=${COOKIE_PATH}; Max-Age=31536000; SameSite=Lax${sec}`;
+        document.cookie = `persona_web_shell=${choice}; Path=${COOKIE_PATH}; Max-Age=31536000; SameSite=Lax`;
       }
     }
 
@@ -469,8 +492,7 @@
       }
 
       const sel = $("#shellSelect");
-      const currentCookie = (document.cookie.match(/(?:^|;\s*)persona_web_shell=([^;]+)/) || [])[1] || "";
-      const decoded = currentCookie ? decodeURIComponent(currentCookie) : "builtin";
+      const decoded = readShellCookie() || "builtin";
       sel.innerHTML = `<option value="builtin">内置官方界面</option>` + state.shells.map((sh) =>
         `<option value="${esc(sh.key)}" ${sh.key === decoded ? "selected" : ""}>${esc(sh.name)}</option>`
       ).join("");

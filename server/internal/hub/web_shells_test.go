@@ -197,7 +197,7 @@ func TestWebShellSafeUI(t *testing.T) {
 	})
 	serve := func(target string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "https://example.test"+target, nil)
-		r.AddCookie(&http.Cookie{Name: webShellCookie, Value: "focus-ui/focus-4layer"})
+		r.AddCookie(&http.Cookie{Name: webShellHostCookie, Value: "focus-ui/focus-4layer"})
 		r.Header.Set("X-Forwarded-Prefix", "/persona")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -205,8 +205,24 @@ func TestWebShellSafeUI(t *testing.T) {
 			t.Fatalf("expected an uncacheable built-in response clearing only caches, got %v", w.Header())
 		}
 		cookies := w.Result().Cookies()
-		if len(cookies) != 1 || cookies[0].Name != webShellCookie || cookies[0].Path != "/persona/" || cookies[0].MaxAge >= 0 || !cookies[0].Secure {
-			t.Fatalf("expected only the scoped shell cookie to expire, got %+v", cookies)
+		var sawHost, sawLegacyScoped, sawLegacyRoot bool
+		for _, ck := range cookies {
+			if ck.MaxAge >= 0 || !ck.Secure || ck.Domain != "" {
+				t.Fatalf("expected only expired secure host-only shell cookies, got %+v", cookies)
+			}
+			switch {
+			case ck.Name == webShellHostCookie && ck.Path == "/":
+				sawHost = true
+			case ck.Name == webShellCookie && ck.Path == "/persona/":
+				sawLegacyScoped = true
+			case ck.Name == webShellCookie && ck.Path == "/":
+				sawLegacyRoot = true
+			default:
+				t.Fatalf("unexpected cookie in safe UI reset: %+v", ck)
+			}
+		}
+		if !sawHost || !sawLegacyScoped || !sawLegacyRoot {
+			t.Fatalf("expected __Host- (Path=/) and legacy shell cookies to expire, got %+v", cookies)
 		}
 		return w
 	}

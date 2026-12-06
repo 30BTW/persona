@@ -111,6 +111,23 @@ single action owner, and uses the existing conversation relay or task activity f
 source version bypasses the automatic legacy task routes. The worker owns its Postgres journal and schedules
 digest work independently of the hub's source collections.
 
+## Browser cookie isolation
+
+When hosted pages or other untrusted web content run on a sibling subdomain under the same registrable domain as the Persona web App, any script on that sibling subdomain can set a cookie scoped to the parent registrable domain (`Domain=<registrable-domain>`). Browsers then send that parent-domain cookie to the Persona origin alongside host-only cookies, and the HTTP server cannot tell which host set a given cookie entry.
+
+Persona enforces the following boundaries against parent-domain cookie tossing:
+
+- **App auth and public sharing do not use cookies**: the web App stores its bearer token in origin-isolated `localStorage` (`web/src/lib/api.ts`) and sends `Authorization: Bearer …`; the public share viewer authenticates via URL capability tokens and `server/internal/shareproxy/shareproxy.go` strips inbound `Cookie` and rejects upstream `Set-Cookie`; isolated dev previews already use host-only `__Host-persona_preview` (`server/internal/hub/preview_origin.go`).
+- **`__Host-` prefix over HTTPS**: every cookie the hub accepts over HTTPS uses the `__Host-` prefix (`Secure`, `Path=/`, no `Domain` attribute), which browsers refuse to accept from any sibling subdomain:
+  - Hub admin session (`server/internal/hub/admin_auth.go`, `server/internal/hub/compatibility_admin.go`, `server/internal/compat/legacy.go`): `__Host-persona_admin` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, host-only; [admin.md](../operations/admin.md) ("Admin password and sessions")).
+  - Web shell selection (`server/internal/hub/web_shells.go`, `web/src/views/settings/WebShellPicker.tsx`, `web/src/sw.ts`): `__Host-persona_web_shell` (`Secure`, `SameSite=Lax`, `Path=/`, host-only; [extensions.md](../extensions/extensions.md) ("Web shells")).
+- **Duplicate cookie names fail closed**: cookie readers inspect `r.CookiesNamed(...)` instead of first-match `r.Cookie(...)`. If a request carries more than one cookie with the active relevant name (in any order, in one or multiple `Cookie` headers), it is treated as tampered: hub admin treats the request as signed out (`401` / `logged_in: false`), and web shell selection falls back to the built-in Web UI.
+- **Upgrade migration**:
+  - Hub admin over TLS checks `__Host-persona_admin` first and reads legacy TLS names (`persona_admin_tls`, then the pre-cutover TLS alias) only when `__Host-persona_admin` is absent, so already-signed-in admins are not logged out by an upgrade. This fallback is safe because admin cookie values are 256-bit server-issued secrets verified against Postgres, and once `__Host-persona_admin` is present, tossed legacy cookies are ignored. Sign-in writes only the canonical name; sign-out clears both `__Host-persona_admin` (`Path=/`) and legacy names (`Path=/api/v1/admin/`).
+  - Web shell selection carries a predictable `<extension>/<shell-id>` identifier rather than a secret. Over HTTPS (`r.TLS != nil`, `X-Forwarded-Proto: https`, or `Forwarded: proto=https`), the hub therefore accepts only `__Host-persona_web_shell` and ignores unprefixed `persona_web_shell`; otherwise a sibling subdomain could switch any built-in-UI user to another installed shell. HTTPS reverse proxies in front of the hub must forward `X-Forwarded-Proto: https` (or `Forwarded: proto=https`). Recovery URLs (`?shell=builtin`, `?safe_ui=1`) clear both `__Host-persona_web_shell` (`Path=/`) and legacy `persona_web_shell`.
+- **Plain HTTP (LAN / localhost forwarding)**: browsers cannot store `__Host-` cookies on HTTP origins. Plain HTTP continues to use `persona_admin` (`Path=/api/v1/admin/`, reading its legacy alias only when absent) and `persona_web_shell` (`Path=/` or `<prefix>/`), both enforcing the duplicate-name fail-closed rule.
+- **Outbound proxy sanitization**: `stripPreviewOutboundCredentials` (`server/internal/hub/preview_origin.go`) strips `__Host-persona_preview`, all canonical and legacy admin cookie names, and both web shell cookie names case-insensitively before forwarding requests to proxied dev servers.
+
 ## Contract packages
 
 The parts (the hub, the managers, the node on each computer, extensions) talk only through contracts, and the Go packages that define them hold only types, constants and trivial pure helpers:

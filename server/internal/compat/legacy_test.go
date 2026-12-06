@@ -329,3 +329,14 @@ func TestCompatHeaderCaseProjectionBoundsAndMCPHardening(t *testing.T) {
 		}
 	})
 }
+
+func TestAdminCookieNames(t *testing.T) {
+	tlsNames := AdminCookieNames(true)
+	if len(tlsNames) != 3 || tlsNames[0] != "__Host-persona_admin" || tlsNames[1] != "persona_admin_tls" || tlsNames[2] == tlsNames[1] || !strings.HasSuffix(tlsNames[2], "_admin_tls") {
+		t.Fatalf("unexpected TLS admin cookie names: %v", tlsNames)
+	}
+	plainNames := AdminCookieNames(false)
+	if len(plainNames) != 2 || plainNames[0] != "persona_admin" || plainNames[1] == plainNames[0] || !strings.HasSuffix(plainNames[1], "_admin") {
+		t.Fatalf("unexpected plain HTTP admin cookie names: %v", plainNames)
+	}
+}

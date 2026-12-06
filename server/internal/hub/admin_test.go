@@ -194,7 +194,7 @@ func (c *adminClient) do(method, path, body string) (int, map[string]any, *httpt
 	w := httptest.NewRecorder()
 	c.h.ServeHTTP(w, req)
 	for _, ck := range w.Result().Cookies() {
-		if strings.HasPrefix(ck.Name, "persona_admin") {
+		if ck.Name == "__Host-persona_admin" || strings.HasPrefix(ck.Name, "persona_admin") {
 			if ck.MaxAge < 0 {
 				c.cookie = nil
 			} else {
@@ -589,8 +589,12 @@ func TestAdminTLSCookieAndPublicPlaintext(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("setup over TLS: %d %v", code, out)
 	}
-	ck := w.Result().Cookies()[0]
-	if ck.Name != "persona_admin_tls" || !ck.Secure {
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("TLS setup cookies: %+v", cookies)
+	}
+	ck := cookies[0]
+	if ck.Name != "__Host-persona_admin" || !ck.Secure || ck.Path != "/" || ck.Domain != "" || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode {
 		t.Fatalf("TLS cookie %+v", ck)
 	}
 }

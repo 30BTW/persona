@@ -44,6 +44,35 @@ describe("WebShellPicker", () => {
     expect(readWebShellCookie()).toBe("");
   });
 
+  it("uses __Host-persona_web_shell with Path=/ over HTTPS and ignores unprefixed or duplicate cookies", () => {
+    expect(readWebShellCookie("persona_web_shell=evil/shell", true)).toBe("");
+    expect(readWebShellCookie("persona_web_shell=evil/shell; __Host-persona_web_shell=focus-ui%2Ffocus-4layer", true)).toBe("focus-ui/focus-4layer");
+    expect(readWebShellCookie("__Host-persona_web_shell=a/b; __Host-persona_web_shell=focus-ui/focus-4layer", true)).toBe("");
+    expect(readWebShellCookie("persona_web_shell=a/b; persona_web_shell=focus-ui/focus-4layer", false)).toBe("");
+
+    const writes: string[] = [];
+    Object.defineProperty(document, "cookie", {
+      configurable: true,
+      get: () => writes.join("; "),
+      set: (v: string) => {
+        writes.push(v);
+      },
+    });
+    try {
+      writeWebShellCookie("focus-ui/focus-4layer", "/persona", true);
+      expect(writes).toContain("__Host-persona_web_shell=focus-ui/focus-4layer; Path=/; Max-Age=31536000; SameSite=Lax; Secure");
+      expect(writes.some((w) => w.startsWith("persona_web_shell=; Path=/persona/; Max-Age=0"))).toBe(true);
+      expect(writes.some((w) => w.startsWith("persona_web_shell=; Path=/; Max-Age=0"))).toBe(true);
+
+      writes.length = 0;
+      writeWebShellCookie("", "/persona", true);
+      expect(writes).toContain("__Host-persona_web_shell=; Path=/; Max-Age=0; SameSite=Lax; Secure");
+      expect(writes.some((w) => w.startsWith("persona_web_shell=; Path=/persona/; Max-Age=0"))).toBe(true);
+    } finally {
+      delete (document as unknown as { cookie?: string }).cookie;
+    }
+  });
+
   it("sets the same-origin cookie, clears built-in SW caches, and reloads the root on selection", async () => {
     mockShells = [
       { extension: "focus-ui", extension_name: "Focus UI", version: "1.0.0", id: "focus-4layer", key: "focus-ui/focus-4layer", name: "Focus Workspace" },
