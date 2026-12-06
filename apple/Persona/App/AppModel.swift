@@ -533,14 +533,15 @@ final class AppModel {
     private(set) var answerAttempts = AnswerAttempts()
     /// The machine whose engine the pairing asks for (a newly paired group's hub machine).
     var pairingEngineMachine: MachineRef?
-    /// Just paired (#4195): the checklist page comes up once the hub says what the main conversation still needs
-    /// (`showsChecklist`), unless it was put off before. Not stored: a relaunch goes to the app.
-    var checklistPending = false
+    /// After pairing, the first readiness answer decides whether to open the checklist. A relaunch goes to the app.
+    var checklistPending: Bool {
+        get { readiness.checklistPending }
+        set { readiness.checklistPending = newValue }
+    }
 
-    /// The checklist page is in place of the app: after pairing, on a hub with readiness, not put off.
+    /// The full-screen checklist is available only when the hub advertises readiness.
     var showsChecklist: Bool {
-        guard checklistPending, hubFeatures.contains(AssistantReadiness.feature), let r = readiness.current else { return false }
-        return r.dismissed != true
+        hubFeatures.contains(AssistantReadiness.feature) && readiness.showsChecklist
     }
     /// A short message: the result of something just done, floating over the page for a moment (`ToastOverlay`; in the
     /// iPhone's shell in a window of its own, `ToastWindow`, docs/apple/shell.md「Connection status and toasts」).
@@ -1778,6 +1779,7 @@ final class AppModel {
         LarkDrafts.shared.forget()
         pairingEngineMachine = nil
         checklistPending = false
+        readiness.forget()
         if isDemo { leaveDemo() }
         #if DEBUG && os(iOS)
         ProductionContinuityShadow.shared.closeAll()

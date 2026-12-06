@@ -148,9 +148,12 @@ struct OnboardingChecklistView: View {
     }
 
     private func close(dismissing: Bool) {
-        if dismissing { Task { await store.dismiss(api: model.api) } }
-        withAnimation(Theme.Motion.standard) { model.checklistPending = false }
-        if fromSettings { dismiss() }
+        if fromSettings {
+            dismiss()
+        } else {
+            if dismissing { Task { await store.dismiss(api: model.api) } }
+            withAnimation(Theme.Motion.standard) { model.checklistPending = false }
+        }
     }
 
     private func run(_ action: String, row: OnboardingChecklistModel.Row) {

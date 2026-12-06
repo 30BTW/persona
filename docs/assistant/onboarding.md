@@ -305,6 +305,10 @@ Extend Android's readiness checklist (`ReadinessScreen` / `ReadinessRecords.kt`,
 
 The checklist does not block entry: users can enter the main UI at any time, and the main-chat guidance card is a compact version of it. "Later" persists in Postgres (dismiss in 5.1); the full-page checklist then stops appearing, but the card still returns if readiness worsens.
 
+On Apple clients (#24089), the first readiness answer after pairing skips the full-page checklist when all four steps
+are done or skipped, or when the hub already records "Later". A later readiness dip leaves the user in the main UI.
+When the checklist opens with unfinished steps, it stays open through completion so the user can tap **Get started**.
+
 #### Rewriting empty states
 
 | Location | Today | Replace with |
