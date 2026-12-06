@@ -32,7 +32,7 @@ public nonisolated enum ExtensionSurfaceStreamError: Error, Equatable, Sendable,
         case .surfaceIDMismatch(let e, let g): "surface stream: surface_id '\(g)' does not match '\(e)'"
         case .nonMonotonicSeq(let l, let g): "surface stream: seq \(g) must be greater than \(l)"
         case .invalidState(let op, let st): "surface stream: \(op) not allowed in state '\(st.rawValue)'"
-        case .unsupportedUIVersion(let v): "surface stream: ui_version must be 14, got \(v)"
+        case .unsupportedUIVersion(let v): "surface stream: ui_version must be 14 or 15, got \(v)"
         case .missingFallback: "surface stream: fallback is required"
         case .invalidDisplayMode(let m): "surface stream: unknown display_mode '\(m)'"
         case .missingKey(let k): "surface stream: \(k) is required"
@@ -47,13 +47,14 @@ public nonisolated enum ExtensionSurfaceStreamError: Error, Equatable, Sendable,
 
 /// Client-side `stream protocol 2` (`assistant_surface_stream`) incremental Surface Patch reducer.
 /// Mirrors `sdk/go/wire/surfacestream.go` 1-for-1:
-/// - Enforces protocol == 2, ui_version == 14, surface_id match, and strictly monotonic seq.
+/// - Enforces protocol == 2, ui_version 14 or 15, surface_id match, and strictly monotonic seq.
 /// - Applies `surface_begin`, `patch_model` (RFC 7396 Merge Patch), `patch_section`, `patch_item` (atomic),
 ///   `surface_commit`, and `surface_abort`.
 /// - Keeps persistent `reply` and `open` actions strictly read-only locked until `surface_commit` succeeds
 ///   with `registered == true`. Local `Action.set` stays usable during streaming and after commit.
 public nonisolated struct ExtensionSurfaceStreamReducer: Equatable, Sendable {
     public static let protocolVersion = 2
+    public static let uiVersion = 15
     public static let validDisplayModes: Set<String> = ["inline", "side_panel", "fullscreen"]
 
     public struct SectionSlot: Equatable, Sendable {
@@ -183,7 +184,7 @@ public nonisolated struct ExtensionSurfaceStreamReducer: Equatable, Sendable {
         case .surfaceBegin(let f):
             try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
             guard state == .idle else { throw .invalidState(op: "surface_begin", state: state) }
-            guard f.uiVersion == 14 else { throw .unsupportedUIVersion(f.uiVersion) }
+            guard (14...Self.uiVersion).contains(f.uiVersion) else { throw .unsupportedUIVersion(f.uiVersion) }
             let trimmedFallback = f.fallback.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedFallback.isEmpty else { throw .missingFallback }
             if let dm = f.displayMode, !dm.isEmpty, !Self.validDisplayModes.contains(dm) {

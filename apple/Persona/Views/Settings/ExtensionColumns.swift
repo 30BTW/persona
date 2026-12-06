@@ -260,6 +260,8 @@ struct ExtensionSectionItems: View {
     @Environment(\.assistantHTMLRendering) private var htmlContext
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.extensionV14Runtime) private var v14Runtime
+    @Environment(\.extensionVisibilityModel) private var visibilityModel
+    @Environment(\.extensionItemPage) private var itemPage
     @Environment(\.assistantCardPinned) private var pinned
     var section: ExtensionSection
     var index: Int
@@ -268,8 +270,9 @@ struct ExtensionSectionItems: View {
 
     var body: some View {
         let items = section.items.enumerated().compactMap { j, item -> ExtensionParts.Item? in
-            ExtensionViewStack.leftOut(item, html: htmlContext != nil) ? nil
-                : ExtensionParts.Item(id: ExtensionParts.Item.id(item, section: index, index: j), component: item, sectionIndex: index, itemIndex: j)
+            guard !ExtensionViewStack.leftOut(item, html: htmlContext != nil),
+                  ExtensionVisibility.shows(item.visibility, model: v14Runtime?.model ?? visibilityModel) else { return nil }
+            return ExtensionParts.Item(id: ExtensionParts.Item.id(item, section: index, index: j), component: item, sectionIndex: index, itemIndex: j)
         }
         let columns = ExtensionColumns.rowColumns(section)
         // The hub's open pinned card keeps its own look (#23000).
@@ -284,7 +287,7 @@ struct ExtensionSectionItems: View {
                             if !isEditorialV14 { Divider() }
                         } else {
                             ExtensionItemRow(item: entry.component, model: model, link: $link)
-                                .environment(\.extensionItemLocation, ExtensionV14ItemLocation(page: "", sectionIndex: entry.sectionIndex, itemIndex: entry.itemIndex))
+                                .environment(\.extensionItemLocation, ExtensionV14ItemLocation(page: itemPage, sectionIndex: entry.sectionIndex, itemIndex: entry.itemIndex))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     case .rows(let entries):
@@ -293,7 +296,7 @@ struct ExtensionSectionItems: View {
                                 // Its own height, at the top of the line (`ExtensionSectionCard`: an exact height
                                 // would scale a row's title down).
                                 ExtensionItemRow(item: entry.component, model: model, link: $link)
-                                    .environment(\.extensionItemLocation, ExtensionV14ItemLocation(page: "", sectionIndex: entry.sectionIndex, itemIndex: entry.itemIndex))
+                                    .environment(\.extensionItemLocation, ExtensionV14ItemLocation(page: itemPage, sectionIndex: entry.sectionIndex, itemIndex: entry.itemIndex))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     // In an open pinned card, its scroll may rest below this row (#23000).
@@ -355,8 +358,11 @@ struct ExtensionColumnsGrid: View {
     }
 
     var body: some View {
-        let lines = ExtensionColumns.lines(view.sections, columns: columns).map { line in
-            LineEntry(line: line, cards: line.sections.map { ExtensionViewStack.SectionEntry(index: $0, section: view.sections[$0]) })
+        let runtime = (model as? ExtensionViewModel)?.v14Runtime
+        let visibleModel = runtime?.model ?? view.model?.additionalProperties ?? [:]
+        let sections = ExtensionViewStack.sections(in: view, model: visibleModel)
+        let lines = ExtensionColumns.lines(sections.map(\.section), columns: columns).map { line in
+            LineEntry(line: line, cards: line.sections.map { sections[$0] })
         }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -375,6 +381,8 @@ struct ExtensionColumnsGrid: View {
             }
             .padding(Theme.Space.page)
         }
+        .environment(\.extensionV14Runtime, runtime)
+        .environment(\.extensionVisibilityModel, visibleModel)
         .themedGroupedPage()
     }
 }

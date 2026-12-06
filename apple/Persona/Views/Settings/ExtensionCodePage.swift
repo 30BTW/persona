@@ -303,10 +303,12 @@ enum CodePageBlock: Identifiable {
 
     /// The blocks of these sections (of `view`, by index), with the page's state.
     static func of(_ view: ExtensionView, sections: [Int], state: CodePageState, look: CodeDiffLook,
-                   canComment: Bool, drills: Bool = false) -> [CodePageBlock] {
+                   canComment: Bool, drills: Bool = false, liveModel: [String: JSONValue]? = nil) -> [CodePageBlock] {
+        let visibleModel = liveModel ?? view.model?.additionalProperties ?? [:]
         var out: [CodePageBlock] = []
         for si in sections where si < view.sections.count {
             let s = view.sections[si]
+            guard ExtensionVisibility.shows(s.visible, model: visibleModel) else { continue }
             var run: [ExtensionComponent] = []
             var runTitle = s.title
             var runStart = 0
@@ -318,7 +320,7 @@ enum CodePageBlock: Identifiable {
                 run = []
                 runTitle = nil
             }
-            for (ci, c) in s.items.enumerated() {
+            for (ci, c) in s.items.enumerated() where ExtensionVisibility.shows(c.visibility, model: visibleModel) {
                 let key = c.key ?? "\(si).\(ci)"
                 if !c.isCodeHosting {
                     if case .unknown = c { continue }
@@ -347,7 +349,7 @@ enum CodePageBlock: Identifiable {
             flush(true)
         }
         if let first = out.firstIndex(where: { if case .diffHeader = $0 { true } else { false } }) {
-            let diffs = sections.filter { $0 < view.sections.count }.flatMap { view.sections[$0].items }.compactMap { c -> (String, ExtensionDiffComponent)? in
+            let diffs = Self.visibleItems(view, sections: sections, model: visibleModel).compactMap { c -> (String, ExtensionDiffComponent)? in
                 if case .diff(let d) = c, !d.path.isEmpty { (c.key ?? "diff:" + d.path, d) } else { nil }
             }
             let open = diffs.flatMap { key, d in
@@ -358,6 +360,14 @@ enum CodePageBlock: Identifiable {
                                     open: open), at: first)
         }
         return out
+    }
+
+    static func visibleItems(_ view: ExtensionView, sections: [Int], model: [String: JSONValue]) -> [ExtensionComponent] {
+        sections.filter { view.sections.indices.contains($0) }.flatMap { index -> [ExtensionComponent] in
+            let section = view.sections[index]
+            guard ExtensionVisibility.shows(section.visible, model: model) else { return [] }
+            return section.items.filter { ExtensionVisibility.shows($0.visibility, model: model) }
+        }
     }
 
     /// A thread's block id on its diff: where the open threads' jump goes.
@@ -573,14 +583,27 @@ struct ExtensionCodePage: View {
 
     private var look: CodeDiffLook { CodeDiffLook(rawValue: lookRaw) ?? .split }
 
-    private func sides(_ v: ExtensionView) -> [Int] { v.sections.indices.filter { v.sections[$0].pane == "side" } }
-    private func mains(_ v: ExtensionView) -> [Int] { v.sections.indices.filter { v.sections[$0].pane != "side" } }
+    private func visibleModel(_ v: ExtensionView) -> [String: JSONValue] {
+        model.v14Runtime?.model ?? v.model?.additionalProperties ?? [:]
+    }
+
+    private func visibleItems(_ v: ExtensionView, _ sections: [Int]) -> [ExtensionComponent] {
+        CodePageBlocks.visibleItems(v, sections: sections, model: visibleModel(v))
+    }
+
+    private func sides(_ v: ExtensionView) -> [Int] {
+        ExtensionViewStack.sections(in: v, model: visibleModel(v)).filter { $0.section.pane == "side" }.map(\.index)
+    }
+
+    private func mains(_ v: ExtensionView) -> [Int] {
+        ExtensionViewStack.sections(in: v, model: visibleModel(v)).filter { $0.section.pane != "side" }.map(\.index)
+    }
 
     /// The leading main sections that are only a header or a path: across both columns, above them.
     private func top(_ v: ExtensionView) -> [Int] {
         var out: [Int] = []
         for i in mains(v) {
-            let items = v.sections[i].items
+            let items = visibleItems(v, [i])
             let heads = items.allSatisfy { c in
                 switch c { case .header, .breadcrumb: true; default: false }
             }
@@ -619,7 +642,7 @@ struct ExtensionCodePage: View {
     @ViewBuilder private func phoneBody(_ v: ExtensionView) -> some View {
         let top = top(v)
         let rest = mains(v).filter { !top.contains($0) }
-        let movable = rest.filter { i in v.sections[i].items.contains { if case .code = $0 { true } else if case .diff = $0 { true } else { false } } }
+        let movable = rest.filter { i in visibleItems(v, [i]).contains { if case .code = $0 { true } else if case .diff = $0 { true } else { false } } }
         let stay = rest.filter { !movable.contains($0) }
         if state.mainOpen, !movable.isEmpty {
             VStack(spacing: Theme.Space.flush) {
@@ -628,7 +651,7 @@ struct ExtensionCodePage: View {
             }
             .transition(.move(edge: .trailing))
         } else {
-            let tree = sides(v).flatMap { i in v.sections[i].items.compactMap { c -> (String, ExtensionFileTreeComponent)? in
+            let tree = sides(v).flatMap { i in visibleItems(v, [i]).compactMap { c -> (String, ExtensionFileTreeComponent)? in
                 if case .fileTree(let t) = c { (c.key ?? "\(i).0", t) } else { nil }
             } }.first
             let dir = tree.flatMap { state.drill[$0.0] }
@@ -664,14 +687,14 @@ struct ExtensionCodePage: View {
     }
 
     private func mainTitle(_ v: ExtensionView, _ sections: [Int]) -> String {
-        let diffs = sections.flatMap { v.sections[$0].items }.filter { if case .diff = $0 { true } else { false } }.count
+        let diffs = visibleItems(v, sections).filter { if case .diff = $0 { true } else { false } }.count
         return diffs > 0 ? String(localized: "All Changes · \(diffs)") : String(localized: "View File")
     }
 
     // MARK: Main column
 
     @ViewBuilder private func mainColumn(_ v: ExtensionView, sections: [Int], wide: Bool) -> some View {
-        let items = sections.flatMap { v.sections[$0].items }
+        let items = visibleItems(v, sections)
         let codes = items.filter { if case .code = $0 { true } else { false } }
         if codes.count == 1, case .code(let code)? = codes.first, items.count <= 4 {
             // One file: its lines fill the column (the viewer's own scrolling, both ways); what is above it stays.
@@ -692,7 +715,7 @@ struct ExtensionCodePage: View {
 
     private func blocks(_ v: ExtensionView, _ sections: [Int], wide: Bool, drills: Bool = false) -> [CodePageBlock] {
         _ = state.version // the blocks follow the page's state
-        return CodePageBlocks.of(v, sections: sections, state: state, look: wide ? look : .unified, canComment: true, drills: drills)
+        return CodePageBlocks.of(v, sections: sections, state: state, look: wide ? look : .unified, canComment: true, drills: drills, liveModel: visibleModel(v))
     }
 }
 
@@ -713,10 +736,11 @@ struct CodeMainPage: View {
     var body: some View {
         Group {
             if let v = model.view {
-                let items = sections.filter { $0 < v.sections.count }.flatMap { v.sections[$0].items }
+                let visibleModel = model.v14Runtime?.model ?? v.model?.additionalProperties ?? [:]
+                let items = CodePageBlocks.visibleItems(v, sections: sections, model: visibleModel)
                 let codes = items.filter { if case .code = $0 { true } else { false } }
                 if codes.count == 1, case .code(let code)? = codes.first {
-                    let above = CodePageBlocks.of(v, sections: sections, state: state, look: .unified, canComment: true)
+                    let above = CodePageBlocks.of(v, sections: sections, state: state, look: .unified, canComment: true, liveModel: visibleModel)
                         .filter { if case .code = $0 { false } else { true } }
                     VStack(spacing: Theme.Space.flush) {
                         if !above.isEmpty {
@@ -727,7 +751,7 @@ struct CodeMainPage: View {
                     }
                 } else {
                     let _ = state.version
-                    CodeBlockStack(blocks: CodePageBlocks.of(v, sections: sections, state: state, look: .unified, canComment: true),
+                    CodeBlockStack(blocks: CodePageBlocks.of(v, sections: sections, state: state, look: .unified, canComment: true, liveModel: visibleModel),
                                    model: model, state: state, look: .unified, link: $link)
                 }
             }

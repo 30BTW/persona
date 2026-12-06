@@ -461,6 +461,28 @@
         }
       }
     },
+    "Ascending [Visual Answer Table]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ascending"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "昇順"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "升序"
+          }
+        }
+      }
+    },
     "Ask in Main Chat": {
       "comment": "A task decision's ⋯ menu item: the decision goes over the main chat's composer to talk it over",
       "localizations": {
@@ -580,6 +602,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Caution [Visual Answer Table]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caution"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注意"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注意"
+          }
+        }
+      }
     },
     "Change one of your to-dos [Permission Title]": {
       "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
@@ -1091,6 +1135,28 @@
       },
       "extractionState": "manual"
     },
+    "Danger [Visual Answer Table]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Danger"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "危険"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "危险"
+          }
+        }
+      }
+    },
     "Decisions [History]": {
       "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
       "localizations": {
@@ -1174,6 +1240,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Descending [Visual Answer Table]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descending"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "降順"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "降序"
+          }
+        }
+      }
     },
     "Disk almost full · %@ free": {
       "extractionState": "manual",
@@ -1877,6 +1965,28 @@
       },
       "extractionState": "manual"
     },
+    "Next Step": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next Step"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次のステップ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一步"
+          }
+        }
+      }
+    },
     "No one has spoken for %lld minutes. Keep recording?": {
       "localizations": {
         "en": {
@@ -2114,6 +2224,28 @@
         }
       }
     },
+    "Original order [Visual Answer Table]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original order"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元の順序"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原始顺序"
+          }
+        }
+      }
+    },
     "Output [Reply Usage]": {
       "comment": "A reply's cost card (#22903): the legend of the output tokens.",
       "localizations": {
@@ -2229,6 +2361,50 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Previous Step": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous Step"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のステップ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一步"
+          }
+        }
+      }
+    },
+    "Positive [Visual Answer Table]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Positive"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "良好"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正向"
+          }
+        }
+      }
     },
     "Processes": {
       "extractionState": "manual",
@@ -2410,6 +2586,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "换回之前，回复会继续由 %1$@ 来写；换回后，同样的请求仍可能再次被拒绝。"
+          }
+        }
+      }
+    },
+    "Reset Steps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Steps"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ステップをリセット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置步骤"
           }
         }
       }

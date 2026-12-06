@@ -3580,6 +3580,8 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
     var ownerApprovalPhrases: [String]?
     /// True when the card has no interactive computer terminal or UI to hand back to; absent/false keeps hand-back.
     var noHandBack: Bool?
+    /// Display-only evidence attached to an Assistant question. Its absence does not affect the answer.
+    var contextView: InteractionContextView? = nil
     /// An explicit independent session review (`persona_session_review`) keeps its Markdown report and provenance
     /// beside the question-card fallback. Additive: older hubs omit them.
     var reviewReport: String? = nil
@@ -3647,7 +3649,7 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
              foldedSideText = "folded_side", approvalBatchID = "approval_batch_id", approvalItemID = "approval_item_id",
              ownerProposal = "owner_proposal", noExpiry = "no_expiry", ownerApprovalPhrases = "owner_approval_phrases",
              noHandBack = "no_hand_back", senderOptions = "sender_options", defaultSender = "default_sender",
-             editableText = "editable_text", card,
+             editableText = "editable_text", card, contextView = "context_view",
              reviewReport = "review_report", reviewCount = "review_count", reviewBlockingCount = "blocking_count",
              reviewerSessionID = "reviewer_session_id", reviewerLauncher = "reviewer_launcher",
              reviewerModel = "reviewer_model", reviewKind = "review_kind", reviewContentHash = "review_content_hash"
@@ -3715,6 +3717,7 @@ nonisolated extension Interaction {
         noExpiry = try c.decodeIfPresent(Bool.self, forKey: .noExpiry)
         ownerApprovalPhrases = try c.decodeIfPresent([String].self, forKey: .ownerApprovalPhrases)
         noHandBack = try c.decodeIfPresent(Bool.self, forKey: .noHandBack)
+        contextView = kind == .question ? try? c.decodeIfPresent(InteractionContextView.self, forKey: .contextView) : nil
         senderOptions = try c.decodeIfPresent([SenderOption].self, forKey: .senderOptions)
         defaultSender = try c.decodeIfPresent(String.self, forKey: .defaultSender)
         editableText = try c.decodeIfPresent(String.self, forKey: .editableText)
@@ -3790,6 +3793,7 @@ nonisolated extension Interaction {
         try c.encodeIfPresent(noExpiry, forKey: .noExpiry)
         try c.encodeIfPresent(ownerApprovalPhrases, forKey: .ownerApprovalPhrases)
         try c.encodeIfPresent(noHandBack, forKey: .noHandBack)
+        try c.encodeIfPresent(contextView, forKey: .contextView)
         try c.encodeIfPresent(senderOptions, forKey: .senderOptions)
         try c.encodeIfPresent(defaultSender, forKey: .defaultSender)
         try c.encodeIfPresent(editableText, forKey: .editableText)

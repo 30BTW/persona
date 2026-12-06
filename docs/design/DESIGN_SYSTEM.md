@@ -4014,6 +4014,17 @@ The row uses the caution fill, a status message and the shared Reconnect and clo
 source's owning settings in one step and lets the person choose the repair. Dismissal lasts for the current visit
 and for the current outages. A recovered source clears its warning, and a later outage can surface again.
 
+## Apple visual answers and question evidence
+
+People answering a question can read its evidence inline, open it from a collapsed summary at Compact density, or
+read just the fallback at Text Only density. Apple Watch always presents the fallback as plain text alongside the
+ordinary choices. The question's evidence has no links that open pages, submission controls, or saved state changes.
+
+Native graph walkthroughs keep their step when opened full screen from a preview. Edge labels and semantic tones
+identify connections, and the active step emphasizes the relevant connections and nodes. Sortable table headers cycle
+through original, ascending, and descending order. Cell badges and semantic tones stay attached to their source rows.
+These display controls update immediately on the device.
+
 ## Extension entry lists
 
 A declared list of extension accounts, gateways or similar entries (#9504) belongs in the existing **Settings** group; it does not create a page, tabs or an extension-owned layout. The audience is an everyday owner managing a small list, so rows use the entry's name and plain state words, never its host-owned ID, array index, secret name or engine terminology. Reuse settings `Group`, `Row`, `Button`, `IconButton` and `Dialog`, the existing radius, surface, hairline, spacing and type roles; do not introduce a second card style or new tokens for one extension.

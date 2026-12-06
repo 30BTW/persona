@@ -756,6 +756,9 @@ struct WatchInteractionView: View {
                 }
                 switch interaction.kind {
                 case .question:
+                    if let fallback = currentInteraction.contextView?.fallback {
+                        Text(verbatim: fallback).font(Theme.Font.secondary)
+                    }
                     ForEach(interaction.questions ?? []) { q in
                         Text(q.question).font(.headline)
                             .foregroundStyle(triedEarly && answer(q) == nil ? Theme.cautionText : Color.primary)

@@ -45,11 +45,7 @@ final class ExtensionV14Runtime {
     /// Reconciles model and bindings on a live view update; preserves user's local edits unless `resetModel` is true.
     func reconcile(with view: ExtensionView, bindings nextBindings: ExtensionV14BindingMap? = nil, resetModel: Bool) {
         let resolved = nextBindings ?? ExtensionV14BindingCache.shared.bindings(for: view)
-        if !resolved.isEmpty {
-            bindings = resolved
-        } else if resetModel {
-            bindings = .empty
-        }
+        bindings = resolved
         guard let incoming = view.model?.additionalProperties else {
             if resetModel { model = [:] }
             return
@@ -62,6 +58,14 @@ final class ExtensionV14Runtime {
                 model[k] = v
             }
         }
+    }
+
+    /// Applies changes to the streamed model while retaining local edits to keys the hub did not change.
+    func mergeStreamModel(from previous: ExtensionDataModel?, to next: ExtensionDataModel?) {
+        let before = previous?.additionalProperties ?? [:]
+        let after = next?.additionalProperties ?? [:]
+        for key in before.keys where after[key] == nil { model.removeValue(forKey: key) }
+        for (key, value) in after where before[key] != value { model[key] = value }
     }
 
     /// Updates a single key in `View.model` locally (used by `control_bar`). Rejects prototype keys and budget overflows.
@@ -269,5 +273,7 @@ final class ExtensionV14Runtime {
 
 extension EnvironmentValues {
     @Entry var extensionV14Runtime: ExtensionV14Runtime? = nil
+    @Entry var extensionVisibilityModel: [String: JSONValue] = [:]
+    @Entry var extensionItemPage = ""
     @Entry var extensionItemLocation: ExtensionV14ItemLocation? = nil
 }

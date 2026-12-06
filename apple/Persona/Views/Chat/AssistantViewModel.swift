@@ -38,7 +38,9 @@ final class AssistantViewModel: ExtensionViewControlling {
     }
     let key: String
     let scope: AssistantViewScope
-    let v14Runtime: ExtensionV14Runtime
+    private let rootRuntime: ExtensionV14Runtime
+    private var pageRuntimes: [String: ExtensionV14Runtime] = [:]
+    var v14Runtime: ExtensionV14Runtime { page.flatMap { pageRuntimes[$0] } ?? rootRuntime }
     private(set) var root: ExtensionView
     private(set) var version: Int64
     private(set) var path: [String] = []
@@ -54,7 +56,7 @@ final class AssistantViewModel: ExtensionViewControlling {
     init(key: String, scope: AssistantViewScope, view: ExtensionView, version: Int64 = 1,
          complete: Bool = true, registered: Bool = true, store: AssistantViewsStore = .shared, deps: Deps) {
         self.key = key; self.scope = scope; root = view; self.version = version
-        self.v14Runtime = ExtensionV14Runtime(view: view, readOnly: false)
+        self.rootRuntime = ExtensionV14Runtime(view: view)
         self.complete = complete; self.registered = registered; self.store = store; self.deps = deps
         rebuildDrafts(view, previous: nil)
     }
@@ -104,7 +106,16 @@ final class AssistantViewModel: ExtensionViewControlling {
         let resetModel = version > self.version && next.model != root.model
         pending = nil
         rebuildDrafts(next, previous: root)
-        v14Runtime.reconcile(with: next, resetModel: resetModel)
+        if !self.complete, !resetModel, next.model != root.model {
+            rootRuntime.mergeStreamModel(from: root.model, to: next.model)
+        }
+        rootRuntime.reconcile(with: next, resetModel: resetModel)
+        pageRuntimes = pageRuntimes.filter { next.pages?[$0.key] != nil }
+        for (key, runtime) in pageRuntimes {
+            if let pageView = next.pages?[key] {
+                runtime.reconcile(with: pageView, bindings: rootRuntime.bindings, resetModel: pageView.model != root.pages?[key]?.model)
+            }
+        }
         root = next; self.version = version; self.complete = complete
         path = Array(path.prefix { next.pages?[$0] != nil })
     }
@@ -207,9 +218,13 @@ final class AssistantViewModel: ExtensionViewControlling {
             return .init(url: url)
         }
         if let page = action.push?.page {
-            guard root.pages?[page] != nil else { return .init(error: String(localized: "The card's detail page no longer exists")) }
+            guard let pageView = root.pages?[page] else { return .init(error: String(localized: "The card's detail page no longer exists")) }
             guard path.count + 1 < Self.maxDepth else { return .init(error: String(localized: "Already at the card's deepest level")) }
-            path.append(page); return .init()
+            if pageRuntimes[page] == nil {
+                pageRuntimes[page] = ExtensionV14Runtime(view: pageView, bindings: rootRuntime.bindings)
+            }
+            path.append(page)
+            return .init()
         }
         if action.pop == true { back(); return .init() }
         guard action.reply != nil, registered, record == nil, attempt == nil else { return .init() }

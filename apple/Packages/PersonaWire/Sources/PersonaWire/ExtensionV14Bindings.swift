@@ -63,7 +63,7 @@ public nonisolated struct ExtensionV14BindingMap: Equatable, Hashable, Sendable 
         itemIndex: Int? = nil,
         field: String
     ) -> JSONValue? {
-        if let key = componentKey, !key.isEmpty, let hit = keyedBindings[key]?[field] {
+        if page.isEmpty, let key = componentKey, !key.isEmpty, let hit = keyedBindings[key]?[field] {
             return hit
         }
         if let sectionIndex, let itemIndex {
@@ -81,7 +81,7 @@ public nonisolated struct ExtensionV14BindingMap: Equatable, Hashable, Sendable 
         subIndex: Int,
         field: String
     ) -> JSONValue? {
-        if let key = componentKey, !key.isEmpty, let hit = keyedSubItemBindings[key]?[subIndex]?[field] {
+        if page.isEmpty, let key = componentKey, !key.isEmpty, let hit = keyedSubItemBindings[key]?[subIndex]?[field] {
             return hit
         }
         if let sectionIndex, let itemIndex {
@@ -190,13 +190,21 @@ public nonisolated enum ExtensionV14Bindings {
             if let search = page.search { validateAction(search.action, into: &errors) }
             if let filter = page.filter { validateAction(filter.action, into: &errors) }
             for section in page.sections {
+                validateVisibility(section.visible, into: &errors)
                 if let more = section.more { validateAction(more.action, into: &errors) }
                 for item in section.items {
+                    validateVisibility(item.visibility, into: &errors)
                     validateComponent(item, into: &errors)
                 }
             }
         }
         return errors
+    }
+
+    private static func validateVisibility(_ visible: ExtensionBindableBoolean?, into errors: inout [ExtensionV14Error]) {
+        guard let visible else { return }
+        if case .bool = visible { return }
+        do { try ExtensionV14Expr.validateExprCall(visible) } catch { errors.append(error) }
     }
 
     private static func validateAction(_ action: ExtensionAction, into errors: inout [ExtensionV14Error]) {
@@ -328,7 +336,7 @@ public nonisolated enum ExtensionV14Bindings {
         for field in legacyFields {
             if let raw = itemObj[field], ExtensionV14Expr.isExprCall(raw) {
                 map.itemBindings[.init(page: pageKey, sectionIndex: sectionIndex, itemIndex: itemIndex, field: field)] = raw
-                if let compKey, !compKey.isEmpty {
+                if pageKey.isEmpty, let compKey, !compKey.isEmpty {
                     map.keyedBindings[compKey, default: [:]][field] = raw
                 }
             }
@@ -340,7 +348,7 @@ public nonisolated enum ExtensionV14Bindings {
                 if let raw = badge[field], ExtensionV14Expr.isExprCall(raw) {
                     let f = "badge.\(field)"
                     map.itemBindings[.init(page: pageKey, sectionIndex: sectionIndex, itemIndex: itemIndex, field: f)] = raw
-                    if let compKey, !compKey.isEmpty {
+                    if pageKey.isEmpty, let compKey, !compKey.isEmpty {
                         map.keyedBindings[compKey, default: [:]][f] = raw
                     }
                 }
@@ -354,7 +362,7 @@ public nonisolated enum ExtensionV14Bindings {
                 for field in ["label", "value", "detail", "tone"] {
                     if let raw = stat[field], ExtensionV14Expr.isExprCall(raw) {
                         map.subItemBindings[.init(page: pageKey, sectionIndex: sectionIndex, itemIndex: itemIndex, subIndex: subIdx, field: field)] = raw
-                        if let compKey, !compKey.isEmpty {
+                        if pageKey.isEmpty, let compKey, !compKey.isEmpty {
                             map.keyedSubItemBindings[compKey, default: [:]][subIdx, default: [:]][field] = raw
                         }
                     }

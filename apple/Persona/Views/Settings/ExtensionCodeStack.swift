@@ -25,6 +25,8 @@ struct CodeBlockStack: View {
 
     var body: some View {
         content
+            .environment(\.extensionV14Runtime, model.v14Runtime)
+            .environment(\.extensionVisibilityModel, model.view?.model?.additionalProperties ?? [:])
             .accessibleConfirmationDialog(pendingConfirm?.0.action.confirm ?? "", isPresented: confirming, titleVisibility: .visible, hasCancel: true) {
                 if let (b, go) = pendingConfirm {
                     Button(role: b.tone == "danger" ? .destructive : nil) { go() } label: { Text(b.title).lineLimit(1) }

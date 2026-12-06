@@ -12,6 +12,7 @@ import PersonaWire
 /// nothing, fields, search, filter and more are not drawn; links open as usual.
 struct ExtensionViewRenderer: View {
     @Environment(\.assistantHTMLRendering) private var htmlContext
+    @Environment(\.extensionV14Runtime) private var v14Runtime
     /// UI version 8: the page's width, where its page measured it (rows side by side need it), and the text size.
     @Environment(\.extensionPageWidth) private var pageWidth
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -32,7 +33,8 @@ struct ExtensionViewRenderer: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
         }
-        ForEach(ExtensionParts.of(view, heading: heading, includeHTML: htmlContext != nil)) { g in
+        let runtime = v14Runtime ?? (model as? ExtensionViewModel)?.v14Runtime
+        ForEach(ExtensionParts.of(view, heading: heading, includeHTML: htmlContext != nil, liveModel: runtime?.model)) { g in
             Section {
                 if sideBySide(g) {
                     // UI version 8: a run of rows side by side is one list row (no hairlines between them, as on the
@@ -70,6 +72,8 @@ struct ExtensionViewRenderer: View {
             } footer: {
                 if let f = g.footer, !f.isEmpty { Text(f) }
             }
+            .environment(\.extensionV14Runtime, runtime)
+            .environment(\.extensionVisibilityModel, runtime?.model ?? view.model?.additionalProperties ?? [:])
         }
     }
 
@@ -107,13 +111,18 @@ struct ExtensionParts: Identifiable {
     /// UI version 8: how many of its rows sit side by side where there is room (its section's `columns`).
     var columns = 1
 
-    static func of(_ view: ExtensionView, heading: String? = nil, includeHTML: Bool = false) -> [ExtensionParts] {
+    static func of(_ view: ExtensionView, heading: String? = nil, includeHTML: Bool = false,
+                   liveModel: [String: JSONValue]? = nil) -> [ExtensionParts] {
+        let model = liveModel ?? view.model?.additionalProperties ?? [:]
         var out: [ExtensionParts] = []
-        for (i, s) in view.sections.enumerated() {
-            var parts: [[Item]] = [[]]
+        for entry in ExtensionViewStack.sections(in: view, model: model) {
+            let i = entry.index
+            let s = entry.section
+            var parts: [(index: Int, items: [Item])] = [(0, [])]
             var leftOut = false
             for (j, c) in s.items.enumerated() {
-                if case .divider = c { parts.append([]); continue }
+                guard ExtensionVisibility.shows(c.visibility, model: model) else { leftOut = true; continue }
+                if case .divider = c { parts.append((j + 1, [])); continue }
                 // Left out: a component this app doesn't know, and the assistant's HTML outside its chat (extensions never
                 // receive the assistant sandbox context).
                 if case .unknown = c { leftOut = true; continue }
@@ -129,20 +138,20 @@ struct ExtensionParts: Identifiable {
                 if case .controlBar = c { leftOut = true; continue }
                 #endif
                 if case .html = c, !includeHTML { leftOut = true; continue }
-                parts[parts.count - 1].append(Item(id: Item.id(c, section: i, index: j), component: c, sectionIndex: i, itemIndex: j))
+                parts[parts.count - 1].items.append(Item(id: Item.id(c, section: i, index: j), component: c, sectionIndex: i, itemIndex: j))
             }
-            parts = parts.filter { !$0.isEmpty }
+            parts = parts.filter { !$0.items.isEmpty }
             if parts.isEmpty {
                 // Every component left out: the title would stand alone over nothing (#827), unless the footer or `more`
                 // has something to say. A section sent with no components at all keeps its title.
                 if leftOut, s.footer?.isEmpty != false, s.more == nil { continue }
-                parts = [[]]
+                parts = [(0, [])]
             }
             for (j, part) in parts.enumerated() {
                 let title = j == 0 ? (s.title?.isEmpty == false ? s.title : (out.isEmpty ? heading : nil)) : nil
                 let last = j == parts.count - 1
-                out.append(ExtensionParts(id: s.key.map { "k:" + $0 + ".part:\(j)" } ?? "\(out.count)", title: title, footer: last ? s.footer : nil, more: last ? s.more : nil,
-                                          items: part, head: j == 0 && ExtensionSectionHead.wanted(s) ? s : nil,
+                out.append(ExtensionParts(id: s.key.map { "k:" + $0 + ".part:\(part.index)" } ?? "\(i).\(part.index)", title: title, footer: last ? s.footer : nil, more: last ? s.more : nil,
+                                          items: part.items, head: j == 0 && ExtensionSectionHead.wanted(s) ? s : nil,
                                           columns: ExtensionColumns.rowColumns(s)))
             }
         }
@@ -314,10 +323,17 @@ struct ExtensionItemRow: View {
     @Environment(\.extensionV14Runtime) private var v14Runtime
     @Environment(\.extensionItemLocation) private var itemLocation
     @Environment(\.assistantCardPinned) private var pinned
+    @Environment(\.extensionVisibilityModel) private var visibilityModel
     var model: (any ExtensionViewControlling)?
     @Binding var link: LinkTarget?
 
     var body: some View {
+        if ExtensionVisibility.shows(item.visibility, model: v14Runtime?.model ?? visibilityModel) {
+            renderedItem
+        }
+    }
+
+    @ViewBuilder private var renderedItem: some View {
         switch item {
         case .text(let t):
             let resolvedText = v14Runtime?.boundString(literal: t.text, componentKey: t.key, location: itemLocation, field: "text") ?? t.text
@@ -622,12 +638,14 @@ struct ExtensionViewStack: View {
     @Binding var link: LinkTarget?
 
     var body: some View {
+        let runtime = v14Runtime ?? (model as? ExtensionViewModel)?.v14Runtime
+        let visibleModel = runtime?.model ?? view.model?.additionalProperties ?? [:]
         VStack(alignment: .leading, spacing: v14Runtime != nil && !pinned ? EditorialV35.sectionGap : (cards ? Theme.Space.l : Theme.Space.m)) {
             if let search = view.search, let model, model.managesConfirmation {
                 ExtensionSearchRow(search: search, model: model, link: $link)
             }
             if let f = view.filter, let model { ExtensionFilterChips(filter: f, model: model, link: $link) }
-            ForEach(view.sections.enumerated().map { SectionEntry(index: $0.offset, section: $0.element) }) { entry in
+            ForEach(Self.sections(in: view, model: visibleModel)) { entry in
                 let i = entry.index
                 let s = entry.section
                 VStack(alignment: .leading, spacing: Theme.Space.s) {
@@ -641,7 +659,9 @@ struct ExtensionViewStack: View {
                         Text(t).font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
                             .padding(.horizontal, Theme.Space.xs)
                     }
-                    if s.items.contains(where: { !Self.leftOut($0, html: htmlContext != nil) }) || (s.more != nil && model != nil) {
+                    if s.items.contains(where: {
+                        !Self.leftOut($0, html: htmlContext != nil) && ExtensionVisibility.shows($0.visibility, model: visibleModel)
+                    }) || (s.more != nil && model != nil) {
                         let body = ExtensionSectionItems(section: s, index: i, model: model, link: $link)
                         if cards { body.environment(\.extensionCardInset, CardStyle.padding).card() } else { body }
                     }
@@ -652,9 +672,19 @@ struct ExtensionViewStack: View {
                 .transition(.opacity)
             }
         }
+        .environment(\.extensionVisibilityModel, visibleModel)
+        .environment(\.extensionItemPage, (model as? AssistantViewModel)?.page ?? "")
+        .environment(\.extensionV14Runtime, runtime)
         // Drawn again with blocks that came or went, they fade in and out and the rest moves (#37); a model's redraw
         // comes animated already (`ExtensionMotion.redraw`), this covers a View changed by its caller (a card).
         .animation(reduceMotion ? nil : Theme.Motion.layout, value: ExtensionMotion.blocks(view))
+    }
+
+    static func sections(in view: ExtensionView, model: [String: JSONValue]) -> [SectionEntry] {
+        view.sections.enumerated().compactMap { index, section in
+            guard ExtensionVisibility.shows(section.visible, model: model) else { return nil }
+            return SectionEntry(index: index, section: section)
+        }
     }
 
     /// A component left out of a section (`ExtensionSectionItems` draws the rest): one this app does not know, and the

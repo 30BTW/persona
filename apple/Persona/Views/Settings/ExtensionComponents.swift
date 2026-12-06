@@ -232,6 +232,7 @@ struct ExtensionMarkdown: View {
     var text: String
     @Binding var link: LinkTarget?
     @Environment(\.extensionPicture) private var picture
+    @Environment(\.extensionDisplaysEvidence) private var displaysEvidence
 
     var body: some View {
         Markdown(SingleTildeEscape.apply(text))
@@ -242,12 +243,12 @@ struct ExtensionMarkdown: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .environment(\.openURL, OpenURLAction { url in
-                if url.scheme?.lowercased() == "https" { link = LinkTarget(url: url) }
+                if !displaysEvidence, url.scheme?.lowercased() == "https" { link = LinkTarget(url: url) }
                 return .handled
             })
             .accessibilityIdentifier("plugin-ui-markdown")
             // An extension card's words look up on a tap (#10977); never in a picture of it.
-            .textLookupSurface(picture ? "" : "card")
+            .textLookupSurface(picture || displaysEvidence ? "" : "card")
     }
 
     /// The subset has no pictures: whatever an image points at is not loaded.
@@ -263,44 +264,239 @@ struct ExtensionMarkdown: View {
 struct ExtensionTable: View {
     var table: ExtensionTableComponent
     @Environment(\.extensionPicture) private var picture
+    @State private var presentation = ExtensionTablePresentation()
 
     var body: some View {
-        let columns = Array(table.columns.prefix(8))
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             if picture {
-                grid(columns)
+                grid(ExtensionTablePresentation(table: table))
             } else {
                 ScrollView(.horizontal) {
-                    grid(columns)
+                    grid(presentation)
                 }
                 .textSelection(.enabled)
+                .onChange(of: table, initial: true) { _, table in presentation.update(table) }
             }
             if let c = table.caption, !c.isEmpty { Text(c).font(Theme.Font.label).foregroundStyle(.secondary) }
         }
         .accessibilityIdentifier("plugin-ui-table")
     }
 
-    private func grid(_ columns: [ExtensionTableColumn]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: Theme.Space.l, verticalSpacing: Theme.Space.s) {
+    private func grid(_ display: ExtensionTablePresentation) -> some View {
+        let columns = table.columns.prefix(ExtensionTablePresentation.columnLimit)
+        let sourceRows = table.rows.prefix(ExtensionTablePresentation.rowLimit)
+        return Grid(alignment: .leading, horizontalSpacing: Theme.Space.l, verticalSpacing: Theme.Space.s) {
             GridRow {
-                ForEach(Array(columns.enumerated()), id: \.offset) { _, c in
-                    Text(c.title).font(Theme.Font.labelStrong).foregroundStyle(.secondary).lineLimit(picture ? nil : 1)
-                        .gridColumnAlignment(c.align == ExtensionTableAlign.end ? .trailing : .leading)
+                ForEach(columns.indices, id: \.self) { index in
+                    header(columns[index].title, column: index)
+                        .gridColumnAlignment(columns[index].align == ExtensionTableAlign.end ? .trailing : .leading)
                 }
             }
             Divider().gridCellUnsizedAxes(.horizontal)
-            ForEach(Array(table.rows.prefix(100).enumerated()), id: \.offset) { _, row in
-                GridRow {
-                    ForEach(Array(columns.indices), id: \.self) { i in
-                        Text(i < row.count ? row[i] : "")
-                            .font(columns[i].align == ExtensionTableAlign.end ? Theme.Font.secondary.monospacedDigit() : Theme.Font.secondary)
-                            .lineLimit(picture ? nil : 1)
-                            .fixedSize(horizontal: !picture, vertical: true)
+            ForEach(display.sortedRows ?? Array(sourceRows.indices), id: \.self) { row in
+                if sourceRows.indices.contains(row) {
+                    GridRow {
+                        ForEach(columns.indices, id: \.self) { column in
+                            cell(ExtensionTablePresentation.value(in: sourceRows[row], at: column),
+                                 alignsToEnd: columns[column].align == ExtensionTableAlign.end,
+                                 style: display.style(row: row, column: column))
+                        }
                     }
                 }
             }
         }
         .padding(.vertical, Theme.Space.xs)
+    }
+
+    @ViewBuilder
+    private func header(_ title: String, column: Int) -> some View {
+        if table.sortable == true, !picture {
+            let direction = presentation.direction(in: column)
+            Button {
+                presentation.cycleSort(column: column, in: table)
+            } label: {
+                HStack(spacing: Theme.Space.xs) {
+                    Text(title).lineLimit(1)
+                    ThemedIcon(sortIcon(direction)).accessibilityHidden(true)
+                }
+                .font(Theme.Font.labelStrong)
+                .foregroundStyle(.secondary)
+                .tapTargetHeight()
+                .frame(minWidth: Theme.Size.tapTarget)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(sortDescription(direction))
+            .accessibilityIdentifier("plugin-ui-table-sort-\(column)")
+        } else {
+            Text(title).font(Theme.Font.labelStrong).foregroundStyle(.secondary).lineLimit(picture ? nil : 1)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func sortIcon(_ direction: ExtensionTablePresentation.Direction?) -> String {
+        switch direction {
+        case .ascending: Theme.Icon.collapse
+        case .descending: Theme.Icon.expand
+        case nil: Theme.Icon.upDown
+        }
+    }
+
+    private func sortDescription(_ direction: ExtensionTablePresentation.Direction?) -> Text {
+        switch direction {
+        case .ascending: Text("Ascending [Visual Answer Table]")
+        case .descending: Text("Descending [Visual Answer Table]")
+        case nil: Text("Original order [Visual Answer Table]")
+        }
+    }
+
+    @ViewBuilder
+    private func cell(_ value: String, alignsToEnd: Bool, style: ExtensionTableCellStyle?) -> some View {
+        let text = Text(value)
+            .font(alignsToEnd ? Theme.Font.secondary.monospacedDigit() : Theme.Font.secondary)
+            .lineLimit(picture ? nil : 1)
+            .fixedSize(horizontal: !picture, vertical: true)
+        if let style {
+            HStack(spacing: Theme.Space.xs) {
+                toneMark(style.tone)
+                text
+                if let badge = style.badge {
+                    Chip(text: badge.text, look: ExtensionUIStyle.badge(badge), compact: true)
+                }
+            }
+            .padding(.horizontal, Theme.Space.xs)
+            .background(style.tone.map(toneFill) ?? .clear, in: .rect(cornerRadius: Theme.Radius.badge))
+        } else {
+            text
+        }
+    }
+
+    @ViewBuilder
+    private func toneMark(_ tone: String?) -> some View {
+        switch tone {
+        case ExtensionTone.positive:
+            ThemedIcon(Theme.Icon.success).accessibilityLabel(Text("Positive [Visual Answer Table]"))
+        case ExtensionTone.caution:
+            ThemedIcon(Theme.Icon.error).accessibilityLabel(Text("Caution [Visual Answer Table]"))
+        case ExtensionTone.danger:
+            ThemedIcon(Theme.Icon.critical).accessibilityLabel(Text("Danger [Visual Answer Table]"))
+        default:
+            EmptyView()
+        }
+    }
+
+    private func toneFill(_ tone: String) -> Color {
+        switch tone {
+        case ExtensionTone.positive, ExtensionTone.caution, ExtensionTone.danger:
+            Theme.softTint(ExtensionUIStyle.tone(tone))
+        default:
+            Theme.Fill.well
+        }
+    }
+}
+
+/// Local order projects source indexes without changing the payload. Cell styles always use source coordinates.
+nonisolated struct ExtensionTablePresentation {
+    static let rowLimit = 100
+    static let columnLimit = 8
+    private static let styleLimit = 200
+
+    enum Direction: Equatable {
+        case ascending, descending
+    }
+
+    private struct Sort {
+        let column: Int
+        let direction: Direction
+    }
+
+    private struct Cell: Hashable {
+        let row: Int
+        let column: Int
+    }
+
+    private struct SortValue {
+        let row: Int
+        let text: String
+        let number: Double?
+
+        init(row: Int, text: String) {
+            self.row = row
+            self.text = text
+            let parsed = Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            self.number = parsed?.isFinite == true ? parsed : nil
+        }
+
+        func compare(to other: Self) -> ComparisonResult {
+            // Keep numbers together so a column mixing numbers and words still has a consistent order.
+            switch (number, other.number) {
+            case let (number?, otherNumber?):
+                if number == otherNumber { return .orderedSame }
+                return number < otherNumber ? .orderedAscending : .orderedDescending
+            case (_?, nil): return .orderedAscending
+            case (nil, _?): return .orderedDescending
+            case (nil, nil): return text.localizedStandardCompare(other.text)
+            }
+        }
+    }
+
+    private var sort: Sort?
+    private var styles: [Cell: ExtensionTableCellStyle] = [:]
+    private(set) var sortedRows: [Int]?
+
+    init() {}
+
+    init(table: ExtensionTableComponent) {
+        update(table)
+    }
+
+    static func value(in row: [String], at column: Int) -> String {
+        row.indices.contains(column) ? row[column] : ""
+    }
+
+    mutating func update(_ table: ExtensionTableComponent) {
+        let rows = table.rows.prefix(Self.rowLimit).indices
+        let columns = table.columns.prefix(Self.columnLimit).indices
+        styles.removeAll(keepingCapacity: true)
+        for style in (table.cellStyles ?? []).prefix(Self.styleLimit) {
+            guard rows.contains(style.row), columns.contains(style.col) else { continue }
+            styles[Cell(row: style.row, column: style.col)] = style
+        }
+        if let sort, table.sortable != true || !columns.contains(sort.column) { self.sort = nil }
+        updateOrder(table)
+    }
+
+    func direction(in column: Int) -> Direction? {
+        sort?.column == column ? sort?.direction : nil
+    }
+
+    func style(row: Int, column: Int) -> ExtensionTableCellStyle? {
+        styles[Cell(row: row, column: column)]
+    }
+
+    mutating func cycleSort(column: Int, in table: ExtensionTableComponent) {
+        guard table.sortable == true, table.columns.prefix(Self.columnLimit).indices.contains(column) else { return }
+        switch direction(in: column) {
+        case nil: sort = Sort(column: column, direction: .ascending)
+        case .ascending: sort = Sort(column: column, direction: .descending)
+        case .descending: sort = nil
+        }
+        updateOrder(table)
+    }
+
+    private mutating func updateOrder(_ table: ExtensionTableComponent) {
+        guard let sort else {
+            sortedRows = nil
+            return
+        }
+        let rows = table.rows.prefix(Self.rowLimit).indices
+        let values = rows.map { SortValue(row: $0, text: Self.value(in: table.rows[$0], at: sort.column)) }
+        let desired: ComparisonResult = sort.direction == .ascending ? .orderedAscending : .orderedDescending
+        sortedRows = values.sorted { lhs, rhs in
+            let order = lhs.compare(to: rhs)
+            return order == .orderedSame ? lhs.row < rhs.row : order == desired
+        }.map(\.row)
     }
 }
 

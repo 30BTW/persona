@@ -283,12 +283,13 @@ struct ExtensionCard: View {
     var open: () -> Void
 
     private var opens: Bool { card.opens?.isEmpty == false }
-    /// A graph or 3D scene preview owns its tap (full screen). The card's title keeps the card's ordinary page-opening path.
-    private var graphPreview: Bool {
+    /// Interactive previews and table headers own their taps. The card's title still opens its page.
+    private var hasInteractiveItems: Bool {
         model.view?.sections.contains { section in
             section.items.contains { item in
                 switch item {
                 case .graph, .scene, .map: true
+                case .table(let table): table.sortable == true
                 default: false
                 }
             }
@@ -303,7 +304,7 @@ struct ExtensionCard: View {
 
     private var content: some View {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
-                if opens && graphPreview {
+                if opens && hasInteractiveItems {
                     Button(action: open) { title }
                         .buttonStyle(.plain)
                         .tapTargetOutset(.vertical)
@@ -330,9 +331,9 @@ struct ExtensionCard: View {
             }
             .padding(.vertical, Theme.Space.xs)
             .contentShape(.rect)
-            .modifier(ExtensionCardOpenGesture(enabled: opens && !graphPreview, action: open))
+            .modifier(ExtensionCardOpenGesture(enabled: opens && !hasInteractiveItems, action: open))
             .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(opens && !graphPreview ? .isButton : [])
+            .accessibilityAddTraits(opens && !hasInteractiveItems ? .isButton : [])
             .task { if model.view == nil { await model.load() } }
             .pluginRefresh(model)
     }

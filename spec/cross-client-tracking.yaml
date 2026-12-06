@@ -21,8 +21,8 @@ items:
           `web/src/views/extensions/ViewBody.tsx`, `web/src/views/extensions/ViewBody10.tsx`,
           `web/src/views/extensions/ViewTable.tsx`, and `web/src/views/chat/Interactions.tsx`.
       ios:
-        status: gap
-        note: Generated Swift contract is available. Rendering and version advertisement are pending.
+        status: shipped
+        note: Renders reactive visibility, annotated graph steps, and sortable styled tables. Advertises UI v15 and displays read-only question evidence, with plain-text fallback on Watch.
       android:
         status: gap
         note: Generated Kotlin contract is available. Rendering and version advertisement are pending.
