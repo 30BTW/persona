@@ -15,8 +15,9 @@ import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/to
 import { Button, cx, IconButton, Menu, PageLoading, useMenu } from "../../ui/atoms";
 import { CheckMark } from "../../ui/CheckMark";
 import { CountBadge } from "../../ui/CountBadge";
-import { DisclosureChevron } from "../../ui/Disclosure";
+import { DisclosureButton, DisclosureChevron, DisclosurePanel } from "../../ui/Disclosure";
 import { Empty } from "../../ui/Empty";
+import { ErrorDetailsText, ErrorNotice } from "../../ui/ErrorNotice";
 import { ListError, ListLoading } from "../../ui/ListError";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
@@ -225,6 +226,7 @@ export function TaskWorkspaceBoard({
 
   const filterWrapRef = useRef<HTMLDivElement>(null);
   const filterPopoverRef = useRef<HTMLDivElement>(null);
+  const [errorOriginalOpen, setErrorOriginalOpen] = useState(false);
   const doneFoldRef = useRef<HTMLDivElement>(null);
   const splitContainerRef = useRef<HTMLElement | null>(null);
   const splitPaneId = useId();
@@ -1181,7 +1183,7 @@ export function TaskWorkspaceBoard({
     if (feed.error && items.length === 0) {
       return (
         <div data-testid={isDone ? "tw-done-error" : "tw-cancelled-error"}>
-          <ListError text={t("task-workspace.history_load_error")} onRetry={feed.retry} />
+          <ListError text={t("task-workspace.history_load_error")} original={errorText(feed.error)} onRetry={feed.retry} />
         </div>
       );
     }
@@ -1303,7 +1305,7 @@ export function TaskWorkspaceBoard({
 
         {feed.error && (
           <div data-testid={isDone ? "tw-done-error" : "tw-cancelled-error"}>
-            <ListError text={t("task-workspace.history_load_error")} onRetry={feed.retry} />
+            <ListError text={t("task-workspace.history_load_error")} original={errorText(feed.error)} onRetry={feed.retry} />
           </div>
         )}
 
@@ -1822,15 +1824,26 @@ export function TaskWorkspaceBoard({
                   <Empty
                     icon="alertCircle"
                     title={offline ? t("task-workspace.offline_title") : t("task-workspace.load_error_title")}
-                    detail={offline ? t("task-workspace.offline_body") : errorText(activeError)}
+                    detail={offline ? t("task-workspace.offline_body") : t("task-workspace.load_error_body")}
                     action={
-                      <div className="flex flex-wrap items-center justify-center gap-2">
-                        <Button tone="secondary" size="sm" icon="retry" onClick={handleRefresh}>
-                          {t("task-workspace.retry")}
-                        </Button>
-                        <Button tone="quiet" size="sm" onClick={onSwitchToBasic}>
-                          {t("task-workspace.switch_to_basic")}
-                        </Button>
+                      <div className="flex flex-col items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <Button tone="secondary" size="sm" icon="retry" onClick={handleRefresh}>
+                            {t("task-workspace.retry")}
+                          </Button>
+                          <Button tone="quiet" size="sm" onClick={onSwitchToBasic}>
+                            {t("task-workspace.switch_to_basic")}
+                          </Button>
+                          {!offline && (
+                            <DisclosureButton kind="raw" open={errorOriginalOpen} onToggle={() => setErrorOriginalOpen((o) => !o)} />
+                          )}
+                        </div>
+                        {!offline && (
+                          // the error as it came (an HTTP status, the hub's words) is the second layer (3.10.1)
+                          <DisclosurePanel open={errorOriginalOpen} className="w-56 text-left">
+                            <ErrorDetailsText text={errorText(activeError)} />
+                          </DisclosurePanel>
+                        )}
                       </div>
                     }
                   />
@@ -1857,17 +1870,19 @@ export function TaskWorkspaceBoard({
               ) : (
                 <div className="flex flex-col gap-1.5" data-testid="tw-buckets" data-grouping={grouping}>
                   {Boolean(activeError) && (
-                    <div
-                      className="mb-1 flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-inset px-3 py-2 text-submeta text-ink-2"
+                    // the board read before is still shown: the shared quiet failure, the error as it came folded
+                    <ErrorNotice
                       role="status"
-                    >
-                      <span className="min-w-0 flex-1">
-                        {offline ? t("task-workspace.offline_body") : errorText(activeError)}
-                      </span>
-                      <Button tone="quiet" size="sm" icon="retry" onClick={handleRefresh}>
-                        {t("task-workspace.retry")}
-                      </Button>
-                    </div>
+                      className="mb-1"
+                      message={offline ? t("task-workspace.offline_body") : t("task-workspace.refresh_error")}
+                      actions={
+                        <Button tone="quiet" size="sm" icon="retry" onClick={handleRefresh}>
+                          {t("task-workspace.retry")}
+                        </Button>
+                      }
+                      details={offline ? undefined : <ErrorDetailsText text={errorText(activeError)} />}
+                      detailsKind="raw"
+                    />
                   )}
 
                   {grouping === "direction" &&

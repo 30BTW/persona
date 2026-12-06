@@ -479,7 +479,7 @@ export function WorkspaceDecisionsPanel({
       {loading && !data ? (
         <PageLoading className="h-32" />
       ) : error ? (
-        <ListError text={errorText(error)} onRetry={handleRefresh} />
+        <ListError text={t("task-workspace.decisions_load_error")} original={errorText(error)} onRetry={handleRefresh} />
       ) : !scopedData || scopedData.groups.length === 0 ? (
         <div className="tw-panel-card" data-testid="tw-decisions-empty">
           <Empty icon="check" title={t("task-workspace.decisions_empty_title")} detail={t("task-workspace.decisions_empty_body")} />
@@ -1163,7 +1163,7 @@ export function WorkspaceConflictsPanel({
       {loading && conflicts.length === 0 ? (
         <PageLoading className="h-32" />
       ) : error ? (
-        <ListError text={errorText(error)} onRetry={onRefresh} />
+        <ListError text={t("task-workspace.conflicts_load_error")} original={errorText(error)} onRetry={onRefresh} />
       ) : conflicts.length === 0 ? (
         <div className="tw-panel-card" data-testid="tw-conflicts-empty">
           <Empty icon="shield" title={t("task-workspace.conflicts_empty_title")} detail={t("task-workspace.conflicts_empty_body")} />
@@ -1400,7 +1400,7 @@ export function WorkspaceMergeTrainPanel({
       {loading && !snapshot ? (
         <PageLoading className="h-32" />
       ) : error ? (
-        <ListError text={errorText(error)} onRetry={() => setReloadTick((n) => n + 1)} />
+        <ListError text={t("task-workspace.mergetrain_load_error")} original={errorText(error)} onRetry={() => setReloadTick((n) => n + 1)} />
       ) : !scopedSnapshot || scopedSnapshot.repos.length === 0 ? (
         <div className="tw-panel-card" data-testid="tw-mergetrain-empty">
           <Empty icon="merge" title={t("task-workspace.mergetrain_empty_title")} detail={t("task-workspace.mergetrain_empty_body")} />
