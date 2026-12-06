@@ -281,7 +281,11 @@ describe("Settings › Integrations extension rows", () => {
     act(() => chooseManager("m-2"));
     act(() => root.render(<Integrations route={{ scope: integrationScope(), view: { kind: "list" }, filter: "all" }} onOpen={() => {}} onBack={() => {}} />));
     await flush();
-    expect(host.textContent).toContain(t("settings-integrations.projection_temporarily_unavailable"));
+    // the list's red line says it could not load; why (this assistant is offline) is under Original (#24539)
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(t("settings-integrations.projection_load_failed"));
+    const original = [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) => b.textContent?.includes(t("ui-disclosure.raw")))!;
+    act(() => original.click());
+    expect(host.querySelector("pre")?.textContent).toBe(t("settings-integrations.projection_temporarily_unavailable"));
     expect(host.querySelector("[data-integrations-empty]")).toBeNull();
     act(() => chooseManager("m-1"));
     await flush();

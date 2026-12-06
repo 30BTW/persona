@@ -290,7 +290,11 @@ it("does not place from cached task links after a failed refresh and offers retr
   await flush();
   expect(repoChats()).toHaveLength(0);
   expect(other()?.textContent).toContain(chatApp.title);
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("synthetic read failure");
+  // the plain words in the red line, the hub's error under Original (#24539)
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t("sidebar.todos_read_failed"));
+  const original = [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) => b.textContent?.includes(t("ui-disclosure.raw")))!;
+  await act(async () => original.click());
+  expect(host.querySelector("pre")?.textContent).toContain("synthetic read failure");
 
   const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === t("sidebar.retry"))!;
   failTodoRead = false;
