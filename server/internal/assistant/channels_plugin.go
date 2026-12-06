@@ -584,7 +584,7 @@ func (s *Service) channelInteraction(ix proto.Interaction) {
 	redacted, decided := false, false
 	redacts := func() bool { // decided once for every channel, and only when one needs it
 		if !decided {
-			redacted, decided = s.exitPolicy(ctx, interactionText(ix), ix.SessionID, s.ixSpace(ctx, ix)).Redact, true
+			redacted, decided = s.ixSensitive(ctx, ix), true
 		}
 		return redacted
 	}

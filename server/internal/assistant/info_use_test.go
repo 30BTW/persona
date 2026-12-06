@@ -45,8 +45,13 @@ func TestExitUse(t *testing.T) {
 	f.mu.Lock()
 	f.infoTag = `{"categories":["legal_id"]}`
 	f.mu.Unlock()
-	if got := s.exitPolicy(ctx, "qa: a placeholder passport number", "qa-main", ""); got != strictPolicy {
-		t.Errorf("a sensitive text = %+v, want strict", got)
+	ix := proto.Interaction{SessionID: "qa-main", ContextView: []byte(`{"title":"Identity comparison","fallback":"Sample identity data","sections":[{"items":[{"type":"text","text":"qa: a placeholder passport number"}]}]}`)}
+	if !s.ixSensitive(ctx, ix) || len(f.infoTagAsked) != 2 || !strings.Contains(f.infoTagAsked[1].User, "qa: a placeholder passport number") {
+		t.Fatalf("visual evidence was not tagged as sensitive: %+v", f.infoTagAsked)
+	}
+	ix.Summary = strings.Repeat("x", infoTagTurnText)
+	if !s.ixSensitive(ctx, ix) || len(f.infoTagAsked) != 2 {
+		t.Fatal("a question whose evidence falls outside the tagging budget must not be broadcast")
 	}
 	if got := s.exitPolicy(ctx, "qa: the build passed", "qa-main", ""); got != (TrackPolicy{}) {
 		t.Errorf("the same general text again (cached) = %+v, want all off", got)

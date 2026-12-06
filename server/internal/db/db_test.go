@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -1160,8 +1161,12 @@ func TestMarkInteractionResumableKeepsTheCardAcrossARestart(t *testing.T) {
 	d, ctx := open(t), context.Background()
 	at := time.Now()
 	for _, id := range []string{"ixheld", "ixended", "ixkept"} {
-		if err := d.InsertInteraction(ctx, proto.Interaction{ID: id, MachineID: "server", SessionID: "s", Kind: proto.IxQuestion,
-			ToolName: "ask_user", CreatedAt: at, ExpiresAt: at.Add(time.Hour)}); err != nil {
+		ix := proto.Interaction{ID: id, MachineID: "server", SessionID: "s", Kind: proto.IxQuestion,
+			ToolName: "ask_user", CreatedAt: at, ExpiresAt: at.Add(time.Hour)}
+		if id == "ixheld" {
+			ix.ContextView = wire.ContextViewJSON(`{"fallback":"The pilot covers one region.","sections":[{"items":[{"type":"text","text":"One region"}]}]}`)
+		}
+		if err := d.InsertInteraction(ctx, ix); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1177,6 +1182,9 @@ func TestMarkInteractionResumableKeepsTheCardAcrossARestart(t *testing.T) {
 	if err != nil || len(kept) != 1 || kept[0].ID != "ixheld" || !kept[0].Resumable || kept[0].ToolName != "ask_user" ||
 		len(kept[0].Questions) != 0 {
 		t.Fatalf("kept %+v, %v", kept, err)
+	}
+	if view, _, err := wire.ParseContextView(kept[0].ContextView); err != nil || view.Fallback != "The pilot covers one region." {
+		t.Fatalf("restored context_view = %s, %v", kept[0].ContextView, err)
 	}
 	if len(cancelled) != 1 || cancelled[0].ID != "ixkept" || !cancelled[0].CreatedAt.Equal(at) {
 		t.Fatalf("cancelled %v: only the one never marked, with its occurrence", cancelled)

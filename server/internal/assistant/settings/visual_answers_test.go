@@ -177,10 +177,10 @@ func TestAssistantClaudeMDVisualAnswersDensity(t *testing.T) {
 		t.Fatalf("explicit auto density diverged from unset default")
 	}
 	for _, want := range []string{
-		"解释原理/算法/架构",
-		"多参数权衡/计算器",
+		"原理/算法/架构",
+		"计算器/权衡",
 		"公式/内存/空间布局",
-		"未要求画图也主动读 `persona-views`",
+		"主动读 `persona-views`",
 		"UI v14 `persona-view`",
 		"1–2句简单问答保持纯文本",
 	} {
@@ -193,20 +193,20 @@ func TestAssistantClaudeMDVisualAnswersDensity(t *testing.T) {
 	compactMD := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
 		VisualAnswersDensity: settings.VisualAnswersDensityCompact,
 	})
-	for _, want := range []string{"`compact`", "精简 UI v14 `persona-view`", "紧凑可展开摘要", "persona-views"} {
+	for _, want := range []string{"`compact`", "UI v14 `persona-view`", "短卡或可展开摘要", "persona-views"} {
 		if !strings.Contains(compactMD, want) {
 			t.Errorf("compact AGENTS.md missing %q", want)
 		}
 	}
-	if strings.Contains(compactMD, "未要求画图也主动读") {
-		t.Errorf("compact AGENTS.md should not use the full auto proactive sentence")
+	if strings.Contains(autoMD, "短卡或可展开摘要") {
+		t.Errorf("auto AGENTS.md includes the compact density rule")
 	}
 
 	// Text-only mode enforces plain text and omits persona-view/html card instructions.
 	textOnlyMD := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
 		VisualAnswersDensity: settings.VisualAnswersDensityTextOnly,
 	})
-	for _, want := range []string{"`text_only`", "仅用纯文本", "不输出 `persona-view` 或 `html` 卡片", "ask_user"} {
+	for _, want := range []string{"`text_only`", "仅用纯文本", "不用卡片、`view_show`/`view_update` 或 `context_view`", "ask_user"} {
 		if !strings.Contains(textOnlyMD, want) {
 			t.Errorf("text_only AGENTS.md missing %q", want)
 		}
@@ -233,12 +233,12 @@ func TestAssistantClaudeMDVisualAnswersDensity(t *testing.T) {
 		density string
 		want    []string
 	}{
-		{"English", settings.VisualAnswersDensityAuto, []string{"Proactively read `persona-views`", "UI v14 `persona-view`", "1–2 sentence Q&A as plain text"}},
-		{"English", settings.VisualAnswersDensityCompact, []string{"`compact`", "compact expandable summaries", "persona-views"}},
-		{"English", settings.VisualAnswersDensityTextOnly, []string{"`text_only`", "plain text only", "omitting `persona-view` and `html` cards"}},
-		{"日本語", settings.VisualAnswersDensityAuto, []string{"主体的に `persona-views` を読み", "UI v14 `persona-view`", "1〜2 文の簡単な問答はプレーンテキスト"}},
-		{"日本語", settings.VisualAnswersDensityCompact, []string{"`compact`", "展開可能なコンパクト要約", "persona-views"}},
-		{"日本語", settings.VisualAnswersDensityTextOnly, []string{"`text_only`", "プレーンテキストのみ", "`persona-view` および `html` カードは出力せず"}},
+		{"English", settings.VisualAnswersDensityAuto, []string{"Read `persona-views`", "UI v14 `persona-view` proactively", "1–2 sentence Q&A as plain text"}},
+		{"English", settings.VisualAnswersDensityCompact, []string{"`compact`", "a concise card or expandable summary", "persona-views"}},
+		{"English", settings.VisualAnswersDensityTextOnly, []string{"`text_only`", "plain text without cards", "`view_show`, `view_update`, or `context_view`", "Use `ask_user`"}},
+		{"日本語", settings.VisualAnswersDensityAuto, []string{"`persona-views` を読み", "UI v14 `persona-view`", "1〜2 文の簡単な問答はプレーンテキスト"}},
+		{"日本語", settings.VisualAnswersDensityCompact, []string{"`compact`", "簡潔なカードか折りたたみ要約", "persona-views"}},
+		{"日本語", settings.VisualAnswersDensityTextOnly, []string{"`text_only`", "プレーンテキストのみ", "カード・`view_show` / `view_update`・`context_view` は使わず", "`ask_user`"}},
 	} {
 		got := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
 			Language:             tc.lang,

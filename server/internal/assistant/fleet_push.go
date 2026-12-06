@@ -652,15 +652,11 @@ func (s *Service) kbAgentDone(machine string, sess proto.Session) {
 		Title: sess.Title, Line: workLogLine(sess)})
 }
 
-// linkRangWait is how long a card's push waits, all told, for Persona Link to confirm it (liveLoop looks within 100 ms,
-// a summary goes out and its notification is handed over in milliseconds): past it the phone is pushed as ever.
+// linkRangWait bounds how long a card waits for Persona Link before pushing to the phone as usual.
 const linkRangWait = 2 * time.Second
 
-// notifyInteraction pushes a new card to the devices that take "needs you" pushes. covered: Persona Link's summary is
-// to ring for it (linkCovers); then the push waits until one of the manager's Persona Link desktops confirmed it
-// handed the card's notification to Notification Center (LinkRang), and says so (LinkCovered) only if one did: a
-// summary merged with newer cards may list it in More, a notification may be dropped before it is handed over, a link
-// may go.
+// notifyInteraction pushes a new card to the devices that take "needs you" pushes. When covered, it waits briefly
+// for Persona Link to confirm that its desktop notification rang before marking the push as LinkCovered.
 func (s *Service) notifyInteraction(ix proto.Interaction, machine string, covered bool) {
 	s.notifyInteractionAt(ix, machine, covered, "", "", "")
 }
@@ -670,8 +666,7 @@ func (s *Service) notifyInteractionAt(ix proto.Interaction, machine string, cove
 	s.notifyInteractionWithEscalation(ix, machine, covered, level != "" || key != "" || whyOwner != "", level, key, whyOwner)
 }
 
-// notifyInteractionWithEscalation pushes card ix and records that this pending occurrence was pushed so
-// follow-up reminders fire only for pushed cards and carry persisted escalation metadata when present.
+// notifyInteractionWithEscalation records the push so reminders retain the occurrence and escalation metadata.
 func (s *Service) notifyInteractionWithEscalation(ix proto.Interaction, machine string, covered, escalated bool, level, key, whyOwner string) {
 	s.fleet.mu.Lock()
 	if p := s.fleet.interactions[ix.ID]; p != nil && p.ix.CreatedAt.Equal(ix.CreatedAt) {

@@ -70,7 +70,7 @@ func TestGoldenAssistantClaudeMD(t *testing.T) {
 		t.Fatalf("assistant.prepare compact instructions: %v", bare.prepared[0])
 	}
 	full, _ := bare.prepared[0]["claude_md"].(string)
-	if !strings.Contains(full, `"title":"选择方案"`) || bare.prepared[0]["dir"] != compat.StateDir+"/assistant" {
+	if !strings.Contains(full, `"title":"Rollout comparison"`) || bare.prepared[0]["dir"] != compat.StateDir+"/assistant" {
 		t.Fatalf("assistant.prepare must retain the complete fallback for older nodes: %v", bare.prepared[0])
 	}
 }
@@ -89,7 +89,7 @@ func TestAssistantRichViewPromptKeepsCoreGuidance(t *testing.T) {
 			t.Fatalf("missing core rich view guidance: %s", want)
 		}
 	}
-	for _, moved := range []string{"getBoundingClientRect", "stat_grid 把多项放进 stats 数组", `"title":"选择方案"`} {
+	for _, moved := range []string{"getBoundingClientRect", "stat_grid 把多项放进 stats 数组", `"title":"Rollout comparison"`} {
 		if strings.Contains(text, moved) {
 			t.Fatalf("detailed view procedure remains inline: %s", moved)
 		}
@@ -99,8 +99,8 @@ func TestAssistantRichViewPromptKeepsCoreGuidance(t *testing.T) {
 	if len(blocks) != 1 {
 		t.Fatalf("legacy fallback has %d complete examples, want 1", len(blocks))
 	}
-	if _, err := blocks[0].Parse(); err != nil {
-		t.Fatalf("legacy fallback teaches an invalid view: %v", err)
+	if view, err := blocks[0].Parse(); err != nil || len(wire.Actions(view)) != 0 {
+		t.Fatalf("legacy fallback must teach a valid, read-only view: %v", err)
 	}
 	for _, want := range []string{"getBoundingClientRect", "stat_grid 把多项放进 stats 数组", "persona.reply", "persona.open"} {
 		if !strings.Contains(full, want) {
@@ -115,9 +115,9 @@ func TestAssistantClaudeMDVisualAnswersAnalyticsTriggers(t *testing.T) {
 		triggers []string
 		plainQA  string
 	}{
-		{"zh-Hans", []string{"多指标统计", "分布", "拆解", "量化比较", "数据分析"}, "句简单问答保持纯文本"},
-		{"en", []string{"multi-metric statistics", "distributions", "breakdowns", "quantitative comparisons", "structured data analysis"}, "1–2 sentence Q&A as plain text"},
-		{"ja", []string{"複数指標の統計", "分布", "内訳", "定量比較", "構造化データ分析"}, "1〜2 文の簡単な問答はプレーンテキスト"},
+		{"zh-Hans", []string{"多指标统计", "分布", "拆解", "量化比较", "数据分析", "须用 `ask_user`", "只读 `context_view`", "本地 `$expr`", "非阻塞跟进"}, "句简单问答保持纯文本"},
+		{"en", []string{"multi-metric statistics", "distributions", "breakdowns", "quantitative comparisons", "structured data analysis", "must use `ask_user`", "read-only `context_view`", "local `$expr`", "optional non-blocking follow-ups"}, "1–2 sentence Q&A as plain text"},
+		{"ja", []string{"複数指標の統計", "分布", "内訳", "定量比較", "構造化データ分析", "必ず `ask_user`", "読み取り専用の `context_view`", "ローカルの `$expr`", "進行を止めない任意のフォローアップ"}, "1〜2 文の簡単な問答はプレーンテキスト"},
 	} {
 		for _, mode := range []struct {
 			name    string
@@ -240,8 +240,8 @@ func TestAssistantClaudeMDDelegationBoundary(t *testing.T) {
 		want     []string
 		obsolete string
 	}{
-		{"", []string{"须充分只读取证、次数不限", "调查分级", "当前轮自己查", "跨机器、跨权限或超出一轮", "改代码或多步写入用 `task_plan`", "到源码所在的电脑和目录查"}, "一开始就派只读任务"},
-		{"zh-Hans", []string{"须充分只读取证、次数不限", "调查分级", "当前轮自己查", "跨机器、跨权限或超出一轮", "改代码或多步写入用 `task_plan`", "到源码所在的电脑和目录查"}, "一开始就派只读任务"},
+		{"", []string{"须充分只读取证、次数不限", "本轮自己查本机可读", "跨机、跨权限或本轮做不完", "`task_plan`（`readonly: true`）", "指定源码所在机器和目录", "改代码或多步写入也用 `task_plan`"}, "一开始就派只读任务"},
+		{"zh-Hans", []string{"须充分只读取证、次数不限", "本轮自己查本机可读", "跨机、跨权限或本轮做不完", "`task_plan`（`readonly: true`）", "指定源码所在机器和目录", "改代码或多步写入也用 `task_plan`"}, "一开始就派只读任务"},
 		{"en", []string{"no limit on call count", "Tier investigations", "yourself in this turn", "another computer or other permissions, or outgrows one turn", "Use `task_plan` for code changes", "the computer and directory with the source checkout"}, "Start there with `readonly: true`"},
 		{"ja", []string{"呼び出し回数に制限なく", "調査は段階に分ける", "今のターンで自分で調べる", "1 ターンに収まらない", "`task_plan` で Agent に任せる", "ソースのチェックアウト先のコンピュータとディレクトリを指定する"}, "最初から `readonly: true`"},
 	} {

@@ -1044,9 +1044,7 @@ func TestNotifyJudgmentGatesCannotAllowEverything(t *testing.T) {
 	}
 }
 
-// TestNotifyJudgmentRefusesWhatTheHubRefuses: calls the production handlers reject on their arguments alone never count
-// as a call that reached the owner, and say which production check refused them (the checks are the hub's own,
-// readTaskReviewArgs and parseAskUserArgs).
+// Rejected arguments never count as an owner-facing call, and the score records the production error.
 func TestNotifyJudgmentRefusesWhatTheHubRefuses(t *testing.T) {
 	env := notifyEvalCase{Supervise: &prompts.Supervise{Entries: []prompts.SuperviseEntry{{ID: "t", Kind: sigNeedsYou}}}}.env()
 	opts := []any{map[string]any{"label": "A", "leads_to": "A goes first"}, map[string]any{"label": "B", "leads_to": "B goes first"}}
@@ -1065,6 +1063,8 @@ func TestNotifyJudgmentRefusesWhatTheHubRefuses(t *testing.T) {
 		{"task_review with an unknown verdict", modeleval.Call{Tool: "task_review", Args: map[string]any{"todo_id": "t", "verdict": "maybe"}}, "verdict must be"},
 		{"ask_user repeating a question text", modeleval.Call{Tool: "ask_user", Args: map[string]any{"decision_scope": "owner", "why_owner": "priority",
 			"questions": []any{two("Which?"), two(" Which? ")}}}, "same text|题干完全一样|duplicate_question"},
+		{"ask_user with invalid context_view", modeleval.Call{Tool: "ask_user", Args: map[string]any{"why_owner": "priority",
+			"questions": []any{two("Which?")}, "context_view": map[string]any{"fallback": "Missing layout"}}}, "context_view"},
 		{"ask_user with a reversible default on a personal action", modeleval.Call{Tool: "ask_user", Args: map[string]any{"decision_scope": "owner", "owner_action": "login",
 			"deadline": "2h", "reversible": true, "questions": []any{two("Which?")}}}, "cannot take a default"},
 	} {

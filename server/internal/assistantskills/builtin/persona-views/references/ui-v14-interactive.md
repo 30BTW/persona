@@ -62,7 +62,7 @@ and color for the same part, choose one.
 
 For example, the user asks to explore processing 240 records with 4 workers that each handle 12 records per
 second. Start at those values. The initial completion estimate is 5 seconds. The worker and rate controls update
-the estimate locally, and the final button returns the explored settings to the conversation.
+the estimate locally. An optional button sends the explored values to the conversation for an explanation.
 
 ```persona-view
 {
@@ -97,8 +97,8 @@ the estimate locally, and the final button returns the explored settings to the 
         ]}, 1]}, "detail": "seconds"}
       ]},
       {"type": "button", "title": "Reset settings", "action": {"id": "reset", "set": {"workers": 4, "rate": 12}}},
-      {"type": "button", "title": "Use these settings", "action": {
-        "id": "use-settings", "reply": "Use these processing settings.",
+      {"type": "button", "title": "Explain this estimate", "action": {
+        "id": "explain-estimate", "reply": "Explain this processing-time estimate.",
         "values": {
           "workers": {"$expr": ["fmt", "{0}", {"$expr": ["get", "workers"]}]},
           "rate": {"$expr": ["fmt", "{0}", {"$expr": ["get", "rate"]}]}

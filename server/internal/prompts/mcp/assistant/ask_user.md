@@ -1,4 +1,4 @@
-Ask multiple-choice questions with explicit decision rights. Use decision_scope=internal for execution choices or recommendations: a designated supervisor is woken and answers as the assistant. Owner decisions require why_owner or owner_action. For a personal unlock, use owner_action=personal_unlock and let the owner act in their own app; never request a password or private key. Owners can also type an answer. Default wait=true holds this turn; a user message withdraws a waiting question, and a queued message can release the turn after two minutes. With wait=false, return at once, end the turn without guessing, and receive one later receipt with the answer, cancellation or expiry, including after restart. Questions wait up to two hours, or until deadline. An unanswered internal question authorizes nothing. Owner deadline defaults require reversible=true and recommend on every question; outward, spending, personal and irreversible actions never take a default.{{template "shared/mcp_language" .}}
+Ask multiple-choice questions with explicit decision rights. Use decision_scope=internal for execution choices or advice. The designated supervisor wakes and answers for Assistant. Owner decisions need why_owner or owner_action. For a personal unlock, use owner_action=personal_unlock. The owner acts in their app. Never ask for passwords or private keys. Owners may type answers. With wait=true (default), a new user message withdraws the question. Queued input can release the turn after two minutes. With wait=false, return and end the turn without guessing. One receipt reports answer, cancellation, or expiry even after restart. Wait up to two hours, or until deadline. Unanswered internal questions grant no authority. Owner deadline defaults require reversible=true and a recommend per question. Outward, spending, personal, and irreversible actions never take defaults.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -8,29 +8,35 @@ Ask multiple-choice questions with explicit decision rights. Use decision_scope=
     "decision_scope": {
       "type": "string",
       "enum": ["internal", "owner"],
-      "description": "Internal execution questions go to a supervisor. Owner questions require why_owner or owner_action. Omitting all decision-right metadata is rejected."
+      "description": "Internal questions go to a supervisor. Supply decision rights on every call."
     },
     "why_owner": {
       "type": "string",
       "enum": ["priority", "acceptance", "only_owner_knows", "visible_to_others", "irreversible"],
-      "description": "Why this decision requires the owner; omit for internal execution questions"
+      "description": "Owner-only reason. Omit for internal questions."
     },
     "owner_action": {
       "type": "string",
       "enum": ["personal_unlock", "login", "second_factor", "experience_check", "spending"],
-      "description": "An action only the owner can perform; never include credentials"
+      "description": "Owner-only action. Omit for internal questions. No credentials."
     },
     "wait": {
       "type": "boolean",
-      "description": "default true: hold this turn until the user answers. false: put the card up and return at once; the answer arrives later as a new message in this conversation"
+      "description": "True holds the turn. False returns immediately and delivers the receipt in this conversation."
     },
     "deadline": {
       "type": "string",
-      "description": "optional: until when the questions wait, a duration (\"30m\", \"4h\") or an RFC 3339 time, 1 minute to 30 days ahead; needs reversible and a recommend on every question"
+      "description": "Duration (30m, 4h) or RFC 3339, 1 minute to 30 days ahead. Requires reversible and a recommend per question."
     },
     "reversible": {
       "type": "boolean",
-      "description": "with deadline: whether going ahead with the recommended options can be undone later. false for deleting, sending anything to other people, spending money or changing production: those are never taken by default"
+      "description": "Can the deadline default be undone? False for deletion, external sends, spending, or production changes."
+    },
+    "context_view": {
+      "type": "object",
+      "description": "Read-only UI v14 View (32 KiB max) for tables, metrics, charts, diagrams or formulas. Requires a plain-text fallback. Keep the question answerable on its own. No html, pages, inputs, model or actions.",
+      "required": ["fallback"],
+      "properties": {"fallback": {"type": "string", "minLength": 1, "maxLength": 2000}}
     },
     "questions": {
       "type": "array",
@@ -52,7 +58,7 @@ Ask multiple-choice questions with explicit decision rights. Use decision_scope=
           },
           "recommend": {
             "type": "string",
-            "description": "the label of the option you recommend; required with deadline"
+            "description": "Recommended option label. Required with deadline."
           },
           "options": {
             "type": "array",

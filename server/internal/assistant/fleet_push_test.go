@@ -641,7 +641,6 @@ func waitInputPush(t *testing.T, ft *fleetTest, before int) Notification {
 	return got[before]
 }
 
-// notifyInteractionAt fills levels only when the caller did not explicitly name one, so escalation levels survive.
 func TestNotifyInteractionAtDerivesAndPreservesLevel(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	internalAsk := proto.Interaction{ID: "ix_internal", MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion,
@@ -666,14 +665,14 @@ func TestNotifyInteractionAtDerivesAndPreservesLevel(t *testing.T) {
 		}
 	}
 
-	// The owner-turn ledger source is Service-owned runtime state; it must stay an owner P0 even though a static
-	// question interaction would classify as a non-owner card.
-	ownerTurn := proto.Interaction{ID: "ix_owner_turn", MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion, ToolName: "work_card"}
+	// The transport chooses a compatible alert without changing the original question or its level.
+	ownerTurn := proto.Interaction{ID: "ix_owner_turn", MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion, ToolName: "work_card",
+		ContextView: []byte(`{"fallback":"One region","sections":[{"items":[{"type":"text","text":"One region"}]}]}`), Questions: []proto.Question{{Question: "Roll out now?", Options: []proto.QuestionOption{{Label: "Wait"}}}}}
 	ft.s.cardAsks.Store(ownerTurn.ID, cardOwnerTurnQuestion)
 	t.Cleanup(func() { ft.s.cardAsks.Delete(ownerTurn.ID) })
 	ft.s.notifyInteractionAt(ownerTurn, "Mac", false, "", "", "")
-	if got := waitInputPush(t, ft, len(cases)); got.Level != assistantwire.LevelP0 {
-		t.Fatalf("owner-turn level = %q, want P0", got.Level)
+	if got := waitInputPush(t, ft, len(cases)); got.Level != assistantwire.LevelP0 || got.Interaction == nil || len(got.Interaction.ContextView) == 0 || len(got.Interaction.Questions) != 1 || len(got.Interaction.Questions[0].Options) != 1 {
+		t.Fatalf("owner-turn push = %+v, want P0 and the original question with its evidence and options", got)
 	}
 }
 

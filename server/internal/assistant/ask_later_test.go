@@ -15,12 +15,11 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// ask_user with wait false raises its card and returns at once; whatever ends the card is told to the asking
-// conversation as one message (#4928, ask_later.go). All ids are placeholders.
+const askLaterContext = `{"title":"Rollout comparison","fallback":"Canary covers one region.","sections":[{"items":[{"type":"text","text":"One region"}]}]}`
 
-// With wait false the tool returns at once, with the card out as a waiting question's is (the same questions, tool
-// name and 2-hour expiry) and saying the answer comes later; the owner's answer then goes to the conversation as one
-// message that quotes the question and the answer, and the card is gone. A second answer finds no question.
+var askLaterWithContext = `{"context_view": ` + askLaterContext + `,` + askLaterArgs[1:]
+
+// With wait false the card keeps its usual expiry and sends exactly one answer back to the conversation (#4928).
 func TestAskUserNoWaitReturnsAtOnceAndTheAnswerComesAsAMessage(t *testing.T) {
 	e := newAskTodoEnv(t, nil)
 	ix, text := e.askLater(askLaterArgs)
@@ -65,14 +64,13 @@ func TestAskUserNoWaitReturnsAtOnceAndTheAnswerComesAsAMessage(t *testing.T) {
 	}
 }
 
-// wait true, like no wait at all, holds the call until the answer: the default did not change.
 func TestAskUserWaitTrueStillHoldsTheTurn(t *testing.T) {
 	e := newAskTodoEnv(t, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	done := make(chan string, 1)
 	go func() {
-		text, _ := e.s.toolAskUser(ctx, "server", "c1x1x1", json.RawMessage(strings.Replace(askLaterArgs, `"wait":false`, `"wait":true`, 1)))
+		text, _ := e.s.toolAskUser(ctx, "server", "c1x1x1", json.RawMessage(strings.Replace(askLaterWithContext, `"wait":false`, `"wait":true`, 1)))
 		done <- text
 	}()
 	var ix proto.Interaction
@@ -88,8 +86,8 @@ func TestAskUserWaitTrueStillHoldsTheTurn(t *testing.T) {
 		t.Fatalf("returned before the answer: %q", text)
 	case <-time.After(50 * time.Millisecond):
 	}
-	if ix.Resumable {
-		t.Error("a waiting question's card is resumable")
+	if ix.Resumable || string(ix.ContextView) != askLaterContext || strings.Contains(string(ix.ToolInput), "context_view") {
+		t.Errorf("waiting card is resumable or its evidence is missing or duplicated: %+v", ix)
 	}
 	e.mustEnd(ix.ID, `{"answers":{"Merge the release PR now?":"Wait"}}`)
 	if text := <-done; !strings.Contains(text, "The user answered") {
@@ -150,14 +148,12 @@ func TestAskUserNoWaitClosedCardIsToldOnce(t *testing.T) {
 	}
 }
 
-// A card that expires unanswered becomes the to-do any expired ask_user becomes, and the conversation is told so in
-// one message naming it; closing that to-do later tells it once more, by the to-do's own path.
 func TestAskUserNoWaitExpiredCardBecomesATodoAndSaysSo(t *testing.T) {
 	e := newAskTodoEnv(t, nil)
-	ix, _ := e.askLater(askLaterArgs)
+	ix, _ := e.askLater(askLaterWithContext)
 	e.mustEnd(ix.ID, `{"dismiss":true,"reason":"`+proto.DismissedExpired+`"}`)
 	todo := e.onlyAskTodo()
-	if todo.ID != askTodoID(ix) || todo.Title != "Merge the release PR now?" {
+	if todo.ID != askTodoID(ix) || todo.Title != "Merge the release PR now?" || !strings.Contains(todo.Notes, "Canary covers one region.") {
 		t.Fatalf("to-do %+v", todo)
 	}
 	got := e.told("c1x1x1")
@@ -168,8 +164,7 @@ func TestAskUserNoWaitExpiredCardBecomesATodoAndSaysSo(t *testing.T) {
 	waitFor(t, "told the to-do was closed", func() bool { return len(e.told("c1x1x1")) == 2 })
 }
 
-// The owner writing in the conversation does not take a no-wait question back (no turn is held behind it): the card
-// stays up and its answer still goes, once.
+// Writing in the conversation leaves a no-wait question available for one answer.
 func TestAskUserNoWaitCardStaysWhenTheUserWritesInTheChat(t *testing.T) {
 	e := newAskTodoEnv(t, nil)
 	ix, _ := e.askLater(askLaterArgs)
@@ -204,10 +199,10 @@ func TestAskUserNoWaitSaysWhichQuestionsGotNoAnswer(t *testing.T) {
 func TestAskUserNoWaitSurvivesAManagerRestart(t *testing.T) {
 	st := &memStore{}
 	e := newAskTodoEnv(t, st)
-	ix, _ := e.askLater(askLaterArgs)
+	ix, _ := e.askLater(askLaterWithContext)
 	again := newAskTodoEnv(t, st) // a new manager on the same store
 	qs := again.s.pendingQuestions()
-	if len(qs) != 1 || qs[0].ID != ix.ID || !qs[0].Resumable || !qs[0].ExpiresAt.Equal(ix.ExpiresAt) || len(qs[0].Questions) != 1 {
+	if len(qs) != 1 || qs[0].ID != ix.ID || !qs[0].Resumable || !qs[0].ExpiresAt.Equal(ix.ExpiresAt) || len(qs[0].Questions) != 1 || string(qs[0].ContextView) != askLaterContext {
 		t.Fatalf("the restarted manager reports %+v, want card %s back", qs, ix.ID)
 	}
 	again.mustEnd(ix.ID, `{"answers":{"Merge the release PR now?":"Wait"}}`)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
@@ -1651,32 +1653,30 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 		return "", errors.New("cannot route an internal ask_user during a private (Just me) turn: decide execution details yourself or supply why_owner/owner_action for an owner decision")
 	}
 	expires := now.Add(askUserWait)
-	if !deadline.At.IsZero() {
-		// The deadline is kept as a time in the question's arguments (askDeadlineOf reads it back when it expires), and
-		// the card waits no longer than it.
-		var m map[string]any
+	if len(a.ContextView) > 0 || !deadline.At.IsZero() {
+		var m map[string]json.RawMessage
 		if err := json.Unmarshal(args, &m); err != nil {
 			return "", fmt.Errorf("arguments: %v", err)
 		}
-		m["deadline"] = deadline.At.Format(time.RFC3339Nano)
+		maps.DeleteFunc(m, func(key string, _ json.RawMessage) bool { return strings.EqualFold(key, "context_view") })
+		if !deadline.At.IsZero() { // askDeadlineOf recovers the absolute deadline at expiry.
+			m["deadline"], _ = json.Marshal(deadline.At.Format(time.RFC3339Nano))
+			if deadline.At.Before(expires) {
+				expires = deadline.At
+			}
+		}
 		if args, err = json.Marshal(m); err != nil {
 			return "", err
-		}
-		if deadline.At.Before(expires) {
-			expires = deadline.At
 		}
 	}
 	ix := proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: machine, SessionID: sessionID, SessionTitle: "Persona", Kind: proto.IxQuestion, CanCancel: true,
-		ToolName: "ask_user", ToolInput: args, DecisionClass: askUserDecisionClass(a.WhyOwner, a.OwnerAction),
+		ToolName: "ask_user", ToolInput: args, ContextView: a.ContextView, DecisionClass: askUserDecisionClass(a.WhyOwner, a.OwnerAction),
 		CreatedAt: now.UTC(), ExpiresAt: expires.UTC(),
 	}
-	var sessionRow proto.Session
-	var hasSessionRow bool
-	if c, ok := s.session(ctx, machine, sessionID); ok {
-		ix.Cwd = c.Cwd
-		sessionRow = c
-		hasSessionRow = true
+	sessionRow, hasSessionRow := s.session(ctx, machine, sessionID)
+	if hasSessionRow {
+		ix.Cwd = sessionRow.Cwd
 	}
 	ix = s.resolveAskUserSessionTitle(ctx, ix, sessionRow, hasSessionRow)
 	for i, q := range a.Questions {
@@ -2648,7 +2648,6 @@ func (s *Service) healthTools(ctx context.Context, machine, session string) []pr
 	return localizedMCPTools(toolsNamed(healthToolNames), s.toolLanguage(ctx))
 }
 
-// askUserCall is what ask_user is called with.
 type askUserCall struct {
 	Questions []struct {
 		Question    string                 `json:"question"`
@@ -2656,15 +2655,14 @@ type askUserCall struct {
 		MultiSelect bool                   `json:"multiSelect"`
 		Options     []proto.QuestionOption `json:"options"`
 	} `json:"questions"`
-	// Wait false: the card goes up and the tool returns at once (ask_later.go). Unset is true.
-	Wait          *bool  `json:"wait"`
-	DecisionScope string `json:"decision_scope"`
-	WhyOwner      string `json:"why_owner"`
-	OwnerAction   string `json:"owner_action"`
+	Wait          *bool                `json:"wait"` // Unset waits for an answer.
+	DecisionScope string               `json:"decision_scope"`
+	WhyOwner      string               `json:"why_owner"`
+	OwnerAction   string               `json:"owner_action"`
+	ContextView   wire.ContextViewJSON `json:"context_view,omitempty"`
 }
 
-// parseAskUserArgs reads and checks an ask_user call as of now: questions, the decision rights and the deadline. The
-// notify judgment evaluation reads the model's calls with it too.
+// parseAskUserArgs validates question tool calls for the manager and notify judgment evaluation.
 func parseAskUserArgs(args json.RawMessage, now time.Time) (a askUserCall, da askDeadlineArgs, deadline askDeadline, err error) {
 	if err := json.Unmarshal(args, &a); err != nil || len(a.Questions) == 0 {
 		return a, da, deadline, fmt.Errorf("questions are required")
@@ -2701,6 +2699,13 @@ func parseAskUserArgs(args json.RawMessage, now time.Time) (a askUserCall, da as
 	}
 	if proto.HasDuplicateQuestionText(asked) {
 		return a, da, deadline, i18n.Err("hub-hub.duplicate_question")
+	}
+	if string(a.ContextView) == "null" {
+		a.ContextView = nil
+	} else if len(a.ContextView) != 0 {
+		if _, a.ContextView, err = wire.ParseContextView(a.ContextView); err != nil {
+			return a, da, deadline, fmt.Errorf("context_view: %w", err)
+		}
 	}
 	return a, da, deadline, nil
 }

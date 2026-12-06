@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -26,6 +27,7 @@ const (
 	maxFormQuestions            = 6     // more questions than this are answered in the app (keeps the form under ~200 components)
 	maxFormOptions              = 20    // options shown per question
 	maxQuestionRunes            = 600   // runes of one question's text
+	maxContextFallbackRunes     = 800   // reserve room in the card for the question and its options
 	maxOptionDescRunes          = 150   // runes of one option's description
 	maxOptionDescBudget         = 800   // runes of all option descriptions of one question
 	maxDialogRunes              = 2000  // runes of a screen dialog's detail and question
@@ -85,6 +87,9 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 			return sessionReviewCard(l, ix, v, open, val)
 		}
 		c := ixCard(l, v, "assistant-feishu_cards.tag_question", i18n.T(l, "assistant-feishu_cards.question_summary", i18n.Args{"question": firstQuestion(ix)}))
+		if fallback := wire.ContextViewFallback(ix.ContextView); fallback != "" {
+			c.Markdown(botcard.EscapeMarkdown(clip(fallback, maxContextFallbackRunes)))
+		}
 		if len(ix.Questions) == 1 && !ix.Questions[0].MultiSelect && len(ix.Questions[0].Options) <= 4 {
 			q := ix.Questions[0]
 			c.Markdown(questionText(l, q))

@@ -1181,7 +1181,7 @@ func newOutboxHub(t *testing.T) *outboxHub {
 				if err := json.Unmarshal(params, &n); err != nil {
 					return nil, &rpc.Error{Code: bus.CodeInvalidParams, Message: err.Error()}
 				}
-				h.take("push " + n.Notification.ID)
+				h.take(itemString(assistantwire.OutboxItem{Notification: &n.Notification}))
 				return h.notifyReply, nil
 			case assistantwire.MethodOutbox:
 				if h.legacy {
@@ -1215,8 +1215,11 @@ func newOutboxHub(t *testing.T) *outboxHub {
 }
 
 func itemString(it assistantwire.OutboxItem) string {
-	if it.Notification != nil {
-		return "push " + it.Notification.ID
+	if n := it.Notification; n != nil {
+		if n.Kind == assistantwire.NotifyReply {
+			return "reply " + n.ID
+		}
+		return "push " + n.ID
 	}
 	var m struct {
 		Type string `json:"type"`

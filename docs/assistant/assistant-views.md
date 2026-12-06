@@ -6,7 +6,7 @@ Confirmed product decision: cards, HTML cards included, are always on, with no s
 
 ## Cards reuse extension View
 
-When comparisons, choices, input, or progress monitoring are needed, the assistant decides to draw a card. Cards and extensions share `schema/extension/view.schema.json`, generated types, and component renderers. One-off cards in the body are saved with the transcript; cards that keep updating are handed to the hub through tools for storage.
+The assistant can draw a card to explain a mechanism, compare results, explore a calculation, or show progress. Cards and extensions share `schema/extension/view.schema.json`, generated types, and component renderers. One-off cards in the body are saved with the transcript. Cards that keep updating are handed to the hub through tools for storage.
 
 Conclusions and key numbers still belong in the body. Every card requires a plain-text `fallback` for Watch, notifications, summaries, and unsupported clients. The resident assistant instructions retain these principles and the tool entry points. The embedded `persona-views` built-in skill (`server/internal/assistantskills/builtin/persona-views/SKILL.md`) routes the assistant to one-hop references with construction examples and the HTML sandbox procedure.
 
@@ -16,12 +16,11 @@ Legacy `persona-card` continues to convert to View through `sdk/go/wire/personac
 
 ```persona-view
 {
-  "title": "Which option?",
-  "fallback": "Recommend B: deduplicate the existing queue, half a day. A: rewrite the sync layer, 3 days; C: add monitoring first, 1 hour.",
+  "title": "Queue investigation",
+  "fallback": "Duplicates account for half the retries. You can explore how deduplication works or see the monitoring signals.",
   "sections": [{"items": [
-    {"type": "row", "title": "A Rewrite sync layer", "subtitle": "3 days, high risk", "action": {"id": "a", "reply": "Choose A: rewrite the sync layer"}},
-    {"type": "row", "title": "B Deduplicate queue", "subtitle": "Half a day, recommended", "badge": {"text": "Recommended", "tone": "positive"}, "action": {"id": "b", "reply": "Choose B: deduplicate the queue"}},
-    {"type": "row", "title": "C Add monitoring first", "subtitle": "1 hour", "action": {"id": "c", "reply": "Choose C: add monitoring first"}}
+    {"type": "row", "title": "Deduplication", "action": {"id": "dedup", "reply": "Explain how queue deduplication works."}},
+    {"type": "row", "title": "Monitoring signals", "action": {"id": "signals", "reply": "Show which metrics reveal duplicate retries."}}
   ]}]
 }
 ```
@@ -29,6 +28,14 @@ Legacy `persona-card` continues to convert to View through `sdk/go/wire/personac
 A `persona-view` code block contains a View; single-component shorthand is also supported but still requires `fallback`, and is wrapped into a View during parsing. `fallback` is at most 2000 characters and the whole block at most 64 KB. Each card supports at most 8 named detail pages, each with at most 300 components; each reply displays at most 3 cards, with excess cards showing fallback.
 
 Components reuse existing extension text, markdown, row, metric, stat_grid, chart, table, progress, field, segmented, empty, loading, etc. List search, filters, and loading more reuse View search, filter, and Section.more. Timeline, diff / code, image, tabs, and pie will be added to the same Component union in later small PRs, shared by extensions and the assistant; these are follow-up work within this task, and existing components must not be presented as completing them.
+
+## Decision questions and their evidence
+
+The control plane uses `ask_user` for any choice, approval, or confirmation that is needed to proceed or has consequences. Existing tool approvals still authorize tool execution. The data plane uses `persona-view` for explanations, comparisons, local `$expr` calculators, progress, and optional follow-ups that can be skipped without holding the task or authorizing anything.
+
+When a table, metric, chart, diagram, or formula helps someone make a decision, attach it to the question as the optional `context_view` object. Use a complete UI v14 View with `sections` and a nonempty plain-text `fallback` of at most 2,000 characters. The encoded attachment is limited to 32 KiB. Use literal display data and actionless components. The manager rejects pages, actions, HTML, input controls, and local models or expressions before it publishes the question. The ordinary question and its options still contain the decision and enough context to answer it.
+
+The manager stores the validated evidence with the interaction. Its text and data enter sensitivity checks. When the complete text exceeds the tagging budget, the question stays out of automatic channel broadcasts. The fallback appears before the options on a Lark question card and in the to-do notes if the question expires. Notifications with evidence require opening the question to answer. Clients that predate the field continue to show the ordinary question and options. Native and web rendering of the optional attachment follows separately. See [rolling-upgrade compatibility](../protocol/rolling-upgrade-compatibility.md#ask_user-visual-evidence).
 
 ## Card identity
 
@@ -199,7 +206,7 @@ The assistant is always taught persona-view and the card tools (`view_show`, `vi
 
 Rolling upgrades: the hub still sends `persona_view: true` and `html_views: true` in the assistant's hello, so a manager from before keeps drawing cards; a current manager reads neither, so an older hub with its switches off changes nothing there (that hub's own features and checks still follow its switches until it is updated). Health conversations keep their own persona-card charts (`health_claude_md.md`).
 
-Prompts explain component selection: options for decisions, table for comparisons, metric / chart for numbers, progress live cards for processes, forms for information gathering; if one sentence suffices, do not draw. Each card fits one phone screen, with details in named pages or the body; at most 3 cards, fallback required, conclusions still in the body. Decisions that require waiting for the user's answer and authorization for dangerous operations still use ask_user; cards cannot bypass tool approval.
+Prompts recommend tables for comparisons, metrics and charts for numbers, and live cards for progress. Brief replies stay in prose. Chat cards fit one phone screen, with details in named pages or the body, a fallback for each card, and conclusions in the body. Required or consequential decisions use `ask_user`, with read-only visual evidence when helpful.
 
 From `server/`, `go test ./internal/assistant/modeleval -run VisualAnswers` checks the synthetic visual-answer cases
 and their reference cards offline. Set `PERSONA_LIVE_AI` to a Messages API configuration, as for the supervision

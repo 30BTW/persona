@@ -13,11 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// What the core says of an agent's question, permission, plan or terminal dialog to the chat that shows it as a card
-// (the lark module's asks.go and ask_cards.go, #13404): who asks and for which task, the conversation's page and the
-// core's wording of it as one value (ixView), where its card goes as the channels' runs say (ixRoute), and whether
-// its words are sensitive (ixSensitive). The cards themselves, their state and their answers are the module's.
-
 // ixView is what ix's card says of the core (assistantwire.AskView).
 func (s *Service) ixView(ctx context.Context, ix proto.Interaction) assistantwire.AskView {
 	var v assistantwire.AskView
@@ -63,10 +58,10 @@ func (s *Service) ixRoute(ctx context.Context, ix proto.Interaction) assistantwi
 	return out
 }
 
-// ixSensitive: ix's card says something sensitive (its words and its track's default categories): "all cards" does
-// not take it, only a chat that drives its conversation (health.go, info_use.go).
+// ixSensitive protects automatic broadcasts when a card is sensitive or its attached evidence cannot be tagged in full.
 func (s *Service) ixSensitive(ctx context.Context, ix proto.Interaction) bool {
-	return s.exitPolicy(ctx, interactionText(ix), ix.SessionID, s.ixSpace(ctx, ix)).Redact
+	text := interactionText(ix)
+	return (len(ix.ContextView) > 0 && infoTagClip(text) != text) || s.exitPolicy(ctx, text, ix.SessionID, s.ixSpace(ctx, ix)).Redact
 }
 
 // ixState is the core's live record of interaction id: ended (interaction.ended came, maybe while its card was

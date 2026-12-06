@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -52,6 +53,10 @@ func AskTodoNotes(l i18n.Lang, loc *time.Location, ix proto.Interaction) string 
 	var b strings.Builder
 	b.WriteString(i18n.T(l, "assistant-ask_todo.notes_asked", i18n.Args{"conversation": ix.SessionTitle,
 		"when": ix.CreatedAt.In(loc).Format("01-02 15:04")}))
+	if fallback := wire.ContextViewFallback(ix.ContextView); fallback != "" {
+		b.WriteString("\n\n")
+		b.WriteString(fallback)
+	}
 	for _, q := range ix.Questions {
 		b.WriteString("\n\n")
 		if len(ix.Questions) > 1 {

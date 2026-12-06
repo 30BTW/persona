@@ -74,8 +74,8 @@ func TestPersonaViewSkillExamplesMatchWireSchema(t *testing.T) {
 			})
 		}
 	}
-	if count < 4 {
-		t.Errorf("found %d valid examples, want at least 4", count)
+	if count < 5 {
+		t.Errorf("found %d valid examples, want at least 5", count)
 	}
 
 	for _, example := range []struct {
@@ -87,7 +87,14 @@ func TestPersonaViewSkillExamplesMatchWireSchema(t *testing.T) {
 		{reference: viewsInteractive, components: []string{wire.ComponentCellStrip, wire.ComponentMatrixGrid}},
 		{reference: viewsCharts, components: []string{wire.ComponentStatGrid, wire.ComponentChart, wire.ComponentDiagram}},
 		{reference: viewsForms, components: []string{wire.ComponentRow, wire.ComponentField}, qualifies: func(view *wire.View) bool {
-			return len(view.Pages) > 0 && slices.ContainsFunc(wire.Actions(view), func(action *wire.Action) bool { return action.Push != nil })
+			actions := wire.Actions(view)
+			for _, page := range view.Pages {
+				actions = append(actions, wire.Actions(&page)...)
+			}
+			return len(view.Pages) > 0 &&
+				slices.ContainsFunc(actions, func(action *wire.Action) bool { return action.Push != nil }) &&
+				slices.ContainsFunc(actions, func(action *wire.Action) bool { return action.Submit && action.Reply != "" }) &&
+				!slices.ContainsFunc(actions, func(action *wire.Action) bool { return action.Confirm != "" })
 		}},
 		{reference: viewsHTML, components: []string{wire.ComponentHtml}},
 	} {
@@ -112,7 +119,9 @@ func interactiveExampleActions(view *wire.View) bool {
 	actions := wire.Actions(view)
 	return view.Model != nil &&
 		slices.ContainsFunc(actions, func(action *wire.Action) bool { return action.Set != nil }) &&
-		slices.ContainsFunc(actions, func(action *wire.Action) bool { return action.Reply != "" && len(action.ValueBindings) != 0 })
+		slices.ContainsFunc(actions, func(action *wire.Action) bool {
+			return action.Reply == "Explain this processing-time estimate." && len(action.ValueBindings) != 0
+		}) && !slices.ContainsFunc(actions, func(action *wire.Action) bool { return action.Confirm != "" || action.Submit })
 }
 
 func viewExampleComponents(view *wire.View) []wire.Component {
@@ -135,7 +144,9 @@ func TestPersonaViewSkillRouting(t *testing.T) {
 		t.Errorf("persona-views entry has %d lines, want at most 90", n)
 	}
 	for _, want := range []string{"UI v14", "Tier 0", "fallback", "View.model", "todo_visual",
-		"ask_user", "Borderless Seamless Flat", "tabular-nums"} {
+		"| Request a required choice or input, approval, or consequential confirmation | `ask_user` with optional read-only `context_view`",
+		"| Offer an optional non-blocking follow-up, show detail, or update live progress | Tier 0 declarative `persona-view`",
+		"Borderless Seamless Flat", "tabular-nums"} {
 		if !strings.Contains(entry, want) {
 			t.Errorf("persona-views entry is missing %q", want)
 		}
@@ -184,6 +195,13 @@ func TestPersonaViewSkillRouting(t *testing.T) {
 
 func TestPersonaViewSkillReferenceContracts(t *testing.T) {
 	files := viewsSkillMarkdown(t)
+	forms := string(files[viewsForms])
+	for _, want := range []string{"Use `ask_user` when progress needs a choice or input", "read-only `context_view`",
+		"## Optional forms and navigation", "End the turn after sending the card", "## Live cards"} {
+		if !strings.Contains(forms, want) {
+			t.Errorf("optional forms and live cards reference is missing %q", want)
+		}
+	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "schema", "extension", "view.schema.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -319,8 +337,9 @@ func TestPersonaViewSkillFrontmatterProactiveTriggers(t *testing.T) {
 	for _, want := range []string{
 		"Use before constructing persona-view", "proactively", "mechanisms", "algorithms", "architectures", "memory",
 		"spatial", "formulas", "interactive parameter calculators", "trade-offs", "quantitative comparisons",
-		"choices", "forms", "dashboards", "progress", "multi-dimensional metrics", "statistical summaries",
-		"distributions", "breakdowns", "structured data analysis", "text_only",
+		"dashboards", "progress", "multi-dimensional metrics", "statistical summaries",
+		"distributions", "breakdowns", "structured data analysis", "text_only", "optional non-blocking follow-ups",
+		"Required or consequential decisions go through ask_user with optional read-only context_view",
 	} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("persona-views frontmatter description missing %q: %q", want, desc)

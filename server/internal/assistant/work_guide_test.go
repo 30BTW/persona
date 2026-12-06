@@ -59,8 +59,8 @@ func TestWorkGuideFreshChatSettings(t *testing.T) {
 		if present != enabled {
 			t.Fatalf("unexpected native guide selection %t", present)
 		}
-		views, ok := p["views_guide_md"].(string)
-		if !ok || !strings.Contains(full, `"title":"选择方案"`) || strings.Contains(views, `"title":"选择方案"`) ||
+		const comparisonExample = `"title":"Rollout comparison"`
+		if views, ok := p["views_guide_md"].(string); !ok || !strings.Contains(full, comparisonExample) || strings.Contains(views, comparisonExample) ||
 			strings.Contains(views, "persona-work") != enabled || strings.Contains(views, "concern_report") == enabled {
 			t.Fatal("the views guide or its legacy fallback did not match the available skills")
 		}
@@ -70,7 +70,7 @@ func TestWorkGuideFreshChatSettings(t *testing.T) {
 					t.Errorf("procedure %s", migrated)
 				}
 			}
-			if !strings.Contains(short, `"title":"选择方案"`) || !strings.Contains(short, "persona-work") {
+			if !strings.Contains(short, comparisonExample) || !strings.Contains(short, "persona-work") {
 				t.Error("work and views fallbacks are not independently selectable")
 			}
 			if len(short) >= len(full) {
