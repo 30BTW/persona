@@ -131,7 +131,7 @@ func (s *Service) replyTick(now time.Time, after time.Duration) {
 	}
 	var looks []look
 	b := &s.reply
-	for _, m := range s.fleetMachines() {
+	for _, m := range s.strictFleetMachines() {
 		asks := false // whether one may ask, read in place: the list is not copied
 		if _, listed := s.nodeSessionsWhere(m.ID, func(c *proto.Session) bool {
 			asks = asks || mayAsk(c, triage)

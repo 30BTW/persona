@@ -83,7 +83,8 @@ func wholeBefore(t *testing.T, s *Service, machine string) []proto.Session {
 	if _, err := s.archiveStore().Setting(context.Background(), agentArchivesKey, &records); err != nil {
 		t.Fatal(err)
 	}
-	list := overlayBefore(machine, s.decoratedUnarchived(machine), records, nil, mark)
+	list, _ := s.decoratedUnarchived(machine, true)
+	list = overlayBefore(machine, list, records, nil, mark)
 	s.foldInventory(machine, list)
 	return list
 }

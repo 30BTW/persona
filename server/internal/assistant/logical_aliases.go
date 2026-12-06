@@ -92,16 +92,16 @@ func (s *Service) primaryHasAssistantSession(cfg Settings, sid string) bool {
 }
 
 func (s *Service) dedupeAssistantConversations(cfg Settings, rows []proto.Session) []proto.Session {
-	logical, _, _ := s.logicalIndex()
+	logical, _, _ := s.readLogicalIndex(false)
 	return logicalrow.DedupeConversations(rows, cfg.MachineID, func(id string) string { return s.explicitAssistantOwner(cfg, id) }, s.sameMachine, logical)
 }
 
 func (s *Service) isShadowedAssistant(cfg Settings, machine, sid string) bool {
-	logical, _, _ := s.logicalIndex()
+	logical, _, _ := s.readLogicalIndex(false)
 	return logicalrow.IsShadowedAssistant(machine, sid, cfg.MachineID, func(id string) string { return s.explicitAssistantOwner(cfg, id) }, s.sameMachine, logical, func(id string) bool { return s.primaryHasAssistantSession(cfg, id) })
 }
 
 func (s *Service) shadowedAssistantKeys(cfg Settings, machine string, rows []proto.Session) map[[2]string]bool {
-	logical, _, _ := s.logicalIndex()
+	logical, _, _ := s.readLogicalIndex(true)
 	return logicalrow.ShadowedAssistantKeys(machine, rows, cfg.MachineID, func(id string) string { return s.explicitAssistantOwner(cfg, id) }, s.sameMachine, logical, func(id string) bool { return s.primaryHasAssistantSession(cfg, id) })
 }

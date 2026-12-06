@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
@@ -137,8 +138,8 @@ type fleetBook struct {
 	// cards sent without the rest of the list. foldMeta / crossParents / crossChildren track only machines
 	// participating in cross-machine subagent hierarchies so unrelated machines stay on the local fast path.
 	foldMu        sync.Mutex
-	folds         map[string]sessionFold
-	foldMeta      map[string][]foldEntry
+	folds         map[string]fleetinventory.Fold
+	foldMeta      map[string][]fleetinventory.Entry
 	crossParents  map[string]map[string]bool // childMachine -> referenced parentMachines
 	crossChildren map[string]map[string]bool // parentMachine -> referencing childMachines
 

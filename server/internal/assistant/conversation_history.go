@@ -1113,7 +1113,7 @@ func (s *Service) historyLoop(ctx context.Context) {
 		if st := s.historyDB(ctx); st != nil {
 			s.historySweep(ctx, st)
 		} else if st, ok := s.store().(conversationHistoryStore); ok {
-			rows, _, err := s.logicalIndex()
+			rows, _, err := s.readLogicalIndex(false)
 			if err == nil && len(rows) > 0 {
 				syncCtx := context.WithValue(context.WithValue(ctx, logicalSourceKey{}, true), logicalHistoryOnlyKey{}, true)
 				s.historySweep(syncCtx, st)

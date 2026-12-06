@@ -209,7 +209,8 @@ func TestSessionReviewRunningIsUniqueAndReviewerHidden(t *testing.T) {
 	if got := sessionReviewIDs(fx.ft.s.publishList(sessionReviewMachine)); !slices.Equal(got, []string{sessionReviewSource}) {
 		t.Fatalf("Agent list includes the independent reviewer: %v", got)
 	}
-	if got := sessionReviewIDs(fx.ft.s.decoratedUnarchived(sessionReviewMachine)); !slices.Equal(slices.Sorted(slices.Values(got)), []string{reviewer, sessionReviewSource}) {
+	rows, _ := fx.ft.s.decoratedUnarchived(sessionReviewMachine, true)
+	if got := sessionReviewIDs(rows); !slices.Equal(slices.Sorted(slices.Values(got)), []string{reviewer, sessionReviewSource}) {
 		t.Fatalf("the manager lost the reviewer from its own node inventory: %v", got)
 	}
 }

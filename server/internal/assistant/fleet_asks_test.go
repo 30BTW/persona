@@ -71,12 +71,12 @@ func TestDecoratedListsAnswerAsAfresh(t *testing.T) {
 	} {
 		d.setSessions("box", slices.Clone(c.list))
 		reads = 0
-		got := s.decoratedUnarchived("box")
+		got, _ := s.decoratedUnarchived("box", true)
 		if reads != c.reads {
 			t.Errorf("%s: AskOf ran %d times, want %d", c.name, reads, c.reads)
 		}
 		kept := swapAsks(s, nil) // afresh
-		want := s.decoratedUnarchived("box")
+		want, _ := s.decoratedUnarchived("box", true)
 		swapAsks(s, kept)
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: decorated with the memo\n%+v\nafresh\n%+v", c.name, got, want)

@@ -399,13 +399,18 @@ func (svc *Service) applyArchives(ctx context.Context, machine string, list []pr
 // archivedInventory is machine's whole list with the archive applied (archivedSessions), its children folded under
 // their parents among the rows left listed (foldInventory).
 func (svc *Service) archivedInventory(ctx context.Context, machine string) ([]proto.Session, bool, error) {
-	return svc.archivedInventoryAtMark(ctx, machine, svc.archiveMark())
+	mark := svc.archiveMark()
+	list, known := svc.decoratedUnarchived(machine, false)
+	if !known {
+		return nil, false, errUnknownSessionList
+	}
+	return svc.archiveInventory(ctx, machine, list, mark)
 }
 
-// archivedInventoryAtMark applies only activity visible at mark, so a publisher cannot undo an archive written after
+// archiveInventory applies only activity visible at mark, so a publisher cannot undo an archive written after
 // the operation whose publication it is finishing.
-func (svc *Service) archivedInventoryAtMark(ctx context.Context, machine string, mark uint64) ([]proto.Session, bool, error) {
-	list, changed, err := svc.archivedSessions(ctx, machine, svc.decoratedUnarchived(machine), mark)
+func (svc *Service) archiveInventory(ctx context.Context, machine string, list []proto.Session, mark uint64) ([]proto.Session, bool, error) {
+	list, changed, err := svc.archivedSessions(ctx, machine, list, mark)
 	svc.foldInventory(machine, list)
 	return list, changed, err
 }
@@ -626,7 +631,7 @@ func runtimeListID(machine, session string) string {
 // decorated applies manager-owned archive visibility and hub deletion notes to its final agent states.
 func (svc *Service) decorated(machine string) []proto.Session {
 	list, _, err := svc.archivedInventory(context.Background(), machine)
-	if err != nil {
+	if err != nil && err != errUnknownSessionList {
 		svc.logf("load agent archives: %v", err)
 	}
 	return svc.withoutHubDeleted(machine, list)
@@ -634,16 +639,18 @@ func (svc *Service) decorated(machine string) []proto.Session {
 
 // decoratedInto is decorated with the machine's rows copied into buf's array instead of a new one (liveLoop's own
 // list of the machine from its last round, fleetInputsInto). The node's rows overwrite the array's whole before they
-// are decorated, so nothing of its last decoration stays; the list returned is buf's array unless it outgrew it. Its
-// rows are folded as archivedInventory folds them, and the fold is kept for the machine the same way.
+// are decorated. If the read fails, omit the machine from this round without replacing its marks or fold with an
+// empty inventory. A later round reads it again, using the same buffer.
 func (svc *Service) decoratedInto(machine string, buf []proto.Session) []proto.Session {
 	mark := svc.archiveMark() // before the list is read, as archivedInventory
-	list := buf[:0]
-	if svc.devs != nil {
-		list, _ = svc.devs.AppendSessions(list, machine)
+	if buf == nil {
+		buf = []proto.Session{}
 	}
-	list, _, err := svc.archivedSessions(context.Background(), machine, svc.decorateInventory(machine, list, true), mark)
-	svc.foldInventory(machine, list)
+	list, known := svc.nodeSessions(machine, buf, true)
+	if !known {
+		return buf[:0]
+	}
+	list, _, err := svc.archiveInventory(context.Background(), machine, svc.decorateInventory(machine, list, true), mark)
 	if err != nil {
 		svc.logf("load agent archives: %v", err)
 	}
@@ -664,7 +671,7 @@ func (svc *Service) listArchivedSessions(w http.ResponseWriter, r *http.Request)
 	}
 	out := []proto.Session{}
 	ext := r.Header.Get(RoleHeader) == roleExtension // never a conversation of a space hidden from extensions (docs/extensions/extensions.md)
-	for _, m := range svc.fleetMachines() {
+	for _, m := range svc.strictFleetMachines() {
 		if mid != "" && mid != m.ID {
 			continue
 		}

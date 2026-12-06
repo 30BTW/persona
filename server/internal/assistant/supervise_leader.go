@@ -531,7 +531,7 @@ func (s *Service) leaderCandidateSession(ctx context.Context, cfg Settings, id s
 	seen := map[string]bool{s.canonical(cfg.MachineID): true}
 	var others []string
 	if s.devs != nil {
-		for _, m := range s.fleetMachines() {
+		for _, m := range s.strictFleetMachines() {
 			if m.ID != "" {
 				others = append(others, m.ID)
 			}

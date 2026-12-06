@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -993,9 +994,11 @@ func TestDirectionTreeSupervisorHeldDirectAndFoldedSubagentCards(t *testing.T) {
 	// Fold s-alpha-sub under s-alpha-parent as fleet_fold does on the hub.
 	e.s.fleet.foldMu.Lock()
 	if e.s.fleet.folds == nil {
-		e.s.fleet.folds = map[string]sessionFold{}
+		e.s.fleet.folds = map[string]fleetinventory.Fold{}
 	}
-	e.s.fleet.folds["mac"] = sessionFold{under: map[string]string{"s-alpha-sub": "s-alpha-parent"}}
+	e.s.fleet.folds["mac"] = fleetinventory.FoldSessions([]proto.Session{
+		{SessionID: "s-alpha-parent"}, {SessionID: "s-alpha-sub", ParentSessionID: "s-alpha-parent"},
+	}, nil)
 	e.s.fleet.foldMu.Unlock()
 
 	e.s.fleet.mu.Lock()
@@ -1178,12 +1181,13 @@ func TestCardStateChangedRefreshesTodoViewsAndDirectionTree(t *testing.T) {
 
 	e.s.fleet.foldMu.Lock()
 	if e.s.fleet.folds == nil {
-		e.s.fleet.folds = map[string]sessionFold{}
+		e.s.fleet.folds = map[string]fleetinventory.Fold{}
 	}
-	e.s.fleet.folds["worker-box"] = sessionFold{
-		under:        map[string]string{"s-child": "s-parent"},
-		underMachine: map[string]string{"s-child": "mac"},
-	}
+	child := proto.Session{SessionID: "s-child", ParentSessionID: "s-parent"}
+	child.SetParentMachineID("mac")
+	e.s.fleet.folds["worker-box"] = fleetinventory.FoldFleet(map[string][]proto.Session{
+		"mac": {{SessionID: "s-parent"}}, "worker-box": {child},
+	}, nil)["worker-box"]
 	e.s.fleet.foldMu.Unlock()
 
 	e.f.setSessions("mac", proto.Session{MachineID: "mac", SessionID: "s-parent", State: proto.StateNeedsYou, PendingInteractions: 1})

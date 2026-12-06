@@ -329,7 +329,7 @@ func (s *Service) todoMachineNames(ctx context.Context, feed []timeline.FeedItem
 	}
 	names := map[string]string{}
 	if s.fleetOn() {
-		for _, m := range s.fleetMachines() {
+		for _, m := range s.strictFleetMachines() {
 			names[m.ID] = m.Name
 		}
 		return names

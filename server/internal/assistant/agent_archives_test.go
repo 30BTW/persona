@@ -284,7 +284,7 @@ func TestAgentSessionArchiveIgnoresAListReadBeforeIt(t *testing.T) {
 	})
 	s, ctx := ft.s, context.Background()
 	mark := s.archiveMark()
-	stale := s.decoratedUnarchived("mac") // the reader reads the list: the agent still waits on the user
+	stale, _ := s.decoratedUnarchived("mac", true) // the reader reads the list: the agent still waits on the user
 	closed := row
 	closed.Status, closed.State, closed.PaneID = proto.StatusOffline, proto.StateOffline, ""
 	ft.d.setSessions("mac", []proto.Session{closed}) // its node lists it closed

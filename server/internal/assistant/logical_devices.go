@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
@@ -70,66 +71,40 @@ type logicalSourceKey struct{}
 type logicalHistoryOnlyKey struct{}
 
 type logicalDeviceState struct {
+	index      fleetinventory.Index
 	mu         sync.Mutex
-	at         time.Time
-	rows       []db.LogicalConversation
-	index      map[[2]string]*db.LogicalConversation
 	running    map[[2]string]bool
 	sweepAfter [2]string
 	watches    map[[2]string]json.RawMessage
 }
 
-// Reads may use a short-lived projection index. Authority and execution never do:
-// logicalCall and logicalCaller always consult Postgres and its execution leases.
+// logicalIndex is for display projections. Callers that act on the index or make a
+// fail-closed decision use readLogicalIndex(false). Execution still checks Postgres leases.
 func (s *Service) logicalIndex() ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation, error) {
+	return s.readLogicalIndex(true)
+}
+
+func (s *Service) readLogicalIndex(useLastGood bool) ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation, error) {
 	st, ok := s.store().(logicalConversationStore)
 	if !ok {
 		return nil, nil, nil
 	}
-	b := &s.logical
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.index != nil && time.Since(b.at) < time.Second {
-		return b.rows, b.index, nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	rows, err := st.LogicalConversations(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	index := map[[2]string]*db.LogicalConversation{}
-	for i := range rows {
-		c := &rows[i]
-		index[[2]string{c.MachineID, c.SessionID}] = c
-		for _, seg := range c.Segments {
-			index[[2]string{seg.MachineID, seg.SessionID}] = c
-		}
-	}
-	b.rows, b.index, b.at = rows, index, time.Now()
-	return rows, index, nil
+	return s.logical.index.Read(useLastGood, st.LogicalConversations, s.logf)
 }
 
-func (s *Service) logicalChanged() {
-	s.logical.mu.Lock()
-	s.logical.at = time.Time{}
-	s.logical.mu.Unlock()
-}
+func (s *Service) logicalChanged() { s.logical.index.Invalidate() }
 
 // logicalIndexCached returns the in-memory logical conversation projection without touching
 // Postgres. Used by transaction-boundary guards (taskCloseWorkSnapshot, ownerResultDelivery)
 // that must never re-enter the DB pool (#18578).
 func (s *Service) logicalIndexCached() ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation) {
-	b := &s.logical
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.rows, b.index
+	return s.logical.index.Cached()
 }
 
 // refreshLogicalIndex warms the in-memory logical conversation projection before entering a
 // DB transaction whose commit-boundary guard reads live device/session state.
 func (s *Service) refreshLogicalIndex() {
-	_, _, _ = s.logicalIndex()
+	_, _, _ = s.readLogicalIndex(false)
 }
 
 // deviceSummaryNoDB reads a machine's live online summary strictly from memory, consulting the
@@ -152,16 +127,7 @@ func (s *Service) deviceSummaryNoDB(machine string) (devices.Summary, bool) {
 		return m, true
 	}
 	rows, _ := s.logicalIndexCached()
-	for _, c := range rows {
-		if c.MachineID == machine {
-			if a, active := c.Active(); active {
-				m, found := ld.Devices.Summary(a.MachineID)
-				m.ID = machine
-				return m, found
-			}
-		}
-	}
-	return devices.Summary{}, false
+	return fleetinventory.ProjectedSummary(rows, machine, ld.Devices.Summary)
 }
 
 // nodeSessionNoDB reads a session's live state strictly from memory, consulting the cached
@@ -205,61 +171,34 @@ func (d *logicalDevices) Has(machine string) bool {
 	if d.Devices.Has(machine) {
 		return true
 	}
-	rows, _, err := d.s.logicalIndex()
-	if err != nil {
-		return false
-	}
-	for _, c := range rows {
-		if c.MachineID == machine {
-			return true
-		}
-	}
-	return false
+	rows, _, err := d.s.readLogicalIndex(false)
+	return err == nil && fleetinventory.HasRoot(rows, machine)
 }
 
 func (d *logicalDevices) Canonical(machine string) string {
-	rows, _, err := d.s.logicalIndex()
-	if err == nil {
-		for _, c := range rows {
-			if c.MachineID == machine {
-				return machine
-			}
-		}
+	rows, _, err := d.s.readLogicalIndex(false)
+	if err == nil && fleetinventory.HasRoot(rows, machine) {
+		return machine
 	}
 	return d.Devices.Canonical(machine)
 }
 
-func (d *logicalDevices) List() []devices.Summary {
+func (d *logicalDevices) List() []devices.Summary { return d.listMachines(false) }
+
+func (d *logicalDevices) listMachines(useLastGood bool) []devices.Summary {
 	out := d.Devices.List()
-	rows, _, err := d.s.logicalIndex()
+	rows, _, err := d.s.readLogicalIndex(useLastGood)
 	if err != nil {
 		return out
 	}
-	seen := map[string]bool{}
-	for i := range out {
-		seen[out[i].ID] = true
-		if !out[i].Online {
-			if _, ok := d.liveTarget(out[i].ID); ok {
-				out[i].Online = true
-			}
-		}
-	}
-	for _, c := range rows {
-		if seen[c.MachineID] {
-			continue
-		}
-		if active, ok := c.Active(); ok {
-			if m, ok := d.Devices.Summary(active.MachineID); ok {
-				m.ID = c.MachineID
-				out = append(out, m)
-				seen[c.MachineID] = true
-			}
-		}
-	}
-	return out
+	return fleetinventory.ProjectMachines(out, rows, d.Devices.Summary)
 }
 
 func (d *logicalDevices) Summary(machine string) (devices.Summary, bool) {
+	return d.machineSummary(machine, false)
+}
+
+func (d *logicalDevices) machineSummary(machine string, useLastGood bool) (devices.Summary, bool) {
 	if m, ok := d.Devices.Summary(machine); ok {
 		m.ID = d.Canonical(machine)
 		if !m.Online {
@@ -269,20 +208,11 @@ func (d *logicalDevices) Summary(machine string) (devices.Summary, bool) {
 		}
 		return m, true
 	}
-	rows, _, err := d.s.logicalIndex()
+	rows, _, err := d.s.readLogicalIndex(useLastGood)
 	if err != nil {
 		return devices.Summary{}, false
 	}
-	for _, c := range rows {
-		if c.MachineID == machine {
-			if a, ok := c.Active(); ok {
-				m, found := d.Devices.Summary(a.MachineID)
-				m.ID = machine
-				return m, found
-			}
-		}
-	}
-	return devices.Summary{}, false
+	return fleetinventory.ProjectedSummary(rows, machine, d.Devices.Summary)
 }
 
 func (d *logicalDevices) Shown(machine string) (devices.Shown, bool) {
@@ -292,7 +222,7 @@ func (d *logicalDevices) Shown(machine string) (devices.Shown, bool) {
 	if shown, ok := d.Devices.Shown(machine); ok {
 		return shown, true
 	}
-	rows, _, err := d.s.logicalIndex()
+	rows, _, err := d.s.readLogicalIndex(false)
 	if err != nil {
 		return devices.Shown{}, false
 	}
@@ -313,7 +243,7 @@ func (d *logicalDevices) ConnectedAt(machine string) time.Time {
 	if d.Devices.Has(machine) {
 		return d.Devices.ConnectedAt(machine)
 	}
-	rows, _, err := d.s.logicalIndex()
+	rows, _, err := d.s.readLogicalIndex(false)
 	if err == nil {
 		for _, c := range rows {
 			if c.MachineID == machine {
@@ -341,7 +271,7 @@ func (s *Service) logicalConversationSpace(ctx context.Context, c *db.LogicalCon
 // logical conversation's segment ids (when present in the logical index) and any explicit non-empty Space
 // already carried on the row. Returns known=false when the space cannot be determined or the store fails.
 func (s *Service) logicalRowSpace(ctx context.Context, row proto.Session) (string, bool) {
-	_, index, err := s.logicalIndex()
+	_, index, err := s.readLogicalIndex(false)
 	if err != nil {
 		return "", false
 	}
@@ -362,7 +292,7 @@ func (s *Service) isLogicalOfflineRow(row proto.Session) bool {
 	if !row.Assistant || row.Cwd != "" || row.Space != "" || row.SessionID == "" {
 		return false
 	}
-	_, index, err := s.logicalIndex()
+	_, index, err := s.readLogicalIndex(false)
 	if err != nil {
 		return true
 	}
@@ -442,7 +372,7 @@ func (d *logicalDevices) logicalRow(c *db.LogicalConversation, resolveSpace bool
 }
 
 func (d *logicalDevices) Session(machine, session string) (proto.Session, bool) {
-	_, index, err := d.s.logicalIndex()
+	_, index, err := d.s.readLogicalIndex(false)
 	if err != nil {
 		return proto.Session{}, false
 	}
@@ -460,9 +390,15 @@ func (d *logicalDevices) Session(machine, session string) (proto.Session, bool) 
 }
 
 func (d *logicalDevices) Sessions(machine string) ([]proto.Session, bool) {
-	rows, index, err := d.s.logicalIndex()
+	list, found, err := d.readSessions(machine, false)
+	return list, found && err == nil
+}
+
+// readSessions distinguishes an index read error from a successful projection with no such machine.
+func (d *logicalDevices) readSessions(machine string, useLastGood bool) ([]proto.Session, bool, error) {
+	rows, index, err := d.s.readLogicalIndex(useLastGood)
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	var out []proto.Session
 	known := false
@@ -489,7 +425,7 @@ func (d *logicalDevices) Sessions(machine string) ([]proto.Session, bool) {
 			}
 		}
 	}
-	return out, known
+	return out, known, nil
 }
 
 func (d *logicalDevices) AppendSessions(dst []proto.Session, machine string) ([]proto.Session, bool) {
@@ -565,7 +501,7 @@ func (d *logicalDevices) Follow(ctx context.Context, machine, session string, on
 // The manager retains the root bus destination even if its original computer
 // disappeared. It advertises no physical session mapping to the transport hub.
 func (s *Service) logicalProjectStates(st devicewire.States) devicewire.States {
-	rows, _, err := s.logicalIndex()
+	rows, _, err := s.readLogicalIndex(false)
 	if err != nil {
 		return st
 	}
@@ -617,21 +553,11 @@ func (d *logicalDevices) liveTarget(machine string) (string, bool) {
 	if source, ok := d.Devices.Summary(machine); ok && source.Online {
 		return "", false
 	}
-	rows, _, err := d.s.logicalIndex()
+	rows, _, err := d.s.readLogicalIndex(false)
 	if err != nil {
 		return "", false
 	}
-	for _, c := range rows {
-		if c.MachineID != machine {
-			continue
-		}
-		if a, ok := c.Active(); ok && a.MachineID != machine {
-			if target, found := d.Devices.Summary(a.MachineID); found && target.Online {
-				return a.MachineID, true
-			}
-		}
-	}
-	return "", false
+	return fleetinventory.OnlineTarget(rows, machine, d.Devices.Summary)
 }
 
 type logicalSegmentInputStore interface {

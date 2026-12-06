@@ -229,7 +229,7 @@ func (s *Service) interactionSpacePolicyBlocked(ctx context.Context, hintMachine
 			}
 		}
 	}
-	for _, m := range s.fleetMachines() {
+	for _, m := range s.strictFleetMachines() {
 		if checkMachine(m.ID) {
 			return true, true
 		}

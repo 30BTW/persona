@@ -352,7 +352,7 @@ func (s *Service) assistantMachines(ctx context.Context, cfg Settings) []string 
 		add(lm)
 	}
 	if s.devs != nil {
-		for _, m := range s.fleetMachines() {
+		for _, m := range s.strictFleetMachines() {
 			add(m.ID)
 		}
 	} else {
@@ -373,7 +373,7 @@ func (s *Service) hasExtraViewMachines(ctx context.Context, v Settings) bool {
 		return true
 	}
 	if s.devs != nil {
-		for _, m := range s.fleetMachines() {
+		for _, m := range s.strictFleetMachines() {
 			if m.ID != "" && !s.sameMachine(m.ID, v.MachineID) {
 				return true
 			}
@@ -696,7 +696,7 @@ func (s *Service) conversationMachine(ctx context.Context, sid, machine string) 
 	}
 	var found []proto.Session
 	if s.devs != nil {
-		for _, m := range s.fleetMachines() {
+		for _, m := range s.strictFleetMachines() {
 			if sess, ok := s.devs.Session(m.ID, sid); ok && (m.isAssistant(sess) || sess.LogicalPlaceholder && sess.Assistant) {
 				sess.MachineID = m.ID
 				found = append(found, sess)

@@ -1002,7 +1002,8 @@ func TestMeetingRoomRowSaysItsOrigin(t *testing.T) {
 	ft.s.titleFixed("mac", sid, started, titleMeeting, "Design review")
 	ft.s.originSet(ctx, "mac", "agent", OriginTask, "task1", "")
 	rows := map[string]proto.Session{}
-	for _, sess := range ft.s.decoratedUnarchived("mac") {
+	list, _ := ft.s.decoratedUnarchived("mac", true)
+	for _, sess := range list {
 		rows[sess.SessionID] = sess
 	}
 	if r := rows[sid]; !r.Assistant || r.Origin != OriginMeeting || r.OriginRef != meetingRec || !strings.Contains(r.Title, "Design review") {

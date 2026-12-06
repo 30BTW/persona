@@ -179,7 +179,7 @@ func (s *Service) fleetInputsForRound(kept map[string][]proto.Session, quiet *[]
 	for i, m := range machines {
 		// A machine listed twice would decorate into the same array twice: only its first list is kept.
 		if kept == nil || slices.ContainsFunc(machines[:i], func(o fleetMachine) bool { return o.ID == m.ID }) {
-			lists[i] = s.decorated(m.ID)
+			lists[i] = s.decoratedInto(m.ID, nil)
 		} else {
 			lists[i] = s.decoratedInto(m.ID, kept[m.ID])
 			keepList(kept, m.ID, lists[i])

@@ -658,7 +658,7 @@ func TestSubagentCheckedRetainsArchivedAcrossPublishAndRefresh(t *testing.T) {
 	s.decorateSubagents(ctx, "box", []proto.Session{{MachineID: "box", SessionID: "box-live-1", Status: proto.StatusIdle}})
 
 	// Cold pass: publish (decoratedApart) then live refresh (decoratedInto).
-	shown, archived := s.decoratedApart("mac", s.archiveMark())
+	shown, archived, _ := s.decoratedApart("mac", s.archiveMark())
 	for _, row := range shown {
 		if row.Archived && !row.Assistant {
 			t.Fatalf("decoratedApart leaked archived row %s into shown", row.SessionID)

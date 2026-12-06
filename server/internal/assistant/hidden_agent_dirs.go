@@ -133,7 +133,7 @@ func (s *Service) getHiddenAgentDirs(ctx context.Context) (string, error) {
 		return "No machines.", nil
 	}
 	var b strings.Builder
-	for _, m := range s.fleetMachines() {
+	for _, m := range s.strictFleetMachines() {
 		rules, home, err := s.agentDirs.HiddenAgentDirs(ctx, m.ID)
 		if err != nil {
 			return "", err

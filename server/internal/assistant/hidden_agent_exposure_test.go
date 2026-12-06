@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -83,7 +84,7 @@ func TestHiddenDirectoryFoldDoesNotCountChildren(t *testing.T) {
 		{SessionID: "hidden-child", ParentSessionID: "parent", IsSubagent: true, State: proto.StateNeedsYou, Hierarchy: &proto.SessionHierarchy{HiddenByDirectory: true}},
 		{SessionID: "visible-child", ParentSessionID: "parent", IsSubagent: true, State: proto.StateWorking},
 	}
-	foldSessions(list, nil).apply(list)
+	fleetinventory.FoldSessions(list, nil).Apply(list)
 	if got := list[0].Children(); got.Total != 1 || got.Working != 1 || got.NeedsYou != 0 {
 		t.Fatalf("hidden child's state leaked into parent: %+v", got)
 	}

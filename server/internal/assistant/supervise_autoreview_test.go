@@ -410,7 +410,8 @@ func TestReviewerHiddenFromTheSessionList(t *testing.T) {
 	if got := ids(s.publishList("box")); !slices.Equal(got, []string{"worker"}) {
 		t.Fatalf("the apps' list: %v", got)
 	}
-	if got := ids(s.decoratedUnarchived("box")); len(got) != 2 {
+	rows, _ := s.decoratedUnarchived("box", true)
+	if got := ids(rows); len(got) != 2 {
 		t.Fatalf("the node's list: %v", got)
 	}
 	if got, ok := s.decoratedSession("box", "reviewer"); !ok || got.SessionID != "reviewer" {

@@ -333,14 +333,17 @@ func (s *Service) sessionsChanged(machine string) {
 	if _, ok := s.fleetMachine(machine); !ok {
 		return
 	}
-	list := s.publishList(machine)
-	s.syncScreenInteractions(machine, list)
+	list, known := s.publishListAtArchiveMark(machine)
+	s.syncPendingInteractionsToNode(machine)
+	if known {
+		s.syncScreenInteractions(machine, list)
+	}
 	s.syncPlanInteractions(machine)
 }
 
 // publishSessions tells the hub the machine's session list as the apps get it now.
 func (s *Service) publishSessions(machine string) {
-	if _, ok := s.fleetMachine(machine); !ok {
+	if _, ok := s.fleetMachineByID(machine, true); !ok {
 		return
 	}
 	s.publishList(machine)
@@ -352,7 +355,7 @@ func (s *Service) publishSessions(machine string) {
 // The list is decorated and told under sentMu: two publishers (FleetUp's lists, a snapshot's changed machines) would
 // otherwise each decorate, then tell in either order, and an older list could land last on the hub and stay there.
 func (s *Service) publishList(machine string) []proto.Session {
-	list := s.publishListAtArchiveMark(machine)
+	list, _ := s.publishListAtArchiveMark(machine)
 	s.syncPendingInteractionsToNode(machine)
 	return list
 }
@@ -360,7 +363,7 @@ func (s *Service) publishList(machine string) []proto.Session {
 // publishListAtArchiveMark publishes with a fixed archive read marker when an operation supplies one. Otherwise it
 // takes the current marker under sentMu, as publishList always has. A fixed marker keeps a close completion's publish
 // from treating a newer archive write as activity visible to that close.
-func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []proto.Session {
+func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) ([]proto.Session, bool) {
 	f := &s.fleet
 	f.sentMu.Lock()
 	defer f.sentMu.Unlock()
@@ -374,14 +377,21 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 	}
 	var list []proto.Session
 	var archived archivedPart
+	var known bool
 	if apart {
-		list, archived = s.decoratedApart(machine, mark)
+		list, archived, known = s.decoratedApart(machine, mark)
 	} else {
-		var err error
-		list, _, err = s.archivedInventoryAtMark(context.Background(), machine, mark)
-		if err != nil {
-			s.logf("load agent archives: %v", err)
+		list, known = s.decoratedUnarchived(machine, true)
+		if known {
+			var err error
+			list, _, err = s.archiveInventory(context.Background(), machine, list, mark)
+			if err != nil {
+				s.logf("load agent archives: %v", err)
+			}
 		}
+	}
+	if !known {
+		return nil, false // keep what the hub was told, without retaining another copy here
 	}
 	// A deleted conversation's row is the assistant's, never an archived one: it goes with the rows the apps see.
 	list = s.deletionRows(context.Background(), machine, list, true)
@@ -435,11 +445,11 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 	if jsonv2.MarshalWrite(&f.enc, msg, json.DefaultOptionsV1()) == nil {
 		told = sentList{n: f.enc.Len(), sum: sha256.Sum256(f.enc.Bytes())}
 		if told == f.sent[machine] {
-			return list
+			return list, true
 		}
 		b = bytes.Clone(f.enc.Bytes()) // enc is the next list's: what is told is never written again
 	} else if f.sent[machine].n == 0 {
-		return list
+		return list, true
 	}
 	if f.sent == nil {
 		f.sent = map[string]sentList{}
@@ -454,7 +464,7 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 	s.todoRunsChanged(machine) // a card, a seen turn: a to-do's view may file it elsewhere (todo_view_push.go)
 	s.hub.Tell(assistantwire.EventFleetSessions, rpc.Marshaled(b))
 	s.liveChanged(false)
-	return list
+	return list, true
 }
 
 // toldList is machine's list as fleet.sessions tells it the hub: its rows, those whose pushes are off, and the order of
@@ -472,8 +482,12 @@ func (s *Service) toldList(machine string, list []proto.Session, orders *spaceor
 
 // decoratedApart is decorated told apart at mark (archiveApplied.apart): the rows the apps see, folded as the whole
 // list folds them, and the archived rows.
-func (s *Service) decoratedApart(machine string, mark uint64) ([]proto.Session, archivedPart) {
-	a, _, err := s.applyArchives(context.Background(), machine, s.decoratedUnarchived(machine), mark, true)
+func (s *Service) decoratedApart(machine string, mark uint64) ([]proto.Session, archivedPart, bool) {
+	list, known := s.decoratedUnarchived(machine, true)
+	if !known {
+		return nil, archivedPart{}, false
+	}
+	a, _, err := s.applyArchives(context.Background(), machine, list, mark, true)
 	if err != nil {
 		s.logf("load agent archives: %v", err)
 	}
@@ -482,7 +496,7 @@ func (s *Service) decoratedApart(machine string, mark uint64) ([]proto.Session, 
 	// while archived stays in the subagent negative-cache retention set.
 	s.foldInventoryWithRetained(machine, shown, archived)
 	s.foldSubset(machine, archived.rows)
-	return shown, archived
+	return shown, archived, true
 }
 
 // archivedSent is what was told of a machine's archived rows last (fleet.archived): the record set and listed keys
@@ -555,10 +569,14 @@ type sentList struct {
 	sum [sha256.Size]byte
 }
 
-// decorated returns a machine's sessions as the apps get them: the unified states, the pending interaction counts,
+// decoratedUnarchived returns a machine's sessions with the unified states, the pending interaction counts,
 // what the assistant says of its conversations, the work and todos.
-func (s *Service) decoratedUnarchived(machine string) []proto.Session {
-	return s.decorateInventory(machine, s.nodeSessions(machine), true) // a copy already: the devices' list stays as it is
+func (s *Service) decoratedUnarchived(machine string, useLastGood bool) ([]proto.Session, bool) {
+	list, known := s.nodeSessions(machine, nil, useLastGood)
+	if !known {
+		return nil, false
+	}
+	return s.decorateInventory(machine, list, true), true
 }
 
 // addHeldRows keeps held messages reachable when their Agent is absent from a complete node list. It only changes
@@ -848,7 +866,11 @@ func (s *Service) listedSessions(ctx context.Context, machine string) ([]proto.S
 		return nil, ErrNoDevice // as sessions.list says
 	}
 	mark := s.archiveMark()
-	list, err := s.archivedListed(context.Background(), m.ID, s.decorateInventory(m.ID, s.nodeSessions(m.ID), true), mark)
+	list, known := s.decoratedUnarchived(m.ID, false)
+	if !known {
+		return nil, errUnknownSessionList
+	}
+	list, err := s.archivedListed(context.Background(), m.ID, list, mark)
 	if err != nil {
 		s.logf("load agent archives: %v", err)
 	}
