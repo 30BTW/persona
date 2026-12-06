@@ -67,7 +67,7 @@ func (n *Node) resolvedCodexAssistantDir(id string, st sessionState, pass *codex
 	resolved := ""
 	n.state.update(id, func(v *sessionState) bool {
 		if n.assistantManagerID.Load() != manager || !canRestoreCodexAssistant(*v) ||
-			v.CreationID != current.CreationID || v.Incarnation != current.Incarnation {
+			v.CreationID != current.CreationID || v.Incarnation != current.Incarnation || v.TodoCreationID != current.TodoCreationID {
 			return false
 		}
 		if v.Cwd != "" {

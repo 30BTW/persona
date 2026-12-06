@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -253,6 +254,12 @@ type SendParams struct {
 	// OriginDeviceID is the hub-authenticated paired device ID (for example "dev_...") that sent this message, or
 	// "" when not sent by a paired user device. Set by the hub from verified credentials, never from request body.
 	OriginDeviceID wireids.DeviceID `json:"origin_device_id,omitempty"`
+	// Caller carries hub-verified device ownership metadata for enrolled-device
+	// human turns (never Submission). Older hubs omit it.
+	Caller *devicewire.Caller `json:"caller,omitempty"`
+	// ShareTurnToken is a center-hub-issued short-lived token bound to this
+	// conversation turn for pending-claim delegation verification.
+	ShareTurnToken string `json:"share_turn_token,omitempty"`
 }
 
 // KeepUndeliveredParams is assistant.keep_undelivered's params. Params are the app's message as it came (text, images,

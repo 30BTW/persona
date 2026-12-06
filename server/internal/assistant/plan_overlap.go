@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -35,6 +36,7 @@ type planOverlapCache struct {
 type planStartOptions struct {
 	skipIndices         []int
 	allowOverlapIndices []int
+	shareDelegation     *devicewire.ShareDelegationRequest
 }
 
 func planStartOptionsFromInput(skipIndices, allowOverlapIndices []int) planStartOptions {

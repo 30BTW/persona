@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -138,6 +139,8 @@ var ShareRoutes = []string{
 	"GET /api/v1/sessions/{mid}/{sid}/share-catalog",
 	"POST /api/v1/sessions/{mid}/{sid}/share-preview",
 	"GET /api/v1/sessions/{mid}/{sid}/share-preview/{preview_id}",
+	"GET /api/v1/sessions/{mid}/{sid}/ownership-claim",
+	"POST /api/v1/sessions/{mid}/{sid}/ownership-claim",
 	"POST /api/v1/agent-shares",
 	"GET /api/v1/agent-shares",
 	"GET /api/v1/agent-shares/{share_id}",
@@ -150,6 +153,86 @@ const SharingCapability = "agent_sharing.v1"
 const ProjectionMethod = "session.share_projection"
 const ProjectionCapability = "share_projection.v1"
 const CreationCapability = "creation_receipt.v1"
+const TodoCreationCapability = "todo_creation_id.v1"
+
+// ShareDelegationKind distinguishes Step 1 turn-bound candidate claims from
+// Step 2 owner-initiated plan-card direct starts.
+type ShareDelegationKind string
+
+const (
+	ShareDelegationTurnCandidate ShareDelegationKind = "turn_candidate"
+	ShareDelegationPlanStart     ShareDelegationKind = "plan_start"
+)
+
+// Valid reports whether k is a defined ShareDelegationKind value.
+func (k ShareDelegationKind) Valid() bool {
+	return k == ShareDelegationTurnCandidate || k == ShareDelegationPlanStart
+}
+
+// ShareCreationMode instructs the devices manager whether a verified new
+// session start writes a direct ownership intent or a pending-claim intent.
+type ShareCreationMode string
+
+const (
+	ShareCreationDirect    ShareCreationMode = "direct"
+	ShareCreationCandidate ShareCreationMode = "candidate"
+)
+
+// Valid reports whether m is a defined ShareCreationMode value.
+func (m ShareCreationMode) Valid() bool {
+	return m == ShareCreationDirect || m == ShareCreationCandidate
+}
+
+// SharePlanID identifies a task plan referenced by a delegated sharing proof.
+type SharePlanID string
+
+// Valid reports whether id is non-empty.
+func (id SharePlanID) Valid() bool { return id != "" }
+
+// ShareDelegationRequest carries a hub-issued delegation token on an internal
+// delegated session start so the center hub can live-verify ownership eligibility.
+type ShareDelegationRequest struct {
+	Kind                ShareDelegationKind `json:"kind"`
+	Token               string              `json:"token"`
+	ConversationMachine wireids.MachineID   `json:"conversation_machine_id,omitempty"`
+	ConversationSession wireids.SessionID   `json:"conversation_session_id,omitempty"`
+	ClientMsgID         wireids.ClientMsgID `json:"client_msg_id,omitempty"`
+	PlanID              SharePlanID         `json:"plan_id,omitempty"`
+	TaskIndex           int                 `json:"task_index,omitempty"`
+	TodoID              wireids.TodoID      `json:"todo_id,omitempty"`
+}
+
+const MethodShareVerifyDelegation = "sharing.verify_delegation"
+
+// ShareVerifyDelegationParams asks the center hub to verify a delegation token
+// for a newly created session on MachineID.
+type ShareVerifyDelegationParams struct {
+	MachineID  wireids.MachineID      `json:"machine_id"`
+	Delegation ShareDelegationRequest `json:"delegation"`
+}
+
+// ShareVerifyDelegationResult is the center hub's live verification verdict.
+type ShareVerifyDelegationResult struct {
+	Verified  bool              `json:"verified"`
+	Caller    Caller            `json:"caller,omitempty"`
+	Authority ShareAuthority    `json:"share_authority,omitempty"`
+	Mode      ShareCreationMode `json:"share_mode,omitempty"`
+}
+
+var ShareVerifyDelegationMethod = buswire.Method[ShareVerifyDelegationParams, ShareVerifyDelegationResult]{Name: MethodShareVerifyDelegation}
+
+type shareDelegationKey struct{}
+
+// WithShareDelegation attaches an internal delegated sharing request to ctx.
+func WithShareDelegation(ctx context.Context, req ShareDelegationRequest) context.Context {
+	return context.WithValue(ctx, shareDelegationKey{}, req)
+}
+
+// ShareDelegationOf reads an internal delegated sharing request from ctx.
+func ShareDelegationOf(ctx context.Context) (ShareDelegationRequest, bool) {
+	req, ok := ctx.Value(shareDelegationKey{}).(ShareDelegationRequest)
+	return req, ok
+}
 
 // ShareMessageID names one projected message a ShareSelection selects, as the
 // catalog and preview list it. Publishing re-hashes it into a

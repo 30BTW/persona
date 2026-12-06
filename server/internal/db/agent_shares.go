@@ -192,7 +192,10 @@ func (d *DB) AttributeSession(ctx context.Context, o SessionShareOwnership, admi
 			return err
 		}
 		o.Revision = 1
-		_, err := tx.Exec(ctx, `INSERT INTO session_share_ownership(machine_id,session_id,issuer,owner_subject,incarnation,assignment_generation,audit_id) VALUES($1,$2,$3,$4,$5,$6,$7)`, o.Machine, o.SessionID, o.Issuer, o.Subject, o.Incarnation, o.Generation, o.AuditID)
+		if _, err := tx.Exec(ctx, `INSERT INTO session_share_ownership(machine_id,session_id,issuer,owner_subject,incarnation,assignment_generation,audit_id) VALUES($1,$2,$3,$4,$5,$6,$7)`, o.Machine, o.SessionID, o.Issuer, o.Subject, o.Incarnation, o.Generation, o.AuditID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM session_share_claim_candidates WHERE machine_id=$1 AND session_id=$2`, o.Machine, o.SessionID)
 		return err
 	})
 	return o, err

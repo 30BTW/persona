@@ -85,6 +85,13 @@ var commonRoutineNouns = []string{
 	"巡检", // i18n-ignore: matches owner's Chinese routine noun
 }
 
+// IsUnattended reports whether (machine, session) is currently executing in an
+// unattended or non-owner context (scheduled round, external watch wake,
+// handover, inbox, page routine, or guest conversation).
+func (c *Component) IsUnattended(ctx context.Context, machine, session string) bool {
+	return c.recurringCallUnattended(ctx, machine, session)
+}
+
 // recurringCallUnattended reports whether the calling conversation is in an
 // unattended or non-owner execution context where direct cardless recurring
 // task creation/modification is never permitted.

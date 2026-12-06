@@ -149,6 +149,10 @@ func (h *Hub) shareManagerCapable(id string) bool {
 }
 func (h *Hub) forwardShareManagement(w http.ResponseWriter, r *http.Request) {
 	shareHeaders(w)
+	if h.isMember() && isShareClaimRoute(r) {
+		h.shareTransportError(w, r, http.StatusConflict, "member_hub")
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		if _, err := adminWriteCheck(r); err != nil {
 			h.shareTransportError(w, r, 400, "invalid_request")
@@ -293,7 +297,7 @@ func (h *Hub) shareRelay(w http.ResponseWriter, r *http.Request, id string, c de
 			Code string `json:"code"`
 		}
 		_ = json.Unmarshal(res.Body, &e)
-		allowed := map[string]bool{"share_changed": true, "revision_conflict": true, "creation_already_committed": true, "idempotency_conflict": true, "owner_enrollment_required": true, "ownership_unbound": true, "snapshot_changed": true, "preview_required": true, "preview_changed": true, "public_origin_unavailable": true, "insecure_transport_ack_required": true, "invalid_request": true, "invalid_selection": true, "invalid_expiry": true, "source_limit": true, "source_incomplete": true, "source_unsupported": true, "share_limit": true, "not_found": true, "authority_unavailable": true, "inspection_changed": true, "ownership_conflict": true}
+		allowed := map[string]bool{"share_changed": true, "revision_conflict": true, "creation_already_committed": true, "idempotency_conflict": true, "owner_enrollment_required": true, "ownership_unbound": true, "snapshot_changed": true, "preview_required": true, "preview_changed": true, "public_origin_unavailable": true, "insecure_transport_ack_required": true, "invalid_request": true, "invalid_selection": true, "invalid_expiry": true, "source_limit": true, "source_incomplete": true, "source_unsupported": true, "source_changed": true, "member_hub": true, "share_limit": true, "not_found": true, "authority_unavailable": true, "inspection_changed": true, "ownership_conflict": true}
 		if !allowed[e.Code] {
 			e.Code = "authority_unavailable"
 		}

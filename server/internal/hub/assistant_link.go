@@ -196,6 +196,12 @@ func (h *Hub) startConversationOnce() http.HandlerFunc {
 		r = withManager(withHumanStart(r), id) // a person's own app: its first message is theirs (secret_handoff.go)
 		if legacyAppOwner(r.Context()) {
 			r = r.WithContext(assistantwire.WithReplyInput(r.Context()))
+		} else if !h.isMember() && personSent(r.Context()) {
+			if caller, tokenHash, ok := h.admitOwnerDevice(r); ok {
+				proof := h.mintTurnStartProof(id, tokenHash, caller)
+				defer h.deleteTurnStartProof(proof)
+				r = withShareTurnStartProof(r, proof)
+			}
 		}
 		if h.busConnOf(id) == nil {
 			writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
@@ -300,7 +306,8 @@ func (l assistantLink) deviceCallFrom(ctx context.Context, from string, p assist
 					StartIdempotency:  info.Protocol > 0 && slices.Contains(info.Capabilities, nodeproto.StartIdempotency),
 					ScratchWorkspace:  info.Protocol > 0 && slices.Contains(info.Capabilities, nodeproto.ScratchWorkspace),
 					ExternalInventory: info.Protocol > 0 && slices.Contains(info.Capabilities, nodeproto.ExternalLauncherInventory),
-					RepoAdapters:      online && info.Protocol > 0 && slices.Contains(info.Capabilities, nodeproto.RepoAdapters)})
+					RepoAdapters:      online && info.Protocol > 0 && slices.Contains(info.Capabilities, nodeproto.RepoAdapters),
+					TodoCreationID:    info.Protocol > 0 && slices.Contains(info.Capabilities, nodeproto.TodoCreationID)})
 			}
 			d := &h.devices
 			d.mu.Lock()
@@ -400,6 +407,21 @@ func (l assistantLink) deviceCallFrom(ctx context.Context, from string, p assist
 			return nil, err
 		}
 		defer release()
+	}
+	if devicewire.IsSessionStart(p.Method) {
+		m.mu.Lock()
+		todoCap := m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.TodoCreationID)
+		m.mu.Unlock()
+		if !todoCap {
+			ctx = withLegacyTodoStart(ctx)
+		} else {
+			ctx = withAllowTodoCreationID(ctx)
+			if p.ShareDelegation != nil && !rawParamsHaveResume(p.Params) {
+				if res := h.verifyShareDelegation(ctx, from, m.cfg.ID, *p.ShareDelegation); res.Verified {
+					ctx = withVerifiedDelegatedShare(ctx, res)
+				}
+			}
+		}
 	}
 	var out json.RawMessage
 	if err := m.call(ctx, p.Method, p.Params, &out); err != nil {

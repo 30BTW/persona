@@ -69,7 +69,7 @@ func (b *busNode) Call(ctx context.Context, method string, params, out any) erro
 	}
 	if devicewire.IsSessionStart(method) || method == "session.send" {
 		attachNodeCaller(ctx, &p)
-		if p.Caller != nil && p.Caller.OwnerSubject != "" {
+		if p.Authority == nil && p.Caller != nil && p.Caller.OwnerSubject != "" {
 			if store := b.h.shareRoutingStore(); store != nil {
 				if route, err := store.ShareRouting(ctx, b.h.hubID(), b.id, owner); err == nil {
 					p.Authority = &route.Authority

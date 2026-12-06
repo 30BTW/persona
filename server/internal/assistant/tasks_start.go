@@ -563,6 +563,10 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				queuedRecheck = append(queuedRecheck, workspaceTarget{machine: task.Queue.Workspace.Machine, path: task.Queue.Workspace.Path})
 				continue
 			}
+			if opts.shareDelegation != nil && task.Queue == nil && task.Continues == "" && task.ReuseTodo == "" {
+				req := *opts.shareDelegation
+				task.shareDelegation = &req
+			}
 			s.startPlanTaskAsync(p.ID, p.Conversation, i, task, false, func() {
 				held := task.ReuseTodo
 				if held == "" && task.InboxItem != "" {

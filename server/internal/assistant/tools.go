@@ -1269,7 +1269,16 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", fmt.Errorf("the task could not be queued; no agent was started: %w", err)
 		}
 		decision.TaskID = task.ID
-		params["creation_id"], params["incarnation"] = task.ID, "start_"+randomHex(8)
+		if s.supportsTodoCreationID(am) {
+			params["todo_creation_id"] = task.ID
+			if resume, _ := params["resume_session_id"].(string); resume == "" {
+				if turn, ok := s.verifiedShareTurn(sctx, machine, self); ok {
+					sctx = devicewire.WithShareDelegation(sctx, turn.Request())
+				}
+			}
+		} else {
+			params["creation_id"], params["incarnation"] = task.ID, "start_"+randomHex(8)
+		}
 		params["op_id"] = "op_" + randomHex(12)
 		if hand == nil && s.supportsStartIdempotency(am) {
 			params["idempotency_key"] = proto.NewStartIdempotencyKey(time.Now())

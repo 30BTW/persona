@@ -51,6 +51,7 @@ type sessionState struct {
 	TaskInstructionChannel string   `json:"task_instruction_channel,omitempty"`
 	CreationID             string   `json:"creation_id,omitempty"`
 	Incarnation            string   `json:"incarnation,omitempty"`
+	TodoCreationID         string   `json:"todo_creation_id,omitempty"`
 	Pane                   string   `json:"pane,omitempty"`
 	// PersonaTab reports that Pane was opened by Persona itself (not adopted via Run Agent Here), so a herdr restart
 	// that drops pane metadata tokens can safely restore persona_tab while the Agent is live there.
@@ -252,6 +253,9 @@ func (s *stateFile) merge(m map[string]sessionState) {
 			}
 			if cur.LaunchTranscript == "" {
 				cur.LaunchTranscript = v.LaunchTranscript
+			}
+			if cur.TodoCreationID == "" {
+				cur.TodoCreationID = v.TodoCreationID
 			}
 			if v.RuntimeAssistant && cur.Pane == "" {
 				cur.RuntimeAssistant = true
@@ -721,6 +725,9 @@ func (s *stateFile) put(id string, v sessionState) bool {
 		}
 		if old.CreationID != "" {
 			v.CreationID, v.Incarnation = old.CreationID, old.Incarnation
+		}
+		if old.TodoCreationID != "" {
+			v.TodoCreationID = old.TodoCreationID
 		}
 		// A send can save its metadata after an interrupt recorded a newer Stop.
 		if v.StopCauseAt < old.StopCauseAt {

@@ -147,9 +147,14 @@ func (s *Service) roundsSeen(list []proto.Session) {
 	}
 }
 
-// ownerPreempts: the owner's message is about to go to conversation id; whether the round there is one the owner did
-// not start, so the message carries interject_background. Read only: the mark stands for the owner's later messages
-// in the same round, and for this one sent again.
+func (s *Service) isBackgroundRound(id string) bool {
+	b := &s.preempt
+	b.mu.Lock()
+	m, ok := b.rounds[id]
+	b.mu.Unlock()
+	return ok && m.kind != "" && (m.running || time.Since(m.at) <= backgroundRoundStartWait)
+}
+
 func (s *Service) ownerPreempts(id string) bool {
 	b := &s.preempt
 	b.mu.Lock()

@@ -45,6 +45,8 @@ func (d *Devices) shareRoutes(mux *http.ServeMux) {
 		}
 	}
 	mux.HandleFunc("GET /api/v1/sessions/{mid}/{sid}/share-catalog", wrap(d.shareCatalog))
+	mux.HandleFunc("GET /api/v1/sessions/{mid}/{sid}/ownership-claim", wrap(d.shareClaimInspect))
+	mux.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/ownership-claim", wrap(d.shareClaimConfirm))
 	mux.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/share-preview", wrap(d.sharePreviewCreate))
 	mux.HandleFunc("GET /api/v1/sessions/{mid}/{sid}/share-preview/{preview_id}", wrap(d.sharePreviewRead))
 	mux.HandleFunc("POST /api/v1/agent-shares", wrap(d.shareCreate))
@@ -78,7 +80,19 @@ func (d *Devices) shareCatalog(w http.ResponseWriter, r *http.Request) error {
 			if reason == "not_found" {
 				reason = "not_owner"
 			}
-			return shareEncode(w, map[string]any{"can_share": false, "reason": reason, "can_include_future": false, "messages": []any{}})
+			denied := shareCatalogDeniedResponse{
+				CanShare:         false,
+				Reason:           reason,
+				CanIncludeFuture: false,
+				Messages:         []struct{}{},
+			}
+			if reason == "ownership_unbound" {
+				if a, ok := d.canClaimSession(r.Context(), r.PathValue("mid"), r.PathValue("sid")); ok {
+					denied.CanClaim = true
+					shareReport(w, a)
+				}
+			}
+			return shareEncode(w, denied)
 		}
 		id = rand.Text()
 	}

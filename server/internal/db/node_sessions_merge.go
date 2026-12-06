@@ -11,6 +11,7 @@ import (
 // store-side projections, so the two must stay in lockstep.
 func MergeNodeSession(newer *NodeSession, older NodeSession) {
 	newer.CreationID = firstNonEmpty(newer.CreationID, older.CreationID)
+	newer.TodoCreationID = firstNonEmpty(newer.TodoCreationID, older.TodoCreationID)
 	newer.Incarnation = firstNonEmpty(newer.Incarnation, older.Incarnation)
 	newer.LaunchTranscript = firstNonEmpty(newer.LaunchTranscript, older.LaunchTranscript)
 	newer.ParentSessionID = firstNonEmpty(newer.ParentSessionID, older.ParentSessionID)

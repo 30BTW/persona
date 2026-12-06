@@ -44,6 +44,14 @@ func (s *Service) supportsStartIdempotency(m Device) bool {
 	return m.StartIdempotency
 }
 
+func (s *Service) supportsTodoCreationID(m Device) bool {
+	physical := s.physicalDevices()
+	if d, ok := physical.(nodeAnnouncer); ok && physical.Has(m.ID) {
+		return d.NodeAnnounced(m.ID, nodeproto.TodoCreationID)
+	}
+	return m.TodoCreationID
+}
+
 func (t PlanTask) canWaitForReconnect() bool {
 	return t.planID != "" && t.TodoID != "" && t.Machine != "" &&
 		t.inPane == "" && !t.usesPreparedWorkspace() && !t.startWithoutReplay()

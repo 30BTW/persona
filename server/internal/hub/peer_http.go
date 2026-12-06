@@ -326,6 +326,10 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 			refuseWebBundleOwner(w)
 			return
 		}
+		if isShareClaimRoute(r) {
+			h.shareTransportError(w, r, http.StatusConflict, "member_hub")
+			return
+		}
 		public := h.sourceOf(r) == sourcePublic
 		kind := "lan"
 		if public {

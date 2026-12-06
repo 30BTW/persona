@@ -113,6 +113,9 @@ func (b *BusHub) localDeviceCall(ctx context.Context, p DeviceCall) (json.RawMes
 	if p.Method == DeviceSessionModes && devicewire.ModeActorOf(ctx) == nil {
 		ctx = devicewire.WithModeActor(ctx, devicewire.AssistantModeActor())
 	}
+	if p.ShareDelegation != nil {
+		ctx = devicewire.WithShareDelegation(ctx, *p.ShareDelegation)
+	}
 	out, err := d.CallNode(ctx, p.Device, p.Method, p.Params)
 	return out, true, err
 }

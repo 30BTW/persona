@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -576,6 +577,8 @@ var reservedShareCallFields = []string{
 	"submission",
 	"owner_subject",
 	"share_authority",
+	"share_mode",
+	"share_delegation",
 }
 
 func isReservedShareCallField(k string) bool {
@@ -664,9 +667,51 @@ func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, p
 		return nil, "", "prepare_error", err
 	}
 	isStart := devicewire.IsSessionStart(p.Method)
+	nodeTodoCap := d.NodeAnnounced(p.MachineID, nodeproto.TodoCreationID)
+	// Legacy Path B compatibility: un-upgraded nodes without todo_creation_id.v1
+	// still rely on assistant-supplied creation_id=todo_* and incarnation=start_*
+	// for to-do auto-linking. Preserve only those validated prefixes for trusted
+	// system calls and never create sharing intents for them.
+	legacyTodo := p.LegacyTodoStart && isStart && p.Caller != nil && p.Caller.Kind == devicewire.CallerKindSystem && !nodeTodoCap
+	var legacyCID, legacyInc string
+	if legacyTodo {
+		if rawCID, ok := jsonFieldFold(fields, "creation_id"); ok {
+			var s string
+			if json.Unmarshal(rawCID, &s) == nil && strings.HasPrefix(s, "todo_") && len(s) <= 128 {
+				legacyCID = s
+			}
+		}
+		if rawInc, ok := jsonFieldFold(fields, "incarnation"); ok {
+			var s string
+			if json.Unmarshal(rawInc, &s) == nil && strings.HasPrefix(s, "start_") && len(s) <= 128 {
+				legacyInc = s
+			}
+		}
+	}
+	var allowedTodoID string
+	if rawTodo, ok := jsonFieldFold(fields, "todo_creation_id"); ok {
+		deleteFieldFold(fields, "todo_creation_id")
+		if isStart && p.AllowTodoCreationID && nodeTodoCap {
+			var s string
+			if json.Unmarshal(rawTodo, &s) == nil && strings.HasPrefix(s, "todo_") && len(s) <= 128 {
+				allowedTodoID = s
+			}
+		}
+	}
 	for k := range fields {
 		if isReservedShareCallField(k) || (isStart && strings.EqualFold(k, "skill_owner")) {
 			delete(fields, k)
+		}
+	}
+	if allowedTodoID != "" {
+		fields["todo_creation_id"], _ = json.Marshal(allowedTodoID)
+	}
+	if legacyTodo {
+		if legacyCID != "" {
+			fields["creation_id"], _ = json.Marshal(legacyCID)
+		}
+		if legacyInc != "" {
+			fields["incarnation"], _ = json.Marshal(legacyInc)
 		}
 	}
 	store := d.shareDB()
@@ -714,14 +759,21 @@ func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, p
 					result = "capability_missing"
 				}
 				if resume == "" && creationCapable {
-					intent, err := store.BeginSessionCreation(ctx, p.MachineID, *p.Caller, *p.Authority)
+					var intent db.SessionCreationIntent
+					var err error
+					if p.ShareMode == devicewire.ShareCreationCandidate {
+						intent, err = store.BeginSessionCreationCandidate(ctx, p.MachineID, *p.Caller, *p.Authority)
+						result = "candidate_intent_created"
+					} else {
+						intent, err = store.BeginSessionCreation(ctx, p.MachineID, *p.Caller, *p.Authority)
+						result = "intent_created"
+					}
 					if err != nil {
 						return nil, "", "prepare_error", err
 					}
 					fields["creation_id"], _ = json.Marshal(intent.CreationID)
 					fields["incarnation"], _ = json.Marshal(intent.Incarnation)
 					incarnation = intent.Incarnation
-					result = "intent_created"
 				}
 			}
 			if p.Method == "session.send" {
@@ -732,7 +784,7 @@ func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, p
 		}
 	}
 	receipt := ""
-	if store != nil && incarnation != "" && p.Submission != nil && p.Submission.Kind == devicewire.SubmissionKindHumanInput && p.Submission.ID != "" {
+	if store != nil && incarnation != "" && p.ShareMode != devicewire.ShareCreationCandidate && p.Submission != nil && p.Submission.Kind == devicewire.SubmissionKindHumanInput && p.Submission.ID != "" {
 		clean, err := transcript.SanitizeShareText(p.Submission.OriginalText)
 		if err == nil {
 			receipt = string(p.Submission.ID)

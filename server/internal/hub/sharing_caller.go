@@ -75,6 +75,17 @@ func (h *Hub) captureOwnerAnswer(r *http.Request) *http.Request {
 // attachNodeCaller excludes manager-originated device.call, regardless of any
 // principal retained on a tool's transport. Reserved fields live in the envelope.
 func attachNodeCaller(ctx context.Context, p *devicewire.NodeCall) {
+	p.LegacyTodoStart = isLegacyTodoStart(ctx)
+	p.AllowTodoCreationID = isAllowTodoCreationID(ctx)
+	if v, ok := verifiedDelegatedShareOf(ctx); ok && devicewire.IsSessionStart(p.Method) {
+		caller := v.Caller
+		authority := v.Authority
+		p.Caller = &caller
+		p.Authority = &authority
+		p.ShareMode = v.Mode
+		p.Submission = nil
+		return
+	}
 	caller := devicewire.Caller{Kind: devicewire.CallerKindSystem}
 	if _, manager := callerOf(ctx); !manager {
 		if c := devicewire.CallerOf(ctx); c.Kind == devicewire.CallerKindDevice {
