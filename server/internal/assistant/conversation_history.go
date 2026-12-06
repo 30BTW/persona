@@ -64,13 +64,13 @@ type conversationHistoryBook struct {
 	// looks is, by listed conversation (the machine the sweep found it on), what the sweep's last authoritative look
 	// found: while it still holds, the sweep reads nothing for the conversation, not even the logical lookup (#22290).
 	looks map[searchKey]historyLook
-	// reads shares identical source pages, and pressure holds background stores while durable reads time out
-	// (histguard). archiveSync coalesces repairs of the same unlisted physical transcript. persisting tracks
-	// ordinary write-through page stores.
+	// reads shares identical source pages, pressure holds background stores while durable reads time out, and
+	// persisting deduplicates per-conversation page stores and bounds concurrency across reads and sweeps (histguard).
+	// archiveSync coalesces repairs of the same unlisted physical transcript.
 	reads       histguard.Reads[historyPage]
 	pressure    histguard.Pressure
 	archiveSync singleflight.Group
-	persisting  map[searchKey]bool
+	persisting  histguard.PersistGate[searchKey]
 	// remembered, when set (tests), is told each time a background store ends.
 	remembered func(searchKey, error)
 	// durableRead, when set (tests), replaces historyDurableReadTimeout.
@@ -547,30 +547,28 @@ func (s *Service) historySharedRead(ctx context.Context, machine string, params 
 // left to the background sweep, which reads only what the database does not have.
 func (s *Service) historyRememberLater(ctx context.Context, st conversationHistoryStore, machine, sid string, previous *db.ConversationHistory, p historyParams, page historyPage, revision int64) <-chan struct{} {
 	ended := make(chan struct{})
-	k, held := searchKey{machine, sid}, s.history.pressure.Holding(s.historyNow())
-	s.history.mu.Lock()
-	if s.history.persisting[k] || held {
-		s.history.mu.Unlock()
+	k, release := searchKey{machine, sid}, func(func()) {}
+	ok := !s.history.pressure.Holding(s.historyNow())
+	if ok {
+		release, ok = s.history.persisting.TryAcquire(k)
+	}
+	if !ok {
 		s.historyWake()
 		close(ended)
 		return ended
 	}
-	if s.history.persisting == nil {
-		s.history.persisting = map[searchKey]bool{}
-	}
-	s.history.persisting[k] = true
+	s.history.mu.Lock()
 	done := s.history.remembered
 	s.history.mu.Unlock()
-	ctx = context.WithoutCancel(ctx) // historyRemember bounds itself and stops with the service; folds never edit items
+	ctx = db.Background(context.WithoutCancel(ctx)) // historyRemember bounds itself and stops with the service; folds never edit items
 	go func() {
 		defer close(ended)
+		defer release(s.historyWake)
 		err := s.historyRemember(ctx, st, machine, sid, previous, p, page, revision)
 		if err != nil && !errors.Is(err, errHistoryGenerationUnavailable) {
 			s.logf("assistant: persist history page: %v", err)
 		}
-		s.history.mu.Lock()
-		delete(s.history.persisting, k)
-		s.history.mu.Unlock()
+		release(s.historyWake)
 		if done != nil {
 			done(k, err)
 		}
@@ -1327,6 +1325,11 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 	if idle {
 		return nil
 	}
+	release, ok := s.history.persisting.TryAcquire(k)
+	if !ok {
+		return nil
+	}
+	defer release(s.historyWake)
 	for range 8 {
 		if s.historyDB(ctx) == nil {
 			return nil

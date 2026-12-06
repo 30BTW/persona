@@ -83,6 +83,7 @@ func (d *DB) acquireManagerWriterLease(ctx context.Context, holder string, ttl t
 		return nil, errors.New("writer lease holder is required")
 	}
 	ttl = clampWriterLeaseTTL(ttl)
+	ctx = Control(ctx)
 	token := leaseRandom()
 	where := `WHERE COALESCE((s.value->>'released')::boolean, false) = true
 		OR (s.value->>'expires_at')::timestamptz <= clock_timestamp()
@@ -143,6 +144,7 @@ func (d *DB) extendManagerWriterLease(ctx context.Context, l *ManagerWriterLease
 		return ErrWriterLeaseLost
 	}
 	ttl = clampWriterLeaseTTL(ttl)
+	ctx = Control(ctx)
 	var expiresAt time.Time
 	// A write can report expiry after the renewal loop has already extended the lease.
 	err := d.pool.QueryRow(ctx, `UPDATE `+d.settingsTable()+`
@@ -180,6 +182,7 @@ func (d *DB) ReleaseManagerWriterLease(ctx context.Context, l *ManagerWriterLeas
 	if d.sets == HubSet || l == nil {
 		return nil
 	}
+	ctx = Control(ctx)
 	_, err := d.pool.Exec(ctx, `UPDATE `+d.settingsTable()+`
 		SET value = jsonb_set(value, '{released}', 'true'::jsonb),
 		    updated_at = now()

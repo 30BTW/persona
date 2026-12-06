@@ -53,22 +53,59 @@ func (d *DB) ConversationHistory(ctx context.Context, machine, session string) (
 	return &h, err
 }
 
-// PutConversationPage atomically stores bounded items and coverage, fencing both
-// concurrent deletion and generation replacement across manager processes.
-func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error {
+type preparedConversationItem struct {
+	id          string
+	seq         int
+	payload     []byte
+	complete    bool
+	sourceBytes int
+	position    int
+}
+
+// prepareConversationPageRows validates, bounds, and JSON-marshals every item before
+// acquiring a pooled connection or row lock inside PutConversationPage.
+func prepareConversationPageRows(p ConversationPage) ([]preparedConversationItem, bool, error) {
 	if p.MachineID == "" || p.SessionID == "" || len(p.History) > 512 || p.FromSeq < 0 || p.ThroughSeq < p.FromSeq {
-		return errors.New("invalid conversation page")
+		return nil, false, errors.New("invalid conversation page")
 	}
-	bounded := make([]conversationlog.Item, 0, len(p.Items))
+	prepared := make([]preparedConversationItem, 0, len(p.Items))
+	positions := make(map[int]int, len(p.Items))
+	hasCompact := false
 	for _, it := range p.Items {
 		if it.Seq <= p.FromSeq || it.Seq > p.ThroughSeq || it.Fold != nil {
-			return errors.New("conversation page contains an out-of-range or folded item")
+			return nil, false, errors.New("conversation page contains an out-of-range or folded item")
 		}
 		row, err := conversationlog.Bound(it)
 		if err != nil {
-			return err
+			return nil, false, err
 		}
-		bounded = append(bounded, row)
+		raw, err := json.Marshal(row.Item)
+		if err != nil {
+			return nil, false, err
+		}
+		if row.Item.Compact != nil {
+			hasCompact = true
+		}
+		pos := positions[row.Item.Seq]
+		positions[row.Item.Seq] = pos + 1
+		prepared = append(prepared, preparedConversationItem{
+			id:          row.Item.ID,
+			seq:         row.Item.Seq,
+			payload:     raw,
+			complete:    row.Complete,
+			sourceBytes: row.SourceBytes,
+			position:    pos,
+		})
+	}
+	return prepared, hasCompact, nil
+}
+
+// PutConversationPage atomically stores bounded items and coverage, fencing both
+// concurrent deletion and generation replacement across manager processes.
+func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error {
+	prepared, hasCompact, err := prepareConversationPageRows(p)
+	if err != nil {
+		return err
 	}
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if err := conversationAvailableTx(ctx, tx, p.MachineID, p.SessionID); err != nil {
@@ -121,32 +158,25 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 			tail = &end
 		}
 		b := &pgx.Batch{}
-		for _, row := range bounded {
-			if row.Item.Compact != nil {
-				b.Queue(`UPDATE conversation_histories SET summary='',summary_known=false WHERE machine_id=$1 AND session_id=$2`, p.MachineID, p.SessionID)
-				break
-			}
+		if hasCompact {
+			b.Queue(`UPDATE conversation_histories SET summary='',summary_known=false WHERE machine_id=$1 AND session_id=$2`, p.MachineID, p.SessionID)
 		}
-		positions := map[int]int{}
 		// A row equal to the stored one is not written again: a sweep re-reading a page the database already holds
 		// (some runtimes answer every probe with their last items) otherwise rewrote each row, a dead tuple and WAL
 		// every time, about a hundred rows a second on a hub with a few such conversations open.
-		for _, row := range bounded {
-			raw, err := json.Marshal(row.Item)
-			if err != nil {
-				return err
-			}
+		for _, row := range prepared {
 			b.Queue(`INSERT INTO conversation_items(machine_id,session_id,item_id,seq,payload,complete,source_bytes,position)
 				VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(machine_id,session_id,item_id) DO UPDATE
 				SET seq=EXCLUDED.seq,payload=EXCLUDED.payload,complete=EXCLUDED.complete,source_bytes=EXCLUDED.source_bytes,position=EXCLUDED.position
 				WHERE (NOT conversation_items.complete OR EXCLUDED.complete)
 				AND (conversation_items.seq,conversation_items.payload,conversation_items.complete,conversation_items.source_bytes,conversation_items.position)
 					IS DISTINCT FROM (EXCLUDED.seq,EXCLUDED.payload,EXCLUDED.complete,EXCLUDED.source_bytes,EXCLUDED.position)`,
-				p.MachineID, p.SessionID, row.Item.ID, row.Item.Seq, raw, row.Complete, row.SourceBytes, positions[row.Item.Seq])
-			positions[row.Item.Seq]++
+				p.MachineID, p.SessionID, row.id, row.seq, row.payload, row.complete, row.sourceBytes, row.position)
 		}
-		if err := tx.SendBatch(ctx, b).Close(); err != nil {
-			return err
+		if b.Len() > 0 {
+			if err := tx.SendBatch(ctx, b).Close(); err != nil {
+				return err
+			}
 		}
 		raw, err := json.Marshal(ranges)
 		if err != nil {

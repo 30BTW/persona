@@ -1349,10 +1349,7 @@ func TestStaleHistoryReadAnswersBeforeStoring(t *testing.T) {
 	if err != nil || row == nil || !row.Complete || row.Item.Text != "the whole answer" {
 		t.Fatalf("stored row: %+v %v", row, err)
 	}
-	s.history.mu.Lock()
-	persisting := len(s.history.persisting)
-	s.history.mu.Unlock()
-	if persisting != 0 {
+	if persisting := s.history.persisting.Len(); persisting != 0 {
 		t.Fatalf("%d stores still marked running", persisting)
 	}
 }
