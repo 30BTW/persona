@@ -94,6 +94,11 @@ type mergedBranchGroup struct {
 	entries []branchOverlayEntry
 }
 
+func (g mergedBranchGroup) total() int {
+	// The last version is the current conversation, even before a replacement is sent.
+	return len(g.entries) + 1
+}
+
 type branchItemsPageParams struct {
 	SessionID  wireids.SessionID `json:"session_id"`
 	Limit      int               `json:"limit"`
@@ -595,12 +600,12 @@ func (s *Service) overlayConversationBranches(ctx context.Context, machine strin
 		preferredGroup := s.peekEditGroup(machine, hp.SessionID)
 		bindOrder := make([]int, 0, len(hubBranches))
 		for i, b := range hubBranches {
-			if b.SupersededByItemID == "" && b.GroupID == preferredGroup {
+			if b.ItemCount > 0 && b.SupersededByItemID == "" && b.GroupID == preferredGroup {
 				bindOrder = append(bindOrder, i)
 			}
 		}
 		for i, b := range hubBranches {
-			if b.SupersededByItemID == "" && b.GroupID != preferredGroup {
+			if b.ItemCount > 0 && b.SupersededByItemID == "" && b.GroupID != preferredGroup {
 				bindOrder = append(bindOrder, i)
 			}
 		}
@@ -640,7 +645,7 @@ func (s *Service) overlayConversationBranches(ctx context.Context, machine strin
 		latest := entries[len(entries)-1].branch
 		if latest.SupersededByItemID != "" {
 			if idx, ok := itemIdxByID[latest.SupersededByItemID]; ok {
-				items[idx].BranchGroup = buildBranchGroup(g.groupID, entries, items[idx])
+				items[idx].BranchGroup = g.project(items[idx])
 				changed = true
 			}
 			continue
@@ -684,9 +689,10 @@ func (s *Service) overlayConversationBranches(ctx context.Context, machine strin
 	return out
 }
 
-func buildBranchGroup(gid proto.BranchGroupID, entries []branchOverlayEntry, active proto.Item) *proto.BranchGroup {
-	versions := make([]proto.BranchVersion, 0, len(entries)+1)
-	for i, e := range entries {
+func (g mergedBranchGroup) project(active proto.Item) *proto.BranchGroup {
+	total := g.total()
+	versions := make([]proto.BranchVersion, 0, total)
+	for i, e := range g.entries {
 		versions = append(versions, proto.BranchVersion{
 			BranchID:     e.branch.ID,
 			VersionIndex: i + 1,
@@ -697,7 +703,6 @@ func buildBranchGroup(gid proto.BranchGroupID, entries []branchOverlayEntry, act
 			Source:       e.source,
 		})
 	}
-	total := len(versions) + 1
 	versions = append(versions, proto.BranchVersion{
 		VersionIndex: total,
 		Current:      true,
@@ -705,8 +710,8 @@ func buildBranchGroup(gid proto.BranchGroupID, entries []branchOverlayEntry, act
 		Preview:      clipBranchPreviewText(transcript.StripInjected(active.Text)),
 	})
 	return &proto.BranchGroup{
-		GroupID:      gid,
-		AnchorItemID: entries[0].branch.AnchorItemID,
+		GroupID:      g.groupID,
+		AnchorItemID: g.entries[0].branch.AnchorItemID,
 		CurrentIndex: total,
 		Total:        total,
 		Versions:     versions,
@@ -765,6 +770,9 @@ func mergeConversationBranchGroups(
 	var groupOrder []proto.BranchGroupID
 	hubReplacedLines := map[string]bool{}
 	for _, b := range hubBranches {
+		if b.ItemCount == 0 {
+			continue
+		}
 		if _, seen := groups[b.GroupID]; !seen {
 			groupOrder = append(groupOrder, b.GroupID)
 		}
@@ -775,7 +783,7 @@ func mergeConversationBranchGroups(
 	}
 
 	for _, bp := range nodePoints {
-		if bp.RootUUID == "" {
+		if !isVisibleNodeBranch(bp) {
 			continue
 		}
 		nodeLineKey := nodeBranchLineKey(bp, logicalSegID)
@@ -793,6 +801,12 @@ func mergeConversationBranchGroups(
 			}
 		}
 		supersededID := matchUserItemByLineUUID(items, bp.SupersededUUID, logicalSegID)
+		if supersededID == "" && bp.SupersededUUID != "" {
+			supersededID = proto.ItemID(string(bp.SupersededUUID) + "#0")
+			if logicalSegID != "" {
+				supersededID = proto.ItemID(proto.SegmentItemID(logicalSegID, string(supersededID)))
+			}
+		}
 		gid := proto.BranchGroupID("bg_node_" + string(cmp.Or(bp.AnchorUUID, bp.RootUUID)))
 		for _, existingGID := range groupOrder {
 			list := groups[existingGID]
@@ -800,7 +814,7 @@ func mergeConversationBranchGroups(
 				continue
 			}
 			last := list[len(list)-1].branch
-			sameSuperseded := supersededID != "" && last.SupersededByItemID == supersededID
+			sameSuperseded := supersededID != "" && itemLineKey(last.SupersededByItemID) == itemLineKey(supersededID)
 			chainedReplacement := last.SupersededByItemID != "" && itemLineKey(last.SupersededByItemID) == nodeLineKey
 			sameUnboundAnchor := supersededID == "" && last.SupersededByItemID == "" &&
 				(last.AnchorItemID == anchorID ||
@@ -864,6 +878,12 @@ func mergeConversationBranchGroups(
 		out = append(out, mergedBranchGroup{groupID: gid, entries: entries})
 	}
 	return out
+}
+
+// isVisibleNodeBranch requires a recorded rewind. Inferred siblings also arise when a
+// runtime restarts or a user resends an interrupted prompt, even if some reply text exists.
+func isVisibleNodeBranch(bp proto.BranchPoint) bool {
+	return bp.Manual && bp.RootUUID != "" && bp.ItemCount > 0
 }
 
 func findReplacementUserItem(items []proto.Item, anchorID, replacedID proto.ItemID) proto.ItemID {
@@ -1244,18 +1264,18 @@ func (s *Service) handleGetConversationBranch(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Preserve nested inner branch_group indicators inside historical branch views.
+	var total int
 	if allBranches, listErr := s.listCommittedBranches(ctx, mid, sid); listErr == nil && len(allBranches) > 0 {
+		// Preserve nested inner branch_group indicators inside historical branch views.
 		s.overlayNestedBranchGroups(items, allBranches, branch.ID)
+		groups := s.readBranchGroupsForPayload(ctx, mid, sid, allBranches)
+		if member, groupTotal := branchPayloadVersion(groups, branch.ID, ""); groupTotal > 0 {
+			branch = &member
+			total = groupTotal
+		}
 	}
 	if foldWork {
 		items = transcript.FoldWork(items)
-	}
-	if lazyImages {
-		items = proto.WithoutImageData(items)
-	}
-	if items == nil {
-		items = []proto.Item{}
 	}
 	feed := s.branchFeedItems(ctx, sid, branch.FeedIDs)
 
@@ -1266,13 +1286,15 @@ func (s *Service) handleGetConversationBranch(w http.ResponseWriter, r *http.Req
 		ReplacedItemID:     branch.ReplacedItemID,
 		SupersededByItemID: branch.SupersededByItemID,
 		VersionIndex:       branch.VersionIndex,
+		Total:              total,
+		ReturnVersionIndex: total,
 		Kind:               branch.Kind,
 		Source:             proto.BranchSourceHub,
 		ReadOnly:           true,
 		Partial:            branch.Partial,
 		ItemCount:          branch.ItemCount,
 		CreatedAt:          branch.CreatedAt,
-		Items:              items,
+		Items:              historicalBranchItems(items, lazyImages),
 		Feed:               feed,
 	})
 }
@@ -1284,7 +1306,7 @@ func (s *Service) overlayNestedBranchGroups(items []proto.Item, all []db.Convers
 	groups := map[proto.BranchGroupID][]branchOverlayEntry{}
 	var order []proto.BranchGroupID
 	for _, b := range all {
-		if b.ID == excludeBranchID {
+		if b.ID == excludeBranchID || b.ItemCount == 0 {
 			continue
 		}
 		if _, seen := groups[b.GroupID]; !seen {
@@ -1312,7 +1334,7 @@ func (s *Service) overlayNestedBranchGroups(items []proto.Item, all []db.Convers
 			continue
 		}
 		if idx, ok := idxByID[latest.SupersededByItemID]; ok {
-			items[idx].BranchGroup = buildBranchGroup(gid, entries, items[idx])
+			items[idx].BranchGroup = (mergedBranchGroup{groupID: gid, entries: entries}).project(items[idx])
 		}
 	}
 }
@@ -1452,27 +1474,82 @@ func (s *Service) serveNodeBranchSubtree(w http.ResponseWriter, ctx context.Cont
 			}
 		}
 	}
+	hubBranches, err := s.listCommittedBranches(ctx, mid, sid)
+	if err != nil {
+		s.logf("list conversation branches for node subtree %s/%s: %v", mid, short(sid), err)
+	}
+	groups := s.readBranchGroupsForPayload(ctx, mid, sid, hubBranches)
+	targetLineKey := rootUUID
+	if logicalSegID != "" {
+		targetLineKey = proto.SegmentItemID(logicalSegID, rootUUID)
+	}
+	member, total := branchPayloadVersion(groups, branchID, targetLineKey)
+	if total == 0 {
+		// A previously opened URL can still read a subtree that is no longer listed.
+		member.GroupID = proto.BranchGroupID("bg_node_" + rootUUID)
+		member.VersionIndex = 1
+	}
+	apierr.WriteJSON(w, assistantwire.ConversationBranchResponse{
+		BranchID:           branchID,
+		GroupID:            member.GroupID,
+		AnchorItemID:       member.AnchorItemID,
+		ReplacedItemID:     primaryBranchItemID(items, rootUUID, member.ReplacedItemID),
+		SupersededByItemID: member.SupersededByItemID,
+		VersionIndex:       member.VersionIndex,
+		Total:              total,
+		ReturnVersionIndex: total,
+		Kind:               proto.BranchKindRewind,
+		Source:             proto.BranchSourceNode,
+		ReadOnly:           true,
+		Partial:            res.Partial,
+		ItemCount:          len(items),
+		CreatedAt:          member.CreatedAt,
+		Items:              historicalBranchItems(items, lazyImages),
+		Feed:               []FeedItem{},
+	})
+}
+
+// historicalBranchItems returns typed transcript records only. Live reply previews belong
+// to the session stream and are discarded by decoding older node or stored JSON into proto.Item.
+func historicalBranchItems(items []proto.Item, lazyImages bool) []proto.Item {
 	if lazyImages {
 		items = proto.WithoutImageData(items)
 	}
 	if items == nil {
-		items = []proto.Item{}
+		return []proto.Item{}
 	}
+	return items
+}
 
-	groupID := proto.BranchGroupID("bg_node_" + rootUUID)
-	var anchorID, supersededID, bpReplacedID proto.ItemID
-	versionIndex := 1
-	var createdAt time.Time
-
-	hubBranches, err := s.listCommittedBranches(ctx, mid, sid)
-	if err != nil {
-		s.logf("list conversation branches for node subtree %s/%s: %v", mid, short(sid), err)
-		hubBranches = nil
+func branchPayloadVersion(groups []mergedBranchGroup, id proto.BranchID, lineKey string) (db.ConversationBranch, int) {
+	var byLine db.ConversationBranch
+	var byLineTotal int
+	for _, group := range groups {
+		latest := group.entries[len(group.entries)-1].branch
+		for _, entry := range group.entries {
+			member := entry.branch
+			member.AnchorItemID = group.entries[0].branch.AnchorItemID
+			member.SupersededByItemID = latest.SupersededByItemID
+			if member.ID == id {
+				return member, group.total()
+			}
+			if lineKey != "" && itemLineKey(member.ReplacedItemID) == lineKey {
+				byLine, byLineTotal = member, group.total()
+			}
+		}
 	}
-	nodePoints, nodeSegID := s.fetchNodeBranchPoints(ctx, mid, sid)
-	segID := cmp.Or(logicalSegID, nodeSegID)
+	return byLine, byLineTotal
+}
+
+// readBranchGroupsForPayload uses the same merge as the items endpoint, including
+// the explicitly rewound node branches in groups that also have saved Hub versions.
+func (s *Service) readBranchGroupsForPayload(ctx context.Context, mid, sid string, hubBranches []db.ConversationBranch) []mergedBranchGroup {
+	nodePoints, segID := s.fetchNodeBranchPoints(ctx, mid, sid)
 	wantUUIDs := map[proto.LineUUID]bool{}
 	for _, bp := range nodePoints {
+		if !isVisibleNodeBranch(bp) {
+			continue
+		}
 		if bp.AnchorUUID != "" {
 			wantUUIDs[bp.AnchorUUID] = true
 		}
@@ -1480,84 +1557,20 @@ func (s *Service) serveNodeBranchSubtree(w http.ResponseWriter, ctx context.Cont
 			wantUUIDs[bp.SupersededUUID] = true
 		}
 	}
-	activeItems := s.readActiveItemsForBranchMeta(ctx, mid, sid, logicalSeg, wantUUIDs, segID)
-	// Resolve unbound committed Hub branches in memory against activeItems so grouping matches session.items.
-	if len(activeItems) > 0 && len(hubBranches) > 0 {
-		boundGroups := map[proto.BranchGroupID]proto.ItemID{}
-		for i := range hubBranches {
-			if hubBranches[i].SupersededByItemID != "" {
-				continue
-			}
-			if existing, ok := boundGroups[hubBranches[i].GroupID]; ok {
-				hubBranches[i].SupersededByItemID = existing
-				continue
-			}
-			if repl := findReplacementUserItem(activeItems, hubBranches[i].AnchorItemID, hubBranches[i].ReplacedItemID); repl != "" {
-				hubBranches[i].SupersededByItemID = repl
-				boundGroups[hubBranches[i].GroupID] = repl
-			}
+	var logical *db.LogicalConversation
+	if len(wantUUIDs) > 0 {
+		if st, ok := s.store().(logicalConversationStore); ok {
+			logical, _ = s.physicalLogicalConversation(ctx, st, mid, sid)
 		}
 	}
-	merged := mergeConversationBranchGroups(mid, sid, activeItems, hubBranches, nodePoints, segID)
-	targetLineKey := rootUUID
-	if segID != "" {
-		targetLineKey = proto.SegmentItemID(segID, rootUUID)
-	}
-	matched := false
-	for _, g := range merged {
-		for _, e := range g.entries {
-			if e.branch.ID == branchID {
-				groupID = g.groupID
-				anchorID = cmp.Or(e.branch.AnchorItemID, g.entries[0].branch.AnchorItemID)
-				supersededID = cmp.Or(e.branch.SupersededByItemID, g.entries[len(g.entries)-1].branch.SupersededByItemID)
-				bpReplacedID = e.branch.ReplacedItemID
-				versionIndex = e.branch.VersionIndex
-				createdAt = e.branch.CreatedAt
-				matched = true
-				break
-			}
-		}
-		if matched {
-			break
+	activeItems := s.readActiveItemsForBranchMeta(ctx, mid, sid, logical, wantUUIDs, segID)
+	for i := range hubBranches {
+		b := &hubBranches[i]
+		if b.ItemCount > 0 && b.SupersededByItemID == "" {
+			b.SupersededByItemID = findReplacementUserItem(activeItems, b.AnchorItemID, b.ReplacedItemID)
 		}
 	}
-	if !matched {
-		for _, g := range merged {
-			for _, e := range g.entries {
-				if itemLineKey(e.branch.ReplacedItemID) == targetLineKey {
-					groupID = g.groupID
-					anchorID = cmp.Or(e.branch.AnchorItemID, g.entries[0].branch.AnchorItemID)
-					supersededID = cmp.Or(e.branch.SupersededByItemID, g.entries[len(g.entries)-1].branch.SupersededByItemID)
-					bpReplacedID = e.branch.ReplacedItemID
-					versionIndex = e.branch.VersionIndex
-					createdAt = e.branch.CreatedAt
-					matched = true
-					break
-				}
-			}
-			if matched {
-				break
-			}
-		}
-	}
-
-	replacedID := primaryBranchItemID(items, rootUUID, bpReplacedID)
-	apierr.WriteJSON(w, assistantwire.ConversationBranchResponse{
-		BranchID:           branchID,
-		GroupID:            groupID,
-		AnchorItemID:       anchorID,
-		ReplacedItemID:     replacedID,
-		SupersededByItemID: supersededID,
-		VersionIndex:       versionIndex,
-		Kind:               proto.BranchKindRewind,
-		Source:             proto.BranchSourceNode,
-		ReadOnly:           true,
-		Partial:            res.Partial,
-		ItemCount:          len(items),
-		CreatedAt:          createdAt,
-		Items:              items,
-		Feed:               []FeedItem{},
-	})
+	return mergeConversationBranchGroups(mid, sid, activeItems, hubBranches, nodePoints, segID)
 }
 
 // ---- Storage helpers (Postgres conversationBranchStore with store-less in-memory fallback) ----

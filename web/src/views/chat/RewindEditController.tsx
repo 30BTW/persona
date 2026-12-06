@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
-import { normalizeBranchFeed, projectBranchView, selectBranchVersion, type BranchSelection } from "../../lib/branch-view";
+import { normalizeBranchFeed, projectBranchView, selectBranchVersion, slicePrefix, type BranchSelection } from "../../lib/branch-view";
 import { COMPOSER_INPUT } from "../../lib/dock-focus";
 import { EDIT_SEND_SETTLE_MS } from "../../lib/edit-last-key";
 import type { FeedItem } from "../../lib/feed";
@@ -143,6 +143,8 @@ export default function RewindEditController({
   const [pendingSync, setPendingSync] = useState<PendingBranchSync | null>(null);
 
   const [selectedBranch, setSelectedBranch] = useState<BranchSelection | null>(null);
+  const [visibleBranch, setVisibleBranch] = useState<BranchSelection | null>(null);
+  const [branchOpeningItems, setBranchOpeningItems] = useState<Item[]>();
   const [branchPayloads, setBranchPayloads] = useState<Record<string, BranchPayload>>({});
   const [branchLoading, setBranchLoading] = useState(false);
   const [branchError, setBranchError] = useState("");
@@ -168,6 +170,8 @@ export default function RewindEditController({
     branchFetchCtl.current?.abort();
     branchFetchCtl.current = null;
     setSelectedBranch(null);
+    setVisibleBranch(null);
+    setBranchOpeningItems(undefined);
     setBranchPayloads({});
     setBranchLoading(false);
     setBranchError("");
@@ -235,14 +239,26 @@ export default function RewindEditController({
     branchFetchCtl.current = null;
     if (!selection) {
       setSelectedBranch(null);
+      setVisibleBranch(null);
+      setBranchOpeningItems(undefined);
       setBranchLoading(false);
       setBranchError("");
       return true;
     }
+    const previous = selectedBranch?.group_id === selection.group_id ? selectedBranch : null;
+    const group = itemsRef.current.find((it) => it.branch_group?.group_id === selection.group_id)?.branch_group ?? previous?.group;
+    const anchor = group?.anchor_item_id ?? tailBranches?.find((tail) => tail.branch_id === selection.branch_id)?.anchor_item_id;
+    const next = {
+      ...selection,
+      group,
+      prefix: slicePrefix(itemsRef.current, anchor) ?? previous?.prefix,
+    };
+    if (!selectedBranch) setBranchOpeningItems(itemsRef.current);
     setActiveEditState(null);
-    setSelectedBranch(selection);
+    setSelectedBranch(next);
     setBranchError("");
     if (!force && branchPayloads[selection.branch_id]) {
+      setVisibleBranch(next);
       setBranchLoading(false);
       return true;
     }
@@ -253,6 +269,7 @@ export default function RewindEditController({
       const payload = await fetchBranch(mid, sid, selection.branch_id, { manager, signal: ctl.signal });
       if (ctl.signal.aborted) return false;
       setBranchPayloads((prev) => ({ ...prev, [selection.branch_id]: payload }));
+      setVisibleBranch(next);
       setBranchLoading(false);
       return true;
     } catch (e) {
@@ -263,13 +280,14 @@ export default function RewindEditController({
     } finally {
       if (branchFetchCtl.current === ctl) branchFetchCtl.current = null;
     }
-  }, [mid, sid, manager, branchPayloads]);
+  }, [mid, sid, manager, branchPayloads, selectedBranch, tailBranches]);
 
   const onSelectBranch = useCallback((groupId: string, versionIndex: number) => {
-    const group = itemsRef.current.find((it) => it.branch_group?.group_id === groupId)?.branch_group;
+    const group = itemsRef.current.find((it) => it.branch_group?.group_id === groupId)?.branch_group
+      ?? (visibleBranch?.group_id === groupId ? visibleBranch.group : undefined);
     if (!group) return;
     void openBranch(selectBranchVersion(group, versionIndex));
-  }, [openBranch]);
+  }, [openBranch, visibleBranch]);
 
   const openTailBranch = useCallback(() => {
     const tail = tailBranches?.at(-1);
@@ -468,20 +486,21 @@ export default function RewindEditController({
       active_feed: feed,
       tail_branches: detached ? [] : (tailBranches ?? []),
       branch_payloads: branchPayloads,
-      selected_branch: selectedBranch,
+      selected_branch: visibleBranch,
     }),
-    [liveItems, feed, detached, tailBranches, branchPayloads, selectedBranch],
+    [liveItems, feed, detached, tailBranches, branchPayloads, visibleBranch],
   );
 
   const visibleItems = useMemo<Item[] | undefined>(() => {
     if (projection.viewing_history) return projection.visible_items;
+    if (selectedBranch) return branchOpeningItems;
     if (!optimisticCut || optimisticCut.key !== draftKey) return undefined;
     return liveItems.filter((it) => {
       if (it.seq < optimisticCut.fromSeq) return true;
       if (!optimisticCut.hideTarget && it.id.split("#")[0] === optimisticCut.targetEntry) return true;
       return false;
     });
-  }, [projection.viewing_history, projection.visible_items, optimisticCut, draftKey, liveItems]);
+  }, [projection.viewing_history, projection.visible_items, selectedBranch, branchOpeningItems, optimisticCut, draftKey, liveItems]);
 
   const visibleFeed = useMemo<FeedItem[] | undefined>(() => {
     if (!projection.viewing_history) return undefined;
@@ -510,11 +529,11 @@ export default function RewindEditController({
     />
   ) : undefined), [activeEdit, mid, sid, assistant, submitInPlaceEdit, cancelInPlaceEdit, clearInPlaceEditError]);
 
-  const inPlaceEditActions = useMemo<ChatActions["inPlaceEdit"]>(() => (canRewind && !detached && !projection.viewing_history ? {
+  const inPlaceEditActions = useMemo<ChatActions["inPlaceEdit"]>(() => (canRewind && !detached && !selectedBranch ? {
     targetId: activeEdit?.target.id,
     node: editNode,
     start: startInPlaceEdit,
-  } : undefined), [canRewind, detached, projection.viewing_history, activeEdit?.target.id, editNode, startInPlaceEdit]);
+  } : undefined), [canRewind, detached, selectedBranch, activeEdit?.target.id, editNode, startInPlaceEdit]);
 
   const switcherNodes = useMemo<Readonly<Record<string, ReactNode>> | undefined>(() => {
     const entries = Object.entries(projection.switchers);
@@ -530,7 +549,7 @@ export default function RewindEditController({
     key: draftKey,
     items: visibleItems,
     feed: visibleFeed,
-    viewingHistory: projection.viewing_history,
+    viewingHistory: Boolean(selectedBranch),
     composerLocked: Boolean(selectedBranch),
     banner: selectedBranch ? (
       <HistoryBranchBanner

@@ -29,6 +29,8 @@ type ConversationBranchResponse struct {
 	ReplacedItemID     proto.ItemID        `json:"replaced_item_id"`
 	SupersededByItemID proto.ItemID        `json:"superseded_by_item_id,omitempty"`
 	VersionIndex       int                 `json:"version_index"`
+	Total              int                 `json:"total,omitempty"`
+	ReturnVersionIndex int                 `json:"return_version_index,omitempty"`
 	Kind               proto.BranchKind    `json:"kind"`
 	Source             proto.BranchSource  `json:"source"`
 	ReadOnly           bool                `json:"read_only"`

@@ -1962,3 +1962,10 @@ turn, and its first line sat cut under the card. A fade at the conversation's to
 a card's contrast a half bell icon still reads as cut: once the conversation rests, mask it out down to the bottom of
 the lowest box crossing the edge (its text's line boxes from `Range.getClientRects`, elements with a ground, a border
 or a picture), so the mask's hard edge falls in the gap under it; keep the fade only while it scrolls.
+
+## Keep the selected history version through a page change (#24098)
+
+A transcript page can drop both the version group and its anchor while a historical version is loading. Keep the
+selected group and the visible prefix at the time of the click. Commit the new snapshot when it arrives, and suppress
+live reply previews from the moment history opens. Version counts come from hub metadata even when the active
+message is outside the loaded page.

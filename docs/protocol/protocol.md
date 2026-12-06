@@ -5036,7 +5036,7 @@ When Claude Code answers an upstream refusal with another model and keeps the se
 Before forwarding `session.rewind` to a node, the Assistant Manager snapshots `[target_item_id .. tail]` into `conversation_branches` and `conversation_branch_items` (bounded to the 50 most recent branches per conversation and at most 2,000 items per branch, retaining head and tail with `partial: true` if exceeded) as `pending`, commits the branch on node success (discarding it on failure), attributes superseded `assistant_feed` cards to that branch, and marks cached `assistant.quotes` referencing truncated `message_id`s as superseded so later relays cannot quote replaced user text while preserving existing `task_briefs` / `todo_decisions` audit history.
 
 - **Lightweight projection on `GET /api/v1/sessions/{mid}/{sid}/items`**:
-  - Edited user `Item`s carry an optional `branch_group` object (`{group_id, anchor_item_id, current_index, total, versions[]}`), merging Hub snapshots with Claude JSONL siblings exported from `server/internal/transcript/branch.go` without embedding old branch item bodies. Each version entry holds `{version_index, branch_id?, current?, item_id?, kind?, preview?, item_count?, created_at?, source?}` (`kind`: `"edit"` | `"rewind"`, `source`: `"hub"` | `"node"`).
+  - Edited user `Item`s carry an optional `branch_group` object (`{group_id, anchor_item_id, current_index, total, versions[]}`), merging saved Hub snapshots with recorded Node rewinds without embedding old branch item bodies. Empty snapshots and inferred transcript siblings without a recorded rewind are excluded from version groups. Each version entry holds `{version_index, branch_id?, current?, item_id?, kind?, preview?, item_count?, created_at?, source?}` (`kind`: `"edit"` | `"rewind"`, `source`: `"hub"` | `"node"`).
   - The top-level `session.items` response carries an optional `tail_branches` array (`[{branch_id, group_id, anchor_item_id, kind, preview, item_count, created_at, source}]`) for pure rewinds that have not yet been followed by a replacement message (including first-message rewinds where `items` is empty).
   - Older clients ignore `branch_group`, `tail_branches`, `before_compact`, and `retired_segment` and continue rendering the active branch cleanly.
 - **On-demand historical branch read**: `GET /api/v1/assistant/conversations/{mid}/{sid}/branches/{branch_id}` (relayed through the hub to the Assistant Manager for both Assistant conversations and Agent sessions, using the same conversation read and health-space visibility checks as `session.items`). Optional query parameters: `fold_work=1` (default `1`, keeping tool execution collapsed per Super Rule 2) and `lazy_images=1`. Returns:
@@ -5049,6 +5049,8 @@ Before forwarding `session.rewind` to a node, the Assistant Manager snapshots `[
   "replaced_item_id": "u2_v1#0",
   "superseded_by_item_id": "u2_v2#0",
   "version_index": 1,
+  "total": 2,
+  "return_version_index": 2,
   "kind": "edit",
   "source": "hub",
   "read_only": true,
@@ -5060,6 +5062,7 @@ Before forwarding `session.rewind` to a node, the Assistant Manager snapshots `[
 }
 ```
 
+- **Version metadata**: `total` counts the visible historical versions plus the current conversation, including a rewound tail that has no replacement yet. `return_version_index` identifies that current version. Older hubs and standalone snapshots outside visible version groups can omit both fields. Snapshot items contain recorded text and tool work, with live reply previews carried only by the current conversation's stream.
 - **Reference fallback**: when `GET /api/v1/sessions/{mid}/{sid}/items/{iid}/full` (`session.item`) does not find an item on the active branch, the Assistant Manager falls back to `conversation_branch_items` and attaches `branch_ref: {branch_id, group_id, version_index, total}` so clients can open the corresponding historical branch read-only and highlight the referenced message.
 - **Cross-platform contract fixtures**: `spec/fixtures/rewind-edit/eligibility.json` and `spec/fixtures/rewind-edit/branch_view.json` lock action labels, boundary blocks, and branch-view rendering across Go, Web, iOS, Android, and HarmonyOS.
 

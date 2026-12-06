@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,7 @@ type branchTestNode struct {
 	rewindCalls     []map[string]any
 	nodeBranches    map[string][]proto.BranchPoint
 	nodeSubtrees    map[string][]proto.Item
+	rawNodeSubtree  json.RawMessage
 	branchCallCount int
 	sessions        map[string]proto.Session
 }
@@ -154,6 +156,9 @@ func (n *branchTestNode) dispatch(method string, params json.RawMessage) (json.R
 		return json.Marshal(map[string]any{"branches": n.nodeBranches[sid]})
 
 	case assistantwire.DeviceSessionBranchSubtree:
+		if n.rawNodeSubtree != nil {
+			return n.rawNodeSubtree, nil
+		}
 		rootUUID, _ := p["root_uuid"].(string)
 		items := slices.Clone(n.nodeSubtrees[rootUUID])
 		if items == nil {
@@ -438,6 +443,9 @@ func TestConversationBranchesPreRewindSnapshotOverlayOfflineAndFallbackPostgres(
 	if !brResp.ReadOnly || brResp.Source != proto.BranchSourceHub || brResp.BranchID != rewRes.BranchID || brResp.ItemCount != 5 {
 		t.Fatalf("unexpected branch response metadata: %+v", brResp)
 	}
+	if brResp.VersionIndex != 1 || brResp.Total != 3 || brResp.ReturnVersionIndex != 3 {
+		t.Fatalf("expected offline history version 1/3 and return 3/3, got %+v", brResp)
+	}
 	// Default fold_work=1 folds thinking + tool_use + tool_result into a work fold (Super Rule 2): 3 items (u2_v1, fold, a2_v1).
 	if len(brResp.Items) != 3 || brResp.Items[1].Fold == nil {
 		t.Fatalf("expected default fold_work=1 to fold tool execution, got %+v", brResp.Items)
@@ -606,7 +614,7 @@ func TestConversationBranchesNodeMergeDeduplicationAndSubtree(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
 	if !resp.ReadOnly || resp.Source != proto.BranchSourceNode || len(resp.Items) != 2 || resp.Items[0].ID != "u2_manual#0" ||
 		resp.GroupID != bg.GroupID || resp.AnchorItemID != "a1#0" || resp.ReplacedItemID != "u2_manual#0" ||
-		resp.SupersededByItemID != "u2_new#0" || resp.VersionIndex != 1 {
+		resp.SupersededByItemID != "u2_new#0" || resp.VersionIndex != 1 || resp.Total != 2 || resp.ReturnVersionIndex != 2 {
 		t.Fatalf("unexpected node branch response: %+v", resp)
 	}
 
@@ -633,6 +641,65 @@ func TestConversationBranchesNodeMergeDeduplicationAndSubtree(t *testing.T) {
 	bg = page.Items[2].BranchGroup
 	if bg == nil || bg.Total != 2 || bg.Versions[0].BranchID != "br_hub_dup" || bg.Versions[0].Source != proto.BranchSourceHub {
 		t.Fatalf("expected Hub branch to deduplicate node branch, got %+v", bg)
+	}
+}
+
+func TestConversationBranchesSuppressInterruptOnlyVersions(t *testing.T) {
+	s, _, _, node := newBranchTestHarness(t, nil)
+	ctx := context.Background()
+	node.nodeBranches["agent-1"] = []proto.BranchPoint{
+		{RootUUID: "interrupted-empty", AnchorUUID: "anchor", SupersededUUID: "current"},
+		{RootUUID: "interrupted-identical", AnchorUUID: "anchor", SupersededUUID: "current", Preview: "Current prompt", ItemCount: 2},
+		{RootUUID: "interrupted-partial", AnchorUUID: "anchor", SupersededUUID: "current", Preview: "Other prompt", ItemCount: 3},
+		{RootUUID: "empty-manual", AnchorUUID: "anchor", SupersededUUID: "current", Manual: true},
+	}
+	if _, err := s.createPendingBranch(ctx, db.ConversationBranchSnapshot{
+		ID: "br_empty", GroupID: "bg_edit", MachineID: "server", SessionID: "agent-1",
+		AnchorItemID: "anchor#0", ReplacedItemID: "empty#0", Kind: proto.BranchKindRewind,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.commitBranch(ctx, "br_empty"); err != nil {
+		t.Fatal(err)
+	}
+	params := json.RawMessage(`{"session_id":"agent-1","limit":80}`)
+	page := json.RawMessage(`{"history":"h1.r4","items":[
+		{"id":"anchor#0","seq":1,"role":"assistant","kind":"text","text":"Previous reply"},
+		{"id":"current#0","seq":8,"role":"user","kind":"text","text":"Current prompt"}
+	]}`)
+	if got := s.overlayConversationBranches(ctx, "server", params, page); !bytes.Equal(got, page) {
+		t.Fatalf("interrupt-only branches changed the page: %s", got)
+	}
+	node.nodeBranches["agent-1"] = append(node.nodeBranches["agent-1"], proto.BranchPoint{
+		RootUUID: "edited", AnchorUUID: "anchor", SupersededUUID: "current", Preview: "Original prompt", ItemCount: 1, Manual: true,
+	})
+	got := s.overlayConversationBranches(ctx, "server", params, page)
+	var projected historyPage
+	if err := json.Unmarshal(got, &projected); err != nil {
+		t.Fatal(err)
+	}
+	group := projected.Items[1].BranchGroup
+	if group == nil || group.CurrentIndex != 2 || group.Total != 2 || group.Versions[0].BranchID != "node:edited" {
+		t.Fatalf("expected only the recorded edit, got %+v", group)
+	}
+}
+
+func TestConversationBranchesNodeSnapshotDropsStreamingState(t *testing.T) {
+	s, _, _, node := newBranchTestHarness(t, nil)
+	node.rawNodeSubtree = json.RawMessage(`{"root_uuid":"edited","streaming":"live preview","items":[
+		{"id":"edited#0","seq":1,"role":"user","kind":"text","text":"Original prompt"},
+		{"id":"reply#0","seq":2,"role":"assistant","kind":"text","text":"Recorded partial reply","streaming":true}
+	]}`)
+	rec := getBranchHTTP(t, s, "/api/v1/assistant/conversations/server/agent-1/branches/node:edited")
+	if rec.Code != http.StatusOK || bytes.Contains(rec.Body.Bytes(), []byte(`"streaming"`)) {
+		t.Fatalf("expected a static snapshot, got %d %s", rec.Code, rec.Body.String())
+	}
+	var response assistantwire.ConversationBranchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.ReadOnly || len(response.Items) != 2 || response.Items[1].Text != "Recorded partial reply" {
+		t.Fatalf("snapshot must retain the transcript text: %+v", response)
 	}
 }
 
@@ -1133,8 +1200,21 @@ func TestConversationBranchesPersonaContextDedupAndNodeSubtreeMetaPostgres(t *te
 	}
 	if resp.BranchID != "node:u2_v2" || resp.GroupID != rewRes.BranchGroupID || resp.AnchorItemID != "a1#1" ||
 		resp.ReplacedItemID != "u2_v2#1" || resp.SupersededByItemID != "u2_v3#1" || resp.VersionIndex != 2 ||
+		resp.Total != bg.Total || resp.ReturnVersionIndex != bg.CurrentIndex ||
 		!resp.CreatedAt.Equal(base.Add(10*time.Second)) || resp.Source != proto.BranchSourceNode || !resp.ReadOnly {
 		t.Fatalf("unexpected node:u2_v2 metadata: %+v", resp)
+	}
+	recHub := getBranchHTTP(t, s, "/api/v1/assistant/conversations/server/main-chat/branches/"+string(rewRes.BranchID))
+	if recHub.Code != http.StatusOK {
+		t.Fatalf("GET hub version failed: %d %s", recHub.Code, recHub.Body.String())
+	}
+	var hubVersion assistantwire.ConversationBranchResponse
+	if err := json.Unmarshal(recHub.Body.Bytes(), &hubVersion); err != nil {
+		t.Fatal(err)
+	}
+	if hubVersion.VersionIndex != 1 || hubVersion.Total != bg.Total ||
+		hubVersion.ReturnVersionIndex != bg.CurrentIndex || hubVersion.SupersededByItemID != "u2_v3#1" {
+		t.Fatalf("expected hub version 1/3 with the same return target as the node version, got %+v", hubVersion)
 	}
 
 	// 3. Multi-block user message (attributed skill-instructions #1 + user text #2):
