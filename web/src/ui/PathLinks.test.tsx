@@ -35,6 +35,15 @@ const there: Record<string, string> = {
   "/tmp/report.": "file",
   "~/notes/result..": "file",
   "/tmp/missing": "file",
+  "/checkout/a/src/index.ts": "file",
+  "/checkout/b/src/index.ts": "file",
+  "~/项目/项目笔记.md": "file",
+  "/tmp/other/项目笔记.md": "file",
+  "/tmp/My Notes/meeting notes.md": "file",
+  "/tmp/secret/a.ts": "denied",
+  "/tmp/other/a.ts": "file",
+  "/tmp/output/result.log": "file",
+  [String.raw`C:\Work Tree\source\index.ts`]: "file",
 };
 
 beforeEach(() => {
@@ -74,6 +83,76 @@ describe("path presence", () => {
 });
 
 describe("links in messages", () => {
+  it("shortens only verified files, using the minimum parents within this message", async () => {
+    const text = "See /checkout/a/src/index.ts:98-105, /checkout/b/src/index.ts#L40, /checkout/a/src/index.ts:7, src/a.ts:12:3 and /tmp/secret/a.ts. Error: /missing/index.ts.";
+    askPaths("mac", "/repo", textPaths(text));
+    await settle();
+    for (const html of [
+      renderToStaticMarkup(<PathText text={text} mid="mac" cwd="/repo" />),
+      renderToStaticMarkup(<Markdown text={text} mid="mac" cwd="/repo" />),
+    ]) {
+      expect(html).toContain('title="/checkout/a/src/index.ts:98-105"');
+      expect(html).toContain('aria-label="/checkout/a/src/index.ts:98-105"');
+      expect(html).toContain("href=\"/dl/mac?path=%2Fcheckout%2Fa%2Fsrc%2Findex.ts\"");
+      expect(html).toContain(">a/src/index.ts:98-105</a>");
+      expect(html).toContain(">b/src/index.ts#L40</a>");
+      expect(html).toContain(">a/src/index.ts:7</a>");
+      expect(html).toContain(">a.ts:12:3</a>");
+      expect(html).toContain(">/tmp/secret/a.ts</a>");
+      expect(html).toContain("Error: /missing/index.ts.");
+    }
+    expect(renderToStaticMarkup(<PathText text="See /checkout/a/src/index.ts:7" mid="mac" cwd="/repo" />)).toContain(">index.ts:7</a>");
+    const split = renderToStaticMarkup(<PathText mid="mac" cwd="/repo" text={[
+      "/checkout/a/src/index.ts", <button key="attachment">Attachment</button>, "/checkout/b/src/index.ts",
+    ]} />);
+    expect(split).toContain(">a/src/index.ts</a><button>Attachment</button><a ");
+    expect(split).toContain(">b/src/index.ts</a>");
+  });
+
+  it("disambiguates actual Markdown links across prose and table cells, not hidden code or explicit links", async () => {
+    const text = "See `~/项目/项目笔记.md` and /checkout/b/src/index.ts.\n\n" +
+      "| File | Notes |\n| --- | --- |\n| `/tmp/other/项目笔记.md#L17` | `/tmp/My Notes/meeting notes.md:22` |\n\n" +
+      "[Unchanged /checkout/a/src/index.ts](https://example.com/docs)\n\n`cat /checkout/a/src/index.ts`\n\n```\n/checkout/a/src/index.ts\n```";
+    askPaths("mac", "/repo", [...textPaths(text), "/checkout/a/src/index.ts"]);
+    await settle();
+    const html = renderToStaticMarkup(<Markdown text={text} mid="mac" cwd="/repo" />);
+    expect(html).toContain("<table>");
+    expect(html).toMatch(/<code[^>]*>项目\/项目笔记\.md<\/code><\/a>/);
+    expect(html).toMatch(/<code[^>]*>other\/项目笔记\.md#L17<\/code><\/a>/);
+    expect(html).toMatch(/<code[^>]*>meeting notes\.md:22<\/code><\/a>/);
+    expect(html).toContain('aria-label="/tmp/My Notes/meeting notes.md:22"');
+    expect(html).toContain(">index.ts</a>");
+    expect(html).toContain(">Unchanged /checkout/a/src/index.ts</a>");
+    expect(html).toContain(">cat /checkout/a/src/index.ts</code>");
+    expect(html).toContain("<pre><code>/checkout/a/src/index.ts\n</code></pre>");
+  });
+
+  it("keeps verified command-option values intact and out of the filename comparison", async () => {
+    const text = "See src/a.ts. Options: --file=/tmp/other/a.ts --output /tmp/output/result.log";
+    askPaths("mac", "/repo", textPaths(text));
+    await settle();
+    for (const html of [
+      renderToStaticMarkup(<PathText text={text} mid="mac" cwd="/repo" />),
+      renderToStaticMarkup(<Markdown text={text} mid="mac" cwd="/repo" />),
+    ]) {
+      expect(html).toContain(">a.ts</a>");
+      expect(html).toContain("--file=<a ");
+      expect(html).toContain(">/tmp/other/a.ts</a> --output <a ");
+      expect(html).toContain(">/tmp/output/result.log</a>");
+    }
+  });
+
+  it("preserves the original Windows path and line on a verified code-span link", async () => {
+    const path = String.raw`C:\Work Tree\source\index.ts`;
+    const text = "Open `" + path + "#L12-L20`";
+    askPaths("win", "", textPaths(text));
+    await settle();
+    for (const html of [renderToStaticMarkup(<PathText text={text} mid="win" />), renderToStaticMarkup(<Markdown text={text} mid="win" />)]) {
+      expect(html).toContain(`title="${path}#L12-L20"`);
+      expect(html).toContain(`aria-label="${path}#L12-L20"`);
+      expect(html).toMatch(/>index\.ts#L12-L20(?:<\/code>)?<\/a>/);
+    }
+  });
   it("links exact code filenames with final dots in Markdown and plain message text", async () => {
     const text = "See `/tmp/report.:12` and `~/notes/result..`";
     askPaths("mac", "/repo", textPaths(text));
@@ -81,11 +160,11 @@ describe("links in messages", () => {
     expect(textPaths(text)).toEqual(["/tmp/report.", "~/notes/result.."]);
     const html = renderToStaticMarkup(<Markdown text={text} mid="mac" cwd="/repo" />);
     expect(html).toContain('href="/dl/mac?path=%2Ftmp%2Freport."');
-    expect(html).toContain("<code>/tmp/report.:12</code></a>");
-    expect(html).toContain("<code>~/notes/result..</code></a>");
+    expect(html).toContain("<code>report.:12</code></a>");
+    expect(html).toContain("<code>result..</code></a>");
     const plain = renderToStaticMarkup(<PathText text={text} mid="mac" cwd="/repo" />);
-    expect(plain).toContain(">/tmp/report.:12</a>");
-    expect(plain).toContain(">~/notes/result..</a>");
+    expect(plain).toContain(">report.:12</a>");
+    expect(plain).toContain(">result..</a>");
   });
 
   it("does not link a shortened filename when the exact code path is missing", async () => {
@@ -102,7 +181,7 @@ describe("links in messages", () => {
     askPaths("mac", "/repo", textPaths(text));
     await settle();
     const html = renderToStaticMarkup(<PathText text={text} mid="mac" cwd="/repo" />);
-    expect(html).toContain(">src/a.ts</a>");
+    expect(html).toContain(">a.ts</a>");
     expect(html).toContain(">~/notes/</a>");
     expect(html.match(/<a /g)).toHaveLength(2);
   });
@@ -113,7 +192,7 @@ describe("links in messages", () => {
     await settle();
     const html = renderToStaticMarkup(<PathText text={text} mid="mac" cwd="/repo" />);
     expect(html).toContain('class="path-link"');
-    expect(html).toContain(">/tmp/persona-tasks/1664-lark-test.md</a>");
+    expect(html).toContain(">1664-lark-test.md</a>");
     expect(html).toContain("别动 /tmp/other/x.md");
     expect(html.match(/<a /g)).toHaveLength(1);
   });
@@ -128,8 +207,8 @@ describe("links in messages", () => {
     askPaths("mac", "/repo", ["src/a.ts", "~/notes/"]);
     await settle();
     const html = renderToStaticMarkup(<Markdown text={md} mid="mac" cwd="/repo" />);
-    expect(html).toMatch(/<a href="\/dl\/mac\?path=%2Frepo%2Fsrc%2Fa.ts" title="src\/a.ts · 第 12 行"[^>]*><code>src\/a.ts:12<\/code><\/a>/);
-    expect(html).toMatch(/<a [^>]*title="src\/a.ts · 第 40 行"[^>]*>src\/a.ts:40<\/a>/);
+    expect(html).toMatch(/<a href="\/dl\/mac\?path=%2Frepo%2Fsrc%2Fa.ts" title="src\/a.ts:12"[^>]*><code>a.ts:12<\/code><\/a>/);
+    expect(html).toMatch(/<a [^>]*title="src\/a.ts:40"[^>]*>a.ts:40<\/a>/);
     expect(html).toMatch(/<a [^>]*>~\/notes\/<\/a>/);
     expect(html).toContain("<pre><code>cat src/a.ts\n</code></pre>");
     expect(html.match(/<a /g)).toHaveLength(4); // the three paths and the link
@@ -142,11 +221,11 @@ describe("links in messages", () => {
     askPaths("mac", "/repo", textPaths(md));
     await settle();
     const html = renderToStaticMarkup(<Markdown text={md} mid="mac" cwd="/repo" />);
-    expect(html).toMatch(/<a [^>]*>\/home\/me\/report\/报表_2026H2.xlsx<\/a>，/);
-    expect(html).toMatch(/<a [^>]*>~\/ドキュメント\/メモ.txt<\/a>にあります。/);
+    expect(html).toMatch(/<a [^>]*>报表_2026H2.xlsx<\/a>，/);
+    expect(html).toMatch(/<a [^>]*>メモ.txt<\/a>にあります。/);
     expect(html.match(/<a /g)).toHaveLength(2);
     const bubble = renderToStaticMarkup(<PathText text={md} mid="mac" cwd="/repo" />);
-    expect(bubble).toContain(">/home/me/report/报表_2026H2.xlsx</a>，");
+    expect(bubble).toContain(">报表_2026H2.xlsx</a>，");
     expect(bubble.match(/<a /g)).toHaveLength(2);
   });
 

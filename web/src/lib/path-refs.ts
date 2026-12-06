@@ -30,9 +30,8 @@ const TEXT = new RegExp(
   "gu",
 );
 const CODE_SPAN = /`([^`\n]+)`/g;
-// A whole code span that is a path: ~/ or / then anything but a backtick (non-ASCII names too), and a line (the path
-// takes as little as it can, so a line at the end is the line, not part of the name).
-const WHOLE = new RegExp(String.raw`^(~?/[^\s\`]+?(?: [^\s\`]+?)*?)${LINE}$`);
+// A whole code span can also name a Windows drive path. Match as little as possible before the optional line suffix.
+const WHOLE = new RegExp(String.raw`^((?:~?/|[A-Za-z]:[\\/])[^\s\`]+?(?: [^\s\`]+?)*?)${LINE}$`);
 
 /**
  * The paths in plain text, in order, at most `limit`. A code span is a candidate whole and also for the paths in it
@@ -62,7 +61,7 @@ export function codePathRef(code: string): PathRef | undefined {
   const w = WHOLE.exec(t);
   if (w) {
     const ref = fromMatch(w, start, false);
-    if (ref && ref.path.split("/").filter(Boolean).length >= (ref.path.startsWith("~") ? 1 : 2)) return ref;
+    if (ref && (!t.startsWith("/") || ref.path.split("/").filter(Boolean).length >= 2)) return ref;
   }
   const m = t.matchAll(TEXT).next().value;
   if (m?.[0] === t) return fromMatch(m, start);

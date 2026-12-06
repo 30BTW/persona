@@ -66,7 +66,7 @@ describe("path presence", () => {
     act(() => hello.forEach((l) => l({ type: "hello" })));
     await answered();
     expect(api).toHaveBeenCalledTimes(2);
-    expect(host.textContent).toBe("src/a.ts");
+    expect(host.textContent).toBe("file:src/a.ts");
   });
 
   it("keeps answers that came on a hello", async () => {

@@ -105,7 +105,7 @@ function mark(node: HNode, inLink: boolean, inCell: boolean) {
     if (c.type !== "element") return;
     if (c.tagName === "code") {
       const gap = (CJK_END.test(kids[i - 1]?.value!) ? "s" : "") + (CJK_START.test(kids[i + 1]?.value!) ? "e" : "");
-      c.properties = { ...c.properties, ...(inLink && { dataLinked: true }), ...(inCell && c.children?.length === 1 && c.children[0].value!.length <= 24 && { dataChip: true }), ...(gap && { dataGap: gap }) };
+      c.properties = { ...c.properties, ...(inLink && { dataLinked: true }), ...(inCell && !node.properties?.dataPathLink && c.children?.length === 1 && c.children[0].value!.length <= 24 && { dataChip: true }), ...(gap && { dataGap: gap }) };
     }
     mark(c, inLink || c.tagName === "a", inCell || c.tagName === "td");
   });

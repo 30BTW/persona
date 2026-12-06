@@ -126,7 +126,7 @@ function subscribe(l: () => void) {
 
 /**
  * The linkable ones of `paths` on mid (relative ones in cwd), asking about them; re-renders when answers come.
- * Returns a stable string key too (the linkable paths joined), for memoizing what is drawn from them.
+ * Returns a stable string key too (the linkable paths and kinds), for memoizing what is drawn from them.
  */
 export function usePathLinks(mid: string | undefined, cwd: string | undefined, paths: string[]): { linkable: (path: string) => boolean; key: string; stat: (path: string) => PathStat | undefined } {
   const v = useSyncExternalStore(subscribe, () => version, () => version);
@@ -137,7 +137,7 @@ export function usePathLinks(mid: string | undefined, cwd: string | undefined, p
   return useMemo(() => {
     const stat = (p: string) => (mid ? pathStat(mid, cwd ?? "", p) : undefined);
     const yes = new Set(joined ? joined.split("\n").filter((p) => isLinkable(stat(p))) : []);
-    return { linkable: (p: string) => yes.has(p), key: [...yes].join("\n"), stat };
+    return { linkable: (p: string) => yes.has(p), key: [...yes].map((p) => `${stat(p)?.kind}:${p}`).join("\n"), stat };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mid, cwd, joined, v]); // v: answers came
 }

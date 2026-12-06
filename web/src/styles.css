@@ -745,11 +745,9 @@ button:disabled { cursor: default; }
 .prose-j ul, .prose-j ol { margin: .5em 0; padding-left: 1.35em; }
 .prose-j ul { list-style: disc; } .prose-j ol { list-style: decimal; }
 .prose-j li { margin: .2em 0; } .prose-j li::marker { color: var(--ink-3); }
-.prose-j a { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; transition: text-decoration-color .15s; }
-.prose-j a:hover { text-decoration-color: currentColor; }
-/* A path a message names that is there on the machine (ui/PathLinks.tsx): a link like the answer's, in a user's bubble too. */
-.path-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; transition: text-decoration-color .15s; }
-.path-link:hover { text-decoration-color: currentColor; }
+/* Detected paths in user bubbles share the reply link style. Both stay inline so text can wrap. */
+.prose-j a, .path-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; transition: text-decoration-color .15s; }
+.prose-j a:hover, .path-link:hover { text-decoration-color: currentColor; }
 .prose-j strong { font-weight: 600; }
 /* A quote as Telegram draws it (#2984, ui/ReplyBlocks.tsx ReplyQuote): the accent bar on a faint accent card, room on the right for its mark. */
 .prose-j blockquote { margin: .7em 0; padding: .45em 2em .45em .85em; border-left: 3px solid var(--accent); border-radius: 6px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--ink-2); }

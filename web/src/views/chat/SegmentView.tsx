@@ -44,7 +44,7 @@ import { contextXML } from "../../lib/context-xml";
 import type { ContextRef } from "../../lib/links";
 import { useIsLatestMessage } from "./latest-message-time";
 import { QuoteStack } from "./Quote";
-import { PathText } from "../../ui/PathLinks";
+import { PathTextOnDemand } from "../../ui/PathTextOnDemand";
 import { MessagePictures } from "./Steps";
 import { useFoldScroll } from "./fold-scroll";
 import { useChatContext } from "./chat-context";
@@ -302,7 +302,7 @@ function BubbleText({ text, quotes, forwards, blocks, fromCard, ts, mid, sid, ow
       data-folded={folded || undefined}
       data-bubble-text
     >
-      {inline?.words ?? <PathText text={text} mid={mid} cwd={getSession(mid, sid)?.cwd} />}
+      {inline?.words ?? <PathTextOnDemand text={text} mid={mid} cwd={getSession(mid, sid)?.cwd} />}
     </div>
   );
   return (

@@ -18,7 +18,7 @@ import { LazyFileCards } from "./LazyFileCards";
 import { MessageActions } from "./MessageActions";
 import { QuoteStack } from "./Quote";
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
-import { PathText } from "../../ui/PathLinks";
+import { PathTextOnDemand } from "../../ui/PathTextOnDemand";
 import { FoldedReport, isHandbackText } from "./FoldedReport";
 import { useFullText } from "./FullText";
 import { t } from "../../i18n";
@@ -63,7 +63,7 @@ function MergedPart({ text, item, mid, sid }: { text: string; item?: Item; mid: 
       {split && <QuoteStack blocks={split.quotes} mid={mid} sid={sid} />}
       {words && (
         <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-          <PathText text={words} mid={mid} cwd={getSession(mid, sid)?.cwd} />
+          <PathTextOnDemand text={words} mid={mid} cwd={getSession(mid, sid)?.cwd} />
         </span>
       )}
       {full.more}
