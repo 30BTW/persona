@@ -23,7 +23,8 @@ import { navigate } from "../../lib/router";
 import { isResumed } from "../../lib/reconnect";
 import { appSocketReady, onAppSocket, onHubEvent } from "../../lib/store";
 import { wideView } from "../../lib/code-view";
-import { INERT, ViewSections, type ViewHandlers } from "../extensions/ViewBody";
+import { applySetAction, evalBindableBoolean } from "../../lib/view-expr";
+import { INERT, sectionVisible, ViewSections, type ViewHandlers } from "../extensions/ViewBody";
 import { Button, cx, Dialog, Loading, Spinner, toast } from "../../ui/atoms";
 import { NATIVE, NativeTabs } from "../../ui/ExtensionNative";
 import { keepLoaded, patchView } from "../../lib/code-review";
@@ -325,6 +326,11 @@ function ExtensionView({ remember, target, partition, ...props }: ExtensionUIPro
   );
 }
 
+function firstVisibleItem(view: UIView | null, model = view?.model) {
+  return view?.sections.find((section) => sectionVisible(section, model))
+    ?.items.find((item) => evalBindableBoolean(item.visible, model ?? {}, true));
+}
+
 /** The page's last view while its extension draws it again (docs/web/web.md "Extension pages on reload"): as it was, as
  *  wide, with its View-level tabs, search and filter intact, but nothing in it can be pressed or focused, and a quiet
  *  "Updating" in the page's top margin, so nothing moves when the drawing replaces it. `native`: drawn over the socket,
@@ -335,7 +341,7 @@ function KeptView({ view, native, compact, bare, title, onWide, onTitle }: { vie
   useEffect(() => onWide?.(wide), [wide, onWide]);
   useEffect(() => onTitle?.(view.title), [view.title, onTitle]);
   const values = useMemo(() => fieldValues(view), [view]);
-  const first = view.sections[0]?.items[0];
+  const first = firstVisibleItem(view);
   const titled = view.title || title;
   const heading = first?.type === "header" && first.title === titled ? undefined : titled;
   const filterValue = view.filter ? view.filter.value ?? view.filter.choices[0]?.value ?? "" : "";
@@ -476,6 +482,17 @@ export function LegacyExtensionUI({
   const [shownView, setShownView] = useState<{ key: string; view: UIView; manager?: string } | null>(null);
   const shown = shownView?.key === targetKey ? shownView : null;
   const view = shown?.view ?? null;
+  const [localModel, setLocalModel] = useState<{ source: NonNullable<UIView["model"]>; current: NonNullable<UIView["model"]> }>();
+  const sourceModel = view?.model;
+  const liveModel = localModel && localModel.source === sourceModel ? localModel.current : sourceModel;
+  const changeModel: ViewHandlers["onModelChange"] = sourceModel && ((key, value) => {
+    if (!Object.prototype.hasOwnProperty.call(sourceModel, key)) return;
+    setLocalModel((previous) => {
+      const before = previous?.source === sourceModel ? previous.current : sourceModel;
+      const next = applySetAction(before, { [key]: value });
+      return next.ok ? { source: sourceModel, current: next.model } : previous;
+    });
+  });
   const viewManager = shown ? shown.manager : manager;
   const linkManager = linkOwner ?? viewManager;
   const patchItems = (items: UIItem[]) => {
@@ -1022,13 +1039,15 @@ export function LegacyExtensionUI({
   }
 
   // a page that opens with a header (UI version 4) of the same title has its big title there: not said twice
-  const first = view?.sections[0]?.items[0];
+  const first = firstVisibleItem(view, liveModel);
   const titled = view?.title || top.title || (depth === 1 ? title : undefined);
   const heading = first?.type === "header" && first.title === titled ? undefined : titled;
   const light = embedded || compact;
   const drawSections = (currentView: UIView) => {
     const sectionProps: ExtensionSectionsProps = {
       view: currentView,
+      model: currentView === view ? liveModel : currentView.model,
+      onModelChange: currentView === view ? changeModel : undefined,
       embedded,
       compact,
       values,

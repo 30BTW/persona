@@ -189,9 +189,8 @@ function cardActions(raw: Record<string, unknown>): Map<string, CardAction> {
   return out;
 }
 
-/** A page of the card as the renderer draws it ("" the root), resolving UI v14 `$expr` bindings against `model`. */
-function pageView(raw: Record<string, unknown>, name: string, html: boolean, model: DataModelMap): { view: UIView | null; elapsedMs: number } {
-  const page = name ? (isObject(raw.pages) ? raw.pages[name] : undefined) : raw;
+/** Resolve the active page's bindings against its live model. */
+function pageView(page: unknown, html: boolean, model: DataModelMap): { view: UIView | null; elapsedMs: number } {
   if (!isObject(page)) return { view: null, elapsedMs: 0 };
   try {
     const normalized = typeof page.type === "string" ? { sections: [{ items: [page] }] } : page;
@@ -303,13 +302,6 @@ export function CardBody({
   }, []);
   const displayMode = effectiveCardDisplayMode(requestedMode, viewportWidth);
 
-  const baseModel: DataModelMap = useMemo(() => (isObject(raw.model) ? (raw.model as DataModelMap) : {}), [raw.model]);
-  const modelOverrides = draft.modelVersion === version ? draft.model : undefined;
-  const liveModel: DataModelMap = useMemo(
-    () => (modelOverrides ? { ...baseModel, ...modelOverrides } : baseModel),
-    [baseModel, modelOverrides],
-  );
-
   const actions = useMemo(() => cardActions(raw), [raw]);
   // the pages still there in this version (an update may take one away): the stack keeps what still reads
   const pages = isObject(raw.pages) ? raw.pages : {};
@@ -317,7 +309,13 @@ export function CardBody({
   for (const p of draft.stack) if (p in pages) stack.push(p);
   else break;
   const page = stack.at(-1) ?? "";
-  const { view, elapsedMs } = useMemo(() => pageView(raw, page, !!htmlRuns, liveModel), [raw, page, htmlRuns, liveModel]);
+  const activePage = page ? pages[page] : raw;
+  const pageModel = page && isObject(activePage) && isObject(activePage.model) ? activePage.model : undefined;
+  const declaredModel = pageModel ?? raw.model;
+  const baseModel = useMemo(() => isObject(declaredModel) ? declaredModel : {}, [declaredModel]);
+  const modelOverrides = draft.modelVersion === version ? (pageModel ? draft.pageModels?.[page] : draft.model) : undefined;
+  const liveModel = useMemo(() => modelOverrides ? { ...baseModel, ...modelOverrides } : baseModel, [baseModel, modelOverrides]);
+  const { view, elapsedMs } = useMemo(() => pageView(activePage, !!htmlRuns, liveModel), [activePage, htmlRuns, liveModel]);
 
   useEffect(() => {
     onEvalMetrics?.({ elapsedMs, model: liveModel });
@@ -370,11 +368,21 @@ export function CardBody({
     return !exportMode; // push, pop
   };
 
+  const patchModel = (change: DataModelMap) => patch((d) => {
+    const model = d.modelVersion === version ? d.model : undefined;
+    const pageModels = d.modelVersion === version ? d.pageModels : undefined;
+    if (pageModel) {
+      const currentPage = { ...pageModels?.[page], ...change };
+      return { ...d, model, pageModels: { ...pageModels, [page]: currentPage }, modelVersion: version };
+    }
+    return { ...d, model: { ...model, ...change }, pageModels, modelVersion: version };
+  });
+
   const onModelChange = (key: string, value: string | number | boolean) => {
     if (exportMode || !key || isForbiddenProtoKey(key)) return;
     const candidate = { ...liveModel, [key]: value };
     if (!validateDataModel(candidate).ok) return;
-    patch((d) => ({ ...d, model: { ...(d.modelVersion === version ? d.model : {}), [key]: value }, modelVersion: version }));
+    patchModel({ [key]: value });
   };
 
   const go = (a: UIAction, chosen?: { item: UIItem; value: string }) => {
@@ -386,7 +394,7 @@ export function CardBody({
       const res = applySetAction(liveModel, setTarget);
       if (res.ok) {
         const overrides = Object.fromEntries(Object.keys(setTarget).map((key) => [key, res.model[key]]));
-        patch((d) => ({ ...d, model: { ...(d.modelVersion === version ? d.model : {}), ...overrides }, modelVersion: version }));
+        patchModel(overrides);
       }
       return;
     }

@@ -717,13 +717,14 @@ export function resolveItemBindings(raw: Record<string, unknown>, model: DataMod
   if (isExprCall(raw.color)) out.color = evalBindableColor(raw.color, model);
 
   if (isPlainObject(raw.badge)) {
-    const badge = raw.badge;
-    out.badge = {
-      ...badge,
-      ...(isExprCall(badge.text) ? { text: evalBindableString(badge.text, model, "") } : {}),
-      ...(isExprCall(badge.tone) ? { tone: evalBindableTone(badge.tone, model) } : {}),
-      ...(isExprCall(badge.color) ? { color: evalBindableColor(badge.color, model) } : {}),
-    };
+    out.badge = resolveBadgeBindings(raw.badge, model);
+  }
+  if (raw.type === "table" && Array.isArray(raw.cell_styles)) {
+    out.cell_styles = raw.cell_styles.map((style) => (
+      isPlainObject(style) && isPlainObject(style.badge)
+        ? { ...style, badge: resolveBadgeBindings(style.badge, model) }
+        : style
+    ));
   }
 
   if (raw.type === "stat_grid" && Array.isArray(raw.stats)) {
@@ -758,6 +759,15 @@ export function resolveItemBindings(raw: Record<string, unknown>, model: DataMod
   }
 
   return out;
+}
+
+function resolveBadgeBindings(badge: Record<string, unknown>, model: DataModelMap): Record<string, unknown> {
+  return {
+    ...badge,
+    ...(isExprCall(badge.text) ? { text: evalBindableString(badge.text, model, "") } : {}),
+    ...(isExprCall(badge.tone) ? { tone: evalBindableTone(badge.tone, model) } : {}),
+    ...(isExprCall(badge.color) ? { color: evalBindableColor(badge.color, model) } : {}),
+  };
 }
 
 function resolveCellItem(raw: unknown, model: DataModelMap): Record<string, unknown> {

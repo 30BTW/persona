@@ -1,7 +1,7 @@
 import type { UIAction } from "./extension-ui";
 import type { Action, ExprCall } from "./extension-wire";
 
-/** Web draws UI v13. The server strips bindings when fitting a view for it. */
+/** Read a literal string at a wire boundary that does not evaluate bindings. */
 export function literalString<T extends string>(value: T | ExprCall | undefined): T | undefined {
   return typeof value === "string" ? value : undefined;
 }

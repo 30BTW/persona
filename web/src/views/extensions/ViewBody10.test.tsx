@@ -48,6 +48,25 @@ const WORK = {
 /** The node ids the canvas shows, in reading order, with `b` folded away. */
 const VISIBLE = ["root", "a", "way1", "c", "way2", "b"];
 
+const WALKTHROUGH = {
+  sections: [{ items: [{
+    type: "graph",
+    nodes: [
+      { id: "draft", title: "Draft", action: { id: "open" } },
+      { id: "review", title: "Review" },
+      { id: "publish", title: "Publish" },
+    ],
+    edges: [
+      { from: "draft", to: "review", label: "Needs a review", tone: "caution" },
+      { from: "review", to: "publish", label: "Cleared", tone: "positive" },
+    ],
+    steps: [
+      { title: "Check the draft", detail: "Read the first version.", nodes: ["draft", "review"], edges: [{ from: "draft", to: "review" }] },
+      { title: "Publish the result", nodes: ["publish"], edges: [{ from: "review", to: "publish" }] },
+    ],
+  }] }],
+};
+
 const draw = (view: unknown) => readView(view as object).sections[0].items[0];
 
 let host: HTMLDivElement;
@@ -173,6 +192,78 @@ describe("UI 10: the graph canvas", () => {
     const frame = d.querySelector("[data-graph-frame]")!;
     expect(frame.getAttribute("aria-hidden")).toBeNull();
     expect(frame.textContent).toBe("Two ways");
+  });
+
+  it("draws edge labels and semantic strokes and ignores malformed v15 fields", () => {
+    const graph = draw(WALKTHROUGH);
+    const rendered = doc(renderToStaticMarkup(<GraphCanvas item={graph} busy="" onPress={() => {}} />));
+    expect(rendered.querySelector('[data-graph-edge-label="draft review"]')?.textContent).toContain("Needs a review");
+    expect(rendered.querySelector('[data-graph-edge="draft review"]')?.getAttribute("stroke")).toBe("var(--orange)");
+    expect(rendered.querySelector('[data-graph-edge="review publish"]')?.getAttribute("stroke")).toBe("var(--green)");
+    expect(rendered.querySelector('[data-graph-edge="draft review"]')?.getAttribute("stroke-width")).toBe("3");
+    expect(rendered.querySelector('[data-graph-edge="review publish"]')?.getAttribute("stroke-width")).toBe("1");
+
+    const raw = WALKTHROUGH.sections[0].items[0];
+    const malformed = draw({ sections: [{ items: [{
+      ...raw,
+      edges: [{ from: "draft", to: "review", label: { html: "Hidden" }, tone: "unknown" }],
+      steps: [null, { title: " " }, { title: "Read", detail: [], nodes: ["draft", "gone", null], edges: [{ from: "review", to: "draft" }] }],
+    }] }] });
+    expect(malformed.edges).toEqual([{ from: "draft", to: "review" }]);
+    expect(malformed.steps).toEqual([{ title: "Read", nodes: ["draft"], edges: [] }]);
+  });
+
+  it("steps forward, backward and back to the beginning from a compact card without pressing any graph action", async () => {
+    const onPress = vi.fn();
+    await mountView(WALKTHROUGH, { compact: true, onPress });
+    const highlight = (selector: string, attr: string) => [...host.querySelectorAll(selector)].map((element) => element.getAttribute(attr));
+    const nodes = () => highlight("[data-graph-step-node]", "data-graph-node");
+    const edges = () => highlight("[data-graph-step-edge]", "data-graph-edge");
+    const controls = host.querySelector("[data-graph-steps]")!;
+    const [previous, next, reset] = controls.querySelectorAll("button");
+    const status = controls.querySelector("[role=status]")!;
+    expect(previous.disabled).toBe(true);
+    expect(reset.disabled).toBe(true);
+    expect(status.textContent).toContain("Check the draft");
+    expect(status.textContent).toContain("Read the first version.");
+    expect(nodes()).toEqual(["draft", "review"]);
+    expect(edges()).toEqual(["draft review"]);
+
+    act(() => next.click());
+    expect(next.disabled).toBe(true);
+    expect(status.textContent).toContain("Publish the result");
+    expect(status.textContent).not.toContain("Read the first version.");
+    expect(nodes()).toEqual(["publish"]);
+    expect(edges()).toEqual(["review publish"]);
+
+    act(() => previous.click());
+    expect(nodes()).toEqual(["draft", "review"]);
+    act(() => next.click());
+    act(() => reset.click());
+    expect(previous.disabled).toBe(true);
+    expect(nodes()).toEqual(["draft", "review"]);
+    expect(edges()).toEqual(["draft review"]);
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it("keeps annotation text in read-only evidence while omitting walkthrough and canvas controls", () => {
+    const rendered = doc(renderToStaticMarkup(<GraphCanvas item={draw(WALKTHROUGH)} readOnly busy="" onPress={() => {}} />));
+    expect(rendered.querySelector('[data-graph-edge-label="draft review"]')?.textContent).toContain("Needs a review");
+    expect(rendered.querySelector("button, [tabindex='0'], [data-graph-steps], [data-graph-step-edge]")).toBeNull();
+  });
+
+  it("reveals a step target inside a folded branch without saving the unfolded state", async () => {
+    const item = { ...draw(WALKTHROUGH), key: "walkthrough", folded: ["review"] };
+    await mount(item);
+    const target = () => host.querySelector('[data-graph-node="publish"]');
+    const [previous, next] = host.querySelectorAll<HTMLButtonElement>("[data-graph-steps] button");
+    expect(target()).toBeNull();
+    act(() => next.click());
+    expect(target()?.hasAttribute("data-graph-step-node")).toBe(true);
+    expect(host.querySelector('[data-graph-step-edge="true"]')?.getAttribute("data-graph-edge")).toBe("review publish");
+    act(() => previous.click());
+    expect(target()).toBeNull();
+    expect(host.querySelector('[data-graph-fold="review"]')?.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("a fold with a 3-digit hidden count grows past the 24 px circle instead of clipping its +N", () => {

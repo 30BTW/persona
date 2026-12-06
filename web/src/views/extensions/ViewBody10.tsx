@@ -15,7 +15,7 @@ import { useLinkManager } from "../../lib/manager-choice";
 import { formatDuration } from "../../lib/turns";
 import { ownerContext } from "../../lib/extension-owner";
 import { useCloseOnBack } from "../../lib/back-close";
-import { cx, EASE, IconButton, Spinner } from "../../ui/atoms";
+import { Button, cx, EASE, IconButton, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { useEscapeClose, useModalFocus } from "../../ui/overlay";
 import { Badge, gaugePercent, glyphOf } from "./ViewBody6";
@@ -64,6 +64,8 @@ export function graphFoldReach(zoom: number, gap: number): number {
 /** A node's tone (a role color) as one of the named hues the web's `--hue-*` colors are. */
 const TONE_HUE: Record<string, string> = { positive: "green", caution: "orange", danger: "red" };
 const nodeColor = (n: UIGraphNode): string | undefined => (n.color ? hue(n.color) : n.tone ? hue(TONE_HUE[toneOf(n.tone)]) : undefined);
+const EDGE_COLOR: Record<string, string> = { positive: "var(--green)", caution: "var(--orange)", danger: "var(--red)" };
+const edgeKey = (from: string, to: string) => JSON.stringify([from, to]);
 
 /** A node the control room opens in place: it carries readings, a summary or links. */
 const isRichNode = (n: UIGraphNode): boolean => Boolean(n.facts?.length || n.detail || n.links?.length);
@@ -159,6 +161,7 @@ interface NodeProps {
   onInspect: (id: string) => void;
   /** The view's `selected` node or the control room's pick: drawn with the accent's ring, and read as the current one. */
   selected?: boolean;
+  highlighted?: boolean;
   /** True when the previous committed render of this canvas drew this node differently (or not at all). */
   fade: boolean;
   fold?: React.ReactNode;
@@ -170,7 +173,7 @@ interface NodeProps {
  *  focus included). A node without an action is a focusable group, so Tab reaches it too and a screen reader reads
  *  its whole label. The node being pressed stays enabled (as the row's own button, ViewBody's ItemButton): disabling
  *  it would blur it mid-action and the browser would drop the keyboard focus to the page. */
-const GraphNode = memo(function GraphNode({ node: n, parentTitle, id, x, y, w, h, still, busy, pressable, onPress, onReveal, rich, onInspect, selected, fade, fold }: NodeProps) {
+const GraphNode = memo(function GraphNode({ node: n, parentTitle, id, x, y, w, h, still, busy, pressable, onPress, onReveal, rich, onInspect, selected, highlighted, fade, fold }: NodeProps) {
   const color = nodeColor(n);
   const glyph = glyphOf(n.icon, ROW_ICON);
   const label = nodeLabel(n, parentTitle);
@@ -206,7 +209,14 @@ const GraphNode = memo(function GraphNode({ node: n, parentTitle, id, x, y, w, h
   // The card fades in only when it is new or its fields changed since the last committed render (a move or a redraw
   // that only changes states does not replay it); reduced motion takes the animation itself away (styles.css).
   const anim = fade ? { animation: `fade-in 200ms ${EASE} both` } : undefined;
-  const common = { "data-graph-node": id, "aria-label": label, title: label, "aria-current": selected ? ("true" as const) : undefined } as const;
+  const common = {
+    "data-graph-node": id,
+    "data-graph-step-node": highlighted || undefined,
+    "aria-label": label,
+    title: label,
+    "aria-current": selected ? ("true" as const) : undefined,
+  } as const;
+  const stepOutline = highlighted && "outline-2 outline-dashed outline-accent-ink";
   return (
     <div role="listitem" data-graph-at={id} className="absolute" style={{ left: x, top: y, width: w, height: h }}>
       {inspect || act ? (
@@ -220,6 +230,7 @@ const GraphNode = memo(function GraphNode({ node: n, parentTitle, id, x, y, w, h
           className={cx(
             "group flex h-full w-full items-center overflow-hidden rounded-card border border-line bg-surface pl-2.5 pr-2 text-left shadow-card",
             "transition-colors duration-300 enabled:hover:bg-hover focus-visible:z-10 disabled:opacity-60",
+            stepOutline,
           )}
           style={anim}
         >
@@ -231,7 +242,10 @@ const GraphNode = memo(function GraphNode({ node: n, parentTitle, id, x, y, w, h
           role="group"
           tabIndex={still ? -1 : 0}
           onFocus={() => onReveal(id)}
-          className="flex h-full w-full items-center overflow-hidden rounded-card border border-line bg-surface pl-2.5 pr-2 shadow-card transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-accent"
+          className={cx(
+            "flex h-full w-full items-center overflow-hidden rounded-card border border-line bg-surface pl-2.5 pr-2 shadow-card transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-accent",
+            stepOutline,
+          )}
           style={anim}
         >
           {body}
@@ -302,15 +316,16 @@ const FoldControl = memo(function FoldControl({ id, w, h, gap, down, folded, hid
  * two owners' graphs never share what a key keeps — a context value stays right on a lone re-render, where a module
  * global set by the last render went stale.
  */
-export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
+export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }: {
   item: UIItem;
   compact?: boolean;
+  readOnly?: boolean;
   busy: string;
   onPress: (a: UIAction, destructive?: boolean) => void;
   canPress?: (a: UIAction) => boolean;
 }) {
   const scoped = useContext(ownerContext) ?? (typeof location !== "undefined" ? location.pathname : "");
-  const keyed = typeof item.key === "string" ? item.key : null;
+  const keyed = !readOnly && typeof item.key === "string" ? item.key : null;
   // A keyless graph keeps its state in this instance alone; a keyed one shares it per owner and key. A still
   // (compact) canvas never reads or writes the shared entry: whatever the person does to a card, the page's own
   // kept view stays as it was.
@@ -343,11 +358,42 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- scoped and keyed alone say whose folds these are
   }, [scoped, keyed]);
-  const folds = useMemo(() => personFolds ?? new Set(item.folded ?? []), [personFolds, item.folded]);
-  const [full, setFull] = useState(false);
-  // A still preview is the one place this canvas is not interactive: a compact card that is not Full screen. Full
-  // screen is the same canvas as the page's, gestures, buttons, folds and node presses included.
-  const still = !!compact && !full;
+  const savedFolds = useMemo(() => personFolds ?? new Set(item.folded ?? []), [personFolds, item.folded]);
+  const [fullOpen, setFull] = useState(false);
+  const full = !readOnly && fullOpen;
+  // Compact previews and read-only evidence fit the drawing without registering canvas interactions.
+  const still = Boolean(readOnly || (compact && !full));
+  const [stepIndex, setStepIndex] = useState(0);
+  const stepCount = readOnly ? 0 : (item.steps?.length ?? 0);
+  const activeStepIndex = Math.min(stepIndex, Math.max(0, stepCount - 1));
+  const activeStep = stepCount ? item.steps?.[activeStepIndex] : undefined;
+  const stepNodes = new Set(activeStep?.nodes);
+  const stepEdges = new Set(activeStep?.edges?.map(({ from, to }) => edgeKey(from, to)));
+  // A step can point inside a folded branch. Open its ancestor paths for this step without saving the change.
+  const stepAncestors = useMemo(() => {
+    const ancestors = new Set<string>();
+    if (!activeStep) return ancestors;
+    const parents = new Map<string, string[]>();
+    for (const { from, to } of item.edges ?? []) {
+      const group = parents.get(to);
+      if (group) group.push(from);
+      else parents.set(to, [from]);
+    }
+    const visitParents = (id: string) => {
+      for (const parent of parents.get(id) ?? []) {
+        if (ancestors.has(parent)) continue;
+        ancestors.add(parent);
+        visitParents(parent);
+      }
+    };
+    activeStep.nodes?.forEach(visitParents);
+    activeStep.edges?.forEach(({ to }) => visitParents(to));
+    return ancestors;
+  }, [activeStep, item.edges]);
+  const folds = useMemo(
+    () => stepAncestors.size ? new Set([...savedFolds].filter((id) => !stepAncestors.has(id))) : savedFolds,
+    [savedFolds, stepAncestors],
+  );
   const stage = useRef<HTMLDivElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
@@ -391,7 +437,10 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
   }, []);
   const nodeW = NODE_W * textScale;
   const nodeH = NODE_H * textScale;
-  const pitchX = PITCH_X * textScale;
+  const down = item.direction === "down";
+  const hasLabels = item.edges?.some((edge) => edge.label);
+  // Horizontal annotations need room in the node gap. Vertical annotations sit to the side of the edge.
+  const pitchX = (PITCH_X + (hasLabels && !down ? NODE_W / 2 : 0)) * textScale;
   const pitchY = PITCH_Y * textScale;
 
   // The layout follows from the nodes, edges and folds alone, so a redraw that changes only states keeps every node
@@ -406,7 +455,7 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
     [item.nodes, item.edges, item.layout, item.direction, folds, still],
   );
   const byId = useMemo(() => Object.fromEntries((item.nodes ?? []).map((n) => [n.id, n])), [item.nodes]);
-  const down = item.direction === "down";
+  const edgesByKey = useMemo(() => new Map(item.edges?.map((edge) => [edgeKey(edge.from, edge.to), edge])), [item.edges]);
   const foldGap = down ? pitchY - nodeH : pitchX - nodeW;
   const lw = (laid.size[0] - 1) * pitchX + nodeW + 2 * MARGIN;
   const lh = (laid.size[1] - 1) * pitchY + nodeH + 2 * MARGIN;
@@ -794,13 +843,13 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
   }, [at, nodeW, nodeH, foldGap, down, still, keyed, scoped]);
 
   const toggle = useCallback((id: string) => {
-    const next = new Set(folds);
+    const next = new Set(savedFolds);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     readStore().folds = next; // the person's choice, kept for this key (or this instance)
     setPersonFolds(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- folds is the only changing input; keyed and scoped say whose store it writes
-  }, [folds, keyed, scoped]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed and scoped say whose store it writes
+  }, [savedFolds, keyed, scoped]);
   // What each node read on the previous committed render: the fade is computed against it, and this render's own
   // signatures are committed after it (a useLayoutEffect), never during — a render must not write the memory it
   // reads, or StrictMode's discarded render leaves no fade on the committed one (and the double-invoked render reads
@@ -828,7 +877,7 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
         const pressable = !!act && (canPress ? canPress(act) : true);
         const folded = folds.has(id);
         const hidden = laid.folds[id];
-        const needsFold = !still && hidden !== undefined;
+        const needsFold = !still && hidden !== undefined && !stepAncestors.has(id);
         return (
           <GraphNode
             key={id}
@@ -847,12 +896,46 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
             rich={isRichNode(n)}
             onInspect={inspect}
             selected={id === activeSelectedId}
+            highlighted={stepNodes.has(id)}
             fade={fadeOf(id)}
             fold={needsFold ? <FoldControl id={id} w={nodeW} h={nodeH} gap={foldGap} down={down} folded={folded} hidden={hidden} onToggle={toggle} /> : undefined}
           />
         );
       })}
     </div>
+  );
+
+  const edgeDrawing = laid.edges.map(([from, to]) => {
+    const key = edgeKey(from, to);
+    const edge = edgesByKey.get(key);
+    const [fx, fy] = at(from);
+    const [tx, ty] = at(to);
+    const [sx, sy, ex, ey] = down
+      ? [fx + nodeW / 2, fy + nodeH, tx + nodeW / 2, ty]
+      : [fx + nodeW, fy + nodeH / 2, tx, ty + nodeH / 2];
+    const k = Math.max(24, down ? (ey - sy) / 2 : (ex - sx) / 2);
+    const path = down ? `M${sx} ${sy} C${sx} ${sy + k}, ${ex} ${ey - k}, ${ex} ${ey}` : `M${sx} ${sy} C${sx + k} ${sy}, ${ex - k} ${ey}, ${ex} ${ey}`;
+    return { key, edge, from, to, path, x: (sx + ex) / 2, y: (sy + ey) / 2 };
+  });
+  const annotated = Boolean(stepCount || item.edges?.some((edge) => edge.label || edge.tone));
+  const edgeLayer = (
+    <svg aria-hidden className="absolute top-0 left-0 text-ink-3" width={lw} height={lh} viewBox={`0 0 ${lw} ${lh}`}>
+      {edgeDrawing.map(({ key, edge, from, to, path }) => {
+        const highlighted = stepEdges.has(key);
+        return (
+          <path
+            key={key}
+            data-graph-edge={`${from} ${to}`}
+            data-graph-step-edge={highlighted || undefined}
+            d={path}
+            fill="none"
+            stroke={EDGE_COLOR[toneOf(edge?.tone)] ?? (highlighted ? "var(--accent-ink)" : "currentColor")}
+            strokeWidth={highlighted ? 3 : 1}
+            strokeDasharray={highlighted ? "6 3" : undefined}
+          />
+        );
+      })}
+    </svg>
   );
 
   const canvas = (
@@ -868,27 +951,7 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
       )}
     >
       <div ref={layer} data-graph-layer="" className="absolute top-0 left-0 origin-top-left" style={{ width: lw, height: lh }}>
-        {/* the edges, thin curves in the quiet ink, behind everything */}
-        <svg aria-hidden className="absolute top-0 left-0 text-ink-3" width={lw} height={lh} viewBox={`0 0 ${lw} ${lh}`}>
-          {laid.edges.map(([from, to], i) => {
-            const [fx, fy] = at(from);
-            const [tx, ty] = at(to);
-            const [sx, sy, ex, ey] = down
-              ? [fx + nodeW / 2, fy + nodeH, tx + nodeW / 2, ty]
-              : [fx + nodeW, fy + nodeH / 2, tx, ty + nodeH / 2];
-            const k = Math.max(24, down ? (ey - sy) / 2 : (ex - sx) / 2);
-            return (
-              <path
-                key={i}
-                data-graph-edge={`${from} ${to}`}
-                d={down ? `M${sx} ${sy} C${sx} ${sy + k}, ${ex} ${ey - k}, ${ex} ${ey}` : `M${sx} ${sy} C${sx + k} ${sy}, ${ex - k} ${ey}, ${ex} ${ey}`}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1}
-              />
-            );
-          })}
-        </svg>
+        {!annotated && edgeLayer}
         {/* a group's frame: a quiet fill behind its members with its title above */}
         {laid.frames.map((f, i) => {
           const xs = f.members.map((m) => at(m)[0]);
@@ -905,6 +968,21 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
             </div>
           );
         })}
+        {/* Keep annotations and selected edges readable over a group's fill. */}
+        {annotated && edgeLayer}
+        {edgeDrawing.map(({ key, edge, from, to, x, y }) => edge?.label && (
+          <span
+            key={key}
+            data-graph-edge-label={`${from} ${to}`}
+            className={cx(
+              "pointer-events-none absolute rounded-control bg-surface px-1 text-center text-submeta leading-tight break-words text-ink-2",
+              down ? "-translate-y-1/2" : "-translate-x-1/2 -translate-y-full",
+            )}
+            style={{ left: down ? x + FOLD_SIZE : x, top: down ? y : y - FOLD_SIZE, maxWidth: nodeW / 2 }}
+          >
+            <span className="sr-only">{t("extensions-viewbody.graph_edge_between", { from: byId[from]?.title ?? from, to: byId[to]?.title ?? to })} </span>{edge.label}
+          </span>
+        ))}
         {activeSelectedId && (() => {
           const [x, y] = at(activeSelectedId);
           return <span aria-hidden data-graph-selected="" className="pointer-events-none absolute z-[1] rounded-[calc(var(--radius-card)+2px)] shadow-[0_0_0_2px_var(--accent)]" style={{ left: x - 2, top: y - 2, width: nodeW + 4, height: nodeH + 4 }} />;
@@ -1209,6 +1287,34 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
     </div>
   );
 
+  const stepControls = activeStep && (
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2" data-graph-steps="">
+      <div className="min-w-0 flex-1 break-words" role="status" aria-atomic="true">
+        <p className="text-meta font-medium text-ink">{activeStep.title}</p>
+        {activeStep.detail && <p className="text-submeta whitespace-pre-wrap text-ink-2">{activeStep.detail}</p>}
+        <span className="sr-only">
+          {[
+            ...activeStep.nodes?.map((id) => byId[id]?.title) ?? [],
+            ...activeStep.edges?.map(({ from, to }) => t("extensions-viewbody.graph_edge_between", {
+              from: byId[from]?.title ?? from, to: byId[to]?.title ?? to,
+            })) ?? [],
+          ].join(t("extensions-viewbody.read_sep"))}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        <Button size="sm" className="touch-hit" tone="quiet" disabled={activeStepIndex === 0} onClick={() => setStepIndex(activeStepIndex - 1)}>
+          {t("extensions-viewbody.graph_step_previous")}
+        </Button>
+        <Button size="sm" className="touch-hit" tone="quiet" disabled={activeStepIndex === stepCount - 1} onClick={() => setStepIndex(activeStepIndex + 1)}>
+          {t("extensions-viewbody.graph_step_next")}
+        </Button>
+        <Button size="sm" className="touch-hit" tone="quiet" disabled={activeStepIndex === 0} onClick={() => setStepIndex(0)}>
+          {t("extensions-viewbody.graph_step_reset")}
+        </Button>
+      </div>
+    </div>
+  );
+
   // The page and Full screen share the control room: the outline | canvas | inspector workspace above the timeline.
   // When an open timeline sits below the page canvas, the upper workspace yields part of the viewport height so the
   // outline, canvas, inspector and timeline all fit above the fold on a desktop screen without scrolling.
@@ -1226,6 +1332,7 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
         closeInspector();
       }}
     >
+      {stepControls}
       <div className={cx("flex w-full flex-col md:flex-row", full ? "min-h-0 flex-1" : timedNodes.length > 0 && timelineOpen ? "md:graph-canvas-timed" : "md:graph-canvas")}>
         {outlineOpen && laid.order.length >= 2 && <div className="contents">{outline}</div>}
         {/* on the inline page the band keeps its own height in the stacked (column) layout; in Full screen flex-1 shares the modal */}
@@ -1252,6 +1359,13 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
     </div>
   );
 
+  if (readOnly) {
+    return (
+      <div className="px-4 py-3">
+        <div className="graph-preview overflow-hidden rounded-card">{canvas}</div>
+      </div>
+    );
+  }
   if (full) {
     return (
       <>
@@ -1283,6 +1397,7 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
   if (compact) {
     return (
       <div className="px-4 py-3">
+        {stepControls}
         <button
           type="button"
           ref={opener}

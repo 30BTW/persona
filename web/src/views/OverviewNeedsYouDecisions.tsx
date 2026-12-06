@@ -6,11 +6,14 @@ import { errorText } from "../lib/api";
 import { conversationTitle } from "../lib/conversations";
 import { useCachedDirectionNames } from "../lib/direction-names";
 import { acceptBrief } from "../lib/accept-brief";
+import { linkedDecisionEvidence } from "../lib/home-needs-you";
 import { defaultManager } from "../lib/manager-choice";
 import { href, navigate, onLinkClick, type Route } from "../lib/router";
 import { refreshTodos, useStore } from "../lib/store";
 import { latestReview } from "../lib/supervision";
 import { askOptions, openAsk, type Todo } from "../lib/todos";
+import type { Interaction } from "../lib/types";
+import { ContextView } from "../ui/ContextView";
 import { Button, toast } from "../ui/atoms";
 import { RecommendedTag } from "../ui/RecommendedTag";
 import { StatusMark } from "../ui/StatusMark";
@@ -43,7 +46,7 @@ function decisionDirectionName(
   return row ? conversationTitle(row as Parameters<typeof conversationTitle>[0]) : undefined;
 }
 
-function OverviewDecisionRow({ todo }: { todo: Todo }) {
+function OverviewDecisionRow({ todo, interactions }: { todo: Todo; interactions: readonly Interaction[] }) {
   const directionNames = useCachedDirectionNames();
   const conversations = useStore((s) => s.assistant?.conversations);
   const [sending, setSending] = useState<string | null>(null);
@@ -52,10 +55,20 @@ function OverviewDecisionRow({ todo }: { todo: Todo }) {
   const ask = openAsk(todo);
   const review = latestReview(todo.supervision);
   const direction = decisionDirectionName(todo, directionNames, conversations);
-  const detail = ask?.question?.trim() || ask?.verdict?.trim() || review?.reason?.trim() || review?.note?.trim() || "";
+  const evidence = linkedDecisionEvidence(todo, interactions);
+  const runQuestion = todo.view?.reason === "agent_asks";
+  const detail = runQuestion
+    ? evidence[0]?.label
+    : ask?.question?.trim() || ask?.verdict?.trim() || review?.reason?.trim() || review?.note?.trim();
   const options = ask ? askOptions(ask) : [];
-  const canQuickPick = Boolean(ask?.asked_at && options.length > 0 && !requiresDetailReview(todo));
+  const canQuickPick = !runQuestion && Boolean(ask?.asked_at && options.length > 0 && !requiresDetailReview(todo));
   const to: Route = { name: "todos", id: todo.id, ...(todo.manager ? { manager: todo.manager } : {}) };
+  const evidenceCards = evidence.map(({ id, label, raw }) => (
+    <div key={id} className="mx-3 mb-2">
+      {label && label !== detail && <p className="mb-1 text-label text-ink-2">{label}</p>}
+      <ContextView raw={raw} />
+    </div>
+  ));
 
   const pick = async (option: string) => {
     if (!ask?.asked_at || sending || answered) return;
@@ -94,6 +107,7 @@ function OverviewDecisionRow({ todo }: { todo: Todo }) {
           </span>
         )}
       </a>
+      {runQuestion && evidenceCards}
       <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2 pl-10.5">
         {answered ? (
           <span className="inline-flex items-center gap-1 text-label text-green">
@@ -127,15 +141,16 @@ function OverviewDecisionRow({ todo }: { todo: Todo }) {
           </Button>
         )}
       </div>
+      {!runQuestion && evidenceCards}
     </div>
   );
 }
 
-export function OverviewNeedsYouDecisions({ todos }: { todos: readonly Todo[] }) {
+export function OverviewNeedsYouDecisions({ todos, interactions = [] }: { todos: readonly Todo[]; interactions?: readonly Interaction[] }) {
   return (
     <>
       {todos.map((todo) => (
-        <OverviewDecisionRow key={todo.id} todo={todo} />
+        <OverviewDecisionRow key={todo.id} todo={todo} interactions={interactions} />
       ))}
     </>
   );

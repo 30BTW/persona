@@ -246,6 +246,85 @@ describe("UI v14 native components, reactivity, and export mode", () => {
     expect(host.querySelector('[data-v14-component="diagram"] svg')).not.toBeNull();
   });
 
+  it("switches visible sections and items locally using the same control bar", async () => {
+    const onLocalReply = vi.fn();
+    const equals = (value: string) => ({ $expr: ["eq", ["get", "selection"], value] });
+    const raw = {
+      fallback: "Both routes reach the same destination.",
+      model: { selection: "overview" },
+      sections: [
+        { items: [
+          { type: "control_bar", kind: "pills", bind: "selection", options: [
+            { label: "Overview", value: "overview" }, { label: "Details", value: "details" },
+          ] },
+          { type: "text", text: "Overview item", visible: equals("overview") },
+          { type: "text", text: "Details item", visible: equals("details") },
+          { type: "text", text: "Always shown" },
+          { type: "text", text: "Literal hidden item", visible: false },
+        ] },
+        { title: "Overview section", visible: equals("overview"), items: [{ type: "text", text: "Overview summary" }] },
+        { title: "Details section", visible: equals("details"), items: [{ type: "text", text: "Details summary" }] },
+        { title: "Literal hidden section", visible: false, items: [{ type: "text", text: "Hidden summary" }] },
+        { title: "Literal visible section", visible: true, items: [{ type: "text", text: "Visible summary" }] },
+      ],
+    };
+    await act(async () => root.render(<CardBody raw={raw} conversation="conv-visibility" cardKey="view-visibility" version={1} source="live" onLocalReply={onLocalReply} />));
+    const choose = (label: string) => act(() => [...host.querySelectorAll("button")].find((button) => button.textContent === label)!.click());
+
+    expect(host.textContent).toContain("Overview summary");
+    expect(host.textContent).toContain("Overview item");
+    expect(host.textContent).toContain("Always shown");
+    expect(host.textContent).toContain("Visible summary");
+    expect(host.textContent).not.toMatch(/Details summary|Details item|Details section|Literal hidden|Hidden summary/);
+
+    choose("Details");
+    expect(host.textContent).toContain("Details summary");
+    expect(host.textContent).toContain("Details item");
+    expect(host.textContent).not.toMatch(/Overview summary|Overview item|Overview section/);
+    expect(getDraft("conv-visibility", "view-visibility")?.model).toEqual({ selection: "details" });
+
+    choose("Overview");
+    expect(host.textContent).toContain("Overview summary");
+    expect(host.textContent).not.toContain("Details item");
+    expect(onLocalReply).not.toHaveBeenCalled();
+  });
+
+  it("scopes visibility and local overrides to the active page model", async () => {
+    const visible = { $expr: ["get", "show"] };
+    const pills = { type: "control_bar", kind: "pills", bind: "show", options: [
+      { label: "Hide note", value: false }, { label: "Show note", value: true },
+    ] };
+    const raw = {
+      fallback: "A root and detail view.",
+      model: { show: true },
+      sections: [{ items: [pills,
+        { type: "text", text: "Root note", visible },
+        { type: "button", title: "Open detail", action: { id: "detail", push: { page: "detail" } } },
+      ] }],
+      pages: { detail: { model: { show: false }, sections: [
+        { items: [pills, { type: "button", title: "Return to root", action: { id: "root", pop: true } }] },
+        { visible, items: [{ type: "text", text: "Detail note" }] },
+      ] } },
+    };
+    const render = (version: number) => act(async () => root.render(<CardBody raw={raw} conversation="conv-pages" cardKey="view-pages" version={version} source="live" />));
+    const click = (label: string) => act(() => [...host.querySelectorAll("button")].find((button) => button.textContent === label)!.click());
+    await render(1);
+    expect(host.textContent).toContain("Root note");
+    click("Open detail");
+    expect(host.textContent).not.toContain("Detail note");
+    click("Show note");
+    expect(host.textContent).toContain("Detail note");
+    click("Return to root");
+    click("Hide note");
+    expect(host.textContent).not.toContain("Root note");
+    click("Open detail");
+    expect(host.textContent).toContain("Detail note");
+    await render(2);
+    expect(host.textContent).not.toContain("Detail note");
+    click("Return to root");
+    expect(host.textContent).toContain("Root note");
+  });
+
   it("keeps only Action.set targets and resets model overrides when view_update advances the version", () => {
     const onLocalReply = vi.fn();
     const card = (version: number, count: number, label: string): Record<string, unknown> => ({

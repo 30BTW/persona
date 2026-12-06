@@ -21,19 +21,19 @@ import type { Comment, Hunk, Thread, TreeEntry } from "./code-view";
 import type { UIColor, UIImageSource, UIRowAction, UIRowControl, UISpark, UITile } from "./extension-ui-v6";
 import { HEALTH_INTAKE_UI } from "./health-intake-ui";
 import { SUBSCRIPTIONS_UI } from "./subscriptions-ui";
-import type { SceneCamera, SceneLabel, ScenePin, SceneShape } from "./extension-wire";
+import type { BindableBoolean, GraphEdge, GraphStep, SceneCamera, SceneLabel, ScenePin, SceneShape, TableComponent } from "./extension-wire";
 import type { UITone } from "./extension-ui-slots";
 import { TONES, toneOf } from "./extension-ui-presentation";
+import { isExprCall } from "./view-expr";
 
 export * from "./extension-ui-slots";
 export * from "./extension-ui-presentation";
 
 /**
- * The UI version the web draws (context.ui_version): all of 14, including UI v14 reactive DataModel / `$expr` /
- * `Action.set` and native primitives (`cell_strip`, `matrix_grid`, `diagram`, `formula`, `control_bar`), plus
- * code navigate (v13), map canvas (v12), 3D scene (v11), graph canvas (v10), tile gauge (v9), and columns layout (v8).
+ * The UI version the web advertises for HTTP extension views, including v15 visibility,
+ * graph annotations and steps, and sortable tables with cell styles.
  */
-export const UI_VERSION = 14;
+export const UI_VERSION = 15;
 
 export interface UIAction {
   id: string;
@@ -67,6 +67,7 @@ export interface UIChoice {
 /** One item of a section; which fields it has depends on `type`. */
 export interface UIItem {
   type: "text" | "metric" | "progress" | "row" | "button" | "link" | "field" | "divider" | "chart" | "stat_grid" | "segmented" | "graph" | "map" | string;
+  visible?: BindableBoolean;
   text?: string;
   /** text: body | secondary | caption | code */
   style?: string;
@@ -104,6 +105,8 @@ export interface UIItem {
   columns?: { title: string; align?: "start" | "end" | string }[];
   rows?: string[][];
   caption?: string;
+  sortable?: TableComponent["sortable"];
+  cell_styles?: TableComponent["cell_styles"];
   /** empty: a button to do something about it */
   button?: { title: string; action: UIAction };
   /** UI version 4 (#2951): header */
@@ -176,7 +179,8 @@ export interface UIItem {
   latest?: string;
   /** UI version 10 (#9727), graph: its nodes, edges, folds, layout, direction and the node drawn as selected (its id) */
   nodes?: UIGraphNode[];
-  edges?: { from: string; to: string }[];
+  edges?: GraphEdge[];
+  steps?: GraphStep[];
   folded?: string[];
   layout?: UIGraph["layout"];
   direction?: UIGraph["direction"];
@@ -305,7 +309,8 @@ export interface UIGraph {
   /** Keeps the person's pan, zoom and folding across redraws of the page. */
   key?: string;
   nodes: UIGraphNode[];
-  edges: { from: string; to: string }[];
+  edges: GraphEdge[];
+  steps?: GraphStep[];
   layout?: "tree" | "layered" | string;
   direction?: "right" | "down" | string;
   /** A node's id: drawn as selected, and the canvas opens centred on it. */
@@ -387,6 +392,7 @@ export interface UIMap {
 export interface UISection {
   title?: string;
   footer?: string;
+  visible?: BindableBoolean;
   items: UIItem[];
   key?: string;
   more?: UIMore;
@@ -808,6 +814,7 @@ export function readView(raw: unknown, opts: { html?: boolean } = {}): UIView {
     sections.push({
       ...(typeof s.title === "string" ? { title: s.title } : {}),
       ...(footer ? { footer } : {}),
+      ...(typeof s.visible === "boolean" || isExprCall(s.visible) ? { visible: s.visible } : {}),
       items: kept,
       ...(typeof s.key === "string" && s.key ? { key: s.key } : {}),
       ...(more ? { more } : {}),
@@ -932,14 +939,42 @@ export function readGraph(raw: unknown): UIGraph | undefined {
     byId.set(node.id, node);
   }
   if (!byId.size) return undefined;
-  const edges: { from: string; to: string }[] = [];
+  const edges: GraphEdge[] = [];
   for (const e of Array.isArray(raw.edges) ? raw.edges : []) {
     if (!isObject(e) || typeof e.from !== "string" || typeof e.to !== "string") continue;
     if (e.from === e.to || !byId.has(e.from) || !byId.has(e.to)) continue;
     if (edges.some((x) => x.from === e.from && x.to === e.to)) continue;
-    edges.push({ from: e.from, to: e.to });
+    edges.push({
+      from: e.from,
+      to: e.to,
+      ...(typeof e.label === "string" && e.label.trim() && { label: Array.from(e.label).slice(0, 40).join("") }),
+      ...(typeof e.tone === "string" && TONES.includes(e.tone) && { tone: toneOf(e.tone) }),
+    });
   }
   const out: UIGraph = { nodes: [...byId.values()], edges };
+  if (Array.isArray(raw.steps)) {
+    const steps: GraphStep[] = [];
+    for (const step of raw.steps.slice(0, 20)) {
+      if (!isObject(step) || typeof step.title !== "string" || !step.title.trim()) continue;
+      const nodes = Array.isArray(step.nodes)
+        ? step.nodes.slice(0, 60).filter((id): id is string => typeof id === "string" && byId.has(id))
+        : undefined;
+      const stepEdges = Array.isArray(step.edges)
+        ? step.edges.slice(0, 120)
+          .flatMap((ref) => {
+            if (!isObject(ref) || typeof ref.from !== "string" || typeof ref.to !== "string") return [];
+            return edges.some((edge) => edge.from === ref.from && edge.to === ref.to) ? [{ from: ref.from, to: ref.to }] : [];
+          })
+        : undefined;
+      steps.push({
+        title: Array.from(step.title).slice(0, 120).join(""),
+        ...(typeof step.detail === "string" && { detail: Array.from(step.detail).slice(0, 500).join("") }),
+        nodes,
+        edges: stepEdges,
+      });
+    }
+    if (steps.length) out.steps = steps;
+  }
   if (typeof raw.key === "string" && raw.key) out.key = raw.key;
   if (raw.layout === "tree" || raw.layout === "layered") out.layout = raw.layout;
   if (raw.direction === "right" || raw.direction === "down") out.direction = raw.direction;
@@ -1077,7 +1112,8 @@ function readItem(it: UIItem): UIItem {
     const graph = readGraph(raw);
     if (graph) out.nodes = graph.nodes as unknown as UIItem["nodes"];
     else delete out.nodes;
-    out.edges = graph?.edges as unknown as UIItem["edges"];
+    out.edges = graph?.edges;
+    out.steps = graph?.steps;
     out.folded = graph?.folded as unknown as UIItem["folded"];
     if (graph?.layout) out.layout = graph.layout as UIItem["layout"];
     else delete out.layout;

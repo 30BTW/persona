@@ -14,8 +14,12 @@ items:
         status: shipped
         note: Validates the v15 contract, fits extension views to the negotiated version, and accepts static graphs as decision evidence.
       web:
-        status: gap
-        note: Generated TypeScript contract is available. Rendering and version advertisement are pending.
+        status: shipped
+        note: >-
+          Advertises UI v15 and renders model-driven visibility, annotated graphs with local steps, sortable tables with
+          source-row cell styles, and read-only decision evidence at the selected density. See `web/src/lib/extension-ui.ts`,
+          `web/src/views/extensions/ViewBody.tsx`, `web/src/views/extensions/ViewBody10.tsx`,
+          `web/src/views/extensions/ViewTable.tsx`, and `web/src/views/chat/Interactions.tsx`.
       ios:
         status: gap
         note: Generated Swift contract is available. Rendering and version advertisement are pending.

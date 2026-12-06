@@ -1198,6 +1198,8 @@ export interface Interaction {
   /** The transcript call that raised this card, when its runtime supplies one. */
   tool_use_id?: string;
   questions?: Question[];
+  /** Optional read-only evidence from ask_user. Decoded independently of the question. */
+  context_view?: unknown;
   /** The hub accepts a bare cancellation for this question. */
   can_cancel?: boolean;
   plan?: string;

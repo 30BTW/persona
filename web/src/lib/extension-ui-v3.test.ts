@@ -4,8 +4,8 @@ import { readAction } from "./extension-ui-read";
 
 describe("UI 版本 3：新组件", () => {
   it("asks for version 13, which has all of 3", () => {
-    expect(UI_VERSION).toBe(14);
-    expect(uiContext().ui_version).toBe(14);
+    expect(UI_VERSION).toBe(15);
+    expect(uiContext().ui_version).toBe(15);
   });
 
   it("reads markdown, table, empty and loading, and leaves out what cannot be drawn", () => {

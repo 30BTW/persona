@@ -113,6 +113,40 @@ afterEach(() => {
 });
 
 describe("extension page last-state persistence", () => {
+  it("updates conditional columns and components without an HTTP action", async () => {
+    await act(async () => root.render(<ExtensionUI extension="steam" ui="steam" />));
+    await flush();
+    const draw = harness.draws.shift()!;
+    const visible = { $expr: ["get", "show"] };
+    await act(async () => draw.resolve({
+      layout: "columns",
+      model: { show: false },
+      sections: [
+        { items: [
+          Object.assign({ type: "control_bar", kind: "pills" }, {
+            bind: "show", options: [{ label: "Hide details", value: false }, { label: "Show details", value: true }],
+          }),
+          { type: "text", text: "Extra item", visible },
+        ] },
+        { title: "Extra section", visible, items: [{ type: "text", text: "Extra column" }] },
+      ],
+    }));
+    await flush();
+    expect(host.querySelector("[data-columns]")?.children).toHaveLength(1);
+    expect(host.textContent).not.toMatch(/Extra item|Extra column|Extra section/);
+
+    const choose = (label: string) => act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === label)!.click());
+    await choose("Show details");
+    expect(host.querySelector("[data-columns]")?.children).toHaveLength(2);
+    expect(host.textContent).toContain("Extra item");
+    expect(host.textContent).toContain("Extra column");
+    await choose("Hide details");
+    expect(host.querySelector("[data-columns]")?.children).toHaveLength(1);
+    expect(host.textContent).not.toMatch(/Extra item|Extra column|Extra section/);
+    expect(harness.draws).toEqual([]);
+    expect(harness.acts).toEqual([]);
+  });
+
   it("remembers the active tab state on leave and restores both placeholder and live render on return", async () => {
     await act(async () => root.render(<ExtensionNavPage extension="steam" ui="steam" onToggleSidebar={() => {}} />));
     await flush();

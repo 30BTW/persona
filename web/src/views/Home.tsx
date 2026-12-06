@@ -63,8 +63,11 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const todos = useScopedTodos();
   const agentSessions = useScopedAgentSessions();
   const taskRows = useStore((s) => s.taskRows);
-  const decisionTodos = useMemo(() => homeNeedsYouDecisions(todos), [todos]);
-  const needs = userCards(useScopedInteractions()).length + decisionTodos.length;
+  const interactions = useScopedInteractions();
+  const ownerInteractions = useMemo(() => userCards(interactions), [interactions]);
+  const decisionTodos = useMemo(() => homeNeedsYouDecisions(todos, ownerInteractions), [todos, ownerInteractions]);
+  // An Agent's question already contributes to the interaction count.
+  const needs = ownerInteractions.length + decisionTodos.filter((todo) => todo.view?.reason !== "agent_asks").length;
   const routines = useRoutines();
   const main = useStore((s) => s.assistant?.main);
 
@@ -131,7 +134,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                   <Rule title={t("lib-state-labels.needs_you")} count={decisionTodos.length} tone="text-status-needs-ink" link={{ to: { name: "todos" }, label: t("overview-morning.follow_all") }} />
                   <div className="flex flex-col gap-1.5">
                     <Suspense fallback={null}>
-                      <OverviewNeedsYouDecisions todos={decisionTodos} />
+                      <OverviewNeedsYouDecisions todos={decisionTodos} interactions={ownerInteractions} />
                     </Suspense>
                   </div>
                 </section>

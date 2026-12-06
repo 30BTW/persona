@@ -6,7 +6,7 @@ import type { UISectionLink, UIView } from "../../lib/extension-ui";
 import { hue } from "../../lib/extension-ui-v6";
 import { cx, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { ROW_ICON, Section, ViewSections, type SectionHeadAt, type ViewHandlers } from "./ViewBody";
+import { ROW_ICON, Section, sectionVisible, ViewSections, type SectionHeadAt, type ViewHandlers } from "./ViewBody";
 import { glyphOf } from "./ViewBody6";
 import { pinnedInk } from "./pinned-look";
 
@@ -19,12 +19,12 @@ type Props = ViewHandlers & { view: UIView; embedded?: boolean; compact?: boolea
  * columns view in a card or inside another page, is drawn as before (a stack), with the sections' icons and links.
  */
 export function Sections8({ view, embedded, compact, ...handlers }: Props) {
-  const h: ViewHandlers = { ...handlers, head: Head };
+  const h: ViewHandlers = { ...handlers, model: handlers.model ?? view.model, head: Head };
   if (view.layout !== "columns" || compact || embedded) return <ViewSections view={view} embedded={embedded} compact={compact} {...h} />;
   return (
     <div className="@container">
       <div data-columns className="grid grid-cols-1 gap-3 @min-[49rem]:grid-cols-2 @min-[74rem]:grid-cols-3">
-        {view.sections.map((s, i) => (
+        {view.sections.map((s, i) => sectionVisible(s, h.model) && (
           <div key={s.key ?? i} data-span={s.span === "full" ? "full" : undefined} className={cx("min-w-0 overflow-hidden rounded-card bg-surface pb-1.5 shadow-card", s.span === "full" && "col-span-full")}>
             <Section section={s} card {...h} />
           </div>
