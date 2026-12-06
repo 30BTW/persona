@@ -47,7 +47,8 @@ func (f *File) rewindPrompts() []rewindPrompt {
 		if it.Kind == proto.KindText {
 			text = it.Text
 		}
-		out = append(out, rewindPrompt{uuid: uuid, listed: !system[uuid] && it.From == "" && !it.Wake})
+		// A message Claude took back (withdrawn.go) is not in its conversation, nor in its /rewind list (2.1.337).
+		out = append(out, rewindPrompt{uuid: uuid, listed: !system[uuid] && it.From == "" && !it.Wake && !it.Withdrawn})
 		raw = append(raw, text)
 	}
 	for i := range out {

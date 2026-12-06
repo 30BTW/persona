@@ -315,8 +315,11 @@ function isUserMessage(i: Item) {
 
 /** A runtime can replay one accepted input under a new transcript record. Keep its latest record for display,
  *  without deleting the earlier work or treating equal words from distinct sends as the same input. All blocks
- *  of a record stay together; a queued record may also contain separate sends with their own client IDs. */
-function withoutReplayedInputs(items: Item[]): Item[] {
+ *  of a record stay together; a queued record may also contain separate sends with their own client IDs.
+ *  A message Claude Code took back before answering it (Item.withdrawn, #24231) is left out too: the model never had it,
+ *  so it is neither a sent message nor the start of a turn that waits for a reply. Its items stay in the transcript. */
+function withoutReplayedInputs(all: Item[]): Item[] {
+  const items = all.some((it) => it.withdrawn) ? all.filter((it) => !it.withdrawn) : all;
   const records = new Map<string, string>();
   for (const it of items) {
     if (isUserMessage(it) && it.client_msg_id && !injectedOf(it)) records.set(it.client_msg_id, it.id.split("#")[0]);

@@ -595,10 +595,15 @@ final class ChatStore {
     @ObservationIgnored private(set) var writtenAt: [String: Date] = [:]
     /// A pending message's real copy arrived and its bubble went (the app saves its outbox).
     @ObservationIgnored var onArrived: (() -> Void)?
-    /// IDs of pending messages removed because their transcript copy arrived (for outbox receipt reconciliation).
-    @ObservationIgnored var onArrivedIDs: (([UUID]) -> Void)?
+    /// Pending messages removed because their transcript copy arrived (for outbox receipt reconciliation, and the app's
+    /// record of its own sends, which a withdrawn message is put back from: `AppModel.ownSends`).
+    @ObservationIgnored var onArrivedMessages: (([PendingMessage]) -> Void)?
     /// Client message IDs observed on newly added transcript items (even on a successor session after engine switch).
     @ObservationIgnored var onEchoClientMsgIDs: (([String]) -> Void)?
+    /// Client message IDs of messages Claude Code took back unanswered (`Item.withdrawn`, #24231), from items that came
+    /// in withdrawn or turned withdrawn in this batch. A page read again brings them again: the receiver keeps what it
+    /// already handled.
+    @ObservationIgnored var onWithdrawn: (([String]) -> Void)?
     /// A queued message taken back out of the agent (Take Back to Edit, Delete) never reaches the transcript. Its sent bubble, hidden
     /// while the queue strip showed it, came back at the end of the chat as if it had gone out again, and stayed while
     /// the agent worked. Drops that bubble: the oldest sent one with those words. Returns whether one went.
@@ -744,10 +749,12 @@ final class ChatStore {
     }
 
     private func syncPromptMarkers() {
-        let promptID = items.last { $0.role == "user" && $0.kind == .text }?.id
+        // A withdrawn message is not drawn (`buildRows`): neither marker stands on it.
+        let promptID = items.last { $0.role == "user" && $0.kind == .text && !$0.isWithdrawn }?.id
         if lastPromptID != promptID { lastPromptID = promptID }
         let indexedID = items.last { item in
             item.isUserInput &&
+            !item.isWithdrawn &&
             Injected.of(item) == nil &&
             item.from == nil &&
             MessageSource.of(item) == nil &&
@@ -1096,6 +1103,7 @@ final class ChatStore {
         let indices = fresh.contains { ids.contains($0.id) } ? Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.element.id, $0.offset) }) : [:]
         var inOrder = !deduplicated // Keeping the last cached copies can move an older line behind a newer one.
         var added: [Item] = []
+        var withdrawn: [String] = [] // client ids of messages withdrawn in this batch (#24231)
         for it in Self.withImageRefs(fresh, key) {
             if let group = it.branchGroup, branchGroupsByItemID[it.id] != group {
                 branchGroupsByItemID[it.id] = group
@@ -1104,6 +1112,7 @@ final class ChatStore {
             if let i = indices[it.id] {
                 if items[i] != it {
                     if (items[i].seq, items[i].part) != (it.seq, it.part) { inOrder = false }
+                    if it.isWithdrawn, !items[i].isWithdrawn, let id = it.clientMsgID { withdrawn.append(id) }
                     items[i] = it
                     settled = nil
                     changed = true
@@ -1115,7 +1124,13 @@ final class ChatStore {
             ids.insert(it.id)
             items.append(it)
             added.append(it)
+            if it.isWithdrawn, let id = it.clientMsgID { withdrawn.append(id) }
             changed = true
+        }
+        // One message's words and pictures carry the same id: once each.
+        if withdrawn.count > 1 {
+            var seen = Set<String>()
+            withdrawn = withdrawn.filter { seen.insert($0.uppercased()).inserted }
         }
         // "Nothing older" only counts from a page that reaches our oldest item: a catch-up batch (newer items only)
         // saying so had the list stop at its oldest loaded message with no way further up.
@@ -1144,22 +1159,31 @@ final class ChatStore {
         }
         if !pending.isEmpty { // the real message arrived: drop the local copy, one per message
             let before = pending.count
-            var arrivedIDs: [UUID] = []
+            var arrived: [PendingMessage] = []
             for it in added {
                 if let i = pending.firstIndex(where: { PendingMessage.arrived($0, as: it) }) {
                     let p = pending.remove(at: i)
-                    arrivedIDs.append(p.id)
+                    arrived.append(p)
                     if sendFeedback?.id == p.id { sendFeedback?.echo(sequence: it.seq) }
                     if let at = p.createdAt {
                         if writtenAt.count >= 500 { writtenAt = writtenAt.filter { $0.value > at.addingTimeInterval(-86400) } }
                         writtenAt[p.id.uuidString] = at
                     }
-                    arriving.append(p)
+                    // A copy that came in withdrawn never gets a row: drawn while the rows are built, it flashed.
+                    if !it.isWithdrawn { arriving.append(p) }
                 }
+            }
+            // A withdrawn message is settled too, whichever way its copy came (#24231): never left Sending or turned
+            // into a failed bubble.
+            if !withdrawn.isEmpty {
+                for p in pending where withdrawn.contains(where: { $0.caseInsensitiveCompare(p.id.uuidString) == .orderedSame }) {
+                    arrived.append(p)
+                }
+                pending.removeAll { p in arrived.contains { $0.id == p.id } }
             }
             if pending.count != before {
                 onArrived?()
-                onArrivedIDs?(arrivedIDs)
+                onArrivedMessages?(arrived)
             }
         }
         let echoedClientIDs = added.compactMap(\.clientMsgID)
@@ -1169,8 +1193,13 @@ final class ChatStore {
                 feedback.echo(item)
                 if feedback.answered(by: item) { feedback.finish(feedback.id) }
             }
+            // Claude took this send back before answering it: nothing is processing it any more.
+            if withdrawn.contains(where: { $0.caseInsensitiveCompare(feedback.id.uuidString) == .orderedSame }) {
+                feedback.finish(feedback.id)
+            }
             if feedback != sendFeedback { sendFeedback = feedback }
         }
+        if !withdrawn.isEmpty { onWithdrawn?(withdrawn) }
         // Streamed items arrive in order: only older pages / reconnect backlogs need the sort.
         if !inOrder { items = Self.ordered(items) }
         syncPromptMarkers()
@@ -1445,7 +1474,8 @@ final class ChatStore {
                 let revision = self.rebuildRevision
                 let items = self.items, settled = self.settled
                 let (built, images, tasks) = await Task.detached(priority: .userInitiated) {
-                    (ChatStore.rebuild(items, settled: settled), items.compactMap(\.image), TaskIndex.build(items))
+                    // The viewer pages through the pictures drawn: not those of a withdrawn message (#24231).
+                    (ChatStore.rebuild(items, settled: settled), items.compactMap { $0.isWithdrawn ? nil : $0.image }, TaskIndex.build(items))
                 }.value
                 guard revision == self.rebuildRevision else { continue }
                 self.rows = built.rows
@@ -1687,7 +1717,10 @@ final class ChatStore {
     }
 
     nonisolated static func buildRows(_ items: [Item]) -> [ChatRow] {
-        let items = compactions(picturesAfterTheirText(items))
+        // A message Claude Code took back unanswered (#24231) stays in `items` for history and search, but is no row:
+        // not a sent bubble, and so never the start of a turn (`ChatBlock.build`), its work line, or a reply awaited
+        // (`ChatAwaitingTurn`, which reads the newest block). Every row and block of a chat is built here.
+        let items = compactions(picturesAfterTheirText(items.contains(where: \.isWithdrawn) ? items.filter { !$0.isWithdrawn } : items))
         var results: [String: [Item]] = [:]
         var images: [String: [ImagePayload]] = [:]
         for it in items {

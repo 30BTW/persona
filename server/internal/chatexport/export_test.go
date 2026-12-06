@@ -433,3 +433,26 @@ func TestWorkDetailsClipAtUnicodeBoundariesAndUseSafeFences(t *testing.T) {
 		t.Fatal("tool report lost its fence, omission marker or UTF-8 boundary")
 	}
 }
+
+// A message Claude Code took back before answering it (#24231) stays in the history, labeled as not sent.
+func TestWithdrawnMessageIsLabeledNotSent(t *testing.T) {
+	kept := fixtureItem("u1", 1, 1, "user", "text", "Can this build the beta?")
+	kept.Withdrawn = true
+	sent := fixtureItem("u2", 2, 2, "user", "text", "Use the other workflow")
+	for _, c := range []struct {
+		lang i18n.Lang
+		word string
+	}{{i18n.En, "Not sent"}, {i18n.ZhHans, "未发出"}, {i18n.Ja, "未送信"}} {
+		var doc bytes.Buffer
+		if err := writeMarkdown(&doc, c.lang, conversation{stretches: []stretch{{items: []proto.Item{kept, sent}}}}, false, fixtureTime); err != nil {
+			t.Fatal(err)
+		}
+		out := doc.String()
+		if strings.Count(out, c.word) != 1 || !strings.Contains(out, "Can this build the beta?") || !strings.Contains(out, "Use the other workflow") {
+			t.Fatalf("%s:\n%s", c.lang, out)
+		}
+		if i, j := strings.Index(out, c.word), strings.Index(out, "Use the other workflow"); i > j {
+			t.Fatalf("%s: the label is on the wrong message:\n%s", c.lang, out)
+		}
+	}
+}

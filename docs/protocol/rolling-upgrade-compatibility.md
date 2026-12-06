@@ -764,6 +764,26 @@ going offline and a hub restart (D10 and D13 of `docs/plans/plan-derived-counts.
 | New node with older backup watchdog (disk drift) | Because the watchdog process is launched from the backup binary on disk, `BeginDrain` both marks `draining: true` in the marker and slides `deadline` forward while the draining resident is alive, so even an older backup binary that ignores `draining` never rolls back a live draining resident. Adopted external binaries (#15708) refresh only their adoption deadline and never create a backup or watchdog. |
 | Older client and new hub | `deploy_phase: "draining"` is an optional string alongside `deploying: true`; clients that do not know `"draining"` keep treating the machine as actively deploying until completion. |
 
+## Withdrawn messages (`withdrawn`, #24231)
+
+A message Claude Code took back before answering it (`docs/protocol/protocol.md` "Withdrawn messages") changes three
+things, all additive: an item field (`withdrawn`), a field in the node's echo record of the send (`withdrawn`, a time)
+and a history token suffix (`.w<hash>`). No state value, no table, no column, no migration: the send's row in
+`sent_messages` keeps `state = 'delivered'` (the message did go into the terminal; Claude took it back), and the
+withdrawal is in the row's `echo` record, which every hub already stores as JSON and hands back to a node that starts
+again (`session.echoes`). A new value of `state` was rejected: an older hub's send path takes any state it does not
+know for an unclaimed send (`hub/send.go`, `default:`) and would type a retry of the same `client_msg_id` into the
+terminal again after a rollback.
+
+| Pair | Behavior |
+| --- | --- |
+| New node, new hub, new clients | The node marks the items and the echo record; clients stop drawing the message, and the sending device gets the words back once. A retry of the id is answered as delivered and never typed again. |
+| New node, older hub | The older hub relays items as they are (the field is part of the item) and stores the echo record with its `withdrawn` field (`RecordEcho` stores the JSON whole). Its send path sees `delivered`: a retry is answered as delivered, never typed again. |
+| Older node (or rollback of the node), any hub | No item is marked; clients draw the message as sent and the session settles as before this change. An echo record from a newer node, handed back by the hub, decodes with the field ignored (Go's JSON decoding drops unknown fields). |
+| Rollback of the hub after withdrawn sends | Rows keep `state = 'delivered'`, which every hub version reads; the `echo` JSON with `withdrawn` is stored, read and handed back unchanged. Nothing to undo. Pinned by `db.TestWithdrawnEchoKeepsTheSendDelivered` (the row stays delivered with the withdrawal in its echo, Postgres) and `hub.TestSendRetryIsNotTypedTwice` (a delivered row is never typed again). |
+| New hub, older clients (web, iPhone, Android) | The item field and the token suffix are ignored by older clients: they draw the message as sent (the behaviour before this change), and a token they do not recognise makes them read the chat again, as for any token change. |
+| New clients, older node | Nothing is ever withdrawn; nothing changes. |
+
 ## Connector starting state (#18455)
 
 `ConnectorState` adds the additive `"starting"` value for connectors that are initializing or preparing their runtime environment before they are ready to handle requests. No protocol version floor changes.

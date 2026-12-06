@@ -1,15 +1,17 @@
-// Restoring a queued message's draft and photos is needed only by the intent-loaded QueuePanel and ForwardDialog.
-// Keep it out of the eager QueueStrip wrapper so this code and its chat-queuestrip words stay off the first screen.
-import { fileDownloadURL } from "../../lib/api";
+// Restoring a queued message's draft and photos is needed only by the intent-loaded QueuePanel and ForwardDialog, and by
+// ChatView when Claude Code took a message of this tab's back (#24231), which loads it then. Keep it out of the eager
+// QueueStrip wrapper so this code and its chat-queuestrip words stay off the first screen.
+import { fileDownloadURL, imageURL } from "../../lib/api";
 import { imagePayload, MAX_IMAGE, quotePath } from "../../lib/attachments";
 import { restoreFiles } from "../../lib/composer-files";
 import { sendDraft, type DraftImage } from "../../lib/drafts";
 import { addContext, newContext, type ContextRef } from "../../lib/links";
-import { queuedDraft, type QueuedParts } from "../../lib/queue";
+import { parseQueued, queuedDraft, type QueuedParts } from "../../lib/queue";
 import { joinInline, writeInlineDraft } from "../../lib/inline-mentions";
 import { readInlineBody } from "../../lib/inline-message";
-import type { Session } from "../../lib/types";
-import { toast } from "../../ui/atoms";
+import type { Withdrawn } from "../../lib/own-sends";
+import type { Item, Session } from "../../lib/types";
+import { dropToastsSaying, toast } from "../../ui/atoms";
 import { t } from "../../i18n";
 
 /** A photo of a queued message, read back from the session's machine for the composer's tray; null when it can't be. */
@@ -55,4 +57,42 @@ export async function restoreQueued(draftKey: string, session: Session, p: Queue
     sendDraft(draftKey, { type: "append", text: lost.map(quotePath).join(" ") });
     toast(t("chat-queuestrip.photos_as_paths", { count: lost.length }), "error");
   }
+}
+
+/**
+ * Puts a message of this tab's that Claude Code took back before answering it (#24231, lib/own-sends.ts) into the
+ * composer of `draftKey` the way a pulled-back queued message goes in: after whatever the box holds, its files on their
+ * tiles, its pictures in the tray; and says so. The words are the ones this tab sent, not the transcript's copy (which
+ * carries what the node added). The pictures are this page's while it lives; after a reload they come from the withdrawn
+ * message itself: the photos the node saved on the computer (its `<attached_images>` paths, read back as a queued
+ * message's are), else its picture items.
+ */
+export async function restoreWithdrawn(draftKey: string, session: Session, { send, items }: Withdrawn) {
+  let images: QueuedImage[] = send.pictures ?? [];
+  let parts = parseQueued(send.text, images.length || send.images);
+  if (send.images > 0 && !images.length) {
+    const photos = [...new Set(items.flatMap((it) => (it.kind === "text" ? parseQueued(it.text ?? "").photos : [])))];
+    if (photos.length) parts = { ...parts, photos };
+    else images = await pictureItems(session, items);
+  }
+  // It says "interrupted" too: it takes the place of the Interrupt button's toast rather than showing under it.
+  dropToastsSaying(t("chat-chatview.interrupted"));
+  toast(t("chat-queuestrip.withdrawn_restored"));
+  await restoreQueued(draftKey, session, parts, images);
+}
+
+/** A withdrawn message's picture items, as the tray holds them: inline, else read from the hub; one it can't read is left out. */
+async function pictureItems(session: Session, items: Item[]): Promise<QueuedImage[]> {
+  const read = await Promise.all(items.filter((it) => it.kind === "image").map(async (it): Promise<QueuedImage | null> => {
+    if (it.image?.data) return { mime: it.image.mime || "image/png", data: it.image.data };
+    try {
+      const r = await fetch(imageURL(session.machine_id, session.session_id, it.id));
+      const blob = r.ok ? await r.blob() : null;
+      if (!blob || !blob.type.startsWith("image/") || blob.size > MAX_IMAGE) return null;
+      return await imagePayload(blob);
+    } catch {
+      return null;
+    }
+  }));
+  return read.filter((img): img is QueuedImage => img !== null);
 }

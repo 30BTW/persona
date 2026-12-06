@@ -53,3 +53,44 @@ func TestAsListedLeavesOutLocalCommands(t *testing.T) {
 		}
 	}
 }
+
+// A message Claude Code took back (#24231) is one of the user's messages in the app (its items stay) and not in Claude's
+// /rewind list (measured on 2.1.337: the list held only the conversation's messages).
+func TestAsListedLeavesOutWithdrawnMessages(t *testing.T) {
+	lines := []string{
+		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-11-06T09:00:00Z","message":{"role":"user","content":"again"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-11-06T09:00:05Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"one"}]}}`,
+		`{"type":"system","subtype":"turn_duration","uuid":"t1","parentUuid":"a1","timestamp":"2026-11-06T09:00:06Z","durationMs":6000}`,
+		`{"type":"user","uuid":"w1","parentUuid":"t1","timestamp":"2026-11-06T09:01:00Z","message":{"role":"user","content":"again"}}`,
+		`{"type":"attachment","uuid":"x1","parentUuid":"w1","timestamp":"2026-11-06T09:01:00Z","attachment":{"type":"environment"}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"t1","timestamp":"2026-11-06T09:02:00Z","message":{"role":"user","content":"again"}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-11-06T09:02:05Z","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"two"}]}}`,
+	}
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := NewFile(p)
+	if _, err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if !f.IsWithdrawn("w1") {
+		t.Fatal("w1 is not withdrawn")
+	}
+	// The app: again, again (withdrawn), again. Claude's list: again, again.
+	for _, c := range []struct {
+		name               string
+		occurrence, after  int
+		wantOcc, wantAfter int
+		ok                 bool
+	}{
+		{"the last one", 1, 0, 1, 0, true},
+		{"the withdrawn one", 2, 1, 0, 0, false},
+		{"the first", 3, 2, 2, 1, true},
+	} {
+		occ, after, ok := f.AsListed("again", c.occurrence, c.after)
+		if ok != c.ok || occ != c.wantOcc || after != c.wantAfter {
+			t.Errorf("%s: %d, %d, %v; want %d, %d, %v", c.name, occ, after, ok, c.wantOcc, c.wantAfter, c.ok)
+		}
+	}
+}

@@ -3208,6 +3208,12 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
     /// its images, a queued copy, or the notice it became (`/compact`). Nil from older hubs, or when the node could not
     /// tie it to one.
     var clientMsgID: String?
+    /// Claude Code took this message back before answering it (Esc, or the app's Interrupt, before any reply): the model
+    /// never had it and its words went back into Claude's input box. Set by the node on every item of the message (its
+    /// words, its pictures); nil from older hubs and on anything else, which reads as not withdrawn (`isWithdrawn`). Kept
+    /// in the store, never drawn as a sent message and never the start of a turn (docs/protocol/protocol.md "Withdrawn
+    /// messages", #24231).
+    var withdrawn: Bool? = nil
     /// kind == .notice: the context was compacted here (the hub's `compact`, or recognized by the app,
     /// `ChatStore.compactions`). Drawn as a divider across the chat (`CompactDivider`).
     var compact: Compaction?
@@ -3252,6 +3258,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, seq, ts, role, kind, text, image, queued, from, wake, fold, task, compact, injected, source, outcome, usage, model, botmux
+        case withdrawn
         case modelRefusal = "model_refusal", narration, codexHeartbeatQuiet = "codex_heartbeat_quiet"
         case sourceFingerprint = "source_fingerprint", textLang = "text_lang"
         case toolUseID = "tool_use_id", toolName = "tool_name", toolInput = "tool_input", isError = "is_error", fullSize = "full_size",
@@ -3259,6 +3266,9 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
         case toolViews = "tool_views"
         case beforeCompact = "before_compact", retiredSegment = "retired_segment", branchGroup = "branch_group", branchRef = "branch_ref"
     }
+
+    /// Claude Code took the message back unanswered (`withdrawn`); absent reads as false.
+    var isWithdrawn: Bool { withdrawn == true }
 
     /// The text without the line the hub adds where it cut it (the app offers the whole text itself).
     var cutText: String {

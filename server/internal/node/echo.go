@@ -53,6 +53,11 @@ type echoRecord struct {
 	// Parts are the ids of the items of Line that are this send's when the line holds several sends (Claude Code writes
 	// the messages it queued during a turn as one line: echoSpans); none when the whole line is its.
 	Parts []string `json:"parts,omitempty"`
+	// Withdrawn: when the node saw that Claude Code took this message back before answering it (withdrawn.go, #24231).
+	// The hub keeps it in the send's record (sent_messages.echo; the send's state stays delivered, which every hub
+	// version reads: docs/protocol/rolling-upgrade-compatibility.md) and hands it back to a node that started again,
+	// which marks the message again without another look.
+	Withdrawn time.Time `json:"withdrawn,omitzero"`
 	// scanned: lines through this seq were looked at for it and did not fit (a line stays as it was parsed).
 	scanned int
 }
@@ -189,6 +194,34 @@ func (l *echoLog) record(id, clientMsgID string) (echoRecord, bool) {
 	defer l.mu.Unlock()
 	for _, r := range l.recs[id] {
 		if r.ClientMsgID == clientMsgID {
+			return *r, true
+		}
+	}
+	return echoRecord{}, false
+}
+
+// byLine is the session's record whose message is the transcript line `line` (its items' id before '#').
+func (l *echoLog) byLine(id, line string) (echoRecord, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.recs[id] {
+		if line != "" && r.Line == line {
+			return *r, true
+		}
+	}
+	return echoRecord{}, false
+}
+
+// markWithdrawn notes that the message on the transcript line `line` was withdrawn at `at` (kept when noted before),
+// and returns its record as it is now; false when no send of an app's is that line (a message typed in the terminal).
+func (l *echoLog) markWithdrawn(id, line string, at time.Time) (echoRecord, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.recs[id] {
+		if line != "" && r.Line == line {
+			if r.Withdrawn.IsZero() {
+				r.Withdrawn = at
+			}
 			return *r, true
 		}
 	}

@@ -263,6 +263,13 @@ type Item struct {
 	// its pictures, or the notice it became (/compact). Set by the node, which ties the transcript's line to the send
 	// (node/echo.go); absent for anything else and from older nodes. docs/protocol/protocol.md "Matching pending messages".
 	ClientMsgID string `json:"client_msg_id,omitempty"`
+	// Withdrawn: Claude Code took this message back before answering it (Esc before any reply): the model never had it,
+	// and Claude put its words back into its input box. Set by the node on every item of the message (its words, its
+	// pictures), from the transcript and the terminal seen together, or from the file alone once a later message hangs
+	// beside it (transcript/withdrawn.go). The items stay for history and search; the apps do not draw them as a sent
+	// message, and the device that sent it gets the words back in its composer. Absent on anything else and from older
+	// nodes. docs/protocol/protocol.md "Withdrawn messages".
+	Withdrawn bool `json:"withdrawn,omitempty"`
 	// FullSize: Text was cut for pages and pushes (it ends in a "truncated, open for the full text" line, in Chinese); the whole of it, this many
 	// bytes, comes from GET /api/v1/sessions/{mid}/{sid}/items/{item id}/full.
 	FullSize int `json:"full_size,omitempty"`

@@ -189,7 +189,9 @@ func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id string
 //   - otherwise, or while the hooks have said nothing yet, it is working while its terminal title shows Claude Code's
 //     spinner, or its transcript has a turn started and not finished (no turn_duration, no interrupt) written to
 //     within claudeFresh. A transcript whose turn has finished keeps the host's word: a title read just before Claude
-//     redrew it says nothing then.
+//     redrew it says nothing then;
+//   - before both, a turn whose message Claude Code took back (Esc before any reply, judged from the transcript and
+//     the terminal together: withdrawn.go) is over, hooks or not.
 //
 // Tern reports no state at all: there the Claude's own word (ternClaudeStatus) comes before both.
 //
@@ -220,6 +222,10 @@ func (n *Node) claudeStatus(id string, a host.Agent, now time.Time) string {
 	}
 	fresh := hasFile && now.Sub(mod) < claudeFresh
 	spinner := claudeSpinnerTitle(a.RawTitle)
+	// An open turn whose message Claude took back is over; one that may be is looked at in the terminal (withdrawn.go).
+	if hasFile && m.claudeTurn && !m.turnClosed && n.atRestOpen(id, a, m) {
+		return a.AgentStatus
+	}
 	if t, ok := n.hooks.get(id); ok {
 		if t.pid > 0 && !processAlive(t.pid, t.start) {
 			n.hooks.forget(id) // a dead process' turn is over, and a reused pid is not it

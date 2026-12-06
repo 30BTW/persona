@@ -102635,6 +102635,30 @@
         }
       }
     },
+    "Interrupted before %@ replied. Your message is back in the input box.": {
+      "comment": "Toast after Claude Code took back a message it had not answered yet (#24231); %@ is the agent's name, such as Claude.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrupted before %1$@ replied. Your message is back in the input box."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@が返信する前に中断しました。メッセージを入力欄に戻しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 回复前已中断，你的消息已放回输入框。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Interrupted by a model service error": {
       "localizations": {
         "en": {

@@ -229,6 +229,10 @@ Decisions (when herdr says `done` / `idle` / `unknown`; `blocked` and `working` 
 
 **Interrupting (Esc) doesn't fire `Stop`**, so `prompts > completed` never balances. The turn ends in this order:
 
+0. Claude Code took the turn back (Esc before any reply, #24231): the transcript's newest message has nothing but its
+   attachments under it, and the terminal shows Claude at rest with exactly those words back in its input box. The
+   node judges this on the spot from both (`node/withdrawn.go`, docs/protocol/protocol.md "Withdrawn messages"); the
+   turn is over at once, with or without hooks, and the message's items are marked withdrawn.
 1. The end of the transcript has an end marker written **after** this prompt (`[Request interrupted by user]` or `turn_duration`): ended.
 2. The title has no spinner glyph, the transcript has been quiet for 8 seconds since the prompt or the last write, and the title shows Claude's waiting mark ✳: ended (✳ is Claude's own "waiting for input" mark, strong enough evidence).
 3. Same but the title isn't recognizable (old version, user-changed title): ends only after 90 seconds of quiet (`2 × claudeFresh`), because long tool calls can go a long time without writing the transcript.

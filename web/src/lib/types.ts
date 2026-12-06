@@ -865,6 +865,11 @@ export interface Item {
   /** The client_msg_id of the message this came from, as the hub tied it (every item of it: the text, its images, a
    *  queued copy, or the notice it became); older hubs never send it (lib/echo.ts). */
   client_msg_id?: string;
+  /** Claude Code took this message back before answering it (Esc before any reply, #24231): set by the node on every
+   *  item of the message (its words, its pictures); absent otherwise and from older nodes. It stays in the transcript for
+   *  history and search, but is never drawn as a sent message nor starts a turn (lib/turns.ts), and only the tab that sent
+   *  it gets the words back in its composer (lib/own-sends.ts). docs/protocol/protocol.md "Withdrawn messages". */
+  withdrawn?: boolean;
   /** This notice is where the context was compacted (Claude Code's compact_boundary). */
   compact?: CompactInfo;
   /** A notice for a Claude Code model_refusal_* record (#2289), kept as recorded. */

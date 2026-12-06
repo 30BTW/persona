@@ -406,15 +406,15 @@ extension AppModel {
 
     private static let draftsName = "drafts"
 
-    static func savedDrafts() -> [SessionKey: String] {
-        let list = StateCache.load(draftsName, as: [SavedDraft].self) ?? []
+    static func savedDrafts(in folder: URL? = nil) -> [SessionKey: String] {
+        let list = StateCache.load(draftsName, as: [SavedDraft].self, in: folder) ?? []
         return Dictionary(list.map { ($0.key, $0.text) }, uniquingKeysWith: { a, _ in a })
     }
 
     func saveDrafts() {
         draftWriter.run { [weak self] in
             guard let self else { return }
-            StateCache.save(Self.draftsName, self.drafts.filter { !$0.value.isEmpty }.map { SavedDraft(key: $0.key, text: $0.value) })
+            StateCache.save(Self.draftsName, self.drafts.filter { !$0.value.isEmpty }.map { SavedDraft(key: $0.key, text: $0.value) }, in: self.stateFolder)
         }
     }
 }
@@ -422,29 +422,29 @@ extension AppModel {
 extension AppModel {
     private static let contextsName = "composer-contexts"
 
-    static func savedContexts() -> [SessionKey: [ContextRef]] {
-        let list = StateCache.load(contextsName, as: [SavedContexts].self) ?? []
+    static func savedContexts(in folder: URL? = nil) -> [SessionKey: [ContextRef]] {
+        let list = StateCache.load(contextsName, as: [SavedContexts].self, in: folder) ?? []
         return Dictionary(list.map { ($0.key, $0.refs) }, uniquingKeysWith: { a, _ in a })
     }
 
     func saveContexts() {
         contextWriter.run { [weak self] in
             guard let self else { return }
-            StateCache.save(Self.contextsName, self.composerContexts.filter { !$0.value.isEmpty }.map { SavedContexts(key: $0.key, refs: $0.value) })
+            StateCache.save(Self.contextsName, self.composerContexts.filter { !$0.value.isEmpty }.map { SavedContexts(key: $0.key, refs: $0.value) }, in: self.stateFolder)
         }
     }
 
     private static let commentsName = "composer-comments"
 
-    static func savedComments() -> [SessionKey: [MessageComment]] {
-        let list = StateCache.load(commentsName, as: [SavedComments].self) ?? []
+    static func savedComments(in folder: URL? = nil) -> [SessionKey: [MessageComment]] {
+        let list = StateCache.load(commentsName, as: [SavedComments].self, in: folder) ?? []
         return Dictionary(list.map { ($0.key, $0.comments) }, uniquingKeysWith: { a, _ in a })
     }
 
     func saveComments() {
         commentWriter.run { [weak self] in
             guard let self else { return }
-            StateCache.save(Self.commentsName, self.composerComments.filter { !$0.value.isEmpty }.map { SavedComments(key: $0.key, comments: $0.value) })
+            StateCache.save(Self.commentsName, self.composerComments.filter { !$0.value.isEmpty }.map { SavedComments(key: $0.key, comments: $0.value) }, in: self.stateFolder)
         }
     }
 

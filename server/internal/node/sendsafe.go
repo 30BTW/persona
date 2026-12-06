@@ -314,6 +314,15 @@ func (n *Node) checkPaneReady(ctx context.Context, pane, kind string, opts sendO
 		}
 		code, in = screen.CheckClaude(shown)
 	}
+	// The words of a message Claude took back, still in its box: emptied first, or they would be glued to this one
+	// (withdrawn.go). A draft edited at the computer is not those words, and is refused below as before.
+	if code == screen.InputDraft && colored && !partial && n.clearWithdrawnDraft(ctx, pane, shown) {
+		time.Sleep(150 * time.Millisecond)
+		if shown, err = read(); err != nil {
+			return err
+		}
+		code, in = screen.CheckClaude(shown)
+	}
 	if code == screen.InputDraft && clearDraft != "" && in.Clearable == clearDraft {
 		if err := n.sendKeys(ctx, pane, screen.ClearKeys...); err != nil {
 			return refusal(code, draftMessage(in.Text), map[string]any{"draft": in.Text})

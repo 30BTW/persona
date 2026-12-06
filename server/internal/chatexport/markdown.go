@@ -197,6 +197,9 @@ func (w *markdown) user(it proto.Item) {
 	if key == "" {
 		key = it.ID
 	}
+	if it.Withdrawn { // Claude Code took it back before answering (#24231): in the history, not something sent
+		label += " · " + w.word("withdrawn")
+	}
 	w.heading("user:"+label+":"+key, label, it.TS)
 	w.block(text)
 }

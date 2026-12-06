@@ -5138,6 +5138,39 @@ Now the node recognizes that line and tags each of its items with `client_msg_id
 - **Monotonic idempotent convergence by `client_msg_id`** (#22388): clients track outbound sends by `client_msg_id`, keep queued acceptance distinct from transcript echo, and apply out-of-order or repeated `sessions_delta`, `items`, `message_send_state`, and HTTP `session.send` responses idempotently so a late HTTP failure after `queued` admission never creates a failed bubble and a withdrawn or echoed send never resurrects.
 - **Atomic queue-to-turn handoff without blackout** (#22388): clearing an entry from `Session.queued` while a runtime prepares the next turn must not drop local continuity; clients promote the dequeued `client_msg_id` back to a pending bubble with `Processing` feedback until `items` echoes that id (`web/src/views/chat/queue-handoff.ts`), matching duplicate queued texts from the newest tail so FIFO dequeue frees the oldest head.
 
+### Withdrawn messages (#24231)
+
+Esc on a turn Claude Code has not answered yet (Persona's Interrupt sends the same key, so both behave alike) makes Claude
+Code take the turn back: measured on 2.1.337, its transcript keeps the message's user line with nothing after it (no
+reply, no `[Request interrupted by user]`, no `turn_duration`), and the words go back into Claude's input box (one line
+as typed, a short multi-line paste wrapped across the box's rows, a long one as `[Pasted text #N +K lines]`, where K is
+the paste's line breaks; the transcript wraps such a paste in `<pasted_content>`). The next message is written beside it
+(the same `parentUuid`), so the model never has it. Not withdrawn: a turn whose reply had started (partial reply and the
+"interrupted" notice), and a turn with a message queued behind it (Claude writes the interrupt line and the queued message
+becomes the next turn).
+
+- **The node judges it on the spot, on two facts at once** (`server/internal/node/withdrawn.go`): the transcript's newest
+  message of the user's has nothing but its own attachments after it, and the terminal shows Claude at rest (the host's
+  status, the title without the work spinner, no work line above the input box) with exactly those words back in its
+  input box. One of them alone, or words edited in the box, is no verdict: the message stays as sent. Codex and the other
+  runtimes keep their own behaviour. A message with a later one beside it and nothing under it is the same fact read from
+  the file alone (`transcript/withdrawn.go`), which also holds across node restarts.
+- **What the apps get**: every item of the message (its words, its pictures) carries `withdrawn: true`, and the
+  transcript's history token moves, so the apps read the chat again. The turn is over: the session is not working, and
+  nothing waits for a reply to it. The items stay in the transcript, for history and search.
+- **The hub** keeps the withdrawal in the send's record: `sent_messages.echo` gets the node's `withdrawn` time, and
+  the state stays `delivered` (the message went into the terminal; a retry of its id is never typed again, by any hub
+  version: docs/protocol/rolling-upgrade-compatibility.md "Withdrawn messages"). Audit and counts tell a withdrawn send
+  by `echo->>'withdrawn'`.
+- **The apps**: a withdrawn item is not drawn as a sent message, and does not start a turn (no "Thinking", no waiting
+  for a reply). The device that sent it (the `client_msg_id` is one of its own sends) puts its words, pictures and
+  attachments back into its composer, once, when it is still the newest message of the chat; other devices only stop
+  drawing it. A device that cannot tell it sent it puts nothing back: the words are still in the terminal's input box
+  (a message typed on the computer has no sending device), and two composers holding them could send them twice.
+- **Sending again**: before typing, the node empties Claude's input box when it still holds exactly the withdrawn words,
+  so they are not sent twice or glued to the new message. Words edited there are someone's draft: the send is refused
+  with `input_draft` as before.
+
 ### File preview
 
 The foundation shared by the file page and the various previews (spreadsheets, Office, media, diff), the same across all three clients (#1292):

@@ -58,7 +58,8 @@ const isInterrupt = (it: Item | undefined) => it?.kind === "notice" && !it.task 
 
 /** Whether the turn that just ran was done, for the bar's ✓ Done (cindy says it only when its host reports the turn
  *  done): the session back to idle and not waiting on you, no failure, and the chat ending neither on a model error nor
- *  on the user's stop. */
+ *  on the user's stop, nor on a message Claude Code took back before answering it (withdrawn, #24231). */
 export function turnDone(state: AgentState, s: Pick<Session, "failure_reason" | "turn_error"> | undefined, lastLine: ChatLine | undefined, items: Item[]): boolean {
-  return (state === "idle" || state === "unread") && !s?.failure_reason && !s?.turn_error && lastLine?.kind !== "apiError" && !isInterrupt(items.at(-1));
+  const last = items.at(-1);
+  return (state === "idle" || state === "unread") && !s?.failure_reason && !s?.turn_error && lastLine?.kind !== "apiError" && !isInterrupt(last) && !last?.withdrawn;
 }

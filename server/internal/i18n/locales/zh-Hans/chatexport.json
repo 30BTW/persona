@@ -26,6 +26,7 @@
   "agent": "Agent",
   "persona": "Persona",
   "you": "你",
+  "withdrawn": "未发出：Claude 回复前已撤回",
   "image": "图片附件",
   "visualization": "可视化",
   "narration": "工作进展",

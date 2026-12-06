@@ -48,9 +48,11 @@ type simClient struct {
 	items    map[string]proto.Item
 	received int // items received, all batches (duplicates included)
 	stream   []proto.Item
-	lossless bool // never lost a push: stream must equal the file
-	fills    int
-	reloads  int
+	// streamHistory: the token of the last push stream took
+	streamHistory string
+	lossless      bool // never lost a push: stream must equal the file
+	fills         int
+	reloads       int
 }
 
 type gap int
@@ -360,7 +362,14 @@ func simulate(t *testing.T, src string, seed int64) (res simResult) {
 			res.Dropped++
 			return
 		}
-		c.stream = append(c.stream, items...)
+		if c.streamHistory != "" && sp.History != c.streamHistory {
+			// The token moved without a rewrite (a message withdrawn, a branch gone back over): the client starts over
+			// and reads what the file holds now; every push after must go on from exactly that.
+			c.stream, _, _ = r.f.Page(0, 1<<30)
+		} else {
+			c.stream = append(c.stream, items...)
+		}
+		c.streamHistory = sp.History
 		r.settle(c, c.apply(items, sp, true, false))
 	}
 	off := 0

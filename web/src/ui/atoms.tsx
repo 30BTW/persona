@@ -1345,6 +1345,11 @@ function dropToast(id: number) {
   setTimeout(() => removeToast(id), EXIT_MS.toast + 120); // the exit's end may never come (a hidden tab)
 }
 
+/** Takes off the toasts showing `text`: a later toast that says it and more replaces them instead of stacking on them. */
+export function dropToastsSaying(text: string) {
+  for (const t of toasts) if (t.text === text) dropToast(t.id);
+}
+
 /** Holds every toast's time while a mouse pointer or the focus is on one (WCAG 2.2.1), and lets it run on after. */
 function pauseToasts(on: boolean) {
   if (toastsPaused === on) return;

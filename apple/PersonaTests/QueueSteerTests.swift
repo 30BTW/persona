@@ -17,11 +17,19 @@ struct QueueSteerTests {
         return ImagePayload(mime: "image/png", data: try #require(image.pngData()).base64EncodedString())
     }
 
+    /// A folder of its own for each model: these tests share the session key m/s, and the composer's saved state would
+    /// otherwise carry one test's draft into the next one's starting composer (#24231 saw "photo" from a sibling test).
+    private static func scratch() -> URL {
+        let url = URL.temporaryDirectory.appending(path: "queue-steer-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
     private func personaModel(_ raw: String, payload: ImagePayload) throws -> (model: AppModel, key: SessionKey) {
         let response: [String: Any] = ["queue": [raw], "images": [[["mime": payload.mime, "data": payload.data]]]]
         let hub = FakeHub()
         hub.on("POST", "/api/v1/sessions/m/s/queue", json: String(decoding: try JSONSerialization.data(withJSONObject: response), as: UTF8.self))
-        let model = AppModel()
+        let model = AppModel(stateFolder: Self.scratch())
         model.apiForTests = hub.client
         let queued = String(decoding: try JSONSerialization.data(withJSONObject: [raw]), as: UTF8.self)
         model.applySessions([MachineRef(group: "", id: "m"): [try session(",\"assistant\":true,\"queued\":" + queued)]])
@@ -56,7 +64,7 @@ struct QueueSteerTests {
         let hub = FakeHub()
         hub.on("POST", "/api/v1/sessions/m/s/queue", json: #"{"queue":["one","two","relay"]}"#)
         hub.on("POST", "/api/v1/sessions/m/s/queue/send-now", json: #"{"sent":true}"#)
-        let model = AppModel()
+        let model = AppModel(stateFolder: Self.scratch())
         model.apiForTests = hub.client
         let ref = MachineRef(group: "", id: "m")
         model.applySessions([ref: [try session(#","assistant":true,"queued":["one","two","relay"],"queued_relayed":1"#)]])
@@ -95,7 +103,7 @@ struct QueueSteerTests {
         for (index, text, photos) in [(1, "再检查一遍。", 0), (0, "请看这张图。", 1)] {
             let hub = FakeHub()
             hub.on("POST", "/api/v1/sessions/m/s/queue", json: String(decoding: answer, as: UTF8.self))
-            let model = AppModel()
+            let model = AppModel(stateFolder: Self.scratch())
             model.apiForTests = hub.client
             model.applySessions([MachineRef(group: "", id: "m"): [try session(#","assistant":true,"queued":["请看这张图。","再检查一遍。"]"#)]])
             let key = SessionKey(machineID: "m", sessionID: "s")

@@ -25,9 +25,9 @@ import (
 // same parent, the earlier one having been answered (an assistant line grew from it). That one, and everything that
 // grew from it, is an abandoned branch and is left out of the items (the later one may itself be abandoned by a
 // third). An earlier message nothing answered is not one: pressing Esc on a message that has no reply yet and sending
-// it again (or another) writes the same two siblings, and there is nothing that was gone back over — hiding it made the
-// history token move for no reason and cut the interrupted turn from the chat (#3036); the terminal shows it, so
-// does the chat. Other forks are ordinary — parallel tool results, an attachment beside a reply, a hook's line — and a
+// it again (or another) writes the same two siblings, and there is nothing that was gone back over — hiding it cut the
+// interrupted turn from the chat (#3036). Claude took that message back: it stays, marked withdrawn (withdrawn.go,
+// #24231). Other forks are ordinary — parallel tool results, an attachment beside a reply, a hook's line — and a
 // compaction starts a new chain (parentUuid null) on purpose, so the walk back from the last line, which is what a
 // resume does, would lose them: it is not used.
 //
@@ -110,6 +110,15 @@ type branchTree struct {
 	// revoked: manual roots Claude went on from (a message or a reply of its written under them after they were set,
 	// not one of marked): they were not gone back over after all. The File reads itself again without them (RefreshSpan).
 	revoked []string
+	// systems: system lines (a recap, a notice, an API error); withdrawn: messages Claude Code took back before
+	// answering them (withdrawn.go); told: the ones the node told the file of (File.Withdraw), which survive a
+	// rebuild; flips: lines whose mark changed since their items were last flagged.
+	systems   map[string]bool
+	withdrawn map[string]bool
+	told      map[string]bool
+	flips     []string
+	lastRoot  string         // the latest message of the user's with no parent
+	index     map[string]int // line → where it is in recs
 }
 
 func (t *branchTree) init() {
@@ -117,6 +126,7 @@ func (t *branchTree) init() {
 		t.kids, t.last, t.hidden, t.roots = map[string][]string{}, map[string]string{}, map[string]bool{}, map[string]bool{}
 		t.replies, t.users, t.prompts, t.compact = map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 		t.ends, t.up, t.rounds = map[string]bool{}, map[string]string{}, map[string]bool{}
+		t.systems, t.index = map[string]bool{}, map[string]int{}
 	}
 }
 
@@ -126,6 +136,9 @@ func (t *branchTree) init() {
 func (t *branchTree) add(r treeRec) (drop bool, newly []string) {
 	t.init()
 	t.recs = append(t.recs, r)
+	if _, ok := t.index[r.uuid]; !ok {
+		t.index[r.uuid] = len(t.recs) - 1
+	}
 	t.kids[r.parent] = append(t.kids[r.parent], r.uuid)
 	if _, ok := t.up[r.uuid]; !ok {
 		t.up[r.uuid] = r.parent
@@ -148,8 +161,15 @@ func (t *branchTree) add(r treeRec) (drop bool, newly []string) {
 	if r.round {
 		t.rounds[r.uuid] = true
 	}
+	if r.system {
+		t.systems[r.uuid] = true
+	}
 	if t.hidden[r.uuid] {
 		return true, nil // a line repeated in the file (a resume copies lines)
+	}
+	t.goesOnFrom(r) // a withdrawn message Claude went on from after all is not withdrawn
+	if r.prompt && t.told[r.uuid] {
+		t.withdraw(r.uuid) // read again (a rebuild): it stays withdrawn until something grows from it
 	}
 	if r.parent != "" && t.hidden[r.parent] {
 		if root := t.manualRootOf(r.parent); root != "" && (r.prompt || r.reply) && !t.marked[r.uuid] {
@@ -162,6 +182,15 @@ func (t *branchTree) add(r treeRec) (drop bool, newly []string) {
 		t.roots[r.uuid] = true
 		t.hidden[r.uuid] = true
 		return true, nil
+	}
+	if r.prompt && r.parent == "" {
+		// A conversation's first message has no parent, and so has the one sent again after it was taken back (and
+		// every message after that, measured on 2.1.337): one with nothing under it and a later one beside it at the
+		// root was withdrawn (withdrawn.go). Nothing else is worked out for the root: a compaction starts a chain there.
+		if prev := t.lastRoot; prev != "" && prev != r.uuid && !t.hidden[prev] && t.takenBack(prev) {
+			t.withdraw(prev)
+		}
+		t.lastRoot = r.uuid
 	}
 	if !(r.prompt || r.system) || r.parent == "" {
 		return false, nil
@@ -182,6 +211,12 @@ func (t *branchTree) add(r treeRec) (drop bool, newly []string) {
 		// The background supervisor's rounds all resume at the end of its first turn (#7315): each hangs from that line
 		// beside the ones before it on purpose, and none was gone back over. Neither a round nor what comes beside one
 		// (a later round, a recap written there) takes the one before for abandoned.
+		return false, nil
+	}
+	if r.prompt && t.takenBack(prev) {
+		// The earlier message had nothing under it when this one was written beside it: Claude took it back before
+		// answering it (withdrawn.go, #24231). It stays, marked; nothing was gone back over.
+		t.withdraw(prev)
 		return false, nil
 	}
 	if answered, ended := t.answered(prev); !answered || !r.prompt && !ended {
@@ -307,7 +342,9 @@ func (t *branchTree) prepend(older []treeRec) []string {
 }
 
 // kept is a new tree with what survives a rebuild: the roots the node set, and the lines that were under them then.
-func (t *branchTree) kept() branchTree { return branchTree{manual: t.manual, marked: t.marked} }
+func (t *branchTree) kept() branchTree {
+	return branchTree{manual: t.manual, marked: t.marked, told: t.told}
+}
 
 // subtree is a line and everything that grew from it, abandoned or not.
 func (t *branchTree) subtree(uuid string) []string {
@@ -392,6 +429,22 @@ func trackLine(t *branchTree, meta *Meta, items []proto.Item, kept, sent *[]prot
 		}
 		if sent != nil {
 			*sent = withoutLines(*sent, gone)
+		}
+	}
+	// A message marked or unmarked withdrawn (withdrawn.go): its items, kept and in this batch, and the line's own.
+	if len(t.flips) > 0 {
+		var k, s []proto.Item
+		if kept != nil {
+			k = *kept
+		}
+		if sent != nil {
+			s = *sent
+		}
+		t.drainFlips(k, s, items)
+	}
+	if !drop && t.withdrawn[tl.uuid] {
+		for i := range items {
+			items[i].Withdrawn = true
 		}
 	}
 	return drop
@@ -856,10 +909,14 @@ func (f *File) RewoundLines() []string {
 
 // branchToken is the part of the history token that says how many abandoned branches the file has.
 func (f *File) branchToken() string {
-	if f.tree == nil || len(f.tree.roots) == 0 {
+	if f.tree == nil {
 		return ""
 	}
-	return fmt.Sprintf(".r%d", len(f.tree.roots))
+	token := ""
+	if len(f.tree.roots) > 0 {
+		token = fmt.Sprintf(".r%d", len(f.tree.roots))
+	}
+	return token + f.tree.withdrawnToken()
 }
 
 // MaxBranchItems bounds a single exported historical branch subtree (#18238).

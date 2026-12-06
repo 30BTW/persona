@@ -228,8 +228,10 @@ export function observeMessageItems(mid: string, sid: string, items: Item[]) {
   for (const item of items) if (item.client_msg_id) {
     const id = key(mid, sid, item.client_msg_id);
     const known = scopedObservation(id, owner);
-    observed.set(id, { scope: owner, mid, sid, seq: known ? Math.min(known.seq, item.seq) : item.seq, done: known?.done || Boolean(item.queued) || assistant > item.seq });
-    settleMessageEcho(mid, sid, item.client_msg_id, item.queued);
+    // a message Claude Code took back (#24231) is over: nothing processes it, and no later receipt opens it again
+    const over = Boolean(item.queued || item.withdrawn);
+    observed.set(id, { scope: owner, mid, sid, seq: known ? Math.min(known.seq, item.seq) : item.seq, done: known?.done || over || assistant > item.seq });
+    settleMessageEcho(mid, sid, item.client_msg_id, over);
   }
   for (const known of observed.values()) if (known.scope === owner && known.mid === mid && known.sid === sid && assistant > known.seq) known.done = true;
   while (observed.size > 256) observed.delete(observed.keys().next().value!);

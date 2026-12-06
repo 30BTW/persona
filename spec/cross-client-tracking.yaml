@@ -895,3 +895,38 @@ items:
         - docs/protocol/protocol.md
         - docs/web/web.md
         - docs/apple/ios.md
+
+  - id: withdrawn-messages
+    title: Messages Claude Code took back before answering them
+    priority: P1
+    kind: sync-fix
+    client_changes:
+      - Decode `withdrawn` on transcript items and never draw a withdrawn message as a sent message or let it start a turn or an awaiting-reply state.
+      - Settle the send's pending bubble and feedback by its `client_msg_id`, and put the words, pictures and attachments back into the composer of the device that sent it, once, while it is the newest message of the owner's.
+      - Do not recall a withdrawn prompt with edit-last-message.
+    impact: A message interrupted before Claude Code answered stays as a sent bubble with "Thinking", and its words are only in the terminal's input box; sending again could glue them to the new message.
+    rollout: Additive item field from the node; older clients keep drawing the message as sent, as before. No setting.
+    clients:
+      server:
+        status: shipped
+        note: The node judges a withdrawn turn from the transcript and the terminal together, marks the items `withdrawn`, closes the turn, keeps the send as `withdrawn`, and empties Claude's input box before the next send when it still holds exactly those words.
+      web:
+        status: shipped
+        note: "`lib/turns.ts` leaves withdrawn items out of the chat; `lib/own-sends.ts` and `views/chat/queue-restore.ts` put a tab's own withdrawn message back into its composer."
+      ios:
+        status: shipped
+        note: "`ChatStore.buildRows` leaves withdrawn items out; `WithdrawnMessages.swift` puts the device's own withdrawn message back into its composer."
+      android:
+        status: gap
+        note: Draws a withdrawn message as an ordinary sent message (#24370).
+      harmony:
+        status: gap
+        note: Draws a withdrawn message as an ordinary sent message.
+    exit_bar: On every client, a message Claude Code took back is not drawn as sent, the sending device gets the words back once, and no client shows the turn as working.
+    evidence:
+      issues: [24231, 24370]
+      paths:
+        - server/internal/node/withdrawn.go
+        - server/internal/transcript/withdrawn.go
+        - web/src/lib/own-sends.ts
+        - apple/Persona/App/WithdrawnMessages.swift

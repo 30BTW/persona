@@ -162,6 +162,22 @@ describe("per-message hub feedback", () => {
     flight.finish("delivered");
     expect(feedback()).toBe("");
   });
+  it("ends Processing once Claude Code takes the echoed message back, and no later receipt or handoff opens it again (#24231)", () => {
+    const flight = beginMessageSend("example", "chat", "message", "Check the logs");
+    flight.finish("delivered");
+    fake.events.get("items")!({ machine_id: "example", session_id: "chat", items: [{ id: "u1#0", seq: 3, role: "user", kind: "text", client_msg_id: "message" }] });
+    expect(feedback()).toBe("processing");
+    fake.events.get("items")!({ machine_id: "example", session_id: "chat", items: [{ id: "u1#0", seq: 3, role: "user", kind: "text", client_msg_id: "message", withdrawn: true }] });
+    expect(feedback()).toBe("");
+    receiveMessageSend(event("processing", "2026-11-12T10:00:05.000000001Z"));
+    resumeMessageHandoff("example", "chat", "message", "Check the logs");
+    expect(feedback()).toBe("");
+    // first seen already withdrawn (a reload, or the page came back after the withdrawal): never Processing at all
+    const other = beginMessageSend("example", "chat", "other", "Second try");
+    other.finish("delivered");
+    observeMessageItems("example", "chat", [{ id: "u2#0", seq: 4, role: "user", kind: "text", client_msg_id: "other", withdrawn: true }]);
+    expect(messageFeedback("example", "chat", "other")).toBe("");
+  });
   it("keeps definite failure recovery separate from the transport line", () => {
     const flight = beginMessageSend("example", "chat", "message");
     receiveMessageSend(event("processing")); flight.finish("failed");

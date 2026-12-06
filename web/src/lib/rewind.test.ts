@@ -67,8 +67,15 @@ describe("the last editable prompt", () => {
     { injected: { kind: "followup", line: "Scheduled input" } },
     { source: { kind: "supervision" } },
     { source: { kind: "conversation", conversation_id: "other-chat" } },
+    { withdrawn: true }, // Claude Code took it back (#24231): not drawn, not in its /rewind list
   ])("does not rewind an earlier input when the last entry cannot be restored: %j", (extra) => {
     expect(lastEditablePrompt([user("a#0", "Earlier"), user("b#0", "Last", extra)])).toBeNull();
+  });
+
+  it("still counts a withdrawn message, as the node does (it maps the count onto Claude's list)", () => {
+    const items = [user("a#0", "again"), user("w#0", "again", { withdrawn: true }), user("b#0", "again")];
+    expect(promptsOf(items).map((p) => p.id)).toEqual(["a#0", "w#0", "b#0"]);
+    expect(rewindTarget(items, "a#0")).toEqual({ prompt: "again", occurrence: 3, promptsAfter: 2 });
   });
 
   it("refuses a text entry with a binary image", () => {
