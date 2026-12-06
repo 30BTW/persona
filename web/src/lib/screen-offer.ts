@@ -2,6 +2,7 @@
 // machine has one and the address of the screen-share module's page. No strings: a chat's header reads it on the first
 // screen (views/chat/ChatView.tsx), lib/computer.ts re-exports it for the machine pages.
 import { BASE } from "./base";
+import { showsDesktop, type MachineDesktop } from "./desktop";
 
 /** What a machine says about its live screen: the extension cua (computer) and ego (browser) each carry it. */
 interface ScreenStatus {
@@ -15,8 +16,9 @@ interface ScreenStatus {
  * (extmgr portAllowed); Cua Driver plays no part, so its install, permissions and daemon do not matter. The same checks,
  * in the same order, as the screen page makes before it connects (ScreenView), plus online.
  */
-export function showsScreen(m: { online: boolean; computer?: ScreenStatus; browser?: ScreenStatus }): boolean {
+export function showsScreen(m: { online: boolean; computer?: ScreenStatus; browser?: ScreenStatus; desktop?: MachineDesktop }): boolean {
   if (!m.online) return false;
+  if (showsDesktop(m)) return true; // a Linux computer's own VNC (#18142)
   const on = m.computer?.enabled ? m.computer : m.browser?.enabled ? m.browser : undefined;
   return !!on?.screen_sharing;
 }

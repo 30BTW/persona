@@ -101,9 +101,18 @@ describe("the live screen's page", () => {
     expect(screenSocket({ protocol: "https:", host: "hub.example" }, "m", "t")).toMatch(/^wss:\/\//);
   });
 
+  it("connects to the port a Linux desktop reported, not a fixed 5900 (#18142)", () => {
+    expect(screenSocket({ protocol: "https:", host: "hub.example" }, "box", "t", 5901)).toBe(
+      "wss://hub.example/api/v1/machines/box/ports/5901/connect?token=t",
+    );
+    expect(screenSocket({ protocol: "https:", host: "hub.example" }, "box", "t", 15900)).toContain("/ports/15900/connect");
+  });
+
   it("guesses the account from the home directory", () => {
     expect(accountOf("/Users/me")).toBe("me");
-    expect(accountOf("/home/me")).toBe("");
+    expect(accountOf("/home/me")).toBe("me");
+    expect(accountOf("/home/me/work")).toBe("");
+    expect(accountOf("/root")).toBe("");
     expect(accountOf(undefined)).toBe("");
   });
 });

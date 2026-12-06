@@ -29,5 +29,11 @@
   "phase_failed": "未接続",
   "phase_connecting": "接続中",
   "finding": "{name}を探しています…",
-  "connecting": "{name}の画面に接続中…"
+  "connecting": "{name}の画面に接続中…",
+  "desktop_off": "このコンピュータのライブ画面がオンになっていないか、Linux コンピュータではありません。",
+  "desktop_no_server": "このコンピュータで VNC サーバが応答しませんでした。VNC サーバを起動して（例: ポート 5900、または PERSONA_DESKTOP_VNC_PORT で設定したポート）もう一度お試しください。",
+  "desktop_unsupported": "このコンピュータの VNC サーバは、このページで対応していないサインイン方式を求めています。VNC パスワード、VeNCrypt、またはパスワードなしのサインインを許可してください。",
+  "desktop_connection_lost": "接続が切れました: コンピュータの VNC サーバが応答しなくなったか、ネットワークが切断されました。",
+  "desktop_signin_title": "このコンピュータの VNC にサインイン",
+  "desktop_signin_hint": "{name} に設定された VNC パスワード（求められた場合はアカウントも）を入力してください。そのコンピュータにのみ送られ、保存されません。"
 }

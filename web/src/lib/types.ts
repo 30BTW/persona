@@ -67,6 +67,8 @@ export interface Machine {
   hub_name?: string;
   machine_uid?: string;
   route?: { via: string; hops: number; rtt_ms?: number };
+  /** Its own desktop over VNC (#18142): only for a Linux computer while the hub's screen-share module is on (lib/desktop.ts desktopEntry). */
+  desktop?: import("./desktop").MachineDesktop;
   /** Operating it through Cua Driver (the hub's extension cua, docs/extensions/computer-use.md): only while the extension is on and it is a Mac. */
   computer?: {
     enabled: boolean; installed?: boolean; daemon?: boolean; ready?: boolean; accessibility?: string; screen_recording?: string;

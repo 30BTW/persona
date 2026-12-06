@@ -7,6 +7,7 @@ import { BASE, stripBase } from "../../lib/base";
 import { decodeURIComponentSafe } from "../../lib/uri";
 import { getToken } from "../../lib/api";
 import { t } from "../../i18n";
+import { DEFAULT_VNC_PORT } from "../../lib/desktop";
 
 /** `name`: the machine as the app calls it (Mac Studio), shown until the hub says; else its id. `keep`: the app that
  * opened it remembers the Mac's sign-in (#1322: "phone" | "mac"), "" in a browser. `panel`: drawn in the web app's side
@@ -49,15 +50,17 @@ export function screenTarget(href: string, stored: () => string = getToken): { t
   return { target: { mid, token: token || stored(), embedded, name: name || mid, keep, unlock, ...(panel ? { panel } : {}) }, rest };
 }
 
-/** The WebSocket that carries the Mac's VNC (its port 5900) through the hub's port relay (docs/operations/ports.md). */
-export function screenSocket(location: { protocol: string; host: string }, mid: string, token: string): string {
+/** The WebSocket that carries the screen's VNC through the hub's port relay (docs/operations/ports.md): a Mac's Screen
+ *  Sharing on 5900, or a Linux desktop's VNC on the port its node reported (#18142; lib/desktop.ts desktopVNCPort). */
+export function screenSocket(location: { protocol: string; host: string }, mid: string, token: string, port: number = DEFAULT_VNC_PORT): string {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  return `${scheme}://${location.host}${BASE}/api/v1/machines/${encodeURIComponent(mid)}/ports/5900/connect?token=${encodeURIComponent(token)}`;
+  return `${scheme}://${location.host}${BASE}/api/v1/machines/${encodeURIComponent(mid)}/ports/${port}/connect?token=${encodeURIComponent(token)}`;
 }
 
-/** The Mac account's short name, from its home directory (/Users/<name>): what Screen Sharing's sign-in asks for. */
+/** The account's short name, from its home directory (/Users/<name> on a Mac, /home/<name> on Linux, #18142): what
+ *  the sign-in asks for. */
 export function accountOf(home: string | undefined): string {
-  const m = /^\/Users\/([^/]+)\/?$/.exec(home ?? "");
+  const m = /^\/(?:Users|home)\/([^/]+)\/?$/.exec(home ?? "");
   return m ? m[1] : "";
 }
 

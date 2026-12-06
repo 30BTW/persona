@@ -1,6 +1,7 @@
 // "Computer control" on a Mac's page (docs/extensions/computer-use.md, iOS ComputerSection): what the hub says the Mac has of Cua Driver
 // (GET/PUT /api/v1/machines/{mid}/computer, POST …/computer/{install|grant|cancel}), and what the section shows for it.
 import { formatList, t } from "../i18n";
+import { DEFAULT_VNC_PORT, desktopEntry, desktopVNCPort, showsDesktop, WEB_SIGN_IN_TYPES, type DesktopEntry, type MachineDesktop } from "./desktop";
 
 export interface ComputerJob {
   /** install | grant */
@@ -92,3 +93,7 @@ export function computerWatching(c: MachineComputer, online: boolean): boolean {
 // Whether a machine offers its live screen, and where that is: in lib/screen-offer.ts, which reads no strings, so a chat's
 // header can ask it without this file's words on the first screen.
 export { SCREEN_PAGE, screenPath, showsScreen } from "./screen-offer";
+
+// A Linux computer's own desktop over VNC (#18142) lives in lib/desktop.ts, free of words, so the live screen's first
+// code can read it without this module's catalog.
+export { DEFAULT_VNC_PORT, desktopEntry, desktopVNCPort, showsDesktop, WEB_SIGN_IN_TYPES, type DesktopEntry, type MachineDesktop };
