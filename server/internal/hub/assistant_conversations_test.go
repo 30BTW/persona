@@ -170,10 +170,15 @@ func TestConversationReadTool(t *testing.T) {
 	if !isErr || !strings.Contains(out, "no conversation") {
 		t.Fatalf("a prefix needs 8 characters: %s", out)
 	}
+	// Tool calls are a count by default (#24576); include_tools shows each one.
 	out, isErr = tool(t, h, n, "main-0001", "conversation_read", `{"id":"trip-0002","turns":1}`)
 	if isErr || !strings.HasPrefix(out, "「1030 | 探索 | 周末出游」 trip-0002") || !strings.Contains(out, "User: 订周六的酒店") ||
-		!strings.Contains(out, "→ Bash ls") || !strings.Contains(out, "Agent: 订好了酒店") {
+		!strings.Contains(out, "[1 tool call]") || strings.Contains(out, "→ Bash") || !strings.Contains(out, "Agent: 订好了酒店") {
 		t.Fatalf("%s", out)
+	}
+	out, isErr = tool(t, h, n, "main-0001", "conversation_read", `{"id":"trip-0002","turns":1,"include_tools":true}`)
+	if isErr || !strings.Contains(out, "→ Bash ls") || strings.Contains(out, "tool call]") || !strings.Contains(out, "Agent: 订好了酒店") {
+		t.Fatalf("include_tools: %s", out)
 	}
 	if _, isErr = tool(t, h, n, "main-0001", "conversation_read", `{"id":"agent-0005"}`); !isErr {
 		t.Fatal("a coding agent is not a conversation")
