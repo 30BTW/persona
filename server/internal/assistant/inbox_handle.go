@@ -26,13 +26,13 @@ import (
 
 // inboxNote is something waiting to be told an event's conversation (prompts/inbox/handling/<Name>.md).
 type inboxNote struct {
-	Name    string `json:"name"`
-	Text    string `json:"text,omitempty"`
-	Edited  bool   `json:"edited,omitempty"`
-	Failed  bool   `json:"failed,omitempty"`
-	Context string `json:"context,omitempty"`
-	Machine string `json:"machine,omitempty"`
-	Session string `json:"session,omitempty"`
+	Name    string               `json:"name"`
+	Text    string               `json:"text,omitempty"`
+	Edited  bool                 `json:"edited,omitempty"`
+	Failed  bool                 `json:"failed,omitempty"`
+	Context string               `json:"context,omitempty"`
+	Machine string               `json:"machine,omitempty"`
+	Session string               `json:"session,omitempty"`
 	Who     string               `json:"who,omitempty"`
 	Next    string               `json:"next,omitempty"`
 	TaskID  assistantwire.TaskID `json:"task_id,omitempty"`

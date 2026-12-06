@@ -113,7 +113,9 @@ func inboxItemNumber(it *InboxItem) uint64 {
 	return taskapp.InboxItemNumber(it.Source, it.Connector.Thread)
 }
 
-func taskText(t Todo) string { return t.PRURL + "\n" + strings.Join(t.PRs, "\n") + "\n" + t.Title + "\n" + t.Notes }
+func taskText(t Todo) string {
+	return t.PRURL + "\n" + strings.Join(t.PRs, "\n") + "\n" + t.Title + "\n" + t.Notes
+}
 
 func matchTaskOf(t Todo) taskapp.MatchTask {
 	return taskapp.NewMatchTask(t.ID, t.PRURL, t.PRs, t.Title, t.Notes, func(repo string) bool { return taskOfRepo(t, repo) })

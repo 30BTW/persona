@@ -20,11 +20,11 @@ import (
 // known too; its tests render every template and parse the result, which keeps the two in step.
 
 var (
-	noticeHeadRe       = lazyre.New(`^🔔 任务「(.+)」(做完了|在等用户|被模型服务出错打断了|没开起来)(?:（(.+)）)?$`)
-	followupHeadRe     = lazyre.New(`^⏰ (.+)（(你之前安排的跟进|定时任务(?:，每 [^）]+)?)）$`)
-	wakeHeadRe         = lazyre.New(`^⏰（Persona 叫醒你，第 \d+ 次）你上一轮停下时说在等「(.*?)」`)
-	superviseRe        = lazyre.New(`^📋 督办：你派出去的任务有 (\d+) 个要你处理$`)
-	inboxHeadRe        = lazyre.New(`^📥 收件箱事件「(.+)」有了下文$`)
+	noticeHeadRe   = lazyre.New(`^🔔 任务「(.+)」(做完了|在等用户|被模型服务出错打断了|没开起来)(?:（(.+)）)?$`)
+	followupHeadRe = lazyre.New(`^⏰ (.+)（(你之前安排的跟进|定时任务(?:，每 [^）]+)?)）$`)
+	wakeHeadRe     = lazyre.New(`^⏰（Persona 叫醒你，第 \d+ 次）你上一轮停下时说在等「(.*?)」`)
+	superviseRe    = lazyre.New(`^📋 督办：你派出去的任务有 (\d+) 个要你处理$`)
+	inboxHeadRe    = lazyre.New(`^📥 收件箱事件「(.+)」有了下文$`)
 	askLaterHeadRe = lazyre.New(`^🔔 你 .+ 用 ask_user 问过用户（wait: false，当时没有等回答）：$`)
 )
 

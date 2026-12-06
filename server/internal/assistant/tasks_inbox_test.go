@@ -406,7 +406,8 @@ func TestTaskPlanInboxExplicitLinkSurvivesURLRecheck(t *testing.T) {
 
 func TestTaskPlanInboxOneFinishedTaskDoesNotFileOtherWork(t *testing.T) {
 	ctx := context.Background()
-	s, f := newTaskService(t); f.inbox = newFakeInbox()
+	s, f := newTaskService(t)
+	f.inbox = newFakeInbox()
 	it := taskInboxItem(t, s, "example:source", "box", "c1x1x1")
 	first, _ := s.createTodo(ctx, "First task", "", "c1x1x1", "")
 	last, _ := s.createTodo(ctx, "Second task", "", "c1x1x1", "")

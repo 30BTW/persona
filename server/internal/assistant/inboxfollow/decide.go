@@ -51,10 +51,14 @@ const (
 )
 
 // ReplyObligationNone marks an item that deterministically owes no external reply or follow-up promise.
-func ReplyObligationNone() ReplyObligation { return ReplyObligation{replyObligation: replyObligationNone} }
+func ReplyObligationNone() ReplyObligation {
+	return ReplyObligation{replyObligation: replyObligationNone}
+}
 
 // ReplyObligationOwed marks an item that still owes an external reply or an explicit task-follow next step.
-func ReplyObligationOwed() ReplyObligation { return ReplyObligation{replyObligation: replyObligationOwed} }
+func ReplyObligationOwed() ReplyObligation {
+	return ReplyObligation{replyObligation: replyObligationOwed}
+}
 
 // TaskWaitLink captures whether the item's Follow explicitly targets the terminal task.
 // The zero TaskWaitLink is invalid and every method raises a defect on it.
@@ -90,7 +94,9 @@ func TwinStateReady() TwinState { return TwinState{twinState: twinStateReady} }
 func TwinStatePending() TwinState { return TwinState{twinState: twinStatePending} }
 
 // TwinStateSessionUnavailable marks an item that has a twin session, but the twin is disabled or policy-blocked.
-func TwinStateSessionUnavailable() TwinState { return TwinState{twinState: twinStateSessionUnavailable} }
+func TwinStateSessionUnavailable() TwinState {
+	return TwinState{twinState: twinStateSessionUnavailable}
+}
 
 // TwinStateAbsent marks an item with no twin processing session.
 func TwinStateAbsent() TwinState { return TwinState{twinState: twinStateAbsent} }

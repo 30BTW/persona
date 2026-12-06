@@ -298,10 +298,10 @@ func TestAdmissionLimitChannelLaunchersAndCountParity(t *testing.T) {
 			MaxConcurrentTasks: 2,
 		}},
 		{proto.ExecutionPoolConfig{
-			ID:                 "multi-gw",
-			Kind:               proto.ExecutionPoolNode,
-			MemberMode:         proto.PoolMembersExplicit,
-			Machines:           []string{"m1"},
+			ID:         "multi-gw",
+			Kind:       proto.ExecutionPoolNode,
+			MemberMode: proto.PoolMembersExplicit,
+			Machines:   []string{"m1"},
 			Candidates: []proto.ExecutionPoolCandidate{
 				{Spec: proto.ExecutionSpec{Channel: "gw", Model: "m1"}},
 				{Spec: proto.ExecutionSpec{Channel: "gw2", Model: "m1"}},
@@ -468,10 +468,10 @@ func TestAdmissionLimitNilAndEmptyExecDeclSafety(t *testing.T) {
 		t.Helper()
 		if err := h.settings.PutSetting(baseCtx, execPoolsKey, []storedExecutionPool{
 			{proto.ExecutionPoolConfig{
-				ID:                 "gw-codex-pool",
-				Kind:               proto.ExecutionPoolNode,
-				MemberMode:         proto.PoolMembersExplicit,
-				Machines:           []string{"m1"},
+				ID:         "gw-codex-pool",
+				Kind:       proto.ExecutionPoolNode,
+				MemberMode: proto.PoolMembersExplicit,
+				Machines:   []string{"m1"},
 				Candidates: []proto.ExecutionPoolCandidate{
 					{Spec: proto.ExecutionSpec{Runtime: "codex", Channel: "gw"}},
 					{Spec: proto.ExecutionSpec{Runtime: "codex", Channel: "gw2"}},

@@ -31,16 +31,18 @@ func newHealthCleanupHost(t *testing.T) *healthCleanupHost {
 	}
 }
 
-func (h *healthCleanupHost) Handle(pattern string, fn http.HandlerFunc) { h.mux.HandleFunc(pattern, fn) }
-func (h *healthCleanupHost) HistoryTimeout() time.Duration              { return 5 * time.Second }
-func (h *healthCleanupHost) Standalone() bool                           { return h.standalone }
-func (h *healthCleanupHost) InRequestDeviceMemo(context.Context) bool   { return h.inMemo }
-func (h *healthCleanupHost) Canonical(machine string) string            { return machine }
-func (h *healthCleanupHost) SameMachine(a, b string) bool               { return a == b }
-func (h *healthCleanupHost) MissingCode(string) string                  { return "" }
-func (h *healthCleanupHost) TransientStartErr(error) bool               { return false }
-func (h *healthCleanupHost) DeviceLayer() DeviceLayer                   { return nil }
-func (h *healthCleanupHost) PhysicalDeviceLayer() DeviceLayer           { return nil }
+func (h *healthCleanupHost) Handle(pattern string, fn http.HandlerFunc) {
+	h.mux.HandleFunc(pattern, fn)
+}
+func (h *healthCleanupHost) HistoryTimeout() time.Duration            { return 5 * time.Second }
+func (h *healthCleanupHost) Standalone() bool                         { return h.standalone }
+func (h *healthCleanupHost) InRequestDeviceMemo(context.Context) bool { return h.inMemo }
+func (h *healthCleanupHost) Canonical(machine string) string          { return machine }
+func (h *healthCleanupHost) SameMachine(a, b string) bool             { return a == b }
+func (h *healthCleanupHost) MissingCode(string) string                { return "" }
+func (h *healthCleanupHost) TransientStartErr(error) bool             { return false }
+func (h *healthCleanupHost) DeviceLayer() DeviceLayer                 { return nil }
+func (h *healthCleanupHost) PhysicalDeviceLayer() DeviceLayer         { return nil }
 
 func (h *healthCleanupHost) setInventory(devices []assistantwire.Device, complete bool, others ...string) {
 	h.SetDevices(devices...)
