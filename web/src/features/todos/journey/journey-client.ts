@@ -71,6 +71,17 @@ export interface TodoAdaptiveVisual {
   sensitivity: "sensitive" | "non_sensitive" | (string & {});
 }
 
+export type TodoJourneyFreshnessSource = "pr_status" | "external_run" | "blocker_resolved" | "machine_online" | (string & {});
+
+/** Public sidecar shape only: the server's fingerprint and raw payload deliberately have no client fields. */
+export interface TodoJourneyFreshnessSignal {
+  source_kind: TodoJourneyFreshnessSource;
+  source_ref: string;
+  summary: string;
+  observed_at: string;
+  material_changed_at: string;
+}
+
 export interface TodoJourney {
   todo_id: string;
   title: string;
@@ -100,6 +111,8 @@ export interface TodoJourney {
   };
   history_limits: string[];
   adaptive_visual?: TodoAdaptiveVisual;
+  /** Undefined means omitted for a nonfull role, an old server or degraded sidecar; [] is a successful empty read. */
+  freshness_signals?: TodoJourneyFreshnessSignal[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -126,6 +139,20 @@ function normalizeAdaptiveVisual(value: unknown): TodoAdaptiveVisual | undefined
   return { view: value.view as unknown as UIView, summary: value.summary, stale: value.stale, updated_at: value.updated_at, sensitivity: value.sensitivity };
 }
 
+function normalizeFreshnessSignals(value: unknown): TodoJourneyFreshnessSignal[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value.map((entry): TodoJourneyFreshnessSignal | null => {
+    if (!isRecord(entry) || typeof entry.source_kind !== "string" || typeof entry.source_ref !== "string" ||
+      typeof entry.summary !== "string" || !entry.summary.trim() || typeof entry.observed_at !== "string" ||
+      typeof entry.material_changed_at !== "string" || !Number.isFinite(Date.parse(entry.observed_at)) ||
+      !Number.isFinite(Date.parse(entry.material_changed_at))) return null;
+    return { source_kind: entry.source_kind, source_ref: entry.source_ref.trim(), summary: entry.summary.trim(),
+      observed_at: entry.observed_at, material_changed_at: entry.material_changed_at };
+  }).filter((entry): entry is TodoJourneyFreshnessSignal => entry !== null && entry.source_ref !== "");
+  // A malformed nonempty response is unknown, not evidence that no source exists.
+  return value.length === 0 || out.length > 0 ? out : undefined;
+}
+
 /** Loads the additive journey read model only when the lazy detail section asks for it. */
 export async function fetchTodoJourney(id: string, signal?: AbortSignal, manager?: string): Promise<TodoJourney | null> {
   try {
@@ -135,6 +162,7 @@ export async function fetchTodoJourney(id: string, signal?: AbortSignal, manager
       typeof raw.next_action.reason !== "string" || !isRecord(raw.graph) || !Array.isArray(raw.graph.nodes) || !Array.isArray(raw.graph.edges)) return null;
     const events = Array.isArray(raw.events) ? raw.events.map(normalizeEvent).filter((event): event is TodoJourneyEvent => event !== null) : [];
     const adaptiveVisual = normalizeAdaptiveVisual(raw.adaptive_visual);
+    const freshnessSignals = normalizeFreshnessSignals(raw.freshness_signals);
     return {
       todo_id: raw.todo_id,
       title: typeof raw.title === "string" ? raw.title : "",
@@ -157,6 +185,7 @@ export async function fetchTodoJourney(id: string, signal?: AbortSignal, manager
       },
       history_limits: Array.isArray(raw.history_limits) ? raw.history_limits.filter((value): value is string => typeof value === "string") : [],
       ...(adaptiveVisual ? { adaptive_visual: adaptiveVisual } : {}),
+      ...(freshnessSignals !== undefined ? { freshness_signals: freshnessSignals } : {}),
     };
   } catch (error) {
     if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return null;

@@ -1,6 +1,6 @@
 import { t } from "../../../i18n";
 import { TODO_STAGES, todoStageIndex } from "../../../lib/todo-stage";
-import type { TodoJourney, TodoJourneyAction, TodoJourneyEvent, TodoJourneyProgress, TodoJourneyTarget } from "./journey-client";
+import type { TodoJourney, TodoJourneyAction, TodoJourneyEvent, TodoJourneyFreshnessSignal, TodoJourneyProgress, TodoJourneyTarget } from "./journey-client";
 
 export type JourneyTone = "accent" | "green" | "orange" | "red" | "muted";
 
@@ -149,6 +149,15 @@ export function journeyStageSteps(progress: TodoJourneyProgress): JourneyStageSt
     stage,
     state: progress.stage_done || current >= 0 && index < current ? "done" : index === current ? "current" : "ahead",
   }));
+}
+
+/** Latest material fact only; no polling, recency inference or completion judgment is added in the client. */
+export function latestJourneyFreshnessSignal(journey: TodoJourney): TodoJourneyFreshnessSignal | undefined {
+  return [...(journey.freshness_signals ?? [])]
+    .filter((signal) => Number.isFinite(Date.parse(signal.material_changed_at)) && Number.isFinite(Date.parse(signal.observed_at)))
+    .sort((a, b) => Date.parse(b.material_changed_at) - Date.parse(a.material_changed_at) ||
+      Date.parse(b.observed_at) - Date.parse(a.observed_at) || a.source_kind.localeCompare(b.source_kind) ||
+      a.source_ref.localeCompare(b.source_ref))[0];
 }
 
 /** Visibility-only presentation rule for the zero-noise personal-todo case; it never chooses an action. */

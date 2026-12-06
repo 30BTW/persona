@@ -6,10 +6,20 @@ import { Icon } from "../../../ui/icons";
 import { When } from "../../../ui/When";
 import { INERT, ViewSections } from "../../../views/extensions/view-sections-lazy";
 import type { TodoJourney } from "./journey-client";
-import { isMinimalJourney } from "./journey-model";
+import { isMinimalJourney, latestJourneyFreshnessSignal } from "./journey-model";
 import { TodoJourneyTimeline } from "./TodoJourneyTimeline";
 
 export type VisualCanvasMode = "facts" | "relationships" | "adaptive";
+
+function freshnessSourceText(source: string): string {
+  switch (source) {
+    case "pr_status": return t("todo-journey.freshness_source_pr");
+    case "external_run": return t("todo-journey.freshness_source_run");
+    case "blocker_resolved": return t("todo-journey.freshness_source_blocker");
+    case "machine_online": return t("todo-journey.freshness_source_machine");
+    default: return t("todo-journey.freshness_source_unknown");
+  }
+}
 
 /** Shared bounded canvas: generated v14, factual timeline and relationships keep one shell and dialog. */
 export function VisualCanvas({
@@ -38,6 +48,26 @@ export function VisualCanvas({
     setModel(journey.adaptive_visual?.view.model ?? {});
   }, [journey.todo_id, journey.adaptive_visual?.updated_at, defaultMode]);
   const activeMode = chosenMode === "adaptive" && !adaptive || chosenMode === "relationships" && !children ? "facts" : chosenMode;
+  const signals = journey.freshness_signals;
+  const latest = latestJourneyFreshnessSignal(journey);
+  const freshness = signals !== undefined && (
+    <div
+      data-testid="todo-journey-freshness"
+      data-source-kind={latest?.source_kind}
+      data-material-at={latest?.material_changed_at}
+      data-observed-at={latest?.observed_at}
+      className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 border-b border-line/60 px-3 py-2 text-submeta leading-relaxed text-ink-3"
+    >
+      {latest ? <>
+        <span className="shrink-0 font-medium">{t("todo-journey.freshness_latest", { source: freshnessSourceText(latest.source_kind) })}</span>
+        <When at={latest.material_changed_at} />
+        {latest.observed_at !== latest.material_changed_at && <span className="inline-flex items-baseline gap-1">
+          <span>{t("todo-journey.freshness_observed")}</span><When at={latest.observed_at} />
+        </span>}
+        <span className="min-w-0 flex-1 break-words text-ink-2">{latest.summary}</span>
+      </> : <span>{t("todo-journey.freshness_empty")}</span>}
+    </div>
+  );
   if (isMinimalJourney(journey, personal, Boolean(fallback)) || activeMode !== "facts" && !children && !adaptive) return null;
   const facts = (full = false) => <>{fallback && <p data-testid="todo-adaptive-summary" className="border-b border-line/60 px-3 py-2 text-meta leading-relaxed text-ink-2">{fallback.summary}</p>}<TodoJourneyTimeline events={journey.events} full={full} /></>;
   const generated = adaptive && (
@@ -108,9 +138,10 @@ export function VisualCanvas({
           {fallback.stale && <span data-testid="todo-adaptive-stale" className="rounded-chip bg-field px-1.5 py-0.5 text-orange">{t("todo-journey.canvas_stale")}</span>}
           {activeMode === "adaptive" && <button type="button" data-testid="todo-adaptive-back-facts" onClick={() => setChosenMode("facts")} className="ml-auto text-accent-ink hover:underline">{t("todo-journey.canvas_back_facts")}</button>}
         </div>}
-        {!collapsed && <div data-testid="todo-visual-canvas-body" className="max-h-[280px] overflow-y-auto overscroll-contain">{content}<p data-testid="todo-journey-history-note" className="border-t border-line/60 px-3 py-2 text-submeta leading-relaxed text-ink-3">{t("todo-journey.history_note")}</p></div>}
+        {!collapsed && <div data-testid="todo-visual-canvas-body" className="max-h-[280px] overflow-y-auto overscroll-contain">{freshness}{content}<p data-testid="todo-journey-history-note" className="border-t border-line/60 px-3 py-2 text-submeta leading-relaxed text-ink-3">{t("todo-journey.history_note")}</p></div>}
       </section>
       <Dialog open={zoomed} onClose={() => setZoomed(false)} title={t("todo-journey.canvas_title")} width={1100} closeOnBack>
+        {freshness}
         {activeMode === "facts" ? facts(true) : activeMode === "adaptive" ? generated : children}
       </Dialog>
     </>

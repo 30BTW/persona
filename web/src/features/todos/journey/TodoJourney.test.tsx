@@ -92,6 +92,33 @@ describe("todo journey components", () => {
     expect(view.querySelector("[data-event-code='bad'] a")).toBeNull();
   });
 
+  it("distinguishes an empty full-role source read from role-omitted freshness", async () => {
+    const view = await render(<VisualCanvas journey={journeyFixture({ freshness_signals: [] })} personal={false} />);
+    expect(view.querySelector("[data-testid='todo-journey-freshness']")?.textContent).toContain("No source-backed progress recorded");
+    await act(async () => root!.render(<VisualCanvas journey={journeyFixture()} personal={false} />));
+    expect(view.querySelector("[data-testid='todo-journey-freshness']")).toBeNull();
+    expect(view.querySelector("[data-testid='todo-journey-timeline']")).toBeTruthy();
+  });
+
+  it("shows the latest material source fact beside a stale smart view without changing close or stale behavior", async () => {
+    const journey = adaptiveJourney(true);
+    journey.freshness_signals = [
+      { source_kind: "machine_online", source_ref: "mac-1", summary: "Machine recovered", observed_at: "2026-12-05T09:30:00Z", material_changed_at: "2026-12-05T09:30:00Z" },
+      { source_kind: "external_run", source_ref: "workflow/run-2", summary: "Verification finished", observed_at: "2026-12-05T10:03:00Z", material_changed_at: "2026-12-05T10:02:00Z" },
+    ];
+    const view = await render(<VisualCanvas journey={journey} personal={false} />);
+    const note = view.querySelector("[data-testid='todo-journey-freshness']")!;
+    expect(note.getAttribute("data-source-kind")).toBe("external_run");
+    expect(note.getAttribute("data-material-at")).toBe("2026-12-05T10:02:00Z");
+    expect(note.getAttribute("data-observed-at")).toBe("2026-12-05T10:03:00Z");
+    expect(note.textContent).toContain("Latest material change · External run");
+    expect(note.textContent).toContain("Verification finished");
+    expect(note.textContent).toContain("Observed");
+    expect(note.textContent).not.toContain("Machine recovered");
+    expect(view.querySelector("[data-testid='todo-adaptive-stale']")?.textContent).toBe("Stale");
+    expect(view.querySelector("[data-testid='todo-visual-canvas']")?.getAttribute("data-mode")).toBe("facts");
+  });
+
   it("bounds, collapses and expands the factual canvas", async () => {
     const journey = journeyFixture();
     const view = await render(<VisualCanvas journey={journey} personal={false} />);
@@ -150,13 +177,17 @@ describe("todo journey components", () => {
 
   it("degrades text_only and trivial personal todos to summary and timeline, never an empty canvas", async () => {
     mocks.density = "text_only";
-    const view = await render(<VisualCanvas journey={adaptiveJourney()} personal><div data-testid="relationship-content" /></VisualCanvas>);
+    const journey = adaptiveJourney();
+    journey.freshness_signals = [{ source_kind: "machine_online", source_ref: "mac-1", summary: "Machine recovered",
+      observed_at: "2026-12-05T09:30:00Z", material_changed_at: "2026-12-05T09:30:00Z" }];
+    const view = await render(<VisualCanvas journey={journey} personal><div data-testid="relationship-content" /></VisualCanvas>);
     expect(view.querySelector("[data-testid='todo-visual-canvas']")?.getAttribute("data-mode")).toBe("facts");
     expect(view.querySelector("[data-testid='todo-visual-canvas-mode-adaptive']")).toBeNull();
     expect(view.querySelector("[data-testid='todo-visual-canvas-mode-relationships']")).toBeTruthy();
     expect(view.querySelector("[data-testid='todo-adaptive-visual']")).toBeNull();
     expect(view.querySelector("[data-testid='todo-adaptive-summary']")?.textContent).toBe("Verified conclusion");
     expect(view.querySelector("[data-testid='todo-journey-timeline']")).toBeTruthy();
+    expect(view.querySelector("[data-testid='todo-journey-freshness']")?.textContent).toContain("Machine recovered");
   });
 
   it("suppresses a created-only personal canvas even with relationship content, but keeps a work-goal canvas", async () => {

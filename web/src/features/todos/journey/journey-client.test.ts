@@ -50,6 +50,38 @@ describe("journey client", () => {
     expect(got?.adaptive_visual).toBeUndefined();
   });
 
+  it("normalizes real backend freshness JSON without internal payload or fingerprint fields", async () => {
+    mocks.api.mockResolvedValue({
+      ...journeyFixture(),
+      freshness_signals: [
+        { source_kind: "external_run", source_ref: "workflow/run-2", summary: "Verification finished", observed_at: "2026-12-05T10:03:00Z",
+          material_changed_at: "2026-12-05T10:02:00Z", payload: { hidden: "raw-secret" }, fingerprint: "internal-fingerprint" },
+        { source_kind: "pr_status", source_ref: " https://example.test/pr/1 ", summary: "PR approved", observed_at: "2026-12-05T09:00:00Z",
+          material_changed_at: "2026-12-05T09:00:00Z" },
+        { source_kind: "machine_online", summary: "missing timestamps" },
+      ],
+    });
+    const got = await fetchTodoJourney("t");
+    expect(got?.freshness_signals).toHaveLength(2);
+    expect(got?.freshness_signals?.[0]).toEqual({
+      source_kind: "external_run", source_ref: "workflow/run-2", summary: "Verification finished",
+      observed_at: "2026-12-05T10:03:00Z", material_changed_at: "2026-12-05T10:02:00Z",
+    });
+    expect(got?.freshness_signals?.[1].source_ref).toBe("https://example.test/pr/1");
+    expect(JSON.stringify(got)).not.toContain("raw-secret");
+    expect(JSON.stringify(got)).not.toContain("internal-fingerprint");
+  });
+
+  it("distinguishes a full-role empty source read from scoped or malformed omission", async () => {
+    mocks.api.mockResolvedValueOnce({ ...journeyFixture(), freshness_signals: [] });
+    const empty = await fetchTodoJourney("t");
+    expect(empty?.freshness_signals).toEqual([]);
+    mocks.api.mockResolvedValueOnce({ ...journeyFixture() });
+    expect((await fetchTodoJourney("t"))?.freshness_signals).toBeUndefined();
+    mocks.api.mockResolvedValueOnce({ ...journeyFixture(), freshness_signals: [{ source_kind: "pr_status", summary: "invalid" }] });
+    expect((await fetchTodoJourney("t"))?.freshness_signals).toBeUndefined();
+  });
+
   it("maps missing or unsupported routes to null and propagates other failures", async () => {
     mocks.api.mockRejectedValueOnce(new mocks.ApiError(404, "todo_not_found"));
     expect(await fetchTodoJourney("missing")).toBeNull();

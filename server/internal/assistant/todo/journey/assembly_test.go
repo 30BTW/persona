@@ -133,8 +133,6 @@ func TestTodoJourneyHTTPFreshnessRoleAndSidecarDegradation(t *testing.T) {
 	}
 	mustAssembly(t, json.Unmarshal(created.Body.Bytes(), &write))
 	observed := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	settings.freshnessSignals = []db.TodoFreshnessSignal{{TodoID: write.Todo.ID, SourceKind: db.TodoFreshnessSourcePRStatus,
-		SourceRef: "https://example.test/pr/1", Summary: "PR advanced", ObservedAt: observed, MaterialChangedAt: observed}}
 	request := func(role string) (*httptest.ResponseRecorder, assistantwire.TodoJourney) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/todos/"+write.Todo.ID+"/journey", nil)
 		req.Header.Set(assistant.RoleHeader, role)
@@ -144,21 +142,28 @@ func TestTodoJourneyHTTPFreshnessRoleAndSidecarDegradation(t *testing.T) {
 		mustAssembly(t, json.Unmarshal(res.Body.Bytes(), &out))
 		return res, out
 	}
+	emptyRes, empty := request("full")
+	if emptyRes.Code != http.StatusOK || empty.FreshnessSignals == nil || len(empty.FreshnessSignals) != 0 ||
+		!strings.Contains(emptyRes.Body.String(), `"freshness_signals":[]`) || settings.freshnessReads != 1 {
+		t.Fatalf("full no-source journey = %d %s, sidecar reads %d", emptyRes.Code, emptyRes.Body, settings.freshnessReads)
+	}
+	settings.freshnessSignals = []db.TodoFreshnessSignal{{TodoID: write.Todo.ID, SourceKind: db.TodoFreshnessSourcePRStatus,
+		SourceRef: "https://example.test/pr/1", Summary: "PR advanced", ObservedAt: observed, MaterialChangedAt: observed}}
 	fullRes, full := request("full")
-	if fullRes.Code != http.StatusOK || len(full.FreshnessSignals) != 1 || settings.freshnessReads != 1 {
+	if fullRes.Code != http.StatusOK || len(full.FreshnessSignals) != 1 || settings.freshnessReads != 2 {
 		t.Fatalf("full journey = %d %+v, sidecar reads %d", fullRes.Code, full, settings.freshnessReads)
 	}
 	scopedRes, scoped := request("scoped")
 	if scopedRes.Code != http.StatusOK || scoped.TodoID != full.TodoID || scoped.Count != full.Count ||
 		scoped.NextAction.Action != full.NextAction.Action || len(scoped.FreshnessSignals) != 0 ||
-		strings.Contains(scopedRes.Body.String(), `"freshness_signals"`) || settings.freshnessReads != 1 {
+		strings.Contains(scopedRes.Body.String(), `"freshness_signals"`) || settings.freshnessReads != 2 {
 		t.Fatalf("scoped journey leaked freshness or lost facts = %d %s, sidecar reads %d", scopedRes.Code, scopedRes.Body, settings.freshnessReads)
 	}
 	settings.freshnessErr = errors.New("freshness sidecar unavailable")
 	degradedRes, degraded := request("full")
 	if degradedRes.Code != http.StatusOK || degraded.TodoID != full.TodoID || degraded.Count != full.Count ||
 		degraded.NextAction.Action != full.NextAction.Action || len(degraded.FreshnessSignals) != 0 ||
-		strings.Contains(degradedRes.Body.String(), `"freshness_signals"`) || settings.freshnessReads != 2 {
+		strings.Contains(degradedRes.Body.String(), `"freshness_signals"`) || settings.freshnessReads != 3 {
 		t.Fatalf("sidecar failure degraded facts instead of omitting freshness = %d %s, sidecar reads %d", degradedRes.Code, degradedRes.Body, settings.freshnessReads)
 	}
 	logMu.Lock()

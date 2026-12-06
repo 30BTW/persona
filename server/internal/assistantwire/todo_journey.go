@@ -24,7 +24,7 @@ type TodoJourney struct {
 	Graph            TodoJourneyGraph             `json:"graph"`
 	HistoryLimits    []TodoJourneyHistoryLimit    `json:"history_limits"`
 	AdaptiveVisual   *TodoAdaptiveVisual          `json:"adaptive_visual,omitempty"`
-	FreshnessSignals []TodoJourneyFreshnessSignal `json:"freshness_signals,omitempty"`
+	FreshnessSignals []TodoJourneyFreshnessSignal `json:"freshness_signals,omitzero"`
 }
 
 // TodoAdaptiveVisual is a validated UI v14 view with its mandatory text fallback and source freshness.
