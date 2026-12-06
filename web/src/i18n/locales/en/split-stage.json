@@ -36,5 +36,6 @@
   "drop_move_left": "Move left",
   "drop_move_right": "Move right",
   "drop_move_top": "Move above",
-  "drop_move_bottom": "Move below"
+  "drop_move_bottom": "Move below",
+  "more_actions": "More actions"
 }

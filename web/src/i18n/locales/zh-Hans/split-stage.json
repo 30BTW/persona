@@ -36,5 +36,6 @@
   "drop_move_left": "移至左侧",
   "drop_move_right": "移至右侧",
   "drop_move_top": "移至上方",
-  "drop_move_bottom": "移至下方"
+  "drop_move_bottom": "移至下方",
+  "more_actions": "更多操作"
 }

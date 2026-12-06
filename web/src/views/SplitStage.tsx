@@ -61,7 +61,7 @@ import {
 } from "../lib/split-drag";
 import { useStore } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
-import { Button, cx, IconButton } from "../ui/atoms";
+import { Button, cx, IconButton, Menu, useMenu } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { StatusMark } from "../ui/StatusMark";
 import { ChatView } from "./chat/ChatView";
@@ -873,6 +873,8 @@ export function SplitStage({ onToggleSidebar }: { onToggleSidebar: () => void })
     }
   }, [allPanes, sortedSessions]);
 
+  const moreMenu = useMenu(); // ⋯ below sm: the layouts, Equalize and Smart fill
+
   const handleExit = useCallback(() => {
     const active = allPanes.find((p) => p.id === stage.focusedPaneId)?.target ?? allPanes.find((p) => p.target)?.target;
     if (active) {
@@ -884,7 +886,7 @@ export function SplitStage({ onToggleSidebar }: { onToggleSidebar: () => void })
 
   return (
     <div data-split-stage className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-canvas">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-line bg-surface px-2.5 py-1.5">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-1.5 border-b border-line bg-surface px-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
@@ -902,7 +904,8 @@ export function SplitStage({ onToggleSidebar }: { onToggleSidebar: () => void })
           </span>
         </div>
 
-        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-control border border-line bg-inset p-0.5">
+        {/* Below sm the layouts, Equalize and Smart fill go into ⋯; the way back (Exit split) always stays in sight. */}
+        <div className="hidden shrink-0 items-center gap-0.5 rounded-control border border-line bg-inset p-0.5 sm:flex">
           {PRESETS.map((preset) => {
             const active = stage.activePreset === preset.id;
             return (
@@ -933,24 +936,49 @@ export function SplitStage({ onToggleSidebar }: { onToggleSidebar: () => void })
               onClick={() => addSplitPane()}
             />
           )}
-          {totalPanes > 1 && (
+          <div className="hidden items-center gap-1 sm:flex">
+            {totalPanes > 1 && (
+              <Button
+                size="sm"
+                tone="quiet"
+                onClick={() => equalizeAllSplitBranches()}
+                data-split-equalize
+              >
+                {t("split-stage.equalize")}
+              </Button>
+            )}
             <Button
               size="sm"
               tone="quiet"
-              onClick={() => equalizeAllSplitBranches()}
-              data-split-equalize
+              onClick={() => autoFillSplitPanes(sortedSessions, true)}
+              data-split-autofill
             >
-              {t("split-stage.equalize")}
+              {t("split-stage.auto_fill")}
             </Button>
+          </div>
+          <span className="sm:hidden">
+            <IconButton icon="more" size={26} iconSize={13} label={t("split-stage.more_actions")} onClick={moreMenu.open} active={Boolean(moreMenu.anchor)} />
+          </span>
+          {moreMenu.anchor && (
+            <Menu
+              anchor={moreMenu.anchor}
+              onClose={moreMenu.close}
+              align="right"
+              items={[
+                ...PRESETS.map((preset) => ({
+                  key: `preset-${preset.id}`,
+                  label: t(preset.key),
+                  radio: true,
+                  checked: stage.activePreset === preset.id,
+                  onSelect: () => applySplitPreset(preset.id, sortedSessions),
+                })),
+                ...(totalPanes > 1
+                  ? [{ key: "equalize", label: t("split-stage.equalize"), divider: true, onSelect: () => equalizeAllSplitBranches() }]
+                  : []),
+                { key: "autofill", label: t("split-stage.auto_fill"), divider: totalPanes <= 1, onSelect: () => autoFillSplitPanes(sortedSessions, true) },
+              ]}
+            />
           )}
-          <Button
-            size="sm"
-            tone="quiet"
-            onClick={() => autoFillSplitPanes(sortedSessions, true)}
-            data-split-autofill
-          >
-            {t("split-stage.auto_fill")}
-          </Button>
           <Button size="sm" tone="quiet" onClick={handleExit} data-split-exit>
             {t("split-stage.exit")}
           </Button>

@@ -36,5 +36,6 @@
   "drop_move_left": "左へ移動",
   "drop_move_right": "右へ移動",
   "drop_move_top": "上へ移動",
-  "drop_move_bottom": "下へ移動"
+  "drop_move_bottom": "下へ移動",
+  "more_actions": "その他の操作"
 }
