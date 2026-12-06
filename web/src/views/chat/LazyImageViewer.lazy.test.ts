@@ -19,7 +19,9 @@ describe("the image viewer boundary", () => {
     expect(lazy).toMatch(/lazyOverlay\(\(\) => import\("\.\/ImageViewer"\)\.then\(\(m\) => m\.ImageViewer\)\)/);
     expect(lazy).toMatch(/lazyOverlay\(\(\) => import\("\.\/ImageViewer"\)\.then\(\(m\) => m\.ChatImageViewer\)\)/);
     expect(startup).not.toContain("chat-imageviewer");
-    expect(startup).toContain("chat-attachedphotos.photo");
+    // the thumbnails' own words left startup too: the photo blocks load as a chunk of their own (LazyPhotos.tsx), and their
+    // words with the rest of the catalog (#23435)
+    expect(startup).not.toContain("chat-attachedphotos.photo");
   });
 
   it("keeps the viewer out of the idle extension view", () => {
