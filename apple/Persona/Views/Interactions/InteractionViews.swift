@@ -51,9 +51,16 @@ extension Interaction {
             default: break
             }
         }
-        if kind == .question, agent == "claude" { return String(localized: "Claude Has a Question") }
+        // Claude Code's own question tool, from a card that names no other agent (#24745): Claude asks, not Persona,
+        // whose questions are its ask_user and its manager's cards (persona_triage, persona_tool_loop, a follow-up).
+        if kind == .question, agent == "claude" || toolName == Self.claudeQuestionTool {
+            return String(localized: "Claude Has a Question")
+        }
         return kind.title
     }
+
+    /// Claude Code's tool for asking the user (`AskUserQuestion`).
+    static let claudeQuestionTool = "AskUserQuestion"
 
     /// The one post-plan mode the card may approve (#3784). Absent, empty, `plan`, and unknown modes keep the legacy choices.
     var recordedPlanThen: String? {
