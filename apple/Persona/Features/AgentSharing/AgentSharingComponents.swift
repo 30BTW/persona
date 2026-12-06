@@ -1,0 +1,242 @@
+import SwiftUI
+
+/// Localized display strings for Agent sharing enums and metadata.
+enum AgentSharingCopy {
+    static func status(_ status: AgentShareMetadata.Status) -> String {
+        switch status {
+        case .active: String(localized: "Active [Agent Sharing]")
+        case .revoked: String(localized: "Revoked [Agent Sharing]")
+        case .expired: String(localized: "Expired [Agent Sharing]")
+        }
+    }
+
+    static func publicationStatus(_ status: AgentShareMetadata.PublicationStatus) -> String {
+        switch status {
+        case .frozen: String(localized: "Future messages off [Agent Sharing]")
+        case .live: String(localized: "Future messages on [Agent Sharing]")
+        case .paused: String(localized: "Future sharing paused [Agent Sharing]")
+        }
+    }
+
+    static func role(_ role: String) -> String {
+        role == "user"
+            ? String(localized: "User [Agent Sharing]")
+            : String(localized: "Assistant [Agent Sharing]")
+    }
+
+    static func selectionMode(_ mode: AgentShareSelection.Mode) -> String {
+        switch mode {
+        case .all: String(localized: "All messages [Agent Sharing]")
+        case .from: String(localized: "From a message [Agent Sharing]")
+        case .individual: String(localized: "Choose messages [Agent Sharing]")
+        }
+    }
+
+    static func lifetime(_ value: AgentShareLifetime) -> String {
+        if value == .oneDay {
+            return String(localized: "1 day [Agent Sharing]")
+        }
+        let count = value.rawValue
+        return String(localized: "\(count) days [Agent Sharing]")
+    }
+
+    static func toolsState(_ enabled: Bool) -> String {
+        enabled
+            ? String(localized: "Work details shown [Agent Sharing]")
+            : String(localized: "Work details hidden [Agent Sharing]")
+    }
+}
+
+/// Plain-language guidance card for `ownership_unbound` and `owner_enrollment_required`,
+/// matching Web (#24369) and reserving an explicit slot for upcoming delegated-session claim confirmation.
+struct AgentSharingOwnershipGuidanceCard: View {
+    let guidance: AgentSharingGuidance
+    var isAlert = false
+    var extensionSlot: AgentSharingOwnershipExtensionSlot = .none
+    var busy = false
+    var onRefresh: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                ThemedIcon(isAlert ? Theme.Icon.errorFilled : Theme.Icon.info)
+                    .font(Theme.Font.bodyStrong)
+                    .foregroundStyle(isAlert ? Theme.danger : Theme.caution)
+                Text(guidance.title)
+                    .font(Theme.Font.heading)
+                    .foregroundStyle(isAlert ? Theme.danger : .primary)
+            }
+            Text(guidance.why)
+                .font(Theme.Font.secondary)
+                .foregroundStyle(.secondary)
+            Text(guidance.nextStep)
+                .font(Theme.Font.secondary)
+                .foregroundStyle(.secondary)
+            reservedExtensionSlot
+            if let onRefresh {
+                Button {
+                    onRefresh()
+                } label: {
+                    Label { Text("Refresh [Agent Sharing]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.retry) }
+                }
+                .themedButton()
+                .disabled(busy)
+                .accessibilityIdentifier("agentSharing.guidance.refresh")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Space.l)
+        .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agentSharing.guidance.\(guidance.code.rawValue)")
+    }
+
+    /// Extension point for delegated-session pending-claim / one-tap confirmation UI once the server endpoint lands.
+    @ViewBuilder private var reservedExtensionSlot: some View {
+        switch extensionSlot {
+        case .none:
+            EmptyView()
+        }
+    }
+}
+
+/// Read-only preview card for one sanitized shared message; work details stay collapsed by default (Super Rule 2).
+struct AgentSharingMessageCard: View {
+    let message: AgentSharePublicMessage
+    @State private var workExpanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            Text(AgentSharingCopy.role(message.role))
+                .font(Theme.Font.captionStrong)
+                .foregroundStyle(.secondary)
+            Text(verbatim: message.text)
+                .font(Theme.Font.secondary)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let execution = message.execution, !execution.isEmpty {
+                DisclosureButton(
+                    kind: .details,
+                    open: workExpanded,
+                    identifier: "agentSharing.work.\(message.messageID)"
+                ) {
+                    withAnimation(Theme.Motion.standard) { workExpanded.toggle() }
+                }
+                if workExpanded {
+                    VStack(alignment: .leading, spacing: Theme.Space.s) {
+                        ForEach(Array(execution.enumerated()), id: \.offset) { _, item in
+                            AgentSharingExecutionRow(item: item)
+                        }
+                    }
+                    .padding(.top, Theme.Space.xs)
+                }
+            }
+        }
+        .padding(Theme.Space.m)
+        .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+    }
+}
+
+private struct AgentSharingExecutionRow: View {
+    let item: AgentShareExecution
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            switch item {
+            case .text(let text):
+                Text(verbatim: text)
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(.secondary)
+            case .agent(_, let text):
+                Text("Agent report [Agent Sharing]")
+                    .font(Theme.Font.captionStrong)
+                    .foregroundStyle(.primary)
+                Text(verbatim: text)
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(.secondary)
+            case .tool(_, let name, let arguments, let results):
+                Text(verbatim: name)
+                    .font(Theme.Font.captionStrong)
+                    .foregroundStyle(.primary)
+                if !arguments.isEmpty {
+                    Text("Arguments [Agent Sharing]")
+                        .font(Theme.Font.labelStrong)
+                        .foregroundStyle(.secondary)
+                    Text(verbatim: arguments)
+                        .font(Theme.Font.code)
+                        .foregroundStyle(.secondary)
+                }
+                if !results.isEmpty {
+                    Text("Results [Agent Sharing]")
+                        .font(Theme.Font.labelStrong)
+                        .foregroundStyle(.secondary)
+                    ForEach(Array(results.enumerated()), id: \.offset) { _, result in
+                        Text(verbatim: result.text)
+                            .font(Theme.Font.code)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Space.s)
+        .background(Theme.Fill.well, in: RoundedRectangle(cornerRadius: Theme.Radius.badge, style: .continuous))
+    }
+}
+
+/// Selectable row for picking messages from the catalog or marking sealed messages for removal.
+struct AgentSharingSelectableRow: View, Equatable {
+    enum ControlStyle: Equatable { case radio, checkbox }
+
+    let id: String
+    let role: String
+    let text: String
+    let control: ControlStyle
+    let selected: Bool
+    let disabled: Bool
+    let onTap: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.role == rhs.role && lhs.text == rhs.text
+            && lhs.control == rhs.control && lhs.selected == rhs.selected && lhs.disabled == rhs.disabled
+    }
+
+    var body: some View {
+        Button {
+            onTap()
+        } label: {
+            HStack(alignment: .top, spacing: Theme.Space.m) {
+                ThemedIcon(iconName)
+                    .font(Theme.Font.body)
+                    .foregroundStyle(selected ? Theme.accent : .secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text(AgentSharingCopy.role(role))
+                        .font(Theme.Font.captionStrong)
+                        .foregroundStyle(.secondary)
+                    Text(verbatim: text)
+                        .font(Theme.Font.secondary)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(Theme.Space.m)
+            .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            .opacity(disabled ? 0.5 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("agentSharing.message.\(id)")
+    }
+
+    private var iconName: String {
+        switch control {
+        case .radio:
+            selected ? Theme.Icon.successFilled : Theme.Icon.unchecked
+        case .checkbox:
+            selected ? Theme.Icon.checkedBox : Theme.Icon.uncheckedBox
+        }
+    }
+}

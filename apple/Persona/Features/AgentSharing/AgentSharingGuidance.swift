@@ -1,0 +1,112 @@
+import Foundation
+
+/// Structured plain-language ownership and enrollment guidance aligned with Web (#24369).
+nonisolated struct AgentSharingGuidance: Equatable, Sendable {
+    enum Code: String, Equatable, Sendable {
+        case ownershipUnbound = "ownership_unbound"
+        case ownerEnrollmentRequired = "owner_enrollment_required"
+    }
+
+    var code: Code
+    var title: LocalizedStringResource
+    var why: LocalizedStringResource
+    var nextStep: LocalizedStringResource
+
+    static func forCode(_ code: String?) -> AgentSharingGuidance? {
+        switch code {
+        case Code.ownershipUnbound.rawValue:
+            return AgentSharingGuidance(
+                code: .ownershipUnbound,
+                title: "This conversation can't be shared yet [Agent Sharing]",
+                why: "Why: This conversation has no verified owner—for example, it was started before your device was enrolled for sharing, or started on your behalf by an assistant or Agent. [Agent Sharing]",
+                nextStep: "Next step: Ask an administrator to claim this conversation on the primary hub under Hub Admin › Sharing › Claim sessions, then try sharing again. [Agent Sharing]"
+            )
+        case Code.ownerEnrollmentRequired.rawValue:
+            return AgentSharingGuidance(
+                code: .ownerEnrollmentRequired,
+                title: "This device isn't enrolled for sharing yet [Agent Sharing]",
+                why: "Why: Sharing requires this device's login to be enrolled under a verified sharing owner so only the right owner can create and manage links. [Agent Sharing]",
+                nextStep: "Next step: Ask an administrator to enroll this device on the primary hub under Hub Admin › Devices, then refresh. [Agent Sharing]"
+            )
+        default:
+            return nil
+        }
+    }
+
+    /// Maps structural server/client sharing codes to plain-language localized messages without leaking raw error text.
+    static func errorResource(for code: String?) -> LocalizedStringResource {
+        guard let code, !code.isEmpty else {
+            return "Couldn't load or save sharing. Check the connection and retry. [Agent Sharing]"
+        }
+        switch code {
+        case "ownership_unbound":
+            return "This conversation can't be shared yet because it has no verified owner. This usually happens if it was started before your device was enrolled for sharing, or started on your behalf by an assistant or Agent. Ask an administrator to claim it on the primary hub under Hub Admin › Sharing › Claim sessions. [Agent Sharing]"
+        case "owner_enrollment_required":
+            return "This device isn't enrolled for sharing yet. Ask an administrator to enroll this device on the primary hub under Hub Admin › Devices. [Agent Sharing]"
+        case "not_owner":
+            return "Only the verified owner can share this conversation. [Agent Sharing]"
+        case "source_unsupported":
+            return "This source doesn't support secure sharing yet. [Agent Sharing]"
+        case "source_incomplete":
+            return "The complete source couldn't be verified. Nothing has been shared. [Agent Sharing]"
+        case "source_limit":
+            return "This conversation exceeds secure sharing limits. [Agent Sharing]"
+        case "authority_unavailable":
+            return "The authoritative assistant is unavailable. Existing links can still be narrowed or revoked when their original assistant is reachable. [Agent Sharing]"
+        case "manager_unsupported":
+            return "This assistant doesn't support sharing yet. [Agent Sharing]"
+        case "public_origin_unavailable":
+            return "An independent HTTP or HTTPS sharing site hasn't been configured. Ask a trusted administrator to configure it before creating links. [Agent Sharing]"
+        case "scope_changed":
+            return "The connection or assistant changed. Close this sheet and reopen it for the current conversation. [Agent Sharing]"
+        case "lost", "creation_uncertain", "creation_already_committed", "idempotency_conflict":
+            return "The result may have been lost. Check existing links, revoke any uncertain link, then create a new one. Creation isn't retried automatically. [Agent Sharing]"
+        case "unavailable":
+            return "Sharing isn't available for this conversation. [Agent Sharing]"
+        default:
+            if code.contains("conflict") || code.contains("expired") || code.contains("changed") || code.contains("stale") {
+                return "Sharing changed elsewhere or the preview expired. Refresh and review a new preview before saving. [Agent Sharing]"
+            }
+            return "Couldn't load or save sharing. Check the connection and retry. [Agent Sharing]"
+        }
+    }
+
+    static func errorText(for code: String?) -> String {
+        String(localized: errorResource(for: code))
+    }
+
+    static func omissionResource(for code: String) -> LocalizedStringResource {
+        switch code {
+        case "unknown_provenance":
+            return "Authorship couldn't be verified [Agent Sharing]"
+        case "unfinished_turn":
+            return "The turn hadn't finished [Agent Sharing]"
+        case "unassociated_execution":
+            return "Work not linked to a message [Agent Sharing]"
+        case "component_incomplete":
+            return "Part of the record was incomplete [Agent Sharing]"
+        case "component_limit":
+            return "Part of the record was too large [Agent Sharing]"
+        default:
+            return "Other content that can't be shared [Agent Sharing]"
+        }
+    }
+
+    static func omissionText(for code: String) -> String {
+        String(localized: omissionResource(for: code))
+    }
+
+    /// Uses the hub's bounded localized HTTP warning when valid, falling back to local copy.
+    static func transportWarning(_ raw: String?) -> String {
+        if let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty, trimmed.count <= 1000 {
+            return trimmed
+        }
+        return String(localized: "This sharing site uses HTTP. The link and shared content travel without encryption. Someone observing the network may obtain both. HTTPS is recommended. [Agent Sharing]")
+    }
+}
+
+/// Reserved extension point inside the ownership guidance card for upcoming delegated-session
+/// pending-claim confirmation (added in a follow-up once the server endpoint lands).
+nonisolated enum AgentSharingOwnershipExtensionSlot: Equatable, Sendable {
+    case none
+}

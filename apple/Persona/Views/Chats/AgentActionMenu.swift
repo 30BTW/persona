@@ -10,6 +10,7 @@ nonisolated enum AgentMenuDestination: Hashable, Sendable {
     case subagents
     case sideSessions
     case space
+    case share
 }
 
 /// A pending route lives only in memory and is consumed by the destination chat.
@@ -48,6 +49,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
     var offersContinuation: Bool
     var terminalResume: TerminalResume
     var autoRename: Bool
+    var canShare: Bool
     var phone: Bool
     /// The node items its pane's host does (`NodeMenu.PaneItems`).
     var paneActions: NodeMenu.PaneItems
@@ -75,6 +77,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
                   terminalResume: session.status == .offline || session.status == .unknown
                     ? session.terminalResume(on: model.machine(session.key.machineRef)) : .hidden,
                   autoRename: model.features(session.group).contains(APIClient.agentAutonameFeature),
+                  canShare: !model.isDemo && !session.assistant,
                   phone: AgentMenuFacts.supportsTakeover, moveChoices: moveChoices,
                   abilities: HostAbilityMemory.shared.abilities(for: session))
     }
@@ -85,7 +88,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
          paneBadges: [SessionPane: String] = [:], currentPane: SessionPane = .chat, review: Bool = false,
          preview: Bool = false, screen: Bool = false, todoHub: Bool = false, showsLinkedTodo: Bool = true, sideCount: Int = 0,
          hosted: Bool = false, showsSpace: Bool = true, terminalResume: TerminalResume = .hidden,
-         autoRename: Bool = false, phone: Bool = false, git: GitStatus? = nil, moveChoices: [DirectionFilings.Choice] = [],
+         autoRename: Bool = false, canShare: Bool = false, phone: Bool = false, git: GitStatus? = nil, moveChoices: [DirectionFilings.Choice] = [],
          abilities: HostAbilities? = nil) {
         key = session.key
         self.session = session
@@ -106,6 +109,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
         offersContinuation = session.isCodex && !session.canSend && session.capabilities?.takeover != nil
         self.terminalResume = terminalResume
         self.autoRename = autoRename && !session.assistant
+        self.canShare = canShare && !session.assistant
         self.phone = phone
         paneActions = NodeMenu.paneItems(session, abilities: abilities ?? .fallback(HostAbilities.host(of: session)))
         self.moveChoices = moveChoices
@@ -117,6 +121,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
             && a.preview == b.preview && a.screen == b.screen && a.todoHub == b.todoHub && a.showsLinkedTodo == b.showsLinkedTodo && a.sideCount == b.sideCount
             && a.hosted == b.hosted && a.showsSpace == b.showsSpace && a.offersTakeover == b.offersTakeover
             && a.offersContinuation == b.offersContinuation && a.terminalResume == b.terminalResume && a.phone == b.phone && a.autoRename == b.autoRename
+            && a.canShare == b.canShare
             && a.session.state == b.session.state && a.session.status == b.session.status
             && a.session.capabilities == b.session.capabilities
             && a.session.state == b.session.state && a.session.status == b.session.status
@@ -171,6 +176,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
         // After the to-do's own entries, so Move To… reads apart from Move to Another To-do… (#11516).
         if !moveChoices.isEmpty { add(.moveTo, .session) }
         if session.loop != nil { add(.stopLoop, .session) }
+        if canShare { add(.share, .session) }
         add(.handToPersona, .session)
         if screen { add(.screen, .session) }
         add(.copyDirectory, .utilities)
@@ -230,7 +236,7 @@ nonisolated struct AgentActionItem: Equatable, Identifiable, Sendable {
     enum ID: String, CaseIterable, Sendable {
         case backToChat, files, git, review, preview, subagents, sideSessions, space
         case attach, interrupt, markSeen, takeover, continueInNewSession, rename, autoRename, pin, mute
-        case todo, moveTodo, unlinkTodo, linkTodo, moveTo, stopLoop, handToPersona, screen
+        case todo, moveTodo, unlinkTodo, linkTodo, moveTo, stopLoop, handToPersona, screen, share
         case copyDirectory, terminal, copyResume, resume
         case splitPane, splitRight, splitDown, nodeGit, gitPull, gitPush, gitFetch, closeTab, close, delete
     }
@@ -259,6 +265,7 @@ nonisolated struct AgentActionLayout: Equatable, Sendable {
         // Keep both rename actions together when there is room, preserving all existing top-level actions.
         let reserved = 1 + (last == nil ? 0 : 1) // More and the destructive action
         if items.filter({ frequent.contains($0.id) }).count + reserved < Self.topLimit { frequent.insert(.autoRename) }
+        if items.filter({ frequent.contains($0.id) }).count + reserved < Self.topLimit { frequent.insert(.share) }
         top = items.filter { frequent.contains($0.id) }
         more = items.filter { !frequent.contains($0.id) && $0.id != last?.id }
         self.last = last
@@ -480,6 +487,9 @@ struct AgentActionMenu: View, Equatable {
             } label: { label(item.id, Theme.Icon.ai) }
         case .screen:
             ModuleViews(place: .chatMenu, context: .init(machine: facts.key.machineRef, from: facts.key))
+        case .share:
+            Button { handlers.navigate(s, .share) } label: { label(item.id, Theme.Icon.share) }
+                .accessibilityIdentifier("agent-share")
         case .copyDirectory:
             Button { UIPasteboard.general.string = now()?.cwd } label: { label(item.id, Theme.Icon.folder) }
         case .terminal:
@@ -570,6 +580,7 @@ extension AgentActionItem.ID {
         case .mute: facts.muted ? "Unmute [Chat View 3834f9]" : "Mute"
         case .todo: "Open Linked To-do"
         case .screen: AgentActionItem.screenTitle
+        case .share: "Share"
         case .moveTodo: "Change Linked To-do"
         case .linkTodo: "Link To-do [Agent Menu]"
         case .unlinkTodo: "Unlink [Agent Menu]"
