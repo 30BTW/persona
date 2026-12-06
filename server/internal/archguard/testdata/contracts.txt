@@ -21,6 +21,7 @@ internal/larksyncwire
 internal/linkwire
 internal/mailwire
 internal/modapi
+internal/nodegraphwire
 internal/nodeproto
 internal/noderunner/runnerproto
 internal/proto
