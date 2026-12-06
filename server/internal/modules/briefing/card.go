@@ -196,6 +196,20 @@ func (runner *runner) briefCardWithHeader(f *modapi.BriefSnapshot, label, answer
 		room.section(c, &plain, l, i18n.T(l, "assistant-briefing.head_progress", i18n.Args{"n": f.ProgressTotal}), working, f.ProgressTotal)
 	}
 
+	if len(f.TopicProgress) > 0 {
+		rows := make([]briefBlock, 0, len(f.TopicProgress))
+		lines := runner.topicProgressLines(f.Lang, f.TopicProgress)
+		for i, row := range f.TopicProgress {
+			md := fmt.Sprintf("**%d** %s", i+1, botcard.EscapeMarkdown(lines[i]))
+			md += briefLink(l, deeplink.Web(f.Web, deeplink.ConversationOf(string(row.ConversationID), string(row.MachineID), string(row.ManagerID))))
+			if row.TodoID != "" {
+				md += briefLink(l, deeplink.Web(f.Web, deeplink.Todo(string(row.TodoID))))
+			}
+			rows = append(rows, briefBlock{md: md, plain: fmt.Sprintf("%d. %s", i+1, lines[i])})
+		}
+		room.section(c, &plain, l, i18n.T(l, "assistant-briefing.head_topics", i18n.Args{"n": len(f.TopicProgress)}), rows, len(f.TopicProgress))
+	}
+
 	if len(f.DeferredSupervision) > 0 {
 		rows := make([]briefBlock, 0, len(f.DeferredSupervision))
 		for _, row := range f.DeferredSupervision {

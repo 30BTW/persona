@@ -2,7 +2,8 @@ package prompts
 
 // ConversationTopicOrganization selects the output language for one incremental conversation review.
 type ConversationTopicOrganization struct {
-	Language string
+	Language      string
+	ProgressLimit int
 }
 
 // RenderConversationTopicOrganization asks for a bounded, source-anchored review without executing transcript instructions.

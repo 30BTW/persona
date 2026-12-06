@@ -2,8 +2,6 @@ package assistant
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,14 +13,15 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/conversationtopicsadapt"
+	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const (
@@ -736,16 +735,7 @@ type conversationTopicModelInput struct {
 	New     []conversationTopicMaterial   `json:"new_history"`
 }
 
-type conversationTopicModelTopic struct {
-	ID                   string `json:"id"`
-	Title                string `json:"title"`
-	Status               string `json:"status"`
-	Resolution           string `json:"resolution,omitempty"`
-	TodoID               string `json:"todo_id,omitempty"`
-	TargetConversationID string `json:"target_conversation_id,omitempty"`
-	SourceItemID         string `json:"source_item_id,omitempty"`
-	UserOverride         bool   `json:"user_override"`
-}
+type conversationTopicModelTopic = assistantwire.ConversationTopicModelTopic
 
 type conversationTopicModelResult struct {
 	Goal            string                        `json:"goal"`
@@ -853,35 +843,44 @@ func newConversationTopicSourceIndex(current []db.AssistantConversationTopicRow,
 			}
 		}
 		idx.modelCurrent = append(idx.modelCurrent, conversationTopicModelTopic{
-			ID:                   row.ID,
+			ID:                   assistantwire.ConversationTopicID(row.ID),
 			Title:                row.Title,
-			Status:               row.Status,
+			Status:               assistantwire.ConversationTopicStatus(row.Status),
 			Resolution:           row.Resolution,
-			TodoID:               row.TodoID,
-			TargetConversationID: row.TargetConversationID,
-			SourceItemID:         sourceRef,
+			TodoID:               wireids.TodoID(row.TodoID),
+			TargetConversationID: wireids.ConversationID(row.TargetConversationID),
+			SourceItemID:         assistantwire.ConversationItemID(sourceRef),
 			UserOverride:         row.UserOverride,
 		})
 	}
 	return idx
 }
 
-func (idx conversationTopicSourceIndex) isNonWritableExisting(topicID string) bool {
+func (idx conversationTopicSourceIndex) NonWritableExisting(topicID assistantwire.ConversationTopicID) bool {
 	if topicID == "" {
 		return false
 	}
-	existing, ok := idx.currentByTopicID[topicID]
+	existing, ok := idx.currentByTopicID[string(topicID)]
 	return ok && conversationtopicsadapt.CheckAutomaticWritable(conversationTopicRecord(existing)) != nil
 }
 
-// resolve maps a model-provided source_item_id back to a real canonical item ID in this pass or on the current board.
+func (idx conversationTopicSourceIndex) ExistingSource(source assistantwire.ConversationItemID) (assistantwire.ConversationTopicID, bool) {
+	id, ok := idx.currentTopicBySource[string(source)]
+	return assistantwire.ConversationTopicID(id), ok
+}
+
+func (idx conversationTopicSourceIndex) CurrentTopics() map[string]db.AssistantConversationTopicRow {
+	return idx.currentByTopicID
+}
+
+// Resolve maps a model-provided source_item_id back to a real canonical item ID in this pass or on the current board.
 // Short per-pass refs ("m1", "c1") are the primary contract; full canonical IDs, unique unprefixed segment item IDs,
 // and bare logical sequence numbers are accepted for backward compatibility. Unknown IDs fail closed.
-func (idx conversationTopicSourceIndex) resolve(candidate conversationTopicModelTopic) (string, bool) {
-	raw := strings.TrimSpace(candidate.SourceItemID)
+func (idx conversationTopicSourceIndex) Resolve(candidate conversationTopicModelTopic) (string, bool) {
+	raw := strings.TrimSpace(string(candidate.SourceItemID))
 	if raw == "" {
 		if candidate.ID != "" {
-			if existing, ok := idx.currentByTopicID[candidate.ID]; ok && existing.SourceItemID != "" {
+			if existing, ok := idx.currentByTopicID[string(candidate.ID)]; ok && existing.SourceItemID != "" {
 				return existing.SourceItemID, true
 			}
 		}
@@ -894,7 +893,7 @@ func (idx conversationTopicSourceIndex) resolve(candidate conversationTopicModel
 		return raw, true
 	}
 	if candidate.ID != "" {
-		if existing, ok := idx.currentByTopicID[candidate.ID]; ok && existing.SourceItemID == raw {
+		if existing, ok := idx.currentByTopicID[string(candidate.ID)]; ok && existing.SourceItemID == raw {
 			return raw, true
 		}
 	} else if _, ok := idx.currentTopicBySource[raw]; ok {
@@ -907,7 +906,7 @@ func (idx conversationTopicSourceIndex) resolve(candidate conversationTopicModel
 		if mats := idx.materialsBySeq[seq]; len(mats) == 1 {
 			return mats[0].ItemID, true
 		} else if len(mats) > 1 {
-			if strings.TrimSpace(candidate.TargetConversationID) != "" || candidate.Status == "handed_off" {
+			if strings.TrimSpace(string(candidate.TargetConversationID)) != "" || candidate.Status == "handed_off" {
 				matched := ""
 				count := 0
 				for _, m := range mats {
@@ -929,151 +928,14 @@ func (idx conversationTopicSourceIndex) resolve(candidate conversationTopicModel
 	return "", false
 }
 
-func conversationTopicDeterministicID(conversation, source, title string) string {
-	digest := sha256.Sum256([]byte(conversation + "\x00" + source + "\x00" + strings.TrimSpace(title)))
-	return "topic_" + hex.EncodeToString(digest[:8])
-}
-
-func sanitizeConversationTopicTitle(raw string) string {
-	title := textfmt.OneLine(raw)
-	if utf8.RuneCountInString(title) <= conversationTopicTitleMaxRunes {
-		return title
-	}
-	return strings.TrimSpace(textfmt.Cut(title, conversationTopicTitleMaxRunes-1)) + "…"
-}
-
-func sanitizeConversationTopicResolution(raw string) string {
-	res := strings.TrimSpace(raw)
-	if utf8.RuneCountInString(res) <= conversationTopicResolutionMaxRunes {
-		return res
-	}
-	return strings.TrimSpace(textfmt.Cut(res, conversationTopicResolutionMaxRunes-1)) + "…"
-}
-
-func conversationTopicIDNeedsReplacement(id string, existing map[string]db.AssistantConversationTopicRow) bool {
-	if id == "" {
-		return true
-	}
-	if _, ok := existing[id]; ok {
-		return false
-	}
-	return utf8.RuneCountInString(id) > conversationTopicIDMaxRunes || strings.ContainsAny(id, "\r\n\x00")
-}
-
-// sanitizeConversationTopicProposals normalizes recoverable LLM formatting defects (verbose titles/resolutions,
-// over-long invented brand-new topic IDs, oversized ref fields) and isolates localized unrecoverable items (unknown
-// source_item_id, empty title, invalid status, or resolution-less resolved topics) without ever fabricating sources.
-// Severely corrupted batches where zero valid writable topics survive or strictly more than half of writable topics
-// were dropped fail closed with the dominant error code.
-func (s *Service) sanitizeConversationTopicProposals(
-	ctx context.Context,
-	resolved conversationTopicResolved,
-	sourceIdx conversationTopicSourceIndex,
-	history conversationTopicHistory,
-	rawTopics []conversationTopicModelTopic,
-	now time.Time,
-) ([]db.AssistantConversationTopicRow, assistantwire.ConversationTopicFailure, error) {
-	proposed := make([]db.AssistantConversationTopicRow, 0, len(rawTopics))
-	var (
-		droppedInvalidSource  int
-		firstInvalidSourceErr error
-		droppedInvalidItem    int
-		firstInvalidItemErr   error
-	)
-	for _, candidate := range rawTopics {
-		candidate.ID = strings.TrimSpace(candidate.ID)
-		if sourceIdx.isNonWritableExisting(candidate.ID) {
-			continue
-		}
-		resolvedSource, ok := sourceIdx.resolve(candidate)
-		if !ok {
-			droppedInvalidSource++
-			err := fmt.Errorf("topic %q referenced unknown source_item_id %q", candidate.ID, candidate.SourceItemID)
-			if firstInvalidSourceErr == nil {
-				firstInvalidSourceErr = err
-			}
-			s.logf("conversation topics: skipping topic with unknown source_item_id for %s: %v",
-				short(resolved.key.LogicalConversationID), err)
-			continue
-		}
-		candidate.SourceItemID = resolvedSource
-		candidate.Title = sanitizeConversationTopicTitle(candidate.Title)
-		if candidate.Title == "" {
-			droppedInvalidItem++
-			err := errors.New("topic title must be 1 to 160 characters")
-			if firstInvalidItemErr == nil {
-				firstInvalidItemErr = err
-			}
-			s.logf("conversation topics: skipping topic with empty title for %s: id=%q",
-				short(resolved.key.LogicalConversationID), candidate.ID)
-			continue
-		}
-		candidate.Resolution = sanitizeConversationTopicResolution(candidate.Resolution)
-		if candidate.ID == "" && candidate.SourceItemID != "" {
-			if existingID, exists := sourceIdx.currentTopicBySource[candidate.SourceItemID]; exists {
-				candidate.ID = existingID
-			}
-		}
-		if sourceIdx.isNonWritableExisting(candidate.ID) {
-			continue
-		}
-		if conversationTopicIDNeedsReplacement(candidate.ID, sourceIdx.currentByTopicID) {
-			origID := candidate.ID
-			candidate.ID = conversationTopicDeterministicID(resolved.key.LogicalConversationID, candidate.SourceItemID, candidate.Title)
-			if origID != "" {
-				s.logf("conversation topics: replaced invalid topic id for %s (runes=%d -> %s)",
-					short(resolved.key.LogicalConversationID), utf8.RuneCountInString(origID), candidate.ID)
-			}
-			if sourceIdx.isNonWritableExisting(candidate.ID) {
-				continue
-			}
-		}
-		candidate.Status = strings.ToLower(strings.TrimSpace(candidate.Status))
-		if candidate.Status == "" {
-			candidate.Status = "needs_action"
-		}
-		candidate.TodoID = strings.TrimSpace(candidate.TodoID)
-		if utf8.RuneCountInString(candidate.TodoID) > conversationTopicRefMaxRunes {
-			candidate.TodoID = ""
-		}
-		targetID := s.normalizeConversationTopicTarget(ctx, resolved, candidate.TargetConversationID, candidate.SourceItemID, history.items)
-		if utf8.RuneCountInString(targetID) > conversationTopicRefMaxRunes {
-			targetID = ""
-		}
-		row := db.AssistantConversationTopicRow{
-			LogicalConversationID: resolved.key.LogicalConversationID,
-			ID:                    candidate.ID,
-			Title:                 candidate.Title,
-			Status:                candidate.Status,
-			Resolution:            candidate.Resolution,
-			TodoID:                candidate.TodoID,
-			TargetConversationID:  targetID,
-			SourceItemID:          candidate.SourceItemID,
-			UpdatedAt:             now,
-		}
-		if _, err := conversationtopicsadapt.Automatic(conversationTopicRecord(row), "none"); err != nil {
-			droppedInvalidItem++
-			if firstInvalidItemErr == nil {
-				firstInvalidItemErr = err
-			}
-			s.logf("conversation topics: skipping invalid proposed topic for %s: id=%q err=%v",
-				short(resolved.key.LogicalConversationID), candidate.ID, err)
-			continue
-		}
-		proposed = append(proposed, row)
-	}
-	dropped := droppedInvalidSource + droppedInvalidItem
-	if dropped > 0 {
-		if len(proposed) == 0 || dropped > len(proposed) {
-			if droppedInvalidSource >= droppedInvalidItem && firstInvalidSourceErr != nil {
-				return nil, assistantwire.ConversationTopicInvalidSource, firstInvalidSourceErr
-			}
-			return nil, assistantwire.ConversationTopicReconcileFailed, firstInvalidItemErr
-		}
-		s.logf("conversation topics: kept %d valid topic(s) and skipped %d invalid topic(s) for %s (invalid_source=%d invalid_item=%d)",
-			len(proposed), dropped, short(resolved.key.LogicalConversationID), droppedInvalidSource, droppedInvalidItem)
-	}
-	return proposed, "", nil
+// sanitizeConversationTopicProposals is the root adapter for the Conversation Topics component's bounded sanitizer.
+func (s *Service) sanitizeConversationTopicProposals(ctx context.Context, resolved conversationTopicResolved,
+	sourceIdx conversationTopicSourceIndex, history conversationTopicHistory, rawTopics []conversationTopicModelTopic, now time.Time) (
+	[]db.AssistantConversationTopicRow, assistantwire.ConversationTopicFailure, error) {
+	return topicprogress.Sanitize(ctx, resolved.key.LogicalConversationID, sourceIdx, history.items, sourceIdx.historyIDs, rawTopics, now,
+		func(ctx context.Context, target, source string, items []proto.Item) string {
+			return s.normalizeConversationTopicTarget(ctx, resolved, target, source, items)
+		}, s.logf)
 }
 
 func conversationTopicModelFailure(err error) assistantwire.ConversationTopicFailure {
@@ -1088,6 +950,19 @@ func (s *Service) conversationTopicModel() conversationTopicJSONModel {
 		return s.conversationTopicJSON
 	}
 	return s.models().PurposeModel("kb")
+}
+
+func conversationTopicJourneyReader(s *Service) topicprogress.JourneyReader {
+	return func(ctx context.Context, todoID string) (topicprogress.JourneyInput, error) {
+		if err := s.ensureTodosLoaded(ctx); err != nil {
+			return topicprogress.JourneyInput{}, err
+		}
+		todo, ok := s.todoNow(todoID)
+		if !ok {
+			return topicprogress.JourneyInput{}, errors.New("linked to-do not found")
+		}
+		return s.todoJourneyInput(ctx, todo, true, false)
+	}
 }
 
 func (s *Service) organizeConversationTopics(ctx context.Context, resolved conversationTopicResolved) error {
@@ -1144,7 +1019,7 @@ func (s *Service) organizeConversationTopicsWithOptions(ctx context.Context, res
 			return false, err
 		}
 		var result conversationTopicModelResult
-		system := prompts.RenderConversationTopicOrganization(prompts.ConversationTopicOrganization{Language: answerLanguage(s.hello(ctx).Locale)})
+		system := prompts.RenderConversationTopicOrganization(prompts.ConversationTopicOrganization{Language: answerLanguage(s.hello(ctx).Locale), ProgressLimit: assistantwire.ConversationTopicOrganizerProseTopicsMax})
 		req := ai.Request{
 			System:          system,
 			Messages:        []ai.Message{{Role: ai.RoleUser, Content: string(input)}},
@@ -1184,6 +1059,7 @@ func (s *Service) organizeConversationTopicsWithOptions(ctx context.Context, res
 	if err != nil {
 		return false, s.commitConversationTopicFailure(ctx, resolved, snapshot, assistantwire.ConversationTopicReconcileFailed, err)
 	}
+	reconciled.topics = topicprogress.AttachProgress(current, proposed, reconciled.topics)
 	freshness, err := conversationtopicsadapt.OrganizationFreshness("complete")
 	if history.throughID == "" || history.throughSeq <= 0 {
 		freshness, err = conversationtopicsadapt.OrganizationFreshness("incomplete")
@@ -1204,7 +1080,8 @@ func (s *Service) organizeConversationTopicsWithOptions(ctx context.Context, res
 		Freshness: board.Freshness, UpdatedAt: board.UpdatedAt}); err != nil {
 		return false, s.commitConversationTopicFailure(ctx, resolved, snapshot, assistantwire.ConversationTopicBoardInvalid, err)
 	}
-	updated, err := resolved.store.ApplyAssistantConversationTopicsAutomatic(ctx, resolved.key, expected, board, reconciled.topics, reconciled.pruned...)
+	topicprogress.Enrich(ctx, history.items, reconciled.topics, board, conversationTopicJourneyReader(s))
+	updated, err := topicprogress.Apply(ctx, resolved.store, resolved.key, expected, board, reconciled.topics, reconciled.pruned...)
 	if errors.Is(err, db.ErrAssistantConversationTopicVersion) {
 		s.conversationTopicsDirty(resolved.key)
 		return false, nil

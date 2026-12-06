@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 var conversationTopicTestAt = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
@@ -851,13 +852,13 @@ func TestConversationTopicsSourceIndexShortRefsAndCompatibility(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := idx.resolve(tc.candidate)
+			got, ok := idx.Resolve(tc.candidate)
 			if ok != tc.ok || got != tc.want {
 				t.Fatalf("resolve(%+v) = (%q, %v), want (%q, %v)", tc.candidate, got, ok, tc.want, tc.ok)
 			}
 		})
 	}
-	if !idx.isNonWritableExisting("topic-owner") || !idx.isNonWritableExisting("topic-deleted") || idx.isNonWritableExisting("topic-existing") {
+	if !idx.NonWritableExisting("topic-owner") || !idx.NonWritableExisting("topic-deleted") || idx.NonWritableExisting("topic-existing") {
 		t.Fatal("non-writable existing topic classification failed")
 	}
 }
@@ -1337,7 +1338,7 @@ func TestConversationTopicsSanitizeRecoverableFieldsAndReconcile(t *testing.T) {
 
 	rawTopics := []conversationTopicModelTopic{
 		{
-			ID:           overID,
+			ID:           assistantwire.ConversationTopicID(overID),
 			Title:        overTitle,
 			Status:       "resolved",
 			Resolution:   overResolution,
@@ -1347,8 +1348,8 @@ func TestConversationTopicsSanitizeRecoverableFieldsAndReconcile(t *testing.T) {
 			ID:                   "topic\nwith-newline",
 			Title:                exact160,
 			Status:               "handed_off",
-			TodoID:               overRef,
-			TargetConversationID: overRef,
+			TodoID:               wireids.TodoID(overRef),
+			TargetConversationID: wireids.ConversationID(overRef),
 			SourceItemID:         "m2",
 		},
 		{

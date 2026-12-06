@@ -167,6 +167,9 @@ func (r *runner) FactsAt(ctx context.Context, now time.Time, self string) *modap
 	if r.todos != nil && (self == "morning" || self == "evening") {
 		f.DeferredSupervision = r.todos.DeferredSupervision(ctx, now)
 	}
+	if topics, ok := r.tasks.(modapi.TopicProgressPort); ok {
+		f.TopicProgress = topics.TopicProgress(ctx, self)
+	}
 	f.Captures = r.tasks.Captures(ctx, l, since)
 	return f
 }
@@ -471,6 +474,8 @@ func (r *runner) ModelText(f *modapi.BriefSnapshot) string {
 		return ""
 	}
 	b := modapi.BriefFacts{
+		Language:       f.Lang,
+		TopicProgress:  r.topicProgressLines(f.Lang, f.TopicProgress),
 		Hours:          int(Window / time.Hour),
 		WaitingTotal:   len(f.Waiting),
 		DoneTotal:      f.DoneTotal,
@@ -545,6 +550,7 @@ func (r *runner) CountsIn(f *modapi.BriefSnapshot, lang string) string {
 	add("count_done", f.DoneTotal)
 	add("count_accept", len(f.Accept))
 	add("count_later", f.LaterTotal)
+	add("count_topics", len(f.TopicProgress))
 	if len(parts) == 0 {
 		return r.prompts.Translate(lang, "assistant-briefing.count_none", nil)
 	}

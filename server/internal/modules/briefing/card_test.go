@@ -24,7 +24,7 @@ func TestBriefCardsKeepEveryOwnerWaitWithinPhysicalBudget(t *testing.T) {
 	}
 	f.Directions = []modapi.BriefDirection{d}
 	const header = "Model unavailable; these are the computed facts"
-	card, plain, _ := (&runner{prompts: fakePrompts{}}).briefCardWithHeader(f, "Morning briefing", "", header)
+	card, plain, _ := (&runner{prompts: &fakePrompts{}}).briefCardWithHeader(f, "Morning briefing", "", header)
 	card.Buttons(botcard.Btn("Open", botcard.Default, map[string]any{"a": "open"}))
 	cards := splitBriefAnswerCards(card, plain, header)
 	if len(cards) < 2 {
@@ -70,7 +70,7 @@ func TestBriefCardQuotesItsAnswerAsMarkdown(t *testing.T) {
 	f := &modapi.BriefSnapshot{Lang: string(i18n.En), Loc: time.UTC, At: time.Date(2026, 11, 11, 8, 0, 0, 0, time.UTC)}
 	card := func(answer string) string {
 		t.Helper()
-		c, _, _ := (&runner{prompts: fakePrompts{}}).briefCardWithHeader(f, "Morning brief", answer, "")
+		c, _, _ := (&runner{prompts: &fakePrompts{}}).briefCardWithHeader(f, "Morning brief", answer, "")
 		return c.Body.Elements[0].(map[string]any)["content"].(string)
 	}
 	long := func(s string) string {
@@ -180,7 +180,7 @@ func TestBriefBudgetSectionRespectsElementAndByteBudget(t *testing.T) {
 			})
 		}
 		wantProgressMore := botcard.EscapeMarkdown(i18n.T(i18n.En, "assistant-feishu_cards.board_more", i18n.Args{"count": 4}))
-		card, _, _ := (&runner{prompts: fakePrompts{}}).briefCardWithHeader(f, "Morning brief", "Summary line", "")
+		card, _, _ := (&runner{prompts: &fakePrompts{}}).briefCardWithHeader(f, "Morning brief", "Summary line", "")
 		cardText := briefCardElementText(card, "")
 		if !strings.Contains(cardText, "Working task 0") && !strings.Contains(cardText, wantProgressMore) {
 			t.Fatalf("Progress section silently vanished from briefing card (neither rows nor %q): %q", wantProgressMore, cardText)

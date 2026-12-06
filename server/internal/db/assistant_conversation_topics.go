@@ -56,6 +56,9 @@ type AssistantConversationTopicRow struct {
 	UserOverride          bool       `json:"user_override"`
 	DeletedAt             *time.Time `json:"deleted_at,omitempty"`
 	UpdatedAt             time.Time  `json:"updated_at"`
+	// Progress is manager-only organizer output persisted by the progress-aware additive apply. It is not topic authority.
+	Progress           *AssistantConversationTopicProgressPayload `json:"-"`
+	ProgressSuppressed bool                                       `json:"-"`
 }
 
 // AssistantConversationTopicSnapshot is a board and every topic, including deletion tombstones.
@@ -316,6 +319,11 @@ func insertAssistantConversationTopicBoardTx(ctx context.Context, tx pgx.Tx, key
 // are checked again in each SQL delete and upsert, so an application mistake cannot turn into an owner-data overwrite or deletion.
 func (d *DB) ApplyAssistantConversationTopicsAutomatic(ctx context.Context, key AssistantConversationTopicKey, expected int64,
 	board AssistantConversationTopicBoardRow, topics []AssistantConversationTopicRow, pruneIDs ...string) (out *AssistantConversationTopicSnapshot, result error) {
+	return d.applyAssistantConversationTopicsAutomatic(ctx, key, expected, board, topics, pruneIDs...)
+}
+
+func (d *DB) applyAssistantConversationTopicsAutomatic(ctx context.Context, key AssistantConversationTopicKey, expected int64,
+	board AssistantConversationTopicBoardRow, topics []AssistantConversationTopicRow, pruneIDs ...string) (out *AssistantConversationTopicSnapshot, result error) {
 	if err := validAssistantConversationTopicBoard(board, key); err != nil {
 		return nil, err
 	}
@@ -504,6 +512,11 @@ func (d *DB) ApplyAssistantConversationTopicUserPatch(ctx context.Context, key A
 		}
 		if tag.RowsAffected() != 1 {
 			return ErrAssistantConversationTopicNotFound
+		}
+		// Owner edits, restores and tombstones are authoritative and never become a new owner-facing progress claim.
+		if _, err := tx.Exec(ctx, `DELETE FROM assistant_conversation_topic_progress WHERE logical_conversation_id=$1 AND topic_id=$2`,
+			key.LogicalConversationID, topic.ID); err != nil {
+			return err
 		}
 		board := *current
 		board.UpdatedAt = topic.UpdatedAt

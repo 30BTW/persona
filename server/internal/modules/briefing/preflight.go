@@ -8,7 +8,7 @@ func hasReportableFacts(f *modapi.BriefSnapshot) bool {
 	if f.WaitingUnknown || len(f.Waiting) != 0 || len(f.Accept) != 0 || len(f.Later) != 0 || f.LaterTotal != 0 ||
 		len(f.Changed) != 0 || len(f.Asks) != 0 || len(f.Done) != 0 || f.DoneTotal != 0 ||
 		len(f.Failed) != 0 || f.FailedTotal != 0 || len(f.Progress) != 0 || f.ProgressTotal != 0 ||
-		len(f.DeferredSupervision) != 0 || len(f.SourceSync) != 0 || len(f.Contributions) != 0 ||
+		len(f.DeferredSupervision) != 0 || len(f.TopicProgress) != 0 || len(f.SourceSync) != 0 || len(f.Contributions) != 0 ||
 		len(f.InboxWaiting) != 0 || len(f.InboxDue) != 0 || len(f.Briefs) != 0 || len(f.BriefsDone) != 0 ||
 		len(f.Captures) != 0 || f.Day != nil || f.Setup != nil && len(f.Setup.Suggestions) != 0 {
 		return true

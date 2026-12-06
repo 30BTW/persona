@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
@@ -107,24 +108,11 @@ func conversationTopicHTTP(t *testing.T, s *Service, method, path, body string) 
 	return w
 }
 
-func conversationTopicReadHTTP(t *testing.T, s *Service) assistantwire.ConversationTopicsRead {
-	t.Helper()
-	w := conversationTopicHTTP(t, s, http.MethodGet, "/api/v1/assistant/conversations/side-chat/topics", "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("GET topics: %d %s", w.Code, w.Body)
-	}
-	var read assistantwire.ConversationTopicsRead
-	if err := json.Unmarshal(w.Body.Bytes(), &read); err != nil {
-		t.Fatal(err)
-	}
-	return read
-}
-
 func TestConversationTopicsRealPostgresManagerEndToEnd(t *testing.T) {
 	s, f, d, runtime, model := conversationTopicIntegrationFixture(t)
 	ctx := t.Context()
 	model.results = []conversationTopicModelResult{
-		{Goal: "Plan the release", Topics: []conversationTopicModelTopic{{ID: "topic-a", Title: "Choose the release date", Status: "needs_action", SourceItemID: "item-1"}}},
+		{Goal: "Plan the release", Topics: []conversationTopicModelTopic{{ID: "topic-a", Title: "Choose the release date", Status: "needs_action", SourceItemID: "item-1", Changed: "The release window changed.", EvidenceItemIDs: []assistantwire.ConversationItemID{"item-1"}}}},
 		{Goal: "Plan the release", Topics: []conversationTopicModelTopic{{ID: "topic-b", Title: "Confirm the release owner", Status: "needs_action", SourceItemID: "item-2"}}},
 		{Goal: "Late replacement", Topics: []conversationTopicModelTopic{{Title: "Late model wording", Status: "needs_action", SourceItemID: "item-1"}}},
 		{Goal: "Late replacement", Topics: []conversationTopicModelTopic{{Title: "Resurrected", Status: "needs_action", SourceItemID: "item-1"}}},
@@ -154,19 +142,25 @@ func TestConversationTopicsRealPostgresManagerEndToEnd(t *testing.T) {
 		f.setSessions("server", proto.Session{SessionID: "side-chat", Assistant: true, Archived: true, Rev: revision})
 	}
 	organize()
-	read := conversationTopicReadHTTP(t, s)
+	read := func() assistantwire.ConversationTopicsRead {
+		rows, err := d.AssistantConversationTopicProgressForBriefing(ctx, "", db.AssistantConversationTopicProgressMost)
+		if err != nil || len(rows) != 1 || rows[0].Payload.Changed != "The release window changed." {
+			t.Fatalf("root organizer progress = %+v, %v", rows, err)
+		}
+		return platformtest.ReadConversationTopics(t, s)
+	}()
 	if read.Capability != assistantwire.ConversationTopicsAvailable || read.Board == nil || read.Board.Version != 1 || read.Board.Freshness != "fresh" ||
 		read.Board.Counts.NeedsAction != 1 || len(read.Board.Topics) != 1 || read.Board.Topics[0].SourceState != "available" || read.Board.Topics[0].SourcePath == "" {
 		t.Fatalf("first organization read = %+v", read)
 	}
 	organize() // an unchanged fresh board is idempotent: no model call, version bump or notification
-	if read = conversationTopicReadHTTP(t, s); read.Board.Version != 1 || model.Calls() != 1 {
+	if read = platformtest.ReadConversationTopics(t, s); read.Board.Version != 1 || model.Calls() != 1 {
 		t.Fatalf("unchanged refresh changed the board: %+v, calls=%d", read.Board, model.Calls())
 	}
 
 	appendHistory(proto.Item{ID: "item-2", Seq: 2, TS: time.Now().UTC(), Role: "assistant", Kind: proto.KindText, Text: "We still need a release owner"})
 	organize()
-	if read = conversationTopicReadHTTP(t, s); read.Board.Version != 2 || len(read.Board.Topics) != 2 || read.Board.Topics[0].Status != "needs_action" {
+	if read = platformtest.ReadConversationTopics(t, s); read.Board.Version != 2 || len(read.Board.Topics) != 2 || read.Board.Topics[0].Status != "needs_action" {
 		raw, _ := json.Marshal(read.Board)
 		runtime.mu.Lock()
 		reads, after := runtime.reads, append([]int(nil), runtime.after...)
@@ -234,7 +228,7 @@ func TestConversationTopicsUserHandoffRequiresVerifiedEvidence(t *testing.T) {
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "conversation_topics_unverified_handoff") {
 		t.Fatalf("unverified user handoff = %d %s", w.Code, w.Body)
 	}
-	if read := conversationTopicReadHTTP(t, s); read.Board.Version != 0 || len(read.Board.Topics) != 0 || model.Calls() != 0 {
+	if read := platformtest.ReadConversationTopics(t, s); read.Board.Version != 0 || len(read.Board.Topics) != 0 || model.Calls() != 0 {
 		t.Fatalf("refused handoff wrote state or called the model: %+v calls=%d", read.Board, model.Calls())
 	}
 }
@@ -287,7 +281,7 @@ func TestConversationTopicsUserTitleIsNormalizedBeforePersistence(t *testing.T) 
 	if w.Code != http.StatusOK {
 		t.Fatalf("normalized title add: %d %s", w.Code, w.Body)
 	}
-	read := conversationTopicReadHTTP(t, s)
+	read := platformtest.ReadConversationTopics(t, s)
 	if len(read.Board.Topics) != 1 || read.Board.Topics[0].Title != title {
 		t.Fatalf("stored title was not normalized: %+v", read.Board.Topics)
 	}
@@ -306,15 +300,15 @@ func TestConversationTopicsPatchReadFailureIsUnavailable(t *testing.T) {
 func TestConversationTopicsPersistentIncludesMainAndLeaders(t *testing.T) {
 	s, _, _, _, _ := conversationTopicIntegrationFixture(t)
 	setSettings(t, s, func(cfg *Settings) { cfg.Main, cfg.Leaders = "main-chat", nil })
-	if read := conversationTopicReadHTTP(t, s); read.Board.Persistent {
+	if read := platformtest.ReadConversationTopics(t, s); read.Board.Persistent {
 		t.Fatal("an ordinary side conversation was marked persistent")
 	}
 	setSettings(t, s, func(cfg *Settings) { cfg.Leaders = []string{"side-chat"} })
-	if read := conversationTopicReadHTTP(t, s); !read.Board.Persistent {
+	if read := platformtest.ReadConversationTopics(t, s); !read.Board.Persistent {
 		t.Fatal("a leader conversation was not marked persistent")
 	}
 	setSettings(t, s, func(cfg *Settings) { cfg.Main, cfg.Leaders = "side-chat", nil })
-	if read := conversationTopicReadHTTP(t, s); !read.Board.Persistent {
+	if read := platformtest.ReadConversationTopics(t, s); !read.Board.Persistent {
 		t.Fatal("the main conversation was not marked persistent")
 	}
 }
@@ -413,7 +407,7 @@ func TestConversationTopicsManualAddAndRefresh(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("manual add: %d %s", w.Code, w.Body)
 	}
-	read := conversationTopicReadHTTP(t, s)
+	read := platformtest.ReadConversationTopics(t, s)
 	if read.Board.Version != 1 || read.Board.Freshness != "stale" || len(read.Board.Topics) != 1 || !read.Board.Topics[0].UserOverride || model.Calls() != 0 {
 		t.Fatalf("manual add called the model or did not commit: %+v, calls=%d", read.Board, model.Calls())
 	}
@@ -590,7 +584,7 @@ func TestConversationTopicsOrdinarySingleSegmentLifecycleAndSwitchInheritance(t 
 	model.results = []conversationTopicModelResult{
 		{Goal: "Roll out safely", Topics: []conversationTopicModelTopic{{ID: "ord-t1", Title: "Decide the rollout checklist", Status: "needs_action", SourceItemID: "ord-1"}}},
 		{Goal: "Roll out safely", Topics: []conversationTopicModelTopic{{ID: "ord-t2", Title: "Review monitoring thresholds", Status: "needs_action", SourceItemID: "ord-2"}}},
-		{Goal: "Roll out safely", Topics: []conversationTopicModelTopic{{ID: "ord-t3", Title: "Confirm the fallback plan", Status: "needs_action", SourceItemID: proto.SegmentItemID("seg-two", "seg2-1")}}},
+		{Goal: "Roll out safely", Topics: []conversationTopicModelTopic{{ID: "ord-t3", Title: "Confirm the fallback plan", Status: "needs_action", SourceItemID: assistantwire.ConversationItemID(proto.SegmentItemID("seg-two", "seg2-1"))}}},
 	}
 	s.conversationTopicsTurnSettled(ctx, "server", ordinaryID)
 	waitForCondition(t, 10*time.Second, "ordinary conversation first automatic organization", func() bool {
@@ -855,10 +849,10 @@ func TestConversationTopicsAppendOnlyProgressionVsRewindAndContinuation(t *testi
 			return conversationTopicModelResult{
 				Goal: "Catch up multi-batch history",
 				Topics: []conversationTopicModelTopic{{
-					ID:           fmt.Sprintf("topic-%d", last.Seq),
+					ID:           assistantwire.ConversationTopicID(fmt.Sprintf("topic-%d", last.Seq)),
 					Title:        fmt.Sprintf("Topic from %d", last.Seq),
 					Status:       "needs_action",
-					SourceItemID: last.ItemID,
+					SourceItemID: assistantwire.ConversationItemID(last.ItemID),
 				}},
 			}, nil
 		}
@@ -1381,7 +1375,7 @@ func TestConversationTopicsFullBoardAdvancesCompactsAndProtectsOverrides(t *test
 	if err := s.organizeConversationTopics(ctx, resolved); err != nil {
 		t.Fatal(err)
 	}
-	read := conversationTopicReadHTTP(t, s)
+	read := platformtest.ReadConversationTopics(t, s)
 	if read.Board.Freshness != "fresh" || read.Board.Counts.Total != db.AssistantConversationTopicsMost-1 {
 		t.Fatalf("after model merge shrink: freshness=%q total=%d, want fresh and %d",
 			read.Board.Freshness, read.Board.Counts.Total, db.AssistantConversationTopicsMost-1)
@@ -1440,10 +1434,10 @@ func TestConversationTopicsLongConversationColdStartUsesRecentWindow(t *testing.
 		return conversationTopicModelResult{
 			Goal: "Cover recent window",
 			Topics: []conversationTopicModelTopic{{
-				ID:           fmt.Sprintf("recent-%d", last.Seq),
+				ID:           assistantwire.ConversationTopicID(fmt.Sprintf("recent-%d", last.Seq)),
 				Title:        fmt.Sprintf("Recent topic at %d", last.Seq),
 				Status:       "needs_action",
-				SourceItemID: last.ItemID,
+				SourceItemID: assistantwire.ConversationItemID(last.ItemID),
 			}},
 		}, nil
 	}
@@ -1801,7 +1795,7 @@ func TestConversationTopicsAllUserOverridesLimitBackoffAndOwnerRecovery(t *testi
 				ID:           "auto-overflow",
 				Title:        "Overflow automatic topic",
 				Status:       "needs_action",
-				SourceItemID: last.ItemID,
+				SourceItemID: assistantwire.ConversationItemID(last.ItemID),
 			}},
 		}, nil
 	}

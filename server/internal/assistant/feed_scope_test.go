@@ -633,7 +633,7 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 			},
 		},
 	}
-	if _, err := e.s.appendFeedAt(ctx, "conv1", modapi.FeedKindBrief, "routine_shown", brief, at.Add(time.Second)); err != nil {
+	if _, err := e.s.appendFeedAt(ctx, "conv1", modapi.FeedKindBrief, "routine_shown", json.RawMessage(append(mustMarshal(brief)[:len(mustMarshal(brief))-1], []byte(`,"topic_progress":[{"conversation_id":"conv1","topic_id":"topic-private","title":"Private topic","changed":"Private topic delta"}]}`)...)), at.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	// A brief whose ref belongs to a hidden-space routine must be omitted whole.
@@ -662,14 +662,14 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 		"Health check-in disabled", "Missing routine disabled",
 		"Hidden dir todo wait", "Private dir card wait", "Empty dir wait",
 		"Health direction", "Inside hidden direction",
-		"Health routine brief title", "bad_brief", "2026-12-04",
+		"Health routine brief title", "bad_brief", "2026-12-04", "Private topic delta",
 	}
 
 	for _, q := range []string{"", "?paginate=1"} {
 		path := "/api/v1/assistant/conversations/conv1/feed" + q
 		// Full device still sees every item and hidden word.
 		device := e.must("GET", path, "").Body.Bytes()
-		for _, want := range []string{"Track blood pressure", "Secret provider summary", "Private just-me pending", "Health direction"} {
+		for _, want := range []string{"Track blood pressure", "Secret provider summary", "Private just-me pending", "Health direction", "Private topic delta"} {
 			if !bytes.Contains(device, []byte(want)) {
 				t.Fatalf("%s: device missing %q", path, want)
 			}

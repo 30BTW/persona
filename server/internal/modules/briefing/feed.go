@@ -14,12 +14,14 @@ import (
 // run with facts on, written when the run is sent whether or not the Lark bot is on, so the apps show the same fixed
 // part as the Lark card.
 
-// Body is the facts as a `brief` item's JSON body (byte-identical to historical briefBody).
+// Body is the facts as a `brief` item's JSON body. Existing fields retain their historical encoding; topic_progress is
+// additive and omitted when empty.
 func (r *runner) Body(f *modapi.BriefSnapshot, title string) modapi.BriefBody {
 	if f == nil {
 		return modapi.BriefBody{}
 	}
 	b := modapi.BriefBody{
+		TopicProgress:    f.TopicProgress,
 		Contributions:    f.Contributions,
 		Confirmations:    f.Confirmations,
 		Title:            title,

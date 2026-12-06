@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -819,7 +820,7 @@ func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conv
 			if err != nil || !inserted {
 				return FeedItem{}, true, err
 			}
-		} else if err := st.AppendFeed(ctx, row); err != nil {
+		} else if err := topicprogress.AppendFeed(ctx, st, row, body); err != nil {
 			if have, lookErr := st.FeedItem(ctx, id); once && lookErr == nil && have != nil {
 				return FeedItem{}, false, nil // written meanwhile by another look at the same turn
 			}
