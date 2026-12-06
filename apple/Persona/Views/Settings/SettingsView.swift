@@ -394,6 +394,8 @@ enum SettingsPage: Hashable {
     /// account its chats follow; nil: the current assistant's).
     case feishu(manager: String? = nil)
     case models, agents, labs, appearance, about, pairing, computers
+    case assistantProfile(AssistantProfileRoute)
+    case defaultPermissions
     /// Settings › Advanced (#13395): the rows Settings home leaves out (`SettingsCatalog.advanced`).
     case advanced
     /// Settings › Templates (#17129): shared JSON/link preview and the opt-in native Agent console.
@@ -547,6 +549,8 @@ private struct SettingsDestinations: ViewModifier {
         #endif
         case .colorScheme: ColorSchemeSettingsPage()
         case .assistant: AssistantProfileView()
+        case .assistantProfile(let route): route.destination
+        case .defaultPermissions: DefaultPermissionsView()
         case .claude: ClaudeSettingsView()
         case .codex: ClaudeSettingsView(agent: .codex)
         case .agy: ClaudeSettingsView(agent: .agy)

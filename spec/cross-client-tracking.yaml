@@ -1,5 +1,39 @@
 schema_version: 1
 items:
+  - id: settings-v2
+    title: Settings v2 preview
+    priority: P2
+    kind: feature
+    client_changes:
+      - Read the assistant-scoped `settings_v2` preference and save it from Labs with an explicit manager.
+      - Group settings into Preferences, Intelligence, Capabilities, and System, with shared search across visible destinations.
+    impact: People who opt in can use the same settings categories across devices and switch back through Labs.
+    rollout: The preview is off by default. Hubs that omit `settings_v2` do not offer the experiment.
+    clients:
+      server:
+        status: experiment
+        note: Returns a boolean on the assistant profile and accepts a sparse manager-scoped write.
+      web:
+        status: experiment
+        note: Labs enables the Settings v2 shell with category navigation and search.
+      ios:
+        status: experiment
+        note: Labs reads and writes the preference. The headless registry maps native destinations, and the existing Settings home still renders while the native shell is pending.
+      android:
+        status: gap
+        note: The Settings v2 preview is not available.
+      harmony:
+        status: gap
+        note: The Settings v2 preview is not available.
+    exit_bar: Native Settings v2 uses the assistant preference and exposes existing settings through categories and direct search.
+    evidence:
+      issues: [24134]
+      paths:
+        - server/internal/assistant/profile_write.go
+        - web/src/views/settings-v2/registry.ts
+        - apple/Persona/Views/Settings/LabsSettingsView.swift
+        - apple/Persona/Views/Settings/SettingsV2Registry.swift
+
   - id: tasks-kernel
     title: Core Tasks, personal to-dos, and task workspace split
     priority: P1

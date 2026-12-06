@@ -1997,6 +1997,8 @@ nonisolated struct APIClient: Sendable {
         var orchestrationPolicy: String?
         /// Experimental Agents Highlights tab switch (#18803, #18885); off by default, nil from an older hub.
         var agentsHighlights: Bool?
+        /// Settings preview Labs switch (#24134); off by default, nil from an older hub.
+        var settingsV2: Bool?
         /// Follow-up messages sent while the assistant is replying (#3278, #23266): false = queue (default), true = send immediately; nil from an older hub.
         var interjectBackground: Bool?
         /// Visual card presentation density (`"auto"`, `"compact"`, or `"text_only"`).
@@ -2026,6 +2028,7 @@ nonisolated struct APIClient: Sendable {
             case memoryDreaming = "memory_dreaming"
             case orchestrationPolicy = "orchestration_policy"
             case agentsHighlights = "agents_highlights"
+            case settingsV2 = "settings_v2"
             case interjectBackground = "interject_background"
             case visualAnswersDensity = "visual_answers_density"
             case intelligentUIV1 = "intelligent_ui_v1"
@@ -2194,6 +2197,7 @@ nonisolated struct APIClient: Sendable {
         /// Experimental Agents Highlights Labs switch with optimistic lock (#18803, #18885).
         var agentsHighlights: Bool?
         var expectedAgentsHighlights: Bool?
+        var settingsV2: Bool?
         /// Follow-up messages sent while the assistant is replying (#3278, #23266): false = queue (default), true = send immediately.
         var interjectBackground: Bool?
         /// Visual card presentation density (`"auto"`, `"compact"`, or `"text_only"`).
@@ -2221,6 +2225,7 @@ nonisolated struct APIClient: Sendable {
             case orchestrationPolicy = "orchestration_policy"
             case agentsHighlights = "agents_highlights"
             case expectedAgentsHighlights = "expected_agents_highlights"
+            case settingsV2 = "settings_v2"
             case interjectBackground = "interject_background"
             case visualAnswersDensity = "visual_answers_density"
             case intelligentUIV1 = "intelligent_ui_v1"

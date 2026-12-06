@@ -1,19 +1,21 @@
 import SwiftUI
 
 /// Assistant-scoped experimental toggles surfaced under **Settings › Advanced › Labs** (#18803, #18885).
-/// Add future cross-device experiments here (each with its own optimistic-lock field on `GET/PUT /api/v1/assistant`)
-/// so Labs scales without scattering experimental switches across other Settings pages.
+/// Each experiment follows its own `GET/PUT /api/v1/assistant` contract.
 enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     case agentsHighlights
+    case settingsV2
 
     enum Area: String, CaseIterable, Identifiable, Hashable {
         case agents
+        case settings
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .agents: String(localized: "Agents [Settings Labs Area]")
+            case .settings: String(localized: "Settings")
             }
         }
     }
@@ -23,12 +25,14 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     var area: Area {
         switch self {
         case .agentsHighlights: .agents
+        case .settingsV2: .settings
         }
     }
 
     var title: String {
         switch self {
         case .agentsHighlights: String(localized: "Agents Highlights tab [Settings Labs]")
+        case .settingsV2: String(localized: "Settings preview [Settings Labs]")
         }
     }
 
@@ -36,25 +40,28 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights:
             String(localized: "Off by default. Adds a Highlights tab to the Agents list ranked by what needs you, your recent opens and replies, pins, and active work. [Settings Labs]")
+        case .settingsV2:
+            String(localized: "Try the upcoming Settings layout. [Settings Labs]")
         }
     }
 
     var symbol: String {
         switch self {
         case .agentsHighlights: Theme.Icon.highlights
+        case .settingsV2: Theme.Icon.settings
         }
     }
 
     var scopeText: String {
-        switch self {
-        case .agentsHighlights: String(localized: "This assistant, across your devices. [Settings Labs]")
-        }
+        String(localized: "This assistant, across your devices. [Settings Labs]")
     }
 
     var activationText: String {
         switch self {
         case .agentsHighlights:
             String(localized: "Takes effect immediately. Turning this on adds the Highlights tab without switching you away from your current view. [Settings Labs]")
+        case .settingsV2:
+            String(localized: "The preview takes effect immediately on the web. [Settings Labs]")
         }
     }
 
@@ -62,18 +69,19 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights:
             String(localized: "Turn this off anytime to hide the Highlights tab and return to your previous view. Your sessions and history are kept. [Settings Labs]")
+        case .settingsV2:
+            String(localized: "Turn it off to return to the standard Settings. [Settings Labs]")
         }
     }
 
     var unsupportedText: String {
-        switch self {
-        case .agentsHighlights: String(localized: "Update this assistant to change this setting. [Settings Labs]")
-        }
+        String(localized: "Update this assistant to change this setting. [Settings Labs]")
     }
 
     var accessibilityID: String {
         switch self {
         case .agentsHighlights: "settings.labs.agentsHighlights"
+        case .settingsV2: "settings.labs.settingsV2"
         }
     }
 
@@ -81,16 +89,19 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     func read(from state: APIClient.AssistantState) -> Bool? {
         switch self {
         case .agentsHighlights: state.agentsHighlights
+        case .settingsV2: state.settingsV2
         }
     }
 
-    /// Builds a sparse `PUT /api/v1/assistant` body carrying the new value and optimistic-lock expectation.
+    /// Builds a sparse `PUT /api/v1/assistant` body. Only Agents Highlights accepts an expected value.
     func writeBody(value: Bool, expected: Bool) -> APIClient.AssistantConfigBody {
         var body = APIClient.AssistantConfigBody()
         switch self {
         case .agentsHighlights:
             body.agentsHighlights = value
             body.expectedAgentsHighlights = expected
+        case .settingsV2:
+            body.settingsV2 = value
         }
         return body
     }
@@ -98,12 +109,15 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     func apply(_ value: Bool, to state: inout APIClient.AssistantState) {
         switch self {
         case .agentsHighlights: state.agentsHighlights = value
+        case .settingsV2: state.settingsV2 = value
         }
     }
 
     static func experiments(in area: Area) -> [LabExperiment] {
-        allCases.filter { $0.area == area }
+        byArea[area] ?? []
     }
+
+    private static let byArea = Dictionary(grouping: allCases, by: \.area)
 }
 
 /// View model for **Settings › Advanced › Labs** (MVVM, tested against `FakeHub`).
@@ -155,6 +169,17 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         return experiment.read(from: state) != nil
     }
 
+    func experiments(in area: LabExperiment.Area) -> [LabExperiment] {
+        if area == .settings {
+            #if os(iOS)
+            guard isSupported(.settingsV2) else { return [] }
+            #else
+            return []
+            #endif
+        }
+        return LabExperiment.experiments(in: area)
+    }
+
     func value(for experiment: LabExperiment) -> Bool {
         guard let state else { return false }
         return experiment.read(from: state) == true
@@ -183,8 +208,9 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         let read = reads
         if state == nil { loading = true }
         do {
-            var fresh = try await api.assistant()
+            let confirmed = try await api.assistant()
             guard read == reads else { return }
+            var fresh = confirmed
             if let shown = state {
                 for experiment in saving {
                     if let pending = experiment.read(from: shown) {
@@ -195,7 +221,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
             state = fresh
             error = nil
             loading = false
-            deps.saved(fresh)
+            deps.saved(confirmed)
         } catch {
             guard read == reads, !error.isCancellation else { return }
             loading = false
@@ -209,7 +235,8 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     }
 
     func set(_ experiment: LabExperiment, to value: Bool) async {
-        guard var shown = state, !saving.contains(experiment) else { return }
+        // Each PUT returns the whole profile, so save one experiment at a time.
+        guard var shown = state, saving.isEmpty else { return }
         guard let expected = experiment.read(from: shown), let api = writer else { return }
         guard expected != value else { return }
 
@@ -226,6 +253,8 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
             guard ownerMatches, experiment.read(from: answer) == value else {
                 throw APIError(status: 0, message: String(localized: "The assistant did not confirm this setting. Reload before trying again. [Settings Labs]"))
             }
+            // An in-flight read may still hold the profile from before this write.
+            reads += 1
             state = answer
             deps.saved(answer)
         } catch {
@@ -283,7 +312,7 @@ struct LabsSettingsView: View {
                 }
             } else {
                 ForEach(LabExperiment.Area.allCases) { area in
-                    let items = LabExperiment.experiments(in: area)
+                    let items = page.experiments(in: area)
                     if !items.isEmpty {
                         Section {
                             ForEach(items) { experiment in
@@ -329,7 +358,7 @@ struct LabsSettingsView: View {
             accessibilityID: experiment.accessibilityID,
             isOn: binding
         )
-        .disabled(!supported || saving)
+        .disabled(!supported || !page.saving.isEmpty)
         .trailingProgress(saving)
 
         if !supported {

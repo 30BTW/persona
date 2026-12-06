@@ -4,7 +4,7 @@ import PersonaModuleAPI
 extension SettingsPage {
     @MainActor func belongsToCurrentAssistant(in model: AppModel) -> Bool {
         switch self {
-        case .models, .agents, .labs, .assistant, .claude, .codex, .agy, .modelConfiguration, .triage, .standingAuthorizations, .agentFollowUp,
+        case .models, .agents, .labs, .assistant, .assistantProfile, .defaultPermissions, .claude, .codex, .agy, .modelConfiguration, .triage, .standingAuthorizations, .agentFollowUp,
              .integrations, .connectors, .plugins, .channels,
              .mail, .feishuBot, .sent, .skills,
              .knowledgeSelection, .pluginMarket, .marketExtension, .pluginMarkets, .inboxSources, .sourcesGraph, .computers:
@@ -50,6 +50,10 @@ struct SettingsEntry: Identifiable {
         case extensionManager
         /// With a hub paired: not in demo mode.
         case pairedHub
+        #if os(iOS)
+        case scheduledTasks
+        case phone
+        #endif
     }
     let id: String
     let title: String
@@ -75,6 +79,10 @@ struct SettingsEntry: Identifiable {
             HubModules(hello: model.hubFeatures).allows(ModuleDescriptor(id: ModuleID(rawValue: id), hubGated: true, slots: []))
         case .extensionManager: model.hubFeatures.hasExtensionFeature("manager")
         case .pairedHub: !model.isDemo
+        #if os(iOS)
+        case .scheduledTasks: !model.hiddenNavigationPages.contains(.routines)
+        case .phone: UIDevice.current.userInterfaceIdiom == .phone
+        #endif
         }
     }
 

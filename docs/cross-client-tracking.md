@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [settings-v2](#settings-v2) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `gap` |
 | [tasks-kernel](#tasks-kernel) | `P1` | `api-migration` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
 | [todos-v2](#todos-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `gap` | `shipped` | `shipped` |
 | [integrations-v2](#integrations-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
@@ -40,6 +41,26 @@
 | [file-archive-preview](#file-archive-preview) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 
 ## Item profiles
+
+### settings-v2
+
+**Title:** Settings v2 preview · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Read the assistant-scoped `settings_v2` preference and save it from Labs with an explicit manager.
+   - Group settings into Preferences, Intelligence, Capabilities, and System, with shared search across visible destinations.
+2. **Impact**: People who opt in can use the same settings categories across devices and switch back through Labs.
+3. **Rollout**: The preview is off by default. Hubs that omit `settings_v2` do not offer the experiment.
+4. **Client status**:
+   - **Server** (`experiment`): Returns a boolean on the assistant profile and accepts a sparse manager-scoped write.
+   - **Web** (`experiment`): Labs enables the Settings v2 shell with category navigation and search.
+   - **iOS** (`experiment`): Labs reads and writes the preference. The headless registry maps native destinations, and the existing Settings home still renders while the native shell is pending.
+   - **Android** (`gap`): The Settings v2 preview is not available.
+   - **Harmony** (`gap`): The Settings v2 preview is not available.
+5. **Exit bar**: Native Settings v2 uses the assistant preference and exposes existing settings through categories and direct search.
+6. **Evidence**:
+   - Issues: [#24134](https://github.com/nwverse/persona/issues/24134)
+   - Paths: `server/internal/assistant/profile_write.go`, `web/src/views/settings-v2/registry.ts`, `apple/Persona/Views/Settings/LabsSettingsView.swift`, `apple/Persona/Views/Settings/SettingsV2Registry.swift`
 
 ### tasks-kernel
 

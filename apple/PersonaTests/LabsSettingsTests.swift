@@ -17,6 +17,11 @@ struct LabsSettingsTests {
     private static let olderHubState = #"""
     {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant"}
     """#
+    private static func settingsV2State(_ enabled: Bool) -> String {
+        """
+        {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"work","settings_v2":\(enabled)}
+        """
+    }
 
     private final class Seen {
         var toasts: [Toast] = []
@@ -134,10 +139,100 @@ struct LabsSettingsTests {
         #expect(page.value(for: .agentsHighlights) == true)
     }
 
-    @Test func labsCatalogPlacementAndPhaseOneExperimentScope() throws {
-        // Phase 1 ships only agents_highlights (timeline_highlights is deferred to Timeline Phase 2).
-        #expect(LabExperiment.allCases == [.agentsHighlights])
+    @Test func settingsV2IsAnOptionalBooleanAndEncodesSparseWrites() throws {
+        for enabled in [true, false] {
+            let state = try JSONDecoder().decode(APIClient.AssistantState.self, from: Data(Self.settingsV2State(enabled).utf8))
+            #expect(state.settingsV2 == enabled)
+            #expect(SettingsV2Registry.isEnabled(state: state) == enabled)
+
+            let data = try JSONEncoder().encode(APIClient.AssistantConfigBody(settingsV2: enabled))
+            #expect(String(decoding: data, as: UTF8.self) == #"{"settings_v2":\#(enabled)}"#)
+        }
+
+        let older = try JSONDecoder().decode(APIClient.AssistantState.self, from: Data(Self.olderHubState.utf8))
+        #expect(older.settingsV2 == nil)
+        #expect(!SettingsV2Registry.isEnabled(state: older))
+        #expect(!SettingsV2Registry.isEnabled(state: nil))
+        let empty = try JSONEncoder().encode(APIClient.AssistantConfigBody())
+        #expect(String(decoding: empty, as: UTF8.self) == "{}")
+    }
+
+    @Test func settingsV2SavesBothValuesToTheNamedAssistant() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.settingsV2State(false))
+        let seen = Seen()
+        let page = makeModel(hub, shown: "work", seen: seen)
+        await page.load()
+        #expect(page.isSupported(.settingsV2))
+        #expect(page.experiments(in: .settings) == [.settingsV2])
+        #expect(!page.value(for: .settingsV2))
+        seen.saved.removeAll()
+
+        for enabled in [true, false] {
+            hub.onAsync("PUT", "/api/v1/assistant") { _ in
+                #expect(page.value(for: .settingsV2) == enabled)
+                #expect(page.saving.contains(.settingsV2))
+                return Data(Self.settingsV2State(enabled).utf8)
+            }
+            await page.set(.settingsV2, to: enabled)
+            #expect(page.value(for: .settingsV2) == enabled)
+        }
+
+        let puts = hub.sent("PUT", "/api/v1/assistant")
+        #expect(puts.map { Self.jsonObject($0.body) as? [String: Bool] } == [["settings_v2": true], ["settings_v2": false]])
+        #expect(hub.requests.map { $0.headers[APIClient.managerHeader] } == ["work", "work", "work"])
+        #expect(seen.saved.compactMap(\.settingsV2) == [true, false])
+        #expect(seen.toasts.isEmpty && page.saving.isEmpty)
+    }
+
+    @Test func settingsV2RollsBackOnSaveError() async {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.settingsV2State(true))
+        hub.on("PUT", "/api/v1/assistant") { _ in throw APIError(status: 500, message: "Save failed") }
+        let seen = Seen()
+        let page = makeModel(hub, shown: "work", seen: seen)
+        await page.load()
+        seen.saved.removeAll()
+
+        await page.set(.settingsV2, to: false)
+        #expect(page.value(for: .settingsV2))
+        #expect(seen.saved.isEmpty && page.saving.isEmpty)
+        #expect(seen.toasts.map(\.style) == [.error])
+    }
+
+    @Test func loadingDuringSettingsV2SaveKeepsThePendingValueLocal() async {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.settingsV2State(false))
+        let seen = Seen()
+        let page = makeModel(hub, shown: "work", seen: seen)
+        await page.load()
+        seen.saved.removeAll()
+
+        hub.onAsync("PUT", "/api/v1/assistant") { _ in
+            await page.load()
+            #expect(page.value(for: .settingsV2))
+            #expect(seen.saved.compactMap(\.settingsV2) == [false])
+            return Data(Self.settingsV2State(true).utf8)
+        }
+        await page.set(.settingsV2, to: true)
+        #expect(seen.saved.compactMap(\.settingsV2) == [false, true])
+    }
+
+    @Test func settingsV2IsHiddenAndCannotWriteWhenTheHubOmitsIt() async {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.olderHubState)
+        let page = makeModel(hub)
+        await page.load()
+
+        #expect(!page.isSupported(.settingsV2))
+        #expect(page.experiments(in: .settings).isEmpty)
+        await page.set(.settingsV2, to: true)
+        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty)
+    }
+
+    @Test func labsCatalogPlacementAndExperimentAreas() throws {
         #expect(LabExperiment.experiments(in: .agents) == [.agentsHighlights])
+        #expect(LabExperiment.experiments(in: .settings) == [.settingsV2])
 
         let entry = try #require(SettingsCatalog.entries.first { $0.id == "labs" })
         #expect(entry.tier == .advanced)
