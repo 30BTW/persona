@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Hand to AI with write-back (docs/assistant/inbox.md "Item actions", #1194): the user hands an item to Persona's main
@@ -36,6 +38,8 @@ type handoffReq struct {
 	ReusePending bool        `json:"reuse_pending,omitempty"`
 	reused       *bool
 	durable      bool
+	markDone     bool
+	targetSess   *proto.Session
 	version      string
 }
 
@@ -52,20 +56,12 @@ func (s *Service) inboxHandoffRoutes() {
 		}
 		reused := false
 		in.reused = &reused
+		var mid, sid string
 		if in.Session != nil {
-			switch {
-			case strings.TrimSpace(in.Session.MachineID) == "" || strings.TrimSpace(in.Session.SessionID) == "":
-				apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("inbox-errors.session_ref_required"))
-				return
-			case in.Kind != "agent" && in.Kind != "conversation":
-				apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("inbox-errors.handoff_kind"))
-				return
-			case strings.TrimSpace(in.Text) != "":
-				apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("inbox-errors.handoff_record_text"))
-				return
-			}
-		} else if strings.TrimSpace(in.Text) == "" {
-			apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("inbox-errors.text_required"))
+			mid, sid = in.Session.MachineID, in.Session.SessionID
+		}
+		if err := taskapp.ValidateHandoffRouteInput(in.Session != nil, mid, sid, in.Kind, in.Text); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 110*time.Second) // a main conversation may have to start
@@ -233,32 +229,43 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 		}
 		return out, original, nil
 	}
+	linkEligible := !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it)
+	src, itemTitle, rawURL, prov := inboxItemLinkMeta(it)
+	b.mu.Unlock()
 
 	now := time.Now().UTC()
+	var linkedTodoID, linkedTitle string
+	if linkEligible {
+		if allowed, vErr := s.inboxVisibilityModelAllowed(ctx, it); vErr != nil || !allowed {
+			linkEligible = false
+		}
+	}
+	if linkEligible {
+		linkedTodoID, linkedTitle = s.resolveAndPersistHandoffTask(ctx, id, "", in.Kind == "agent", to, in.targetSess, src, itemTitle, rawURL, prov, now)
+	}
+
+	b.mu.Lock()
+	if b.items[id] != it {
+		b.mu.Unlock()
+		return InboxItem{}, SessionRef{}, errNoInboxItem
+	}
 	it.Handoffs = append(it.Handoffs, InboxHandoff{MachineID: to.MachineID, SessionID: to.SessionID, At: now, Op: op})
 	if n := len(it.Handoffs); n > handoffsMax {
 		it.Handoffs = slices.Clone(it.Handoffs[n-handoffsMax:])
 	}
+	isAgent, text := taskapp.HandoffRecordChainCopy(b.userLang(), in.Kind, in.Title)
 	chainKind := ChainHandling
-	namedKey, genericKey := "assistant-inbox_chain.handed_conversation", "assistant-inbox_chain.handed_conversation_generic"
-	if in.Kind == "agent" {
+	if isAgent {
 		chainKind = ChainAgent
-		namedKey, genericKey = "assistant-inbox_chain.handed_agent", "assistant-inbox_chain.handed_agent_generic"
 	}
-	text := i18n.T(b.userLang(), genericKey)
-	if title := clip(oneLine(in.Title), 40); title != "" {
-		text = i18n.T(b.userLang(), namedKey, i18n.Args{"title": title})
-	}
-	linked := false
-	for _, e := range it.Chain {
-		if e.Kind == chainKind && e.Link != nil && e.Link.SessionID == to.SessionID {
-			linked = true
-			break
-		}
-	}
-	if !linked {
+	if !slices.ContainsFunc(it.Chain, func(e InboxChainEntry) bool {
+		return e.Kind == chainKind && e.Link != nil && e.Link.SessionID == to.SessionID
+	}) {
 		b.chainAdd(it, InboxChainEntry{Kind: chainKind, At: now, Text: text, Via: ViaUser,
 			Link: &InboxChainLink{Type: LinkSession, MachineID: to.MachineID, SessionID: to.SessionID}})
+	}
+	if linkedTodoID != "" && !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it) {
+		b.applyHandoffTaskFollowLocked(it, linkedTodoID, linkedTitle, now, in.markDone)
 	}
 	out := it.listed()
 	b.mu.Unlock()
@@ -354,15 +361,8 @@ func (b *inboxBook) noteHandoffTarget(it *InboxItem, target inboxHandoffTarget, 
 			return
 		}
 	}
-	text := i18n.T(b.userLang(), "assistant-inbox_chain.handed_main")
-	if !target.Main {
-		if title := clip(oneLine(target.Title), 40); title != "" {
-			text = i18n.T(b.userLang(), "assistant-inbox_chain.handed_conversation", i18n.Args{"title": title})
-		} else {
-			text = i18n.T(b.userLang(), "assistant-inbox_chain.handed_conversation_generic")
-		}
-	}
-	b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, At: now.UTC(), Text: text,
+	b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, At: now.UTC(),
+		Text: taskapp.HandoffTargetChainText(b.userLang(), target.Main, target.Title),
 		Link: &InboxChainLink{Type: LinkSession, MachineID: target.MachineID, SessionID: target.SessionID}})
 }
 

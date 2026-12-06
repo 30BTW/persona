@@ -9,14 +9,16 @@ import (
 
 func TestRenderInboxTaskEventNoteTrilingualAndSafe(t *testing.T) {
 	langs := []struct {
-		lang       string
-		wantDone   string
-		wantCancel string
-		wantFail   string
+		lang           string
+		wantDone       string
+		wantCancel     string
+		wantFail       string
+		wantBlocked    string
+		wantNeedsOwner string
 	}{
-		{"", "已完成", "已取消", "启动失败"},
-		{"English", "done", "cancelled", "failed to start"},
-		{"日本語", "完了", "キャンセル", "開始失敗"},
+		{"", "已完成", "已取消", "启动失败", "受阻或暂停等待", "等待Alex确认或验收"},
+		{"English", "done", "cancelled", "failed to start", "blocked or paused", "waiting for Alex's confirmation"},
+		{"日本語", "完了", "キャンセル", "開始失敗", "ブロックまたは一時停止中", "Alexの確認・検収待ち"},
 	}
 	for _, tc := range langs {
 		for _, kind := range []struct {
@@ -26,6 +28,8 @@ func TestRenderInboxTaskEventNoteTrilingualAndSafe(t *testing.T) {
 			{"done", tc.wantDone},
 			{"cancelled", tc.wantCancel},
 			{"failed_start", tc.wantFail},
+			{"blocked", tc.wantBlocked},
+			{"needs_owner", tc.wantNeedsOwner},
 		} {
 			out := prompts.RenderInboxHandlingNote(prompts.NoteTaskEvent, prompts.InboxHandlingNote{
 				Language: tc.lang,

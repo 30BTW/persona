@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -154,6 +155,13 @@ func (s *Service) closeStalledTask(ctx context.Context, task Todo, agents []prot
 		}
 	}
 
+	// Notify Inbox progress only after both todos.writing and supervise.writeMu are released (LIFO defer order).
+	var progressEv taskapp.TerminalEvent
+	defer func() {
+		if progressEv.Valid() {
+			s.notifyInboxTaskProgress(progressEv)
+		}
+	}()
 	// A supervisor action or a link move must win over a stop already being recovered. Keep their writers out while
 	// the current ledger and live rows are rechecked and the durable close intent is written.
 	s.todos.writing.Lock()
@@ -177,6 +185,7 @@ func (s *Service) closeStalledTask(ctx context.Context, task Todo, agents []prot
 		return
 	}
 	cancelClosing := func() {
+		progressEv = taskapp.TerminalEvent{}
 		_, _, _ = s.updateSupervisionLockedAt(ctx, task.ID, now, func(v *Supervision) bool {
 			if v.State != reviewClosing {
 				return false
@@ -189,19 +198,22 @@ func (s *Service) closeStalledTask(ctx context.Context, task Todo, agents []prot
 		})
 	}
 	if !recovering {
-		updated, changed, err := s.updateSupervisionLockedAt(ctx, task.ID, now, func(v *Supervision) bool {
+		updated, changed, ev, err := s.updateSupervisionGuardedLockedAtEvent(ctx, task.ID, now, nil, func(v *Supervision) bool {
 			if v.State != task.Supervision.State || !v.UpdatedAt.Equal(task.Supervision.UpdatedAt) {
 				return false
 			}
 			v.State = reviewClosing
 			return true
-		})
+		}, nil)
 		if err != nil {
 			s.logf("task %s: record timeout intent: %v", task.ID, err)
 			return
 		}
 		if !changed {
 			return
+		}
+		if ev.Valid() {
+			progressEv = ev
 		}
 		task.Supervision = &updated
 	}
@@ -243,15 +255,17 @@ func (s *Service) closeStalledTask(ctx context.Context, task Todo, agents []prot
 			}
 		}
 	}
-	if _, _, err := s.updateSupervisionLockedAt(ctx, task.ID, now, func(v *Supervision) bool {
+	if _, _, ev, err := s.updateSupervisionGuardedLockedAtEvent(ctx, task.ID, now, nil, func(v *Supervision) bool {
 		if v.State != reviewClosing || !v.UpdatedAt.Equal(task.Supervision.UpdatedAt) {
 			return false
 		}
 		v.State = reviewTimedOut
 		v.Reviews = append(v.Reviews, TaskReview{At: now.UTC(), Verdict: reviewTimedOut, By: "system"})
 		return true
-	}); err != nil {
+	}, nil); err != nil {
 		s.logf("task %s: record timeout: %v", task.ID, err)
+	} else if ev.Valid() {
+		progressEv = ev
 	}
 }
 

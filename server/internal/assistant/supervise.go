@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -58,20 +58,8 @@ const (
 	reworkLowROIEdge     = "low_roi_edge"
 )
 
-func validReworkKind(kind string) bool {
-	switch kind {
-	case "", reworkExternalInput, reworkSubstantiveNew, reworkRepeatedError, reworkLowROIEdge:
-		return true
-	default:
-		return false
-	}
-}
-
-// isStalledReworkKind reports whether kind counts toward the tight 2-round stalled/low-ROI cap.
-// Legacy unspecified rework ("") defaults to stalled accounting for backward compatibility.
-func isStalledReworkKind(kind string) bool {
-	return kind != reworkExternalInput && kind != reworkSubstantiveNew
-}
+func validReworkKind(kind string) bool     { return taskapp.ValidReworkKind(kind) }
+func isStalledReworkKind(kind string) bool { return taskapp.IsStalledReworkKind(kind) }
 
 // Supervision is a supervised task's ledger, as the apps get it on the todo (supervision).
 type Supervision struct {
@@ -365,16 +353,7 @@ func (v *Supervision) state(t Todo) string {
 	if v == nil {
 		return ""
 	}
-	if v.State == reviewUserCheck && t.DoneAt != nil {
-		return reviewAccepted
-	}
-	if v.State == reviewParked && (t.DoneAt != nil || v.parking() == nil) {
-		return ""
-	}
-	if t.DoneAt == nil && (v.State == reviewAccepted || v.State == reviewCancelled) {
-		return ""
-	}
-	return v.State
+	return taskapp.SupervisionEffectiveState(v.State, t.DoneAt != nil, v.parking() != nil)
 }
 
 // reviewerReworkRounds counts reviewer-triggered blocking rework rounds in the current task cycle (stopping at a
@@ -462,35 +441,14 @@ func supervisionFromRow(r db.TodoSupervisionRow) *Supervision {
 	return v.clone()
 }
 
-// stalledReworkRounds returns the effective consecutive stalled/low-ROI rework count for the current
-// supervision round. It reconstructs cleanly from persisted Reviews JSON (without needing a new DB column)
-// and treats legacy/unaccounted Round counts conservatively as stalled for full backward compatibility.
 func (v *Supervision) stalledReworkRounds() int {
-	if v == nil || v.Round <= 0 {
+	if v == nil {
 		return 0
 	}
-	var last *TaskReview
-	for i := len(v.Reviews) - 1; i >= 0; i-- {
-		r := &v.Reviews[i]
-		if (r.Verdict == reviewAccepted && !r.UserCheck) || r.Verdict == reviewCancelled {
-			break
-		}
-		if r.Verdict == reviewRework {
-			last = r
-			break
-		}
-	}
-	if last == nil {
-		return max(v.StalledReworkRounds, v.Round)
-	}
-	base := last.StalledReworkRounds
-	if last.ReworkKind == "" && last.StalledReworkRounds == 0 {
-		base = max(1, last.Round)
-	}
-	if v.Round > last.Round {
-		base += v.Round - last.Round
-	}
-	return max(v.StalledReworkRounds, base)
+	return taskapp.StalledReworkRounds(v.Round, v.StalledReworkRounds, len(v.Reviews), func(i int) (string, bool, string, int, int) {
+		r := v.Reviews[i]
+		return r.Verdict, r.UserCheck, r.ReworkKind, r.Round, r.StalledReworkRounds
+	})
 }
 
 // reworkBlocked checks whether a rework of kind is blocked by either the overall safety valve
@@ -507,30 +465,11 @@ func (v *Supervision) reworkBlockedWithLimit(kind string, modelLed bool, stalled
 	if v == nil {
 		return false, false, 0
 	}
-	if v.Round >= maxTotalReworkRounds {
-		return true, true, v.Round
-	}
-	limit := effectiveMaxReworkRounds(stalledCap)
-	if !modelLed && isStalledReworkKind(kind) {
-		if stalled := v.stalledReworkRounds(); stalled >= limit {
-			return true, false, stalled
-		}
-	}
-	return false, false, 0
+	return taskapp.ReworkBlocked(v.Round, v.stalledReworkRounds(), effectiveMaxReworkRounds(stalledCap), kind, modelLed)
 }
 
-// applyReworkAccounting updates total Round and consecutive StalledReworkRounds for a rework of kind.
 func (v *Supervision) applyReworkAccounting(kind string) (round, stalled int) {
-	curStalled := v.stalledReworkRounds()
-	v.Round++
-	switch kind {
-	case reworkExternalInput:
-		v.StalledReworkRounds = curStalled
-	case reworkSubstantiveNew:
-		v.StalledReworkRounds = 0
-	default:
-		v.StalledReworkRounds = curStalled + 1
-	}
+	v.Round, v.StalledReworkRounds = taskapp.ApplyReworkAccounting(v.Round, v.stalledReworkRounds(), kind)
 	return v.Round, v.StalledReworkRounds
 }
 
@@ -556,17 +495,7 @@ func (v *Supervision) row(todoID string) db.TodoSupervisionRow {
 		StateGuard: db.TodoSupervisionGuard{PriorAt: &v.UpdatedAt}}
 }
 
-// cleanDoneWhen is a task's criteria as kept: trimmed, no empty or repeated ones, at most 6 of at most 200 characters.
-func cleanDoneWhen(list []string) []string {
-	out := []string{}
-	for _, c := range list {
-		c = clip(oneLine(c), 200)
-		if c != "" && !slices.Contains(out, c) && len(out) < 6 {
-			out = append(out, c)
-		}
-	}
-	return out
-}
+func cleanDoneWhen(list []string) []string { return taskapp.CleanDoneWhen(list) }
 
 // superviseTodo makes todo id a supervised task of conversation supervisor. A persistence failure leaves its in-memory
 // ledger untouched; callers that must not start untracked work check the returned error.
@@ -624,28 +553,12 @@ func (s *Service) startSupervisionRound(ctx context.Context, id string) {
 	}
 }
 
-// pendingSince is a ledger's PendingSince after a write at now that took its stored state from before to after, given
-// the one it held (since): now on the way into pending_review, unchanged while the review waits (whatever else the write
-// changed: a criterion's report, a new supervisor), nil in every other state. A review that already waited with no
-// time recorded gets none: the apps then keep it under Needs you, where it was.
 func pendingSince(before, after string, since *time.Time, now time.Time) *time.Time {
-	switch {
-	case after != reviewPending:
-		return nil
-	case before != reviewPending:
-		return &now
-	}
-	return since
+	return taskapp.PendingSince(before, after, since, now)
 }
 
-// cardlessToldSince keeps a card-less hand-back only inside the pending_review round it was raised in: a new round
-// (the way in, before != pending_review) and every other state clear it, so the supervisor is told once per review
-// round. While the same round waits, a write keeps what the change set (the watch stamps it once, supervise_cardless.go).
 func cardlessToldSince(before, after string, told *time.Time) *time.Time {
-	if after != reviewPending || before != reviewPending {
-		return nil
-	}
-	return told
+	return taskapp.CardlessToldSince(before, after, told)
 }
 
 // updateSupervision changes todo id's ledger (a new one when it has none) with change, which says whether it changed
@@ -682,14 +595,28 @@ func (s *Service) updateSupervisionGuardedWithClose(ctx context.Context, id stri
 			return Supervision{}, false, err
 		}
 	}
+	return s.updateSupervisionWithCloseBody(ctx, id, guard, change, closing, guards...)
+}
+
+func (s *Service) updateSupervisionWithCloseBody(ctx context.Context, id string, guard func(Todo) bool, change func(*Supervision) bool, closing *taskReviewClose, guards ...db.TodoSupervisionGuard) (Supervision, bool, error) {
 	s.loadSeen(ctx)
 	_ = s.loadTaskActivity(ctx)
-	// Match guarded supervision writes: the to-do writer must be acquired before the ledger writer.
-	s.todos.writing.Lock()
-	s.supervise.writeMu.Lock()
-	v, changed, err := s.updateSupervisionGuardedLockedAt(ctx, id, time.Now().UTC(), guard, change, closing, guards...)
-	s.supervise.writeMu.Unlock()
-	s.todos.writing.Unlock()
+	var progressEv taskapp.TerminalEvent
+	defer func() {
+		if progressEv.Valid() {
+			s.notifyInboxTaskProgress(progressEv)
+		}
+	}()
+	v, changed, err := func() (Supervision, bool, error) {
+		// Match guarded supervision writes: the to-do writer must be acquired before the ledger writer.
+		s.todos.writing.Lock()
+		defer s.todos.writing.Unlock()
+		s.supervise.writeMu.Lock()
+		defer s.supervise.writeMu.Unlock()
+		v, changed, ev, err := s.updateSupervisionGuardedLockedAtEvent(ctx, id, time.Now().UTC(), guard, change, closing, guards...)
+		progressEv = ev
+		return v, changed, err
+	}()
 	if closing.after != nil {
 		closing.after()
 	}
@@ -708,16 +635,22 @@ func (s *Service) updateSupervisionGuarded(ctx context.Context, id string, guard
 
 // updateSupervisionGuardedAt preserves both the caller's supervision-pass time and the guarded write boundary.
 func (s *Service) updateSupervisionGuardedAt(ctx context.Context, id string, now time.Time, guard func(Todo) bool, change func(*Supervision) bool, guards ...db.TodoSupervisionGuard) (Supervision, bool, error) {
+	var progressEv taskapp.TerminalEvent
+	defer func() {
+		if progressEv.Valid() {
+			s.notifyInboxTaskProgress(progressEv)
+		}
+	}()
 	if guard != nil || len(guards) > 0 && guards[0].DirectionID != nil {
-		// Match editTodo's write boundary. The guard, stored receipt and in-memory mirror are one admission relative
-		// to a user close; taking writeMu first would invert the todos.writing → writeMu order used by other writers.
+		// Match editTodo's write boundary: todos.writing -> supervise.writeMu.
 		s.todos.writing.Lock()
 		defer s.todos.writing.Unlock()
 	}
-	b := &s.supervise
-	b.writeMu.Lock()
-	defer b.writeMu.Unlock()
-	return s.updateSupervisionGuardedLockedAt(ctx, id, now, guard, change, nil, guards...)
+	s.supervise.writeMu.Lock()
+	defer s.supervise.writeMu.Unlock()
+	v, changed, ev, err := s.updateSupervisionGuardedLockedAtEvent(ctx, id, now, guard, change, nil, guards...)
+	progressEv = ev
+	return v, changed, err
 }
 
 // updateSupervisionLockedAt is updateSupervisionAt with supervise.writeMu already held.
@@ -727,23 +660,28 @@ func (s *Service) updateSupervisionLockedAt(ctx context.Context, id string, now 
 
 // updateSupervisionGuardedLockedAt is the guarded form with supervise.writeMu already held.
 func (s *Service) updateSupervisionGuardedLockedAt(ctx context.Context, id string, now time.Time, guard func(Todo) bool, change func(*Supervision) bool, closing *taskReviewClose, guards ...db.TodoSupervisionGuard) (Supervision, bool, error) {
+	v, changed, _, err := s.updateSupervisionGuardedLockedAtEvent(ctx, id, now, guard, change, closing, guards...)
+	return v, changed, err
+}
+
+func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id string, now time.Time, guard func(Todo) bool, change func(*Supervision) bool, closing *taskReviewClose, guards ...db.TodoSupervisionGuard) (Supervision, bool, taskapp.TerminalEvent, error) {
 	t, ok := s.todoNow(id)
 	if !ok {
-		return Supervision{}, false, db.ErrTodoNotFound
+		return Supervision{}, false, taskapp.TerminalEvent{}, db.ErrTodoNotFound
 	}
 	v := t.Supervision.clone()
 	if v == nil {
 		v = (&Supervision{}).clone()
 	}
 	if guard != nil && !guard(t) {
-		return *v, false, nil
+		return *v, false, taskapp.TerminalEvent{}, nil
 	}
 	var run *db.TodoExternalRunReview
 	if len(guards) > 0 {
 		run = guards[0].ExternalRun
 	}
 	if run != nil && s.todoDB() != nil && s.supervisionDB() == nil {
-		return Supervision{}, false, errors.New("to-do supervision store unavailable")
+		return Supervision{}, false, taskapp.TerminalEvent{}, errors.New("to-do supervision store unavailable")
 	}
 	var direction *string
 	if len(guards) > 0 && (!guards[0].DirectionIfEmpty || t.DirectionID == "") {
@@ -757,7 +695,7 @@ func (s *Service) updateSupervisionGuardedLockedAt(ctx context.Context, id strin
 	}
 	park := v.parking()
 	if !change(v) {
-		return *v, false, nil
+		return *v, false, taskapp.TerminalEvent{}, nil
 	}
 	v.Criteria = db.AlignTodoCriteria(v.DoneWhen, v.Criteria)
 	v.UpdatedAt = now.UTC()
@@ -791,10 +729,10 @@ func (s *Service) updateSupervisionGuardedLockedAt(ctx context.Context, id strin
 			if errors.Is(err, db.ErrTodoSupervisionChanged) {
 				s.refreshTodoSupervision(ctx, id)
 			}
-			return Supervision{}, false, err
+			return Supervision{}, false, taskapp.TerminalEvent{}, err
 		}
 		if closing.closed {
-			return *v, true, nil // the row and ledger were published together
+			return *v, true, taskapp.TerminalEvent{}, nil // the row and ledger were published together
 		}
 		// ReviewTodo also commits the ledger when the task was already closed.
 	} else if st := s.supervisionDB(); st != nil && s.todoDB() != nil {
@@ -807,7 +745,7 @@ func (s *Service) updateSupervisionGuardedLockedAt(ctx context.Context, id strin
 			if errors.Is(err, db.ErrTodoSupervisionChanged) {
 				s.refreshTodoSupervision(ctx, id)
 			}
-			return Supervision{}, false, err
+			return Supervision{}, false, taskapp.TerminalEvent{}, err
 		}
 	}
 	s.todos.mu.Lock()
@@ -827,7 +765,23 @@ func (s *Service) updateSupervisionGuardedLockedAt(ctx context.Context, id strin
 	}
 	s.todos.mu.Unlock()
 	s.todosChanged(ctx)
-	return *v, true, nil
+	return *v, true, supervisionProgressEvent(t, before, *v), nil
+}
+
+func supervisionProgressEvent(t Todo, beforeState string, v Supervision) taskapp.TerminalEvent {
+	if t.DoneAt != nil || t.Cancelled() || t.ItemType == db.ItemTypePersonal || t.isConcern() || isAskTodo(t.ID) {
+		return taskapp.TerminalEvent{}
+	}
+	var parkedReason, headline, reason, note, link string
+	if p := v.parked(); p != nil {
+		parkedReason = p.Reason
+	}
+	if n := len(v.Reviews); n > 0 {
+		r := v.Reviews[n-1]
+		headline, reason, note, link = r.Headline, r.Reason, r.Note, r.Link
+	}
+	summary := taskapp.SupervisionProgressSummary(v.State, parkedReason, headline, reason, note, link)
+	return taskapp.SupervisionProgressEvent(t.ID, t.Title, t.InboxItem, beforeState, v.State, summary, v.UpdatedAt)
 }
 
 // refreshTodoSupervision lets a retry use the ledger a concurrent manager committed. The ledger writer is held.
@@ -904,21 +858,8 @@ func taskHealth(t Todo, agents []proto.Session, now time.Time) (string, int) {
 	if v == nil {
 		return "", 5
 	}
-	switch v.state(t) {
-	case reviewUserCheck:
-		return "待你验收", 0 // i18n-ignore: the snapshot is the assistant's prompt
-	case reviewNeedsUser:
-		if triageReviewState(t) == reviewNeedsUser {
-			return "等你处理", 0
-		}
-	case reviewPending:
-		return "已交付·待看", 1
-	case reviewAccepted:
-		return "已验收", 8
-	case reviewCancelled:
-		return "已取消", 8
-	case reviewParked: // waits on purpose (parked.go): below everything that needs the assistant
-		return parkedHealth(v.parked(), now.Location()), 6
+	if label, rank, ok := taskapp.TaskHealthByState(v.state(t), triageReviewState(t) == reviewNeedsUser, func() string { return parkedHealth(v.parked(), now.Location()) }); ok {
+		return label, rank
 	}
 	if t.failedStart() {
 		// Its agent never started: stored done (#1077) but nothing was done. Only the supervisor can retry it, so it
@@ -942,22 +883,8 @@ func taskHealth(t Todo, agents []proto.Session, now time.Time) (string, int) {
 	if b := t.stoppedRuntimeBlock(agents); b != nil {
 		return b.health(now), 2
 	}
-	for _, c := range agents {
-		if c.State == proto.StateNeedsYou || c.PendingInteractions > 0 {
-			if wait := now.Sub(cmp.Or(c.StateSince, c.UpdatedAt)); wait >= time.Minute {
-				return "等回答 " + schedule.HumanDuration(wait), 0
-			}
-			return "等回答", 0
-		}
-	}
-	for _, c := range agents {
-		if c.State != proto.StateWorking || taskprojection.AliveBackgroundWork(c, now) {
-			continue
-		}
-		moved := taskprojection.LastSessionProgress(c)
-		if still := now.Sub(moved); !moved.IsZero() && still >= stallAfter(v.ExpectMinutes) {
-			return "卡住 " + schedule.HumanDuration(still), 2
-		}
+	if label, rank, ok := taskapp.TaskHealthByAgents(agents, now, stallAfter(v.ExpectMinutes), taskprojection.AliveBackgroundWork, taskprojection.LastSessionProgress, schedule.HumanDuration); ok {
+		return label, rank
 	}
 	if v.state(t) == reviewRework {
 		return fmt.Sprintf("返工第 %d 轮", v.Round), 3

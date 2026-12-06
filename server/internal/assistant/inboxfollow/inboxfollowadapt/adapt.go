@@ -117,6 +117,188 @@ func DefaultFollow(kind assistantwire.InboxFollowTargetKind, now instant.Instant
 	return Record{CheckAt: time.Unix(0, at.Wire()).UTC()}
 }
 
+// TaskFollowPlan builds a normalized follow(target_kind="task") Record with the 72h default safety window.
+func TaskFollowPlan(taskID assistantwire.TaskID, who, next string, now instant.Instant) (Record, error) {
+	id, idFail := outcome.Unpack(inboxfollow.ParseFollowTaskID(string(taskID)))
+	if idFail != nil {
+		return Record{}, fmt.Errorf("follow.task_id %q: must be a valid task id", taskID)
+	}
+	target, targetFail := outcome.Unpack(inboxfollow.NewTarget(
+		opt.Some(inboxfollow.TargetKindTask()),
+		opt.Some(id),
+		opt.None[inboxfollow.ExternalRef](),
+	))
+	if targetFail != nil {
+		return Record{}, fmt.Errorf("invalid task follow target %q", taskID)
+	}
+	clamped := inboxfollow.ClampCheckAt(now, opt.None[instant.Instant](), target)
+	plan := inboxfollow.NewFollowPlan(
+		inboxfollow.ParseLabelText(who),
+		inboxfollow.ParseLabelText(next),
+		target,
+		clamped,
+	)
+	var out recordWriter
+	plan.Accept(&out)
+	return out.record, nil
+}
+
+// SanitizeTaskProgress prepares the idempotency dedup key, prompt-safe title/summary, and chain text
+// metadata for a non-terminal task progress event.
+func SanitizeTaskProgress(taskID assistantwire.TaskID, kind inboxfollow.TaskProgressKind, transitionKey, title, summary string) Record {
+	id, idFail := outcome.Unpack(inboxfollow.ParseFollowTaskID(string(taskID)))
+	if idFail != nil {
+		return Record{}
+	}
+	var kw progressKindWriter
+	kind.Accept(&kw)
+	dedup := inboxfollow.NewTaskProgressDedupKey(id, kind, inboxfollow.ParseEventStamp(transitionKey))
+	cleanTitle := inboxfollow.ParseSanitizedTitle(title).Wire()
+	cleanSummary := inboxfollow.ParseSanitizedSummary(summary).Wire()
+	detail := clipRunes(cleanTitle, doneTitleMaxRunes)
+	if cleanSummary != "" {
+		if cleanTitle != "" {
+			detail = clipRunes(cleanTitle+" · "+cleanSummary, chainDetailMax)
+		} else {
+			detail = clipRunes(cleanSummary, chainDetailMax)
+		}
+	}
+	return Record{
+		Who:         inboxfollow.ParseLabelText(cleanTitle).Wire(),
+		TaskID:      assistantwire.TaskID(id.Wire()),
+		EventKind:   kw.token,
+		DedupKey:    dedup.Wire(),
+		Title:       cleanTitle,
+		Summary:     cleanSummary,
+		ChainDetail: detail,
+		ChainKey:    kw.chainKey,
+	}
+}
+
+// TaskProgressCheck collects item and task progress facts from the application layer and delegates
+// re-evaluation to inboxfollow.DecideTaskProgressSignal.
+type TaskProgressCheck struct {
+	kind               inboxfollow.TaskProgressKind
+	taskID             string
+	transitionKey      string
+	open               bool
+	visibilityExcluded bool
+	externallyRouted   bool
+	waiting            bool
+	hasSuggestion      bool
+	inFlight           bool
+	canReply           bool
+	followTargetKind   assistantwire.InboxFollowTargetKind
+	followTaskID       assistantwire.TaskID
+	followNext         string
+	followChecks       int
+	hasTwinSession     bool
+	twinReady          bool
+	twinPending        bool
+	lastTaskEventKey   string
+}
+
+// Event records the non-terminal task progress signal being evaluated.
+func (c *TaskProgressCheck) Event(kind inboxfollow.TaskProgressKind, taskID assistantwire.TaskID, transitionKey string) {
+	c.kind = kind
+	c.taskID = strings.TrimSpace(string(taskID))
+	c.transitionKey = strings.TrimSpace(transitionKey)
+}
+
+// Item records the strict subscription guards for the Inbox item.
+func (c *TaskProgressCheck) Item(open, visibilityExcluded, externallyRouted, waiting, hasSuggestion, inFlight, canReply bool) {
+	c.open = open
+	c.visibilityExcluded = visibilityExcluded
+	c.externallyRouted = externallyRouted
+	c.waiting = waiting
+	c.hasSuggestion = hasSuggestion
+	c.inFlight = inFlight
+	c.canReply = canReply
+}
+
+// Follow records the item's current InboxFollow subscription and check counter.
+func (c *TaskProgressCheck) Follow(targetKind assistantwire.InboxFollowTargetKind, taskID assistantwire.TaskID, next string, checks int) {
+	c.followTargetKind = targetKind
+	c.followTaskID = taskID
+	c.followNext = strings.TrimSpace(next)
+	c.followChecks = checks
+}
+
+// Twin records whether a processing conversation exists, whether waking it is currently allowed,
+// and whether a transient/pending authorization check should defer.
+func (c *TaskProgressCheck) Twin(hasSession, ready, pending bool) {
+	c.hasTwinSession = hasSession
+	c.twinReady = ready
+	c.twinPending = pending
+}
+
+// Dedup records the item's persisted per-task event mark for taskID.
+func (c *TaskProgressCheck) Dedup(lastTaskEventKey string) {
+	c.lastTaskEventKey = strings.TrimSpace(lastTaskEventKey)
+}
+
+// Decide evaluates the collected facts via inboxfollow.DecideTaskProgressSignal.
+func (c *TaskProgressCheck) Decide() inboxfollow.ProgressDecision {
+	var zeroKind inboxfollow.TaskProgressKind
+	taskID, idFail := outcome.Unpack(inboxfollow.ParseFollowTaskID(c.taskID))
+	if idFail != nil || c.kind == zeroKind {
+		return inboxfollow.ProgressDecisionNoop()
+	}
+
+	eligibility := inboxfollow.ItemEligibilityEligible()
+	switch {
+	case !c.open || c.visibilityExcluded || c.externallyRouted || !c.waiting || c.hasSuggestion:
+		eligibility = inboxfollow.ItemEligibilityBlocked()
+	case c.inFlight:
+		eligibility = inboxfollow.ItemEligibilityInFlight()
+	}
+
+	explicitTaskWait := c.followTargetKind == assistantwire.FollowTargetTask && strings.TrimSpace(string(c.followTaskID)) == taskID.Wire()
+	waitLink := inboxfollow.TaskWaitLinkImplicit()
+	if explicitTaskWait {
+		waitLink = inboxfollow.TaskWaitLinkExplicit()
+	}
+
+	budget := inboxfollow.FollowBudgetAvailable()
+	if c.followChecks >= 3 {
+		budget = inboxfollow.FollowBudgetExhausted()
+	}
+
+	syncNeed := inboxfollow.ExternalSyncNeedNone()
+	if explicitTaskWait && c.followNext != "" && c.canReply {
+		syncNeed = inboxfollow.ExternalSyncNeedWanted()
+	}
+
+	twinState := inboxfollow.TwinStateAbsent()
+	if c.hasTwinSession {
+		switch {
+		case c.twinPending:
+			twinState = inboxfollow.TwinStatePending()
+		case c.twinReady:
+			twinState = inboxfollow.TwinStateReady()
+		default:
+			twinState = inboxfollow.TwinStateSessionUnavailable()
+		}
+	}
+
+	dedup := inboxfollow.NewTaskProgressDedupKey(taskID, c.kind, inboxfollow.ParseEventStamp(c.transitionKey))
+	settlement := inboxfollow.SettlementStateFresh()
+	if inboxfollow.ParseDedupKey(c.lastTaskEventKey).Equal(dedup) {
+		settlement = inboxfollow.SettlementStateDuplicateEvent()
+	}
+
+	ctxVal, ctxFail := outcome.Unpack(
+		inboxfollow.NewProgressContextBuilder(c.kind, eligibility, settlement).
+			Follow(waitLink, budget, syncNeed).
+			Twin(twinState).
+			Build(),
+	)
+	if ctxFail != nil {
+		return inboxfollow.ProgressDecisionNoop()
+	}
+	return inboxfollow.DecideTaskProgressSignal(ctxVal)
+}
+
 // SanitizeTaskTerminal prepares the idempotency dedup key, prompt-safe title/summary, and chain text
 // metadata for a task terminal event.
 func SanitizeTaskTerminal(taskID assistantwire.TaskID, kind inboxfollow.TaskEventKind, eventAt instant.Instant, title, summary string) Record {
@@ -463,6 +645,18 @@ func (w *eventKindWriter) VisitCancelled() {
 }
 func (w *eventKindWriter) VisitFailedStart() {
 	w.token, w.chainKey = "failed_start", "assistant-inbox_chain.task_event_failed_start"
+}
+
+type progressKindWriter struct {
+	token    string
+	chainKey string
+}
+
+func (w *progressKindWriter) VisitBlocked() {
+	w.token, w.chainKey = "blocked", "assistant-inbox_chain.task_event_blocked"
+}
+func (w *progressKindWriter) VisitNeedsOwner() {
+	w.token, w.chainKey = "needs_owner", "assistant-inbox_chain.task_event_needs_owner"
 }
 
 // NowState projects an Inbox item's state key ("now") from its fields alone.

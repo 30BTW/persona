@@ -121,7 +121,7 @@ func (s *Service) completeQueuedInboxHandoff(ctx context.Context, in queuedInbox
 		return err
 	}
 	to := SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}
-	_, _, err := s.recordHandoff(ctx, in.Item, handoffReq{Session: &to, ClientID: id, Kind: "conversation", Title: firstNonEmpty(sess.Title, in.Title), durable: true})
+	_, _, err := s.recordHandoff(ctx, in.Item, handoffReq{Session: &to, ClientID: id, Kind: "conversation", Title: firstNonEmpty(sess.Title, in.Title), durable: true, markDone: in.MarkDone, targetSess: sess})
 	if errors.Is(err, errNoInboxItem) {
 		return nil // the user may have removed the source while the turn was going in
 	}

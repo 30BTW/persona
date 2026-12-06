@@ -69,5 +69,7 @@
   "check_started": "到点回看",
   "task_event_done": "关联任务已完成，需确认后续跟进",
   "task_event_cancelled": "关联任务已取消，需确认后续跟进",
-  "task_event_failed_start": "关联任务启动失败，需确认后续跟进"
+  "task_event_failed_start": "关联任务启动失败，需确认后续跟进",
+  "task_event_blocked": "关联任务受阻，需确认后续跟进",
+  "task_event_needs_owner": "关联任务等待你确认"
 }

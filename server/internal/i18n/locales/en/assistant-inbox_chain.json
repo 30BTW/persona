@@ -73,5 +73,7 @@
   "check_started": "Checked again on schedule",
   "task_event_done": "Linked task finished — review follow-up",
   "task_event_cancelled": "Linked task was cancelled — review follow-up",
-  "task_event_failed_start": "Linked task failed to start — review follow-up"
+  "task_event_failed_start": "Linked task failed to start — review follow-up",
+  "task_event_blocked": "Linked task is blocked — review follow-up",
+  "task_event_needs_owner": "Linked task is waiting for your confirmation"
 }

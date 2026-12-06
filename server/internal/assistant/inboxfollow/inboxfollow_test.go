@@ -428,3 +428,238 @@ func TestSanitizeUnicodeLengthChangingAndDeepNesting(t *testing.T) {
 		t.Fatalf("expected remaining safe text after deep reconstructed tag strip")
 	}
 }
+
+func TestTaskProgressDedupKeyDistinctFromTerminal(t *testing.T) {
+	t1 := mustTaskID(t, "todo-1")
+	s1 := inboxfollow.ParseEventStamp("sup:parked:1700000000000000000")
+	s2 := inboxfollow.ParseEventStamp("sup:parked:1700000000000000001")
+
+	kBlocked := inboxfollow.NewTaskProgressDedupKey(t1, inboxfollow.TaskProgressKindBlocked(), s1)
+	kBlockedAgain := inboxfollow.NewTaskProgressDedupKey(t1, inboxfollow.TaskProgressKindBlocked(), s1)
+	kNeedsOwner := inboxfollow.NewTaskProgressDedupKey(t1, inboxfollow.TaskProgressKindNeedsOwner(), s1)
+	kBlockedNext := inboxfollow.NewTaskProgressDedupKey(t1, inboxfollow.TaskProgressKindBlocked(), s2)
+	kTerminalDone := inboxfollow.NewTaskEventDedupKey(t1, inboxfollow.TaskEventKindDone(), s1)
+
+	if !kBlocked.Equal(kBlockedAgain) {
+		t.Fatalf("identical progress inputs produced different dedup keys")
+	}
+	for name, other := range map[string]inboxfollow.DedupKey{
+		"needs_owner":  kNeedsOwner,
+		"next_stamp":   kBlockedNext,
+		"terminalDone": kTerminalDone,
+	} {
+		if kBlocked.Equal(other) {
+			t.Fatalf("progress dedup key collided with %s", name)
+		}
+	}
+	if got, fail := outcome.Unpack(inboxfollow.ParseTaskProgressKind("blocked")); fail != nil || !got.IsBlocked() {
+		t.Fatalf("ParseTaskProgressKind(blocked) = %v, %v", got, fail)
+	}
+	if got, fail := outcome.Unpack(inboxfollow.ParseTaskProgressKind("needs_owner")); fail != nil || !got.IsNeedsOwner() {
+		t.Fatalf("ParseTaskProgressKind(needs_owner) = %v, %v", got, fail)
+	}
+	if _, fail := outcome.Unpack(inboxfollow.ParseTaskProgressKind("rework")); fail == nil {
+		t.Fatalf("expected ParseTaskProgressKind(rework) to fail")
+	}
+}
+
+func TestDecideTaskProgressSignalMatrix(t *testing.T) {
+	decide := func(
+		t *testing.T,
+		kind inboxfollow.TaskProgressKind,
+		elig inboxfollow.ItemEligibility,
+		settle inboxfollow.SettlementState,
+		link inboxfollow.TaskWaitLink,
+		budget inboxfollow.FollowBudget,
+		syncNeed inboxfollow.ExternalSyncNeed,
+		twin inboxfollow.TwinState,
+	) inboxfollow.ProgressDecision {
+		t.Helper()
+		ctxVal, fail := outcome.Unpack(
+			inboxfollow.NewProgressContextBuilder(kind, elig, settle).
+				Follow(link, budget, syncNeed).
+				Twin(twin).
+				Build(),
+		)
+		if fail != nil {
+			t.Fatalf("Build failed: %v", fail)
+		}
+		return inboxfollow.DecideTaskProgressSignal(ctxVal)
+	}
+
+	cases := []struct {
+		name     string
+		kind     inboxfollow.TaskProgressKind
+		elig     inboxfollow.ItemEligibility
+		settle   inboxfollow.SettlementState
+		link     inboxfollow.TaskWaitLink
+		budget   inboxfollow.FollowBudget
+		syncNeed inboxfollow.ExternalSyncNeed
+		twin     inboxfollow.TwinState
+		want     inboxfollow.ProgressDecision
+	}{
+		{
+			name:     "ineligible item is always noop",
+			kind:     inboxfollow.TaskProgressKindBlocked(),
+			elig:     inboxfollow.ItemEligibilityBlocked(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedWanted(),
+			twin:     inboxfollow.TwinStateReady(),
+			want:     inboxfollow.ProgressDecisionNoop(),
+		},
+		{
+			name:     "implicit link without explicit follow(task) is always noop",
+			kind:     inboxfollow.TaskProgressKindBlocked(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkImplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedWanted(),
+			twin:     inboxfollow.TwinStateReady(),
+			want:     inboxfollow.ProgressDecisionNoop(),
+		},
+		{
+			name:     "in-flight turn defers without stamping dedup",
+			kind:     inboxfollow.TaskProgressKindBlocked(),
+			elig:     inboxfollow.ItemEligibilityInFlight(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedNone(),
+			twin:     inboxfollow.TwinStateReady(),
+			want:     inboxfollow.ProgressDecisionDefer(),
+		},
+		{
+			name:     "duplicate transition is noop",
+			kind:     inboxfollow.TaskProgressKindBlocked(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateDuplicateEvent(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedNone(),
+			twin:     inboxfollow.TwinStateReady(),
+			want:     inboxfollow.ProgressDecisionNoop(),
+		},
+		{
+			name:     "blocked with budget and ready twin wakes twin once",
+			kind:     inboxfollow.TaskProgressKindBlocked(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedNone(),
+			twin:     inboxfollow.TwinStateReady(),
+			want:     inboxfollow.ProgressDecisionWakeTwinOnce(),
+		},
+		{
+			name:     "blocked with pending twin policy defers",
+			kind:     inboxfollow.TaskProgressKindBlocked(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedNone(),
+			twin:     inboxfollow.TwinStatePending(),
+			want:     inboxfollow.ProgressDecisionDefer(),
+		},
+		{
+			name:     "blocked with twin disabled downgrades to surface owner due",
+			kind:     inboxfollow.TaskProgressKindBlocked(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedNone(),
+			twin:     inboxfollow.TwinStateSessionUnavailable(),
+			want:     inboxfollow.ProgressDecisionSurfaceOwnerDue(),
+		},
+		{
+			name:     "blocked with absent twin downgrades to surface owner due",
+			kind:     inboxfollow.TaskProgressKindBlocked(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedNone(),
+			twin:     inboxfollow.TwinStateAbsent(),
+			want:     inboxfollow.ProgressDecisionSurfaceOwnerDue(),
+		},
+		{
+			name:     "blocked with exhausted checks (>=3) hands back to owner as follow_up_ask",
+			kind:     inboxfollow.TaskProgressKindBlocked(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetExhausted(),
+			syncNeed: inboxfollow.ExternalSyncNeedWanted(),
+			twin:     inboxfollow.TwinStateReady(),
+			want:     inboxfollow.ProgressDecisionSurfaceFollowUpAsk(),
+		},
+		{
+			name:     "needs_owner without external sync records chain only (no double notification)",
+			kind:     inboxfollow.TaskProgressKindNeedsOwner(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedNone(),
+			twin:     inboxfollow.TwinStateReady(),
+			want:     inboxfollow.ProgressDecisionRecordChainOnly(),
+		},
+		{
+			name:     "needs_owner with external sync and ready twin wakes twin once",
+			kind:     inboxfollow.TaskProgressKindNeedsOwner(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedWanted(),
+			twin:     inboxfollow.TwinStateReady(),
+			want:     inboxfollow.ProgressDecisionWakeTwinOnce(),
+		},
+		{
+			name:     "needs_owner with external sync and pending twin defers",
+			kind:     inboxfollow.TaskProgressKindNeedsOwner(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedWanted(),
+			twin:     inboxfollow.TwinStatePending(),
+			want:     inboxfollow.ProgressDecisionDefer(),
+		},
+		{
+			name:     "needs_owner with external sync but twin disabled records chain only (never surfaces owner due)",
+			kind:     inboxfollow.TaskProgressKindNeedsOwner(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetAvailable(),
+			syncNeed: inboxfollow.ExternalSyncNeedWanted(),
+			twin:     inboxfollow.TwinStateSessionUnavailable(),
+			want:     inboxfollow.ProgressDecisionRecordChainOnly(),
+		},
+		{
+			name:     "needs_owner with external sync but checks>=3 records chain only",
+			kind:     inboxfollow.TaskProgressKindNeedsOwner(),
+			elig:     inboxfollow.ItemEligibilityEligible(),
+			settle:   inboxfollow.SettlementStateFresh(),
+			link:     inboxfollow.TaskWaitLinkExplicit(),
+			budget:   inboxfollow.FollowBudgetExhausted(),
+			syncNeed: inboxfollow.ExternalSyncNeedWanted(),
+			twin:     inboxfollow.TwinStateReady(),
+			want:     inboxfollow.ProgressDecisionRecordChainOnly(),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := decide(t, tc.kind, tc.elig, tc.settle, tc.link, tc.budget, tc.syncNeed, tc.twin)
+			if got != tc.want {
+				t.Fatalf("decision = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}

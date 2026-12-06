@@ -1233,18 +1233,7 @@ func (s *Service) updateSupervisionWithCloseGuarded(ctx context.Context, id stri
 	if closing == nil {
 		return s.updateSupervisionGuarded(ctx, id, guard, change)
 	}
-	s.loadSeen(ctx)
-	_ = s.loadTaskActivity(ctx)
-	// Match guarded supervision writes: the to-do writer must be acquired before the ledger writer.
-	s.todos.writing.Lock()
-	s.supervise.writeMu.Lock()
-	v, changed, err := s.updateSupervisionGuardedLockedAt(ctx, id, time.Now().UTC(), guard, change, closing)
-	s.supervise.writeMu.Unlock()
-	s.todos.writing.Unlock()
-	if closing.after != nil {
-		closing.after()
-	}
-	return v, changed, err
+	return s.updateSupervisionWithCloseBody(ctx, id, guard, change, closing)
 }
 
 // reviewDoneTodo closes todo id after its review (done_by review or cancelled, with reason); false when it was done already. An

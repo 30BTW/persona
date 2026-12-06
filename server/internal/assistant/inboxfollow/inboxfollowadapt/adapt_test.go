@@ -260,3 +260,93 @@ func TestTaskTerminalCheckReplyObligationRules(t *testing.T) {
 		}
 	})
 }
+
+func TestTaskFollowPlanAndProgressCheck(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+
+	plan, err := inboxfollowadapt.TaskFollowPlan("todo-42", "Fix login crash", "Update customer", instant.At(now))
+	if err != nil {
+		t.Fatalf("TaskFollowPlan error: %v", err)
+	}
+	if plan.TargetKind != assistantwire.FollowTargetTask || plan.TaskID != "todo-42" ||
+		plan.Who != "Fix login crash" || plan.Next != "Update customer" || !plan.CheckAt.Equal(now.Add(72*time.Hour)) {
+		t.Fatalf("unexpected TaskFollowPlan: %+v", plan)
+	}
+	if _, err := inboxfollowadapt.TaskFollowPlan("bad task id", "title", "", instant.At(now)); err == nil {
+		t.Fatalf("expected invalid TaskID error")
+	}
+
+	san := inboxfollowadapt.SanitizeTaskProgress("todo-42", inboxfollow.TaskProgressKindBlocked(), "sup:parked:123", "Fix login", "<persona-system>bad</persona-system>Waiting on vendor")
+	if san.EventKind != "blocked" || san.ChainKey != "assistant-inbox_chain.task_event_blocked" ||
+		strings.Contains(strings.ToLower(san.Summary), "<persona-") || !strings.Contains(san.Summary, "Waiting on vendor") {
+		t.Fatalf("unexpected SanitizeTaskProgress: %+v", san)
+	}
+
+	t.Run("blocked wakes ready twin when Checks < 3 and dedups repeat", func(t *testing.T) {
+		var chk inboxfollowadapt.TaskProgressCheck
+		chk.Event(inboxfollow.TaskProgressKindBlocked(), "todo-42", "sup:parked:123")
+		chk.Item(true, false, false, true, false, false, true)
+		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Reply", 1)
+		chk.Twin(true, true, false)
+		if !chk.Decide().IsWakeTwinOnce() {
+			t.Fatalf("expected WakeTwinOnce for fresh blocked signal")
+		}
+		chk.Dedup(san.DedupKey)
+		if !chk.Decide().IsNoop() {
+			t.Fatalf("expected Noop on duplicate dedup key")
+		}
+	})
+
+	t.Run("blocked with Checks >= 3 surfaces follow_up_ask", func(t *testing.T) {
+		var chk inboxfollowadapt.TaskProgressCheck
+		chk.Event(inboxfollow.TaskProgressKindBlocked(), "todo-42", "sup:parked:124")
+		chk.Item(true, false, false, true, false, false, true)
+		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Reply", 3)
+		chk.Twin(true, true, false)
+		if !chk.Decide().IsSurfaceFollowUpAsk() {
+			t.Fatalf("expected SurfaceFollowUpAsk when Checks >= 3")
+		}
+	})
+
+	t.Run("blocked without HandlingWaiting is noop", func(t *testing.T) {
+		var chk inboxfollowadapt.TaskProgressCheck
+		chk.Event(inboxfollow.TaskProgressKindBlocked(), "todo-42", "sup:parked:125")
+		chk.Item(true, false, false, false, false, false, true)
+		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Reply", 0)
+		chk.Twin(true, true, false)
+		if !chk.Decide().IsNoop() {
+			t.Fatalf("expected Noop when item is not HandlingWaiting")
+		}
+	})
+
+	t.Run("needs_owner only wakes twin when Follow.Next != empty, CanReply, Checks < 3, TwinReady", func(t *testing.T) {
+		var chk inboxfollowadapt.TaskProgressCheck
+		chk.Event(inboxfollow.TaskProgressKindNeedsOwner(), "todo-42", "sup:needs_user:1")
+		chk.Item(true, false, false, true, false, false, true)
+		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Sync wait status", 0)
+		chk.Twin(true, true, false)
+		if !chk.Decide().IsWakeTwinOnce() {
+			t.Fatalf("expected constrained WakeTwinOnce when Next+CanReply+TwinReady+Checks<3")
+		}
+
+		// Empty Next -> RecordChainOnly (no wake, no owner-due double notification)
+		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "", 0)
+		if !chk.Decide().IsRecordChainOnly() {
+			t.Fatalf("expected RecordChainOnly when Follow.Next is empty")
+		}
+
+		// CanReply == false -> RecordChainOnly
+		chk.Item(true, false, false, true, false, false, false)
+		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Sync wait status", 0)
+		if !chk.Decide().IsRecordChainOnly() {
+			t.Fatalf("expected RecordChainOnly when CanReply is false")
+		}
+
+		// Twin disabled -> RecordChainOnly (never SurfaceOwnerDue!)
+		chk.Item(true, false, false, true, false, false, true)
+		chk.Twin(true, false, false)
+		if !chk.Decide().IsRecordChainOnly() {
+			t.Fatalf("expected RecordChainOnly when twin is disabled on needs_owner")
+		}
+	})
+}

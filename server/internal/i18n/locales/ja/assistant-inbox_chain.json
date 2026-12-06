@@ -69,5 +69,7 @@
   "check_started": "予定どおり再確認",
   "task_event_done": "関連タスクが完了しました。後続対応を確認してください",
   "task_event_cancelled": "関連タスクがキャンセルされました。後続対応を確認してください",
-  "task_event_failed_start": "関連タスクの開始に失敗しました。後続対応を確認してください"
+  "task_event_failed_start": "関連タスクの開始に失敗しました。後続対応を確認してください",
+  "task_event_blocked": "関連タスクがブロックされています。後続対応を確認してください",
+  "task_event_needs_owner": "関連タスクがあなたの確認を待っています"
 }

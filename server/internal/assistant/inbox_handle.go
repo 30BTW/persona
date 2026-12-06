@@ -118,6 +118,7 @@ func (b *inboxBook) admitInboxSourceWake(it *InboxItem, now time.Time) {
 	if a == nil {
 		return
 	}
+	progressChecked := false
 	for i := range a.Pending {
 		if !a.Pending[i].Deferred {
 			continue
@@ -165,8 +166,15 @@ func (b *inboxBook) admitInboxSourceWake(it *InboxItem, now time.Time) {
 		case prompts.NoteTaskEvent:
 			b.wakeInboxConversation(it, now)
 			if it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetTask && it.Follow.TaskID == n.TaskID {
-				it.Follow.CheckAt, it.Follow.Due = nil, false
-				a.Back = HandlingDone
+				if taskapp.IsTaskProgressToken(n.Text) {
+					if !progressChecked {
+						progressChecked = true
+						it.Follow.Checks++
+					}
+				} else {
+					it.Follow.CheckAt, it.Follow.Due = nil, false
+					a.Back = HandlingDone
+				}
 			}
 			b.setHandling(it, HandlingLooking, "", now)
 		default:
@@ -466,13 +474,9 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 		return
 	}
 	machine, sid, wake := a.MachineID, a.SessionID, a.Wake
-	pending := append([]inboxNote(nil), a.Pending...)
-	base := a.told - len(pending)
-	delivered := map[int]bool{}
-	notes := make([]inboxNote, 0, len(pending))
-	for i, n := range pending {
+	notes := make([]inboxNote, 0, len(a.Pending))
+	for _, n := range a.Pending {
 		if !n.Deferred {
-			delivered[base+i+1] = true
 			notes = append(notes, n)
 		}
 	}
@@ -523,7 +527,7 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 	if it.Agent == a && a.SessionID == sid {
 		switch {
 		case err == nil:
-			a.keepToldOthers(delivered) // notes queued while it was sent, including held ones, go next time
+			a.keepToldOthers(notes) // notes queued while it was sent, including held ones, go next time
 			if wake {
 				a.Wake = false
 				if it.Handling == nil || it.Handling.State != HandlingAgent {

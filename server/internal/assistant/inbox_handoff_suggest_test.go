@@ -157,10 +157,10 @@ func TestInboxSuggestHandoffRefusesIneligibleTargets(t *testing.T) {
 }
 
 func TestInboxSuggestHandoffConfirmDeliversAndAllowsWriteBack(t *testing.T) {
-	for _, tc := range []struct{ name, session, wantChainText string }{
-		{"main", "m1", "交给了 Persona 主对话"},
-		{"leader", "lead-1", "交给了「Release Ops」"},
-		{"task", "task-chat-1", "交给了「Login fix chat」"},
+	for _, tc := range []struct{ name, session, wantChainText, wantState string }{
+		{"main", "m1", "交给了 Persona 主对话", HandlingDone},
+		{"leader", "lead-1", "交给了「Release Ops」", HandlingDone},
+		{"task", "task-chat-1", "交给了「Login fix chat」", HandlingWaiting},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, lark, it := handoffSuggestHub(t)
@@ -199,9 +199,9 @@ func TestInboxSuggestHandoffConfirmDeliversAndAllowsWriteBack(t *testing.T) {
 				}
 			}
 			h.Service.inbox.mu.Unlock()
-			if handlingState != HandlingDone || confirmedEntry == nil || !confirmedEntry.Edited || confirmedEntry.Detail != "Edited handoff note" ||
+			if handlingState != tc.wantState || confirmedEntry == nil || !confirmedEntry.Edited || confirmedEntry.Detail != "Edited handoff note" ||
 				handedEntry == nil || handedEntry.Text != tc.wantChainText || handedEntry.Link.MachineID != "server" {
-				t.Fatalf("state=%q confirmed=%+v handed=%+v", handlingState, confirmedEntry, handedEntry)
+				t.Fatalf("state=%q want=%q confirmed=%+v handed=%+v", handlingState, tc.wantState, confirmedEntry, handedEntry)
 			}
 			if code, stale := suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm"}`); code != 409 || stale["code"] != "suggestion_stale" || len(sendOnces(h.f)) != 1 {
 				t.Fatalf("stale confirm: %d %v sent=%d", code, stale, len(sendOnces(h.f)))

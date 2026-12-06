@@ -164,17 +164,10 @@ func (a *InboxAgent) keepToldSince(told int) {
 	a.Pending = a.Pending[len(a.Pending)-min(max(a.told-told, 0), len(a.Pending)):]
 }
 
-// keepToldOthers removes exactly the queue positions one selective delivery carried. Deferred notes before a ready
-// informational note therefore stay queued without disturbing the existing append-and-trim told accounting.
-func (a *InboxAgent) keepToldOthers(delivered map[int]bool) {
-	base := a.told - len(a.Pending)
-	kept := a.Pending[:0]
-	for i, n := range a.Pending {
-		if !delivered[base+i+1] {
-			kept = append(kept, n)
-		}
-	}
-	a.Pending = kept
+// keepToldOthers removes delivered non-deferred notes in order while preserving all deferred notes,
+// concurrent duplicate arrivals, and queues whose length changed (e.g. deferred drops or head trims).
+func (a *InboxAgent) keepToldOthers(delivered []inboxNote) {
+	a.Pending = taskapp.KeepUndeliveredNotes(a.Pending, delivered, func(n inboxNote) bool { return n.Deferred })
 }
 
 // lost: conversation sid was found gone.
