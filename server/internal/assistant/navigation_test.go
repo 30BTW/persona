@@ -175,22 +175,10 @@ func TestNavigationSidebarPages(t *testing.T) {
 	if sentPages, _ := sent[0]["pages"].(map[string]any); sentPages["more"] != false {
 		t.Fatalf("the More choice was not told to the apps: %v", sent)
 	}
-	navigationCall(t, s, "PUT", `{"start":"kb"}`, roleFull)
-	if _, got = navigationCall(t, s, "GET", "", roleFull); got["pages"] == nil || got["start"] != "kb" {
-		t.Fatalf("a change of the start page kept the pages: %v", got)
-	}
 	hub.take()
-	long := `"` + strings.Repeat("长", 41) + `"`
+	// the shapes themselves are navprefs' (`TestPagesCheck`); here, that the route refuses one and tells no one
 	for _, bad := range []string{
-		`{"pages":{"order":[""],"shown":[],"hidden":[]}}`,
 		`{"pages":{"order":["Not A Key"],"shown":[],"hidden":[]}}`,
-		`{"pages":{"order":[],"shown":[],"hidden":[],"groups":[{"id":"work"},{"id":"work"}]}}`,
-		`{"pages":{"order":[],"shown":[],"hidden":[],"groups":[{"id":"u:x1"}]}}`,
-		`{"pages":{"order":[],"shown":[],"hidden":[],"groups":[{"id":"Work Bench","title":"x"}]}}`,
-		`{"pages":{"order":[],"shown":[],"hidden":[],"groups":[{"id":"u:x1","title":` + long + `}]}}`,
-		`{"pages":{"order":[],"shown":[],"hidden":[],"removed":["u:x1"]}}`,
-		`{"pages":{"order":[],"shown":[],"hidden":[],"assign":{"inbox":"Not An Id"}}}`,
-		`{"pages":{"order":[` + strings.Repeat(`"home",`, navprefs.PagesMost) + `"home"],"shown":[],"hidden":[]}}`,
 		`{"pages":1}`,
 	} {
 		if code, _ := navigationCall(t, s, "PUT", bad, roleFull); code != http.StatusBadRequest {
@@ -199,6 +187,23 @@ func TestNavigationSidebarPages(t *testing.T) {
 	}
 	if sent := hub.take(); len(sent) != 0 {
 		t.Fatalf("refused arrangements told the apps %v", sent)
+	}
+}
+
+// The pages pinned to a phone's tab bar (#24479) through the route: only the tabs told to the apps and `full` only
+// (left out until stored: `TestNavigationStartPage`; shape and merging: navprefs'; the capability: integrations').
+func TestNavigationTabs(t *testing.T) {
+	s, hub := navigationService(t, newSettingsBoardStore())
+	if code, got := navigationCall(t, s, "PUT", `{"tabs":["inbox"]}`, roleFull); code != http.StatusOK || fmt.Sprint(got["tabs"]) != "[inbox]" {
+		t.Fatalf("PUT tabs: %d %v", code, got)
+	}
+	if sent := hub.take(); len(sent) != 1 || fmt.Sprint(sent[0]["tabs"]) != "[inbox]" || sent[0]["pages"] != nil {
+		t.Fatalf("a change of the tabs told %v", sent)
+	}
+	bad, _ := navigationCall(t, s, "PUT", `{"tabs":["inbox","inbox"]}`, roleFull)
+	answer, _ := navigationCall(t, s, "PUT", `{"tabs":["kb"]}`, roleAnswer)
+	if bad != http.StatusBadRequest || answer != http.StatusForbidden {
+		t.Fatalf("a refused shape %d (want 400), an answer-only device %d (want 403)", bad, answer)
 	}
 }
 
@@ -232,12 +237,8 @@ func TestNavigationOverview(t *testing.T) {
 		t.Fatalf("the cards came back as %v", cards)
 	}
 
-	// a PUT of another field leaves the cards alone, and tells nothing of them
+	// a PUT of another field leaves the cards alone (navprefs' Apply), and tells nothing of them
 	navigationCall(t, s, "PUT", `{"start":"kb"}`, roleFull)
-	navigationCall(t, s, "PUT", `{"pages":{"order":[],"shown":[],"hidden":["kb"]}}`, roleFull)
-	if _, got = navigationCall(t, s, "GET", "", roleAnswer); len(got["overview"].([]any)) != 3 || got["start"] != "kb" {
-		t.Fatalf("other changes moved the cards: %v", got)
-	}
 	for _, m := range hub.take() {
 		if _, has := m["overview"]; has {
 			t.Fatalf("a change of another field told the cards: %v", m)
@@ -267,13 +268,7 @@ func TestNavigationOverview(t *testing.T) {
 		`{"overview":[1]}`,
 		`{"overview":"example-quota/left"}`,
 		`{"overview":[{"extension":"","id":"left"}]}`,
-		`{"overview":[{"extension":"example-quota"}]}`,
 		`{"overview":[{"extension":"Example","id":"left"}]}`,
-		`{"overview":[{"extension":"example/quota","id":"left"}]}`,
-		`{"overview":[{"extension":"example-quota","id":"` + strings.Repeat("x", 33) + `"}]}`,
-		`{"overview":[{"extension":"example-quota","id":"left","span":"wide"}]}`,
-		`{"overview":[{"extension":"example-quota","id":"left","hidden":"yes"}]}`,
-		`{"overview":[{"extension":"example-quota","id":"left"},{"extension":"example-quota","id":"left","span":"full"}]}`,
 		`{"overview":[` + strings.Join(many, ",") + `]}`,
 	} {
 		if code, _ := navigationCall(t, s, "PUT", bad, roleFull); code != http.StatusBadRequest {

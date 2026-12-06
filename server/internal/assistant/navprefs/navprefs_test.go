@@ -1,6 +1,8 @@
 package navprefs_test
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,5 +35,108 @@ func TestKeepSections(t *testing.T) {
 		if got := show(navprefs.KeepSections(c.stored, c.list)); got != c.want {
 			t.Errorf("navprefs.KeepSections(%s, %s) = %q, want %q", show(c.stored), show(c.list), got, c.want)
 		}
+	}
+}
+
+// CheckTabs (#24479): page keys as the start page's, each once, at most TabsMost; an empty list is every pin taken off
+// and is kept as such by the route, so it passes here too.
+func TestCheckTabs(t *testing.T) {
+	for _, ok := range [][]string{nil, {}, {"inbox"}, {"inbox", "p:example-today/today", "todos"}} {
+		if err := navprefs.CheckTabs(ok); err != nil {
+			t.Errorf("CheckTabs(%v): %v, want no error", ok, err)
+		}
+	}
+	tooMany := make([]string, 0, navprefs.TabsMost+1)
+	for i := range navprefs.TabsMost + 1 {
+		tooMany = append(tooMany, fmt.Sprintf("page%d", i))
+	}
+	for _, bad := range [][]string{{""}, {"Not A Key"}, {"../settings"}, {"p:only-extension"}, {"inbox", "inbox"}, tooMany} {
+		if err := navprefs.CheckTabs(bad); err == nil {
+			t.Errorf("CheckTabs(%.40v): no error, want one", bad)
+		}
+	}
+}
+
+// Pages.Check and CheckOverview (#9071, #9745): the shapes the apps write. The route's own refusal is
+// `TestNavigationSidebarPages` and `TestNavigationOverview`.
+func TestPagesCheck(t *testing.T) {
+	long := strings.Repeat("长", 41)
+	for _, bad := range []navprefs.Pages{
+		{Order: []string{""}},
+		{Order: []string{"Not A Key"}},
+		{Groups: []navprefs.Group{{ID: "work"}, {ID: "work"}}},
+		{Groups: []navprefs.Group{{ID: "u:x1"}}},
+		{Groups: []navprefs.Group{{ID: "Work Bench", Title: "x"}}},
+		{Groups: []navprefs.Group{{ID: "u:x1", Title: long}}},
+		{Removed: []string{"u:x1"}},
+		{Assign: map[string]string{"inbox": "Not An Id"}},
+		{Order: slices.Repeat([]string{"home"}, navprefs.PagesMost+1)},
+	} {
+		if err := bad.Check(); err == nil {
+			t.Errorf("Check(%.60v): no error, want one", bad)
+		}
+	}
+	ok := navprefs.Pages{Order: []string{"inbox", "p:example-today/today"}, Shown: []string{"kb"}, Hidden: []string{"todos"},
+		Groups: []navprefs.Group{{ID: ""}, {ID: "workbench", Title: "Work"}, {ID: "u:a1b2", Title: "生活"}},
+		Assign: map[string]string{"inbox": "workbench"}, Removed: []string{"assets"}}
+	if err := ok.Check(); err != nil {
+		t.Errorf("Check(a whole arrangement): %v, want no error", err)
+	}
+}
+
+func TestCheckOverviewShapes(t *testing.T) {
+	card := navprefs.OverviewPlace{Extension: "example-quota", ID: "left"}
+	for _, bad := range [][]navprefs.OverviewPlace{
+		{{Extension: "example-quota"}},
+		{{Extension: "example/quota", ID: "left"}},
+		{{Extension: "example-quota", ID: strings.Repeat("x", 33)}},
+		{{Extension: "example-quota", ID: "left", Span: "wide"}},
+		{card, {Extension: "example-quota", ID: "left", Span: "full"}},
+		{{Section: "Needs You"}},
+		{{Section: "needs_you", ID: "left"}},
+		slices.Repeat([]navprefs.OverviewPlace{card}, navprefs.OverviewMost+1),
+	} {
+		if err := navprefs.CheckOverview(bad); err == nil {
+			t.Errorf("CheckOverview(%.60v): no error, want one", bad)
+		}
+	}
+	if err := navprefs.CheckOverview([]navprefs.OverviewPlace{card, {Section: "needs_you"}, {Extension: "example-today", ID: "agenda", Hidden: true, Span: "half"}}); err != nil {
+		t.Errorf("CheckOverview(a whole arrangement): %v, want no error", err)
+	}
+}
+
+// Record.Check and Record.Apply (#9071, #24479): a body carries at least one field and each is of its shape; applying
+// one takes in only the fields it carries and says only those, so an app holding an unsent change of another keeps it.
+func TestRecordCheckAndApply(t *testing.T) {
+	start, tabs := "inbox", []string{"inbox"}
+	if err := (navprefs.Record{}).Check(); err == nil {
+		t.Error("a body of no fields: no error, want one")
+	}
+	bad := "Not A Key"
+	for _, r := range []navprefs.Record{{Start: &bad}, {Tabs: &[]string{"inbox", "inbox"}}, {Pages: &navprefs.Pages{Order: []string{""}}}} {
+		if err := r.Check(); err == nil {
+			t.Errorf("Check(%v): no error, want one", r)
+		}
+	}
+	if err := (navprefs.Record{Start: &start, Tabs: &tabs}).Check(); err != nil {
+		t.Errorf("a whole body: %v, want no error", err)
+	}
+	kept := navprefs.Pages{Order: []string{"kb"}}
+	n := navprefs.Record{Start: &start, Pages: &kept}
+	ev := n.Apply(navprefs.Record{Tabs: &tabs})
+	if n.Start != &start || n.Pages != &kept || n.Tabs == nil || (*n.Tabs)[0] != "inbox" {
+		t.Fatalf("applying the tabs changed another field: %+v", n)
+	}
+	if ev["tabs"] == nil || ev["start"] != nil || ev["pages"] != nil || ev["type"] != "navigation" {
+		t.Fatalf("applying the tabs says %v, want the tabs alone", ev)
+	}
+	sections := []navprefs.OverviewPlace{{Section: "needs_you"}, {Extension: "example", ID: "a"}}
+	n.Overview = &sections
+	ev = n.Apply(navprefs.Record{Overview: &[]navprefs.OverviewPlace{{Extension: "example", ID: "b"}}})
+	if got := *n.Overview; len(got) != 2 || got[0].Section != "needs_you" || got[1].ID != "b" {
+		t.Fatalf("a list of only cards lost the sections: %+v", got)
+	}
+	if ev["overview"] == nil || ev["tabs"] != nil {
+		t.Fatalf("applying Overview says %v, want Overview alone", ev)
 	}
 }

@@ -599,4 +599,8 @@ func TestIntegrationProjectionCapabilityInHello(t *testing.T) {
 	if !slices.Contains(params["capabilities"].([]string), assistantwire.CapabilityIntegrationsProjection) {
 		t.Fatal("manager.hello does not advertise the Integrations projection")
 	}
+	// and that it keeps the pages pinned to a phone's tab bar (#24479), so the hub lists navigation_tabs
+	if !slices.Contains(params["capabilities"].([]string), assistantwire.CapabilityNavigationTabs) {
+		t.Fatal("manager.hello does not advertise navigation_tabs")
+	}
 }

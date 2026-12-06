@@ -389,6 +389,7 @@ The authenticated WS `hello.features` lists server capabilities. Trusted `/healt
   - `assistant_pages` only while the default manager names it in its `manager.hello` capabilities, the same way (an extension's report cannot add it; #15017, #13020, [dashboards.md](../assistant/dashboards.md)): the assistant's pages, Dashboards. The built-in manager names it whenever it keeps pages, the switch on or off: the reserved extension `-pages` among `GET /api/v1/extensions/-/ui`'s places (including `overview_card` places `g_<16 hex>` for kept watch pages on Overview when requested with `?pages_overview=1`) and its pages at `POST /api/v1/extensions/-pages/-/ui/{index|pg_…|g_…}`, the top-level boolean `dashboards` of `GET` / `PUT /api/v1/assistant` (absent or false: off) and the `assistant_pages` event. The apps show the **Let Persona make dashboards** switch in Settings › Assistant only while the hub lists it.
   - `health_tell` only while the default manager is connected and names it in `manager.hello`; extension reports cannot enable it. The core keeps it available without the Health data module. See "Tell Health".
   - `health_items` only while the default manager names it in its hello: ordered health items and revisions (see "Health items"). Extension reports cannot enable it.
+  - `navigation_tabs` only while the default manager names it in its `manager.hello` capabilities (an extension's report cannot add it): navigation's `tabs`, the pages pinned to a phone's tab bar (see "Navigation", #24479). Without it a client keeps its pins on the device.
   - `health_intake` only while the default manager is connected and names it in its `manager.hello` capabilities (an extension's report cannot add it): built-in water and protein records, daily totals, undo markers and the changes feed (see "Health intake"). Clients check this feature before offering intake controls; an older hub may refuse a watch request with 403 rather than 404.
   - `health_strength` only while the default manager names it in its `manager.hello`: strength exercises, sets, drafts, managed cards and pages under the reserved `-health-intake` id (see "Strength training"). Extension reports cannot enable it. It follows the Health module, independently of whether the owner added strength training.
   - `starred_messages` means the hub relays the starred-message routes. Clients load the index only after seeing the feature. A selected assistant from before those routes answers 404.
@@ -2452,8 +2453,8 @@ clients' fallbacks are in [counts.md](counts.md); the hub's part is its "The hub
 | POST | `/api/v1/workspace-board` | `{revision,action,...}` → the full updated board; `full` only, a stale revision gets 409 `conflict` |
 | GET | `/api/v1/workspace-board/settings` | `{enabled,can_write}`: the board switch (#2475), one per hub; when never set, inferred from whether the board has been changed, see "Workspace board" |
 | PUT | `/api/v1/workspace-board/settings` | `{enabled}` → `{enabled,can_write}`; `full` only, missing `enabled` returns 400 |
-| GET | `/api/v1/navigation` | `{"start"?, "pages"?, "overview"?}`: the page the apps open on, the sidebar's arrangement (#9071) and Overview's extension cards (#9745) with its own sections (#10905), one per hub, so the owner's for all their devices; each is left out until something is stored, see "Navigation" |
-| PUT | `/api/v1/navigation` | `{start?, pages?, overview?}` → the record; `full` only; none of them, or one of another shape, returns 400 |
+| GET | `/api/v1/navigation` | `{"start"?, "pages"?, "overview"?, "tabs"?}`: the page the apps open on, the sidebar's arrangement (#9071), Overview's extension cards (#9745) with its own sections (#10905) and the pages pinned to a phone's tab bar (#24479), one per hub, so the owner's for all their devices; each is left out until something is stored, see "Navigation" |
+| PUT | `/api/v1/navigation` | `{start?, pages?, overview?, tabs?}` → the record; `full` only; none of them, or one of another shape, returns 400 |
 | GET | `/api/v1/agents/turn-changes/settings` | `{shown,configured,can_write}`: whether a finished Agent reply ends with the Changed files card (#23287), one per hub, off until someone turns it on; see "Changed files after each reply" |
 | PUT | `/api/v1/agents/turn-changes/settings` | `{shown, only_if_unset?}` → `{shown,configured,can_write}`; `full` only, missing `shown` returns 400 |
 | GET | `/api/v1/settings/web-fonts` | The default manager's shared web font choices `{sans, mono}`. Each choice is `{preset, family?}` and starts at `{"preset":"default"}` |
@@ -3939,7 +3940,7 @@ Server → client:
 | `saved_agent_searches` | `revision` (decimal string): the default manager committed a saved-query mutation; re-read the collection while its view is open, respecting the message's manager stamp. No query/name payload; see "Saved Agent searches" |
 | `workspace_board` | `revision`: a board change was saved; the client re-reads the full state; doesn't indicate an Agent state change |
 | `workspace_board_settings` | `enabled`: the board switch changed (`PUT /api/v1/workspace-board/settings`); clients show or hide the entry accordingly |
-| `navigation` | `start`, `pages` and / or `overview`, whichever changed (`PUT /api/v1/navigation`, "Navigation"): clients keep the start page for their next opening and draw the sidebar's arrangement and Overview's cards and sections |
+| `navigation` | `start`, `pages`, `overview` and / or `tabs`, whichever changed (`PUT /api/v1/navigation`, "Navigation"): clients keep the start page for their next opening and draw the sidebar's arrangement, Overview's cards and sections and a phone's pinned tabs |
 | `urgent_call` | `{id, state, conversation}`: an urgent call moved on (answered, declined, missed, ended, cancelled when its card was answered elsewhere); a phone still ringing for it ends the call (`docs/assistant/urgent-call.md`) |
 | `live_calls` | `end?`: the calls going on now changed (a call started, ended, moved to another conversation or is being ended; never on a heartbeat); clients re-read `GET /api/v1/assistant/live-calls`. `end` names the calls another device asked to end: the device or the voice extension carrying one hangs up (#21320). An older hub drops the type and the apps show no call elsewhere |
 | `kb_selection` | —: the knowledge base's selection was saved (`PUT /api/v1/kb/selection`, or a per-item change from the assistant); clients re-read `GET /api/v1/kb/selection` |
@@ -7893,9 +7894,18 @@ every device of theirs follows it.
   manager keeps the sections where they are and gives the cards the stored cards' places in the new order (one it did not
   have after the last of them; none: at the end, where the cards are by default), and stores and pushes that. Like the others, it is left out until stored, and an app hands
   over the arrangement it kept while there was none.
-- PUT `{start?, pages?, overview?}` (at least one) changes only the fields it carries and pushes only those, so an app with an unsent
+- `tabs` (#24479; the manager names `navigation_tabs` in its `manager.hello`, so the hub lists it in `hello.features`) is the pages
+  pinned to a phone's tab bar, in order: `["inbox", "p:<extension>/<page>"]`, keys of `start`'s shape, each once, at most 8. One
+  list for all the user's devices: each takes from the front the pages it has, up to its own room (the iPhone shows two), and skips
+  the others without dropping them, so a page that comes back (a module or an extension switched on again) is pinned again. It is
+  left out until stored; `[]` is every pin taken off. It is a field of its own, not one of `pages`: every app writes `pages` whole
+  and keeps only the fields it knows, so a field inside it would be dropped by the next reorder anywhere. An app that kept pins
+  of its own while the hub had no `navigation_tabs` PUTs them once the hub has it and the answer has none.
+- PUT `{start?, pages?, overview?, tabs?}` (at least one) changes only the fields it carries and pushes only those, so an app with an unsent
   change of another field keeps it. It requires `full` (an `answer` credential gets 403; extension tokens never reach it,
-  `extwire.RouteScopes` does not list it); and broadcasts `{"type":"navigation","start"?:"<page>","pages"?:{…},"overview"?:[…]}`.
+  `extwire.RouteScopes` does not list it); and broadcasts `{"type":"navigation","start"?:"<page>","pages"?:{…},"overview"?:[…],"tabs"?:[…]}`.
+- A default manager from before `tabs` answers a PUT of only `tabs` 400 (`start, pages or overview is required`) and drops `tabs`
+  from a PUT that carries another field too; clients go by `navigation_tabs` in `hello.features`, never by that text.
 - A hub or default manager from before answers 404: the web then keeps the choice in the browser only and says so in the
   setting (`docs/web/web.md` "Start page"). A default manager from before `overview` answers a PUT of only it 400 with its own
   words (`start is required`, #9328; `start or pages is required`, #9351) and leaves it out of the record it answers; the web

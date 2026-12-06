@@ -7,6 +7,7 @@
 package navprefs
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -27,6 +28,78 @@ type Record struct {
 	// (web/src/lib/overview-cards.ts). An empty list is the default chosen (the sections in their order, then every card
 	// in the hub's order, half a row: the cards last, #11147), not "never chosen".
 	Overview *[]OverviewPlace `json:"overview,omitempty"`
+	// Tabs are the pages pinned to a phone's tab bar (#24479), in order: page keys as for Start. One list for all the
+	// user's devices; each takes from the front the pages it has, up to its own room, and skips (keeps) the rest. An
+	// empty list is every pin taken off, not "never chosen". Top level, not in Pages: every app writes Pages whole and
+	// keeps only the fields it knows, so a field there would be dropped by the next reorder anywhere.
+	Tabs *[]string `json:"tabs,omitempty"`
+}
+
+// TabsMost: pages pinned to a tab bar. A phone shows two; the rest wait for a device with room or the page.
+const TabsMost = 8
+
+// CheckTabs says what in tabs is not of the shape the apps write: page keys as for Start, each once.
+func CheckTabs(tabs []string) error {
+	if len(tabs) > TabsMost {
+		return fmt.Errorf("tabs: at most %d pages", TabsMost)
+	}
+	seen := make(map[string]bool, len(tabs))
+	for _, k := range tabs {
+		if k == "" || !ValidStartPage(k) {
+			return fmt.Errorf("tabs: %q is not a page's key", k)
+		}
+		if seen[k] {
+			return fmt.Errorf("tabs: %s more than once", k)
+		}
+		seen[k] = true
+	}
+	return nil
+}
+
+// Check says what a PUT's body is not of the shape the apps write, and that it carries a field at all: the manager
+// answers 400 with it (docs/protocol/protocol.md "Navigation").
+func (r Record) Check() error {
+	switch {
+	case r.Start == nil && r.Pages == nil && r.Overview == nil && r.Tabs == nil:
+		return errors.New("start, pages, overview or tabs is required")
+	case r.Start != nil && !ValidStartPage(*r.Start):
+		return errors.New("start must be empty, a page's key or p:<extension>/<page>")
+	case r.Pages != nil:
+		return r.Pages.Check()
+	case r.Overview != nil:
+		return CheckOverview(*r.Overview)
+	case r.Tabs != nil:
+		return CheckTabs(*r.Tabs)
+	}
+	return nil
+}
+
+// Apply takes into r the fields body carries, and says what to tell the apps: only those fields, so an app holding an
+// unsent change of another keeps it. Overview keeps the sections a list of only cards does not name (KeepSections).
+func (r *Record) Apply(body Record) map[string]any {
+	ev := map[string]any{"type": "navigation"}
+	if body.Start != nil {
+		r.Start = body.Start
+		ev["start"] = *r.Start
+	}
+	if body.Pages != nil {
+		r.Pages = body.Pages
+		ev["pages"] = r.Pages
+	}
+	if body.Overview != nil {
+		var stored []OverviewPlace
+		if r.Overview != nil {
+			stored = *r.Overview
+		}
+		kept := KeepSections(stored, *body.Overview)
+		r.Overview = &kept
+		ev["overview"] = kept
+	}
+	if body.Tabs != nil {
+		r.Tabs = body.Tabs
+		ev["tabs"] = *r.Tabs
+	}
+	return ev
 }
 
 // OverviewPlace is one of Overview's cards (an extension's overview_card, docs/extensions/extensions.md "UI slots") as
