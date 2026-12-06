@@ -604,7 +604,11 @@ func (d *DB) activateConversationSegment(ctx context.Context, machine, session, 
 			return err
 		}
 		// A successful clear stands on its own. A later rejected input must remain on the new segment.
-		return resolveConversationSwitch(ctx, tx, machine, session, operation, "accepted", "", switchSettlement{keepHandoff: true})
+		if err := resolveConversationSwitch(ctx, tx, machine, session, operation, "accepted", "", switchSettlement{keepHandoff: true}); err != nil {
+			return err
+		}
+		_, err = pauseConversationSharesTx(ctx, tx, machine, session, "conversation_cleared")
+		return err
 	})
 }
 

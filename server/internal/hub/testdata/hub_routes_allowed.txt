@@ -25,6 +25,10 @@ PUT /api/v1/admin/owner-subjects/{subject} # trusted authentication subject rena
 GET /api/v1/admin/devices/{credential_id}/owner # credential authentication binding
 PUT /api/v1/admin/devices/{credential_id}/owner # credential authentication binding
 DELETE /api/v1/admin/devices/{credential_id}/owner # credential withdrawal
+GET /api/v1/admin/managers/{id}/owner # manager-to-owner sharing binding
+PUT /api/v1/admin/managers/{id}/owner # manager-to-owner sharing binding
+DELETE /api/v1/admin/managers/{id}/owner # manager-to-owner sharing unbind
+DELETE /api/v1/admin/shares/{share_id} # audited administrator share revocation and owner notification
 GET /api/v1/admin/machines
 GET /api/v1/admin/mesh
 GET /api/v1/admin/network

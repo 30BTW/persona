@@ -1084,36 +1084,7 @@ func serveHTTP(ctx context.Context, s http.Handler, p assistantwire.HTTPRequest,
 	if p.Query != "" {
 		target += "?" + p.Query
 	}
-	if p.Caller != nil {
-		ctx = devicewire.WithCaller(ctx, *p.Caller)
-	}
-	if p.ShareAuthority != nil {
-		ctx = devicewire.WithShareAuthority(ctx, *p.ShareAuthority)
-	}
-	if p.ModeActor != nil {
-		ctx = devicewire.WithModeActor(ctx, p.ModeActor)
-	}
-	if p.OwnerAnswer {
-		ctx = devicewire.WithOwnerAnswer(ctx)
-	}
-	if p.ClarificationProof != "" {
-		ctx = assistantwire.WithClarificationProof(ctx, p.ClarificationProof)
-	}
-	if p.HandoffApprover != nil { // set by the hub only, never from a header (secret_handoff.go there)
-		ctx = assistantwire.WithHandoffApprover(ctx, *p.HandoffApprover)
-	}
-	if p.Human { // the same: a new conversation a person's own app opens (start.go's route)
-		ctx = assistantwire.WithHumanStart(ctx)
-	}
-	if p.ReplyInput {
-		ctx = assistantwire.WithReplyInput(ctx)
-	}
-	if p.ShareTurnStartProof != "" {
-		ctx = assistantwire.WithShareTurnStartProof(ctx, p.ShareTurnStartProof)
-	}
-	if p.SharePlanStartProof != "" {
-		ctx = assistantwire.WithSharePlanStartProof(ctx, p.SharePlanStartProof)
-	}
+	ctx = p.WithContext(ctx)
 	r, err := http.NewRequestWithContext(ctx, p.Method, target, bytes.NewReader(p.Body))
 	if err != nil {
 		return assistantwire.HTTPResponse{}, &rpc.Error{Code: bus.CodeInvalidParams, Message: err.Error()}
@@ -1140,16 +1111,17 @@ func serveHTTP(ctx context.Context, s http.Handler, p assistantwire.HTTPRequest,
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
-	return assistantwire.HTTPResponse{ShareAuthority: w.shareAuthority, Status: w.status, Header: w.header, Body: w.body.Bytes()}.WithBodyGzip(p.AcceptBodyGzip), nil
+	return assistantwire.HTTPResponse{ShareAuthority: w.shareAuthority, AssistantShareAuthority: w.assistantShareAuthority, Status: w.status, Header: w.header, Body: w.body.Bytes()}.WithBodyGzip(p.AcceptBodyGzip), nil
 }
 
 // recorder keeps a response to send back whole.
 type recorder struct {
-	shareAuthority *devicewire.ShareAuthority
-	header         http.Header
-	status         int
-	body           bytes.Buffer
-	lang           func() i18n.Lang // the request's language, read only when an error is written (i18n.Carrier)
+	shareAuthority          *devicewire.ShareAuthority
+	assistantShareAuthority *devicewire.AssistantShareAuthority
+	header                  http.Header
+	status                  int
+	body                    bytes.Buffer
+	lang                    func() i18n.Lang // the request's language, read only when an error is written (i18n.Carrier)
 }
 
 // Lang is the language apierr writes an i18n.Message in.
@@ -1161,7 +1133,10 @@ func (w *recorder) Lang() i18n.Lang {
 }
 
 func (w *recorder) SetShareAuthority(a devicewire.ShareAuthority) { w.shareAuthority = &a }
-func (w *recorder) Header() http.Header                           { return w.header }
+func (w *recorder) SetAssistantShareAuthority(a devicewire.AssistantShareAuthority) {
+	w.assistantShareAuthority = &a
+}
+func (w *recorder) Header() http.Header { return w.header }
 
 // Grow makes room for n more bytes of body: a route that knows its answer's size and writes it in pieces
 // (writeInboxItems) then fills one buffer instead of growing it step by step.

@@ -23,6 +23,9 @@ var (
 	_ devicewire.ShareExecutionKind = devicewire.ShareExecution{}.Kind
 	_ devicewire.ShareToolID        = devicewire.ShareExecution{}.ToolID
 	_ wireids.SessionID             = devicewire.ShareProjectionRequest{}.SessionID
+	_ wireids.HubID                 = devicewire.AssistantShareAuthority{}.Issuer
+	_ devicewire.ManagerShareID     = devicewire.AssistantShareAuthority{}.Manager
+	_ devicewire.OwnerSubjectID     = devicewire.AssistantShareAuthority{}.OwnerSubject
 )
 
 func TestCallerKindClosedSet(t *testing.T) {
@@ -76,6 +79,7 @@ func TestSharingIDValid(t *testing.T) {
 	zero := []interface{ Valid() bool }{
 		devicewire.CredentialID(""), devicewire.AdmissionID(""), devicewire.SubmissionID(""),
 		devicewire.ShareMessageID(""), devicewire.ShareToolID(""),
+		devicewire.OwnerSubjectID(""), devicewire.ManagerShareID(""),
 	}
 	for _, id := range zero {
 		if id.Valid() {
@@ -86,6 +90,7 @@ func TestSharingIDValid(t *testing.T) {
 		devicewire.CredentialID("cred-1"), devicewire.AdmissionID("adm-1"),
 		devicewire.SubmissionID("sub-1"), devicewire.ShareMessageID("msg-1"),
 		devicewire.ShareToolID("tool-1"),
+		devicewire.OwnerSubjectID("sub-owner-1"), devicewire.ManagerShareID("assistant"),
 	}
 	for _, id := range assigned {
 		if !id.Valid() {
@@ -320,5 +325,26 @@ func TestShareProjectionRequestJSONKeepsLegacyBytes(t *testing.T) {
 	out, err := json.Marshal(cleared)
 	if err != nil || string(out) != `{"session_id":"","incarnation":"inc-1"}` {
 		t.Errorf("cleared request = %s, err = %v", out, err)
+	}
+}
+
+func TestAssistantShareAuthorityJSON(t *testing.T) {
+	auth := devicewire.AssistantShareAuthority{
+		Issuer:          wireids.HubID("hub-1"),
+		Manager:         devicewire.ManagerShareID("assistant"),
+		OwnerSubject:    devicewire.OwnerSubjectID("00000000-0000-4000-8000-000000000001"),
+		BindingRevision: 2,
+	}
+	want := `{"issuing_authority":"hub-1","manager_id":"assistant","owner_subject":"00000000-0000-4000-8000-000000000001","binding_revision":2}`
+	raw, err := json.Marshal(auth)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if string(raw) != want {
+		t.Errorf("marshal = %s, want %s", raw, want)
+	}
+	var back devicewire.AssistantShareAuthority
+	if err := json.Unmarshal(raw, &back); err != nil || !reflect.DeepEqual(back, auth) {
+		t.Errorf("round trip = %+v, err = %v", back, err)
 	}
 }

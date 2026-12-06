@@ -98,8 +98,31 @@ type ShareAuthority struct {
 	Machine    string `json:"machine_reference"`
 	Generation string `json:"assignment_generation"`
 }
+
+// OwnerSubjectID identifies a trusted sharing owner subject enrolled on the hub.
+type OwnerSubjectID string
+
+// Valid reports whether id is a non-empty owner subject ID.
+func (id OwnerSubjectID) Valid() bool { return id != "" }
+
+// ManagerShareID identifies a registered manager on the hub bus for assistant sharing.
+type ManagerShareID string
+
+// Valid reports whether id is a non-empty manager ID.
+func (id ManagerShareID) Valid() bool { return id != "" }
+
+// AssistantShareAuthority carries the hub's live manager-to-owner binding proof
+// over the bus (never in HTTP headers or public JSON).
+type AssistantShareAuthority struct {
+	Issuer          wireids.HubID  `json:"issuing_authority"`
+	Manager         ManagerShareID `json:"manager_id"`
+	OwnerSubject    OwnerSubjectID `json:"owner_subject"`
+	BindingRevision int64          `json:"binding_revision"`
+}
+
 type callerContextKey struct{}
 type shareAuthorityKey struct{}
+type assistantShareAuthorityKey struct{}
 type ownerAnswerKey struct{}
 
 // WithOwnerAnswer carries a card answer's provenance from the authenticated hub bus to Devices.
@@ -129,6 +152,23 @@ func ShareAuthorityOf(ctx context.Context) ShareAuthority {
 // ShareAuthorityReporter keeps private authority outside JSON and HTTP headers.
 type ShareAuthorityReporter interface{ SetShareAuthority(ShareAuthority) }
 
+// WithAssistantShareAuthority attaches live hub-verified manager-to-owner binding
+// authority for assistant sharing to ctx.
+func WithAssistantShareAuthority(ctx context.Context, a AssistantShareAuthority) context.Context {
+	return context.WithValue(ctx, assistantShareAuthorityKey{}, a)
+}
+
+// AssistantShareAuthorityOf reads hub-verified assistant sharing authority from ctx.
+func AssistantShareAuthorityOf(ctx context.Context) AssistantShareAuthority {
+	a, _ := ctx.Value(assistantShareAuthorityKey{}).(AssistantShareAuthority)
+	return a
+}
+
+// AssistantShareAuthorityReporter keeps assistant sharing authority outside JSON and HTTP headers.
+type AssistantShareAuthorityReporter interface {
+	SetAssistantShareAuthority(AssistantShareAuthority)
+}
+
 func WithCaller(ctx context.Context, c Caller) context.Context {
 	return context.WithValue(ctx, callerContextKey{}, c)
 }
@@ -147,6 +187,15 @@ var ShareRoutes = []string{
 	"GET /api/v1/agent-shares/{share_id}/messages",
 	"PATCH /api/v1/agent-shares/{share_id}",
 	"DELETE /api/v1/agent-shares/{share_id}",
+	"GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-catalog",
+	"POST /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview",
+	"GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview/{preview_id}",
+	"POST /api/v1/assistant-shares",
+	"GET /api/v1/assistant-shares",
+	"GET /api/v1/assistant-shares/{share_id}",
+	"GET /api/v1/assistant-shares/{share_id}/messages",
+	"PATCH /api/v1/assistant-shares/{share_id}",
+	"DELETE /api/v1/assistant-shares/{share_id}",
 }
 
 const SharingCapability = "agent_sharing.v1"

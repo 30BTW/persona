@@ -1198,6 +1198,9 @@ func (s *Service) clearMainLocked(ctx context.Context, expect string) (old, mach
 	if !found {
 		machine = cfg.mainRouteMachine()
 	}
+	if database, ok := s.store().(*db.DB); ok {
+		_, _ = database.PauseConversationShares(context.WithoutCancel(ctx), machine, old, "conversation_cleared")
+	}
 	if err := s.putAwayMain(ctx, machine, old, time.Now().UTC()); err != nil {
 		return "", "", c, false, err
 	}

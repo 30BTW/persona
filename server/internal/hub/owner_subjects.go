@@ -61,6 +61,10 @@ type adminOwnerSession struct {
 
 type adminOwnerShare struct {
 	ShareID           string    `json:"share_id"`
+	ManagerID         string    `json:"manager_id,omitempty"`
+	TargetKind        string    `json:"target_kind"`
+	Revision          int64     `json:"revision"`
+	ConversationRole  string    `json:"conversation_role,omitempty"`
 	MachineID         string    `json:"machine_id"`
 	MachineName       string    `json:"machine_name"`
 	SessionID         string    `json:"session_id"`
@@ -74,6 +78,17 @@ type adminOwnerShare struct {
 	ExpiresAt         time.Time `json:"expires_at"`
 }
 
+type adminOwnerManager struct {
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	Online          bool       `json:"online"`
+	SharingCapable  bool       `json:"sharing_capable"`
+	OwnerSubject    *string    `json:"owner_subject"`
+	OwnerLabel      string     `json:"owner_label,omitempty"`
+	BindingRevision int64      `json:"binding_revision"`
+	BoundAt         *time.Time `json:"bound_at,omitempty"`
+}
+
 type adminOwnerSubjectDetail struct {
 	OwnerSubject string              `json:"owner_subject"`
 	Label        string              `json:"label"`
@@ -85,6 +100,7 @@ type adminOwnerSubjectDetail struct {
 
 type adminOwnerOverviewResponse struct {
 	Subjects         []adminOwnerSubjectDetail `json:"subjects"`
+	Managers         []adminOwnerManager       `json:"managers"`
 	InventoryPartial bool                      `json:"inventory_partial,omitempty"`
 }
 
@@ -104,6 +120,9 @@ type managerInventorySession struct {
 
 type managerInventoryShare struct {
 	ShareID           string    `json:"share_id"`
+	TargetKind        string    `json:"target_kind,omitempty"`
+	Revision          int64     `json:"revision,omitempty"`
+	ConversationRole  string    `json:"conversation_role,omitempty"`
 	OwnerSubject      string    `json:"owner_subject"`
 	MachineID         string    `json:"machine_id"`
 	SessionID         string    `json:"session_id"`
@@ -402,8 +421,16 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 						title = live.Title
 					}
 				}
+				targetKind := sh.TargetKind
+				if targetKind == "" {
+					targetKind = db.ShareTargetAgent
+				}
 				details[idx].Shares = append(details[idx].Shares, adminOwnerShare{
 					ShareID:           sh.ShareID,
+					ManagerID:         managerID,
+					TargetKind:        targetKind,
+					Revision:          sh.Revision,
+					ConversationRole:  sh.ConversationRole,
 					MachineID:         sh.MachineID,
 					MachineName:       mName,
 					SessionID:         sh.SessionID,
@@ -419,8 +446,15 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 			}
 		}
 
+		labelBySub := make(map[string]string, len(subjects))
+		for _, sub := range subjects {
+			labelBySub[sub.Subject] = sub.Label
+		}
+		overviewManagers := h.adminOverviewManagers(r.Context(), issuer, labelBySub)
+
 		writeJSON(w, adminOwnerOverviewResponse{
 			Subjects:         details,
+			Managers:         overviewManagers,
 			InventoryPartial: partial,
 		})
 	}))
@@ -511,4 +545,5 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 		h.sendRevocations(newlyReachable(nil, h.meshView()))
 		writeJSON(w, out)
 	}))
+	h.adminAssistantShareRoutes(mux)
 }

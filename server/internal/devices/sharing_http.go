@@ -55,10 +55,20 @@ func (d *Devices) shareRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/agent-shares/{share_id}/messages", wrap(d.shareMessages))
 	mux.HandleFunc("PATCH /api/v1/agent-shares/{share_id}", wrap(d.sharePatch))
 	mux.HandleFunc("DELETE /api/v1/agent-shares/{share_id}", wrap(d.shareRevoke))
+	mux.HandleFunc("GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-catalog", wrap(d.assistantShareCatalog))
+	mux.HandleFunc("POST /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview", wrap(d.assistantSharePreviewCreate))
+	mux.HandleFunc("GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview/{preview_id}", wrap(d.assistantSharePreviewRead))
+	mux.HandleFunc("POST /api/v1/assistant-shares", wrap(d.assistantShareCreate))
+	mux.HandleFunc("GET /api/v1/assistant-shares", wrap(d.assistantShareList))
+	mux.HandleFunc("GET /api/v1/assistant-shares/{share_id}", wrap(d.assistantShareGet))
+	mux.HandleFunc("GET /api/v1/assistant-shares/{share_id}/messages", wrap(d.assistantShareMessages))
+	mux.HandleFunc("PATCH /api/v1/assistant-shares/{share_id}", wrap(d.assistantSharePatch))
+	mux.HandleFunc("DELETE /api/v1/assistant-shares/{share_id}", wrap(d.assistantShareRevoke))
 	mux.HandleFunc("GET /api/public/agent-shares/{token}", wrap(d.shareReadPublic))
 	mux.HandleFunc("GET /api/v1/admin/sessions/{mid}/{sid}/ownership-inspection", wrap(d.shareInspect))
 	mux.HandleFunc("POST /api/v1/admin/sessions/{mid}/{sid}/owner", wrap(d.shareAttribute))
 	mux.HandleFunc("GET /api/v1/admin/sharing/inventory", wrap(d.shareAdminInventory))
+	mux.HandleFunc("DELETE /api/v1/admin/shares/{share_id}", wrap(d.shareAdminRevoke))
 }
 func shareEncode(w http.ResponseWriter, v any) error { return json.NewEncoder(w).Encode(v) }
 func (d *Devices) shareCatalog(w http.ResponseWriter, r *http.Request) error {
@@ -366,6 +376,9 @@ func (d *Devices) manageShare(ctx context.Context, t *db.ShareTx, id string) (db
 	if err != nil {
 		return row, s, err
 	}
+	if row.TargetKind == db.ShareTargetAssistant || s.TargetKind == db.ShareTargetAssistant {
+		return row, s, shareMissing()
+	}
 	if !ownerMatches(devicewire.CallerOf(ctx), s.Owner) {
 		return row, s, shareMissing()
 	}
@@ -384,6 +397,9 @@ func (d *Devices) shareList(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		for _, row := range rows {
+			if row.TargetKind == db.ShareTargetAssistant {
+				continue
+			}
 			if m := r.URL.Query().Get("machine"); m != "" && row.Machine != m {
 				continue
 			}
@@ -702,6 +718,11 @@ func (d *Devices) shareReadPublic(w http.ResponseWriter, r *http.Request) error 
 		if s.Meta.Status != "active" || !s.Meta.Expires.After(time.Now()) {
 			return shareMissing()
 		}
+		if row.TargetKind == db.ShareTargetAssistant || s.TargetKind == db.ShareTargetAssistant {
+			var pubErr error
+			body, pubErr = d.shareReadPublicAssistant(w, r, t, row, s)
+			return pubErr
+		}
 		o, err := t.SessionShareOwner(s.Owner.Machine, s.Owner.SessionID)
 		if err != nil || o == nil || *o != s.Owner {
 			return shareMissing()
@@ -763,20 +784,34 @@ func (d *Devices) ingestShare(ctx context.Context, id string) error {
 	// Read the frontier, release the writer fence, call the node, then apply the
 	// result only if nothing about the share changed in the meantime.
 	var before sealedShare
+	var targetKind string
 	live := false
 	if err := d.shareDB().ShareTransaction(ctx, func(t *db.ShareTx) error {
-		_, s, err := loadSealed(t, id)
+		row, s, err := loadSealed(t, id)
 		if err != nil {
 			return err
 		}
 		if s.Meta.Status != "active" || !s.Meta.Future || s.Meta.Publication != "live" {
 			return nil
 		}
+		targetKind = row.TargetKind
+		if targetKind == "" {
+			targetKind = s.TargetKind
+		}
+		if targetKind == db.ShareTargetAssistant {
+			return nil
+		}
 		live = true
 		before = s
 		return t.MarkIngested(id)
-	}); err != nil || !live {
+	}); err != nil {
 		return err
+	}
+	if targetKind == db.ShareTargetAssistant {
+		return d.ingestAssistantShare(ctx, id)
+	}
+	if !live {
+		return nil
 	}
 	p, err := d.projectShare(ctx, before.Owner, &before.Frontier)
 	return d.shareDB().ShareTransaction(ctx, func(t *db.ShareTx) error {
@@ -1009,6 +1044,9 @@ type adminInventorySession struct {
 
 type adminInventoryShare struct {
 	ShareID           string    `json:"share_id"`
+	TargetKind        string    `json:"target_kind"`
+	Revision          int64     `json:"revision"`
+	ConversationRole  string    `json:"conversation_role,omitempty"`
 	OwnerSubject      string    `json:"owner_subject"`
 	MachineID         string    `json:"machine_id"`
 	SessionID         string    `json:"session_id"`
@@ -1141,9 +1179,16 @@ func (d *Devices) shareAdminInventory(w http.ResponseWriter, r *http.Request) er
 			if h.Meta.ID != row.ID || h.Owner.Issuer != c.Issuer || h.Owner.Subject != row.Subject {
 				continue
 			}
-			cur, ok := ownerByKey[sessionKey(h.Owner.Machine, h.Owner.SessionID)]
-			if !ok || cur.SessionShareOwnership != h.Owner {
-				continue
+			kind := row.TargetKind
+			if kind == "" {
+				kind = h.TargetKind
+			}
+			if kind != db.ShareTargetAssistant {
+				kind = db.ShareTargetAgent
+				cur, ok := ownerByKey[sessionKey(h.Owner.Machine, h.Owner.SessionID)]
+				if !ok || cur.SessionShareOwnership != h.Owner {
+					continue
+				}
 			}
 			status := h.Meta.Status
 			pub := h.Meta.Publication
@@ -1151,12 +1196,19 @@ func (d *Devices) shareAdminInventory(w http.ResponseWriter, r *http.Request) er
 				status = "expired"
 				pub = "frozen"
 			}
-			title := ""
-			if live, ok := liveByKey[sessionKey(row.Machine, row.Session)]; ok {
-				title = live.Title
+			title := h.ConversationTitle
+			if title == "" {
+				if live, ok := liveByKey[sessionKey(row.Machine, row.Session)]; ok {
+					title = live.Title
+				} else if live, ok := d.Session(row.Machine, row.Session); ok {
+					title = live.Title
+				}
 			}
 			out.Shares = append(out.Shares, adminInventoryShare{
 				ShareID:           h.Meta.ID,
+				TargetKind:        kind,
+				Revision:          h.Meta.Revision,
+				ConversationRole:  h.ConversationRole,
 				OwnerSubject:      row.Subject,
 				MachineID:         row.Machine,
 				SessionID:         row.Session,

@@ -22,6 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantshare"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -68,6 +69,11 @@ func shareReport(w http.ResponseWriter, a devicewire.ShareAuthority) {
 		x.SetShareAuthority(a)
 	}
 }
+func shareReportAssistant(w http.ResponseWriter, a devicewire.AssistantShareAuthority) {
+	if x, ok := w.(devicewire.AssistantShareAuthorityReporter); ok {
+		x.SetAssistantShareAuthority(a)
+	}
+}
 func shareErrorKey(code string) string {
 	switch code {
 	case "owner_enrollment_required":
@@ -80,6 +86,14 @@ func shareErrorKey(code string) string {
 		return "sharing.machine_offline"
 	case "mesh_machine_unsupported":
 		return "sharing.mesh_machine_unsupported"
+	case "manager_owner_unbound":
+		return "sharing.manager_owner_unbound"
+	case "empty_after_filter":
+		return "sharing.empty_after_filter"
+	case "conversation_cleared":
+		return "sharing.conversation_cleared"
+	case "conversation_archived":
+		return "sharing.conversation_archived"
 	case "not_found":
 		return "sharing.not_found"
 	default:
@@ -122,20 +136,30 @@ type shareMetadata struct {
 	Pause       *string   `json:"pause_reason"`
 }
 type sealedShare struct {
-	Meta           shareMetadata
-	Owner          db.SessionShareOwnership
-	Authority      devicewire.ShareAuthority
-	Selection      devicewire.ShareSelection
-	Messages       []devicewire.ShareProjectionMessage
-	Frontier       devicewire.ShareFrontier
-	WindowEOF      int64
-	WindowSequence int64
-	Excluded       map[string]bool
+	TargetKind         string `json:"target_kind,omitempty"`
+	ConversationRole   string `json:"conversation_role,omitempty"`
+	ConversationTitle  string `json:"conversation_title,omitempty"`
+	Meta               shareMetadata
+	Owner              db.SessionShareOwnership
+	Authority          devicewire.ShareAuthority
+	AssistantAuthority *devicewire.AssistantShareAuthority `json:"assistant_authority,omitempty"`
+	Selection          devicewire.ShareSelection
+	Messages           []devicewire.ShareProjectionMessage
+	Frontier           devicewire.ShareFrontier
+	AssistantFrontier  *assistantshare.Frontier `json:"assistant_frontier,omitempty"`
+	WindowEOF          int64
+	WindowSequence     int64
+	AssistantWindowSeq int64 `json:"assistant_window_seq,omitempty"`
+	Excluded           map[string]bool
 }
 type sealedShareHeader struct {
-	Meta      shareMetadata
-	Owner     db.SessionShareOwnership
-	Authority devicewire.ShareAuthority
+	TargetKind         string `json:"target_kind,omitempty"`
+	ConversationRole   string `json:"conversation_role,omitempty"`
+	ConversationTitle  string `json:"conversation_title,omitempty"`
+	Meta               shareMetadata
+	Owner              db.SessionShareOwnership
+	Authority          devicewire.ShareAuthority
+	AssistantAuthority *devicewire.AssistantShareAuthority `json:"assistant_authority,omitempty"`
 }
 
 type sharePolicy struct {
@@ -571,9 +595,22 @@ func saveSealed(t *db.ShareTx, r db.ShareRow, s sealedShare) error {
 	if len(raw) > 16<<20 || len(s.Messages) > 10000 {
 		return shareFail("source_limit")
 	}
-	header, err := json.Marshal(sealedShareHeader{Meta: s.Meta, Owner: s.Owner, Authority: s.Authority})
+	header, err := json.Marshal(sealedShareHeader{
+		TargetKind:         s.TargetKind,
+		ConversationRole:   s.ConversationRole,
+		ConversationTitle:  s.ConversationTitle,
+		Meta:               s.Meta,
+		Owner:              s.Owner,
+		Authority:          s.Authority,
+		AssistantAuthority: s.AssistantAuthority,
+	})
 	if err != nil {
 		return err
+	}
+	if s.TargetKind == db.ShareTargetAssistant {
+		r.TargetKind = db.ShareTargetAssistant
+	} else if r.TargetKind == "" {
+		r.TargetKind = db.ShareTargetAgent
 	}
 	r.Body, r.Header, r.Expires = raw, header, s.Meta.Expires
 	r.Active = s.Meta.Status == "active"

@@ -1,6 +1,10 @@
 package assistantwire
 
-import "github.com/nwverse/persona/server/internal/devicewire"
+import (
+	"context"
+
+	"github.com/nwverse/persona/server/internal/devicewire"
+)
 
 // ---- the bus ----
 
@@ -280,10 +284,11 @@ type HTTPRequest struct {
 	ModeActor *devicewire.Actor `json:"mode_actor,omitempty"`
 	// OwnerAnswer is the hub's verified full-device provenance for a relayed card answer.
 	// It never comes from HTTP headers or the resolution body.
-	OwnerAnswer     bool                       `json:"owner_answer,omitempty"`
-	Caller          *devicewire.Caller         `json:"caller,omitempty"`
-	ShareAuthority  *devicewire.ShareAuthority `json:"share_authority,omitempty"`
-	HandoffApprover *HandoffApprover           `json:"handoff_approver,omitempty"`
+	OwnerAnswer             bool                                `json:"owner_answer,omitempty"`
+	Caller                  *devicewire.Caller                  `json:"caller,omitempty"`
+	ShareAuthority          *devicewire.ShareAuthority          `json:"share_authority,omitempty"`
+	AssistantShareAuthority *devicewire.AssistantShareAuthority `json:"assistant_share_authority,omitempty"`
+	HandoffApprover         *HandoffApprover                    `json:"handoff_approver,omitempty"`
 	// ClarificationProof is the hub-issued opaque, one-time proof for this exact
 	// authenticated question. Older managers ignore it and keep unmarked delivery.
 	ClarificationProof string `json:"clarification_proof,omitempty"`
@@ -311,12 +316,51 @@ type HTTPRequest struct {
 	Body []byte `json:"body,omitempty"`
 }
 
+// WithContext applies the trusted hub-authenticated fields of p onto ctx.
+func (p HTTPRequest) WithContext(ctx context.Context) context.Context {
+	if p.Caller != nil {
+		ctx = devicewire.WithCaller(ctx, *p.Caller)
+	}
+	if p.ShareAuthority != nil {
+		ctx = devicewire.WithShareAuthority(ctx, *p.ShareAuthority)
+	}
+	if p.AssistantShareAuthority != nil {
+		ctx = devicewire.WithAssistantShareAuthority(ctx, *p.AssistantShareAuthority)
+	}
+	if p.ModeActor != nil {
+		ctx = devicewire.WithModeActor(ctx, p.ModeActor)
+	}
+	if p.OwnerAnswer {
+		ctx = devicewire.WithOwnerAnswer(ctx)
+	}
+	if p.ClarificationProof != "" {
+		ctx = WithClarificationProof(ctx, p.ClarificationProof)
+	}
+	if p.HandoffApprover != nil {
+		ctx = WithHandoffApprover(ctx, *p.HandoffApprover)
+	}
+	if p.Human {
+		ctx = WithHumanStart(ctx)
+	}
+	if p.ReplyInput {
+		ctx = WithReplyInput(ctx)
+	}
+	if p.ShareTurnStartProof != "" {
+		ctx = WithShareTurnStartProof(ctx, p.ShareTurnStartProof)
+	}
+	if p.SharePlanStartProof != "" {
+		ctx = WithSharePlanStartProof(ctx, p.SharePlanStartProof)
+	}
+	return ctx
+}
+
 // HTTPResponse is http.request's answer. Body uses the coding declared in Header, if any.
 type HTTPResponse struct {
-	ShareAuthority *devicewire.ShareAuthority `json:"share_authority,omitempty"`
-	Status         int                        `json:"status"`
-	Header         map[string][]string        `json:"header,omitempty"`
-	Body           []byte                     `json:"body,omitempty"`
+	ShareAuthority          *devicewire.ShareAuthority          `json:"share_authority,omitempty"`
+	AssistantShareAuthority *devicewire.AssistantShareAuthority `json:"assistant_share_authority,omitempty"`
+	Status                  int                                 `json:"status"`
+	Header                  map[string][]string                 `json:"header,omitempty"`
+	Body                    []byte                              `json:"body,omitempty"`
 }
 
 const (

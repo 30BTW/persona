@@ -243,7 +243,8 @@ func (d *DB) CommitBranch(ctx context.Context, branchID proto.BranchID) (Convers
 			mid, sid, cutoff); err != nil {
 			return err
 		}
-		return nil
+		_, err = pauseConversationSharesTx(ctx, tx, mid, sid, "source_changed")
+		return err
 	})
 	return out, err
 }

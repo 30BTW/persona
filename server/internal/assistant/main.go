@@ -443,6 +443,13 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 			}
 			return svc.models().MachineDoctorChecks(ctx, machine, lang, fix)
 		},
+		SyncAssistantHistory: func(ctx context.Context, machine, session string) {
+			if svc != nil {
+				if live, ok := svc.session(ctx, machine, session); ok {
+					_ = svc.historySync(ctx, database, machine, live)
+				}
+			}
+		},
 		// A node's new connection gets its own settings and the launchers added in Persona, with their keys
 		// (models_launchers_push.go). Not one waiting to be confirmed: it gets them when it is (trustChanged,
 		// machine_trust.go).

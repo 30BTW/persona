@@ -229,6 +229,9 @@ func (s *Service) afterConversationArchived(ctx context.Context, machine, id str
 	recordSessionSeenAt(s, ctx, machine, id, time.Time{})
 	_ = s.call(ctx, machine, "assistant.cache_clear", map[string]any{"session_id": id}, nil)
 	s.handOverArchivedSide(ctx, id)
+	if database, ok := s.store().(*db.DB); ok {
+		_, _ = database.PauseConversationShares(context.WithoutCancel(ctx), machine, id, "conversation_archived")
+	}
 }
 
 // unarchiveOnSend brings an archived conversation back when something is sent to it (the user from the app,

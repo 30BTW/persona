@@ -54,10 +54,13 @@ extensions.call:{id} /api/v1/extensions/{id}/
 -                    DELETE /api/v1/admin/extensions/{id}
 -                    DELETE /api/v1/admin/extensions/{id}/egress/allow
 -                    DELETE /api/v1/admin/machines/{id}
+-                    DELETE /api/v1/admin/managers/{id}/owner
 -                    DELETE /api/v1/admin/peers/{hub_id}
+-                    DELETE /api/v1/admin/shares/{share_id}
 -                    DELETE /api/v1/admin/usage-sources/{id}
 -                    DELETE /api/v1/agent-shares/{share_id}
 -                    DELETE /api/v1/agents/sessions/{id}/messages/{clientId}
+-                    DELETE /api/v1/assistant-shares/{share_id}
 -                    DELETE /api/v1/assistant/conversations/{id}
 -                    DELETE /api/v1/assistant/conversations/{id}/always/{hash}
 -                    DELETE /api/v1/assistant/conversations/{id}/model
@@ -160,6 +163,7 @@ todos.write          DELETE /api/v1/todos/{id}/spaces/{mid}/{space...}
 -                    GET /api/v1/admin/extensions/{id}/logs/stream
 -                    GET /api/v1/admin/extensions/{id}/metrics
 -                    GET /api/v1/admin/machines
+-                    GET /api/v1/admin/managers/{id}/owner
 -                    GET /api/v1/admin/mesh
 -                    GET /api/v1/admin/network
 -                    GET /api/v1/admin/overview
@@ -192,6 +196,11 @@ agents.read          GET /api/v1/agents/triage
 -                    GET /api/v1/app/android/apk
 -                    GET /api/v1/app/android/latest
 assistant.ask        GET /api/v1/assistant
+-                    GET /api/v1/assistant-shares
+-                    GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-catalog
+-                    GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview/{preview_id}
+-                    GET /api/v1/assistant-shares/{share_id}
+-                    GET /api/v1/assistant-shares/{share_id}/messages
 -                    GET /api/v1/assistant/ai-search/models
 -                    GET /api/v1/assistant/attention
 -                    GET /api/v1/assistant/availability
@@ -620,6 +629,7 @@ agents.read          GET /api/v1/workspaces
 -                    GET {peerPath}
 -                    PATCH /api/v1/agent-shares/{share_id}
 -                    PATCH /api/v1/assistant
+-                    PATCH /api/v1/assistant-shares/{share_id}
 -                    PATCH /api/v1/assistant/conversations/{id}/topics/items/{item_id}
 -                    PATCH /api/v1/assistant/extension-trust/{id}
 -                    PATCH /api/v1/assistant/memory/{name}
@@ -672,6 +682,8 @@ todos.write          PATCH /api/v1/todos/{id}
 agents.control       POST /api/v1/agents/sessions/{id}/messages
 agents.control       POST /api/v1/agents/sessions/{id}/read
 -                    POST /api/v1/agents/sessions/{id}/unhide
+-                    POST /api/v1/assistant-shares
+-                    POST /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview
 -                    POST /api/v1/assistant/agents/{mid}/{sid}/supervisor
 -                    POST /api/v1/assistant/ai-search
 -                    POST /api/v1/assistant/approvals/{id}/explanation
@@ -1103,6 +1115,7 @@ todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 -                    PUT /api/v1/admin/extensions/{id}/sandbox
 -                    PUT /api/v1/admin/hub
 -                    PUT /api/v1/admin/machines/{id}
+-                    PUT /api/v1/admin/managers/{id}/owner
 -                    PUT /api/v1/admin/network/access
 -                    PUT /api/v1/admin/network/public
 -                    PUT /api/v1/admin/owner-subjects/{subject}

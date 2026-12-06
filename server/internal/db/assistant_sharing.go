@@ -269,6 +269,71 @@ func revokeConversationSharesTx(ctx context.Context, tx pgx.Tx, machine, session
 	return len(list), nil
 }
 
+// pauseConversationSharesTx pauses include_future publication on every live active
+// assistant share for (machine, session) inside an enclosing transaction.
+func pauseConversationSharesTx(ctx context.Context, tx pgx.Tx, machine, session, reason string) (int, error) {
+	if machine == "" || session == "" || reason == "" {
+		return 0, nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(35713604)`); err != nil {
+		return 0, err
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT id, header, body
+		 FROM agent_shares
+		 WHERE target_kind = $1 AND active AND live AND machine = $2 AND session_id = $3
+		 FOR UPDATE`, ShareTargetAssistant, machine, session)
+	if err != nil {
+		return 0, err
+	}
+	type pending struct {
+		id           string
+		header, body json.RawMessage
+	}
+	var list []pending
+	for rows.Next() {
+		var p pending
+		if err := rows.Scan(&p.id, &p.header, &p.body); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		list = append(list, p)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if len(list) == 0 {
+		return 0, nil
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	mutate := func(meta map[string]any) {
+		meta["publication_status"] = "paused"
+		meta["pause_reason"] = reason
+		bumpJSONInt64(meta, "content_version")
+		meta["updated_at"] = now
+	}
+	paused := 0
+	for _, p := range list {
+		header, err := patchShareMetaJSON(p.header, mutate)
+		if err != nil {
+			return 0, err
+		}
+		body, err := patchShareMetaJSON(p.body, mutate)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE agent_shares SET live = false, header = $2, body = $3 WHERE id = $1`,
+			p.id, header, body); err != nil {
+			return 0, err
+		}
+		paused++
+	}
+	return paused, nil
+}
+
 // PauseConversationShares pauses include_future publication on every live active
 // assistant share for (machine, session), retaining all sealed history unchanged.
 func (d *DB) PauseConversationShares(ctx context.Context, machine, session, reason string) (int, error) {
@@ -277,56 +342,9 @@ func (d *DB) PauseConversationShares(ctx context.Context, machine, session, reas
 	}
 	paused := 0
 	err := d.ShareTransaction(ctx, func(t *ShareTx) error {
-		rows, err := t.tx.Query(t.ctx,
-			`SELECT id, header, body
-			 FROM agent_shares
-			 WHERE target_kind = $1 AND active AND live AND machine = $2 AND session_id = $3
-			 FOR UPDATE`, ShareTargetAssistant, machine, session)
-		if err != nil {
-			return err
-		}
-		type pending struct {
-			id           string
-			header, body json.RawMessage
-		}
-		var list []pending
-		for rows.Next() {
-			var p pending
-			if err := rows.Scan(&p.id, &p.header, &p.body); err != nil {
-				rows.Close()
-				return err
-			}
-			list = append(list, p)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		mutate := func(meta map[string]any) {
-			meta["publication_status"] = "paused"
-			meta["pause_reason"] = reason
-			bumpJSONInt64(meta, "content_version")
-			meta["updated_at"] = now
-		}
-		for _, p := range list {
-			header, err := patchShareMetaJSON(p.header, mutate)
-			if err != nil {
-				return err
-			}
-			body, err := patchShareMetaJSON(p.body, mutate)
-			if err != nil {
-				return err
-			}
-			if _, err := t.tx.Exec(t.ctx,
-				`UPDATE agent_shares SET live = false, header = $2, body = $3 WHERE id = $1`,
-				p.id, header, body); err != nil {
-				return err
-			}
-			paused++
-		}
-		return nil
+		var err error
+		paused, err = pauseConversationSharesTx(t.ctx, t.tx, machine, session, reason)
+		return err
 	})
 	return paused, err
 }
