@@ -531,6 +531,20 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			n := *in.MaxReworkRounds
 			v.MaxReworkRounds = &n
 		}
+		if in.SentinelRecovery != nil {
+			b := *in.SentinelRecovery
+			v.SentinelRecovery = &b
+		}
+		if in.SentinelRecoveryMaxNudges != nil {
+			n := *in.SentinelRecoveryMaxNudges
+			if n < 1 {
+				n = 1
+			}
+			if n > 3 {
+				n = 3
+			}
+			v.SentinelRecoveryMaxNudges = &n
+		}
 		if in.AutopullIdleDirections != nil {
 			b := *in.AutopullIdleDirections
 			v.AutopullIdleDirections = &b

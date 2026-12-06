@@ -63,7 +63,7 @@ func TestStandalonePermissionToolCoversChainSources(t *testing.T) {
 }
 
 func TestHubDispatchedClientMsgIDAndValidInternalAnswer(t *testing.T) {
-	for _, id := range []string{proto.A2ADeliveryPrefix + "1", "wait_1", "task-start:1", "leader-note:1", "health-tell:1", "model-retry:1"} {
+	for _, id := range []string{proto.A2ADeliveryPrefix + "1", "wait_1", "task-start:1", "leader-note:1", "health-tell:1", "model-retry:1", "sentinel-recovery:t1:k1:1"} {
 		if !IsHubDispatchedClientMsgID(id) {
 			t.Errorf("IsHubDispatchedClientMsgID(%q) = false, want true", id)
 		}

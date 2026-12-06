@@ -32,6 +32,16 @@ type TaskContinuation struct {
 
 func RenderTaskContinuation(t TaskContinuation) string { return render("agents/task_continuation", t) }
 
+// SentinelRecovery is the deterministic hub instruction sent to a supervised agent after its turn ended on the
+// runtime "No response requested." sentinel (#18675), telling it to inspect partial state and resume.
+type SentinelRecovery struct {
+	Marker  string
+	Attempt int
+	Cap     int
+}
+
+func RenderSentinelRecovery(r SentinelRecovery) string { return render("agents/sentinel_recovery", r) }
+
 // RenderPlanFirstTaskConstraint carries a task's self-planning requirement in its first prompt, for launches whose
 // thinking-effort setting the underlying model does not act on: the prompt is the only lever there.
 func RenderPlanFirstTaskConstraint() string { return render("agents/plan_first_task", nil) }

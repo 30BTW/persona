@@ -129,6 +129,11 @@ type Settings struct {
 	// escalating to needs_user (and the model_led rework ROI reminder threshold).
 	// Nil / <= 0 defaults to maxReworkRounds (2). Always bounded by [1, maxTotalReworkRounds].
 	MaxReworkRounds *int `json:"max_rework_rounds,omitempty"`
+	// SentinelRecovery enables bounded automatic resume nudges (default on) when a supervised task's turn ends on the
+	// runtime "No response requested." sentinel (#18675). An explicit false restores the historical sigUnjudged stop.
+	SentinelRecovery *bool `json:"sentinel_recovery,omitempty"`
+	// SentinelRecoveryMaxNudges caps the automatic resume nudges per recovery episode (default 2, clamped to [1,3]).
+	SentinelRecoveryMaxNudges *int `json:"sentinel_recovery_max_nudges,omitempty"`
 	// AutopullIdleDirections is opt-in (nil/false by default): only when
 	// orchestration_policy == "model_led" and this flag is true, Persona periodically
 	// scans active directions with open capacity and quietly wakes idle direction

@@ -80,7 +80,10 @@ func IsHubDispatchedClientMsgID(id string) bool {
 		strings.HasPrefix(id, "task-start:") ||
 		strings.HasPrefix(id, "leader-note:") ||
 		strings.HasPrefix(id, "health-tell:") ||
-		strings.HasPrefix(id, "model-retry:")
+		strings.HasPrefix(id, "model-retry:") ||
+		// #18675 sentinel recovery nudges are hub-orchestrated resumes (same provenance as model-retry/task-start);
+		// without this prefix a permission/question card raised during the recovery turn is misread as owner-started.
+		strings.HasPrefix(id, "sentinel-recovery:")
 }
 
 // ValidInternalAnswer reports whether resolution r is a fresh, valid authorization for an internal agent_send card.
