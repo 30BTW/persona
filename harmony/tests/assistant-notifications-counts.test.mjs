@@ -30,7 +30,8 @@ registerHooks({
         '../core/TokenUsage', '../core/QuestionReads', '../core/AssistantSearch', '../core/SidebarNavigation',
         '../core/IntegrationsV2', '../core/LabsSettings', '../core/MultiComputerLaunch', '../core/ClaudeTakeover',
         '../core/MeshPairing', '../core/AssistantWatches', '../core/SupervisionFleet',
-        '../core/OfflineArchiveSearch', '../core/OfflineOutboxQueue'
+        '../core/OfflineArchiveSearch', '../core/OfflineOutboxQueue',
+        '../core/TurnChanges', '../core/BotmuxSettings', '../core/ConversationOrder'
       ].includes(specifier)) {
         const base = new URL(specifier, context.parentURL);
         return { url: base.href + (existsSync(new URL(base.href + '.ts')) ? '.ts' : '.ets'), shortCircuit: true };

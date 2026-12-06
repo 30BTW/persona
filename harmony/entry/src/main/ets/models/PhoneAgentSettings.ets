@@ -58,6 +58,17 @@ export class PhoneAgentSettings {
     this.close();
     this.model = model; this.page = page; this.scope = model.scope(); this.generation = model.connectionGeneration();
     this.machine = this.machines(model).find((row:ResourceRow) => row.id === machine)?.id || this.machines(model)[0]?.id || '';
+    if (page === 'phone_agent_followup' && model.connected) {
+      const rec = model as Object as Record<string, Object>;
+      if (!rec['demo']) {
+        if (typeof rec['refreshTurnChangesSettings'] === 'function') {
+          void model.refreshTurnChangesSettings(model.repo(), model.connectionGeneration(), model.scope()).catch(() => {});
+        }
+        if (typeof rec['refreshAgentsDisplay'] === 'function') {
+          void model.refreshAgentsDisplay(model.repo(), model.connectionGeneration(), model.scope()).catch(() => {});
+        }
+      }
+    }
     await this.read();
   }
 
@@ -159,6 +170,22 @@ export class PhoneAgentSettings {
       return false;
     }
     finally { if (this.current(serial)) this.saving=false; }
+  }
+  async setTurnChangesShown(model:ClientModel,enabled:boolean):Promise<boolean> {
+    if (!this.model || this.model !== model || !model.owns(this.generation,this.scope)) return false;
+    return model.setTurnChangesShown(enabled);
+  }
+  async retryTurnChanges(model:ClientModel):Promise<boolean> {
+    if (!this.model || this.model !== model || !model.owns(this.generation,this.scope)) return false;
+    return model.retryTurnChanges();
+  }
+  async setShowBotmux(model:ClientModel,enabled:boolean):Promise<boolean> {
+    if (!this.model || this.model !== model || !model.owns(this.generation,this.scope)) return false;
+    return model.setShowBotmux(enabled);
+  }
+  async setBotmuxDisplayMode(model:ClientModel,mode:'decode' | 'all'):Promise<void> {
+    if (!this.model || this.model !== model || !model.owns(this.generation,this.scope)) return;
+    await model.setBotmuxDisplayMode(mode);
   }
 }
 

@@ -144,9 +144,9 @@ import { shownSessionCloseout, stripCloseoutBlock } from '../core/Closeout';
 import { WorkflowCallCard, WorkflowSection, SubagentCard } from './WorkflowSubagentCards';
 import { buildSubagentPayload, parseSessionSubagents, parseSessionWorkflows, shownWorkflows, workflowRunId } from '../core/WorkflowCards';
 import type { SubagentItem, WorkflowRun } from '../core/WorkflowCards';
-import { BotmuxExternalTriggerBanner, BotmuxMessagesView, BotmuxModeBar } from './BotmuxMessagesView';
+import { BotmuxExternalTriggerBanner, BotmuxMessagesView } from './BotmuxMessagesView';
 import { extractBotmuxRepliesFromWork, hidesBotmuxSentinel, isBotmuxSessionData, parseBotmuxExternalTrigger } from '../core/BotmuxPresentation';
-import type { BotmuxDisplayMode, BotmuxExternalTrigger, BotmuxSyntheticReply } from '../core/BotmuxPresentation';
+import type { BotmuxExternalTrigger, BotmuxSyntheticReply } from '../core/BotmuxPresentation';
 import { TurnReviewSheet } from './TurnReviewSheet';
 import { canReviewTurnChanges, routeTurnReview } from '../core/TurnChanges';
 import type { TurnChangedFile, TurnChangeSet } from '../core/WorkPresentation';
@@ -514,7 +514,6 @@ export struct Conversation {
   private replyCostFetching: Set<string> = new Set();
   private replyUsageLookup: ExchangeReplyUsageLookup | null = null;
   @Local private clipboardOffer: NativeClipboardOfferWatcher = clipboardOfferWatcher;
-  @Local private botmuxMode: BotmuxDisplayMode = 'decode';
   @Local private turnReviewOpen: boolean = false;
   @Local private turnReviewChanges: TurnChangeSet | undefined = undefined;
   @Local private turnReviewTargetPath: string = '';
@@ -1984,7 +1983,6 @@ export struct Conversation {
     this.turnReviewOpen = false;
     this.turnReviewChanges = undefined;
     this.turnReviewTargetPath = '';
-    this.botmuxMode = 'decode';
     const nextTarget = this.model.selected.id ? this.model.target() : '';
     if (nextTarget !== this.sideContextTarget) {
       this.sideContextTarget = nextTarget;
@@ -4568,7 +4566,7 @@ export struct Conversation {
             })
           })
           .key((subagent: SubagentItem) => subagent.id)
-        if (this.botmuxMode === 'decode') {
+        if (this.model.botmuxDisplayMode === 'decode') {
           ForEach(extractBotmuxRepliesFromWork(entry.item.message!.work!), (reply: BotmuxSyntheticReply) => {
             BotmuxMessagesView({
               itemId: reply.itemId,
@@ -4652,9 +4650,9 @@ export struct Conversation {
       } else if (this.revisions.editState === 'editing' && !this.viewingHistory && entry.item.message!.role === 'user' &&
         entry.item.message!.itemId && entry.item.message!.itemId === this.revisions.editItemId) {
         this.inlineEditBubble()
-      } else if (hidesBotmuxSentinel(entry.item.message!.text, entry.item.message!.role, this.botmuxMode)) {
+      } else if (hidesBotmuxSentinel(entry.item.message!.text, entry.item.message!.role, this.model.botmuxDisplayMode)) {
         // Hidden in Decoded BotMux mode when assistant returns BOTMUX_NOTHING_TO_SEND.
-      } else if (this.botmuxMode === 'decode' && entry.item.message!.botmux) {
+      } else if (this.model.botmuxDisplayMode === 'decode' && entry.item.message!.botmux) {
         BotmuxMessagesView({
           itemId: entry.item.message!.id,
           role: entry.item.message!.role,
@@ -4781,7 +4779,7 @@ export struct Conversation {
         .id('chat.starred.badge.' + (entry.item.message!.itemId || entry.item.message!.id))
       }
       if (entry.item.message!.role === 'user' && entry.item.message!.at > 0) this.messageTime(entry.item.message!)
-      if (!hidesBotmuxSentinel(entry.item.message!.text, entry.item.message!.role, this.botmuxMode) &&
+      if (!hidesBotmuxSentinel(entry.item.message!.text, entry.item.message!.role, this.model.botmuxDisplayMode) &&
         (this.isTranslationCandidate(entry.item.message!) || (entry.item.message!.role === 'assistant' && this.effectiveReplyUsage(entry.item.message!) !== null))) {
         this.assistantFooterBar(entry.item.message!, this.translationEntry(entry.item.message!))
       }
@@ -5332,15 +5330,9 @@ export struct Conversation {
           }
         }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs }).alignItems(VerticalAlign.Center)
       }
-      if (!this.viewingHistory && this.isBotmuxSession) {
-        Column({ space: Tokens.spaceXs }) {
-          if (this.botmuxExternalTrigger) {
-            BotmuxExternalTriggerBanner({ trigger: this.botmuxExternalTrigger! })
-          }
-          BotmuxModeBar({
-            mode: this.botmuxMode,
-            onChangeMode: (next: BotmuxDisplayMode): void => { this.botmuxMode = next; }
-          })
+      if (!this.viewingHistory && this.isBotmuxSession && this.botmuxExternalTrigger) {
+        Column() {
+          BotmuxExternalTriggerBanner({ trigger: this.botmuxExternalTrigger! })
         }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
       }
       if (!this.viewingHistory && this.model.selected.kind === 'session' && this.visibleHeaderWorkflows.length > 0) {

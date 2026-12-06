@@ -66,6 +66,8 @@ export class PhoneChatForward {
   private ticket:number=0;
   private preferenceRevision:number=0;
   private single:string='';
+  private externalRef:Record<string,Object>|undefined=undefined;
+  private externalText:string='';
   private offeredRows:ResourceRow[]=[];
   private cachedSource:ClientModel|undefined=undefined;
   private cachedMessages:ChatMessage[]|undefined=undefined;
@@ -104,10 +106,19 @@ export class PhoneChatForward {
   }
 
   private valid(source:ClientModel):boolean {
+    if (this.externalRef) return this.source===source && this.group===source.profile.id && source.owns(this.generation,this.scope);
     return this.source===source && this.group===source.profile.id && source.owns(this.generation,this.scope) && source.target()===this.target;
   }
   isChoosing(source:ClientModel):boolean { return this.choosing && this.valid(source); }
   isPicking(source:ClientModel):boolean { return this.picking && this.valid(source); }
+  isExternalForward(source:ClientModel):boolean { return !!this.externalRef && this.valid(source); }
+  startExternalForward(source:ClientModel,ref:Record<string,Object>,rawText:string):void {
+    if (!source.connected) return;
+    this.end(); this.source=source; this.group=source.profile.id; this.scope=source.scope();
+    this.target=''; this.generation=source.connectionGeneration();
+    this.externalRef=ref; this.externalText=rawText;
+    this.openPicker(source);
+  }
   isEligible(source:ClientModel,message:ChatMessage):boolean {
     if(message.ownerTarget!==source.target())return false;
     this.index(source);return this.eligible.has(itemID(message));
@@ -167,9 +178,9 @@ export class PhoneChatForward {
   }
   private openPicker(source:ClientModel):void {
     this.query='';this.error='';this.busy=false;this.expanded=false;this.choosing=true;this.recent=[];
-    const directory=source.forwardDirectory(), found=new Set<string>();
+    const directory=source.forwardDirectory(), found=new Set<string>(), allowSelected=!!this.externalRef;
     this.offeredRows=directory.conversations.concat(directory.sessions).filter(r=>{
-      const key=address(r);if(!source.canForwardTo(r)||found.has(key))return false;found.add(key);return true;
+      const key=address(r);if(!source.canForwardTo(r,true,allowSelected)||found.has(key))return false;found.add(key);return true;
     });
     const ticket=this.ticket;
     source.loadView('forwardTargets').then(raw=>{
@@ -181,12 +192,12 @@ export class PhoneChatForward {
   forwardPicks(source:ClientModel):void {if(this.isPicking(source) && this.picked.length && !this.busy)this.openPicker(source);}
   cancelPicker():void {this.ticket++;this.choosing=false;this.query='';this.busy=false;this.error='';if(!this.picking)this.end();}
   end():void {
-    this.ticket++;this.preferenceRevision++;this.source=undefined;this.newDraft=undefined;this.single='';this.picking=false;this.choosing=false;
+    this.ticket++;this.preferenceRevision++;this.source=undefined;this.newDraft=undefined;this.single='';this.externalRef=undefined;this.externalText='';this.picking=false;this.choosing=false;
     this.busy=false;this.picked=[];this.recent=[];this.offeredRows=[];this.expanded=false;this.cachedSource=undefined;this.cachedMessages=undefined;this.items.clear();this.eligible.clear();this.questions.clear();this.error='';this.include=true;this.query='';
   }
   main(source:ClientModel):ResourceRow|undefined {
-    const dir=source.forwardDirectory();
-    return this.offeredRows.find(r=>r.kind==='conversation' && r.id===dir.mainId && (!dir.mainMachineId||r.machine===dir.mainMachineId) && source.canForwardTo(r));
+    const dir=source.forwardDirectory(), allowSelected=!!this.externalRef;
+    return this.offeredRows.find(r=>r.kind==='conversation' && r.id===dir.mainId && (!dir.mainMachineId||r.machine===dir.mainMachineId) && source.canForwardTo(r,true,allowSelected));
   }
   detail(source:ClientModel,row:ResourceRow,showMachine:boolean):string {
     if(row.kind==='conversation'||Wire.bool(row.data(),'assistant'))return 'Persona';
@@ -195,8 +206,8 @@ export class PhoneChatForward {
   }
   sections(source:ClientModel):ForwardSection[] {
     if(!this.isChoosing(source))return [];
-    const main=this.main(source),terms=this.query.trim().toLocaleLowerCase().split(/\s+/).filter(v=>!!v);
-    const rows=this.offeredRows.filter(r=>r!==main && source.canForwardTo(r,terms.length>0));
+    const main=this.main(source),terms=this.query.trim().toLocaleLowerCase().split(/\s+/).filter(v=>!!v), allowSelected=!!this.externalRef;
+    const rows=this.offeredRows.filter(r=>r!==main && source.canForwardTo(r,terms.length>0,allowSelected));
     const latest=(a:ResourceRow,b:ResourceRow):number=>when(b)-when(a);
     if(terms.length){
       const found=rows.filter(r=>{const hay=(r.title+' '+this.detail(source,r,true)).toLocaleLowerCase();return terms.every(t=>hay.includes(t));}).sort(latest);
@@ -236,9 +247,16 @@ export class PhoneChatForward {
     return Wire.record(block as Object);
   }
   previews(source:ClientModel):Record<string,Object>[] {
+    if(this.externalRef && this.valid(source))return [this.externalRef];
     const selected=this.selected(source);return selected.map(m=>this.ref(source,m,this.items.get(itemID(m))?.text||m.text,selected.length));
   }
   async complete(source:ClientModel,photos:boolean,admit:()=>boolean,uncut:boolean=false):Promise<CompletedForward> {
+    if(this.externalRef && this.valid(source)){
+      const ready=new CompletedForward();
+      ready.refs.push(this.externalRef);
+      if(!admit())throw new Error('request_updated');
+      return ready;
+    }
     const selected=this.selected(source);if(!selected.length || selected.length>forwardMaximum)throw new Error('request_updated');
     const ready=new CompletedForward();
     for(const m of selected){
@@ -258,12 +276,13 @@ export class PhoneChatForward {
     if(!admit())throw new Error('request_updated');return ready;
   }
   async choose(source:ClientModel,row:ResourceRow):Promise<boolean> {
-    if(!this.isChoosing(source)||this.busy||!this.offeredRows.includes(row)||!source.canForwardTo(row))return false;
-    const ticket=++this.ticket,admit=():boolean=>ticket===this.ticket && this.isChoosing(source) && source.canForwardTo(row);
+    const allowSelected=!!this.externalRef;
+    if(!this.isChoosing(source)||this.busy||!this.offeredRows.includes(row)||!source.canForwardTo(row,true,allowSelected))return false;
+    const ticket=++this.ticket,admit=():boolean=>ticket===this.ticket && this.isChoosing(source) && source.canForwardTo(row,true,allowSelected);
     this.busy=true;this.error='';
     try{
       const ready=await this.complete(source,true,admit);
-      await source.receiveForward(row,ready.refs,ready.images,ready.transfer,admit);
+      await source.receiveForward(row,ready.refs,ready.images,ready.transfer,admit,allowSelected);
       if(!admit())return false;
       const key=address(row),recent=[key,...this.recent.filter(k=>k!==key)].slice(0,8);
       source.saveView('forwardTargets',JSON.stringify(recent)).catch(()=>{});this.end();return true;

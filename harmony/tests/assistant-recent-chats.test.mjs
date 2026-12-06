@@ -7,8 +7,8 @@ registerHooks({
   resolve(specifier,context,next) {
     if (specifier === './Wire' && context.parentURL?.endsWith('AssistantRecentChats.ets'))
       return {url:new URL('./Wire.ets',context.parentURL).href,shortCircuit:true};
-    if (specifier === '../core/PhoneDate' && context.parentURL?.endsWith('AssistantRecentChats.ets'))
-      return {url:new URL('../core/PhoneDate.ts',context.parentURL).href,shortCircuit:true};
+    if ((specifier === '../core/PhoneDate' || specifier === '../core/ConversationOrder') && context.parentURL?.endsWith('AssistantRecentChats.ets'))
+      return {url:new URL(specifier + '.ts',context.parentURL).href,shortCircuit:true};
     return next(specifier,context);
   },
   load(url,context,next) {

@@ -16,6 +16,7 @@ import { AdminSnapshot, AdminWorkspace } from '../models/AdminWorkspace';
 import { AllChatGroup, allAssistantChatGroups, allChatDetail, assistantChatSource, assistantChatSourceKey,
   assistantChatState, sidebarConversationTitle, SidebarTaskHistory } from '../models/AssistantRecentChats';
 import { ClientModel } from '../models/ClientModel';
+import { CONVERSATION_ORDER_UNSUPPORTED } from '../core/ConversationOrder';
 import { toastCenter } from '../models/ToastCenter';
 import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -56,6 +57,8 @@ export struct PhoneAllChats {
   @Local private pressedRowKey: string = '';
   @Local private batchSelection: BatchSelectionState = createBatchSelectionState();
   @Local private batchBusy: boolean = false;
+  @Local private reordering: boolean = false;
+  @Local private orderSnapRev: number = 0;
   @Local private shiftHeld: boolean = false;
   @Local private focusedRowIndex: number = -1;
   private timer: number = -1;
@@ -72,17 +75,18 @@ export struct PhoneAllChats {
   }
   aboutToDisappear(): void { clearInterval(this.timer);clearTimeout(this.noticeTimer);this.actions.close();this.options.hide(); }
   @Monitor('model', 'model.profile', 'model.connected', 'model.conversations', 'model.features', 'model.mainId',
-    'model.mainMachineId', 'model.sidebarConfig', 'actions.hidden', 'history.revision') synchronize(): void {
+    'model.mainMachineId', 'model.sidebarConfig', 'model.conversationOrder', 'actions.hidden', 'history.revision') synchronize(): void {
     const scope = this.model.scope(), generation = this.model.connectionGeneration();
     const rebound = this.owner !== this.model || this.scope !== scope || this.generation !== generation;
-    if (rebound) { this.filter = 'all'; this.options.hide(); }
+    if (rebound) { this.filter = 'all'; this.reordering = false; this.options.hide(); }
     const previous = this.owner, previousScope = this.scope;
     this.owner = this.model; this.scope = scope; this.generation = generation;
     this.actions.bind(this.model);
     const conversations=this.actions.hidden.length ? this.model.conversations.filter((r:ResourceRow) =>
       !this.actions.hidden.includes(new ChatActionTarget(this.model,r).key)) : this.model.conversations;
     this.groups = allAssistantChatGroups(conversations, this.model.mainId, this.model.mainMachineId,
-      this.model.profile.id, this.model.profile.manager, this.model.features.includes('conversation_origin'), this.history.known(scope));
+      this.model.profile.id, this.model.profile.manager, this.model.features.includes('conversation_origin'),
+      this.history.known(scope), this.model.conversationOrder);
     this.bindRows(previous, previousScope);
     if (this.model.connected && !this.model.demo && !this.options.showsConversationOptions(this.model)) {
       this.options.open(this.model, 'conversation_options', true).catch(() => undefined);
@@ -98,6 +102,66 @@ export struct PhoneAllChats {
   private visibleChatIds(): string[] {
     return this.rows.map((binding: BoundRow<ResourceRow>) => binding.key);
   }
+  private shownSessionIds(): string[] {
+    return this.rows.map((binding: BoundRow<ResourceRow>): string => binding.value.session || binding.value.id);
+  }
+  private isBackgroundSupervisorRow(row: ResourceRow): boolean {
+    const bg = Wire.text(Wire.parse(this.model.sidebarConfig), 'background_supervisor');
+    return !!bg && (row.session || row.id) === bg;
+  }
+  private reportOrderFailure(): void {
+    Haptics.error();
+    const msg = this.model.error === CONVERSATION_ORDER_UNSUPPORTED
+      ? tr('conversation_order_unsupported')
+      : tr('conversation_order_save_failed').replace('{error}', trError(this.model.error || 'failed'));
+    toastCenter.error(msg);
+  }
+  private async stepRowOrder(row: ResourceRow, step: -1 | 1): Promise<void> {
+    if (this.isBackgroundSupervisorRow(row)) return;
+    const id = row.session || row.id;
+    Haptics.selection();
+    const ok = await this.model.stepConversation(id, step, this.shownSessionIds());
+    if (!ok) {
+      this.orderSnapRev++;
+      this.reportOrderFailure();
+    }
+  }
+  private async handleDragMove(from: number, to: number): Promise<void> {
+    if (this.batchSelection.active) return;
+    const fromRow = this.rows[from]?.value;
+    const toRow = this.rows[to]?.value;
+    if (!fromRow || !toRow || this.isBackgroundSupervisorRow(fromRow) || this.isBackgroundSupervisorRow(toRow)) {
+      this.orderSnapRev++;
+      this.bindRows(this.model, this.scope);
+      return;
+    }
+    Haptics.selection();
+    const ok = await this.model.moveConversation(this.shownSessionIds(), from, to);
+    if (!ok) {
+      this.orderSnapRev++;
+      this.bindRows(this.model, this.scope);
+      this.reportOrderFailure();
+    }
+  }
+  private async resetOrderToActivityTime(): Promise<void> {
+    Haptics.tap();
+    const before = await this.model.resetConversationOrder();
+    if (!before) {
+      this.reportOrderFailure();
+      return;
+    }
+    toastCenter.success(tr('conversation_order_reset_done'), tr('undo'), () => {
+      if (this.model.conversationOrder.length > 0) {
+        toastCenter.info(tr('conversation_order_undo_stale'));
+        return;
+      }
+      this.model.saveConversationOrder(before).then((restored: boolean) => {
+        if (!restored) this.reportOrderFailure();
+      }).catch(() => {
+        this.reportOrderFailure();
+      });
+    });
+  }
   private focusedChatKey(): string {
     if (this.focusedRowIndex < 0 || this.focusedRowIndex >= this.rows.length) return '';
     return this.rows[this.focusedRowIndex].key;
@@ -108,8 +172,17 @@ export struct PhoneAllChats {
       this.batchSelection = exitBatchSelection();
       this.shiftHeld = false;
     } else {
+      this.reordering = false;
       this.batchSelection = enterBatchSelection();
     }
+  }
+  private toggleReorderMode(): void {
+    Haptics.selection();
+    if (!this.reordering) {
+      this.batchSelection = exitBatchSelection();
+      this.shiftHeld = false;
+    }
+    this.reordering = !this.reordering;
   }
   private shiftFromClick(event?: ClickEvent): boolean {
     let fromClick = false;
@@ -370,6 +443,24 @@ export struct PhoneAllChats {
           .shadow(PhoneStyle.floatingElevation(this.env.dark))
           .responseRegion(ButtonStyles.touchRegion(40)).accessibilityText(tr('close')).id('all_chats.close').onClick(() => { Haptics.tap(); this.onClose(); })
         Blank().layoutWeight(1)
+        if (this.rows.length > 1 && !this.batchSelection.active) Button({ type: ButtonType.Capsule }) {
+          Text(tr(this.reordering ? 'conversation_order_reorder_done' : 'conversation_order_reorder'))
+            .fontSize(Tokens.typeSize('caption', this.isCompact))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.reordering ? Colors.onAction : Colors.link)
+            .maxLines(1)
+        }
+        .constraintSize({ minHeight: Tokens.controlBar })
+        .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+        .margin({ right: Tokens.spaceXs })
+        .backgroundColor(this.reordering ? Colors.action : Colors.surface)
+        .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: Tokens.radiusCapsule })
+        .shadow(PhoneStyle.floatingElevation(this.env.dark))
+        .accessibilityText(tr(this.reordering ? 'conversation_order_reorder_done' : 'conversation_order_reorder'))
+        .onClick(() => this.toggleReorderMode())
+        .id('all_chats.toolbar.reorder')
         Button({ type: ButtonType.Capsule }) {
           Text(tr(this.batchSelection.active ? 'done' : 'batch_select_toggle'))
             .fontSize(Tokens.typeSize('caption', this.isCompact))
@@ -445,6 +536,36 @@ export struct PhoneAllChats {
           .fontColor(Colors.secondary).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       AssistantChatStateMark({state:assistantChatState(binding.value),identity:'all_chats.mark.'+(binding.value.session || binding.value.id)})
+      if (this.reordering && !this.batchSelection.active && !this.isBackgroundSupervisorRow(binding.value)) {
+        Row({ space: Tokens.spaceXs }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(Symbols.up)
+              .fontSize(Tokens.interfaceFontVp(13, this.env.fontScale))
+              .fontColor([this.shownSessionIds().indexOf(binding.value.session || binding.value.id) > 0 ? Colors.ink : Colors.tertiary])
+          }
+          .width(30).height(30).padding(0).backgroundColor(Colors.control)
+          .responseRegion({ x: -7, y: -7, width: 44, height: 44 })
+          .enabled(this.shownSessionIds().indexOf(binding.value.session || binding.value.id) > 0)
+          .accessibilityText(tr('conversation_order_move_up'))
+          .onClick(() => { this.stepRowOrder(binding.value, -1).catch(() => {}); })
+          .id('all_chats.reorder.up.' + (binding.value.session || binding.value.id))
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(Symbols.down)
+              .fontSize(Tokens.interfaceFontVp(13, this.env.fontScale))
+              .fontColor([this.shownSessionIds().indexOf(binding.value.session || binding.value.id) >= 0 &&
+                this.shownSessionIds().indexOf(binding.value.session || binding.value.id) < this.rows.length - 1 ? Colors.ink : Colors.tertiary])
+          }
+          .width(30).height(30).padding(0).backgroundColor(Colors.control)
+          .responseRegion({ x: -7, y: -7, width: 44, height: 44 })
+          .enabled(this.shownSessionIds().indexOf(binding.value.session || binding.value.id) >= 0 &&
+            this.shownSessionIds().indexOf(binding.value.session || binding.value.id) < this.rows.length - 1)
+          .accessibilityText(tr('conversation_order_move_down'))
+          .onClick(() => { this.stepRowOrder(binding.value, 1).catch(() => {}); })
+          .id('all_chats.reorder.down.' + (binding.value.session || binding.value.id))
+        }
+        .flexShrink(0)
+      }
     }.width('100%').constraintSize({minHeight:PhoneStyle.formSize(74,89,this.env.fontScale)}).padding({left:20,right:16,top:8,bottom:8}).alignItems(VerticalAlign.Center)
       .backgroundColor(
         this.pressedRowKey === binding.key
@@ -515,6 +636,32 @@ export struct PhoneAllChats {
         .id('all_chats.action.move')
       if (this.actions.canChangeChat(target)) MenuItem({content:tr('archive'),symbolStartIcon:new SymbolGlyphModifier($r('sys.symbol.archivebox'))})
         .onClick(() => { Haptics.selection(); this.actions.archive(target).catch(() => {}); }).id('all_chats.action.archive')
+      if ((this.rows.length > 1 || this.model.conversationOrder.length > 0) && this.actions.row(target) &&
+          !this.isBackgroundSupervisorRow(this.actions.row(target)!)) {
+        MenuItemGroup() {
+          if (this.rows.length > 1) {
+            MenuItem({ content: tr('conversation_order_move_up'), symbolStartIcon: new SymbolGlyphModifier(Symbols.up) })
+              .enabled(this.shownSessionIds().indexOf(target.session) > 0)
+              .onClick(() => {
+                const row = this.actions.row(target);
+                if (row) this.stepRowOrder(row, -1).catch(() => {});
+              })
+              .id('all_chats.action.move_up')
+            MenuItem({ content: tr('conversation_order_move_down'), symbolStartIcon: new SymbolGlyphModifier(Symbols.down) })
+              .enabled(this.shownSessionIds().indexOf(target.session) >= 0 && this.shownSessionIds().indexOf(target.session) < this.rows.length - 1)
+              .onClick(() => {
+                const row = this.actions.row(target);
+                if (row) this.stepRowOrder(row, 1).catch(() => {});
+              })
+              .id('all_chats.action.move_down')
+          }
+          if (this.model.conversationOrder.length > 0) {
+            MenuItem({ content: tr('conversation_order_reset'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.clock')) })
+              .onClick(() => { this.resetOrderToActivityTime().catch(() => {}); })
+              .id('all_chats.action.reset_order')
+          }
+        }
+      }
     }.width(250).subMenuExpandingMode(SubMenuExpandingMode.EMBEDDED_EXPAND)
   }
   @Builder swipeArchive(target: ChatActionTarget) {
@@ -566,7 +713,10 @@ export struct PhoneAllChats {
         ListItem() { this.filters() }
         ForEach(this.rows,(binding:BoundRow<ResourceRow>) => {
           this.listItem(binding,new ChatActionTarget(this.model,binding.value))
-        },(binding:BoundRow<ResourceRow>) => binding.key + ':' + (this.batchSelection.active ? 's' : 'n') + ':' + (isBatchItemSelected(this.batchSelection, binding.key) ? '1' : '0') + ':' + (this.focusedChatKey() === binding.key ? 'f' : '0'))
+        },(binding:BoundRow<ResourceRow>) => binding.key + ':' + (this.batchSelection.active ? 's' : 'n') + ':' + (this.reordering ? 'r' : 'v') + ':' + (isBatchItemSelected(this.batchSelection, binding.key) ? '1' : '0') + ':' + (this.focusedChatKey() === binding.key ? 'f' : '0') + ':' + String(this.orderSnapRev))
+          .onMove(this.batchSelection.active ? undefined : (from: number, to: number): void => {
+            this.handleDragMove(from, to).catch(() => {});
+          })
         if (!this.rows.length && !this.model.ready) {
           ListItem() {
             Column() {

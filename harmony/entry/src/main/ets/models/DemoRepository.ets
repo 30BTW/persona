@@ -464,6 +464,9 @@ export class DemoRepository extends HubRepository {
   private meetingQuietAutoEndVal: boolean = false;
   private activeRecordingsNowData: DemoRecord[] = [];
   private keepSeenUnreadEnabled: boolean = false;
+  private turnChangesShownEnabled: boolean = false;
+  private turnChangesConfigured: boolean = false;
+  private demoConversationOrder: string[] = [];
   private spaceCloseUndoArchive: Map<string, string[]> = new Map();
   private transcriptHistory: Map<string, string> = new Map();
   private demoTailBranches: Map<string, DemoRecord[]> = new Map();
@@ -685,7 +688,7 @@ export class DemoRepository extends HubRepository {
       ['enabled', 'decide', 'auto_continue', 'wake', 'reply_reminder', 'reply_reminder_minutes', 'closeout', 'closeout_ask'],
       [false, false, false, false, true, 30, false, false]
     );
-    this.conversationTopicsData = new Map(); this.keepSeenUnreadEnabled = false; this.spaceCloseUndoArchive = new Map();
+    this.conversationTopicsData = new Map(); this.keepSeenUnreadEnabled = false; this.turnChangesShownEnabled = false; this.turnChangesConfigured = false; this.demoConversationOrder = []; this.spaceCloseUndoArchive = new Map();
     this.transcriptHistory = new Map(); this.demoTailBranches = new Map(); this.demoBranches = new Map();
     this.demoGroupVersions = new Map(); this.pendingEditGroups = new Map();
     this.resetModelProfilesAndLaunchers();
@@ -2225,7 +2228,8 @@ export class DemoRepository extends HubRepository {
         'meeting_quiet_minutes',
         'meeting_limit_minutes',
         'meeting_quiet_auto_end',
-        'labs_seen'
+        'labs_seen',
+        'conversation_order'
       ];
       const keys = Object.keys(body);
       if (!keys.length || keys.some((k: string) => !allowed.includes(k))) {
@@ -2329,6 +2333,18 @@ export class DemoRepository extends HubRepository {
         const list = this.safeStringList(body, 'labs_seen');
         this.labsSeenData = mergeDemoLabsSeen(this.labsSeenData, list);
       }
+      if (Wire.has(body, 'conversation_order')) {
+        const rawOrder = body['conversation_order'];
+        if (!Array.isArray(rawOrder)) throw new HttpFailure(400, 'demo_invalid_input');
+        const nextOrder: string[] = [];
+        const seen = new Set<string>();
+        for (const entry of rawOrder as Object[]) {
+          if (typeof entry !== 'string') throw new HttpFailure(400, 'demo_invalid_input');
+          const id = (entry as string).trim();
+          if (id && !seen.has(id)) { seen.add(id); nextOrder.push(id); }
+        }
+        this.demoConversationOrder = nextOrder;
+      }
       if (Wire.has(body, 'memory_dreaming')) {
         if (typeof body['memory_dreaming'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
         this.memoryDreamingEnabled = body['memory_dreaming'] === true;
@@ -2407,6 +2423,7 @@ export class DemoRepository extends HubRepository {
           'labs_seen',
           'settings_revision',
           'leaders',
+          'conversation_order',
           'conversations'
         ],
         [
@@ -2437,6 +2454,7 @@ export class DemoRepository extends HubRepository {
           this.labsSeenData.slice(),
           'demo-settings-' + String(this.assistantSettingsRev),
           this.leaderIds.slice(),
+          this.demoConversationOrder.slice(),
           cloneRecords(convs)
         ]
       );
@@ -5115,6 +5133,13 @@ export class DemoRepository extends HubRepository {
         }
         return cloneRecord(this.triageSwitchesData);
       }
+    }
+    if (parts.length === 3 && parts[1] === 'turn-changes' && parts[2] === 'settings') {
+      if (method === 'PUT' && typeof body['shown'] === 'boolean') {
+        this.turnChangesShownEnabled = body['shown'] === true;
+        this.turnChangesConfigured = true;
+      }
+      return demoRecord(['shown', 'configured', 'can_write'], [this.turnChangesShownEnabled, this.turnChangesConfigured, true]);
     }
     if (parts.length === 2 && parts[1] === 'display-settings') {
       if (method === 'GET') {

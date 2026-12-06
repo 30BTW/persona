@@ -23,6 +23,7 @@ export interface PersonalAgentSourceStatus {
   readonly enabled: boolean;
   readonly error: string;
   readonly setup: string;
+  readonly extension: string;
   readonly providers: PersonalAgentProvider[];
   readonly accounts: PersonalAgentAccount[];
 }
@@ -33,6 +34,7 @@ export interface PersonalAgentSession {
   readonly sessionKey: string;
   readonly accountId: string;
   readonly provider: string;
+  readonly model: string;
   readonly title: string;
   readonly kind: string;
   readonly canSend: boolean;
@@ -66,6 +68,7 @@ export interface PersonalAgentMessageBlock {
 export interface PersonalAgentMessage {
   readonly externalId: string;
   readonly role: string;
+  readonly model: string;
   readonly plainText: string;
   readonly createTimeMs: number;
 }
@@ -149,6 +152,7 @@ export function parsePersonalAgentSources(raw: Object | null | undefined): Perso
       enabled: obj['enabled'] === true,
       error: textVal(obj, 'error'),
       setup: textVal(obj, 'setup'),
+      extension: textVal(obj, 'extension'),
       providers,
       accounts
     });
@@ -156,7 +160,7 @@ export function parsePersonalAgentSources(raw: Object | null | undefined): Perso
   return out;
 }
 
-function parseSession(entry: Object | null | undefined): PersonalAgentSession | null {
+export function parsePersonalAgentSession(entry: Object | null | undefined): PersonalAgentSession | null {
   const obj = asObj(entry);
   if (!obj) return null;
   const id = textVal(obj, 'id');
@@ -168,6 +172,7 @@ function parseSession(entry: Object | null | undefined): PersonalAgentSession | 
     sessionKey,
     accountId: textVal(obj, 'accountId', 'account_id'),
     provider: textVal(obj, 'provider'),
+    model: textVal(obj, 'model'),
     title: textVal(obj, 'title'),
     kind: textVal(obj, 'kind'),
     canSend: boolVal(obj, 'canSend', 'can_send'),
@@ -185,7 +190,7 @@ export function parsePersonalAgentSessionsPage(raw: Object | null | undefined): 
   const rawSessions = Array.isArray(root?.['sessions']) ? (root?.['sessions'] as Object[]) : [];
   const sessions: PersonalAgentSession[] = [];
   for (const entry of rawSessions) {
-    const parsed = parseSession(entry);
+    const parsed = parsePersonalAgentSession(entry);
     if (parsed) sessions.push(parsed);
   }
   const hasMore = root?.['hasMore'] === true || root?.['has_more'] === true;
@@ -212,6 +217,7 @@ export function parsePersonalAgentMessages(raw: Object | null | undefined): Pers
     out.push({
       externalId: textVal(obj, 'externalId', 'external_id'),
       role: textVal(obj, 'role'),
+      model: textVal(obj, 'model'),
       plainText: lines.join('\n'),
       createTimeMs: numVal(obj, 'createTimeMs', 'create_time_ms')
     });
@@ -276,4 +282,159 @@ export function filterPersonalAgentSessions(
     const preview = s.previewText.toLowerCase();
     return title.includes(needle) || provider.includes(needle) || preview.includes(needle);
   });
+}
+
+
+export const PERSONAL_AGENT_PREFS_PATH = '/api/v1/agents/prefs';
+export const PERSONAL_AGENT_ACCOUNTS_UI = 'accounts';
+
+export interface PersonalAgentPrefsState {
+  readonly pins: string[];
+  readonly raw: Record<string, Object>;
+}
+
+export interface PersonalAgentExtensionUIPage {
+  readonly extensionId: string;
+  readonly uiId: string;
+  readonly title: string;
+}
+
+export function escapePersonalAgentId(id: string): string {
+  return encodeURIComponent(id).replace(/[!'()*]/g, (ch: string): string => {
+    return '%' + ch.charCodeAt(0).toString(16).toUpperCase();
+  });
+}
+
+export function personalAgentForwardLink(id: string): string {
+  return 'persona://agents/' + escapePersonalAgentId(id);
+}
+
+export function personalAgentWebURL(hubBaseUrl: string, id: string): string {
+  const trimmed = (hubBaseUrl || '').trim();
+  if (!/^https?:\/\//i.test(trimmed)) return '';
+  const withoutQuery = trimmed.split('#')[0].split('?')[0];
+  const base = withoutQuery.endsWith('/') ? withoutQuery : withoutQuery + '/';
+  return base + 'a/' + escapePersonalAgentId(id);
+}
+
+export function personalAgentAccountState(accountId: string): string {
+  return JSON.stringify({ 'a': accountId, 'p': 'account' });
+}
+
+export function personalAgentProviderLabel(provider: string, fallbackOther: string = 'Other'): string {
+  switch (provider) {
+    case 'grok_bot': return 'Grok Bot';
+    case 'muse': return 'Muse';
+    case 'cue': return 'Cue';
+    case 'dots': return 'Dots';
+    case 'claude_duet': return 'Claude Duet';
+    default: return provider || fallbackOther;
+  }
+}
+
+export function personalAgentAccountOf(
+  session: PersonalAgentSession,
+  sources: readonly PersonalAgentSourceStatus[]
+): PersonalAgentAccount | undefined {
+  if (!session.accountId) return undefined;
+  const source = sources.find((entry: PersonalAgentSourceStatus) => entry.source === session.source);
+  return source?.accounts.find((acc: PersonalAgentAccount) => acc.accountId === session.accountId);
+}
+
+export function personalAgentExtensionIdOf(
+  session: PersonalAgentSession,
+  sources: readonly PersonalAgentSourceStatus[]
+): string {
+  const source = sources.find((entry: PersonalAgentSourceStatus) => entry.source === session.source);
+  return source?.extension || '';
+}
+
+export function parsePersonalAgentPrefs(raw: Object | null | undefined): PersonalAgentPrefsState {
+  const obj = asObj(raw);
+  const copy: Record<string, Object> = {};
+  if (obj) {
+    const keys = Object.keys(obj);
+    for (const k of keys) copy[k] = obj[k];
+  }
+  const pins: string[] = [];
+  const seen = new Set<string>();
+  const rawPins = obj && Array.isArray(obj['pins']) ? (obj['pins'] as Object[]) : [];
+  for (const item of rawPins) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    pins.push(trimmed);
+  }
+  return { pins, raw: copy };
+}
+
+export function isPersonalAgentPinned(prefs: PersonalAgentPrefsState, id: string): boolean {
+  return prefs.pins.includes(id);
+}
+
+export function isPersonalAgentPrefsUnsupportedStatus(status: number): boolean {
+  return status === 404 || status === 405;
+}
+
+export function personalAgentPrefsLocalKey(hubId: string): string {
+  const id = (hubId || '').trim();
+  return id ? 'personal-agents-prefs:' + id : 'personal-agents-prefs';
+}
+
+export function sortPersonalAgentSessionsByPin(
+  sessions: readonly PersonalAgentSession[],
+  prefs: PersonalAgentPrefsState
+): PersonalAgentSession[] {
+  if (!prefs.pins.length || sessions.length <= 1) return sessions.slice();
+  const pinned: PersonalAgentSession[] = [];
+  const rest: PersonalAgentSession[] = [];
+  for (const session of sessions) {
+    if (isPersonalAgentPinned(prefs, session.id)) pinned.push(session);
+    else rest.push(session);
+  }
+  return pinned.concat(rest);
+}
+
+export function togglePersonalAgentPin(prefs: PersonalAgentPrefsState, id: string): PersonalAgentPrefsState {
+  const nextPins = prefs.pins.includes(id)
+    ? prefs.pins.filter((entry: string) => entry !== id)
+    : prefs.pins.concat([id]);
+  const nextRaw: Record<string, Object> = {};
+  const keys = Object.keys(prefs.raw);
+  for (const k of keys) nextRaw[k] = prefs.raw[k];
+  nextRaw['pins'] = nextPins;
+  return { pins: nextPins, raw: nextRaw };
+}
+
+export function findPersonalAgentAccountsUIPage(
+  contributions: Object | null | undefined,
+  extensionId: string
+): PersonalAgentExtensionUIPage | undefined {
+  if (!extensionId) return undefined;
+  let items: Object[] = [];
+  if (Array.isArray(contributions)) {
+    items = contributions as Object[];
+  } else {
+    const obj = asObj(contributions);
+    if (obj && Array.isArray(obj['contributions'])) items = obj['contributions'] as Object[];
+    else if (obj && Array.isArray(obj['items'])) items = obj['items'] as Object[];
+    else if (obj && Array.isArray(obj['pages'])) items = obj['pages'] as Object[];
+  }
+  for (const rawItem of items) {
+    const rec = asObj(rawItem);
+    if (!rec) continue;
+    const owner = textVal(rec, 'extension', 'plugin');
+    const id = textVal(rec, 'id');
+    const placement = textVal(rec, 'placement');
+    const isPage = !placement || placement === 'plugin_page' || placement === 'extension_page';
+    if (owner === extensionId && id === PERSONAL_AGENT_ACCOUNTS_UI && isPage) {
+      return {
+        extensionId,
+        uiId: id,
+        title: textVal(rec, 'title') || extensionId
+      };
+    }
+  }
+  return undefined;
 }

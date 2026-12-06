@@ -224,3 +224,49 @@ export function gitReviewFilePatch(file: GitReviewFile): string {
   }
   return lines.join('\n');
 }
+
+
+export const TURN_CHANGES_SETTINGS_PATH: string = '/api/v1/agents/turn-changes/settings';
+
+export interface TurnChangesSettings {
+  readonly shown: boolean;
+  readonly configured: boolean;
+  readonly canWrite: boolean;
+}
+
+export function parseTurnChangesSettings(raw: Object | undefined): TurnChangesSettings | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, Object>;
+  if (typeof rec['shown'] !== 'boolean') return undefined;
+  const configured = typeof rec['configured'] === 'boolean' ? rec['configured'] === true : false;
+  const canWrite = typeof rec['can_write'] === 'boolean' ? rec['can_write'] === true : true;
+  return {
+    shown: rec['shown'] === true,
+    configured,
+    canWrite
+  };
+}
+
+export function isTurnChangesUnsupportedStatus(status: number): boolean {
+  return status === 404 || status === 405 || status === 501;
+}
+
+export function buildTurnChangesSettingsPayload(shown: boolean, onlyIfUnset: boolean = false): Record<string, Object> {
+  const payload: Record<string, Object> = { 'shown': shown };
+  if (onlyIfUnset) payload['only_if_unset'] = true;
+  return payload;
+}
+
+export function canShowTurnChangesCard(
+  turnChangesShown: boolean | null | undefined,
+  demo: boolean,
+  selectedKind: string,
+  isAssistant: boolean,
+  sourceKind: string,
+  sessionId: string
+): boolean {
+  if (demo || turnChangesShown !== true) return false;
+  if (selectedKind !== 'session' || isAssistant) return false;
+  if (sourceKind === 'subagent_transcript' || sessionId.includes('@')) return false;
+  return true;
+}

@@ -3,7 +3,7 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 import { Colors } from '../design/Colors';
 import { SelectStyles } from '../design/Controls';
 import { PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
-import { tr } from '../design/Strings';
+import { tr, trError } from '../design/Strings';
 import { ClientModel } from '../models/ClientModel';
 import { PhoneAgentSettings, AgentSettingTextDraft, agentSettingValue, cleanAgentFolder, FOLLOW_FIELDS } from '../models/PhoneAgentSettings';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -258,7 +258,118 @@ export struct PhoneAgentSettingsPage {
             }).id('settings.agent.option.keep_seen_unread')
         }.width('100%').constraintSize({minHeight:48}).padding({left:15,right:12,top:8,bottom:8})
           .backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
-        if (this.canEdit() && !this.options.length && !this.follow.length && this.page!=='phone_agent_folders')
+        if (this.page==='phone_agent_followup' && !this.model.demo &&
+            (this.model.connected || this.model.turnChangesShown !== null || this.model.turnChangesUnsupported)) Column({space:6}) {
+          Row({space:8}) {
+            Column({space:2}) {
+              Text(tr('agents_turn_changes_card'))
+                .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyUi'))
+                .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .fontColor(Colors.ink)
+              Text(tr(this.model.turnChangesUnsupported ? 'agents_turn_changes_unsupported' : 'agents_turn_changes_hint'))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.secondary)
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Toggle({type:ToggleType.Switch,isOn:this.model.turnChangesShown === true})
+              .enabled(!this.model.turnChangesUnsupported && !this.model.turnChangesSaving && this.model.connected &&
+                this.model.turnChangesCanWrite)
+              .selectedColor(Colors.action)
+              .accessibilityText(tr('agents_turn_changes_card'))
+              .onChange((v:boolean) => {
+                if (this.model.turnChangesShown === null && !v) return;
+                if (v !== (this.model.turnChangesShown === true)) {
+                  this.form.setTurnChangesShown(this.model, v).catch(() => undefined);
+                }
+              }).id('settings.agent.option.turn_changes')
+          }.width('100%').constraintSize({minHeight:48}).padding({left:15,right:12,top:8,bottom:8})
+            .backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+          if (this.model.turnChangesSaving) {
+            Row({space:6}) {
+              LoadingProgress().width(14).height(14)
+              Text(tr('agents_turn_changes_saving'))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.secondary)
+            }.padding({left:6}).id('settings.agent.option.turn_changes.saving')
+          }
+          if (this.model.turnChangesError) {
+            Row({space:8}) {
+              Text(trError(this.model.turnChangesError))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.danger).layoutWeight(1)
+              Button(tr('retry'), {type:ButtonType.Normal})
+                .buttonStyle(ButtonStyleMode.TEXTUAL)
+                .constraintSize({minHeight:Tokens.controlBar})
+                .padding({left:Tokens.spaceM,right:Tokens.spaceM})
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.link)
+                .enabled(!this.model.turnChangesSaving)
+                .onClick(() => { this.form.retryTurnChanges(this.model).catch(() => undefined); })
+                .id('settings.agent.option.turn_changes.retry')
+            }.width('100%').padding({left:6,right:6})
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start)
+        if (this.page==='phone_agent_followup' && this.model.showBotmuxSupported && !this.model.demo) Column() {
+          Row({space:8}) {
+            Column({space:2}) {
+              Text(tr('agents_show_botmux'))
+                .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyUi'))
+                .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .fontColor(Colors.ink)
+              Text(tr('agents_show_botmux_hint'))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.secondary)
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Toggle({type:ToggleType.Switch,isOn:this.model.showBotmux})
+              .enabled(!this.model.agentsDisplaySaving && this.model.connected)
+              .selectedColor(Colors.action)
+              .accessibilityText(tr('agents_show_botmux'))
+              .onChange((v:boolean) => {
+                if (v !== this.model.showBotmux) {
+                  this.form.setShowBotmux(this.model, v).catch(() => undefined);
+                }
+              }).id('settings.agent.option.show_botmux')
+          }.width('100%').constraintSize({minHeight:48}).padding({left:15,right:12,top:8,bottom:8})
+          if (this.model.showBotmux) {
+            this.separator()
+            Row({space:8}) {
+              Column({space:2}) {
+                Text(tr('agents_show_raw_botmux'))
+                  .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('bodyUi'))
+                  .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                  .fontColor(Colors.ink)
+                Text(tr('agents_show_raw_botmux_hint'))
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Toggle({type:ToggleType.Switch,isOn:this.model.botmuxDisplayMode === 'all'})
+                .selectedColor(Colors.action)
+                .accessibilityText(tr('agents_show_raw_botmux'))
+                .onChange((v:boolean) => {
+                  const next = v ? 'all' : 'decode';
+                  if (next !== this.model.botmuxDisplayMode) {
+                    this.form.setBotmuxDisplayMode(this.model, next).catch(() => undefined);
+                  }
+                }).id('settings.agent.option.botmux_mode')
+            }.width('100%').constraintSize({minHeight:48}).padding({left:15,right:12,top:8,bottom:8})
+          }
+        }.width('100%').backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+        if (this.canEdit() && !this.options.length && !this.follow.length && this.page!=='phone_agent_folders' &&
+            this.page!=='phone_agent_followup')
           Text(tr('empty'))
             .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('secondary'))

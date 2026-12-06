@@ -401,6 +401,57 @@ export class ChatMessage {
   replySeq: number = 0;
   raw: string = '{}';
   constructor(id: string = '', role: string = 'assistant', text: string = '') { this.id = id; this.role = role; this.text = text; }
+
+  /** Shallow copy with `turnChanges` omitted when the Hub toggle hides the Changed Files card. */
+  withoutTurnChanges(): ChatMessage {
+    const copy = new ChatMessage(this.id, this.role, this.text);
+    copy.botmux = this.botmux;
+    copy.recaps = this.recaps;
+    copy.terminalRecap = this.terminalRecap;
+    copy.at = this.at;
+    copy.liveSummary = this.liveSummary;
+    copy.providerRetry = this.providerRetry;
+    copy.narration = this.narration;
+    copy.work = this.work;
+    copy.toolCount = this.toolCount;
+    copy.thoughtCount = this.thoughtCount;
+    copy.nextStep = this.nextStep;
+    copy.event = this.event;
+    copy.queued = this.queued;
+    copy.turnDuration = this.turnDuration;
+    copy.turnMilliseconds = this.turnMilliseconds;
+    copy.processIds = this.processIds;
+    copy.leadIds = this.leadIds;
+    copy.partialProcess = this.partialProcess;
+    copy.imageId = this.imageId;
+    copy.imageIds = this.imageIds;
+    copy.itemId = this.itemId;
+    copy.textLang = this.textLang;
+    copy.userTextClipped = this.userTextClipped;
+    copy.taskBrief = this.taskBrief;
+    copy.sourceFingerprint = this.sourceFingerprint;
+    copy.ownerTarget = this.ownerTarget;
+    copy.imagePaths = this.imagePaths;
+    copy.filePaths = this.filePaths;
+    copy.running = this.running;
+    copy.failed = this.failed;
+    copy.deliveryState = this.deliveryState;
+    copy.held = this.held;
+    copy.localOperation = this.localOperation;
+    copy.localImageCount = this.localImageCount;
+    copy.source = this.source;
+    copy.branchGroup = this.branchGroup;
+    copy.beforeCompact = this.beforeCompact;
+    copy.retiredSegment = this.retiredSegment;
+    copy.historical = this.historical;
+    copy.unread = this.unread;
+    copy.replyUsage = this.replyUsage;
+    copy.engineSwitch = this.engineSwitch;
+    copy.replyModel = this.replyModel;
+    copy.replySeq = this.replySeq;
+    copy.raw = this.raw;
+    return copy;
+  }
 }
 
 @ObservedV2
