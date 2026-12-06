@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -18,17 +19,29 @@ func TestCompactRecoveryDeliveryRetryAndRestart(t *testing.T) {
 	if st.RecoveryPending == "" {
 		t.Fatal("compaction did not create a checkpoint")
 	}
-	// Serialize the durable node record: a restart must retain an undelivered checkpoint.
-	raw, err := json.Marshal(st)
+	// A restart keeps only what the hub kept: the record goes the way state.put and state.load take it, through the
+	// hub's db.NodeSession, which once dropped the checkpoint (#24652).
+	raw, err := json.Marshal(st) // state.put
 	if err != nil {
 		t.Fatal(err)
 	}
-	var loaded sessionState
-	if err := json.Unmarshal(raw, &loaded); err != nil {
+	var kept db.NodeSession
+	if err := json.Unmarshal(raw, &kept); err != nil {
 		t.Fatal(err)
 	}
+	if raw, err = json.Marshal(map[string]db.NodeSession{id: kept}); err != nil { // state.load
+		t.Fatal(err)
+	}
+	var reloaded map[string]sessionState
+	if err := json.Unmarshal(raw, &reloaded); err != nil {
+		t.Fatal(err)
+	}
+	loaded := reloaded[id]
+	if loaded.RecoveryPending != st.RecoveryPending || loaded.RecoveryHookPending != st.RecoveryHookPending {
+		t.Fatalf("hub copy lost the checkpoint: %q/%v, want %q/%v", loaded.RecoveryPending, loaded.RecoveryHookPending, st.RecoveryPending, st.RecoveryHookPending)
+	}
 	n.state = newState()
-	n.state.put(id, loaded)
+	n.state.merge(reloaded)
 	answer := contextAnswer{RecoveryID: loaded.RecoveryPending, Recovery: `<persona-context checkpoint="test">recovery</persona-context>`}
 	first, _ := n.turnContext(id, answer) // failed delivery: no commit
 	second, commit := n.turnContext(id, answer)

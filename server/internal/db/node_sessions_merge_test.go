@@ -273,6 +273,17 @@ func TestMergeNodeSession(t *testing.T) {
 			}(),
 		},
 		{
+			name: "newer record owns the pending compaction checkpoint, an empty one clears it",
+			older: func() NodeSession {
+				s := base()
+				s.RecoveryPending = "checkpoint-1"
+				s.RecoveryHookPending = true
+				return s
+			}(),
+			newer: base(),
+			want:  base(),
+		},
+		{
 			name: "active guest keeps first GuestRoomID and specific GuestKind sticky",
 			older: func() NodeSession {
 				s := base()

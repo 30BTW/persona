@@ -130,6 +130,11 @@ type NodeSession struct {
 	SegmentOperation string `json:"segment_operation,omitempty"`
 	// SegmentInputs holds bounded accepted logical client_msg_id receipts for assistant.segment.input reconciliation.
 	SegmentInputs []string `json:"segment_inputs,omitempty"`
+	// RecoveryPending / RecoveryHookPending: the compaction checkpoint whose recovery block the conversation's next
+	// input still has to carry (node/session_state.go), node-owned. Every put carries the node's whole record, so the
+	// newest wins and an empty one clears it; kept so a node restart before that input does not drop it (#24652).
+	RecoveryPending     string `json:"recovery_pending,omitempty"`
+	RecoveryHookPending bool   `json:"recovery_hook_pending,omitempty"`
 }
 
 // startedAtUnknown is the effective unknown-start projection for a state, including the private override set by
@@ -203,7 +208,9 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 				THEN COALESCE(NULLIF($57::text, ''), NULLIF($51::text, ''), '') ELSE $57::text END,
 			'segment_operation', $52::text, 'automatic_compacts', $53::jsonb,
 			'fresh_fork', $54::boolean, 'inherited_title', $55::text, 'todo_creation_id', $56::text,
-			'codex_goal_pause', $58::jsonb), now() FROM saved
+			'codex_goal_pause', $58::jsonb)
+			-- a function takes at most 100 arguments: fields past that go in a second object.
+			|| jsonb_build_object('recovery_pending', $59::text, 'recovery_hook_pending', $60::boolean), now() FROM saved
 		ON CONFLICT (key) DO UPDATE SET value = (CASE
 			WHEN COALESCE((settings.value->>'stop_cause_at')::bigint, 0) > $26
 				OR (COALESCE((settings.value->>'stop_cause_at')::bigint, 0) = $26
@@ -287,7 +294,8 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 		s.EngineRuntime, jsonOrNil(s.ModelSource), s.DesktopPendingModel, s.DesktopPendingEffort, s.AppModeExplicit, s.RanAt, s.StartOpID, s.RemoteAgent,
 		jsonOrNil(segmentInputs), jsonOrNil(s.OrcaTerminal), s.RuntimeAssistant, jsonOrNil(s.AgyIdleUncompactable), s.ExternalResume, s.LaunchTranscript, s.AppModeAt,
 		jsonOrNil(s.AgyIdleCompacted), s.IsSubagent, s.ParentSessionID, s.ParentMachineID, s.SubagentOrigin, s.GuestRoomID, s.SegmentOperation, s.AutomaticCompacts,
-		s.FreshFork, s.InheritedTitle, s.TodoCreationID, s.RevokedGuestRoomID, jsonOrNil(s.CodexGoalPause))
+		s.FreshFork, s.InheritedTitle, s.TodoCreationID, s.RevokedGuestRoomID, jsonOrNil(s.CodexGoalPause), s.RecoveryPending,
+		s.RecoveryHookPending)
 	return err
 }
 
@@ -358,6 +366,9 @@ type nodeModel struct {
 	SegmentOperation string          `json:"segment_operation"`
 	SegmentInputs    []string        `json:"segment_inputs"`
 	OrcaTerminal     json.RawMessage `json:"orca_terminal"`
+	// The pending compaction checkpoint; a row written before it was kept has none (#24652).
+	RecoveryPending     string `json:"recovery_pending"`
+	RecoveryHookPending bool   `json:"recovery_hook_pending"`
 }
 
 // jsonOrNil is raw, or nil when it holds nothing (empty, or a JSON null).
@@ -418,6 +429,7 @@ func (d *DB) NodeSessions(ctx context.Context, machine string) (map[string]NodeS
 		s.SegmentOperation = m.SegmentOperation
 		s.SegmentInputs = m.SegmentInputs
 		s.OrcaTerminal = jsonOrNil(m.OrcaTerminal)
+		s.RecoveryPending, s.RecoveryHookPending = m.RecoveryPending, m.RecoveryHookPending
 		s.StopCause, s.StopCauseAt = m.StopCause, m.StopCauseAt
 		s.RanAt = m.RanAt
 		if m.StartedAtUnknown {

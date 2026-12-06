@@ -996,6 +996,32 @@ func TestNodeSessionOriginRoundTrip(t *testing.T) {
 	}
 }
 
+// A compaction checkpoint the next input still owes its recovery block comes back with state.load, and the node's
+// next put without it (delivered) clears it (#24652).
+func TestNodeSessionRecoveryPendingRoundTrip(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	pending := NodeSession{Launcher: "agy", Cwd: "/x", RecoveryPending: "checkpoint-1", RecoveryHookPending: true}
+	if err := d.PutNodeSession(ctx, "server", "compacted", pending); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.NodeSessions(ctx, "server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := got["compacted"]; s.RecoveryPending != "checkpoint-1" || !s.RecoveryHookPending {
+		t.Fatalf("reloaded checkpoint=%q hook=%v, want checkpoint-1/true", s.RecoveryPending, s.RecoveryHookPending)
+	}
+	if err := d.PutNodeSession(ctx, "server", "compacted", NodeSession{Launcher: "agy", Cwd: "/x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = d.NodeSessions(ctx, "server"); err != nil {
+		t.Fatal(err)
+	}
+	if s := got["compacted"]; s.RecoveryPending != "" || s.RecoveryHookPending {
+		t.Fatalf("delivered checkpoint came back: %q hook=%v", s.RecoveryPending, s.RecoveryHookPending)
+	}
+}
+
 // state.load reaches node_sessions through node_sessions_started, so it reads only the 60-day window instead of every
 // session the machine ever had, both planned for its machine and as the generic plan a cached statement may switch to.
 func TestNodeSessionsStartedIndexed(t *testing.T) {
