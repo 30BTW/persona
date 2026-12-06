@@ -100,7 +100,8 @@ import PersonaWire
         var sync = ReadSwitchSync()
         let write = sync.startWrite("a", manual: true)
         #expect(sync.startRead("a") == nil) // waits for the write
-        #expect(sync.finishWrite("a", token: write, manual: true, before: false)) // read again now
+        let readAgain = sync.finishWrite("a", token: write, manual: true, before: false)
+        #expect(readAgain) // read again now
         #expect(sync.manual(in: "a"))
         let again = sync.startRead("a")!
         sync.finishRead("a", token: again, manual: true)
@@ -112,7 +113,8 @@ import PersonaWire
         let read = sync.startRead("a")!
         let write = sync.startWrite("a", manual: true)
         _ = sync.finishWrite("a", token: write, manual: true, before: false)
-        #expect(!sync.finishRead("a", token: read, manual: false)) // read before the PUT landed, answering last
+        let undid = sync.finishRead("a", token: read, manual: false)
+        #expect(!undid) // read before the PUT landed, answering last
         #expect(sync.manual(in: "a"))
     }
 
@@ -120,11 +122,14 @@ import PersonaWire
         var sync = ReadSwitchSync()
         let slow = sync.startRead("a")!
         sync.pushed("a", manual: true)
-        #expect(!sync.finishRead("a", token: slow, manual: false))
+        let slowTook = sync.finishRead("a", token: slow, manual: false)
+        #expect(!slowTook)
         let first = sync.startRead("a")!
         let second = sync.startRead("a")!
-        #expect(sync.finishRead("a", token: second, manual: true))
-        #expect(!sync.finishRead("a", token: first, manual: false))
+        let secondTook = sync.finishRead("a", token: second, manual: true)
+        #expect(secondTook)
+        let firstTook = sync.finishRead("a", token: first, manual: false)
+        #expect(!firstTook)
         #expect(sync.manual(in: "a"))
     }
 
