@@ -23,6 +23,14 @@ import type { Interaction } from "../../lib/types";
 let host: HTMLDivElement;
 let root: Root;
 
+/** The settings change's Details button, beside its rows. */
+const details = () => host.querySelector<HTMLButtonElement>("[data-card-fold] > button")!;
+/** An Original fold in the open Details, opened: its exact text. */
+const original = (testId: string) => {
+  const fold = document.querySelector(`[data-testid=${testId}]`)!;
+  act(() => fold.querySelector<HTMLButtonElement>("button")!.click());
+  return fold.querySelector("pre")?.textContent;
+};
 const render = (ix: Interaction) => {
   act(() => {
     root.render(<PermissionBody ix={ix} />);
@@ -76,22 +84,21 @@ describe("PermissionBody persona_settings diff preview", () => {
     expect(addLines.some((line) => line?.includes("优先给简短结论"))).toBe(true);
     expect(diffHost!.querySelector("[data-diff-gap]")).not.toBeNull();
 
-    // Full before/after is collapsed initially and expands on click.
-    expect(host.querySelector("[data-settings-full-change]")).toBeNull();
-    const toggle = host.querySelector<HTMLButtonElement>("[data-settings-full-toggle]")!;
+    // The whole change is in Details (beside the chat, a sheet here: #24195), the exact before and after each an
+    // Original there, closed until asked for.
+    expect(document.querySelector("[data-settings-full-change]")).toBeNull();
+    const toggle = details();
+    expect(toggle.textContent).toBe(t("ui-disclosure.details"));
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     act(() => toggle.click());
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(host.querySelector("[data-settings-full-before]")?.textContent).toBe(before);
-    expect(host.querySelector("[data-settings-full-after]")?.textContent).toBe(after);
+    expect(original("settings-before-original")).toBe(before);
+    expect(original("settings-after-original")).toBe(after);
 
-    // Raw input toggle stays available and shows the real parameters.
-    const rawBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.includes(t("chat-interactions.show_input")),
-    )!;
-    act(() => rawBtn.click());
-    expect(host.textContent).toContain("assistant.notes");
-    expect(host.textContent).toContain("优先给简短结论");
+    // The raw input stays available there, as an Original too, with the real parameters.
+    const raw = original("permission-input-original");
+    expect(raw).toContain("assistant.notes");
+    expect(raw).toContain("优先给简短结论");
   });
 
   it("renders diff preview for long single-line (>80 chars) non-sensitive settings and shows optional safety note", () => {
@@ -140,14 +147,10 @@ describe("PermissionBody persona_settings diff preview", () => {
     render(ix);
 
     expect(host.querySelector("[data-settings-diff]")).toBeNull();
-    expect(host.querySelector("[data-settings-full-toggle]")).toBeNull();
-    expect(host.querySelector("pre")?.textContent).toBe("Compact idle conversations: off → on");
-
-    const rawBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.includes(t("chat-interactions.show_input")),
-    )!;
-    act(() => rawBtn.click());
-    expect(host.textContent).toContain("assistant.idle_auto_compact");
+    expect(host.querySelector("[data-card-fold]")).toBeNull();
+    expect(host.querySelector("[data-approval-lead]")?.textContent).toBe("Compact idle conversations: off → on");
+    act(() => host.querySelector<HTMLButtonElement>("[data-testid=permission-details-toggle]")!.click());
+    expect(original("permission-input-original")).toContain("assistant.idle_auto_compact");
   });
 
   it("never renders diff or plaintext before/after for redacted or secret-field settings", () => {
@@ -172,7 +175,7 @@ describe("PermissionBody persona_settings diff preview", () => {
 
     render(redactedIx);
     expect(host.querySelector("[data-settings-diff]")).toBeNull();
-    expect(host.querySelector("[data-settings-full-toggle]")).toBeNull();
+    expect(host.querySelector("[data-card-fold]")).toBeNull();
     expect(host.textContent).not.toContain("example-secret-before");
     expect(host.textContent).not.toContain("example-secret-after");
 
@@ -194,7 +197,7 @@ describe("PermissionBody persona_settings diff preview", () => {
     };
     render(secretFieldIx);
     expect(host.querySelector("[data-settings-diff]")).toBeNull();
-    expect(host.querySelector("[data-settings-full-toggle]")).toBeNull();
+    expect(host.querySelector("[data-card-fold]")).toBeNull();
   });
 
   it("falls back cleanly for legacy persona_settings cards without before/after", () => {
@@ -209,6 +212,6 @@ describe("PermissionBody persona_settings diff preview", () => {
     };
     render(ix);
     expect(host.querySelector("[data-settings-diff]")).toBeNull();
-    expect(host.querySelector("pre")?.textContent).toBe("Change About me: old → new");
+    expect(host.querySelector("[data-approval-lead]")?.textContent).toBe("Change About me: old → new");
   });
 });

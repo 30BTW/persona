@@ -333,7 +333,7 @@ both appear with their byte counts, also when one side is the line the value fal
 that read the same appear as stored, quoted, white space included. Names are
 written on one line, so a line break inside one cannot start a row. The list is not clipped, and rows are in a fixed
 order because the card is built again when it is answered and must match what was shown. The stored JSON stays under
-the card's "Show input".
+the card's Details, as its Original.
 
 A refused `machine_policy=fixed` task stays on its computer and gets the reason plus the best reachable alternative
 with healthy resource readings. A task with a pinned checkout or prepared workspace also stays on its computer.

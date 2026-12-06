@@ -8,7 +8,8 @@ import { clickLink, linkHref } from "../../lib/links";
 import type { Interaction } from "../../lib/types";
 import { Button, IconButton, SECRET_INPUT } from "../../ui/atoms";
 import { useChatCardTapGuard } from "./card-tap-guard";
-import { Card, CODE_BOX, resolve, useCardKeys } from "./Interactions";
+import { Card, resolve, useCardKeys } from "./Interactions";
+import { CardText } from "./CardDetails";
 
 /** A command-input card's command, prompt and the output before it (untrimmed, as the command wrote it), and whether the
  *  prompt reads as secret, so the line is hidden until Show. */
@@ -52,7 +53,6 @@ export function CommandInputCard({ ix }: { ix: Interaction }) {
   const [shown, setShown] = useState(!masked);
   const [busy, setBusy] = useState<"send" | "skip" | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const outputBox = useRef<HTMLPreElement>(null);
   const keys = useCardKeys();
   const tapGuard = useChatCardTapGuard(ix);
   // a field taken off the page keeps its value until collected, and Firefox offers to save a password field removed
@@ -63,11 +63,6 @@ export function CommandInputCard({ ix }: { ix: Interaction }) {
       if (el) el.value = "";
     };
   }, []);
-  // a long output scrolls in its box: its end, the lines just before the prompt, is what is in view
-  useLayoutEffect(() => {
-    const el = outputBox.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [output]);
   const field = ix.fields?.find((f) => f.key === "input");
   const label = prompt || field?.label?.trim() || t("chat-command-input.field");
   const send = async (body: Record<string, unknown>, key: "send" | "skip") => {
@@ -102,9 +97,7 @@ export function CommandInputCard({ ix }: { ix: Interaction }) {
           </div>
         )}
         {output && (
-          <pre ref={outputBox} data-command-input-output className={CODE_BOX}>
-            <OutputLines text={output} />
-          </pre>
+          <CardText id={`${ix.id}:output`} title={command || t("chat-command-input.title")} text={output} look="code" lines={4} tail render={(text) => <OutputLines text={text} />} data-command-input-output="" />
         )}
         <div className="flex flex-col gap-1">
           <label htmlFor={`command-input-${ix.id}`} className="text-meta font-medium text-ink">{label}</label>

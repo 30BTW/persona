@@ -104,8 +104,6 @@
   "field_path": "場所",
   "field_changes": "変更",
   "field_content": "内容",
-  "show_input": "元の引数を見る",
-  "hide_input": "元の引数を隠す",
   "screen_kicker": "回答が必要です",
   "screen_title": "コンピューター上のエージェントがダイアログで止まっています",
   "screen_hint": "1つ選んでください。押すキーは、選んだ時点のコンピューターの画面に合わせて決まります。",

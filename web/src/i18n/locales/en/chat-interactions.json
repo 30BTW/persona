@@ -104,8 +104,6 @@
   "field_path": "Where",
   "field_changes": "Changes",
   "field_content": "Content",
-  "show_input": "Show raw input",
-  "hide_input": "Hide raw input",
   "screen_kicker": "Needs your answer",
   "screen_title": "The agent on the computer is waiting at a dialog",
   "screen_hint": "Pick one. Keys are worked out from the screen at that moment.",

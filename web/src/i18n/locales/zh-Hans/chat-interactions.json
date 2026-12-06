@@ -104,8 +104,6 @@
   "field_path": "位置",
   "field_changes": "改动",
   "field_content": "内容",
-  "show_input": "查看原始参数",
-  "hide_input": "收起原始参数",
   "screen_kicker": "需要你的回复",
   "screen_title": "电脑上的 Agent 正在对话框处等待响应",
   "screen_hint": "请选择一项，系统将根据电脑当时的屏幕状态计算对应按键。",

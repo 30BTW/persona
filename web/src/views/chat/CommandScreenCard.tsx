@@ -3,7 +3,7 @@
 // under "Show original", the countdown running, and Deny / Allow for the prompt's No / Yes (a prompt with more choices
 // keeps its numbered rows). Off the first screen and the idle tier: Interactions.tsx loads it only when a command card
 // appears (lazyPage) and draws the terminal's question until it is in. The iPhone's ScreenForm says the same (apple/Persona/Views/Interactions/ScreenCommandAsk.swift).
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { allowDeny, commandAsk, type CommandAsk } from "../../lib/command-ask";
 import { countdownLine, originalWords, riskLine } from "../../lib/command-ask-lines";
@@ -11,15 +11,16 @@ import { agentLabel } from "../../lib/mentions";
 import type { TapGuardHandle } from "../../lib/tap-guard";
 import type { Interaction } from "../../lib/types";
 import { BUSY_MOTION, spinStyle } from "../../lib/busy-motion";
-import { Button, cx, Kbd } from "../../ui/atoms";
-import { DisclosureButton } from "../../ui/Disclosure";
+import { Button, Kbd } from "../../ui/atoms";
+import { Disclosure } from "../../ui/Disclosure";
+import { ErrorDetailsText } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { declinesCommand } from "../../lib/approval-impact";
 import { RowConfirm } from "../settings/SettingsParts";
 import { ApprovalImpactLine, useApprovalReview } from "./ApprovalReview";
 import { DigitHint } from "./Choice";
-import { ScrollFold } from "./fold-scroll";
-import { Card, CloseBlockedAgent, DETAIL_FOLD, OptionLabel, resolve, useCardKeys } from "./Interactions";
+import { Card, CloseBlockedAgent, OptionLabel, resolve, useCardKeys } from "./Interactions";
+import { CardText } from "./CardDetails";
 import { useChatCardTapGuard } from "./card-tap-guard";
 
 export interface CommandScreenCardProps {
@@ -133,7 +134,7 @@ function CommandScreenCardView({
         ) : null}
       </div>}
     >
-      {!ask.command && d?.detail ? <ScrollFold className={DETAIL_FOLD} data-screen-detail>{d.detail}</ScrollFold> : <CommandAskBody ask={ask} />}
+      {!ask.command && d?.detail ? <CardText id={`${ix.id}:detail`} title={ix.session_title?.trim() || t("chat-interactions.field_command")} text={d.detail} look="mono" data-screen-detail="" /> : <CommandAskBody ix={ix} ask={ask} />}
       <ApprovalImpactLine impact={review.impact} />
       {!pair && (
         <div className="flex flex-col gap-0.5">
@@ -192,54 +193,33 @@ function ControlledCloseBlockedAgent({ disabled, onClose }: { disabled: boolean;
 /** A command's permission prompt read off the terminal, in plain words (#5266): the agent's own words for it, the command
  *  (a long one folded until "Show all"), the warning in plain words with Claude Code's own under "Show original", and the
  *  countdown running. The iPhone's ScreenCommandAskBody says the same. */
-function CommandAskBody({ ask }: { ask: CommandAsk }) {
-  const [all, setAll] = useState(false);
-  const [original, setOriginal] = useState(false);
-  // "Show all" only when the four rows cut something at this width: measured, as the box's width decides it
-  const box = useRef<HTMLPreElement>(null);
-  const [cut, setCut] = useState(false);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el || all) return;
-    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ask.command, all]);
+function CommandAskBody({ ix, ask }: { ix: Interaction; ask: CommandAsk }) {
+  const title = ix.session_title?.trim() || t("chat-interactions.field_command");
+  const original = originalWords(ask);
   return (
     <div className="mb-1 flex flex-col gap-2">
-      {ask.description && <p className="text-[13px] leading-relaxed whitespace-pre-wrap text-ink">{ask.description}</p>}
+      {ask.description && <p className="text-meta leading-relaxed whitespace-pre-wrap text-ink">{ask.description}</p>}
       <div className="flex flex-col">
-        <div className="mb-1 text-[11px] font-medium text-ink-3">{t("chat-interactions.field_command")}</div>
-        <div className="rounded-[8px] bg-inset px-2.5 py-2 shadow-hairline">
-          <pre ref={box} data-screen-command className={cx(COMMAND_TEXT, all ? "max-h-72 overflow-auto" : "line-clamp-4")}>{ask.command}</pre>
-        </div>
-        {(cut || all) && (
-          <DisclosureButton kind="full" open={all} onToggle={() => setAll((v) => !v)} className="-ml-2 mt-1 self-start" />
-        )}
+        <div className="mb-1 text-submeta font-medium text-ink-3">{t("chat-interactions.field_command")}</div>
+        <CardText id={`${ix.id}:command`} title={title} text={ask.command} look="code" lines={4} data-screen-command="" />
       </div>
       {riskLine(ask) && (
         <div className="flex flex-col">
-          <p data-screen-risk className="flex items-start gap-1.5 text-[12.5px] leading-snug font-medium text-orange">
+          <p data-screen-risk className="flex items-start gap-1.5 text-label leading-snug font-medium text-orange">
             <Icon name="warning" size={13} className="mt-px shrink-0" />
             {riskLine(ask)}
           </p>
-          {originalWords(ask) && (
-            <DisclosureButton kind="raw" open={original} onToggle={() => setOriginal((v) => !v)} className="-ml-2 mt-1 self-start" />
+          {original && (
+            <Disclosure kind="raw" className="mt-1">
+              <ErrorDetailsText text={original} />
+            </Disclosure>
           )}
-          {original && <p className="mt-1 text-[12px] leading-relaxed whitespace-pre-wrap text-ink-3">{originalWords(ask)}</p>}
         </div>
       )}
       {ask.deadlineAt !== undefined && <Countdown ask={ask} />}
     </div>
   );
 }
-
-/** A command in its box (the code boxes' surface around it): code type, wrapped, a long word too. The clamp is on the
- *  text, not the padded box, so no fifth row shows in the padding. */
-const COMMAND_TEXT = "font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap break-words text-ink-2";
 
 /** The countdown Claude Code runs before it answers the prompt itself, drawn again once a second until it runs out
  *  (one timeout at a time, on the second's edge), then what happens. */

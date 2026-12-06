@@ -3,9 +3,8 @@ import { useRef, useState } from "react";
 import { t } from "../../i18n";
 import type { Interaction } from "../../lib/types";
 import { Button } from "../../ui/atoms";
-import { Markdown } from "../../ui/Markdown";
 import { useChatCardTapGuard } from "./card-tap-guard";
-import { PLAN_MAX } from "./dock";
+import { CardText } from "./CardDetails";
 import { Card, resolve, useCardKeys } from "./Interactions";
 
 export function SessionReviewCard({ ix }: { ix: Interaction }) {
@@ -64,9 +63,9 @@ export function SessionReviewCard({ ix }: { ix: Interaction }) {
         </>
       }
     >
-      <div className="overflow-y-auto rounded-[8px] bg-inset px-3 py-2.5 shadow-hairline" style={{ maxHeight: PLAN_MAX }} data-scroll-box>
-        <Markdown text={ix.review_report ?? ""} small />
-      </div>
+      {/* the report's first lines in the card, the whole of it in Details beside the chat (#24195) */}
+      <CardText id={`${ix.id}:report`} title={title} text={ix.review_report ?? ""} look="markdown" lines={6}
+        className="rounded-control bg-inset px-3 py-2.5 shadow-hairline" data-review-report="" />
     </Card>
   );
 }

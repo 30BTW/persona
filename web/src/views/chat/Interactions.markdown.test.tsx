@@ -91,10 +91,16 @@ describe("script permission summaries", () => {
     expectChatMarkdown();
   });
 
-  it.each(plainFormats)("keeps the literal preformatted summary when format is $name", ({ value }) => {
+  it.each(plainFormats)("keeps the literal summary when format is $name", ({ value }) => {
     show(permission(value));
-    expect(host.querySelector<HTMLPreElement>("[data-card] pre")?.textContent).toBe(source);
+    // its literal words folded in the card rather than in a box of its own, empty lines left out while folded (#24195)
+    const literal = host.querySelector<HTMLElement>("[data-card] [data-approval-context], [data-card] [data-approval-lead]");
+    expect(literal?.textContent).toBe(source.replace(/\n\n+/g, "\n"));
+    expect(literal?.className).toContain("whitespace-pre-wrap");
     expectNoMarkdown();
+    // every character of it in Details (a sheet here, with no side panel on the page)
+    act(() => host.querySelector<HTMLButtonElement>("[data-card] [data-card-text] > button[aria-expanded]")!.click());
+    expect(document.querySelector("[data-card-whole-text]")?.textContent).toBe(source);
   });
 });
 

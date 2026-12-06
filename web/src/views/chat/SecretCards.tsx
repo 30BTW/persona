@@ -10,6 +10,24 @@ import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
 import { useChatCardTapGuard } from "./card-tap-guard";
 import { Card, resolve, useCardKeys } from "./Interactions";
+import { CardDetails, CardText } from "./CardDetails";
+
+/** The commands a secret run's card lists before Details: the rest are one press away, beside the chat (#24195). */
+const SHOWN_COMMANDS = 3;
+
+/** A secret run's commands, numbered, each wrapped whole. */
+function SecretCommands({ commands }: { commands: string[] }) {
+  return (
+    <ol className="flex flex-col gap-1 font-mono text-label leading-relaxed">
+      {commands.map((c, i) => (
+        <li key={i} className="flex items-baseline gap-2.5">
+          <span aria-hidden className="w-3.5 shrink-0 text-right text-ink-3 tabular-nums select-none">{i + 1}</span>
+          <code data-secret-run-command className="min-w-0 flex-1 whitespace-pre-wrap break-all text-ink">{c}</code>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 export function SecretRunCard({ ix }: { ix: Interaction }) {
   const [busy, setBusy] = useState<"run" | "decline" | null>(null);
@@ -88,16 +106,16 @@ export function SecretRunCard({ ix }: { ix: Interaction }) {
             </div>
             <div className="px-3 pb-2.5">
               {commands.length > 0 ? (
-                <ol className="flex max-h-36 flex-col gap-1 overflow-auto font-mono text-label leading-[1.6]">
-                  {commands.map((c, i) => (
-                    <li key={i} className="flex items-baseline gap-2.5">
-                      <span aria-hidden className="w-3.5 shrink-0 text-right text-ink-3 tabular-nums select-none">{i + 1}</span>
-                      <code data-secret-run-command className="min-w-0 flex-1 whitespace-pre-wrap break-all text-ink">{c}</code>
-                    </li>
-                  ))}
-                </ol>
+                <>
+                  <SecretCommands commands={commands.slice(0, SHOWN_COMMANDS)} />
+                  {commands.length > SHOWN_COMMANDS && (
+                    <CardDetails id={`${ix.id}:commands`} title={t("chat-interactions.secret_run_title", { machine })} className="mt-1">
+                      <SecretCommands commands={commands} />
+                    </CardDetails>
+                  )}
+                </>
               ) : (
-                <pre data-secret-run-summary className="max-h-36 overflow-auto font-mono text-label leading-[1.6] whitespace-pre-wrap text-ink">{summary}</pre>
+                <CardText id={`${ix.id}:summary`} title={t("chat-interactions.secret_run_title", { machine })} text={summary} look="mono" data-secret-run-summary="" />
               )}
             </div>
           </div>

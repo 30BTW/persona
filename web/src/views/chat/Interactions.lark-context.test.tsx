@@ -54,7 +54,11 @@ describe("a Lark reply approval card", () => {
     const show = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === t("ui-disclosure.details"));
     expect(show).toBeDefined();
     act(() => show!.click());
-    expect(host.textContent).toContain("internal-client");
-    expect(host.textContent).toContain("expectedSenderId");
+    // Details opens beside the chat (a sheet here, #24195); the raw fields are its Original, opened on request
+    const details = document.querySelector<HTMLElement>("[data-card-details]")!;
+    expect(details.textContent).not.toContain("internal-client");
+    act(() => details.querySelector<HTMLButtonElement>("[data-testid=approval-parameters-original] button")!.click());
+    expect(details.textContent).toContain("internal-client");
+    expect(details.textContent).toContain("expectedSenderId");
   });
 });

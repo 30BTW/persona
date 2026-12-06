@@ -24,8 +24,9 @@ let root: Root;
 const button = (key: string) => [...host.querySelectorAll<HTMLButtonElement>("[data-card-actions] button")].find(b => b.textContent === t(key))!;
 const allow = () => button("chat-interactions.allow");
 const deny = () => button("chat-interactions.deny");
-const toggle = () => host.querySelector<HTMLButtonElement>("button[aria-controls]")!;
-const explanation = () => host.querySelector("[data-approval-explanation]");
+// Details opens beside the chat (a sheet here, with no side panel on the page, #24195): what it shows is in the document
+const toggle = () => host.querySelector<HTMLButtonElement>("[data-testid=approval-details-toggle]")!;
+const explanation = () => document.querySelector("[data-approval-explanation]");
 const render = (card = ix) => act(async () => root.render(<PermissionCard ix={card} />));
 
 beforeEach(async () => {
@@ -67,19 +68,20 @@ it("shows a delayed explanation in the expanded slot and keeps both approval but
     query: { created_at: ix.created_at }, signal: expect.any(AbortSignal),
   });
   await act(async () => toggle().click());
-  const slot = host.querySelector<HTMLElement>("[data-approval-details]")!;
+  const slot = document.querySelector<HTMLElement>("[data-approval-details]")!;
   const buttons = [deny(), allow()];
   expect(buttons.map(b => b.disabled)).toEqual([false, false]);
-  expect(slot.style.blockSize).toBe("12rem");
   expect(explanation()).toBeNull();
   await act(async () => respond({ explanation: "读取报告。" }));
   expect(explanation()?.textContent).toContain("AI 辅助解读（请以原始命令为准）");
   expect(explanation()?.textContent).toContain("读取报告。");
-  expect(slot.style.blockSize).toBe("12rem");
+  // it lands in Details, never on the card, so the card and its buttons stay where they were
+  expect(slot.contains(explanation())).toBe(true);
+  expect(host.querySelector("[data-approval-explanation]")).toBeNull();
   expect(allow()).toBe(buttons[1]);
   expect(deny()).toBe(buttons[0]);
   expect(buttons.map(b => b.disabled)).toEqual([false, false]);
-  expect(host.querySelector("[data-approval-command]")?.textContent).toBe(ix.tool_input?.command);
+  expect(document.querySelector("[data-approval-command]")?.textContent).toBe(ix.tool_input?.command);
   await act(async () => patchAssistant({ approval_plain_explain: false }));
   expect(explanation()).toBeNull();
   expect(allow()).toBe(buttons[1]);

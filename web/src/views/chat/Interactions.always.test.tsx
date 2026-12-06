@@ -47,8 +47,9 @@ describe("Always allow on a permission card", () => {
     expect(labels()).toContain(t("chat-interactions.allow"));
     expect(host.textContent).not.toContain(t("chat-interactions.always_scope_tool", { tool: "iphone_do" }));
     expect(host.textContent).toContain(t("approval-action.action_unknown"));
-    act(() => host.querySelector<HTMLButtonElement>("button[aria-controls]")!.click());
-    expect(host.querySelector("[data-approval-details]")?.textContent).toContain("iphone_do");
+    // Details opens beside the chat (a sheet here, #24195)
+    act(() => host.querySelector<HTMLButtonElement>("[data-testid=approval-details-toggle]")!.click());
+    expect(document.querySelector("[data-card-details]")?.textContent).toContain("iphone_do");
   });
 
   it("is offered where the manager keeps it, and as before where it does not say", () => {

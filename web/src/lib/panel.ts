@@ -4,7 +4,7 @@
 // One panel at a time: opening from outside replaces it and clears the back stack; drilling in from inside the active
 // side panel pushes the previous panel onto a bounded back stack. Session panels close when the page moves to another
 // conversation; a link, a task and an Agent stay until closed (they are not tied to the conversation they came from).
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import type { DiffScope, MarkdownAnchor } from "./comments";
 import { followSubagentLink } from "./subagent-link";
 
@@ -110,7 +110,11 @@ export type Panel =
   | { kind: "screen"; mid: string }
   /** An Inbox chat item's conversation (views/inbox/chat-panel.ts): the item page hands the chat over by its item key
    *  (lib/inbox.ts itemKey) and the panel draws it, beside the item instead of under it (the owner, 2026-12-01). */
-  | { kind: "inbox-chat"; key: string };
+  | { kind: "inbox-chat"; key: string }
+  /** A waiting card's Details (views/chat/card-details.ts, #24195): what its fold holds, drawn beside the chat so the
+   *  card and its answers stay in view (DESIGN_SYSTEM 3.10.1: a fold in the bottom decision area opens a panel). The
+   *  card hands it over by key and draws it there itself; the panel closes when the card goes. */
+  | { kind: "card-details"; key: string };
 
 /** Files and Git state belongs to a directory even when that workspace has no Agent/session ID. */
 export function directoryPanelKey(panel: { mid: string; sid: string; cwd: string }): string {
@@ -183,6 +187,8 @@ function panelTargetKey(p: Panel): string {
       return "usage";
     case "inbox-chat":
       return `inbox-chat:${p.key}`;
+    case "card-details":
+      return `card-details:${p.key}`;
     case "screen":
       return `screen:${p.mid}`;
   }
@@ -285,4 +291,24 @@ export function usePanel(): Panel | null {
 
 export function usePanelCanGoBack(): boolean {
   return useSyncExternalStore(sub, canGoBack, canGoBack);
+}
+
+let hosts = 0;
+const hosted = () => hosts > 0;
+
+/** The page draws the side panel (App's SidePanelHost), so a card can hand its Details to it (views/chat/CardDetails.tsx);
+ *  where nothing does (a card drawn on its own), a card shows them in a sheet instead. */
+export function useSidePanelHost() {
+  useEffect(() => {
+    hosts += 1;
+    emit();
+    return () => {
+      hosts -= 1;
+      emit();
+    };
+  }, []);
+}
+
+export function useSidePanelHosted(): boolean {
+  return useSyncExternalStore(sub, hosted, hosted);
 }

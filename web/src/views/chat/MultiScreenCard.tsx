@@ -5,10 +5,10 @@ import { useState } from "react";
 import { DigitHint } from "./Choice";
 import type { Interaction } from "../../lib/types";
 import { Button, Kbd } from "../../ui/atoms";
-import { ScrollFold } from "./fold-scroll";
+import { CardText } from "./CardDetails";
 import { t } from "../../i18n";
 import { useChatCardTapGuard } from "./card-tap-guard";
-import { Card, DETAIL_FOLD, OPTION_KEY, OptionLabel, resolve, useCardKeys } from "./Interactions";
+import { Card, OPTION_KEY, OptionLabel, resolve, useCardKeys } from "./Interactions";
 
 /** A multi-select terminal question: ticks (starting from what the computer shows) and the free text, sent together;
  *  the computer's boxes end up as here, one key at a time (node/dialogmulti.go). */
@@ -74,7 +74,7 @@ export function MultiScreenCard({ ix }: { ix: Interaction }) {
         </>
       }
     >
-      {d.detail && <ScrollFold className={DETAIL_FOLD} data-screen-detail>{d.detail}</ScrollFold>}
+      {d.detail && <CardText id={`${ix.id}:detail`} title={d.question || t("chat-interactions.screen_title")} text={d.detail} look="mono" className="mb-2" data-screen-detail="" />}
       <div className="flex flex-col gap-0.5">
         {plain.map((o, i) => (
           <button
