@@ -159,6 +159,8 @@ The list carries only recent sessions (`rt.recent`). A caller reading an older p
 
 `rt.history(rows, params)` does all of that from the rows it is given, so most runtimes write `listHistory: (p) => rt.history(allRows(), p)`. A session listed only here is still read with `items` (node asks the runtimes about a session it does not know); `send` and `watch` may refuse it with `not_found`.
 
+Implementations in the first history wave (#24036 and its follow-up): `pi` / `pi-files` / `pi-web` (`integrations/pi/lib/pi.js`), `dsh-files` (`integrations/dsh/lib/files.js`, which includes the `workspace.json.global.archivedSessionIds` rows with `archived: true` while `listSessions` keeps hiding them), and both Antigravity drivers — `agy` in `integrations/antigravity/lib/runtime.js` and `antigravity-desktop` in `integrations/antigravity/lib/desktop.js`, sharing `integrations/antigravity/lib/history.js`. Each enumerates the full on-disk catalog beyond `rt.recent`'s 7-day / 80-session window, preserves the real disk/step timestamps instead of stamping read time, merges the current in-memory live sessions by id, and answers `complete: false` when the disk enumeration fails so the node/hub can treat the window as incomplete. The assistant-conversation read (`assistant.conversations`) uses the same node history window with `assistant: true` (Claude/Codex assistant scans including Codex `archived_sessions`, plus assistant-classified runtime rows) when `since` is older than the live 7-day window or `include_archived` is set.
+
 ## Content
 
 - **seq**: each session has one monotonically increasing sequence number, starting at 1 (0 means "nothing yet"). An item's seq is the number of the record that produced it; one record can yield several items,
@@ -683,12 +685,28 @@ directory with `--desktop-dir` (or `ANTIGRAVITY_APP_DATA_DIR`), the Persona runt
 `--instance`, and `--model` (pass `--parent-stdin` when supervised over stdin). The desktop RPC
 is private and version dependent.
 
+The desktop runtime implements `listHistory` and advertises `caps.history`: it enumerates every
+`brain/<uuid>` directory on disk as the uncapped catalog (the live list asks the hub for at most 200
+conversations with `includeArchived: false` and then applies the 14-day / 80-row `rt.recent` window),
+best-effort enriches titles, timestamps and the archived mark from `ConversationService/ListConversations`
+with `includeArchived: true`, keeps archived rows with `archived: true`, preserves real mtimes and hub
+times, merges Persona-created sessions not yet on disk, and pages through `rt.history`. A failure reading
+the brain catalog answers `complete: false`.
+
 ### Antigravity CLI
 
 Panes (agy in a terminal) are not read by the companion: the node learns a pane's conversation from Persona's own hooks
 in agy's global `hooks.json` (group `persona`, `PreInvocation` and `Stop`, #13729) or from herdr's integration, under any
 engine, and reads its transcript itself; see `docs/integrations/engines.md`. The ACP companion is for sessions without a
 terminal.
+
+The CLI companion implements `listHistory` and advertises `caps.history` (`integrations/antigravity/lib/runtime.js` with
+the shared scan in `integrations/antigravity/lib/history.js`): the full catalog of `brain/<uuid>` directories plus the
+`cache/conversation_metadata.json` and summary-state indexes, with no 7-day / 80-row recent cap. Persona-closed or
+archived conversations are included with `archived: true` (the live list skips them), conversations in the assistant
+directory carry the assistant mark, real transcript/metadata mtimes and step times fill `updated_at` / `active_at`
+(history never stamps read time as `now`), and the in-memory Persona session registry merges by id. A failed catalog
+scan falls back to the in-memory registry and answers `complete: false`.
 
 The companion lists the recent conversations in agy's data directory whoever ran them, also those an agy CLI in a
 terminal ran and has since left: its pane closed, agy quit, or another conversation started in it (#21257). A row for a

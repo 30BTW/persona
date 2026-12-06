@@ -986,6 +986,13 @@ The schema is `schema/extension/assistant.schema.json`; the Go SDK has them as `
   known to have started at or after it is left out (`started` is set when the manager knows when it began). `origin` says who opened it
   (`user`, `channel`, `inbox`, `task`, `spawned`, `lark_agent`, `extension`; what the hub cannot tell is `user`), `title` is empty while
   it has none, `main` marks the main conversation.
+- **History window**: the live inventory keeps only the recent assistant conversations (the node's 7-day window and at most
+  100 quiet ones per runtime, plus kept sessions). When `since` is older than that window or `include_archived` is set, the
+  manager additionally enumerates the node's full assistant history — Claude and Codex assistant transcripts on disk
+  (Codex `archived_sessions` included and marked `archived`) and the assistant-classified rows of every history-capable
+  runtime (Antigravity CLI/Desktop, dsh-files, pi, …; no runtime whitelist) — and merges them with the live rows by
+  machine and id, with the decorated live row winning. The same `since`/`until`/`limit`/`offset` contract applies; a
+  machine whose history cannot be read is skipped for that call and the live list still answers.
 - **Only words**: `assistant.messages` gives the user's messages (`role: user`) and the assistant's replies (`role: assistant`) in time
   order. Tool calls and results, thinking, notices and images are left out; so are the messages Persona typed into the conversation for
   the model (task notices, scheduled runs, wake-ups, follow-ups: `prompts.ParseInjected`), messages from other sessions and messages that

@@ -8,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
@@ -193,39 +193,43 @@ func (s *Service) extensionConversations(ctx context.Context, p assistantwire.As
 	if err != nil {
 		return out, err
 	}
-	origins, _ := s.conversationOrigins()
-	var hits []assistantwire.AssistantConversation
-	for _, c := range list {
-		if c.UpdatedAt.Before(since) {
-			continue
-		}
-		_, started := s.titleOf(c.SessionID)
-		if !until.IsZero() && !started.IsZero() && !started.Before(until) {
-			continue
-		}
-		e := assistantwire.AssistantConversation{ID: c.SessionID, Title: ownTitle(c), Main: c.SessionID == main, Archived: c.Archived,
-			Origin: c.Origin, Updated: c.UpdatedAt}
-		if o, ok := origins[c.SessionID]; ok && e.Origin == "" {
-			e.Origin = o.origin
-		}
-		if e.Origin == "" {
-			e.Origin = OriginUser // what the hub cannot tell is the user's (origins.go)
-		}
-		if !started.IsZero() {
-			e.Started = &started
-		}
-		hits = append(hits, e)
-	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Updated.After(hits[j].Updated) })
-	out.Total = len(hits)
-	if p.Offset < len(hits) {
-		end := min(p.Offset+p.Limit, len(hits))
-		out.Items = hits[p.Offset:end]
-		if end < len(hits) {
-			out.NextOffset = &end
-		}
-	}
+	// The live inventory is bounded by the node's 7-day / 100-conversation offline caps and skips Codex's
+	// archived_sessions; conversationhistory adds the node's assistant history window for older or archived
+	// requests and owns the wire mapping, sort and offset paging (the assistant root ratchet stays closed).
+	opts := s.conversationHistoryOptions(ctx, p.IncludeArchived)
+	opts.Since, opts.Until, opts.Limit, opts.Offset, opts.Main = since, until, p.Limit, p.Offset, main
+	res := conversationhistory.Run(ctx, opts, list)
+	out.Total = res.Total
+	out.NextOffset = res.NextOffset
+	out.Items = res.Items
 	return out, nil
+}
+
+// conversationHistoryOptions builds the injected callbacks the conversationhistory package needs from the
+// Service's live state; keeping them here avoids an import cycle on root-package origin types.
+func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchived bool) conversationhistory.Options {
+	here := s.settings(ctx)
+	machines := []string{here.MachineID}
+	primary := s.canonical(here.MachineID)
+	for _, mid := range s.assistantMachines(ctx, here) {
+		if canon := s.canonical(mid); canon != "" && canon != primary {
+			machines = append(machines, mid)
+		}
+	}
+	origins, _ := s.conversationOrigins()
+	return conversationhistory.Options{
+		IncludeArchived: includeArchived, Main: here.Main, Machines: machines,
+		Canonical: s.canonical, Call: s.call, Now: time.Now,
+		IsGuest:    func(ctx context.Context, machine, id string) bool { return s.isGuest(ctx, machine, id) },
+		Hidden:     func(ctx context.Context, c proto.Session) bool { return s.extensionHidesConversation(ctx, c) },
+		IsArchived: s.isArchived,
+		IsDeleted: func(ctx context.Context, machine, id string) bool {
+			_, ok, err := s.deletedConversation(ctx, machine, id)
+			return err == nil && ok
+		},
+		Origins:   func(id string) (string, bool) { o, ok := origins[id]; return o.origin, ok },
+		StartedAt: func(id string) (time.Time, bool) { _, t := s.titleOf(id); return t, !t.IsZero() },
+	}
 }
 
 // ownTitle is the conversation's title, "" while it has none (the node then gives the directory's name or Claude
@@ -266,14 +270,10 @@ func (s *Service) extensionMessages(ctx context.Context, p assistantwire.Assista
 	if err != nil {
 		return out, err
 	}
-	var c *proto.Session
-	for i := range list {
-		if list[i].SessionID == p.ID {
-			c = &list[i]
-			break
-		}
-	}
-	if c == nil {
+	// Find covers the live inventory plus the B4 history window, so conversations older than the live cap or
+	// in Codex archived_sessions are still readable through assistant.messages.
+	c, err := conversationhistory.Find(ctx, s.conversationHistoryOptions(ctx, true), list, p.ID)
+	if err != nil {
 		return out, &rpc.Error{Code: assistantwire.CodeConversationNotFound, Message: m + ": no conversation " + p.ID + " in the assistant's own space"}
 	}
 	after := 0

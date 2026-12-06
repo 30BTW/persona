@@ -26,8 +26,10 @@ var historyMachineTimeout = 45 * time.Second
 // at most historyReadMax (a restart forgets them; listing the window again restores them).
 const (
 	historyReadKeep = 24 * time.Hour
-	historyReadMax  = 100_000
 )
+
+// historyReadMax is the in-memory grant cap; a var so tests can exercise the eviction path without 100k rows.
+var historyReadMax = 100_000
 
 type historyReads struct {
 	mu sync.Mutex
@@ -40,17 +42,32 @@ func (r *historyReads) remember(machine, sid string, now time.Time) {
 	if r.at == nil {
 		r.at = map[string]time.Time{}
 	}
+	key := machine + "\x00" + sid
 	if len(r.at) >= historyReadMax {
 		for k, at := range r.at {
 			if now.Sub(at) > historyReadKeep {
 				delete(r.at, k)
 			}
 		}
-		if len(r.at) >= historyReadMax {
-			r.at = map[string]time.Time{} // all fresh: start over rather than grow
+		// Still full of fresh grants (a very large multi-machine backfill): make room by evicting the oldest
+		// entries instead of resetting the whole map, which would revoke grants the current scan just gave and
+		// turn the extension's item reads back into 404s. A refresh of an existing key needs no room.
+		if _, exists := r.at[key]; !exists {
+			for len(r.at) >= historyReadMax {
+				oldestKey, oldestAt := "", time.Time{}
+				for k, at := range r.at {
+					if oldestKey == "" || at.Before(oldestAt) {
+						oldestKey, oldestAt = k, at
+					}
+				}
+				if oldestKey == "" {
+					break
+				}
+				delete(r.at, oldestKey)
+			}
 		}
 	}
-	r.at[machine+"\x00"+sid] = now
+	r.at[key] = now
 }
 
 func (r *historyReads) readable(machine, sid string, now time.Time) bool {

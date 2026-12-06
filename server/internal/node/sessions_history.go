@@ -33,6 +33,11 @@ type historyParams struct {
 	Limit   int    `json:"limit"`
 	Source  string `json:"source"`
 	Runtime string `json:"runtime"`
+	// Assistant selects the assistant-conversation history window behind assistant.conversations (B4): the
+	// node's own Claude/Codex assistant scans (Codex archived_sessions included) and the assistant-classified
+	// rows of runtimes that declare caps.history. The default (false) is the Agent sessions history the hub's
+	// /api/v1/sessions?include_inactive=1 serves and keeps assistant conversations out.
+	Assistant bool `json:"assistant"`
 }
 
 func init() { nodeRPC("sessions.history", (*Node).sessionsHistory) } // sessions active in a time window, inactive ones too
@@ -74,6 +79,9 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 	exclude := func(s *proto.Session) bool {
 		return (ownedOnly && !n.startedByPersona(s)) || n.listBlocked(s.SessionID, s.Cwd)
 	}
+	if p.Assistant {
+		return n.assistantSessionsHistory(ctx, q, after, ownedOnly, exclude), nil
+	}
 	ans := sessionhistory.Answer{Rows: []sessionhistory.Row{}, Complete: true}
 	var parts []sessionhistory.Part[sessionhistory.Row]
 	if wants(sessionhistory.SourceClaude) {
@@ -90,7 +98,7 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 			if p.Runtime != "" && p.Runtime != id {
 				continue
 			}
-			part, state := runtimeHistory(ctx, h, q, after, exclude)
+			part, state := runtimeHistory(ctx, h, q, after, exclude, nil)
 			parts = append(parts, part)
 			ans.Sources = append(ans.Sources, state)
 		}
@@ -118,8 +126,10 @@ func historyItem(r sessionhistory.Row) sessionhistory.Item[sessionhistory.Row] {
 }
 
 // runtimeHistory asks one runtime for the page: not at all when it does not declare caps.history. A session the live
-// list would exclude is dropped before paging, so a page stays full.
-func runtimeHistory(ctx context.Context, h *runtimeConn, q sessionhistory.Query, after *sessionhistory.Key, exclude func(*proto.Session) bool) (sessionhistory.Part[sessionhistory.Row], sessionhistory.SourceState) {
+// list would exclude is dropped before paging, so a page stays full. keep, when non-nil, further filters the
+// normalized rows (the assistant history window keeps only assistant conversations); the raw row's assistant mark
+// is restored before keep runs.
+func runtimeHistory(ctx context.Context, h *runtimeConn, q sessionhistory.Query, after *sessionhistory.Key, exclude func(*proto.Session) bool, keep func(*proto.Session) bool) (sessionhistory.Part[sessionhistory.Row], sessionhistory.SourceState) {
 	h.mu.Lock()
 	id, supported := h.hello.Runtime, h.hello.Caps.History
 	h.mu.Unlock()
@@ -169,6 +179,12 @@ func runtimeHistory(ctx context.Context, h *runtimeConn, q sessionhistory.Query,
 				continue
 			}
 			s.Archived = r.Session.Archived
+			if keep != nil {
+				s.Assistant = r.Session.Assistant
+				if !keep(&s) {
+					continue
+				}
+			}
 			r.Session = s
 			page.Items = append(page.Items, sessionhistory.Item[sessionhistory.Row]{Key: key, V: r})
 		}
