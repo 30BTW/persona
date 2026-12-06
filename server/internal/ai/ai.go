@@ -810,28 +810,40 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 	if r.BoundOutput && r.MaxTokens > 0 {
 		req["max_output_tokens"] = r.MaxTokens
 	}
+	effort := ""
 	if !c.cfg.ModelNoEffort {
-		ApplyReasoningEffort(req, "responses", c.cfg.Model, effortForRequest(c.cfg.ReasoningEffort, r))
+		effort = ConnectionReasoningEffort(c.cfg.BaseURL, "responses", c.cfg.Model, effortForRequest(c.cfg.ReasoningEffort, r))
+		ApplyReasoningEffort(req, "responses", c.cfg.Model, effort)
 	}
-	body, _ := json.Marshal(req)
-	hreq, err := http.NewRequestWithContext(ctx, "POST", apiEndpoint(c.cfg.BaseURL, "responses"), bytes.NewReader(body))
-	if err != nil {
-		return reply, false, err
-	}
-	c.setCustomHeaders(hreq)
-	hreq.Header.Set("content-type", "application/json")
-	hreq.Header.Set("accept", "text/event-stream")
-	hreq.Header.Set("authorization", "Bearer "+key)
-	c.setGatewayHeaders(ctx, hreq, r)
-	resp, err := hc.Do(hreq)
-	if err != nil {
-		return reply, false, fmt.Errorf("ai: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	var resp *http.Response
+	for {
+		body, _ := json.Marshal(req)
+		hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, apiEndpoint(c.cfg.BaseURL, "responses"), bytes.NewReader(body))
+		if err != nil {
+			return reply, false, err
+		}
+		c.setCustomHeaders(hreq)
+		hreq.Header.Set("content-type", "application/json")
+		hreq.Header.Set("accept", "text/event-stream")
+		hreq.Header.Set("authorization", "Bearer "+key)
+		c.setGatewayHeaders(ctx, hreq, r)
+		resp, err = hc.Do(hreq)
+		if err != nil {
+			return reply, false, fmt.Errorf("ai: %w", err)
+		}
+		if resp.StatusCode == http.StatusOK {
+			break
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		resp.Body.Close()
+		if readErr == nil && ctx.Err() == nil && resp.StatusCode == http.StatusBadRequest && ResponsesRejectsOff(raw, effort) {
+			delete(req, "reasoning")
+			effort = "" // a second rejection is final
+			continue
+		}
 		return reply, false, c.newHTTPError(resp, raw, key)
 	}
+	defer resp.Body.Close()
 	var b strings.Builder
 	refused := false // a refusal content part came: the model declined, whatever else the stream says
 	// partial keeps the model/usage any event has already reported, for the read-error return below.

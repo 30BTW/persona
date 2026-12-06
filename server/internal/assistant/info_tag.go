@@ -27,8 +27,9 @@ import (
 const (
 	// infoTagTurnText bounds how much of a turn (what the user said, then the reply) is tagged.
 	infoTagTurnText = 1000
-	// infoTagTurnTimeout bounds tagging a turn after it ended; a text leaving Persona is tagged with a tighter one.
-	infoTagTurnTimeout = 30 * time.Second
+	// Completed-turn tagging is asynchronous, so a slow model stream has time to finish without delaying the user.
+	// Interactive classification and the outbound privacy send gate keep their own deadlines.
+	infoTagTurnTimeout = time.Minute
 	infoTagCacheMax    = 4000
 	// infoCategoryStoreTimeout bounds reading or writing one object's categories.
 	infoCategoryStoreTimeout = 5 * time.Second

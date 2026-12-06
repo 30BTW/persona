@@ -35,6 +35,8 @@ export interface ModelProvider {
   effort?: string;
   model?: string;
   models?: ProviderModel[];
+  /** Exact model efforts the hub's API request encoder knows, keyed by model ID. */
+  model_efforts?: Record<string, string[]>;
   /** Legacy Chat tier aliases resolved to the stored model IDs whose capabilities apply. */
   model_aliases?: Record<string, string>;
   /** Explicit permission modes supported by a runtime launcher when not using the standard set. */

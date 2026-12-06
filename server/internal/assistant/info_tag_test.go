@@ -5,10 +5,16 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The tagging prompt (#13246), byte for byte, with and without a track's focus; the text goes as the user message
@@ -112,5 +118,59 @@ func TestInfoTagTurn(t *testing.T) {
 	long := infoTagTurn("q", string(make([]rune, 2000)))
 	if n := len([]rune(long)); n != infoTagTurnText {
 		t.Errorf("long turn has %d runes", n)
+	}
+}
+
+// A completed turn may be tagged by a slow Responses stream after the old 30-second deadline.
+func TestInfoTagSettledTurnWaitsForSlowResponse(t *testing.T) {
+	testInfoTagSettledResponse(t, 45*time.Second, true)
+}
+
+func TestInfoTagSettledTurnHonorsParentDeadline(t *testing.T) {
+	testInfoTagSettledResponse(t, 500*time.Millisecond, false)
+}
+
+func testInfoTagSettledResponse(t *testing.T, parentBudget time.Duration, wantTag bool) {
+	t.Helper()
+	started := make(chan struct{}, 1)
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.created\"}\n\n")
+		w.(http.Flusher).Flush()
+		started <- struct{}{}
+		ready := time.NewTimer(31 * time.Second)
+		defer ready.Stop()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ready.C:
+		}
+		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"categories\\\":[\\\"finance\\\"]}\"}\n\ndata: {\"type\":\"response.completed\"}\n\n")
+	}))
+	t.Cleanup(model.Close)
+
+	f := newFakeHub()
+	f.infoTagModel, f.ownModels = true, true
+	f.hello.Models.TriageAI = &ai.Config{BaseURL: model.URL, APIKey: "fixture-key", API: "responses", Model: "sorting"}
+	f.sessions["qa-machine"] = []proto.Session{{SessionID: "qa-main", Assistant: true, Status: proto.StatusIdle}}
+	f.items = []proto.Item{{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Tag this monthly budget."}}
+	st := &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}}}
+	s := newServiceOn(t, f, st)
+	s.noteConversationSpaces(t.Context(), []db.ConversationSpace{{MachineID: "qa-machine", SessionID: "qa-main"}})
+	ctx, cancel := context.WithTimeout(t.Context(), parentBudget)
+	defer cancel()
+	s.infoTagTurnEnded(ctx, "qa-main")
+	s.infoTagTurnSettled(ctx, "qa-machine", "qa-main")
+	select {
+	case <-started:
+	default:
+		t.Fatal("the model stream never began")
+	}
+	if !wantTag && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatal("the parent deadline did not expire")
+	}
+	cats, _ := s.conversationCategories(t.Context(), "qa-main")
+	if slices.Contains(cats, categoryFinance) != wantTag || s.infoTagWaiting.has("qa-main") == wantTag {
+		t.Fatalf("settled categories = %v, pending = %t, want saved tag = %t", cats, s.infoTagWaiting.has("qa-main"), wantTag)
 	}
 }

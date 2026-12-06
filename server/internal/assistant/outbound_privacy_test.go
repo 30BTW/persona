@@ -241,9 +241,12 @@ func TestOutboundPrivacyPrompt(t *testing.T) {
 	golden(t, "info_tag.outbound", prompts.RenderInfoTag(prompts.InfoTag{Outbound: true}))
 }
 
-func TestOutboundPrivacyUsesTurnTimeoutBudget(t *testing.T) {
-	if outboundPrivacyTimeout != infoTagTurnTimeout {
-		t.Fatalf("outboundPrivacyTimeout = %s, want infoTagTurnTimeout (%s)", outboundPrivacyTimeout, infoTagTurnTimeout)
+func TestOutboundPrivacyUsesIndependentTimeoutBudget(t *testing.T) {
+	if outboundPrivacyTimeout != 30*time.Second {
+		t.Fatalf("outboundPrivacyTimeout = %s, want 30s for the synchronous send gate", outboundPrivacyTimeout)
+	}
+	if infoTagTurnTimeout != time.Minute {
+		t.Fatalf("infoTagTurnTimeout = %s, want 1m for asynchronous turn tagging", infoTagTurnTimeout)
 	}
 	ctx := t.Context()
 	st := &memStore{}
@@ -264,10 +267,11 @@ func TestOutboundPrivacyUsesTurnTimeoutBudget(t *testing.T) {
 	if len(devs.saw) != 1 {
 		t.Fatalf("model.run calls = %d, want 1", len(devs.saw))
 	}
-	wantMinMS := (infoTagTurnTimeout - 5*time.Second).Milliseconds()
-	if devs.saw[0].TimeoutMS < wantMinMS {
-		t.Fatalf("outboundPrivacyNeedsOwner TimeoutMS = %d, want >= %d (infoTagTurnTimeout=%s)",
-			devs.saw[0].TimeoutMS, wantMinMS, infoTagTurnTimeout)
+	wantMinMS := (outboundPrivacyTimeout - 5*time.Second).Milliseconds()
+	wantMaxMS := outboundPrivacyTimeout.Milliseconds()
+	if got := devs.saw[0].TimeoutMS; got < wantMinMS || got > wantMaxMS {
+		t.Fatalf("outboundPrivacyNeedsOwner TimeoutMS = %d, want between %d and %d",
+			got, wantMinMS, wantMaxMS)
 	}
 
 	// Timeout still fails closed (requires owner confirmation).

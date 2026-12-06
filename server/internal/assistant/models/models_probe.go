@@ -608,6 +608,7 @@ func (c *Component) ProviderTest(ctx context.Context, in ProbeInput) map[string]
 	} else if MessagesAPI(t.Api) {
 		t.effort = ai.MessagesEffortForModel(t.models, t.model, t.effort)
 	}
+	t.effort = ai.ConnectionReasoningEffort(t.base, t.Api, t.model, t.effort)
 	if out["model"] = t.model; t.model == "" {
 		out["error"] = i18n.T(i18n.From(ctx), "assistant-models_launchers.err_model_required")
 		return out
@@ -645,11 +646,20 @@ func (c *Component) ProviderTest(ctx context.Context, in ProbeInput) map[string]
 	for {
 		body, _ := json.Marshal(payload)
 		res, err = t.send(ctx, http.MethodPost, t.endpoint(path), body)
-		if err != nil || res.StatusCode != http.StatusBadRequest || (t.Api != "chat" && !MessagesAPI(t.Api)) {
+		if err != nil || res.StatusCode != http.StatusBadRequest || (t.Api != "chat" && t.Api != "responses" && !MessagesAPI(t.Api)) {
 			break
 		}
 		raw, readErr := io.ReadAll(io.LimitReader(res.Body, 4096))
 		res.Body.Close()
+		if t.Api == "responses" {
+			if readErr == nil && ctx.Err() == nil && ai.ResponsesRejectsOff(raw, t.effort) {
+				delete(payload, "reasoning")
+				t.effort = ""
+				continue
+			}
+			res.Body = io.NopCloser(bytes.NewReader(raw))
+			break
+		}
 		// Recognized machine codes win over compatibility wording and keep their original response for failure().
 		if ai.HasRecognizedErrorCode(raw) {
 			res.Body = io.NopCloser(bytes.NewReader(raw))

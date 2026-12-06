@@ -26,7 +26,7 @@ func (c *Client) chatCompletions(ctx context.Context, hc *http.Client, key strin
 	if r.MaxTokens > 0 {
 		body["max_tokens"] = r.MaxTokens
 	}
-	effort := effortForRequest(c.cfg.ReasoningEffort, r)
+	effort := ConnectionReasoningEffort(c.cfg.BaseURL, "chat", c.cfg.Model, effortForRequest(c.cfg.ReasoningEffort, r))
 	if c.cfg.ModelNoEffort {
 		effort = ""
 	}

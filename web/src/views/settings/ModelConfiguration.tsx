@@ -571,7 +571,7 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
     ? sameParentProvider ? parent?.effective?.effort : undefined
     : sameEffectiveProvider && !p?.override.effort ? p?.effective?.effort : undefined;
   const inherited: ModelBinding = { model: inheritedModel || (listProvider ? chosen?.model : undefined), effort: inheritedEffort };
-  const chatEffort = !directAPI && chosen?.kind === "api" && chosen.api === "chat"
+  const apiEffort = !directAPI && chosen?.kind === "api" && (chosen.api === "chat" || chosen.api === "responses")
     ? directEffortState(chosen, [], effortModel) : undefined;
   const effectiveAgent = providerAgent(effectiveProvider, p?.effective?.provider);
   const chosenAgent = (launcherList.provider === listProvider && launcherList.list?.agent) || providerAgent(chosen, runsOn);
@@ -838,7 +838,7 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
             onChange={(orchestrator) => setDraft((d) => ({ ...d, orchestrator }))}
           />
         )}
-        {!directAPI && !unavailableHeadlessProvider && effortAllowed && !isOrchestratorModel && (chatEffort ? <DirectEffortSelect state={chatEffort} value={draft.effort} inherited={resolvedDefaultEffort} disabled={busy}
+        {!directAPI && !unavailableHeadlessProvider && effortAllowed && !isOrchestratorModel && (apiEffort && (chosen?.api === "chat" || apiEffort.known) ? <DirectEffortSelect state={apiEffort} value={draft.effort} inherited={resolvedDefaultEffort} disabled={busy}
           onChange={(effort) => setDraft((d) => ({ ...d, effort }))} /> : <LauncherEffortSelect
           {...launcherBinding} defaultEffort={launcherBinding.defaultEffort || resolvedDefaultEffort} className={inputClass} disabled={busy || launcherList.status === "loading"}
           onChange={(effort) => setDraft((d) => ({ ...d, ...launcherBinding.pickEffort(effort) }))} />)}

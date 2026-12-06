@@ -104,12 +104,15 @@ or a managed launcher's Messages gateway rather than a CLI run per request) and 
 The editors for information processing, information screening, and question delegation fetch the selected connection's
 model list through `POST /api/v1/launchers/discover`, while retaining manual model-ID entry. Reasoning choices follow the
 selected model's metadata; an existing unlisted value remains visible rather than being silently replaced.
+For capabilities the hub knows before discovery, the picker offers the connection's supported levels. A saved
+unsupported choice stays visible until changed, and calls use the provider's default effort in the meantime.
 
 **Test connection** sends the draft connection name, model, and effort to `POST /api/v1/launchers/test`. The manager resolves
 the saved connection's encrypted credentials and network route and issues a small request, with the same effort translation
 as real API calls (`off` becomes Chat Completions or Responses `none`, for example). A successful result echoes the tested effort and includes
-`ms`, the elapsed provider request/response time in milliseconds. If a Chat Completions gateway rejects the parameter itself and the bounded
-without-effort retry succeeds, the result returns an empty `effort`; it must not mark the requested level verified. Unsupported effort cannot be reported as verified.
+`ms`, the elapsed provider request/response time in milliseconds. If a Chat Completions gateway rejects the parameter itself,
+or either OpenAI-compatible protocol explicitly rejects the Off value before streaming, the hub can make one modified
+attempt with the effort omitted. A successful retry returns an empty `effort`; the selected level has not been verified.
 Authentication, missing-model/endpoint, timeout, and other failures keep actionable details, with credentials redacted.
 
 Omitting effort (or sending `null`) tests the saved connection's default effort, which real API calls also inherit when

@@ -88,6 +88,54 @@ func TestOpenAIPresetSavesAndProbesResponses(t *testing.T) {
 	}
 }
 
+func TestOpenAIFixedEffortsArePublishedWithModelProviders(t *testing.T) {
+	s, _, _ := modelService(t)
+	if status, out := postLauncher(t, s, "en", `{"preset":"builtin/openai","api_key":"sk-test"}`); status != http.StatusOK {
+		t.Fatalf("save: %d %s", status, out)
+	}
+	ctx := t.Context()
+	providers := s.models().ModelProviders(ctx)
+	index := slices.IndexFunc(providers, func(p models.ModelProvider) bool { return p.ID == "launcher.openai" })
+	if index < 0 || !slices.Equal(providers[index].ModelEfforts["chat-latest"], []string{"medium"}) {
+		t.Fatalf("official provider has no exact chat-latest capability")
+	}
+	cfg, err := s.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.openai", Model: "chat-latest", Effort: "off"})
+	if err != nil || cfg.ReasoningEffort != "" {
+		t.Errorf("effective effort = %q, err = %v, want provider default", cfg.ReasoningEffort, err)
+	}
+}
+
+func TestResponsesProbeRetriesRejectedOff(t *testing.T) {
+	s, _, _ := modelService(t)
+	calls := make(chan string, 3)
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Reasoning *struct{ Effort string } `json:"reasoning"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		if payload.Reasoning != nil {
+			calls <- payload.Reasoning.Effort
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"unsupported_value","param":"reasoning.effort","message":"Unsupported value: 'none'. Supported values are: 'medium'."}}`))
+			return
+		}
+		calls <- ""
+		_, _ = w.Write([]byte("data: {\"type\":\"response.completed\"}\n\n"))
+	}))
+	t.Cleanup(gw.Close)
+	off := "off"
+	result := s.models().ProviderTest(t.Context(), models.ProbeInput{API: "responses", BaseURL: gw.URL, APIKey: fakeKey, Model: "unknown-model", Effort: &off})
+	var efforts []string
+	for len(calls) > 0 {
+		efforts = append(efforts, <-calls)
+	}
+	if result["ok"] != true || result["effort"] != "" || !slices.Equal(efforts, []string{"none", ""}) {
+		t.Errorf("Responses probe = %v, efforts = %v, want successful probe with empty effort echo", result, efforts)
+	}
+}
+
 func TestPresetsMergeBuiltinAndPluginsInTheRequestLanguage(t *testing.T) {
 	s, f, _ := modelService(t)
 	f.presets = []models.LauncherPreset{
