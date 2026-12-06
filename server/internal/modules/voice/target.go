@@ -342,12 +342,32 @@ func requiresScreenConfirm(ix proto.Interaction) bool {
 	return len(ix.SenderOptions) > 0 || ix.EditableText != ""
 }
 
+const sessionReviewTool = "persona_session_review"
+
+func questionVoiceText(ix proto.Interaction, q proto.Question) string {
+	if ix.ToolName == sessionReviewTool {
+		if s := strings.TrimSpace(ix.Summary); s != "" {
+			return s
+		}
+		if h := strings.TrimSpace(q.Header); h != "" {
+			return h
+		}
+		for _, line := range strings.Split(q.Question, "\n") {
+			if s := strings.TrimSpace(line); s != "" {
+				return s
+			}
+		}
+		return ""
+	}
+	return q.Question
+}
+
 func cardOf(ix proto.Interaction) prompts.VoiceCard {
 	c := prompts.VoiceCard{Kind: ix.Kind}
 	switch ix.Kind {
 	case proto.IxQuestion:
 		if len(ix.Questions) > 0 {
-			c.Text = clipRunes(oneLine(ix.Questions[0].Question), 120)
+			c.Text = clipRunes(oneLine(questionVoiceText(ix, ix.Questions[0])), 120)
 		}
 	case proto.IxPermission:
 		c.Tool = permissionKind(ix.ToolName)

@@ -190,5 +190,9 @@
   "perm_source_implicit_bypass": "未设全局默认时的隐式兜底",
   "perm_source_launcher_default": "遵循启动器默认",
   "err_permission_mode_meeting_room": "会中对话以受限访客模式运行，不支持设置权限模式",
+  "name_review_code": "代码审查",
+  "desc_review_code": "独立代码审查的可选评审模型。留空时沿用被审查 Agent 的启动器，也可单独指定支持只读模式的异构评审员。",
+  "use_review_code": "Agent 会话的独立代码审查",
+  "err_permission_mode_review_code": "独立代码审查始终以强制只读模式运行，不支持设置权限模式",
   "claude_api_warning": "Claude API 账号风险：这些请求由 Persona 自行发送，不经过 Claude Code。中转服务提供的 API key 或 Bearer 背后仍可能使用 Claude 订阅 OAuth。这样使用订阅凭证可能违反 Anthropic 条款，导致账号受限或封禁。中国大陆等不支持地区经代理访问仍受地区限制。建议在支持地区使用官方 API key、Bedrock 或 Vertex，或改用当地支持的其他 provider。连接测试成功不代表这种用法获准。"
 }

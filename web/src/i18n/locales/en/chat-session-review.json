@@ -1,5 +1,8 @@
 {
   "this_work": "Review this work",
+  "review_with": "Review with…",
+  "default_tag": "Default",
+  "blocking": "{count} blocking",
   "busy": "The Agent is busy, starting, or waiting on another answer",
   "running": "A review is already running",
   "no_change": "There are no changes to review",

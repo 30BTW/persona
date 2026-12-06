@@ -39,8 +39,8 @@ const reviewText = (key: keyof typeof en) => t(`chat-session-review.${key}`);
 const FEATURE = "session_review";
 const reviewRoute = "/api/v1/sessions/mac/s1/review";
 const available = { running: false, has_changes: true };
-const requests: { url: string; method: string }[] = [];
-let reviewStatus = available;
+const requests: { url: string; method: string; body?: string }[] = [];
+let reviewStatus: Record<string, unknown> = available;
 let postStatus = 200;
 let postBody: Record<string, unknown> = { ok: true };
 
@@ -73,7 +73,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn((input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
-    requests.push({ url, method });
+    requests.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
     if (url === reviewRoute) {
       return Promise.resolve(method === "POST" ? json(postBody, postStatus) : json(reviewStatus));
     }
@@ -196,6 +196,132 @@ describe("the explicit session-review menu entry", { timeout: 30_000 }, () => {
     await act(async () => item.click());
     await vi.waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalledWith(reviewText("requested"), "ok"), WAIT);
     expect(startCalls()).toHaveLength(1);
+    expect(startCalls()[0].body).toBeUndefined();
+  });
+
+  it("offers a Review with submenu when multiple read-only reviewers exist and sends the chosen launcher", async () => {
+    reviewStatus = {
+      running: false,
+      has_changes: true,
+      default_launcher: "claude",
+      reviewers: [
+        { launcher: "claude", label: "Claude Code", agent: "claude" },
+        { launcher: "codex", label: "Codex", agent: "codex" },
+      ],
+    };
+    await open();
+    await openMenu();
+    await settledReviewItem();
+    const picker = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
+      .find((item) => item.textContent?.includes(reviewText("review_with")));
+    expect(picker).toBeDefined();
+    act(() => picker!.click());
+    await vi.waitFor(() => {
+      const codex = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
+        .find((item) => item.textContent?.includes("Codex"));
+      expect(codex).toBeDefined();
+    }, WAIT);
+    const codex = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
+      .find((item) => item.textContent?.includes("Codex"))!;
+    await act(async () => codex.click());
+    await vi.waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalledWith(reviewText("requested"), "ok"), WAIT);
+    expect(startCalls()).toHaveLength(1);
+    expect(JSON.parse(startCalls()[0].body ?? "{}")).toEqual({ launcher: "codex" });
+  });
+
+  it("shows Review with submenu when the sole read-only reviewer differs from default_launcher", async () => {
+    reviewStatus = {
+      running: false,
+      has_changes: true,
+      default_launcher: "pi",
+      reviewers: [
+        { launcher: "claude", label: "Claude Code", agent: "claude" },
+      ],
+    };
+    await open(row({ agent: "pi", launcher: "pi" }));
+    await openMenu();
+    await settledReviewItem();
+    const picker = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
+      .find((item) => item.textContent?.includes(reviewText("review_with")));
+    expect(picker).toBeDefined();
+    act(() => picker!.click());
+    await vi.waitFor(() => {
+      const claude = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
+        .find((item) => item.textContent?.includes("Claude Code"));
+      expect(claude).toBeDefined();
+    }, WAIT);
+    const claude = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
+      .find((item) => item.textContent?.includes("Claude Code"))!;
+    await act(async () => claude.click());
+    await vi.waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalledWith(reviewText("requested"), "ok"), WAIT);
+    expect(startCalls()).toHaveLength(1);
+    expect(JSON.parse(startCalls()[0].body ?? "{}")).toEqual({ launcher: "claude" });
+  });
+
+  it("hides Review with submenu when the sole read-only reviewer is already default_launcher", async () => {
+    reviewStatus = {
+      running: false,
+      has_changes: true,
+      default_launcher: "claude",
+      reviewers: [
+        { launcher: "claude", label: "Claude Code", agent: "claude" },
+      ],
+    };
+    await open();
+    await openMenu();
+    await settledReviewItem();
+    const picker = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
+      .find((item) => item.textContent?.includes(reviewText("review_with")));
+    expect(picker).toBeUndefined();
+  });
+
+  it.each([
+    {
+      name: "session is busy (disabled)",
+      session: row({ status: "working", state: "working" }),
+      status: {
+        running: false,
+        has_changes: true,
+        reviewers: [
+          { launcher: "claude", label: "Claude Code", agent: "claude" },
+          { launcher: "codex", label: "Codex", agent: "codex" },
+        ],
+      },
+      failStatus: false,
+    },
+    {
+      name: "a review is already running",
+      session: row(),
+      status: {
+        running: true,
+        has_changes: true,
+        reviewers: [
+          { launcher: "claude", label: "Claude Code", agent: "claude" },
+          { launcher: "codex", label: "Codex", agent: "codex" },
+        ],
+      },
+      failStatus: false,
+    },
+    {
+      name: "review status fetch fails",
+      session: row(),
+      status: available,
+      failStatus: true,
+    },
+  ])("hides Review with submenu when $name", async ({ session, status, failStatus }) => {
+    reviewStatus = status;
+    if (failStatus) {
+      const originalFetch = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation((input, init) => String(input) === reviewRoute
+        ? Promise.resolve(json({ error: "unavailable" }, 503))
+        : originalFetch(input, init));
+    }
+    await open(session);
+    await openMenu();
+    await settledReviewItem();
+    const picker = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
+      .find((item) => item.textContent?.includes(reviewText("review_with")));
+    expect(picker).toBeUndefined();
   });
 
   it("shows the hub's localized refusal instead of replacing it with a generic error", async () => {
@@ -218,6 +344,9 @@ describe("session-review web strings", () => {
   it.each(catalogs)("ships every new menu string in %s", (_language, catalog) => {
     for (const key of [
       "this_work",
+      "review_with",
+      "default_tag",
+      "blocking",
       "busy",
       "running",
       "no_change",

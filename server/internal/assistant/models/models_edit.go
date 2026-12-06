@@ -155,6 +155,42 @@ func traexChatPurpose(id string) bool {
 	return id == "assistant" || id == PurposeMain || id == PurposeSupervise || id == "schedule" || strings.HasPrefix(id, "task.") || id == assistantwire.PurposeOwnerWordsProgress
 }
 
+// reviewCodeProviderCompatible reports whether launcher-kind provider v supports enforced read-only code reviews:
+// Claude Code, Codex, and companion-backed Antigravity (agy). Desktop apps, no-mode agents (traex, omp),
+// work-only agents (pi, cursor), launchers whose permission modes omit plan, and non-companion runtimes are refused.
+func reviewCodeProviderCompatible(p ModelPurpose, v ModelProvider) bool {
+	if !strings.HasPrefix(v.ID, "launcher.") {
+		return false
+	}
+	src := compat.Source(v.Source)
+	if src == proto.SourceClaudeDesktop || src == proto.SourceCodexApp {
+		return false
+	}
+	if proto.IsNoModeAgentType(v.Agent) {
+		return false
+	}
+	if v.PermissionModes != 0 && !PermissionModeSupported(v.Agent, v.PermissionModes, proto.ModePlan) {
+		return false
+	}
+	switch v.Agent {
+	case "", "claude", "codex":
+		return !RuntimeSource(v.Source)
+	case "agy":
+		if v.builtinCompanion || src == proto.HostAgy {
+			return true
+		}
+		if src == "persona" {
+			if p.MachineID != "" {
+				return slices.Contains(v.companionMachines, p.MachineID)
+			}
+			return len(v.companionMachines) > 0
+		}
+		return false
+	default:
+		return false
+	}
+}
+
 // ModelProviderCompatible is the shared purpose and machine scope used by model settings and launcher pickers.
 func (c *Component) ModelProviderCompatible(p ModelPurpose, v ModelProvider, stored []StoredLauncher) bool {
 	if ExternalProvider(v.ID) {
@@ -229,6 +265,9 @@ func (c *Component) ModelProviderCompatible(p ModelPurpose, v ModelProvider, sto
 	if compatible && p.ID == kb.PurposeMeetingRoom { // Claude Code or opt-in verified GuestIsolation runtime (models_room.go)
 		compatible = claudeCodeProvider(v, stored) || roomGuestProviderCompatible(p, v)
 	}
+	if compatible && p.ID == PurposeReviewCode && v.Kind == "launcher" {
+		compatible = reviewCodeProviderCompatible(p, v)
+	}
 	if compatible && p.Kind == "launcher" && len(v.Machines) > 0 && p.MachineID != "" {
 		compatible = slices.Contains(v.Machines, p.MachineID)
 	}
@@ -249,7 +288,7 @@ func (c *Component) ModelLauncherCompatible(p ModelPurpose, l assistantwire.Conf
 	if proto.IsExternalLauncher(l.Name) || l.Source == proto.ExternalLauncherSource {
 		return p.ID == "assistant" && p.MachineID != "" && ExternalLauncherError(l.Launcher) == nil
 	}
-	v := ModelProvider{ID: "launcher." + l.Name, Kind: "launcher", Source: l.Source, Agent: cmp.Or(l.AgentType, l.Agent), Model: l.Model, builtinCompanion: l.BuiltinCompanion}
+	v := ModelProvider{ID: "launcher." + l.Name, Kind: "launcher", Source: l.Source, Agent: cmp.Or(l.AgentType, l.Agent), Model: l.Model, PermissionModes: l.PermissionModes, builtinCompanion: l.BuiltinCompanion}
 	for _, managed := range stored {
 		if managed.Name == l.Name {
 			v.Kind, v.API = managed.Kind, managed.API
@@ -591,6 +630,53 @@ func (c *Component) LarkAgentModelCheckAgentAllowed(ctx context.Context, machine
 	}
 }
 
+func (c *Component) machineHasAgyCompanion(ctx context.Context, machine string) bool {
+	if c.HasAgyCompanion(ctx, machine) {
+		return true
+	}
+	for _, m := range c.ZshrcLaunchers(ctx, false) {
+		if m.MachineID != machine {
+			continue
+		}
+		for _, l := range m.Launchers {
+			if l.Agent == "agy" && (l.BuiltinCompanion || compat.Source(l.Source) == proto.HostAgy) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *Component) ReviewCodeModelCheckAgentAllowed(ctx context.Context, machine, name, agent string) bool {
+	l, ok := c.TargetMachineLauncher(ctx, machine, name)
+	if ok {
+		if src := compat.Source(l.Source); src == proto.SourceClaudeDesktop || src == proto.SourceCodexApp {
+			return false
+		}
+		if l.PermissionModes != 0 && !PermissionModeSupported(cmp.Or(agent, l.AgentType, l.Agent), l.PermissionModes, proto.ModePlan) {
+			return false
+		}
+	}
+	if proto.IsNoModeAgentType(agent) {
+		return false
+	}
+	switch agent {
+	case "", "claude", "codex":
+		return !ok || !RuntimeSource(l.Source)
+	case "agy":
+		if !ok {
+			return false
+		}
+		src := compat.Source(l.Source)
+		if l.BuiltinCompanion || src == proto.HostAgy {
+			return true
+		}
+		return src == "persona" && c.machineHasAgyCompanion(ctx, machine)
+	default:
+		return false
+	}
+}
+
 func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assistantwire.ModelBinding, providers []ModelProvider) error {
 	if err := checkExternalPurpose(b); err != nil {
 		return err
@@ -715,6 +801,9 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 		if p.ID == kb.PurposeMeetingRoom {
 			return i18n.Err("assistant-models.err_permission_mode_meeting_room")
 		}
+		if p.ID == PurposeReviewCode {
+			return i18n.Err("assistant-models.err_permission_mode_review_code")
+		}
 		if !slices.Contains(proto.PermissionModes, b.PermissionMode) {
 			return i18n.Err("assistant-models.err_permission_mode_unsupported")
 		}
@@ -795,6 +884,10 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 				case kb.PurposeMeetingRoom:
 					if result.Agent != "" && result.Agent != "claude" && !s.roomGuestIsolationAllowed(ctx, machine, name) {
 						return errMeetingRoomClaudeOnly // the machine runs another agent under this launcher's name
+					}
+				case PurposeReviewCode:
+					if !s.ReviewCodeModelCheckAgentAllowed(ctx, machine, name, result.Agent) {
+						return purposeUnsupportedError(p.ID)
 					}
 				}
 				if result.Agent != "" && !PermissionModeSupportedForPurpose(p.ID, result.Agent, 0, b.PermissionMode) {

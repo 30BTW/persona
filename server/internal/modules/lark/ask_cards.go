@@ -40,6 +40,8 @@ const (
 	maxAnsweredQuestions        = 3     // questions shown on an answered card
 	maxAnsweredQRunes           = 150   // runes per question on an answered card
 	maxCardJSONBytes            = 24000 // serialized size above which safeCard falls back (Feishu rejects ~30 KB)
+	maxReviewReportRunes        = 4000  // runes of an independent code review shown on its card
+	sessionReviewTool           = "persona_session_review"
 )
 
 // interactionCard is the card asking ix, with the app's choices; v is what the core says of it (Host.AskView).
@@ -64,6 +66,9 @@ func interactionCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView)
 		botcard.MenuItem{Label: i18n.T(l, "assistant-feishu_cards.dismiss"), Value: map[string]any{"dismiss": "1"}})
 	switch ix.Kind {
 	case proto.IxQuestion:
+		if ix.ToolName == sessionReviewTool && len(ix.Questions) == 1 {
+			return sessionReviewCard(l, ix, v, open, val)
+		}
 		c := ixCard(l, v, "assistant-feishu_cards.tag_question", i18n.T(l, "assistant-feishu_cards.question_summary", i18n.Args{"question": firstQuestion(ix)}))
 		if len(ix.Questions) == 1 && !ix.Questions[0].MultiSelect && len(ix.Questions[0].Options) <= 4 {
 			q := ix.Questions[0]
@@ -234,6 +239,49 @@ func interactionCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView)
 		return safeCard(l, elicitationCard(l, ix, v, open), open)
 	}
 	return safeCard(l, botcard.NewCard(where, botcard.Grey, "").Subtitle(secondary).Buttons(open), open)
+}
+
+// sessionReviewCard renders an independent code-review card as pure Markdown + 2 action buttons (no Form, table, or
+// collapsible nesting), reusing the existing single-question button callback protocol.
+func sessionReviewCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView, open botcard.Button, val func(map[string]any) map[string]any) *botcard.Card {
+	summary := strings.TrimSpace(ix.Summary)
+	if summary == "" {
+		summary = firstLine(firstQuestion(ix))
+	}
+	if summary == "" {
+		summary = i18n.T(l, "assistant-feishu_cards.tag_question")
+	}
+	c := ixCard(l, v, "assistant-feishu_cards.tag_question", summary)
+	var q proto.Question
+	if len(ix.Questions) > 0 {
+		q = ix.Questions[0]
+	}
+	if report := strings.TrimSpace(ix.ReviewReport); report != "" {
+		body := botcard.CardMarkdown(textfmt.ClipMarkdown(report, maxReviewReportRunes))
+		if strings.TrimSpace(ix.Summary) != "" {
+			c.Markdown("**" + botcard.EscapeMarkdown(summary) + "**\n\n" + body)
+		} else {
+			c.Markdown(body)
+		}
+	} else if qText := strings.TrimSpace(q.Question); qText != "" {
+		c.Markdown(botcard.CardMarkdown(textfmt.ClipMarkdown(qText, maxReviewReportRunes)))
+	}
+	var bs []botcard.Button
+	for _, o := range q.Options {
+		if len(bs) >= 2 {
+			break
+		}
+		style := botcard.Primary
+		if o.Action == proto.QuestionOptionDefer {
+			style = botcard.Default
+		}
+		bs = append(bs, botcard.Btn(clip(o.Label, 30), style, val(map[string]any{"q": "0", "v": o.Label})))
+	}
+	if len(bs) > 0 {
+		c.Buttons(bs...)
+	}
+	c.AppendToLinks(open)
+	return safeCard(l, c, open)
 }
 
 // isProsePermission reports whether an IxPermission card carries natural-language outbound content
@@ -706,6 +754,10 @@ func answeredCardOf(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView, 
 	var asked []string
 	switch ix.Kind {
 	case proto.IxQuestion:
+		if ix.ToolName == sessionReviewTool && strings.TrimSpace(ix.Summary) != "" {
+			asked = append(asked, botcard.EscapeMarkdown(clip(oneLine(ix.Summary), maxAnsweredQRunes)))
+			break
+		}
 		qs := ix.Questions
 		more := 0
 		if len(qs) > maxAnsweredQuestions {

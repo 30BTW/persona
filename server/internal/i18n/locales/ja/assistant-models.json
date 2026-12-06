@@ -190,5 +190,9 @@
   "perm_source_implicit_bypass": "全体デフォルト未設定時の暗黙フォールバック",
   "perm_source_launcher_default": "ランチャーのデフォルト",
   "err_permission_mode_meeting_room": "会議中チャットは制限付きゲストとして実行されるため、権限モードは設定できません",
+  "name_review_code": "コードレビュー",
+  "desc_review_code": "独立コードレビュー用の任意のレビュアーモデルです。未設定の場合はレビュー対象 Agent のランチャーを使い、読み取り専用対応の別モデルを指定することもできます。",
+  "use_review_code": "Agent セッションの独立コードレビュー",
+  "err_permission_mode_review_code": "独立コードレビューは常に強制的な読み取り専用モードで実行されるため、権限モードは設定できません",
   "claude_api_warning": "Claude API のアカウントリスク：この API リクエストは Claude Code を経由せず Persona が送信します。中継サービスの API キーや Bearer トークンの背後で Claude サブスクリプションの OAuth が使われている場合があります。この利用は Anthropic の規約に違反し、アカウントの利用制限や停止につながる可能性があります。中国本土など非対応地域からのアクセスは、プロキシ経由でも地域制限の対象です。対応地域で公式 API キー、Bedrock、Vertex を使うか、お住まいの地域で利用できる別のプロバイダーを選んでください。接続テストの成功は利用の許可を保証しません。"
 }

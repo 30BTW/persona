@@ -3,6 +3,7 @@ package lark
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -150,7 +151,11 @@ func (s core) postInteractionCard(ctx context.Context, ix proto.Interaction) {
 	fallback := ""
 	switch ix.Kind {
 	case proto.IxQuestion:
-		fallback = "❓ " + clip(firstQuestion(ix), 100)
+		if ix.ToolName == sessionReviewTool && strings.TrimSpace(ix.Summary) != "" {
+			fallback = "❓ " + clip(oneLine(ix.Summary), 100)
+		} else {
+			fallback = "❓ " + clip(firstQuestion(ix), 100)
+		}
 	case proto.IxPermission:
 		fallback = "🔐 " + v.Tool
 	case proto.IxPlan:

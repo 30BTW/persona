@@ -262,9 +262,10 @@ func (k *asker) question(again bool) words {
 	l := c.language()
 	q := cur.a.Questions[min(cur.a.Step, len(cur.a.Questions)-1)]
 	spoken := func(s string, most int) string { return clipRunes(oneLine(speakable(l, s)), most) }
-	d := prompts.VoiceAsk{Lang: string(l), To: k.to(), Tool: c.handTool(), Bound: k.v2, Question: spoken(q.Question, questionMost),
+	qText := questionVoiceText(cur.ix, q)
+	d := prompts.VoiceAsk{Lang: string(l), To: k.to(), Tool: c.handTool(), Bound: k.v2, Question: spoken(qText, questionMost),
 		Multi: q.MultiSelect, N: cur.a.Step + 1, Total: len(cur.a.Questions), Again: again}
-	if h := strings.TrimSpace(q.Header); h != "" && h != strings.TrimSpace(q.Question) {
+	if h := strings.TrimSpace(q.Header); h != "" && h != strings.TrimSpace(qText) {
 		d.Header = spoken(h, labelMost)
 	}
 	for i, o := range q.Options {

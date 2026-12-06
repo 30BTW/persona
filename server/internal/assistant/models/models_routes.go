@@ -88,7 +88,7 @@ func (c *Component) ModelPurpose(ctx context.Context, id string, providers []Mod
 	}
 	if p.Kind == "launcher" {
 		p.Fields = append(p.Fields, "effort")
-		if p.ID != kb.PurposeMeetingRoom {
+		if p.ID != kb.PurposeMeetingRoom && p.ID != PurposeReviewCode {
 			p.Fields = append(p.Fields, "permission_mode")
 		}
 	}
@@ -102,6 +102,8 @@ func (c *Component) ModelPurpose(ctx context.Context, id string, providers []Mod
 		p.Status = room // it follows a main chat on Codex, say: no room starts until a Claude Code launcher is picked here
 	} else if scope := c.purposeScopeStatus(ctx, l, p.Effective.Provider, p.MachineID); p.Kind == "launcher" && scope != "" {
 		p.Status = scope // the provider is out of the main chat's computer's scope: why it does not run there
+	} else if p.ID == PurposeReviewCode && p.Effective.Provider == "" {
+		p.Status = ModelUnverified
 	} else if !slices.Contains(p.ProviderIDs, p.Effective.Provider) && !c.purposeMachineOffers(ctx, p) {
 		// The provider list leaves out a runtime's launchers: one the machine's picker offers for this headless purpose
 		// is not incompatible (#11772). Distinguish genuine type/capability incompatibility from a compatible launcher
@@ -423,6 +425,10 @@ func (c *Component) ModelConfigRoutes() {
 			}
 			if p.ID == kb.PurposeMeetingRoom {
 				apierr.Write(w, 400, i18n.Err("assistant-models.err_permission_mode_meeting_room"))
+				return
+			}
+			if p.ID == PurposeReviewCode {
+				apierr.Write(w, 400, i18n.Err("assistant-models.err_permission_mode_review_code"))
 				return
 			}
 		}

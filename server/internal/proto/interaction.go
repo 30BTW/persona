@@ -166,10 +166,13 @@ type Interaction struct {
 	Plan           string     `json:"plan,omitempty"`
 	// An explicit independent session review (tool persona_session_review) keeps the report beside its ordinary
 	// question-card fallback. Older clients ignore these additive fields and retain every other card's decoding.
-	ReviewReport      string          `json:"review_report,omitempty"`
-	ReviewCount       *int            `json:"review_count,omitempty"`
-	ReviewerSessionID string          `json:"reviewer_session_id,omitempty"`
-	ToolInput         json.RawMessage `json:"tool_input,omitempty"`
+	ReviewReport        string          `json:"review_report,omitempty"`
+	ReviewCount         *int            `json:"review_count,omitempty"`
+	ReviewBlockingCount *int            `json:"blocking_count,omitempty"`
+	ReviewerSessionID   string          `json:"reviewer_session_id,omitempty"`
+	ReviewerLauncher    string          `json:"reviewer_launcher,omitempty"`
+	ReviewerModel       string          `json:"reviewer_model,omitempty"`
+	ToolInput           json.RawMessage `json:"tool_input,omitempty"`
 	// GatedCommand is set by the node gate from the submitted command. Runtime-supplied values are discarded.
 	GatedCommand *GatedCommandSummary `json:"gated_command,omitempty"`
 	// PlanThen is the permission mode recorded at a plan-mode start to use after approval; empty on legacy cards.

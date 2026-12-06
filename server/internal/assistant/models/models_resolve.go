@@ -75,6 +75,16 @@ func (s *Component) modelBaselineWith(ctx context.Context, p ModelPurpose, resol
 	if p.ID == "assistant" { // the assistant's own launcher (its settings, else hub.json's)
 		return assistantwire.ModelBinding{Provider: "launcher." + s.host.Settings(ctx).launcher}, Mc(l, "source_assistant_default"), nil
 	}
+	if p.ID == PurposeReviewCode {
+		if r := s.host.Hello(ctx).Agents.Review; r.On() {
+			return assistantwire.ModelBinding{
+				Provider: LauncherProvider(strings.TrimSpace(r.Launcher)),
+				Model:    strings.TrimSpace(r.Model),
+				Effort:   strings.TrimSpace(r.Effort),
+			}, Mc(l, "source_hub_config"), nil
+		}
+		return assistantwire.ModelBinding{}, "", nil
+	}
 	if p.Kind == "launcher" {
 		return assistantwire.ModelBinding{Provider: "launcher.claude"}, Mc(l, "source_default"), nil
 	}

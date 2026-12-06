@@ -431,6 +431,9 @@ func (c *Component) resolveBindingFacts(
 	providers []ModelProvider,
 	stored []StoredLauncher,
 ) *resolvedBinding {
+	if effective.Provider == "" && effective.Model == "" && override == (assistantwire.ModelBinding{}) {
+		return nil
+	}
 	var effProvider *ModelProvider
 	for i := range providers {
 		if providers[i].ID == effective.Provider {
@@ -696,7 +699,7 @@ func (c *Component) resolvePurposeBinding(ctx context.Context, l i18n.Lang, p Mo
 }
 
 func (s *Component) resolvePurposePermission(ctx context.Context, l i18n.Lang, p ModelPurpose, base assistantwire.ModelBinding, providers []ModelProvider, stored []StoredLauncher) *resolvedPermission {
-	if p.Kind != "launcher" || p.ID == kb.PurposeMeetingRoom || !slices.Contains(p.Fields, "permission_mode") {
+	if p.Kind != "launcher" || p.ID == kb.PurposeMeetingRoom || p.ID == PurposeReviewCode || !slices.Contains(p.Fields, "permission_mode") {
 		return nil
 	}
 	name, isLauncher := strings.CutPrefix(p.Effective.Provider, "launcher.")

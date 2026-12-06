@@ -34,11 +34,23 @@ export function SessionReviewCard({ ix }: { ix: Interaction }) {
   });
   const tapGuard = useChatCardTapGuard(ix);
   if (!q || options.length !== 2 || !sendOption || !dismissOption || sendOption === dismissOption) return null;
-  const kicker = typeof ix.review_count === "number" ? t("lib-turns.findings", { count: ix.review_count }) : ix.summary?.trim() || q.header || t("chat-interactions.question");
+  const parts: string[] = [];
+  if (typeof ix.review_count === "number") {
+    parts.push(t("lib-turns.findings", { count: ix.review_count }));
+  }
+  if (typeof ix.blocking_count === "number" && ix.blocking_count > 0) {
+    parts.push(t("chat-session-review.blocking", { count: ix.blocking_count }));
+  }
+  const launcher = ix.reviewer_launcher?.trim() ?? "";
+  const model = ix.reviewer_model?.trim() ?? "";
+  const reviewer = launcher && model && model !== launcher ? `${launcher} (${model})` : launcher || model;
+  if (reviewer) parts.push(reviewer);
+  const kicker = parts.length > 0 ? parts.join(" · ") : ix.summary?.trim() || q.header || t("chat-interactions.question");
+  const title = q.question.split(/\r?\n/, 1)[0].trim() || q.header || t("chat-interactions.question");
   return (
     <Card
       kicker={kicker}
-      title={q.question}
+      title={title}
       cardKeys={keys}
       tapGuard={tapGuard}
       footer={
