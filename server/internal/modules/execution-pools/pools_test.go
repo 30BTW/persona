@@ -231,7 +231,7 @@ func TestAdmissionLimitAndHandleBus(t *testing.T) {
 		t.Fatal(err)
 	}
 	name, launchers, capVal, ok := svc.AdmissionLimit(ctx, "coding", "gw-codex")
-	if !ok || name != "pool:coding" || capVal != 3 || !slices.Contains(launchers, "gw-codex") {
+	if !ok || name != "pool:coding" || capVal != 3 || !slices.Equal(launchers, []string{"gw-codex"}) {
 		t.Fatalf("AdmissionLimit = (%q, %v, %d, %v)", name, launchers, capVal, ok)
 	}
 
@@ -251,6 +251,328 @@ func TestAdmissionLimitAndHandleBus(t *testing.T) {
 	relOut, err := svc.HandleBus(ctx, assistantwire.MethodExecutionPoolRelease, func(v any) error { return json.Unmarshal(relRaw, v) })
 	if err != nil || !relOut.(assistantwire.ExecutionPoolReleaseResult).Released {
 		t.Fatalf("HandleBus release = %+v, err=%v", relOut, err)
+	}
+}
+
+type declOverrideHost struct {
+	*fakeHost
+	mu        sync.Mutex
+	declCalls int
+	lastCtx   context.Context
+	override  func(ctx context.Context) execDecl
+}
+
+func (dh *declOverrideHost) ExecDecl(ctx context.Context) execDecl {
+	dh.mu.Lock()
+	dh.declCalls++
+	dh.lastCtx = ctx
+	dh.mu.Unlock()
+	if dh.override != nil {
+		return dh.override(ctx)
+	}
+	return dh.fakeHost.ExecDecl(ctx)
+}
+
+func (dh *declOverrideHost) calls() (int, context.Context) {
+	dh.mu.Lock()
+	defer dh.mu.Unlock()
+	return dh.declCalls, dh.lastCtx
+}
+
+func TestAdmissionLimitChannelLaunchersAndCountParity(t *testing.T) {
+	h := newFakeHost(t)
+	h.decl.channels["gw2"] = map[string]bool{"m1": true}
+	h.decl.aliases["gw-codex-fast"] = proto.ExecutionSpec{Runtime: "codex", Channel: "gw"}
+	h.decl.aliases["gw2-claude"] = proto.ExecutionSpec{Runtime: "claude", Channel: "gw2"}
+	h.decl.aliases["gw2-codex"] = proto.ExecutionSpec{Runtime: "codex", Channel: "gw2"}
+
+	ctx := context.Background()
+	// Seed pools directly in storage as well as through saveExecutionPool to exercise both saved and unprojected candidates.
+	if err := h.settings.PutSetting(ctx, execPoolsKey, []storedExecutionPool{
+		{proto.ExecutionPoolConfig{
+			ID:                 "gw-any",
+			Kind:               proto.ExecutionPoolNode,
+			MemberMode:         proto.PoolMembersExplicit,
+			Machines:           []string{"m1"},
+			Spec:               proto.ExecutionSpec{Channel: "gw", Model: "m1"},
+			MaxConcurrentTasks: 2,
+		}},
+		{proto.ExecutionPoolConfig{
+			ID:                 "multi-gw",
+			Kind:               proto.ExecutionPoolNode,
+			MemberMode:         proto.PoolMembersExplicit,
+			Machines:           []string{"m1"},
+			Candidates: []proto.ExecutionPoolCandidate{
+				{Spec: proto.ExecutionSpec{Channel: "gw", Model: "m1"}},
+				{Spec: proto.ExecutionSpec{Channel: "gw2", Model: "m1"}},
+			},
+			MaxConcurrentTasks: 3,
+		}},
+		{proto.ExecutionPoolConfig{
+			ID:                 "gw-codex-unprojected",
+			Kind:               proto.ExecutionPoolNode,
+			MemberMode:         proto.PoolMembersExplicit,
+			Machines:           []string{"m1"},
+			Spec:               proto.ExecutionSpec{Runtime: "codex", Channel: "gw", Model: "m1"},
+			MaxConcurrentTasks: 1,
+		}},
+		{proto.ExecutionPoolConfig{
+			ID:                 "native-claude",
+			Kind:               proto.ExecutionPoolNode,
+			MemberMode:         proto.PoolMembersExplicit,
+			Machines:           []string{"m1"},
+			Spec:               proto.ExecutionSpec{Runtime: "claude", Channel: "native:claude"},
+			MaxConcurrentTasks: 2,
+		}},
+		{proto.ExecutionPoolConfig{
+			ID:                 "runtime-only-claude",
+			Kind:               proto.ExecutionPoolNode,
+			MemberMode:         proto.PoolMembersExplicit,
+			Machines:           []string{"m1"},
+			Spec:               proto.ExecutionSpec{Runtime: "claude"},
+			MaxConcurrentTasks: 2,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(h)
+
+	// 1. Single-channel multi-launcher pool expands all sibling launchers regardless of caller launcher.
+	wantGwAny := []string{"gw-claude", "gw-codex", "gw-codex-fast"}
+	for _, caller := range []string{"gw-claude", "gw-codex", "gw-codex-fast", ""} {
+		name, launchers, capVal, ok := svc.AdmissionLimit(ctx, "gw-any", caller)
+		if !ok || name != "pool:gw-any" || capVal != 2 || !slices.Equal(launchers, wantGwAny) {
+			t.Fatalf("gw-any caller=%q: got (%q, %v, %d, %v), want (%q, %v, 2, true)", caller, name, launchers, capVal, ok, "pool:gw-any", wantGwAny)
+		}
+		if slices.Contains(launchers, "claude") || slices.Contains(launchers, "codex") {
+			t.Fatalf("gw-any polluted with native runtime: %v", launchers)
+		}
+	}
+
+	// 2. Multi-channel candidate pool expands and deduplicates every channel's launchers across candidates.
+	wantMulti := []string{"gw-claude", "gw-codex", "gw-codex-fast", "gw2-claude", "gw2-codex"}
+	for _, caller := range []string{"gw-claude", "gw2-codex", ""} {
+		name, launchers, capVal, ok := svc.AdmissionLimit(ctx, "multi-gw", caller)
+		if !ok || name != "pool:multi-gw" || capVal != 3 || !slices.Equal(launchers, wantMulti) {
+			t.Fatalf("multi-gw caller=%q: got (%q, %v, %d, %v), want (%q, %v, 3, true)", caller, name, launchers, capVal, ok, "pool:multi-gw", wantMulti)
+		}
+		if slices.Contains(launchers, "claude") || slices.Contains(launchers, "codex") {
+			t.Fatalf("multi-gw polluted with native runtime: %v", launchers)
+		}
+	}
+
+	// 3. Gateway channel with explicit runtime includes only matching gateway launchers and never native runtime.
+	wantGwCodex := []string{"gw-codex", "gw-codex-fast"}
+	for _, caller := range []string{"gw-codex", "gw-codex-fast", ""} {
+		name, launchers, capVal, ok := svc.AdmissionLimit(ctx, "gw-codex-unprojected", caller)
+		if !ok || name != "pool:gw-codex-unprojected" || capVal != 1 || !slices.Equal(launchers, wantGwCodex) {
+			t.Fatalf("gw-codex-unprojected caller=%q: got (%q, %v, %d, %v), want (%q, %v, 1, true)", caller, name, launchers, capVal, ok, "pool:gw-codex-unprojected", wantGwCodex)
+		}
+		if slices.Contains(launchers, "codex") || slices.Contains(launchers, "gw-claude") {
+			t.Fatalf("gw-codex-unprojected leaked unrelated launcher: %v", launchers)
+		}
+	}
+
+	// 4. Native channel resolves to the native launcher and does not pull in gateway launchers.
+	name, launchers, capVal, ok := svc.AdmissionLimit(ctx, "native-claude", "claude")
+	if !ok || name != "pool:native-claude" || capVal != 2 || !slices.Equal(launchers, []string{"claude"}) {
+		t.Fatalf("native-claude: got (%q, %v, %d, %v), want (pool:native-claude, [claude], 2, true)", name, launchers, capVal, ok)
+	}
+
+	// 5. Empty-channel runtime-only candidate keeps the original runtime fallback plus caller launcher.
+	name, launchers, capVal, ok = svc.AdmissionLimit(ctx, "runtime-only-claude", "")
+	if !ok || name != "pool:runtime-only-claude" || capVal != 2 || !slices.Equal(launchers, []string{"claude"}) {
+		t.Fatalf("runtime-only-claude caller=\"\": got (%q, %v, %d, %v)", name, launchers, capVal, ok)
+	}
+	name, launchers, capVal, ok = svc.AdmissionLimit(ctx, "runtime-only-claude", "gw-claude")
+	if !ok || name != "pool:runtime-only-claude" || capVal != 2 || !slices.Equal(launchers, []string{"claude", "gw-claude"}) {
+		t.Fatalf("runtime-only-claude caller=gw-claude: got (%q, %v, %d, %v)", name, launchers, capVal, ok)
+	}
+
+	// 5b. Saved runtime-optional + mixed candidates through saveExecutionPool keep deduplicated channel expansion.
+	if _, err := svc.saveExecutionPool(ctx, proto.ExecutionPoolConfig{
+		ID:         "saved-mixed",
+		Kind:       proto.ExecutionPoolNode,
+		MemberMode: proto.PoolMembersExplicit,
+		Machines:   []string{"m1"},
+		Candidates: []proto.ExecutionPoolCandidate{
+			{Launcher: "gw-codex"},
+			{Spec: proto.ExecutionSpec{Channel: "gw", Model: "m1"}},
+			{Spec: proto.ExecutionSpec{Runtime: "claude", Channel: "native:claude"}},
+		},
+		MaxConcurrentTasks: 2,
+	}, nil); err != nil {
+		t.Fatalf("saveExecutionPool saved-mixed: %v", err)
+	}
+	wantMixed := []string{"gw-codex", "gw-claude", "gw-codex-fast", "claude"}
+	if name, launchers, capVal, ok := svc.AdmissionLimit(ctx, "saved-mixed", "gw-claude"); !ok || name != "pool:saved-mixed" || capVal != 2 || !slices.Equal(launchers, wantMixed) {
+		t.Fatalf("saved-mixed: got (%q, %v, %d, %v), want (%q, %v, 2, true)", name, launchers, capVal, ok, "pool:saved-mixed", wantMixed)
+	}
+
+	// 6. Cross-check parity with countPoolActiveTasks across the same pools and working sessions.
+	allProbeSessions := []proto.Session{
+		{State: proto.StateWorking, Launcher: "claude", Agent: "claude"},
+		{State: proto.StateWorking, Launcher: "codex", Agent: "codex"},
+		{State: proto.StateWorking, Launcher: "gw-claude", Agent: "claude"},
+		{State: proto.StateWorking, Launcher: "gw-codex", Agent: "codex"},
+		{State: proto.StateWorking, Launcher: "gw-codex-fast", Agent: "codex"},
+		{State: proto.StateWorking, Launcher: "gw2-claude", Agent: "claude"},
+		{State: proto.StateWorking, Launcher: "gw2-codex", Agent: "codex"},
+	}
+	for _, poolID := range []string{"gw-any", "multi-gw", "gw-codex-unprojected", "native-claude"} {
+		ep, found := svc.lookupEffectivePool(ctx, poolID)
+		if !found {
+			t.Fatalf("lookupEffectivePool(%q) not found", poolID)
+		}
+		_, admLaunchers, _, ok := svc.AdmissionLimit(ctx, poolID, "")
+		if !ok {
+			t.Fatalf("AdmissionLimit(%q) unexpectedly false", poolID)
+		}
+		for _, sess := range allProbeSessions {
+			h.sessions["m1"] = []proto.Session{sess}
+			gotCount := svc.countPoolActiveTasks(ctx, ep.config)
+			wantCount := 0
+			if slices.Contains(admLaunchers, sess.Launcher) {
+				wantCount = 1
+			}
+			if gotCount != wantCount {
+				t.Fatalf("pool=%s session.Launcher=%s: countPoolActiveTasks=%d, want %d (AdmissionLimit=%v)",
+					poolID, sess.Launcher, gotCount, wantCount, admLaunchers)
+			}
+		}
+	}
+
+	// 7. Concurrent AdmissionLimit calls under -race stay deterministic and race-free.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				_, got, _, ok := svc.AdmissionLimit(ctx, "multi-gw", "gw2-codex")
+				if !ok || !slices.Equal(got, wantMulti) {
+					t.Errorf("concurrent AdmissionLimit = (%v, %v), want (%v, true)", got, ok, wantMulti)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestAdmissionLimitNilAndEmptyExecDeclSafety(t *testing.T) {
+	type ctxKey struct{}
+	baseCtx := context.WithValue(context.Background(), ctxKey{}, "trace-admission")
+
+	seedPools := func(t *testing.T, h *fakeHost) {
+		t.Helper()
+		if err := h.settings.PutSetting(baseCtx, execPoolsKey, []storedExecutionPool{
+			{proto.ExecutionPoolConfig{
+				ID:                 "gw-codex-pool",
+				Kind:               proto.ExecutionPoolNode,
+				MemberMode:         proto.PoolMembersExplicit,
+				Machines:           []string{"m1"},
+				Candidates: []proto.ExecutionPoolCandidate{
+					{Spec: proto.ExecutionSpec{Runtime: "codex", Channel: "gw"}},
+					{Spec: proto.ExecutionSpec{Runtime: "codex", Channel: "gw2"}},
+				},
+				MaxConcurrentTasks: 2,
+			}},
+			{proto.ExecutionPoolConfig{
+				ID:                 "native-codex",
+				Kind:               proto.ExecutionPoolNode,
+				MemberMode:         proto.PoolMembersExplicit,
+				Machines:           []string{"m1"},
+				Spec:               proto.ExecutionSpec{Runtime: "codex", Channel: "native:codex"},
+				MaxConcurrentTasks: 2,
+			}},
+			{proto.ExecutionPoolConfig{
+				ID:                 "shell-pool",
+				Kind:               proto.ExecutionPoolNode,
+				MemberMode:         proto.PoolMembersExplicit,
+				Machines:           []string{"m1"},
+				Spec:               proto.ExecutionSpec{Runtime: "claude", Channel: proto.ShellChannel("custom-claude")},
+				MaxConcurrentTasks: 2,
+			}},
+			{proto.ExecutionPoolConfig{
+				ID:                 "explicit-pool",
+				Kind:               proto.ExecutionPoolNode,
+				MemberMode:         proto.PoolMembersExplicit,
+				Machines:           []string{"m1"},
+				Launcher:           "gw-codex",
+				MaxConcurrentTasks: 2,
+			}},
+			{proto.ExecutionPoolConfig{
+				ID:                 "runtime-only",
+				Kind:               proto.ExecutionPoolNode,
+				MemberMode:         proto.PoolMembersExplicit,
+				Machines:           []string{"m1"},
+				Spec:               proto.ExecutionSpec{Runtime: "codex"},
+				MaxConcurrentTasks: 2,
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		override func(context.Context) execDecl
+	}{
+		{name: "nil_decl", override: func(context.Context) execDecl { return nil }},
+		{name: "empty_decl", override: func(context.Context) execDecl { return &fakeDecl{} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := newFakeHost(t)
+			seedPools(t, base)
+			dh := &declOverrideHost{fakeHost: base, override: tc.override}
+			svc := New(dh)
+
+			// Explicit-launcher and empty-channel runtime pools do not invoke ExecDecl.
+			if _, launchers, _, ok := svc.AdmissionLimit(baseCtx, "explicit-pool", ""); !ok || !slices.Equal(launchers, []string{"gw-codex"}) {
+				t.Fatalf("explicit-pool = (%v, %v)", launchers, ok)
+			}
+			if _, launchers, _, ok := svc.AdmissionLimit(baseCtx, "runtime-only", ""); !ok || !slices.Equal(launchers, []string{"codex"}) {
+				t.Fatalf("runtime-only = (%v, %v)", launchers, ok)
+			}
+			if calls, _ := dh.calls(); calls != 0 {
+				t.Fatalf("ExecDecl called %d times for non-channel pools, want 0", calls)
+			}
+
+			// Multi-candidate gateway pool loads ExecDecl once with the caller ctx and never falls back to native "codex".
+			name, launchers, capVal, ok := svc.AdmissionLimit(baseCtx, "gw-codex-pool", "gw-codex")
+			if !ok || name != "pool:gw-codex-pool" || capVal != 2 || !slices.Equal(launchers, []string{"gw-codex"}) {
+				t.Fatalf("gw-codex-pool with caller launcher = (%q, %v, %d, %v)", name, launchers, capVal, ok)
+			}
+			if calls, gotCtx := dh.calls(); calls != 1 || gotCtx != baseCtx {
+				t.Fatalf("ExecDecl calls=%d ctx=%v, want 1 and caller ctx", calls, gotCtx)
+			}
+			if name, launchers, capVal, ok := svc.AdmissionLimit(baseCtx, "gw-codex-pool", ""); ok || name != "" || len(launchers) != 0 || capVal != 0 {
+				t.Fatalf("gw-codex-pool without caller launcher = (%q, %v, %d, %v), want empty/false", name, launchers, capVal, ok)
+			}
+
+			// Native channel and shell channel degrade cleanly to their implied launcher names.
+			if _, launchers, _, ok := svc.AdmissionLimit(baseCtx, "native-codex", ""); !ok || !slices.Equal(launchers, []string{"codex"}) {
+				t.Fatalf("native-codex = (%v, %v), want ([codex], true)", launchers, ok)
+			}
+			if _, launchers, _, ok := svc.AdmissionLimit(baseCtx, "shell-pool", ""); !ok || !slices.Equal(launchers, []string{"custom-claude"}) {
+				t.Fatalf("shell-pool = (%v, %v), want ([custom-claude], true)", launchers, ok)
+			}
+
+			// countPoolActiveTasks also stays panic-free and never counts native codex sessions against gw-codex-pool.
+			base.sessions["m1"] = []proto.Session{
+				{State: proto.StateWorking, Launcher: "codex", Agent: "codex"},
+				{State: proto.StateWorking, Launcher: "", Agent: "codex"},
+			}
+			epGw, _ := svc.lookupEffectivePool(baseCtx, "gw-codex-pool")
+			if got := svc.countPoolActiveTasks(baseCtx, epGw.config); got != 0 {
+				t.Fatalf("gw-codex-pool countPoolActiveTasks with native sessions = %d, want 0", got)
+			}
+			epNative, _ := svc.lookupEffectivePool(baseCtx, "native-codex")
+			if got := svc.countPoolActiveTasks(baseCtx, epNative.config); got != 2 {
+				t.Fatalf("native-codex countPoolActiveTasks with native sessions = %d, want 2", got)
+			}
+		})
 	}
 }
 
