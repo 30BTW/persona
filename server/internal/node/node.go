@@ -637,6 +637,7 @@ func New(version string) (*Node, error) {
 		screens:  newScreenLogins(),
 	}
 	n.sessionScope = scope
+	n.codices.index.logf = n.logf
 	// Seed the hub-capability snapshot from the node-local cache so a HUP/deploy
 	// process replacement's startup mcp.json write keeps the confirmed namespace
 	// policy instead of briefly rewriting the dual legacy registration (ST3c).

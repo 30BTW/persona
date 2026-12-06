@@ -779,29 +779,36 @@ type codexListPass struct {
 	liveClaudeByID map[string]claudeProc
 }
 
-func (p *codexListPass) markHomeUnavailable(home string) {
-	if p == nil || home == "" {
+func (p *codexListPass) markHomeUnavailable(home string, failure codexHomeFailure) {
+	if p == nil || home == "" || p.unavailableHomes[home] {
 		return
 	}
 	if p.unavailableHomes == nil {
 		p.unavailableHomes = make(map[string]bool)
 	}
 	p.unavailableHomes[home] = true
+	p.index.logUnavailable(home, failure)
 }
 
 func (p *codexListPass) homeUnavailable(home string) bool {
 	return p != nil && home != "" && p.unavailableHomes[home]
 }
 
-func (p *codexListPass) useRolloutRefresh(home string, refresh *rolloutRefresh) bool {
-	if p == nil || refresh == nil || refresh.previous == nil || !p.index.canUseRolloutSnapshot(home, refresh) {
-		return false
+func (p *codexListPass) useRolloutRefresh(home string, refresh *rolloutRefresh) codexHomeFailure {
+	if p == nil || refresh == nil {
+		return codexHomeFailure{reason: codexHomeCacheBusy}
+	}
+	if refresh.previous == nil {
+		return codexHomeFailure{reason: codexHomeNoRolloutSnapshot, refresh: refresh}
+	}
+	if failure := p.index.rolloutSnapshotFailure(home, refresh); failure.reason != "" {
+		return failure
 	}
 	if p.refreshingHomes == nil {
 		p.refreshingHomes = make(map[string]bool)
 	}
 	p.refreshingHomes[home] = true
-	return true
+	return codexHomeFailure{}
 }
 
 func (p *codexListPass) refreshingRollouts(home string) bool {
@@ -1032,8 +1039,8 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 	cfg := n.codexInventory()
 	deadline := time.Now().Add(n.codexHomeListBudget())
 	for _, home := range cfg.Homes {
-		if ok, _ := n.codexListHomeStatus(home, deadline, pass); !ok {
-			pass.markHomeUnavailable(home)
+		if ok, _, failure := n.codexListHomeStatus(home, deadline, pass); !ok {
+			pass.markHomeUnavailable(home, failure)
 		}
 	}
 	n.codices.mu.Lock()

@@ -383,9 +383,9 @@ func (n *Node) linkCodexSidesIn(list []proto.Session, pass *codexListPass) {
 		if pass.homeUnavailable(home) {
 			continue
 		}
-		ok, absent := n.codexListHomeStatus(home, deadline, pass)
+		ok, absent, failure := n.codexListHomeStatus(home, deadline, pass)
 		if !ok {
-			pass.markHomeUnavailable(home)
+			pass.markHomeUnavailable(home, failure)
 			continue
 		}
 		if absent {

@@ -1,7 +1,10 @@
 package node
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,6 +72,44 @@ func TestCodexIndexSharesBlockedWork(t *testing.T) {
 		if calls.Load() != 1 || !index.available("healthy", time.Now().Add(codexHomeListWait), func() (time.Duration, bool) { return time.Second, true }) {
 			t.Fatalf("blocked scan ran %d times or prevented an unrelated scan", calls.Load())
 		}
+	})
+}
+
+func TestCodexHomeUnavailableLogRateLimit(t *testing.T) {
+	t.Setenv("CODEX_HOME", "")
+	synctest.Test(t, func(t *testing.T) {
+		n := boundedTestNode(t)
+		home := canonicalCodexHome(n.codexHome(), n.home)
+		other := canonicalCodexHome(t.TempDir(), n.home)
+		writeCodexTestRollout(t, home, "aaaa0000-0000-4000-8000-000000000001", n.home, "codex-tui", "cli", time.Now().Add(-24*time.Hour))
+		if list := rollouts(home); len(list) != 1 {
+			t.Fatalf("priming the completed rollout snapshot produced %d rows", len(list))
+		}
+		var logs bytes.Buffer
+		n.logger = log.New(&logs, "", 0)
+		index := &n.codices.index
+		index.logf = n.logf
+		index.probes = map[string]*codexHomeRun{home: {started: time.Now()}}
+		list := func() { n.codexSessions(map[string]bool{}) }
+		wantLog := func(want string) {
+			t.Helper()
+			if got := logs.String(); got != want {
+				t.Fatalf("log = %q, want %q", got, want)
+			}
+			logs.Reset()
+		}
+		list()
+		wantLog(fmt.Sprintf("codex home unavailable home=%q reason=probe_running snapshot_rows=1 scan_ms=0 probe_ms=0 refresh_ms=0 suppressed=0\n", home))
+
+		synctest.Sleep(59 * time.Second)
+		index.probes[other] = &codexHomeRun{started: time.Now()}
+		n.configureCodex(proto.CodexConfig{Homes: []string{other}})
+		list()
+		wantLog(fmt.Sprintf("codex home unavailable home=%q reason=probe_running snapshot_rows=0 scan_ms=0 probe_ms=0 refresh_ms=0 suppressed=0\n", other))
+
+		synctest.Sleep(2 * time.Second)
+		list()
+		wantLog(fmt.Sprintf("codex home unavailable home=%q reason=scan_or_probe_stalled snapshot_rows=1 scan_ms=0 probe_ms=61000 refresh_ms=0 suppressed=1\n", home))
 	})
 }
 

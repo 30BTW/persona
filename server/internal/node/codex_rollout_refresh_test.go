@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -115,7 +117,7 @@ func TestCodexListKeepsCompletedRolloutsDuringOlderRefresh(t *testing.T) {
 
 		unavailable := newCodexListPass()
 		unavailable.index = index
-		unavailable.markHomeUnavailable(home)
+		unavailable.markHomeUnavailable(home, codexHomeFailure{reason: codexHomeError})
 		if _, _, ok := rolloutsWithIndexIn(home, unavailable); ok {
 			t.Fatal("the refresh snapshot overrode a home already marked unavailable")
 		}
@@ -133,7 +135,7 @@ func TestCodexListKeepsCompletedRolloutsDuringOlderRefresh(t *testing.T) {
 		synctest.Sleep(grace - time.Since(refresh.started) + time.Millisecond)
 		expired := newCodexListPass()
 		expired.index = index
-		if ok, absent := n.codexListHomeStatus(home, time.Now().Add(codexHomeListWait), expired); ok || absent {
+		if ok, absent, _ := n.codexListHomeStatus(home, time.Now().Add(codexHomeListWait), expired); ok || absent {
 			t.Fatalf("home after rollout grace = (%t, %t), want unavailable", ok, absent)
 		}
 		stalledRows := list()
@@ -214,15 +216,34 @@ func TestCodexListRejectsFirstRolloutRefreshWithoutSnapshot(t *testing.T) {
 }
 
 func TestCodexRolloutSnapshotRequiresHealthyHomeIndex(t *testing.T) {
-	for _, name := range []string{"unverified", "failed", "absent", "expired", "stalled scan", "probe in progress", "stalled rollout refresh"} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason               string
+		rows, scan, probe, refresh int
+	}{
+		{name: "no rollout snapshot", reason: "no_rollout_snapshot"},
+		{name: "unverified", reason: "no_home_snapshot", rows: 3},
+		{name: "failed", reason: "snapshot_failed", rows: 3},
+		{name: "absent", reason: "snapshot_absent", rows: 3},
+		{name: "expired", reason: "snapshot_expired", rows: 3},
+		{name: "stalled scan", reason: "scan_or_probe_stalled", rows: 3, scan: 100},
+		{name: "probe in progress", reason: "probe_running", rows: 3, probe: 20},
+		{name: "stalled rollout refresh", reason: "refresh_past_grace", rows: 3, refresh: 15000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				const home = "test-home"
+				home := t.TempDir()
 				now := time.Now()
+				var logs bytes.Buffer
 				scan := &codexHomeScan{ok: true, fresh: now.Add(time.Second)}
-				index := &codexHomeIndex{homes: map[string]*codexHomeScan{home: scan}}
+				index := &codexHomeIndex{
+					homes: map[string]*codexHomeScan{home: scan},
+					logf:  log.New(&logs, "", 0).Printf,
+				}
 				started := now
-				switch name {
+				previous := &rolloutSnapshot{rollouts: make([]codexRollout, 3)}
+				switch tc.name {
+				case "no rollout snapshot":
+					previous = nil
 				case "unverified":
 					delete(index.homes, home)
 				case "failed":
@@ -234,7 +255,7 @@ func TestCodexRolloutSnapshotRequiresHealthyHomeIndex(t *testing.T) {
 				case "stalled scan":
 					scan.fresh, scan.run = time.Time{}, &codexHomeRun{started: now.Add(-codexHomeScanWait)}
 				case "probe in progress":
-					index.probes = map[string]*codexHomeRun{home: {started: now}}
+					index.probes = map[string]*codexHomeRun{home: {started: now.Add(-20 * time.Millisecond)}}
 				case "stalled rollout refresh":
 					started = now.Add(-rolloutRefreshGrace)
 				}
@@ -243,10 +264,15 @@ func TestCodexRolloutSnapshotRequiresHealthyHomeIndex(t *testing.T) {
 				c := rolloutCacheFor(home)
 				c.mu.Lock()
 				defer c.mu.Unlock()
-				c.refresh.Store(&rolloutRefresh{started: started, previous: &rolloutSnapshot{}})
+				c.refresh.Store(&rolloutRefresh{started: started, previous: previous})
 				defer c.refresh.Store(nil)
 				if _, _, ok := rolloutsWithIndexIn(home, pass); ok || !pass.homeUnavailable(home) {
 					t.Fatal("an unverified home returned the previous rollout snapshot")
+				}
+				want := fmt.Sprintf("codex home unavailable home=%q reason=%s snapshot_rows=%d scan_ms=%d probe_ms=%d refresh_ms=%d suppressed=0\n",
+					home, tc.reason, tc.rows, tc.scan, tc.probe, tc.refresh)
+				if got := logs.String(); got != want {
+					t.Fatalf("log = %q, want %q", got, want)
 				}
 			})
 		})

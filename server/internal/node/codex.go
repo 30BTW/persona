@@ -53,12 +53,18 @@ type rolloutMeta struct {
 
 // rolloutCache is one rollout home's scan (Codex: ~/.codex, a compatible CLI: the CLI-specific data directory — the same layout).
 type rolloutCache struct {
-	mu        sync.Mutex // protects this home while its filesystem may be waiting for access
-	at        time.Time
-	completed *rolloutSnapshot
-	refresh   atomic.Pointer[rolloutRefresh] // non-nil only while the holder of mu is scanning rollouts
-	older     []rolloutFile                  // rollouts in day directories before the window and archived ones, listed once a minute
-	olderAt   time.Time
+	mu             sync.Mutex // protects this home while its filesystem may be waiting for access
+	at             time.Time
+	completed      *rolloutSnapshot
+	refresh        atomic.Pointer[rolloutRefresh] // non-nil only while the holder of mu is scanning rollouts
+	snapshotRows   atomic.Int64                   // last completed rollout count, readable without mu for diagnostics
+	unavailableLog struct {
+		sync.Mutex
+		last       time.Time
+		suppressed int
+	}
+	older   []rolloutFile // rollouts in day directories before the window and archived ones, listed once a minute
+	olderAt time.Time
 	// misses are the ids rolloutPath globbed for and found nowhere: a thread with no rollout (an app-server thread that
 	// never wrote one, an App chat whose rollout Codex deleted) was globbed across all of
 	// history every second. A miss holds while the directories a new rollout appears in (missDirs) are unchanged; when
@@ -218,10 +224,12 @@ func (c *rolloutCache) tryLockRolloutCache(home string, pass *codexListPass) (*r
 	if c.mu.TryLock() {
 		return c, nil
 	}
-	if refresh := c.refresh.Load(); pass.useRolloutRefresh(home, refresh) {
+	refresh := c.refresh.Load()
+	failure := pass.useRolloutRefresh(home, refresh)
+	if failure.reason == "" {
 		return nil, refresh
 	}
-	pass.markHomeUnavailable(home)
+	pass.markHomeUnavailable(home, failure)
 	return nil, nil
 }
 
@@ -333,6 +341,7 @@ func scanRollouts(home string, pass *codexListPass, indexRun *codexHomeRun) ([]c
 	}
 	out = unique
 	c.completed = &rolloutSnapshot{rollouts: out, byID: byID, segments: segments}
+	c.snapshotRows.Store(int64(len(out)))
 	c.at = now
 	return out, byID, true
 }
