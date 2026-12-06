@@ -2749,7 +2749,7 @@ const (
 )
 
 // cardNode is a node that shows a screen (session.screen) and takes Codex answers (codex.answer). Like a current
-// node it says the revision of the dialog on the screen it gives (dialog_rev), unless dialogRev says otherwise: ""
+// node it says the revision of the dialog on a card's read ("dialog": dialog_rev), unless dialogRev says otherwise: ""
 // is a node from before #5538 that says none, anything else the revision a node of another build parses.
 type cardNode struct {
 	mu        sync.Mutex
@@ -2758,7 +2758,6 @@ type cardNode struct {
 	screen    string
 	dialogRev *string
 	keysErr   error // what session.keys answers
-	cardRead  bool  // session.screen was last asked for a screen card's read ("dialog", #23323)
 }
 
 func (c *cardNode) setScreen(s string) {
@@ -2784,7 +2783,6 @@ func newCardFleet(t *testing.T, store bool) (*fleetTest, *cardNode) {
 		defer c.mu.Unlock()
 		switch method {
 		case "session.screen":
-			c.cardRead = p["dialog"] == true
 			if c.screen == "node-error" {
 				return nil, errNode
 			}
@@ -2793,7 +2791,7 @@ func newCardFleet(t *testing.T, store bool) (*fleetTest, *cardNode) {
 				if *c.dialogRev != "" {
 					res["dialog_rev"] = *c.dialogRev
 				}
-			} else if d := screen.ParseDialog(c.screen); d != nil && p["lines"] == float64(screen.DialogLines) {
+			} else if d := screen.ParseDialog(c.screen); d != nil && p["lines"] == float64(screen.DialogLines) && p["dialog"] == true {
 				res["dialog_rev"] = d.Rev
 			}
 			return res, nil
