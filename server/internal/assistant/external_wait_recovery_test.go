@@ -69,7 +69,7 @@ func TestProgressExternalWaitRequiresExplicitDeadline(t *testing.T) {
 			a := task.Agents[0]
 			report := map[string]any{"kind": kind, "phase": "waiting", "text": "Waiting for build and deployment", "wait_state": map[string]any{"waiting_on": "external", "wait_target": map[string]any{"ref": "build and deployment"}, "reason": "The build and deployment must finish"}}
 			raw, _ := json.Marshal(report)
-			if _, err := s.reportToSupervisor(t.Context(), a.MachineID, a.SessionID, raw, time.Now()); err == nil || !strings.Contains(err.Error(), "explicit until") {
+			if _, err := s.reportToSupervisor(t.Context(), a.MachineID, a.SessionID, raw, time.Now()); err == nil {
 				t.Fatalf("unobserved runtime wait accepted: %v", err)
 			}
 			if got := todoNow(s, task.ID); got.WaitState != nil {

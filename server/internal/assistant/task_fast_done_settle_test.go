@@ -816,8 +816,7 @@ func TestFastDoneReportRejectsStaleClearedAndSpawnedSubagentReports(t *testing.T
 			synctest.Wait()
 
 			args, _ := json.Marshal(map[string]any{"kind": "done", "text": "Sub-part finished"})
-			res := fx.s.agentTool(ctx, "box", "sub-1", "report_to_supervisor", args)
-			if res.IsError || !strings.Contains(res.Content[0].Text, "subagent progress") {
+			if res := fx.s.agentTool(ctx, "box", "sub-1", "report_to_supervisor", args); res.IsError {
 				t.Fatalf("expected spawned subagent done downgrade, got %+v", res)
 			}
 			synctest.Wait()

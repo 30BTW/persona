@@ -308,3 +308,51 @@ func TestGoldenTaskReviewResults(t *testing.T) {
 	})
 	r.check()
 }
+
+// report_to_supervisor's answers to an Agent's report (noted, sent, held for the briefing or sent after all, nobody
+// receives it, a subagent's done) and its refusals. Unlike task_review's, most outcomes run in order on one supervised
+// task, each leaving the state the next one reads: a service per outcome would add lines the assistant root package's
+// ratchet does not admit (docs/server/architecture.md "The assistant root package"). The calls are spread over the
+// task's Agent s1 (7) and its subagent sub-1 (3), so neither comes near reportLimit.
+func TestGoldenReportToSupervisorResults(t *testing.T) {
+	r := newToolResults(t, "report_to_supervisor")
+	say := func(s *Service, session, args string) func(*testing.T) (string, error) {
+		return func(*testing.T) (string, error) { // what the Agent gets: nobody to receive it is no error (agentTool)
+			res := s.agentTool(context.Background(), "box", session, "report_to_supervisor", json.RawMessage(args))
+			if res.IsError {
+				return "", fmt.Errorf("%s", toolText(res))
+			}
+			return toolText(res), nil
+		}
+	}
+	s, _, todo := newSupervisedService(t)
+	if err := s.linkTodoAgentWithSource(context.Background(), todo.ID, "box", "sub-1", "Subagent", "/code/app", "claude", "", sourceSpawned, "box/s1"); err != nil {
+		t.Fatal(err)
+	}
+	const later = `{"kind":"question","text":"Canary first, or all at once?","urgent":false}`
+	r.run("progress, noted", say(s, "s1", `{"kind":"progress","text":"Running the migration","step":1,"steps":3}`))
+	r.run("a question, sent", say(s, "s1", `{"kind":"question","text":"Canary first, or all at once?"}`))
+	r.run("urgent on a blocked report, sent as usual", say(s, "sub-1", `{"kind":"blocked","text":"CI is red","urgent":false}`))
+	r.run("nobody receives it, not a supervised task", say(s, "s9", `{"kind":"done","text":"Done."}`))
+	r.run("nobody receives it, outside an agent session", say(s, "", `{"kind":"done","text":"Done."}`))
+	r.run("an unknown kind", say(s, "s1", `{"kind":"chat","text":"x"}`))
+	r.run("an empty text", say(s, "s1", `{"kind":"progress","text":"  "}`))
+	briefingOn(s, true)
+	r.run("urgent:false, queued for the briefing", say(s, "s1", later))
+	r.run("urgent:false, already queued", say(s, "s1", later))
+	for i := range laterMax {
+		s.laterQueue(context.Background(), todo.ID, "box", "s1", fmt.Sprintf("Question %d", i), time.Now())
+	}
+	r.run("urgent:false, the queue is full", say(s, "s1", `{"kind":"question","text":"One more","urgent":false}`))
+	briefingOn(s, false)
+	r.run("urgent:false, no briefing lists it", say(s, "s1", `{"kind":"question","text":"Another one","urgent":false}`))
+	r.run("an external wait without until", say(s, "sub-1", `{"kind":"progress","phase":"waiting","text":"Waiting for the build",`+
+		`"wait_state":{"waiting_on":"external","wait_target":{"ref":"the build"},"reason":"The build must finish"}}`))
+	r.run("findings on a task not started with multi_issue_report", say(s, "s1", `{"kind":"done","text":"Found one.","findings":`+
+		`[{"id":"logs","summary":"Missing detailed log","next":"Diagnose the missing log","source":"report#logs"}]}`))
+	r.run("a subagent's done while its primary works", say(s, "sub-1", `{"kind":"done","text":"Sub-part finished"}`))
+	rs, _ := reportingWithTask(t)
+	agentTasksOn(t, rs)
+	r.run("urgent:false on a reporting conversation's task", say(rs, "s1", later))
+	r.check()
+}

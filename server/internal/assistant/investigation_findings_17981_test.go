@@ -596,12 +596,8 @@ func TestIssue17981FindingsRequireExplicitOptIn(t *testing.T) {
 	worker := todo.Agents[0]
 
 	empty, _ := json.Marshal(map[string]any{"kind": "done", "text": "No actionable findings.", "findings": []any{}})
-	out, err := s.reportToSupervisor(t.Context(), worker.MachineID, worker.SessionID, empty, time.Now())
-	if err != nil {
+	if _, err := s.reportToSupervisor(t.Context(), worker.MachineID, worker.SessionID, empty, time.Now()); err != nil {
 		t.Fatalf("empty findings on an ordinary task: %v", err)
-	}
-	if strings.Contains(out, "Investigation findings version") {
-		t.Fatalf("empty findings created an investigation report: %s", out)
 	}
 	if got := todoNow(s, todo.ID).Supervision.Investigation; got != nil {
 		t.Fatalf("empty findings polluted the task: %+v", got)
@@ -611,8 +607,7 @@ func TestIssue17981FindingsRequireExplicitOptIn(t *testing.T) {
 		"kind": "done", "text": "Found one.",
 		"findings": []investigationFinding{investigateLogs},
 	})
-	if _, err := s.reportToSupervisor(t.Context(), worker.MachineID, worker.SessionID, nonempty, time.Now()); err == nil ||
-		!strings.Contains(err.Error(), "multi_issue_report") {
+	if _, err := s.reportToSupervisor(t.Context(), worker.MachineID, worker.SessionID, nonempty, time.Now()); err == nil {
 		t.Fatalf("non-empty findings on an ordinary task = %v", err)
 	}
 	if got := todoNow(s, todo.ID).Supervision.Investigation; got != nil {

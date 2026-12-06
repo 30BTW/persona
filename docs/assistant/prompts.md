@@ -520,7 +520,7 @@ A size ratchet watches the same goldens' weight (#6881, step P0 of `docs/design/
 What a tool answers the model, and the error text of its refusals, are read like a prompt too (#22296). The text stays
 in the tool's code and is locked once, whole: `assistant/tool_result_golden_test.go` has one golden test per tool that
 drives it through its main outcomes and refusals and compares them with `assistant/testdata/prompts/tool_results/`
-(`task_review.golden`: one `## ` section per outcome, a refusal marked `[error]`, ids and clock times as placeholders;
+(`task_review.golden`, `report_to_supervisor.golden`: one `## ` section per outcome, a refusal marked `[error]`, ids and clock times as placeholders;
 the file is compared only when every outcome ran). `UPDATE_GOLDEN=1 go test ./internal/assistant -run Golden` rewrites
 them. Behaviour tests do not quote a tool's answer or refusal: they assert what the tool did (the task's state, the ask,
 the cards and pushes that went out, a refused call that left the task as it was), so rewording an answer changes its

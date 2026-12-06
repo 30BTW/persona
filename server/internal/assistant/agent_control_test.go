@@ -254,8 +254,7 @@ func TestAgentSuperviseAndReport(t *testing.T) {
 		Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
 
 	// Not supervised yet: a report reaches nobody, and says so without failing.
-	if res := s.agentTool(ctx, "box", "s1abcdef", "report_to_supervisor", json.RawMessage(`{"kind":"question","text":"用哪个分支？"}`)); res.IsError ||
-		!strings.Contains(res.Content[0].Text, "Nobody receives this") {
+	if res := s.agentTool(ctx, "box", "s1abcdef", "report_to_supervisor", json.RawMessage(`{"kind":"question","text":"用哪个分支？"}`)); res.IsError {
 		t.Fatalf("unsupervised report: %+v", res)
 	}
 
@@ -293,8 +292,7 @@ func TestAgentSuperviseAndReport(t *testing.T) {
 
 	// Its report goes to the main conversation as a Supervision message.
 	args := `{"kind":"question","text":"两种走法：A 先灰度，B 直接全量。选哪个？","evidence":["https://github.com/o/r/pull/901"],"step":2,"steps":5}`
-	if res := s.agentTool(ctx, "box", "s1abcdef", "report_to_supervisor", json.RawMessage(args)); res.IsError ||
-		!strings.Contains(res.Content[0].Text, "Sent to your supervisor") {
+	if res := s.agentTool(ctx, "box", "s1abcdef", "report_to_supervisor", json.RawMessage(args)); res.IsError {
 		t.Fatalf("report: %+v", res)
 	}
 	waitFor(t, "the message", func() bool { return len(f.notices()) == 1 })

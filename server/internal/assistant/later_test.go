@@ -43,8 +43,8 @@ func askSupervisor(s *Service, args string) proto.ToolResult {
 // is not marked as asking.
 func TestLaterQuestionWakesNobody(t *testing.T) {
 	s, f, todo := laterTask(t)
-	res := askSupervisor(s, `{"kind":"question","text":"新接口用 snake_case 还是 camelCase？","urgent":false}`)
-	if res.IsError || !strings.Contains(res.Content[0].Text, "Queued") {
+	if res := askSupervisor(s, `{"kind":"question","text":"新接口用 snake_case 还是 camelCase？","urgent":false}`); res.IsError ||
+		len(s.laterOpen(context.Background(), time.Now())) != 1 {
 		t.Fatalf("report: %+v", res)
 	}
 	if n := pendingSignals(s); n != 0 {
@@ -98,11 +98,12 @@ func TestLaterQueueSurvivesARestart(t *testing.T) {
 }
 
 // urgent missing or true is the report as ever: a supervision signal, nothing in the queue, and the report is not marked.
+// urgent is for questions: on another kind urgent false changes nothing either.
 func TestUrgentOrMissingChangesNothing(t *testing.T) {
-	for _, args := range []string{`{"kind":"question","text":"要不要先停写？"}`, `{"kind":"question","text":"要不要先停写？","urgent":true}`} {
+	for _, args := range []string{`{"kind":"question","text":"要不要先停写？"}`, `{"kind":"question","text":"要不要先停写？","urgent":true}`,
+		`{"kind":"blocked","text":"CI 挂了，等不到","urgent":false}`} {
 		s, f, _ := laterTask(t)
-		res := askSupervisor(s, args)
-		if res.IsError || !strings.Contains(res.Content[0].Text, "Sent to your supervisor") {
+		if res := askSupervisor(s, args); res.IsError {
 			t.Fatalf("%s: %+v", args, res)
 		}
 		waitFor(t, "the message", func() bool { return len(f.notices()) == 1 })
@@ -136,37 +137,20 @@ func TestLaterNeedsABriefingThatListsIt(t *testing.T) {
 	} {
 		s, f, _ := laterTask(t)
 		setTasks(s, c.tasks...)
-		res := askSupervisor(s, `{"kind":"question","text":"要不要先停写？","urgent":false}`)
-		if res.IsError {
+		if res := askSupervisor(s, `{"kind":"question","text":"要不要先停写？","urgent":false}`); res.IsError {
 			t.Fatalf("%s: %+v", c.name, res)
 		}
-		text, queued := res.Content[0].Text, len(s.laterOpen(context.Background(), time.Now())) == 1
+		queued := len(s.laterOpen(context.Background(), time.Now())) == 1
 		if queued != c.queued {
-			t.Errorf("%s: queued %v, want %v (%s)", c.name, queued, c.queued, text)
+			t.Errorf("%s: queued %v, want %v", c.name, queued, c.queued)
 		}
 		if c.queued {
 			continue
-		}
-		if !strings.HasPrefix(text, "urgent:false was ignored") || !strings.Contains(text, "Sent to your supervisor") {
-			t.Errorf("%s: the answer: %s", c.name, text)
 		}
 		waitFor(t, c.name+": the message", func() bool { return len(f.notices()) == 1 })
 		if items := reportItems(t, s); len(items) != 1 || items[0].Later {
 			t.Errorf("%s: report items %+v", c.name, items)
 		}
-	}
-}
-
-// urgent is for questions: on another kind it changes nothing, and the answer says it was not used.
-func TestLaterIsForQuestionsOnly(t *testing.T) {
-	s, f, _ := laterTask(t)
-	res := askSupervisor(s, `{"kind":"blocked","text":"CI 挂了，等不到","urgent":false}`)
-	if res.IsError || !strings.Contains(res.Content[0].Text, "urgent only applies to a question") || !strings.Contains(res.Content[0].Text, "Sent to your supervisor") {
-		t.Fatalf("answer: %+v", res)
-	}
-	waitFor(t, "the message", func() bool { return len(f.notices()) == 1 })
-	if n := len(s.laterOpen(context.Background(), time.Now())); n != 0 {
-		t.Fatalf("%d in the queue", n)
 	}
 }
 
@@ -179,8 +163,7 @@ func TestLaterQueueIsBounded(t *testing.T) {
 			t.Fatalf("question %d was refused", i)
 		}
 	}
-	res := askSupervisor(s, `{"kind":"question","text":"多出来的一个","urgent":false}`)
-	if res.IsError || !strings.Contains(res.Content[0].Text, "could not take it") || !strings.Contains(res.Content[0].Text, "Sent to your supervisor") {
+	if res := askSupervisor(s, `{"kind":"question","text":"多出来的一个","urgent":false}`); res.IsError {
 		t.Fatalf("answer: %+v", res)
 	}
 	waitFor(t, "the message", func() bool { return len(f.notices()) == 1 })
@@ -287,7 +270,7 @@ func TestLaterSameQuestionIsQueuedOnce(t *testing.T) {
 	ctx := context.Background()
 	first := askSupervisor(s, `{"kind":"question","text":"要不要先停写？","urgent":false}`)
 	again := askSupervisor(s, `{"kind":"question","text":"要不要先停写？","urgent":false}`)
-	if !strings.Contains(first.Content[0].Text, "Queued") || again.IsError || !strings.Contains(again.Content[0].Text, "Already queued") {
+	if first.IsError || again.IsError {
 		t.Fatalf("answers: %+v / %+v", first, again)
 	}
 	if n := len(s.laterOpen(ctx, time.Now())); n != 1 {

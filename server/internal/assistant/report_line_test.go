@@ -32,13 +32,11 @@ func reportingTask(t *testing.T, s *Service) Todo {
 	return todo
 }
 
-func reportAs(t *testing.T, s *Service, args string) string {
+func reportAs(t *testing.T, s *Service, args string) {
 	t.Helper()
-	res := s.agentTool(context.Background(), "box", "s1abcdef", "report_to_supervisor", json.RawMessage(args))
-	if res.IsError {
+	if res := s.agentTool(context.Background(), "box", "s1abcdef", "report_to_supervisor", json.RawMessage(args)); res.IsError {
 		t.Fatalf("report %s: %+v", args, res)
 	}
-	return res.Content[0].Text
 }
 
 func progressOf(t *testing.T, s *Service, id string) TaskProgress {
@@ -60,9 +58,7 @@ func TestReportLineIsWritten(t *testing.T) {
 	long := "Ran the **migration** script on staging:\n\n- 41 tables moved\n- `orders` needs a backfill\n\n" +
 		strings.Repeat("Details of the run. ", 12) + "TAIL-MARKER"
 	raw, _ := json.Marshal(map[string]any{"kind": "progress", "text": long, "step": 2, "steps": 4})
-	if res := reportAs(t, s, string(raw)); !strings.Contains(res, "Noted for your supervisor") {
-		t.Fatalf("answer: %s", res)
-	}
+	reportAs(t, s, string(raw))
 	s.supervise.lines.Wait()
 	p := progressOf(t, s, todo.ID)
 	if p.Line != "迁移脚本跑完，在补测试" {
@@ -140,12 +136,8 @@ func TestReportLineWithoutModel(t *testing.T) {
 			s, f := newQuietService(t)
 			tc.setup(f)
 			todo := reportingTask(t, s)
-			if res := reportAs(t, s, `{"kind":"progress","text":"Running the migration","step":1,"steps":3}`); !strings.Contains(res, "Noted for your supervisor") {
-				t.Fatalf("answer: %s", res)
-			}
-			if res := reportAs(t, s, `{"kind":"question","text":"Canary first, or all at once?"}`); !strings.Contains(res, "Sent to your supervisor") {
-				t.Fatalf("answer: %s", res)
-			}
+			reportAs(t, s, `{"kind":"progress","text":"Running the migration","step":1,"steps":3}`)
+			reportAs(t, s, `{"kind":"question","text":"Canary first, or all at once?"}`)
 			s.supervise.lines.Wait()
 			if p := progressOf(t, s, todo.ID); p.Line != "" || p.Kind != "question" || p.Text != "Canary first, or all at once?" {
 				t.Fatalf("progress: %+v", p)
