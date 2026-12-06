@@ -2048,7 +2048,13 @@ final class AppModel {
                 lastAssistantLauncherSignature = signature
                 lastAssistantLauncherInvalidation = now
             }
-            if sessionLists.lists[api.group]?.paged == true { landSessionSummaries(api.stamp(st.conversations), group: api.group) }
+            // The Assistant response can win the race with both hello and the first sessions page. A complete
+            // list or a legacy socket that sends whole lists remains authoritative once it is known.
+            let usesSummaries = sessionLists.isPaged(api.group) ||
+                (!api.config.isDemo && (hub?.surfaceCapabilitiesConfig == nil || hubFeatures.contains("sessions_list")))
+            if usesSummaries, !st.conversations.isEmpty, !sessionLists.hasCompleteSessions(api.group) {
+                landSessionSummaries(api.stamp(st.conversations), group: api.group)
+            }
             // Only on the very first launch: after New Chat the key exists but is empty, and the home page stays.
             let neverChosen = UserDefaults.standard.object(forKey: "assistant.current") == nil
             if assistantCurrent == nil, neverChosen {
@@ -4303,10 +4309,7 @@ final class AppModel {
             if isHub { Task { await HealthIntakeSync.shared.refresh(model: self) } }
             #endif
             refoldSides() // this hub may fold side sessions now, or no longer (#7944)
-            if let page = sessionLists.lists[group], page.loaded, !page.query.legacy, page.paged != hello.features.contains("sessions_list"), let link = link(group) {
-                page.cancel()
-                Task { await self.refresh(link) }
-            }
+            if let link = link(group), !link.isDemo { hydrateSessionListAfterHello(link) }
             // Whether this hub lists one manager's sessions may have come with this hello (`sessions_manager`).
             Task { await sessionLists.rescope(group, model: self) }
             if isHub { PersonalAgentSync.shared.received([]) }
@@ -6994,8 +6997,30 @@ final class AppModel {
         }
     }
 
+    /// Pairing and launch both reach hello. With list negotiation, the socket sends a hint in place of rows.
+    private func hydrateSessionListAfterHello(_ link: HubLink) {
+        let page = sessionLists.lists[link.group]
+        let paged = link.features.contains("sessions_list")
+        if let page, page.loaded, !page.query.legacy, page.paged != paged {
+            page.cancel()
+            Task { await refresh(link, afterCurrent: true) }
+        } else if paged, page == nil || (page?.loaded == false && page?.error != nil) {
+            // Register the list before the first hint or the manager rescope can arrive.
+            _ = sessionLists.list(link, model: self)
+            Task { await refresh(link) }
+        }
+    }
+
+    /// Hello and a foreground refresh share the same read of a group's snapshot.
+    private func refresh(_ link: HubLink, afterCurrent: Bool = false) async {
+        await link.snapshotRefresh.refresh(afterCurrent: afterCurrent) {
+            guard self.link(link.group) === link else { return }
+            await self.readSnapshot(link)
+        }
+    }
+
     /// One group's machines, sessions and interactions.
-    private func refresh(_ link: HubLink) async {
+    private func readSnapshot(_ link: HubLink) async {
         let api = link.api, group = link.group
         let asked = Date.now
         do {

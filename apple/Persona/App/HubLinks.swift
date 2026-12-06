@@ -46,6 +46,7 @@ final class HubLink: Identifiable {
     #endif
     /// Where requests go when the socket has not picked a hub yet: the group's first hub.
     @ObservationIgnored var fallback: ServerConfig
+    @ObservationIgnored let snapshotRefresh = CoalescedRefresh()
     @ObservationIgnored var countsHello: (generation: Int, key: String)?
     #if DEBUG
     /// Unit tests: what answers this link's requests instead of the network or `APIClient.local`

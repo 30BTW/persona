@@ -336,6 +336,9 @@ A view that fetches once per id cannot recover when the store puts the same id b
   `lib/complete-sessions.ts`) and read complete pages again only on first use, an expired revision (`409
   revision_expired`: every hub restart), a changed hub or pull to refresh.
 - A hint carries the hub's revision; one the copy already holds (the hint on every connect, a burst's repeat) needs no read.
+- On iOS, hydrate the list on the first hello that advertises `sessions_list`. Pairing and a direct foreground launch
+  may have no scene transition to trigger a refresh. The Assistant response can arrive before hello or the first page,
+  so let it populate the sidebar while no authoritative session list is held (#24081).
 - A loop that follows `next_cursor` stops on a cursor it has already seen: a web test fake that answered every page
   with the same cursor kept the new baseline reading pages until the test runner ran out of memory.
 - A one-shot recovery budget must be refilled after a successful read: iOS allowed one `409` recovery per query for
