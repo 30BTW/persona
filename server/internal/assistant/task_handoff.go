@@ -3,12 +3,12 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -90,7 +90,7 @@ func (s *Service) nodeExecutable(ctx context.Context, machine string) string {
 	return string(encoded)
 }
 
-var workerChecklistMarker = regexp.MustCompile(`^(?:[-*+]|[0-9]+[.)])[ \t]+`)
+var workerChecklistMarker = lazyre.New(`^(?:[-*+]|[0-9]+[.)])[ \t]+`)
 
 // workerPromptCriteria removes exact checklist lines already supplied in the assignment. The supervisor keeps the full list.
 func workerPromptCriteria(t *PlanTask) []string {
@@ -110,11 +110,11 @@ func workerPromptCriteria(t *PlanTask) []string {
 }
 
 // A task can ask for a downloadable file in its text or criteria. Input attachments do not imply a file deliverable.
-var workerFileDelivery = regexp.MustCompile("(?im)" +
+var workerFileDelivery = lazyre.New("(?im)" +
 	`(?:^|[ \x60])file:[ \t]*(?:<|/|[a-z]:[\\/])|` +
 	`\b(?:attach|deliver|export|provide|return|send)\b[^\n.!?]{0,64}\b(?:file|attachment|pdf|csv|xlsx|docx|zip|png|jpe?g|spreadsheet)s?\b|` +
-	`(?:交付|导出|发送|提供|附上)[^\n。！？]{0,24}(?:文件|附件|表格|压缩包|pdf|csv|xlsx|docx|zip|png)|` +
-	`(?:ファイル|pdf|csv|xlsx|docx|zip|png)[^\n。！？]{0,24}(?:提出|納品|添付|出力|送付|エクスポート)`)
+	`(?:交付|导出|发送|提供|附上)[^\n。！？]{0,24}(?:文件|附件|表格|压缩包|pdf|csv|xlsx|docx|zip|png)|` + // i18n-ignore: Chinese words a task uses to ask for a file, matched in its own text
+	`(?:ファイル|pdf|csv|xlsx|docx|zip|png)[^\n。！？]{0,24}(?:提出|納品|添付|出力|送付|エクスポート)`) // i18n-ignore: Japanese words a task uses to ask for a file, matched in its own text
 
 func slimWorkerTaskFiles(t *PlanTask, language string) string {
 	for _, texts := range [][]string{{t.Prompt, t.Goal, t.Context}, t.DoneWhen} {

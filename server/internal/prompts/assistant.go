@@ -1072,13 +1072,6 @@ func RenderTaskDoneWhen(criteria []string) string {
 	return render("assistant/task_done_when", struct{ Criteria []string }{criteria})
 }
 
-func RenderSlimTaskDoneWhen(criteria []string, language string) string {
-	return render("assistant/task_done_when_slim", struct {
-		Criteria []string
-		Language string
-	}{criteria, language})
-}
-
 // RenderTaskGoal is a task's done_when as one checkable condition, for the Claude Code or Codex /goal typed after the
 // task's first message (docs/integrations/agent-goal.md "A goal set at the start"): one line, trimmed.
 func RenderTaskGoal(criteria []string) string {
