@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -260,11 +261,10 @@ func TestExternalWatchWakeDeliversToOriginatingOrNewConversation(t *testing.T) {
 	f.sweep(t, now)
 
 	f.hub.mu.Lock()
-	sends := slices.Clone(f.hub.sends)
+	sends, newWakeSession := slices.Clone(f.hub.sends), fmt.Sprintf("s%d", f.hub.made) // a start send names no session: its id is the node's answer, here the fake's last
 	f.hub.mu.Unlock()
 
 	var wokeOrigin, wokeNew bool
-	var newWakeSession string
 	for _, s := range sends {
 		sid, _ := s["session_id"].(string)
 		text, _ := s["text"].(string)
@@ -273,7 +273,6 @@ func TestExternalWatchWakeDeliversToOriginatingOrNewConversation(t *testing.T) {
 		}
 		if sid != "side_trip" && sid != "side_new" && strings.Contains(text, "Release v2.0 ready") && strings.Contains(text, "Inspect release notes") {
 			wokeNew = true
-			newWakeSession = sid
 		}
 	}
 	if !wokeOrigin {
@@ -282,8 +281,9 @@ func TestExternalWatchWakeDeliversToOriginatingOrNewConversation(t *testing.T) {
 	if !wokeNew {
 		t.Fatalf("expected wake delivery into a new conversation, got sends: %+v", sends)
 	}
-	if mark, live := f.Service.activeExternalWatchWake("server", newWakeSession, now); !live || mark.watchID != gotNew.ID || mark.machine != "server" {
-		t.Fatalf("new conversation wake = %+v/live=%v, want %q/live=true on server", mark, live, gotNew.ID)
+	origins, _ := f.Service.conversationOrigins() // the conversation the wake started is the watch's
+	if mark, live := f.Service.activeExternalWatchWake("server", newWakeSession, now); !live || mark.watchID != gotNew.ID || mark.machine != "server" || origins[newWakeSession].ref != string(gotNew.ID) {
+		t.Fatalf("new conversation %s (origin %+v) wake = %+v/live=%v, want %q/live=true on server", newWakeSession, origins[newWakeSession], mark, live, gotNew.ID)
 	}
 
 	// When the originating conversation is gone, wake falls back to starting a new conversation.
