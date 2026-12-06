@@ -306,7 +306,7 @@ describe("the user's bubble and the answer", () => {
     expect(html).not.toContain("data-fold-scroll");
   });
 
-  it("past 14 lines it folds to 10 that scroll inside, faded at the bottom, with 展开", () => {
+  it("past 14 lines it folds to 10 that scroll inside, faded at the bottom, with 展开全文", () => {
     const long = Array.from({ length: 20 }, (_, i) => `第 ${i} 行`).join("\n");
     expect(bubbleLines(long)).toBe(20);
     const html = renderToStaticMarkup(<UserBubble msg={msg(long)} mid="m" sid="s" />);
@@ -317,7 +317,7 @@ describe("the user's bubble and the answer", () => {
     expect(html).not.toContain("overscroll");
     // the fade is on the words, not the bubble behind them
     expect(html).toMatch(/bg-user-bubble[^>]*>\s*<div[^>]*data-fold-scroll/);
-    expect(html).toContain(">展开<");
+    expect(html).toContain(">展开全文<");
     expect(bubbleLines("x".repeat(31))).toBe(2);
   });
 
@@ -325,7 +325,7 @@ describe("the user's bubble and the answer", () => {
     const long = Array.from({ length: 20 }, (_, i) => `第 ${i} 行`).join("\n");
     const html = renderToStaticMarkup(<UserBubble msg={msg(long)} mid="m" sid="s" pending />);
     expect(html).toContain("max-h-[10lh] overflow-y-auto");
-    expect(html).toContain(">展开<");
+    expect(html).toContain(">展开全文<");
     expect(html).not.toContain("opacity-60");
     // Sending is the chat's status line under the last message (ChatView), not a second line under the bubble
     expect(html).not.toContain(">发送中…<");
