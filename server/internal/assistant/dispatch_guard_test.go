@@ -57,8 +57,8 @@ func putGuard(t *testing.T, s *Service, g DispatchGuard) {
 
 // conversationNames are the names of a conversation's list when no guard narrows it: the global list without page,
 // which only a conversation that writes dashboards gets (off in these tests, views/pages_tool.go).
-func conversationNames(all []string) []string {
-	return slices.DeleteFunc(slices.Clone(all), func(name string) bool { return name == views.PageToolName })
+func conversationNames(all []string) []string { // an owner's conversation also lists its own inbox_reconcile (#24371)
+	return append(slices.DeleteFunc(slices.Clone(all), func(name string) bool { return name == views.PageToolName }), "inbox_reconcile")
 }
 
 func TestDispatchGuardRefusalAndToolNarrowing(t *testing.T) {

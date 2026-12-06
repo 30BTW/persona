@@ -19,7 +19,7 @@ import (
 var terminalClosers = map[string][]string{
 	"session.close": {
 		"forceArchiveConfirmation", // the user's force archive of an Agent blocked on a confirmation
-		"cleanAutoReview",          // a finished review's reviewer, an internal helper (#4754 decision 3)
+		"CleanResources",           // codereview: a finished review's reviewer, an internal helper (#4754 decision 3)
 		"stopContinuedAgent",       // explicit continuation of a non-terminal runtime session (SourceRuntime with !Terminal and Close, or no_terminal when non-terminal and not disallowed)
 		"retireArchived",           // the user's "Archive and close" for a runtime whose declared close needs no terminal
 		"logicalSweep",             // only recorded assistant segment identities, never ordinary coding Agents
@@ -46,9 +46,8 @@ func TestOnlyUserActionsCloseAgentTerminals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The models, views and schedule components (internal/assistant/models, #23574; internal/assistant/views, #23800;
-	// internal/assistant/schedule, #23799) ask nodes too.
-	for _, dir := range []string{"models", "views", "schedule"} {
+	// The components that ask nodes too: models (#23574), views (#23800), schedule (#23799) and codereview (#24398).
+	for _, dir := range []string{"models", "views", "schedule", "codereview"} {
 		component, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {
 			t.Fatal(err)
@@ -60,6 +59,7 @@ func TestOnlyUserActionsCloseAgentTerminals(t *testing.T) {
 		"deviceSessionRetireGuarded": "session.retire_guarded",
 		"deviceSessionStop":          "session.stop",
 		"MethodCloseTaskTerminal":    "session.close_task_terminal",
+		"methodSessionClose":         "session.close",
 	}
 	fset := token.NewFileSet()
 	found := map[string][]string{}
