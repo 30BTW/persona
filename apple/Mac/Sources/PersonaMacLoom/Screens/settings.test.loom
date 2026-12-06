@@ -1,0 +1,21 @@
+test "shows this Mac's settings" {
+    handle("appear")
+    advance(20)
+    expect(state("settings").hub == "https://hub.example.com:18662")
+}
+
+test "a switch asks the app to change the setting" {
+    handle("appear")
+    advance(20)
+    tap("switch-launchAtLogin")
+    advance(20)
+    expectCall("app.setSetting", args: ["launchAtLogin", true])
+}
+
+test "sign out asks first" {
+    tap("sign-out")
+    expect(element("sign-out-dialog").exists)
+    tap("cancel-sign-out")
+    expect(!element("sign-out-dialog").exists)
+    expectCall("app.signOut", count: 0)
+}

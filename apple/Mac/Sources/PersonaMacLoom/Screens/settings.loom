@@ -1,0 +1,89 @@
+title "Settings"
+meta width = 760
+meta height = 640
+import app
+
+state settings = ["launchAtLogin": false, "island": false, "notifications": true, "closeToMenuBar": true, "hub": "", "device": ""]
+state error = ""
+state confirmSignOut = false
+
+on appear() {
+    try {
+        settings = await app.settings()
+        error = ""
+    } catch err {
+        error = str(err)
+    }
+}
+
+exclusive on change(name, value) {
+    try {
+        settings = await app.setSetting(name, value)
+        error = ""
+    } catch err {
+        error = str(err)
+    }
+}
+
+exclusive on signOut() {
+    try {
+        let r = await app.signOut()
+        confirmSignOut = false
+    } catch err {
+        error = str(err)
+    }
+}
+
+component SwitchRow(title, subtitle = "", on, name) {
+    HStack(spacing: 10) {
+        VStack(spacing: 2, alignment: .leading) {
+            Text(title)
+            if subtitle != "" { Text(subtitle).font(.caption).color(.secondary) }
+        }.grow()
+        Toggle(value: on).onTap { emit("change", name, !on) }.accessibilityLabel(title).id("switch-\(name)")
+    }.padding(h: 14, v: 10)
+}
+
+ZStack {
+    Page(title: l10n("Nav.Settings")) {
+        if error != "" { ErrorBanner(text: l10n("Error.\(error)")).id("error") }
+        ScrollView {
+            VStack(spacing: 0, alignment: .leading) {
+                SectionTitle(text: l10n("Settings.Hub"))
+                Card {
+                    Row(title: l10n("Settings.HubAddress"), trailing: settings.hub ?? "").id("hub")
+                    Row(title: l10n("Settings.Device"), trailing: settings.device ?? "").id("device")
+                    HStack {
+                        Spacer()
+                        Button(l10n("Settings.SignOut")) { confirmSignOut = true }.background(.red).color(.white).id("sign-out")
+                    }.padding(h: 14, v: 10)
+                }
+                SectionTitle(text: l10n("Settings.ThisMac"))
+                Card {
+                    SwitchRow(title: l10n("Settings.LaunchAtLogin"), on: settings.launchAtLogin == true, name: "launchAtLogin")
+                    SwitchRow(title: l10n("Settings.CloseToMenuBar"), subtitle: l10n("Settings.CloseToMenuBarNote"), on: settings.closeToMenuBar == true, name: "closeToMenuBar")
+                    SwitchRow(title: l10n("Settings.Notifications"), on: settings.notifications == true, name: "notifications")
+                    SwitchRow(title: l10n("Settings.Island"), subtitle: l10n("Settings.IslandNote"), on: settings.island == true, name: "island")
+                }
+                SectionTitle(text: l10n("Settings.More"))
+                Card {
+                    Row(title: l10n("Settings.Advanced"), subtitle: l10n("Settings.AdvancedNote")).onTap { app.openWeb("/settings") }.id("advanced")
+                }
+            }.padding(bottom: 20)
+        }.grow()
+    }
+    if confirmSignOut {
+        ZStack {
+            Rect().fill(.overlay).fillWidth().fillHeight().onTap { confirmSignOut = false }
+            VStack(spacing: 12, alignment: .leading) {
+                Text(l10n("Settings.SignOutTitle")).font(.headline)
+                Text(l10n("Settings.SignOutBody")).color(.secondary)
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button(l10n("Common.Cancel")) { confirmSignOut = false }.id("cancel-sign-out")
+                    Button(l10n("Settings.SignOut")) { emit("signOut") }.background(.red).color(.white).id("confirm-sign-out")
+                }
+            }.padding(20).frame(width: 360).background(.card).cornerRadius(12)
+        }.aboveNatives().id("sign-out-dialog")
+    }
+}

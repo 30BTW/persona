@@ -1,0 +1,35 @@
+title "Sidebar"
+meta width = 220
+meta height = 640
+
+state current = "persona"
+state needsYou = 0
+state link = "connecting"
+state hubName = ""
+
+component NavItem(route, title, symbol, badge = 0) {
+    HStack(spacing: 8) {
+        Image(symbol).frame(width: 16, height: 16).color(current == route ? .accent : .secondary)
+        Text(title).grow()
+        if badge > 0 { Pill(text: "\(badge)", tone: "orange") }
+    }.padding(h: 10, v: 7).background(current == route ? .accent : .clear, opacity: 0.14).cornerRadius(7)
+        .onTap { current = route; emit("navigate", route) }.accessibilityLabel(title).id("nav-\(route)")
+}
+
+VStack(spacing: 2, alignment: .leading) {
+    HStack(spacing: 6) {
+        Circle().fill(link == "live" ? .green : link == "connecting" ? .orange : .red).frame(width: 8, height: 8)
+        Text(link == "live" ? l10n("Link.Live") : link == "connecting" ? l10n("Link.Connecting") : l10n("Link.Retrying")).font(.caption).color(.secondary).id("link")
+    }.padding(h: 12, top: 12, bottom: 8)
+    NavItem(route: "persona", title: l10n("Nav.Persona"), symbol: "bubble.left.and.bubble.right")
+    NavItem(route: "home", title: l10n("Nav.NeedsYou"), symbol: "exclamationmark.circle", badge: needsYou)
+    NavItem(route: "agent-list", title: l10n("Nav.Agents"), symbol: "terminal")
+    NavItem(route: "todos", title: l10n("Nav.Todos"), symbol: "checklist")
+    NavItem(route: "inbox", title: l10n("Nav.Inbox"), symbol: "tray")
+    NavItem(route: "machines", title: l10n("Nav.Machines"), symbol: "desktopcomputer")
+    NavItem(route: "kb", title: l10n("Nav.Knowledge"), symbol: "books.vertical")
+    NavItem(route: "starred", title: l10n("Nav.Starred"), symbol: "star")
+    NavItem(route: "routines", title: l10n("Nav.Routines"), symbol: "clock.arrow.circlepath")
+    Spacer()
+    NavItem(route: "settings", title: l10n("Nav.Settings"), symbol: "gearshape")
+}.padding(h: 8, bottom: 10).background(.surface).fillHeight()

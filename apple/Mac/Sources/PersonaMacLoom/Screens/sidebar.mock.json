@@ -1,0 +1,6 @@
+{
+  "width": 220,
+  "height": 640,
+  "state": {"needsYou": 2, "link": "live"},
+  "scenarios": {"dark": {"theme": "dark"}, "offline": {"state": {"link": "retrying"}}}
+}

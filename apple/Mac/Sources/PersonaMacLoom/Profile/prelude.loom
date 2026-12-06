@@ -1,0 +1,56 @@
+component Page(title, subtitle = "") {
+    VStack(spacing: 0, alignment: .leading) {
+        HStack(spacing: 8) {
+            VStack(spacing: 2, alignment: .leading) {
+                Text(title).font(.title)
+                if subtitle != "" { Text(subtitle).font(.caption).color(.secondary) }
+            }
+            Spacer()
+            slot actions { Spacer().frame(width: 1, height: 1) }
+        }.padding(h: 20, v: 14)
+        Divider()
+        content
+    }.background(.groupedBackground).fillWidth().fillHeight()
+}
+
+component SectionTitle(text) {
+    Text(text).font(.caption).bold().color(.secondary).padding(h: 20, top: 14, bottom: 6)
+}
+
+component Card() {
+    VStack(spacing: 0, alignment: .leading) { content }.background(.card).cornerRadius(10).padding(h: 16, v: 4)
+}
+
+component Row(title, subtitle = "", trailing = "") {
+    HStack(spacing: 10) {
+        slot leading { Spacer().frame(width: 0, height: 1) }
+        VStack(spacing: 2, alignment: .leading) {
+            Text(title).font(.body).lineLimit(1)
+            if subtitle != "" { Text(subtitle).font(.caption).color(.secondary).lineLimit(2) }
+        }.grow()
+        if trailing != "" { Text(trailing).font(.caption).color(.secondary) }
+    }.padding(h: 14, v: 10).fillWidth()
+}
+
+component Pill(text, tone = "secondary") {
+    Text(text).font(.caption).bold()
+        .color(tone == "red" ? .red : tone == "green" ? .green : tone == "orange" ? .orange : tone == "accent" ? .accent : .secondary)
+        .padding(h: 8, v: 2)
+        .background(tone == "red" ? .red : tone == "green" ? .green : tone == "orange" ? .orange : tone == "accent" ? .accent : .secondary, opacity: 0.14)
+        .cornerRadius(9)
+}
+
+component EmptyState(text) {
+    VStack(spacing: 8) {
+        Spacer()
+        Text(text).color(.secondary)
+        Spacer()
+    }.fillWidth().fillHeight()
+}
+
+component ErrorBanner(text) {
+    HStack(spacing: 8) {
+        Image("exclamationmark.triangle.fill").color(.orange).frame(width: 14, height: 14)
+        Text(text).font(.callout).grow()
+    }.padding(h: 14, v: 10).background(.orange, opacity: 0.12).cornerRadius(8).padding(h: 16, v: 8)
+}

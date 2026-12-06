@@ -1,0 +1,14 @@
+{
+  "name": "app",
+  "summary": "The Mac app around the screens: navigation, the browser, the pasteboard, notifications, pairing and local settings.",
+  "functions": [
+    {"name": "app.open", "parameters": ["path"], "optional": 0, "kind": "action", "access": "app", "summary": "Open a route by its web path (/s/<machine>/<session>, /todos/<id>); a route the Mac does not draw opens in the browser."},
+    {"name": "app.openWeb", "parameters": ["path"], "optional": 0, "kind": "action", "access": "app", "summary": "Open the hub's web page at a path in the browser."},
+    {"name": "app.openURL", "parameters": ["url"], "optional": 0, "kind": "action", "access": "app", "summary": "Open an http(s) link in the browser."},
+    {"name": "app.copy", "parameters": ["text"], "optional": 0, "kind": "action", "access": "app", "summary": "Put text on the pasteboard."},
+    {"name": "app.pair", "parameters": ["link"], "optional": 0, "kind": "async", "access": "app", "summary": "Pair with a hub from a persona://pair link; replies with the hub's address or fails with an error code."},
+    {"name": "app.signOut", "parameters": [], "optional": 0, "kind": "async", "access": "app", "summary": "Forget the hub on this Mac and revoke this device's credential."},
+    {"name": "app.settings", "parameters": [], "optional": 0, "kind": "async", "access": "app", "summary": "This Mac's own settings: launchAtLogin, island, notifications, closeToMenuBar, hub, device."},
+    {"name": "app.setSetting", "parameters": ["name", "value"], "optional": 0, "kind": "async", "access": "app", "summary": "Change one of this Mac's settings; replies with the settings after the change."}
+  ]
+}

@@ -1,0 +1,41 @@
+test "opens the first Persona chat and its transcript" {
+    handle("appear")
+    advance(50)
+    expect(state("selected").session_id == "main-1")
+    expectCall("hub.get", args: ["/api/v1/sessions/hub/main-1/items?turns=2&limit=80&lazy_images=1&fold_work=1"], count: 1)
+    expect(element("item-i1").exists && element("item-i5").exists)
+}
+
+test "only the words of the user and the assistant are bubbles" {
+    handle("appear")
+    advance(50)
+    expect(count(state("items")) == 2)
+    expect(!element("item-fold:i2").exists)
+}
+
+test "send posts to the chat and clears the draft" {
+    handle("appear")
+    advance(50)
+    type("composer", "Plan my trip")
+    tap("send")
+    advance(50)
+    expectCall("hub.post", count: 1)
+    expect(state("draft") == "")
+}
+
+test "send is off with an empty draft" {
+    handle("appear")
+    advance(50)
+    expect(element("send").disabled)
+}
+
+test "watches the open chat, and the other chat when switching" {
+    handle("appear")
+    advance(50)
+    expectCall("hub.watch", args: ["hub", "main-1"], count: 1)
+    tap("chat-main-2")
+    advance(50)
+    expect(state("selected").session_id == "main-2")
+    expectCall("hub.watch", args: ["hub", "main-2"], count: 1)
+    expectCall("hub.get", args: ["/api/v1/sessions/hub/main-2/items?turns=2&limit=80&lazy_images=1&fold_work=1"], count: 1)
+}

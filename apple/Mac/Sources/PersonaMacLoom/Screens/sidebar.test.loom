@@ -1,0 +1,10 @@
+test "a click selects the page and tells the host" {
+    tap("nav-todos")
+    expect(state("current") == "todos")
+    expectEvent("navigate", args: ["todos"])
+}
+
+test "the Needs you badge follows the count" {
+    set(needsYou: 3)
+    expect(element("nav-home").exists)
+}

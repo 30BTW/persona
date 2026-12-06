@@ -1,0 +1,97 @@
+import AppKit
+import Foundation
+import LoomCore
+import PersonaMacKit
+import PersonaMacLoom
+
+/// Implements the profile's `hub` and `app` libraries for one Loom view. `hub.*` only reaches `/api/v1/` paths on the
+/// paired hub (HubClient refuses anything else); `app.*` only opens in-app routes, hub web pages, or http(s) links.
+@MainActor
+final class HostLibraries {
+    weak var controller: AppController?
+
+    init(controller: AppController) {
+        self.controller = controller
+    }
+
+    func make() -> LoomLibraries {
+        guard let controller else { return LoomLibraries.standard }
+        let libs = controller.profile.libraries()
+        for (name, method) in [("hub.get", HubMethod.get), ("hub.delete", .delete), ("hub.post", .post), ("hub.put", .put), ("hub.patch", .patch)] {
+            libs.implementAsync(name) { [weak self] args, call in
+                self?.hub(method, args, call)
+            }
+        }
+        // a new id on every call: the hub and node treat a repeated client_msg_id as a retry of the same send
+        libs.implement("hub.clientID") { _ in .string(HubClient.newClientID()) }
+        libs.implement("hub.query") { args in .string(HubClient.queryValue(args.first?.asString ?? "")) }
+        libs.implementAction("hub.watch") { [weak self] args, _ in
+            self?.controller?.watchSession(machineID: args.first?.asString ?? "", sessionID: args.count > 1 ? args[1].asString ?? "" : "")
+        }
+        libs.implementAction("app.open") { [weak self] args, _ in
+            if let path = args.first?.asString { self?.controller?.open(path: path) }
+        }
+        libs.implementAction("app.openWeb") { [weak self] args, _ in
+            if let path = args.first?.asString { self?.controller?.openWeb(path: path) }
+        }
+        libs.implementAction("app.openURL") { args, _ in
+            guard let raw = args.first?.asString, let url = URL(string: raw),
+                  let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return }
+            NSWorkspace.shared.open(url)
+        }
+        libs.implementAction("app.copy") { args, _ in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(args.first?.asString ?? "", forType: .string)
+        }
+        libs.implementAsync("app.pair") { [weak self] args, call in
+            guard let controller = self?.controller else { return call.fail(.string("unreachable")) }
+            Task { @MainActor in
+                switch await controller.pair(args.first?.asString ?? "") {
+                case let .success(hub): call.reply(.string(hub))
+                case let .failure(failure): call.fail(.string(failure.code))
+                }
+            }
+        }
+        libs.implementAsync("app.signOut") { [weak self] _, call in
+            guard let controller = self?.controller else { return call.reply(.bool(true)) }
+            Task { @MainActor in
+                await controller.signOut()
+                call.reply(.bool(true))
+            }
+        }
+        libs.implementAsync("app.settings") { [weak self] _, call in
+            guard let controller = self?.controller else { return call.fail(.string("unreachable")) }
+            call.reply(controller.settingsValue())
+        }
+        libs.implementAsync("app.setSetting") { [weak self] args, call in
+            guard let controller = self?.controller, let name = args.first?.asString else { return call.fail(.string("http")) }
+            do {
+                try controller.settings.set(name, args.count > 1 ? args[1].isTruthy : false)
+                call.reply(controller.settingsValue())
+            } catch {
+                call.fail(.string("http"))
+            }
+        }
+        return libs
+    }
+
+    private func hub(_ method: HubMethod, _ args: [Value], _ call: LoomCall) {
+        guard let controller, let client = controller.client else { return call.fail(.string("unauthorized")) }
+        guard let path = args.first?.asString else { return call.fail(.string("bad_path")) }
+        var body: Data?
+        if args.count > 1 {
+            body = try? JSONSerialization.data(withJSONObject: ValueJSON.object(args[1]), options: [.fragmentsAllowed])
+        }
+        Task { @MainActor in
+            do {
+                let data = try await client.call(method, path, body: body)
+                call.reply(try ValueJSON.value(data: data))
+            } catch let error as HubError {
+                if case .unauthorized = error { controller.hubSaidUnauthorized() }
+                call.fail(.string(controller.profile.errorCode(error.code)))
+            } catch {
+                call.fail(.string("bad_response"))
+            }
+        }
+    }
+}

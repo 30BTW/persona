@@ -1,0 +1,15 @@
+{
+  "width": 760,
+  "height": 640,
+  "libraries": {
+    "app.settings": {"value": {"launchAtLogin": false, "island": true, "notifications": true, "closeToMenuBar": true, "hub": "https://hub.example.com:18662", "device": "Mac"}, "delayMs": 2},
+    "app.setSetting": {"value": {"launchAtLogin": true, "island": true, "notifications": true, "closeToMenuBar": true, "hub": "https://hub.example.com:18662", "device": "Mac"}, "delayMs": 2},
+    "app.signOut": {"value": true, "delayMs": 2},
+    "app.openWeb": null
+  },
+  "scenarios": {
+    "loaded": {"actions": [{"handle": "appear"}, {"advance": 20}]},
+    "dark": {"theme": "dark", "actions": [{"handle": "appear"}, {"advance": 20}]},
+    "signout": {"actions": [{"handle": "appear"}, {"advance": 20}, {"tap": "sign-out"}]}
+  }
+}
