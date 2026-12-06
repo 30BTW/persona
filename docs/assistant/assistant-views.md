@@ -114,6 +114,17 @@ Broadcast `assistant_view` with payload `{conversation, view: {id, version, view
 
 At most 64 KB per card, 200 cards per chat. Persist content first; push events are limited to once per second per card. Coalesce only notifications, never merely queue unsaved content in memory. Creation and updates do not send separate notifications; the assistant uses notify_user when the user needs reminding.
 
+**Pinned to the top (#23000).** The envelope's optional `pin` (`top`) moves a card out of the transcript into a count
+card under the conversation's top bar: the card's title, under it the text of its leading section keyed `status` (the
+progress card's update time), and its counts (`View.counts`: at most four `{label, count, color}`, the hub's words and
+colors, on the card's root only), that opens in place to the card itself (web `views/chat/PinnedCardSlot.tsx`, iOS
+`PinnedCard`). Open, the count row stays on top, so the card's first page leaves out its title and that status section;
+its other pages keep their titles. No client counts the card's rows or reads its fallback for this. Only the manager pins a card: today the progress
+conversation's ([owner-utterances.md](owner-utterances.md) "Progress"); the model's `view_show` and `view_update` neither set
+nor keep it, and `view_update` refuses the progress card. A conversation has at most one pinned card
+(`assistant_views_one_pin`): a newer one takes the pin from the one before in the same write. A client without the
+bar draws the card where it was shown.
+
 A live card is for this conversation: its progress, a choice, a form. What the owner comes back to over days (a streak, a reading list, a weekly watch) is a dashboard instead: the `page` tool drafts a page with the same View, offered on a preview card made through `view_show`'s path, and kept in the sidebar once the owner taps Keep on it ([dashboards.md](dashboards.md)). That preview card is the hub's: `view_update` refuses it, and `page update` redraws it while the page is a draft.
 
 ## Free-form HTML rendering

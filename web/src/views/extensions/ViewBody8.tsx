@@ -8,6 +8,7 @@ import { cx, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ROW_ICON, Section, ViewSections, type SectionHeadAt, type ViewHandlers } from "./ViewBody";
 import { glyphOf } from "./ViewBody6";
+import { pinnedInk } from "./pinned-look";
 
 type Props = ViewHandlers & { view: UIView; embedded?: boolean; compact?: boolean };
 
@@ -36,10 +37,19 @@ export function Sections8({ view, embedded, compact, ...handlers }: Props) {
 /**
  * A section's title with its icon (in its color) before it and its link at the end. In a card it is the card's head,
  * as an overview card's; elsewhere it is drawn where and as the plain title is, and a section with neither icon nor
- * link keeps the plain one (undefined).
+ * link keeps the plain one (undefined). In the conversation's pinned card (pinned-look.ts) the title takes its icon's
+ * color too, semibold (gray, or none: the secondary ink).
  */
-function Head({ section: s, card, compact, embedded, bare, runs }: SectionHeadAt, h: ViewHandlers) {
+function Head({ section: s, card, compact, embedded, bare, runs, pinned }: SectionHeadAt, h: ViewHandlers) {
   const glyph = glyphOf(s.icon, ROW_ICON);
+  if (pinned)
+    return s.title || glyph || s.link ? (
+      <div className="flex min-w-0 items-center gap-1.5 px-4 pt-1" style={{ color: pinnedInk(s.icon_color) }}>
+        {glyph && <Icon name={glyph} size={13} className="shrink-0" />}
+        <h3 className="min-w-0 flex-1 text-label font-semibold break-words">{s.title}</h3>
+        {s.link && <SectionLink link={s.link} h={h} />}
+      </div>
+    ) : null;
   if (!card && !glyph && !s.link) return undefined;
   if (!s.title && !glyph && !s.link) return null;
   return (

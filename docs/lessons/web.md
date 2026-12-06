@@ -1943,3 +1943,22 @@ Bind the ledger, pagination, recall and chat rules to the same assistant as the 
 can name another assistant while the sidebar still shows the current one. Key the dialog and scoped requests by
 the visit as well as the assistant. After a switch away and back, an earlier write can finish and otherwise cancel
 the new visit's reads for the same resource.
+
+## Measure a fading-in block by layout, not by its box on screen (#23000)
+
+The open pinned card (`views/chat/PinnedCard.tsx`) ends its height at the bottom of one of its blocks, so no row is cut in
+half. Measured with `getBoundingClientRect`, the blocks read about 5 px off while the sections' 280 ms fade-up transform
+ran, and the card stopped through the wrong row. Sum `offsetTop` up the `offsetParent` chain to the scroller (make it
+`relative`) instead: layout alone, which neither a transform nor the scroller's own scrolling moves. Colored words on
+the card's gray are another trap: the named `--hue-*` colors are for marks (3:1) and read at about 3:1 as text there, so
+the card mixes them 70% toward `--ink` (`pinnedInk`, 4.5:1 or more in every theme, a test holds it).
+
+Mandatory scroll snapping (`scroll-snap-type: y mandatory`) on the same card moved its first page by about 12 px as it
+opened: the browser re-snaps whenever layout changes, and the sections were still fading up, so it settled on a moved
+target and the card's lower edge then cut the next row. Turn snapping on only once a hand scrolls the card (wheel,
+touch, pointer, key), and leave its opening position alone. An open card that pushes the conversation down must also
+leave the conversation room for its newest turn: at phone width 60vh of card left 83 px of conversation, less than one
+turn, and its first line sat cut under the card. A fade at the conversation's top edge only dims what crosses it, and at
+a card's contrast a half bell icon still reads as cut: once the conversation rests, mask it out down to the bottom of
+the lowest box crossing the edge (its text's line boxes from `Range.getClientRects`, elements with a ground, a border
+or a picture), so the mask's hard edge falls in the gap under it; keep the fade only while it scrolls.

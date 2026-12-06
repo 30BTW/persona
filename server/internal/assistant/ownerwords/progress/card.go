@@ -64,7 +64,8 @@ func (p *Progress) hasCard(r *run) bool {
 	return n != nil && n.ID == cardID(r.id)
 }
 
-// showCard puts r's card into the main chat, the newest thing there, and redraws the one before as replaced.
+// showCard puts r's card into the main chat, the newest thing there and pinned to its top (the host's ShowCard), and
+// redraws the one before as replaced.
 func (p *Progress) showCard(ctx context.Context, r *run) {
 	machine, conversation := p.host.MainConversation(ctx)
 	if conversation == "" {
@@ -73,18 +74,15 @@ func (p *Progress) showCard(ctx context.Context, r *run) {
 	}
 	p.drawing.Lock()
 	defer p.drawing.Unlock()
-	note := p.loadState(ctx)
-	if prev := note.Card; prev != nil && prev.ID != cardID(r.id) {
-		if err := p.host.DrawCard(ctx, prev.Conversation, prev.ID, replaced(r.lang)); err != nil {
-			p.host.Logf("assistant: owner words progress: retire the card %s: %v", prev.ID, err)
-		}
-	}
+	prev := p.loadState(ctx).Card
 	n := &cardNote{Machine: machine, Conversation: conversation, ID: cardID(r.id)}
 	v, offered, status := p.view(ctx, r, n)
 	if err := checkCard(v); err != nil {
 		p.host.Logf("assistant: owner words progress: run %s: its card does not hold: %v", r.id, err)
 		return
 	}
+	// The new card first: it takes the pin from the one before in the same write (#23000), so the old card's last
+	// drawing, below, reaches the apps without it.
 	if err := p.host.ShowCard(ctx, machine, conversation, n.ID, v); err != nil {
 		p.host.Logf("assistant: owner words progress: run %s: show its card: %v", r.id, err)
 		return
@@ -92,6 +90,11 @@ func (p *Progress) showCard(ctx context.Context, r *run) {
 	n.Draws, n.Offered, n.Status = 1, offered, status
 	p.logCard(n, v)
 	p.updateState(ctx, func(s *state) { s.Card = n })
+	if prev != nil && prev.ID != n.ID {
+		if err := p.host.DrawCard(ctx, prev.Conversation, prev.ID, replaced(r.lang)); err != nil {
+			p.host.Logf("assistant: owner words progress: retire the card %s: %v", prev.ID, err)
+		}
+	}
 }
 
 // drawCard redraws r's card from what is stored now.
@@ -240,7 +243,7 @@ func (p *Progress) view(ctx context.Context, r *run, n *cardNote) (wire.View, ma
 	}
 	b.decide(f)
 	b.unanswered(f)
-	b.state(f, db.ProgressDoneForReview, "progress_section_done", "more_done")
+	b.state(f, db.ProgressDoneForReview, lookDone)
 	b.working(f)
 	b.confirm(f)
 	head := cmpOr(n.Title, tr(l, "progress_title_asked"))
@@ -250,7 +253,7 @@ func (p *Progress) view(ctx context.Context, r *run, n *cardNote) (wire.View, ma
 	if r != nil {
 		n.Title = head
 	}
-	v := wire.View{Title: head, Sections: b.sections}
+	v := wire.View{Title: head, Sections: b.sections, Counts: b.counts}
 	if len(b.pages) > 0 {
 		v.Pages = b.pages
 	}
@@ -268,6 +271,7 @@ type builder struct {
 	pages    map[string]wire.View
 	fallback []string
 	offered  map[string]offer
+	counts   []wire.ViewCount
 }
 
 // statusOf is the line that says where r stands.
@@ -323,14 +327,45 @@ func (b *builder) again(rows []wire.Component) []wire.Component {
 	return out
 }
 
+// look is how a section of the card is drawn and counted (#23000): its title, its icon in its named color (the same color
+// as its count), its page of more rows, and its count's short label ("" for a section the card does not count).
+type look struct {
+	title, icon, color, page, count string
+}
+
+// The card's sections, in the order drawn: blue is the owner's call (Needs you is blue on every client), orange what got
+// no answer, green what is done, gray what is under way, purple what waits to be sorted. In progress is not counted:
+// it asks nothing of the owner, and the main chat's chips count it by another rule (#23240).
+var (
+	lookDecide     = look{title: "progress_section_decide", icon: "bell", color: "blue", page: "more_decide", count: "progress_count_decide"}
+	lookUnanswered = look{title: "progress_section_unanswered", icon: "chat", color: "orange", page: "more_unanswered", count: "progress_count_unanswered"}
+	lookDone       = look{title: "progress_section_done", icon: "check", color: "green", page: "more_done", count: "progress_count_done"}
+	lookWorking    = look{title: "progress_section_working", icon: "clock", color: "gray", page: "more_working"}
+	lookConfirm    = look{title: "progress_section_confirm", icon: "tag", color: "purple", count: "progress_count_confirm"}
+)
+
+// section is a section of the card in its look, its icon and title before items.
+func (b *builder) section(key string, lk look, items []wire.Component) wire.Section {
+	return wire.Section{Key: key, Title: tr(b.l, lk.title), Icon: lk.icon, IconColor: lk.color, Items: items}
+}
+
+// count counts n of a section in its look, in the order the sections are drawn; a section it does not count, or with
+// nothing to count, adds none.
+func (b *builder) count(lk look, n int) {
+	if lk.count != "" && n > 0 {
+		b.counts = append(b.counts, wire.ViewCount{Label: tr(b.l, lk.count), Count: n, Color: lk.color})
+	}
+}
+
 // add adds a section of rows: the first rowsMost on the first page, all on a page of their own when there are more.
-func (b *builder) add(key, titleKey, page string, rows []wire.Component) {
+func (b *builder) add(key string, lk look, rows []wire.Component) {
 	if len(rows) == 0 {
 		return
 	}
-	head := tr(b.l, titleKey)
+	head, page := tr(b.l, lk.title), lk.page
 	b.fallback = append(b.fallback, head+": "+fmt.Sprint(len(rows)))
-	s := wire.Section{Key: key, Title: head, Items: slices.Clone(rows[:min(len(rows), rowsMost)])}
+	b.count(lk, len(rows))
+	s := b.section(key, lk, slices.Clone(rows[:min(len(rows), rowsMost)]))
 	if len(rows) > rowsMost {
 		b.pages[page] = wire.View{Title: head, Sections: []wire.Section{{Items: b.again(rows[:min(len(rows), pageRowsMost)])}}}
 		s.Items = append(s.Items, wire.Component{Type: "row", Title: tr(b.l, "progress_more", i18n.Args{"count": len(rows) - rowsMost}),
@@ -349,14 +384,14 @@ func (f cardFacts) taskTitle(id string) string {
 	return id
 }
 
-// decide is "Waiting for your decision": the run's decisions, the owner's lines an Agent waits on them for, and the tasks
-// waiting for them with no line or decision that says so.
+// decide is "Waiting for your decision": the run's decisions (the question itself, its options under it), the owner's
+// lines an Agent waits on them for, and the tasks waiting for them with no line or decision that says so.
 func (b *builder) decide(f cardFacts) {
 	var rows []wire.Component
 	told := map[string]bool{}
 	for _, t := range f.tasks {
 		for _, d := range f.decisions[t.ID] {
-			rows = append(rows, b.row(t.Title+" · "+d.question, tr(b.l, "progress_options", i18n.Args{"options": d.options}),
+			rows = append(rows, b.row(d.question, tr(b.l, "progress_options", i18n.Args{"options": d.options}),
 				sessionLink(d.machine, d.conversation)))
 			told[t.ID] = true
 		}
@@ -372,7 +407,7 @@ func (b *builder) decide(f cardFacts) {
 			rows = append(rows, b.row(t.Title, cmpOr(t.ProgressOn, t.ProgressSummary), taskLink(t.ID)))
 		}
 	}
-	b.add("decide", "progress_section_decide", "more_decide", rows)
+	b.add("decide", lookDecide, rows)
 }
 
 // unanswered is "Your messages with no answer": lines whose response says nothing came of them.
@@ -384,36 +419,40 @@ func (b *builder) unanswered(f cardFacts) {
 				sessionLink(line.MachineID, line.SessionID)))
 		}
 	}
-	b.add("unanswered", "progress_section_unanswered", "more_unanswered", rows)
+	b.add("unanswered", lookUnanswered, rows)
 }
 
 // state is a section of the tasks in one state, a row each.
-func (b *builder) state(f cardFacts, state, titleKey, page string) {
+func (b *builder) state(f cardFacts, state string, lk look) {
 	var rows []wire.Component
 	for _, t := range f.tasks {
 		if t.ProgressState == state {
 			rows = append(rows, b.row(t.Title, t.ProgressSummary, taskLink(t.ID)))
 		}
 	}
-	b.add(state, titleKey, page, rows)
+	b.add(state, lk, rows)
 }
 
-// working is "In progress": the tasks under way or stuck, one line each.
+// working is "In progress": the tasks under way or stuck, one line each; a stuck one says what it is stuck on under a
+// Stuck badge in the caution tone.
 func (b *builder) working(f cardFacts) {
 	var rows []wire.Component
 	for _, t := range f.tasks {
 		switch t.ProgressState {
 		case db.ProgressStuck:
-			rows = append(rows, b.row(t.Title, tr(b.l, "progress_stuck_on", i18n.Args{"on": t.ProgressOn}), taskLink(t.ID)))
+			r := b.row(t.Title, t.ProgressOn, taskLink(t.ID))
+			r.Badge = &wire.Badge{Text: tr(b.l, "progress_stuck"), Tone: "caution"}
+			rows = append(rows, r)
 		case db.ProgressWorking:
 			rows = append(rows, b.row(t.Title, t.ProgressSummary, taskLink(t.ID)))
 		}
 	}
-	b.add("working", "progress_section_working", "more_working", rows)
+	b.add("working", lookWorking, rows)
 }
 
-// confirm is "New tasks and unsure sorting": a row each on the first page, and the confirm page with a field each and
-// Apply. A row the owner settled stays, saying how, with no field.
+// confirm is "New tasks and unsure sorting": a row each on the first page (a new task's is its title under a New task
+// badge), and the confirm page with a field each and Apply. A row the owner settled stays, saying how, with no field;
+// the count is of the rows still to sort.
 func (b *builder) confirm(f cardFacts) {
 	var rows, fields []wire.Component
 	for _, t := range f.confirm.tasks {
@@ -422,7 +461,9 @@ func (b *builder) confirm(f cardFacts) {
 			continue
 		}
 		title, open := tr(b.l, "progress_new_task", i18n.Args{"title": t.Title}), taskLink(t.ID)
-		rows = append(rows, b.row(title, "", open))
+		r := b.row(t.Title, "", open)
+		r.Badge = &wire.Badge{Text: tr(b.l, "progress_new_task_badge"), Color: lookConfirm.color}
+		rows = append(rows, r)
 		fields = append(fields, wire.Component{Type: "field", Kind: "choice", Name: name, Label: textfmt.Cut(oneLine(t.Title), rowText),
 			Value: valueKeep, Choices: []wire.Choice{{Value: valueKeep, Title: tr(b.l, "progress_keep")}, {Value: valueNotTask, Title: tr(b.l, "progress_not_task")}}})
 		b.offered[name] = offer{Title: title, Open: open, Values: []string{valueKeep, valueNotTask}}
@@ -453,9 +494,10 @@ func (b *builder) confirm(f cardFacts) {
 	if len(rows) == 0 {
 		return
 	}
-	head := tr(b.l, "progress_section_confirm")
-	s := wire.Section{Key: "confirm", Title: head, Items: rows[:min(len(rows), rowsMost*2)]}
+	head := tr(b.l, lookConfirm.title)
+	s := b.section("confirm", lookConfirm, rows[:min(len(rows), rowsMost*2)])
 	b.fallback = append(b.fallback, head+": "+fmt.Sprint(len(rows)))
+	b.count(lookConfirm, len(fields))
 	if len(fields) > 0 {
 		s.Items = append(s.Items, wire.Component{Type: "button", Title: tr(b.l, "progress_review"),
 			Action: &wire.Action{ID: b.action(), Push: &wire.Push{Page: confirmPage, Title: tr(b.l, "progress_confirm_title")}}})

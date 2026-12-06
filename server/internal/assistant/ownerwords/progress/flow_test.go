@@ -354,6 +354,20 @@ func TestAWholeRun(t *testing.T) {
 	if old, _ := w.host.Card(ids[0]); firstText(old.Views[len(old.Views)-1]) != "A newer summary replaced this one." {
 		t.Errorf("the first card was not retired: %q", firstText(old.Views[len(old.Views)-1]))
 	}
+	// The newer card takes the pin before the old one's last drawing, so that drawing reaches the apps unpinned.
+	if got := w.host.Pinned("main-1"); got != ids[1] {
+		t.Errorf("pinned %q, want the newer card %q", got, ids[1])
+	}
+	steps := w.host.Steps()
+	retired := -1
+	for k, step := range steps {
+		if step == "draw "+ids[0] {
+			retired = k
+		}
+	}
+	if i := slices.Index(steps, "show "+ids[1]); i < 0 || retired < i {
+		t.Errorf("the old card was retired before the new one took the pin: %v", steps)
+	}
 }
 
 func firstText(v wire.View) string {

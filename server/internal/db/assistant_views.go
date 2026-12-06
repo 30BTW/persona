@@ -29,7 +29,15 @@ type AssistantViewRow struct {
 	Version      int64           `json:"version"`
 	CreatedAt    time.Time       `json:"created_at"`
 	UpdatedAt    time.Time       `json:"updated_at"`
+	// Pin is where the card is pinned in its conversation (AssistantViewPinTop), "" for none.
+	Pin string `json:"pin,omitempty"`
 }
+
+// The pins a card may have (assistant_views.pin): none, or top.
+const (
+	AssistantViewPinNone = ""
+	AssistantViewPinTop  = "top"
+)
 
 // CreateAssistantView atomically stores a card and its original position in the conversation feed.
 // A conversation-scoped lock makes the limit hold across concurrent requests and hub processes.
@@ -55,8 +63,15 @@ func createAssistantViewTx(ctx context.Context, tx pgx.Tx, v AssistantViewRow, f
 	if count >= AssistantViewsMost {
 		return ErrAssistantViewLimit
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO assistant_views (id, conversation, machine_id, view, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, v.ID, v.Conversation, v.MachineID, []byte(v.View), v.Version, v.CreatedAt, v.UpdatedAt); err != nil {
+	if v.Pin != AssistantViewPinNone {
+		// one pinned card a conversation: a newer one takes the pin from the one before (#23000)
+		if _, err := tx.Exec(ctx, `UPDATE assistant_views SET pin = '', version = version + 1, updated_at = $2
+			WHERE conversation = $1 AND pin <> ''`, v.Conversation, v.CreatedAt); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO assistant_views (id, conversation, machine_id, view, version, created_at, updated_at, pin)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, v.ID, v.Conversation, v.MachineID, []byte(v.View), v.Version, v.CreatedAt, v.UpdatedAt, v.Pin); err != nil {
 		return err
 	}
 	body := feed.Body
@@ -73,6 +88,9 @@ func createAssistantViewTx(ctx context.Context, tx pgx.Tx, v AssistantViewRow, f
 func checkAssistantViewRow(v AssistantViewRow) error {
 	if v.ID == "" || v.Conversation == "" || v.MachineID == "" {
 		return errors.New("assistant view id, conversation and machine are required")
+	}
+	if v.Pin != AssistantViewPinNone && v.Pin != AssistantViewPinTop {
+		return fmt.Errorf("assistant view pin %q is none or top", v.Pin)
 	}
 	return checkAssistantViewJSON(v.View)
 }
@@ -112,11 +130,11 @@ func assistantViewSnapshotFilter(ctx context.Context, column, conversation strin
 	return "", []any{conversation}
 }
 
-const assistantViewColumns = `id, conversation, machine_id, view, version, created_at, updated_at`
+const assistantViewColumns = `id, conversation, machine_id, view, version, created_at, updated_at, pin`
 
 func scanAssistantView(row pgx.Row) (*AssistantViewRow, error) {
 	var v AssistantViewRow
-	err := row.Scan(&v.ID, &v.Conversation, &v.MachineID, &v.View, &v.Version, &v.CreatedAt, &v.UpdatedAt)
+	err := row.Scan(&v.ID, &v.Conversation, &v.MachineID, &v.View, &v.Version, &v.CreatedAt, &v.UpdatedAt, &v.Pin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrAssistantViewNotFound
 	}
@@ -197,7 +215,7 @@ func (d *DB) AssistantViewsByID(ctx context.Context, conversation string, ids []
 	defer rows.Close()
 	for rows.Next() {
 		var v AssistantViewKeyed
-		if err := rows.Scan(&v.ID, &v.Conversation, &v.MachineID, &v.View, &v.Version, &v.CreatedAt, &v.UpdatedAt, &v.Xmin); err != nil {
+		if err := rows.Scan(&v.ID, &v.Conversation, &v.MachineID, &v.View, &v.Version, &v.CreatedAt, &v.UpdatedAt, &v.Pin, &v.Xmin); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

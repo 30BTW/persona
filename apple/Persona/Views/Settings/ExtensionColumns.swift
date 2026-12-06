@@ -163,9 +163,11 @@ enum ExtensionSectionHeadPlace {
 }
 
 /// A section's title with UI version 8's icon before it, in its named color (the row icons' set and colors; the color
-/// never goes on the words), and its link at the end ("Calendar ›"). A section with neither keeps the plain title its
-/// place always drew; this is drawn only for one that has them, or for a card's head.
+/// never goes on the words, except in the hub's own pinned card, #23000, where the title takes it too: `pinnedInk`), and
+/// its link at the end ("Calendar ›"). A section with neither keeps the plain title its place always drew; this is drawn
+/// only for one that has them, or for a card's head.
 struct ExtensionSectionHead: View {
+    @Environment(\.assistantCardPinned) private var pinned
     var section: ExtensionSection
     /// The title drawn: the section's, or the heading it stands in for (a launcher's section).
     var title: String?
@@ -199,7 +201,7 @@ struct ExtensionSectionHead: View {
     @ViewBuilder private func words(_ title: String) -> some View {
         switch place {
         case .list: SettingsHeading(title)
-        case .stack: Text(title).foregroundStyle(.secondary).lineLimit(1).accessibilityAddTraits(.isHeader)
+        case .stack: Text(title).foregroundStyle(pinned ? pinnedInk(section.iconColor) : .secondary).lineLimit(1).accessibilityAddTraits(.isHeader)
         case .card: Text(title).foregroundStyle(Color.primary).lineLimit(2).accessibilityAddTraits(.isHeader)
         }
     }
@@ -258,6 +260,7 @@ struct ExtensionSectionItems: View {
     @Environment(\.assistantHTMLRendering) private var htmlContext
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.extensionV14Runtime) private var v14Runtime
+    @Environment(\.assistantCardPinned) private var pinned
     var section: ExtensionSection
     var index: Int
     var model: (any ExtensionViewControlling)?
@@ -269,7 +272,8 @@ struct ExtensionSectionItems: View {
                 : ExtensionParts.Item(id: ExtensionParts.Item.id(item, section: index, index: j), component: item, sectionIndex: index, itemIndex: j)
         }
         let columns = ExtensionColumns.rowColumns(section)
-        let isEditorialV14 = v14Runtime != nil
+        // The hub's open pinned card keeps its own look (#23000).
+        let isEditorialV14 = v14Runtime != nil && !pinned
         VStack(alignment: .leading, spacing: isEditorialV14 ? EditorialV35.blockGap : Theme.Space.m) {
             ForEach(ExtensionPartsBlock.of(items, columns: columns)) { block in
                 Group {
@@ -292,11 +296,15 @@ struct ExtensionSectionItems: View {
                                     .environment(\.extensionItemLocation, ExtensionV14ItemLocation(page: "", sectionIndex: entry.sectionIndex, itemIndex: entry.itemIndex))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    // In an open pinned card, its scroll may rest below this row (#23000).
+                                    .pinnedCardRowEnd()
                             }
                         }
                     }
                 }
                 .transition(.opacity)
+                // In an open pinned card, the card may end below this block (#23000).
+                .pinnedCardBreak()
             }
             if let more = section.more, let model { ExtensionMoreRow(more: more, model: model, link: $link) }
         }

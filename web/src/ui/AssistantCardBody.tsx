@@ -8,7 +8,7 @@ import { blockKey, blockOf, cardKnown, checkCard } from "../lib/assistant-blocks
 import { hasHtml, HTML_BRIDGE_FEATURE } from "../lib/assistant-html";
 import { conversationCards, draftKey, submitAction, updateDraft, useCards, type CardDraft } from "../lib/assistant-views";
 import type { AssistantView, ViewAction } from "../lib/extension-wire";
-import { fieldValues, numberProblem, readView, type UIAction, type UIItem, type UIView } from "../lib/extension-ui";
+import { fieldValues, numberProblem, readView, withoutLeadingStatus, type UIAction, type UIItem, type UIView } from "../lib/extension-ui";
 import { ExtensionOwnerScope } from "../lib/extension-owner";
 import { useLinkManager } from "../lib/manager-choice";
 import { hubHas, useStore } from "../lib/store";
@@ -21,6 +21,7 @@ import {
   type DataModelMap,
 } from "../lib/view-expr";
 import { INERT, ViewSections } from "../views/extensions/view-sections-lazy";
+import { PinnedCardLook } from "../views/extensions/pinned-look";
 import { t } from "../i18n";
 import { CardConversation, CardExportMode, CardItem, HtmlRuntime, openTargetOf, VIEWS_FEATURE } from "./AssistantCard";
 import { CardDisplayModal, effectiveCardDisplayMode, type CardDisplayMode } from "./CardDisplayModal";
@@ -78,7 +79,7 @@ export function AssistantCardBody({ lang, code, fallback }: { lang: string; code
 }
 
 /** A live card of the feed (kind view): the newest version the hub sent, drawn in place. */
-export function LiveCardBody({ conversation, id, first }: { conversation: string; id: string; first?: AssistantView }) {
+export function LiveCardBody({ conversation, id, first, pinned }: { conversation: string; id: string; first?: AssistantView; pinned?: boolean }) {
   const stored = useCards((s) => conversationCards(conversation, s).views[id]);
   const htmlRuns = useHtmlRuns(!!conversation && !!id);
   const v = stored && (!first || stored.version >= first.version) ? stored : first;
@@ -87,7 +88,7 @@ export function LiveCardBody({ conversation, id, first }: { conversation: string
   const fb = typeof raw.fallback === "string" ? raw.fallback : "";
   if (!cardKnown(raw)) return <FallbackCard text={fb} />;
   if (hasHtml(raw) && !htmlRuns) return <HtmlFallback text={fb} title={typeof raw.title === "string" ? raw.title : undefined} />;
-  return <CardBody raw={raw} conversation={conversation} cardKey={v.id} version={v.version} source="live" htmlRuns={htmlRuns} />;
+  return <CardBody raw={raw} conversation={conversation} cardKey={v.id} version={v.version} source="live" htmlRuns={htmlRuns} pinned={pinned} />;
 }
 
 function LegacyCard({ lang, code, fallback }: { lang: string; code: string; fallback: React.ReactNode }) {
@@ -251,6 +252,9 @@ export interface CardBodyProps {
   onLocalReply?: (payload: { actionId: string; reply: string; values: Record<string, string> }) => void;
   /** Optional observer notified of live `View.model` state and `$expr` evaluation timing. */
   onEvalMetrics?: (metrics: { elapsedMs: number; model: DataModelMap }) => void;
+  /** Open as its conversation's pinned card (#23000): the first page leaves out the title and the leading status the
+   *  pinned card's count row says, and the sections take the pinned look (views/extensions/pinned-look.ts). */
+  pinned?: boolean;
 }
 
 export function CardBody({
@@ -266,6 +270,7 @@ export function CardBody({
   lane2bOverride,
   onLocalReply,
   onEvalMetrics,
+  pinned,
 }: CardBodyProps) {
   const manager = useLinkManager();
   const exportMode = useContext(CardExportMode);
@@ -318,6 +323,10 @@ export function CardBody({
     onEvalMetrics?.({ elapsedMs, model: liveModel });
   }, [elapsedMs, liveModel, onEvalMetrics]);
 
+  // open as its conversation's pinned card, the first page leaves out the title and the leading status the card's count
+  // row says (#23000)
+  const headless = !!pinned && !page;
+  const shown = useMemo(() => (view && headless ? withoutLeadingStatus(view) : view), [view, headless]);
   const rootTitle = typeof raw.title === "string" ? raw.title : undefined;
   const fallbackText = String(raw.fallback ?? "");
 
@@ -409,14 +418,17 @@ export function CardBody({
     void send({ action: a, sem: actions.get(a.id) ?? {}, page: sending.page, values: sending.values, version: sending.expectedVersion }, sending.confirmed);
   };
 
-  const title = view.title ?? rootTitle;
+  const title = headless ? undefined : (view.title ?? rootTitle);
   const unified = isUnifiedV14Card(raw);
   const replies = [...actions.values()].some((a) => a.reply);
   const hint = !keyed || !replies || answered || onLocalReply ? undefined : !registered ? "waiting" : !takesAnswers ? "unsupported" : undefined;
 
+  // the pinned card draws its sections as a card without chrome does, in its own look (pinned-look.ts)
   const sectionsNode = (
+    <PinnedCardLook.Provider value={!!pinned}>
     <ViewSections
-      view={view}
+      view={shown ?? view}
+      compact={pinned}
       unified={unified}
       values={values}
       setValue={(name, v) => !answered && patch((d) => ({ ...d, values: { ...d.values, [name]: v }, error: undefined }))}
@@ -449,6 +461,7 @@ export function CardBody({
         />
       ) : undefined}
     />
+    </PinnedCardLook.Provider>
   );
 
   const showModeButtons = intelligentUI && !exportMode && hasComplexVisual(raw) && !hasHtml(raw) && displayMode === "inline";
@@ -468,7 +481,7 @@ export function CardBody({
         data-card-unified={unified ? "1" : undefined}
       >
         {!unified && showHeader && (
-          <div className="flex min-w-0 items-center gap-1 px-1">
+          <div className={cx("flex min-w-0 items-center gap-1", pinned ? "px-4" : "px-1")}>
             {stack.length > 0 && (
               <Button tone="quiet" icon="chevronLeft" onClick={() => patch((d) => ({ ...d, stack: stack.slice(0, -1) }))} className="-ml-2 shrink-0">
                 <span className="truncate">{t("ui-assistantcard.back")}</span>
@@ -538,7 +551,7 @@ export function CardBody({
             </CardDisplayModal>
           </>
         )}
-        <CardStatus answer={answer} draft={draft} hint={hint} onRetry={retry} />
+        <CardStatus answer={answer} draft={draft} hint={hint} onRetry={retry} inset={pinned} />
         {asking && (
           <Dialog
             open
@@ -591,7 +604,7 @@ const labelOf = (view: UIView, name: string) => {
 };
 
 /** Under the card: what became of the answer, or why it cannot be given yet. */
-function CardStatus({ answer, draft, hint, onRetry }: { answer?: ViewAction; draft: CardDraft; hint?: "waiting" | "unsupported"; onRetry: () => void }) {
+function CardStatus({ answer, draft, hint, onRetry, inset }: { answer?: ViewAction; draft: CardDraft; hint?: "waiting" | "unsupported"; onRetry: () => void; inset?: boolean }) {
   let line: React.ReactNode = null;
   let tone = "text-ink-3";
   if (answer) {
@@ -610,7 +623,7 @@ function CardStatus({ answer, draft, hint, onRetry }: { answer?: ViewAction; dra
   if (!line) return null;
   const retry = !answer && draft.sending && !draft.sending.inFlight;
   return (
-    <div className={cx("flex min-w-0 items-center gap-2 px-1 text-submeta", tone)} role="status">
+    <div className={cx("flex min-w-0 items-center gap-2", inset ? "px-4" : "px-1", "text-submeta", tone)} role="status">
       {answer && answer.status !== "failed" && <Icon name="check" size={12} className="shrink-0" />}
       <span className="min-w-0 flex-1 truncate" title={typeof line === "string" ? line : undefined}>{line}</span>
       {draft.elsewhere && answer && <span className="shrink-0 truncate">{t("ui-assistantcard.elsewhere_short")}</span>}

@@ -123,6 +123,9 @@ func CheckAssistantView(v *View) error {
 		if len(page.Pages) > 0 {
 			return fmt.Errorf("pages.%s: detail pages refer to the root pages; do not nest pages", name)
 		}
+		if len(page.Counts) > 0 {
+			return fmt.Errorf("pages.%s: counts belong on the card's root, not a detail page", name)
+		}
 	}
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -348,6 +351,10 @@ func stripAssistantFields(v *View, keepPageNavigation bool) []string {
 	if len(v.Pages) > 0 {
 		drop("pages")
 		v.Pages = nil
+	}
+	if len(v.Counts) > 0 {
+		drop("counts")
+		v.Counts = nil
 	}
 	if v.Search != nil && assistantOnlyAction(&v.Search.Action, keepPageNavigation) {
 		drop("assistant_action")

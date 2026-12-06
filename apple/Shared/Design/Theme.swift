@@ -595,6 +595,11 @@ nonisolated enum Theme {
         static let presentationRoomy: CGFloat = 700
         static let presentationWide: CGFloat = 1100
         static let presentationShare: CGFloat = 0.84
+        /// The most of the page a pinned card takes open under its conversation's top bar (#23000); more scrolls in it.
+        static let pinnedCardShare: CGFloat = 0.6
+        /// A pinned card's title and status column beside its counts (#23000), scaled with the text: "While you were
+        /// away" in two lines, so four counts keep their labels whole on an iPhone.
+        static let pinnedCardLead: CGFloat = 92
         /// The square a new avatar is cropped in (Settings › Appearance › Avatar › New from Photo): no wider than this,
         /// narrower when the sheet is.
         static let avatarCrop: CGFloat = 320

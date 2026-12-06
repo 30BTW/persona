@@ -92,6 +92,22 @@
   mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
 }
 
+/* Under a conversation's pinned card (#23000, views/chat/PinnedCard.tsx) the conversation shows nothing drawn in part
+   at its top: while it scrolls its top edge fades over CONVERSATION_FADE, clear for its first 8 px; once it rests,
+   PinnedCard.tsx hides what crosses the edge down to the gap under it (`--pinned-cover`, `--pinned-fade` 0). */
+:has(> [data-pinned-card]) [data-chat-scroll] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent var(--pinned-cover, 8px), #000 calc(var(--pinned-cover, 8px) + var(--pinned-fade, 16px)));
+  mask-image: linear-gradient(to bottom, transparent var(--pinned-cover, 8px), #000 calc(var(--pinned-cover, 8px) + var(--pinned-fade, 16px)));
+}
+
+/* The open pinned card's own scroll rests at its start, a section's or a row's, never with a line cut under its count
+   row, once a hand scrolls it; PinnedCard.tsx leaves blank room under its end so the last stop shows the end
+   (`endRoom`). */
+[data-pinned-scroll] { scroll-snap-type: y mandatory; }
+[data-pinned-scroll] > div,
+[data-pinned-scroll] section,
+[data-pinned-scroll] [data-pinned-break] { scroll-snap-align: start; }
+
 /* An open Assistant tray and the composer share at most half the visible viewport. */
 [data-chat-dock]:has(.assistant-action-tray) { max-height: var(--assistant-dock-open-max); }
 /* a plan card's Start row, stuck to the tray's bottom edge, keeps a hairline over what scrolls under it */

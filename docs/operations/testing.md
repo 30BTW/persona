@@ -1961,7 +1961,7 @@ Inspect simulator logs for missing `DemoHub` APIs:
 Dedicated loopback mock: `python3 scripts/mock/assistant_views_hub.py --port 0 --port-file /tmp/view-hub.port`, system-assigned port; read/pass
 `TEST_RUNNER_PERSONA_MOCK_HUB=http://127.0.0.1:<port> xcodebuild test … -only-testing:PersonaUITests/AssistantLiveViewTests`.
 Fixtures `schema/extension/examples/assistant/progress.json`, `progress-updated.json`: initial version 1, `POST /mock/views/update` pushes 2,
-`POST /mock/views/stale` pushes 1 without changing latest snapshot. Actual App checks progress updates in place, one feed row, stale cannot overwrite; light/dark with inspected shots.
+`POST /mock/views/stale` pushes 1 without changing latest snapshot, `POST /mock/views/pin` pushes 2 pinned to the top, with a leading status line and counts, `POST /mock/views/pin-long` the same with its steps listed five times, longer than the open card's share of the page, and `POST /mock/views/pin-new` a newer card that takes the pin (`AssistantPinnedCardTests`, #23000). Actual App checks progress updates in place, one feed row, stale cannot overwrite; light/dark with inspected shots.
 
 `AssistantViewsStoreTests` checks hub-group/chat isolation, monotonic versions, create/snapshot reorder, invalid ownership, reconnect, stale requests after switch, old hub without views.
 `AssistantViewActionStateTests` checks revision ordering of `view_actions`/`assistant_view_action`, preserving selected content/answered state, old formats/other-event action fields, reconnect send recovery.

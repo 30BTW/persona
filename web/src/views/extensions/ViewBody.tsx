@@ -25,6 +25,7 @@ import { ROW_ICON } from "./icon-map";
 import { SegmentedTrack } from "../../ui/Segmented";
 import { colorOf, hue, hueTint } from "../../lib/extension-ui-v6";
 import { Badge, Carousel, DateInput, glyphOf, Grid, ImageItem, MultiChoice, MultilineInput, SliderLine, Sparkline, TrailingControl, useImage, useRowMenu, type V6Handlers } from "./ViewBody6";
+import { PINNED_BREAK, pinnedBadgeInk, usePinnedCardLook } from "./pinned-look";
 
 const ViewBody14Item = lazyPage<{
   item: UIItem;
@@ -120,8 +121,9 @@ export interface ViewHandlers extends V6Handlers {
   exportMode?: boolean;
 }
 
-/** Where a section's title is drawn: the section, the kind of place it is in, and whether it heads several cards. */
-export type SectionHeadAt = { section: UISection; card?: boolean; compact?: boolean; embedded?: boolean; bare?: boolean; runs: number };
+/** Where a section's title is drawn: the section, the kind of place it is in, and whether it heads several cards.
+ *  `pinned`: in the conversation's pinned card (pinned-look.ts). */
+export type SectionHeadAt = { section: UISection; card?: boolean; compact?: boolean; embedded?: boolean; bare?: boolean; runs: number; pinned?: boolean };
 
 export { INERT } from "./view-sections-lazy";
 
@@ -207,6 +209,7 @@ interface SectionProps extends ViewHandlers {
 const STANDALONE = new Set(["code", "diff", "comment_thread", "grid", "carousel", "html"]);
 
 export function Section({ section, embedded, compact, unified, bare, card, onPicked, ...rest }: SectionProps) {
+  const pinned = usePinnedCardLook();
   // Section-level callbacks (including MoreLine) use the section's key under the explicit stream adapter.
   if (section.key && rest.nodeHandlers) rest = { ...rest, ...rest.nodeHandlers(section.key), nodeHandlers: rest.nodeHandlers };
   const items = section.items ?? [];
@@ -220,7 +223,7 @@ export function Section({ section, embedded, compact, unified, bare, card, onPic
     else runs.push({ standalone, items: [it] });
   }
   if (!runs.length) runs.push({ standalone: false, items: [] });
-  const head = rest.head?.({ section, card, compact, embedded, bare, runs: runs.length }, rest);
+  const head = rest.head?.({ section, card, compact, embedded, bare, runs: runs.length, pinned }, rest);
   return (
     <section style={{ animation: `fade-up 280ms ${EASE} both` }} className={cx(runs.length > 1 && "flex flex-col gap-3", bare && "py-0.5")}>
       {head ?? (section.title && (
@@ -255,6 +258,9 @@ const COLS: Record<number, string> = { 2: "grid @min-[36rem]:grid-cols-2", 3: "g
 
 function Run({ items, embedded, compact, unified, bare, onPicked, more, cols, ...rest }: Omit<SectionProps, "section"> & { items: UIItem[]; more?: UIMore; cols?: number }) {
   const bs = blocks(items);
+  // in the pinned card: no hairlines between rows, and a mark under each block where its open height may end
+  const pinned = usePinnedCardLook();
+  const mark = pinned ? { [PINNED_BREAK]: "" } : {};
   // the first row of the run: a row after it begins the list's next entry even when the one before has more lines under
   // its row (a progress, a text: an account and its quota), so the hairline goes above it too
   const firstRow = bs.findIndex((b) => b.kind === "item" && b.item.type === "row");
@@ -272,7 +278,7 @@ function Run({ items, embedded, compact, unified, bare, onPicked, more, cols, ..
     if (b.kind === "metrics") return { key, draw: (style) => <div key={key} className={span} style={style}>{b.items.map((item) => <Item key={item.key} item={item} unified={unified} {...rest} />)}</div> };
     if (b.kind === "buttons")
       return { key, draw: (style) => (
-        <div key={key} className={cx(unified ? "p-v14-action-row" : "flex flex-wrap items-center gap-2 px-4 py-2.5", span)} style={style}>
+        <div key={key} {...mark} className={cx(pinned ? "flex flex-col gap-2 px-4 py-2" : unified ? "p-v14-action-row" : "flex flex-wrap items-center gap-2 px-4 py-2.5", span)} style={style}>
           {b.items.map((it, j) => (
             <ItemButton key={it.key ?? j} item={it} unified={unified} busy={rest.busy} onPress={rest.onPress} nodeHandlers={rest.nodeHandlers} canPress={rest.canPress} chosen={rest.chosen} />
           ))}
@@ -284,9 +290,10 @@ function Run({ items, embedded, compact, unified, bare, onPicked, more, cols, ..
     return { key, draw: (style) => (
       <div
         key={key}
+        {...mark}
         data-v14-item-wrap={unifiedSplit ? "" : undefined}
         data-v14-control-stack={isControlStack ? "" : undefined}
-        className={cx(divided && !unified && "border-t border-line", span)}
+        className={cx(divided && !unified && !pinned && "border-t border-line", span)}
         style={style}
       >
         <Item item={b.item} compact={compact} unified={unified} onPicked={onPicked} {...rest} />
@@ -370,10 +377,31 @@ function ItemButton(props: { item: UIItem; unified?: boolean; busy: string; onPr
 }
 
 function NativeItemButton({ item, unified, busy, onPress, canPress, chosen }: { item: UIItem; unified?: boolean; busy: string; onPress: SectionProps["onPress"]; canPress?: ViewHandlers["canPress"]; chosen?: string }) {
+  const pinned = usePinnedCardLook();
   if (!item.action) return null;
   const destructive = item.role === "destructive";
   const picked = !!chosen && chosen === item.action.id;
   const disabled = (!!busy && busy !== item.action.id) || (canPress ? !canPress(item.action) : false);
+  if (pinned)
+    // in the pinned card: a tinted capsule the card's width, the accent's words on its wash over the surface, lighter
+    // than the card's gray in light and darker in dark, so they hold 4.5:1 (pinned-look.ts)
+    return (
+      <button
+        type="button"
+        disabled={disabled || busy === item.action.id}
+        aria-busy={busy === item.action.id || undefined}
+        onClick={() => onPress(item.action!, destructive)}
+        title={item.title}
+        className={cx(
+          "flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-full px-4 text-meta font-semibold transition-[background-color,color,transform,opacity,filter] duration-150 enabled:hover:brightness-105 enabled:active:scale-[0.96] disabled:opacity-45",
+          destructive ? "text-red" : "text-accent-ink",
+        )}
+        style={{ background: `color-mix(in srgb, ${destructive ? "var(--red)" : "var(--accent)"} 14%, var(--surface))` }}
+      >
+        {busy === item.action.id ? <Spinner /> : picked ? <Icon name="check" size={14} stroke={2.1} /> : null}
+        <span className="truncate">{item.title}</span>
+      </button>
+    );
   if (unified) {
     return (
       <button
@@ -825,21 +853,26 @@ function RowLead({ item, onImageFailed }: { item: UIItem; onImageFailed?: () => 
  */
 function Row({ item: it, busy, onPress, pressable, chosen, h }: { item: UIItem; busy: string; onPress: ViewHandlers["onPress"]; pressable: (a: UIAction) => boolean; chosen?: string; h: V6Handlers }) {
   const menu = useRowMenu(it.actions, ROW_ICON, onPress, !busy);
+  const pinned = usePinnedCardLook();
   const c = it.control;
   const slider = c?.kind === "slider";
   const body = (
     <>
       <RowLead item={it} onImageFailed={h.onImageFailed} />
+      {pinned ? (
+        <PinnedRowLines item={it} />
+      ) : (
       <div className="min-w-0 flex-1">
         <div className="truncate text-[13px] text-ink">{it.title}</div>
         {/* read, not cut at one line: two lines at most, as iOS draws it (#13605); the row's button never wraps */}
         {it.subtitle && <div className="mt-0.5 line-clamp-2 text-submeta break-words whitespace-normal text-ink-3">{it.subtitle}</div>}
       </div>
+      )}
       {it.spark && <Sparkline spark={it.spark} />}
       {it.value && !slider && <span className="min-w-0 max-w-[45%] truncate text-[12.5px] text-ink-2 tabular-nums"><Rolling value={it.value} /></span>}
       {/* a slider's row says the value it is at, as the thumb moves */}
       {slider && <span className="shrink-0 truncate text-[12.5px] text-ink-2 tabular-nums">{sliderText(c, h)}</span>}
-      {it.badge?.text && <Badge badge={it.badge} />}
+      {it.badge?.text && !pinned && <Badge badge={it.badge} />}
       {it.action && (busy === it.action.id ? <Spinner /> : <Icon name={chosen === it.action.id ? "check" : "chevronRight"} size={12} stroke={2} className={cx("shrink-0", chosen === it.action.id ? "text-accent" : "text-ink-3")} />)}
     </>
   );
@@ -849,12 +882,12 @@ function Row({ item: it, busy, onPress, pressable, chosen, h }: { item: UIItem; 
       disabled={!!busy || !pressable(it.action)}
       aria-pressed={chosen ? chosen === it.action.id : undefined}
       onClick={() => onPress(it.action!)}
-      className={cx("flex min-w-0 flex-1 w-full items-center gap-3 py-2.5 pl-4 text-left whitespace-nowrap transition-colors enabled:hover:bg-hover", chosen === it.action.id && "bg-accent-tint", c && !slider ? "pr-2" : menu.button ? "pr-1" : "pr-4")}
+      className={cx("flex min-w-0 flex-1 w-full items-center gap-3", pinned ? "py-1.5" : "py-2.5", "pl-4 text-left whitespace-nowrap transition-colors enabled:hover:bg-hover", chosen === it.action.id && "bg-accent-tint", c && !slider ? "pr-2" : menu.button ? "pr-1" : "pr-4")}
     >
       {body}
     </button>
   ) : (
-    <div className={cx("flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 whitespace-nowrap", c && !slider ? "pr-2" : menu.button ? "pr-1" : "pr-4")}>{body}</div>
+    <div className={cx("flex min-w-0 flex-1 items-center gap-3", pinned ? "py-1.5" : "py-2.5", "pl-4 whitespace-nowrap", c && !slider ? "pr-2" : menu.button ? "pr-1" : "pr-4")}>{body}</div>
   );
   if (!c && !menu.button) return line;
   return (
@@ -870,6 +903,31 @@ function Row({ item: it, busy, onPress, pressable, chosen, h }: { item: UIItem; 
       </div>
       {slider && <SliderLine control={c} label={it.title || c.name} h={h} />}
       {menu.menu}
+    </div>
+  );
+}
+
+/**
+ * A row's lines in the pinned card (pinned-look.ts): its title in the card's size, its subtitle in two lines at most,
+ * and its badge leading the subtitle as words in its color before " · ", or, without a subtitle, the title as a tag on
+ * a 14% wash of its color (the iPhone's `pinnedLines`).
+ */
+function PinnedRowLines({ item: it }: { item: UIItem }) {
+  const badge = it.badge?.text ? it.badge : undefined;
+  const ink = badge ? pinnedBadgeInk(badge) : undefined;
+  const wash = badge && (colorOf(badge.color) && toneOf(badge.tone) === "neutral" ? hueTint(badge.color) : `color-mix(in srgb, ${ink} 14%, transparent)`);
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 items-center gap-1.5">
+        {badge && !it.subtitle && <span className="shrink-0 rounded-chip px-1.5 text-label font-semibold" style={{ color: ink, background: wash }}>{badge.text}</span>}
+        <span className="min-w-0 truncate text-meta text-ink">{it.title}</span>
+      </div>
+      {it.subtitle && (
+        <div className="mt-0.5 line-clamp-2 text-label leading-snug break-words whitespace-normal text-ink-2">
+          {badge && <><span className="font-semibold" style={{ color: ink }}>{badge.text}</span>{" · "}</>}
+          {it.subtitle}
+        </div>
+      )}
     </div>
   );
 }

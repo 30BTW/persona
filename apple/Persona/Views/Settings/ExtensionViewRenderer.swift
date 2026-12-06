@@ -313,6 +313,7 @@ struct ExtensionItemRow: View {
     @Environment(\.extensionPicture) private var picture
     @Environment(\.extensionV14Runtime) private var v14Runtime
     @Environment(\.extensionItemLocation) private var itemLocation
+    @Environment(\.assistantCardPinned) private var pinned
     var model: (any ExtensionViewControlling)?
     @Binding var link: LinkTarget?
 
@@ -349,7 +350,8 @@ struct ExtensionItemRow: View {
             .extensionRowActions(resolvedRow.actions, model: model, link: $link)
         case .button(let b):
             if let model {
-                if v14Runtime != nil {
+                // In an open pinned card a button keeps the pinned card's own tinted look (#23000).
+                if v14Runtime != nil && !pinned {
                     ExtensionActionButton(action: b.action, title: b.title, destructive: b.role == "destructive", model: model, link: $link) {
                         HStack(spacing: Theme.Space.s) {
                             if model.selected(b.action.id) {
@@ -379,7 +381,10 @@ struct ExtensionItemRow: View {
                             Text(b.title).lineLimit(1).minimumScaleFactor(0.8)
                             if model.running == b.action.id { ProgressView().controlSize(.small) }
                         }
+                        // In an open pinned card, the whole width (#23000).
+                        .frame(maxWidth: pinned ? .infinity : nil)
                     }
+                    .pinnedCardButton()
                 }
             } else if picture {
                 if v14Runtime != nil {
@@ -605,6 +610,7 @@ struct ExtensionViewStack: View {
     @Environment(\.assistantHTMLRendering) private var htmlContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.extensionV14Runtime) private var v14Runtime
+    @Environment(\.assistantCardPinned) private var pinned
     var view: ExtensionView
     var model: (any ExtensionViewControlling)?
     /// The first section's heading when it has none of its own.
@@ -616,7 +622,7 @@ struct ExtensionViewStack: View {
     @Binding var link: LinkTarget?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: v14Runtime != nil ? EditorialV35.sectionGap : (cards ? Theme.Space.l : Theme.Space.m)) {
+        VStack(alignment: .leading, spacing: v14Runtime != nil && !pinned ? EditorialV35.sectionGap : (cards ? Theme.Space.l : Theme.Space.m)) {
             if let search = view.search, let model, model.managesConfirmation {
                 ExtensionSearchRow(search: search, model: model, link: $link)
             }

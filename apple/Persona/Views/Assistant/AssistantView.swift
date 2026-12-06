@@ -82,6 +82,8 @@ struct AssistantView: View {
     @State private var openedSpace: DomainSpacePage?
     /// What a space conversation's category chips take under the top bar (#13500): the conversation leaves it free.
     @State private var categoriesHeight: CGFloat = 0
+    /// The conversation's pinned card's height under the bar, folded or open (#23000): the conversation leaves it free.
+    @State private var pinnedHeight: CGFloat = 0
     @State private var showRecordings = false
     /// The sidebar (Chat History, or a drag to the right anywhere on the page): docs/apple/ios.md「Persona top bar and sidebar」.
     @State private var drawer = AssistantDrawer()
@@ -403,7 +405,11 @@ struct AssistantView: View {
         }
         // A space conversation's categories under the bar (#13500); the conversation leaves their height free.
         .overlay(alignment: .top) { spaceCategories }
-        .environment(\.assistantTopExtra, currentSpace == nil ? 0 : categoriesHeight)
+        // The conversation's pinned card under the bar (#23000), and under the categories when there are any; the
+        // conversation leaves its height free, folded or open, and leaves the card out of the transcript.
+        .overlay(alignment: .top) { pinnedCard }
+        .environment(\.assistantTopExtra, (currentSpace == nil ? 0 : categoriesHeight) + pinnedHeight)
+        .environment(\.pinnedCardShown, true)
         #if os(iOS)
         // A message pressed in the conversation, over the bar too: the whole page dims (#3188).
         .overlay { MessageLiftHostLayer(host: liftHost) }
@@ -1005,6 +1011,19 @@ struct AssistantView: View {
     private func enterSpace(_ slug: String) {
         backToRoot()
         present(.space(slug))
+    }
+
+    /// The conversation's pinned card, under the bar (and the categories): nothing while it has none (#23000). The
+    /// conversation leaves its height free, folded or open: the card never covers it.
+    @ViewBuilder private var pinnedCard: some View {
+        if let key = current, pending == nil {
+            GeometryReader { g in
+                // Right under the bar its page color reaches up to the fog's solid part; under categories or a rail, not.
+                PinnedCard(conversation: key, page: g.size.height, room: $pinnedHeight,
+                           above: currentSpace == nil && railEdge == nil ? AssistantTopBar.height - AssistantTopBar.fogSolid : 0)
+            }
+            .padding(.top, AssistantTopBar.room(railEdge) + (currentSpace == nil ? 0 : categoriesHeight))
+        }
     }
 
     /// The chips of the open space conversation's categories, under the top bar, measured for the room they take.

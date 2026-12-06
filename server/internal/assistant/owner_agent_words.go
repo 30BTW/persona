@@ -109,7 +109,7 @@ func (h ownerWordsHost) StartConversation(ctx context.Context, text string, src 
 func (h ownerWordsHost) ShowCard(ctx context.Context, machine, conversation, id string, v wire.View) error {
 	st, err := h.s.viewsStore()
 	if err == nil {
-		_, err = h.s.showView(ctx, st, machine, conversation, id, &v)
+		_, err = h.s.showView(ctx, st, machine, conversation, id, &v, db.AssistantViewPinTop) // pinned: ownerwords/progress
 	}
 	return err
 }

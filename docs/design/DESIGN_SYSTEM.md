@@ -3954,6 +3954,58 @@ a page's title is "Ownership line (#15017)" below. What the iPhone and iPad do o
   whose extension id starts with "-" (Dashboards' watch cards, `g_…`, which the hub lists only to the web's Overview) is
   never asked for or drawn there.
 
+## A card pinned to the top of a conversation (#23000)
+
+The progress summary ("While you were away", `docs/assistant/owner-utterances.md` "Progress") is a live card the hub
+pins to the top of the main chat (`AssistantView.pin`, `docs/assistant/assistant-views.md`). The owner chose this
+layout: a summary that lands at the bottom of a chat as a full card takes a whole screen and scrolls away with the
+conversation, while what it summarizes stays relevant until the next one. Its look is the owner's choice of three
+(option B, 12-05): a card of four numbers read at a glance, which opens in place.
+
+- **Where**: under the conversation's top bar, in the slot row the conversation topics bar uses (web), under the top bar
+  and a space's categories (iPhone, the categories' pattern: the conversation leaves the card's height free under it,
+  folded or open, on the page's own color with a short fade under it, as the top bar's fog). At most one, the newest
+  pinned card; a newer one replaces it and arrives folded.
+- **Folded** (the default): a card in the assistant's bubble gray (iPhone `Theme.ChatBox.persona`) with the cards'
+  radius (`Theme.Radius.card`), inset by the page margin. Left, the card's title (semibold) and under it the card's
+  status (the text of its leading section keyed `status`, small, secondary), in a column `Theme.Size.pinnedCardLead`
+  wide (two lines for a long title); right, its counts (`View.counts`, at most four), each a large semibold tabular
+  number in its named color over its short label, evenly spaced; then a chevron. The counts and their words are the
+  hub's: the progress card counts Your call (blue), No reply (orange), Done (green) and To sort (purple), never In
+  progress (it asks nothing of the owner, and the chips over the composer count it by another rule, #23240). The whole
+  row is one button.
+- **Open**: the card grows in place under its count row, which stays on top as the index; nothing is drawn over the
+  conversation (no dim, no shadow, no line, no fade over the card): the conversation leaves the card's new height free,
+  so its newest message stays over the composer. The card takes at most `pinnedCardShare` of the page under the top bar
+  (iPhone `Theme.Size.pinnedCardShare`, web `max-h-[60vh]`) and its height ends between two of its rows (iPhone
+  `pinnedCardBreak()`; web `data-pinned-break` under each block, measured by `offsetTop`), so none is cut in half; past that it scrolls inside, with a thin scroll indicator that flashes
+  as it opens. On the iPhone that scroll comes to rest with a whole section title or row under the count row, at the
+  card's end too (`pinnedCardScrollStops`: a block's or a row's end, blank room under the end where it needs it); the
+  web the same once a hand scrolls it (`[data-pinned-scroll]` snapping to a section's or a row's start, `endRoom`).
+  The open height also leaves the conversation its newest turn whole above the composer (web `leaveRoom`: at most
+  60vh, less what the conversation lacks for that turn, never under half of 60vh), and while the card is drawn the
+  conversation under it shows nothing drawn in part at its top: once it rests, what crosses its top edge (a line, a
+  card's ground, an icon) is hidden down to the gap under it (web `coverFrom`, `--pinned-cover`); while it scrolls,
+  the edge fades (24 px, clear for its first 8 px). Drawn by the shared card renderer with its pages and actions, it leaves out on its first page the title
+  and the status section, and its own card frame. Inside the pinned card only: a section's title takes its icon's
+  named color (gray reads as the secondary ink; the darker text hues, so it holds its contrast on the gray), rows are a
+  size smaller (`Theme.Font.secondary` over `caption`), a row's badge leads its second line as words in its color
+  before a " · " (Stuck in `Theme.cautionText`), or, without one, its title as a tag on a 14% wash of its color (New
+  task in purple), and a button is a large tinted capsule the card's width (Review and confirm). The count row or the
+  chevron folds it.
+- **The transcript** leaves a pinned card out wherever the page draws it; anywhere else (an embedded chat, a client
+  without it) the card stays where it was shown, which is also how an older hub's cards look.
+- **Tokens and components**: iPhone `Theme.ChatBox.persona`, `Theme.Radius.card`, `Theme.Space.page`,
+  `Theme.Size.pinnedCardLead` and `pinnedCardShare`, `Theme.Font.secondaryStrong` and `label` (title and status),
+  `title` (numbers), `sectionHeader`, `secondary`, `caption`, `Theme.Hue` through `pinnedInk`, `Theme.Icon.expand` /
+  `collapse`, `Theme.Motion.standard`, the button a capsule of `Theme.accentTint` with the accent's words (the system's
+  bordered style draws a gray fill there, not the tint). Web (`views/extensions/pinned-look.ts`, a
+  context the renderer reads only inside the pinned card): `bg-neutral-bubble`, `rounded-card`, `text-meta` /
+  `text-label`, `text-xl` numbers, `pinnedInk` (the named `--hue-*` mixed 70% toward `--ink`, so words hold 4.5:1 on the
+  gray), the button the accent's words on a 14% accent wash over `--surface`. Accessibility: the count row is one button named
+  for the card, with the status and each count ("1 Your call") as its value (iPhone) or in its name (web), and a hint /
+  `aria-expanded` saying whether it opens or folds; the conversation stays in reach while the card is open.
+
 ## Presenting a weekly review (#19125)
 
 The weekly review (`docs/assistant/weekly-review.md`) is the first content Persona presents a page at a time. Its

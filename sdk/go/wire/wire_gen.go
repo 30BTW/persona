@@ -2659,6 +2659,10 @@ type View struct {
 	Model *DataModel `json:"model,omitempty"`
 	// Preferred presentation mode for the card (UI version 14): inline (default), side_panel, or fullscreen.
 	DisplayMode string `json:"display_mode,omitempty"`
+	// An assistant card's few numbers that say it at a glance (#23000), in the order drawn: a client that folds the card
+	// (a pinned card's bar) shows them beside its title, and keeps them on top as the open card's index. Absent for
+	// none. The card's root only: a detail page carries none, and extension views leave it out.
+	Counts []ViewCount `json:"counts,omitempty"`
 }
 
 type Section struct {
@@ -3496,6 +3500,31 @@ type AssistantView struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 	// Fail-closed context sensitivity classification for Phase 3 HTML/MCP execution routing.
 	Sensitivity string `json:"sensitivity,omitempty"`
+	// Where the card is pinned in its conversation besides where it was shown; absent for none. A conversation has at
+	// most one pinned card.
+	Pin AssistantViewPin `json:"pin,omitempty"`
+}
+
+// AssistantViewPin: where a live card is pinned in its conversation (#23000): top, a bar under the conversation's
+// header that opens to the card, in place of the card in the transcript. A client that does not draw the bar, or does
+// not know the value, draws the card where it was shown.
+// A value this side does not know keeps its raw string and is not Valid.
+type AssistantViewPin string
+
+const (
+	AssistantViewPinTop AssistantViewPin = "top"
+)
+
+// AssistantViewPins are the values of AssistantViewPin, in order.
+var AssistantViewPins = []AssistantViewPin{AssistantViewPinTop}
+
+// Valid reports whether v is one of AssistantViewPins.
+func (v AssistantViewPin) Valid() bool {
+	switch v {
+	case AssistantViewPinTop:
+		return true
+	}
+	return false
 }
 
 type ViewAction struct {
@@ -3790,6 +3819,15 @@ type TableColumn struct {
 type EmptyButton struct {
 	Title  string `json:"title"`
 	Action Action `json:"action"`
+}
+
+// ViewCount: one of an assistant card's counts (#23000): how many there are of one thing the card lists, its short
+// label and its named color. The hub's words and color: a client draws them as they come, never counting the card's
+// rows itself.
+type ViewCount struct {
+	Label string `json:"label"`
+	Count int    `json:"count"`
+	Color string `json:"color,omitempty"`
 }
 
 type Badge struct {
@@ -11976,6 +12014,7 @@ var newDef = map[string]func() any{
 	"Thumbnail":                      func() any { return new(Thumbnail) },
 	"TableColumn":                    func() any { return new(TableColumn) },
 	"EmptyButton":                    func() any { return new(EmptyButton) },
+	"ViewCount":                      func() any { return new(ViewCount) },
 	"Badge":                          func() any { return new(Badge) },
 	"Choice":                         func() any { return new(Choice) },
 	"ChartSeries":                    func() any { return new(ChartSeries) },

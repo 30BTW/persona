@@ -276080,6 +276080,30 @@
           }
         }
       }
+    },
+    "Pinned": {
+      "comment": "The title of a card pinned to the top of a conversation when the card has none (#23000).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ピン留め"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置顶"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

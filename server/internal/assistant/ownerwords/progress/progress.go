@@ -64,8 +64,8 @@ type Host interface {
 	StartConversation(ctx context.Context, text string, source *proto.MessageSource, title string) (machine, conversation string, err error)
 	// ArchiveConversation archives a run's conversation when the run ends; it says whether that changed anything.
 	ArchiveConversation(ctx context.Context, machine, conversation string) (bool, error)
-	// ShowCard puts v into conversation's feed as the live card id, made on machine; DrawCard redraws card id of
-	// conversation as v.
+	// ShowCard puts v into conversation's feed as the live card id, made on machine, pinned to the conversation's top:
+	// it takes the pin from the conversation's card before it. DrawCard redraws card id of conversation as v.
 	ShowCard(ctx context.Context, machine, conversation, id string, v wire.View) error
 	DrawCard(ctx context.Context, conversation, id string, v wire.View) error
 	// CloseTask closes a task through the Task Kernel's path (the owner says it is none).

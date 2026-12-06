@@ -8,20 +8,31 @@ import PersonaWire
 /// A row's look: what leads it (an icon, an avatar or a thumbnail), its title and subtitle, its value and badge, and a
 /// chevron when it can be used (a spinner while it runs); `trailing` at its very end (a control, UI version 6).
 /// At the accessibility text sizes the title wraps and the value and badge go under it, so neither is cut to a word
-/// beside the other (#5634); the default sizes keep them on one line.
+/// beside the other (#5634); the default sizes keep them on one line. In the hub's open pinned card (#23000,
+/// `assistantCardPinned`) a row is a size smaller and its badge leads its second line, in the badge's color before a
+/// " · ", or, without one, its title, as a tag.
 struct ExtensionComponentRowLabel<Trailing: View>: View {
     var row: ExtensionRowComponent
     var model: (any ExtensionViewControlling)?
     var chevron: Bool
     @ViewBuilder var trailing: Trailing
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.assistantCardPinned) private var pinned
 
     var body: some View {
         HStack(spacing: Theme.Space.m) {
             leading
-            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                Text(row.title).font(Theme.Font.body).lineLimit(1).minimumScaleFactor(0.8)
-                if let s = row.subtitle, !s.isEmpty { Text(s).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(2) }
+            if pinned {
+                // First in line for the row's width, before the spacer.
+                pinnedLines.layoutPriority(1)
+            } else {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text(row.title).font(Theme.Font.body).lineLimit(1).minimumScaleFactor(0.8)
+                    if let s = row.subtitle, !s.isEmpty { Text(s).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(2) }
+                }
+                // A row with an action is a button's label, and a button centers the lines of its text: a subtitle on
+                // two lines stays leading like every other row (#23000).
+                .multilineTextAlignment(.leading)
             }
             Spacer(minLength: Theme.Space.s)
             details(lines: 1)
@@ -40,12 +51,54 @@ struct ExtensionComponentRowLabel<Trailing: View>: View {
         .contentShape(.rect)
     }
 
-    /// The trend (UI version 6), the value and the badge: after the title's column.
+    /// A row's lines in an open pinned card: its title, and its subtitle in two lines at most; the badge before the
+    /// subtitle in its own color, or as a tag before the title when there is no subtitle.
+    private var pinnedLines: some View {
+        let subtitle = row.subtitle ?? ""
+        let badge = row.badge.flatMap { $0.text.isEmpty ? nil : $0 }
+        return VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            HStack(spacing: Theme.Space.sm) {
+                if let badge, subtitle.isEmpty {
+                    Text(badge.text)
+                        .font(Theme.Font.labelStrong)
+                        .foregroundStyle(Self.ink(badge))
+                        .padding(.horizontal, Theme.Space.sm)
+                        .padding(.vertical, Theme.Space.xxs)
+                        .background(Self.ink(badge).opacity(0.14), in: .rect(cornerRadius: Theme.Radius.badge))
+                }
+                // Every row's title the same size: a minimum scale shrank some short titles to 0.8 in this nested
+                // layout, row by row; one too long for the line ends in "…" instead.
+                Text(row.title).font(Theme.Font.secondary).lineLimit(1)
+            }
+            if !subtitle.isEmpty {
+                Group {
+                    if let badge {
+                        Text(badge.text).foregroundStyle(Self.ink(badge)).fontWeight(.semibold) + Text(verbatim: " · ") + Text(subtitle)
+                    } else {
+                        Text(subtitle)
+                    }
+                }
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            }
+        }
+        .multilineTextAlignment(.leading)
+    }
+
+    /// A badge's words in the pinned card: its tone's text color, else its named color's (`pinnedInk`).
+    private static func ink(_ b: ExtensionBadge) -> Color {
+        if let t = b.tone, t != "neutral" { return t == "caution" ? Theme.cautionText : ExtensionUIStyle.tone(t) }
+        return pinnedInk(b.color)
+    }
+
+    /// The trend (UI version 6), the value and the badge: after the title's column (in the pinned card the badge is in
+    /// the lines, `pinnedLines`).
     @ViewBuilder private func details(lines: Int) -> some View {
         // UI version 6: its trend before its value.
         if let spark = row.spark { ExtensionSparkLine(spark: spark) }
         if let v = row.value, !v.isEmpty { ExtensionChangingText(v).font(Theme.Font.body.monospacedDigit()).foregroundStyle(.secondary).lineLimit(lines) }
-        if let b = row.badge {
+        if let b = row.badge, !pinned {
             // Drawn again with another tone, its colors change; with other words, they fade in (#37).
             Chip(text: b.text, look: ExtensionUIStyle.badge(b))
                 .contentTransition(.opacity)
@@ -534,8 +587,10 @@ struct ExtensionStatGrid: View {
     var componentKey: String? = nil
     @Environment(\.extensionV14Runtime) private var v14Runtime
     @Environment(\.extensionItemLocation) private var itemLocation
+    @Environment(\.assistantCardPinned) private var pinned
 
-    private var isEditorialV14: Bool { v14Runtime != nil }
+    /// The hub's open pinned card keeps its own look (#23000).
+    private var isEditorialV14: Bool { v14Runtime != nil && !pinned }
 
     var body: some View {
         let shown = Array(stats.prefix(6))

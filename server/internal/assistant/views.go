@@ -48,7 +48,7 @@ func storedView(row db.AssistantViewRow) (wire.AssistantView, error) {
 	if err := json.Unmarshal(row.View, &v); err != nil {
 		return wire.AssistantView{}, err
 	}
-	return wire.AssistantView{ID: row.ID, Conversation: row.Conversation, Version: row.Version, View: v, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Sensitivity: visualanswers.ClassifyViewSensitivityForView(&v)}, nil
+	return wire.AssistantView{ID: row.ID, Conversation: row.Conversation, Version: row.Version, View: v, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Pin: wire.AssistantViewPin(row.Pin), Sensitivity: visualanswers.ClassifyViewSensitivityForView(&v)}, nil
 }
 
 func (s *Service) toolView(ctx context.Context, machine, conversation, name string, raw json.RawMessage) (string, error) {
@@ -75,7 +75,7 @@ func (s *Service) toolView(ctx context.Context, machine, conversation, name stri
 		if err != nil {
 			return "", fmt.Errorf("invalid view: %w", err)
 		}
-		out, err := s.showView(ctx, st, machine, conversation, "view_"+randomHex(8), v)
+		out, err := s.showView(ctx, st, machine, conversation, "view_"+randomHex(8), v, db.AssistantViewPinNone)
 		if err != nil {
 			return "", err
 		}

@@ -3667,6 +3667,12 @@ data class ExtensionView(
      * Preferred presentation mode for the card (UI version 14): inline (default), side_panel, or fullscreen.
      */
     @SerialName("display_mode") val displayMode: String? = null,
+    /**
+     * An assistant card's few numbers that say it at a glance (#23000), in the order drawn: a client that folds the
+     * card (a pinned card's bar) shows them beside its title, and keeps them on top as the open card's index. Absent
+     * for none. The card's root only: a detail page carries none, and extension views leave it out.
+     */
+    val counts: List<ExtensionViewCount>? = null,
 )
 
 @Serializable
@@ -5085,7 +5091,51 @@ data class ExtensionAssistantView(
      * Fail-closed context sensitivity classification for Phase 3 HTML/MCP execution routing.
      */
     val sensitivity: String? = null,
+    /**
+     * Where the card is pinned in its conversation besides where it was shown; absent for none. A conversation has at
+     * most one pinned card.
+     */
+    val pin: ExtensionAssistantViewPin? = null,
 )
+
+/**
+ * Where a live card is pinned in its conversation (#23000): top, a bar under the conversation's header that opens to
+ * the card, in place of the card in the transcript. A client that does not draw the bar, or does not know the value,
+ * draws the card where it was shown. A value this app does not know decodes to Unknown with the raw value, and
+ * encodes back as it came.
+ */
+@Serializable(with = ExtensionAssistantViewPinSerializer::class)
+sealed interface ExtensionAssistantViewPin {
+    val raw: String
+
+    data object Top : ExtensionAssistantViewPin { override val raw: String = "top" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionAssistantViewPin
+
+    companion object {
+        val ALL: List<ExtensionAssistantViewPin> = listOf(ExtensionAssistantViewPin.Top)
+
+        fun of(raw: String): ExtensionAssistantViewPin = when (raw) {
+            "top" -> ExtensionAssistantViewPin.Top
+            else -> ExtensionAssistantViewPin.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionAssistantViewPinSerializer : KSerializer<ExtensionAssistantViewPin> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionAssistantViewPin", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionAssistantViewPin {
+        val raw = decoder.decodeString()
+        val value = ExtensionAssistantViewPin.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionAssistantViewPin) {
+        encoder.encodeString(value.raw)
+    }
+}
 
 @Serializable
 data class ExtensionViewAction(
@@ -5393,6 +5443,17 @@ data class ExtensionTableColumn(
 data class ExtensionEmptyButton(
     val title: String = "",
     val action: ExtensionAction = ExtensionAction(),
+)
+
+/**
+ * One of an assistant card's counts (#23000): how many there are of one thing the card lists, its short label and its
+ * named color. The hub's words and color: a client draws them as they come, never counting the card's rows itself.
+ */
+@Serializable
+data class ExtensionViewCount(
+    val label: String = "",
+    val count: Int = 0,
+    val color: String? = null,
 )
 
 @Serializable

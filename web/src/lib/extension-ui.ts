@@ -409,6 +409,12 @@ export interface UISectionLink {
   action: UIAction;
 }
 
+/** A card's page without its leading section keyed `status`: the line a pinned card's count row says instead (#23000).
+ *  A `status` section anywhere else stays. */
+export function withoutLeadingStatus(view: UIView): UIView {
+  return view.sections[0]?.key === "status" ? { ...view, sections: view.sections.slice(1) } : view;
+}
+
 export interface UIView {
   title?: string;
   sections: UISection[];

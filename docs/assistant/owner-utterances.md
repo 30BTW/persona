@@ -321,15 +321,23 @@ conclusions (`todo_get`) and does not review acceptance again.
   through the guards every unattended assistant conversation has: sending to other people, deleting, spending,
   merging and deploying are asked first.
 - **The card** ("While you were away", or "How your matters stand" when asked for; key `view_progress_<run>`) is drawn
-  by code from what is stored, in this order: a status line; waiting for your decision (the run's decisions, opening
-  its conversation; lines an Agent waits on the owner for; tasks waiting on them); your messages with no answer; done,
-  waiting for you to look; in progress (working and stuck, one line each); new tasks and unsure sorting. At most 5 rows
-  a section, the rest on a page of their own. The last section's "Review and confirm" opens a form: keep a task the
+  by code from what is stored, in this order: a status line; waiting for your decision (the run's decisions, each row
+  the question itself with its options under it, opening its conversation; lines an Agent waits on the owner for; tasks
+  waiting on them); your messages with no answer; done, waiting for you to look; in progress (working and stuck, one
+  line each, a stuck one under a Stuck badge in the caution tone); new tasks (each under a New task badge) and unsure
+  sorting. At most 5 rows a section, the rest on a page of their own. Each section has its icon and named color (blue
+  your call, orange no answer, green done, gray in progress, purple to sort), and the card carries its counts
+  (`View.counts`, #23000): Your call, No reply, Done and To sort, each with its section's color and only when not zero,
+  in the owner's language. In progress is not counted: it asks nothing of the owner, and the main chat's chips count it
+  by another rule (#23240). The last section's "Review and confirm" opens a form: keep a task the
   triage opened, or say it is not a task (its lines are corrected so and the task is closed); put an unsure line on one
   of the latest open tasks, make it a new task, or call it not a task. **Apply** is served by the component, not the
   chat (`postViewAction` hands it the card's key), at once and without any model, through the queue's correction and
   "seen" paths; the card is drawn again with each settled row saying what became of it. A newer run's card replaces
-  the previous one, which says so. `view_update` refuses the card.
+  the previous one, which says so. `view_update` refuses the card. The card is pinned to the top of the main chat
+  (`AssistantView.pin`, #23000): the web and iPhone draw it as a count card under the chat's top bar (its title, status
+  and counts) that opens in place to the card, and leave it out of the transcript; a client without it draws the card in
+  the transcript where it was shown.
 - **What it keeps**: per line, `utterance_responses` (core, the manager's database; `ON DELETE CASCADE` from
   `owner_utterances`, so the queue's retention and a deleted conversation take it along): the summary, the kind, the
   basis (the run and how far it read each session), the run and when. Per task, on the Task Workspace's

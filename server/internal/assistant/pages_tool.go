@@ -367,7 +367,7 @@ func (s *Service) pageCreate(ctx context.Context, st pageStore, callMachine stri
 	case err != nil:
 		return "", err
 	}
-	if _, err := s.showView(ctx, views, callMachine, c.session, card, &preview); err != nil {
+	if _, err := s.showView(ctx, views, callMachine, c.session, card, &preview, db.AssistantViewPinNone); err != nil {
 		// the draft has no card to keep it from: it goes, as one the owner did not want
 		if _, _, derr := st.DeclineAssistantPage(context.WithoutCancel(ctx), card, time.Now()); derr != nil {
 			s.logf("assistant pages: dropping draft %s without its card: %v", p.ID, derr)
@@ -744,14 +744,14 @@ func readOnlySection(sec wire.Section) (wire.Section, bool) {
 	return out, len(out.Items) > 0
 }
 
-// showView puts v in conversation's feed as a new live card id, made on machine (view_show's path).
-func (s *Service) showView(ctx context.Context, st viewStore, machine, conversation, id string, v *wire.View) (wire.AssistantView, error) {
+// showView puts v in conversation's feed as a new live card id, made on machine, pinned as pin (view_show's path).
+func (s *Service) showView(ctx context.Context, st viewStore, machine, conversation, id string, v *wire.View, pin string) (wire.AssistantView, error) {
 	view, err := json.Marshal(v)
 	if err != nil {
 		return wire.AssistantView{}, err
 	}
 	at := time.Now().UTC()
-	row := db.AssistantViewRow{ID: id, Conversation: conversation, MachineID: machine, View: view, Version: 1, CreatedAt: at, UpdatedAt: at}
+	row := db.AssistantViewRow{ID: id, Conversation: conversation, MachineID: machine, View: view, Version: 1, CreatedAt: at, UpdatedAt: at, Pin: pin}
 	out, err := storedView(row)
 	if err != nil {
 		return wire.AssistantView{}, err
