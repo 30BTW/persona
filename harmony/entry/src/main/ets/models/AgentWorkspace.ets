@@ -1869,7 +1869,10 @@ export class AgentWorkspace {
     const prepared = this.filterAndFoldAgentRows(sessions);
     return this.adapter.project({
       rows:this.listRows(prepared.listed), includeSourceFilters:true, grouping:'repo', quick, query, machineFilter:machine,
-      kept:[], history:false, reading:false, machines, coreSettings:{ 'sort':'state', 'include_filter_counts':true, 'agent_view':true },
+      // `now` lets the core resolve a `since:` window; the projection never reads a clock, so without it
+      // every row would fall outside the window and the search would come back empty.
+      kept:[], history:false, reading:false, machines,
+      coreSettings:{ 'sort':'state', 'include_filter_counts':true, 'agent_view':true, 'now':new Date().toISOString() },
       interactions:this.viewCards(),
       preferencesFor:(row:AgentListRow):AgentListPreferences => bound ? this.preferencesFor(row.source as ResourceRow) : new AgentPreferences(),
       machineIdentity:(row:AgentListRow):string => rowMachine(row.source as ResourceRow),

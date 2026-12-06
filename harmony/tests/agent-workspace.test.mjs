@@ -955,6 +955,26 @@ test('a Projects query uses the same real Hub and machine source inventory witho
   assert.deepEqual([workspace.search,workspace.quickFilter,workspace.machineFilter],['other tab','unread','unrelated']);
 });
 
+test('a Projects search with a time window keeps the sessions inside it instead of emptying the list', async () => {
+  // The core resolves `since:` against the `now` its caller supplies and never reads a clock, so the repository
+  // projection has to pass one: without it every row falls outside the window.
+  const ago=hours=>new Date(Date.now()-hours*3600*1000).toISOString();
+  const row=(id,hours)=>{const item=agent(id,{title:'weather',updated_at:ago(hours)});item.group='one';return item;};
+  const recent=row('recent',1), stale=row('stale',72);
+  const {client}=clientFixture();client.directoryMachines=[];
+  const workspace=createAgentWorkspace(undefined,'repo');
+  const inventory=[recent,stale];
+  const query=text=>workspace.repositoryQuery(client,inventory,text,'all','');
+  const key=item=>'one|work|'+item.machine+'|'+item.id;
+  const open=query('weather');
+  assert.deepEqual(open.filtered.sort(),[key(recent),key(stale)].sort(),'without a window both sessions match');
+  assert.equal(open.filter_counts.working,2,'both sessions count without a window');
+  const windowed=query('weather since:24h');
+  assert.deepEqual(windowed.filtered,[key(recent)],'the window keeps the recent session and drops the stale one');
+  assert.equal(windowed.filter_counts.working,1,'the browser counts the rows the window keeps');
+  assert.deepEqual(query('weather since:7d').filtered.sort(),[key(recent),key(stale)].sort(),'a wider window keeps both');
+});
+
 function projectSearchMethods(names, schedule=setTimeout) {
   const pageSource = readFileSync(new URL('../entry/src/main/ets/components/ProjectsPage.ets', import.meta.url), 'utf8');
   const methods = names.map(name=>pageSource.match(new RegExp('^  private '+name+'\\([\\s\\S]+?^  \\}', 'm'))[0]);
