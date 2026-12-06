@@ -34,6 +34,7 @@ import { gitMarkBadgeLabel, summarizeUnifiedDiff } from '../core/WorkPresentatio
 import { FileInfoSheet } from './FileInfoSheet';
 import { FileEditSheet } from './FileEditSheet';
 import { RichFileContentView } from './RichFileContentView';
+import { ArchivePreviewView } from './ArchivePreviewView';
 import { PersonaEmptyState } from './PersonaEmptyState';
 import { defaultZipFileName, fileOperationProgressRatio } from '../core/RemoteFileEdit';
 import type {
@@ -1828,6 +1829,29 @@ export struct SessionTools {
 
   @Builder fileViewer() {
     Column({ space: Tokens.gap }) {
+      if (this.workspace.isSelectedFileArchive()) {
+        if (this.transferError) {
+          Text(this.transferError)
+            .fontSize(Tokens.typeSize('secondary', this.isCompact))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.isCompact))
+            .fontColor(Colors.danger)
+            .width('100%')
+        }
+        ArchivePreviewView({
+          model: this.model,
+          machineId: this.workspace.currentMachineId(),
+          filePath: this.workspace.selectedFile,
+          fileName: this.workspace.selectedFileName || this.workspace.selectedFile.split('/').pop() || 'archive',
+          cwd: this.workspace.cwd,
+          active: this.fileOpen,
+          isCompact: this.isCompact,
+          downloadingWhole: this.pickerBusy,
+          onDownloadWhole: (): void => { void this.saveDownload(); },
+          onOpenLink: (address: string): void => this.onOpenLink(address)
+        })
+      } else {
       Row({ space: Tokens.gap }) {
         if (this.workspace.canWriteTextFiles() && this.workspace.fileEditEligibility().editable) {
           Button(tr('file_edit')).attributeModifier(ButtonStyles.secondary)
@@ -1939,6 +1963,7 @@ export struct SessionTools {
           },
           onOpenLink: (address: string): void => this.onOpenLink(address)
         })
+      }
       }
     }.padding(Tokens.page).width('100%').height('100%')
   }

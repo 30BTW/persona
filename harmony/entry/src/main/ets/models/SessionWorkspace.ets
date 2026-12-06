@@ -37,6 +37,16 @@ import {
   sha256HexUtf8,
   splitMkdirTarget
 } from '../core/RemoteFileEdit';
+import type { ArchiveListing } from '../core/FileArchive';
+import {
+  FILE_ARCHIVE_FEATURE,
+  buildArchiveEntryPath,
+  buildArchiveListPath,
+  demoArchiveEntryData,
+  demoArchiveListing,
+  isArchiveFile,
+  parseArchiveListResponse
+} from '../core/FileArchive';
 
 const TRANSFER_LIMIT: number = 32 * 1024 * 1024;
 const TERMINAL_COLS_MIN: number = 10;
@@ -538,6 +548,14 @@ export class SessionWorkspace {
       (this.model?.demo === true || this.feature('file_zip') && this.machineTrustedOnline()) && !this.fileOperationBusy;
   }
 
+  canPreviewArchives(): boolean {
+    return this.current() && (this.model?.demo === true || this.feature(FILE_ARCHIVE_FEATURE));
+  }
+
+  isSelectedFileArchive(): boolean {
+    return !!this.selectedFile && isArchiveFile(this.selectedFileName || this.selectedFile);
+  }
+
   fileEditEligibility(): FileEditEligibility {
     return checkFileEditEligibility(
       this.selectedFileIsText ? this.selectedFileText : undefined,
@@ -934,6 +952,11 @@ export class SessionWorkspace {
     this.selectedFileBase64 = ''; this.selectedFileBytes = undefined; this.selectedFileBytesBusy = false;
     this.fileOffset = 0; this.fileNext = 0; this.fileHasMore = false;
     this.fileSheetOpen = true;
+    if (isArchiveFile(name || path)) {
+      this.fileReadEpoch++;
+      this.fileReadBusy = false;
+      return;
+    }
     await this.readFilePage(selected, 0, revision, false);
   }
 
@@ -1175,6 +1198,40 @@ export class SessionWorkspace {
     if (revision !== this.revision || !this.current() || this.selectedFile !== path) throw new Error('scope_changed');
     if (result.data.byteLength > TRANSFER_LIMIT) throw new Error('transfer_limit');
     return { data: result.data, name: this.selectedFileName || path.split('/').pop() || 'download', contentType: result.contentType };
+  }
+
+  async loadArchiveListing(path: string): Promise<ArchiveListing> {
+    if (!this.current() || !path) throw new Error('offline');
+    if (this.model?.demo) return demoArchiveListing(path, this.selectedFileName);
+    if (!this.machineId) throw new Error('offline');
+    const target = this.ownerTarget, generation = this.ownerGeneration;
+    const url = buildArchiveListPath(this.machineId, path, this.cwd);
+    const result = await this.request(url);
+    if (!this.sameOwner(target, generation)) throw new Error('scope_changed');
+    return parseArchiveListResponse(result);
+  }
+
+  async downloadArchiveEntry(
+    path: string,
+    entryPath: string,
+    revision: string,
+    inline: boolean = false
+  ): Promise<DownloadedWorkspaceFile> {
+    if (!this.current() || !path || !entryPath) throw new Error('offline');
+    if (this.model?.demo) return demoArchiveEntryData(entryPath);
+    if (!this.machineId) throw new Error('offline');
+    const model = this.model;
+    if (!model) throw new Error('offline');
+    const target = this.ownerTarget, generation = this.ownerGeneration;
+    const url = buildArchiveEntryPath(this.machineId, path, entryPath, this.cwd, revision, inline);
+    const result = await model.repo().transport.requestBytes(url, 'GET');
+    if (!this.sameOwner(target, generation)) throw new Error('scope_changed');
+    if (result.data.byteLength > TRANSFER_LIMIT) throw new Error('transfer_limit');
+    return {
+      data: result.data,
+      name: entryPath.split('/').pop() || 'entry',
+      contentType: result.contentType
+    };
   }
 
   async statFileInfo(path: string): Promise<FileInfoData | undefined> {

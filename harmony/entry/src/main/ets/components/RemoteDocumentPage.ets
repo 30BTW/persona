@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { fileIo, picker } from '@kit.CoreFileKit';
 import { IconActions } from '../design/IconActions';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
@@ -10,6 +11,8 @@ import { previewDocument } from '../platform/NativePreview';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
+import { archiveBaseName, isArchiveFile } from '../core/FileArchive';
+import { ArchivePreviewView } from './ArchivePreviewView';
 import { RichFileContentView } from './RichFileContentView';
 
 function decodeBase64ForResource(raw: string): Uint8Array {
@@ -71,16 +74,31 @@ export struct RemoteDocumentPage {
   @Local loading: boolean = true;
   @Local error: string = '';
   @Local opening: boolean = false;
+  @Local archiveDownloading: boolean = false;
+  @Local archiveDownloadError: string = '';
   private revision: number = 0;
   private visible: boolean = false;
 
   aboutToAppear(): void { this.visible = true; void this.load(); }
   aboutToDisappear(): void { this.visible = false; this.revision++; this.document = undefined; }
-  @Monitor('model.connected', 'active') changed(): void { if (this.active && this.visible && !this.document) void this.load(); }
+  @Monitor('model.connected', 'active', 'row') changed(): void {
+    if (this.active && this.visible && (!this.document || this.isArchiveTarget())) void this.load();
+  }
+
+  private isArchiveTarget(): boolean {
+    return isArchiveFile(this.row.path || this.row.title);
+  }
 
   private async load(): Promise<void> {
     const revision = ++this.revision, key = this.row.key(), generation = this.model.connectionGeneration(), scope = this.model.scope();
-    this.loading = true; this.error = '';
+    this.error = '';
+    this.archiveDownloadError = '';
+    if (this.isArchiveTarget()) {
+      this.document = undefined;
+      this.loading = false;
+      return;
+    }
+    this.loading = true;
     const valid = (): boolean => this.visible && this.active && revision === this.revision && this.row.key() === key && this.model.owns(generation, scope);
     try {
       const document = await loadRemoteDocument(this.model, this.row, valid);
@@ -128,8 +146,76 @@ export struct RemoteDocumentPage {
     }
   }
 
+  private async downloadWholeArchive(): Promise<void> {
+    if (!this.row.machine || !this.row.path || this.archiveDownloading) return;
+    const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (!host) return;
+    const revision = this.revision, key = this.row.key(), generation = this.model.connectionGeneration(), scope = this.model.scope(), repo = this.model.repo();
+    const targetName = archiveBaseName(this.row.path || this.row.title) || 'archive';
+    const valid = (): boolean => this.visible && this.active && revision === this.revision && this.row.key() === key && this.model.owns(generation, scope);
+    this.archiveDownloading = true;
+    this.archiveDownloadError = '';
+    try {
+      let bytes: ArrayBuffer;
+      if (this.model.demo) {
+        const doc = await loadRemoteDocument(this.model, this.row, valid);
+        bytes = doc.data;
+      } else {
+        if (!this.model.features.includes('file_download')) throw new Error('preview_unavailable');
+        const response = await repo.transport.requestBytes(
+          '/api/v1/machines/' + segment(this.row.machine) + '/file/download?path=' + segment(this.row.path),
+          'GET'
+        );
+        if (!valid() || this.model.repo() !== repo) throw new Error('request_updated');
+        bytes = response.data;
+      }
+      const options = new picker.DocumentSaveOptions();
+      options.newFileNames = [targetName];
+      const viewPicker = new picker.DocumentViewPicker(host);
+      const uris = await viewPicker.save(options);
+      if (!uris || uris.length === 0) return;
+      if (!valid()) throw new Error('request_updated');
+      const output = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE);
+      try {
+        const written = fileIo.writeSync(output.fd, bytes);
+        if (written !== bytes.byteLength) throw new Error('file_write_failed');
+      } finally {
+        fileIo.closeSync(output.fd);
+      }
+    } catch (error) {
+      if (this.visible && revision === this.revision) {
+        this.archiveDownloadError = error instanceof Error && error.message === 'request_updated' ? 'request_updated' : 'preview_unavailable';
+      }
+    } finally {
+      if (revision === this.revision) this.archiveDownloading = false;
+    }
+  }
+
   build() {
     Column({ space: Tokens.gap }) {
+      if (this.isArchiveTarget()) {
+        if (this.archiveDownloadError) {
+          Text(tr(this.archiveDownloadError))
+            .fontSize(Tokens.typeSize('secondary', nativeEnvironment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .lineHeight(Tokens.typeLineHeightVp('secondary', nativeEnvironment.fontScale, nativeEnvironment.isCompactSlab))
+            .fontColor(Colors.danger)
+            .width('100%')
+        }
+        ArchivePreviewView({
+          model: this.model,
+          machineId: this.row.machine,
+          filePath: this.row.path,
+          fileName: this.row.title || archiveBaseName(this.row.path),
+          cwd: '',
+          active: this.active,
+          isCompact: nativeEnvironment.isCompactSlab,
+          downloadingWhole: this.archiveDownloading,
+          onDownloadWhole: (): void => { void this.downloadWholeArchive(); },
+          onOpenLink: (address: string): void => this.onLink(address)
+        })
+      } else {
       if (this.loading) LoadingProgress().width(Tokens.touch).height(Tokens.touch)
       if (this.error) {
         Text(tr(this.error))
@@ -165,6 +251,7 @@ export struct RemoteDocumentPage {
         .enabled(!this.opening)
         .onClick(() => { void this.preview(); })
         .id('document.preview')
+      }
       }
     }.padding(Tokens.page).width('100%').height('100%')
   }

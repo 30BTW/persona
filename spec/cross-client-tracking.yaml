@@ -800,11 +800,11 @@ items:
         status: gap
         note: Planned as a separate follow-up issue after server, web and iOS land.
       harmony:
-        status: gap
-        note: Planned as a separate follow-up issue after server, web and iOS land.
-    exit_bar: Android and HarmonyOS render an archive directory tree and preview/download individual entries against the `file_archive` hub routes with download-only fallback on older hubs/nodes.
+        status: shipped
+        note: "`ArchivePreviewView` (backed by `FileArchive.ts`, `SessionWorkspace`, `SessionTools`, and `RemoteDocumentPage`) renders a filterable collapsible directory tree, single-entry preview (`RichFileContentView` / `previewDocument`) and download, plain-language localized errors, and whole-archive download fallback when `file_archive` is absent or the node returns `409 node_outdated` (#24113)."
+    exit_bar: Android renders an archive directory tree and previews/downloads individual entries against the `file_archive` hub routes with download-only fallback on older hubs/nodes.
     evidence:
-      issues: [23801]
+      issues: [23801, 24113]
       paths:
         - server/internal/proto/archive.go
         - server/internal/proto/features_file_archive.go
@@ -817,6 +817,12 @@ items:
         - apple/Persona/Views/Chat/ArchiveFileView.swift
         - apple/Persona/Views/Chat/FileViewer.swift
         - apple/PersonaTests/ArchivePreviewTests.swift
+        - harmony/entry/src/main/ets/core/FileArchive.ts
+        - harmony/entry/src/main/ets/components/ArchivePreviewView.ets
+        - harmony/entry/src/main/ets/components/RemoteDocumentPage.ets
+        - harmony/entry/src/main/ets/components/SessionTools.ets
+        - harmony/entry/src/main/ets/models/SessionWorkspace.ets
+        - harmony/tests/archive-preview.test.mjs
         - docs/protocol/protocol.md
         - docs/web/web.md
         - docs/apple/ios.md
