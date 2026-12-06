@@ -586,6 +586,11 @@ func (c *Component) MachineLauncherRoutes() {
 			healthKeep = "" // Assistant keeps failed defaults visible in unavailable, never as pickable launchers.
 		}
 		shown, left := c.WithHealth(ctx, mid, list, healthKeep)
+		if (purpose == "" || purpose == "agent.new") && host == "" {
+			// a default a sign-in check found signed out here is left out above: what a start that keeps the default
+			// runs instead (#24277), the person seeing it before they start
+			def = c.SignedInDefaultHere(ctx, d, def, shown)
+		}
 		// A Persona-managed provider shows its display name over its ID (launcher_auto_name), and a runtime's provider the
 		// name the runtime gives it (Paseo's label, the node's display_name, #8261); tiers and default still name the
 		// ID, which clients look up here.

@@ -22,7 +22,7 @@ func TestLauncherHealthDropsClaudeWhenDiscoveryNoLongerListsIt(t *testing.T) {
 		"l4":  {{Name: "codex", Agent: "codex"}},
 		"box": {{Name: "work"}},
 	}
-	f.checks["box/claude"] = proto.LauncherCheck{Error: "Not logged in · Please run /login"}
+	f.checks["box/claude"] = proto.LauncherCheck{NotLoggedIn: true, Error: "Not logged in · Please run /login"}
 	s.models().RecordHealth(ctx, "l4", "claude", models.HealthResult{Err: "Claude Code has not completed its first-run setup", Source: models.HealthSourceCheck})
 
 	postJSON(t, s, "/api/v1/launchers/health/check?machine=l4&launcher=claude")

@@ -211,7 +211,14 @@ func (r LauncherHealth) automaticRecoveryDue(now time.Time, interval time.Durati
 			return true
 		}
 	}
-	return false
+	return r.signInRecheckDue(now)
+}
+
+// signInRecheckDue: r is a native channel's not_logged_in record whose last check is healthNotLoggedInRecheck old. It
+// is checked again whether launcher health is on or not (#24277): the node's sign-in pre-check answers a signed-out
+// channel without a model request, and only a check brings the launcher back once its person signs in.
+func (r LauncherHealth) signInRecheckDue(now time.Time) bool {
+	return r.State == HealthNotLoggedIn && r.ChannelKind == proto.ChannelNative && now.Sub(r.CheckedAt) >= HealthNotLoggedInRecheck
 }
 
 func retryDue(now, at time.Time) bool {
@@ -392,10 +399,11 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 		recoverQuota := ok && r.Kind == ErrKindUsageLimit && r.State != HealthOK
 		retryAt := r.TransientRetryAt(now, cfg.Interval)
 		recoverTransient := retryDue(now, retryAt)
-		if (i >= len(eligible) || !cfg.on && cfg.Interval > 0) && !recoverQuota && !recoverTransient {
-			continue // Recovery-only checks need a current quota fault or a due transient retry.
+		recoverSignIn := ok && r.signInRecheckDue(now)
+		if (i >= len(eligible) || !cfg.on && cfg.Interval > 0) && !recoverQuota && !recoverTransient && !recoverSignIn {
+			continue // Recovery-only checks need a current quota fault, a due transient retry or a signed-out channel.
 		}
-		if whileFailing[name] && !(ok && r.UnusableForDispatch()) && !recoverQuota && !(asked && name == only) {
+		if whileFailing[name] && !(ok && (r.UnusableForDispatch() || r.State == HealthNotLoggedIn)) && !recoverQuota && !(asked && name == only) {
 			continue // a runtime's launcher that works, or was never seen failing here: nothing to recheck (#10369)
 		}
 		if only == "" && recoverQuota && r.AgyQuota() {
@@ -741,13 +749,16 @@ type launcherHealthView struct {
 // Two stay listed with their record: a not_in_terminal launcher (its checks pass, only a real start clears it, and
 // hiding it would leave no way to make that start) and keep, the launcher the configuration runs with no pick. That one
 // will be used by the next start, so the form must be able to say why it may fail (clients mark the Default row and its
-// line); hiding it would fail the start with no warning at all.
+// line); hiding it would fail the start with no warning at all. Except when a sign-in check found keep signed out
+// (SignedOut, #24277): nothing at the machine's form can fix that, so it is left out too, and New Agent's default
+// becomes a signed-in launcher of its kind (SignedInDefaultHere).
 func (c *Component) WithHealth(ctx context.Context, machine string, list []assistantwire.ConfiguredLauncher, keep string) (out []LauncherWithHealth, left []UnhealthyLauncher) {
 	out = make([]LauncherWithHealth, 0, len(list))
+	now := time.Now()
 	for _, l := range list {
 		v := LauncherWithHealth{ConfiguredLauncher: l}
 		if r, ok := c.LauncherHealth(ctx, machine, l.Name); ok {
-			if r.Unusable() && !r.AgyQuota() && r.Kind != ErrKindNotInTerminal && l.Name != keep {
+			if r.Unusable() && !r.AgyQuota() && r.Kind != ErrKindNotInTerminal && (l.Name != keep || r.SignedOut(now)) {
 				left = append(left, UnhealthyLauncher{ConfiguredLauncher: l, Record: r})
 				continue
 			}
@@ -761,6 +772,60 @@ func (c *Component) WithHealth(ctx context.Context, machine string, list []assis
 		out = append(out, v)
 	}
 	return out, left
+}
+
+// SignedInStandIn is what a person's start that names no launcher runs on machine in place of its default name, when
+// a sign-in check found name signed out there (#24277): the first launcher of list (machine's, as the picker or the
+// start reads it) of name's kind of agent that is usable now. "": name is not signed out there, or nothing of its kind
+// is left; the default then stays as it is, and a start of it is refused with the alternatives. The same answer is
+// New Agent's default (the GET /machines/{mid}/launchers route) and that start's launcher (ResolveLaunch), so the form
+// shows what the start runs. Starts no person makes (tasks, the assistant's tools) do not take it: as before #24277,
+// the resolver runs them on a ready channel of the default's runtime.
+func (c *Component) SignedInStandIn(ctx context.Context, machine, name string, list []proto.Launcher) string {
+	now := time.Now()
+	if r, ok := c.LauncherHealth(ctx, machine, name); name == "" || !ok || !r.SignedOut(now) {
+		return ""
+	}
+	kind := ReplacementAgentKind(name, c.launcherKindOn(ctx, machine, name))
+	if kind == "" {
+		return ""
+	}
+	for _, l := range list {
+		if l.Name == name || !StartableLauncher(l) || l.RemoteAgent || ReplacementAgentKind(l.Name, cmp.Or(l.Agent, "claude")) != kind {
+			continue
+		}
+		if r, ok := c.LauncherHealth(ctx, machine, l.Name); ok && r.Unusable() {
+			continue
+		}
+		return l.Name
+	}
+	return ""
+}
+
+// SignedInSince reports whether launcher on machine is known to work after since: its latest record is a pass recorded
+// at or after since (a round's or a Test's check; for a signed-out native channel the rounds check it whether launcher
+// health is on or not, #24277). It tells a task whose start was refused as signed out (claude_not_logged_in,
+// codex_not_logged_in) at since that starting it again can help now (#24265). No record, or an older one: false.
+func (c *Component) SignedInSince(ctx context.Context, machine, launcher string, since time.Time) bool {
+	r, ok := c.LauncherHealth(ctx, machine, launcher)
+	return ok && r.State == HealthOK && !r.CheckedAt.Before(since)
+}
+
+// SignedInDefaultHere is New Agent's default on machine m when def, the default the configuration runs with no pick,
+// is a launcher a sign-in check found signed out there: SignedInStandIn of shown (the picker's launchers), with its own
+// model and effort, as the start runs it. def as it is otherwise.
+func (c *Component) SignedInDefaultHere(ctx context.Context, m assistantwire.Device, def map[string]any, shown []LauncherWithHealth) map[string]any {
+	name, _ := def["provider"].(string)
+	here := make([]proto.Launcher, 0, len(shown))
+	for _, l := range shown {
+		p := l.Launcher
+		p.Agent = cmp.Or(l.AgentType, l.Agent)
+		here = append(here, p)
+	}
+	if to := c.SignedInStandIn(ctx, m.ID, name, here); to != "" {
+		return launcherPickerBinding(assistantwire.ModelBinding{Provider: LauncherProvider(to)})
+	}
+	return def
 }
 
 // UnhealthyLauncher is a launcher withHealth left out of a picker, with the record that says why.

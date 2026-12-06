@@ -30,7 +30,7 @@ func capacityRig(t *testing.T) (*Service, *fleetDevs) {
 func TestCapacityNote(t *testing.T) {
 	s, d := capacityRig(t)
 	ctx := context.Background()
-	s.models().RecordHealth(ctx, "m1", "claude", models.HealthResult{Agent: "claude", Err: "401 unauthorized", Source: models.HealthSourceCheck})
+	s.models().RecordHealth(ctx, "m1", "claude", models.HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: models.HealthSourceCheck})
 
 	if got := s.models().CapacityNote(ctx, "claude"); got != "" {
 		t.Fatalf("no pool data yet: %q", got)
@@ -83,7 +83,7 @@ func TestLauncherProviderResolution(t *testing.T) {
 func TestHealthDetourNoteOnReroute(t *testing.T) {
 	s, d := capacityRig(t)
 	ctx := context.Background()
-	s.models().RecordHealth(ctx, "m1", "claude", models.HealthResult{Agent: "claude", Err: "401 unauthorized", Source: models.HealthSourceCheck})
+	s.models().RecordHealth(ctx, "m1", "claude", models.HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: models.HealthSourceCheck})
 	s.models().RecordHealth(ctx, "m2", "claude", models.HealthResult{Agent: "claude", Ok: true, Source: models.HealthSourceCheck})
 	d.capacity = saturated("claude", time.Now().Add(30*time.Minute), false)
 
@@ -100,8 +100,8 @@ func TestHealthDetourNoteOnReroute(t *testing.T) {
 func TestHealthDetourNoteWhenStaying(t *testing.T) {
 	s, d := capacityRig(t)
 	ctx := context.Background()
-	s.models().RecordHealth(ctx, "m1", "claude", models.HealthResult{Agent: "claude", Err: "401 unauthorized", Source: models.HealthSourceCheck})
-	s.models().RecordHealth(ctx, "m2", "claude", models.HealthResult{Agent: "claude", Err: "401 unauthorized", Source: models.HealthSourceCheck})
+	s.models().RecordHealth(ctx, "m1", "claude", models.HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: models.HealthSourceCheck})
+	s.models().RecordHealth(ctx, "m2", "claude", models.HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: models.HealthSourceCheck})
 	d.capacity = saturated("claude", time.Now().Add(time.Hour), false)
 
 	alt, note, moved := s.models().HealthDetour(ctx, Device{ID: "m1"}, "claude")

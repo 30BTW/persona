@@ -168,6 +168,19 @@ Except `not_in_terminal`: the check runs in the node's login shell, where the la
 It clears when a start with that launcher on that computer works (any of the starts above: the user retrying from the App counts), or once it is older than 6 hours like any failure. It does not count against the main chat's readiness (`docs/assistant/onboarding.md`), which runs in the login shell.
 `failing` / `repairing` / `blocked` all count as **unavailable** (when the latest result is within 6 hours).
 
+**Signed out** (`not_logged_in`, #19468, #24277) is a native channel's (plain `claude`, `codex`, `agy`) neutral state: no
+local sign-in, nothing broken, so it is never `failing`, never repaired and never alerted. It is **unavailable** only while
+an explicit sign-in check found it signed out within the last hour (`LauncherHealth.SignedOut`, `healthSignedOutTrust`):
+the node's zero-model sign-in pre-check (`claude auth status --json`, Codex's login status, Antigravity's token file; a
+check's `not_logged_in` flag) or a start the node refused by code (`claude_not_logged_in`, `codex_not_logged_in`). The
+check's time is kept with the records (`signed_out` in the stored book), never on the wire. A `not_logged_in` read off
+an error's words alone (a turn's or a start's "Not logged in · Please run /login", an older node's check) hides nothing
+and keeps no work off the channel until such a check confirms it, and a check that cannot tell (a timeout, a CLI too old
+for `auth status`) lets the hour lapse: nothing is hidden on a guess. Every round rechecks a `not_logged_in` record last
+checked `healthNotLoggedInRecheck` (4 minutes) ago, with `agents.launcher_health.enabled` on or off, so signing in on
+the computer brings the launcher back within a round or two; while the channel stays signed out the pre-check answers
+without a model request, and once it is signed in the round's check is the one request that clears the record.
+
 The apps' **Test availability** (web: **Test**, `POST /api/v1/launchers/{name}/check?machine=`) runs the same `launchers.check` on the computer it names, and a pass counts as a passing check there (#1838):
 a record of that launcher failing on that computer returns to `ok`, with the periodic checks off too, so the next start stays on the computer the user picked and a fixed task can be retried.
 A failed Test is not recorded (the checks and the starts judge failures, and testing a launcher still being set up must not move starts off it), a passing one of a launcher with no record keeps none, and `not_in_terminal` still waits for a start.
@@ -257,6 +270,15 @@ Decided with the owner (2026-11-24, #14535): New Agent still does not offer such
   A successful start does not clear these: `recordStartSuccess` only clears `not_in_terminal`.
 - `not_in_terminal` is the one failure that stays listed (dimmed, with its line, and **Try Anyway** as before): its checks pass — the node's login shell runs the launcher — and only a real start in the terminal clears it, so hiding it would leave no way to make that start.
 - The launcher the running configuration names with no pick (the `default` of the purpose the form follows) stays listed too, with its record: the next Start uses it whether or not it is offered, so the form must be able to say why it may fail — the clients mark the default row and show its line.
+- A default a sign-in check found signed out (**Signed out** above) is the exception to the exception (#24277, decided
+  with the owner 2026-12-06): nothing at the form fixes a sign-in, so it leaves `launchers` for `unavailable` like the
+  others, and New Agent's `default` becomes the first usable launcher of the same kind of agent on that computer
+  (`SignedInStandIn`, plain `claude` → a signed-in Claude Code wrapper). The person sees it in the form and can change it;
+  a New Agent start that keeps the default runs it, with a note. A start no person makes (a task, the assistant's
+  `agent_start`) that names no launcher is left as it was since #19468: the resolver runs it on a ready channel of the
+  same runtime, without saying so (whether it should say so is still open). A start that names the signed-out launcher
+  is refused with the alternatives (`channel_not_logged_in`). With nothing of its kind left the default stays and a
+  New Agent start is refused.
 - Because the list no longer carries the other failing entries, a client's gray-out with the reason, its **Try Anyway** and the help panel now appear for `not_in_terminal`, for that default, or with an older hub that still sends `health` on a blocked launcher (`LauncherBlockedHelp`, `NewAgent.tsx`). The list itself (iOS / Mac `AppModel.launchersForStart`, the web per dialog) is read fresh each time it opens, so a change behind any cache shows at once.
 - The same route feeds **Run Agent here** and the web's hand-off of a to-do to a new agent, so they follow the same rule; the `not_in_terminal` exception is what keeps a launcher those paths must be able to start.
 - A model configuration that names a hidden launcher is otherwise left alone: an explicit configuration is never silently changed.

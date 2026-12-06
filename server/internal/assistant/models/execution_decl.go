@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -376,9 +377,11 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 		d.Aliases = append(d.Aliases, aliases[name])
 	}
 	if computers {
+		now := time.Now()
 		for _, rec := range s.HealthRecords(ctx, "", "") {
 			if rec.State == HealthNotLoggedIn {
-				if rec.ChannelKind == proto.ChannelNative && rec.Channel != "" {
+				// Only a sign-in check's recent "signed out" blocks the channel; words alone wait for one (#24277).
+				if rec.ChannelKind == proto.ChannelNative && rec.Channel != "" && rec.SignedOut(now) {
 					if d.channelNotLoggedIn == nil {
 						d.channelNotLoggedIn = map[string]map[string]bool{}
 					}

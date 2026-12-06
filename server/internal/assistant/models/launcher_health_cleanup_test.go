@@ -102,7 +102,8 @@ func TestAuthenticationRequiredNormalizesNativeAgyAndKeepsManagedAuthFailing(t *
 		if rec.State != HealthNotLoggedIn || rec.Kind != ErrKindNotLoggedIn || rec.Fails != 0 || rec.Repairs != 0 || rec.BlockedReason != "" {
 			t.Fatalf("%q: want neutral not_logged_in, got %+v", msg, rec)
 		}
-		if rec.Failing() || rec.RepairNow() || !rec.UnusableForDispatch() {
+		// Words alone: listed and dispatched until a sign-in check confirms them (#24277).
+		if rec.Failing() || rec.RepairNow() || rec.UnusableForDispatch() || !rec.SignedOutAt.IsZero() {
 			t.Fatalf("%q: failing=%v repairNow=%v unusable=%v", msg, rec.Failing(), rec.RepairNow(), rec.UnusableForDispatch())
 		}
 	}

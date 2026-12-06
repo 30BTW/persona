@@ -69,9 +69,16 @@ var (
 	// HealthOnlineRecheck: a machine that comes online gets its launchers checked unless checked this recently (the
 	// hub's restarts would otherwise check everything each time).
 	HealthOnlineRecheck = 10 * time.Minute
-	// HealthNotLoggedInRecheck: native channels in the neutral not_logged_in state are re-probed less frequently
-	// (zero-cost local probe on updated nodes), while manual checks and local logins still recover immediately.
-	HealthNotLoggedInRecheck = 2 * time.Hour
+	// HealthNotLoggedInRecheck: how long a native channel's not_logged_in record goes unchecked. Every round past it
+	// checks the channel again, with launcher health on or off (#24277): the node's sign-in pre-check sends no model
+	// request while the channel stays signed out, so a person who signs in gets the launcher back within a round or
+	// two. Under healthTick, so each round takes it.
+	HealthNotLoggedInRecheck = 4 * time.Minute
+	// HealthSignedOutTrust: how long an explicit sign-in check's "signed out" (LauncherHealth.SignedOutAt) keeps the
+	// launcher out of the pickers and of dispatch. The rounds renew it well within that while the channel stays signed
+	// out; when they cannot (a check that times out, a node too old to tell), it lapses and the launcher is offered
+	// again, the node's own pre-start check then being the guard (#24277: hide nothing on a guess).
+	HealthSignedOutTrust = time.Hour
 	// HealthStale: a failure older than this no longer keeps a launcher from being used (a usage limit with a known
 	// reset, its own or one of its families': until the reset instead). An agent's turn counts from its own time.
 	HealthStale = 6 * time.Hour
@@ -149,6 +156,18 @@ type LauncherHealth struct {
 	Rev uint64 `json:"-"`
 	// Unanswered recovery probes spend a retry without changing the launcher's health evidence.
 	TransientMisses map[string]transientHealthMiss `json:"-"` // by launcher, including individual channel endpoints
+	// SignedOutAt: State is not_logged_in and this is when an explicit sign-in check last found the channel signed out:
+	// the node's zero-model sign-in pre-check (a check's not_logged_in flag) or a start the node refused for it
+	// (claude_not_logged_in, codex_not_logged_in). Zero: the state rests on an error's words only (a turn's or a start's
+	// "Not logged in", an older node's check), which hides nothing until a sign-in check confirms it. Kept with the
+	// records (HealthStore.SignedOut), never on the wire: the pickers and dispatch read it through SignedOut.
+	SignedOutAt time.Time `json:"-"`
+}
+
+// SignedOut reports whether an explicit sign-in check found this native channel signed out within
+// healthSignedOutTrust of now: the one not_logged_in that keeps a launcher out of the pickers and of dispatch (#24277).
+func (r LauncherHealth) SignedOut(now time.Time) bool {
+	return r.State == HealthNotLoggedIn && !r.SignedOutAt.IsZero() && now.Sub(r.SignedOutAt) < HealthSignedOutTrust
 }
 
 // launcherFixed is the latest repair of a launcher.
@@ -178,6 +197,9 @@ type HealthStore struct {
 	Repairs         []machineRepair                           `json:"repairs,omitempty"`
 	QuotaLimits     []AccountQuotaLimit                       `json:"quota_limits,omitempty"`
 	TransientMisses map[string]map[string]transientHealthMiss `json:"transient_misses,omitempty"` // by record key
+	// SignedOut: LauncherHealth.SignedOutAt by record key, for the not_logged_in records an explicit sign-in check
+	// confirmed. An older hub drops it on its next save; the next round's check puts it back.
+	SignedOut map[string]time.Time `json:"signed_out,omitempty"`
 	// Counted are the app's failed starts already counted (launcher_health_starts.go), kept across a restart while the
 	// node may still list them.
 	Counted []countedStart `json:"counted_starts,omitempty"`
@@ -485,6 +507,9 @@ func (s *Component) HealthLoadLocked(ctx context.Context) {
 		}
 		key := ChannelHealthKey(r.Machine, cmp.Or(r.Channel, r.Launcher))
 		r.TransientMisses = stored.TransientMisses[key]
+		if r.State == HealthNotLoggedIn {
+			r.SignedOutAt = stored.SignedOut[key]
+		}
 		if existing := b.Recs[key]; existing != nil {
 			if existing.CheckedAt.After(r.CheckedAt) {
 				migrated = true
@@ -538,6 +563,12 @@ func (c *Component) healthSaveLocked(ctx context.Context) {
 				out.TransientMisses = make(map[string]map[string]transientHealthMiss)
 			}
 			out.TransientMisses[ChannelHealthKey(r.Machine, cmp.Or(r.Channel, r.Launcher))] = r.TransientMisses
+		}
+		if r.State == HealthNotLoggedIn && !r.SignedOutAt.IsZero() {
+			if out.SignedOut == nil {
+				out.SignedOut = make(map[string]time.Time)
+			}
+			out.SignedOut[ChannelHealthKey(r.Machine, cmp.Or(r.Channel, r.Launcher))] = r.SignedOutAt
 		}
 	}
 	sort.Slice(out.Records, func(i, j int) bool {
@@ -964,10 +995,11 @@ func (r LauncherHealth) Failing() bool {
 }
 
 // UnusableForDispatch reports whether this (machine, channel) cannot currently execute work: either it is actively
-// failing, or it is a native channel in the neutral not_logged_in state.
+// failing, or it is a native channel an explicit sign-in check recently found signed out (SignedOut). A not_logged_in
+// read off an error's words alone, or one whose check has lapsed, does not keep work off it (#24277).
 func (r LauncherHealth) UnusableForDispatch() bool {
 	if r.State == HealthNotLoggedIn {
-		return true
+		return r.SignedOut(time.Now())
 	}
 	return r.Failing()
 }

@@ -120,6 +120,12 @@ type HealthResult struct {
 	Observed *LauncherHealth `json:"-"`
 }
 
+// SignInChecked reports whether r is an explicit sign-in check's "signed out": the node's sign-in pre-check (a check's
+// not_logged_in flag) or a start the node refused for it by code, not a failure whose words merely say so.
+func (r HealthResult) SignInChecked() bool {
+	return !r.Ok && (r.NotLoggedIn || r.code == proto.CodeClaudeNotLoggedIn || r.code == proto.CodeCodexNotLoggedIn)
+}
+
 // Where a result comes from (LauncherHealth.Source).
 const (
 	HealthSourceCheck = "check" // launchers.check, in the node's login shell
@@ -361,6 +367,12 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		rec.MissingFails = 0
 		rec.Model = r.Model
 	} else if nativeNotLoggedIn {
+		if before != HealthNotLoggedIn {
+			rec.SignedOutAt = time.Time{} // a sign-in check of an earlier signed-out run says nothing of this one
+		}
+		if r.SignInChecked() {
+			rec.SignedOutAt = at
+		}
 		rec.State = HealthNotLoggedIn
 		rec.Kind = ErrKindNotLoggedIn
 		rec.Error = cmp.Or(textfmt.Clip(textfmt.OneLine(cleanErr), 400), "not logged in")
@@ -404,6 +416,9 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		case rec.State == "" || rec.State == HealthOK || rec.State == HealthNotLoggedIn:
 			rec.State = HealthFailing
 		}
+	}
+	if rec.State != HealthNotLoggedIn {
+		rec.SignedOutAt = time.Time{}
 	}
 	rec.recordModelCooldown(r, at)
 	b.rev++
