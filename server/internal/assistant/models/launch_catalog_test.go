@@ -10,7 +10,32 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// A runtime's own agy launcher starts on that runtime, which holds plan, so a read-only A2A or dispatch start may use it
+// (#24499). A pane or PATH launcher, a Persona entry without a managed provider, and a shell definition that shadows the
+// runtime's launcher do not count.
+func TestRuntimeRunsAgyLauncher(t *testing.T) {
+	acp := proto.LauncherEnvelope{Name: "agy", Agent: "agy", Source: "antigravity"}
+	for _, tc := range []struct {
+		name string
+		list []proto.LauncherEnvelope
+		want bool
+	}{
+		{"the runtime's own", []proto.LauncherEnvelope{acp}, true},
+		{"PATH wrapper", []proto.LauncherEnvelope{{Name: "agy", Agent: "agy", Source: "path"}}, false},
+		{"login shell", []proto.LauncherEnvelope{{Name: "agy", Agent: "agy", Source: "zshrc"}}, false},
+		{"Persona entry without a managed provider", []proto.LauncherEnvelope{{Name: "agy", Agent: "agy", Source: "persona"}}, false},
+		{"a runtime launcher of another kind", []proto.LauncherEnvelope{{Name: "agy", Agent: "codex", Source: "dsh"}}, false},
+		{"shadowed by a shell definition", []proto.LauncherEnvelope{acp, {Name: "agy", Agent: "agy", Source: "shell"}}, false},
+		{"another name", []proto.LauncherEnvelope{{Name: "agy-2", Agent: "agy", Source: "antigravity"}}, false},
+	} {
+		if got := runtimeRuns(tc.list, "agy") && !shellLauncherShadows(tc.list, "agy"); got != tc.want {
+			t.Errorf("%s: runtime runs it = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
 
 func TestFormatLaunchFailureRefusalHelper(t *testing.T) {
 	var offers []launch.ModelOffer

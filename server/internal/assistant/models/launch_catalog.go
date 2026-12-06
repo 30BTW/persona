@@ -345,6 +345,16 @@ func companionRuns(list []proto.LauncherEnvelope, name string, managed bool) boo
 	})
 }
 
+// runtimeRuns: a runtime on the node owns its agy launcher name (the list names that runtime as the source, as for
+// Antigravity ACP; node runtimes_registry.go), so the launcher starts there and not in a pane, and the runtime holds
+// plan itself, as it does for a managed launcher. A shell or PATH entry with the same name still shadows it
+// (shellLauncherShadows).
+func runtimeRuns(list []proto.LauncherEnvelope, name string) bool {
+	return slices.ContainsFunc(list, func(l proto.LauncherEnvelope) bool {
+		return l.Name == name && l.Agent == "agy" && RuntimeSource(l.Source)
+	})
+}
+
 func shellLauncherShadows(list []proto.LauncherEnvelope, name string) bool {
 	return slices.ContainsFunc(list, func(l proto.LauncherEnvelope) bool {
 		return l.Name == name && (IsTerminalLauncherSource(l.Source, l.Agent) || compat.Source(l.Source) == "shell")
@@ -609,7 +619,7 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 		exp := cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher, spaceDefs.Launcher, modelDefs.Launcher, strings.TrimSpace(draftIn.Runtime))
 		managed := c.managedAgy(ctx, targetMachine, exp)
 		caller.PromptReadonly = companionRuns(nodeLaunchers, exp, managed) ||
-			(req.AllowManagedAgyReadonly && managed && !shellLauncherShadows(nodeLaunchers, exp))
+			(req.AllowManagedAgyReadonly && (managed || runtimeRuns(nodeLaunchers, exp)) && !shellLauncherShadows(nodeLaunchers, exp))
 	}
 
 	snap := d.factsSnapshot()

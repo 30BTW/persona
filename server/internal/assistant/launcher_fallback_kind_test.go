@@ -72,7 +72,7 @@ func TestMainChatFallbackKeepsTheAgentKind(t *testing.T) {
 	}
 
 	// Claude Code signed out there (its latest check failed): no Claude-kind launcher is left, and Codex is no substitute.
-	s.models().RecordHealth(ctx, "server", "claude", models.HealthResult{Err: "Not logged in · Please run /login", Source: models.HealthSourceCheck})
+	s.models().RecordHealth(ctx, "server", "claude", models.HealthResult{NotLoggedIn: true, Err: "Not logged in · Please run /login", Source: models.HealthSourceCheck})
 	_, err = sendMain(t, s)
 	if err == nil || !strings.Contains(err.Error(), "wrap") || !strings.Contains(err.Error(), "Main chat") {
 		t.Fatalf("nothing of its kind left: %v", err)
