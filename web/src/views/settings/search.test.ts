@@ -282,6 +282,12 @@ describe("the settings search's index", () => {
     }));
   });
 
+  it.each(languages)("finds each task review trial at its own Labs card in $lang", ({ t, searchSettings }) => {
+    for (const [key, anchor] of [["verify_drawer_title", "verify-drawer-lab"], ["review_report_title", "review-report-lab"]]) {
+      expect(searchSettings(t(`settings-labs.${key}`)).groups).toContainEqual(expect.objectContaining({ tab: "labs", anchor }));
+    }
+  });
+
   it.each(languages)("finds the Task Kernel switch in Labs in $lang", ({ t, searchSettings }) => {
     const title = t("settings-labs.tasks_kernel_title");
     expect(searchSettings(title).groups).toContainEqual(expect.objectContaining({

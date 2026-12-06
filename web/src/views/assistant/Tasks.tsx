@@ -4,13 +4,14 @@
 // a task, quick results, the action bar above the composer and the route chip. The trays' rows, a row's actions, the
 // dock and the tasks' questions are in TaskRows.tsx, which only lazy parts load: the chat reaches this file from the
 // first screen, so nothing here may import it.
-import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, Component, type ErrorInfo, type ReactNode } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, Component, type ErrorInfo, type ReactNode } from "react";
 import { assistantEntries, entryStatus } from "../../lib/assistant-entries";
 import {  type TaskCardMetadata } from "../../lib/task-cards";
 import { directUserInteraction, directUserWaiting, projectDirectWaiting, takeDirectWaitingRequest } from "../../lib/direct-waiting";
 import { useRestoredTodos } from "../../lib/todo-restore";
 import { parkedTaskRoots } from "../../lib/parked-task-roots";
 import { useClearedFinished } from "../../lib/finished-cleared";
+import { reviewReportLab, subscribeReviewReportLab } from "../../lib/labs";
 import {
   answeredItems,
   cardFiled,
@@ -506,10 +507,10 @@ const LazyDecisionDock = lazyPage(() => import("./DecisionPager").then((module) 
 const LazyAssistantTray = lazyPage(() => import("./AssistantTrayContents").then((module) => module.AssistantTrayContents));
 
 export const AssistantActionBar = memo(function AssistantActionBar({ conversation, ownAsks = NO_ASKS, turnAsks = NO_ASKS,
-  taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump }: {
+  taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump, replying }: {
   conversation: string; ownAsks?: Interaction[]; turnAsks?: readonly Interaction[]; taskDecisions?: readonly DecisionCard[]; focusDecision?: string; inCall?: boolean;
   turnItems?: readonly Item[]; openDecisionSource?: (card: DecisionCard, target?: string) => void; sourceOpen?: boolean;
-  decisionScroll?: React.RefObject<DecisionScroll | null>; jump?: ReactNode;
+  decisionScroll?: React.RefObject<DecisionScroll | null>; jump?: ReactNode; replying?: boolean;
 }) {
   const [tray, setTrayNow] = useState<AssistantTray | null>(null);
   // the Needs you rows opened in place (#5569), by key; every row is folded again when the tray changes
@@ -613,7 +614,8 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       window.removeEventListener("persona:task-start", needs);
     };
   }, [conversation]);
-  const labels: Record<AssistantTray, string> = { needs: t("lib-state-labels.needs_you"), verify: t("assistant-tasks.tray_verify"), running: t("assistant-tasks.tray_running"), parked: t("todos.section_parked"), review: t("assistant-tasks.tray_review"), finished: t("assistant-tasks.tray_finished") };
+  const clearerReview = useSyncExternalStore(subscribeReviewReportLab, reviewReportLab, () => false);
+  const labels: Record<AssistantTray, string> = { needs: t("lib-state-labels.needs_you"), verify: t("assistant-tasks.tray_verify"), running: t("assistant-tasks.tray_running"), parked: t("todos.section_parked"), review: t(clearerReview ? "assistant-tasks.tray_review_assistant" : "assistant-tasks.tray_review"), finished: t("assistant-tasks.tray_finished") };
   // Parked is a peer, not folded inside In progress; keep an emptied tray reachable until it closes. To verify
   // (`user_check`) sits beside In progress as a calm non-attention entry while present. Finished comes last, as what
   // just finished comes after the unfinished work on the To-dos page (#10922).
@@ -624,7 +626,8 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
         openBoard={() => setBoard(true)} close={clearTray}
         conversation={conversation} entries={entries} waiting={waiting} directWaiting={directWaiting}
         needsCount={counts.needs} ownAsks={direct?.ownAsks ?? countedOwnAsks} openRows={openRows} toggleRow={toggleRow}
-        openOwn={openOwn} showShelved={showShelved} toggleShelved={() => setShowShelved((value) => !value)} />
+        openOwn={openOwn} showShelved={showShelved} toggleShelved={() => setShowShelved((value) => !value)}
+        clearerReview={clearerReview} replying={replying} />
     </Suspense>
   );
   const capsules = (

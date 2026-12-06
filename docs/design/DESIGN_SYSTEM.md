@@ -2120,6 +2120,12 @@ One fold on every web page. It serves everyone reading a card, a notice, a list 
 - Guards: `web/src/ui/Disclosure.guard.test.ts` refuses a `<details>`; `web/src/ui/Disclosure.words.guard.test.ts` refuses a new catalog word of a hand-written fold ("Expand", "Collapse", "Show more", "View details" …), and its list of places still to move only shrinks (#23466).
 - **iPhone** (#23900; the owner chose it on 2026-12-06): the same four kinds and words, `DisclosureKind` (`.full`, `.all(n, unit:)` counting rows, lines or files, `.details`, `.raw`) in `apple/Persona/DesignSystem/Disclosure.swift`. `DisclosureLabel` is the chevron and its kind's words in the caption's strong weight, the accent unless the place says otherwise; `DisclosureButton` is that label as a button, and `FoldToggle` the same as the row under folded words in the chat and in cards; a header that names its section keeps its own row with `DisclosureChevron` at its end. The chevron points right while folded and turns down open. The relayed message's fold and its context rows use it first (a relayed message's context row stays on the leading side, folded or open); the app's other folds move to it screen by screen.
 
+For the Web Labs trial **Clearer task reviews** (#24097), the review tray states who handles the review and keeps the current
+check count on each row. A quiet button opens the task's conversation. The latest report at the top of that conversation works
+like the iOS folded report: a short text preview stays in view until the reader asks for more. The section title stays visible
+beside **Show full report** / **Show less**, which reuse the quiet button and shared chevron. The full report opens in its
+bounded scroll area below the control. On narrow panes the header and row actions wrap independently of their text.
+
 ### Web skill mentions (#5357)
 
 Reuse the composer's existing `ComposerPanel` surface for `@` and `SlashPalette` surface for `/`, their neutral sliding

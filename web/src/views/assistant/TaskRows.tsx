@@ -9,14 +9,14 @@ import { t } from "../../i18n";
 import { sanitizeOneLine } from "../../lib/assistant-overview";
 import { taskMeter, taskSubtaskMeter, type TaskCardMetadata, type TaskMeter } from "../../lib/task-cards";
 import { agentRowKey, agentRowLabel, agentRowMark, agentRowTone, todoChipLabel, todoChipState } from "../../lib/task-row-status";
-import type { NeedsYouItem } from "../../lib/assistant-entries";
+import type { NeedsYouItem, RunningTask } from "../../lib/assistant-entries";
 import { field, startFailure, startInFlight, useFeed, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { removeTask, retryKey, retryTask } from "../../lib/feed-actions";
 import { backgroundWorkLine, type BackgroundWork } from "../../lib/background-work";
 import { acceptedAtRest, awaitsReview, dockAgents, type DockAgent, isCancelled, isRemovable, mostUrgentAgent, openAsk, orphanedLine, personalVerificationAsk, stoppedReason, todoStatus, todoSupervisorLabel, TODO_STATUS_INFO, updateTodo, waitingLine, type Todo, type TodoStatus } from "../../lib/todos";
 import { errorText } from "../../lib/api";
 import { usageLimitLabel } from "../../lib/usage-limit";
-import { openAgent, openTask } from "../../lib/handoff";
+import { openAgent, openTask, taskChatAgents } from "../../lib/handoff";
 import { navigate } from "../../lib/router";
 import { conversationPage } from "../../lib/conversation-page";
 import { backgroundSupervisorTitle } from "../../lib/background-supervisor";
@@ -26,7 +26,7 @@ import type { Interaction, Session } from "../../lib/types";
 import { Button, cx, Menu, toast, useNow } from "../../ui/atoms";
 import { StatusMark } from "../../ui/StatusMark";
 import { Icon } from "../../ui/icons";
-import { acceptanceStands, latestReview, parkedLine, progressLine, reviewState } from "../../lib/supervision";
+import { acceptanceStands, checkCount, latestReview, parkedLine, progressLine, reviewState } from "../../lib/supervision";
 import { isLegacyCodexRouteNotice } from "../../lib/compatibility";
 import { sameManager, useShownManager } from "../../lib/manager-choice";
 import { AnsweredSummary, InteractionCard } from "../chat/Interactions";
@@ -78,6 +78,29 @@ export function useRetrying(todoId: string | undefined): boolean {
 // ── the trays' rows ──
 
 const EMPTY_FEED: FeedItem[] = [];
+
+export function AssistantReviewRow({ item: { card, todo, countsOpen }, waitingForReply }: { item: RunningTask; waitingForReply: boolean }) {
+  const count = checkCount(todo.supervision);
+  const reason = waitingForReply ? "assistant-tasks.review_after_reply"
+    : todo.supervision?.auto_review?.state === "running" ? "assistant-tasks.review_checking"
+    : "assistant-tasks.review_waiting";
+  return (
+    <div data-task-slot={card.id} data-counts-open={countsOpen ? "true" : "false"} className="flex min-w-0 items-start gap-3 px-3 py-2.5">
+      <span aria-hidden className="mt-1 flex w-4 shrink-0 justify-center"><TaskMark status="follow_up" size={8} /></span>
+      <div className="min-w-0 flex-1 break-words">
+        <h3 className="text-sm font-semibold">{todo.title}</h3>
+        <p className="mt-0.5 text-meta text-ink-2">{t(reason)}</p>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2">
+          <p className="text-label tabular-nums text-ink-2">{count ? t("assistant-tasks.review_checks_met", { count }) : t("assistant-tasks.review_no_checks")}</p>
+          <Button tone="quiet" size="sm" className="touch-hit ml-auto" onClick={() => openTask(todo.id, todo.manager)}>
+            {t(taskChatAgents(todo).length ? "assistant-tasks.review_open_conversation" : "assistant-tasks.review_open_task")}
+            <Icon name="chevronRight" size={12} />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** One slot, one row: live task/session state wins over historical feed metadata. `fresh`: a Finished row the owner has
  *  not opened since it finished (#10922), drawn as new with Just finished's mark and word, as the To-dos page names it. */

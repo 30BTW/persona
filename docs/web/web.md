@@ -2477,6 +2477,13 @@ expand to its open tasks and their Agents, like a pinned direction. Turning it o
 Turning it on immediately gives the main chat's To verify drawer more room, puts the selected task's summary and
 deliverables first, and keeps the review actions in reach. Turning it off restores the original drawer.
 
+**Clearer task reviews** (#24097, `web/src/lib/labs-review-report.ts`) is off by default and applies only in the current
+browser. Once saved, it explains who handles reviews, shows the existing check count in the Assistant tray and opens task
+conversations with a short preview of the latest report. The tray describes a current reply only for tasks assigned to
+that conversation. Other rows use the task's review state. Turning the trial off restores the previous tray and full
+report behavior immediately. Use feedback on the clarity of the tray and access to full reports to decide whether to
+make the trial the default or remove it.
+
 See [PRINCIPLES.md](../design/PRINCIPLES.md#reversible-rollout-for-existing-ui-interaction-changes) for which existing UI interaction changes require a reversible switch and which are exempt. Labs is the single source of truth for the **3-stage Labs lifecycle**:
 
 1. **Stage 1 — Opt-in trial**: the trial validates stability or usability for a real feature, or lets the user try a new implementation of the same capability alongside the stable one (the WebGL renderer is an example). The stable path remains the default, opt-in is explicit, and switching back is lossless with no irreversible migration. A linked tracking issue defines how the trial will graduate or be removed and stays open until exit.

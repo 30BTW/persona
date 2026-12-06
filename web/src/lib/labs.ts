@@ -181,3 +181,40 @@ export function subscribeVerifyDrawer(listener: () => void): () => void {
     window.removeEventListener("storage", storage);
   };
 }
+
+export const REVIEW_REPORT_KEY = "persona.labs.review_report";
+
+const reviewReportListeners = new Set<() => void>();
+
+export function reviewReportLab(): boolean {
+  try {
+    return localStorage.getItem(REVIEW_REPORT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeReviewReportLab(on: boolean): boolean {
+  const raw = on ? "1" : null;
+  try {
+    if (raw === null) localStorage.removeItem(REVIEW_REPORT_KEY);
+    else localStorage.setItem(REVIEW_REPORT_KEY, raw);
+    if (localStorage.getItem(REVIEW_REPORT_KEY) !== raw) return false;
+  } catch {
+    return false;
+  }
+  reviewReportListeners.forEach((l) => l());
+  return true;
+}
+
+export function subscribeReviewReportLab(l: () => void): () => void {
+  reviewReportListeners.add(l);
+  const storage = (e: StorageEvent) => {
+    if (e.key === null || e.key === REVIEW_REPORT_KEY) l();
+  };
+  window.addEventListener("storage", storage);
+  return () => {
+    reviewReportListeners.delete(l);
+    window.removeEventListener("storage", storage);
+  };
+}

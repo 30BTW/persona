@@ -7,6 +7,7 @@ import { getFeedState, loadFeed, type FeedItem, type TaskPlan } from "../../lib/
 import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster, setRoster } from "../../lib/managers";
 import { setAgentOpenMode } from "../../lib/agent-open";
+import { writeReviewReportLab } from "../../lib/labs";
 import { closePanel, getPanel } from "../../lib/panel";
 import { loadPages } from "../../lib/lazy-page";
 import { getSession, getState, putTodo, refresh, refreshTodos, reset, upsertSession } from "../../lib/store";
@@ -79,6 +80,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   act(() => root.unmount());
+  writeReviewReportLab(false);
   host.remove();
   history.replaceState(null, "", "/");
   setAgentOpenMode("panel");
@@ -1128,6 +1130,46 @@ describe("Assistant Needs you / In progress trays", () => {
     const request = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "PATCH")!;
     expect(JSON.parse(String(request[1]?.body))).toEqual({ done: true });
     expect(writes.filter((path) => /accept|message|resume/.test(path))).toEqual([]);
+  });
+
+  it("explains the automatic review and shows the current checks with a separate conversation action in Labs", async () => {
+    todo = { ...todo, supervision: {
+      supervisor: conversation, state: "pending_review", done_when: ["Open the draft", "Check the dates"],
+      criteria: [{ criterion: "Open the draft", state: "met" }, { criterion: "Check the dates", state: "pending" }],
+    } };
+    await act(async () => {
+      upsertSession({ machine_id: "demo", session_id: "worker", state: "idle", status: "idle", updated_at: at } as Session);
+      putTodo(todo);
+      root.render(<StrictMode><AssistantActionBar conversation={conversation} replying /></StrictMode>);
+    });
+    await act(async () => entry("review").click());
+    const row = () => host.querySelector<HTMLElement>("section [data-task-slot]")!;
+    expect(entry("review").textContent).toContain(t("assistant-tasks.tray_review"));
+    expect(row().tagName).toBe("BUTTON");
+
+    act(() => { writeReviewReportLab(true); });
+    expect(entry("review").textContent).toContain(t("assistant-tasks.tray_review_assistant"));
+    expect(host.querySelector("section")?.textContent).toContain(t("assistant-tasks.review_automatic"));
+    expect(row().tagName).toBe("DIV");
+    expect(row().textContent).toContain(t("assistant-tasks.review_after_reply"));
+    expect(row().textContent).toContain(t("assistant-tasks.review_checks_met", { count: "1/2" }));
+    expect(row().textContent).toContain("已满足 1/2 项");
+    const action = row().querySelector("button")!;
+    expect(action.textContent).toBe(t("assistant-tasks.review_open_conversation"));
+    expect(action.className).toContain("text-ink-2");
+    expect(getPanel()).toBeNull();
+    act(() => action.click());
+    expect(getPanel()).toEqual({ kind: "task", todo: todo.id });
+
+    act(() => {
+      root.render(<StrictMode><AssistantActionBar conversation={conversation} /></StrictMode>);
+    });
+    expect(row().textContent).toContain(t("assistant-tasks.review_waiting"));
+    act(() => putTodo({ ...todo, supervision: { ...todo.supervision!, auto_review: { id: "review", state: "running" } } }));
+    expect(row().textContent).toContain(t("assistant-tasks.review_checking"));
+    act(() => { writeReviewReportLab(false); });
+    expect(row().tagName).toBe("BUTTON");
+    expect(trays()).not.toContain(t("assistant-tasks.review_automatic"));
   });
 
   it("lists a task waiting for its supervisor's review under Persona reviewing, never Needs you, however long it waits (#8678)", async () => {
