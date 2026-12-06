@@ -217,9 +217,9 @@ struct VoiceMemberRouteTests {
         #expect(call.phase == .ended(.lost))
     }
 
-    /// Audit verification: `VoiceSupport.refresh` (`/extensions` + `/info`) and `VoiceVoicesLoader` (`/voices`)
-    /// already wait for `HubLink.api.requestRoute` (`live.waitForRoute()`) and send requests to the member hub with
-    /// the member route's token.
+    /// Audit verification: `VoiceSupport.refresh` (`/extensions` + `/info`, and the speech setup's calls offer since
+    /// #23457) and `VoiceVoicesLoader` (`/voices`) already wait for `HubLink.api.requestRoute` (`live.waitForRoute()`)
+    /// and send requests to the member hub with the member route's token.
     @Test func voiceAvailabilityAndVoicesWaitForMemberRouteAndUseMemberToken() async throws {
         VoiceMemberEchoProtocol.reset()
         let group = "g-voice-audit-" + UUID().uuidString
@@ -264,7 +264,7 @@ struct VoiceMemberRouteTests {
         #expect(loader.voices?.voices.map(\.id) == ["marin"])
 
         let requests = VoiceMemberEchoProtocol.recorded()
-        #expect(requests.count == 3)
+        #expect(requests.count == 4)
         for req in requests {
             #expect(req.host == "member.invalid", "expected member hub for \(req.path), got \(req.host)")
             #expect(req.authorization == "Bearer member-token", "expected member token for \(req.path)")
@@ -272,6 +272,7 @@ struct VoiceMemberRouteTests {
         #expect(requests.map(\.path).contains("/api/v1/extensions"))
         #expect(requests.map(\.path).contains("/api/v1/extensions/voice/info"))
         #expect(requests.map(\.path).contains("/api/v1/extensions/voice/voices"))
+        #expect(requests.map(\.path).contains("/api/v1/extensions/-/speech-setup"))
     }
 
     /// `VoiceDeps.live(group:model:)` routes through `AppModel.ensureRoute` when the link is idle on cold start and

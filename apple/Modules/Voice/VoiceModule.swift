@@ -70,12 +70,9 @@ final class ConversationVoiceState: ConversationVoice {
     /// opens its steps, so a call works once they are done. The steps sheet is iPhone-only: visionOS keeps today's page.
     private func setupOffer(_ availability: VoiceAvailability, group: String) -> SpeechSetupOffer? {
         #if os(iOS)
-        switch availability {
-        case .noExtension, .needsSetup: return VoiceSupport.shared.callsOffer(group: group)
-        default: return nil
-        }
+        VoiceSupport.shared.callsSetupOffer(availability, group: group)
         #else
-        return nil
+        nil
         #endif
     }
 
@@ -173,11 +170,9 @@ private struct VoiceComposerSupport: View {
             .sheet(item: Binding(get: { state.setups[key].map { SetupShown(key: key, offer: $0) } },
                                  set: { if $0 == nil { state.setups[key] = nil } })) { shown in
                 SpeechSetupSheet(offer: shown.offer, setUp: { typed in
+                    // The hub turns the voice extension on with the key and is asked again, so the icon starts calls now.
                     guard let api = AppModel.shared.api(key.group) else { return }
-                    let _: SpeechSetup = try await api.post("/api/v1/extensions/-/speech-setup/calls", body: CallsSetUp(key: typed))
-                    // The hub turned the voice extension on with the key: ask it again, so the icon starts calls now.
-                    VoiceSupport.shared.forget(group: key.group)
-                    await VoiceSupport.shared.refresh(group: key.group, api: api)
+                    try await VoiceSupport.shared.setUpCalls(key: typed, api: api)
                 }) {}
             }
             #endif
@@ -192,10 +187,6 @@ private struct VoiceComposerSupport: View {
         let key: SessionKey
         let offer: SpeechSetupOffer
         var id: SessionKey { key }
-    }
-
-    private nonisolated struct CallsSetUp: Encodable {
-        var key: String?
     }
     #endif
 }

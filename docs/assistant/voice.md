@@ -183,7 +183,7 @@ All UI text is localized; raw upstream text appears only in "Details".
 
 | Situation | Seen / heard | Source |
 | --- | --- | --- |
-| No voice extension, disabled extension, or old hub | No phone icon. On Apple Vision Pro "Voice Chat" in "+" says "Realtime voice is not enabled on the hub" and "Open Settings"; on iOS a system call that the hub refuses (from Recents, Siri, CarPlay) says the same in its alert (only full devices get "Open Settings") | No running `kind=voice`, or `/info` 404 |
+| No voice extension, disabled extension, or old hub | No phone icon. On Apple Vision Pro "Voice Chat" in "+" says "Realtime voice is not enabled on the hub" and "Open Settings"; on iOS a system call that the hub refuses (from Recents, Siri, CarPlay) says the same in its alert (only full devices get "Open Settings"). On the iPhone, while the hub offers a speech service for calls (`calls.offer`, docs/extensions/volcengine-speech.md "Recommending it"), the phone icon shows and opens the offer's steps (#23457), and a system call opens the same steps instead of the alert (#23926) | No running `kind=voice`, or `/info` 404 |
 | Extension enabled but upstream incomplete (no address or Key) | Same, with "Realtime voice service is not configured" | `needs_setup` / `/info.setup` |
 | Upstream 401 / 403 | Tone. "Cannot connect to realtime voice service (invalid Key, or region unsupported)", with "Open Settings", "Retry" | `error{code: "upstream_forbidden", fatal}` |
 | Upstream 503 | "Realtime voice service temporarily unavailable", with "Retry" | `upstream_unavailable` |
