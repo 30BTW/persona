@@ -12,6 +12,22 @@ import {
   actionForStreamEvent, extensionUIActionSlotsForView, extensionUIFieldValues, parseExtensionUIFrame, parseExtensionUIEvent,
   reduceExtensionUIStream, streamRequestText, validStreamInteractionValue
 } from '../core/ExtensionViewTree';
+export type {
+  ExtensionClientSupportPresentation,
+  ExtensionScheduleLastRun,
+  HarmonyExtensionScheduleItem
+} from '../core/ExtensionSchedulesClients';
+export {
+  canonicalExtensionPlatforms,
+  DEFAULT_HARMONY_EXTENSION_PLATFORM,
+  EXTENSION_PLATFORMS,
+  formatExtensionScheduleHint,
+  formatExtensionScheduleNextSegment,
+  normalizeExtensionClients,
+  parseExtensionSchedules,
+  presentExtensionClientSupport,
+  readExtensionClientsField
+} from '../core/ExtensionSchedulesClients';
 
 export interface ExtensionUINavigationEffect {
   kind: string;

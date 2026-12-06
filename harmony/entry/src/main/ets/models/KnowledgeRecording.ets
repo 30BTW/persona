@@ -7,6 +7,7 @@ import type { MeetingJournal, MeetingRoomIO } from './MeetingRoom';
 import { MeetingRoom, newMeetingJournal } from './MeetingRoom';
 import { NativeRecording } from '../platform/NativeRecording';
 import type { NativeRecordingStop } from '../platform/NativeRecording';
+import { shouldRemoteStopCapture } from '../core/MeetingGuard';
 import {
   appendRollingSegment,
   createRollingRecordingState,
@@ -307,6 +308,18 @@ export class KnowledgeRecording {
     }));
   }
 
+  static async stopActiveCaptureById(recordingId: string): Promise<boolean> {
+    const target = (recordingId || '').trim().toLowerCase();
+    if (!target) return false;
+    for (const model of Array.from(KnowledgeRecording.liveModels)) {
+      const activeId = (model.entry?.id || '').trim().toLowerCase();
+      if (shouldRemoteStopCapture(target, activeId, model.captureState === 'recording')) {
+        return await model.stop();
+      }
+    }
+    return false;
+  }
+
   /** Retires a forgotten Hub profile before waiting, then removes only that profile's local recordings. */
   static async forgetProfile(profileId: string, context: Object): Promise<void> {
     if (!profileId) return;
@@ -516,12 +529,15 @@ export class KnowledgeRecording {
   private clearAudio():void { this.audioEvents?.();this.audioEvents=undefined;this.hubAudio.onRemoteStop=undefined;this.hubAudio.clear(); }
   withdrawHubAudio():void { this.hubAudio.withdraw();this.audioEvents?.();this.audioEvents=undefined; }
 
+  static onEndedElsewhereNotice: (() => void) | undefined = undefined;
+
   async handleRemoteStop(): Promise<boolean> {
     const current = this.entry;
     if (!current || current.captureState !== 'recording' || this.remoteStoppingIds.has(current.id)) return false;
     this.remoteStoppingIds.add(current.id);
     this.endedElsewhereNotice = true;
     this.hubAudio.clearReminder();
+    KnowledgeRecording.onEndedElsewhereNotice?.();
     try {
       return await this.stop();
     } finally {

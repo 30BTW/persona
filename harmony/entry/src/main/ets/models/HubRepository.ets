@@ -178,10 +178,11 @@ export class HubRepository {
     path: string,
     method: string = 'POST',
     body: Record<string, Object> = {},
-    timeout?: number
+    timeout?: number,
+    extraHeaders?: Record<string, string>
   ): Promise<Record<string, Object>> {
     const payload = method === 'GET' ? '' : JSON.stringify(body);
-    return Wire.parse(await this.transport.request(path, method, payload, '', undefined, timeout));
+    return Wire.parse(await this.transport.request(path, method, payload, '', undefined, timeout, extraHeaders));
   }
   async upload(path: string, bytes: ArrayBuffer, admit?: () => boolean, requestLimit?: number): Promise<Record<string, Object>> {
     if (!this.mutations) throw new Error('storage_unavailable');

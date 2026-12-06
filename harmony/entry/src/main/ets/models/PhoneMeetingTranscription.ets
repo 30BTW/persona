@@ -1,6 +1,17 @@
 import type { ClientModel } from './ClientModel';
 import type { HubRepository } from './HubRepository';
 import { Wire } from './Wire';
+import type { HarmonySpeechSetupOffer } from '../core/SpeechSetup';
+import {
+  buildSpeechSetupPostBody,
+  parseSpeechSetup,
+  SPEECH_SETUP_PATH,
+  SPEECH_SETUP_TIMEOUT_MS,
+  SpeechSetupFailure,
+  speechSetupAcceptLanguageHeader,
+  speechSetupNeedOffer,
+  speechSetupPostPath
+} from '../core/SpeechSetup';
 import {
   DEFAULT_MEETING_LIMIT_MINUTES,
   DEFAULT_MEETING_QUIET_MINUTES,
@@ -56,6 +67,7 @@ export class PhoneMeetingTranscription {
   @Trace quietAutoEnd:boolean=false;
   @Trace guardSaving:boolean=false;
   @Trace guardError:string='';
+  @Trace setupOffer:HarmonySpeechSetupOffer|undefined=undefined;
   private owner:ClientModel|undefined;
   private repo:HubRepository|undefined;
   private generation:number=0;
@@ -65,6 +77,7 @@ export class PhoneMeetingTranscription {
     this.revision++;this.offered=false;this.ready=false;this.retentionDays=0;this.mode='device';this.glossary=[];this.extensionRef='';this.choices=[];
     this.saving=false;this.error='';
     this.guardOffered=false;this.quietMinutes=DEFAULT_MEETING_QUIET_MINUTES;this.limitMinutes=DEFAULT_MEETING_LIMIT_MINUTES;this.quietAutoEnd=false;this.guardSaving=false;this.guardError='';
+    this.setupOffer=undefined;
     this.owner=undefined;this.repo=undefined;
   }
   private current(n:number):boolean {
@@ -96,10 +109,56 @@ export class PhoneMeetingTranscription {
     const n=this.revision,repo=owner.repo();this.repo=repo;
     try {
       const data=await repo.call('/api/v1/assistant');if (!this.current(n)) return;
-      this.apply(data);if (!this.offered) return;
-      const plugins=await repo.call(owner.features.includes('extensions') ? '/api/v1/extensions' : '/api/v1/plugins');
-      if (this.current(n)) this.choices=meetingSpeechServices(Wire.has(plugins,'extensions') ? Wire.rows(plugins,'extensions') : Wire.rows(plugins,'plugins'));
+      this.apply(data);
+      if (this.offered) {
+        const langHeaders = owner.language && owner.language !== 'default'
+          ? speechSetupAcceptLanguageHeader(owner.language)
+          : undefined;
+        const setupPromise = owner.features.includes('extensions')
+          ? repo.call(SPEECH_SETUP_PATH, 'GET', {}, '', () => this.current(n), false, undefined, false, undefined, langHeaders)
+              .catch(() => ({} as Fields))
+          : Promise.resolve({} as Fields);
+        const plugins=await repo.call(owner.features.includes('extensions') ? '/api/v1/extensions' : '/api/v1/plugins');
+        if (this.current(n)) this.choices=meetingSpeechServices(Wire.has(plugins,'extensions') ? Wire.rows(plugins,'extensions') : Wire.rows(plugins,'plugins'));
+        const setupRaw = await setupPromise;
+        if (this.current(n)) {
+          const parsedSetup = parseSpeechSetup(setupRaw);
+          this.setupOffer = parsedSetup ? speechSetupNeedOffer(parsedSetup.meetings) : undefined;
+        }
+      } else {
+        this.setupOffer = undefined;
+      }
     } catch (_) { if (this.current(n) && !this.offered) this.error='failed'; }
+  }
+  async setupMeetings(key: string = ''): Promise<void> {
+    const repo = this.repo, owner = this.owner, n = this.revision;
+    if (!repo || !owner || !this.current(n)) {
+      throw new SpeechSetupFailure(0, 'failed');
+    }
+    const headers = owner.language && owner.language !== 'default'
+      ? speechSetupAcceptLanguageHeader(owner.language)
+      : undefined;
+    const result = await repo.call(
+      speechSetupPostPath('meetings'),
+      'POST',
+      buildSpeechSetupPostBody(key),
+      '',
+      () => this.current(n),
+      false,
+      undefined,
+      false,
+      undefined,
+      headers,
+      SPEECH_SETUP_TIMEOUT_MS
+    );
+    if (!this.current(n)) return;
+    const parsed = parseSpeechSetup(result);
+    if (parsed) {
+      this.setupOffer = speechSetupNeedOffer(parsed.meetings);
+    } else {
+      this.setupOffer = undefined;
+    }
+    await this.open(owner);
   }
   serviceName():string {
     if (!this.extensionRef) return '';

@@ -1,4 +1,5 @@
 import { sessionModeAvailable, sessionModelLauncher, sessionModeSettingsPage } from './SessionModes';
+import { supportedInterfaceLocale } from '../core/ClientLocale';
 import { ClientModel } from './ClientModel';
 import { ResourceRow, Wire } from './Wire';
 import { HttpFailure } from '../platform/HubTransport';
@@ -229,10 +230,15 @@ export class ManagementModel {
   private async call(model: ClientModel, path: string, method: string = 'GET', body: Record<string, Object> = {},
     operation: string = '', admit?: () => boolean, completedAsAck: boolean = false): Promise<Record<string, Object>> {
     const manager = (model.profile.manager || model.rosterDefaultId || '').trim();
+    const language = (model.language || '').trim();
     let extraHeaders: Record<string, string> | undefined = undefined;
     if (manager) {
       extraHeaders = {};
       extraHeaders[INTEGRATIONS_MANAGER_HEADER] = manager;
+    }
+    if (language && language !== 'default') {
+      if (!extraHeaders) extraHeaders = {};
+      extraHeaders['Accept-Language'] = supportedInterfaceLocale(language);
     }
     if (method === 'GET') return model.repo().call(path, method, body, operation, admit, completedAsAck, undefined, false, undefined, extraHeaders);
     const generation = this.generation, scope = this.scope, owner = this.owner, page = this.page,

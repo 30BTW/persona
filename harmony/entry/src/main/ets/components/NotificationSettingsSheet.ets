@@ -1,21 +1,31 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import type {
   DonePref,
+  ExtensionNotificationCategory,
   NotifyPrefsMutationKind,
   NotifyPrefsState,
   QuietHoursConfig,
   QuietHoursPatch
 } from '../core/NotificationSettings';
 import {
+  applyOptimisticExtensionCategoryEnabled,
+  buildExtensionCategoryTogglePayload,
   clockToMinutes,
   currentTimeZoneId,
   DEFAULT_QUIET_END,
   DEFAULT_QUIET_START,
   devicePrefsPath,
+  EXTENSION_NOTIFY_CATEGORIES_FEATURE,
+  extensionCategoryKey,
+  extensionCategorySubtitle,
+  extensionNotificationCategoriesPath,
+  extensionNotificationCategoryTogglePath,
+  extensionNotificationLanguageHeaders,
   filterMutedManagersByRoster,
   formatNotifyDurationSpec,
   minutesToClock,
   NotifyPrefsMutationQueue,
+  parseExtensionNotificationCategories,
   quietTimeZoneDiffers
 } from '../core/NotificationSettings';
 import { buildLnModePayload, parseLnModeResponse, pushLnModePath } from '../core/PushIntercepts';
@@ -47,10 +57,13 @@ export struct NotificationSettingsPanel {
   @Local private lnModeSupported: boolean = false;
   @Local private lnModeEnabled: boolean = false;
   @Local private lnModeBusy: boolean = false;
+  @Local private extCategories: ExtensionNotificationCategory[] = [];
+  @Local private extSavingKeys: string[] = [];
 
   private mounted: boolean = false;
   private readSeq: number = 0;
   private lnWriteSeq: number = 0;
+  private extWriteSeq: number = 0;
   private queue: NotifyPrefsMutationQueue | undefined = undefined;
 
   aboutToAppear(): void {
@@ -62,16 +75,21 @@ export struct NotificationSettingsPanel {
     this.mounted = false;
     this.readSeq++;
     this.lnWriteSeq++;
+    this.extWriteSeq++;
+    this.extSavingKeys = [];
     this.queue?.reset();
     this.queue = undefined;
   }
 
-  @Monitor('active', 'model', 'model.connected', 'model.profile', 'model.demo')
+  @Monitor('active', 'model', 'model.connected', 'model.profile', 'model.demo', 'model.features')
   onScopeChanged(): void {
     if (!this.mounted) return;
     if (this.active) {
       this.queue?.reset();
       this.prefs = undefined;
+      this.extWriteSeq++;
+      this.extSavingKeys = [];
+      this.extCategories = [];
       void this.loadAll();
     }
   }
@@ -132,24 +150,38 @@ export struct NotificationSettingsPanel {
       this.prefs = undefined;
       this.lnModeLoaded = false;
       this.lnModeSupported = false;
+      this.extCategories = [];
+      this.extSavingKeys = [];
       return;
     }
 
     this.loading = true;
     this.loadError = '';
+    const loadExtCategories = !owner.demo && owner.features.includes(EXTENSION_NOTIFY_CATEGORIES_FEATURE);
     try {
       const deviceId = await owner.pushDeviceId();
       if (!current()) return;
 
       const repo = owner.repo();
+      const extLangHeaders = extensionNotificationLanguageHeaders(owner.language);
       const settled = await Promise.allSettled([
         repo.call(devicePrefsPath(deviceId), 'GET', {}, '', current),
-        repo.call(pushLnModePath(), 'GET', {}, '', current)
+        repo.call(pushLnModePath(), 'GET', {}, '', current),
+        loadExtCategories
+          ? repo.call(extensionNotificationCategoriesPath(), 'GET', {}, '', current, false, undefined, false, undefined, extLangHeaders)
+          : Promise.resolve({} as Record<string, Object>)
       ]);
       if (!current()) return;
 
       const prefsRes = settled[0];
       const lnRes = settled[1];
+      const extRes = settled[2];
+
+      if (loadExtCategories && extRes.status === 'fulfilled') {
+        this.extCategories = parseExtensionNotificationCategories(extRes.value);
+      } else {
+        this.extCategories = [];
+      }
 
       if (lnRes.status === 'fulfilled') {
         this.lnModeSupported = true;
@@ -219,6 +251,60 @@ export struct NotificationSettingsPanel {
     } finally {
       if (this.mounted && seq === this.lnWriteSeq) {
         this.lnModeBusy = false;
+      }
+    }
+  }
+
+  private isExtCategorySaving(category: ExtensionNotificationCategory): boolean {
+    return this.extSavingKeys.includes(extensionCategoryKey(category.extension, category.id));
+  }
+
+  private isExtReadOnlySession(): boolean {
+    return this.model.viewerRole === 'answer_only' || this.model.viewerRole === 'read_only' ||
+      !this.model.connected || this.model.demo;
+  }
+
+  private async toggleExtensionCategory(category: ExtensionNotificationCategory, nextEnabled: boolean): Promise<void> {
+    if (!category.canDisable || this.isExtReadOnlySession() || this.isExtCategorySaving(category) || nextEnabled === category.enabled) {
+      return;
+    }
+    const owner = this.model;
+    if (!owner.connected || owner.demo) {
+      toastCenter.error(tr('offline'));
+      return;
+    }
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const writeEpoch = this.extWriteSeq;
+    const key = extensionCategoryKey(category.extension, category.id);
+    const admit = (): boolean => this.mounted && writeEpoch === this.extWriteSeq && owner === this.model && owner.owns(generation, scope);
+
+    this.extSavingKeys = this.extSavingKeys.concat([key]);
+    this.extCategories = applyOptimisticExtensionCategoryEnabled(this.extCategories, category.extension, category.id, nextEnabled);
+    try {
+      await owner.repo().call(
+        extensionNotificationCategoryTogglePath(category.extension, category.id),
+        'PUT',
+        buildExtensionCategoryTogglePayload(nextEnabled),
+        '',
+        admit,
+        false,
+        undefined,
+        false,
+        undefined,
+        extensionNotificationLanguageHeaders(owner.language)
+      );
+      if (!admit()) return;
+      Haptics.success();
+    } catch (err) {
+      if (!admit()) return;
+      this.extCategories = applyOptimisticExtensionCategoryEnabled(this.extCategories, category.extension, category.id, !nextEnabled);
+      Haptics.error();
+      const message = this.formatFailure(err as Object, 'failed');
+      toastCenter.error(tr('extension_alerts_failed').replace('{error}', message));
+    } finally {
+      if (this.mounted && writeEpoch === this.extWriteSeq) {
+        this.extSavingKeys = this.extSavingKeys.filter((item: string) => item !== key);
       }
     }
   }
@@ -829,6 +915,76 @@ export struct NotificationSettingsPanel {
           .width('100%')
           .alignItems(HorizontalAlign.Start)
         }
+      }
+
+      // Extension Alert Categories (#13402)
+      if (this.model.features.includes(EXTENSION_NOTIFY_CATEGORIES_FEATURE) && this.extCategories.length > 0) {
+        Column({ space: Tokens.spaceXs }) {
+          PersonaSectionLabel({ text: tr('extension_alerts_title') })
+          Column() {
+            ForEach(this.extCategories, (cat: ExtensionNotificationCategory, idx: number) => {
+              Column() {
+                if (idx > 0) {
+                  Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.page })
+                }
+                Row({ space: Tokens.spaceM }) {
+                  Column({ space: Tokens.spaceXxs }) {
+                    Text(cat.title)
+                      .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('cardTitle'))
+                      .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                      .lineHeight(Tokens.typeLineHeightVp('cardTitle', this.env.fontScale, this.env.isCompactSlab))
+                      .fontColor(Colors.ink)
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(extensionCategorySubtitle(cat, this.isExtCategorySaving(cat), this.isExtReadOnlySession(), tr))
+                      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('caption'))
+                      .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+                      .fontColor(Colors.secondary)
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Toggle({ type: ToggleType.Switch, isOn: cat.enabled })
+                    .selectedColor(Colors.positive)
+                    .enabled(cat.canDisable && !this.isExtReadOnlySession() && !this.isExtCategorySaving(cat))
+                    .accessibilityText(cat.title)
+                    .onChange((val: boolean) => {
+                      if (val === cat.enabled) return;
+                      Haptics.selection();
+                      void this.toggleExtensionCategory(cat, val);
+                    })
+                    .id('notifications.prefs.ext.' + cat.extension + '.' + cat.id)
+                }
+                .width('100%')
+                .constraintSize({ minHeight: Tokens.controlTouch })
+                .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceSm, bottom: Tokens.spaceSm })
+              }
+            }, (cat: ExtensionNotificationCategory) => cat.extension + ':' + cat.id)
+          }
+          .width('100%')
+          .clip(true)
+          .backgroundColor(Colors.surface)
+          .borderRadius(PhoneStyle.cardRadius)
+          .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: this.cardRim(), radius: PhoneStyle.cardRadius })
+          .shadow(PhoneStyle.cardElevation(this.env.dark))
+
+          Text(tr('extension_alerts_footer'))
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+            .fontColor(Colors.secondary)
+            .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs })
+            .width('100%')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .id('notifications.prefs.extension_alerts')
       }
     }
     .width('100%')

@@ -1,13 +1,16 @@
 import { common } from '@kit.AbilityKit';
 import { ClientModel } from '../models/ClientModel';
 import { PhoneMeetingTranscription, MeetingSpeechService } from '../models/PhoneMeetingTranscription';
+import { SpeechSetupSheet } from './SpeechSetupSheet';
 import { meetingAudioNetwork } from '../platform/MeetingAudioNetwork';
 import { nativeMeetingServices, NativeMeetingServices } from '../platform/NativeMeetingServices';
 import { Tokens } from '../design/Tokens';
 import { Symbols } from '../design/Symbols';
 import { Colors } from '../design/Colors';
+import { ButtonStyles } from '../design/Controls';
 import { PhoneSectionTitle } from '../design/PhoneStyle';
 import { tr } from '../design/Strings';
+import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import {
   MEETING_LIMIT_CHOICES,
@@ -22,6 +25,7 @@ export struct PhoneMeetingServices {
   @Local local:NativeMeetingServices=nativeMeetingServices;
   @Local speech:PhoneMeetingTranscription=new PhoneMeetingTranscription();
   @Local modal:boolean=false;
+  @Local speechSetupOpen:boolean=false;
   @Local panel:string='';
   @Local draft:string='';
   @Local capturedScope:string='';
@@ -188,6 +192,24 @@ export struct PhoneMeetingServices {
     this.note(tr(this.speech.mode==='device' ? 'meeting_privacy_device' : 'meeting_privacy_hub').replace('{service}',this.speech.serviceName() || tr('meeting_service_builtin')))
     if (this.speech.mode==='hub') this.note(tr(this.supportsAudio() ? 'meeting_start_opt_in' : 'meeting_privacy_this_phone'))
     if (this.speech.mode==='hub' && !this.speech.ready) this.note(tr('meeting_speech_not_ready'))
+    if (!this.speech.ready && this.speech.setupOffer) {
+      Button(tr('speech_setup_button').replace('{service}', this.speech.setupOffer.name), { type: ButtonType.Capsule })
+        .constraintSize({ minHeight: 34 })
+        .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: 6, bottom: 6 })
+        .responseRegion(ButtonStyles.barTouchRegion(34))
+        .backgroundColor(Colors.selection)
+        .fontColor(Colors.link)
+        .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .fontWeight(FontWeight.Medium)
+        .margin({ left: 14, right: 14, bottom: 6 })
+        .onClick(() => {
+          Haptics.tap();
+          this.speechSetupOpen = true;
+        })
+        .id('settings.meeting.speech_setup')
+    }
     if (this.speech.error) this.note(tr(this.speech.error))
   }
   @Builder networkPolicy() {
@@ -267,12 +289,34 @@ export struct PhoneMeetingServices {
     else if (this.panel==='limit') this.guardChoices('meeting_limit_minutes', meetingGuardOptionsWithValue(MEETING_LIMIT_CHOICES, this.speech.limitMinutes), this.speech.limitMinutes)
     else this.providers()
   }
+  @Builder speechSetupSheetBuilder() {
+    if (this.speech.setupOffer) {
+      SpeechSetupSheet({
+        offer: this.speech.setupOffer,
+        onSubmit: async (key: string): Promise<void> => {
+          await this.speech.setupMeetings(key);
+        },
+        onDone: () => {
+          this.speechSetupOpen = false;
+        },
+        onClose: () => {
+          this.speechSetupOpen = false;
+        }
+      })
+    }
+  }
   build() {
     Column({space:5}) {
       this.calendar()
       if (this.speech.offered) this.transcription()
       if (this.speech.guardOffered) this.recordingReminders()
       if (this.supportsAudio()) this.networkPolicy()
+      Column() {}.width(0).height(0)
+        .bindSheet($$this.speechSetupOpen, this.speechSetupSheetBuilder(), {
+          height: SheetSize.LARGE,
+          showClose: false,
+          backgroundColor: Colors.sheetBackground
+        })
     }.width('100%').alignItems(HorizontalAlign.Start).id('settings.meeting.services')
     .bindSheet($$this.modal,this.sheet(),{title:{title:this.guardSheetTitle()},
       height:this.panel==='glossary' ? SheetSize.LARGE : SheetSize.MEDIUM,showClose:true,onDisappear:() => { this.panel='';this.draft=''; }})

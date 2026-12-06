@@ -29,6 +29,16 @@ import {
 } from '../core/VoiceManagerRouting';
 import type { VoiceSettingsTarget } from '../core/VoiceManagerRouting';
 import { VoiceAudioBridge } from '../platform/device/VoiceAudioBridge';
+import type { HarmonySpeechSetupOffer } from '../core/SpeechSetup';
+import {
+  buildSpeechSetupPostBody,
+  parseSpeechSetup,
+  SPEECH_SETUP_PATH,
+  SPEECH_SETUP_TIMEOUT_MS,
+  speechSetupAcceptLanguageHeader,
+  speechSetupNeedOffer,
+  speechSetupPostPath
+} from '../core/SpeechSetup';
 import { tr } from '../design/Strings';
 import { documentScanBridge } from '../platform/NativeVisionTools';
 import {
@@ -289,6 +299,7 @@ export class DeviceFeatures {
   @Trace voiceAskingId: string = '';
   @Trace voiceNotice: string = '';
   @Trace voiceNoticeCode: string = '';
+  @Trace voiceCallsOffer: HarmonySpeechSetupOffer | undefined = undefined;
   @Trace voiceBoundMachine: string = '';
   @Trace voiceBoundSession: string = '';
   @Trace voiceBoundKind: string = '';
@@ -539,7 +550,8 @@ export class DeviceFeatures {
       const row = owner.selected;
       return !!row && (row.kind === 'session' || row.kind === 'conversation') && !!(row.session || row.id);
     }
-    return this.canStartVoice();
+    if (this.canStartVoice()) return true;
+    return this.foregrounded && !!owner.connected && !!this.voiceCallsOffer && !!this.voiceTarget(2);
   }
 
   async startVoiceInChat(model?: ClientModel): Promise<void> {
@@ -549,7 +561,36 @@ export class DeviceFeatures {
       this.startDemoVoice(owner);
       return;
     }
+    if (!this.canStartVoice()) return;
     await this.startVoice();
+  }
+
+  async submitCallsSpeechSetup(key: string = ''): Promise<void> {
+    const model = this.model;
+    if (!model || !model.connected || model.demo) {
+      throw new HttpFailure(0, 'failed', false);
+    }
+    const headers = speechSetupAcceptLanguageHeader(model.language || 'default', i18n.getSystemLocale());
+    const result = await model.repo().call(
+      speechSetupPostPath('calls'),
+      'POST',
+      buildSpeechSetupPostBody(key),
+      '',
+      () => this.model === model && model.connected && !model.demo,
+      false,
+      undefined,
+      false,
+      undefined,
+      headers,
+      SPEECH_SETUP_TIMEOUT_MS
+    );
+    const parsed = parseSpeechSetup(result);
+    if (parsed) {
+      this.voiceCallsOffer = speechSetupNeedOffer(parsed.calls);
+    } else {
+      this.voiceCallsOffer = undefined;
+    }
+    await this.refreshVoice();
   }
 
   private startDemoVoice(owner: ClientModel): void {
@@ -1332,13 +1373,14 @@ export class DeviceFeatures {
     this.voiceSpeechGate = true;
   }
 
-  private resetVoiceExtensionState(status: string = 'voice_unavailable'): void {
+  private resetVoiceExtensionState(status: string = 'voice_unavailable', preserveCallsOffer: boolean = false): void {
     this.voiceExtensionId = '';
     this.voiceExtensionManager = '';
     this.voiceFeatures = [];
     this.voiceResumeAvailable = false;
     this.voiceNotice = '';
     this.voiceNoticeCode = '';
+    if (!preserveCallsOffer) this.voiceCallsOffer = undefined;
     this.resetVoiceExtensionCache();
     this.voiceStatus = status;
   }
@@ -1402,11 +1444,28 @@ export class DeviceFeatures {
     try {
       const repo = model.repo();
       const listHeaders = voiceDiscoveryHeaders(model.profile?.manager);
+      const langHeaders = speechSetupAcceptLanguageHeader(model.language || 'default', i18n.getSystemLocale());
+      const setupPromise = repo.call(
+        SPEECH_SETUP_PATH,
+        'GET',
+        {},
+        '',
+        () => discovery === this.voiceDiscoveryGeneration && this.model === model && model.connected && !model.demo &&
+          model.scope() === scope && model.target() === target,
+        false,
+        undefined,
+        false,
+        undefined,
+        langHeaders
+      ).catch(() => ({} as Record<string, Object>));
       const response = listHeaders
         ? await repo.call('/api/v1/extensions', 'GET', {}, '', undefined, false, undefined, false, undefined, listHeaders)
         : await repo.call('/api/v1/extensions');
+      const setupRaw = await setupPromise;
       if (this.voiceActive || this.voiceStarting || discovery !== this.voiceDiscoveryGeneration || this.model !== model || !model.connected || model.demo ||
         model.scope() !== scope || model.target() !== target) return;
+      const parsedSetup = parseSpeechSetup(setupRaw);
+      this.voiceCallsOffer = parsedSetup ? speechSetupNeedOffer(parsedSetup.calls) : undefined;
       const rows = Wire.rows(response, 'extensions');
       const voice = rows.find((row: Record<string, Object>) => Wire.text(row, 'kind') === 'voice' && Wire.text(row, 'status') === 'running');
       const waiting = !voice
@@ -1414,7 +1473,7 @@ export class DeviceFeatures {
         : undefined;
       const picked = voice || waiting;
       if (!picked) {
-        this.resetVoiceExtensionState('voice_unavailable');
+        this.resetVoiceExtensionState('voice_unavailable', true);
         return;
       }
       const id = Wire.text(picked, 'id');

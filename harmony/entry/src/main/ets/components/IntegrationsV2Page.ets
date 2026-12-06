@@ -1,4 +1,12 @@
+import { i18n } from '@kit.LocalizationKit';
 import { LengthMetrics } from '@kit.ArkUI';
+import { supportedInterfaceLocale } from '../core/ClientLocale';
+import type { ExtensionClientSupportPresentation } from '../core/ExtensionSchedulesClients';
+import {
+  DEFAULT_HARMONY_EXTENSION_PLATFORM,
+  presentExtensionClientSupport,
+  readExtensionClientsField
+} from '../core/ExtensionSchedulesClients';
 import type {
   HarmonyIntegrationCapability,
   HarmonyIntegrationCatalog,
@@ -50,6 +58,7 @@ export struct IntegrationsV2Page {
   @Local private filter: HarmonyIntegrationFilterKey = 'all';
   @Local private query: string = '';
   @Local private codeIntelProviders: HarmonyCodeIntelProviderMeta[] = [];
+  @Local private extensionClientsById: Record<string, string[]> = {};
 
   @Local private selectedItem: HarmonyIntegrationItem | undefined = undefined;
   @Local private detailLoading: boolean = false;
@@ -83,6 +92,7 @@ export struct IntegrationsV2Page {
     this.detailSeq++;
     this.catalog = undefined;
     this.codeIntelProviders = [];
+    this.extensionClientsById = {};
     this.selectedItem = undefined;
     this.detail = undefined;
     this.detailError = '';
@@ -112,12 +122,38 @@ export struct IntegrationsV2Page {
     void this.loadCatalog();
   }
 
+  private integrationUiLocaleTag(): string {
+    if (this.model.language && this.model.language !== 'default') return this.model.language;
+    try {
+      return i18n.System.getSystemLanguage() || 'en';
+    } catch (_) {
+      return 'en';
+    }
+  }
+
   private managerHeaders(owner: ClientModel): Record<string, string> | undefined {
     const manager = this.effectiveManager(owner);
-    if (!manager) return undefined;
+    const language = (owner.language || '').trim();
+    if (!manager && (!language || language === 'default')) return undefined;
     const headers: Record<string, string> = {};
-    headers[INTEGRATIONS_MANAGER_HEADER] = manager;
+    if (manager) headers[INTEGRATIONS_MANAGER_HEADER] = manager;
+    if (language && language !== 'default') {
+      headers['Accept-Language'] = supportedInterfaceLocale(language);
+    }
     return headers;
+  }
+
+  private integrationClientSupport(item: HarmonyIntegrationItem | undefined): ExtensionClientSupportPresentation {
+    if (!item || item.ref.kind !== 'extension') {
+      return { platforms: [], isSupported: true, badgeText: '', unsupportedNotice: '', hasContent: false };
+    }
+    const clients = this.extensionClientsById[item.ref.id] || [];
+    return presentExtensionClientSupport(
+      clients,
+      tr,
+      DEFAULT_HARMONY_EXTENSION_PLATFORM,
+      this.integrationUiLocaleTag()
+    );
   }
 
   private async loadCatalog(): Promise<void> {
@@ -198,6 +234,14 @@ export struct IntegrationsV2Page {
       const rows = Wire.rows(raw, 'extensions');
       const fallback = rows.length > 0 ? rows : Wire.rows(raw, 'plugins');
       this.codeIntelProviders = extractCodeIntelligenceProviders(fallback);
+      const clientMap: Record<string, string[]> = {};
+      for (const row of fallback) {
+        const id = Wire.text(row, 'id');
+        if (!id) continue;
+        const clients = readExtensionClientsField(row);
+        if (clients.length > 0) clientMap[id] = clients;
+      }
+      this.extensionClientsById = clientMap;
     } catch (_) {
       // Optional extension metadata enrichment; catalog stays authoritative.
     }
@@ -378,6 +422,22 @@ export struct IntegrationsV2Page {
                   tone: 'ai'
                 })
               }
+              if (this.integrationClientSupport(this.detail?.item || this.selectedItem).badgeText) {
+                PersonaStatusPill({
+                  label: this.integrationClientSupport(this.detail?.item || this.selectedItem).badgeText,
+                  tone: 'neutral'
+                })
+              }
+            }
+            if (this.integrationClientSupport(this.detail?.item || this.selectedItem).unsupportedNotice) {
+              Text(this.integrationClientSupport(this.detail?.item || this.selectedItem).unsupportedNotice)
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(Colors.secondary)
+                .width('100%')
+                .id('integrations.v2.detail.clients_notice')
             }
 
             if (integrationLegacyTargetForRef((this.detail?.item || this.selectedItem).ref).page) {
@@ -684,6 +744,16 @@ export struct IntegrationsV2Page {
                               .fontColor(Colors.ai)
                               .padding({ left: Tokens.spaceSm, right: Tokens.spaceSm, top: 2, bottom: 2 })
                               .backgroundColor(Colors.aiWash)
+                              .borderRadius(Tokens.radiusCapsule)
+                          }
+                          if (this.integrationClientSupport(item).badgeText) {
+                            Text(this.integrationClientSupport(item).badgeText)
+                              .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
+                              .minFontScale(Tokens.typeMinScale('badge'))
+                              .maxFontScale(Tokens.typeMaxScale('badge'))
+                              .fontColor(Colors.secondary)
+                              .padding({ left: Tokens.spaceSm, right: Tokens.spaceSm, top: 2, bottom: 2 })
+                              .backgroundColor(Colors.control)
                               .borderRadius(Tokens.radiusCapsule)
                           }
                           if (item.subscription_alert) {

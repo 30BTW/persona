@@ -9,6 +9,7 @@
 import { ClientModel } from '../models/ClientModel';
 import { DeviceFeatures, deviceFeatures } from '../models/DeviceFeatures';
 import { ResourceRow, Wire } from '../models/Wire';
+import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
@@ -22,6 +23,7 @@ import {
 } from './ComposerTalkCapsule';
 import type { ComposerFieldHoldCallbacks } from './ComposerTalkCapsule';
 import { PhoneDictationControl } from './PhoneDictationControl';
+import { SpeechSetupSheet } from './SpeechSetupSheet';
 import { VoiceBar } from './VoiceBar';
 
 const COMPOSER_GLOW_OUTSET: number = 14;
@@ -349,28 +351,67 @@ export struct ConversationVoiceStartButton {
   @Require @Param actionSize: number;
   @Param controlsActive: boolean = false;
   @Event onStopEditing: () => void = () => {};
+  @Local private speechSetupOpen: boolean = false;
+
+  @Builder speechSetupSheetContent() {
+    if (this.device.voiceCallsOffer) {
+      SpeechSetupSheet({
+        offer: this.device.voiceCallsOffer,
+        onSubmit: async (key: string): Promise<void> => {
+          await this.device.submitCallsSpeechSetup(key);
+        },
+        onDone: () => {
+          this.speechSetupOpen = false;
+        },
+        onClose: () => {
+          this.speechSetupOpen = false;
+        }
+      })
+    }
+  }
 
   build() {
     if (this.device.canStartVoiceInChat(this.model)) {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.phone_fill'))
-          .fontSize('18vp')
-          .fontColor([this.ink])
+      Row() {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.phone_fill'))
+            .fontSize('18vp')
+            .fontColor([this.ink])
+        }
+        .attributeModifier(ButtonStyles.quiet)
+        .width(this.actionSize)
+        .height(this.actionSize)
+        .padding(0)
+        .responseRegion(ButtonStyles.touchRegion(this.actionSize))
+        .accessibilityText(
+          !this.device.canStartVoice() && !this.model.demo && this.device.voiceCallsOffer
+            ? tr('speech_setup_button').replace('{service}', this.device.voiceCallsOffer.name)
+            : tr('voice_start')
+        )
+        .bindTips(
+          !this.device.canStartVoice() && !this.model.demo && this.device.voiceCallsOffer
+            ? tr('speech_setup_button').replace('{service}', this.device.voiceCallsOffer.name)
+            : tr('voice_start')
+        )
+        .enabled(this.controlsActive)
+        .onClick(() => {
+          Haptics.impactMedium();
+          this.onStopEditing();
+          if (!this.device.canStartVoice() && !this.model.demo && this.device.voiceCallsOffer) {
+            this.speechSetupOpen = true;
+            return;
+          }
+          this.device.startVoiceInChat(this.model).catch(() => {});
+        })
+        .id('chat.voice.start')
+
+        Column().width(0).height(0).bindSheet($$this.speechSetupOpen, this.speechSetupSheetContent(), {
+          height: SheetSize.LARGE,
+          showClose: false,
+          backgroundColor: Colors.sheetBackground,
+          onDisappear: () => { this.speechSetupOpen = false; }
+        })
       }
-      .attributeModifier(ButtonStyles.quiet)
-      .width(this.actionSize)
-      .height(this.actionSize)
-      .padding(0)
-      .responseRegion(ButtonStyles.touchRegion(this.actionSize))
-      .accessibilityText(tr('voice_start'))
-      .bindTips(tr('voice_start'))
-      .enabled(this.controlsActive)
-      .onClick(() => {
-        Haptics.impactMedium();
-        this.onStopEditing();
-        this.device.startVoiceInChat(this.model).catch(() => {});
-      })
-      .id('chat.voice.start')
     }
   }
 }

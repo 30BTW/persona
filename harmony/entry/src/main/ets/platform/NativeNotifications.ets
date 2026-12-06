@@ -4,6 +4,13 @@ import type { ClientModel } from '../models/ClientModel';
 import { Wire } from '../models/Wire';
 import { tr } from '../design/Strings';
 import { isHubStateKey } from '../core/StorageOwnership';
+import { EXTENSION_NOTIFY_CATEGORIES_FEATURE } from '../core/NotificationSettings';
+import {
+  extractMeetingGuardRecordingId,
+  isMeetingGuardNotification,
+  MEETING_GUARD_CATEGORY,
+  MEETING_GUARD_END_ACTION
+} from '../core/MeetingGuard';
 
 export const NOTIFICATION_ACTION: string = 'persona.notification.OPEN';
 
@@ -30,6 +37,7 @@ export class NativeNotifications {
       'managers',
       'extension_operations',
       'extension_ui_stream_v1',
+      EXTENSION_NOTIFY_CATEGORIES_FEATURE,
       'elicitation',
       'file_transfer',
       'file_write',
@@ -84,10 +92,33 @@ export class NativeNotifications {
     const id = this.sequence = this.sequence % 2147483646 + 1, epoch = this.epoch, hubEpoch = this.hubEpochs.get(profile) || 0;
     try {
       const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
-      // Only the authenticated catalog can establish a notification's navigable owner.
-      const target = Wire.payload(['profile', 'manager', 'machine', 'session'], [profile, manager, row ? machine : '', row ? session : '']);
+      const guardRecordingId = isMeetingGuardNotification(data) ? extractMeetingGuardRecordingId(data) : '';
+      const rawLink = Wire.text(data, 'link');
+      const isMeetingGuardBody = !!guardRecordingId || rawLink === '/meetings';
+      // Meeting guard notifications route to Meetings (`/meetings`), while session alerts open the authenticated catalog session.
+      const target = isMeetingGuardBody
+        ? Wire.payload(
+            ['profile', 'manager', 'notificationCategory', 'link', 'recording_id'],
+            [profile, manager, MEETING_GUARD_CATEGORY, rawLink || '/meetings', guardRecordingId]
+          )
+        : Wire.payload(['profile', 'manager', 'machine', 'session'], [profile, manager, row ? machine : '', row ? session : '']);
       const agent = await wantAgent.getWantAgent({ wants: [{ bundleName: info.name, abilityName: 'EntryAbility', action: NOTIFICATION_ACTION, parameters: target }],
         actionType: wantAgent.OperationType.START_ABILITY, requestCode: id, actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG] });
+      let actionButtons: Array<notificationManager.NotificationActionButton> | undefined = undefined;
+      if (guardRecordingId) {
+        const endParams = Wire.payload(
+          ['profile', 'manager', 'notificationCategory', 'notificationAction', 'recording_id'],
+          [profile, manager, MEETING_GUARD_CATEGORY, MEETING_GUARD_END_ACTION, guardRecordingId]
+        );
+        const endCode = this.sequence = this.sequence % 2147483646 + 1;
+        const endAgent = await wantAgent.getWantAgent({
+          wants: [{ bundleName: info.name, abilityName: 'EntryAbility', action: NOTIFICATION_ACTION, parameters: endParams }],
+          actionType: wantAgent.OperationType.START_ABILITY,
+          requestCode: endCode,
+          actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+        });
+        actionButtons = [{ title: tr('meeting_guard_end_action'), wantAgent: endAgent }];
+      }
       if (epoch !== this.epoch || hubEpoch !== (this.hubEpochs.get(profile) || 0) || !model.owns(generation, scope) || !model.alerts || !this.granted) return;
       const request: notificationManager.NotificationRequest = {
         id: id, content: { notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
@@ -95,6 +126,9 @@ export class NativeNotifications {
         notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
         isAlertOnce: true, tapDismissed: true, wantAgent: agent, extraInfo: Wire.payload(['persona_hub'], [profile])
       };
+      if (actionButtons && actionButtons.length > 0) {
+        request.actionButtons = actionButtons;
+      }
       // API 23+ allows reducing reminders per notification without changing the user's channel settings.
       if (Wire.bool(data, 'quiet')) request.notificationFlags = { soundEnabled: 2, vibrationEnabled: 2, bannerEnabled: 2 };
       this.published.set(id, profile);
@@ -122,6 +156,25 @@ export class NativeNotifications {
       try { await this.cancel(id); this.published.delete(id); } catch (_) { failed = true; }
     }
     if (failed) throw new Error('notifications_unavailable');
+  }
+  async reportMeetingStopFailure(message: string): Promise<void> {
+    if (!this.granted || !message.trim()) return;
+    const id = this.sequence = this.sequence % 2147483646 + 1;
+    try {
+      const request: notificationManager.NotificationRequest = {
+        id: id,
+        content: {
+          notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+          normal: {
+            title: tr('meeting_guard_end_failed_title').slice(0, 256),
+            text: message.trim().slice(0, 2048)
+          }
+        },
+        notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
+        tapDismissed: true
+      };
+      await notificationManager.publish(request);
+    } catch (_) {}
   }
 }
 export const nativeNotifications: NativeNotifications = new NativeNotifications();

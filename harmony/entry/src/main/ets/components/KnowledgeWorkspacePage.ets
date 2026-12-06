@@ -52,6 +52,7 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 import { nativeReadAloud, NativeReadAloudController } from '../platform/NativeReadAloud';
 import { PhoneMeetingOptions, meetingCaptureHeight, meetingDefaultTitle, meetingPlaceholderVp } from '../models/PhoneMeetingOptions';
 import { PhoneMeetingTranscription } from '../models/PhoneMeetingTranscription';
+import { SpeechSetupSheet } from './SpeechSetupSheet';
 import { MeetingHubChoice } from '../models/MeetingHubAudio';
 import { meetingAudioNetwork } from '../platform/MeetingAudioNetwork';
 import { ActiveRecordingsStore, activeRecordingsStore } from '../models/ActiveRecordingsStore';
@@ -264,6 +265,7 @@ export struct KnowledgeWorkspacePage {
   @Local meetingSpeech:PhoneMeetingTranscription = new PhoneMeetingTranscription();
   @Local meetingNetworkReady:boolean=false;
   @Local selectedAudioOwner:string='';
+  @Local private speechSetupOpen:boolean=false;
   private confirmVersion:number=0;
   private stopMeetingEvents:(()=>void)|undefined;
   @Local invitationOverride:string='';
@@ -308,6 +310,9 @@ export struct KnowledgeWorkspacePage {
   private pickedHub():boolean { return this.readyForHub() && this.selectedAudioOwner===this.modeOwner(); }
   private chooseMode(hub:boolean):void { this.confirmVersion++; this.selectedAudioOwner=hub && this.readyForHub() ? this.modeOwner() : ''; }
   private hubService():string { return this.meetingSpeech.serviceName() || tr('persona'); }
+  private hasMeetingSpeechSetupOffer():boolean {
+    return this.meetingKind==='meeting' && !this.readyForHub() && !!this.meetingSpeech.setupOffer && this.model.connected && !this.model.demo;
+  }
   private hubUnavailable():boolean {
     return this.meetingKind==='meeting' && this.meetingSpeech.offered && this.meetingSpeech.mode==='hub' && !this.readyForHub();
   }
@@ -998,13 +1003,13 @@ export struct KnowledgeWorkspacePage {
     Row({space:8}) {
       if (this.pickedHub()) SymbolGlyph($r('sys.symbol.ellipsis_bubble')).fontSize(Tokens.interfaceFontVp(17,nativeEnvironment.fontScale)).fontColor([Colors.secondary])
       else Image($r('sys.media.ohos_ic_public_device_phone')).width(this.recordingMetric(15,21.3)).height(this.recordingMetric(17,23))
-        .fillColor(this.hubUnavailable() ? Colors.working : Colors.secondary).accessibilityLevel('no')
+        .fillColor(this.hubUnavailable() && !this.hasMeetingSpeechSetupOffer() ? Colors.working : Colors.secondary).accessibilityLevel('no')
       Text(tr('meeting_transcription_label'))
         .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
         .fontColor(this.readyForHub() ? Colors.link : Colors.secondary).opacity(this.readyForHub() ? 0.5 : 1)
-      Text(this.hubUnavailable() ? tr('meeting_hub_unavailable') : this.sourceName(this.pickedHub()))
+      Text(this.hubUnavailable() && !this.hasMeetingSpeechSetupOffer() ? tr('meeting_hub_unavailable') : this.sourceName(this.pickedHub()))
         .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontWeight(FontWeight.Medium)
-        .fontColor(this.hubUnavailable() ? Colors.working : Colors.ink).layoutWeight(1).textAlign(TextAlign.Start)
+        .fontColor(this.hubUnavailable() && !this.hasMeetingSpeechSetupOffer() ? Colors.working : Colors.ink).layoutWeight(1).textAlign(TextAlign.Start)
       if (this.readyForHub()) Row() {
         PhoneOutlineIcon({name:'choices',iconScale:this.recordingMetric(1,1.33),color:Colors.link})
       }.opacity(0.25)
@@ -1139,6 +1144,39 @@ export struct KnowledgeWorkspacePage {
                   .width('100%').padding(0).backgroundColor(Color.Transparent)
                   .accessibilityText(tr('meeting_transcription_label')+' · '+this.sourceName(this.pickedHub()))
                   .bindMenu(this.transcriptionMenu).id('recordings.transcription')
+              } else if (this.hasMeetingSpeechSetupOffer()) {
+                Row({ space: Tokens.spaceXs }) {
+                  Column() { this.transcriptionLine() }.layoutWeight(1)
+                    .accessibilityGroup(true)
+                    .accessibilityText(tr('meeting_transcription_label')+' · '+this.sourceName(false))
+                    .id('recordings.transcription')
+                  Button({ type: ButtonType.Normal }) {
+                    Row({ space: 3 }) {
+                      Text(tr('speech_setup_use_service').replace('{service}', this.meetingSpeech.setupOffer?.name || ''))
+                        .fontSize(Tokens.typeSize('secondary', this.listCompact()))
+                        .minFontScale(Tokens.typeMinScale('secondary'))
+                        .maxFontScale(Tokens.typeMaxScale('secondary'))
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(Colors.link)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      SymbolGlyph($r('sys.symbol.chevron_right'))
+                        .fontSize('12vp')
+                        .fontColor([Colors.link])
+                    }
+                  }
+                  .buttonStyle(ButtonStyleMode.TEXTUAL)
+                  .backgroundColor(Color.Transparent)
+                  .constraintSize({ minWidth: 44, minHeight: Math.max(44, PhoneStyle.groupedRowHeight(nativeEnvironment.fontScale)) })
+                  .responseRegion(ButtonStyles.barTouchRegion(Math.max(44, PhoneStyle.groupedRowHeight(nativeEnvironment.fontScale))))
+                  .padding({ left: 4, right: 20 })
+                  .accessibilityText(tr('speech_setup_use_service').replace('{service}', this.meetingSpeech.setupOffer?.name || ''))
+                  .onClick(() => {
+                    Haptics.tap();
+                    this.speechSetupOpen = true;
+                  })
+                  .id('recordings.speech_setup.open')
+                }.width('100%').alignItems(VerticalAlign.Center)
               } else Column() { this.transcriptionLine() }.width('100%').accessibilityGroup(true)
                 .accessibilityText(tr('meeting_transcription_label')+' · '+(this.hubUnavailable() ? tr('meeting_hub_unavailable') : this.sourceName(false)))
                 .id('recordings.transcription')
@@ -1280,6 +1318,29 @@ export struct KnowledgeWorkspacePage {
       })
       .bindSheet($$this.recordingOpen,this.recordingSheet(),{title:{title:tr('knowledge_recording_open')},height:SheetSize.LARGE,showClose:true,
         onDisappear:() => { this.recording.stopForBackground().catch(() => undefined); }})
+      Column().width(0).height(0).bindSheet($$this.speechSetupOpen, this.speechSetupSheetBuilder(), {
+        height: SheetSize.LARGE,
+        showClose: false,
+        backgroundColor: Colors.sheetBackground,
+        onDisappear: () => { this.speechSetupOpen = false; }
+      })
+  }
+  @Builder speechSetupSheetBuilder() {
+    if (this.meetingSpeech.setupOffer) {
+      SpeechSetupSheet({
+        offer: this.meetingSpeech.setupOffer,
+        onSubmit: async (key: string): Promise<void> => {
+          await this.meetingSpeech.setupMeetings(key);
+          this.resetMeetingMode();
+        },
+        onDone: () => {
+          this.speechSetupOpen = false;
+        },
+        onClose: () => {
+          this.speechSetupOpen = false;
+        }
+      })
+    }
   }
   @Builder listContent() {
     if (this.initialKind === 'recordings' && !this.localMeetings) this.recordingHome()

@@ -2,6 +2,7 @@ import type { common } from '@kit.AbilityKit';
 import { RemoteNotificationExtensionAbility } from '@kit.PushKit';
 import type { pushCommon } from '@kit.PushKit';
 import { parsePushPayload } from '../platform/NativePushKit';
+import { MEETING_GUARD_CATEGORY } from '../core/MeetingGuard';
 
 /**
  * Lightweight child-process extension for Push Kit remote notifications.
@@ -29,6 +30,14 @@ export default class PersonaRemoteNotificationAbility extends RemoteNotification
     if (parsed.manager) params['manager'] = parsed.manager;
     if (parsed.machine) params['machine'] = parsed.machine;
     if (parsed.session) params['session'] = parsed.session;
+    if (parsed.category) params['notificationCategory'] = parsed.category;
+    if (parsed.recordingId) params['recording_id'] = parsed.recordingId;
+    if (parsed.relatedKey) params['related_key'] = parsed.relatedKey;
+    if (parsed.link) params['link'] = parsed.link;
+    if (parsed.category === MEETING_GUARD_CATEGORY) {
+      if (!params['link']) params['link'] = '/meetings';
+      if (parsed.recordingId) params['meeting_guard_recording_id'] = parsed.recordingId;
+    }
     const content: pushCommon.RemoteNotificationContent = {
       title: title.slice(0, 120),
       text: text.slice(0, 256),

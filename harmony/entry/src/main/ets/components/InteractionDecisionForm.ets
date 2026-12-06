@@ -5,6 +5,7 @@ import { CraftDualShadowUnderlay, CraftSpecularTopRim, PhoneStyle } from '../des
 import type { ApprovalStepperAnswers, ApprovalStepperChoice, ApprovalStepperQuestion } from '../core/VisualCraft';
 import { BeautifulApprovalCard } from './BeautifulUI';
 import { LengthMetrics } from '@kit.ArkUI';
+import { i18n } from '@kit.LocalizationKit';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { PhoneOutlineIcon } from '../design/PhoneOutlineIcon';
 import { QuestionDraft } from '../models/QuestionWorkspace';
@@ -30,6 +31,17 @@ import {
   pickAvailableSenderKey
 } from '../core/OutboundSenders';
 import { delegateContextDisplay } from '../core/DelegateDecisions';
+import {
+  approvalAction,
+  approvalExplanationCreatedAt,
+  approvalExplanationHeaders,
+  approvalExplanationId,
+  approvalExplanationPath,
+  formatApprovalActionSentence,
+  parseApprovalExplanationResponse,
+  parseApprovalPlainExplainConfig,
+  shouldFetchAiApprovalExplanation
+} from '../core/ApprovalExplanation';
 import { describeAnsweredBy, describeAnsweredVia, extractCardProvenance } from '../core/SupervisionFleet';
 import {
   InteractionChoice, InteractionSchemaField, InteractionValidation,
@@ -194,14 +206,19 @@ export struct InteractionDecisionForm {
   @Local private editedTextDraft: string = '';
   @Local private editingOutboundText: boolean = false;
   @Local private activeOccurrenceKey: string = '';
+  @Local private aiExplanation: string = '';
+  @Local private aiExplanationKey: string = '';
+  private explainMounted: boolean = false;
+  private aiExplanationSeq: number = 0;
   private cachedDiffKey: string = '';
   private cachedDiffValue: PermissionDiff | undefined = undefined;
   private cachedStepperKey: string = '';
   private cachedStepperQuestions: ApprovalStepperQuestion[] = [];
 
-  aboutToAppear(): void { this.resetForm(); if (this.draft && this.draft.id === this.request.id && this.draft.raw === this.request.raw && this.draft.owns(this.draftSession)) { const text: Record<string, string> = {}, picks: Record<string, string[]> = {}; Object.keys(this.draft.text).forEach((key: string) => text[key] = this.draft!.text[key]); Object.keys(this.draft.picks).forEach((key: string) => picks[key] = this.draft!.picks[key].slice()); this.textValues = text; this.questionPicks = picks; } }
-  aboutToDisappear(): void { this.fullPlan=false; if (interactionScreenSecret(this.request)) this.screenText = ''; if (this.draft && this.draft.id === this.request.id && this.draft.raw === this.request.raw) this.draft.save(this.textValues, this.questionPicks, this.draftSession); }
+  aboutToAppear(): void { this.explainMounted = true; this.resetForm(); if (this.draft && this.draft.id === this.request.id && this.draft.raw === this.request.raw && this.draft.owns(this.draftSession)) { const text: Record<string, string> = {}, picks: Record<string, string[]> = {}; Object.keys(this.draft.text).forEach((key: string) => text[key] = this.draft!.text[key]); Object.keys(this.draft.picks).forEach((key: string) => picks[key] = this.draft!.picks[key].slice()); this.textValues = text; this.questionPicks = picks; } }
+  aboutToDisappear(): void { this.fullPlan=false; this.explainMounted = false; this.aiExplanationSeq++; if (interactionScreenSecret(this.request)) this.screenText = ''; if (this.draft && this.draft.id === this.request.id && this.draft.raw === this.request.raw) this.draft.save(this.textValues, this.questionPicks, this.draftSession); }
   @Monitor('request', 'request.id', 'request.raw', 'request.machine', 'request.session') requestChanged(): void { this.resetForm(); }
+  @Monitor('model', 'model.connected', 'model.language') approvalModelChanged(): void { void this.refreshApprovalExplanation(); }
   @Monitor('request.revision') revisionChanged(): void {
     this.selectedScreen = '';
     this.screenOptions = [];
@@ -224,12 +241,88 @@ export struct InteractionDecisionForm {
     this.editedTextDraft = interactionEditableText(this.request);
     this.editingOutboundText = false;
     this.activeOccurrenceKey = interactionOccurrenceKey(this.request);
+    this.aiExplanation = '';
+    this.aiExplanationKey = '';
+    this.aiExplanationSeq++;
     this.textValues = Wire.payload([], []) as Record<string, string>;
     this.questionPicks = Wire.payload([], []) as Record<string, string[]>;
     this.formValues = interactionElicitationDefaults(this.request);
     const choices: Record<string, InteractionChoice[]> = {};
     if (this.request.kind === 'question') this.request.fields.forEach((field: DecisionField) => choices[field.key] = interactionQuestionOptions(this.request, field.key));
     this.questionOptions = choices;
+    void this.refreshApprovalExplanation();
+  }
+
+  private explanationLanguageTag(): string {
+    if (this.model.language && this.model.language !== 'default') return this.model.language;
+    try {
+      return i18n.System.getSystemLanguage() || 'en';
+    } catch (_) {
+      return 'en';
+    }
+  }
+
+  private plainApprovalSummaryText(): string {
+    if (this.request.kind !== 'permission' || this.isSecretCard()) return '';
+    const summary = approvalAction(interactionRawData(this.request));
+    return formatApprovalActionSentence(summary, tr, this.explanationLanguageTag());
+  }
+
+  private currentAiExplanationText(): string {
+    const raw = interactionRawData(this.request);
+    const summary = approvalAction(raw);
+    if (!shouldFetchAiApprovalExplanation(raw, summary.complex, true)) return '';
+    const manager = (Wire.text(raw, 'manager') || this.model.profile.manager || this.model.rosterDefaultId || '').trim();
+    const id = approvalExplanationId(raw, this.request.id);
+    const createdAt = approvalExplanationCreatedAt(raw);
+    const expectedKey = JSON.stringify([manager, id, createdAt, this.explanationLanguageTag()]);
+    return this.aiExplanationKey === expectedKey ? this.aiExplanation : '';
+  }
+
+  private async refreshApprovalExplanation(): Promise<void> {
+    if (!this.explainMounted || this.request.kind !== 'permission' || this.isSecretCard()) return;
+    if (!this.model.connected || this.model.demo) return;
+    const raw = interactionRawData(this.request);
+    const summary = approvalAction(raw);
+    if (!shouldFetchAiApprovalExplanation(raw, summary.complex, true)) return;
+    const id = approvalExplanationId(raw, this.request.id);
+    const createdAt = approvalExplanationCreatedAt(raw);
+    if (!id || !createdAt) return;
+    const manager = (Wire.text(raw, 'manager') || this.model.profile.manager || this.model.rosterDefaultId || '').trim();
+    const langTag = this.explanationLanguageTag();
+    const key = JSON.stringify([manager, id, createdAt, langTag]);
+    if (this.aiExplanationKey === key && this.aiExplanation) return;
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const requestId = this.request.id;
+    const requestRaw = this.request.raw;
+    const seq = this.aiExplanationSeq;
+    const current = (): boolean =>
+      this.explainMounted &&
+      seq === this.aiExplanationSeq &&
+      this.model === owner &&
+      owner.owns(generation, scope) &&
+      this.request.id === requestId &&
+      this.request.raw === requestRaw;
+
+    try {
+      const headers = approvalExplanationHeaders(manager, langTag);
+      const repo = owner.repo();
+      const profileData = await repo.requestDirect('/api/v1/assistant', 'GET', {}, undefined, headers);
+      if (!current()) return;
+      if (parseApprovalPlainExplainConfig(profileData, manager) !== true) return;
+      // Read-only AI explanation lookup must never enter MutationStore (`unresolvedWrites`).
+      const result = await repo.requestDirect(approvalExplanationPath(id, createdAt), 'POST', {}, undefined, headers);
+      if (!current()) return;
+      const explanation = parseApprovalExplanationResponse(result);
+      if (explanation) {
+        this.aiExplanationKey = key;
+        this.aiExplanation = explanation;
+      }
+    } catch (_) {
+      // Missing provider or transient failure silently leaves the original details usable.
+    }
   }
 
   private ensureOccurrenceScoped(): void {
@@ -1091,6 +1184,49 @@ export struct InteractionDecisionForm {
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
+  @Builder permissionPlainExplanationSection() {
+    if (this.plainApprovalSummaryText() || this.currentAiExplanationText()) {
+      Column({ space: Tokens.spaceXs }) {
+        if (this.plainApprovalSummaryText()) {
+          Text(this.plainApprovalSummaryText())
+            .fontSize(Tokens.typeSize('secondary', this.headerEnvironment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .lineHeight(Tokens.typeLineHeightVp('secondary', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab))
+            .fontColor(Colors.ink)
+            .width('100%')
+            .id('interaction.permission.plain_summary')
+        }
+        if (this.currentAiExplanationText()) {
+          Column({ space: 2 }) {
+            Text(tr('approval_explain_ai_label'))
+              .fontSize(Tokens.typeSize('caption', this.headerEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.secondary)
+              .width('100%')
+            Text(this.currentAiExplanationText())
+              .fontSize(Tokens.typeSize('secondary', this.headerEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('secondary'))
+              .maxFontScale(Tokens.typeMaxScale('secondary'))
+              .lineHeight(Tokens.typeLineHeightVp('secondary', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab))
+              .fontColor(Colors.ink)
+              .width('100%')
+          }
+          .width('100%')
+          .padding(Tokens.spaceS)
+          .backgroundColor(Colors.subtle)
+          .borderRadius(Tokens.radiusControl)
+          .alignItems(HorizontalAlign.Start)
+          .id('interaction.permission.ai_explanation')
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
   @Builder bodyContent() {
     if (this.request.kind === 'question') {
       if (this.usesBeautifulQuestionStepper()) {
@@ -1132,6 +1268,7 @@ export struct InteractionDecisionForm {
           onDecline: () => this.submitFromCard('deny')
         })
       } else {
+        this.permissionPlainExplanationSection()
         if (this.permissionDiff()) {
           PermissionDiffView({ diff: this.permissionDiff()!, requestKey: this.request.id + ':' + this.request.raw })
         }
@@ -1831,6 +1968,7 @@ export struct InteractionDecisionForm {
           .maxFontScale(Tokens.typeMaxScale('secondary'))
           .fontWeight(600).fontColor(Colors.ink).id('interaction.permission.tool')
       }.width('100%')
+      this.permissionPlainExplanationSection()
       if (this.permissionDiff()) {
         PermissionDiffView({ diff: this.permissionDiff()!, requestKey: this.request.id + ':' + this.request.raw })
       } else if (this.permissionSubject) {

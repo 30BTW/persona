@@ -3,6 +3,10 @@ import type { pushCommon } from '@kit.PushKit';
 import type { UIAbility } from '@kit.AbilityKit';
 import { buildPushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
 import type { PushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
+import {
+  extractMeetingGuardRecordingId,
+  extractPushNotificationCategory
+} from '../core/MeetingGuard';
 
 export type PushChannelType = 'DEFAULT' | 'IM' | 'VoIP' | 'BACKGROUND';
 
@@ -17,6 +21,10 @@ export interface ParsedPushMessage {
   machine: string;
   session: string;
   fleet: Record<string, Object> | undefined;
+  category?: string;
+  recordingId?: string;
+  relatedKey?: string;
+  link?: string;
 }
 
 export interface PushKitCallbacks {
@@ -52,6 +60,10 @@ export function parsePushPayload(channel: PushChannelType, payload: pushCommon.P
   const nestedData = readObjectField(parsed, 'data') || parsed;
   const fleet = readObjectField(parsed, 'fleet') || readObjectField(nestedData, 'fleet');
   const kind = readStringField(parsed, 'type') || readStringField(nestedData, 'type') || (fleet ? 'fleet' : channel.toLowerCase());
+  const category = extractPushNotificationCategory(parsed);
+  const recordingId = extractMeetingGuardRecordingId(parsed);
+  const relatedKey = readStringField(parsed, 'related_key') || readStringField(nestedData, 'related_key');
+  const link = readStringField(parsed, 'link') || readStringField(nestedData, 'link');
   return {
     channel: channel,
     kind: kind,
@@ -62,7 +74,11 @@ export function parsePushPayload(channel: PushChannelType, payload: pushCommon.P
     manager: readStringField(parsed, 'manager') || readStringField(nestedData, 'manager'),
     machine: readStringField(parsed, 'machine') || readStringField(nestedData, 'machine') || readStringField(nestedData, 'machine_id'),
     session: readStringField(parsed, 'session') || readStringField(nestedData, 'session') || readStringField(nestedData, 'session_id'),
-    fleet: fleet
+    fleet: fleet,
+    category: category || undefined,
+    recordingId: recordingId || undefined,
+    relatedKey: relatedKey || undefined,
+    link: link || undefined
   };
 }
 

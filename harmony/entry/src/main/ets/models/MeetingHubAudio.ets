@@ -1,6 +1,7 @@
 import type {ClientModel} from './ClientModel';
 import {Wire} from './Wire';
 import { parseMeetingReminderFrame } from '../core/SupervisionFleet';
+import { uploadGapResponseRequestsStop } from '../core/MeetingGuard';
 
 type Fields=Record<string,Object>;
 const rate=16000;
@@ -337,7 +338,12 @@ export class MeetingHubAudio {
     const bytes=await io.pcm(gap.first,take);
     if(!admit() || bytes.byteLength!==take*bytesPerSample)return;
     const result=await io.uploadGap(key,gap.first,bytes,admit);
-    if(!admit() || !Array.isArray(result['gaps']))return;
+    if(!admit())return;
+    if(uploadGapResponseRequestsStop(result)){
+      this.stopRequestedElsewhere=true;this.reminderReason='';this.reminderMinutes=0;
+      this.onRemoteStop?.();return;
+    }
+    if(!Array.isArray(result['gaps']))return;
     this.pollDue=0;
     clearTimeout(this.retry);this.retry=-1;this.later(30);
   }

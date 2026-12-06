@@ -17,6 +17,8 @@ export class ActiveRecordingsStore {
   @Trace recordings: ActiveHubRecording[] = [];
   @Trace stoppingIds: string[] = [];
   @Trace lastError: string = '';
+  @Trace lastFailureStatus: number = 0;
+  @Trace lastFailureCode: string = '';
 
   private boundModel: ClientModel | undefined = undefined;
   private boundScope: string = '';
@@ -67,6 +69,8 @@ export class ActiveRecordingsStore {
       this.recordings = [];
       this.stoppingIds = [];
       this.lastError = '';
+      this.lastFailureStatus = 0;
+      this.lastFailureCode = '';
       this.stopObservingEvents = model.observeEvents((payload: string, type: string) => {
         this.handleEvent(model, payload, type);
       });
@@ -139,7 +143,11 @@ export class ActiveRecordingsStore {
     await task;
   }
 
-  async stopRecording(model: ClientModel, recordingId: string): Promise<'stopping' | 'ended' | ''> {
+  async stopRecording(
+    model: ClientModel,
+    recordingId: string,
+    managerOverride: string = ''
+  ): Promise<'stopping' | 'ended' | ''> {
     const id = recordingId.trim().toLowerCase();
     if (!id || !model || !model.profile.id || (!model.connected && !model.demo)) return '';
     if (model !== this.boundModel) this.configure(model);
@@ -148,7 +156,13 @@ export class ActiveRecordingsStore {
     const epoch = this.scopeEpoch;
     const generation = model.connectionGeneration();
     const scope = model.scope();
+    const cleanManager = (managerOverride || '').trim();
+    const extraHeaders: Record<string, string> | undefined = cleanManager
+      ? { 'X-Persona-Manager': cleanManager }
+      : undefined;
     this.lastError = '';
+    this.lastFailureStatus = 0;
+    this.lastFailureCode = '';
     this.stoppingIds = this.stoppingIds.concat([id]);
 
     try {
@@ -158,7 +172,12 @@ export class ActiveRecordingsStore {
         'POST',
         {},
         '',
-        () => model.owns(generation, scope) && epoch === this.scopeEpoch
+        () => model.owns(generation, scope) && epoch === this.scopeEpoch,
+        false,
+        undefined,
+        false,
+        undefined,
+        extraHeaders
       );
       if (epoch !== this.scopeEpoch || !model.owns(generation, scope)) return '';
       const state = parseRecordingStopState(res);
@@ -174,10 +193,14 @@ export class ActiveRecordingsStore {
       if (epoch === this.scopeEpoch) {
         this.stoppingIds = this.stoppingIds.filter((item: string) => item !== id);
         if (err instanceof HttpFailure) {
+          this.lastFailureStatus = err.status;
+          this.lastFailureCode = err.code;
           this.lastError = isRecordingStopUnsupported(err.status, err.code)
             ? 'supervision_meeting_stop_old_hub'
             : 'supervision_meeting_stop_failed';
         } else {
+          this.lastFailureStatus = 0;
+          this.lastFailureCode = '';
           this.lastError = 'supervision_meeting_stop_failed';
         }
         void this.refresh(model);
@@ -269,6 +292,8 @@ export class ActiveRecordingsStore {
     this.recordings = [];
     this.stoppingIds = [];
     this.lastError = '';
+    this.lastFailureStatus = 0;
+    this.lastFailureCode = '';
   }
 }
 
