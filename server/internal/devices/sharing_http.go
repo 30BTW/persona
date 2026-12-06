@@ -244,6 +244,17 @@ func (d *Devices) shareCreate(w http.ResponseWriter, r *http.Request) error {
 			if err != nil || replay != nil {
 				return err
 			}
+			futureOwner, err = ownedShareTransaction(r.Context(), t, req.Machine, req.Session)
+			if err != nil {
+				var f shareFault
+				if errors.As(err, &f) && f.code == "ownership_unbound" && d.isAssistantSession(req.Machine, req.Session) {
+					return shareFail("source_unsupported")
+				}
+				return err
+			}
+			if d.isAssistantSession(req.Machine, req.Session) {
+				return shareFail("source_unsupported")
+			}
 			p, err := targetPolicy(sharePolicy{Operation: "create", SnapshotID: req.SnapshotID, SnapshotVersion: req.SnapshotVersion, Selection: &req.Selection, Future: &req.Future, Tools: &req.Tools, Days: req.Days}, nil)
 			if err != nil {
 				return err
@@ -251,13 +262,6 @@ func (d *Devices) shareCreate(w http.ResponseWriter, r *http.Request) error {
 			v, err := d.acknowledged(r.Context(), t, req.Ack, p, req.Machine, req.Session)
 			if err != nil {
 				return err
-			}
-			futureOwner, err = ownedShareTransaction(r.Context(), t, req.Machine, req.Session)
-			if err != nil {
-				return err
-			}
-			if d.isAssistantSession(req.Machine, req.Session) {
-				return shareFail("source_unsupported")
 			}
 			if futureOwner != v.Snapshot.Owner {
 				return shareFail("snapshot_changed")
@@ -287,6 +291,17 @@ func (d *Devices) shareCreate(w http.ResponseWriter, r *http.Request) error {
 			shareReport(w, replay.Authority)
 			return nil
 		}
+		owner, err := ownedShareTransaction(r.Context(), t, req.Machine, req.Session)
+		if err != nil {
+			var f shareFault
+			if errors.As(err, &f) && f.code == "ownership_unbound" && d.isAssistantSession(req.Machine, req.Session) {
+				return shareFail("source_unsupported")
+			}
+			return err
+		}
+		if d.isAssistantSession(req.Machine, req.Session) {
+			return shareFail("source_unsupported")
+		}
 		p, err := targetPolicy(sharePolicy{Operation: "create", SnapshotID: req.SnapshotID, SnapshotVersion: req.SnapshotVersion, Selection: &req.Selection, Future: &req.Future, Tools: &req.Tools, Days: req.Days}, nil)
 		if err != nil {
 			return err
@@ -294,13 +309,6 @@ func (d *Devices) shareCreate(w http.ResponseWriter, r *http.Request) error {
 		v, err := d.acknowledged(r.Context(), t, req.Ack, p, req.Machine, req.Session)
 		if err != nil {
 			return err
-		}
-		owner, err := ownedShareTransaction(r.Context(), t, req.Machine, req.Session)
-		if err != nil {
-			return err
-		}
-		if d.isAssistantSession(req.Machine, req.Session) {
-			return shareFail("source_unsupported")
 		}
 		if owner != v.Snapshot.Owner {
 			return shareFail("snapshot_changed")
@@ -936,6 +944,13 @@ func (d *Devices) shareAttribute(w http.ResponseWriter, r *http.Request) error {
 	c := devicewire.CallerOf(r.Context())
 	if !req.Confirmed || req.Revision != 0 || req.Reason == "" || len(req.Reason) > 1000 || req.Subject != c.OwnerSubject || req.Subject == "" {
 		return shareFault{400, "invalid_request"}
+	}
+	machine, session := r.PathValue("mid"), r.PathValue("sid")
+	if d.isDerivedMachine(machine) {
+		return shareFail("mesh_machine_unsupported")
+	}
+	if d.isAssistantSession(machine, session) {
+		return shareFail("source_unsupported")
 	}
 	var inspection shareInspection
 	err := d.shareDB().ShareTransaction(r.Context(), func(t *db.ShareTx) error {

@@ -647,7 +647,21 @@ func (d *Devices) preparePreview(ctx context.Context, t *db.ShareTx, p sharePoli
 		if !ownerMatches(devicewire.CallerOf(ctx), s.Owner) || s.Owner.Machine != machine || s.Owner.SessionID != session {
 			return sharePreview{}, shareMissing()
 		}
+		if d.isAssistantSession(machine, session) {
+			return sharePreview{}, shareFail("source_unsupported")
+		}
 		sealed = &s
+	} else if p.Operation == "create" {
+		if _, err := ownedShareTransaction(ctx, t, machine, session); err != nil {
+			var f shareFault
+			if errors.As(err, &f) && f.code == "ownership_unbound" && d.isAssistantSession(machine, session) {
+				return sharePreview{}, shareFail("source_unsupported")
+			}
+			return sharePreview{}, err
+		}
+		if d.isAssistantSession(machine, session) {
+			return sharePreview{}, shareFail("source_unsupported")
+		}
 	}
 	p, err := targetPolicy(p, sealed)
 	if err != nil {
