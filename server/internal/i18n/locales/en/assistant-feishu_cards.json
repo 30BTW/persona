@@ -282,5 +282,7 @@
   "edited_text_too_long": "The edited message exceeds the maximum length. Shorten it and try again.",
   "edited_text_invalid": "This approval card cannot accept that text edit. Try again or review it on the web.",
   "edited_no_always": "Always allow cannot be used with edited text. Click Allow instead.",
-  "deny_reason_blocks_allow": "You entered a denial reason. Click Deny, or clear the reason before allowing."
+  "deny_reason_blocks_allow": "You entered a denial reason. Click Deny, or clear the reason before allowing.",
+  "review_kind_plan": "Plan second opinion",
+  "review_kind_decision": "Decision second opinion"
 }

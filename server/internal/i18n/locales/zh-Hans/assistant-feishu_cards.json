@@ -282,5 +282,7 @@
   "edited_text_too_long": "修改后的正文超过长度限制，请精简后再试",
   "edited_text_invalid": "这张审批卡不支持这样修改正文，请重试或到网页版操作",
   "edited_no_always": "修改正文后仅支持本次允许，不支持「总是允许」",
-  "deny_reason_blocks_allow": "你填写了拒绝理由，请点「拒绝」或清空拒绝理由后再允许"
+  "deny_reason_blocks_allow": "你填写了拒绝理由，请点「拒绝」或清空拒绝理由后再允许",
+  "review_kind_plan": "方案二审",
+  "review_kind_decision": "决策二审"
 }

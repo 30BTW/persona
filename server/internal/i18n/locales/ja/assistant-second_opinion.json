@@ -1,0 +1,8 @@
+{
+  "default_uncovered": "このレビューは提供されたテキストと明示的に添付されたファイルのみに基づいており、実行検証や未添付ファイルは対象外です。",
+  "default_summary_blocking_one": "ブロッキング懸念が見つかりました（計 {count} 件）。続行前に確認してください。",
+  "default_summary_blocking_other": "ブロッキング懸念が見つかりました（計 {count} 件）。続行前に確認してください。",
+  "default_summary_clear": "ブロッキング懸念は見つかりませんでした。未検証の範囲と前提もあわせて確認してください。",
+  "outcome_blocking": "ブロッキング懸念あり",
+  "outcome_clear": "ブロッキング懸念なし"
+}

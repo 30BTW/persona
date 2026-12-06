@@ -259,23 +259,9 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 func sessionReviewKindPrefix(l i18n.Lang, kind proto.ReviewKind) string {
 	switch kind {
 	case proto.ReviewKindPlan:
-		switch l {
-		case i18n.ZhHans:
-			return "方案二审"
-		case i18n.Ja:
-			return "計画のセカンドオピニオン"
-		default:
-			return "Plan second opinion"
-		}
+		return i18n.T(l, "assistant-feishu_cards.review_kind_plan")
 	case proto.ReviewKindDecision:
-		switch l {
-		case i18n.ZhHans:
-			return "决策二审"
-		case i18n.Ja:
-			return "判断のセカンドオピニオン"
-		default:
-			return "Decision second opinion"
-		}
+		return i18n.T(l, "assistant-feishu_cards.review_kind_decision")
 	default:
 		return ""
 	}

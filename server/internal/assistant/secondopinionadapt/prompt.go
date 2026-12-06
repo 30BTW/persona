@@ -194,34 +194,14 @@ func severityRank(sev modapi.FindingSeverity) int {
 }
 
 func defaultUncoveredScope(lang i18n.Lang) string {
-	switch lang {
-	case i18n.ZhHans:
-		return "本次二审仅基于当前提交的文本与显式附带文件，未执行代码、未验证线上环境或未附带的仓库文件。"
-	case i18n.Ja:
-		return "このレビューは提供されたテキストと明示的に添付されたファイルのみに基づいており、実行検証や未添付ファイルは対象外です。"
-	default:
-		return "This review covers only the submitted text and explicitly attached files; runtime behavior, external systems, and unattached repository files were not inspected."
-	}
+	return i18n.T(lang, "assistant-second_opinion.default_uncovered")
 }
 
 func defaultSummary(outcome modapi.SecondOpinionOutcome, findingCount int, lang i18n.Lang) string {
-	switch lang {
-	case i18n.ZhHans:
-		if outcome == modapi.SecondOpinionBlockingFound {
-			return fmt.Sprintf("发现阻断风险（共 %d 项意见），请先核对后再决定是否继续。", findingCount)
-		}
-		return "未发现阻断问题；请同时核对未覆盖范围与隐含假设。"
-	case i18n.Ja:
-		if outcome == modapi.SecondOpinionBlockingFound {
-			return fmt.Sprintf("ブロッキング懸念が見つかりました（計 %d 件）。続行前に確認してください。", findingCount)
-		}
-		return "ブロッキング懸念は見つかりませんでした。未検証の範囲と前提もあわせて確認してください。"
-	default:
-		if outcome == modapi.SecondOpinionBlockingFound {
-			return fmt.Sprintf("Blocking risks identified (%d findings); inspect before proceeding.", findingCount)
-		}
-		return "No blocking issues found based on the provided input; check uncovered scope and assumptions."
+	if outcome == modapi.SecondOpinionBlockingFound {
+		return i18n.T(lang, "assistant-second_opinion.default_summary_blocking", i18n.Args{"count": findingCount})
 	}
+	return i18n.T(lang, "assistant-second_opinion.default_summary_clear")
 }
 
 func renderReportMarkdown(
@@ -234,22 +214,9 @@ func renderReportMarkdown(
 	lang i18n.Lang,
 ) string {
 	var b strings.Builder
-	outcomeLabel := "No blocking issues found"
+	outcomeLabel := i18n.T(lang, "assistant-second_opinion.outcome_clear")
 	if outcome == modapi.SecondOpinionBlockingFound {
-		outcomeLabel = "Blocking issues found"
-	}
-	if lang == i18n.ZhHans {
-		if outcome == modapi.SecondOpinionBlockingFound {
-			outcomeLabel = "发现阻断风险"
-		} else {
-			outcomeLabel = "未发现阻断问题"
-		}
-	} else if lang == i18n.Ja {
-		if outcome == modapi.SecondOpinionBlockingFound {
-			outcomeLabel = "ブロッキング懸念あり"
-		} else {
-			outcomeLabel = "ブロッキング懸念なし"
-		}
+		outcomeLabel = i18n.T(lang, "assistant-second_opinion.outcome_blocking")
 	}
 	fmt.Fprintf(&b, "**%s** (%s / %s · advisory only)\n\n%s\n", outcomeLabel, provider, model, summary)
 	if len(findings) > 0 {
