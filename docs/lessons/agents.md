@@ -413,6 +413,8 @@ user input, not just that a wrapper process exists.
   Fake-launcher tests must isolate rc paths such as `ZDOTDIR`, not just `HOME`: an inherited rc directory can otherwise load the user's real startup file and change the fake executable or flags.
   A native launcher must prefer the user's supported login shell even when another shell's rc file exists; test with both rc files present, not just one.
 
+- A Codex `config.toml` can contain only model and tool settings (#24582). Parse user and project configs before choosing the task instruction channel. Check the top level and profiles for instruction overrides, and keep the first-message fallback when a config cannot be inspected.
+
 ## A saved task name can disappear without another model failure (#7337)
 
 Automatic naming had already succeeded for several instruction-titled sessions, but a terminal spinner's

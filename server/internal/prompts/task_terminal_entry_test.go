@@ -59,6 +59,20 @@ func TestTerminalEntryTextOnlyForTheTerminal(t *testing.T) {
 	}
 }
 
+func TestReadonlyMCPTaskHandoffKeepsScopedReporting(t *testing.T) {
+	got := RenderTaskHandoff(TaskHandoff{MCP: true, Readonly: true})
+	for _, required := range []string{"report_to_supervisor", "todo_decisions", "wait_state"} {
+		if !strings.Contains(got, required) {
+			t.Errorf("read-only handoff lacks %q", required)
+		}
+	}
+	for _, writable := range []string{"delivery_pr", "merge of a Ready PR", "todo_repository_links_add"} {
+		if strings.Contains(got, writable) {
+			t.Errorf("read-only handoff contains %q", writable)
+		}
+	}
+}
+
 // schemaProblems checks value against the parts of a JSON schema the tools' schemas use: type, required, properties
 // (with additionalProperties closed or not), items and enum.
 func schemaProblems(schema map[string]any, value any, at string) []string {

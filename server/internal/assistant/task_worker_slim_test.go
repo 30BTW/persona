@@ -45,7 +45,14 @@ func TestPromptWorkerSlim(t *testing.T) {
 					if fileRequest != "" {
 						task.DoneWhen = append(task.DoneWhen, fileRequest)
 					}
-					args, err := json.Marshal(map[string]any{"tasks": []PlanTask{task}})
+					input := struct {
+						PlanTask
+						WorkMode string `json:"work_mode,omitempty"`
+					}{PlanTask: task}
+					if task.Readonly {
+						input.WorkMode = "research"
+					}
+					args, err := json.Marshal(map[string]any{"tasks": []any{input}})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -59,8 +66,15 @@ func TestPromptWorkerSlim(t *testing.T) {
 				}
 				assertScopedHandoff(t, legacy)
 				fullFileGuide := strings.TrimSpace(prompts.RenderTaskFiles(language))
-				if !strings.Contains(legacy, fullFileGuide) || strings.Count(legacy, repeated) != 2 {
-					t.Fatal("legacy prompt lost its file guide or repeated criterion")
+				if !strings.Contains(legacy, fullFileGuide) || strings.Count(legacy, repeated) != 1 || !strings.Contains(legacy, distinct) {
+					t.Fatal("legacy prompt lost its file guide or misrendered the acceptance criteria")
+				}
+				if strings.Contains(legacy, "delivery_pr") == mode.readonly {
+					t.Errorf("legacy %s prompt has incorrect PR delivery guidance", mode.name)
+				}
+				if mode.readonly {
+					assertTerminalOwnTools(t, legacy)
+					golden(t, "prompt_worker_legacy.readonly."+locale.id, legacy)
 				}
 
 				on := true
@@ -74,7 +88,7 @@ func TestPromptWorkerSlim(t *testing.T) {
 						t.Errorf("slim prompt contains %q", forbidden)
 					}
 				}
-				for _, required := range []string{locale.reply, locale.filePointer, "report_to_supervisor", "wait_state", "/opt/task tools/persona-node", distinct} {
+				for _, required := range []string{locale.reply, locale.filePointer, "report_to_supervisor", "todo_decisions", "wait_state", "/opt/task tools/persona-node", distinct} {
 					if !strings.Contains(slim, required) {
 						t.Errorf("slim prompt lacks %q", required)
 					}
@@ -82,6 +96,12 @@ func TestPromptWorkerSlim(t *testing.T) {
 				for _, writable := range []string{"task_spawn", "delivery_pr"} {
 					if strings.Contains(slim, writable) == mode.readonly {
 						t.Errorf("slim %s prompt has incorrect %s guidance", mode.name, writable)
+					}
+				}
+				if mode.readonly {
+					constraint := prompts.RenderReadonlyTaskConstraint(language)
+					if !strings.Contains(legacy, constraint) || !strings.Contains(slim, constraint) {
+						t.Error("read-only prompt lost the read-only constraint")
 					}
 				}
 				if strings.Count(slim, repeated) != 1 {
@@ -182,7 +202,12 @@ func TestPromptWorkerSlimAgentStart(t *testing.T) {
 				})
 				return taskHandoffTestCall(t, s, f, "agent_start", args)
 			}
-			assertScopedHandoff(t, render(false))
+			legacy := render(false)
+			assertScopedHandoff(t, legacy)
+			assertTerminalOwnTools(t, legacy)
+			if strings.Contains(legacy, "delivery_pr") != (mode == "full") {
+				t.Errorf("legacy agent_start capability %s has incorrect PR delivery guidance", mode)
+			}
 			got := render(true)
 			if strings.Contains(got, "hub.json") || strings.Contains(got, "/api/v1") || !strings.Contains(got, "report_to_supervisor") {
 				t.Fatalf("agent_start did not use scoped reporting: %s", got)

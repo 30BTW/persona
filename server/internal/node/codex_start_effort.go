@@ -74,25 +74,26 @@ func (n *Node) codexEffortInherited(ctx context.Context, argv, pane []string, cw
 	if runtime.GOOS == "windows" {
 		return true
 	}
-	exe, home := n.codexStartCLI(ctx, words, pane, argv[:len(argv)-len(words)], cwd)
+	exe, home, _ := n.codexStartCLI(ctx, words, pane, argv[:len(argv)-len(words)], cwd)
 	return exe != "" && sameDir(home, n.codexHome())
 }
 
-// codexStartCLI resolves the native executable and home under the same rc files as codex-start.
+// codexStartCLI resolves the native executable, home and config override under the same rc files as codex-start.
 // Opaque wrappers can change provider, home or permissions before invoking the CLI.
-func (n *Node) codexStartCLI(ctx context.Context, words, pane, assignments []string, cwd string) (string, string) {
+func (n *Node) codexStartCLI(ctx context.Context, words, pane, assignments []string, cwd string) (string, string, string) {
 	exe := words[0]
 	home := firstNonEmpty(os.Getenv("CODEX_HOME"), n.codexHome())
+	configDir := os.Getenv("CODEX_CONFIG_DIR")
 	if runtime.GOOS == "windows" {
 		path, err := exec.LookPath(exe)
 		if err != nil {
-			return "", ""
+			return "", "", ""
 		}
 		path, _, err = codexStartProgram(path, true, nil)
 		if err != nil || !strings.EqualFold(filepath.Ext(path), ".exe") {
-			return "", ""
+			return "", "", ""
 		}
-		return path, home
+		return path, home, configDir
 	}
 	if exe == "codex" {
 		// codex-start preserves a same-name shell function. Its flags are not in argv and may select another effort.
@@ -110,7 +111,7 @@ elif [ -n "${BASH_VERSION-}" ]; then
 else
   exit 0
 fi
-printf '\001persona-codex-unshadowed\001%s\001%s\001' "$p" "${CODEX_HOME:-$HOME/.codex}"
+printf '\001persona-codex-unshadowed\001%s\001%s\001%s\001' "$p" "${CODEX_HOME:-$HOME/.codex}" "${CODEX_CONFIG_DIR-}"
 `)
 		cmd.Dir = cwd
 		cmd.Env = append(append(cmd.Environ(), pane...), assignments...)
@@ -119,25 +120,29 @@ printf '\001persona-codex-unshadowed\001%s\001%s\001' "$p" "${CODEX_HOME:-$HOME/
 		out, err := cmd.Output()
 		_, found, ok := bytes.Cut(out, []byte("\x01persona-codex-unshadowed\x01"))
 		if err != nil || !ok {
-			return "", ""
+			return "", "", ""
 		}
 		path, rest, ok := bytes.Cut(found, []byte("\x01"))
 		if !ok {
-			return "", ""
+			return "", "", ""
 		}
-		homeBytes, _, ok := bytes.Cut(rest, []byte("\x01"))
+		homeBytes, rest, ok := bytes.Cut(rest, []byte("\x01"))
 		if !ok {
-			return "", ""
+			return "", "", ""
 		}
-		exe, home = string(path), string(homeBytes)
+		configBytes, _, ok := bytes.Cut(rest, []byte("\x01"))
+		if !ok {
+			return "", "", ""
+		}
+		exe, home, configDir = string(path), string(homeBytes), string(configBytes)
 	}
 	if !filepath.IsAbs(exe) {
 		exe = filepath.Join(cwd, exe)
 	}
 	if !codexCLIExecutable(exe) {
-		return "", ""
+		return "", "", ""
 	}
-	return exe, home
+	return exe, home, configDir
 }
 
 // codexPaneEnv is what a pane of launch's engine holds before its shell reads the rc files, which may choose another

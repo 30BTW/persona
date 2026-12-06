@@ -321,7 +321,7 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 		return nil, nil
 	}
 	pane := codexPaneEnv(launch)
-	exe, home := n.codexStartCLI(ctx, argv, pane, nil, cwd)
+	exe, home, _ := n.codexStartCLI(ctx, argv, pane, nil, cwd)
 	if exe == "" || !sameDir(home, n.codexHome()) {
 		return nil, nil
 	}

@@ -296,10 +296,18 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		}
 	}
 
+	// New sessions start in the host the start named, else the default host.
+	if launch == nil {
+		launch, err = n.launcherFor(n.startKind(ctx))
+		if err != nil {
+			return nil, err
+		}
+	}
 	var instructionFile, instructionChannel string
 	if execution.TaskInstructions != "" {
 		switch {
-		case codex && kind != traexAgent && n.taskCodexChannel(ctx, launcher, cwd, argv) && len(codexTaskConfig(execution.TaskInstructions)) < maxResumeArgv-2048:
+		case codex && kind != traexAgent && len(codexTaskConfig(execution.TaskInstructions)) < maxResumeArgv-2048 &&
+			n.taskCodexChannel(ctx, launcher, cwd, argv, codexPaneEnv(launch)):
 			instructionChannel = "codex"
 			argv = codexTaskArgs(argv, execution.TaskInstructions)
 		case !codex && kind == "claude" && n.taskClaudeChannel(ctx, launcher):
@@ -320,13 +328,6 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	}
 	prompt = taskFallback(prompt, execution.TaskAttachments)
 
-	// New sessions start in the host the start named, else the default host.
-	if launch == nil {
-		launch, err = n.launcherFor(n.startKind(ctx))
-		if err != nil {
-			return nil, err
-		}
-	}
 	ws, err := n.tabSpace(ctx, launch, cwd, workspaceID)
 	if err != nil {
 		return nil, err

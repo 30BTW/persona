@@ -684,18 +684,23 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if t.TodoID != "" {
 		entry = s.taskEntry(ctx, m.ID, fit)
 	}
+	entry.Readonly = t.Readonly
+	criteria := t.DoneWhen
+	if t.Role != roleLeader {
+		criteria = workerPromptCriteria(t)
+	}
 	if slim {
 		if len(t.DoneWhen) > 0 {
-			prompt += "\n\n" + prompts.RenderSlimTaskDoneWhen(workerPromptCriteria(t), language)
+			prompt += "\n\n" + prompts.RenderSlimTaskDoneWhen(criteria, language)
 		}
 		entry.Language = language
 		rules = append(rules, prompts.RenderSlimTaskHandoff(prompts.SlimTaskHandoff{
-			TaskHandoff: entry, HasTodo: t.TodoID != "", Readonly: t.Readonly, UnderLeader: t.Parent != "",
+			TaskHandoff: entry, HasTodo: t.TodoID != "", UnderLeader: t.Parent != "",
 			Continues: t.Continues, Investigation: investigation, PlanFirst: t.planFirst,
 		}))
 	} else {
 		if len(t.DoneWhen) > 0 { // what the supervisor will check (supervise.go)
-			prompt += "\n\n" + prompts.RenderTaskDoneWhen(t.DoneWhen)
+			prompt += "\n\n" + prompts.RenderTaskDoneWhen(criteria)
 		}
 		if t.TodoID != "" {
 			rules = append(rules, prompts.RenderTaskHandoff(entry))

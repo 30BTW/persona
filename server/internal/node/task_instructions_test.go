@@ -2,17 +2,37 @@ package node
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
 
+func setupTaskCodexCLI(t *testing.T, n *Node) string {
+	t.Helper()
+	t.Setenv("HOME", n.home)
+	t.Setenv("USERPROFILE", n.home)
+	t.Setenv("ZDOTDIR", n.home)
+	t.Setenv("SHELL", "/bin/bash")
+	t.Setenv("CODEX_HOME", n.codexHome())
+	t.Setenv("CODEX_CONFIG_DIR", "")
+	if runtime.GOOS == "windows" {
+		bin := filepath.Join(n.home, "native-bin")
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		return writeExecutable(t, filepath.Join(bin, "codex.exe"), "MZ")
+	}
+	return codexOnPath(t, n.home)
+}
+
 func TestTaskInstructionsCodexStartAndRestore(t *testing.T) {
 	withCodexLaunchers(t, map[string][]string{"codex": {"codex"}})
 	n, _, cwd, _ := codexStartHerdr(t, 0)
-	// The start probe must see the node's temporary Codex home, not a host override.
-	t.Setenv("CODEX_HOME", n.codexHome())
+	setupTaskCodexCLI(t, n)
+	if err := os.WriteFile(filepath.Join(mkdir(t, n.codexHome()), "config.toml"), []byte(`model = "gpt-6"`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	const rules = "Use one closeout.\nKeep the task's scope."
 	res, err := request(t, n, "session.start", map[string]any{"cwd": cwd, "launcher": "codex", "prompt": "Summarize the failed checks", "task_instructions": rules, "task_attachments": "<attached_images>\n/image.png\n</attached_images>"})
 	if err != nil {
@@ -41,23 +61,124 @@ func TestTaskInstructionsCodexStartAndRestore(t *testing.T) {
 
 func TestTaskInstructionsPreserveCodexConfiguration(t *testing.T) {
 	n, _, home := herdrNode(t)
-	// The launcher probe inherits this shell value; keep it on the same temporary home as the node.
-	t.Setenv("CODEX_HOME", n.codexHome())
-	cwd := mkdir(t, filepath.Join(home, "proj"))
-	if !n.taskCodexChannel(t.Context(), "codex", cwd, []string{"codex"}) {
+	setupTaskCodexCLI(t, n)
+	project := mkdir(t, filepath.Join(home, "proj"))
+	cwd := mkdir(t, filepath.Join(project, "work"))
+	if !n.taskCodexChannel(t.Context(), "codex", cwd, []string{"codex"}, nil) {
 		t.Fatal("clean native start lost its channel")
 	}
 	for _, argv := range [][]string{{"codex", "--remote", "unix:///example.sock"}, {"codex", "--profile", "work"}, {"wrapper"}} {
-		if n.taskCodexChannel(t.Context(), "codex", cwd, argv) {
+		if n.taskCodexChannel(t.Context(), "codex", cwd, argv, nil) {
 			t.Fatalf("unsafe argv accepted: %q", argv)
 		}
 	}
-	dir := mkdir(t, filepath.Join(cwd, ".codex"))
-	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("developer_instructions = 'Keep my policy'\n"), 0600); err != nil {
-		t.Fatal(err)
+	for _, env := range []string{"CODEX_HOME", "CODEX_CONFIG_DIR"} {
+		t.Run(env, func(t *testing.T) {
+			t.Setenv(env, t.TempDir())
+			if n.taskCodexChannel(t.Context(), "codex", cwd, []string{"codex"}, nil) {
+				t.Fatalf("accepted a custom %s", env)
+			}
+		})
 	}
-	if n.taskCodexChannel(t.Context(), "codex", cwd, []string{"codex"}) {
-		t.Fatal("project policy would be replaced")
+	for _, location := range []struct{ name, dir string }{
+		{"home", mkdir(t, n.codexHome())},
+		{"project ancestor", mkdir(t, filepath.Join(project, ".codex"))},
+	} {
+		t.Run(location.name, func(t *testing.T) {
+			path := filepath.Join(location.dir, "config.toml")
+			t.Cleanup(func() { _ = os.Remove(path) })
+			for _, tc := range []struct {
+				name, config string
+				want         bool
+			}{
+				{"ordinary", `model = "gpt-6"
+# developer_instructions = "ignored comment"
+[profiles.work]
+model = "gpt-6"
+[mcp_servers.example]
+command = "example"
+args = ["model_instructions_file"]
+[mcp_servers.example.env]
+instructions = '''
+developer_instructions = "inside a multiline string"
+'''`, true},
+				{"developer instructions", `developer_instructions = ""`, false},
+				{"instructions", `instructions = "Use my instructions"`, false},
+				{"model file", `model_instructions_file = "instructions.md"`, false},
+				{"experimental file", `experimental_instructions_file = "instructions.md"`, false},
+				{"profile", "[profiles.work]\n\"developer_instructions\" = 'Use my profile'", false},
+				{"dotted profile", `profiles.work.model_instructions_file = "instructions.md"`, false},
+				{"invalid TOML", `model = [`, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
+						t.Fatal(err)
+					}
+					if got := n.taskCodexChannel(t.Context(), "codex", cwd, []string{"codex"}, nil); got != tc.want {
+						t.Fatalf("channel = %t, want %t", got, tc.want)
+					}
+				})
+			}
+		})
+	}
+	mkdir(t, filepath.Join(project, ".codex", "config.toml"))
+	if n.taskCodexChannel(t.Context(), "codex", cwd, []string{"codex"}, nil) {
+		t.Fatal("accepted a non-regular config file")
+	}
+	t.Run("symlinked working directory", func(t *testing.T) {
+		alias := filepath.Join(home, "work-link")
+		if err := os.Symlink(cwd, alias); err != nil {
+			if os.IsPermission(err) {
+				t.Skipf("cannot create a symlink: %v", err)
+			}
+			t.Fatal(err)
+		}
+		if n.taskCodexChannel(t.Context(), "codex", alias, []string{"codex"}, nil) {
+			t.Fatal("missed the project config above the symlink target")
+		}
+	})
+}
+
+func TestTaskInstructionsRejectCodexWrapper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix shell launcher wrappers")
+	}
+	n, home := testNode(t)
+	wrapper := setupTaskCodexCLI(t, n)
+	writeExecutable(t, wrapper, "#!/bin/sh\nexec codex --profile work \"$@\"\n")
+	if n.taskCodexChannel(t.Context(), "codex", home, []string{"codex"}, nil) {
+		t.Fatal("accepted a wrapper with a custom profile")
+	}
+}
+
+func TestTaskInstructionsUseCodexStartShell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix shell startup files")
+	}
+	for _, shell := range []string{"bash", "zsh"} {
+		t.Run(shell, func(t *testing.T) {
+			if _, err := exec.LookPath(shell); err != nil {
+				t.Skipf("%s is unavailable", shell)
+			}
+			n, home := testNode(t)
+			setupTaskCodexCLI(t, n)
+			t.Setenv("SHELL", shell)
+			writeFile(t, filepath.Join(home, ".zshrc"), "")
+			writeFile(t, filepath.Join(home, ".bashrc"), "")
+			writeFile(t, filepath.Join(n.codexHome(), "config.toml"), `model = "gpt-6"`)
+			if !n.taskCodexChannel(t.Context(), "codex", home, []string{"codex"}, nil) {
+				t.Fatal("clean native launcher was rejected")
+			}
+			rc := filepath.Join(home, "."+shell+"rc")
+			writeFile(t, rc, `codex() { CODEX_HOME="$HOME/other" command codex "$@"; }`+"\n")
+			if n.taskCodexChannel(t.Context(), "codex", home, []string{"codex"}, nil) {
+				t.Fatal("accepted a same-name shell function that selects another home")
+			}
+			writeFile(t, rc, `if [ "${HERDR_ENV-}" = 1 ]; then export CODEX_CONFIG_DIR="$HOME/other"; fi`+"\n")
+			if n.taskCodexChannel(t.Context(), "codex", home, []string{"codex"}, codexPaneEnv(&herdrHost{})) {
+				t.Fatal("accepted a config override selected by the pane's startup files")
+			}
+		})
 	}
 }
 
