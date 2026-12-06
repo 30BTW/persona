@@ -91,6 +91,8 @@ data class ChatChromeBindings(
     val takeoverActions: ChatActions? = actions,
     /** Hub setting `use_herdr_tab_name`: promotes the herdr tab name to main title and uses the unified Rename dialog (#13899). */
     val preferHerdrTabName: Boolean = false,
+    /** Independent session review and second-opinion API for this hub group; null when read-only or unavailable. */
+    val review: persona.core.contracts.api.ReviewApi? = null,
 )
 
 /** Where a branch made by "Branch to new chat" opens: an assistant's branch is an assistant conversation, an agent's an agent chat. */

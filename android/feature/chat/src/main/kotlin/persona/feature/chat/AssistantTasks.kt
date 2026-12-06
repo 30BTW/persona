@@ -133,6 +133,8 @@ internal class AssistantTaskHost(
     val manager: String? = null,
     /** Opens the settings page a briefing's recommended mechanism is turned on at; null: its rows have no button. */
     val onOpenSetup: ((persona.core.contracts.BriefSetupPage) -> Unit)? = null,
+    /** Plan & decision second-opinion API for this hub group; null when read-only or unavailable. */
+    val review: persona.core.contracts.api.ReviewApi? = null,
 ) {
     /** Each session's first card ([firstBySession]). */
     val cards: Map<SessionKey, persona.core.contracts.Interaction> by lazy { pending.ownerPendingCards().firstBySession() }
@@ -527,6 +529,12 @@ internal fun PlanCard(given: TaskPlan, host: AssistantTaskHost) {
                     JButton(stringResource(R.string.chat_tasks_plan_dismiss), { host.tasks.dismissPlan(plan, host.onError, host.manager) }, kind = JButtonKind.Secondary, size = JButtonSize.Medium,
                         enabled = plan.id !in busy)
                 }
+                PlanSecondOpinionSection(
+                    plan = plan,
+                    manager = host.manager,
+                    reviewApi = host.review,
+                    enabled = plan.id !in busy,
+                )
             }
         }
         RuleSuggestionLine("plan:${plan.id}", plan.suggestion, host.tasks, host.onError, host.manager, enabled = plan.id !in busy)
@@ -594,7 +602,15 @@ private fun TaskCard(todo: Todo, host: AssistantTaskHost) {
             }
             // what Persona sent its agent (#1542, #1623): the hand-off sent with this card is drawn only here
             TaskSentList(todo.id, host)
-            if (state == TaskState.Done && todo.supervision != null) ReviewTag(todo)
+            if (state == TaskState.Done && todo.supervision != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                ) {
+                    ReviewTag(todo)
+                    AutoReviewRunningBadge(todo)
+                }
+            }
             if (state != TaskState.Done) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                 // nobody works on it (#3618): said in the state's place, unless its agent waits for the user
                 val orphaned = todo.orphanedLine.takeIf { state != TaskState.NeedsYou }
@@ -602,6 +618,7 @@ private fun TaskCard(todo: Todo, host: AssistantTaskHost) {
                     color = PersonaTheme.palette.cautionText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 else Text(state.label.text(), style = PersonaTheme.type.caption, color = PersonaTheme.palette.status(state.status()).text, maxLines = 1)
                 ReviewTag(todo, Modifier.weight(1f, fill = false))
+                AutoReviewRunningBadge(todo)
                 Spacer(Modifier.weight(1f))
                 if (state == TaskState.Failed) {
                     // Nothing to say a word to: the ways out are on the card — start it again as it was, or let it go.

@@ -81,6 +81,7 @@ data class ChatAppBindings(
     /** Forward to's Recent for this group (#3901): on the phone, ids only, gone with the pairing; null where there is none. */
     val forwardMemory: ForwardMemory? = null,
     val execution: ExecutionConfig? = null,
+    val review: ReviewApi? = null,
 )
 
 interface ChatWiringSource {
@@ -271,7 +272,11 @@ fun ChatDestination(
     fun close() { openedFileMachine = null; openedPath = null; openedLine = null }
     // The next card another chat waits on you with, after answering here (Persona's conversation in the Assistant tab).
     val elsewhere = LocalWaitingElsewhere.current.takeUnless { historyReadOnly }
-    androidx.compose.runtime.CompositionLocalProvider(LocalUsageRead provides wiring?.usage) {
+    val activeReview = resolveChatReviewApi(wiring?.review, LocalReviewApi.current, historyReadOnly)
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalUsageRead provides wiring?.usage,
+        LocalReviewApi provides activeReview,
+    ) {
         Box(Modifier.fillMaxSize()) {
             ChatScreen(session, services.chats(), services.messages(),
                 services.interactions(), services.sessions(), onBack = onHistoryBack ?: navigator::back,
@@ -319,7 +324,8 @@ fun ChatDestination(
                     leaderConversations = assistantSnapshot.leaders.toSet(),
                     agentShares = sharing,
                     inboxTrays = services.inboxTrays(), inboxScope = wiring?.scope?.path,
-                    waiting = elsewhere?.waiting.orEmpty(), onOpenRequest = elsewhere?.open),
+                    waiting = elsewhere?.waiting.orEmpty(), onOpenRequest = elsewhere?.open,
+                    review = wiring?.review.takeUnless { historyReadOnly }),
                 renderStyle = style,
                 embedded = embedded, showTopBar = showTopBar,
                 historyReadOnly = historyReadOnly, historyFooter = historyFooter, historySession = historySession,

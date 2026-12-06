@@ -43,6 +43,7 @@ import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.answer.*
+import persona.core.domain.tasks.SessionReviewPresentation
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.delay
@@ -92,12 +93,26 @@ internal fun InteractionPanel(
     fun blockFor(request: Interaction): String? =
         blockedReason.takeUnless { answerSession?.canAnswerInteraction(request) == true }
     val body: @Composable (Interaction, Boolean) -> Unit = { request, complete ->
-        key(request.id, request.dialog?.rev, complete) {
-            RequestEditor(request, machine, busyId != null, request.id in uncertainIds, complete,
-                onTerminal = onTerminal, onExpand = { full = request.id }, linkVisible = linkVisible, blockedReason = blockFor(request),
-                terminalHelp = terminalHelp, refusal = commandInputErrors[request.id]) { action, value, planRead ->
-                AnswerBuilder.build(request, action, value, AnswerContext(fullPlanRead = planRead)).resolution?.let {
-                    onResolve(request, it)
+        val reviewModel = remember(request) { SessionReviewPresentation.cardOf(request) }
+        if (reviewModel != null) {
+            SessionReviewCard(
+                interaction = request,
+                model = reviewModel,
+                busy = busyId != null,
+                uncertain = request.id in uncertainIds,
+                full = complete,
+                linkVisible = linkVisible,
+                blockedReason = resolveRequestApprovalBlockedReason(request, blockFor(request)),
+                onResolve = { resolution -> onResolve(request, resolution) },
+            )
+        } else {
+            key(request.id, request.dialog?.rev, complete) {
+                RequestEditor(request, machine, busyId != null, request.id in uncertainIds, complete,
+                    onTerminal = onTerminal, onExpand = { full = request.id }, linkVisible = linkVisible, blockedReason = blockFor(request),
+                    terminalHelp = terminalHelp, refusal = commandInputErrors[request.id]) { action, value, planRead ->
+                    AnswerBuilder.build(request, action, value, AnswerContext(fullPlanRead = planRead)).resolution?.let {
+                        onResolve(request, it)
+                    }
                 }
             }
         }
@@ -128,7 +143,9 @@ internal fun InteractionPanel(
         }
         for (request in PendingStack.order(requests, scrolling, first)) key(request.id) {
             val folded = folds.isFolded(request.id)
-            val headline = request.cardTitle()
+            val reviewModel = remember(request) { SessionReviewPresentation.cardOf(request) }
+            val headline = reviewModel?.title?.takeIf(String::isNotBlank) ?: request.cardTitle()
+            val reviewKicker = reviewModel?.let { sessionReviewKicker(it) }
             // A card with its line is at most the stack's height; its form scrolls inside it.
             Column(Modifier.heightIn(max = cardMaxHeight).testTag("pending-card-${request.id}"), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
                 labels[request.id]?.let { StackLabelLine(it) }
@@ -141,6 +158,7 @@ internal fun InteractionPanel(
                     headerActions = { closeCard(request) },
                     // an approval says it waits for the user, in the chat as on the web and iOS (#4883)
                     kicker = when {
+                        reviewKicker != null -> reviewKicker
                         request.isCommandInputPermission -> stringResource(R.string.chat_command_input_kicker)
                         request.kind == "permission" && !request.isSecretRun -> stringResource(DecisionKind.Tool.labelRes)
                         else -> null
@@ -154,7 +172,8 @@ internal fun InteractionPanel(
         }
     }
     requests.firstOrNull { it.id == full }?.let { request ->
-        JSheet(onDismiss = { full = null }, title = request.cardTitle()) {
+        val fullTitle = SessionReviewPresentation.cardOf(request)?.title?.takeIf(String::isNotBlank) ?: request.cardTitle()
+        JSheet(onDismiss = { full = null }, title = fullTitle) {
             Column(Modifier.fillMaxHeight().imePadding()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     JTextButton(stringResource(R.string.chat_request_collapse_full), { full = null })

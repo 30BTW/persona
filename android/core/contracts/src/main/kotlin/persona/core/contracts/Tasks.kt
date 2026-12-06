@@ -50,6 +50,8 @@ data class PlanTask(
     /** The hub-owned brief Start confirms; decoded for the card, never sent back by PlanTaskSerializer. */
     val brief: TaskBrief? = null,
     val queue: TaskStartQueue? = null,
+    /** Optional reasoning effort override carried by planned tasks and second-opinion drafts. */
+    val effort: String? = null,
 ) {
     val placementWait get() = queue?.takeIf { it.key == "pending_placement" }?.reason?.takeIf(String::isNotBlank)
     /** The directory's last part: how the user names a project. */
@@ -398,6 +400,8 @@ data class TodoAsk(
     val summary: String? = null,
     val link: String? = null,
     val links: List<TodoCardLink>? = null,
+    val headline: String? = null,
+    val detail: String? = null,
 )
 
 /** Fresh observed facts for one PR of a task (#7935); older hubs omit them. */
@@ -479,7 +483,14 @@ data class Supervision(
     @WireTime @SerialName("pending_since") val pendingSince: String? = null,
     /** The agent's explicit report; missing counts never imply a percentage. */
     val progress: TaskProgress? = null,
-)
+    /** Latest automatic independent code review run attached to this supervised task. */
+    @SerialName("auto_review") val autoReview: AutoReview? = null,
+    /** List-row indicator that an automatic independent review is currently running. */
+    @SerialName("auto_review_running") val autoReviewRunning: Boolean = false,
+) {
+    /** True when either the compact list-row flag or the full [autoReview] record indicates an active run. */
+    val isAutoReviewRunning: Boolean get() = autoReviewRunning || autoReview?.isRunning == true
+}
 
 /**
  * A supervised task's agent's latest report: [text] is its own words in one line, [line] the hub's one-sentence paraphrase

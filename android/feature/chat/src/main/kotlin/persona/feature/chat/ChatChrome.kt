@@ -124,6 +124,8 @@ internal fun ChatHeader(
     topicsActions: ConversationTopicsActions? = null,
     onJumpToMessage: ((String) -> Unit)? = null,
     hostAbilities: HostAbilitiesSnapshot = LocalHostAbilities.current,
+    reviewApi: ReviewApi? = null,
+    pendingInteractions: List<Interaction> = emptyList(),
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     var menu by menuOpen
@@ -180,8 +182,12 @@ internal fun ChatHeader(
     // can (a runtime's title, #6294).
     val canRename = state.canRename && online && machine?.online != false && !readOnly && session != null && session.canRename
     LaunchedEffect(session?.key, menu) { if (session != null && menu) state.loadMute(session) }
+    val reviewController = rememberSessionReviewMenuController(session, reviewApi, menu, connection, pendingInteractions, readOnly)
+    var reviewPickerOpen by remember(session?.key) { mutableStateOf(false) }
     var modeOverlay by remember { mutableStateOf(false) }
-    LaunchedEffect(menu, dialog, sharing, modeOverlay) { onOverlay(menu || dialog != null || sharing != null || modeOverlay) }
+    LaunchedEffect(menu, dialog, sharing, modeOverlay, reviewPickerOpen) {
+        onOverlay(menu || dialog != null || sharing != null || modeOverlay || reviewPickerOpen)
+    }
     DisposableEffect(Unit) { onDispose { onOverlay(false) } }
     val line = resolveStatusLine(statusState)
     val status = headerStatus(statusState, session)
@@ -314,6 +320,10 @@ internal fun ChatHeader(
                 try { sharing = agentShares?.invoke() } catch (_: Exception) { state.notice = unavailable }
             })
         }
+        addAll(sessionReviewMenuActions(
+            session = session, controller = reviewController, pendingInteractions = pendingInteractions,
+            online = online && machine?.online != false, onNotice = { state.notice = it }, onOpenPicker = { reviewPickerOpen = true },
+        ))
         // A Codex app-server thread the phone may join live (iOS "Join live"); joined, it can answer its approvals.
         session?.takeIf { it.canAttach }?.let { target ->
             add(JAction(stringResource(R.string.chat_chrome_attach), PhIcons.PlugsConnected, enabled = canAct) { state.run(target, ChatAction.Attach) })
@@ -362,6 +372,7 @@ internal fun ChatHeader(
         if (session?.canDelete == true) add(JAction(stringResource(R.string.chat_chrome_delete_chat), destructive = true, enabled = canAct) { dialog = "delete" })
     })
     sharing?.let { api -> session?.let { AgentShareSheet(it.key, api, onDismiss = { sharing = null }) } }
+    SessionReviewPickerHost(session, reviewController, reviewPickerOpen, onDismiss = { reviewPickerOpen = false }, onNotice = { state.notice = it })
     val feedback = LocalAppFeedback.current
     LaunchedEffect(state.notice) {
         state.notice?.let { if (feedback?.notice(it) == true && state.pending == null) state.notice = null }

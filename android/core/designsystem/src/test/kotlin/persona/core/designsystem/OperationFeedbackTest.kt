@@ -266,4 +266,42 @@ class OperationFeedbackTest {
         )
         assertEquals(FailureAction.Verify, operationFeedback(inDoubtWithUserMessage).action)
     }
+
+    @Test fun sessionReviewRefusalCodesSurfaceServerMessageAcrossLocalesWhile5xxFallsBackSafely() {
+        val reviewRefusals = listOf(
+            "read_only_unsupported" to "Current reviewer does not support read-only mode.",
+            "read_only_unsupported" to "当前评审器不支持只读模式。",
+            "read_only_unsupported" to "現在のレビュアーは読み取り専用モードに対応していません。",
+            "session_busy" to "会话正忙，请等待当前轮次结束。",
+            "review_running" to "独立评审正在运行中。",
+            "no_change" to "当前没有新的变更可评审。",
+            "not_supported" to "This session does not support independent review.",
+            "no_session" to "未找到目标会话。",
+            "session_review_send_failed" to "发送评审结果失败，请稍后重试。",
+        )
+        for ((code, message) in reviewRefusals) {
+            val failure = HubFailure(
+                HubError.Server,
+                message,
+                status = 409,
+                code = code,
+                retryable = false,
+                delivered = "none",
+            )
+            assertEquals(code, UiText.Plain(message), operationFeedback(failure).text)
+
+            val server5xx = HubFailure(
+                HubError.Server,
+                "internal stack trace",
+                status = 502,
+                code = code,
+                retryable = true,
+                delivered = "none",
+            )
+            assertEquals(
+                UiText.Res(R.string.designsystem_feedback_failed_retry),
+                operationFeedback(server5xx).text,
+            )
+        }
+    }
 }

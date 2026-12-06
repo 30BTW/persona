@@ -245,6 +245,14 @@ internal fun TaskDecisionAnswers(
                         },
                         overflowLabel = stringResource(R.string.chat_decision_more), modifier = Modifier.testTag("decision-answers"), busy = sending,
                     )
+                    DecisionSecondOpinionSection(
+                        todoId = todo.id,
+                        title = todo.title,
+                        ask = ask,
+                        manager = todo.manager ?: host.manager,
+                        reviewApi = host.review,
+                        enabled = enabled && !sending,
+                    )
                     if (sending) JSpinner()
                 }
                 else -> Text(when (done) {

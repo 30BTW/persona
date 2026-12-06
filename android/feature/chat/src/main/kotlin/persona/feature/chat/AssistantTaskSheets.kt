@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import persona.core.contracts.AgentState
 import persona.core.contracts.CoreText
 import persona.core.contracts.PlanTask
+import persona.core.contracts.SecondOpinionHash
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.TaskPlan
@@ -232,6 +233,7 @@ private fun ColumnScope.TaskDetail(
     ) {
         TaskOwnerDecision(todo, host, prUrl = lifecyclePrUrl)
         TaskLifecycleDetails(todo, host)
+        AutoReviewCard(todo)
         LatestReport(todo)
         val failure = todo.startFailure
         val codedFailure = if (failure == null) null else startFailureCodeLine(failedTask?.errorCode, failedTask?.errorArgs)
@@ -640,6 +642,13 @@ internal fun PlanEditSheet(plan: TaskPlan, host: AssistantTaskHost, onDismiss: (
                 JTextField(task.prompt, { v -> edit(i) { it.copy(prompt = v) } }, Modifier.fillMaxWidth(), label = stringResource(R.string.chat_plan_edit_prompt),
                     minLines = 3, maxLines = 8)
             }
+            PlanSecondOpinionSection(
+                plan = plan,
+                draftTasks = SecondOpinionHash.draftTasksFromPlan(tasks),
+                manager = host.manager,
+                reviewApi = host.review,
+                enabled = !starting,
+            )
         }
         Spacer(Modifier.height(Tokens.Space.m))
         JButton(stringResource(R.string.chat_tasks_plan_start), { onStart(tasks) }, Modifier.fillMaxWidth(),

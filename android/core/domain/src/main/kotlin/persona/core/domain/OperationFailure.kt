@@ -35,7 +35,19 @@ val SetupFailureCodes = setOf("no_machine", "machine_pending", "claude_missing",
  * Non-5xx refusal codes whose hub `error` message is already localized user-facing copy (e.g. suggestion/handoff
  * target busy, compacting, or unavailable) and should be surfaced verbatim when no explicit `user_message` is present.
  */
-val ServerWordedRefusalCodes = setOf("busy", "conversation_busy", "compacting", "handoff_target_unavailable")
+val ServerWordedRefusalCodes = setOf(
+    "busy",
+    "conversation_busy",
+    "compacting",
+    "handoff_target_unavailable",
+    "read_only_unsupported",
+    "session_busy",
+    "review_running",
+    "no_change",
+    "not_supported",
+    "no_session",
+    "session_review_send_failed",
+)
 data class OperationFailure(val reason: FailureReason, val action: FailureAction, val offline: Boolean = false)
 
 fun mapOperationFailure(

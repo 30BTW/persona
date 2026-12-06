@@ -120,6 +120,11 @@ fun DetachedAgentWindow(
                                 maxLines = 1,
                             )
                         }
+                        SpatialSessionReviewHeaderAction(
+                            state = state,
+                            session = s,
+                            onTogglePicker = { controller.toggleSessionReviewPicker(s.key) },
+                        )
                         if (s.foldedState == AgentState.Working) {
                             Button(
                                 onClick = { controller.interruptSession(s.key) },
@@ -172,6 +177,14 @@ fun DetachedAgentWindow(
         }
 
         val pendingForSession = state.actionableInteractions.filter { it.sessionKey == session.key }
+        SpatialSessionReviewPickerBar(
+            state = state,
+            session = session,
+            onRefresh = { controller.refreshSessionReview(session.key) },
+            onStartReview = { req -> controller.startSessionReview(session.key, req) },
+            onClose = { controller.closeSessionReviewPicker(session.key) },
+            modifier = Modifier.padding(top = SpatialTokens.GapCozy),
+        )
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -186,6 +199,7 @@ fun DetachedAgentWindow(
                         PendingApprovalList(
                             interactions = pendingForSession,
                             reviewedPlanIds = state.reviewedPlanIds,
+                            resolvingInteractionIds = state.resolvingInteractionIds,
                             onMarkPlanRead = controller::markPlanReviewed,
                             onResolve = controller::resolveInteraction,
                             onQuickReply = controller::sendQuickPrompt,

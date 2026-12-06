@@ -61,9 +61,11 @@ import kotlinx.coroutines.flow.StateFlow
 import persona.core.contracts.AgentState
 import persona.core.contracts.Interaction
 import persona.core.contracts.SessionKey
+import persona.core.contracts.SessionReviewRequest
 import persona.core.contracts.api.TerminalSize
 import persona.core.domain.answer.AnswerAction
 import persona.core.domain.answer.AnswerDraft
+import persona.core.domain.tasks.SessionReviewPresentation
 import persona.spacepro.R
 import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.SubwindowMode
@@ -104,6 +106,10 @@ fun CompanionSubwindowContent(
     onMarkPlanRead: (String) -> Unit,
     onResolveInteraction: (Interaction, AnswerAction, AnswerDraft) -> Unit,
     onRetryItems: ((SessionKey) -> Unit)? = null,
+    onToggleSessionReviewPicker: ((SessionKey) -> Unit)? = null,
+    onRefreshSessionReview: ((SessionKey) -> Unit)? = null,
+    onStartSessionReview: ((SessionKey, SessionReviewRequest) -> Unit)? = null,
+    onCloseSessionReviewPicker: ((SessionKey) -> Unit)? = null,
 ) {
     val palette = LocalSpatialPalette.current
     Column(
@@ -137,6 +143,13 @@ fun CompanionSubwindowContent(
             trailingActions = if (mode is SubwindowMode.AgentInspector) {
                 {
                     Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin)) {
+                        if (onToggleSessionReviewPicker != null) {
+                            SpatialSessionReviewHeaderAction(
+                                state = state,
+                                session = inspectedSession,
+                                onTogglePicker = { onToggleSessionReviewPicker(mode.sessionKey) },
+                            )
+                        }
                         if (inspectedSession?.foldedState == AgentState.Working) {
                             SpatialSecondaryIconButton(
                                 onClick = { onInterruptSession(mode.sessionKey) },
@@ -181,6 +194,9 @@ fun CompanionSubwindowContent(
                 onMarkPlanRead = onMarkPlanRead,
                 onResolveInteraction = onResolveInteraction,
                 onRetryItems = onRetryItems,
+                onRefreshSessionReview = onRefreshSessionReview,
+                onStartSessionReview = onStartSessionReview,
+                onCloseSessionReviewPicker = onCloseSessionReviewPicker,
             )
             is SubwindowMode.NeedsYouReviewer -> NeedsYouSubwindow(
                 state = state,
@@ -214,9 +230,22 @@ private fun ColumnScope.AgentInspectorSubwindow(
     onMarkPlanRead: (String) -> Unit,
     onResolveInteraction: (Interaction, AnswerAction, AnswerDraft) -> Unit,
     onRetryItems: ((SessionKey) -> Unit)? = null,
+    onRefreshSessionReview: ((SessionKey) -> Unit)? = null,
+    onStartSessionReview: ((SessionKey, SessionReviewRequest) -> Unit)? = null,
+    onCloseSessionReviewPicker: ((SessionKey) -> Unit)? = null,
 ) {
     val palette = LocalSpatialPalette.current
     val session = state.sessions.firstOrNull { it.key == mode.sessionKey }
+
+    if (onRefreshSessionReview != null && onStartSessionReview != null && onCloseSessionReviewPicker != null) {
+        SpatialSessionReviewPickerBar(
+            state = state,
+            session = session,
+            onRefresh = { onRefreshSessionReview(mode.sessionKey) },
+            onStartReview = { request -> onStartSessionReview(mode.sessionKey, request) },
+            onClose = { onCloseSessionReviewPicker(mode.sessionKey) },
+        )
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -283,6 +312,7 @@ private fun ColumnScope.AgentInspectorSubwindow(
                     PendingApprovalList(
                         interactions = sessionCards,
                         reviewedPlanIds = state.reviewedPlanIds,
+                        resolvingInteractionIds = state.resolvingInteractionIds,
                         onMarkPlanRead = onMarkPlanRead,
                         onResolve = onResolveInteraction,
                         onQuickReply = onSendQuickPrompt,
@@ -512,6 +542,7 @@ private fun NeedsYouSubwindow(
     PendingApprovalList(
         interactions = ordered,
         reviewedPlanIds = state.reviewedPlanIds,
+        resolvingInteractionIds = state.resolvingInteractionIds,
         onMarkPlanRead = onMarkPlanRead,
         onResolve = onResolveInteraction,
         onQuickReply = onSendQuickPrompt,
@@ -525,6 +556,7 @@ fun PendingApprovalList(
     onMarkPlanRead: (String) -> Unit,
     onResolve: (Interaction, AnswerAction, AnswerDraft) -> Unit,
     onQuickReply: ((SessionKey, String) -> Unit)? = null,
+    resolvingInteractionIds: Set<String> = emptySet(),
 ) {
     val confirmHaptic = rememberSpatialConfirmHaptic()
     if (interactions.isEmpty()) {
@@ -548,6 +580,7 @@ fun PendingApprovalList(
             ApprovalCard(
                 interaction = interaction,
                 planReviewed = interaction.id in reviewedPlanIds,
+                resolvingInteractionIds = resolvingInteractionIds,
                 isPrimaryCard = index == 0,
                 onMarkPlanRead = { onMarkPlanRead(interaction.id) },
                 onResolve = { action, draft ->
@@ -571,7 +604,18 @@ private fun ApprovalCard(
     onMarkPlanRead: () -> Unit,
     onResolve: (AnswerAction, AnswerDraft) -> Unit,
     onQuickReply: ((String) -> Unit)? = null,
+    resolvingInteractionIds: Set<String> = emptySet(),
 ) {
+    val reviewModel = remember(interaction) { SessionReviewPresentation.cardOf(interaction) }
+    if (reviewModel != null) {
+        SpatialSessionReviewCard(
+            interaction = interaction,
+            model = reviewModel,
+            busy = reviewModel.uid in resolvingInteractionIds,
+            onResolve = onResolve,
+        )
+        return
+    }
     val palette = LocalSpatialPalette.current
     val summarizeDiffText = stringResource(R.string.spacepro_quick_chip_summarize_diff)
     val runTestsText = stringResource(R.string.spacepro_quick_chip_run_tests)

@@ -56,6 +56,7 @@ import persona.core.designsystem.Tone
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.domain.tasks.ClusteredDecisionGroup
 import persona.core.domain.tasks.PendingDecisionItem
+import persona.feature.chat.DecisionSecondOpinionSection
 
 /**
  * Compact entry banner at the top of `TodosScreen` (mirrors Web `TodoDecisionQueueTrigger`).
@@ -284,6 +285,13 @@ private fun FocusDecisionContent(
                 choice = choice,
                 enabled = !state.submitting,
                 onToggleOption = { option -> state.toggleOption(current.roundKey, option) },
+            )
+            DecisionSecondOpinionSection(
+                todoId = current.todoId,
+                title = current.title,
+                ask = current.ask,
+                manager = current.manager,
+                enabled = !state.submitting,
             )
             val replyText = (choice as? DecisionDraftChoice.Reply)?.text.orEmpty()
             JTextField(
@@ -646,6 +654,13 @@ private fun BatchDecisionItemCard(
                         choice = choice,
                         enabled = !state.submitting,
                         onToggleOption = { option -> state.toggleOption(key, option) },
+                    )
+                    DecisionSecondOpinionSection(
+                        todoId = item.todoId,
+                        title = item.title,
+                        ask = item.ask,
+                        manager = item.manager,
+                        enabled = !state.submitting,
                     )
                 }
                 if (willUseShared) {

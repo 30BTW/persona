@@ -48,6 +48,8 @@ import persona.core.domain.answer.RequestExpiry
 import persona.core.domain.answer.ScreenAnswers
 import persona.core.domain.answer.ScreenOptionKind
 import persona.core.domain.answer.hasFieldsForm
+import persona.core.domain.tasks.SessionReviewCardModel
+import persona.core.domain.tasks.SessionReviewPresentation
 import persona.core.designsystem.AssistantTrayEntry
 import persona.core.designsystem.AssistantTrayTone
 import persona.core.designsystem.DecisionDock
@@ -97,10 +99,24 @@ internal fun ToDecidePanel(
     val canAnswer = requestBlock == null && !busy && !request.answerLocked &&
         (!uncertain || request.answerDeliveryState != null) && !linkVisible && !RequestExpiry.expired(request.expiresAt, now)
     val skip = if (canAnswer && noSkip == null) AnswerBuilder.build(request, AnswerAction.CancelQuestion, AnswerDraft()).resolution else null
+    val reviewModel = remember(request) { SessionReviewPresentation.cardOf(request) }
     val editor: @Composable (Boolean) -> Unit = { fullPage ->
-        RequestEditor(request, machine, busy, uncertain, full = fullPage, linkVisible = linkVisible,
-            blockedReason = requestBlock, onExpand = { full = true }, terminalHelp = false) { action, draft, read ->
-            AnswerBuilder.build(request, action, draft, AnswerContext(fullPlanRead = read)).resolution?.let(currentAnswer)
+        if (reviewModel != null) {
+            SessionReviewCard(
+                interaction = request,
+                model = reviewModel,
+                busy = busy,
+                uncertain = uncertain,
+                full = fullPage,
+                linkVisible = linkVisible,
+                blockedReason = requestBlock,
+                onResolve = currentAnswer,
+            )
+        } else {
+            RequestEditor(request, machine, busy, uncertain, full = fullPage, linkVisible = linkVisible,
+                blockedReason = requestBlock, onExpand = { full = true }, terminalHelp = false) { action, draft, read ->
+                AnswerBuilder.build(request, action, draft, AnswerContext(fullPlanRead = read)).resolution?.let(currentAnswer)
+            }
         }
     }
     val actions: @Composable (() -> Unit) -> Unit = { collapse ->
@@ -146,23 +162,42 @@ internal fun ToDecidePanel(
             }) { _, delta -> distance += delta }
         }
     ) {
+        val reviewKicker = reviewModel?.let { sessionReviewKicker(it) }
+        val dockHeadline = toDecideReviewHeadline(reviewModel, request.headline.text())
+        val dockKicker = if (compactDock) null else toDecideReviewKicker(card.title, reviewKicker)
         if (ids.size > 1 && !compactDock) ToDecidePosition(ids.size, index, select)
         key(request.id) {
-            DecisionDock(kind, request.headline.text(), Modifier.weight(1f, fill = false), onExpand = { full = true },
+            DecisionDock(kind, dockHeadline, Modifier.weight(1f, fill = false), onExpand = { full = true },
                 expires = RequestExpiry.label(request.expiresAt, now)?.text(),
-                kicker = card.title?.takeIf { !compactDock && it.isNotBlank() }) {
+                kicker = dockKicker) {
                 if (!compactDock) actions { state.collapse(ids) }
                 if (!full) editor(false)
             }
             if (!full && !compactDock) suggestion?.invoke(request)
         }
     }
-    if (full) JSheet(onDismiss = { full = false }, title = request.headline.text()) {
-        Column(Modifier.fillMaxHeight().imePadding()) {
-            if (ids.size > 1) ToDecidePosition(ids.size, index, select)
-            actions { full = false }
-            editor(true)
+    if (full) {
+        val fullTitle = toDecideReviewHeadline(reviewModel, request.headline.text())
+        JSheet(onDismiss = { full = false }, title = fullTitle) {
+            Column(Modifier.fillMaxHeight().imePadding()) {
+                if (ids.size > 1) ToDecidePosition(ids.size, index, select)
+                actions { full = false }
+                editor(true)
+            }
         }
+    }
+}
+
+internal fun toDecideReviewHeadline(reviewModel: SessionReviewCardModel?, fallback: String): String =
+    reviewModel?.title?.takeIf(String::isNotBlank) ?: fallback
+
+internal fun toDecideReviewKicker(cardTitle: String?, reviewKicker: String?): String? {
+    val base = cardTitle?.trim()?.takeIf(String::isNotEmpty)
+    val review = reviewKicker?.trim()?.takeIf(String::isNotEmpty)
+    return when {
+        base != null && review != null && !review.contains(base) && !base.contains(review) -> "$base · $review"
+        review != null -> review
+        else -> base
     }
 }
 

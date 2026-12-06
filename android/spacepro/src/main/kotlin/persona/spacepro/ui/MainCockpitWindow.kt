@@ -377,6 +377,10 @@ private fun CockpitDetail(
         onMarkPlanRead = controller::markPlanReviewed,
         onResolveInteraction = controller::resolveInteraction,
         onRetryItems = controller::retrySessionItems,
+        onToggleSessionReviewPicker = controller::toggleSessionReviewPicker,
+        onRefreshSessionReview = controller::refreshSessionReview,
+        onStartSessionReview = controller::startSessionReview,
+        onCloseSessionReviewPicker = controller::closeSessionReviewPicker,
     )
 }
 

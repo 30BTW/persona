@@ -661,7 +661,7 @@ fun localizedNotice(raw: String): String {
 }
 
 @StringRes
-private fun coreOrHubErrorRes(lower: String): Int? = when (lower) {
+internal fun coreOrHubErrorRes(lower: String): Int? = when (lower) {
     "core_err_start_rejected" -> R.string.spacepro_err_core_start_rejected
     "core_err_api_no_gpu" -> R.string.spacepro_err_core_api_no_gpu
     "core_err_api_overloaded" -> R.string.spacepro_err_core_api_overloaded

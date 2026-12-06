@@ -91,7 +91,7 @@ internal fun rememberChatPageTaskHost(
     val feedback = persona.core.designsystem.LocalAppFeedback.current
     val taskHost = remember(
         tasks, key, namespace, hostSessions, hostMachines, machineDisplayNames, hostPending,
-        manager, backgroundRecords, hasOpenSetup, scope, res, sender, taskSheet, backgroundOpenState, feedback,
+        manager, backgroundRecords, hasOpenSetup, scope, res, sender, taskSheet, backgroundOpenState, feedback, chrome.review,
     ) {
         tasks?.let { store ->
             AssistantTaskHost(
@@ -123,6 +123,7 @@ internal fun rememberChatPageTaskHost(
                 manager = manager,
                 backgroundRecords = backgroundRecords, onOpenBackground = { backgroundOpenState.value = true },
                 onOpenSetup = if (hasOpenSetup) { page: persona.core.contracts.BriefSetupPage -> currentOnOpenSetup?.invoke(page, manager) } else null,
+                review = chrome.review,
             )
         }
     }

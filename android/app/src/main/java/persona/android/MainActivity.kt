@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -136,12 +137,16 @@ class MainActivity : ComponentActivity() {
             // The selected hub's managers: pages group by them when there are several (docs/assistant/managers.md step 4).
             val managers by managerRoster.roster.collectAsStateWithLifecycle()
             val managerGroup by managerRoster.group.collectAsStateWithLifecycle()
+            val reviewApi by remember(shell) {
+                shell.session.map { it?.review }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(null)
             AppearanceOverride(forced) { CompositionLocalProvider(
                 LocalDeveloperTools provides launchAdapter?.tools,
                 persona.core.designsystem.LocalLanguageHost provides this@MainActivity,
                 persona.core.designsystem.LocalChannels provides channels,
                 persona.feature.assistant.LocalOpenerIcons provides openerIcons,
                 persona.feature.chat.LocalOpeningMessageSource provides ::conversationOpeningSource,
+                persona.feature.chat.LocalReviewApi provides reviewApi,
                 persona.core.designsystem.LocalLarkFeatures provides lark,
                 persona.core.designsystem.LocalMailAccess provides mail,
                 persona.core.designsystem.LocalHubFeatures provides features,

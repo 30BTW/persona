@@ -75,6 +75,8 @@ class ShellSession(
     val countsViews: CountsViewStore? = null,
     /** Selected hub group assistant management API (`GET`/`PUT /api/v1/assistant`); null in demo mode. */
     val assistantManagement: AssistantManagement? = null,
+    /** Selected hub group review & second-opinion API; null in demo mode. */
+    val review: ReviewApi? = null,
 ) {
     val agents = object : AgentsDependencies {
         override fun sessions() = this@ShellSession.sessions
@@ -191,7 +193,8 @@ class AppServices @Inject constructor(
                     hubAddresses = { listOf(data.credentials.hubAddress) + data.credentials.candidateAddresses + socket.knownAddresses() },
                     computers = computers, listAdapter = app.agentListAdapter, knowledgeNamespace = stack.namespace,
                     savedPromptsConnection = socket, hostAbilities = shell.hostAbilities, sidebarNavigation = stack.sidebarNavigation,
-                    countsViews = stack.countsViews, assistantManagement = stack.bindings.assistantManagement)
+                    countsViews = stack.countsViews, assistantManagement = stack.bindings.assistantManagement,
+                    review = stack.bindings.review)
                 try {
                     coroutineScope {
                         launch {

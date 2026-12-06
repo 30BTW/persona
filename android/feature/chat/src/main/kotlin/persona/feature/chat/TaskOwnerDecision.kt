@@ -219,6 +219,14 @@ private fun TaskDecisionRecommendation(todo: Todo, ask: TodoAsk, host: Assistant
             } else null
             DecisionActions(follow, listOfNotNull(onOpen?.let { open -> JAction(stringResource(R.string.chat_link_open), enabled = enabled, onClick = open) }) + finish,
                 stringResource(R.string.chat_task_detail_more), busy = sending)
+            DecisionSecondOpinionSection(
+                todoId = todo.id,
+                title = todo.title,
+                ask = ask,
+                manager = todo.manager ?: host.manager,
+                reviewApi = host.review,
+                enabled = enabled && !sending,
+            )
             if (sending) JSpinner()
         }
     }

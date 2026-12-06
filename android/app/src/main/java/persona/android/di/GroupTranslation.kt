@@ -148,6 +148,7 @@ internal fun ChatAppBindings.inGroup(names: GroupNames): ChatAppBindings {
                 }
             }
         } },
+        review = review?.inGroup(names),
     )
 }
 
@@ -575,6 +576,28 @@ internal fun PortOpener.inGroup(names: GroupNames): PortOpener {
         override suspend fun open(machineId: String, port: Int, path: String, secure: Boolean, listed: Boolean) =
             source.open(names.rawMachine(machineId), port, path, secure, listed)
         override suspend fun probe(machineId: String, port: Int) = source.probe(names.rawMachine(machineId), port)
+    }
+}
+
+internal fun ReviewApi.inGroup(names: GroupNames): ReviewApi {
+    if (names.plain) return this
+    val source = this
+    return object : ReviewApi {
+        override suspend fun getSessionReviewState(machine: String, session: String) =
+            source.getSessionReviewState(names.rawMachine(machine), session)
+        override suspend fun startSessionReview(machine: String, session: String, request: SessionReviewRequest) =
+            source.startSessionReview(names.rawMachine(machine), session, request)
+        override suspend fun getSecondOpinionStatus(manager: String?) =
+            source.getSecondOpinionStatus(manager)
+        override suspend fun requestSecondOpinion(request: SecondOpinionRequest, manager: String?) =
+            source.requestSecondOpinion(
+                request.copy(
+                    draftTasks = request.draftTasks?.map { task ->
+                        task.copy(machine = task.machine.takeIf(String::isNotBlank)?.let(names::rawMachine).orEmpty())
+                    },
+                ),
+                manager,
+            )
     }
 }
 

@@ -7,6 +7,7 @@ import persona.core.contracts.Machine
 import persona.core.contracts.MetricSample
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.contracts.SessionReviewStateResponse
 import persona.core.contracts.Todo
 import persona.core.contracts.api.ComputerOs
 import persona.core.contracts.api.ConnectionState
@@ -307,6 +308,15 @@ data class SessionItemsLoadState(
     val autoRetryPending: Boolean = false,
 )
 
+/** Per-session state for explicit independent session reviews in SpacePro. */
+data class SpatialSessionReviewState(
+    val status: SessionReviewStateResponse? = null,
+    val loading: Boolean = false,
+    val starting: Boolean = false,
+    val error: String? = null,
+    val pickerOpen: Boolean = false,
+)
+
 data class SpatialUiState(
     val workspaceMode: WorkspaceMode = WorkspaceMode.Unpaired,
     val primaryDestination: PrimaryDestination = PrimaryDestination.Assistant,
@@ -322,6 +332,7 @@ data class SpatialUiState(
     val itemsBySession: Map<SessionKey, List<Item>> = emptyMap(),
     val itemsLoadBySession: Map<SessionKey, SessionItemsLoadState> = emptyMap(),
     val pendingInteractions: List<Interaction> = emptyList(),
+    val resolvingInteractionIds: Set<String> = emptySet(),
     val reviewedPlanIds: Set<String> = emptySet(),
     val subwindowMode: SubwindowMode = SubwindowMode.None,
     val poppedAgentWindowKey: SessionKey? = null,
@@ -357,6 +368,8 @@ data class SpatialUiState(
     val bannerNotice: String? = null,
     val approvalReceipt: SpatialApprovalReceipt? = null,
     val overviewWindowOpen: Boolean = false,
+    val hubFeatures: Set<String> = emptySet(),
+    val sessionReviews: Map<SessionKey, SpatialSessionReviewState> = emptyMap(),
 ) {
     /** Clears strictly the top-most visible notice (`bannerNotice`, then `photoNotice`, then `approvalReceipt`). */
     fun withShownNoticeDismissed(): SpatialUiState = when {
