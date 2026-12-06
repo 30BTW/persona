@@ -1,5 +1,6 @@
 import { SCHEME_ATTR } from "../lib/terminal-scheme-attr";
-import { backgroundColors, contrast, meetContrast, MIN_ROLE_CONTRAST, MIN_TEXT_CONTRAST, themeKey, type ExtensionTheme } from "./extension-theme";
+import { backgroundColors, contrast, meetContrast, MIN_ROLE_CONTRAST, MIN_TEXT_CONTRAST, type ExtensionTheme } from "./extension-theme";
+import { themeKey } from "./extension-theme-choice";
 import { setExtensionThemeActive } from "./look";
 import { tone, type Tone } from "./tone";
 
@@ -7,7 +8,7 @@ const ROLES = { accent: "accent", positive: "green", caution: "orange", danger: 
 const TINT = { light: 10, dark: 16 };
 
 export function allowedTheme(t: ExtensionTheme): boolean {
-  if (t.problems?.length) return false;
+  if (!t || Object.hasOwn(t, "tokens") || t.problems?.length) return false;
   return (["light", "dark"] as const).every((scheme) => {
     const colors = t[scheme], backgrounds = backgroundColors(scheme);
     return !!colors?.accent && Object.entries(colors).every(([role, color]) =>

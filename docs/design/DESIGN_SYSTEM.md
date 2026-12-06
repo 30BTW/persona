@@ -453,6 +453,11 @@ screen there is unchanged; before it, the nearest older behavior or nothing. Too
 The retired native Mac's window chrome a style could bring (`StyleSpec.MacChrome`; Lark's followed the Feishu desktop
 window, #5598) went with the rest of the Mac-only code (#13399); `docs/design/DECISIONS.md` keeps what it was.
 
+Web Appearance offers declarative extension themes for people who want a different reading surface in their
+conversations. The existing Extension theme picker selects one theme and provides **Default** to restore the
+built-in appearance. Content themes style reply prose and message bubbles, with built-in styles for approvals,
+identity and recovery. See [Static theme Design Tokens](../extensions/extensions.md#static-theme-design-tokens).
+
 ## 3. Components
 
 For every component: use the design-system one, not a lookalike. Counts are approximate uses at the snapshot. "Platforms" lists web and Android equivalents.

@@ -697,6 +697,11 @@ export function useStore<T>(select: (s: State) => T): T {
   return useSyncExternalStore(subscribe, get, get); // the third: static rendering (tests)
 }
 
+/** A restored display snapshot cannot authorize an assistant-scoped feature read. */
+export function liveAssistantProfile(): AssistantInfo | null {
+  return restoredAssistant ? null : state.assistant;
+}
+
 // The page's Offline (lib/shell.ts unreachable) as one flag, followed from every change of the state whatever is drawn:
 // a list drawn while the socket retries says Offline as the page does, not Loading… (audit item 36).
 let hubAway = false;

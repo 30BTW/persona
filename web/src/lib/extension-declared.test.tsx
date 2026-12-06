@@ -4,34 +4,45 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ExtensionThemePicker, ExtensionThemeProvider } from "../ui/ExtensionThemePicker";
 import type { ExtensionTheme } from "../ui/extension-theme";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { useDeclaredResult, useQuickPrompts } from "./extension-declared";
 import { EXTENSIONS_CHANGED } from "./extension-prompts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const state = { conn: "online", features: ["extensions"] };
-const handlers = new Map<string, () => void>();
+const state = {
+  conn: "online", features: ["extensions"], restored: false,
+  assistant: null as { manager?: string; settings_v2: boolean } | null,
+};
+const hello = new Set<() => void>();
 const themeStorageKey = "persona.extension-theme";
 const forest: ExtensionTheme = {
   extension: "example-kit", extension_name: "Example Kit", id: "forest", name: "Forest",
   light: { accent: "#2E7D32" }, dark: { accent: "#81C784" },
 };
 const forestKey = "example-kit/forest";
+const content = {
+  extension: forest.extension, extension_name: "Example Kit", id: forest.id, name: "Forest Paper",
+  tokens: { radii: { panel: 6, bubble: 8 } },
+};
+const contentKey = `tokens:${forestKey}`;
+const tokenPath = "/extensions/-/theme-tokens";
+const contentStyle = () => document.head.querySelector("style[data-extension-theme-tokens]");
 let gate: Promise<void>;
 let openGate: () => void;
 let host: HTMLDivElement;
 let root: Root;
 
 vi.mock("./first-screen-gate", () => ({ afterFirstMessages: () => gate }));
-vi.mock("./api", () => ({ api: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...await original<typeof import("./api")>(), api: vi.fn() }));
 vi.mock("./store", () => ({
   getState: () => state,
   hubHas: (features: string[], feature: string) => features.includes(feature),
+  liveAssistantProfile: () => state.restored ? null : state.assistant,
   useStore: (select: (s: typeof state) => unknown) => select(state),
-  onHubEvent: (event: string, fn: () => void) => {
-    handlers.set(event, fn);
-    return () => handlers.delete(event);
+  onHubEvent: (_event: string, fn: () => void) => {
+    hello.add(fn);
+    return () => hello.delete(fn);
   },
 }));
 
@@ -43,22 +54,27 @@ function Prompts({ need = false }: { need?: boolean }) {
 beforeEach(() => {
   gate = new Promise<void>((resolve) => { openGate = resolve; });
   state.features = ["extensions"];
+  state.assistant = null;
+  state.restored = false;
   vi.mocked(api).mockReset().mockResolvedValue({ prompts: [] });
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   host = document.createElement("div");
+  document.body.appendChild(host);
   root = createRoot(host);
 });
 
 afterEach(() => {
   act(() => root.unmount());
+  host.remove();
   localStorage.removeItem(themeStorageKey);
+  history.replaceState(null, "", "/");
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 it("folds startup refresh hints into one prompts read and keeps later refreshes", async () => {
   const triggers = [
-    () => handlers.get("hello")?.(),
+    () => hello.forEach((fn) => fn()),
     () => window.dispatchEvent(new Event(EXTENSIONS_CHANGED)),
     () => document.dispatchEvent(new Event("visibilitychange")),
   ];
@@ -148,7 +164,7 @@ it("reads themes only when the picker mounts and applies the selection", async (
   vi.mocked(api).mockResolvedValue({ themes: [forest] });
   await renderThemes();
   await act(async () => {
-    handlers.get("hello")?.();
+    hello.forEach((fn) => fn());
     window.dispatchEvent(new Event(EXTENSIONS_CHANGED));
     document.dispatchEvent(new Event("visibilitychange"));
   });
@@ -212,4 +228,165 @@ it("keeps a saved theme until the catalog answers that it is gone", async () => 
 
   await act(async () => answer({ themes: [] }));
   expect(localStorage.getItem(themeStorageKey)).toBeNull();
+});
+
+async function pick(key: string) {
+  await act(async () => {
+    const picker = host.querySelector("select")!;
+    picker.value = key;
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+const tokensRequested = () => vi.mocked(api).mock.calls.filter(([path]) => path === tokenPath);
+const refresh = () => act(async () => { window.dispatchEvent(new Event(EXTENSIONS_CHANGED)); });
+
+function serveThemes() {
+  vi.mocked(api).mockImplementation(async (path) => ({ themes: path === tokenPath ? [content] : [forest] }));
+}
+
+it("discovers content themes only for the enabled assistant while Appearance is open or a content theme is saved", async () => {
+  serveThemes();
+  state.assistant = { manager: "assistant-a", settings_v2: false };
+  await renderThemes(true);
+  expect(tokensRequested()).toHaveLength(0);
+  expect(host.querySelector("select")?.options[1]?.value).toBe(forestKey);
+
+  state.assistant.settings_v2 = true;
+  await renderThemes();
+  await refresh();
+  expect(tokensRequested()).toHaveLength(0);
+
+  await renderThemes(true);
+  expect(tokensRequested()).toEqual([[tokenPath, { headers: { "X-Persona-Manager": "assistant-a" } }]]);
+  expect(host.querySelectorAll("optgroup")).toHaveLength(2);
+
+  await renderThemes();
+  await refresh();
+  expect(tokensRequested()).toHaveLength(1);
+});
+
+it("does not request the content catalog for a saved palette with the picker closed", async () => {
+  serveThemes();
+  state.assistant = { settings_v2: true };
+  localStorage.setItem(themeStorageKey, forestKey);
+  await renderThemes();
+  expect(api).toHaveBeenCalledExactlyOnceWith("/extensions/-/themes");
+});
+
+it("waits for the live assistant profile when the display snapshot has Settings v2 on", async () => {
+  serveThemes();
+  state.assistant = { settings_v2: true };
+  state.restored = true;
+  localStorage.setItem(themeStorageKey, contentKey);
+  await renderThemes();
+  expect(tokensRequested()).toHaveLength(0);
+  expect(contentStyle()).toBeNull();
+
+  state.restored = false;
+  state.assistant.settings_v2 = false;
+  await renderThemes();
+  expect(tokensRequested()).toHaveLength(0);
+  expect(localStorage.getItem(themeStorageKey)).toBe(contentKey);
+
+  state.assistant.settings_v2 = true;
+  await renderThemes();
+  expect(tokensRequested()).toHaveLength(1);
+  expect(contentStyle()).not.toBeNull();
+});
+
+it("uses one active theme and can reset, even when the two catalogs contain the same ID", async () => {
+  serveThemes();
+  state.assistant = { settings_v2: true };
+  await renderThemes(true);
+  const html = document.documentElement;
+
+  await pick(forestKey);
+  expect(html.dataset.extensionTheme).toBe(forestKey);
+  expect(contentStyle()).toBeNull();
+  await pick(contentKey);
+  expect(localStorage.getItem(themeStorageKey)).toBe(contentKey);
+  expect(html.dataset.extensionTheme).toBeUndefined();
+  expect(html.style.getPropertyValue("--accent")).toBe("");
+  expect(contentStyle()).not.toBeNull();
+  await pick(forestKey);
+  expect(contentStyle()).toBeNull();
+  expect(html.dataset.extensionTheme).toBe(forestKey);
+  await pick("");
+  expect(html.dataset.extensionTheme).toBeUndefined();
+  expect(contentStyle()).toBeNull();
+  expect(localStorage.getItem(themeStorageKey)).toBeNull();
+});
+
+it.each(["empty", "invalid", "404"])("keeps the chosen theme on a transient failure and resets after %s", async (loss) => {
+  serveThemes();
+  state.assistant = { settings_v2: true };
+  localStorage.setItem(themeStorageKey, contentKey);
+  await renderThemes();
+  expect(tokensRequested()).toHaveLength(1);
+  expect(contentStyle()).not.toBeNull();
+
+  vi.mocked(api).mockRejectedValue(new ApiError(503, "Unavailable", {}));
+  await refresh();
+  expect(contentStyle()).not.toBeNull();
+  expect(localStorage.getItem(themeStorageKey)).toBe(contentKey);
+
+  if (loss === "404") vi.mocked(api).mockRejectedValue(new ApiError(404, "Not found", {}));
+  else vi.mocked(api).mockResolvedValue({ themes: loss === "invalid" ? [{ ...content, tokens: {} }] : [] });
+  await refresh();
+  expect(contentStyle()).toBeNull();
+  expect(localStorage.getItem(themeStorageKey)).toBeNull();
+});
+
+it("clears styles as soon as Labs turns off and rechecks the saved choice when enabled again", async () => {
+  serveThemes();
+  state.assistant = { settings_v2: true };
+  localStorage.setItem(themeStorageKey, contentKey);
+  await renderThemes();
+  expect(contentStyle()).not.toBeNull();
+
+  state.assistant.settings_v2 = false;
+  await renderThemes();
+  expect(contentStyle()).toBeNull();
+  await refresh();
+  expect(tokensRequested()).toHaveLength(1);
+  expect(localStorage.getItem(themeStorageKey)).toBe(contentKey);
+
+  state.assistant.settings_v2 = true;
+  await renderThemes();
+  expect(tokensRequested()).toHaveLength(2);
+  expect(contentStyle()).not.toBeNull();
+});
+
+it("does not use the previous assistant's content catalog while reading the new one", async () => {
+  serveThemes();
+  state.assistant = { manager: "assistant-a", settings_v2: true };
+  localStorage.setItem(themeStorageKey, contentKey);
+  await renderThemes();
+  expect(contentStyle()).not.toBeNull();
+
+  let answer!: (value: { themes: typeof content[] }) => void;
+  vi.mocked(api).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  state.assistant.manager = "assistant-b";
+  await renderThemes();
+  expect(tokensRequested().at(-1)).toEqual([tokenPath, { headers: { "X-Persona-Manager": "assistant-b" } }]);
+  expect(contentStyle()).toBeNull();
+  expect(localStorage.getItem(themeStorageKey)).toBe(contentKey);
+  await act(async () => answer({ themes: [content] }));
+  expect(contentStyle()).not.toBeNull();
+});
+
+it("skips extension styling and preserves the saved theme for the next normal visit in Safe UI", async () => {
+  history.replaceState(null, "", "/?safe_ui=1");
+  vi.resetModules();
+  const { ExtensionThemeProvider: SafeProvider, ExtensionThemePicker: SafePicker } = await import("../ui/ExtensionThemePicker");
+  state.assistant = { settings_v2: true };
+  localStorage.setItem(themeStorageKey, contentKey);
+  serveThemes();
+
+  await act(async () => root.render(<SafeProvider><SafePicker /></SafeProvider>));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(api).not.toHaveBeenCalled();
+  expect(contentStyle()).toBeNull();
+  expect(localStorage.getItem(themeStorageKey)).toBe(contentKey);
 });

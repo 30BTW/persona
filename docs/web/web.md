@@ -4055,7 +4055,13 @@ The defaults add nothing to the page (no attribute, no stylesheet), so the defau
   The accent must be ≥ 3:1 against every page background and the text color ≥ 4.5:1; if not, it is pushed toward black (light) or white (dark) until it is, using the same function as extension themes (`meetContrast`). Coral orange in light mode ends up a touch darker because of this.
   System blue and Lark blue use iOS's light bubbles. The others are white text on colored bubbles on iOS, but the web bubbles have dark text, so they use a light tint derived from the accent instead.
   Match avatar: whenever `Persona.tsx` gets the avatar list or the avatar changes, it records the current avatar's main color in `persona.accent.persona`, and on page open the recorded value is used directly without waiting for the hub. An avatar with no colors is the same as Default.
-  Extension theme tokens (`ExtensionThemePicker`, now labeled "Extension theme") are written as inline style on `<html>`, which has higher priority, so they still layer over the theme color. In that case the theme color no longer sets your own bubble (`--user-bubble`); the whole accent group belongs to the extension theme, just as an extension theme is its own theme color on iOS. When an extension theme is selected, a hint under the theme color says so.
+  A legacy color-only extension theme writes its palette on `<html>` and takes precedence over Theme color. The
+  hint below Theme color names the active palette.
+- **Extension theme** (`persona.extension-theme`): With Settings v2 on, use **Settings › Appearance** to choose
+  a theme for message content or a legacy color-only palette. **Default** clears the choice. Web loads a content
+  theme and its styles on demand. Message content follows its own light and dark text and surface pairs, while
+  official cards, identity, and recovery retain Persona's appearance. See
+  [Static theme Design Tokens](../extensions/extensions.md#static-theme-design-tokens) for validation and recovery.
 - **Text size** (`persona.text-size`): Small / Standard / Large, with ratios from the Mac App's 12 / 13 / 14 pt (12/13, 1, 14/13). Web font sizes are px values in Tailwind classes (`text-[12.5px]`) spread across hundreds of files,
   so at build time a PostCSS plugin (`src/lib/text-scale.ts`, attached via `css.postcss` in `vite.config.ts`) rewrites every `font-size` (px, rem, token) and every fixed-length `line-height` (px, and the `calc(var(--spacing) * N)` that Tailwind's `leading-4` / `leading-5` compile to) into `calc(value * var(--text-scale, 1))`.
   `--text-scale` only has a value on `html[data-text-size]` (`styles.css`), which `index.html` sets before the first screen. em, %, and unitless line heights follow the parent element and are left alone.

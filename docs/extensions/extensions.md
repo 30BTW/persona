@@ -5107,6 +5107,22 @@ With the owning assistant's `settings_v2` enabled, `GET /api/v1/extensions/-/the
 `{themes: [{extension, extension_name, id, name, tokens}]}` for enabled contributions. It returns an empty list
 when the preference is off or unavailable. The legacy Theme Color route lists entries without `tokens`.
 
+In Web **Settings › Appearance › Extension theme**, **Messages** lists these themes and **Theme color** lists legacy
+color-only themes when both are available. One choice is active at a time. **Default** restores the built-in
+appearance. Once the owning assistant confirms Settings v2 is enabled, Web reads the token catalog when Appearance
+opens or a saved token theme needs to be restored. It validates the full declaration, including both schemes and
+all supplied text colors, before applying it.
+
+The theme styles ordinary reply prose and message bubbles. In mixed content, only the prose and bubble words
+receive theme styles. Approval and permission cards, identity chrome, and recovery controls use built-in styles.
+The content and bubble palettes use their declared text and surface together when switching between light and
+dark. Without a supplied bubble palette, the bubble uses built-in colors.
+
+Disabling or uninstalling the theme, an empty result, or a 404 restores the built-in appearance and clears the
+missing selection. A temporary network error keeps the last valid theme for the same assistant. Turning off
+Settings v2 or opening `/?safe_ui=1` restores built-in styling and keeps the saved choice. The choice
+is checked against the catalog before applying it again.
+
 ### Apple management and declarative contributions (#1861)
 
 - Details prioritize individual `contributions` switches. `can_disable: false` is not actionable; `via: connector` says "Follows connector". Older hubs without these fields still show the original `contributes` summary, without guessing switches. `depends` shows current dependency state; `extension_pack` lists bundle members.

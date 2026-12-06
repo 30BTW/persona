@@ -1,11 +1,8 @@
 import tokens from "../styles.css?page-tokens";
+import type { ThemeIdentity } from "./extension-theme-choice";
 import type { Tone } from "./tone";
 
-export interface ExtensionTheme {
-  extension: string;
-  extension_name: string;
-  id: string;
-  name: string;
+export interface ExtensionTheme extends ThemeIdentity {
   light: Record<string, string>;
   dark: Record<string, string>;
   problems?: string[];
@@ -33,8 +30,6 @@ export function contrast(a: string, b: string): number {
   const x = luminance(a), y = luminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
-export function themeKey(t: ExtensionTheme): string { return `${t.extension}/${t.id}`; }
-
 /** The color moved toward black (light) or white (dark) until it reads at `min`:1 on every page background. */
 export function meetContrast(color: string, scheme: "light" | "dark", min: number, tone?: Tone): string {
   const backgrounds = backgroundColors(scheme, tone);

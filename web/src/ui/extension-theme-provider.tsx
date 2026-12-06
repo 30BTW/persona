@@ -1,43 +1,28 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { useDeclaredResult } from "../lib/extension-declared";
+import { createContext, useState, type ReactNode } from "react";
 import { onDemand } from "../lib/on-demand";
 import { safeUiPage } from "../lib/settings/safe-ui";
-import { themeKey, type ExtensionTheme } from "./extension-theme";
+import type { ThemeCatalog } from "./extension-theme-runtime";
 
-const KEY = "persona.extension-theme";
-const AVAILABILITY_CHECK_MS = 30_000;
-const themePainter = onDemand(() => import("./apply-extension-theme"));
-export interface PaletteState { available: ExtensionTheme[]; selected: string; select: (id: string) => void; want: () => void }
-export const PaletteContext = createContext<PaletteState>({ available: [], selected: "", select: () => {}, want: () => {} });
+export const EXTENSION_THEME_KEY = "persona.extension-theme";
+const runtime = onDemand(() => import("./extension-theme-runtime"));
+const emptyCatalog: ThemeCatalog = { available: [], content: [] };
+interface PaletteState extends ThemeCatalog {
+  selected: string;
+  select: (id: string) => void;
+  want: (picker: HTMLDivElement | null) => void;
+}
+export const PaletteContext = createContext<PaletteState>({ ...emptyCatalog, selected: "", select: () => {}, want: () => {} });
 
 export function ExtensionThemeProvider({ children }: { children: ReactNode }) {
-  const [selected, setSelected] = useState(() => {
+  const [selected, select] = useState(() => {
     if (safeUiPage) return "";
-    try { return typeof localStorage === "undefined" ? "" : localStorage.getItem(KEY) ?? ""; } catch { return ""; }
+    try { return localStorage.getItem(EXTENSION_THEME_KEY) ?? ""; } catch { return ""; }
   });
-  const [wanted, setWanted] = useState(false);
-  const want = useCallback(() => setWanted(true), []);
-  const requested = !safeUiPage && (wanted || !!selected);
-  const painter = themePainter.useModule(requested);
-  const result = useDeclaredResult<ExtensionTheme>("themes", "themes", selected ? AVAILABILITY_CHECK_MS : 0, { skip: !requested });
-  const available = useMemo(() => painter ? result.items.filter(painter.allowedTheme) : [], [painter, result.items]);
-  const select = (id: string) => {
-    if (id && !available.some((t) => themeKey(t) === id)) return;
-    try {
-      if (id) localStorage.setItem(KEY, id); else localStorage.removeItem(KEY);
-    } catch { /* storage blocked or full: keep selection for this page only */ }
-    setSelected(id);
-  };
-  useEffect(() => {
-    if (painter && result.loaded && selected && !available.some((t) => themeKey(t) === selected)) select("");
-  }, [painter, result.loaded, selected, available]);
-  const current = available.find((t) => themeKey(t) === selected);
-  useLayoutEffect(() => current && painter ? painter.applyExtensionTheme(current) : undefined, [current, painter]);
-  return <PaletteContext.Provider value={{ available, selected, select, want }}>{children}</PaletteContext.Provider>;
-}
-
-/** The extension theme painting over the page now, if any ("Theme color" says so: its colors are under it, ui/look.ts). */
-export function useActiveExtensionTheme(): ExtensionTheme | undefined {
-  const { available, selected } = useContext(PaletteContext);
-  return selected ? available.find((th) => themeKey(th) === selected) : undefined;
+  const [picker, want] = useState<HTMLDivElement | null>(null);
+  const [catalog, publish] = useState(emptyCatalog);
+  const module = runtime.useModule(!safeUiPage && (!!picker || !!selected));
+  return <PaletteContext.Provider value={{ ...catalog, selected, select, want }}>
+    {children}
+    {!safeUiPage && module && <module.ExtensionThemeRuntime picker={picker} selected={selected} select={select} publish={publish} />}
+  </PaletteContext.Provider>;
 }
