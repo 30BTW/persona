@@ -18,9 +18,16 @@ func (h *herdrHost) CreateSlot(ctx context.Context, space, cwd, label string) (*
 	return h.CreateSlotEnv(ctx, space, cwd, label, nil)
 }
 
-// CreateSpaceEnv is CreateSpace whose first pane's shell starts with env added (host.EnvLauncher).
+// CreateSpaceEnv is CreateSpace whose first pane's shell starts with env added (host.EnvLauncher). The label is never
+// the home space's (ordinarySpaceLabel): only createHomeSpace makes that one.
 func (h *herdrHost) CreateSpaceEnv(ctx context.Context, cwd, label string, env []string) (*host.Created, error) {
-	c, err := h.c.WorkspaceCreate(ctx, cwd, label, env...)
+	c, err := h.c.WorkspaceCreate(ctx, cwd, ordinarySpaceLabel(label), env...)
+	return fromHerdrCreated("", c), err
+}
+
+// createHomeSpace makes the home space on the own server: the one workspace labelled homeSpaceLabel (panes_home.go).
+func (h *herdrHost) createHomeSpace(ctx context.Context, cwd string) (*host.Created, error) {
+	c, err := h.c.WorkspaceCreate(ctx, cwd, homeSpaceLabel)
 	return fromHerdrCreated("", c), err
 }
 
@@ -51,7 +58,9 @@ func (h *herdrHost) NameAgent(ctx context.Context, pane host.PaneRef, name strin
 }
 
 // RenameSpace renames the workspace; a name given with the session in front, as the host shows a named session's
-// (sessionLabel), is given to herdr without it.
+// (sessionLabel), is given to herdr without it. On the own server the home space keeps its label (home_space_rename)
+// and no other workspace gets it (ordinarySpaceLabel), so no rename through Persona makes or unmakes the home space
+// (panes_home.go).
 func (h *herdrHost) RenameSpace(ctx context.Context, space, name string) error {
 	t, err := h.target(ctx, space)
 	if err != nil {
@@ -59,6 +68,15 @@ func (h *herdrHost) RenameSpace(ctx context.Context, space, name string) error {
 	}
 	if t.session != "" {
 		name = strings.TrimPrefix(name, t.session+sessionLabelSep)
+	} else {
+		wss, err := t.c.Workspaces(ctx)
+		if err != nil {
+			return err
+		}
+		if home := homeSpaceAmong(h, spacesOf("", wss)); home != "" && home == space {
+			return homeSpaceRenameRefused(ctx)
+		}
+		name = ordinarySpaceLabel(name)
 	}
 	return t.c.WorkspaceRename(ctx, t.id, name)
 }

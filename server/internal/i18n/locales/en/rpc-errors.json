@@ -197,6 +197,8 @@
   "codex_launch_preferences_shell": "Orca’s Codex launch arguments need a shell to run, so nothing was started. Pick a launcher you set up in Persona.",
   "codex_launch_preferences_quoting": "Orca’s Codex launch arguments have a quote that isn’t closed, so nothing was started. Correct them in Orca and try again.",
   "terminal_open_failed": "Couldn’t open a terminal tab: {detail}",
+  "home_space_unavailable": "This computer’s terminal engine can’t keep My terminals, so no terminal was opened. Open one in a workspace instead.",
+  "home_space_rename": "My terminals can’t be renamed.",
   "tab_close_failed": "Couldn’t close the tab: {detail}",
   "pane_close_failed": "Couldn’t close the pane: {detail}",
   "pane_split_failed": "Couldn’t split the pane: {detail}",

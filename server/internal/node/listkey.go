@@ -24,6 +24,9 @@ func listKeySized(list []proto.Session, size int) string {
 		w.str(s.Title, '|')
 		w.str(s.PaneID, '|')
 		w.str(s.SpaceName, '|')
+		if s.SpaceRole != proto.SessionSpaceOrdinary { // a space becomes the home space under the same id and label
+			w.str(string(s.SpaceRole.PaneSpaceRole()), '|')
+		}
 		w.str(s.ParentSpaceID, '|')
 		w.str(s.SlotName, '|')
 		w.str(s.LastText, '|')

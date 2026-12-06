@@ -75,6 +75,7 @@ type Node struct {
 
 	memoryMu           sync.Mutex
 	scratchMu          sync.Mutex
+	homeSpaceMu        sync.Mutex // panes.home: one look, find or make, open at a time (panes_home.go)
 	Version            string
 	skillImports       assistantskills.Importer
 	updater            *nodeupdate.Manager // resident-owned, shared across attach connections

@@ -138,7 +138,7 @@ type termNode struct {
 	mu      sync.Mutex
 	log     []string
 	args    map[string]string // the params of each other request, by method
-	answers map[string]any    // optional raw responses for compatibility fixtures
+	answers map[string]any    // optional raw responses for compatibility fixtures; an error is answered as the call's error
 	busy    bool
 	old     bool
 	// fits: the terminal cannot be streamed but can be fitted (Orca): a control with fit is answered fitted, any other
@@ -196,6 +196,9 @@ func newTermNode(t *testing.T) *termNode {
 		}
 		tn.args[method] = string(params)
 		if answer, ok := tn.answers[method]; ok {
+			if err, failed := answer.(error); failed {
+				return nil, err
+			}
 			return answer, nil
 		}
 		return map[string]any{}, nil

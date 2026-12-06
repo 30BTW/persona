@@ -276,6 +276,11 @@ type Session struct {
 	AutoDegraded bool `json:"auto_degraded,omitempty"`
 	// UnseenResult: a pending card takes precedence over an unread, completed reply from this session.
 	UnseenResult bool `json:"unseen_result,omitempty"`
+	// SpaceRole is the role of the space the session is in (SpaceID, SpaceName), as panes.list's workspaces[].role says
+	// it: home for a session in the computer's home space (My terminals, docs/integrations/terminal.md "Home space"),
+	// left out for every other space. Clients read it and never match SpaceName. One byte in the flags' padding, so
+	// Session keeps its size class (TestSessionFitsItsSizeClass).
+	SpaceRole SessionSpaceRole `json:"space_role,omitempty"`
 	// BackgroundStalledSince (#13744, #16418): the time since which this session's background commands have used no CPU
 	// and written no output, set while the turn is over once that lasted the node's grace (ten minutes for a known
 	// worker such as a build, tests or a download; three for a process it does not know or a command moved from the

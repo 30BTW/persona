@@ -157,3 +157,13 @@ func TestSessionHostCapabilityOptionalAndGated(t *testing.T) {
 		t.Fatalf("%q must not be in Announced: only a node that hands over announces it", SessionHost)
 	}
 }
+
+// The home space (#24420) is announced with its method and the params both ends read.
+func TestPaneHomeSpaceIsAnnounced(t *testing.T) {
+	if !slices.Contains(Announced, PaneHomeSpace) || slices.Contains(Required, PaneHomeSpace) {
+		t.Fatalf("Announced %v, Required %v: want %q announced and not required", Announced, Required, PaneHomeSpace)
+	}
+	if MethodPanesHome != "panes.home" || PaneHomeSpace != "pane_home_space" {
+		t.Fatalf("names changed: %q %q", MethodPanesHome, PaneHomeSpace)
+	}
+}

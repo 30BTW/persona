@@ -355,7 +355,8 @@ func normalizeHerdrAgent(name string) string {
 
 // directorySpaces only attributes pane directories to a workspace when they agree: herdr creates from that
 // workspace's repository, not from whichever pane happened to match the requested directory.
-// Each server is queried independently so equal workspace ids in named sessions cannot collide.
+// Each server is queried independently so equal workspace ids in named sessions cannot collide. The home space holds no
+// folder, so neither a runtime's terminal (launchSpaceHolding) nor a worktree (repoOfWorkspace) goes under it.
 func (h *herdrHost) directorySpaces(ctx context.Context) ([]spaceDirectory, error) {
 	read := func(ctx context.Context, c *herdr.Client, session string) ([]spaceDirectory, error) {
 		wss, err := c.Workspaces(ctx)
@@ -364,6 +365,9 @@ func (h *herdrHost) directorySpaces(ctx context.Context) ([]spaceDirectory, erro
 		}
 		var out []spaceDirectory
 		for _, w := range wss {
+			if homeSpaceCandidate(h, fromHerdrWorkspace(session, w)) {
+				continue // the home space's shells may have gone anywhere: it holds no folder (panes_home.go)
+			}
 			add := func(dir string) {
 				if dir != "" {
 					out = append(out, spaceDirectory{workspace: herdr.QualifyID(session, w.ID), cwd: dir})

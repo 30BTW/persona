@@ -197,6 +197,8 @@
   "codex_launch_preferences_shell": "Orca 的 Codex 启动参数要 shell 才能运行，这次什么也没开始。请换一个在 Persona 里配置好的启动器。",
   "codex_launch_preferences_quoting": "Orca 的 Codex 启动参数里有没闭合的引号，这次什么也没开始。请在 Orca 里改好后再试。",
   "terminal_open_failed": "创建终端标签页失败：{detail}",
+  "home_space_unavailable": "这台电脑的终端引擎不支持“我的终端”，没有打开终端。可以改在某个工作区里打开。",
+  "home_space_rename": "“我的终端”不能重命名。",
   "tab_close_failed": "关闭标签页失败：{detail}",
   "pane_close_failed": "关闭窗格失败：{detail}",
   "pane_split_failed": "新建窗格失败：{detail}",

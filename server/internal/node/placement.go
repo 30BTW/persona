@@ -582,18 +582,25 @@ func (n *Node) claudeGraceAgents(panes, agents []host.Agent) []host.Agent {
 	return out
 }
 
-// placeIn fills the space / slot fields of a live session.
+// placeIn fills the space / slot fields of a live session; its space role is the home space's as panes.list marks it
+// (panes_home.go), so clients never match a label.
 func (n *Node) placeIn(s *proto.Session, a host.Agent) {
 	kind := n.hosts.Ref(a.PaneID).Kind
+	h := n.hosts.Get(kind)
 	n.mu.Lock()
 	l := n.layouts[kind]
 	w, wok := l.spaces[a.WorkspaceID]
+	home := wok && homeSpaceCandidate(h, w) && homeSpaceIn(h, l) == w.ID
 	t, tok := l.slots[a.TabID]
 	pi, piok := l.paneIndex[a.PaneID]
 	n.mu.Unlock()
 	s.SpaceKind, s.SpaceID, s.SlotID = kind, a.WorkspaceID, a.TabID
+	s.SpaceRole = proto.SessionSpaceOrdinary
 	if wok {
 		s.SpaceName, s.SpaceIndex, s.ParentSpaceID = w.Label, int32(w.Number), w.ParentID
+	}
+	if home {
+		s.SpaceRole = proto.SessionSpaceHome
 	}
 	if tok {
 		s.SlotName, s.SlotIndex = t.Label, int32(t.Number)

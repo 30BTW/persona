@@ -76,6 +76,14 @@ func TestNodeHasReadsOldFlagsForNodesFromBeforeTheHandshake(t *testing.T) {
 	if nodeHas(info, nodeproto.ModelConfiguration) {
 		t.Fatal("model_configuration was not announced")
 	}
+	// The home space came after the handshake: a node from before it has none, an announcing one only when it says so.
+	if nodeHas(proto.NodeInfo{Version: "b1"}, nodeproto.PaneHomeSpace) || nodeHas(info, nodeproto.PaneHomeSpace) {
+		t.Fatal("a node that never announced pane_home_space was taken to keep a home space")
+	}
+	info.Capabilities = append(info.Capabilities, nodeproto.PaneHomeSpace)
+	if !nodeHas(info, nodeproto.PaneHomeSpace) {
+		t.Fatal("an announced pane_home_space was not read")
+	}
 }
 
 // A node of another build that speaks the protocol is driven: its call goes through (and is refused for want of the

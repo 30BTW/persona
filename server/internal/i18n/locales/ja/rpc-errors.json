@@ -197,6 +197,8 @@
   "codex_launch_preferences_shell": "Orca の Codex 起動引数はシェルがないと実行できないため、何も開始していません。Persona で設定したランチャーを選んでください。",
   "codex_launch_preferences_quoting": "Orca の Codex 起動引数に閉じていない引用符があるため、何も開始していません。Orca で修正してから、もう一度お試しください。",
   "terminal_open_failed": "ターミナルのタブを開けませんでした：{detail}",
+  "home_space_unavailable": "このコンピューターのターミナルエンジンは「マイターミナル」に対応していないため、ターミナルは開いていません。代わりにワークスペースで開いてください。",
+  "home_space_rename": "「マイターミナル」の名前は変更できません。",
   "tab_close_failed": "タブを閉じられませんでした：{detail}",
   "pane_close_failed": "ペインを閉じられませんでした：{detail}",
   "pane_split_failed": "ペインを分割できませんでした：{detail}",

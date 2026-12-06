@@ -341,6 +341,7 @@ func sessionSummary(s *proto.Session) *proto.Session {
 		SpaceID:                s.SpaceID,
 		SpaceName:              s.SpaceName,
 		SpaceIndex:             s.SpaceIndex,
+		SpaceRole:              s.SpaceRole,
 		SlotIndex:              s.SlotIndex,
 		ParentSpaceID:          s.ParentSpaceID,
 		SlotID:                 s.SlotID,

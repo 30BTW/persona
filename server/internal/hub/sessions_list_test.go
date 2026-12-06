@@ -1098,6 +1098,19 @@ func TestRuntimeSummaryKeepsForegroundStall(t *testing.T) {
 	}
 }
 
+// A session in the computer's home space keeps its space role in the summary row, as clients group it by that and
+// never by its space's label (#24420).
+func TestRuntimeSummaryKeepsSpaceRole(t *testing.T) {
+	body, err := json.Marshal(runtimeSummary(proto.Session{SpaceID: "w3", SpaceName: "Persona ~/", SpaceRole: proto.SessionSpaceHome}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got proto.Session
+	if err := json.Unmarshal(body, &got); err != nil || got.SpaceRole != proto.SessionSpaceHome {
+		t.Fatalf("summary lost the space role: %s, %v", body, err)
+	}
+}
+
 func TestRuntimeSummaryKeepsAutoDegraded(t *testing.T) {
 	body, err := json.Marshal(runtimeSummary(proto.Session{AutoDegraded: true}))
 	if err != nil {

@@ -57,8 +57,9 @@ func (n *Node) renameWorktree(ctx context.Context, kind, workspace, name string)
 
 // renameSpace renames a workspace (what the phone calls a space) in the host it is in (spaceOrganizer) and returns the
 // name it shows now: a named herdr session's with the session in front (sessionLabel, #2196), which the hub keys pins
-// and to-do links by. An engine runtime's space (Paseo's project, by its id or one of its workspaces') is renamed in the
-// runtime (runtimeworkspaces_manage.go).
+// and to-do links by; on the own herdr server never the home space's label (ordinarySpaceLabel), and the home space
+// itself is not renamed (home_space_rename, herdrHost.RenameSpace). An engine runtime's space (Paseo's project, by its
+// id or one of its workspaces') is renamed in the runtime (runtimeworkspaces_manage.go).
 func (n *Node) renameSpace(ctx context.Context, workspaceID, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if workspaceID == "" || name == "" {
@@ -78,6 +79,7 @@ func (n *Node) renameSpace(ctx context.Context, workspaceID, name string) (strin
 		if session, _ := herdr.SplitID(workspaceID); session != "" {
 			return sessionLabel(session, strings.TrimPrefix(name, session+sessionLabelSep)), nil
 		}
+		return ordinarySpaceLabel(name), nil
 	}
 	return name, nil
 }

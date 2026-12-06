@@ -317,9 +317,9 @@ func TestNewShellForARuntimeWorkspaceOpensWhereTheFolderIs(t *testing.T) {
 	})
 }
 
-// Each host says what the menus can do with it, read from what it implements (#17053): classic herdr everything; Orca
-// renames, closes a pane and runs Git, splits and closes tabs once it implements them; "Run agent here" only in the
-// default engine's host.
+// Each host says what the menus can do with it, read from what it implements (#17053): classic herdr everything, and it
+// keeps the home space (#24420); Orca renames, closes a pane and runs Git, splits and closes tabs once it implements
+// them; "Run agent here" only in the default engine's host.
 func TestPanesListSaysWhatEachHostCanDo(t *testing.T) {
 	streamingHerdr()
 	n, f, home := herdrNode(t)
@@ -330,7 +330,7 @@ func TestPanesListSaysWhatEachHostCanDo(t *testing.T) {
 	if err != nil || len(res.Hosts) != 1 {
 		t.Fatalf("herdr: %+v, %v", res.Hosts, err)
 	}
-	all := proto.PaneAbilities{Rename: true, ClosePane: true, Split: true, CloseTab: true, Git: true, RunHere: true}
+	all := proto.PaneAbilities{Rename: true, ClosePane: true, Split: true, CloseTab: true, Git: true, RunHere: true, HomeSpace: true}
 	if a := res.Hosts[0].Abilities; a == nil || *a != all {
 		t.Errorf("herdr abilities = %+v, want %+v", a, all)
 	}

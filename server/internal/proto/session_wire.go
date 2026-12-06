@@ -24,7 +24,7 @@ import (
 // Derive the merged layout only after proving that it is the union of both incoming
 // schemas. Removing either new field must reproduce the layout from the branch that
 // did not add it. Any subsequent Session change still fails the layout comparison.
-var sessionWireLayout = uint64(0x472f22df3bc79794)
+var sessionWireLayout = uint64(0x71f622dac0a01a73)
 
 var sessionWireCurrent = sessionLayout() == sessionWireLayout && hierarchyLayout() == hierarchyWireLayout
 
@@ -144,6 +144,9 @@ func appendSession(b []byte, s *Session) ([]byte, bool) {
 	w.boolean(`"native_turn_verified":`, s.NativeTurnVerified, true)
 	w.boolean(`"auto_degraded":`, s.AutoDegraded, true)
 	w.boolean(`"unseen_result":`, s.UnseenResult, true)
+	if s.SpaceRole != SessionSpaceOrdinary {
+		w.str(`"space_role":`, string(s.SpaceRole.PaneSpaceRole()), false)
+	}
 	if s.BackgroundStalledSince != 0 {
 		w.time(`"background_stalled_since":`, s.BackgroundStalledSince.Time())
 	}
