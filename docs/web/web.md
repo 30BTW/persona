@@ -363,9 +363,12 @@ no runaway union, recursive type or JSON imported as a literal type, only a bigg
 `vite build` needs about as much: on 2026-12-07 its main bundle peaked at 4,326 MB RSS beside 4,488 MB for `tsc -b` in
 the same checkout, so every `tsc` and `vite` step of the builds runs through the launcher.
 
-At about 105 MB a day the heap at exit reaches 8192 MB around mid-January 2027. Before raising the cap again (hosted runners have
-14 to 16 GB), measure the same way, and consider checking the tests in a `tsc` process of their own: they are half of the
-source.
+At about 105 MB a day the heap at exit reaches 8192 MB around mid-January 2027. The machine may run out first: the CLI/Web
+release build (`cli-web-release.yml`, `release-pr.yml`) runs on `macos-latest`, which GitHub lists at 3 CPUs and 7 GB of
+memory for public repositories (`ubuntu-latest` and `windows-latest` have 4 CPUs and 16 GB), and `tsc -b` alone already
+peaks at 4.65 GB. A higher cap does not help there. #24682 tracks the fixes that make the program smaller (checking the
+tests in a `tsc` process of their own, since they are half of the source, or project references); before raising the cap
+again, measure the same way.
 
 ## Subpaths (#2563)
 
