@@ -368,6 +368,30 @@
       },
       "extractionState": "manual"
     },
+    "Answer %@ in your own words": {
+      "comment": "VoiceOver: a task decision's Other… and its field; %@ is the task's title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer %@ in your own words"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」に自分の言葉で答える"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义回复「%@」"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Answer Another Way": {
       "comment": "A group title in a task decision's ⋯ menu: Ask in Main Chat, the fixed answers and the options with no button",
       "localizations": {
@@ -387,6 +411,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "换个方式回答"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Answer recorded.": {
+      "comment": "Where a task decision's answer in the owner's own words was, once it was taken",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer recorded."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答を記録しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已记录回复。"
           }
         }
       },
@@ -1236,6 +1284,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除 %lld 项待办？"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Delivery is unconfirmed. Check this to-do for an update before sending again.": {
+      "comment": "A task decision's typed answer: nobody can say it reached the Agent",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delivery is unconfirmed. Check this to-do for an update before sending again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答が届いたか確認できません。再送する前に、このToDoに更新があるか確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法确认回答是否送达。再次发送前，请查看待办是否已有更新。"
           }
         }
       },
@@ -2522,6 +2594,30 @@
         }
       }
     },
+    "Recorded. It couldn't reach the Agent, so the supervisor will pass it on": {
+      "comment": "A task decision's typed answer was recorded but no Agent could receive it",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recorded. It couldn't reach the Agent, so the supervisor will pass it on"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記録しました。Agent に届かなかったため、監督役が引き継いで伝えます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已记录。没能送到 Agent，将由督办接手转交"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Recording on Other Devices": {
       "localizations": {
         "en": {
@@ -3062,6 +3158,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "替你发一封邮件"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Sending answer…": {
+      "comment": "Under a task decision's typed answer while it goes",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending answer…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答を送信中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在发送回答…"
           }
         }
       },
@@ -4850,6 +4970,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "有具体时间的待办保留原来的时刻。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Type your own instruction…": {
+      "comment": "Placeholder of the field Other… opens on a task decision",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type your own instruction…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独自の指示を入力…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入自定义指示…"
           }
         }
       },

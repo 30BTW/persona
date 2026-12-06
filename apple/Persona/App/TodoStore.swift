@@ -1124,6 +1124,31 @@ final class TodoStore {
         try await api.acceptTodo(id, askedAt: round, response: response)
     }
 
+    /// Where to-do `todo`'s decision asked at `round` takes an answer in the owner's own words (#24485): the decision
+    /// its view lists, else its routed conversation, else (while the hub lists `todo_asks`) the round's own ask; nil:
+    /// none, and Other… opens the to-do as before.
+    func replyTarget(todo: TodoItem, round: String) -> DecisionReplies.Target? {
+        DecisionReplies.target(viewAsk: askID(todo: todo.id, round: round), origin: todo.origin, round: round,
+                               asks: v1.features().asks)
+    }
+
+    /// A decision answered in the owner's own words (#24485): through the asks route with `text`, or the routed
+    /// conversation with its round, either with `opID`. True when it reached the Agent; false: recorded, and the
+    /// to-do's supervisor passes it on (`delivered: none`).
+    func answerInWords(todo id: String, round: String, _ target: DecisionReplies.Target, text: String, opID: UUID,
+                       api injected: APIClient? = nil) async throws -> Bool {
+        guard let api = (injected ?? AppModel.shared.api)?.manager(managers.naming(byID[id]?.manager)) else {
+            throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]"))
+        }
+        switch target {
+        case .ask(let ask):
+            return try await api.answerAsk(todo: id, ask: ask, TodoAskAnswer(text: text), opID: opID).delivered != "none"
+        case .conversation(let conversation):
+            _ = try await api.route(conversation: conversation, todoID: id, text: text, askedAt: round, opID: opID)
+            return true
+        }
+    }
+
     /// `item` in its row's place, a new one first; a read already in flight cannot put the old one back.
     private func replace(_ item: TodoItem) {
         mutationRevision += 1

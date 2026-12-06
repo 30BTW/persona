@@ -326,7 +326,8 @@ struct TodoAskRow: View {
 /// A decision that can be answered on its row (#3804; the web's views/assistant/DecisionRow.tsx): what is to be decided,
 /// where the task came from and where it stands, what each option leads to (the recommended one first and marked),
 /// what happens when nobody answers, then the options as buttons (the recommended one the only solid one), as many as
-/// fit, and "Other…", which opens the task to answer in words. Its ⋯ menu (#24224, as the web's) has, in the Needs You
+/// fit, and "Other…", which unfolds a field in the card to answer in words (#24485; it opens the task where the answer
+/// cannot go from here). Its ⋯ menu (#24224, as the web's) has, in the Needs You
 /// tray, **Put It Aside** (Later, Don't handle) and **Answer Another Way**: Ask in Main Chat, the answers that are no
 /// option ("You Decide", "This Isn't What I Asked For", "Tell Me the Background First") and the options that do not fit;
 /// elsewhere only the second group, without its title. Which of Later, Don't handle, Ask in Main Chat and Other… it has
@@ -345,6 +346,8 @@ struct DecisionRow: View {
     var answers: DecisionAnswers = .shared
     /// A Complete Directly the row's round had under way (#3038, as `BriefAcceptRow`'s button): the row waits for it.
     var actions: BriefActions = .shared
+    /// The round's answer in the owner's own words (#24485): what Other… unfolds in the card.
+    var replies: DecisionReplies = .shared
     @State private var showSecondOpinion = false
 
     private var secondOpinionEnabled: Bool {
@@ -357,6 +360,10 @@ struct DecisionRow: View {
         CardActions.decision(ask.card, todo: todo, tray: deferrable, options: true)
     }
     private var state: DecisionAnswers.State? { answers.state(todo: todo.id, ask: ask, group: group) }
+    /// The round, as the answers and the typed answer keep it.
+    private var roundKey: String { DecisionAnswers.key(todo: todo.id, ask: ask, group: group) }
+    /// Where the typed answer goes; nil: nowhere from here, and Other… opens the task as it did.
+    private var replyTarget: DecisionReplies.Target? { TodoStore.shared.replyTarget(todo: todo, round: ask.askedAt) }
     private var armed: Int? { answers.armedOption(todo: todo.id, ask: ask, group: group) }
     /// Complete Directly's request for this round, or what it came to.
     private var completion: BriefActions.Outcome? { actions.outcome(accepting: todo.id, askedAt: ask.askedAt, group: group) }
@@ -465,6 +472,10 @@ struct DecisionRow: View {
                     // and "Other…" and ⋯ keep theirs.
                     HStack(spacing: Theme.Space.s) { controls(shown: 1) }
                 }
+                // Other…'s field, in the card (#24485): open, or holding words or what became of them.
+                if secondary.writeOther != nil, let target = replyTarget, replies.shows(roundKey) {
+                    DecisionReplyField(key: roundKey, todo: todo, ask: ask, target: target, disabled: busy, replies: replies)
+                }
             }
         }
     }
@@ -497,9 +508,19 @@ struct DecisionRow: View {
         ForEach(indices, id: \.self) { index in
             optionButton(options[index], index: index)
         }
-        if secondary.writeOther != nil {
+        // Other…: a field in the card where the answer can go from here (#24485), else the task, as before. Gone while
+        // its field shows.
+        if secondary.writeOther != nil, !(replyTarget != nil && replies.shows(roundKey)) {
+            let inCard = replyTarget != nil
             Button {
-                if let open { open() } else { TasksStore.shared.detailTask = todo.id }
+                if inCard {
+                    Haptics.tap()
+                    withAnimation(Theme.Motion.standard) { replies.open(roundKey) }
+                } else if let open {
+                    open()
+                } else {
+                    TasksStore.shared.detailTask = todo.id
+                }
             } label: {
                 Text("Other…").lineLimit(1).buttonLabelHeight()
             }
@@ -507,7 +528,8 @@ struct DecisionRow: View {
             .themedButton()
             .fixedSize()
             .disabled(busy)
-            .accessibilityLabel(String(localized: "Open \(todo.title) to answer another way"))
+            .accessibilityLabel(inCard ? String(localized: "Answer \(todo.title) in your own words")
+                                       : String(localized: "Open \(todo.title) to answer another way"))
             .accessibilityIdentifier("decision.other.\(todo.id)")
         }
         if Self.hasMenu(secondary, options: options.count, shown: indices.count, responses: !ask.fixedResponses.isEmpty)
