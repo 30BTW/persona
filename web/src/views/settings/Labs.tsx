@@ -16,6 +16,7 @@ import { getTasksKernelState, subscribeTasksKernelState, tasksKernelLabsSource }
 import { SIDEBAR_KEEP_PLACE_ID, sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
 import { CODE_PROJECTS_LABS_ID, codeProjectsLabsSource } from "../../lib/labs-code-projects";
 import { SIDEBAR_MAIN_TASKS_ID, sidebarMainTasksLabsSource } from "../../lib/labs-sidebar-main-tasks";
+import { VERIFY_DRAWER_LABS_ID, verifyDrawerLabsSource } from "../../lib/labs-verify-drawer";
 import { settingsV2LabsSource } from "../../lib/labs-settings-v2";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
 import { visualAnswersLabsSource } from "../../lib/labs-visual-answers";
@@ -42,6 +43,7 @@ const terminal = terminalLabsSource();
 const keepPlace = sidebarKeepPlaceLabsSource();
 const codeProjects = codeProjectsLabsSource();
 const mainTasks = sidebarMainTasksLabsSource();
+const verifyDrawer = verifyDrawerLabsSource();
 const assistantSources = {
   todos_v2: todosV2LabsSource,
   tasks_kernel: tasksKernelLabsSource,
@@ -130,6 +132,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
       <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} /></div>
       <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} /></div>
       <div key={SIDEBAR_MAIN_TASKS_ID} className="mb-6"><ConfigurationForm source={mainTasks} /></div>
+      <div key={VERIFY_DRAWER_LABS_ID} data-settings-group="verify-drawer-lab" className="mb-6"><ConfigurationForm source={verifyDrawer} /></div>
     </>
   );
 }

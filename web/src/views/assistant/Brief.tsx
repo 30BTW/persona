@@ -24,6 +24,7 @@ import { formatDate, t } from "../../i18n";
 import { Button, cx, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { TodoStageBar } from "../TodoStageBar";
+import { VerifyDrawerLayout } from "./VerifyDrawerLayout";
 
 const TaskDeliverables = lazyPage(() => import("./TaskDeliverables").then((m) => m.default));
 const BriefSetupRows = lazyPage(() => import("./BriefSetup").then((m) => m.BriefSetupRows));
@@ -127,7 +128,7 @@ function BriefAcceptRow({ row, manager }: { row: BriefRow; manager?: string }) {
   return <AcceptRow row={row} handled={row.handled || ended} manager={manager} verification={matches ? todo : undefined} />;
 }
 
-export function AcceptRow({ row, handled = false, manager, verification, stacked = false, admission, onBusyChange, blocked = false, secondary, hideTitle = false, hideDeliverables = false }: { row: BriefRow; handled?: boolean; manager?: string; verification?: Todo; hideDeliverables?: boolean; stacked?: boolean; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; blocked?: boolean; secondary?: ReactNode; hideTitle?: boolean }) {
+export function AcceptRow({ row, handled = false, manager, verification, stacked = false, admission, onBusyChange, blocked = false, secondary, hideTitle = false, hideDeliverables = false, verifyDrawerContent }: { row: BriefRow; handled?: boolean; manager?: string; verification?: Todo; hideDeliverables?: boolean; stacked?: boolean; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; blocked?: boolean; secondary?: ReactNode; hideTitle?: boolean; verifyDrawerContent?: ReactNode }) {
   const [result, setState] = useState<Accepting>("idle");
   const [returnBusy, setReturnBusy] = useState(false);
   const state = handled && result === "idle" ? "handled" : result;
@@ -135,7 +136,7 @@ export function AcceptRow({ row, handled = false, manager, verification, stacked
   const ownAdmission = useRef(false);
   const admitted = admission ?? ownAdmission;
   const button = acceptLabel(row);
-  const acceptance = !row.outcome && !!verification;
+  const acceptance = !!verification && (!row.outcome || verifyDrawerContent != null);
   // the primary button (and the settled word) on its own full-width line while the row is narrow
   const full = acceptance ? "" : stacked ? "w-full" : "@max-md:w-full";
   const deciding = row.outcome === "decide";
@@ -179,6 +180,27 @@ export function AcceptRow({ row, handled = false, manager, verification, stacked
       },
     );
   };
+  const actions = <>
+    {!settled && secondary}
+    {settled ? (
+      <span className={cx("shrink-0 text-[12.5px] text-ink-2", full)} data-brief-accepted={state}>
+        {t(state === "finished" ? "assistant-brief.finished" : state === "handled" ? "assistant-brief.handled" : state === "recorded" ? "assistant-brief.recorded_not_delivered" : deciding ? "assistant-brief.taken" : row.outcome ? "assistant-brief.noted" : "assistant-brief.accepted")}
+      </span>
+    ) : takes ? (
+      <Button tone="primary" size={acceptance ? "sm" : undefined} className={cx(full, acceptance && "font-normal!", verifyDrawerContent != null && "touch-hit")} busy={state === "busy"} disabled={blocked || !row.asked_at || state === "finishing" || returnBusy} title={button.title} onClick={accept}>
+        {verifyDrawerContent != null ? t("assistant-tasks.verify_pass") : button.label}
+      </Button>
+    ) : null}
+    {!settled && acceptance && (verification.goal_review ? <GoalReturn todo={verification} disabled={blocked || state !== "idle"} /> : <CriterionReviewActions todo={verification} disabled={blocked || state !== "idle"} admission={admitted} onBusyChange={(busy) => { setReturnBusy(busy); onBusyChange?.(busy); }} />)}
+  </>;
+  if (verifyDrawerContent != null) return (
+    <VerifyDrawerLayout actions={actions} footerStart={<>
+      <EvidenceLink verification link={row.evidence_link} todoId={row.id} />
+      {acceptance && !settled && <VerificationFollowUp todo={verification} disabled={blocked || state !== "idle"} textLink />}
+    </>}>
+      {verifyDrawerContent}
+    </VerifyDrawerLayout>
+  );
   return (
     <div className="@container" data-brief-row="accept">
     {/* Narrow (the tray, a phone's chat column; `stacked` always): the words take the whole width, the secondary buttons
@@ -208,17 +230,7 @@ export function AcceptRow({ row, handled = false, manager, verification, stacked
         </Button>
       )}
       <div data-acceptance-footer={acceptance || undefined} className={acceptance ? "mt-2 flex w-full justify-end gap-2 border-t border-line pt-3" : "contents"}>
-      {!settled && secondary}
-      {settled ? (
-        <span className={cx("shrink-0 text-[12.5px] text-ink-2", full)} data-brief-accepted={state}>
-          {t(state === "finished" ? "assistant-brief.finished" : state === "handled" ? "assistant-brief.handled" : state === "recorded" ? "assistant-brief.recorded_not_delivered" : deciding ? "assistant-brief.taken" : row.outcome ? "assistant-brief.noted" : "assistant-brief.accepted")}
-        </span>
-      ) : takes ? (
-        <Button tone="primary" size={acceptance ? "sm" : undefined} className={cx(full, acceptance && "font-normal!")} busy={state === "busy"} disabled={blocked || !row.asked_at || state === "finishing" || returnBusy} title={button.title} onClick={accept}>
-          {button.label}
-        </Button>
-      ) : null}
-      {!settled && acceptance && (verification.goal_review ? <GoalReturn todo={verification} disabled={blocked || state !== "idle"} /> : <CriterionReviewActions todo={verification} disabled={blocked || state !== "idle"} admission={admitted} onBusyChange={(busy) => { setReturnBusy(busy); onBusyChange?.(busy); }} />)}
+      {actions}
       </div>
     </div>
     </div>

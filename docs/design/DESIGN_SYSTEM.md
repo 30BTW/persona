@@ -3028,6 +3028,11 @@ Kinds: questions, plan approvals, tool approvals, secret entry, MCP forms, and w
   enough content. They stay in the chat's layout, below the header and transcript, without covering either. The tray
   header keeps its title, **All** and **Close** outside the scrolling list; the approval content scrolls and its
   answer controls remain reachable. There is no separate expand/restore size.
+- **To verify drawer trial** (web, #24095): in the main chat, the browser-local Labs switch is off by default. With it
+  on, the dock can grow to `min(68vh, 620px)` and the selected task opens first with up to two sentences from its
+  review, followed by its deliverables. Images use the shared full-screen viewer. The verification disclosure shows
+  progress using the existing checklist and opens on demand. Pass and Return stay at the bottom of the scrolling
+  drawer wherever the existing round supports them. **Expand side panel** opens the selected task's existing panel.
 - **Put a tray away** (web, #23302): a click outside or a normal composer send closes an idle tray. Neither closes
   an open dialog or menu, or a Needs you card while the user is entering or has entered an answer. Escape in the
   composer closes the idle tray and returns focus to its capsule before it can reach the conversation's stop shortcut.

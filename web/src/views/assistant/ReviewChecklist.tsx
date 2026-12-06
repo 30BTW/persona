@@ -7,11 +7,12 @@ import { useCachedDirectionNames } from "../../lib/direction-names";
 import { evidenceAuthorLabel, type EvidenceAuthorContext } from "../../lib/evidence-author";
 import { defaultManager, sameManager, useShownManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
-import { autoReviewLine, checklist, latestReview, type CheckMark, type ChecklistEntry, type Supervision } from "../../lib/supervision";
+import { autoReviewLine, checkCount, checklist, latestReview, type CheckMark, type ChecklistEntry, type Supervision } from "../../lib/supervision";
 import { openMergePRs, triage } from "../../lib/todo-triage";
 import type { Todo, SessionLookup } from "../../lib/todos";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { AcceptanceEvidence } from "./AcceptanceEvidence";
 import { ReviewBadge } from "./Supervision";
 import { TaskWaitInfo } from "./TaskWaitInfo";
@@ -33,15 +34,18 @@ export function ReviewChecklist({
   lookup,
   compact = false,
   hideWaitInfo = false,
+  verificationDetails = false,
 }: {
   todo: Todo;
   lookup?: SessionLookup;
   compact?: boolean;
   hideWaitInfo?: boolean;
+  verificationDetails?: boolean;
 }) {
   const cachedDirectionNames = useCachedDirectionNames();
   const assistant = useStore((s) => s.assistant);
   const shown = useShownManager();
+  const detailsId = useId();
   const sup = todo.supervision;
   if (!sup) return null;
   const list = checklist(sup);
@@ -51,7 +55,7 @@ export function ReviewChecklist({
   const extras = todo.done_at ? resultExtras(todo) : undefined;
   const hasReviewNote = Boolean(review?.note && review.note !== todo.ask?.summary);
   const hasAutoReview = Boolean(autoReviewLine(sup));
-  if (todo.goal_review) return <section data-testid="review-goal" className="mt-3 text-meta"><TaskGoal todo={todo} /><TaskDeliverables todo={todo} /></section>;
+  if (todo.goal_review) return verificationDetails ? null : <section data-testid="review-goal" className="mt-3 text-meta"><TaskGoal todo={todo} /><TaskDeliverables todo={todo} /></section>;
   if (compact && list.length === 0 && !extras && !parked && !hasReviewNote && !hasAutoReview) {
     return (
       <section
@@ -79,6 +83,19 @@ export function ReviewChecklist({
     mainConversationId: assistantMatchesTodo ? assistant?.main : undefined,
     lookup,
   };
+  const criterionRows = list.map((c) => <CriterionRow key={`${todo.manager ?? ""}/${todo.id}/${c.criterion}`} todo={todo} entry={c} authorCtx={authorCtx} />);
+  if (verificationDetails) return list.length > 0 && (
+    <DisclosureSection data-verify-drawer-checks bodyId={detailsId} lazy chevron="end"
+      className="min-w-0 rounded-control border border-line text-meta"
+      headerClassName="touch-hit flex min-h-11 w-full items-center gap-2 rounded-control px-3 py-2 hover:bg-hover"
+      bodyClassName="px-3"
+      header={<>
+        <span className="min-w-0 flex-1 font-medium">{t("assistant-tasks.verify_view_checks", { count: list.length })}</span>
+        <span className="text-ink-3">{t("todos.acceptance_progress", { count: checkCount(sup) || "0" })}</span>
+      </>}>
+      <ul className="divide-y divide-line border-t border-line">{criterionRows}</ul>
+    </DisclosureSection>
+  );
   return (
     <section data-testid="review-checklist" className="mt-4 rounded-control bg-surface p-3 shadow-hairline">
       <div className="flex items-center gap-2">
@@ -91,7 +108,7 @@ export function ReviewChecklist({
         <p className="mt-2 text-[12.5px] text-ink-3">{t("assistant-tasks.review_none")}</p>
       ) : (
         <ul className="mt-2 divide-y divide-line">
-          {list.map((c) => <CriterionRow key={`${todo.manager ?? ""}/${todo.id}/${c.criterion}`} todo={todo} entry={c} authorCtx={authorCtx} />)}
+          {criterionRows}
         </ul>
       )}
       {extras && (

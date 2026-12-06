@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { needsYouBySupervisor, type AssistantEntries, type NeedsYouItem } from "../../lib/assistant-entries";
 import { loadRunningTrayMode, partitionRunningDetails, sanitizeOneLine, saveRunningTrayMode, type QueuedRunningTask, type RunningTrayMode } from "../../lib/assistant-overview";
@@ -32,8 +32,11 @@ import { RunningModeToggle, RunningNotStartedSection, RunningOverviewList } from
 import { shortSourceName, SOURCE_INLINE, SOURCE_NARROW, taskSourceId } from "../../lib/task-source";
 import { TaskSourceLabel } from "./TaskSourceLabel";
 import { interactionTime, needsYouTime, needsYouTimeParts, type NeedsYouTime } from "../../lib/needs-you-time";
+import { subscribeVerifyDrawer, verifyDrawerEnabled } from "../../lib/labs";
+import { openPanel } from "../../lib/panel";
 
 const NO_SUBTASKS: readonly Todo[] = [];
+const VerifyDrawer = lazy(() => import("./VerifyDrawer").then((module) => ({ default: module.VerifyDrawer })));
 
 /** What a Needs you row says folded (#5569): its mark, the title and, under it, what it waits for, with the kind at the
  *  end. None for the rows that are one line already (an Agent with no question, a task that only waits, a failed start). */
@@ -394,6 +397,16 @@ export function AssistantTrayContents({ tray, id, label, openBoard, close,
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useTrayDismiss(panel, close);
+  const verifyPreview = useSyncExternalStore(subscribeVerifyDrawer, verifyDrawerEnabled, () => false) && directWaiting && tray === "verify";
+  const [verifyKey, setVerifyKey] = useState<string>();
+  const selectedVerify = verifyPreview ? entries.verify.find((item) => item.key === verifyKey) ?? entries.verify[0] : undefined;
+  const expandVerify = () => {
+    if (!selectedVerify) return;
+    const { id: todo, manager } = selectedVerify.todo;
+    panel.current?.closest("[data-assistant-actionbar]")?.querySelector<HTMLButtonElement>('[data-tray-entry="verify"]')?.focus({ preventScroll: true });
+    openPanel({ kind: "task", todo, manager });
+    close();
+  };
   const isAsking = (item: NeedsYouItem) => (item.kind === "task" || item.kind === "agent") && item.asks.length > 0;
   // While background rounds fold, rows other conversations supervise are grouped under them (#4314); with the
   // switch off, or every row this conversation's, the tray is as it was.
@@ -444,16 +457,26 @@ export function AssistantTrayContents({ tray, id, label, openBoard, close,
   };
   return (
     // The header stays visible while the list and its sticky actions scroll below it.
-    <section ref={panel} id={id} aria-label={label} className={cx("assistant-action-tray flex min-h-0 flex-col overflow-hidden rounded-card bg-surface shadow-card", tray === "running" && "@container/running-tray")}>
-      <div className={cx("flex shrink-0 items-center gap-2 bg-surface px-3 py-2 text-sm", tray === "running" && "@max-sm/running-tray:flex-wrap @max-sm/running-tray:gap-y-1")}>
+    <section ref={panel} id={id} aria-label={label} data-verify-drawer-preview={verifyPreview || undefined} className={cx("assistant-action-tray flex min-h-0 flex-col overflow-hidden rounded-card bg-surface shadow-card", tray === "running" && "@container/running-tray", verifyPreview && "border border-line")}>
+      <div className={cx("flex shrink-0 items-center gap-2 bg-surface px-3 py-2 text-sm", tray === "running" && "@max-sm/running-tray:flex-wrap @max-sm/running-tray:gap-y-1", verifyPreview && "flex-wrap border-b border-line")}>
         <h2 ref={heading} tabIndex={-1} className={cx("min-w-0 flex-1 truncate font-semibold", tray === "running" && "@max-sm/running-tray:basis-full")}>{label}</h2>
         {tray === "running" && <RunningModeToggle mode={runningMode} onChange={changeRunningMode} />}
         {directWaiting && tray === "verify" && <AcceptAllButton conversation={conversation} rows={entries.verify} />}
         <Button onClick={openBoard}>{t("assistant-tasks.all")}</Button>
+        {selectedVerify && <Button tone="quiet" icon="arrowUpRight" className="touch-hit" onClick={expandVerify}>{t("assistant-tasks.verify_expand_panel")}</Button>}
         {tray === "finished" && <ClearSeenButton items={entries.finished} onClear={() => heading.current?.focus({ preventScroll: true })} />}
         <IconButton icon="x" label={t("ui-atoms.close")} onClick={close} />
       </div>
-      <div data-tray-list className="min-h-0 grow overflow-y-auto overscroll-contain">
+      {verifyPreview ? <div data-tray-verify className="flex min-h-0 flex-col">
+        {entries.verify.length > 1 && <div className="shrink-0 border-b border-line px-3 py-2">
+          <select aria-label={t("assistant-tasks.verify_choose_task")} className="min-h-11 w-full rounded-control border border-line bg-field px-2 text-sm text-ink" value={selectedVerify?.key} onChange={(event) => setVerifyKey(event.target.value)}>
+            {entries.verify.map((item) => <option key={item.key} value={item.key}>{item.todo.title}</option>)}
+          </select>
+        </div>}
+        {selectedVerify
+          ? <Suspense fallback={<Loading />}><VerifyDrawer key={openKey(selectedVerify)} todo={selectedVerify.todo} /></Suspense>
+          : <p className="p-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
+      </div> : <div data-tray-list className="min-h-0 grow overflow-y-auto overscroll-contain">
         {tray === "running" && runningMode === "overview" && (
           <RunningOverviewList
             entries={entries}
@@ -525,7 +548,7 @@ export function AssistantTrayContents({ tray, id, label, openBoard, close,
           })}
           {!entries.verify.length && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
         </div>}
-      </div>
+      </div>}
     </section>
   );
 }

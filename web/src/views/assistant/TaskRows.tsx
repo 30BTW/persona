@@ -4,7 +4,7 @@ import { TaskGoal, GoalReturn } from "./TaskGoal";
 // chat no longer draws (their tests still do). The chat reaches views/assistant/Tasks.tsx from the first screen, so
 // these live here and load with the trays, the side panel and the board instead (startup-preload's budget). Only lazy
 // modules and tests import this file: Tasks.tsx must not, or all of it comes back to the first screen.
-import { memo, Suspense, useRef, useState } from "react";
+import { memo, Suspense, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { sanitizeOneLine } from "../../lib/assistant-overview";
 import { taskMeter, taskSubtaskMeter, type TaskCardMetadata, type TaskMeter } from "../../lib/task-cards";
@@ -41,6 +41,8 @@ import { statusWord, todoLook } from "../../lib/todo-wait-reason";
 import { TaskResultStatus } from "./TaskResultStatus";
 import { DOCK_CAPSULE, MessageCard, NeedsYouPart, PlanCard, progressOf, statusOf, TaskMark, taskAsk, taskInteraction, useTaskNow, useTodo, type TaskNow } from "./Tasks";
 import { taskPlacementWait } from "../../lib/start-retry";
+import { VerifyDrawerLayout } from "./VerifyDrawerLayout";
+import { CriterionReviewActions } from "./CriterionReviewActions";
 
 const TaskDeliverables = lazyPage(() => import("./TaskDeliverables").then((m) => m.default));
 const TaskActivityDetail = lazyPage(() => import("./TaskActivityDetail").then((m) => m.TaskActivityDetail));
@@ -260,7 +262,7 @@ export function OpenEntry({ title, onOpen }: { title: string; onOpen: () => void
 }
 
 /** One-click Pass row for a `user_check` task whose ask payload is absent (e.g. recovered or legacy ledger). */
-function VerifyPassRow({ todo, rowKey, countsOpenAttr }: { todo: Todo; rowKey?: string; countsOpenAttr: { "data-counts-open"?: string } }) {
+export function VerifyPassRow({ todo, rowKey, countsOpenAttr, verifyDrawerContent }: { todo: Todo; rowKey?: string; countsOpenAttr?: { "data-counts-open"?: string }; verifyDrawerContent?: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const note = todo.supervision?.reviews?.at(-1)?.note;
@@ -268,7 +270,7 @@ function VerifyPassRow({ todo, rowKey, countsOpenAttr }: { todo: Todo; rowKey?: 
     if (submitting.current) return;
     submitting.current = true;
     setBusy(true);
-    updateTodo(todo.id, { done: true }).then(
+    updateTodo(todo.id, { done: true }, verifyDrawerContent != null ? todo.manager : undefined).then(
       (updated) => {
         putTodo({ ...updated, ask: updated.ask });
         void refreshTodos();
@@ -281,6 +283,14 @@ function VerifyPassRow({ todo, rowKey, countsOpenAttr }: { todo: Todo; rowKey?: 
       },
     );
   };
+  if (verifyDrawerContent != null) return (
+    <VerifyDrawerLayout actions={<>
+      <Button tone="primary" size="sm" className="touch-hit font-normal!" busy={busy} disabled={busy} onClick={pass}>{t("assistant-tasks.verify_pass")}</Button>
+      {!todo.goal_review && <CriterionReviewActions todo={todo} disabled={busy} admission={submitting} onBusyChange={setBusy} />}
+    </>}>
+      {verifyDrawerContent}
+    </VerifyDrawerLayout>
+  );
   return (
     <div data-needs-row={rowKey} data-verify-pass-row={todo.id} {...countsOpenAttr} className="flex flex-wrap items-center gap-2 rounded-control bg-field px-3 py-2.5 text-sm">
       {note && <div className="w-full text-sm leading-relaxed text-ink-2 [overflow-wrap:anywhere]">{note}</div>}

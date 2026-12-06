@@ -2471,6 +2471,10 @@ section always reveal. Off, nothing changes.
 experiment outside the seen-tracking catalog, off by default. Turning it on lets the main chat row in the wide sidebar
 expand to its open tasks and their Agents, like a pinned direction. Turning it off immediately restores the original sidebar.
 
+**New To verify drawer** (#24095) is a browser-local experiment outside the seen-tracking catalog, off by default.
+Turning it on immediately gives the main chat's To verify drawer more room, puts the selected task's summary and
+deliverables first, and keeps the review actions in reach. Turning it off restores the original drawer.
+
 See [PRINCIPLES.md](../design/PRINCIPLES.md#reversible-rollout-for-existing-ui-interaction-changes) for which existing UI interaction changes require a reversible switch and which are exempt. Labs is the single source of truth for the **3-stage Labs lifecycle**:
 
 1. **Stage 1 — Opt-in trial**: the trial validates stability or usability for a real feature, or lets the user try a new implementation of the same capability alongside the stable one (the WebGL renderer is an example). The stable path remains the default, opt-in is explicit, and switching back is lossless with no irreversible migration. A linked tracking issue defines how the trial will graduate or be removed and stays open until exit.

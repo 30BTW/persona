@@ -145,3 +145,39 @@ export function subscribeSidebarMainTasks(l: () => void): () => void {
     window.removeEventListener("storage", storage);
   };
 }
+
+export const VERIFY_DRAWER_KEY = "persona.labs.verify_drawer";
+const verifyDrawerListeners = new Set<() => void>();
+
+export function verifyDrawerEnabled(): boolean {
+  try {
+    return localStorage.getItem(VERIFY_DRAWER_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeVerifyDrawer(enabled: boolean): boolean {
+  const raw = enabled ? "1" : null;
+  try {
+    if (raw === null) localStorage.removeItem(VERIFY_DRAWER_KEY);
+    else localStorage.setItem(VERIFY_DRAWER_KEY, raw);
+    if (localStorage.getItem(VERIFY_DRAWER_KEY) !== raw) return false;
+  } catch {
+    return false;
+  }
+  verifyDrawerListeners.forEach((listener) => listener());
+  return true;
+}
+
+export function subscribeVerifyDrawer(listener: () => void): () => void {
+  verifyDrawerListeners.add(listener);
+  const storage = (event: StorageEvent) => {
+    if (event.key === null || event.key === VERIFY_DRAWER_KEY) listener();
+  };
+  window.addEventListener("storage", storage);
+  return () => {
+    verifyDrawerListeners.delete(listener);
+    window.removeEventListener("storage", storage);
+  };
+}
