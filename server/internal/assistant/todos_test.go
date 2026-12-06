@@ -617,11 +617,15 @@ func TestCardAnswerRecordsDecision(t *testing.T) {
 		e.s.InteractionResolved(context.Background(), InteractionResolved{Interaction: ix, Resolution: r, Status: map[bool]string{true: "dismissed", false: "resolved"}[r.Dismiss]})
 	}
 	answers := proto.Resolution{Answers: map[string]string{"用哪个迁移号？": "0311", "要不要做安卓？": "另拆 issue"}}
-	resolved(proto.Interaction{ID: "ix_q", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion, Questions: questions}, answers)
+	// Each card made as the manager makes it when the agent asks: bound to the todo its agent works on then (#23886).
+	q := createdCard(e.s, proto.Interaction{ID: "ix_q", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion, Questions: questions})
+	resolved(q, answers)
 	allow := true
-	resolved(proto.Interaction{ID: "ix_p", MachineID: "box", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash"}, proto.Resolution{Allow: &allow})
-	resolved(proto.Interaction{ID: "ix_d", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion, Questions: questions[:1]}, proto.Resolution{Dismiss: true})
-	resolved(proto.Interaction{ID: "ix_o", MachineID: "box", SessionID: "other", Kind: proto.IxQuestion, Questions: questions[:1]},
+	resolved(createdCard(e.s, proto.Interaction{ID: "ix_p", MachineID: "box", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash"}),
+		proto.Resolution{Allow: &allow})
+	resolved(createdCard(e.s, proto.Interaction{ID: "ix_d", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion, Questions: questions[:1]}),
+		proto.Resolution{Dismiss: true})
+	resolved(createdCard(e.s, proto.Interaction{ID: "ix_o", MachineID: "box", SessionID: "other", Kind: proto.IxQuestion, Questions: questions[:1]}),
 		proto.Resolution{Answers: map[string]string{"用哪个迁移号？": "0271"}})
 	got := listDecisions(t, e, todoID, "?all=1")
 	if len(got) != 2 {
@@ -635,7 +639,7 @@ func TestCardAnswerRecordsDecision(t *testing.T) {
 		}
 	}
 	// The same answer reported again (a retried resolve) writes nothing new.
-	resolved(proto.Interaction{ID: "ix_q", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion, Questions: questions}, answers)
+	resolved(q, answers)
 	if again := listDecisions(t, e, todoID, "?all=1"); len(again) != 2 {
 		t.Fatalf("after a second report: %+v", again)
 	}

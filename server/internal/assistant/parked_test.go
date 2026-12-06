@@ -576,11 +576,12 @@ func TestParkedDueQueueReceiptKeepsReminderDeliverable(t *testing.T) {
 // A decision recorded on a parked task (#8044): the owner's own call ends a parking that waits for them or for someone
 // else and goes to the task's supervisor; anything else leaves the parking alone.
 
-// ownerAnswersCard has the owner answer a question card of the task's agent (s1 on box) with answer.
+// ownerAnswersCard has the owner answer a question card of the task's agent (s1 on box) with answer. The card is
+// made as the manager makes it when the agent asks (createdCard), so it counts for the task the agent works on.
 func ownerAnswersCard(s *Service, question, answer string) {
 	s.InteractionResolved(context.Background(), InteractionResolved{
-		Interaction: proto.Interaction{ID: "ix_" + randomHex(4), MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion,
-			Questions: []proto.Question{{Question: question}}},
+		Interaction: createdCard(s, proto.Interaction{ID: "ix_" + randomHex(4), MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion,
+			Questions: []proto.Question{{Question: question}}}),
 		Resolution: proto.Resolution{Answers: map[string]string{question: answer}}, Status: "resolved"})
 }
 
