@@ -320,6 +320,9 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 		if err == nil {
 			err = m.deploy(ctx, bin, target)
 		}
+		if err == nil {
+			m.refreshRelay(ctx) // a resident persona-node's ssh relay too (deploy_relay.go)
+		}
 		m.mu.Lock()
 		m.endDeployLocked(err)
 		if err != nil {
@@ -351,10 +354,7 @@ const deployExitWrapper = 5
 // which may run a hub or a manager too, put there since the node said what it runs). The file says which it is in
 // node-update-check; a build that does not say is personad.
 func deployScript(bin string, personaNode bool) string {
-	target := shellQuote(bin)
-	if rest, ok := strings.CutPrefix(bin, "~/"); ok {
-		target = `"$HOME"/` + shellQuote(rest)
-	}
+	target := remoteShellPath(bin)
 	keep := ""
 	if personaNode {
 		keep = `if [ -e "$b" ] && ! "$b" node-update-check 2>/dev/null | grep -q '"program":"persona-node"'; then rm -f "$b.new"; ` +
@@ -400,6 +400,14 @@ const reloadLegacyResident = `if [ -d /proc ] && command -v systemctl >/dev/null
 	`break; ` +
 	`done; ` +
 	`fi`
+
+// remoteShellPath is bin for a POSIX shell on the machine: quoted, with a leading ~/ as the remote $HOME.
+func remoteShellPath(bin string) string {
+	if rest, ok := strings.CutPrefix(bin, "~/"); ok {
+		return `"$HOME"/` + shellQuote(rest)
+	}
+	return shellQuote(bin)
+}
 
 // shellQuote quotes s for a POSIX shell only (the script inside posixCommand); a remote command goes through
 // anyShellQuote.
@@ -476,26 +484,45 @@ func (m *Machine) deploy(ctx context.Context, bin, target string) error {
 	if err := validateRemotePath(remote); err != nil {
 		return explain(i18n.Err("devices-deploy.install_failed", i18n.Args{"err": err.Error()}), err)
 	}
+	host, err := m.deployHost()
+	if err != nil {
+		return explain(i18n.Err("devices-deploy.install_failed", i18n.Args{"err": err.Error()}), err)
+	}
+	// The guard keeps persona-node off a file that is not the device's own (a personad installed since the node said
+	// what it runs); the device's file takes either program.
+	if err := sshInstall(ctx, host, remote, bin, isPersonaNodeBuild(bin) && !update.IsDeviceFile(remote)); err != nil {
+		return err
+	}
+	return m.waitDeployedFrom(ctx, target, base)
+}
+
+// deployHost is the ssh host a deploy reaches m by: its ssh_host, else its id.
+func (m *Machine) deployHost() (string, error) {
 	host := m.cfg.SSHHost
 	if host == "" {
 		host = m.cfg.ID
 	}
-	if err := validateSSHHost(host); err != nil {
-		return explain(i18n.Err("devices-deploy.install_failed", i18n.Args{"err": err.Error()}), err)
-	}
+	return host, validateSSHHost(host)
+}
+
+// sshArgs are ssh's arguments for running command on host for a deploy: no prompt, no shared or forwarded channel.
+func sshArgs(host, command string) []string {
+	return []string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+		"-o", "ClearAllForwardings=yes", "--", host, command}
+}
+
+// sshInstall installs bin at remote on host with deployScript (guard: see deployScript's personaNode). The transfer is
+// bounded by inactivity (deployTransferIdle) rather than a short total deadline, so a slow link that keeps moving
+// bytes is not cut off.
+func sshInstall(ctx context.Context, host, remote, bin string, guard bool) error {
 	f, err := os.Open(bin)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	// The guard keeps persona-node off a file that is not the device's own (a personad installed since the node said
-	// what it runs); the device's file takes either program.
-	guard := isPersonaNodeBuild(bin) && !update.IsDeviceFile(remote)
 	uploadCtx, touch, stopUpload := newIdleContext(ctx, deployTransferIdle)
 	defer stopUpload()
-	cmd := exec.CommandContext(uploadCtx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
-		"-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ClearAllForwardings=yes",
-		"--", host, deployScript(remote, guard))
+	cmd := exec.CommandContext(uploadCtx, "ssh", sshArgs(host, deployScript(remote, guard))...)
 	pr, closePipe := gzipPipe(f)
 	defer closePipe()
 	cmd.Stdin = progressReader{r: pr, onProgress: touch}
@@ -517,8 +544,7 @@ func (m *Machine) deploy(ctx context.Context, bin, target string) error {
 		}
 		return explain(i18n.Err("devices-deploy.install_failed", i18n.Args{"err": msg}), err)
 	}
-	stopUpload()
-	return m.waitDeployedFrom(ctx, target, base)
+	return nil
 }
 
 // deployWait bounds how long waitDeployed waits for the machine to come back (variables for tests): the new node

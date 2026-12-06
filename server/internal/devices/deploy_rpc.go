@@ -519,6 +519,9 @@ func (m *Machine) runRPCDeploymentWith(ctx context.Context, pkg nodePackage, rec
 			}
 		}
 	}
+	if err == nil && ctx.Err() == nil {
+		m.refreshRelay(ctx) // the ssh relay of a resident persona-node (deploy_relay.go): after the record is kept
+	}
 	m.mu.Lock()
 	m.endDeployLocked(err)
 	m.releaseSwitchingLocked()
