@@ -208,3 +208,31 @@ func BoundToRepo(rows []repository.TaskRepository, repo string) bool {
 		})
 	})
 }
+
+// OutsideTaskScope reports whether an automatically linked Inbox item falls outside taskID's routing scope
+// (either marked as a reference on taskID or belonging to a different repository/PR than taskID delivers).
+func (x *InboxTaskIndex) OutsideTaskScope(taskID, rawURL, repo string, itemNum uint64, taskDone, taskInRepo bool, rows []repository.TaskRepository) bool {
+	link, thread := InboxItemRefs(rawURL, repo, itemNum)
+	if x.ItemIsReference(taskID, link, thread) {
+		return true
+	}
+	if taskDone {
+		return false
+	}
+	if pr := InboxItemPR(rawURL); pr != "" {
+		return !x.IsBound(pr, taskID) && !x.IsStagePR(pr, taskID)
+	}
+	return repo != "" && !x.IsBound(link, taskID) && !taskInRepo && !BoundToRepo(rows, repo)
+}
+
+// AcceptedPRRefs extracts normalized PR URLs from a completed task that are not reference-only links.
+func (x *InboxTaskIndex) AcceptedPRRefs(taskID string, rawPRs []string, normalize func(string) string) []string {
+	var out []string
+	for _, raw := range rawPRs {
+		ref, _ := InboxLinkRef(raw)
+		if u := normalize(raw); u != "" && !x.ItemIsReference(taskID, ref, "") {
+			out = append(out, u)
+		}
+	}
+	return out
+}

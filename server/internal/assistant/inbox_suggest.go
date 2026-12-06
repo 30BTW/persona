@@ -92,8 +92,8 @@ func (in *suggestIn) check() error {
 	}
 	switch in.Kind {
 	case "":
-		if strings.TrimSpace(in.Recap) == "" && in.Reported == nil && in.TaskLink == nil {
-			return errSuggestion{"give kind (reply, agent, handoff, conclusion or todo) with text, at least recap, a reported step, or task_link"}
+		if strings.TrimSpace(in.Recap) == "" && in.Reported == nil && in.TaskLink == nil && in.Follow == nil {
+			return errSuggestion{"give kind (reply, agent, handoff, conclusion or todo) with text, at least recap, a reported step, follow, or task_link"}
 		}
 		if in.Session != "" {
 			return errSuggestion{"session goes with kind handoff only"}
@@ -177,7 +177,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 	var loc *time.Location
 	if in.Follow != nil {
 		var err error
-		follow, err = in.Follow.follow(time.Now())
+		follow, err = parseSuggestFollow(in.Follow, time.Now())
 		if err != nil {
 			return "", nil, nil, false, nil, err
 		}
@@ -432,6 +432,19 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		}
 		policySnap = snap
 	}
+	reacquire := func(itemID string, checkTurn bool) (*InboxItem, error) {
+		cur := b.items[itemID]
+		if cur == nil || checkTurn && (cur.Agent == nil || cur.Agent.SessionID != sessionID) {
+			return nil, errNotProcessing
+		}
+		if checkTurn && in.ProcessingTurn != cur.Agent.ProcessingTurn {
+			return nil, errStaleInboxTurn
+		}
+		if !cur.open() {
+			return nil, errSuggestFiled
+		}
+		return cur, nil
+	}
 	var handoffTarget inboxHandoffTarget
 	prospectiveTodoID := ""
 	if in.Kind == SuggestHandoff {
@@ -447,22 +460,29 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			return "", nil, nil, false, nil, err
 		}
 		b.mu.Lock()
-		it = b.items[itemID]
-		if it == nil || it.Agent == nil || it.Agent.SessionID != sessionID {
+		if it, err = reacquire(itemID, true); err != nil {
 			b.mu.Unlock()
-			return "", nil, nil, false, nil, errNotProcessing
-		}
-		if in.ProcessingTurn != it.Agent.ProcessingTurn {
-			b.mu.Unlock()
-			return "", nil, nil, false, nil, errStaleInboxTurn
-		}
-		if !it.open() {
-			b.mu.Unlock()
-			return "", nil, nil, false, nil, errSuggestFiled
+			return "", nil, nil, false, nil, err
 		}
 		if handoffTarget.Role == handoffRoleTask && taskapp.ProspectiveTodoID(it.Agent.TodoID, in.TaskLink) != prospectiveTodoID {
 			b.mu.Unlock()
 			return "", nil, nil, false, nil, errSuggestion{"the item's linked task changed while validating the handoff target: choose an eligible target or fall back to reply/agent"}
+		}
+	}
+	if follow != nil && follow.TargetKind == assistantwire.FollowTargetTask {
+		itemID, currentTodoID := it.ID, ""
+		if it.Agent != nil {
+			currentTodoID = it.Agent.TodoID
+		}
+		b.mu.Unlock()
+		if err := s.validateFollowTaskTarget(ctx, itemID, currentTodoID, string(follow.TaskID), in.TaskLink); err != nil {
+			return "", nil, nil, false, nil, err
+		}
+		b.mu.Lock()
+		var err error
+		if it, err = reacquire(itemID, from == nil); err != nil {
+			b.mu.Unlock()
+			return "", nil, nil, false, nil, err
 		}
 	}
 	var linkRes *assistantwire.TwinTaskLinkResult
@@ -474,6 +494,11 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			return itemID, nil, nil, false, nil, errSuggestion{linkErr.Error()}
 		}
 		linkRes = &res
+		if follow != nil && follow.TargetKind == assistantwire.FollowTargetTask {
+			if t, ok := s.todoNow(string(follow.TaskID)); !ok || t.DoneAt != nil || t.Cancelled() {
+				return itemID, nil, nil, false, linkRes, errSuggestion{fmt.Sprintf("follow.task_id %q became terminal before follow could be saved", follow.TaskID)}
+			}
+		}
 		hasWrite := in.Kind != "" || in.Follow != nil || in.Reported != nil ||
 			strings.TrimSpace(in.Recap) != "" || strings.TrimSpace(in.Title) != "" ||
 			strings.TrimSpace(in.Summary) != "" || len(in.Related) > 0

@@ -193,6 +193,8 @@ type InboxItem struct {
 	// position it read for a conversation, "mail:<uid>" for an answered mail, "todo:<id>" for a finished to-do. Reopened
 	// by hand, the same evidence never files it again.
 	SettledOf string `json:"settled_of,omitempty"`
+	// TaskEventMarks deduplicates terminal task event wakes/due-surfaces per task_id (bounded FIFO). Not listed.
+	TaskEventMarks []inboxTaskEventMark `json:"task_event_marks,omitempty"`
 	// RepliedOf is Last when a connector's state report recorded the owner's reply in the source (inbox_group_state.go).
 	// The report repeats until new messages come, and the self_replied entry that says so can fall out of the newest
 	// chainMax kept: this is what keeps the same report from counting as another reply (#8424).
@@ -221,6 +223,11 @@ type InboxItem struct {
 	// a clipped body from formatted headers for the reply policy. Persisted; the list leaves it out, and the item's
 	// own page carries what shownMailBodyTruncated makes of it, beside the context it describes.
 	MailBodyTruncated *bool `json:"mail_body_truncated,omitempty"`
+}
+
+type inboxTaskEventMark struct {
+	TaskID assistantwire.TaskID `json:"task_id"`
+	Key    string               `json:"key"`
 }
 
 type InboxLark = assistantwire.InboxLark
@@ -294,7 +301,7 @@ func (it *InboxItem) listed() InboxItem {
 	c := *it
 	c.SuggestionAttempts = listedSuggestionAttempts(it.SuggestionAttempts)
 	c.Context, c.Last, c.TriagedAt, c.BodyOf, c.JudgedAt, c.Rules, c.ArrivedOf, c.FolderOf = "", "", "", "", "", "", "", ""
-	c.TriageRev, c.SettledOf, c.RuleOf, c.RepliedOf = 0, "", "", ""
+	c.TriageRev, c.SettledOf, c.TaskEventMarks, c.RuleOf, c.RepliedOf = 0, "", nil, "", ""
 	c.OwnerResponse = nil
 	c.ReplyContentSources, c.ReplyContextTruncated = nil, false
 	c.VisibilityContentRefs = nil

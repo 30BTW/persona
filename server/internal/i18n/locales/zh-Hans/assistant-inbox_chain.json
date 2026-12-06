@@ -66,5 +66,8 @@
   "check_due": "到了再看的时间",
   "check_follow_up_ask": "看过 3 次还没动静，还要跟吗？",
   "check_started_next": "到点回看：{next}",
-  "check_started": "到点回看"
+  "check_started": "到点回看",
+  "task_event_done": "关联任务已完成，需确认后续跟进",
+  "task_event_cancelled": "关联任务已取消，需确认后续跟进",
+  "task_event_failed_start": "关联任务启动失败，需确认后续跟进"
 }

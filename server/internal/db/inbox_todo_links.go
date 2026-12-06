@@ -21,18 +21,25 @@ type InboxTodoLink struct {
 }
 
 // InboxTodoLinks reads both sources of item-level associations for a page, including rejected tombstones
-// so callers can suppress stale todos.inbox_item backlinks for rejected (task_id, inbox_item_id) pairs.
+// and legacy external_ref='inbox:...' rows, so callers can fail closed on non-confirmed task_links rows.
 func (d *DB) InboxTodoLinks(ctx context.Context, ids []string) ([]InboxTodoLink, error) {
+	const linkItemExpr = `COALESCE(
+		NULLIF(CASE WHEN jsonb_typeof(meta_json->'inbox_item_id') = 'string' THEN btrim(meta_json->>'inbox_item_id') ELSE '' END, ''),
+		CASE WHEN external_ref LIKE 'inbox:%' THEN btrim(substr(external_ref, 7)) ELSE '' END
+	)`
 	rows, err := d.pool.Query(ctx, `
-		SELECT t.inbox_item, t.id, ''::text, true, p.todo_id IS NOT NULL,
+		SELECT btrim(t.inbox_item), t.id, ''::text, true, p.todo_id IS NOT NULL,
 		       'confirmed'::text, 'plan'::text, ''::text, NULL::timestamptz
 		FROM todos t LEFT JOIN pt_items p ON p.todo_id = t.id
-		WHERE t.inbox_item <> '' AND t.inbox_item = ANY($1)
+		WHERE btrim(t.inbox_item) <> '' AND btrim(t.inbox_item) = ANY($1)
 		UNION ALL
-		SELECT meta_json->>'inbox_item_id', task_id, id, false, false,
+		SELECT `+linkItemExpr+`, task_id, id, false, false,
 		       state, source_kind, confidence, rejected_at
 		FROM task_links
-		WHERE jsonb_typeof(meta_json->'inbox_item_id') = 'string' AND meta_json->>'inbox_item_id' = ANY($1)`, ids)
+		WHERE (
+			(jsonb_typeof(meta_json->'inbox_item_id') = 'string' AND btrim(meta_json->>'inbox_item_id') = ANY($1))
+			OR (external_ref LIKE 'inbox:%' AND btrim(substr(external_ref, 7)) = ANY($1))
+		) AND `+linkItemExpr+` = ANY($1)`, ids)
 	if err != nil {
 		return nil, err
 	}

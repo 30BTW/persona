@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/links/linksadapt"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -32,9 +33,10 @@ type inboxNote struct {
 	Context string `json:"context,omitempty"`
 	Machine string `json:"machine,omitempty"`
 	Session string `json:"session,omitempty"`
-	Who     string `json:"who,omitempty"`
-	Next    string `json:"next,omitempty"`
-	Checks  int    `json:"checks,omitempty"`
+	Who     string               `json:"who,omitempty"`
+	Next    string               `json:"next,omitempty"`
+	TaskID  assistantwire.TaskID `json:"task_id,omitempty"`
+	Checks  int                  `json:"checks,omitempty"`
 	// Deferred holds this programmatic wake out of every direct delivery path until the unified scheduler admits it.
 	// Pending is persisted but never listed, so this is durable internal bookkeeping rather than client wire state.
 	Deferred bool `json:"deferred,omitempty"`
@@ -47,7 +49,7 @@ func renderNote(n inboxNote, owner string) string {
 
 func renderNoteIn(n inboxNote, owner, language string) string {
 	return prompts.RenderInboxHandlingNote(n.Name, prompts.InboxHandlingNote{Language: language, Owner: owner, Text: n.Text, Edited: n.Edited, Failed: n.Failed,
-		Context: n.Context, Machine: n.Machine, Session: n.Session, Who: n.Who, Next: n.Next, Checks: n.Checks})
+		Context: n.Context, Machine: n.Machine, Session: n.Session, Who: n.Who, Next: n.Next, TaskID: string(n.TaskID), Checks: n.Checks})
 }
 
 // chainLine is a chain entry as the conversation reads it, its time in loc (the user's zone).
@@ -160,6 +162,13 @@ func (b *inboxBook) admitInboxSourceWake(it *InboxItem, now time.Time) {
 		case prompts.NoteSelfRead:
 			b.wakeInboxConversation(it, now)
 			b.setHandling(it, HandlingLooking, "", now)
+		case prompts.NoteTaskEvent:
+			b.wakeInboxConversation(it, now)
+			if it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetTask && it.Follow.TaskID == n.TaskID {
+				it.Follow.CheckAt, it.Follow.Due = nil, false
+				a.Back = HandlingDone
+			}
+			b.setHandling(it, HandlingLooking, "", now)
 		default:
 			b.wakeInboxConversation(it, now)
 		}
@@ -216,6 +225,8 @@ func (b *inboxBook) dropInboxWakes(it *InboxItem) {
 	for _, n := range a.Pending {
 		if !n.Deferred && !n.Retry {
 			kept = append(kept, n)
+		} else if n.Name == prompts.NoteTaskEvent && n.TaskID != "" {
+			clearTaskEventKey(it, n.TaskID)
 		}
 	}
 	a.Pending = kept

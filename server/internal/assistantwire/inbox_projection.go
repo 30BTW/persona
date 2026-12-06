@@ -1,6 +1,11 @@
 package assistantwire
 
-import "github.com/nwverse/persona/server/internal/wireids"
+import (
+	"strings"
+	"unicode"
+
+	"github.com/nwverse/persona/server/internal/wireids"
+)
 
 // InboxItemProjection carries live associations and binding options on Inbox reads.
 type InboxItemProjection struct {
@@ -128,6 +133,51 @@ type TwinTaskLinkResult struct {
 	ConfirmedTaskID  TaskID              `json:"confirmed_task_id,omitempty"`
 	Tombstone        bool                `json:"tombstone,omitempty"`
 	TombstonedTaskID TaskID              `json:"tombstoned_task_id,omitempty"`
+}
+
+// InboxFollowTargetKind identifies what an InboxFollow wait subscribes to.
+// Empty values in historical persisted items normalize to FollowTargetCounterparty.
+type InboxFollowTargetKind string
+
+const (
+	FollowTargetCounterparty   InboxFollowTargetKind = "counterparty"
+	FollowTargetTask           InboxFollowTargetKind = "task"
+	FollowTargetExternalEntity InboxFollowTargetKind = "external_entity"
+)
+
+// Valid reports whether k is a supported non-empty InboxFollowTargetKind wire value.
+func (k InboxFollowTargetKind) Valid() bool {
+	switch k {
+	case FollowTargetCounterparty, FollowTargetTask, FollowTargetExternalEntity:
+		return true
+	default:
+		return false
+	}
+}
+
+// InboxFollowExternalRef identifies an external entity reference awaited by an external_entity follow.
+type InboxFollowExternalRef string
+
+// Valid reports whether r is a bounded single-line non-empty external entity reference without control characters.
+func (r InboxFollowExternalRef) Valid() bool {
+	s := string(r)
+	if s == "" || len(s) > 256 || strings.TrimSpace(s) != s {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(ch rune) bool {
+		return unicode.IsControl(ch) || ch == '\u2028' || ch == '\u2029'
+	})
+}
+
+// TwinFollowInput is the optional follow wait specification inside inbox_suggest.
+type TwinFollowInput struct {
+	Who         string                 `json:"who,omitempty"`
+	Next        string                 `json:"next,omitempty"`
+	CheckAt     string                 `json:"check_at,omitempty"`
+	CheckIn     string                 `json:"check_in,omitempty"`
+	TargetKind  InboxFollowTargetKind  `json:"target_kind,omitempty"`
+	TaskID      TaskID                 `json:"task_id,omitempty"`
+	ExternalRef InboxFollowExternalRef `json:"external_ref,omitempty"`
 }
 
 type InboxLinkedPersonalTodo struct {

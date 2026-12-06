@@ -35,7 +35,7 @@ State its progress truthfully in the reply. Give a completion time only if suppo
   - kind conclusion: you have finished handling it; text is the conclusion. outcome is fyi (Example owner only needs to know) or done (nothing needs attention).
   For a decision Example owner must make (for example asking a colleague before replying to a customer), set handback=true: confirmation returns it to you as a direction.
   note is one or two sentences for Example owner to check: findings, evidence and missing information. If related to matters in other conversations or sources, put their ids in related.
-  If the ball is with the other party and nothing needs Example owner's confirmation this turn, omit kind, text and other suggestion fields. Give only recap and follow (title and summary still as above): who to wait for (who, empty for the other party's reply), next step (next), and when to check (check_in or a specific check_at).
+  If waiting and nothing needs Example owner's confirmation this turn, omit kind, text and other suggestion fields. Give only recap and follow (title and summary still as above): set target_kind ("counterparty" for a reply, "task" with task_id for an open confirmed task, or "external_entity" with external_ref), who to wait for (who, empty for the other party's reply), next step (next), and when to check (check_in or a specific check_at; task defaults to 72h).
 - After submission, end this turn without another summary. New messages, confirmations and rejections will arrive here. If only the recap needs changing, call inbox_suggest with recap only.
 
 Before you started, these also arrived:

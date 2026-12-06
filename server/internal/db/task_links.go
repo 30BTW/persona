@@ -662,20 +662,17 @@ func (s TaskLinkStore) RebindInboxTaskLink(ctx context.Context, oldTaskID, oldLi
 // GetInboxTaskLinkState reads the governing task_links row for (taskID, inboxItemID), preferring any rejected
 // tombstone fail-closed when legacy non-canonical rows coexist.
 func (s TaskLinkStore) GetInboxTaskLinkState(ctx context.Context, taskID, linkID, inboxItemID string) (TaskLinkRow, bool, error) {
-	inboxRef := ""
-	if inboxItemID != "" {
-		inboxRef = TaskLinkInboxRefPrefix + inboxItemID
-	}
+	inboxItemID = strings.TrimSpace(inboxItemID)
 	row, err := scanTaskLink(s.queries.QueryRow(ctx, `SELECT `+taskLinkColumns+` FROM task_links
 		WHERE task_id = $1 AND (
 			id = $2
 			OR ($3 <> '' AND (
-				(jsonb_typeof(meta_json->'inbox_item_id') = 'string' AND meta_json->>'inbox_item_id' = $3)
-				OR external_ref = $4
+				(jsonb_typeof(meta_json->'inbox_item_id') = 'string' AND btrim(meta_json->>'inbox_item_id') = $3)
+				OR (external_ref LIKE 'inbox:%' AND btrim(substr(external_ref, 7)) = $3)
 			))
 		)
 		ORDER BY (state = 'rejected') DESC, (id = $2) DESC, id
-		LIMIT 1`, taskID, linkID, inboxItemID, inboxRef))
+		LIMIT 1`, taskID, linkID, inboxItemID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TaskLinkRow{}, false, nil
 	}
@@ -777,6 +774,56 @@ func (s TaskLinkStore) ListForTask(ctx context.Context, taskID string, role *Tas
 // ListForExternalRef reads active (non-rejected) links to the exact kind and external reference by ID order. A nil role includes every role.
 func (s TaskLinkStore) ListForExternalRef(ctx context.Context, kind, externalRef string, role *TaskLinkRole) ([]TaskLinkRow, error) {
 	return s.listTaskLinks(ctx, role, `kind = $2 AND external_ref = $3 AND state <> 'rejected'`, kind, externalRef)
+}
+
+// ListConfirmedInboxItemIDsForTask returns deduplicated Inbox item IDs that have an authoritative confirmed
+// association to taskID in task_links, strictly excluding suggested links and failing closed against any
+// coexisting rejected tombstone row for the same (task_id, inbox_item_id) pair.
+func (s TaskLinkStore) ListConfirmedInboxItemIDsForTask(ctx context.Context, taskID string) ([]string, error) {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return nil, nil
+	}
+	const outerItemExpr = `COALESCE(
+		NULLIF(CASE WHEN jsonb_typeof(tl.meta_json->'inbox_item_id') = 'string' THEN btrim(tl.meta_json->>'inbox_item_id') ELSE '' END, ''),
+		CASE WHEN tl.external_ref LIKE 'inbox:%' THEN btrim(substr(tl.external_ref, 7)) ELSE '' END
+	)`
+	rows, err := s.queries.Query(ctx, `SELECT `+outerItemExpr+`
+		FROM task_links tl
+		WHERE tl.task_id = $1
+			AND tl.state = 'confirmed'
+			AND `+outerItemExpr+` <> ''
+			AND NOT EXISTS (
+				SELECT 1 FROM task_links rej
+				WHERE rej.task_id = tl.task_id
+					AND rej.state = 'rejected'
+					AND (
+						(jsonb_typeof(rej.meta_json->'inbox_item_id') = 'string' AND btrim(rej.meta_json->>'inbox_item_id') = `+outerItemExpr+`)
+						OR (rej.external_ref LIKE 'inbox:%' AND btrim(substr(rej.external_ref, 7)) = `+outerItemExpr+`)
+					)
+			)
+		ORDER BY tl.id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
+		var id string
+		return id, row.Scan(&id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	seen := make(map[string]bool, len(raw))
+	for _, id := range raw {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 func (s TaskLinkStore) listTaskLinks(ctx context.Context, role *TaskLinkRole, predicate string, keys ...any) ([]TaskLinkRow, error) {

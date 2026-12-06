@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxage"
+	"github.com/nwverse/persona/server/internal/assistant/inboxfollow/inboxfollowadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -55,86 +56,33 @@ const inboxFollowUpAskChecks = 3
 // nowKey is the item's state key, from the item alone (no clock, no settings: the list memo holds,
 // inbox_list_memo.go). An unknown done_by has no mapped key: leave Now empty so the apps keep their own done words.
 func (it *InboxItem) nowKey() string {
+	var st inboxfollowadapt.NowState
 	if !it.open() {
-		// Replied and superseded filings do not add a done entry, so an old muted entry is stale for them.
+		latestDoneBy := ""
 		if it.DoneBy == "read" {
 			for i := len(it.Chain) - 1; i >= 0; i-- {
-				if it.Chain[i].Kind != ChainDone {
-					continue
+				if it.Chain[i].Kind == ChainDone {
+					latestDoneBy = it.Chain[i].By
+					break
 				}
-				if it.Chain[i].By == DoneByMuted {
-					return NowDoneMuted
-				}
-				break // only the newest done entry describes this filing
 			}
 		}
-		switch it.DoneBy {
-		case "replied":
-			return NowDoneReplied
-		case doneByManager:
-			return NowDoneManager
-		case "user", bulkTask:
-			return NowDoneUser
-		case "read":
-			return NowDoneRead
-		case "dismissed":
-			return NowDoneDismissed
-		case "superseded":
-			return NowDoneSuperseded
-		case inboxage.Reason:
-			return NowDoneAgedOut
-		default:
-			return ""
-		}
+		st.Done(it.DoneBy, latestDoneBy, inboxage.Reason)
+		return st.Record().NowKey
 	}
-	if it.Tier == TierNoise {
-		return NowFolded
+	st.Open(it.Tier)
+	if g := currentSuggestion(it); g != nil {
+		st.Suggestion(g.Kind, g.Handback)
 	}
-	g := currentSuggestion(it)
-	if g != nil && g.Kind != SuggestConclusion {
-		if g.Handback {
-			return NowDecide
+	if h := it.Handling; h != nil {
+		agentState, sid := "", ""
+		if it.Agent != nil {
+			agentState, sid = it.Agent.State, it.Agent.SessionID
 		}
-		switch g.Kind {
-		case SuggestReply:
-			return NowConfirmReply
-		case SuggestAgent:
-			return NowConfirmAgent
-		case SuggestHandoff:
-			return NowConfirmHandoff
-		case SuggestTodo:
-			return NowConfirmTodo
-		}
-	}
-	// A conclusion suppresses processing in status() too: it falls through to follow-up and tier rather than looking
-	// like actionable work. Known action suggestions returned above, so this guard does not hide their queued agent.
-	if g == nil {
-		if h := it.Handling; h != nil {
-			if a := it.Agent; a != nil && a.State == AgentQueued && a.SessionID == "" && h.State == HandlingLooking {
-				return NowQueued
-			}
-			switch h.State {
-			case HandlingLooking:
-				return NowLooking
-			case HandlingAgent:
-				return NowAgentWorking
-			case HandlingWaiting:
-				return NowWaiting
-			case HandlingFailed:
-				return NowFailed
-			}
-		}
+		st.Handling(h.State, agentState, sid)
 	}
 	if f := it.Follow; f != nil {
-		if f.Checks >= inboxFollowUpAskChecks {
-			return NowFollowUpAsk
-		}
-		if f.Due {
-			return NowCheckDue
-		}
+		st.Follow(f.Checks, f.Due)
 	}
-	if it.Tier == TierFYI {
-		return NowFYI
-	}
-	return NowNeedsYou
+	return st.Record().NowKey
 }

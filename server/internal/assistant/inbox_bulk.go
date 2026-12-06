@@ -442,6 +442,16 @@ func (s *Service) SyncInboxTaskLink(ctx context.Context, item assistantwire.Exte
 				it.TodoForward = nil
 				changed = true
 			}
+			if it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetTask && it.Follow.TaskID == clearTask {
+				if w == nil {
+					w = beginWrite(it)
+				}
+				it.Follow = nil
+				if it.Handling != nil && it.Handling.State == HandlingWaiting {
+					b.setHandling(it, HandlingDone, "", time.Now())
+				}
+				changed = true
+			}
 		}
 		if setTask != "" && it.Agent != nil && (it.Agent.TodoID == "" || it.Agent.TodoID == string(setTask)) {
 			if it.Agent.TodoID != string(setTask) || it.Agent.TaskMatchOf != "" || it.Agent.TaskMatchHigh {

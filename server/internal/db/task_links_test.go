@@ -626,3 +626,113 @@ func TestTaskLinkNonOwnerTombstoneProtectionAndSingleTxConfirm(t *testing.T) {
 		t.Fatalf("owner revive left duplicate rows behind: %+v, err=%v", active, err)
 	}
 }
+
+func TestListConfirmedInboxItemIDsForTask(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	createLinkTestTodos(t, d, "task-target", "task-other")
+	store := d.TaskLinks()
+	t0 := time.Date(2026, 12, 6, 8, 0, 0, 0, time.UTC)
+
+	seed := func(row TaskLinkRow) {
+		t.Helper()
+		row.CreatedAt, row.UpdatedAt = t0, t0
+		if _, err := store.CreateLink(ctx, row); err != nil {
+			t.Fatalf("seed %s: %v", row.ID, err)
+		}
+	}
+
+	// 1. Confirmed via meta_json.inbox_item_id (canonical) and non-inbox external_ref.
+	seed(TaskLinkRow{
+		ID: "l_1_meta", TaskID: "task-target", Kind: "pull_request", ExternalRef: "github:org/repo#10",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-meta"}`)},
+		State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual,
+	})
+	// 2. Historical confirmed row without meta_json.inbox_item_id, only external_ref='inbox:<id>'.
+	seed(TaskLinkRow{
+		ID: "l_2_ref", TaskID: "task-target", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-ref-only",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{}`)},
+		State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual,
+	})
+	// 3. Duplicate confirmed row for item-meta (different kind) must deduplicate cleanly.
+	seed(TaskLinkRow{
+		ID: "l_3_dup", TaskID: "task-target", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-meta",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-meta"}`)},
+		State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceURL,
+	})
+	// 4. Suggested row MUST be strictly excluded.
+	seed(TaskLinkRow{
+		ID: "l_4_sugg", TaskID: "task-target", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-suggested",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-suggested"}`)},
+		State:              TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, Confidence: TaskLinkConfidenceHigh,
+	})
+	// 5. Rejected tombstone row MUST be strictly excluded.
+	seed(TaskLinkRow{
+		ID: "l_5_rej", TaskID: "task-target", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-rejected",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-rejected"}`)},
+		State:              TaskLinkStateRejected, SourceKind: TaskLinkSourceManual, RejectedAt: &t0,
+	})
+	// 6. Legacy coexisting confirmed + rejected rows for the same pair MUST fail closed (excluded).
+	seed(TaskLinkRow{
+		ID: "l_6a_mix_conf", TaskID: "task-target", Kind: "web", ExternalRef: "https://example.org/mixed",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-mixed"}`)},
+		State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceURL,
+	})
+	seed(TaskLinkRow{
+		ID: "l_6b_mix_rej", TaskID: "task-target", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-mixed",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-mixed"}`)},
+		State:              TaskLinkStateRejected, SourceKind: TaskLinkSourceManual, RejectedAt: &t0,
+	})
+	// 7. Whitespace-padded meta_json and legacy external_ref-only rejected tombstones MUST still match fail-closed.
+	seed(TaskLinkRow{
+		ID: "l_6c_pad_conf", TaskID: "task-target", Kind: "web", ExternalRef: "https://example.org/padded",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":" item-padded "}`)},
+		State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual,
+	})
+	seed(TaskLinkRow{
+		ID: "l_6d_pad_rej", TaskID: "task-target", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-padded",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{}`)},
+		State:              TaskLinkStateRejected, SourceKind: TaskLinkSourceManual, RejectedAt: &t0,
+	})
+	// 8. Non-inbox link (artifact) and another task's confirmed link MUST be excluded.
+	seed(TaskLinkRow{
+		ID: "l_7_artifact", TaskID: "task-target", Kind: "artifact", ExternalRef: "report:1",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkDelivery(), MetaJSON: json.RawMessage(`{}`)},
+		State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual,
+	})
+	seed(TaskLinkRow{
+		ID: "l_8_other", TaskID: "task-other", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-other-task",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-other-task"}`)},
+		State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual,
+	})
+
+	got, err := store.ListConfirmedInboxItemIDsForTask(ctx, "task-target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"item-meta", "item-ref-only"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ListConfirmedInboxItemIDsForTask(task-target) = %v, want %v", got, want)
+	}
+	// InboxTodoLinks must also surface legacy external_ref='inbox:...' rows (confirmed and rejected tombstones).
+	linksByItem, err := d.InboxTodoLinks(ctx, []string{"item-ref-only", "item-padded"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawRefOnlyConfirmed, sawPaddedRejected := false, false
+	for _, r := range linksByItem {
+		if r.InboxItem == "item-ref-only" && r.Todo == "task-target" && r.State == TaskLinkStateConfirmed && !r.Backlink {
+			sawRefOnlyConfirmed = true
+		}
+		if r.InboxItem == "item-padded" && r.Todo == "task-target" && r.State == TaskLinkStateRejected && !r.Backlink {
+			sawPaddedRejected = true
+		}
+	}
+	if !sawRefOnlyConfirmed || !sawPaddedRejected {
+		t.Fatalf("InboxTodoLinks missing external_ref rows: refOnly=%t paddedRej=%t rows=%+v", sawRefOnlyConfirmed, sawPaddedRejected, linksByItem)
+	}
+	empty, err := store.ListConfirmedInboxItemIDsForTask(ctx, "")
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("ListConfirmedInboxItemIDsForTask(\"\") = %v, err=%v", empty, err)
+	}
+}

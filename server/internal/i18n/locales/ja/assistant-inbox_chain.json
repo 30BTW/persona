@@ -66,5 +66,8 @@
   "check_due": "再確認の時間です",
   "check_follow_up_ask": "3回確認しても動きがありません。続けますか？",
   "check_started_next": "予定どおり再確認：{next}",
-  "check_started": "予定どおり再確認"
+  "check_started": "予定どおり再確認",
+  "task_event_done": "関連タスクが完了しました。後続対応を確認してください",
+  "task_event_cancelled": "関連タスクがキャンセルされました。後続対応を確認してください",
+  "task_event_failed_start": "関連タスクの開始に失敗しました。後続対応を確認してください"
 }

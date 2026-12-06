@@ -4,18 +4,19 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxfollow/inboxfollowadapt"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
-	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/domainkit/instant"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -98,63 +99,35 @@ func inboxItemLinkMeta(it *InboxItem) (source, title, rawURL string, provider as
 	return source, title, rawURL, provider
 }
 
-// inboxItemNumber is the number of a GitHub item's own issue or pull request (its thread owner/repo#N); 0 for none.
-func inboxItemNumber(it *InboxItem) uint64 {
-	if it.Source != "github" || it.Connector == nil {
-		return 0
+func connectorURL(it *InboxItem) string {
+	if it.Connector != nil {
+		return it.Connector.URL
 	}
-	m := inboxRepoThread.FindStringSubmatch(strings.TrimSpace(it.Connector.Thread))
-	if m == nil {
-		return 0
-	}
-	_, num, _ := strings.Cut(strings.TrimSpace(it.Connector.Thread), "#")
-	n, _ := strconv.ParseUint(num, 10, 64)
-	return n
+	return ""
 }
 
-// taskText is what a task's refs are read from: its PR links (the current one and the earlier ones its Agents named),
-// title and notes.
-func taskText(t Todo) string {
-	return t.PRURL + "\n" + strings.Join(t.PRs, "\n") + "\n" + t.Title + "\n" + t.Notes
+func inboxItemNumber(it *InboxItem) uint64 {
+	if it.Connector == nil {
+		return 0
+	}
+	return taskapp.InboxItemNumber(it.Source, it.Connector.Thread)
 }
+
+func taskText(t Todo) string { return t.PRURL + "\n" + strings.Join(t.PRs, "\n") + "\n" + t.Title + "\n" + t.Notes }
 
 func matchTaskOf(t Todo) taskapp.MatchTask {
 	return taskapp.NewMatchTask(t.ID, t.PRURL, t.PRs, t.Title, t.Notes, func(repo string) bool { return taskOfRepo(t, repo) })
 }
 
 func matchItemOf(it *InboxItem) taskapp.MatchItem {
-	text := it.Title + " " + it.Preview + " " + it.Context
-	var rawURL string
-	if it.Connector != nil {
-		rawURL = it.Connector.URL
-		text += " " + rawURL
-	}
-	own := inboxItemNumber(it)
-	repo := ""
+	rawURL, own, repo := connectorURL(it), inboxItemNumber(it), ""
 	if own != 0 {
 		repo = inboxScopeOf(it).repo
 	}
-	return taskapp.NewMatchItem(text, repo, own, rawURL)
+	return taskapp.NewMatchItem(it.Title+" "+it.Preview+" "+it.Context+" "+rawURL, repo, own, rawURL)
 }
 
-func inboxItemRefs(it *InboxItem, repo string, n uint64) (link, thread string) {
-	if it.Connector != nil {
-		link, _ = inboxLinkRef(it.Connector.URL)
-	}
-	if repo != "" && n != 0 {
-		thread = githubRef(repo, n)
-	}
-	return link, thread
-}
-
-func inboxItemPR(it *InboxItem) string {
-	if it.Connector != nil {
-		if ref, kind := inboxLinkRef(it.Connector.URL); kind == "pull_request" {
-			return ref
-		}
-	}
-	return ""
-}
+func inboxItemPR(it *InboxItem) string { return taskapp.InboxItemPR(connectorURL(it)) }
 
 func (s *Service) inboxTaskDeliversPR(ctx context.Context, id, ref string) bool {
 	todo, ok := s.todoNow(id)
@@ -168,16 +141,11 @@ func (s *Service) inboxTaskDeliversPR(ctx context.Context, id, ref string) bool 
 	})
 }
 
-// inboxClosesIndex reads, off the GitHub pull request items the Inbox holds (open or done), which issues of their
-// repository each says it closes: issue ref → pull request numbers. Under b.mu.
 func inboxClosesIndex(items map[string]*InboxItem, excluded func(*InboxItem) bool) map[string][]uint64 {
 	out := map[string][]uint64{}
 	for _, it := range items {
-		if excluded != nil && excluded(it) {
-			continue
-		}
 		pr := inboxItemNumber(it)
-		if pr == 0 || it.Connector == nil || !strings.Contains(it.Connector.URL, "/pull/") {
+		if pr == 0 || excluded != nil && excluded(it) || !strings.Contains(connectorURL(it), "/pull/") {
 			continue
 		}
 		for _, ref := range taskapp.ExtractClosingIssues(inboxScopeOf(it).repo, pr, it.Title+"\n"+it.Preview+"\n"+it.Context) {
@@ -189,33 +157,35 @@ func inboxClosesIndex(items map[string]*InboxItem, excluded func(*InboxItem) boo
 	return out
 }
 
+func (s *Service) inboxVisibilityProviders(visCfg *assistantwire.InboxVisibilityConfig) map[string]bool {
+	if visCfg == nil || !visCfg.DirectChats && len(visCfg.Chats) == 0 {
+		return nil
+	}
+	b, out := &s.inbox, map[string]bool{}
+	b.mu.Lock()
+	for _, it := range b.items {
+		if it != nil {
+			out[it.Source] = false
+		}
+	}
+	b.mu.Unlock()
+	for src := range out {
+		out[src] = s.inboxVisibilityProviderAllowed(visCfg, src)
+	}
+	return out
+}
+
 // linkInboxTaskURLs runs before the AI twin's switch: exact task links need neither triage nor a model. Keep
 // existing links, leave ambiguous matches to the judge, and persist new links before notifying their supervisors. An
 // existing automatic link to an open task is cleared when the item is a reference or no longer fits the task's
 // repository scope (inbox_task_scope.go, #6424).
 func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 	fullCfg, err := s.inboxConfigFresh(ctx)
-	if err != nil {
-		return
-	}
-	if s.ensureTodosLoaded(ctx) != nil {
+	if err != nil || s.ensureTodosLoaded(ctx) != nil {
 		return
 	}
 	visCfg := fullCfg.Visibility
-	var providerAllowed map[string]bool
-	if visCfg != nil && (visCfg.DirectChats || len(visCfg.Chats) > 0) {
-		b := &s.inbox
-		b.mu.Lock()
-		sources := map[string]struct{}{}
-		for _, it := range b.items {
-			sources[it.Source] = struct{}{}
-		}
-		b.mu.Unlock()
-		providerAllowed = make(map[string]bool, len(sources))
-		for src := range sources {
-			providerAllowed[src] = s.inboxVisibilityProviderAllowed(visCfg, src)
-		}
-	}
+	providerAllowed := s.inboxVisibilityProviders(visCfg)
 	idx := taskapp.NewInboxTaskIndex()
 	acceptedPRs := map[string]Todo{}
 	followAcceptedPRs := s.inboxSignalsOn(ctx)
@@ -264,12 +234,9 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 		rows := repositories[t.ID]
 		if t.DoneAt != nil {
 			idx.AddReferences(t.ID, rows)
-			for _, raw := range append(slices.Clone(t.PRs), t.PRURL) {
-				ref, _ := inboxLinkRef(raw)
-				if u := triageNormalizePRURL(raw); u != "" && !idx.ItemIsReference(t.ID, ref, "") {
-					if other, ok := acceptedPRs[u]; !ok || t.DoneAt.After(*other.DoneAt) {
-						acceptedPRs[u] = t
-					}
+			for _, u := range idx.AcceptedPRRefs(t.ID, append(slices.Clone(t.PRs), t.PRURL), triageNormalizePRURL) {
+				if other, ok := acceptedPRs[u]; !ok || t.DoneAt.After(*other.DoneAt) {
+					acceptedPRs[u] = t
 				}
 			}
 			continue
@@ -284,21 +251,10 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 	var closes map[string][]uint64
 	var done []*InboxItem
 	itemVisibilityExcludedLocked := func(it *InboxItem) bool {
-		if providerAllowed != nil && !providerAllowed[it.Source] {
-			return true
-		}
-		return inboxVisibilityWithMembersExcludedLocked(b, it, visCfg)
+		return providerAllowed != nil && !providerAllowed[it.Source] || inboxVisibilityWithMembersExcludedLocked(b, it, visCfg)
 	}
-	type urlCandidate struct {
-		it       *InboxItem
-		itemID   string
-		todoID   string
-		source   string
-		title    string
-		url      string
-		provider assistantwire.ExternalProvider
-	}
-	var candidates []urlCandidate
+	var candidates []taskapp.URLCandidate
+	candItems := map[string]*InboxItem{}
 	b.mu.Lock()
 	for _, it := range b.items {
 		if itemVisibilityExcludedLocked(it) || it.externallyRouted() || !inboxTaskLinkEligible(it) {
@@ -313,19 +269,12 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 		if a := it.Agent; a != nil && a.TodoID != "" {
 			if t, ok := indexed[a.TodoID]; ok && t.InboxItem != it.ID && (it.TodoForward == nil || it.TodoForward.TodoID != a.TodoID) {
 				repo := inboxScopeOf(it).repo
-				link, thread := inboxItemRefs(it, repo, inboxItemNumber(it))
-				inRepo := t.DoneAt != nil || repo == "" || idx.IsBound(link, t.ID) ||
-					taskOfRepo(t, repo) || taskapp.BoundToRepo(repositories[t.ID], repo)
-				if pr := inboxItemPR(it); pr != "" && t.DoneAt == nil {
-					inRepo = idx.IsBound(pr, t.ID) || idx.IsStagePR(pr, t.ID)
-				}
-				if idx.ItemIsReference(t.ID, link, thread) || !inRepo {
+				if idx.OutsideTaskScope(t.ID, connectorURL(it), repo, inboxItemNumber(it), t.DoneAt != nil, repo != "" && taskOfRepo(t, repo), repositories[t.ID]) {
 					w := beginWrite(it)
-					unlinked = append(unlinked, it.ID+" from "+a.TodoID)
-					a.TodoID = ""
+					unlinked, a.TodoID = append(unlinked, it.ID+" from "+a.TodoID), ""
 					b.settle(w)
 					writes = append(writes, w)
-					continue // one write per item a pass: a URL of it can link it on the next one
+					continue
 				}
 			}
 		}
@@ -337,15 +286,15 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 			if id == "" {
 				if u := inboxOpenPR(it); u != "" {
 					repo, n := inboxScopeOf(it).repo, inboxItemNumber(it)
-					ref := githubRef(repo, n)
-					if n != 0 && !idx.HasPRTarget(ref) {
+					if n != 0 && !idx.HasPRTarget(githubRef(repo, n)) {
 						id = acceptedPRs[u].ID
 					}
 				}
 			}
 			if id != "" {
 				src, title, rawURL, prov := inboxItemLinkMeta(it)
-				candidates = append(candidates, urlCandidate{it: it, itemID: it.ID, todoID: id, source: src, title: title, url: rawURL, provider: prov})
+				candidates = append(candidates, taskapp.NewURLCandidate(it.ID, id, src, title, rawURL, prov))
+				candItems[it.ID] = it
 			}
 		}
 		if it.Agent != nil && it.Agent.TodoID != "" {
@@ -353,40 +302,22 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 		}
 	}
 	b.mu.Unlock()
-	now := time.Now().UTC()
-	var admitted []urlCandidate
-	for _, c := range candidates {
-		_, blocked, _, persistErr := taskapp.PersistGovernedInboxLink(ctx, s.store(), c.todoID, c.itemID, c.source, c.title, c.url, c.provider,
-			links.SourceKindURL(), links.AuthorityAutomatic(), links.ConfidenceNone(), now)
-		if persistErr != nil {
-			s.logf("inbox: persist URL task link %s -> %s: %v", c.itemID, c.todoID, persistErr)
-			continue
-		}
-		if blocked {
-			continue
-		}
-		admitted = append(admitted, c)
-	}
-	if len(admitted) > 0 {
+	if admitted := taskapp.PersistURLCandidates(ctx, s.store(), s.logf, candidates, time.Now().UTC()); len(admitted) > 0 {
 		b.mu.Lock()
 		for _, c := range admitted {
-			if b.items[c.itemID] != c.it || !c.it.open() || itemVisibilityExcludedLocked(c.it) || c.it.externallyRouted() || !inboxTaskLinkEligible(c.it) {
+			it := candItems[c.ItemID()]
+			if b.items[c.ItemID()] != it || !it.open() || itemVisibilityExcludedLocked(it) || it.externallyRouted() || !inboxTaskLinkEligible(it) || it.Agent != nil && it.Agent.TodoID != "" {
 				continue
 			}
-			if c.it.Agent != nil && c.it.Agent.TodoID != "" {
-				continue
+			w := beginWrite(it)
+			if it.Agent == nil {
+				it.Agent = &InboxAgent{State: AgentSkipped}
 			}
-			w := beginWrite(c.it)
-			if c.it.Agent == nil {
-				c.it.Agent = &InboxAgent{State: AgentSkipped}
-			}
-			c.it.Agent.TodoID = c.todoID
-			c.it.Agent.TaskMatchOf, c.it.Agent.TaskMatchHigh = "", false
+			it.Agent.TodoID, it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = c.TodoID(), "", false
 			b.settle(w)
-			writes = append(writes, w)
-			linked[c.it] = true
-			if !slices.Contains(items, c.it) {
-				items = append(items, c.it)
+			writes, linked[it] = append(writes, w), true
+			if !slices.Contains(items, it) {
+				items = append(items, it)
 			}
 		}
 		b.mu.Unlock()
@@ -406,50 +337,291 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 	s.followContinuations(ctx, done) // a handled item gets no signal, but its link follows the work as an open one's does
 }
 
-// fileTaskDone files the open items still linked, after superviseInbox followed any continuation, to a to-do that is
-// done (not cancelled): the work is finished, so the item needs nothing. An item its conversation handles or that has a
-// suggestion stays. Saved like any item write; a failed save undoes it.
-func (s *Service) fileTaskDone(ctx context.Context, items []*InboxItem) {
-	b := &s.inbox
-	followAcceptedPRs := s.inboxSignalsOn(ctx)
-	pending := map[string]bool{}
+func todoTerminalEvent(t Todo) taskapp.TerminalEvent {
+	return taskapp.NewTodoTerminalEvent(t.ID, t.Title, t.InboxItem, t.DoneReason, t.CancelledReason, t.StartError, t.Cancelled(), t.DoneAt, t.CancelledAt, t.UpdatedAt)
+}
+
+func (s *Service) validateFollowTaskTarget(ctx context.Context, itemID, currentTodoID, taskID string, tl *assistantwire.TwinTaskLinkInput) error {
+	if s.ensureTodosLoaded(ctx) != nil {
+		return errSuggestion{"tasks are unavailable; cannot validate follow.task_id"}
+	}
+	t, ok := s.todoNow(taskID)
+	if err := taskapp.ValidateFollowTaskTarget(ctx, s.store(), taskID, itemID, currentTodoID, ok, !ok || t.ItemType == db.ItemTypePersonal || t.isConcern() || isAskTodo(taskID), ok && (t.DoneAt != nil || t.Cancelled()), ok && t.InboxItem == itemID, tl); err != nil {
+		return errSuggestion{err.Error()}
+	}
+	return nil
+}
+
+func (s *Service) waitInboxTaskTerminal() { s.inbox.taskTerm.CloseAndWait() }
+
+func followTaskID(it *InboxItem) string {
+	if it != nil && it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetTask {
+		return string(it.Follow.TaskID)
+	}
+	return ""
+}
+
+const maxInboxTaskEventMarks = 32
+
+func taskEventKey(it *InboxItem, taskID string) string {
+	for _, m := range it.TaskEventMarks {
+		if string(m.TaskID) == taskID {
+			return m.Key
+		}
+	}
+	return ""
+}
+
+func setTaskEventKey(it *InboxItem, taskID assistantwire.TaskID, key string) {
+	clearTaskEventKey(it, taskID)
+	it.TaskEventMarks = append(it.TaskEventMarks, inboxTaskEventMark{TaskID: taskID, Key: key})
+	if len(it.TaskEventMarks) > maxInboxTaskEventMarks {
+		it.TaskEventMarks = append([]inboxTaskEventMark(nil), it.TaskEventMarks[len(it.TaskEventMarks)-maxInboxTaskEventMarks:]...)
+	}
+}
+
+func clearTaskEventKey(it *InboxItem, taskID assistantwire.TaskID) {
+	it.TaskEventMarks = slices.DeleteFunc(it.TaskEventMarks, func(m inboxTaskEventMark) bool { return m.TaskID == taskID })
+	if len(it.TaskEventMarks) == 0 {
+		it.TaskEventMarks = nil
+	}
+}
+
+func hasDeferredTaskEvent(it *InboxItem, taskID string) bool {
+	return it.Agent != nil && slices.ContainsFunc(it.Agent.Pending, func(n inboxNote) bool {
+		return n.Deferred && n.Name == prompts.NoteTaskEvent && string(n.TaskID) == taskID
+	})
+}
+
+func addTaskTerminalChain(b *inboxBook, it *InboxItem, now time.Time, san inboxfollowadapt.Record, link *InboxChainLink) {
+	text := i18n.T(b.userLang(), san.ChainKey)
+	if n := len(it.Chain); n > 0 {
+		e := it.Chain[n-1]
+		if e.Kind == ChainCheck && e.Text == text && e.Detail == san.ChainDetail && e.Link != nil && e.Link.Type == link.Type && e.Link.ID == link.ID {
+			return
+		}
+	}
+	b.chainAdd(it, InboxChainEntry{Kind: ChainCheck, At: now, Text: text, Detail: san.ChainDetail, Link: link})
+}
+
+func (s *Service) notifyInboxTaskTerminal(ev taskapp.TerminalEvent) {
+	if s.stopping.Load() || !ev.Valid() {
+		return
+	}
+	s.inbox.taskTerm.Enqueue(ev, func(next taskapp.TerminalEvent) {
+		ctx, cancel := context.WithTimeout(s.runCtx(), 30*time.Second)
+		defer cancel()
+		s.reconcileInboxTaskTerminal(ctx, next)
+	})
+}
+
+func (s *Service) unresolvedTasksForTerminal(excludeTaskID string) (func(string) bool, map[string][]string) {
+	unresolved, legacy := map[string]bool{}, map[string][]string{}
 	s.todos.mu.RLock()
-	for _, task := range s.todos.todos {
-		if task.InboxItem != "" && (task.DoneAt == nil || task.Cancelled()) {
-			pending[task.InboxItem] = true
+	for _, other := range s.todos.todos {
+		if other.ID != excludeTaskID && other.ItemType != db.ItemTypePersonal && !other.isConcern() && !isAskTodo(other.ID) && other.DoneAt == nil && !other.Cancelled() {
+			unresolved[other.ID] = true
+			if other.InboxItem != "" {
+				legacy[other.InboxItem] = append(legacy[other.InboxItem], other.ID)
+			}
 		}
 	}
 	s.todos.mu.RUnlock()
-	var writes []*inboxWrite
+	return func(id string) bool { return unresolved[id] }, legacy
+}
+
+func (s *Service) reconcileInboxTaskTerminal(ctx context.Context, ev taskapp.TerminalEvent) {
+	if s.stopping.Load() || s.ensureTodosLoaded(ctx) != nil {
+		return
+	}
+	t, ok := s.todoNow(ev.TaskID())
+	if !ok || t.DoneAt == nil || t.ItemType == db.ItemTypePersonal || t.isConcern() || isAskTodo(t.ID) {
+		return
+	}
+	s.inbox.init()
+	if !s.inbox.loaded.Load() && s.inboxDB() != nil && s.inboxReady(ctx) != nil {
+		return
+	}
+	var extra []string
+	hasOpen := false
+	s.inbox.mu.Lock()
+	for _, it := range s.inbox.items {
+		if it != nil && it.open() {
+			hasOpen = true
+			if it.Agent != nil && it.Agent.TodoID == t.ID || followTaskID(it) == t.ID {
+				extra = append(extra, it.ID)
+			}
+		}
+	}
+	s.inbox.mu.Unlock()
+	if !hasOpen {
+		return
+	}
+	ev = todoTerminalEvent(t)
+	unresFn, backlinks := s.unresolvedTasksForTerminal(t.ID)
+	taskapp.ReconcileTaskTerminal(ctx, s.store(), s.inboxTodoLinkReader(), s.logf, ev, extra, unresFn, backlinks,
+		func(ev taskapp.TerminalEvent, san inboxfollowadapt.Record, ids []string, otherOpen map[string]bool) {
+			s.applyInboxTaskTerminal(ctx, ev, t, san, ids, otherOpen, true)
+		})
+}
+
+// fileTaskDone reconciles open Inbox items confirmed to terminal tasks on every handPass.
+func (s *Service) fileTaskDone(ctx context.Context, items []*InboxItem) {
+	s.inbox.taskTerm.Wait()
+	s.inbox.init()
+	var openIDs []string
+	var extraPairs [][2]string
+	s.inbox.mu.Lock()
+	for _, it := range s.inbox.items {
+		if it != nil && it.open() {
+			openIDs = append(openIDs, it.ID)
+			if tid := followTaskID(it); tid != "" {
+				extraPairs = append(extraPairs, [2]string{tid, it.ID})
+			}
+		}
+	}
 	for _, it := range items {
+		if it != nil && it.open() && it.Agent != nil && it.Agent.TodoID != "" {
+			extraPairs = append(extraPairs, [2]string{it.Agent.TodoID, it.ID})
+		}
+	}
+	s.inbox.mu.Unlock()
+	terminal, events := map[string]Todo{}, map[string]taskapp.TerminalEvent{}
+	s.todos.mu.RLock()
+	for _, task := range s.todos.todos {
+		if task.DoneAt != nil && task.ItemType != db.ItemTypePersonal && !task.isConcern() && !isAskTodo(task.ID) {
+			owned := formatOwnedTodo(copyTodoLocked(task))
+			terminal[task.ID], events[task.ID] = owned, todoTerminalEvent(owned)
+		}
+	}
+	s.todos.mu.RUnlock()
+	taskapp.ReconcileAllTerminalTasks(ctx, s.store(), s.inboxTodoLinkReader(), s.logf, openIDs, extraPairs, events, s.unresolvedTasksForTerminal,
+		func(ev taskapp.TerminalEvent, san inboxfollowadapt.Record, ids []string, otherOpen map[string]bool) {
+			s.applyInboxTaskTerminal(ctx, ev, terminal[ev.TaskID()], san, ids, otherOpen, false)
+		})
+}
+
+func (s *Service) applyInboxTaskTerminal(ctx context.Context, ev taskapp.TerminalEvent, t Todo, san inboxfollowadapt.Record, candidateIDs []string, otherOpen map[string]bool, deliverNow bool) {
+	fullCfg, cfgErr := s.inboxConfigFresh(ctx)
+	if cfgErr != nil {
+		return
+	}
+	b, followAcceptedPRs := &s.inbox, s.inboxSignalsOn(ctx)
+	visCfg, agentCfg, policy := fullCfg.Visibility, fullCfg.Agent, compileReplyPolicy(fullCfg.ReplyPolicy)
+	providerAllowed := s.inboxVisibilityProviders(visCfg)
+	modelAllowed, modelCheckErr, checkVis := map[string]bool{}, map[string]bool{}, []*InboxItem(nil)
+	if agentCfg.Enabled {
 		b.mu.Lock()
-		var id string
-		if taskDoneFileable(it) {
-			id = it.Agent.TodoID
-		}
-		b.mu.Unlock()
-		if id == "" || !taskapp.InboxLinkAllowsAutomation(ctx, s.store(), id, it.ID, "") {
-			continue
-		}
-		t, ok := s.todoNow(id) // not under b.mu: todos.mu is taken on its own
-		if !ok || t.DoneAt == nil || t.Cancelled() || pending[it.ID] {
-			continue
-		}
-		b.mu.Lock()
-		if b.items[it.ID] == it && taskDoneFileable(it) && it.Agent.TodoID == id &&
-			(!followAcceptedPRs || !acceptedPRFeedback(t, inboxOpenPR(it))) {
-			now := time.Now()
-			w := beginWrite(it)
-			it.done(now, doneByManager)
-			b.chainAdd(it, InboxChainEntry{Kind: ChainDone, At: now.UTC(), By: doneByManager, Text: i18n.T(b.userLang(), "assistant-inbox_chain.done_task"),
-				Detail: clipRunesTo(t.Title, 60), Link: &InboxChainLink{Type: LinkTodo, ID: id}})
-			it.SettledOf = taskDoneEvidence(id)
-			b.settle(w)
-			writes = append(writes, w)
+		for _, id := range candidateIDs {
+			if it := b.items[id]; it != nil && it.open() && it.Agent != nil && it.Agent.SessionID != "" {
+				checkVis = append(checkVis, it)
+			}
 		}
 		b.mu.Unlock()
 	}
-	s.saveWrites(ctx, writes, "its filing for a finished task")
+	for _, it := range checkVis {
+		if ok, vErr := s.inboxVisibilityModelAllowed(ctx, it); vErr != nil {
+			modelCheckErr[it.ID] = true
+		} else if ok {
+			modelAllowed[it.ID] = true
+		}
+	}
+	now, link := time.Now().UTC(), &InboxChainLink{Type: LinkTodo, ID: t.ID}
+	writes, wakePending, freshWakes, ready := []*inboxWrite(nil), []*inboxWrite(nil), map[*InboxItem]bool{}, []*InboxItem(nil)
+	b.mu.Lock()
+	for _, id := range candidateIDs {
+		it := b.items[id]
+		if it == nil {
+			continue
+		}
+		visExcluded := it.VisibilityExcluded || providerAllowed != nil && !providerAllowed[it.Source] || inboxVisibilityWithMembersExcludedLocked(b, it, visCfg)
+		inFlight := modelCheckErr[id] || it.Handling != nil && (it.Handling.State == HandlingLooking || it.Handling.State == HandlingAgent) || it.Agent != nil && (it.Agent.Wake || it.Handling == nil && it.Agent.State == AgentRunning)
+		hasSession := it.Agent != nil && it.Agent.SessionID != ""
+		compiledErr := error(nil)
+		if policy.appliesToItem(it) {
+			compiledErr = policy.allowsOwnerDraft(it.ReplyPolicy, replyPolicyContentVersion(it))
+		}
+		policyPending := replyPolicyQueuePending(it, fullCfg.ReplyPolicy) || errors.Is(compiledErr, errReplyPolicyMissingSnapshot) || errors.Is(compiledErr, errReplyPolicyStaleSnapshot)
+		replyAllowed := !policyPending && !replyPolicyQueueBlocked(it, fullCfg.ReplyPolicy) && compiledErr == nil
+		lastKey := taskEventKey(it, t.ID)
+		if !agentCfg.Enabled && hasDeferredTaskEvent(it, t.ID) {
+			lastKey = ""
+		}
+		var chk inboxfollowadapt.TaskTerminalCheck
+		chk.Event(ev.EventKind(), assistantwire.TaskID(t.ID), instant.At(ev.EventAt()))
+		chk.Item(it.open(), visExcluded, it.externallyRouted(), currentSuggestion(it) != nil, otherOpen[id], ev.IsDone() && followAcceptedPRs && acceptedPRFeedback(t, inboxOpenPR(it)), inFlight)
+		chk.Reply(itemOffers(it).CanReply == assistantwire.InboxOfferedTrue, it.Kind, it.Source, it.Tier, it.Lark != nil && it.Lark.AtMe, it.RepliedOf != "" && it.RepliedOf == it.Last || ownSend(it, ""))
+		if it.Follow != nil {
+			chk.Follow(it.Follow.TargetKind, it.Follow.TaskID, it.Follow.Next)
+		}
+		chk.Twin(hasSession, hasSession && agentCfg.Enabled && modelAllowed[id] && replyAllowed, hasSession && agentCfg.Enabled && modelAllowed[id] && policyPending)
+		chk.Settlement(it.SettledOf, lastKey)
+		dec := chk.Decide()
+		if dec.IsNoop() || dec.IsDefer() {
+			continue
+		}
+		w := beginWrite(it)
+		switch {
+		case dec.IsArchiveDeterministic():
+			it.Suggestion = nil
+			if it.Agent != nil {
+				it.Agent.Wake, it.Agent.Pending, it.Agent.DeferredAt, it.Agent.WakeSlot = false, nil, nil, false
+			}
+			if it.Handling != nil || hasSession {
+				b.setHandling(it, HandlingDone, "", now)
+			}
+			if it.Follow != nil {
+				it.Follow.CheckAt, it.Follow.Due = nil, false
+			}
+			it.done(now, doneByManager)
+			b.chainAdd(it, InboxChainEntry{Kind: ChainDone, At: now, By: doneByManager, Text: i18n.T(b.userLang(), "assistant-inbox_chain.done_task"), Detail: san.ChainDetail, Link: link})
+			it.SettledOf = "todo:" + t.ID
+			setTaskEventKey(it, san.TaskID, san.DedupKey)
+		case dec.IsWakeTwinOnce():
+			nextStep := ""
+			if it.Follow != nil {
+				nextStep = it.Follow.Next
+			}
+			addTaskTerminalChain(b, it, now, san, link)
+			b.queueInboxWake(it, inboxNote{Name: prompts.NoteTaskEvent, Text: san.EventKind, TaskID: san.TaskID, Who: san.Title, Next: nextStep, Context: san.Summary}, false, now)
+			setTaskEventKey(it, san.TaskID, san.DedupKey)
+			freshWakes[it], wakePending = true, append(wakePending, w)
+			continue
+		case dec.IsSurfaceOwnerDue():
+			if it.Agent != nil {
+				it.Agent.Wake = false
+				b.dropInboxWakes(it)
+			}
+			if it.Follow == nil {
+				it.Follow = &InboxFollow{TargetKind: assistantwire.FollowTargetTask, TaskID: san.TaskID, Who: san.Who}
+			}
+			it.Follow.Checks, it.Follow.Due, it.Follow.CheckAt, it.Tier = 0, true, nil, TierAction
+			b.setHandling(it, HandlingDone, "", now)
+			addTaskTerminalChain(b, it, now, san, link)
+			setTaskEventKey(it, san.TaskID, san.DedupKey)
+		}
+		b.settle(w)
+		writes = append(writes, w)
+	}
+	if len(freshWakes) > 0 {
+		b.admitFreshInboxWakes(agentCfg, now, freshWakes)
+	}
+	for _, w := range wakePending {
+		b.settle(w)
+		writes = append(writes, w)
+		if w.it.Agent != nil && w.it.Agent.Wake {
+			ready = append(ready, w.it)
+		}
+	}
+	b.mu.Unlock()
+	if len(writes) > 0 {
+		failed := s.saveWrites(ctx, writes, "its linked task terminal update")
+		for _, it := range ready {
+			if deliverNow && !failed[it.ID] {
+				s.deliverNotes(ctx, it)
+			}
+		}
+	}
 }
 
 // matchInboxTaskURL finds a unique deterministic URL/repository task match for one open item.
@@ -476,13 +648,3 @@ func (s *Service) matchInboxTaskURL(ctx context.Context, target *InboxItem) stri
 	s.inbox.mu.Unlock()
 	return idx.Match(matchItemOf(target), closes)
 }
-
-// taskDoneFileable: an open item with a confirmed task link that its finishing may file. Under b.mu.
-func taskDoneFileable(it *InboxItem) bool {
-	return !it.VisibilityExcluded && it.open() && it.Agent != nil && it.Agent.TodoID != "" &&
-		it.Agent.SessionID == "" && !it.handled() &&
-		currentSuggestion(it) == nil && it.SettledOf != taskDoneEvidence(it.Agent.TodoID)
-}
-
-// taskDoneEvidence is SettledOf for an item filed because its to-do finished.
-func taskDoneEvidence(todoID string) string { return "todo:" + todoID }

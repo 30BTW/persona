@@ -2105,6 +2105,7 @@ func (s *Service) setTodoRowLocked(id string, row db.TodoRow, guard func(*Todo) 
 	t.Title = row.Title
 	t.Notes = row.Notes
 	becameDone := t.DoneAt == nil && row.DoneAt != nil
+	becameTerminal := becameDone || (t.DoneAt != nil && t.StartError != "" && !t.Cancelled() && row.DoneAt != nil && (row.StartError == "" || row.DoneBy == db.DoneByCancelled))
 	if becameDone {
 		// A stopped Agent can keep the same binding when its task is closed and later reopened.
 		now := time.Now()
@@ -2147,12 +2148,15 @@ func (s *Service) setTodoRowLocked(id string, row db.TodoRow, guard func(*Todo) 
 	}
 	out := formatOwnedTodo(copyTodoLocked(t))
 	closing := larkhost.ThreadClosing(becameDone, t.StartError, t.DoneReason)
-	if !reopened && !becameDone && closing == nil {
+	if !reopened && !becameDone && !becameTerminal && closing == nil {
 		return out, doneKeys, nil, true
 	}
 	return out, doneKeys, func() {
 		if becameDone {
 			s.markAgentSendReplyTodoDone(id, time.Now())
+		}
+		if becameTerminal && out.ItemType != db.ItemTypePersonal && !out.isConcern() && !isAskTodo(id) {
+			s.notifyInboxTaskTerminal(todoTerminalEvent(out))
 		}
 		if reopened {
 			s.dropSourcePlan(id) // what was planned to be told may not be what it comes to now (todo_source.go)
@@ -2613,15 +2617,18 @@ func (s *Service) failTodoIf(ctx context.Context, id, reason string, keep func(T
 	}
 	s.todos.mu.Lock()
 	t := s.todos.todos[id]
-	var before Todo
+	var before, after Todo
 	var failKeys [][2]string
 	var closing *larkhost.ThreadEvent
+	becameFailed := false
 	if t != nil {
 		before = copyTodoLocked(t)
+		becameFailed = t.DoneAt == nil && row.StartError != ""
 		closing = larkhost.ThreadClosing(t.DoneAt == nil, reason, "")
 		s.todos.indexTodoLocked(t, false)
 		t.DoneAt, t.StartError, t.UpdatedAt = row.DoneAt, row.StartError, row.UpdatedAt
 		s.todos.indexTodoLocked(t, true)
+		after = formatOwnedTodo(copyTodoLocked(t))
 		for _, a := range t.Agents {
 			key := [2]string{a.MachineID, a.SessionID}
 			if s.todos.activeBySession[key] == id {
@@ -2634,6 +2641,9 @@ func (s *Service) failTodoIf(ctx context.Context, id, reason string, keep func(T
 	s.todos.writing.Unlock()
 	if t == nil {
 		return false, db.ErrTodoNotFound
+	}
+	if becameFailed && after.ItemType != db.ItemTypePersonal && !after.isConcern() && !isAskTodo(id) {
+		s.notifyInboxTaskTerminal(todoTerminalEvent(after))
 	}
 	if closing != nil {
 		s.chat().ThreadPost(id, *closing)

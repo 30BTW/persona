@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -123,6 +124,7 @@ type inboxBook struct {
 	forwardLedger   map[string]inboxTodoForwardRecord
 	forwardPending  map[string]inboxTodoForwardRecord
 	forwardInFlight map[string]bool
+	taskTerm        taskapp.TerminalQueue
 }
 
 // inboxVia is what the last round said a subscription reads (the connector's id and the source's name), for the AI

@@ -345,6 +345,11 @@ func (b *inboxBook) releaseInboxAgent(it *InboxItem, state, reason string, now t
 		}
 	}
 	if a := it.Agent; a != nil {
+		for _, n := range a.Pending {
+			if n.Name == prompts.NoteTaskEvent && n.TaskID != "" {
+				clearTaskEventKey(it, n.TaskID)
+			}
+		}
 		a.InterruptedByDisable = byDisable && active
 		a.Pending, a.Wake, a.Back, a.RetryAfter = nil, false, "", nil
 		a.DeferredAt, a.WakeSlot = nil, false

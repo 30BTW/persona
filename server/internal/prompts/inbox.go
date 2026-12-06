@@ -347,7 +347,8 @@ type InboxHandlingNote struct {
 	Next             string // the next step to consider on a due check
 	Checks           int    // the consecutive due check's number, starting at 1
 	Machine, Session string
-	Handoff          bool // the note goes to a conversation the event was handed to (wrapped by inbox/handoff_note)
+	TaskID           string // linked task id for NoteTaskEvent
+	Handoff          bool   // the note goes to a conversation the event was handed to (wrapped by inbox/handoff_note)
 }
 
 // The notes (their templates).
@@ -355,6 +356,7 @@ const (
 	NoteNewMessages  = "inbox/handling/new_messages"
 	NoteSent         = "inbox/handling/sent"
 	NoteCheck        = "inbox/handling/check"
+	NoteTaskEvent    = "inbox/handling/task_event"
 	NoteAgentStarted = "inbox/handling/agent_started"
 	NoteAgentStopped = "inbox/handling/agent_stopped"
 	NoteHandback     = "inbox/handling/handback"
@@ -366,6 +368,10 @@ const (
 )
 
 func RenderInboxHandlingNote(name string, n InboxHandlingNote) string {
+	if name == NoteTaskEvent {
+		n.TaskID = sanitizeSuggestedToken(n.TaskID)
+		n.Text = sanitizeSuggestedToken(n.Text)
+	}
 	return render(name, n)
 }
 

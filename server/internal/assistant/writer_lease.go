@@ -239,6 +239,7 @@ func (s *Service) drainInflight(timeout time.Duration) bool {
 		wg.Go(s.stopSuperviseTimers)
 		wg.Go(func() { s.parkWatchSweep.Lock(); s.parkWatchSweep.Unlock() })
 		wg.Go(s.notifs.deliveryWG.Wait)
+		wg.Go(s.waitInboxTaskTerminal)
 		wg.Wait()
 		close(done)
 	}()

@@ -70,5 +70,8 @@
   "check_due": "Time to look again",
   "check_follow_up_ask": "Checked 3 times with no news. Keep following?",
   "check_started_next": "Checked again on schedule: {next}",
-  "check_started": "Checked again on schedule"
+  "check_started": "Checked again on schedule",
+  "task_event_done": "Linked task finished — review follow-up",
+  "task_event_cancelled": "Linked task was cancelled — review follow-up",
+  "task_event_failed_start": "Linked task failed to start — review follow-up"
 }

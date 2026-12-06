@@ -53,6 +53,28 @@ func TestTaskLinkLifecycleEnumValidation(t *testing.T) {
 			t.Fatalf("TwinTaskLinkAction(%q).Valid() = true, want false", invalid)
 		}
 	}
+
+	for _, valid := range []InboxFollowTargetKind{FollowTargetCounterparty, FollowTargetTask, FollowTargetExternalEntity} {
+		if !valid.Valid() {
+			t.Fatalf("InboxFollowTargetKind(%q).Valid() = false, want true", valid)
+		}
+	}
+	for _, invalid := range []InboxFollowTargetKind{"", "TASK", "person", "external"} {
+		if invalid.Valid() {
+			t.Fatalf("InboxFollowTargetKind(%q).Valid() = true, want false", invalid)
+		}
+	}
+
+	for _, valid := range []InboxFollowExternalRef{"github:org/repo#42", "linear:ENG-123", "pr:99"} {
+		if !valid.Valid() {
+			t.Fatalf("InboxFollowExternalRef(%q).Valid() = false, want true", valid)
+		}
+	}
+	for _, invalid := range []InboxFollowExternalRef{"", " ", " lead", "trail ", "bad\nline", "bad\x00null", "bad\u2028sep", InboxFollowExternalRef(strings.Repeat("a", 257))} {
+		if invalid.Valid() {
+			t.Fatalf("InboxFollowExternalRef(%q).Valid() = true, want false", invalid)
+		}
+	}
 }
 
 func TestInboxLinkedTaskWireBackwardCompatAndOmitEmpty(t *testing.T) {

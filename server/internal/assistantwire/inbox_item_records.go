@@ -49,11 +49,14 @@ type InboxMergeRef struct {
 // at it again (CheckAt), how many times in a row it was looked at again with nothing new (Checks), and whether that
 // time came with nobody to look (Due: the AI twin was off, so it went back to the user).
 type InboxFollow struct {
-	Who     string     `json:"who,omitempty"`
-	Next    string     `json:"next,omitempty"`
-	CheckAt *time.Time `json:"check_at,omitempty"`
-	Checks  int        `json:"checks,omitempty"`
-	Due     bool       `json:"due,omitempty"`
+	Who         string                 `json:"who,omitempty"`
+	Next        string                 `json:"next,omitempty"`
+	CheckAt     *time.Time             `json:"check_at,omitempty"`
+	Checks      int                    `json:"checks,omitempty"`
+	Due         bool                   `json:"due,omitempty"`
+	TargetKind  InboxFollowTargetKind  `json:"target_kind,omitempty"`
+	TaskID      TaskID                 `json:"task_id,omitempty"`
+	ExternalRef InboxFollowExternalRef `json:"external_ref,omitempty"`
 }
 
 // InboxHandling is the processing conversation bound to an event.
