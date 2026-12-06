@@ -633,7 +633,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   );
   const capsules = (
     <>
-      {stackedAsks.length > 0 && (
+      {stackedAsks.length > 0 && !directWaiting && (
         <button type="button" data-next-own-ask onClick={openNextOwn} className={cx(DOCK_CAPSULE, "gap-2 bg-field font-medium text-ink hover:bg-hover")}>
           <span className="whitespace-nowrap">{t("assistant-tasks.next_unanswered")}</span>
           <span className="tabular-nums text-ink-2">{stackedAsks.length}</span>
@@ -671,7 +671,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       <Suspense fallback={<div className="flex h-11 shrink-0 items-center justify-center"><Loading /></div>}>
         <LazyDecisionDock turnAsks={turnAsks} taskDecisions={taskDecisions} focusDecision={focusDecision} clearTray={clearTray} decisionId={decisionId}
           turnItems={turnItems} conversation={conversation} openDecisionSource={openDecisionSource} inCall
-          sourceOpen={sourceOpen} trayOpen={Boolean(tray)} capsule={DOCK_CAPSULE} revealRef={revealDecision} />
+          sourceOpen={sourceOpen} trayOpen={Boolean(tray)} capsule={DOCK_CAPSULE} revealRef={revealDecision} ownEntry={!directWaiting} />
       </Suspense>
     );
   }
@@ -684,7 +684,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
         <Suspense fallback={null}>
           <LazyDecisionDock turnAsks={turnAsks} taskDecisions={taskDecisions} focusDecision={focusDecision} clearTray={clearTray} decisionId={decisionId}
             turnItems={turnItems} conversation={conversation} openDecisionSource={openDecisionSource} inCall={false}
-            sourceOpen={sourceOpen} trayOpen={Boolean(tray)} capsule={DOCK_CAPSULE} revealRef={revealDecision}
+            sourceOpen={sourceOpen} trayOpen={Boolean(tray)} capsule={DOCK_CAPSULE} revealRef={revealDecision} ownEntry={!directWaiting}
             entrySlot={entrySlot} onShownChange={setPagerShown} decisionScroll={decisionScroll} />
         </Suspense>
       )}
@@ -716,7 +716,7 @@ export const RouteChip = memo(function RouteChip({ conversation }: { conversatio
       <span title={typeof route === "object" ? t("todos.ask_chat_hint") : undefined} className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-accent-tint pl-3 pr-1 text-[12.5px] font-semibold text-accent">
         <Icon name="send" size={12} />
         <span className="min-w-0 truncate">{t(typeof route === "object" ? "todos.ask_chat_route" : "assistant-tasks.say_to", { title: todo.title })}</span>
-        <button type="button" aria-label={t("assistant-tasks.give_back")} onClick={() => setRoute(conversation, null)} className="flex size-5 items-center justify-center rounded-full hover:bg-hover">
+        <button type="button" aria-label={t("assistant-tasks.give_back")} onClick={() => setRoute(conversation, null)} className="touch-hit flex size-5 items-center justify-center rounded-full hover:bg-hover">
           <Icon name="x" size={11} />
         </button>
       </span>

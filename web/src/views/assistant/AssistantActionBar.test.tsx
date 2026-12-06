@@ -1694,6 +1694,35 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(row()?.textContent).not.toContain(t("assistant-tasks.progress_stopped"));
   });
 
+  // #24698 (S09): three capsules said "your turn" in the main conversation. There Needs you counts the conversation's
+  // own cards and its decisions, so it is the one urgent entry; another conversation keeps its own, since its Needs
+  // you entry does not count them.
+  it.each([true, false])("keeps one urgent entry in the main conversation and both elsewhere (main=%s)", async (main) => {
+    const ask: Interaction = {
+      id: "own-ask-1", machine_id: "demo", session_id: conversation, kind: "question", created_at: at,
+      questions: [{ question: "Which release should go first?", header: "Release", multi_select: false,
+        options: [{ label: "The small one" }, { label: "The whole batch" }] }],
+    };
+    mainChat = main ? conversation : undefined;
+    moreInteractions = [ask];
+    await act(async () => { await refresh(); await refreshTodos(); });
+    act(() => root.render(<StrictMode><AssistantActionBar conversation={conversation} ownAsks={[ask]} turnAsks={[ask]} /></StrictMode>));
+    await act(async () => { await import("./DecisionPager"); });
+
+    const nextOwn = host.querySelector("[data-next-own-ask]");
+    const decide = host.querySelector("[data-decision-entry]");
+    if (main) {
+      expect(nextOwn).toBeNull();
+      expect(decide).toBeNull();
+      // the one entry counts it, and its row still opens the card
+      expect(entry("needs").textContent).toContain("1");
+      await act(async () => entry("needs").click());
+      expect(host.querySelector(`[data-own-ask="${ask.id}"]`)).not.toBeNull();
+    } else {
+      expect(decide).not.toBeNull();
+    }
+  });
+
   it("counts a plan waiting for Start as one Needs you row, where Start is one click away", () => {
     const waiting: TaskPlan = { id: "tray-open-plan", conversation, state: "open", created_at: at, tasks: [{ title: "Diet card", prompt: "Build it", cwd: "/demo", machine: "demo" }, { title: "Fix the supervisor", prompt: "Fix it", cwd: "/demo", machine: "demo" }] };
     act(() => {

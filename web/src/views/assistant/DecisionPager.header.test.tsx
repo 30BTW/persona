@@ -81,11 +81,11 @@ describe("To decide's run in the card's header", () => {
     expect(host.querySelector("[data-decision-dots]")).toBeNull();
   });
 
-  it("keeps the dots over the card for now", () => {
+  it("says where the card is once: the header's chip, no dots over it (#24698)", () => {
     act(() => root.render(<Pager cards={[{ interaction: approval }, { interaction: question }]} />));
-    const dots = host.querySelector("[data-decision-dots]")!;
-    expect(dots.children).toHaveLength(2);
-    expect(card().contains(dots)).toBe(false);
+    expect(host.querySelector("[data-decision-dots]")).toBeNull();
+    expect(position()).toHaveLength(1);
+    expect(host.querySelector("[data-decision-position]")?.textContent).toBe("1 / 2");
   });
 
   it("names the task as the header's source, not on a line of its own", () => {

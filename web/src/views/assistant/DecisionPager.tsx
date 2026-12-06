@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject, typ
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { blockedDecisionSkip, decisionSource } from "../../lib/decision-details";
-import { decisionCards, decisionDots, type DecisionCard } from "../../lib/decision-pager";
+import { decisionCards, type DecisionCard } from "../../lib/decision-pager";
 import type { Interaction, Item } from "../../lib/types";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -60,14 +60,6 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
         const y = touch.clientY - before.y;
         if (Math.abs(x) >= 48 && Math.abs(x) > 2 * Math.abs(y)) pager.go(pager.at + (x < 0 ? 1 : -1));
       }}>
-      {/* the dots stay over the card for now: whether they go, now the header says "2 / 5", is the owner's call */}
-      {pager.count > 1 && (
-        <div data-decision-dots aria-hidden className="flex shrink-0 items-center gap-1 px-1 py-1">
-          {decisionDots(pager.count, pager.at).map((dot) => (
-            <span key={dot} className={cx("h-1.5 rounded-full", dot === pager.at ? "w-3 bg-accent" : "w-1.5 bg-ink-3 opacity-40")} />
-          ))}
-        </div>
-      )}
       <div className="min-h-0 shrink overflow-y-auto overscroll-contain p-1" data-scroll-box>
         <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, editor: pager.editor, edit: pager.edit, navigation, viewSource, position, source: card.taskTitle, onCollapse: collapseAction, skipHint }}>
           <InteractionCard ix={card.interaction} />
@@ -83,8 +75,8 @@ export function DecisionEntry({ pager, expanded, controls, capsule, onToggle }: 
   if (!pager.count) return null;
   return (
     <button type="button" data-decision-entry aria-expanded={expanded} aria-controls={expanded ? controls : undefined} onClick={onToggle}
-      className={cx(capsule, "gap-2 font-medium", expanded ? "bg-ink text-surface" : "bg-field text-ink hover:bg-hover")}>
-      <Icon name="hand" size={14} className={expanded ? "text-surface" : "text-status-needs-ink"} />
+      className={cx(capsule, "gap-2 font-medium", expanded ? "bg-surface text-ink shadow-btn" : "bg-field text-ink hover:bg-hover")}>
+      <Icon name="hand" size={14} className="text-status-needs-ink" />
       <span>{t("assistant-tasks.to_decide")}</span>
       <span className="tabular-nums">{pager.count}</span>
       {pager.arrived > 0 && <span className="tabular-nums">+{pager.arrived}</span>}
@@ -93,7 +85,7 @@ export function DecisionEntry({ pager, expanded, controls, capsule, onToggle }: 
 }
 
 /** Lazily loaded wrapper owning useDecisionPager + DecisionPager + DecisionEntry so pager state stays off the first screen when no decisions wait, without remounting the action bar's trays, capsules, or TaskBoard. */
-export function DecisionDock({ turnAsks, taskDecisions, focusDecision, clearTray, decisionId, turnItems, conversation, openDecisionSource, inCall, sourceOpen, trayOpen, capsule, revealRef, entrySlot, onShownChange, decisionScroll }: {
+export function DecisionDock({ turnAsks, taskDecisions, focusDecision, clearTray, decisionId, turnItems, conversation, openDecisionSource, inCall, sourceOpen, trayOpen, capsule, revealRef, entrySlot, onShownChange, decisionScroll, ownEntry = true }: {
   turnAsks: readonly Interaction[];
   taskDecisions: readonly DecisionCard[];
   focusDecision?: string;
@@ -108,6 +100,10 @@ export function DecisionDock({ turnAsks, taskDecisions, focusDecision, clearTray
   capsule: string;
   revealRef: MutableRefObject<((id: string) => boolean) | null>;
   entrySlot?: HTMLElement | null;
+  /** Whether the pager draws a capsule of its own (#24698). False in the main conversation, where Needs you counts
+   *  these cards and is the one urgent entry: a folded card comes back from its row there. Other conversations keep
+   *  it, since their Needs you entry does not count them. */
+  ownEntry?: boolean;
   onShownChange?: (shown: boolean) => void;
   decisionScroll?: RefObject<DecisionScroll | null>;
 }) {
@@ -142,7 +138,7 @@ export function DecisionDock({ turnAsks, taskDecisions, focusDecision, clearTray
   useEffect(() => () => onShownChange?.(false), [onShownChange]);
   const collapse = () => {
     if (panel.current?.contains(document.activeElement)) {
-      entrySlot?.querySelector<HTMLButtonElement>("[data-decision-entry]")?.focus({ preventScroll: true });
+      entrySlot?.querySelector<HTMLButtonElement>(ownEntry ? "[data-decision-entry]" : '[data-tray-entry="needs"]')?.focus({ preventScroll: true });
     }
     pager.collapse();
   };
@@ -154,7 +150,7 @@ export function DecisionDock({ turnAsks, taskDecisions, focusDecision, clearTray
     }} inCall={inCall} />
   );
   if (inCall) return decisionPanel;
-  const entry = entrySlot && pager.count > 0
+  const entry = ownEntry && entrySlot && pager.count > 0
     ? createPortal(
       <DecisionEntry pager={pager} expanded={showPager} controls={decisionId} capsule={capsule} onToggle={() => {
         if (showPager) pager.collapse();
