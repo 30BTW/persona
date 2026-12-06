@@ -263,18 +263,18 @@ function SourceRuleOverrides({ selection, edit, request, current, manager }: {
   };
   return <Group title={text("source_overrides")} anchor="knowledge-source-overrides" footer={text("source_overrides_hint")}>
     <div className="px-4 py-3">
-      <label className="mb-3 block text-[12px] text-ink-2">{text("override_source")}
+      <label className="mb-3 block text-label text-ink-2">{text("override_source")}
         <select aria-label={text("override_source")} value={source} onChange={(e) => setSource(e.target.value)} className={`${settingsInputClass} mt-1`} data-source-override-select>
           <option value="">{text("choose_override_source")}</option>
           {options.map((id) => <option key={id} value={id}>{connectorName(id)} · {id}</option>)}
         </select>
       </label>
-      {error && <p role="alert" className="mb-2 text-[12px] text-red">{error}</p>}
-      {!source && <p className="text-[12px] leading-relaxed text-ink-3">{text("source_overrides_empty")}</p>}
-      {source && options.length === 0 && <p className="text-[12px] text-ink-3">{text("no_sources")}</p>}
+      {error && <p role="alert" className="mb-2 text-label text-red">{error}</p>}
+      {!source && <p className="text-label leading-relaxed text-ink-3">{text("source_overrides_empty")}</p>}
+      {source && options.length === 0 && <p className="text-label text-ink-3">{text("no_sources")}</p>}
       {source && <>
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <span className="min-w-0 flex-1 break-words text-[12px] text-ink-3">{text("source_overrides_for", { source })}</span>
+          <span className="min-w-0 flex-1 break-words text-label text-ink-3">{text("source_overrides_for", { source })}</span>
           {configuredIds.includes(source) && <Button tone="quiet" onClick={removeSource} data-source-remove-all>{text("remove_source_overrides")}</Button>}
         </div>
         {MESSAGE_RULES.map((name) => {
