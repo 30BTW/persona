@@ -2802,7 +2802,7 @@ func (s *Service) reopenTodo(ctx context.Context, id string) error {
 }
 
 // reopenFailedTodo reopens a task whose agent did not start, for its start again (retryTask): its error cleared, the
-// same todo; not ok when another assistant sharing the store reopened it first (the todo as it is then).
+// same todo; not ok when another start or assistant reopened the failure failureAt names first (the todo as it is then).
 func (s *Service) reopenFailedTodo(ctx context.Context, id string, failureAt ...time.Time) (Todo, *db.TodoRun, bool, error) {
 	cur, ok, err := s.todo(ctx, id)
 	if err != nil {
@@ -2821,19 +2821,18 @@ func (s *Service) reopenFailedTodo(ctx context.Context, id string, failureAt ...
 	row.SomedayUntil = nil // retried: out of Someday, as db.RetryTodo does on the store
 	row.SeenAt, row.AutoSeenUndone = nil, false
 	var run *db.TodoRun
+	r := &row // without a store, as with one (RetryTodo): not when the failure the caller read is gone already (#22159)
 	if st := s.todoDB(); st != nil {
-		r, queued, err := st.RetryTodo(ctx, id, now, failureAt...)
-		if err != nil {
-			s.todos.writing.Unlock()
-			return Todo{}, nil, false, err
-		}
-		if r == nil {
-			s.todos.writing.Unlock()
-			cur, _ := s.todoNow(id)
-			return formatTodo(cur), nil, false, nil
-		}
-		row, run = *r, queued
+		r, run, err = st.RetryTodo(ctx, id, now, failureAt...)
+	} else if mem, _ := s.todoNow(id); len(failureAt) > 0 && (mem.DoneAt == nil || !mem.DoneAt.Equal(failureAt[0])) {
+		r = nil
 	}
+	if r == nil || err != nil {
+		s.todos.writing.Unlock()
+		cur, _ := s.todoNow(id)
+		return formatTodo(cur), nil, false, err
+	}
+	row = *r
 	out, doneKeys, applied := s.setTodoRow(id, row, nil)
 	s.todos.writing.Unlock()
 	if applied {
