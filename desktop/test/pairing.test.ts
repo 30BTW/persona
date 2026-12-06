@@ -72,6 +72,13 @@ test("appPairingURL matches a hub connected through an alt or via member candida
   assert.equal(appPairingURL(loopbackMember, viaLoopback, { allowLoopbackHTTP: true }), "http://127.0.0.1:18661/?token=jp_loop");
 });
 
+test("a pairing link without a hub id can sign in at the active LAN address", () => {
+  const lan = parseHubAddress("http://home.example:18660/persona");
+  const raw = "persona://pair?url=https://hub.example/persona&alt=http://home.example:18660/persona&token=jp_lan";
+  assert.equal(appPairingURL(lan, raw), "http://home.example:18660/persona/?token=jp_lan");
+  assert.equal(appPairingURL(parseHubAddress("http://home.example:18660"), raw), undefined);
+});
+
 test("the Windows overlay is a visible local asset", () => {
   assert.ok(NEEDS_YOU_OVERLAY.startsWith("data:image/svg+xml;base64,"));
   const svg = Buffer.from(NEEDS_YOU_OVERLAY.split(",")[1]!, "base64").toString("utf8");

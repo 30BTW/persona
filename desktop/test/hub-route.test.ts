@@ -219,6 +219,84 @@ test("probePairing prefers center within grace, finishes immediately when center
   assert.equal(rejected.tried.every(t => t.outcome === "not_your_hub"), true);
 });
 
+test("alt-only pairing checks the named hub's own identity before handing off the token", async () => {
+  const parsed = parseConnectInput(
+    "persona://pair?url=https://hub.example&alt=http://home.example:18660&hub=hub-home&token=jp_example",
+  );
+  assert.equal(parsed.kind, "hub");
+  const candidates = pairingCandidates(parsed);
+  const inspectHealth = (body: object): CandidateInspector => async candidate => candidate.address === 0
+    ? { outcome: "unreachable" }
+    : classifyHealthResponse(200, JSON.stringify(body), candidate.hubId, candidate.allowCenter);
+  const paired = await probePairing(candidates, { inspect: inspectHealth({ ok: true, hub_id: "hub-home" }) });
+  assert.ok(paired.winner);
+  assert.equal(withInitialToken(paired.winner.hub, parsed.initialURL), "http://home.example:18660/#token=jp_example");
+
+  const otherHub = await probePairing(candidates, {
+    inspect: inspectHealth({ ok: true, hub_id: "hub-other", center: { hub_id: "hub-home" } }),
+  });
+  assert.equal(otherHub.winner, undefined);
+  assert.equal(otherHub.tried[1]?.outcome, "not_your_hub");
+  const unnamed = await probePairing(candidates, { inspect: inspectHealth({ ok: true }) });
+  assert.equal(unnamed.winner, undefined);
+});
+
+test("alt-only pairing without a hub id saves addresses and pins for startup and live failover", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "persona-alt-route-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = new JSONStore(join(dir, "desktop-state.json"));
+
+  const primary = "https://hub.example/persona/";
+  const lan = "http://home.example:18660/";
+  const tls = "https://home.example:18662/";
+  const fp = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const parsed = parseConnectInput(
+    `persona://pair?url=${primary}&alt=${lan}&alt=${tls}&tls=18662&fp=${fp}&token=jp_example`,
+  );
+  assert.equal(parsed.kind, "hub");
+  assert.equal(parsed.hubId, undefined);
+  assert.equal(parsed.via, undefined);
+  const candidates = pairingCandidates(parsed);
+  const reachable = new Set([lan]);
+  const inspect: CandidateInspector = async c => reachable.has(c.hub.url.href)
+    ? classifyHealthResponse(200, '{"ok":true}', c.hubId, c.allowCenter)
+    : { outcome: "unreachable" };
+
+  const paired = await probePairing(candidates, { inspect });
+  assert.equal(paired.winner?.hub.url.href, lan);
+  assert.deepEqual(candidates[2]?.pin, { origin: new URL(tls).origin, fp });
+  const savedRoute = buildSavedHubRoute({ primary: parsed.hub, alt: parsed.alt ?? [] });
+  await store.update({ hub: primary, hubRoute: savedRoute, pins: parsed.altPins });
+
+  const saved = await store.read<{ hub: string; hubRoute: unknown; pins: Record<string, string> }>();
+  assert.ok(saved);
+  const restored = parseSavedHubRoute(saved.hubRoute, { expectedPrimary: parseHubAddress(saved.hub) });
+  assert.deepEqual(restored, { primary, alt: [lan, tls] });
+  assert.ok(restored);
+  const restoredCandidates = routeCandidates(restored, saved.pins);
+  assert.deepEqual(restoredCandidates[2]?.pin, candidates[2]?.pin);
+  const startup = await pickRoute(restoredCandidates, { inspect });
+  assert.equal(startup?.hub.url.href, lan);
+  assert.ok(startup);
+
+  const controller = new HubRouteController({ route: restored, active: startup.hub, pins: saved.pins, inspect, onReroute: async () => true });
+  t.after(() => controller.stop());
+  reachable.add(primary);
+  await controller.recheckPreferred();
+  assert.equal(controller.active.url.href, primary);
+  reachable.delete(primary);
+  await controller.handleActiveFailure();
+  assert.equal(controller.active.url.href, lan);
+});
+
+test("an alt address does not enable via members without a hub id", () => {
+  const parsed = parseConnectInput(
+    "persona://pair?url=https://hub.example&alt=http://home.example:18660&via=https://member.example&token=jp_example",
+  );
+  assert.equal(parsed.kind, "hub");
+  assert.deepEqual(pairingCandidates(parsed).map(c => c.hub.url.href), ["https://hub.example/", "http://home.example:18660/"]);
+});
+
 test("inspectCandidate probes real local HTTP member and pinned HTTPS center without sending tokens", async t => {
   const seenRequests: Array<{ path: string; auth: string | undefined }> = [];
   const memberServer = createHTTPServer((req, res) => {
@@ -366,7 +444,7 @@ test("SavedHubRoute persists through JSONStore and pickRoute routes cold starts 
   // Stale route does not attach to an overridden or manually changed hub.
   assert.equal(parseSavedHubRoute(raw?.hubRoute, { expectedPrimary: parseHubAddress("https://other.example.com/") }), undefined);
 
-  // Single-hub pairings save no hubRoute.
+  // A pairing with no alternate address saves no hubRoute.
   assert.equal(buildSavedHubRoute({ primary: center, hubId: "hub-center" }), undefined);
 
   const candidates = routeCandidates(restored!);
@@ -558,10 +636,10 @@ test("isConnectivityFailureError distinguishes network outages from aborts", () 
   assert.equal(isConnectivityFailureError("ERR_CERT_AUTHORITY_INVALID"), false);
 });
 
-test("main.ts wires via pairing probing, route persistence, failover, and center recovery", async () => {
+test("main.ts probes every multi-address pairing before loading and wires saved route recovery", async () => {
   const main = await source("main.ts");
-  assert.match(main, /usesViaPairing\(/, "connect must check usesViaPairing so legacy links stay untouched");
-  assert.match(main, /probePairing\(/, "via links must probe candidates concurrently before loading");
+  assert.match(main, /const candidates = pairingCandidates\([^;]+\);\s+if \(candidates.length > 1\) \{/, "connect must probe when any alternate address is eligible");
+  assert.match(main, /probePairing\(candidates,/);
   assert.match(main, /hubRoute/, "main.ts must persist and restore saved route candidates");
   assert.match(main, /HubRouteController/, "main.ts must drive member fallback and center recovery");
   assert.match(main, /!live\.busy\(\)/, "center recovery must not interrupt a live call or meeting recording");

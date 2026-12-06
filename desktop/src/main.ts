@@ -719,13 +719,14 @@ async function showSetup(): Promise<void> {
       let nextInitialURL: string | undefined = parsed.autoSignIn ? parsed.initialURL : undefined;
       let nextRoute: SavedHubRoute | undefined;
 
-      if (usesViaPairing(parsed)) {
+      const candidates = pairingCandidates({ ...parsed, ...(verifiedPin ? { pin: verifiedPin } : {}) });
+      if (candidates.length > 1) {
         const probeAbort = new AbortController();
         const cancelProbe = () => probeAbort.abort();
         setup.once("closed", cancelProbe);
         let probed;
         try {
-          probed = await probePairing(pairingCandidates(parsed), { signal: probeAbort.signal });
+          probed = await probePairing(candidates, { signal: probeAbort.signal });
         } finally {
           if (!setup.isDestroyed()) setup.removeListener("closed", cancelProbe);
         }
@@ -746,16 +747,16 @@ async function showSetup(): Promise<void> {
             ok: false,
             errorCode: info.code,
             ...(info.technical ? { technical: info.technical } : {}),
-            error: "Could not reach the hub or any linked member.",
+            error: "Could not connect to the hub.",
           };
         }
         next = probed.winner.hub;
         nextInitialURL = withInitialToken(probed.winner.hub, parsed.initialURL);
         nextRoute = buildSavedHubRoute({
           primary: parsed.hub,
-          hubId: parsed.hubId,
+          ...(parsed.hubId ? { hubId: parsed.hubId } : {}),
           ...(parsed.alt ? { alt: parsed.alt } : {}),
-          ...(parsed.via ? { via: parsed.via } : {}),
+          ...(usesViaPairing(parsed) ? { via: parsed.via } : {}),
           ...(!probed.winner.center ? { answeredMember: probed.winner.hub } : {}),
         });
       } else if (!parsed.autoSignIn && hubRoute && parsed.hub.url.href === hubRoute.primary) {
@@ -798,15 +799,11 @@ async function showSetup(): Promise<void> {
         }
         try {
           attempt.persisting = true;
-          await store().update({ hub: next.url.href });
-          await store().update(
-            nextRoute
-              ? { hub: nextRoute.primary, hubRoute: nextRoute }
-              : { hubRoute: undefined },
-          );
-          if (verifiedPin || parsed.altPins) {
-            await store().update({ pins: hubPins });
-          }
+          await store().update({
+            hub: nextRoute?.primary ?? next.url.href,
+            hubRoute: nextRoute,
+            ...(verifiedPin || parsed.altPins ? { pins: hubPins } : {}),
+          });
         } catch (error) {
           // Do not leave a live window using a hub that the setup state no longer owns.
           if (generation === hubWindow.generation && hub?.url.href === next.url.href) {

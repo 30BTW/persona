@@ -381,6 +381,7 @@ In `hub.json`: `"public_url": "https://hub.example.com/persona"`. To verify: ope
 
 The sign-in page does not teach the command line (#3356, `docs/assistant/onboarding.md` 4.2). The first choice is **Sign in with your signed-in phone**: it tells you to find **Connect a new device** in the signed-in device’s settings and choose **Browser**;
 phones / tablets scan the code with the camera and sign in directly, and on a computer you click **Copy sign-in link** and open it or paste it here. The second choice is the **Paste a sign-in or pairing link** box.
+Pasting a `persona://pair` link extracts its token and signs in to the hub serving the current page. The browser leaves `url`, `alt`, and `via` unused for navigation, requests, and its saved hub list. To change hubs, open the intended hub's web address or use **Switch hub**.
 The box for pasting the hub's master token, and the `personad hub pair --legacy` / `jq` recipes, are tucked into **Advanced: sign in with the hub's master key**, collapsed by default, which says plainly "this is the hub's master key".
 **Don't have a hub yet?** expands into an in-page explanation (what a hub is, what to do if you install it yourself, who to ask if someone else installed it). It does not link to GitHub docs: the web app cannot read the site URL from the build config (`publish.site_url`).
 
@@ -1258,6 +1259,7 @@ use it only on the intranet / VPN, and put an HTTPS reverse proxy in front befor
   Connect new device at the right end of the Devices heading (#2731, `views/settings/ConnectDevice.tsx`): asks the hub for a one-time temporary pairing code (`POST /api/v1/auth/pair-codes`, with `{"web": this page's address}`,
   [protocol.md](../protocol/protocol.md) ("Temporary pairing")), without needing to log into the hub machine to run `personad hub pair`. The dialog has Persona App (pairing QR code + copy pairing link, pasted for Mac / Android pairing) and
   Browser (QR code of the sign-in link `<page address>#token=jp_…`, opened directly by scanning with a phone camera + copy sign-in link), remembering the last choice. At countdown 0, show Expired and Generate again.
+  Persona App displays the hub's `qr` and copies its `pair_url` verbatim, including every `alt` address.
   The device list is queried every 3 seconds; credentials created after the code was generated identify the device that used it, showing "Connected: name" and refreshing the list. If the page is on `127.0.0.1` / `localhost`, the Browser tab warns that only this computer can open that address.
   The code expires after 10 minutes and can only be redeemed once. Closing the dialog does not invalidate it (the hub has no endpoint to invalidate temporary codes); it expires naturally.
 - **Machines**: a card per computer, with current CPU / memory / disk values and CPU chart for the last hour (`/api/v1/metrics`, refresh every 10 seconds; gaps mean disconnections). Offline machines can reconnect; clicking the name or Details › opens the machine page.

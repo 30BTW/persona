@@ -99,7 +99,7 @@ test("AC3: an old-generation failure cannot destroy the replacement's lifecycle 
   const loadFailure = showMain.slice(showMain.indexOf("} catch (error) {", showMain.indexOf("await current.loadURL")));
   assert.match(loadFailure, /if \(owner === hub && generation === hubWindow\.generation\) throw error;/, "only the current owner may escalate its load failure");
   const connect = section(main, "connect: async", "await setup.loadURL(SETUP_URL)");
-  assert.ok(connect.indexOf("generation !== hubWindow.generation") < connect.indexOf("await store().update({ hub: next.url.href })"), "stale loads must be rejected before persistence");
+  assert.ok(connect.indexOf("generation !== hubWindow.generation") < connect.indexOf("await store().update("), "stale loads must be rejected before persistence");
 });
 
 test("AC4: quitting during pending startup cannot reopen recovery", async () => {

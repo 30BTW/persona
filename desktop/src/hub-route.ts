@@ -1,7 +1,7 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { TLSSocket } from "node:tls";
-import { MAX_ALT_CANDIDATES, MAX_VIA_CANDIDATES, validateCandidateURL } from "./connect-input.js";
+import { MAX_ALT_CANDIDATES, MAX_VIA_CANDIDATES, usesViaPairing, validateCandidateURL } from "./connect-input.js";
 import type { HubConnectInput, ParseConnectOptions } from "./connect-input.js";
 import { allowPinnedSessionRequest, isValidPin, verifyPinnedCertificate } from "./tls-pin.js";
 import type { HubPin } from "./tls-pin.js";
@@ -264,13 +264,15 @@ export function inspectCandidate(
 
 /** Build pairing probe candidates in priority order: `url` (center, 0), `alt` (center, 1+), then `via` members. */
 export function pairingCandidates(input: HubConnectInput): readonly RouteCandidate[] {
+  const via = usesViaPairing(input) ? input.via : undefined;
+  const allowCenter = via !== undefined;
   const out: RouteCandidate[] = [
     {
       hub: input.hub,
       center: true,
       address: 0,
       ...(input.hubId ? { hubId: input.hubId } : {}),
-      allowCenter: true,
+      allowCenter,
       ...(input.pin ? { pin: input.pin } : {}),
     },
   ];
@@ -284,11 +286,11 @@ export function pairingCandidates(input: HubConnectInput): readonly RouteCandida
       center: true,
       address: i + 1,
       ...(input.hubId ? { hubId: input.hubId } : {}),
-      allowCenter: true,
+      allowCenter,
       ...(altPin ? { pin: altPin } : {}),
     });
   }
-  for (const viaHub of input.via ?? []) {
+  for (const viaHub of via ?? []) {
     out.push({
       hub: viaHub,
       center: false,

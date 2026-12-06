@@ -46,9 +46,9 @@ export function deviceName(now: Date = new Date()) {
 }
 
 // pairToken turns what was pasted on the login page into the token to try: a bare token (the hub's, `jp_…`, `jd_…`)
-// as it is; the token in a `persona://pair?…` / `persona://pair?…` link (what `personad hub pair` prints for the app);
-// or the token in any link carrying `?token=…` or `#token=…`. Anything else comes back trimmed, so the hub turns it
-// down as before.
+// as it is, or the token from `?token=…` or `#token=…` in a link. For app pairing links, `url`, `alt` and `via`
+// are routing hints for native clients. Browser sign-in sends the extracted token to the hub serving this page.
+// Anything else comes back trimmed for the hub to validate.
 export function pairToken(input: string): string {
   const t = input.trim();
   if (!/^[a-z][a-z0-9+.-]*:/i.test(t)) return t;

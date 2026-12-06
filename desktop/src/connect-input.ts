@@ -271,8 +271,7 @@ export function parsePairingParams(
   };
 }
 
-/** True only when a parsed hub input carries both a target `hub` id and at least one validated `via` member address.
- *  Legacy links (no `via`, or no `hub`) stay on the existing direct pairing path unchanged (matches iOS PairingLink). */
+/** Member routing requires a target `hub` id and at least one validated `via` address (matches iOS PairingLink). */
 export function usesViaPairing(
   input: ParsedConnectInput,
 ): input is HubConnectInput & { readonly hubId: string; readonly via: readonly [HubAddress, ...HubAddress[]] } {

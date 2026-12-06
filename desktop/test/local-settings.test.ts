@@ -13,8 +13,10 @@ test("an explicit hub change closes the old window before making its own session
   assert.ok(change.indexOf("await closed;") < change.indexOf("mainWindow = undefined;"));
   const connect = main.slice(main.indexOf("connect: async"), main.indexOf("await setup.loadURL(SETUP_URL)"));
   assert.ok(connect.indexOf("const generation = hubWindow.generation") < connect.indexOf("await showMain()"));
-  assert.ok(connect.indexOf("await showMain()") < connect.indexOf("await store().update({ hub: next.url.href })"));
-  assert.ok(connect.indexOf("await store().update({ hub: next.url.href })") < connect.indexOf("setup.close()"));
+  const persist = connect.indexOf("await store().update(");
+  assert.ok(connect.indexOf("await showMain()") < persist);
+  assert.ok(persist < connect.indexOf("setup.close()"));
+  assert.match(connect.slice(persist), /^await store\(\)\.update\(\{\s+hub: nextRoute\?\.primary \?\? next\.url\.href,\s+hubRoute: nextRoute,\s+\.\.\.\(verifiedPin \|\| parsed\.altPins \? \{ pins: hubPins \} : \{\}\)/);
   assert.match(connect, /generation !== hubWindow\.generation \|\| hub\?\.url\.href !== next\.url\.href/);
   assert.match(connect, /Could not save the hub connection/);
   assert.match(connect, /failedWindow\.destroy\(\)/);
