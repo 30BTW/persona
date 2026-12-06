@@ -87,7 +87,8 @@ struct CardBodyStack: Layout {
 
 /// Long words in a pending card, folded: at most `lines` lines of them, fewer when the card is short (`CardBodyStack`
 /// offers less; never fewer than two), cut between lines, the last one fading as a long message's does (`LineFold`), and
-/// under them `title` (`FoldToggle`), which opens the whole text (`open`): a full-screen sheet where it scrolls. Words
+/// under them the shared fold's words for `kind` (`FoldToggle`), which open the whole text (`open`): a full-screen sheet
+/// where it scrolls. Words
 /// that fit are drawn whole, with nothing under them.
 struct CardFold<Words: View>: View {
     var lines: Int
@@ -100,7 +101,8 @@ struct CardFold<Words: View>: View {
     /// Reading content (a plan): the words, and the lines they are cut at, grow past the interface's cap
     /// (`readingContent()`); its toggle stays capped as the interface is.
     var reading = false
-    var title: String
+    /// The fold's words (`DisclosureKind`): Show All N Lines for a command, Show Full Text for a plan.
+    var kind: DisclosureKind
     /// The toggle's accessibility identifiers, "<id>.expand".
     var id: String
     var open: () -> Void
@@ -120,7 +122,7 @@ struct CardFold<Words: View>: View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             boxed(clip)
             if folds {
-                FoldToggle(open: false, prefix: id, title: title) {
+                FoldToggle(open: false, prefix: id, kind: kind) {
                     Haptics.tap()
                     open()
                 }
@@ -225,9 +227,9 @@ struct CardCode: View {
         // Only its start is laid out: a command can be thousands of lines, and the card shows a few of them. Past
         // `lines` and `leastHidden` more it folds whatever their width; up to that the words measured decide.
         let start = all.count > lines + CardFoldCut.leastHidden ? all.prefix(lines + CardFoldCut.leastHidden).joined(separator: "\n") : text
-        // A count of lines only where there are more lines than it shows; one long line wrapped says Show All Lines.
-        let toggle = all.count > lines ? String(localized: "Show All \(all.count) Lines [Tool Views 3aed77]") : String(localized: "Show All Lines")
-        CardFold(lines: lines, box: box, more: start.count < text.count, title: toggle, id: id, open: { showsAll = true }) {
+        // A count of lines only where there are more lines than it shows; one long line wrapped is a long text.
+        let kind: DisclosureKind = all.count > lines ? .all(all.count, unit: .lines) : .full
+        CardFold(lines: lines, box: box, more: start.count < text.count, kind: kind, id: id, open: { showsAll = true }) {
             Text(start)
                 .font(Theme.Font.code)
                 .foregroundStyle(secondary ? .secondary : .primary)
@@ -254,7 +256,7 @@ struct CardPlan: View {
         let all = ToolTextMemo.codeLines(plan)
         let start = all.count > Self.startLines ? all.prefix(Self.startLines).joined(separator: "\n") : plan
         CardFold(lines: lines, font: Theme.Font.body, level: .body, box: .none, more: start.count < plan.count, reading: true,
-                 title: String(localized: "Show Full Text"), id: "card-plan", open: open) {
+                 kind: .full, id: "card-plan", open: open) {
             Markdown(MarkdownMemo.content(start))
                 .markdownTheme(.persona)
                 .markdownTextStyle { ForegroundColor(Theme.primaryText) }

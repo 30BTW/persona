@@ -735,32 +735,37 @@ private struct InboxHistoryAnswerDetails: View {
                 .textSelection(.enabled)
         }
         if let raw = answer.raw {
-            DisclosureGroup(isExpanded: $rawOpen) {
-                HStack(alignment: .top, spacing: Theme.Space.s) {
-                    Text(raw)
-                        .font(Theme.Font.code)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button {
-                        Haptics.tap()
-                        UIPasteboard.general.string = raw
-                    } label: {
-                        ThemedIcon(Theme.Icon.copy)
-                            .font(Theme.Font.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(minWidth: Theme.Size.tapTarget, minHeight: Theme.Size.tapTarget, alignment: .topTrailing)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Copy"))
+            // The shared fold's Original (3.10.1), open at first here: a record's details are opened to read this one
+            // record, and its plain fields above are the first layer.
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                DisclosureButton(kind: .raw, open: rawOpen, identifier: "notifications.details.raw") {
+                    Haptics.tap()
+                    withAnimation(Theme.Motion.state) { rawOpen.toggle() }
                 }
-                .padding(Theme.Space.sm)
-                .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
-            } label: {
-                Text("Original")
-                    .font(Theme.Font.secondaryMedium)
+                if rawOpen {
+                    HStack(alignment: .top, spacing: Theme.Space.s) {
+                        Text(raw)
+                            .font(Theme.Font.code)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button {
+                            Haptics.tap()
+                            UIPasteboard.general.string = raw
+                        } label: {
+                            ThemedIcon(Theme.Icon.copy)
+                                .font(Theme.Font.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: Theme.Size.tapTarget, minHeight: Theme.Size.tapTarget, alignment: .topTrailing)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Copy"))
+                    }
+                    .padding(Theme.Space.sm)
+                    .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
+                    .transition(.opacity)
+                }
             }
-            .accessibilityIdentifier("notifications.details.raw")
         }
     }
 }

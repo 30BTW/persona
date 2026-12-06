@@ -181006,6 +181006,52 @@
       },
       "extractionState": "manual"
     },
+    "Show All %lld Files [Disclosure]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All %lld Files"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて表示（%lld ファイル）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示全部 %lld 个文件"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Show All %lld Lines [Disclosure]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All %lld Lines"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて表示（%lld 行）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示全部 %lld 行"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Show All %lld Lines [Notebook File View 18a740]": {
       "localizations": {
         "en": {

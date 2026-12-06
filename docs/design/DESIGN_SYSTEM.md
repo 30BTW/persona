@@ -666,11 +666,11 @@ on-demand model panel, not the everyday Assistant home (#6887).
   opens per bubble. A second activation closes it and picking another reference switches the card. Other contexts
   stay in the existing collapsed Context row above the bubble. Older messages use that row for every context.
 - Your own long message folds (#5676; iOS `BubbleFold`, web `BubbleText`): past 14 lines as drawn it shows 10, the last
-  line fading, with Show More / Show Less (展开 / 收起, 展開 / 折りたたむ). iOS puts it inside the bubble at its bottom, in
+  line fading, with the shared fold's Show Full Text / Show Less (3.10.1). iOS puts it inside the bubble at its bottom, in
   the bubble's link color (`FoldToggle`), folds past 9 lines to 5 at the accessibility text sizes, opens a folded bubble
   on a long press too (section 4.2), keeps open or not per message, and holds the bubble's top in place while it opens
   or folds. What opens fades in under the lines already shown with `reveal`, as a tool's details do (`.unfolding`,
-  #6481); the fold's fade mask grows open with it. The lifted copy is always its whole height, also after Show More
+  #6481); the fold's fade mask grows open with it. The lifted copy is always its whole height, also after it opens
   (#6481). The web puts the button under the bubble and its fold scrolls inside; it has no long press to open and
   does not keep open or not (noted in #5676 for a web issue).
 - Everything in the user's bubble takes its colors from the bubble as drawn (`Theme.UserBubbleInk`, #5204): the
@@ -2080,7 +2080,7 @@ One fold on every web page. It serves everyone reading a card, a notice, a list 
 | Layer | When | What it looks like | Words |
 | --- | --- | --- | --- |
 | Full text | A long text (a message, an explanation) past N lines | Clamped to N lines, the last fading, the button under it | **Show full text** / **Show less** |
-| All | A list showing only its first rows | The button as the list's last row | **Show all N** / **Show less** |
+| All | A list showing only its first rows | The button as the list's last row | **Show all N** / **Show less**; N counts what the list holds: rows, lines of code or output, or files (**Show all 120 lines**, **Show all 12 files**) |
 | Details | Facts in a card or notice only someone digging needs | The button stays put and the content opens under it; inside, plain "label · value" lines | **Details** / **Hide** |
 | Original | Raw errors, original English words, commands, JSON, IDs | A second fold inside the details, closed by default: a small mono well (`ErrorDetailsText`) that scrolls by itself, with Copy in its top end corner | **Original** |
 
@@ -2088,11 +2088,12 @@ One fold on every web page. It serves everyone reading a card, a notice, a list 
 - The content moves with `Collapse` (rows from 0fr to 1fr with a fade; nothing half-drawn while closed). It mounts when it opens, so a folded original costs no nodes and never turns up in the page's find.
 - No browser `<details>` / `<summary>` triangle anywhere. **More** is only for a ⋯ menu, never for unfolding. No other words ("Expand", "View details", "Show more", "Error details") for these four layers.
 - **The original is always the second layer** (#23233): **Details** opens onto plain facts first ("label · value" lines, a structured table), never straight onto raw English, codes or ids; the raw text sits under its own **Original** fold inside, closed by default, with Copy. An error notice's details and the refusal fallback card's follow the same order. A notice whose details are only an original (a terminal's last lines) names its one fold **Original**.
+  One exception, web and iPhone alike: in a record's details panel (the Inbox History details; the owner approved them on 2026-12-06, #23025) the **Original** under the plain fields shows open, because the panel is opened to read that one record and its plain fields are already the first layer. The web draws it open with no fold (`web/src/views/inbox/HistoryDetails.tsx`); the iPhone's **Original** fold starts open.
 - A fold that would open past about 12 lines, or one in the bottom decision area, opens a panel instead (the desktop's side panel, the phone's sheet), still named **Details**.
 - **A header that names its section** keeps its own words instead of the four (#23296): a group of form fields the form calls by name ("Advanced options" where a form has several folds), a section named after what it holds, or a list headed by a row of its own (an icon, a title, a count). It is `DisclosureSection` (`web/src/ui/DisclosureSection.tsx`; `DisclosureHeader` and `DisclosureBody` when the caller holds the open state): a full-width button with the same chevron, `aria-expanded` and `Collapse` motion, its body mounted when it opens. Facts in a card or notice and raw text still use the four kinds.
 - New words go in the `ui-disclosure` catalog (en, zh-Hans, ja). It is on the first screen, because `ErrorNotice` is.
 - Guards: `web/src/ui/Disclosure.guard.test.ts` refuses a `<details>`; `web/src/ui/Disclosure.words.guard.test.ts` refuses a new catalog word of a hand-written fold ("Expand", "Collapse", "Show more", "View details" …), and its list of places still to move only shrinks (#23466).
-- **iPhone** (#23900; the owner chose it on 2026-12-06): the same four kinds and words, `DisclosureKind` (`.full`, `.all(n)`, `.details`, `.raw`) in `apple/Persona/DesignSystem/Disclosure.swift`. `DisclosureButton` is the chevron and its kind's words in the caption's strong weight, the accent unless the place says otherwise; a header that names its section keeps its own row with `DisclosureChevron` at its end. The chevron points right while folded and turns down open. The relayed message's fold and its context rows use it first (a relayed message's context row stays on the leading side, folded or open); the app's other folds move to it screen by screen.
+- **iPhone** (#23900; the owner chose it on 2026-12-06): the same four kinds and words, `DisclosureKind` (`.full`, `.all(n, unit:)` counting rows, lines or files, `.details`, `.raw`) in `apple/Persona/DesignSystem/Disclosure.swift`. `DisclosureLabel` is the chevron and its kind's words in the caption's strong weight, the accent unless the place says otherwise; `DisclosureButton` is that label as a button, and `FoldToggle` the same as the row under folded words in the chat and in cards; a header that names its section keeps its own row with `DisclosureChevron` at its end. The chevron points right while folded and turns down open. The relayed message's fold and its context rows use it first (a relayed message's context row stays on the leading side, folded or open); the app's other folds move to it screen by screen.
 
 ### Web skill mentions (#5357)
 
