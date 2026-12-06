@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Interaction } from "../../lib/types";
-import { AWAIT_MS, awaitingTurn, cardFold, cardLine, DOCK_MAX, INPUT_MAX, isTaskNoticeStep, nextWaiting, pickupStateForWait, PLAN_MAX, turnStart, visibleShare, showsAnswered } from "./dock";
+import { AWAIT_MS, awaitingTurn, cardFold, cardLine, DOCK_MAX, INPUT_MAX, isTaskNoticeStep, nextWaiting, pickupStateForWait, turnStart, visibleShare, showsAnswered } from "./dock";
 
 describe("visibleShare", () => {
   it("is a share of the visible height, capped when asked", () => {
@@ -11,7 +11,6 @@ describe("visibleShare", () => {
   it("keeps the dock to about half, the text box to 240px or a third of what is visible", () => {
     expect(DOCK_MAX).toBe("calc(var(--kb-h) * 0.55)");
     expect(INPUT_MAX).toBe("min(240px, calc(var(--kb-h) * 0.35))");
-    expect(PLAN_MAX).toBe("calc(var(--kb-h) * 0.4)");
   });
 });
 

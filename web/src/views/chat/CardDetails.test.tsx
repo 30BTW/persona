@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { closePanel, getPanel, usePanel, useSidePanelHost } from "../../lib/panel";
-import { CardText } from "./CardDetails";
+import { CardDetails, CardText } from "./CardDetails";
 import { CardDetailsPanel } from "./CardDetailsPanel";
 
 let phone = false;
@@ -116,5 +116,37 @@ describe("a card's long text (#24195)", () => {
     expect(sheet.textContent).toContain("Comment on example-org/example-repo#12");
     expect(sheet.querySelector("[data-card-whole-text]")?.textContent).toBe(LONG);
     expect(phone).toBe(true);
+  });
+
+  // a plan card's "Choose how to approve" when its mode rows do not fit (#23693): another control opens the same panel
+  it("opens the same panel from a trigger of the card's own, which says whether it is open", async () => {
+    function Plan() {
+      useSidePanelHost();
+      const p = usePanel();
+      return (
+        <>
+          <CardDetails id="ix2:modes" title="Agent plan" trigger={({ open, toggle, controls }) => (
+            <button type="button" data-test-trigger aria-expanded={open} aria-controls={controls} onClick={toggle}>Choose</button>
+          )}>
+            <p data-test-rows>rows</p>
+          </CardDetails>
+          {p?.kind === "card-details" && <aside data-test-side-panel><CardDetailsPanel detailsKey={p.key} onClose={closePanel} /></aside>}
+        </>
+      );
+    }
+    act(() => root.render(<Plan />));
+    const trigger = () => host.querySelector<HTMLButtonElement>("[data-test-trigger]")!;
+    // no Details disclosure of its own beside it, and nothing to point at while closed
+    expect(host.querySelectorAll("button").length).toBe(1);
+    expect(trigger().getAttribute("aria-expanded")).toBe("false");
+    expect(trigger().hasAttribute("aria-controls")).toBe(false);
+    act(() => trigger().click());
+    expect(getPanel()).toEqual({ kind: "card-details", key: "ix2:modes" });
+    await act(async () => { await Promise.resolve(); });
+    expect(host.querySelector("[data-test-side-panel] [data-test-rows]")).not.toBeNull();
+    expect(trigger().getAttribute("aria-expanded")).toBe("true");
+    const controls = trigger().getAttribute("aria-controls");
+    expect(controls).toBeTruthy();
+    expect(document.getElementById(controls!)?.querySelector("[data-test-rows]")).not.toBeNull();
   });
 });

@@ -48,7 +48,6 @@
   "reject": "退回",
   "request_changes": "退回修改",
   "approve": "批准",
-  "approve_mode": "批准方式",
   "permission_kicker": "等待你的批准",
   "permission_title": "允许使用 {tool}？",
   "gated_script_unknown": "此脚本涉及需要审批的工具。",
@@ -203,5 +202,9 @@
   "answer_wait_compacting": "Agent 正在压缩会话。",
   "answer_wait_multiple": "当前有多道问题，无法安全确定原生回答目标。",
   "answer_wait_connection": "与 Codex 的连接暂时无法接收轮内回答。",
-  "answer_wait_claude_hook": "此问题没有已确认的轮内回答通道，使用现有通道会打断当前轮次。"
+  "answer_wait_claude_hook": "此问题没有已确认的轮内回答通道，使用现有通道会打断当前轮次。",
+  "mode_accept_edits_means": "改文件不再问，其余照问",
+  "mode_bypass_means": "整轮都不问",
+  "choose_mode": "选择批准方式",
+  "mode_default_means": "每一步都问你"
 }

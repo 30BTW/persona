@@ -21,8 +21,10 @@ const FADE_TOP = "[mask-image:linear-gradient(to_top,black_70%,transparent)]";
 export const CODE_WELL = "rounded-control bg-inset px-2.5 py-2 font-mono text-submeta leading-relaxed whitespace-pre-wrap break-words text-ink-2 shadow-hairline";
 
 /** Details, and what they hold in the panel or the sheet. `id` names this fold among every card's (the card's id and
- *  which of its texts); `title` heads the panel. */
-export function CardDetails({ id, title, children, className, testId }: { id: string; title: string; children: ReactNode; className?: string; testId?: string }) {
+ *  which of its texts); `title` heads the panel. `trigger` draws another control in place of the Details disclosure (a
+ *  plan card's "Choose how to approve" when its mode rows do not fit, #23693); it carries `aria-expanded` and, while
+ *  open, `aria-controls` itself. */
+export function CardDetails({ id, title, children, className, testId, trigger }: { id: string; title: string; children: ReactNode; className?: string; testId?: string; trigger?: (state: { open: boolean; toggle: () => void; controls?: string }) => ReactNode }) {
   // a phone, or a page without the side panel: a sheet
   const phone = useMedia(PHONE);
   const sheet = phone || !useSidePanelHosted();
@@ -42,7 +44,9 @@ export function CardDetails({ id, title, children, className, testId }: { id: st
   const body = <div id={bodyId} className="flex min-w-0 flex-col gap-3" data-card-details={id}>{children}</div>;
   return (
     <>
-      <DisclosureButton kind="details" open={open} onToggle={toggle} controls={open ? bodyId : undefined} className={cx("-ml-2 self-start", className)} testId={testId} />
+      {trigger
+        ? trigger({ open, toggle, controls: open ? bodyId : undefined })
+        : <DisclosureButton kind="details" open={open} onToggle={toggle} controls={open ? bodyId : undefined} className={cx("-ml-2 self-start", className)} testId={testId} />}
       {sheet && <Dialog open={sheetOpen} onClose={() => setSheetOpen(false)} title={title} width={560}>{body}</Dialog>}
       {!sheet && inPanel && shown?.target && createPortal(body, shown.target)}
     </>

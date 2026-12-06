@@ -48,7 +48,6 @@
   "reject": "差し戻す",
   "request_changes": "修正を依頼",
   "approve": "承認",
-  "approve_mode": "承認方法",
   "permission_kicker": "承認を待っています",
   "permission_title": "{tool}の使用を許可しますか？",
   "gated_script_unknown": "このスクリプトには承認が必要なツールが含まれます。",
@@ -203,5 +202,9 @@
   "answer_wait_compacting": "エージェントが会話を圧縮しています。",
   "answer_wait_multiple": "複数の質問が開いているため、安全に回答先を特定できません。",
   "answer_wait_connection": "Codex との接続で、ターン中の回答を現在受け付けられません。",
-  "answer_wait_claude_hook": "この質問には確認済みのターン内回答経路がありません。利用可能な経路では現在のターンが中断されます。"
+  "answer_wait_claude_hook": "この質問には確認済みのターン内回答経路がありません。利用可能な経路では現在のターンが中断されます。",
+  "mode_accept_edits_means": "ファイル編集は聞かず、ほかは聞きます",
+  "mode_bypass_means": "このターンの間は聞きません",
+  "choose_mode": "承認のしかたを選ぶ",
+  "mode_default_means": "一歩ごとに確認します"
 }

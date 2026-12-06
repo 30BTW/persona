@@ -140,6 +140,7 @@
   "chat-interactions.answered",
   "chat-interactions.approve",
   "chat-interactions.bash_source",
+  "chat-interactions.choose_mode",
   "chat-interactions.close_agent",
   "chat-interactions.collapse",
   "chat-interactions.custom_answer",

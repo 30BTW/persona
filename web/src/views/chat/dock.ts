@@ -17,8 +17,6 @@ export const DOCK_MAX = visibleShare(0.55);
 export const COMMAND_DOCK_MAX = visibleShare(0.72);
 /** The composer's text box: 240px, less when little is visible, so the send button stays on screen. */
 export const INPUT_MAX = visibleShare(0.35, 240);
-/** A plan card's plan (it scrolls inside). */
-export const PLAN_MAX = visibleShare(0.4);
 
 /** The answered line's list, opened (card-stack.ts): it scrolls inside past a third of what is visible. */
 export const ANSWERED_LIST_MAX = visibleShare(0.3, 220);
