@@ -45248,29 +45248,6 @@
       },
       "extractionState": "manual"
     },
-    "By Status [Chats View 8464f8]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "By Status"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "状態順"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "状态优先"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "By Time": {
       "localizations": {
         "en": {
@@ -155969,6 +155946,30 @@
           }
         }
       }
+    },
+    "Priority [Agents Sort]": {
+      "comment": "Agents list Sort menu: the state first, the hub's `priority` order (#21983: the web's word on every client).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Priority"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "優先度"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优先级"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Priority [To-dos Sort]": {
       "extractionState": "manual",

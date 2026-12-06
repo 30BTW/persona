@@ -238,7 +238,7 @@ enum AgentSort: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .state: String(localized: "By Status [Chats View 8464f8]")
+        case .state: String(localized: "Priority [Agents Sort]")
         case .updated: String(localized: "Recently Updated")
         case .structural: String(localized: "Fixed Order")
         }
@@ -251,7 +251,7 @@ enum AgentSort: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The hub's word for it (`sort` of `/api/v1/agents/display-settings`): By Status is the hub's `priority`.
+    /// The hub's word for it (`sort` of `/api/v1/agents/display-settings`): Priority is the hub's `priority`.
     var hubWord: String {
         switch self {
         case .state: "priority"

@@ -201,7 +201,7 @@ final class LiveUpdateTests: XCTestCase {
     }
 
     /// The menu's items above the machines, in the app's test language: what a drag may start and end on.
-    private static let menuItems = ["按仓库", "按项目", "按待办", "按状态", "按机器", "按 App", "最近使用", "按常驻", "状态优先",
+    private static let menuItems = ["按仓库", "按项目", "按待办", "按状态", "按机器", "按 App", "最近使用", "按常驻", "优先级",
                                     "最近更新", "头像", "紧凑两行", "卡片", "细列表", "全部折叠", "全部展开"]
 
     /// Scrolls an open long menu until `target` is on screen. A swipe on the menu's own list where it can be found: a
