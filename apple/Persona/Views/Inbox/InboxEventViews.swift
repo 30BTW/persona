@@ -104,6 +104,21 @@ struct InboxEventBlocks: View {
         item.handling?.sessionKey
     }
 
+    /// Feedback shown below the summary when neither `InboxSuggestionCard` nor the open-item instruction row owns it:
+    /// a filed (`isDone`) item surfaces `model.error` ahead of `model.notice` so an `inbox_item_done` / terminal error
+    /// never disappears silently after closing the card or editor.
+    enum FallbackBanner: Equatable, Sendable {
+        case error(String)
+        case notice(String)
+    }
+
+    static func fallbackBanner(for item: InboxItem, error: String?, notice: String?) -> FallbackBanner? {
+        guard item.isDone || item.currentSuggestion == nil else { return nil }
+        if item.isDone, let error, !error.isEmpty { return .error(error) }
+        if let notice, !notice.isEmpty { return .notice(notice) }
+        return nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
             statusAndInstruction
@@ -167,8 +182,19 @@ struct InboxEventBlocks: View {
         if !item.isDone, let s = item.currentSuggestion {
             InboxSuggestionCard(item: item, suggestion: s, model: model, edit: edit)
                 .id(s.version)
-        } else if let notice = model.notice {
-            Label(notice, systemImage: Theme.Icon.info).font(Theme.Font.captionMedium).foregroundStyle(Theme.caution).lineLimit(1)
+        } else if let banner = Self.fallbackBanner(for: item, error: model.error, notice: model.notice) {
+            switch banner {
+            case .error(let error):
+                Label(error, systemImage: Theme.Icon.error)
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(Theme.danger)
+                    .accessibilityIdentifier("inbox.suggestion.error")
+            case .notice(let notice):
+                Label(notice, systemImage: Theme.Icon.info)
+                    .font(Theme.Font.captionMedium)
+                    .foregroundStyle(Theme.caution)
+                    .lineLimit(1)
+            }
         }
     }
 
@@ -693,10 +719,14 @@ struct InboxSuggestionEditor: View {
     }
 
     /// Done, or the suggestion moved on (the card says 「建议已更新」 and shows the new one): the editor closes. A failure
-    /// keeps it open with the words, to try again.
-    private static func closes(_ o: InboxSuggestionOutcome) -> Bool {
-        if case .failed = o { return false }
-        return true
+    /// keeps it open with the words, to try again, unless the hub's item already cleared the suggestion or filed it.
+    internal static func closes(_ o: InboxSuggestionOutcome) -> Bool {
+        switch o {
+        case .done, .stale: return true
+        case .failed(_, let item):
+            guard let item else { return false }
+            return item.isDone || item.currentSuggestion == nil
+        }
     }
 }
 

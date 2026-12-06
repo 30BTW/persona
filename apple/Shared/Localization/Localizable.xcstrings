@@ -200738,6 +200738,29 @@
         }
       }
     },
+    "The connection to this computer just dropped and is reconnecting, so this request wasn't sent. Wait a few seconds and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection to this computer just dropped and is reconnecting, so this request wasn't sent. Wait a few seconds and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターとの接続が切れたばかりで再接続中のため、このリクエストはまだ送信されていません。数秒待ってからもう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "和这台电脑的连接刚断开，正在重连，这次请求还没有发出。请稍等几秒再试。"
+          }
+        }
+      }
+    },
     "The connector is off, signed out or offline. Turn it on or sign in, then try again.": {
       "localizations": {
         "en": {

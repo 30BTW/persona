@@ -85,8 +85,8 @@ final class InboxSuggestionModel {
             busy = nil
             return await instruct(.withoutSuggestion, InboxEventText.retryInstruction)
         } catch {
-            outcome = InboxSuggestionOutcome.retried(error)
-            said = (error as? APIError).map { $0.userMessage != nil ? $0.localizedDescription : $0.message } // as `of` words them
+            outcome = InboxSuggestionOutcome.retried(error, expectedItemID: itemID)
+            said = (error as? APIError).map(InboxSuggestionOutcome.message(for:)) // as `of` words them
         }
         busy = nil
         switch outcome {
@@ -119,7 +119,7 @@ final class InboxSuggestionModel {
             if OutboundSenderError.isSenderInvalidationError(error) {
                 OutboundSendersCache.shared.invalidateInbox(scope: senderScope(), itemID: itemID)
             }
-            outcome = InboxSuggestionOutcome.of(error)
+            outcome = InboxSuggestionOutcome.of(error, expectedItemID: itemID)
         }
         switch outcome {
         case .done(let item):
