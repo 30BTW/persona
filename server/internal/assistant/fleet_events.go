@@ -334,11 +334,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if mid == "" {
 			mid = machine
 		}
-		out, refusal, err := s.fileDirectionSessionInput(ctx, fileDirectionSessionInput{
-			Machine: mid,
-			Session: in.SessionID,
-			Target:  target,
-		})
+		out, refusal, err := s.fileDirectionSessionInput(ctx, fileDirectionSessionInput{Machine: mid, Session: in.SessionID, Target: target})
 		return directionFileNodeReply(out, refusal, err), true, nil
 	}
 	if err := s.conversationParamsAvailable(ctx, machine, params); err != nil {
@@ -538,7 +534,10 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		})
 		return res, true, err
 	}
-	return s.kernel.Answer(ctx, method, params) // module node methods (kb.cli_put_doc); ok=false keeps the passOn-to-hub fallback
+	if reply, ok, err := s.kernel.Answer(ctx, method, params); ok { // module node methods (kb.cli_put_doc)
+		return reply, true, err
+	}
+	return nil, false, nil // a nil any, not a nil json.RawMessage in one: the passOn-to-hub fallback takes it (notify, #24499)
 }
 
 // FleetUp: the connection to the hub is (again) up: it gets every pending interaction, every session list and the
