@@ -19,3 +19,30 @@ test "sign out asks first" {
     expect(!element("sign-out-dialog").exists)
     expectCall("app.signOut", count: 0)
 }
+
+test "dictation shows its key, language and permissions" {
+    handle("appear")
+    advance(20)
+    expect(element("dictation-key").exists)
+    expect(element("dictation-language").exists)
+    expect(element("granted-microphone").exists)
+    expect(element("grant-accessibility").exists)
+}
+
+test "choosing a dictation key stores its name" {
+    handle("appear")
+    advance(20)
+    select("dictation-key", 2)
+    advance(20)
+    expectCall("app.setSetting", args: ["dictationKey", "function"])
+}
+
+test "grant asks for that permission" {
+    handle("appear")
+    advance(20)
+    expect(element("grant-accessibility").exists)
+    handle("grant", args: ["accessibility"])
+    advance(20)
+    expectCall("app.requestDictationPermission", args: ["accessibility"])
+    expect(element("granted-accessibility").exists)
+}

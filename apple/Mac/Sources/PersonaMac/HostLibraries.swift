@@ -66,10 +66,20 @@ final class HostLibraries {
         libs.implementAsync("app.setSetting") { [weak self] args, call in
             guard let controller = self?.controller, let name = args.first?.asString else { return call.fail(.string("http")) }
             do {
-                try controller.settings.set(name, args.count > 1 ? args[1].isTruthy : false)
+                try controller.settings.set(name, args.count > 1 ? args[1] : .bool(false))
                 call.reply(controller.settingsValue())
             } catch {
                 call.fail(.string("http"))
+            }
+        }
+        libs.implementAsync("app.dictationPermissions") { _, call in
+            call.reply(DictationController.permissions())
+        }
+        libs.implementAsync("app.requestDictationPermission") { args, call in
+            let kind = args.first?.asString ?? ""
+            Task { @MainActor in
+                await DictationController.request(kind)
+                call.reply(DictationController.permissions())
             }
         }
         return libs

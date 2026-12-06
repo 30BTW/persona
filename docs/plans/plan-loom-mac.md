@@ -50,6 +50,25 @@ The profile folder is the one `loomc --profile` uses, so each screen's `*.test.l
 | 4 | App bundle (`apple/Mac/scripts/make-app.sh`, ad hoc signed) in this PR; Developer ID signing and CI on a macOS runner (`swift test`, `loomc test`, `loomc shot`) | Bundle in this PR; CI needs a macOS runner |
 | 5 | More native screens in the order people use them (new chat, tool views, history, screen sharing) | Follow-ups |
 
+## Dictation
+
+Mac only (`parity.json` → `mac.dictation`), off until turned on in Settings › Dictation:
+
+- **Trigger**: hold right Option (or right Command, or fn) anywhere. NSEvent global and local monitors watch
+  `flagsChanged` and `keyDown`; there is no event tap. `DictationTrigger` (PersonaMacKit) starts on a lone press, stops on
+  release after 0.25 s, and cancels on a shorter tap or when another key is pressed while it is held.
+- **Recognition**: `SFSpeechRecognizer` with `requiresOnDeviceRecognition`, fed from `AVAudioEngine`. A language without an
+  on-device model fails with `on_device_unavailable` rather than using Apple's servers; nothing goes to the hub.
+- **Insertion** (`DictationInsertion.plan`): with Accessibility and pasting on, the transcript goes on the pasteboard
+  (marked `org.nspasteboard.TransientType`), ⌘V is posted with `CGEvent`, and `DictationClipboard` puts the previous
+  items back unless something else wrote to the pasteboard in between. Without Accessibility, or with pasting off, the
+  transcript is left on the pasteboard. A password field (`AXSecureTextField`, or secure keyboard entry on) gets nothing
+  and the pasteboard is not touched.
+- **HUD**: the `dictation` Loom screen in a non-activating panel that ignores the mouse, so the target app keeps focus.
+- **Permissions**: microphone and speech recognition (usage strings in `make-app.sh`), Accessibility for pasting.
+  Settings shows each one with an Allow button (the system prompt the first time, then the System Settings pane).
+- Zero `unsafe`: no pointer APIs, no `Unmanaged`; AX attribute reads use `inout CFTypeRef?`.
+
 ## Building and testing
 
 - `swift build` and `swift test` in `apple/Mac` on macOS 15 or later with Xcode (Loom compiles a Metal shader, so the

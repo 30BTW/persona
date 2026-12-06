@@ -41,6 +41,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key><string>Persona listens while you hold the dictation key and turns your speech into text on this Mac.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Persona recognizes your dictation on this Mac. Nothing is sent to your hub.</string>
     <key>CFBundleURLTypes</key>
     <array><dict>
         <key>CFBundleURLName</key><string>Persona</string>

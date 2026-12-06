@@ -8,7 +8,9 @@
     {"name": "app.copy", "parameters": ["text"], "optional": 0, "kind": "action", "access": "app", "summary": "Put text on the pasteboard."},
     {"name": "app.pair", "parameters": ["link"], "optional": 0, "kind": "async", "access": "app", "summary": "Pair with a hub from a persona://pair link; replies with the hub's address or fails with an error code."},
     {"name": "app.signOut", "parameters": [], "optional": 0, "kind": "async", "access": "app", "summary": "Forget the hub on this Mac and revoke this device's credential."},
-    {"name": "app.settings", "parameters": [], "optional": 0, "kind": "async", "access": "app", "summary": "This Mac's own settings: launchAtLogin, island, notifications, closeToMenuBar, hub, device."},
-    {"name": "app.setSetting", "parameters": ["name", "value"], "optional": 0, "kind": "async", "access": "app", "summary": "Change one of this Mac's settings; replies with the settings after the change."}
+    {"name": "app.settings", "parameters": [], "optional": 0, "kind": "async", "access": "app", "summary": "This Mac's own settings: launchAtLogin, island, notifications, closeToMenuBar, dictation, dictationPaste, dictationKey, dictationLanguage, hub, device."},
+    {"name": "app.setSetting", "parameters": ["name", "value"], "optional": 0, "kind": "async", "access": "app", "summary": "Change one of this Mac's settings (a switch takes a Bool; dictationKey and dictationLanguage take one of their option names); replies with the settings after the change."},
+    {"name": "app.dictationPermissions", "parameters": [], "optional": 0, "kind": "async", "access": "app", "summary": "Dictation's permissions on this Mac: microphone and speech (granted, denied or undetermined) and accessibility (Bool)."},
+    {"name": "app.requestDictationPermission", "parameters": ["kind"], "optional": 0, "kind": "async", "access": "app", "summary": "Ask for microphone, speech or accessibility: the system prompt the first time, else the System Settings pane; replies with the permissions."}
   ]
 }

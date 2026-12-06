@@ -2,6 +2,7 @@ import Foundation
 import LoomCore
 import LoomCompiler
 import XCTest
+import PersonaMacKit
 @testable import PersonaMacLoom
 
 /// Every screen compiles against the Persona profile, every string key it uses exists in all three languages,
@@ -35,6 +36,12 @@ final class ScreenTests: XCTestCase {
         }
         for code in ["bad_path", "unreachable", "pin_mismatch", "unauthorized", "http", "bad_response"] {
             XCTAssertTrue(english.contains("Error.\(code)"), code)
+        }
+        for error in DictationError.allCases {
+            XCTAssertTrue(english.contains("Dictation.Error.\(error.rawValue)"), error.rawValue)
+        }
+        for key in DictationKey.allCases {
+            XCTAssertTrue(english.contains("Dictation.Key.\(key.rawValue)"), key.rawValue)
         }
         XCTAssertEqual(profile.errorCode("conflict"), "http")
         XCTAssertEqual(profile.errorCode("unreachable"), "unreachable")

@@ -1,10 +1,12 @@
 {
   "width": 760,
-  "height": 640,
+  "height": 1000,
   "libraries": {
-    "app.settings": {"value": {"launchAtLogin": false, "island": true, "notifications": true, "closeToMenuBar": true, "hub": "https://hub.example.com:18662", "device": "Mac"}, "delayMs": 2},
-    "app.setSetting": {"value": {"launchAtLogin": true, "island": true, "notifications": true, "closeToMenuBar": true, "hub": "https://hub.example.com:18662", "device": "Mac"}, "delayMs": 2},
+    "app.settings": {"value": {"launchAtLogin": false, "island": true, "notifications": true, "closeToMenuBar": true, "dictation": true, "dictationPaste": true, "dictationKey": "rightOption", "dictationLanguage": "auto", "hub": "https://hub.example.com:18662", "device": "Mac"}, "delayMs": 2},
+    "app.setSetting": {"value": {"launchAtLogin": true, "island": true, "notifications": true, "closeToMenuBar": true, "dictation": true, "dictationPaste": true, "dictationKey": "rightOption", "dictationLanguage": "auto", "hub": "https://hub.example.com:18662", "device": "Mac"}, "delayMs": 2},
     "app.signOut": {"value": true, "delayMs": 2},
+    "app.dictationPermissions": {"value": {"microphone": "granted", "speech": "granted", "accessibility": false}, "delayMs": 2},
+    "app.requestDictationPermission": {"value": {"microphone": "granted", "speech": "granted", "accessibility": true}, "delayMs": 2},
     "app.openWeb": null
   },
   "scenarios": {

@@ -3,14 +3,27 @@ meta width = 760
 meta height = 640
 import app
 
-state settings = ["launchAtLogin": false, "island": false, "notifications": true, "closeToMenuBar": true, "hub": "", "device": ""]
+state settings = ["launchAtLogin": false, "island": false, "notifications": true, "closeToMenuBar": true, "dictation": false,
+                  "dictationPaste": true, "dictationKey": "rightOption", "dictationLanguage": "auto", "hub": "", "device": ""]
+state permissions = ["microphone": "", "speech": "", "accessibility": false]
+let dictationKeys = ["rightOption", "rightCommand", "function"]
+let dictationLanguages = ["auto", "en-US", "zh-CN", "ja-JP"]
 state error = ""
 state confirmSignOut = false
 
 on appear() {
     try {
         settings = await app.settings()
+        permissions = await app.dictationPermissions()
         error = ""
+    } catch err {
+        error = str(err)
+    }
+}
+
+exclusive on grant(kind) {
+    try {
+        permissions = await app.requestDictationPermission(kind)
     } catch err {
         error = str(err)
     }
@@ -32,6 +45,17 @@ exclusive on signOut() {
     } catch err {
         error = str(err)
     }
+}
+
+component PermissionRow(title, granted, kind) {
+    HStack(spacing: 10) {
+        Text(title).grow()
+        if granted {
+            Pill(text: l10n("Dictation.Granted"), tone: "green").id("granted-\(kind)")
+        } else {
+            Button(l10n("Dictation.Grant")) { emit("grant", kind) }.id("grant-\(kind)")
+        }
+    }.padding(h: 14, v: 10)
 }
 
 component SwitchRow(title, subtitle = "", on, name) {
@@ -64,6 +88,29 @@ ZStack {
                     SwitchRow(title: l10n("Settings.CloseToMenuBar"), subtitle: l10n("Settings.CloseToMenuBarNote"), on: settings.closeToMenuBar == true, name: "closeToMenuBar")
                     SwitchRow(title: l10n("Settings.Notifications"), on: settings.notifications == true, name: "notifications")
                     SwitchRow(title: l10n("Settings.Island"), subtitle: l10n("Settings.IslandNote"), on: settings.island == true, name: "island")
+                }
+                SectionTitle(text: l10n("Dictation.Section"))
+                Card {
+                    SwitchRow(title: l10n("Dictation.Enable"), subtitle: l10n("Dictation.EnableNote"), on: settings.dictation == true, name: "dictation")
+                    if settings.dictation == true {
+                        HStack(spacing: 10) {
+                            Text(l10n("Dictation.Key")).grow()
+                            Segments(titles: [l10n("Dictation.Key.rightOption"), l10n("Dictation.Key.rightCommand"), l10n("Dictation.Key.function")],
+                                     selected: max(0, indexOf(dictationKeys, settings.dictationKey ?? "rightOption")))
+                                .onChange { emit("change", "dictationKey", dictationKeys[newValue]) }.frame(width: 300).id("dictation-key")
+                        }.padding(h: 14, v: 8)
+                        HStack(spacing: 10) {
+                            Text(l10n("Dictation.Language")).grow()
+                            Segments(titles: [l10n("Dictation.Language.auto"), "English", "中文", "日本語"],
+                                     selected: max(0, indexOf(dictationLanguages, settings.dictationLanguage ?? "auto")))
+                                .onChange { emit("change", "dictationLanguage", dictationLanguages[newValue]) }.frame(width: 300).id("dictation-language")
+                        }.padding(h: 14, v: 8)
+                        SwitchRow(title: l10n("Dictation.Paste"), subtitle: l10n("Dictation.PasteNote"), on: settings.dictationPaste == true, name: "dictationPaste")
+                        PermissionRow(title: l10n("Dictation.Microphone"), granted: permissions.microphone == "granted", kind: "microphone")
+                        PermissionRow(title: l10n("Dictation.Speech"), granted: permissions.speech == "granted", kind: "speech")
+                        PermissionRow(title: l10n("Dictation.Accessibility"), granted: permissions.accessibility == true, kind: "accessibility")
+                        Text(l10n("Dictation.PrivacyNote")).font(.caption).color(.secondary).padding(h: 14, v: 8).id("dictation-privacy")
+                    }
                 }
                 SectionTitle(text: l10n("Settings.More"))
                 Card {

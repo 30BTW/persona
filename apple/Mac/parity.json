@@ -217,6 +217,11 @@
     },
     "close-to-menu-bar": {
       "status": "native"
+    },
+    "dictation": {
+      "status": "native",
+      "screen": "dictation",
+      "note": "Mac only: hold a key in any app, speak, release; on-device Apple speech, pasted through Accessibility or copied, password fields skipped."
     }
   },
   "client_features_deferred": [

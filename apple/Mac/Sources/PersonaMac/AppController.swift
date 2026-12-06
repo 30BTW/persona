@@ -29,6 +29,7 @@ final class AppController {
     lazy var statusMenu = StatusMenu(controller: self)
     lazy var island = IslandWindow(controller: self)
     lazy var notifier = Notifier(controller: self)
+    lazy var dictation = DictationController(controller: self)
 
     /// Route names the sidebar and shortcuts use, and the web path for each.
     static let paths: [String: String] = [
@@ -170,6 +171,7 @@ final class AppController {
     private func applySettings() {
         island.setEnabled(settings.island)
         notifier.enabled = settings.notifications
+        dictation.apply(settings)
     }
 
     // MARK: Navigation

@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import PersonaMacKit
 import ServiceManagement
 
 /// This Mac's own preferences (everything the hub does not keep). Hub-side settings stay in the web settings page.
@@ -7,19 +8,37 @@ final class MacSettings {
     private let defaults = UserDefaults.standard
     var onChange: ((String) -> Void)?
 
-    static let names = ["launchAtLogin", "island", "notifications", "closeToMenuBar"]
+    static let switches = ["launchAtLogin", "island", "notifications", "closeToMenuBar", "dictation", "dictationPaste"]
+    static let choices: [String: [String]] = [
+        "dictationKey": DictationKey.allCases.map(\.rawValue),
+        "dictationLanguage": DictationLanguage.allCases.map(\.rawValue),
+    ]
 
     var island: Bool { defaults.object(forKey: "island") as? Bool ?? true }
     var notifications: Bool { defaults.object(forKey: "notifications") as? Bool ?? true }
     var closeToMenuBar: Bool { defaults.object(forKey: "closeToMenuBar") as? Bool ?? true }
     var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+    /// Off until turned on: it needs the microphone and speech recognition, and Accessibility to paste.
+    var dictation: Bool { defaults.object(forKey: "dictation") as? Bool ?? false }
+    var dictationPaste: Bool { defaults.object(forKey: "dictationPaste") as? Bool ?? true }
+    var dictationKey: DictationKey { defaults.string(forKey: "dictationKey").flatMap(DictationKey.init(rawValue:)) ?? .default }
+    var dictationLanguage: DictationLanguage {
+        defaults.string(forKey: "dictationLanguage").flatMap(DictationLanguage.init(rawValue:)) ?? .auto
+    }
 
-    func set(_ name: String, _ on: Bool) throws {
-        guard Self.names.contains(name) else { throw SettingError.unknown }
-        if name == "launchAtLogin" {
-            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+    func set(_ name: String, _ value: Value) throws {
+        if let options = Self.choices[name] {
+            guard let choice = value.asString, options.contains(choice) else { throw SettingError.unknown }
+            defaults.set(choice, forKey: name)
+        } else if Self.switches.contains(name) {
+            let on = value.isTruthy
+            if name == "launchAtLogin" {
+                if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } else {
+                defaults.set(on, forKey: name)
+            }
         } else {
-            defaults.set(on, forKey: name)
+            throw SettingError.unknown
         }
         onChange?(name)
     }
@@ -30,6 +49,10 @@ final class MacSettings {
             "island": .bool(island),
             "notifications": .bool(notifications),
             "closeToMenuBar": .bool(closeToMenuBar),
+            "dictation": .bool(dictation),
+            "dictationPaste": .bool(dictationPaste),
+            "dictationKey": .string(dictationKey.rawValue),
+            "dictationLanguage": .string(dictationLanguage.rawValue),
             "hub": .string(hub),
             "device": .string(device),
         ])
