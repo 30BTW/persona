@@ -38,33 +38,17 @@ struct SettingsView: View {
         // By value, every page: in the split (the iPad's sheet) they open beside the list, not inside its column, through
         // `settingsPath` (`SettingsListLink`, #12035).
         SplitNavigation(path: Bindable(model).settingsPath, destinations: SettingsDestinations()) {
-            List {
-                if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if !NativeTemplateStore.shared.shortSettings { assistantSection }
-                    if !NativeTemplateStore.shared.shortSettings { deviceSection }
-                    hubSection
-                    templatesSection
-                    if !NativeTemplateStore.shared.shortSettings { advancedSection }
-                    else { moreSettingsSection }
+            Group {
+                #if os(iOS)
+                if SettingsV2Registry.isEnabled(state: model.assistantConfig) {
+                    SettingsV2Home(search: $search, showPair: $showPair)
                 } else {
-                    Section {
-                        ForEach(searchResults) { entry in
-                            SettingsListLink(value: entry.page) {
-                                SettingsRow(title: entry.title, symbol: entry.symbol, tint: Theme.accent)
-                            }
-                            .settingsListRow(entry.page)
-                            .accessibilityIdentifier("settings-search-" + entry.id)
-                        }
-                        if searchResults.isEmpty {
-                            Text("No settings found").foregroundStyle(.secondary)
-                        }
-                    } header: { SettingsHeading(String(localized: "Search Results")) }
+                    legacySettingsList
                 }
+                #else
+                legacySettingsList
+                #endif
             }
-            .accessibilityIdentifier("settings-list")
-            .themedPage()
-            .modifier(SettingsSearchable(text: $search, prompt: String(localized: "Search Settings")))
-            .onChange(of: search) { searchResults = SettingsCatalog.search(search, for: model) }
             .onChange(of: model.assistantManagerID) {
                 model.settingsPath = NavigationPath()
                 plugins = nil
@@ -107,6 +91,36 @@ struct SettingsView: View {
                 .navigationBarTitleDisplayMode(.large)
                 #endif
         }
+    }
+
+    private var legacySettingsList: some View {
+        List {
+            if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !NativeTemplateStore.shared.shortSettings { assistantSection }
+                if !NativeTemplateStore.shared.shortSettings { deviceSection }
+                hubSection
+                templatesSection
+                if !NativeTemplateStore.shared.shortSettings { advancedSection }
+                else { moreSettingsSection }
+            } else {
+                Section {
+                    ForEach(searchResults) { entry in
+                        SettingsListLink(value: entry.page) {
+                            SettingsRow(title: entry.title, symbol: entry.symbol, tint: Theme.accent)
+                        }
+                        .settingsListRow(entry.page)
+                        .accessibilityIdentifier("settings-search-" + entry.id)
+                    }
+                    if searchResults.isEmpty {
+                        Text("No settings found").foregroundStyle(.secondary)
+                    }
+                } header: { SettingsHeading(String(localized: "Search Results")) }
+            }
+        }
+        .accessibilityIdentifier("settings-list")
+        .themedPage()
+        .modifier(SettingsSearchable(text: $search, prompt: String(localized: "Search Settings")))
+        .onChange(of: search) { searchResults = SettingsCatalog.search(search, for: model) }
     }
 
     /// Under vertical side bars (iPhone Duo outer display / open landscape, including `PadRoutes` compact cover), use
@@ -386,6 +400,8 @@ enum SettingsPage: Hashable {
     case meetings
     /// Settings › Alarms and Timers (#12805): the alarms and timers Persona set through AlarmKit.
     case alarms
+    /// Settings v2 (#24134): focused native list for a multi-entry v2 category.
+    case v2Category(SettingsV2Registry.Category)
     #endif
     case persona, themeColor, style, colorScheme, language, assistant, claude, codex, agy, devices, phoneData, mail, feishuBot, messages, notifications, storage, translation, modelConfiguration
     /// Settings › Connectors › This iPhone › iPhone Control: the guided setup (#8199).
@@ -571,6 +587,7 @@ private struct SettingsDestinations: ViewModifier {
         case .health: WorkoutReportSettingsView()
         case .meetings: MeetingSettingsView()
         case .alarms: AlarmsPage()
+        case .v2Category(let category): SettingsV2CategoryView(category: category)
         #endif
         case .module(let id): Modules.registry.settingsEntry(id: id)?.page()
         case .messages: MessagesSettingsView()
@@ -1697,7 +1714,7 @@ extension EnvironmentValues {
 
 /// Applies Settings' `.pageSearchable` with `.automatic` placement under vertical side bars (iPhone Duo) to prevent
 /// UIKit's collapsible drawer search bar from entering a safe-area layout loop during interactive back-swipes (#12777).
-private struct SettingsSearchable: ViewModifier {
+struct SettingsSearchable: ViewModifier {
     @Binding var text: String
     let prompt: String
 

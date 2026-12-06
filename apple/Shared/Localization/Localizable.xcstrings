@@ -257809,24 +257809,24 @@
         }
       }
     },
-    "The preview takes effect immediately on the web. [Settings Labs]": {
+    "The preview takes effect immediately. [Settings Labs]": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The preview takes effect immediately on the web."
+            "value": "The preview takes effect immediately."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "预览会在网页版立即生效。"
+            "value": "预览会立即生效。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Web 版ではすぐにプレビューが有効になります。"
+            "value": "プレビューはすぐに反映されます。"
           }
         }
       }
@@ -258003,6 +258003,182 @@
           "stringUnit": {
             "state": "translated",
             "value": "モジュール"
+          }
+        }
+      }
+    },
+    "Modified only [Settings V2]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modified only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅看已修改"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変更済みのみ"
+          }
+        }
+      }
+    },
+    "Show All [Settings V2]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示全部"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて表示"
+          }
+        }
+      }
+    },
+    "No modified settings [Settings V2]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No modified settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无已修改的设置"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変更された設定はありません"
+          }
+        }
+      }
+    },
+    "Categories [Settings V2]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Categories"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分类"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カテゴリ"
+          }
+        }
+      }
+    },
+    "Modified [Settings V2]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已修改"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変更済み"
+          }
+        }
+      }
+    },
+    "Connected [Settings V2]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続済み"
+          }
+        }
+      }
+    },
+    "Applies to this assistant. [Settings V2]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to this assistant."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅应用于当前助手。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアシスタントに適用されます。"
+          }
+        }
+      }
+    },
+    "Applies to %@. Switch assistants above to configure another. [Settings V2]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to %@. Switch assistants above to configure another."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅应用于 %@。可在上方切换其他助手进行配置。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ に適用されます。別のアシスタントを設定するには上で切り替えてください。"
           }
         }
       }

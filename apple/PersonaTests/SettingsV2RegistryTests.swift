@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Persona
 
@@ -73,6 +74,8 @@ struct SettingsV2RegistryTests {
 
     @Test func featureAndModuleVisibilityAlsoGatesSearch() throws {
         let model = try makeModel()
+        // Restore the shared Modules.registry and UserDefaults hub-module cache even on early failure.
+        defer { model.handle(.hello(HubHello(features: ["file_upload"])), group: "") }
         let integrations = try #require(SettingsCatalog.entries.first { $0.id == "inbox-sources" })
         let extensions = try #require(SettingsCatalog.entries.first { $0.id == "plugins" })
         let meetings = try #require(SettingsCatalog.entries.first { $0.id == "meetings" })
@@ -127,5 +130,88 @@ struct SettingsV2RegistryTests {
         state.settingsV2 = true
         #expect(Registry.modifiedCategories(state: state, device: .init(language: .ja, colorScheme: .dark)) ==
                 [.general, .appearance, .assistant, .memory, .knowledge, .automation, .safety, .labs])
+    }
+
+    @Test func singleEntryCategoriesJumpDirectlyAndMultiEntryOpenCategoryPage() throws {
+        let model = try makeModel()
+        #expect(Registry.destination(for: .notifications, model: model) == .notifications)
+        #expect(Registry.destination(for: .knowledge, model: model) == .knowledgeSelection)
+        #expect(Registry.destination(for: .labs, model: model) == .labs)
+
+        for category: Registry.Category in [
+            .general, .appearance, .assistant, .memory, .automation, .safety,
+            .models, .agents, .integrations, .devices, .hub
+        ] {
+            #expect(Registry.destination(for: category, model: model) == .v2Category(category), "\(category.rawValue)")
+        }
+
+        // In demo mode, Safety has only Standing Authorizations visible, so it navigates directly.
+        let demo = try makeModel(demo: true)
+        #expect(Registry.destination(for: .safety, model: demo) == .standingAuthorizations)
+        #expect(Registry.destination(for: .devices, model: demo) == .v2Category(.devices))
+    }
+
+    @Test func v2CategoryRouteHashabilityAndNavigationPath() throws {
+        let model = try makeModel()
+        let hubRoute = SettingsPage.v2Category(.hub)
+        let generalRoute = SettingsPage.v2Category(.general)
+        #expect(hubRoute == .v2Category(.hub))
+        #expect(hubRoute != generalRoute)
+        #expect(Set([hubRoute, .v2Category(.hub), generalRoute]).count == 2)
+
+        var path = NavigationPath()
+        path.append(hubRoute)
+        path.append(SettingsPage.hub)
+        #expect(path.count == 2)
+
+        // Category wrappers stay openable when an assistant is offline so sibling non-assistant entries remain reachable.
+        #expect(!SettingsPage.v2Category(.assistant).belongsToCurrentAssistant(in: model))
+        #expect(!SettingsPage.v2Category(.hub).belongsToCurrentAssistant(in: model))
+    }
+
+    @Test func sectionsFilterByModifiedCategoriesAndDropEmptyGroups() throws {
+        let model = try makeModel()
+        let all = Registry.sections(for: model)
+        #expect(all.map(\.group) == [.preferences, .intelligence, .capabilities, .system])
+
+        let modified: Set<Registry.Category> = [.appearance, .labs]
+        let filtered = Registry.sections(for: model, modifiedOnly: true, modified: modified)
+        #expect(filtered == [
+            .init(group: .preferences, categories: [.appearance]),
+            .init(group: .system, categories: [.labs])
+        ])
+
+        let empty = Registry.sections(for: model, modifiedOnly: true, modified: [])
+        #expect(empty.isEmpty)
+    }
+
+    @Test func hubBadgePrioritizesUpdatesThenConnectionStateThenVersion() throws {
+        let available = try JSONDecoder().decode(HubUpdateStatus.self, from: Data(#"""
+        {"version":"1.4.0","channel":"release","can_update":true,"state":"available","latest":{"version":"1.5.0","build":2,"newer":true,"bad":false}}
+        """#.utf8))
+        #expect(Registry.HubBadge.resolve(update: available, looksConnected: true, connectionLabel: "Connected") ==
+                .update(String(localized: "Update Available")))
+
+        let docker = try JSONDecoder().decode(HubUpdateStatus.self, from: Data(#"""
+        {"version":"1.4.0","channel":"docker","can_update":true,"state":"available","latest":{"version":"1.5.0","build":2,"newer":true,"bad":false}}
+        """#.utf8))
+        #expect(Registry.HubBadge.resolve(update: docker, looksConnected: true, connectionLabel: "Connected") ==
+                .update(String(localized: "New Image")))
+
+        let downloading = try JSONDecoder().decode(HubUpdateStatus.self, from: Data(#"""
+        {"version":"1.4.0","channel":"release","can_update":true,"state":"downloading"}
+        """#.utf8))
+        #expect(Registry.HubBadge.resolve(update: downloading, looksConnected: false, connectionLabel: "Reconnecting…") ==
+                .update(downloading.stateTitle))
+
+        let current = try JSONDecoder().decode(HubUpdateStatus.self, from: Data(#"""
+        {"version":"1.4.0","channel":"release","can_update":true,"state":"idle"}
+        """#.utf8))
+        #expect(Registry.HubBadge.resolve(update: current, looksConnected: false, connectionLabel: "Not Connected") ==
+                .disconnected("Not Connected"))
+        #expect(Registry.HubBadge.resolve(update: current, looksConnected: true, connectionLabel: "Connected") ==
+                .connected("1.4.0"))
+        #expect(Registry.HubBadge.resolve(update: nil, looksConnected: true, connectionLabel: "Connected") ==
+                .connected(String(localized: "Connected [Settings V2]")))
     }
 }

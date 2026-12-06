@@ -20,7 +20,7 @@ enum SettingsV2Registry {
         var assistantScoped: Bool { self == .intelligence || self == .capabilities }
     }
 
-    enum Category: String, CaseIterable, Identifiable {
+    enum Category: String, CaseIterable, Identifiable, Hashable {
         case general, appearance, notifications
         case assistant, memory, knowledge, automation, safety
         case models, agents, integrations
@@ -123,6 +123,36 @@ enum SettingsV2Registry {
         var translationEnabled = false
     }
 
+    struct GroupSection: Identifiable, Equatable {
+        let group: Group
+        let categories: [Category]
+        var id: Group { group }
+    }
+
+    enum HubBadge: Equatable {
+        case update(String)
+        case disconnected(String)
+        case connected(String)
+
+        var text: String {
+            switch self {
+            case .update(let text), .disconnected(let text), .connected(let text): text
+            }
+        }
+
+        static func resolve(update: HubUpdateStatus?, looksConnected: Bool, connectionLabel: String) -> HubBadge {
+            let updateText = SettingsHubVersion.update(update)
+            if !updateText.isEmpty { return .update(updateText) }
+            if !looksConnected { return .disconnected(connectionLabel) }
+            let version = update?.version ?? ""
+            return .connected(version.isEmpty ? String(localized: "Connected [Settings V2]") : version)
+        }
+
+        @MainActor static func status(for model: AppModel) -> HubBadge {
+            resolve(update: model.hubUpdate, looksConnected: model.live.looksConnected, connectionLabel: SettingsHubLink.state(model))
+        }
+    }
+
     static let groups = Group.allCases
 
     static func isEnabled(state: APIClient.AssistantState?) -> Bool { state?.settingsV2 == true }
@@ -132,8 +162,27 @@ enum SettingsV2Registry {
         return Category.allCases.filter { $0.group == group && visible.contains($0) }
     }
 
+    static func sections(for model: AppModel, modifiedOnly: Bool = false, modified: Set<Category> = []) -> [GroupSection] {
+        let visible = Set(visibleEntries(for: model).map(\.category))
+        return groups.compactMap { group in
+            let categories = Category.allCases.filter { category in
+                category.group == group && visible.contains(category) && (!modifiedOnly || modified.contains(category))
+            }
+            return categories.isEmpty ? nil : GroupSection(group: group, categories: categories)
+        }
+    }
+
     static func entries(in category: Category, for model: AppModel) -> [SettingsEntry] {
         visibleEntries(for: model).filter { $0.category == category }.map(\.entry)
+    }
+
+    /// Single-entry categories open their native page directly; multi-entry categories open a focused category list.
+    static func destination(for category: Category, model: AppModel) -> SettingsPage {
+        let visible = entries(in: category, for: model)
+        if visible.count == 1, let only = visible.first {
+            return only.page
+        }
+        return .v2Category(category)
     }
 
     static func search(_ query: String, for model: AppModel) -> SearchResults {

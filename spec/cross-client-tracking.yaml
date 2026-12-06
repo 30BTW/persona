@@ -18,7 +18,7 @@ items:
         note: Labs enables the Settings v2 shell with category navigation and search.
       ios:
         status: experiment
-        note: Labs reads and writes the preference. The headless registry maps native destinations, and the existing Settings home still renders while the native shell is pending.
+        note: Labs reads and writes `settings_v2`; when enabled, `SettingsV2Home` and `SettingsV2CategoryView` render the native 4-group shell with Hub status badge, assistant scope context, modified-only filter, and cross-category search, falling back unchanged to legacy Settings when off.
       android:
         status: gap
         note: The Settings v2 preview is not available.
@@ -33,6 +33,8 @@ items:
         - web/src/views/settings-v2/registry.ts
         - apple/Persona/Views/Settings/LabsSettingsView.swift
         - apple/Persona/Views/Settings/SettingsV2Registry.swift
+        - apple/Persona/Views/Settings/SettingsV2View.swift
+        - apple/Persona/Views/Settings/SettingsView.swift
 
   - id: tasks-kernel
     title: Core Tasks, personal to-dos, and task workspace split

@@ -61,7 +61,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         case .agentsHighlights:
             String(localized: "Takes effect immediately. Turning this on adds the Highlights tab without switching you away from your current view. [Settings Labs]")
         case .settingsV2:
-            String(localized: "The preview takes effect immediately on the web. [Settings Labs]")
+            String(localized: "The preview takes effect immediately. [Settings Labs]")
         }
     }
 
