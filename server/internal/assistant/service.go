@@ -885,6 +885,11 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			p["model_source"] = modelhttp.Source{Role: "main"}
 		}
 		pctx, carry := withNotesCarry(ctx)
+		if method == DeviceSessionSendOnce || method == assistantwire.DeviceAssistantAnswerAgain ||
+			method == DeviceSessionSend || method == DeviceAssistantSend {
+			carry.msg = notesCarryMsg(p)
+		}
+		ctx = pctx
 		// Settled however this returns: a send refused before it left was not taken (direction_notes.go).
 		defer func() { s.notesSendOutcome(ctx, carry, taken) }()
 		if err := s.putSupervisionInstructions(pctx, device, id, p); err != nil {
@@ -1072,8 +1077,8 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		err = s.nodeSilent(device, method, err)
 	}
 	cancel()
-	// Not taken: refused before anything was typed, or it never reached the computer (relay_refusal.go).
-	taken = err == nil || !sendNotTaken(err)
+	// Not taken: refused before anything was typed, queued/deduped by logical queue, or never reached the computer.
+	taken = (err == nil && !logicalQueuedOrDup(res)) || (err != nil && !sendNotTaken(err))
 	if taskRoot != "" && (method == DeviceSessionSend || method == deviceTaskStart) {
 		s.noteTaskSpaceResult(ctx, taskRoot, device, res)
 	}
@@ -1105,6 +1110,17 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		return err
 	}
 	return afterNodeWrite(method, json.Unmarshal(res, out))
+}
+
+func logicalQueuedOrDup(res json.RawMessage) bool {
+	if len(res) == 0 {
+		return false
+	}
+	var r struct {
+		Delivered string `json:"delivered"`
+		Duplicate bool   `json:"duplicate"`
+	}
+	return json.Unmarshal(res, &r) == nil && (r.Delivered == logicalDeliveredLater || r.Duplicate)
 }
 
 // appCall is an AppCall whose answer is read into out (nil: not read).

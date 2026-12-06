@@ -450,6 +450,37 @@ describe("收件箱事件：确认 / 驳回 / 说一句话", () => {
     expect(await suggestionAct(failed, "confirm")).toBe(false);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+  it("reconciles handoff error items on 409 busy, 503 node_unreachable, and 502 assistant_in_doubt", async () => {
+    const handoffItem: InboxItem = {
+      ...agentSuggestion,
+      suggestion: { kind: "handoff", version: 5, text: "Pass to Release Ops", machine_id: "m1", session_id: "lead-1", target_title: "Release Ops" },
+    };
+    replaceItem(handoffItem);
+    // 409 busy keeps the suggestion card intact and allows retry.
+    fetcher.mockResolvedValueOnce(res(409, { code: "busy", error: "对话正在忙", delivered: "none", retryable: true, item: handoffItem }));
+    expect(await suggestionAct(handoffItem, "confirm")).toBe(false);
+    expect(getInbox().items.find((x) => x.id === handoffItem.id)?.suggestion?.version).toBe(5);
+    // 503 node_unreachable also keeps the card intact for retry.
+    fetcher.mockResolvedValueOnce(res(503, { code: "node_unreachable", error: "电脑不在线", delivered: "none", retryable: true, item: handoffItem }));
+    expect(await suggestionAct(handoffItem, "confirm")).toBe(false);
+    expect(getInbox().items.find((x) => x.id === handoffItem.id)?.suggestion?.version).toBe(5);
+    // 502 assistant_in_doubt backfills the server's cleared card and failed handling state.
+    const failedHandoff: InboxItem = { ...handoffItem, suggestion: undefined, handling: { state: "failed", error: "转交失败" } };
+    fetcher.mockResolvedValueOnce(res(502, { code: "assistant_in_doubt", error: "无法确认是否送达", delivered: "unknown", retryable: false, item: failedHandoff }));
+    expect(await suggestionAct(handoffItem, "confirm")).toBe(false);
+    const updated = getInbox().items.find((x) => x.id === handoffItem.id);
+    expect(updated?.suggestion).toBeUndefined();
+    expect(updated?.handling?.state).toBe("failed");
+  });
+  it("does not lock uncertainReplies when a reply confirmation returns delivered: none", async () => {
+    fetcher.mockResolvedValueOnce(res(503, { code: "node_reconnecting", error: "连接重连中", delivered: "none", retryable: true, item: reply }));
+    expect(await suggestionAct(reply, "confirm")).toBe(false);
+    expect(getInbox().uncertainReplies).toEqual({});
+    // User can retry immediately without being locked out.
+    fetcher.mockResolvedValueOnce(res(200, { ...reply, suggestion: undefined }));
+    expect(await suggestionAct(reply, "confirm")).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("activeMentions：与后端统一前导/尾随边界与保护区间", () => {

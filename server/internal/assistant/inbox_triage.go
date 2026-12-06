@@ -846,7 +846,8 @@ func replySendID(id, text, clientID string, changes []DocChange, mentions ...Inb
 func replyInDoubt(err error) bool {
 	var re *rpc.Error
 	return errors.Is(err, rpc.ErrDropped) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.As(err, &re) && re.Code == assistantwire.CodeAssistantInDoubt
+		errors.As(err, &re) && (re.Code == assistantwire.CodeAssistantInDoubt ||
+			re.Code == assistantwire.CodeChannelSendInDoubt || re.Code == "delivery_unknown" || nodeDelivered(err) == "unknown")
 }
 
 // replyInboxFrom sends text as the user's reply to the item's source — in the Feishu chat, a document's comments, a

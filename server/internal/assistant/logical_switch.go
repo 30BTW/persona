@@ -1230,7 +1230,25 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	if queued.Wake != nil {
 		ctx = context.WithValue(ctx, routedWakeKey{}, *queued.Wake)
 	}
-	if err = s.putSupervisionInstructions(ctx, c.MachineID, c.SessionID, queued.Params); err != nil {
+	handoff, err := conversationInputHandoff(ctx, st, c, a.ID)
+	if err != nil {
+		return err
+	}
+	var h segmentHandoff
+	hasHandoff := c.Switch != nil || len(handoff) > 0
+	if hasHandoff {
+		if err = json.Unmarshal(handoff, &h); err != nil {
+			return err
+		}
+	}
+	notesTaken := false
+	pctx := ctx
+	if h.PreparedSupervision == "" || !s.isLeader(ctx, c.SessionID) {
+		var carry *notesCarry
+		pctx, carry = withNotesCarry(ctx)
+		defer func() { s.notesSendOutcome(ctx, carry, notesTaken) }()
+	}
+	if err = s.putSupervisionInstructions(pctx, c.MachineID, c.SessionID, queued.Params); err != nil {
 		return err
 	}
 	if a.Ordinal > 1 {
@@ -1263,16 +1281,9 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 			delete(queued.Params, assistantwire.DefaultPermissionModeParam)
 		}
 	}
-	handoff, err := conversationInputHandoff(ctx, st, c, a.ID)
-	if err != nil {
-		return err
-	}
-	if c.Switch != nil || len(handoff) > 0 {
-		var h segmentHandoff
-		if err = json.Unmarshal(handoff, &h); err != nil {
-			return err
-		}
-		s.applyPreparedLeadPolicy(ctx, c.SessionID, queued.Params, h)
+	preparedApplied := false
+	if hasHandoff {
+		preparedApplied = s.applyPreparedLeadPolicy(ctx, c.SessionID, queued.Params, h)
 		if !h.Clear {
 			text, _ := queued.Params["text"].(string)
 			queued.Params["text"] = renderLogicalHandoff(string(s.lang(ctx)), h.mainHandoff, text)
@@ -1322,6 +1333,9 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		}
 		dispatched = true
 		_, sendErr = s.logicalPhysical(lease.physical(), a.MachineID, queued.Method, cloneLogicalParams(queued.Params, a))
+		if !preparedApplied && (sendErr == nil || (!errors.Is(sendErr, errStandalonePermissionStale) && !logicalNotTaken(sendErr))) {
+			notesTaken = true
+		}
 		return nil
 	}()
 	if err != nil {

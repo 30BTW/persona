@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -912,4 +914,129 @@ func TestUnresolvedModelRefusalSpeaksTheClientsLanguage(t *testing.T) {
 			t.Fatalf("fallback %s: %v", lang, body)
 		}
 	}
+}
+
+type fakeNetErr struct {
+	msg     string
+	timeout bool
+}
+
+func (e fakeNetErr) Error() string   { return e.msg }
+func (e fakeNetErr) Timeout() bool   { return e.timeout }
+func (e fakeNetErr) Temporary() bool { return false }
+
+func TestNodeSendErrorMapping(t *testing.T) {
+	t.Run("busy refusals map to 409 retryable with localized error", func(t *testing.T) {
+		for _, tc := range []struct {
+			code, data, key string
+			wantDelivered   string
+			wantRetryable   bool
+		}{
+			{"busy", `{"delivered":"none"}`, "assistant-conversation_segments.busy", "none", true},
+			{"busy", `{"delivered":"none","reason":"switching","retryable":true}`, "assistant-conversation_segments.switching", "none", true},
+			{"busy", `{"delivered":"none","retryable":false}`, "assistant-conversation_segments.busy", "none", false},
+			{"busy", `{"delivered":"unknown"}`, "assistant-conversation_segments.busy", "unknown", false},
+			{"conversation_busy", "", "assistant-conversation_segments.busy", "none", true},
+			{"compacting", "", "assistant-start.compacting", "none", true},
+			{"adapter_busy", "", "external-adapter.busy", "none", true},
+			{"runtime_away", "", "assistant-conversation_segments.unavailable", "none", true},
+			{"runtime_away", `{"reason":"orca_away","delivered":"none"}`, "rpc-errors.orca_away", "none", true},
+			{"handover", "", "assistant-conversation_segments.unavailable", "none", true},
+			{"node_restarting", "", "assistant-conversation_segments.unavailable", "none", true},
+		} {
+			for _, lang := range []i18n.Lang{"", i18n.En, i18n.ZhHans, i18n.Ja} {
+				rec := httptest.NewRecorder()
+				var w http.ResponseWriter = rec
+				if lang != "" {
+					w = langWriter{rec, lang}
+				}
+				if !IsNodeBusyRefusal(tc.code) {
+					t.Fatalf("IsNodeBusyRefusal(%q) = false", tc.code)
+				}
+				status, body := NodeSendError(w, &rpc.Error{Code: tc.code, Message: "raw busy", Data: json.RawMessage(tc.data)})
+				wantErr := i18n.T(lang, tc.key)
+				if status != http.StatusConflict || body["code"] != tc.code || body["delivered"] != tc.wantDelivered ||
+					body["retryable"] != tc.wantRetryable || body["error"] != wantErr {
+					t.Fatalf("%s/%s: status=%d body=%v want err=%q", tc.code, lang, status, body, wantErr)
+				}
+			}
+		}
+	})
+
+	t.Run("transport and lifecycle errors", func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			err           error
+			wantStatus    int
+			wantCode      string
+			wantDelivered string
+			wantRetryable bool
+			wantKey       string
+		}{
+			{"ErrReconnecting", ErrReconnecting, http.StatusServiceUnavailable, "node_reconnecting", "none", true, "rpc-errors.reconnecting"},
+			{"ErrSuspended", rpc.ErrSuspended, http.StatusServiceUnavailable, "node_reconnecting", "none", true, "rpc-errors.reconnecting"},
+			{"node_reconnecting rpc", &rpc.Error{Code: "node_reconnecting", Message: "reconnecting"}, http.StatusServiceUnavailable, "node_reconnecting", "none", true, "rpc-errors.reconnecting"},
+			{"ErrOffline", ErrOffline, http.StatusServiceUnavailable, "node_unreachable", "none", true, "rpc-errors.offline"},
+			{"machine_offline rpc", &rpc.Error{Code: "machine_offline", Message: "offline"}, http.StatusServiceUnavailable, "node_unreachable", "none", true, "rpc-errors.offline"},
+			{"no_device rpc", &rpc.Error{Code: "no_device", Message: "missing computer"}, http.StatusServiceUnavailable, "node_unreachable", "none", true, "rpc-errors.offline"},
+			{"not_sent eof", rpc.NotSent(io.EOF), http.StatusServiceUnavailable, "node_unreachable", "none", true, "rpc-errors.offline"},
+			{"not_found rpc", &rpc.Error{Code: proto.CodeNotFound, Message: "missing session"}, http.StatusNotFound, proto.CodeNotFound, "none", false, "http-status.not_found"},
+			{"not_found reason", &rpc.Error{Code: proto.CodeNotFound, Message: "missing", Data: json.RawMessage(`{"reason":"unknown_session"}`)}, http.StatusNotFound, proto.CodeNotFound, "none", false, "apierr-apierr.session_unknown"},
+			{"conversation_deleted rpc", &rpc.Error{Code: "conversation_deleted", Message: "deleted"}, http.StatusGone, "conversation_deleted", "none", false, "http-status.gone"},
+			{"ErrClosed", rpc.ErrClosed, http.StatusBadGateway, "node_unreachable", "unknown", false, "rpc-errors.unreachable"},
+			{"io.EOF", io.EOF, http.StatusBadGateway, "node_unreachable", "unknown", false, "rpc-errors.unreachable"},
+			{"io.ErrUnexpectedEOF", io.ErrUnexpectedEOF, http.StatusBadGateway, "node_unreachable", "unknown", false, "rpc-errors.unreachable"},
+			{"non-timeout net.Error", fakeNetErr{msg: "connection reset", timeout: false}, http.StatusBadGateway, "node_unreachable", "unknown", false, "rpc-errors.unreachable"},
+			{"node_closed rpc", &rpc.Error{Code: "node_closed", Message: "closed"}, http.StatusBadGateway, "node_unreachable", "unknown", false, "rpc-errors.unreachable"},
+		} {
+			for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+				rec := httptest.NewRecorder()
+				status, body := NodeSendError(langWriter{rec, lang}, tc.err)
+				wantErr := i18n.T(lang, tc.wantKey)
+				if status != tc.wantStatus || body["code"] != tc.wantCode || body["delivered"] != tc.wantDelivered ||
+					body["retryable"] != tc.wantRetryable || body["error"] != wantErr {
+					t.Fatalf("%s/%s: status=%d body=%v want status=%d code=%s del=%s retry=%v err=%q",
+						tc.name, lang, status, body, tc.wantStatus, tc.wantCode, tc.wantDelivered, tc.wantRetryable, wantErr)
+				}
+			}
+		}
+	})
+
+	t.Run("other coded rpc errors reuse Call rules and untyped errors stay 502 internal", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		status, body := NodeSendError(langWriter{rec, i18n.En}, &rpc.Error{
+			Code:    proto.CodeTerminalNotReady,
+			Message: "not ready",
+			Data:    json.RawMessage(`{"delivered":"none","retryable":true}`),
+		})
+		if status != http.StatusServiceUnavailable || body["code"] != proto.CodeTerminalNotReady ||
+			body["delivered"] != "none" || body["retryable"] != true || body["error"] != i18n.T(i18n.En, "rpc-errors.terminal_not_ready") {
+			t.Fatalf("terminal_not_ready: %d %v", status, body)
+		}
+
+		rec = httptest.NewRecorder()
+		status, body = NodeSendError(langWriter{rec, i18n.En}, &rpc.Error{
+			Code:    proto.CodeClaudeMissing,
+			Message: "claude not found",
+			Data:    json.RawMessage(`{"delivered":"none","retryable":false}`),
+		})
+		if status != http.StatusConflict || body["code"] != proto.CodeClaudeMissing ||
+			body["delivered"] != "none" || body["retryable"] != false || body["action"] != "install_claude" {
+			t.Fatalf("claude_missing: %d %v", status, body)
+		}
+
+		// Untyped error preserves 502 internal compatibility.
+		rec = httptest.NewRecorder()
+		status, body = NodeSendError(rec, errors.New("node offline"))
+		if status != http.StatusBadGateway || body["code"] != "internal" || body["error"] != "node offline" {
+			t.Fatalf("untyped fallback: %d %v", status, body)
+		}
+		// Timeout net.Error is not treated as mid-flight disconnect; maps via default timeout code.
+		rec = httptest.NewRecorder()
+		status, body = NodeSendError(langWriter{rec, i18n.En}, fakeNetErr{msg: "i/o timeout", timeout: true})
+		if status != http.StatusBadGateway || body["code"] != "timeout" {
+			t.Fatalf("timeout net.Error: %d %v", status, body)
+		}
+		var _ net.Error = fakeNetErr{}
+	})
 }

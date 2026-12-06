@@ -1567,7 +1567,7 @@ export async function suggestionAct(item: InboxItem, action: SuggestionAction, t
       toast(t("lib-inbox-events.handoff_unavailable"), "error");
     } else {
       if (confirmation) {
-        if (r.delivered === "none" && (r.code === "invalid_sender_selection" || r.code === "outbound_sender_changed")) {
+        if (r.delivered === "none") {
           if (r.item) reconcileSuggestionItem(current, r.item);
         } else {
           set({ uncertainReplies: { ...state.uncertainReplies, [uncertainKey]: {
@@ -1575,6 +1575,8 @@ export async function suggestionAct(item: InboxItem, action: SuggestionAction, t
           } } });
           if (!r.item || !reconcileSuggestionItem(current, r.item)) await readSuggestionItem(current);
         }
+      } else if (r.item) {
+        reconcileSuggestionItem(current, r.item);
       }
       if (r.code === "inbox_item_done") void reloadInbox();
       onError?.(r.code);

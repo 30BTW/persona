@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -116,11 +117,7 @@ func (s *Service) setDirectionNotesMode(ctx context.Context, id, notes string, f
 		return "", nil, errors.New("the directions could not be read")
 	}
 	d := b.m[id]
-	if d == nil {
-		b.mu.Unlock()
-		return "", nil, errNoDirection
-	}
-	if requireCurrent && !slices.Contains(s.settings(ctx).Leaders, id) {
+	if d == nil || (requireCurrent && !slices.Contains(s.settings(ctx).Leaders, id)) {
 		b.mu.Unlock()
 		return "", nil, errNoDirection
 	}
@@ -136,16 +133,15 @@ func (s *Service) setDirectionNotesMode(ctx context.Context, id, notes string, f
 	}
 	previous := *d
 	if d.NotesInEffect == nil && before != nil && before.Notes == d.Notes {
-		// Until this save every send rendered the notes as they were, so that is what the leader runs on.
 		block := prompts.RenderDirectionNotes(*before)
 		d.NotesInEffect = &block
 	}
 	d.Notes = notes
 	if d.NotesLastAt == nil {
-		d.NotesLastAt = d.NotesAt // an older record
+		d.NotesLastAt = d.NotesAt
 	}
 	if notes == "" {
-		d.NotesAt = nil // NotesLastAt stays: the next save comes after it
+		d.NotesAt = nil
 	} else {
 		at := nextNotesAt(d.NotesLastAt, b.clock())
 		d.NotesAt, d.NotesLastAt = &at, &at
@@ -278,15 +274,20 @@ func (s *Service) leaderPolicy(ctx context.Context, id, policy string, idle bool
 // compact fingerprint it never received, so its working sends correctly retain the complete legacy policy instead.
 func (s *Service) directionRolesChanged(ctx context.Context, before, after []string) {
 	cfg := s.settings(ctx)
-	machines := map[string]string{}
-	for _, id := range before {
-		if !slices.Contains(after, id) {
-			machines[id] = s.directionMachine(ctx, cfg, id)
-		}
+	transitions := []struct {
+		ids, other []string
+		role       supervisionrole.Role
+		ended      bool
+	}{
+		{ids: before, other: after, role: supervisionrole.RoleLeader(), ended: true},
+		{ids: after, other: before, role: supervisionrole.RoleSide()},
 	}
-	for _, id := range after {
-		if !slices.Contains(before, id) {
-			machines[id] = s.directionMachine(ctx, cfg, id)
+	machines := map[string]string{}
+	for _, tr := range transitions {
+		for _, id := range tr.ids {
+			if !slices.Contains(tr.other, id) {
+				machines[id] = s.directionMachine(ctx, cfg, id)
+			}
 		}
 	}
 	b := &s.directions
@@ -296,14 +297,7 @@ func (s *Service) directionRolesChanged(ctx context.Context, before, after []str
 		return
 	}
 	changed := false
-	for _, transition := range []struct {
-		ids, other []string
-		role       supervisionrole.Role
-		ended      bool
-	}{
-		{ids: before, other: after, role: supervisionrole.RoleLeader(), ended: true},
-		{ids: after, other: before, role: supervisionrole.RoleSide()},
-	} {
+	for _, transition := range transitions {
 		for _, id := range transition.ids {
 			if slices.Contains(transition.other, id) {
 				continue
@@ -327,11 +321,10 @@ func (s *Service) directionRolesChanged(ctx context.Context, before, after []str
 					if held, ok := validSupervisionRole(s.supRoles.m[key]); ok && held == transition.role {
 						d.RoleInEffect = supervisionRoleWord(held)
 						delete(s.supRoles.m, key)
-						if err := s.saveSupervisionRolesLocked(ctx); err != nil {
-							s.supRoles.dirty = true
+						err := s.saveSupervisionRolesLocked(ctx)
+						s.supRoles.dirty = err != nil
+						if err != nil {
 							s.logf("move assistant supervision role onto its direction: %v", err)
-						} else {
-							s.supRoles.dirty = false
 						}
 						changed = true
 					}
@@ -370,13 +363,21 @@ func (s *Service) notesInEffect(ctx context.Context, id, block string, idle bool
 	}
 	d := b.m[id]
 	if d == nil {
+		if carry != nil && !carry.settled && !carry.owner && s.carryHasRole(carry) {
+			carry.id = id
+			if carry.msg != "" {
+				b.trackCallLocked(id, carry)
+			}
+		}
 		return block, role
 	}
 	s.notesOwnerExpireLocked(ctx, id)
-	if carry != nil && carry.id != "" {
-		if f := b.inflight[id]; carry.id == id && carry.move != nil && f != nil && slices.Contains(f.moved, carry.move) {
-			latest := f.moved[len(f.moved)-1]
-			return latest.block, latest.role
+	if carry != nil && (carry.id != "" || carry.settled) {
+		if !carry.settled && carry.id == id && carry.move != nil {
+			if f := b.inflight[id]; f != nil && slices.Contains(f.moved, carry.move) {
+				latest := f.moved[len(f.moved)-1]
+				return latest.block, latest.role
+			}
 		}
 		carry = nil
 	}
@@ -415,6 +416,9 @@ func (s *Service) notesInEffect(ctx context.Context, id, block string, idle bool
 		s.saveDirectionsLocked(ctx)
 	}
 	carry.id, carry.move = id, b.inflight[id].carrying(block, role)
+	if !carry.owner && carry.msg != "" {
+		b.trackCallLocked(id, carry)
+	}
 	return block, role
 }
 
@@ -423,6 +427,7 @@ func (s *Service) notesInEffect(ctx context.Context, id, block string, idle bool
 type notesFlight struct {
 	moved []*notesMove
 	owner []notesOwnerSend
+	calls []*notesCarry
 }
 
 // notesMove is a send's move of the notes block and role in effect. carriers are the sends in flight that carry both.
@@ -440,10 +445,49 @@ type notesMove struct {
 // ran for ("" until it ran for one with a direction record), the move in flight whose block it carries (nil: none,
 // or settled), and whether it is the owner's message waiting for the hub's notice (notesOwnerSent).
 type notesCarry struct {
-	id    string
-	move  *notesMove
-	role  *supervisionRoleMove
-	owner bool
+	id, msg        string
+	move           *notesMove
+	role           *supervisionRoleMove
+	owner, settled bool
+	roleDone       bool
+}
+
+func notesCarryMsg(p map[string]any) string {
+	s1, _ := p["client_msg_id"].(string)
+	s2, _ := p["once_id"].(string)
+	return cmp.Or(s1, s2)
+}
+
+func (b *directionBook) trackCallLocked(id string, carry *notesCarry) {
+	f := b.flight(id)
+	if !slices.Contains(f.calls, carry) {
+		f.calls = append(f.calls, carry)
+	}
+}
+
+func (s *Service) notesInFlightCarry(ctx context.Context, id, msg string) *notesCarry {
+	if id == "" || msg == "" {
+		return nil
+	}
+	b := &s.directions
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s.notesOwnerExpireLocked(ctx, id)
+	f := b.inflight[id]
+	if f == nil {
+		return nil
+	}
+	for i := len(f.calls) - 1; i >= 0; i-- {
+		if f.calls[i].msg == msg {
+			return f.calls[i]
+		}
+	}
+	for i := len(f.owner) - 1; i >= 0; i-- {
+		if f.owner[i].msg == msg {
+			return f.owner[i].carry
+		}
+	}
+	return nil
 }
 
 // notesOwnerSend is the owner's message msg (its client_msg_id; "" none) the hub was given parameters for at at, until
@@ -491,7 +535,7 @@ func (b *directionBook) flight(id string) *notesFlight {
 
 // tidyFlight drops conversation id's flight once nothing is in it; b.mu is held.
 func (b *directionBook) tidyFlight(id string) {
-	if f := b.inflight[id]; f != nil && len(f.moved) == 0 && len(f.owner) == 0 {
+	if f := b.inflight[id]; f != nil && len(f.moved) == 0 && len(f.owner) == 0 && len(f.calls) == 0 {
 		delete(b.inflight, id)
 	}
 }
@@ -527,12 +571,7 @@ func (f *notesFlight) confirmed() (*string, string) {
 	return block, role
 }
 
-// notesSendOutcome settles carry's send once its outcome is known (#11392); a send that never left counts as not
-// taken. Taken by the node, the block it carried is what the process runs: its move, and every move before it, stay.
-// Not taken (the node refused it, as it refuses a new policy for a process it already sees at work while the
-// manager's session row still read idle, or it failed before reaching the conversation), its move counts for nothing
-// once no other send in flight carries the block: when no later move is in flight the block before it is put back, so
-// the next messages of the same turn are not refused too; else the later move counts from that block.
+// notesSendOutcome settles carry's send once its outcome is known (#11392); a send that never left counts as not taken.
 func (s *Service) notesSendOutcome(ctx context.Context, carry *notesCarry, taken bool) {
 	if carry == nil {
 		return
@@ -540,6 +579,13 @@ func (s *Service) notesSendOutcome(ctx context.Context, carry *notesCarry, taken
 	b := &s.directions
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if carry.owner && carry.id != "" {
+		if f := b.inflight[carry.id]; f != nil {
+			if i := slices.IndexFunc(f.owner, func(o notesOwnerSend) bool { return o.carry == carry }); i >= 0 {
+				f.owner = slices.Delete(f.owner, i, i+1)
+			}
+		}
+	}
 	s.notesSettleLocked(ctx, carry, taken)
 }
 
@@ -548,13 +594,22 @@ func (s *Service) notesSettleLocked(ctx context.Context, carry *notesCarry, take
 	if carry == nil {
 		return
 	}
-	if carry.role != nil {
-		s.supervisionRoleSettle(ctx, carry, taken)
+	carry.settled = true
+	s.supervisionRoleSettle(ctx, carry, taken)
+	b := &s.directions
+	if carry.id != "" {
+		if f := b.inflight[carry.id]; f != nil {
+			if i := slices.Index(f.calls, carry); i >= 0 {
+				f.calls = slices.Delete(f.calls, i, i+1)
+			}
+		}
+		if carry.move == nil {
+			b.tidyFlight(carry.id)
+		}
 	}
 	if carry.move == nil {
 		return
 	}
-	b := &s.directions
 	m, id := carry.move, carry.id
 	carry.move = nil
 	f := b.inflight[id]
@@ -633,12 +688,15 @@ func (s *Service) notesOwnerRefused(ctx context.Context, carry *notesCarry) {
 // retry tied to its first attempt waits for that notice from now, as the newest message: the hub waits for the retry
 // as long as for any send.
 func (s *Service) notesOwnerSent(ctx context.Context, carry *notesCarry, msg string) {
-	if carry == nil || carry.id == "" {
+	if carry == nil {
 		return
 	}
 	b := &s.directions
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if carry.id == "" || carry.settled {
+		return
+	}
 	s.notesOwnerExpireLocked(ctx, carry.id)
 	f := b.flight(carry.id)
 	if carry.owner {
