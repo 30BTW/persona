@@ -875,21 +875,38 @@ func (c *Client) Events(ctx context.Context, live func(), fn func(Event)) error 
 	if err != nil {
 		return err
 	}
-	var once sync.Once
+	// Serialize the live callback against stream exit so an already-fired timer callback never runs after Events returns.
+	var (
+		liveMu  sync.Mutex
+		lived   bool
+		stopped bool
+	)
 	goLive := func() {
+		liveMu.Lock()
+		defer liveMu.Unlock()
+		if stopped || lived {
+			return
+		}
+		lived = true
 		if live != nil {
-			once.Do(live)
+			live()
 		}
 	}
 	timer := time.AfterFunc(streamLiveAfter, goLive)
-	defer timer.Stop()
+	stopLive := func() {
+		timer.Stop()
+		liveMu.Lock()
+		stopped = true
+		liveMu.Unlock()
+	}
+	defer stopLive()
 	for s.out.Scan() {
 		goLive()
 		if ev, ok := parseEvent(s.out.Bytes()); ok {
 			fn(ev)
 		}
 	}
-	timer.Stop()
+	stopLive()
 	scanErr := s.out.Err()
 	if scanErr != nil && s.stop != nil {
 		s.stop()

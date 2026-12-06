@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modules/engines-extra/terncli"
@@ -242,4 +243,447 @@ func TestTernProbe(t *testing.T) {
 	if e := Probe(ctx, stopped.client()); e.Available || e.Version != "0.9.13" {
 		t.Errorf("stopped: %+v", e)
 	}
+}
+
+func TestTernLookCancellationDoesNotPoisonCacheOrReturnPartial(t *testing.T) {
+	t.Run("first call canceled does not cache failErr", func(t *testing.T) {
+		f := &fakeTern{inspect: ternLayout, procs: ternProcs}
+		var cancelInFirst sync.Once
+		cctx, cancel := context.WithCancel(context.Background())
+		client := terncli.NewWith(func() string { return "tern" }, func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+			if args[0] == "inspect" && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			// Cancel caller ctx during the first inspect to mimic exec.CommandContext aborting a command.
+			if args[0] == "inspect" {
+				hit := false
+				cancelInFirst.Do(func() {
+					hit = true
+					cancel()
+				})
+				if hit {
+					return nil, errors.New("signal: killed")
+				}
+			}
+			return f.run(ctx, bin, args...)
+		})
+		h := New(client)
+
+		// Pre-canceled context returns context.Canceled without caching failErr.
+		preCanceled, preCancel := context.WithCancel(context.Background())
+		preCancel()
+		if _, err := h.Snapshot(preCanceled); !errors.Is(err, context.Canceled) {
+			t.Fatalf("pre-canceled Snapshot = %v, want context.Canceled", err)
+		}
+
+		// Mid-first-inspect cancellation returns context.Canceled without caching failErr.
+		if _, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled first inspect Snapshot = %v, want context.Canceled", err)
+		}
+
+		// Immediate healthy call must succeed (failErr was not cached).
+		l, err := h.Snapshot(context.Background())
+		if err != nil {
+			t.Fatalf("healthy Snapshot after canceled call failed: %v", err)
+		}
+		if len(l.Agents) != 3 {
+			t.Fatalf("agents = %d, want 3", len(l.Agents))
+		}
+	})
+
+	t.Run("mid-window cancel preserves existing view and remembered mappings", func(t *testing.T) {
+		f := &fakeTern{inspect: ternLayout, procs: ternProcs}
+		cctx, cancel := context.WithCancel(context.Background())
+		var armed bool
+		var armMu sync.Mutex
+		h := New(terncli.NewWith(func() string { return "tern" }, func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+			armMu.Lock()
+			isArmed := armed
+			armMu.Unlock()
+			if isArmed && args[0] == "inspect" && len(args) > 2 && args[2] == "w2" {
+				cancel()
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, args...)
+		}))
+		if _, err := h.Snapshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.remember("w2", "5", "32", "33")
+		h.mu.Lock()
+		prevView := h.view
+		prevViewAt := time.Now()
+		h.viewAt = prevViewAt
+		h.mu.Unlock()
+
+		armMu.Lock()
+		armed = true
+		armMu.Unlock()
+		if v, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) || v != nil {
+			t.Fatalf("mid-window canceled Snapshot = (%v, %v), want (nil, context.Canceled)", v, err)
+		}
+
+		// Existing cached view, remembered mapping, and healthy subsequent calls remain intact.
+		h.mu.Lock()
+		gotView := h.view
+		gotViewAt := h.viewAt
+		gotRem := h.remembered["33"]
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if gotView != prevView || !gotViewAt.Equal(prevViewAt) {
+			t.Fatalf("existing cached view was overwritten by canceled Snapshot")
+		}
+		if gotRem != "w2" {
+			t.Fatalf("remembered[33] = %q, want w2", gotRem)
+		}
+		if gotFail != nil {
+			t.Fatalf("failErr = %v, want nil", gotFail)
+		}
+		armMu.Lock()
+		armed = false
+		armMu.Unlock()
+		agents, err := h.Agents(context.Background())
+		if err != nil || len(agents) != 3 {
+			t.Fatalf("Agents after canceled Snapshot = (%d, %v), want (3, nil)", len(agents), err)
+		}
+	})
+
+	t.Run("mid-process-query cancel returns ctx.Err and preserves cache", func(t *testing.T) {
+		f := &fakeTern{inspect: ternLayout, procs: ternProcs}
+		cctx, cancel := context.WithCancel(context.Background())
+		var armMu sync.Mutex
+		var armed bool
+		var cancelOnce sync.Once
+		h := New(terncli.NewWith(func() string { return "tern" }, func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+			armMu.Lock()
+			isArmed := armed
+			armMu.Unlock()
+			if isArmed && args[0] == "process" {
+				cancelOnce.Do(cancel)
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, args...)
+		}))
+		if _, err := h.Snapshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.remember("w2", "5", "32", "33")
+		h.mu.Lock()
+		prevView := h.view
+		h.viewAt = time.Now()
+		h.mu.Unlock()
+
+		armMu.Lock()
+		armed = true
+		armMu.Unlock()
+		if l, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) || l != nil {
+			t.Fatalf("mid-process canceled Snapshot = (%v, %v), want (nil, context.Canceled)", l, err)
+		}
+		h.mu.Lock()
+		gotView := h.view
+		gotRem := h.remembered["33"]
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if gotView != prevView || gotRem != "w2" || gotFail != nil {
+			t.Fatalf("cache mutated after mid-process cancel: sameView=%v rem=%q failErr=%v", gotView == prevView, gotRem, gotFail)
+		}
+	})
+}
+
+func TestTernCrossWindowCreateAndGenGuard(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("CreateSlot in secondary window routes Run/Read/SendKeys and invalidates view for Agent", func(t *testing.T) {
+		inspectCopy := map[string]string{"": ternLayout[""], "w2": ternLayout["w2"]}
+		procsCopy := map[string]string{}
+		for k, v := range ternProcs {
+			procsCopy[k] = v
+		}
+		f := &fakeTern{inspect: inspectCopy, procs: procsCopy, capture: "hello\n"}
+		client := terncli.NewWith(func() string { return "tern" }, func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+			if args[0] == "new" && len(args) > 4 && args[3] == "tab" && args[2] == "w2" {
+				f.mu.Lock()
+				f.calls = append(f.calls, args)
+				f.mu.Unlock()
+				return []byte(`{"session":5,"tab":32,"block":33}`), nil
+			}
+			return f.run(ctx, bin, args...)
+		})
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		// After CreateSlot opens tab 32 / block 33 in session 5 (window w2), Tern reports it in w2.
+		f.mu.Lock()
+		f.inspect["w2"] = `{"sessions":[{"id":5,"name":"notes","tabs":[
+			{"id":30,"number":1,"blocks":[{"id":31,"program":"/bin/zsh","cwd":"/home/me/notes","live":true,"browser":null}]},
+			{"id":32,"name":"agent","number":2,"blocks":[{"id":33,"program":"/bin/zsh","cwd":"/home/me/notes","title":"claude","live":true,"browser":null}]}
+		]},{"id":4,"name":"Default","tabs":[]}],"clients":[]}`
+		f.procs["33"] = `{"pane":33,"foreground":{"pid":601,"name":"claude","argv":["claude"],"cwd":"/home/me/notes"}}`
+		f.mu.Unlock()
+
+		cr, err := h.CreateSlot(ctx, "5", "/home/me/notes", "agent")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cr.SpaceID != "5" || cr.SlotID != "32" || cr.Pane != (host.PaneRef{Kind: host.Tern, ID: "33"}) {
+			t.Fatalf("CreateSlot = %+v", cr)
+		}
+
+		// Immediate Run, Read, SendKeys must address --window w2 without a prior Snapshot.
+		if err := h.Run(ctx, cr.Pane, "claude"); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if got, err := h.Read(ctx, cr.Pane, host.ReadOpts{Source: "visible"}); err != nil || got != "hello\n" {
+			t.Fatalf("Read = (%q, %v)", got, err)
+		}
+		if err := h.SendKeys(ctx, cr.Pane, "enter"); err != nil {
+			t.Fatalf("SendKeys: %v", err)
+		}
+		if got := f.called("run"); len(got) != 1 || !slices.Equal(got[0], []string{"run", "--window", "w2", "33", "claude"}) {
+			t.Fatalf("run calls = %q", got)
+		}
+		if got := f.called("capture"); len(got) != 1 || !slices.Equal(got[0], []string{"capture", "--window", "w2", "33"}) {
+			t.Fatalf("capture calls = %q", got)
+		}
+		if got := f.called("send"); len(got) != 1 || !slices.Equal(got[0], []string{"send", "--window", "w2", "33", "keys", "enter"}) {
+			t.Fatalf("send calls = %q", got)
+		}
+
+		// Immediate Agent within ternViewReuse must refresh (viewAt invalidated) and find block 33 in w2.
+		a, err := h.Agent(ctx, cr.Pane)
+		if err != nil {
+			t.Fatalf("Agent right after CreateSlot failed: %v", err)
+		}
+		if a.PaneID != "tern:33" || a.Agent != "claude" || a.WorkspaceID != "5" || a.TabID != "32" {
+			t.Fatalf("Agent = %+v", a)
+		}
+	})
+
+	t.Run("CreateSpace invalidates cached failErr and viewAt for immediate Agent", func(t *testing.T) {
+		inspectCopy := map[string]string{
+			"": `{"sessions":[{"id":7,"name":"app","shown":false,"tabs":[
+				{"id":8,"number":1,"blocks":[{"id":9,"program":"/bin/zsh","cwd":"/home/me/app","title":"claude","live":true,"browser":null}]}
+			]}],"clients":[{"kind":"window","window":""}]}`,
+		}
+		procsCopy := map[string]string{
+			"9": `{"pane":9,"foreground":{"pid":701,"name":"claude","argv":["claude"],"cwd":"/home/me/app"}}`,
+		}
+		f := &fakeTern{inspect: inspectCopy, procs: procsCopy, errs: map[string]error{"inspect": errors.New("exit status 1: no Tern is running")}}
+		h := New(f.client())
+		if _, err := h.Snapshot(ctx); !errors.Is(err, host.ErrNotRunning) {
+			t.Fatalf("initial failed Snapshot = %v", err)
+		}
+		// Daemon recovers before CreateSpace.
+		f.mu.Lock()
+		delete(f.errs, "inspect")
+		f.mu.Unlock()
+
+		cr, err := h.CreateSpace(ctx, "/home/me/app", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := h.Agent(ctx, cr.Pane)
+		if err != nil {
+			t.Fatalf("Agent right after CreateSpace failed: %v", err)
+		}
+		if a.PaneID != "tern:9" || a.Agent != "claude" {
+			t.Fatalf("Agent = %+v", a)
+		}
+	})
+
+	t.Run("CreateSpace primary window empty string overrides stale secondary window mapping", func(t *testing.T) {
+		f := &fakeTern{inspect: ternLayout, procs: ternProcs}
+		h := New(f.client())
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate a cached view that previously mapped block "9" to secondary window "w2".
+		h.mu.Lock()
+		h.view.window["9"] = "w2"
+		h.mu.Unlock()
+
+		cr, err := h.CreateSpace(ctx, "/home/me/app", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := h.windowOf(cr.Pane.ID); got != "" {
+			t.Fatalf("windowOf(%s) = %q, want primary window \"\"", cr.Pane.ID, got)
+		}
+		if err := h.Run(ctx, cr.Pane, "echo ok"); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if got := f.called("run"); len(got) != 1 || !slices.Equal(got[0], []string{"run", "--window", "", "9", "echo ok"}) {
+			t.Fatalf("run calls = %q, want --window \"\"", got)
+		}
+	})
+
+	t.Run("inflight stale look does not discard newer cross-window remembered mapping", func(t *testing.T) {
+		inspectCopy := map[string]string{"": ternLayout[""], "w2": ternLayout["w2"]}
+		procsCopy := map[string]string{}
+		for k, v := range ternProcs {
+			procsCopy[k] = v
+		}
+		f := &fakeTern{inspect: inspectCopy, procs: procsCopy, capture: "ok\n"}
+		inLook := make(chan struct{})
+		releaseLook := make(chan struct{})
+		var gateArmed bool
+		var gateMu sync.Mutex
+		var gateOnce sync.Once
+		client := terncli.NewWith(func() string { return "tern" }, func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+			if args[0] == "new" && len(args) > 4 && args[3] == "tab" && args[2] == "w2" {
+				f.mu.Lock()
+				f.calls = append(f.calls, args)
+				f.mu.Unlock()
+				return []byte(`{"session":5,"tab":32,"block":33}`), nil
+			}
+			if args[0] == "inspect" && len(args) > 2 && args[2] == "w2" {
+				gateMu.Lock()
+				armed := gateArmed
+				gateMu.Unlock()
+				if armed {
+					gateOnce.Do(func() {
+						close(inLook)
+						<-releaseLook
+					})
+				}
+			}
+			return f.run(ctx, bin, args...)
+		})
+		h := New(client)
+		// Initial Snapshot populates session 5 -> w2.
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		// Start a second Snapshot and pause it mid-flight before CreateSlot.
+		gateMu.Lock()
+		gateArmed = true
+		gateMu.Unlock()
+		snapDone := make(chan error, 1)
+		go func() {
+			_, err := h.Snapshot(ctx)
+			snapDone <- err
+		}()
+		<-inLook
+
+		cr, err := h.CreateSlot(ctx, "5", "/home/me/notes", "agent")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Release the stale Snapshot while w2 still lacks block 33.
+		close(releaseLook)
+		if err := <-snapDone; err != nil {
+			t.Fatal(err)
+		}
+
+		// Update Tern state so subsequent fresh look sees block 33.
+		f.mu.Lock()
+		f.inspect["w2"] = `{"sessions":[{"id":5,"name":"notes","tabs":[
+			{"id":30,"number":1,"blocks":[{"id":31,"program":"/bin/zsh","cwd":"/home/me/notes","live":true,"browser":null}]},
+			{"id":32,"name":"agent","number":2,"blocks":[{"id":33,"program":"/bin/zsh","cwd":"/home/me/notes","title":"claude","live":true,"browser":null}]}
+		]},{"id":4,"name":"Default","tabs":[]}],"clients":[]}`
+		f.procs["33"] = `{"pane":33,"foreground":{"pid":601,"name":"claude","argv":["claude"],"cwd":"/home/me/notes"}}`
+		f.mu.Unlock()
+
+		// Remembered mapping for block 33 -> w2 must survive the stale Snapshot.
+		if err := h.Run(ctx, cr.Pane, "echo hi"); err != nil {
+			t.Fatalf("Run after stale Snapshot: %v", err)
+		}
+		if got := f.called("run"); len(got) != 1 || !slices.Equal(got[0], []string{"run", "--window", "w2", "33", "echo hi"}) {
+			t.Fatalf("run calls = %q, want --window w2", got)
+		}
+		// Agent must not reuse the stale Snapshot's view.
+		a, err := h.Agent(ctx, cr.Pane)
+		if err != nil {
+			t.Fatalf("Agent after stale Snapshot: %v", err)
+		}
+		if a.PaneID != "tern:33" || a.Agent != "claude" {
+			t.Fatalf("Agent = %+v", a)
+		}
+	})
+
+	t.Run("inflight stale look does not clear newer generation failErr", func(t *testing.T) {
+		f := &fakeTern{inspect: ternLayout, procs: ternProcs}
+		inLook := make(chan struct{})
+		releaseLook := make(chan struct{})
+		var gateOnce sync.Once
+		client := terncli.NewWith(func() string { return "tern" }, func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+			if args[0] == "inspect" && len(args) > 2 && args[2] == "w2" {
+				gateOnce.Do(func() {
+					close(inLook)
+					<-releaseLook
+				})
+			}
+			return f.run(ctx, bin, args...)
+		})
+		h := New(client)
+
+		snapDone := make(chan error, 1)
+		go func() {
+			_, err := h.Snapshot(ctx)
+			snapDone <- err
+		}()
+		<-inLook
+
+		// Advance generation via remember, then record a newer generation failure.
+		h.remember("w2", "5", "32", "33")
+		f.mu.Lock()
+		f.errs = map[string]error{"inspect": errors.New("exit status 1: no Tern is running")}
+		f.mu.Unlock()
+		if _, err := h.Snapshot(ctx); !errors.Is(err, host.ErrNotRunning) {
+			t.Fatalf("newer generation Snapshot = %v, want host.ErrNotRunning", err)
+		}
+
+		// Finish stale gen-0 Snapshot; it must not clear gen-1's cached failErr.
+		close(releaseLook)
+		if err := <-snapDone; err != nil {
+			t.Fatalf("stale Snapshot = %v", err)
+		}
+		h.mu.Lock()
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if !errors.Is(gotFail, host.ErrNotRunning) {
+			t.Fatalf("failErr = %v, want host.ErrNotRunning preserved", gotFail)
+		}
+	})
+}
+
+func TestTernHostRememberWindowOfConcurrentRace(t *testing.T) {
+	f := &fakeTern{inspect: ternLayout, procs: ternProcs}
+	h := New(f.client())
+	ctx := context.Background()
+
+	done := make(chan struct{})
+	var writers sync.WaitGroup
+	for w := range 4 {
+		writers.Add(1)
+		go func(w int) {
+			defer writers.Done()
+			for i := 0; ; i++ {
+				select {
+				case <-done:
+					return
+				default:
+					h.remember("w2", fmt.Sprintf("s-%d-%d", w, i%32), fmt.Sprintf("t-%d-%d", w, i%32), fmt.Sprintf("b-%d-%d", w, i%32))
+				}
+			}
+		}(w)
+	}
+
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for range 100 {
+				_ = h.windowOf("b-0-1")
+				_, _ = h.Agents(ctx)
+			}
+		}()
+	}
+	readers.Wait()
+	close(done)
+	writers.Wait()
 }

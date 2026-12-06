@@ -9,7 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modules/engines-extra/rexcli"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -516,6 +518,348 @@ func TestRexHostRememberInvalidatesStaleViewAndPreservesMappingAcrossInflightLoo
 		}
 		if a.PaneID != "rex:block:new" || a.Agent != "claude" {
 			t.Fatalf("Agent = %+v, want rex:block:new claude", a)
+		}
+	})
+}
+
+func TestRexLookCancellationDoesNotPoisonCacheOrReturnPartial(t *testing.T) {
+	oldRead := readRexProcArgv
+	readRexProcArgv = func(int) []string { return nil }
+	defer func() { readRexProcArgv = oldRead }()
+
+	t.Run("first call canceled does not cache failErr", func(t *testing.T) {
+		f := sampleRex()
+		cctx, cancel := context.WithCancel(context.Background())
+		var cancelFirst sync.Once
+		client := rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			if slices.Contains(args, "ls") {
+				hit := false
+				cancelFirst.Do(func() {
+					hit = true
+					cancel()
+				})
+				if hit {
+					return nil, errors.New("signal: killed")
+				}
+			}
+			return f.run(ctx, bin, stdin, args...)
+		})
+		h := New(client)
+
+		// Pre-canceled context returns context.Canceled without caching failErr.
+		preCtx, preCancel := context.WithCancel(context.Background())
+		preCancel()
+		if _, err := h.Snapshot(preCtx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("pre-canceled Snapshot = %v, want context.Canceled", err)
+		}
+
+		// Mid-Sessions cancellation returns context.Canceled without caching failErr.
+		if _, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled Sessions Snapshot = %v, want context.Canceled", err)
+		}
+
+		// Immediate healthy call succeeds (failErr was not cached).
+		l, err := h.Snapshot(context.Background())
+		if err != nil {
+			t.Fatalf("healthy Snapshot after canceled call failed: %v", err)
+		}
+		if len(l.Panes) != 4 {
+			t.Fatalf("panes = %d, want 4", len(l.Panes))
+		}
+	})
+
+	t.Run("mid-session-view cancel returns ctx.Err and preserves cache and remembered", func(t *testing.T) {
+		f := sampleRex()
+		f.ls = `{"sessions":[{"session_id":"session:s1","label":"workspace-1"},{"session_id":"session:s2","label":"workspace-2"}]}`
+		f.views["session:s2"] = `{"revision":1,"session_id":"session:s2","label":"workspace-2","windows":[
+			{"window_id":"window:w3","label":"w3","layers":[{"layer_id":"layer:l3","kind":"tiled","blocks":[
+				{"block_id":"block:b5","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"}
+			]}]}
+		]}`
+		f.procs["block:b5"] = `{"foreground":{"pid":501,"name":"claude","argv0":"claude","cwd":"/home/me/s2"}}`
+		f.titles["block:b5"] = `{"title":"s2"}`
+
+		cctx, cancel := context.WithCancel(context.Background())
+		var armMu sync.Mutex
+		var armed bool
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			armMu.Lock()
+			isArmed := armed
+			armMu.Unlock()
+			if isArmed && slices.Contains(args, "session.view") && slices.Contains(args, "session:s2") {
+				cancel()
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, stdin, args...)
+		}))
+
+		if _, err := h.Snapshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.remember("session:s2", "window:new", "block:new")
+		h.mu.Lock()
+		prevView := h.view
+		prevViewAt := time.Now()
+		h.viewAt = prevViewAt
+		h.mu.Unlock()
+
+		armMu.Lock()
+		armed = true
+		armMu.Unlock()
+		if l, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) || l != nil {
+			t.Fatalf("mid-session canceled Snapshot = (%v, %v), want (nil, context.Canceled)", l, err)
+		}
+
+		h.mu.Lock()
+		gotView := h.view
+		gotViewAt := h.viewAt
+		gotRem := h.remembered["block:new"]
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if gotView != prevView || !gotViewAt.Equal(prevViewAt) {
+			t.Fatalf("existing cached view was overwritten by canceled Snapshot")
+		}
+		if gotRem != "session:s2" {
+			t.Fatalf("remembered[block:new] = %q, want session:s2", gotRem)
+		}
+		if gotFail != nil {
+			t.Fatalf("failErr = %v, want nil", gotFail)
+		}
+		armMu.Lock()
+		armed = false
+		armMu.Unlock()
+		agents, err := h.Agents(context.Background())
+		if err != nil || len(agents) != 2 {
+			t.Fatalf("Agents after canceled Snapshot = (%d, %v), want (2, nil)", len(agents), err)
+		}
+	})
+
+	t.Run("mid-process-query cancel returns ctx.Err and preserves cache and remembered", func(t *testing.T) {
+		f := sampleRex()
+		cctx, cancel := context.WithCancel(context.Background())
+		var armMu sync.Mutex
+		var armed bool
+		var cancelOnce sync.Once
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			armMu.Lock()
+			isArmed := armed
+			armMu.Unlock()
+			if isArmed && slices.Contains(args, "process") {
+				cancelOnce.Do(cancel)
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, stdin, args...)
+		}))
+
+		if _, err := h.Snapshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.remember("session:s1", "window:tab2", "block:tab2")
+		h.mu.Lock()
+		prevView := h.view
+		h.viewAt = time.Now()
+		h.mu.Unlock()
+
+		armMu.Lock()
+		armed = true
+		armMu.Unlock()
+		if l, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) || l != nil {
+			t.Fatalf("mid-process canceled Snapshot = (%v, %v), want (nil, context.Canceled)", l, err)
+		}
+
+		h.mu.Lock()
+		gotView := h.view
+		gotRem := h.remembered["block:tab2"]
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if gotView != prevView || gotRem != "session:s1" || gotFail != nil {
+			t.Fatalf("cache mutated after mid-process cancel: sameView=%v rem=%q failErr=%v", gotView == prevView, gotRem, gotFail)
+		}
+	})
+
+	t.Run("mid-title cancel skips program_status and preserves cache and remembered", func(t *testing.T) {
+		f := sampleRex()
+		f.statuses = map[string]string{
+			"block:b1": `{"records":[{"app":"claude-code","state":"working","owner":{"pid":101,"name":"2.1.329"}}]}`,
+		}
+		cctx, cancel := context.WithCancel(context.Background())
+		var armMu sync.Mutex
+		var armed bool
+		var cancelOnce sync.Once
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			armMu.Lock()
+			isArmed := armed
+			armMu.Unlock()
+			if isArmed && slices.Contains(args, "title") && slices.Contains(args, "block:b1") {
+				cancelOnce.Do(cancel)
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, stdin, args...)
+		}))
+
+		if _, err := h.Snapshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.remember("session:s1", "window:tab2", "block:tab2")
+		h.mu.Lock()
+		prevView := h.view
+		h.viewAt = time.Now()
+		h.mu.Unlock()
+		statusBefore := len(f.calledMethod("program_status"))
+
+		armMu.Lock()
+		armed = true
+		armMu.Unlock()
+		if l, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) || l != nil {
+			t.Fatalf("mid-title canceled Snapshot = (%v, %v), want (nil, context.Canceled)", l, err)
+		}
+
+		// Canceled block:b1 must not issue a redundant program_status call after title cancellation.
+		for _, call := range f.calledMethod("program_status")[statusBefore:] {
+			if slices.Contains(call.args, "block:b1") {
+				t.Fatalf("program_status called for block:b1 after title cancellation: %v", call.args)
+			}
+		}
+		h.mu.Lock()
+		gotView := h.view
+		gotRem := h.remembered["block:tab2"]
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if gotView != prevView || gotRem != "session:s1" || gotFail != nil {
+			t.Fatalf("cache mutated after mid-title cancel: sameView=%v rem=%q failErr=%v", gotView == prevView, gotRem, gotFail)
+		}
+	})
+
+	t.Run("mid-program-status cancel preserves cached OSC7501 view and remembered", func(t *testing.T) {
+		f := sampleRex()
+		f.statuses = map[string]string{
+			"block:b1": `{"records":[{"app":"claude-code","state":"blocked","kind":"permission","msg":"Approve?","owner":{"pid":101,"name":"2.1.329"}}]}`,
+		}
+		cctx, cancel := context.WithCancel(context.Background())
+		var armMu sync.Mutex
+		var armed bool
+		var cancelOnce sync.Once
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			armMu.Lock()
+			isArmed := armed
+			armMu.Unlock()
+			if isArmed && slices.Contains(args, "program_status") && slices.Contains(args, "block:b1") {
+				cancelOnce.Do(cancel)
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, stdin, args...)
+		}))
+
+		l0, err := h.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l0.Panes[0].OSC7501 == nil || l0.Panes[0].OSC7501.State != dialogwire.OSC7501Blocked {
+			t.Fatalf("initial OSC7501 = %+v, want blocked", l0.Panes[0].OSC7501)
+		}
+		h.remember("session:s1", "window:tab2", "block:tab2")
+		h.mu.Lock()
+		prevView := h.view
+		prevViewAt := time.Now()
+		h.viewAt = prevViewAt
+		h.mu.Unlock()
+
+		armMu.Lock()
+		armed = true
+		armMu.Unlock()
+		if l, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) || l != nil {
+			t.Fatalf("mid-program-status canceled Snapshot = (%v, %v), want (nil, context.Canceled)", l, err)
+		}
+
+		h.mu.Lock()
+		gotView := h.view
+		gotViewAt := h.viewAt
+		gotRem := h.remembered["block:tab2"]
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if gotView != prevView || !gotViewAt.Equal(prevViewAt) || gotRem != "session:s1" || gotFail != nil {
+			t.Fatalf("cache mutated after mid-program-status cancel: sameView=%v sameViewAt=%v rem=%q failErr=%v", gotView == prevView, gotViewAt.Equal(prevViewAt), gotRem, gotFail)
+		}
+		armMu.Lock()
+		armed = false
+		armMu.Unlock()
+		agents, err := h.Agents(context.Background())
+		if err != nil || len(agents) != 1 || agents[0].OSC7501 == nil || agents[0].OSC7501.State != dialogwire.OSC7501Blocked {
+			t.Fatalf("cached Agents after canceled Snapshot = (%+v, %v), want preserved OSC7501 blocked", agents, err)
+		}
+	})
+
+	t.Run("Agent mid-program-status cancel returns ctx.Err instead of degraded row", func(t *testing.T) {
+		f := sampleRex()
+		f.statuses = map[string]string{
+			"block:b1": `{"records":[{"app":"claude-code","state":"blocked","kind":"permission","msg":"Approve?","owner":{"pid":101,"name":"2.1.329"}}]}`,
+		}
+		actx, acancel := context.WithCancel(context.Background())
+		var agentArmMu sync.Mutex
+		var agentArmed bool
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			agentArmMu.Lock()
+			isAgentArmed := agentArmed
+			agentArmMu.Unlock()
+			if isAgentArmed && slices.Contains(args, "program_status") && slices.Contains(args, "block:b1") {
+				acancel()
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, stdin, args...)
+		}))
+		if _, err := h.Snapshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		agentArmMu.Lock()
+		agentArmed = true
+		agentArmMu.Unlock()
+		if a, err := h.Agent(actx, host.PaneRef{Kind: host.Rex, ID: "block:b1"}); !errors.Is(err, context.Canceled) || a != nil {
+			t.Fatalf("mid-program-status canceled Agent = (%+v, %v), want (nil, context.Canceled)", a, err)
+		}
+	})
+
+	t.Run("inflight stale look does not clear newer generation failErr", func(t *testing.T) {
+		f := sampleRex()
+		inLook := make(chan struct{})
+		releaseLook := make(chan struct{})
+		var gateOnce sync.Once
+		client := rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			if slices.Contains(args, "session.view") {
+				gateOnce.Do(func() {
+					close(inLook)
+					<-releaseLook
+				})
+			}
+			return f.run(ctx, bin, stdin, args...)
+		})
+		h := New(client)
+
+		snapDone := make(chan error, 1)
+		go func() {
+			_, err := h.Snapshot(context.Background())
+			snapDone <- err
+		}()
+		<-inLook
+
+		// Advance generation via remember, then record a newer generation failure.
+		h.remember("session:s1", "window:tab2", "block:tab2")
+		f.mu.Lock()
+		f.errs = map[string]error{"ls": errors.New("exit status 1: Error: no Rex server is running, and autostart is disabled")}
+		f.mu.Unlock()
+		if _, err := h.Snapshot(context.Background()); !errors.Is(err, host.ErrNotRunning) {
+			t.Fatalf("newer generation Snapshot = %v, want host.ErrNotRunning", err)
+		}
+
+		// Finish stale gen-0 Snapshot; it must not clear gen-1's cached failErr.
+		close(releaseLook)
+		if err := <-snapDone; err != nil {
+			t.Fatalf("stale Snapshot = %v", err)
+		}
+		h.mu.Lock()
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if !errors.Is(gotFail, host.ErrNotRunning) {
+			t.Fatalf("failErr = %v, want host.ErrNotRunning preserved", gotFail)
 		}
 	})
 }

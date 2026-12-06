@@ -654,15 +654,32 @@ func (c *Client) Events(ctx context.Context, kinds []string, live func(), fn fun
 		return err
 	}
 	// tern says nothing when a stream starts: it counts as live once it has run a moment without failing (a Tern that
-	// is not running ends it at once), or at its first event.
-	var once sync.Once
+	// is not running ends it at once), or at its first event. Serialize the live callback against stream exit so an
+	// already-fired timer callback never runs after Events returns.
+	var (
+		liveMu  sync.Mutex
+		lived   bool
+		stopped bool
+	)
 	goLive := func() {
+		liveMu.Lock()
+		defer liveMu.Unlock()
+		if stopped || lived {
+			return
+		}
+		lived = true
 		if live != nil {
-			once.Do(live)
+			live()
 		}
 	}
 	timer := time.AfterFunc(streamLiveAfter, goLive)
-	defer timer.Stop()
+	stopLive := func() {
+		timer.Stop()
+		liveMu.Lock()
+		stopped = true
+		liveMu.Unlock()
+	}
+	defer stopLive()
 	for s.out.Scan() {
 		goLive()
 		var raw wireEvent
@@ -670,7 +687,7 @@ func (c *Client) Events(ctx context.Context, kinds []string, live func(), fn fun
 			fn(Event{name: raw.Event, pane: raw.Pane.v})
 		}
 	}
-	timer.Stop()
+	stopLive()
 	scanErr := s.out.Err()
 	if scanErr != nil && s.stop != nil {
 		s.stop()

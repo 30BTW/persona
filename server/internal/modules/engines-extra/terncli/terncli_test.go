@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -195,5 +198,131 @@ func TestEventsScannerErrorAndEmptyPane(t *testing.T) {
 	}
 	if err := nilLive.Events(context.Background(), nil, nil, func(Event) {}); err != nil {
 		t.Errorf("nil live callback: %v", err)
+	}
+}
+
+type eofNotifyReader struct {
+	r    io.Reader
+	once sync.Once
+	eof  chan struct{}
+}
+
+func (e *eofNotifyReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		e.once.Do(func() { close(e.eof) })
+	}
+	return n, err
+}
+
+func TestEventsWaitsForInFlightLiveBeforeReturning(t *testing.T) {
+	old := streamLiveAfter
+	streamLiveAfter = 0
+	defer func() { streamLiveAfter = old }()
+
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	eofSeen := make(chan struct{})
+	liveEntered := make(chan struct{})
+	releaseLive := make(chan struct{})
+	var closeRelease sync.Once
+	release := func() { closeRelease.Do(func() { close(releaseLive) }) }
+	defer release()
+	waitCalled := make(chan struct{})
+
+	var (
+		liveFinished   atomic.Bool
+		waitBeforeLive atomic.Bool
+		postLive       int // plain non-atomic: -race verifies happens-before with Events() return
+	)
+	c := &Client{
+		bin: func() string { return "tern" },
+		stream: func(_ context.Context, _ string, _ ...string) (stream, error) {
+			return stream{
+				out: bufio.NewScanner(&eofNotifyReader{r: pr, eof: eofSeen}),
+				wait: func() error {
+					if !liveFinished.Load() {
+						waitBeforeLive.Store(true)
+					}
+					close(waitCalled)
+					return nil
+				},
+			}, nil
+		},
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- c.Events(context.Background(), nil, func() {
+			close(liveEntered)
+			<-releaseLive
+			postLive++
+			liveFinished.Store(true)
+		}, func(Event) {})
+	}()
+
+	<-liveEntered
+	_ = pw.Close()
+	<-eofSeen
+
+	hold := time.NewTimer(15 * time.Millisecond)
+	defer hold.Stop()
+	select {
+	case <-waitCalled:
+		t.Fatal("stream wait ran before in-flight live callback finished")
+	case err := <-done:
+		t.Fatalf("Events returned before in-flight live callback finished: %v", err)
+	case <-hold.C:
+	}
+
+	release()
+	if err := <-done; err != nil {
+		t.Fatalf("Events returned error: %v", err)
+	}
+	if waitBeforeLive.Load() {
+		t.Fatal("stream wait observed unfinished live callback")
+	}
+	if !liveFinished.Load() || postLive != 1 {
+		t.Fatalf("liveFinished=%v postLive=%d, want true and 1", liveFinished.Load(), postLive)
+	}
+}
+
+func TestEventsNeverCallsLiveAfterReturn(t *testing.T) {
+	old := streamLiveAfter
+	streamLiveAfter = 0
+	defer func() { streamLiveAfter = old }()
+
+	c := &Client{
+		bin: func() string { return "tern" },
+		stream: func(_ context.Context, _ string, _ ...string) (stream, error) {
+			return stream{
+				out:  bufio.NewScanner(strings.NewReader("")),
+				wait: func() error { return nil },
+			}, nil
+		},
+	}
+	for i := range 200 {
+		var (
+			returned        atomic.Bool
+			liveAfterReturn atomic.Bool
+			touched         int // plain non-atomic: -race detects any callback running concurrently with or after return
+		)
+		err := c.Events(context.Background(), nil, func() {
+			touched++
+			if returned.Load() {
+				liveAfterReturn.Store(true)
+			}
+		}, func(Event) {})
+		returned.Store(true)
+		touched++
+		if err != nil {
+			t.Fatalf("iter %d: Events = %v", i, err)
+		}
+		if liveAfterReturn.Load() {
+			t.Fatalf("iter %d: live callback ran after Events returned", i)
+		}
+		if touched != 1 && touched != 2 {
+			t.Fatalf("iter %d: touched = %d, want 1 or 2", i, touched)
+		}
 	}
 }

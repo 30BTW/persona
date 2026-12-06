@@ -152,6 +152,9 @@ type rexView struct {
 
 // look lists all sessions, reads each session's view, and inspects its terminal blocks.
 func (h *Host) look(ctx context.Context, fresh bool) (*rexView, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	h.mu.Lock()
 	if h.failErr != nil && time.Since(h.failedAt) < time.Second {
 		err := h.failErr
@@ -168,6 +171,9 @@ func (h *Host) look(ctx context.Context, fresh bool) (*rexView, error) {
 
 	refs, err := h.c.Sessions(ctx)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		err = rexErr(err)
 		h.mu.Lock()
 		if h.gen == gen {
@@ -178,11 +184,17 @@ func (h *Host) look(ctx context.Context, fresh bool) (*rexView, error) {
 	}
 	var views []*rexcli.SessionView
 	for _, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if ref.SessionID() == "" {
 			continue
 		}
 		sv, err := h.c.SessionView(ctx, ref.SessionID())
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
 			if errors.Is(err, rexcli.ErrNotFound) {
 				continue // session closed meanwhile
 			}
@@ -202,10 +214,17 @@ func (h *Host) look(ctx context.Context, fresh bool) (*rexView, error) {
 		}
 		views = append(views, sv)
 	}
-	v := h.build(ctx, views)
+	v, err := h.build(ctx, views)
+	if err != nil {
+		return nil, err
+	}
 	h.mu.Lock()
-	h.failErr = nil
+	if err := ctx.Err(); err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
 	if h.gen == gen {
+		h.failErr = nil
 		h.view, h.viewAt = v, time.Now()
 		h.remembered = nil
 	} else if h.view == nil {
@@ -215,7 +234,7 @@ func (h *Host) look(ctx context.Context, fresh bool) (*rexView, error) {
 	return v, nil
 }
 
-func (h *Host) build(ctx context.Context, views []*rexcli.SessionView) *rexView {
+func (h *Host) build(ctx context.Context, views []*rexcli.SessionView) (*rexView, error) {
 	v := &rexView{
 		layout:  &host.Layout{},
 		session: map[string]string{},
@@ -278,17 +297,35 @@ func (h *Host) build(ctx context.Context, views []*rexcli.SessionView) *rexView 
 		wg  sync.WaitGroup
 		sem = make(chan struct{}, rexProcsParallel)
 	)
+loop:
 	for i, p := range blocks {
+		select {
+		case <-ctx.Done():
+			break loop
+		case sem <- struct{}{}:
+		}
+		if ctx.Err() != nil {
+			<-sem
+			break
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
 			sid, bid := p.s.SessionID(), p.b.BlockID()
-			pr, _ := h.c.Process(ctx, sid, bid)
+			pr, err := h.c.Process(ctx, sid, bid)
+			if err != nil {
+				pr = nil
+			}
+			if ctx.Err() != nil {
+				return
+			}
 			panes[i] = h.readAgent(ctx, sid, p.w.WindowID(), bid, p.b.Label(), pr)
 		}()
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	v.layout.Panes = panes
 	for _, a := range panes {
@@ -297,7 +334,7 @@ func (h *Host) build(ctx context.Context, views []*rexcli.SessionView) *rexView 
 		}
 	}
 	nodekit.FillSpaceDirectories(v.layout.Spaces, v.layout.Panes)
-	return v
+	return v, nil
 }
 
 // rexCwd picks the best working directory reported for a block: foreground's cwd, else the nearest ancestor with a cwd.
@@ -373,7 +410,7 @@ func (h *Host) readAgent(ctx context.Context, sessionID, windowID, blockID, fall
 		Title:       nodekit.StripSpinner(rawTitle),
 		RawTitle:    rawTitle,
 	}
-	if p == nil || p.Foreground() == nil {
+	if ctx.Err() != nil || p == nil || p.Foreground() == nil {
 		return a
 	}
 	fg := p.Foreground()
@@ -383,6 +420,9 @@ func (h *Host) readAgent(ctx context.Context, sessionID, windowID, blockID, fall
 	}
 	if k := rexAgentKind(fg); k != "" {
 		a.Agent, a.AgentStatus = k, proto.StatusUnknown
+	}
+	if ctx.Err() != nil {
+		return a
 	}
 	h.applyProgramStatus(ctx, sessionID, blockID, fg, &a)
 	return a
@@ -452,9 +492,15 @@ func (h *Host) Agent(ctx context.Context, pane host.PaneRef) (*host.Agent, error
 		if a.PaneID == pane.String() {
 			p, err := h.c.Process(ctx, a.WorkspaceID, pane.ID)
 			if err != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return nil, ctxErr
+				}
 				return nil, rexErr(err)
 			}
 			out := h.readAgent(ctx, a.WorkspaceID, a.TabID, pane.ID, a.RawTitle, p)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			return &out, nil
 		}
 	}
