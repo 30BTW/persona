@@ -116,6 +116,9 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 			ctx = connector.WithCallContext(ctx, connector.CallContext{ConversationID: by.session})
 		}
 	}
+	// Snapshot the authenticated call context before any card waits: Apply may run later under the owner-resolution
+	// or durable-replay context, which carries neither (connector_call_origin.go).
+	origin := snapshotConnectorCallOrigin(ctx)
 	if inSpace(h.askerCwd(by)) { // a space conversation's writes: on the phone each time (hubglue.go inSpace)
 		ctx = connector.ConfirmEach(ctx)
 	}
@@ -176,7 +179,7 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 	}
 	deniedText := "The user declined " + name + "."
 	unansweredText := prompts.RenderOutboundUnanswered(prompts.OutboundUnanswered{Outcome: proto.OutcomeUnanswered, Nothing: name + " did not run"})
-	durable := buildConnectorDurable(by, name, prep, class, confirmEach, privacyReview, canFollow, summary, moveSummary, ix, deniedText, unansweredText)
+	durable := buildConnectorDurable(by, name, prep, origin, class, confirmEach, privacyReview, canFollow, summary, moveSummary, ix, deniedText, unansweredText)
 	var (
 		applyMu     sync.Mutex
 		applyResult *proto.ToolResult
@@ -202,6 +205,9 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 			// Restore call context values needed by connector execution and sent-ledger recording.
 			// After a 75s detach, applyCtx comes from the owner resolution request rather than the original caller.
 			applyCtx = i18n.With(applyCtx, h.userLang())
+			// actions.do and the follow-up rule check run as the original call: its CallContext (origin device,
+			// conversation, track, categories) and owner mark, never the resolution request's.
+			applyCtx = origin.restore(applyCtx)
 			if confirmEach {
 				applyCtx = connector.ConfirmEach(applyCtx)
 			}

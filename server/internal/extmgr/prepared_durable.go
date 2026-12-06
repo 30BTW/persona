@@ -26,6 +26,8 @@ type extConnectorDurableMeta struct {
 	ThroughSummary      string `json:"through_summary,omitempty"`
 	ExpectedMoveSummary string `json:"expected_move_summary,omitempty"`
 	CardSummary         string `json:"card_summary,omitempty"`
+	// The original call's connector context and owner mark (connector_call_origin.go), restored for actions.do.
+	connectorCallOriginMeta
 }
 
 type extSettingDurableArgs struct {
@@ -68,6 +70,7 @@ func buildConnectorDurable(
 	by asker,
 	name string,
 	prep *connector.PreparedAction,
+	origin connectorCallOrigin,
 	class proto.DecisionClass,
 	confirmEach, privacyReview, canFollow bool,
 	cardSummary, moveSummary string,
@@ -82,13 +85,14 @@ func buildConnectorDurable(
 		return nil
 	}
 	d, err = d.WithMeta(extConnectorDurableMeta{
-		ConnectorID:         prep.ConnectorID(),
-		ConfirmEach:         confirmEach,
-		PrivacyReview:       privacyReview,
-		CanFollow:           canFollow,
-		ThroughSummary:      prep.ThroughSummary(),
-		ExpectedMoveSummary: moveSummary,
-		CardSummary:         cardSummary,
+		ConnectorID:             prep.ConnectorID(),
+		ConfirmEach:             confirmEach,
+		PrivacyReview:           privacyReview,
+		CanFollow:               canFollow,
+		ThroughSummary:          prep.ThroughSummary(),
+		ExpectedMoveSummary:     moveSummary,
+		CardSummary:             cardSummary,
+		connectorCallOriginMeta: origin.meta(),
 	})
 	if err != nil {
 		return nil
@@ -216,6 +220,9 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 	}
 	by := asker{machine: d.MachineID(), session: d.SessionID()}
 	applyCtx := i18n.With(ctx, h.userLang())
+	// Run as the original call (its CallContext and owner mark), not as the replaying request. A descriptor from
+	// before these fields decodes to no CallContext and no owner mark: nothing is invented.
+	applyCtx = meta.origin().restore(applyCtx)
 	if meta.ConfirmEach || inSpace(h.askerCwd(by)) {
 		applyCtx = connector.ConfirmEach(applyCtx)
 	}
