@@ -54,6 +54,7 @@
   "folder_truncated": "仅显示前 500 项",
   "file_changed": "加载期间文件已更改",
   "file_changed_detail": "分页读取期间文件发生了更改，请重新加载以从头读取。",
+  "markdown_anchor_lost": "无法准确定位原文，你仍可在批注中查看原摘录。",
   "reload": "重新加载文件",
   "read_incomplete": "未能完整读取文件。请重试或重新加载。",
   "download_failed": "无法下载此文件：{error}"

@@ -13,14 +13,24 @@ import { scrollBehavior } from "../../../ui/stream/motion";
 import type { CommentBarAnchor, CommentBarBounds } from "../../chat/CommentBar";
 import { CommentBarOverlay, preloadCommentBar } from "../../chat/CommentBarOverlay";
 import { diffName } from "../../chat/CommentCard";
+import { snapshotRevision } from "../../../lib/text-digest";
+import { captureMarkdownAnchor } from "./markdown-anchor";
 
-export type FileCommentTarget = Omit<Extract<Panel, { kind: "file" }>, "kind" | "line" | "to" | "navigationId">;
+export type FileCommentTarget = Omit<Extract<Panel, { kind: "file" }>, "kind" | "line" | "to" | "navigationId" | "markdown">;
+
+interface MarkdownSelectionSource {
+  root: RefObject<HTMLDivElement | null>;
+  revision?: string;
+  complete: boolean;
+  text: string;
+}
 
 interface FileSelectionDraft {
   key: string;
   doc: Document;
   text: string;
   range: Range;
+  markdown?: MarkdownSelectionSource;
   line?: number;
   to?: number;
   diff?: NonNullable<ReturnType<typeof diffPick>>;
@@ -94,18 +104,22 @@ function sameDraft(a: FileSelectionDraft | null, b: FileSelectionDraft): boolean
     a.line === b.line &&
     a.to === b.to &&
     a.location === b.location &&
+    a.markdown === b.markdown &&
+    a.range.startContainer === b.range.startContainer && a.range.startOffset === b.range.startOffset &&
+    a.range.endContainer === b.range.endContainer && a.range.endOffset === b.range.endOffset &&
     sameAnchor(a.anchor, b.anchor),
   );
 }
 
 /** Offer a floating comment bar for text selected in a file or diff. */
-export function FileSelection({ view, file, lines, source, maxWidth = Infinity, diff }: {
+export function FileSelection({ view, file, lines, source, maxWidth = Infinity, diff, markdown }: {
   view: RefObject<HTMLElement | null>;
   file: FileCommentTarget;
   lines?: readonly string[];
   source?: boolean;
   maxWidth?: number;
   diff?: { rows: readonly DiffLine[]; scope: DiffScope };
+  markdown?: MarkdownSelectionSource;
 }) {
   const { mid, sid, cwd, path } = file;
   const diffRows = diff?.rows;
@@ -114,6 +128,8 @@ export function FileSelection({ view, file, lines, source, maxWidth = Infinity, 
   const [draft, setDraft] = useState<FileSelectionDraft | null>(null);
   const draftRef = useRef<FileSelectionDraft | null>(null);
   draftRef.current = draft;
+  const markdownRef = useRef(markdown);
+  markdownRef.current = markdown;
   const draftNoteRef = useRef("");
   const barInputRef = useRef<HTMLTextAreaElement>(null);
   const [paneBounds, setPaneBounds] = useState<CommentBarBounds | null>(null);
@@ -171,10 +187,18 @@ export function FileSelection({ view, file, lines, source, maxWidth = Infinity, 
       addCodeComment(key, codeQuote({ file: path, path, from, to, old, lines, diff: scope, lang: "diff", mid, sid, cwd }), note);
     } else {
       const panel = { kind: "file" as const, path, line, to, mid, sid, cwd };
-      addQuote(key, { text: sourceLines ? text : text.trim(), comment: { body: note, file: { location, panel } } }, false);
+      const root = markdown === selection.markdown ? markdown?.root.current : null;
+      const anchor = root ? captureMarkdownAnchor(root, selection.range, { mid, path }, markdown?.revision ?? null) : null;
+      const add = () => addQuote(key, { text: sourceLines ? text : text.trim(), comment: { body: note, file: { location, panel, ...(anchor ? { markdown: anchor } : {}) } } }, false);
+      if (anchor && !anchor.revision && markdown?.complete && globalThis.crypto?.subtle) {
+        void snapshotRevision(markdown.text).then((revision) => {
+          anchor.revision = revision ?? null;
+          add();
+        });
+      } else add();
     }
     if (mediaMatches(NARROW)) closePanel();
-  }, [mid, sid, cwd, path, scope, sourceLines, hide]);
+  }, [mid, sid, cwd, path, scope, sourceLines, markdown, hide]);
 
   const keepOrHide = useCallback(() => {
     const note = draftNoteRef.current.trim();
@@ -221,6 +245,7 @@ export function FileSelection({ view, file, lines, source, maxWidth = Infinity, 
         doc,
         text,
         range: range.cloneRange(),
+        markdown: markdownRef.current,
         line,
         to,
         diff: pickedDiff ?? undefined,

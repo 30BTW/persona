@@ -82,9 +82,14 @@ function Excerpt({ q, lines }: { q: DraftQuote; lines: number }) {
 
 /** Recover the viewer target from a sent comment in its Agent session. Drafts already carry the original target. */
 export function fileCommentPanel(file: NonNullable<DraftQuote["comment"]>["file"], mid?: string, sid?: string): Extract<Panel, { kind: "file" }> | undefined {
-  if (!file || file.panel) return file?.panel;
+  if (!file) return;
+  if (file.panel) return file.markdown ? { ...file.panel, markdown: file.markdown } : file.panel;
   if (!mid || !sid) return;
   const cwd = getSession(mid, sid)?.cwd;
+  if (file.markdown) {
+    if (file.markdown.mid !== mid) return;
+    return { kind: "file", mid, sid, cwd, path: file.markdown.path, markdown: file.markdown };
+  }
   const range = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(file.location);
   if (range) {
     const line = Number(range[2]);

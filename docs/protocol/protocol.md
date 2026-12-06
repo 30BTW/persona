@@ -7921,7 +7921,9 @@ The user's typed text
 
 Web whole-image comments (#5785) identify the source transcript item and the image reference from that reply. The viewer’s temporary download or proxy URL stays out of the message. Older clients display the target lines with the note.
 
-When the selected text is from a Web file preview, a `File: <path>` line follows the quoted text, before the blank line. Source selections append the line or range to the path, as in `File: /work/src/app.ts:12-14`. Older clients read the same quote and show the location with the note.
+When the selected text is from a Web file preview, a `File: <path>` line follows the quoted text, before the blank line. Source selections append the line or range to the path, as in `File: /work/src/app.ts:12-14`.
+Rendered Markdown selections may add one `Markdown anchor: <JSON>` line immediately after `File:`. Version 1 has `v: 1`, the machine ID `mid`, `path`, a string or null `revision`, the zero-based child indices in `block`, the UTF-16 `offset` within that block, and `exact`, `prefix`, and `suffix` for matching the selected text.
+The Hub navigation summary and Web reader consume that line as metadata, even if they cannot use the anchor. Without a note, the summary falls back to the quoted text and then the file location. The same prefix after the blank line remains part of the note. Older readers may display both metadata lines with the note.
 
 Limits: comments up to 4000 characters, attached code up to 60 lines (extra lines are counted in `Truncated` but not included); the fence has one more backtick than the longest run in the code. Numbers follow the order of comments above the input, starting at 1.
 Web selection comments with images (#14518) add the optional image line before `Selected text:`. Its numbers are

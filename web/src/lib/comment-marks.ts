@@ -101,7 +101,15 @@ export function rangeInMessage(root: HTMLElement, a: TextAnchor): Range | null {
     : text.slice(a.start, a.end) === a.exact ? a.start : nearest(text, a.exact, a.start, a.before);
   if (start < 0) return null;
   if (withoutOffsets && text.indexOf(a.exact, start + 1) >= 0) return null;
-  const end = start + a.exact.length;
+  return rangeAt(nodes, start, start + a.exact.length);
+}
+
+/** A range in the joined text of a DOM subtree. */
+export function rangeInText(root: Node, start: number, end: number): Range | null {
+  return rangeAt(textNodes(root), start, end);
+}
+
+function rangeAt(nodes: readonly Text[], start: number, end: number): Range | null {
   const range = document.createRange();
   let seen = 0;
   let began = false;

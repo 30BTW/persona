@@ -18,7 +18,7 @@ import { PanelHeader } from "../../ui/PanelHeader";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { DocCommentsView, useDocComments } from "./DocComments";
 import { DocMarkdown, DocTree } from "./DocContent";
-import { docOutline, hubReader, loadDoc, mediaURL, prepareMarkdown, readInfo, readSummary, type DocContent, type DocInfo, type OutlineItem } from "./feishu-doc";
+import { docOutline, hubReader, loadDoc, mediaURL, prepareMarkdown, privateDocAttrs, readInfo, readSummary, type DocContent, type DocInfo, type OutlineItem } from "./feishu-doc";
 import { giveContext, giveEdit, handoffLabel } from "./handoff";
 import { QuoteIcon } from "./QuoteIcon";
 import { t } from "../../i18n";
@@ -28,7 +28,7 @@ import { tRich } from "../../i18n/rich";
 export function LinkPanel({ url, title, manager, onClose }: { url: string; title?: string; manager?: string; onClose: () => void }) {
   // a panel opened before the hub said what it has turns into the ordinary page once it says it has no Feishu
   const r = linkRoute(url, useLarkOn());
-  const page = r.kind === "doc" ? <DocPanel url={url} title={title} onClose={onClose} /> : r.kind === "moments" ? <MomentsPanel id={r.id} url={url} onClose={onClose} /> : <WebPanel url={url} title={title} onClose={onClose} />;
+  const page = r.kind === "doc" ? <DocPanel key={JSON.stringify([manager, url])} url={url} title={title} onClose={onClose} /> : r.kind === "moments" ? <MomentsPanel id={r.id} url={url} onClose={onClose} /> : <WebPanel url={url} title={title} onClose={onClose} />;
   return <LinkManager.Provider value={manager}>{page}</LinkManager.Provider>;
 }
 
@@ -121,15 +121,6 @@ function DocPanel({ url, title, onClose }: { url: string; title?: string; onClos
   const [resolvedTab, setResolvedTab] = useState(false);
   // bumped to put the caret in the comment box ("Comment" on the selection bar, "Write a comment")
   const [focus, setFocus] = useState(0);
-  const [of, setOf] = useState(url);
-  if (of !== url) {
-    setOf(url);
-    setShowComments(false);
-    setResolvedTab(false);
-    setSummary(null);
-    setOutline([]);
-    setShowOutline(false);
-  }
 
   useEffect(() => {
     let live = true;
@@ -156,12 +147,13 @@ function DocPanel({ url, title, onClose }: { url: string; title?: string; onClos
 
   const docTitle = content?.title || title || DOC_LABEL[kind];
   const pick = useCallback(
-    (text: string, k: ContextRef["kind"]) => {
+    (text: string, k: ContextRef["kind"], block?: string) => {
       const ref = newContext(k, docTitle, url, text);
+      if (text && content && content.kind !== "unsupported") ref.attrs = privateDocAttrs(url, content.revision, block);
       if (k === "edit") setEditing(ref);
       else giveContext(ref);
     },
-    [docTitle, url],
+    [docTitle, url, content],
   );
   const { setTarget } = comments;
   const openComments = useCallback(
@@ -319,7 +311,7 @@ function DocBody({
   summary: string | null;
   content: Extract<DocContent, { kind: "markdown" | "tree" }>;
   info: DocInfo | null;
-  onPick: (text: string, kind: ContextRef["kind"]) => void;
+  onPick: (text: string, kind: ContextRef["kind"], block?: string) => void;
   onComment?: (quote: string, blockId?: string) => void;
   comments?: { open: number; onOpen: () => void; writes: boolean };
   url: string;
@@ -329,7 +321,7 @@ function DocBody({
   const meta = metaLine(info);
   return (
     <div ref={bodyRef} style={{ animation: `fade-in 200ms ease-out both` }}>
-      <Pickable enabled={content.copy} onPick={onPick} onComment={onComment}>
+      <Pickable enabled={content.copy} snapshot={content} onPick={onPick} onComment={onComment}>
         <h1 className="text-[22px] leading-[1.3] font-semibold tracking-tight text-ink">{content.title}</h1>
         {meta && <div className="mt-2 text-[12px] text-ink-3">{meta}</div>}
         {summary && <SummaryCard text={summary} />}
@@ -587,6 +579,7 @@ interface Tip {
   text: string;
   /** The document block the selection lies in, when it is one (a JSON-tree paragraph or heading). */
   block?: string;
+  snapshot?: DocContent;
 }
 
 /** The `data-block` both ends of the range are in, when they are in the same one. */
@@ -601,9 +594,11 @@ function blockOf(range: Range): string | undefined {
  * "Comment" where the document takes comments (mouse, keyboard and touch selections alike; it shows once the pointer is
  * up, not while dragging).
  */
-function Pickable({ enabled, onPick, onComment, children }: { enabled: boolean; onPick: (text: string, kind: ContextRef["kind"]) => void; onComment?: (quote: string, blockId?: string) => void; children: React.ReactNode }) {
+function Pickable({ enabled, onPick, onComment, snapshot, children }: { enabled: boolean; onPick: (text: string, kind: ContextRef["kind"], block?: string) => void; onComment?: (quote: string, blockId?: string) => void; snapshot?: DocContent; children: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
-  const [tip, setTip] = useState<Tip | null>(null);
+  const [picked, setTip] = useState<Tip | null>(null);
+  // A tool bar left over from a refresh must not stamp an old selection with the new revision.
+  const tip = enabled && picked?.snapshot === snapshot ? picked : null;
   const wide = Boolean(onComment);
 
   useEffect(() => {
@@ -625,7 +620,7 @@ function Pickable({ enabled, onPick, onComment, children }: { enabled: boolean; 
       const below = r.top - Math.max(top, 0) < 52;
       const half = wide ? 124 : 92; // half the bar: it stays inside the content
       const x = Math.min(Math.max(r.left + r.width / 2 - b.left, half), Math.max(half, b.width - half));
-      setTip({ x, y: below ? r.bottom - b.top + 8 : r.top - b.top - 8, below, text, block: blockOf(range) });
+      setTip({ x, y: below ? r.bottom - b.top + 8 : r.top - b.top - 8, below, text, block: blockOf(range), snapshot });
     };
     const onDown = (e: PointerEvent) => {
       if ((e.target as HTMLElement).closest?.("[data-pickbar]")) return;
@@ -651,12 +646,12 @@ function Pickable({ enabled, onPick, onComment, children }: { enabled: boolean; 
       document.removeEventListener("pointerup", onUp, true);
       document.removeEventListener("selectionchange", onChange);
     };
-  }, [enabled, wide]);
+  }, [enabled, wide, snapshot]);
 
   const choose = (kind: ContextRef["kind"] | "comment") => {
     if (!tip) return;
     if (kind === "comment") onComment?.(tip.text, tip.block);
-    else onPick(tip.text, kind);
+    else onPick(tip.text, kind, tip.block);
     getSelection()?.removeAllRanges();
     setTip(null);
   };

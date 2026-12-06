@@ -411,7 +411,7 @@ describe("reading a Feishu document", () => {
       expect(p).toContain("format=markdown");
       return { title: "T", markdown: "# T\n\nbody", authority: { copy: false } };
     };
-    expect(await readDoc(url, undefined, get)).toEqual({ kind: "markdown", title: "T", markdown: "# T\n\nbody", copy: false, partial: false });
+    expect(await readDoc(url, undefined, get)).toEqual({ kind: "markdown", title: "T", markdown: "# T\n\nbody", copy: false, partial: false, revision: expect.stringMatching(/^sha256:[a-f0-9]{64}$/) });
   });
 
   it("falls back to the JSON tree when export is forbidden", async () => {

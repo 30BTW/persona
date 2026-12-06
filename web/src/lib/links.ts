@@ -533,7 +533,7 @@ export const WHOLE = "（整篇）";
 export { contextXML, withContexts } from "./context-xml";
 
 /** "AI edit": the picked text and what to do with it, sent at once (LinkSheet.swift sendEdit). */
-export function editMessage(r: Pick<ContextRef, "title" | "url" | "text">, ask: string): string {
+export function editMessage(r: Pick<ContextRef, "title" | "url" | "text" | "attrs">, ask: string): string {
   const a = ask.trim();
   return `${contextXML({ ...r, kind: "edit" })}\n\n${a ? t("lib-links.edit_with_ask", { ask: a }) : t("lib-links.edit_plain")}`;
 }
@@ -560,7 +560,9 @@ export function addContext(key: string, ref: ContextRef) {
   if (conversationKeyDeleted(key)) return;
   const cur = getContexts(key);
   // the same passage of the same page once
-  if (cur.some((c) => ref.kind === "skill" ? c.kind === "skill" && c.attrs?.ref === ref.attrs?.ref : c.url === ref.url && c.text === ref.text && c.kind === ref.kind)) return;
+  if (cur.some((c) => ref.kind === "skill" ? c.kind === "skill" && c.attrs?.ref === ref.attrs?.ref :
+    c.url === ref.url && c.text === ref.text && c.kind === ref.kind &&
+    c.attrs?.block_id === ref.attrs?.block_id && c.attrs?.revision === ref.attrs?.revision)) return;
   pending.set(key, [...cur, ref]);
   emitContexts();
 }

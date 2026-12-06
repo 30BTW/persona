@@ -2247,6 +2247,8 @@ CLAUDE.md requires links to open inside the App; on the web the browser itself i
 - **An assistant Inbox row's Timeline**: its received entry goes to the conversation and has no separate ⌄ (its text is the body above, #9930). ⌘ / Ctrl / middle-click on any link leaves it to the browser to open a new tab.
 - **Selecting text**: after selecting in the reader, "Add as context" and "AI edit" float up. The first adds a context capsule above the active input box (sent as `<persona-context>` with the next message);
   the second sends immediately once you fill in the request (`<persona-context kind="edit">` + the request, body format same as iOS). The active input box is the one most recently mounted or focused that can send; when the page has none, it goes to the Persona main chat.
+  A selected Feishu passage carries its document identity and the reader's revision when available. If the gateway does not provide a revision, the browser can identify the snapshot by its SHA-256, not by a Feishu version number.
+  `block_id` is included only when both ends of the selection are in the same valid block. Across blocks, or in a Markdown export without block IDs, it is omitted. This is private context; it never posts a Feishu comment.
   Code is in `src/lib/links.ts`, `src/views/link/`, `src/views/chat/Composer.tsx` (capsule and assembly).
 
 ### Linked hubs (several hubs)

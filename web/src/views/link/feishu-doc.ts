@@ -8,6 +8,7 @@ import { safeWebURL } from "../../lib/format";
 import { safeApiPath } from "../../lib/safe-media-url";
 import { docKind, DOC_LABEL, setLinkPrefetcher, type DocKind } from "../../lib/links";
 import { itemHeaders, otherManager, withManager } from "../../lib/manager-choice";
+import { snapshotRevision } from "../../lib/text-digest";
 import { t } from "../../i18n";
 
 export interface DocNode {
@@ -23,9 +24,25 @@ interface Authority {
 }
 
 export type DocContent =
-  | { kind: "markdown"; title: string; markdown: string; copy: boolean; partial: boolean }
-  | { kind: "tree"; title: string; doc: DocNode; copy: boolean; partial: boolean }
+  | { kind: "markdown"; title: string; markdown: string; copy: boolean; partial: boolean; revision?: string }
+  | { kind: "tree"; title: string; doc: DocNode; copy: boolean; partial: boolean; revision?: string }
   | { kind: "unsupported"; title: string; doc: DocKind; message: string; image?: string; file?: string };
+
+function docRevision(revision: unknown, snapshot: () => string): string | Promise<string | undefined> {
+  if (typeof revision === "string" && revision.trim()) return revision;
+  if (typeof revision === "number" && Number.isSafeInteger(revision)) return String(revision);
+  return snapshotRevision(snapshot());
+}
+
+/** Attributes on a private quote only. The URL without sharing parameters or a fragment identifies the document. */
+export function privateDocAttrs(url: string, revision: string | undefined, block: string | undefined): Record<string, string> {
+  const { origin, pathname } = new URL(url);
+  return {
+    document_id: origin + pathname,
+    ...(revision ? { revision } : {}),
+    ...(block && /^[\w-]{1,128}$/.test(block) ? { block_id: block } : {}),
+  };
+}
 
 export interface DocInfo {
   owner?: string;
@@ -114,7 +131,7 @@ function bool(v: unknown, fallback: boolean) {
   return typeof v === "boolean" ? v : fallback;
 }
 
-function fromTree(r: Record<string, unknown>, url: string, title?: string): DocContent {
+async function fromTree(r: Record<string, unknown>, url: string, title?: string): Promise<DocContent> {
   const kind = docKind(url);
   const name = (typeof r.title === "string" && r.title) || title || DOC_LABEL[kind];
   const copy = bool((r.authority as Authority | undefined)?.copy, true);
@@ -129,7 +146,8 @@ function fromTree(r: Record<string, unknown>, url: string, title?: string): DocC
   const blocks = doc.content ?? [];
   const first = blocks[0];
   const body = first?.type === "heading" && plainText(first).trim() === name.trim() ? { ...doc, content: blocks.slice(1) } : doc;
-  return { kind: "tree", title: name, doc: body, copy, partial: r.partial === true };
+  const revision = await docRevision(r.revision, () => JSON.stringify(doc));
+  return { kind: "tree", title: name, doc: body, copy, partial: r.partial === true, revision };
 }
 
 /** Markdown when the owner allows export, else the JSON tree; what neither can show becomes `unsupported`. */
@@ -141,7 +159,9 @@ export async function readDoc(url: string, title: string | undefined, get: Get =
       const r = await get(`documents/read?url=${enc(url)}&format=markdown`);
       if (typeof r.markdown === "string") {
         const name = (typeof r.title === "string" && r.title) || title || DOC_LABEL[kind];
-        return { kind: "markdown", title: name, markdown: r.markdown, copy: bool((r.authority as Authority | undefined)?.copy, true), partial: r.partial === true };
+        const markdown = r.markdown;
+        const revision = await docRevision(r.revision, () => markdown);
+        return { kind: "markdown", title: name, markdown, copy: bool((r.authority as Authority | undefined)?.copy, true), partial: r.partial === true, revision };
       }
       // a Lark gateway (or the mock hub) that answers with the tree anyway: no second request
       if (r.content && typeof r.content === "object") return fromTree(r, url, title);

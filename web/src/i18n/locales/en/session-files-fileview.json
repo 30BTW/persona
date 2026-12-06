@@ -54,6 +54,7 @@
   "folder_truncated": "Showing only the first 500 items",
   "file_changed": "File changed while loading",
   "file_changed_detail": "The file changed between pages. Reload it to read from the beginning.",
+  "markdown_anchor_lost": "Couldn't find the original passage with confidence. You can still read it in the comment.",
   "reload": "Reload file",
   "read_incomplete": "The file could not be read completely. Try again or reload it.",
   "download_failed": "Couldn't download this file: {error}"

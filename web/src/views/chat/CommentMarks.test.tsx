@@ -8,6 +8,7 @@ import { anchorOf, jumpToComment } from "../../lib/comment-marks";
 import { textQuote } from "../../lib/comments";
 import { addQuote, getQuotes, removeQuote, setQuotes, storedQuotes } from "../../lib/drafts";
 import { LinkManager } from "../../lib/manager-choice";
+import { revealMarkdownRange } from "../session/files/markdown-anchor";
 import { ChatActionsContext, type ChatActions } from "./chat-actions";
 import { preloadCommentBar } from "./CommentBarOverlay";
 import { CommentMarks } from "./CommentMarks";
@@ -474,6 +475,41 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
       expect(jumpToComment(id)).toBe(true);
     });
     expect(secondJump).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps chat and file flashes visible together and clears each independently", () => {
+    vi.useFakeTimers();
+    const key = "test-file-and-chat-flash";
+    const text = "Highlight the chat passage.";
+    mountPane(<ChatPane draftKey={key} itemId="m1" text={text} />);
+    seedComment(key, "m1", text, "Highlight");
+    const id = seedComment(key, "m1", text, "chat passage");
+    const flash = "persona-comment-flash";
+    const file = document.createElement("div");
+    file.textContent = "file passage";
+    const range = document.createRange();
+    range.selectNodeContents(file);
+
+    act(() => { expect(jumpToComment(id)).toBe(true); });
+    const closeFile = revealMarkdownRange(file, range);
+    try {
+      expect(highlightTexts(flash).sort()).toEqual(["chat passage", "file passage"]);
+      expect(highlightTexts("persona-comment")).toEqual(["Highlight"]);
+    } finally {
+      closeFile();
+    }
+    expect(highlightTexts(flash)).toEqual(["chat passage"]);
+
+    const closeAgain = revealMarkdownRange(file, range);
+    try {
+      act(() => { vi.advanceTimersByTime(1400); });
+      expect(highlightTexts(flash)).toEqual(["file passage"]);
+      act(() => { vi.advanceTimersByTime(1100); });
+      expect(highlightsMap.has(flash)).toBe(false);
+      expect(highlightTexts("persona-comment").sort()).toEqual(["Highlight", "chat passage"]);
+    } finally {
+      closeAgain();
+    }
   });
 
   it("removes persona-comment-flash immediately when the flashed comment is deleted while another stays", () => {
