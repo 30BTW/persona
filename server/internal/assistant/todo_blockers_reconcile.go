@@ -51,6 +51,7 @@ type todoBlockerReconcileSummary struct {
 	ResolvedIDs      []string
 	UnblockedTodoIDs []string
 	SharedGroups     []todoBlockerSharedGroup
+	resolvedTodoIDs  []string
 }
 
 type todoBlockerHooks struct {
@@ -295,8 +296,8 @@ func (s *Service) reconcilePersistedTodoBlockers(ctx context.Context, targetRef 
 	s.blockerReconcile.mu.Lock()
 	summary, wakes, err := s.observeBlockerRows(ctx, st, normalizeTodoBlockerPRRef(targetRef))
 	s.blockerReconcile.mu.Unlock()
-	for _, wake := range wakes {
-		s.refreshTodoFreshness(ctx, wake.last.TodoID)
+	for _, todoID := range summary.resolvedTodoIDs {
+		s.refreshTodoFreshness(ctx, todoID)
 	}
 	changed := len(summary.ResolvedIDs) > 0
 	if changed {
@@ -355,7 +356,7 @@ func (s *Service) observeBlockerRows(ctx context.Context, st todoBlockerStore, t
 	summary.SharedGroups = sharedActiveTodoBlockers(remaining)
 	var wakes []todoBlockerWake
 	for _, last := range lastByTodo {
-		ready, err := s.blockerUnblockStillHolds(ctx, superviseSignal{Todo: last.TodoID, Key: blockerResolutionKey(last)})
+		ready, err := s.blockerUnblockStillHolds(ctx, superviseSignal{Todo: last.TodoID, Key: topology.ResolutionKey(last)})
 		writeErr = errors.Join(writeErr, err)
 		if ready {
 			summary.UnblockedTodoIDs = append(summary.UnblockedTodoIDs, last.TodoID)
@@ -364,6 +365,7 @@ func (s *Service) observeBlockerRows(ctx context.Context, st todoBlockerStore, t
 	}
 	slices.Sort(summary.ResolvedIDs)
 	slices.Sort(summary.UnblockedTodoIDs)
+	summary.resolvedTodoIDs = topology.ResolvedTodoIDs(lastByTodo)
 	slices.SortFunc(wakes, func(a, b todoBlockerWake) int { return strings.Compare(a.last.TodoID, b.last.TodoID) })
 	return summary, wakes, writeErr
 }
@@ -510,17 +512,6 @@ func laterBlockerResolution(row, previous db.TodoBlockerRow) bool {
 		row.ResolvedAt.Equal(*previous.ResolvedAt) && row.ID > previous.ID)
 }
 
-func blockerResolutionKey(row db.TodoBlockerRow) string {
-	if row.ResolvedAt == nil {
-		return ""
-	}
-	key := row.ID + "@" + row.ResolvedAt.UTC().Format(time.RFC3339Nano)
-	if row.EdgeEpoch > 1 {
-		key += fmt.Sprintf("/%d", row.EdgeEpoch)
-	}
-	return key
-}
-
 func (s *Service) emitTodoBlockerWake(ctx context.Context, wake todoBlockerWake) {
 	if _, err := s.queueTodoBlockerWake(ctx, wake); err != nil {
 		s.logf("todo %s: queue blocker wake: %v", wake.last.TodoID, err)
@@ -558,7 +549,7 @@ func (s *Service) queueTodoBlockerWake(ctx context.Context, wake todoBlockerWake
 	if todo.DoneAt != nil || todo.Cancelled() {
 		return true, nil
 	}
-	unblocked := superviseSignal{Todo: todo.ID, Kind: sigBlockersUnblocked, Key: blockerResolutionKey(last)}
+	unblocked := superviseSignal{Todo: todo.ID, Kind: sigBlockersUnblocked, Key: topology.ResolutionKey(last)}
 	ready, err := s.blockerUnblockStillHolds(ctx, unblocked)
 	if !ready || err != nil {
 		return err == nil, err // an obsolete or intermediate transition owes no wake
@@ -613,7 +604,7 @@ func (s *Service) blockerUnblockStillHolds(ctx context.Context, g superviseSigna
 			latest = row
 		}
 	}
-	if g.Key == "" || g.Key != blockerResolutionKey(latest) {
+	if g.Key == "" || g.Key != topology.ResolutionKey(latest) {
 		return false, nil
 	}
 	task, err := s.readinessPlan(ctx, todo)

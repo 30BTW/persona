@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -28,9 +29,7 @@ func TestTodoTopologyPostgresReopenWinsQueuedClaim(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	upstream, downstream := e.create("Prepare delivery"), e.create("Publish delivery")
-	if _, err := e.s.AddTodoBlocker(ctx, downstream.ID, topology.TodoDone, upstream.ID, ""); err != nil {
-		t.Fatal(err)
-	}
+	mustAddTodoBlocker(t, ctx, e.s, downstream.ID, topology.TodoDone, upstream.ID, "")
 	done := true
 	if _, err := e.s.editTodo(ctx, upstream.ID, db.TodoEdit{Done: &done}); err != nil {
 		t.Fatal(err)
@@ -153,10 +152,7 @@ func TestTodoTopologyPostgresSplitRollbackAndRetry(t *testing.T) {
 	if _, _, err := st.ImportTodoRepositoryLinks(ctx, source.ID, []string{pr}, "explicit"); err != nil {
 		t.Fatal(err)
 	}
-	blocker, err := e.s.AddTodoBlocker(ctx, source.ID, todoBlockerKindPRMerged, pr, "{}")
-	if err != nil || blocker == nil {
-		t.Fatalf("create blocker: row=%+v err=%v", blocker, err)
-	}
+	blocker := mustAddTodoBlocker(t, ctx, e.s, source.ID, todoBlockerKindPRMerged, pr, "{}")
 	in := todoSplitRequest{Children: []todoSplitChildInput{
 		{Title: "Prepare changes", CopyRepoLinks: true},
 		{Title: "Verify changes", AfterIndices: []int{0}, MoveBlockerIDs: []string{blocker.ID}},
@@ -164,7 +160,7 @@ func TestTodoTopologyPostgresSplitRollbackAndRetry(t *testing.T) {
 
 	// The final blocker cancellation fails after creating the children and writing links and blockers.
 	allowWrite := rejectTopologyWrite(t, st, "todo_blockers", "split_test_active", "state <> 'cancelled'")
-	_, err = e.s.splitTodo(ctx, source.ID, in)
+	_, err := e.s.splitTodo(ctx, source.ID, in)
 	requireTopologyConstraint(t, err, "split_test_active")
 	if rows, err := st.ListTodos(ctx); err != nil || len(rows) != 1 || rows[0].Notes != source.Notes {
 		t.Fatalf("failed split wrote to PostgreSQL: rows=%+v err=%v", rows, err)
@@ -194,14 +190,14 @@ func TestTodoTopologyPostgresSplitRollbackAndRetry(t *testing.T) {
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("unexpected child count after retry: rows=%+v err=%v", rows, err)
 	}
-	parent, err := st.GetTodo(ctx, source.ID)
-	if err != nil || parent.Notes != source.Notes {
-		t.Fatalf("split changed source notes: parent=%+v err=%v", parent, err)
+	parent := mustTodoRow(t, ctx, st.DB, source.ID)
+	if parent.Notes != source.Notes {
+		t.Fatalf("split changed source notes: parent=%+v", parent)
 	}
 	for _, child := range first.Children {
-		row, err := st.GetTodo(ctx, child.ID)
-		if err != nil || row.SplitFrom != source.ID || row.PartOf != source.ID {
-			t.Fatalf("split child lost its provenance: %+v, %v", row, err)
+		row := mustTodoRow(t, ctx, st.DB, child.ID)
+		if row.SplitFrom != source.ID || row.PartOf != source.ID {
+			t.Fatalf("split child lost its provenance: %+v", row)
 		}
 	}
 	links, err := st.TodoRepositories(ctx, first.Children[0].ID)
@@ -226,10 +222,7 @@ func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 	if _, _, err := st.ImportTodoRepositoryLinks(ctx, source.ID, []string{pr}, "explicit"); err != nil {
 		t.Fatal(err)
 	}
-	blocker, err := e.s.AddTodoBlocker(ctx, source.ID, todoBlockerKindPRMerged, pr, "{}")
-	if err != nil || blocker == nil {
-		t.Fatalf("create blocker: row=%+v err=%v", blocker, err)
-	}
+	mustAddTodoBlocker(t, ctx, e.s, source.ID, todoBlockerKindPRMerged, pr, "{}")
 	if inserted, err := st.InsertTodoDecision(ctx, db.TodoDecisionRow{
 		ID: "dec_release", TodoID: source.ID, Question: "When to release?", Choice: "Next week",
 		Source: db.DecisionAgent, CreatedAt: time.Now().UTC(),
@@ -244,9 +237,9 @@ func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 			parent string
 		}{{source, ""}, {target, ""}, {child, wantParent}} {
 			wantClosed := merged && expected.todo.ID == source.ID
-			durable, err := st.GetTodo(ctx, expected.todo.ID)
-			if err != nil || (durable.DoneAt != nil) != wantClosed || durable.PartOf != expected.parent {
-				t.Fatalf("unexpected stored row: row=%+v err=%v", durable, err)
+			durable := mustTodoRow(t, ctx, st.DB, expected.todo.ID)
+			if (durable.DoneAt != nil) != wantClosed || durable.PartOf != expected.parent {
+				t.Fatalf("unexpected stored row: row=%+v", durable)
 			}
 			live, ok := e.s.todoNow(expected.todo.ID)
 			if !ok || (live.DoneAt != nil) != wantClosed || live.PartOf != expected.parent || live.Notes != durable.Notes {
@@ -285,7 +278,7 @@ func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 	if _, err := st.EditTodo(ctx, target.ID, db.TodoEdit{PartOf: &source.ID}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.s.mergeTodos(ctx, target.ID, in)
+	_, err := e.s.mergeTodos(ctx, target.ID, in)
 	var conflict topologyConflictError
 	if !errors.As(err, &conflict) {
 		t.Fatalf("merge used a stale graph, err=%v", err)
@@ -353,9 +346,9 @@ func TestTodoTopologyPostgresReorganizeRollback(t *testing.T) {
 		if !ok || live.PartOf != "" || live.DirectionID != "" {
 			t.Fatalf("failed reorganize published to memory: %+v", live)
 		}
-		row, err := st.GetTodo(ctx, id)
-		if err != nil || row.PartOf != "" || row.DirectionID != "" {
-			t.Fatalf("failed reorganize wrote to Postgres: row=%+v err=%v", row, err)
+		row := mustTodoRow(t, ctx, st.DB, id)
+		if row.PartOf != "" || row.DirectionID != "" {
+			t.Fatalf("failed reorganize wrote to Postgres: row=%+v", row)
 		}
 	}
 	allowWrite()
@@ -364,9 +357,9 @@ func TestTodoTopologyPostgresReorganizeRollback(t *testing.T) {
 		t.Fatalf("reorganize retry: %d %s", w.Code, w.Body.String())
 	}
 	for _, id := range in.IDs {
-		row, err := st.GetTodo(ctx, id)
-		if err != nil || row.PartOf != parent.ID || row.DirectionID != dir {
-			t.Fatalf("reorganize did not persist: row=%+v err=%v", row, err)
+		row := mustTodoRow(t, ctx, st.DB, id)
+		if row.PartOf != parent.ID || row.DirectionID != dir {
+			t.Fatalf("reorganize did not persist: row=%+v", row)
 		}
 	}
 	checkLeader(leader)
@@ -383,9 +376,9 @@ func TestTodoTopologyPostgresAfterEditUsesCanonicalEdges(t *testing.T) {
 		t.Fatalf("missing canonical After binding: %+v, %v", rows, err)
 	}
 	before := rows[0]
-	repeated, err := e.s.AddTodoBlocker(ctx, publish.ID, todoBlockerKindTodoDone, build.ID, "")
-	if err != nil || repeated == nil || repeated.ID != before.ID {
-		t.Fatalf("explicit and legacy inputs produced different waits: %+v, %v", repeated, err)
+	repeated := mustAddTodoBlocker(t, ctx, e.s, publish.ID, todoBlockerKindTodoDone, build.ID, "")
+	if repeated.ID != before.ID {
+		t.Fatalf("explicit and legacy inputs produced different waits: %+v", repeated)
 	}
 	e.must(http.MethodPatch, "/api/v1/todos/"+publish.ID, `{"after":[]}`)
 	stalePlan := PlanTask{TodoID: publish.ID, After: []string{build.ID}}
@@ -399,9 +392,9 @@ func TestTodoTopologyPostgresAfterEditUsesCanonicalEdges(t *testing.T) {
 		t.Fatalf("editing After reused an old wait: %+v, %v", rows, err)
 	}
 	setBlockersTodosV2Flag(t, e.s, false, true)
-	durable, err := st.GetTodo(ctx, publish.ID)
-	if err != nil || !slices.Equal(durable.After, []string{build.ID}) || !slices.Equal(e.get(publish.ID).After, durable.After) {
-		t.Fatalf("v1 After does not match the canonical binding: %+v, %v", durable, err)
+	durable := mustTodoRow(t, ctx, st.DB, publish.ID)
+	if !slices.Equal(durable.After, []string{build.ID}) || !slices.Equal(e.get(publish.ID).After, durable.After) {
+		t.Fatalf("v1 After does not match the canonical binding: %+v", durable)
 	}
 }
 
@@ -418,9 +411,9 @@ func TestTodoTopologyPostgresDirectionCreationTransferAndReparent(t *testing.T) 
 	}
 	requireDirection := func(want string) {
 		t.Helper()
-		row, err := st.GetTodo(ctx, task.ID)
-		if err != nil || !row.DirectionStored || row.DirectionID != want {
-			t.Fatalf("persisted direction = %+v, want %q, %v", row, want, err)
+		row := mustTodoRow(t, ctx, st.DB, task.ID)
+		if !row.DirectionStored || row.DirectionID != want {
+			t.Fatalf("persisted direction = %+v, want %q", row, want)
 		}
 	}
 	requireDirection(first)
@@ -454,26 +447,166 @@ func TestTodoTopologyPostgresDirectionCreationTransferAndReparent(t *testing.T) 
 	}
 }
 
+type blockerTodoSnapshot struct {
+	freshness  []db.TodoFreshnessSignal
+	deliveries []todoruntime.Envelope
+	todo       *db.TodoRow
+}
+
+func mustTodoRow(t testing.TB, ctx context.Context, database *db.DB, id string) *db.TodoRow {
+	t.Helper()
+	row, err := database.GetTodo(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+func requireBlockerTodoSnapshot(t *testing.T, database *db.DB, todoID string, wantDeliveries int, wantRefs ...string) blockerTodoSnapshot {
+	t.Helper()
+	got := blockerTodoSnapshot{todo: mustTodoRow(t, t.Context(), database, todoID)}
+	if got.todo.DoneAt != nil || got.todo.DoneBy != "" || got.todo.DoneReason != "" {
+		t.Fatalf("blocker resolution closed or changed completion for %s: %+v", todoID, got.todo)
+	}
+	rows, err := database.ListTodoFreshnessSignals(t.Context(), todoID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.freshness = rows
+	gotRefs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.TodoID != todoID || row.SourceKind != db.TodoFreshnessSourceBlockerResolved {
+			t.Fatalf("unexpected freshness signal for %s: %+v", todoID, row)
+		}
+		gotRefs = append(gotRefs, row.SourceRef)
+	}
+	slices.Sort(gotRefs)
+	wantRefs = slices.Clone(wantRefs)
+	slices.Sort(wantRefs)
+	if !slices.Equal(gotRefs, wantRefs) {
+		t.Fatalf("blocker freshness refs for %s = %v, want %v", todoID, gotRefs, wantRefs)
+	}
+	pending, err := todoruntime.NewOutbox(database).Pending(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, delivery := range pending {
+		if delivery.Key().TodoID() == todoID {
+			got.deliveries = append(got.deliveries, delivery)
+		}
+	}
+	if len(got.deliveries) != wantDeliveries {
+		t.Fatalf("pending deliveries for %s = %d, want %d", todoID, len(got.deliveries), wantDeliveries)
+	}
+	return got
+}
+
+func requireBlockerSnapshotUnchanged(t *testing.T, database *db.DB, todoID string, want blockerTodoSnapshot, wantDeliveries int, wantRefs ...string) {
+	t.Helper()
+	if got := requireBlockerTodoSnapshot(t, database, todoID, wantDeliveries, wantRefs...); !reflect.DeepEqual(got, want) {
+		t.Fatalf("duplicate resolution changed the todo snapshot:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func blockerFreshnessSignal(t *testing.T, rows []db.TodoFreshnessSignal, sourceRef string) db.TodoFreshnessSignal {
+	t.Helper()
+	if i := slices.IndexFunc(rows, func(row db.TodoFreshnessSignal) bool { return row.SourceRef == sourceRef }); i >= 0 {
+		return rows[i]
+	}
+	t.Fatalf("missing blocker freshness signal %s in %+v", sourceRef, rows)
+	return db.TodoFreshnessSignal{}
+}
+
 func TestTodoTopologyPostgresManualWaitConfirmation(t *testing.T) {
 	e, st := topologyPostgres(t)
 	ctx := t.Context()
 	task := e.create("Confirm the result")
-	body := e.must(http.MethodPost, "/api/v1/todos/"+task.ID+"/blockers", `{"kind":"manual_wait","target_ref":"Release confirmation"}`)
-	var result addTodoBlockerResponse
-	if err := json.Unmarshal(body.Body.Bytes(), &result); err != nil || result.Blocker.ID == "" {
-		t.Fatalf("add manual wait: %+v, %v", result, err)
+	add := func(target string) string {
+		t.Helper()
+		body := e.must(http.MethodPost, "/api/v1/todos/"+task.ID+"/blockers",
+			fmt.Sprintf(`{"kind":"manual_wait","target_ref":%q}`, target))
+		var result addTodoBlockerResponse
+		if err := json.Unmarshal(body.Body.Bytes(), &result); err != nil || result.Blocker.ID == "" {
+			t.Fatalf("add manual wait: %+v, %v", result, err)
+		}
+		return string(result.Blocker.ID)
 	}
-	path := "/api/v1/todos/" + task.ID + "/blockers/" + string(result.Blocker.ID) + "/satisfy"
-	if w := e.doAs("read", http.MethodPost, path, ""); w.Code != http.StatusForbidden {
+	first, second := add("First confirmation"), add("Second confirmation")
+	path := func(blocker string) string {
+		return "/api/v1/todos/" + task.ID + "/blockers/" + blocker + "/satisfy"
+	}
+	before := requireBlockerTodoSnapshot(t, st.DB, task.ID, 0)
+	if w := e.doAs("read", http.MethodPost, path(first), ""); w.Code != http.StatusForbidden {
 		t.Fatalf("read-only confirmation = %d, want 403", w.Code)
 	}
-	e.must(http.MethodPost, path, "")
-	e.must(http.MethodPost, path, "")
-	rows, err := st.ListTodoBlockersByTodo(ctx, task.ID)
-	if err != nil || len(rows) != 1 || rows[0].State != db.TodoBlockerStateSatisfied ||
-		rows[0].ObservedAt == nil || rows[0].ObservedAt.Before(rows[0].CreatedAt) || rows[0].EdgeEpoch != 1 {
-		t.Fatalf("manual wait confirmation did not settle once: %+v, %v", rows, err)
+	requireBlockerSnapshotUnchanged(t, st.DB, task.ID, before, 0)
+
+	e.must(http.MethodPost, path(first), "")
+	firstState := requireBlockerTodoSnapshot(t, st.DB, task.ID, 0, first)
+	e.must(http.MethodPost, path(first), "")
+	requireBlockerSnapshotUnchanged(t, st.DB, task.ID, firstState, 0, first)
+
+	e.must(http.MethodPost, path(second), "")
+	settledState := requireBlockerTodoSnapshot(t, st.DB, task.ID, 1, first, second)
+	if got, want := blockerFreshnessSignal(t, settledState.freshness, first),
+		blockerFreshnessSignal(t, firstState.freshness, first); !reflect.DeepEqual(got, want) {
+		t.Fatalf("second manual resolution rewrote the first full freshness signal:\n got %+v\nwant %+v", got, want)
 	}
+	if !settledState.todo.UpdatedAt.Equal(before.todo.UpdatedAt) {
+		t.Fatalf("blocker freshness changed the owner update time: before %+v after %+v", before.todo, settledState.todo)
+	}
+	e.must(http.MethodPost, path(second), "")
+	requireBlockerSnapshotUnchanged(t, st.DB, task.ID, settledState, 1, first, second)
+
+	rows, err := st.ListTodoBlockersByTodo(ctx, task.ID)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("manual wait confirmation rows = %+v, %v", rows, err)
+	}
+	for _, row := range rows {
+		if row.State != db.TodoBlockerStateSatisfied || row.ObservedAt == nil || row.ObservedAt.Before(row.CreatedAt) || row.EdgeEpoch != 1 {
+			t.Fatalf("manual wait confirmation did not settle once: %+v", row)
+		}
+	}
+}
+
+func TestTodoTopologyPostgresPartialResolutionRefreshesWithoutWake(t *testing.T) {
+	e, st := topologyPostgres(t)
+	ctx := t.Context()
+	first, second := e.create("First prerequisite"), e.create("Second prerequisite")
+	partial, ready := e.create("Wait for both prerequisites"), e.create("Wait for the first prerequisite")
+	bind := func(todoID, upstreamID string) string {
+		t.Helper()
+		return mustAddTodoBlocker(t, ctx, e.s, todoID, topology.TodoDone, upstreamID, "").ID
+	}
+	partialFirst := bind(partial.ID, first.ID)
+	partialSecond := bind(partial.ID, second.ID)
+	readyFirst := bind(ready.ID, first.ID)
+
+	e.must(http.MethodPatch, "/api/v1/todos/"+first.ID, `{"done":true}`)
+	partialState := requireBlockerTodoSnapshot(t, st.DB, partial.ID, 0, partialFirst)
+	readyState := requireBlockerTodoSnapshot(t, st.DB, ready.ID, 1, readyFirst)
+	summary, err := e.s.ReconcileTodoBlockers(ctx, first.ID)
+	if err != nil || len(summary.ResolvedIDs) != 0 || len(summary.resolvedTodoIDs) != 0 || len(summary.UnblockedTodoIDs) != 0 {
+		t.Fatalf("duplicate first reconciliation = %+v, %v", summary, err)
+	}
+	requireBlockerSnapshotUnchanged(t, st.DB, partial.ID, partialState, 0, partialFirst)
+	requireBlockerSnapshotUnchanged(t, st.DB, ready.ID, readyState, 1, readyFirst)
+
+	e.must(http.MethodPatch, "/api/v1/todos/"+second.ID, `{"done":true}`)
+	finalState := requireBlockerTodoSnapshot(t, st.DB, partial.ID, 1, partialFirst, partialSecond)
+	if got, want := blockerFreshnessSignal(t, finalState.freshness, partialFirst),
+		blockerFreshnessSignal(t, partialState.freshness, partialFirst); !reflect.DeepEqual(got, want) {
+		t.Fatalf("second automatic resolution rewrote the first full freshness signal:\n got %+v\nwant %+v", got, want)
+	}
+	if !finalState.todo.UpdatedAt.Equal(partialState.todo.UpdatedAt) {
+		t.Fatalf("partial resolution changed the owner update time: before %+v after %+v", partialState.todo, finalState.todo)
+	}
+	requireBlockerSnapshotUnchanged(t, st.DB, ready.ID, readyState, 1, readyFirst)
+	summary, err = e.s.ReconcileTodoBlockers(ctx, second.ID)
+	if err != nil || len(summary.ResolvedIDs) != 0 || len(summary.resolvedTodoIDs) != 0 || len(summary.UnblockedTodoIDs) != 0 {
+		t.Fatalf("duplicate second reconciliation = %+v, %v", summary, err)
+	}
+	requireBlockerSnapshotUnchanged(t, st.DB, partial.ID, finalState, 1, partialFirst, partialSecond)
 }
 
 func TestTodoTopologyPostgresCriticalPathIgnoresHierarchy(t *testing.T) {
@@ -515,9 +648,7 @@ func TestTodoTopologyPostgresCriticalPathIgnoresHierarchy(t *testing.T) {
 	if rank := ranks(); rank[old.ID] >= rank[step.ID] {
 		t.Fatalf("hierarchy changed decision order: %+v", rank)
 	}
-	if _, err := e.s.AddTodoBlocker(ctx, parent.ID, todoBlockerKindTodoDone, step.ID, ""); err != nil {
-		t.Fatal(err)
-	}
+	mustAddTodoBlocker(t, ctx, e.s, parent.ID, todoBlockerKindTodoDone, step.ID, "")
 	if rank := ranks(); rank[step.ID] >= rank[old.ID] {
 		t.Fatalf("an active execution dependency did not change decision order: %+v", rank)
 	}

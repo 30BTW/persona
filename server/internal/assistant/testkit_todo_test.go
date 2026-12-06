@@ -3108,6 +3108,35 @@ func manyTodosOn(n int, o Options) *Service {
 	return s
 }
 
+func mustCreateTodo(t testing.TB, ctx context.Context, s *Service, title, notes string) Todo {
+	t.Helper()
+	todo, err := s.createTodo(ctx, title, notes, "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return todo
+}
+
+func mustAddTodoBlocker(t testing.TB, ctx context.Context, s *Service, todoID, kind, targetRef, condition string) *db.TodoBlockerRow {
+	t.Helper()
+	row, err := s.AddTodoBlocker(ctx, todoID, kind, targetRef, condition)
+	if err != nil || row == nil {
+		t.Fatalf("add blocker for %s: row=%+v err=%v", todoID, row, err)
+	}
+	return row
+}
+
+type blockerUpsertTestStore interface {
+	UpsertTodoBlocker(context.Context, db.TodoBlockerRow) (*db.TodoBlockerRow, error)
+}
+
+func mustUpsertTodoBlocker(t testing.TB, ctx context.Context, st blockerUpsertTestStore, row db.TodoBlockerRow) {
+	t.Helper()
+	if _, err := st.UpsertTodoBlocker(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // todoTestDB is a clean database for the tests that need Postgres; they skip without one.
 func todoTestDB(t testing.TB) *db.DB {
 	t.Helper()

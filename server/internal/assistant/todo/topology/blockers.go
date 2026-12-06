@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -154,6 +155,23 @@ func (w Write) finish(ctx context.Context, edge db.TodoBlockerRow, next BlockerS
 		WHERE id = $1 AND state = $6 AND edge_epoch = $7
 		  AND ($2 <> 'satisfied' OR ($4 >= created_at AND (edge_epoch = 1 OR $4 >= updated_at)))
 		RETURNING `+db.TodoBlockerColumns, edge.ID, next.name, w.at, observed, wake, from.name, edge.EdgeEpoch)))
+}
+
+// ResolvedTodoIDs returns every todo with a newly satisfied row, sorted and deduplicated by the map keys.
+func ResolvedTodoIDs(latest map[string]db.TodoBlockerRow) []string {
+	return slices.Sorted(maps.Keys(latest))
+}
+
+// ResolutionKey identifies one satisfied blocker observation and its graph epoch.
+func ResolutionKey(row db.TodoBlockerRow) string {
+	if row.ResolvedAt == nil {
+		return ""
+	}
+	key := row.ID + "@" + row.ResolvedAt.UTC().Format(time.RFC3339Nano)
+	if row.EdgeEpoch > 1 {
+		key += fmt.Sprintf("/%d", row.EdgeEpoch)
+	}
+	return key
 }
 
 // ProjectAfter refreshes the v1 field when a relation command changes a bound legacy dependency.

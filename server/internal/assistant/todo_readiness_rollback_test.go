@@ -22,9 +22,7 @@ func TestTodoLegacyPrerequisiteSurvivesLabsRollbackPostgres(t *testing.T) {
 	const waitPR = "https://github.com/example/app/pull/104"
 	item := createRequestAndPiece(t, s, "conv1", "Publish", "", root.ID, []string{prereq.ID})
 	setBlockersTodosV2Flag(t, s, true, false)
-	if _, err := s.AddTodoBlocker(ctx, item.ID, todoBlockerKindPRMerged, waitPR, ""); err != nil {
-		t.Fatal(err)
-	}
+	mustAddTodoBlocker(t, ctx, s, item.ID, todoBlockerKindPRMerged, waitPR, "")
 	planArgs, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
 		"todo_id": item.ID, "title": item.Title, "prompt": "Publish the build",
 		"role": "worker", "readonly": true, "machine": "server", "cwd": "/work/app",

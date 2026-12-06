@@ -151,10 +151,7 @@ func TestTodosV2TopologySplit(t *testing.T) {
 			CanonicalURL: prURL,
 			Role:         repository.LinkRoleDelivery,
 		})
-		blk, err := s.AddTodoBlocker(ctx, src.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/99", "")
-		if err != nil || blk == nil {
-			t.Fatalf("AddTodoBlocker: %v, row=%v", err, blk)
-		}
+		blk := mustAddTodoBlocker(t, ctx, s, src.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/99", "")
 
 		res, err := s.splitTodo(ctx, src.ID, todoSplitRequest{
 			Children: []todoSplitChildInput{
@@ -304,18 +301,10 @@ func TestTodosV2TopologyMerge(t *testing.T) {
 		st.seedRepoLink(source.ID, repository.TaskLink{Kind: "pull_request", Number: "201", CanonicalURL: sourcePR, Role: repository.LinkRoleDelivery})
 
 		// Blockers on source: one external PR (transfer), one self-blocker on target (skip), one duplicate of target's blocker (dedup).
-		if _, err := s.AddTodoBlocker(ctx, target.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/300", ""); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.AddTodoBlocker(ctx, source.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/300", ""); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.AddTodoBlocker(ctx, source.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/301", ""); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.AddTodoBlocker(ctx, source.ID, todoBlockerKindTodoDone, target.ID, "{}"); err != nil {
-			t.Fatal(err)
-		}
+		mustAddTodoBlocker(t, ctx, s, target.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/300", "")
+		mustAddTodoBlocker(t, ctx, s, source.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/300", "")
+		mustAddTodoBlocker(t, ctx, s, source.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/301", "")
+		mustAddTodoBlocker(t, ctx, s, source.ID, todoBlockerKindTodoDone, target.ID, "{}")
 
 		res, err := s.mergeTodos(ctx, target.ID, todoMergeRequest{SourceID: source.ID})
 		if err != nil {

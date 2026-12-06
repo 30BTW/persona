@@ -112,8 +112,7 @@ func TestTaskWorkspaceHierarchySummariesPostgres(t *testing.T) {
 		}
 	}
 	for _, id := range []string{waiting.ID, grandchild.ID} {
-		_, err := e.s.AddTodoBlocker(ctx, id, todoBlockerKindTodoDone, prerequisite.ID, "")
-		mustDo(t, err)
+		mustAddTodoBlocker(t, ctx, e.s, id, todoBlockerKindTodoDone, prerequisite.ID, "")
 	}
 	wantPhases := map[assistantwire.TaskID]assistantwire.CoreTaskPhase{
 		assistantwire.TaskID(review.ID): assistantwire.CoreTaskPhaseWorking, assistantwire.TaskID(verify.ID): assistantwire.CoreTaskPhasePendingReview,
@@ -210,10 +209,7 @@ func TestTaskWorkspaceSplitMergePostgres(t *testing.T) {
 	const pr = "https://github.com/example/project/pull/41"
 	_, _, err := st.ImportTodoRepositoryLinks(ctx, source.ID, []string{pr}, "explicit")
 	mustDo(t, err)
-	blocker, err := e.s.AddTodoBlocker(ctx, source.ID, todoBlockerKindPRMerged, pr, "{}")
-	if err != nil || blocker == nil {
-		t.Fatalf("seed source blocker: %+v, %v", blocker, err)
-	}
+	blocker := mustAddTodoBlocker(t, ctx, e.s, source.ID, todoBlockerKindPRMerged, pr, "{}")
 	setTodosV2Enabled(t, e.s, false)
 	splitPath := taskWorkspacePrefix + "/tasks/" + source.ID + "/split?manager=assistant"
 	splitBody := fmt.Sprintf(`{"children":[{"title":"Prepare changes","copy_repo_links":true},{"title":"Verify changes","after_indices":[0],"move_blocker_ids":[%q]}]}`, blocker.ID)

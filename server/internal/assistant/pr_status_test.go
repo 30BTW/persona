@@ -66,13 +66,8 @@ func TestPRStatusPublishesObservedFactsAfterExplicitBlockerWrites(t *testing.T) 
 	ctx := t.Context()
 	const pr = "https://github.com/example/repo/pull/61"
 	upstream := newMergeTrainTask(t, s, "Upstream PR", pr)
-	waiter, err := s.createTodo(ctx, "Wait for upstream", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddTodoBlocker(ctx, waiter.ID, todoBlockerKindPRMerged, pr, ""); err != nil {
-		t.Fatal(err)
-	}
+	waiter := mustCreateTodo(t, ctx, s, "Wait for upstream", "")
+	mustAddTodoBlocker(t, ctx, s, waiter.ID, todoBlockerKindPRMerged, pr, "")
 	todosTold(t, s)
 	type observed struct {
 		conflict bool

@@ -87,22 +87,12 @@ func TestTodosV2BlockersDefaultExternalPRFetcherAutoWake(t *testing.T) {
 	// Use the default production forge fetcher path (no custom setTodoBlockerPRFetcher hook).
 	s.deploy.forge = githubForge{base: srv.URL, client: srv.Client()}
 
-	todoA, err := s.createTodo(ctx, "Downstream consumer A", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	todoB, err := s.createTodo(ctx, "Downstream consumer B", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	todoA := mustCreateTodo(t, ctx, s, "Downstream consumer A", "")
+	todoB := mustCreateTodo(t, ctx, s, "Downstream consumer B", "")
 
 	// Both todos depend on a pure external PR not tracked by any local todo, with slight casing variation.
-	if _, err := s.AddTodoBlocker(ctx, todoA.ID, todoBlockerKindPRMerged, "https://github.com/example/upstream/pull/99", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddTodoBlocker(ctx, todoB.ID, todoBlockerKindPRMerged, "https://github.com/Example/Upstream/pull/99/", ""); err != nil {
-		t.Fatal(err)
-	}
+	mustAddTodoBlocker(t, ctx, s, todoA.ID, todoBlockerKindPRMerged, "https://github.com/example/upstream/pull/99", "")
+	mustAddTodoBlocker(t, ctx, s, todoB.ID, todoBlockerKindPRMerged, "https://github.com/Example/Upstream/pull/99/", "")
 
 	var woke []string
 	s.setTodoBlockerUnblockedHook(func(_ context.Context, todoID string) {
@@ -168,29 +158,16 @@ func TestTodosV2BlockersProjectionWaitingAndBoard(t *testing.T) {
 	s, _ := newQuietServiceOn(t, st)
 	ctx := context.Background()
 
-	plainBlocked, err := s.createTodo(ctx, "Blocked plain task", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	needsYouBlocked, err := s.createTodo(ctx, "Failed start blocked task", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	plainBlocked := mustCreateTodo(t, ctx, s, "Blocked plain task", "")
+	needsYouBlocked := mustCreateTodo(t, ctx, s, "Failed start blocked task", "")
 	if err := s.failTodo(ctx, needsYouBlocked.ID, "agent failed to launch"); err != nil {
 		t.Fatal(err)
 	}
-	unblockedPlain, err := s.createTodo(ctx, "Unblocked plain task", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	unblockedPlain := mustCreateTodo(t, ctx, s, "Unblocked plain task", "")
 
 	prURL := "https://github.com/example/upstream/pull/101"
-	if _, err := s.AddTodoBlocker(ctx, plainBlocked.ID, todoBlockerKindPRMerged, prURL, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddTodoBlocker(ctx, needsYouBlocked.ID, todoBlockerKindPRMerged, prURL, ""); err != nil {
-		t.Fatal(err)
-	}
+	mustAddTodoBlocker(t, ctx, s, plainBlocked.ID, todoBlockerKindPRMerged, prURL, "")
+	mustAddTodoBlocker(t, ctx, s, needsYouBlocked.ID, todoBlockerKindPRMerged, prURL, "")
 
 	st.listActiveCalls.Store(0)
 	w := httptest.NewRecorder()
@@ -278,9 +255,7 @@ func TestTodosV2BlockersProjectionRanksAndRechecks(t *testing.T) {
 	plain := e.create("Personal to-do").ID
 	closed := e.create("Finished task").ID
 	for _, id := range []string{first, second, closed} {
-		if _, err := s.AddTodoBlocker(t.Context(), id, todoBlockerKindPRMerged, "https://github.com/example/upstream/pull/101", ""); err != nil {
-			t.Fatal(err)
-		}
+		mustAddTodoBlocker(t, t.Context(), s, id, todoBlockerKindPRMerged, "https://github.com/example/upstream/pull/101", "")
 	}
 	e.must("PATCH", "/api/v1/todos/"+closed, `{"done":true}`)
 
@@ -325,38 +300,17 @@ func TestTodosV2BlockersMergedIntoSharedBlockersAndDedup(t *testing.T) {
 	prURL := "https://github.com/example/shared/pull/42"
 	prURLVariant := "https://github.com/Example/Shared/pull/42/"
 
-	todo1, err := s.createTodo(ctx, "Blocker edge task 1", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	todo2, err := s.createTodo(ctx, "Blocker edge task 2", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	todo3, err := s.createTodo(ctx, "Parked task 3", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	todo4, err := s.createTodo(ctx, "Parked task 4", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closedTodo, err := s.createTodo(ctx, "Closed task with stale blocker", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	todo1 := mustCreateTodo(t, ctx, s, "Blocker edge task 1", "")
+	todo2 := mustCreateTodo(t, ctx, s, "Blocker edge task 2", "")
+	todo3 := mustCreateTodo(t, ctx, s, "Parked task 3", "")
+	todo4 := mustCreateTodo(t, ctx, s, "Parked task 4", "")
+	closedTodo := mustCreateTodo(t, ctx, s, "Closed task with stale blocker", "")
 
 	// todo1 and todo2 have persistent external_pr blockers on prURL (different casing).
-	if _, err := s.AddTodoBlocker(ctx, todo1.ID, todoBlockerKindPRMerged, prURL, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddTodoBlocker(ctx, todo2.ID, todoBlockerKindPRMerged, prURLVariant, ""); err != nil {
-		t.Fatal(err)
-	}
+	mustAddTodoBlocker(t, ctx, s, todo1.ID, todoBlockerKindPRMerged, prURL, "")
+	mustAddTodoBlocker(t, ctx, s, todo2.ID, todoBlockerKindPRMerged, prURLVariant, "")
 	// closedTodo also has a persisted active blocker row, but is done and must be excluded.
-	if _, err := s.AddTodoBlocker(ctx, closedTodo.ID, todoBlockerKindPRMerged, prURL, ""); err != nil {
-		t.Fatal(err)
-	}
+	mustAddTodoBlocker(t, ctx, s, closedTodo.ID, todoBlockerKindPRMerged, prURL, "")
 	doneNow := time.Now().UTC()
 	s.todos.mu.Lock()
 	s.todos.todos[closedTodo.ID].DoneAt = &doneNow
@@ -425,28 +379,16 @@ func TestTodosV2BlockersProjectionFlagOffRollback(t *testing.T) {
 	setTodosV2Enabled(t, s, false)
 	ctx := context.Background()
 
-	todoA, err := s.createTodo(ctx, "Task A", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	todoB, err := s.createTodo(ctx, "Task B", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	todoA := mustCreateTodo(t, ctx, s, "Task A", "")
+	todoB := mustCreateTodo(t, ctx, s, "Task B", "")
 
 	// Pre-populate persistent blockers directly in DB (e.g. written while todos_v2 was previously on).
 	prURL := "https://github.com/example/rollback/pull/7"
-	_, _ = st.UpsertTodoBlocker(ctx, db.TodoBlockerRow{
-		ID:        "blk_rb_a",
-		TodoID:    todoA.ID,
-		Kind:      todoBlockerKindPRMerged,
-		TargetRef: prURL,
+	mustUpsertTodoBlocker(t, ctx, st, db.TodoBlockerRow{
+		ID: "blk_rb_a", TodoID: todoA.ID, Kind: todoBlockerKindPRMerged, TargetRef: prURL,
 	})
-	_, _ = st.UpsertTodoBlocker(ctx, db.TodoBlockerRow{
-		ID:        "blk_rb_b",
-		TodoID:    todoB.ID,
-		Kind:      todoBlockerKindPRMerged,
-		TargetRef: prURL,
+	mustUpsertTodoBlocker(t, ctx, st, db.TodoBlockerRow{
+		ID: "blk_rb_b", TodoID: todoB.ID, Kind: todoBlockerKindPRMerged, TargetRef: prURL,
 	})
 
 	getRaw := func() []byte {

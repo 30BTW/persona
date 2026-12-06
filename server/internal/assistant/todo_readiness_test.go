@@ -16,14 +16,8 @@ func TestTodoReadinessPostgresProtectsApprovedPRWaitAfterLabsRollback(t *testing
 	s, f := workspaceQueueService(t, database)
 	ctx := t.Context()
 	const prURL = "https://github.com/example/upstream/pull/62"
-	existing, err := s.createTodo(ctx, "Follow up once the upstream PR closes", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old, err := s.AddTodoBlocker(ctx, existing.ID, todoBlockerKindPRMerged, prURL, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	existing := mustCreateTodo(t, ctx, s, "Follow up once the upstream PR closes", "")
+	old := mustAddTodoBlocker(t, ctx, s, existing.ID, todoBlockerKindPRMerged, prURL, "")
 	if _, err := s.finishExplicitBlocker(ctx, existing.ID, old.ID, false); err != nil {
 		t.Fatal(err)
 	}

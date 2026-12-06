@@ -54,22 +54,14 @@ func TestTodosV2BlockerExternalPRCaseInsensitiveFastPath(t *testing.T) {
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 
 	ctx := context.Background()
-	task, err := s.createTodo(ctx, "Downstream task", "Wait for mixed-case external PR", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	task := mustCreateTodo(t, ctx, s, "Downstream task", "Wait for mixed-case external PR")
 
 	// Simulate a legacy/historical mixed-case external_pr blocker row persisted in storage.
 	legacyURL := "https://github.com/Owner/Repo/pull/42"
-	if _, err := st.UpsertTodoBlocker(ctx, db.TodoBlockerRow{
-		ID:        "blk_legacy_mixed",
-		TodoID:    task.ID,
-		Kind:      todoBlockerKindPRMerged,
-		TargetRef: legacyURL,
-		State:     db.TodoBlockerStateActive,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	mustUpsertTodoBlocker(t, ctx, st, db.TodoBlockerRow{
+		ID: "blk_legacy_mixed", TodoID: task.ID, Kind: todoBlockerKindPRMerged,
+		TargetRef: legacyURL, State: db.TodoBlockerStateActive,
+	})
 
 	var mu sync.Mutex
 	var unblocked []string
@@ -125,14 +117,9 @@ func TestTodosV2BlockerBatchUnblockDeduplicatesSweep(t *testing.T) {
 
 	var todoIDs []string
 	for _, title := range []string{"Batch A", "Batch B", "Batch C"} {
-		td, err := s.createTodo(ctx, title, "Blocked on shared PR", "conv1", "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		td := mustCreateTodo(t, ctx, s, title, "Blocked on shared PR")
 		todoIDs = append(todoIDs, td.ID)
-		if _, err := s.AddTodoBlocker(ctx, td.ID, todoBlockerKindPRMerged, sharedPR, ""); err != nil {
-			t.Fatal(err)
-		}
+		mustAddTodoBlocker(t, ctx, s, td.ID, todoBlockerKindPRMerged, sharedPR, "")
 	}
 	slices.Sort(todoIDs)
 
@@ -176,14 +163,8 @@ func TestTodosV2BlockerBatchUnblockDeduplicatesSweep(t *testing.T) {
 	}
 
 	// Single-item DELETE cancellation still triggers an immediate admission queue sweep once upon unblock.
-	singleTodo, err := s.createTodo(ctx, "Single delete unblock", "Blocked on PR", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	row, err := s.AddTodoBlocker(ctx, singleTodo.ID, todoBlockerKindPRMerged, "https://github.com/example/repo/pull/88", "")
-	if err != nil || row == nil {
-		t.Fatalf("AddTodoBlocker: row=%+v err=%v", row, err)
-	}
+	singleTodo := mustCreateTodo(t, ctx, s, "Single delete unblock", "Blocked on PR")
+	row := mustAddTodoBlocker(t, ctx, s, singleTodo.ID, todoBlockerKindPRMerged, "https://github.com/example/repo/pull/88", "")
 	st.sweeps.Store(0)
 	w := doBlockerHTTP(s, http.MethodDelete, "/api/v1/todos/"+singleTodo.ID+"/blockers/"+row.ID, "full", "")
 	if w.Code != http.StatusOK {
@@ -203,10 +184,7 @@ func TestTodosV2BlockerConsistencyFlagOffNoSideEffects(t *testing.T) {
 
 	setTodosV2Enabled(t, s, false)
 	ctx := context.Background()
-	td, err := s.createTodo(ctx, "Flag off task", "No side effects", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	td := mustCreateTodo(t, ctx, s, "Flag off task", "No side effects")
 
 	w := doBlockerHTTP(s, http.MethodDelete, "/api/v1/todos/"+td.ID+"/blockers/blk_any", "full", "")
 	if w.Code != http.StatusConflict {

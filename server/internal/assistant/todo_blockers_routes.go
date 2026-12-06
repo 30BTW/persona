@@ -161,6 +161,9 @@ func (s *Service) finishTodoBlocker(ctx context.Context, id, blocker string, man
 	if err != nil || last == nil {
 		return err
 	}
+	if manual {
+		s.refreshTodoFreshness(ctx, last.TodoID)
+	}
 	s.todosChanged(ctx)
 	if receipts, ok := s.todoBlockerDB().(todoBlockerReceiptStore); ok {
 		if err := s.replayTodoBlockerWakes(ctx, receipts); err != nil {

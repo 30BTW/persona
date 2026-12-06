@@ -77,9 +77,7 @@ func TestTodosV2ProjectionUnifyDirectionTree(t *testing.T) {
 	e.s.todos.todos[blockedID].UpdatedAt = idleSince
 	e.s.todos.todos[blockedID].Supervision.UpdatedAt = idleSince
 	e.s.todos.mu.Unlock()
-	if _, err := e.s.AddTodoBlocker(ctx, blockedID, todoBlockerKindPRMerged, "https://github.com/example/upstream/pull/42", ""); err != nil {
-		t.Fatalf("AddTodoBlocker: %v", err)
-	}
+	mustAddTodoBlocker(t, ctx, e.s, blockedID, todoBlockerKindPRMerged, "https://github.com/example/upstream/pull/42", "")
 
 	// 4. Someday task: excluded from open counts in both direction tree and board projection.
 	somedayID := e.leaderTask("Deferred someday task", "conv_lead_a")
@@ -206,9 +204,7 @@ func TestTodosV2ProjectionUnifyLeaderReports(t *testing.T) {
 	e.s.todos.todos[blockedID].UpdatedAt = idleAt
 	e.s.todos.todos[blockedID].Supervision.UpdatedAt = idleAt
 	e.s.todos.mu.Unlock()
-	if _, err := e.s.AddTodoBlocker(ctx, blockedID, todoBlockerKindPRMerged, "https://github.com/example/repo/pull/77", ""); err != nil {
-		t.Fatalf("AddTodoBlocker: %v", err)
-	}
+	mustAddTodoBlocker(t, ctx, e.s, blockedID, todoBlockerKindPRMerged, "https://github.com/example/repo/pull/77", "")
 
 	got := e.reports(now, true)
 	stuckTodos := map[string]assistantwire.LeaderReportEvent{}

@@ -205,7 +205,7 @@ func (s *Service) evaluateTodoReadiness(ctx context.Context, todo Todo, task Pla
 		}
 	}
 	result.after = cleanIDs(result.after)
-	result.blockerRound = blockerResolutionKey(last)
+	result.blockerRound = topology.ResolutionKey(last)
 	return result, nil
 }
 

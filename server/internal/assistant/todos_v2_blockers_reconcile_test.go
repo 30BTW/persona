@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -16,10 +17,7 @@ import (
 func TestTodoBlockerReadinessRejectsUnavailablePrerequisites(t *testing.T) {
 	ctx := t.Context()
 	s, _ := newQuietServiceOn(t, newMemBlockerStore())
-	candidate, err := s.createTodo(ctx, "Publish results", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	candidate := mustCreateTodo(t, ctx, s, "Publish results", "")
 	at := time.Now().UTC()
 	for _, tc := range []struct {
 		name      string
@@ -64,10 +62,7 @@ func TestTodosV2BlockersBypassWhenFlagOff(t *testing.T) {
 	setTodosV2Enabled(t, s, false)
 	ctx := context.Background()
 
-	task, err := s.createTodo(ctx, "Wait on external PR", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	task := mustCreateTodo(t, ctx, s, "Wait on external PR", "")
 
 	// addTodoBlocker must bypass with zero DB writes when todos_v2=false.
 	row, err := s.AddTodoBlocker(ctx, task.ID, todoBlockerKindPRMerged, "https://github.com/example/repo/pull/50", "")
@@ -79,10 +74,8 @@ func TestTodosV2BlockersBypassWhenFlagOff(t *testing.T) {
 	}
 
 	// Even if a blocker already exists in storage, reconcilePersistedTodoBlockers and sharedActiveTodoBlockerGroups must bypass.
-	_, _ = st.UpsertTodoBlocker(ctx, db.TodoBlockerRow{
-		ID:        "blk_preexisting",
-		TodoID:    task.ID,
-		Kind:      todoBlockerKindPRMerged,
+	mustUpsertTodoBlocker(t, ctx, st, db.TodoBlockerRow{
+		ID: "blk_preexisting", TodoID: task.ID, Kind: todoBlockerKindPRMerged,
 		TargetRef: "https://github.com/example/repo/pull/50",
 	})
 	woke := false
@@ -106,44 +99,20 @@ func TestTodosV2BlockersExternalPRAutoWakeAndSharedAggregation(t *testing.T) {
 	s, _ := newQuietServiceOn(t, st)
 	ctx := context.Background()
 
-	prereq, err := s.createTodo(ctx, "Upstream fix", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	todoA, err := s.createTodo(ctx, "Resume after PR merge", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	todoB, err := s.createTodo(ctx, "Resume after PR merge and prereq", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	prereq := mustCreateTodo(t, ctx, s, "Upstream fix", "")
+	todoA := mustCreateTodo(t, ctx, s, "Resume after PR merge", "")
+	todoB := mustCreateTodo(t, ctx, s, "Resume after PR merge and prereq", "")
 
 	prURL := "https://github.com/example/repo/pull/777"
-	if _, err := st.UpsertTodoBlocker(ctx, db.TodoBlockerRow{
-		ID:        "blk_a_pr",
-		TodoID:    todoA.ID,
-		Kind:      todoBlockerKindPRMerged,
-		TargetRef: prURL,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.UpsertTodoBlocker(ctx, db.TodoBlockerRow{
-		ID:        "blk_b_pr",
-		TodoID:    todoB.ID,
-		Kind:      todoBlockerKindPRMerged,
-		TargetRef: prURL,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.UpsertTodoBlocker(ctx, db.TodoBlockerRow{
-		ID:        "blk_b_dep",
-		TodoID:    todoB.ID,
-		Kind:      todoBlockerKindTodoDone,
-		TargetRef: prereq.ID,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	mustUpsertTodoBlocker(t, ctx, st, db.TodoBlockerRow{
+		ID: "blk_a_pr", TodoID: todoA.ID, Kind: todoBlockerKindPRMerged, TargetRef: prURL,
+	})
+	mustUpsertTodoBlocker(t, ctx, st, db.TodoBlockerRow{
+		ID: "blk_b_pr", TodoID: todoB.ID, Kind: todoBlockerKindPRMerged, TargetRef: prURL,
+	})
+	mustUpsertTodoBlocker(t, ctx, st, db.TodoBlockerRow{
+		ID: "blk_b_dep", TodoID: todoB.ID, Kind: todoBlockerKindTodoDone, TargetRef: prereq.ID,
+	})
 
 	var mu sync.Mutex
 	var wokeIDs []string
@@ -175,6 +144,11 @@ func TestTodosV2BlockersExternalPRAutoWakeAndSharedAggregation(t *testing.T) {
 	}
 	if !reflect.DeepEqual(sum2.UnblockedTodoIDs, []string{todoA.ID}) {
 		t.Fatalf("UnblockedTodoIDs = %v, want [%s]", sum2.UnblockedTodoIDs, todoA.ID)
+	}
+	wantResolvedTodos := []string{todoA.ID, todoB.ID}
+	slices.Sort(wantResolvedTodos)
+	if !reflect.DeepEqual(sum2.resolvedTodoIDs, wantResolvedTodos) {
+		t.Fatalf("resolvedTodoIDs = %v, want all resolved todos %v", sum2.resolvedTodoIDs, wantResolvedTodos)
 	}
 	mu.Lock()
 	gotWoke := append([]string(nil), wokeIDs...)
