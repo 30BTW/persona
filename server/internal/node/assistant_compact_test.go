@@ -379,7 +379,7 @@ func TestCompactingAStoppedRoomKeepsItsRestrictions(t *testing.T) {
 	}
 	line := startedArgs(t, "[--resume] ["+room+"]")
 	for _, want := range []string{"[--tools] []", "[--strict-mcp-config]", "[--setting-sources] [project]",
-		"[--allowedTools] [" + strings.Join(compat.MCPToolNames(tools), ",") + "]"} {
+		"[--allowedTools] [" + strings.Join(compat.MCPToolNames(canonicalGuestTools(tools)), ",") + "]"} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("the room's process for its compaction has no %s: %s", want, line)
 		}
