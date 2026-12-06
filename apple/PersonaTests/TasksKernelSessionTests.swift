@@ -349,4 +349,23 @@ struct TasksKernelSessionTests {
         #expect(range.from == "2026-12-05")
         #expect(range.to == "2026-12-12")
     }
+
+    /// An idle task's chip says why it is idle when the hub says (#24266); a task nobody has started, an older hub and a
+    /// reason this build does not know keep the phase's word, and another phase never reads the reason.
+    @Test func idleTaskStatusSaysWhy() {
+        func title(_ phase: CoreTaskPhase, _ reason: CoreTaskIdleReason?) -> String {
+            TasksKernelFormat.statusTitle(TaskSummary(phase: phase, idle: reason.map { CoreTaskIdle(reason: $0) }))
+        }
+        let idle = TasksKernelFormat.phaseTitle(.idle)
+        #expect(title(.idle, .stopped) == String(localized: "Nobody is working on this"))
+        #expect(title(.idle, .startFailed) == String(localized: "Didn't Start"))
+        #expect(title(.idle, .queued) == String(localized: "Queued [Tasks Kernel]"))
+        #expect(title(.idle, .finished) == StateName.followUp.text)
+        #expect(title(.idle, .computerOffline) == String(localized: "Computer Offline [Tasks Kernel]"))
+        #expect(title(.idle, .notStarted) == idle)
+        #expect(title(.idle, nil) == idle)
+        #expect(title(.idle, .unknown("later_reason")) == idle)
+        #expect(title(.working, .stopped) == TasksKernelFormat.phaseTitle(.working))
+        #expect(title(.idle, .stopped) != idle)
+    }
 }

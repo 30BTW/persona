@@ -200,7 +200,7 @@ struct CoreTaskDetailView: View {
 
                     HStack(spacing: Theme.Space.sm) {
                         Chip(
-                            text: TasksKernelFormat.phaseTitle(row.summary.phase),
+                            text: TasksKernelFormat.statusTitle(row.summary),
                             symbol: TasksKernelFormat.phaseSymbol(row.summary.phase),
                             look: .tone(tone)
                         )

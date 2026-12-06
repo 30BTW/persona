@@ -268837,6 +268837,54 @@
         }
       }
     },
+    "Queued [Tasks Kernel]": {
+      "comment": "A Core task's status chip: its start waits for a computer or a workspace (#24266).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queued"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キュー待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排队中"
+          }
+        }
+      }
+    },
+    "Computer Offline [Tasks Kernel]": {
+      "comment": "A Core task's status chip: its Agent's computer is not connected (#24266).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer offline"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パソコンがオフライン"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑离线"
+          }
+        }
+      }
+    },
     "Items set aside for later appear here. [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {

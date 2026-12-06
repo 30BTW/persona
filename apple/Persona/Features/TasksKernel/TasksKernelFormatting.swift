@@ -127,6 +127,21 @@ nonisolated enum TasksKernelFormat {
         }
     }
 
+    /// The status chip's words (#24266): why an idle task is idle when the hub says, so work an Agent already did does
+    /// not read "Idle"; else the phase. A task nobody has started, an older hub (no `idle`) and a reason this build does
+    /// not know keep the phase's word. Each reason uses the words iOS already has for it.
+    static func statusTitle(_ summary: TaskSummary) -> String {
+        guard summary.phase == .idle, let idle = summary.idle else { return phaseTitle(summary.phase) }
+        switch idle.reason {
+        case .queued: return String(localized: "Queued [Tasks Kernel]")
+        case .startFailed: return String(localized: "Didn't Start")
+        case .finished: return StateName.followUp.text
+        case .stopped: return String(localized: "Nobody is working on this")
+        case .computerOffline: return String(localized: "Computer Offline [Tasks Kernel]")
+        case .notStarted, .unknown: return phaseTitle(summary.phase)
+        }
+    }
+
     static func phaseTone(_ phase: CoreTaskPhase) -> StatusTone {
         switch phase {
         case .needsYou: StatusPalette.needsYou

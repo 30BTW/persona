@@ -340,7 +340,7 @@ private struct CoreTaskRow: View, Equatable {
 
                 HStack(spacing: Theme.Space.sm) {
                     Chip(
-                        text: TasksKernelFormat.phaseTitle(row.phase),
+                        text: TasksKernelFormat.statusTitle(row),
                         look: .tone(tone),
                         compact: true
                     )
