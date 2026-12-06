@@ -73,7 +73,7 @@ final class AgentsTodoGroupsUITests: XCTestCase {
     }
 
     func testGroupsFoldAndSayWhatTheyHold() throws {
-        guard let hub = env["PERSONA_TODO_GROUPS_HUB"] else { throw XCTSkip("needs the mock hub (PERSONA_TODO_GROUPS_HUB, MOCK_MANUAL_HERDR=1)") }
+        let hub = try UITestHub.url("PERSONA_TODO_GROUPS_HUB", flags: "MOCK_MANUAL_HERDR=1")
         launch(hub)
         let manual = reveal(Self.manual)
         XCTAssertTrue(manual.waitForExistence(timeout: 20), "Started Manually")
@@ -102,7 +102,7 @@ final class AgentsTodoGroupsUITests: XCTestCase {
     }
 
     func testAnEmptyGroupSaysWhatWouldBeThere() throws {
-        guard let hub = env["PERSONA_TODO_GROUPS_EMPTY_HUB"] else { throw XCTSkip("needs the mock hub without MOCK_MANUAL_HERDR (PERSONA_TODO_GROUPS_EMPTY_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODO_GROUPS_EMPTY_HUB", flags: "no MOCK_MANUAL_HERDR")
         launch(hub)
         if before {
             // before #6458 an empty group was not listed at all

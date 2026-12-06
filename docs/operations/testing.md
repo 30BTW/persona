@@ -259,6 +259,11 @@ production signing and publication need devices, explicit lab inputs or secrets;
 The stock iOS unit-test simulator is granted Reminders access for the synthetic CI app, and `TEST_RUNNER_PERSONA_EVENTKIT_ROUNDTRIP=1`
 runs the existing EventKit create/list/update/delete round-trip against its disposable store. This does not use a personal device or account.
 Platform-gated and explicitly opt-in tests still report their own skips; they are not evidence of device/live integration coverage.
+UI test runs (#24082): a UI test class finds its mock hub through one environment variable (`PERSONA_MOCK_HUB`, or the
+class's own in older classes) and skips every test without it, while `xcodebuild` still prints `TEST SUCCEEDED`. Read such a
+run with `python3 scripts/ci/apple_ui_result.py <bundle.xcresult> [--allow-skip Class/test …]`: it passes only when every test
+ran and passed, and names each skipped one. Classes that read their hub through `UITestHub` (`apple/PersonaUITests/UITestHub.swift`)
+fail instead of skipping under `TEST_RUNNER_PERSONA_UI_STRICT=1`, for runs that must not pass on skips (a nightly run).
 On Linux, `test_hub_restart_mac.py` skips its three Mac-only cases; `test_persona_cutover.py` has six optional database/container cases
 without dedicated cutover inputs. The complete manual Python lane still discovers and runs every suite; no failing suite is excluded.
 Manual server CI's Postgres does run ordinary database tests (unlike the old database-free workflow). Specialized offline cutover fixtures requiring extra

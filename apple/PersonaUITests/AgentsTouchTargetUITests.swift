@@ -26,10 +26,8 @@ final class AgentsTouchTargetUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = true
-        guard let h = ProcessInfo.processInfo.environment["PERSONA_TOUCH_HUB"] else {
-            throw XCTSkip("needs scripts/mock/mock_hub.py with MOCK_AGENTS=1 MOCK_MANAGERS=1 MOCK_WORKTREES=1 MOCK_ORCA_CHILDREN=1 MOCK_DESKTOP_APPS=1 (PERSONA_TOUCH_HUB)")
-        }
-        hub = h
+        hub = try UITestHub.url("PERSONA_TOUCH_HUB",
+                                flags: "MOCK_AGENTS=1 MOCK_MANAGERS=1 MOCK_WORKTREES=1 MOCK_ORCA_CHILDREN=1 MOCK_DESKTOP_APPS=1")
     }
 
     override func tearDown() {
