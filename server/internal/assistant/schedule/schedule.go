@@ -1390,7 +1390,7 @@ func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title, 
 		if wakeOn != nil && t.Repeat != RepeatOnce {
 			return Task{}, "", ErrWakeOnRepeats
 		}
-		t.WakeOn = wakeOn.after(base.WakeOn)
+		t.WakeOn = wakeOn.After(base.WakeOn)
 		out += wakeOnReply(t)
 		if err := bindScheduleTodo(&t, todoID); err != nil {
 			return Task{}, "", err

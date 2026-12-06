@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -259,6 +260,8 @@ func parkedAnswerForPolicy(id string, p Parked, loc *time.Location, modelLed boo
 	watchHint := ""
 	if p.WaitingOn == parkExternalEvent && (p.Evidence == nil || p.Evidence.Watch == nil) {
 		watchHint = " If the status is queryable, add evidence.watch to wake you as soon as a change is detected."
+	} else if p.Evidence != nil && p.Evidence.WakeOn != nil {
+		watchHint = schedule.WakeOnParkAnswer(p.Evidence.WakeOn)
 	}
 	again := fmt.Sprintf("It can be parked again %d more time(s) with no agent turn in between.", left)
 	if left <= 0 {

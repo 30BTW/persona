@@ -35,7 +35,9 @@ func (s *Service) schedule() *schedule.Component {
 	if c := s.scheduleComponent.Load(); c != nil {
 		return c
 	}
-	s.scheduleComponent.CompareAndSwap(nil, schedule.New(scheduleHost{s, s, s, s, s}))
+	c := schedule.New(scheduleHost{s, s, s, s, s})
+	c.SetParkWake(s.listParkWakeOns, s.applyParkWakeOn)
+	s.scheduleComponent.CompareAndSwap(nil, c)
 	return s.scheduleComponent.Load()
 }
 

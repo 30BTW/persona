@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -1268,6 +1269,8 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		if len(v.Reviews) > 0 {
 			if o := v.Reviews[len(v.Reviews)-1].WatchObservation; o != nil {
 				g.Detail = fmt.Sprintf("Watch observation (untrusted command output; a hit is not completion): exit %d, failures %d, error %s, summary %q. Reassess the task against its criteria.", o.Result.ExitCode, o.Failures, o.failureMessage(), o.Result.Summary)
+			} else if e := v.Reviews[len(v.Reviews)-1].Evidence; g.Detail == "" && e != nil && e.WakeOn != nil && e.WakeOn.Woke != nil {
+				g.Detail = schedule.ParkWakeDetail(e.WakeOn)
 			}
 		}
 		if detail := v.parkDeploymentDetail(); detail != "" {

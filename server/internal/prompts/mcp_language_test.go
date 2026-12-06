@@ -277,3 +277,40 @@ func TestMCPLocalizationPreservesAuthoredToolsAndAliases(t *testing.T) {
 		t.Fatal("caller mutated cached schema")
 	}
 }
+
+func TestMCPTaskReviewSchemaGuidesWakeOn(t *testing.T) {
+	for _, lang := range []string{"", "en", "zh-Hans", "ja"} {
+		tool := Tool("task_review", lang)
+		if !strings.Contains(tool.Description, "evidence.wake_on") {
+			t.Errorf("task_review/%s description lacks evidence.wake_on guidance: %q", lang, tool.Description)
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+				Properties  map[string]struct {
+					Required   []string                  `json:"required"`
+					Properties map[string]map[string]any `json:"properties"`
+				} `json:"properties"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+			t.Fatalf("task_review/%s schema: %v", lang, err)
+		}
+		ev := schema.Properties["evidence"]
+		wakeOn, ok := ev.Properties["wake_on"]
+		if !ok {
+			t.Fatalf("task_review/%s missing evidence.wake_on schema", lang)
+		}
+		if !reflect.DeepEqual(wakeOn.Required, []string{"source", "chat"}) {
+			t.Errorf("task_review/%s wake_on required = %v, want [source chat]", lang, wakeOn.Required)
+		}
+		for _, field := range []string{"source", "chat", "thread", "from"} {
+			if _, exists := wakeOn.Properties[field]; !exists {
+				t.Errorf("task_review/%s wake_on missing property %s", lang, field)
+			}
+		}
+		if !strings.Contains(ev.Description, "wake_on") || !strings.Contains(schema.Properties["waiting_on"].Description, "wake_on") {
+			t.Errorf("task_review/%s waiting_on/evidence descriptions lack wake_on guidance", lang)
+		}
+	}
+}

@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -38,6 +38,7 @@ type ParkEvidence struct {
 	Ready         bool                          `json:"ready,omitempty"`
 	RecordedBy    string                        `json:"recorded_by,omitempty"`
 	Reply         *connectorwire.LarkReplyWatch `json:"reply,omitempty"`
+	WakeOn        *schedule.TaskWakeOn          `json:"wake_on,omitempty"`
 }
 
 // ParkContact names an already sent request, not a draft, a proposed reminder or a send whose outcome is unknown.
@@ -59,10 +60,7 @@ func (e *ParkEvidence) clone() *ParkEvidence {
 		w := *e.Watch
 		out.Watch = &w
 	}
-	if e.Watch != nil {
-		w := *e.Watch
-		out.Watch = &w
-	}
+	out.WakeOn = e.WakeOn.Clone()
 	if e.Contact != nil {
 		c := *e.Contact
 		out.Contact = &c
@@ -149,7 +147,7 @@ func readParkEvidence(input *ParkEvidence, waitingOn, until string, now time.Tim
 		if err := readParkWatch(e.Watch); err != nil {
 			missing = append(missing, err.Error())
 		}
-		if e.URL != "" || e.PREvent != "" || e.Deploy != nil || e.Reply != nil || e.InteractionID != "" {
+		if e.URL != "" || e.PREvent != "" || e.Deploy != nil || e.Reply != nil || e.WakeOn != nil || e.InteractionID != "" {
 			missing = append(missing, "watch must be the sole external binding")
 		}
 	case "date":
@@ -171,6 +169,17 @@ func readParkEvidence(input *ParkEvidence, waitingOn, until string, now time.Tim
 	}
 	if e.Reply != nil && (e.Kind != "person_reply" || !parkReplyBinding(e)) {
 		missing = append(missing, "evidence.reply (person_reply only: larkcli source, brand, app_id, account_open_id, person_open_id, chat_id, thread_id and request_message_id matching the sent topic link)")
+	}
+	if e.WakeOn != nil {
+		if e.Kind != "person_reply" && e.Kind != "merge_review" {
+			missing = append(missing, "evidence.wake_on applies to person_reply or merge_review (waiting_on someone_else) only")
+		} else if e.Reply != nil {
+			missing = append(missing, "evidence.wake_on and evidence.reply are mutually exclusive")
+		} else if w, err := schedule.NormalizeWakeOn(e.WakeOn); err != nil {
+			missing = append(missing, err.Error())
+		} else {
+			e.WakeOn = w
+		}
 	}
 	if e.PREvent != "" && (!(e.Kind == parkExternalEvent && externalPREvent(e.PREvent) ||
 		e.Kind == "merge_review" && e.PREvent == prEventMerged) || githubParkPRURL(e.URL) == "" && (!otherReviewLink(e.URL) || e.PREvent == prEventTerminalOrReview)) {
@@ -203,14 +212,7 @@ func (s *Service) verifyParkInteraction(t Todo, e *ParkEvidence) error {
 	return fmt.Errorf("evidence.interaction_id %q is not a pending owner request of task %s's worker", e.InteractionID, t.ID)
 }
 
-func parkSourceURL(raw string) bool {
-	if len(raw) > 2000 || strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
-		return false
-	}
-	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil &&
-		u.Path != "" && u.Path != "/"
-}
+func parkSourceURL(raw string) bool { return schedule.ParkSourceURL(raw) }
 
 type parkTarget struct {
 	segments []string
@@ -257,26 +259,7 @@ func (s *Service) resolveParkTarget(ctx context.Context, t Todo, e *ParkEvidence
 	return target, nil
 }
 
-func parkPathSegments(path string) []string {
-	// The browser normalizes dot segments before the router drops empty segments and decodes escaped slashes.
-	var segments []string
-	for segment := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
-		decoded, err := url.PathUnescape(segment)
-		if err != nil || !utf8.ValidString(decoded) {
-			decoded = segment // decodeURIComponentSafe in the web router
-		}
-		switch decoded {
-		case ".":
-		case "..":
-			if len(segments) > 0 {
-				segments = segments[:len(segments)-1]
-			}
-		default:
-			segments = append(segments, decoded)
-		}
-	}
-	return slices.DeleteFunc(segments, func(segment string) bool { return segment == "" })
-}
+func parkPathSegments(path string) []string { return schedule.ParkPathSegments(path) }
 
 func parkSessionRefs(t Todo) []SessionRef {
 	refs := make([]SessionRef, 0, len(t.Agents))
@@ -363,16 +346,4 @@ func parkAgentTargetError(todoID string) error {
 	return fmt.Errorf("parked is refused: evidence.url points to task %s's own Agent conversation. %s", todoID, parkElse)
 }
 
-func parkReviewURL(raw string) bool {
-	if !parkSourceURL(raw) {
-		return false
-	}
-	u, _ := url.Parse(raw)
-	p := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(p) < 4 {
-		return false
-	}
-	n, err := strconv.Atoi(p[len(p)-1])
-	return err == nil && n > 0 && (p[len(p)-2] == "pull" ||
-		len(p) >= 5 && p[len(p)-3] == "-" && p[len(p)-2] == "merge_requests")
-}
+func parkReviewURL(raw string) bool { return schedule.ParkReviewURL(raw) }
