@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"maps"
 	"slices"
 
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // tasks.trust in persona_settings (#8095): the kinds of tasks that start without a plan card, each one computer, one
@@ -39,50 +39,17 @@ func (s *Service) getTrustSetting(ctx context.Context) (string, error) {
 	}), nil
 }
 
+func (s *Service) trustDeviceLookup(ctx context.Context) func(string) settings.TrustDevice {
+	return func(query string) settings.TrustDevice {
+		m, known := s.machineByName(ctx, query)
+		return settings.NewTrustDevice(known, m.ID, m.Name, settings.NewTrustHome(m.Home, m.HomeReal))
+	}
+}
+
 // changeTrustSetting is add or remove of one kind, waiting for the phone.
 func (s *Service) changeTrustSetting(ctx context.Context, action string, raw json.RawMessage) (*ownChange, error) {
-	machine, rawDir, access, err := settings.ParseTrustSettingValue(raw)
-	if err != nil {
+	if _, _, _, err := settings.ParseTrustSettingValue(raw); err != nil {
 		return nil, err
-	}
-	var m Device
-	var known bool
-	if machine != "" {
-		m, known = s.machineByName(ctx, machine)
-	}
-	if action == "add" {
-		if !known {
-			return nil, fmt.Errorf("unknown machine %q (machines: %s)", machine, s.machineIDs(ctx))
-		}
-		h := trustHome{home: m.Home, real: m.HomeReal}
-		dir := trustDir(rawDir, h)
-		if dir == "" {
-			return nil, fmt.Errorf("directory %q must be an absolute path or start with ~/", rawDir)
-		}
-		if s.store() == nil {
-			return nil, errors.New("no database on this hub")
-		}
-		have, err := s.trustedKindsErr(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !trustTreeDir(dir, h) {
-			return nil, fmt.Errorf("%s is too broad: name a project's folder, not /, a directory right under it or the home", dir)
-		}
-		name, key := firstNonEmpty(m.Name, m.ID), m.ID+"|"+dir+"|"+access
-		if trustCovers(have, s.trustHomes(ctx), key) {
-			return &ownChange{summary: fmt.Sprintf("Already remembered: %s tasks on %s in %s start without asking.", access, name, dir)}, nil
-		}
-		args := i18n.Args{"machine": name, "directory": dir}
-		return &ownChange{cardText: func(l i18n.Lang) string {
-			return i18n.T(l, "assistant-settings_tool.change_task_trust_add_"+access, args)
-		}, apply: func(ctx context.Context) (string, error) {
-			if err := s.editTrust(ctx, func(have map[string]bool) { have[key] = true }); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("Remembered: tasks that %s files on %s in %s and every directory under it start without asking.",
-				map[string]string{"edit": "change", "read": "read"}[access], name, dir), nil
-		}}, nil
 	}
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
@@ -91,33 +58,56 @@ func (s *Service) changeTrustSetting(ctx context.Context, action string, raw jso
 	if err != nil {
 		return nil, err
 	}
-	h := trustHome{home: m.Home, real: m.HomeReal}
-	name, dir, match, err := settings.ResolveTrustRemove(have, known, m.ID, m.Name, func(d string) string { return trustDir(d, h) }, machine, rawDir, access, s.machineIDs(ctx))
+	working := maps.Clone(have)
+	if working == nil {
+		working = map[string]bool{}
+	}
+	homes := toSettingsTrustHomes(s.trustHomes(ctx))
+	step, err := settings.EvaluateTrustChange(nil, working, homes, action, raw, s.trustDeviceLookup(ctx), func() string { return s.machineIDs(ctx) })
 	if err != nil {
 		return nil, err
 	}
-	if match == nil {
-		return &ownChange{summary: fmt.Sprintf("Not remembered: no %s entry on %s for %s (get lists them).", access, name, dir)}, nil
+	if !step.Changed() {
+		return &ownChange{summary: step.NoopSummary()}, nil
 	}
-	args := i18n.Args{"machine": name, "directory": dir}
-	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_task_trust_remove_"+access, args)
-	}, apply: func(ctx context.Context) (string, error) {
-		if err := s.editTrust(ctx, func(have map[string]bool) {
-			for k := range have {
-				if match(k) {
-					delete(have, k)
+	return &ownChange{
+		cardText:       step.CardText,
+		proposalDigest: step.Digest(),
+		apply: func(ctx context.Context) (string, error) {
+			if err := s.editTrust(ctx, func(cur map[string]bool) {
+				if step.Action() == "add" {
+					cur[step.AddedKey()] = true
+					return
 				}
+				for _, k := range step.RemovedKeys() {
+					delete(cur, k)
+				}
+			}); err != nil {
+				return "", err
 			}
-		}); err != nil {
-			return "", err
+			return step.AppliedText(), nil
+		},
+	}, nil
+}
+
+// applyTrustBatch commits a validated batch tasks.trust transition atomically under trustMu.
+func (s *Service) applyTrustBatch(ctx context.Context, initial, working map[string]bool) error {
+	return s.editTrustErr(ctx, func(have map[string]bool) error {
+		if !maps.Equal(have, initial) {
+			return approvalops.ErrStale
 		}
-		return fmt.Sprintf("Forgotten: %s tasks on %s in %s wait for Start again (unless another entry holds them).", access, name, dir), nil
-	}}, nil
+		clear(have)
+		maps.Copy(have, working)
+		return nil
+	})
 }
 
 // editTrust changes tasks.trust under trustMu, reading it again first; a failed read changes nothing.
 func (s *Service) editTrust(ctx context.Context, edit func(have map[string]bool)) error {
+	return s.editTrustErr(ctx, func(have map[string]bool) error { edit(have); return nil })
+}
+
+func (s *Service) editTrustErr(ctx context.Context, edit func(have map[string]bool) error) error {
 	st := s.store()
 	if st == nil {
 		return errors.New("no store")
@@ -128,7 +118,9 @@ func (s *Service) editTrust(ctx context.Context, edit func(have map[string]bool)
 	if err != nil {
 		return err
 	}
-	edit(have)
+	if err := edit(have); err != nil {
+		return err
+	}
 	keys := make([]string, 0, len(have))
 	for k := range have {
 		keys = append(keys, k)

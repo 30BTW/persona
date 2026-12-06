@@ -366,5 +366,7 @@
   "card_context_quote": "Your words, as the assistant quotes them: “{quote}”",
   "card_context_no_reason": "Why: the assistant did not say. Ask it in the chat before approving if you are not sure.",
   "card_context_undo": "Can be undone: yes, set it back later in Settings or ask the assistant.",
-  "card_context_no_undo": "Can be undone: no, this cannot be fully undone."
+  "card_context_no_undo": "Can be undone: no, this cannot be fully undone.",
+  "batch_header": "Apply {count} setting changes:",
+  "batch_title": "{count} changes"
 }

@@ -109,16 +109,11 @@ func (c *ownChange) effectiveDigest(key, action, cardText string) string {
 	return settingProposalDigest(key, action, cardText, "")
 }
 
-func isSensitiveSettingKey(key string) bool {
-	return settings.SensitiveKey(key)
-}
-
+func isSensitiveSettingKey(key string) bool { return settings.SensitiveKey(key) }
 func changedExcerpt(before, after string) (string, string) {
 	return settings.ChangedExcerpt(before, after)
 }
-
 func redactJSONForPreview(raw json.RawMessage) string { return settings.RedactJSONForPreview(raw) }
-
 func redactSensitiveSummary(title, action string) string {
 	return settings.RedactSensitiveSummary(title, action)
 }
@@ -512,6 +507,12 @@ func (s *Service) checkPersonaSettingLocation(ctx context.Context, call ToolCall
 }
 
 func (s *Service) toolPersonaSettings(ctx context.Context, call ToolCall, args json.RawMessage) proto.ToolResult {
+	if batchReq, isBatch, err := settings.ParseBatchRequest(args); err != nil {
+		return proto.TextResult(fmt.Sprintf("invalid arguments: %v", err), true)
+	} else if isBatch {
+		call.Arguments = args
+		return s.runBatchPersonaSettings(ctx, call, batchReq)
+	}
 	var a personaSettingsInput
 	if err := json.Unmarshal(args, &a); err != nil {
 		return proto.TextResult(fmt.Sprintf("invalid arguments: %v", err), true)
@@ -523,6 +524,118 @@ func (s *Service) toolPersonaSettings(ctx context.Context, call ToolCall, args j
 	return settings.Tool(ctx, settingsHost{s, s}, call, a.Action, func() (proto.ToolResult, bool) {
 		return s.managedSettingTool(ctx, call, a)
 	})
+}
+
+func settingCardTitle(o ownSetting, l i18n.Lang) string {
+	if o.cardTitle != nil {
+		return o.cardTitle(l)
+	}
+	if k, ok := settingTitles[o.Key]; ok {
+		return i18n.T(l, "assistant-settings_tool."+k)
+	}
+	return o.Title
+}
+
+func (s *Service) batchSettingsHooks(call ToolCall) settings.BatchHooks {
+	return settings.NewBatchHooks(
+		func(ctx context.Context) context.Context {
+			s.prefs.mu.Lock()
+			s.prefs.at = time.Time{}
+			s.prefs.mu.Unlock()
+			return models.WithOwnerProfilePlan(ctx)
+		},
+		func(ctx context.Context, action, key string, value json.RawMessage) error {
+			return s.checkPersonaSettingLocation(ctx, call, personaSettingsInput{Action: action, Key: key, Value: value})
+		},
+		func(ctx context.Context) (map[string]bool, map[string]settings.TrustHome, error) {
+			if s.store() == nil {
+				return nil, nil, errors.New("no database on this hub")
+			}
+			have, err := s.trustedKindsErr(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			return have, toSettingsTrustHomes(s.trustHomes(ctx)), nil
+		},
+		func(ctx context.Context, query string) settings.TrustDevice { return s.trustDeviceLookup(ctx)(query) },
+		s.machineIDs,
+		s.applyTrustBatch,
+		s.prepareManagedSettingForBatch,
+	)
+}
+
+func (s *Service) missingManagedSettingErr(key string) error {
+	if _, ok := directionPromptSettingID(key); ok {
+		return errNoDirection
+	}
+	if _, ok := directionAutoReviewPolicySettingID(key); ok {
+		return errNoDirection
+	}
+	if moduleSettingKeys[key] {
+		return unavailableModuleSetting(key)
+	}
+	return nil
+}
+
+func (s *Service) prepareManagedSettingForBatch(ctx context.Context, action, key string, value json.RawMessage, l i18n.Lang) (settings.PreparedSetting, error) {
+	o, found, err := s.lookupManagedOwnSetting(ctx, key)
+	if err != nil {
+		return settings.PreparedSetting{}, err
+	}
+	if !found {
+		if err := s.missingManagedSettingErr(key); err != nil {
+			return settings.PreparedSetting{}, err
+		}
+		return settings.PreparedSetting{}, errors.New("not a managed built-in setting; use a single persona_settings call")
+	}
+	if o.toolName != "" && o.toolName != settings.ToolName {
+		return settings.PreparedSetting{}, errors.New("must be changed in its own call")
+	}
+	ch, err := s.prepareOwnSettingAction(ctx, o, action, value)
+	if err != nil {
+		return settings.PreparedSetting{}, err
+	}
+	if ch == nil || ch.apply == nil {
+		msg := key + " is unchanged"
+		if ch != nil && strings.TrimSpace(ch.summary) != "" {
+			msg = ch.summary
+		}
+		return settings.NewPreparedSettingNoop(msg), nil
+	}
+	if ch.modelProfileWrite {
+		if err := advanceOwnerProfilePlan(ctx, ownerBuiltinPreparation{revision: ch.revision, modelProfileWrite: true, profileAfter: ch.profileAfter}); err != nil {
+			return settings.PreparedSetting{}, err
+		}
+	}
+	proposal := ch.card(l)
+	digest := ch.effectiveDigest(o.Key, action, proposal)
+	sensitive := isSensitiveSettingKey(o.Key) || (ch.preview != nil && ch.preview.redacted)
+	title := settingCardTitle(o, l)
+	cardSummary := proposal
+	if sensitive {
+		cardSummary = redactSensitiveSummary(title, action)
+	}
+	var prev *settings.Preview
+	if ch.preview != nil {
+		prev = settings.NewPreview(ch.preview.before, ch.preview.after, ch.preview.note)
+	}
+	class := ch.decisionClass
+	if !class.Valid() {
+		class = proto.SettingDecisionClass(o.Key, action, false)
+	}
+	return settings.NewPreparedSetting(settings.NewBatchCardEntry(title, o.Key, action, cardSummary, value, prev, sensitive, digest), class, ch.applyChecksProposal, ch.apply), nil
+}
+
+func (s *Service) runBatchPersonaSettings(ctx context.Context, call ToolCall, req settings.BatchRequest) proto.ToolResult {
+	l := s.lang(ctx)
+	return settings.RunBatch(ctx, settingsHost{s, s}, call, req, l, "ix_"+randomHex(6), settingCardWait, s.batchSettingsHooks(call),
+		func(card proto.Interaction, replacement, denied, unanswered string, plan *settings.BatchPlan) *approvalops.Durable {
+			rawBatch, err := settings.MarshalBatchDurable(req)
+			if err != nil {
+				return nil
+			}
+			return s.buildAssistantSettingDurable(call, settings.ToolName, settings.BatchAction, "", rawBatch, l, plan.Summary(), plan.Digest(), plan.Sensitive(), false, card, replacement, denied, unanswered)
+		})
 }
 
 // managedSettingTool binds the settings tool to the manager's setters and exact owner grants.
@@ -562,16 +675,8 @@ func (s *Service) managedSettingTool(ctx context.Context, call ToolCall, a perso
 	if execution != nil {
 		return fail(fmt.Errorf("%s is no longer a managed built-in setting", a.Key))
 	}
-	if _, ok := directionPromptSettingID(a.Key); ok {
-		return proto.TextResult(errNoDirection.Error(), true), true
-	}
-	if _, ok := directionAutoReviewPolicySettingID(a.Key); ok {
-		return proto.TextResult(errNoDirection.Error(), true), true
-	}
-	// A disabled manager module still owns its stored setting. Its key does
-	// not become a hub or extension setting when the module is unavailable.
-	if moduleSettingKeys[a.Key] {
-		return proto.TextResult(unavailableModuleSetting(a.Key).Error(), true), true
+	if err := s.missingManagedSettingErr(a.Key); err != nil {
+		return proto.TextResult(err.Error(), true), true
 	}
 	return proto.ToolResult{}, false
 }
@@ -614,12 +719,7 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 	proposal := change.card(l)
 	expectedDigest := change.effectiveDigest(o.Key, action, proposal)
 	sensitive := isSensitiveSettingKey(o.Key) || (change.preview != nil && change.preview.redacted)
-	title := o.Title
-	if o.cardTitle != nil {
-		title = o.cardTitle(l)
-	} else if k, ok := settingTitles[o.Key]; ok {
-		title = i18n.T(l, "assistant-settings_tool."+k)
-	}
+	title := settingCardTitle(o, l)
 	cardSummary := proposal
 	if sensitive {
 		cardSummary = redactSensitiveSummary(title, action)

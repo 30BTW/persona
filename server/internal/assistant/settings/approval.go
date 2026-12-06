@@ -146,15 +146,9 @@ func RedactSensitiveSummary(title, action string) string {
 	return title + ": " + proto.Redacted
 }
 
-// CardToolInput encodes what clients show on the approval card and redacts secret values.
-func CardToolInput(toolName, key, title, action string, value json.RawMessage, preview *Preview, sensitive bool) json.RawMessage {
-	if toolName != "persona_settings" {
-		shown, _ := json.Marshal(map[string]string{"setting": title, "action": action})
-		return shown
-	}
+func cardToolInputPayload(key, title, action string, value json.RawMessage, preview *Preview, sensitive bool) map[string]any {
 	if sensitive {
-		shown, _ := json.Marshal(map[string]any{"setting": title, "key": key, "action": action, "redacted": true})
-		return shown
+		return map[string]any{"setting": title, "key": key, "action": action, "redacted": true}
 	}
 	payload := map[string]any{"setting": title, "key": key, "action": action}
 	if preview != nil {
@@ -173,7 +167,16 @@ func CardToolInput(toolName, key, title, action string, value json.RawMessage, p
 			payload["value"] = json.RawMessage(redacted)
 		}
 	}
-	shown, _ := json.Marshal(payload)
+	return payload
+}
+
+// CardToolInput encodes what clients show on the approval card and redacts secret values.
+func CardToolInput(toolName, key, title, action string, value json.RawMessage, preview *Preview, sensitive bool) json.RawMessage {
+	if toolName != "persona_settings" {
+		shown, _ := json.Marshal(map[string]string{"setting": title, "action": action})
+		return shown
+	}
+	shown, _ := json.Marshal(cardToolInputPayload(key, title, action, value, preview, sensitive))
 	return shown
 }
 

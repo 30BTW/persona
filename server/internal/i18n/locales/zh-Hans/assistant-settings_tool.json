@@ -366,5 +366,7 @@
   "card_context_quote": "依据你的原话（助手引用）：「{quote}」",
   "card_context_no_reason": "原因：助手没有说明。如不确定，先在对话里问清再批准。",
   "card_context_undo": "能否回滚：能，之后可在设置里改回，或让助手改回。",
-  "card_context_no_undo": "能否回滚：不能，这项改动无法完全撤回。"
+  "card_context_no_undo": "能否回滚：不能，这项改动无法完全撤回。",
+  "batch_header": "批量更改 {count} 项设置：",
+  "batch_title": "{count} 项更改"
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -679,6 +680,17 @@ func (s *Service) executeDurableAssistantSetting(ctx context.Context, d approval
 		return "", fmt.Errorf("%w: invalid durable setting metadata", approvalops.ErrNotApplied)
 	}
 	call := ToolCall{MachineID: d.MachineID(), SessionID: d.SessionID(), Name: d.ToolName()}
+	if a.Action == settings.BatchAction && len(a.Value) > 0 {
+		req, err := settings.ParseBatchDurable(a.Value)
+		if err != nil {
+			return "", fmt.Errorf("%w: invalid durable batch setting arguments", approvalops.ErrNotApplied)
+		}
+		l := i18n.Lang(meta.Lang)
+		if l == "" {
+			l = s.lang(ctx)
+		}
+		return settings.ApplyBatch(ctx, req, l, s.batchSettingsHooks(call), nil, meta.Proposal, meta.ExpectedDigest)
+	}
 	if err := s.checkPersonaSettingLocation(ctx, call, personaSettingsInput{Action: a.Action, Key: a.Key, Value: a.Value}); err != nil {
 		return "", fmt.Errorf("%w: %v", approvalops.ErrNotApplied, err)
 	}
