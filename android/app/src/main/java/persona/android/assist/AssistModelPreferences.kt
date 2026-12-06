@@ -21,6 +21,7 @@ import persona.android.ui.AppServices
 import persona.core.contracts.ModelPick
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentLauncher
+import persona.core.contracts.api.AgentModel
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.DigitalAssistantModelCatalog
 import persona.core.contracts.api.DigitalAssistantModelChoice
@@ -29,6 +30,7 @@ import persona.core.contracts.api.DigitalAssistantModelOption
 import persona.core.contracts.api.DigitalAssistantModelSettings
 import persona.core.contracts.api.LauncherModels
 import persona.core.domain.lines.ModelChanges
+import persona.core.domain.models.OrchestratorModelLogic
 import persona.feature.chat.ChatWiringSource
 
 /**
@@ -268,6 +270,51 @@ private fun formatKebabModelId(id: String): String {
     return out.joinToString(" ")
 }
 
+private val ASSIST_PICK_EFFORTS = setOf(
+    "auto",
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+)
+private val AGY_EFFORT_SUFFIXES = listOf("low", "medium", "high", "xhigh", "max")
+
+/**
+ * Resolves the protocol thinking effort to carry in [ModelPick.effort] for an overlay model option:
+ * - Always returns `null` for Antigravity Orchestrator models (which take no effort level).
+ * - Prefers [AgentModel.defaultEffort] when it is a valid hub `pickEfforts` value.
+ * - Falls back to trailing `-low`/`-medium`/`-high`/`-xhigh`/`-max` suffixes for `agy` launchers so
+ *   suffixed Antigravity variants still declare their intrinsic effort on older hubs/companions.
+ */
+internal fun inferAssistModelEffort(
+    agentType: String,
+    model: AgentModel?,
+    modelId: String?,
+): String? {
+    val resolvedId = model?.id?.trim()?.ifEmpty { null } ?: modelId?.trim()?.ifEmpty { null }
+    if (OrchestratorModelLogic.isOrchestratorModelRow(model) ||
+        OrchestratorModelLogic.isOrchestratorModelId(resolvedId)
+    ) {
+        return null
+    }
+    val declared = model?.defaultEffort?.trim()?.lowercase()?.takeIf { it in ASSIST_PICK_EFFORTS }
+    if (declared != null) return declared
+    if (agentType.trim().equals("agy", ignoreCase = true) && !resolvedId.isNullOrEmpty()) {
+        val baseId = resolvedId.substringBefore('[').trim().lowercase()
+        for (level in AGY_EFFORT_SUFFIXES) {
+            val suffix = "-$level"
+            if (baseId.endsWith(suffix) && baseId.length > suffix.length) {
+                return level
+            }
+        }
+    }
+    return null
+}
+
 /**
  * Pure mapper converting a Hub's assistant launchers and per-launcher model lists into grouped
  * picker options for both the floating overlay model pill and Settings › Default digital assistant.
@@ -280,6 +327,7 @@ internal fun buildDigitalAssistantModelGroups(
     if (launcherName.isEmpty()) return@mapNotNull null
     val title = launcher.title.ifBlank { launcherName }
     val info = modelsByLauncher[launcherName]
+    val agentType = info?.agent?.trim()?.ifEmpty { null } ?: launcher.agentType
     val unlockedModels = if (info != null && info.locked.isNullOrBlank()) info.models else emptyList()
     val options = if (unlockedModels.isNotEmpty()) {
         val defaultModelId = launcher.model?.trim().orEmpty()
@@ -288,7 +336,15 @@ internal fun buildDigitalAssistantModelGroups(
             .distinctBy { it.id }
             .map { model ->
                 DigitalAssistantModelOption(
-                    pick = ModelPick(launcher = launcherName, model = model.id),
+                    pick = ModelPick(
+                        launcher = launcherName,
+                        model = model.id,
+                        effort = inferAssistModelEffort(
+                            agentType = agentType,
+                            model = model,
+                            modelId = model.id,
+                        ),
+                    ),
                     modelLabel = model.name.trim().ifBlank { model.id },
                     launcherLabel = title,
                     description = model.description?.trim()?.takeIf(String::isNotEmpty),
@@ -299,7 +355,15 @@ internal fun buildDigitalAssistantModelGroups(
         val defaultModel = launcher.model?.trim()?.takeIf(String::isNotEmpty)
         listOf(
             DigitalAssistantModelOption(
-                pick = ModelPick(launcher = launcherName, model = defaultModel),
+                pick = ModelPick(
+                    launcher = launcherName,
+                    model = defaultModel,
+                    effort = inferAssistModelEffort(
+                        agentType = agentType,
+                        model = null,
+                        modelId = defaultModel,
+                    ),
+                ),
                 modelLabel = defaultModel.orEmpty(),
                 launcherLabel = title,
                 description = null,
@@ -414,12 +478,14 @@ class AssistModelRuntime @Inject constructor(
                     }
                 }.awaitAll().toMap()
             }
-            DigitalAssistantModelCatalog(
+            val catalog = DigitalAssistantModelCatalog(
                 loading = false,
                 groups = buildDigitalAssistantModelGroups(launchers, modelsByLauncher),
                 error = null,
                 hubAvailable = true,
             )
+            upgradePersistedChoiceEffort(catalog)
+            catalog
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -435,6 +501,30 @@ class AssistModelRuntime @Inject constructor(
 
     private fun currentScopeId(): String =
         services.session.value?.identity ?: activeScope.value
+
+    private fun upgradePersistedChoiceEffort(catalog: DigitalAssistantModelCatalog) {
+        val current = mutableChoice.value
+        val pick = current.pick ?: return
+        if (!pick.effort.isNullOrBlank()) return
+        val matched = catalog.groups
+            .asSequence()
+            .flatMap { it.options.asSequence() }
+            .firstOrNull { option ->
+                option.pick.launcher == pick.launcher &&
+                    option.pick.model == pick.model &&
+                    !option.pick.effort.isNullOrBlank()
+            } ?: return
+        val upgraded = current.copy(
+            pick = pick.copy(effort = matched.pick.effort),
+            modelLabel = matched.modelLabel.ifBlank { current.modelLabel },
+            launcherLabel = matched.launcherLabel.ifBlank { current.launcherLabel },
+        )
+        if (upgraded != current) {
+            val scopeId = currentScopeId()
+            store.write(scopeId, upgraded)
+            mutableChoice.value = upgraded
+        }
+    }
 
     private suspend fun resolveAssistantMachineId(
         session: persona.android.ui.ShellSession,

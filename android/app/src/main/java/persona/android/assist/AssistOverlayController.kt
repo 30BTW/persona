@@ -1506,8 +1506,13 @@ internal fun matchModelChoiceInCatalog(
             it.pick.launcher == pick.launcher && it.pick.model == pick.model
         }
         if (sameModel != null) {
+            val upgradedPick = if (pick.effort.isNullOrBlank() && !sameModel.pick.effort.isNullOrBlank()) {
+                pick.copy(effort = sameModel.pick.effort)
+            } else {
+                pick
+            }
             return DigitalAssistantModelChoice(
-                pick = pick,
+                pick = upgradedPick,
                 modelLabel = sameModel.modelLabel,
                 launcherLabel = sameModel.launcherLabel,
             )

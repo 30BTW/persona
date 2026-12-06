@@ -42,8 +42,12 @@ func (c *Component) ApplyModelBinding(ctx context.Context, id string, params map
 		c.host.Logf("model config %s: %q is no model id, running %s's default", id, textfmt.Clip(b.Model, 80), b.Provider)
 		b.Model = ""
 	}
+	defaultModel := strings.TrimSpace(b.Model)
+	modelOverridden := false
 	if model, _ := params["model"].(string); strings.TrimSpace(model) != "" {
-		b.Model = strings.TrimSpace(model) // this call's pick: finishModel refuses one that is no model id
+		nextModel := strings.TrimSpace(model)
+		modelOverridden = !strings.EqualFold(nextModel, defaultModel)
+		b.Model = nextModel // this call's pick: finishModel refuses one that is no model id
 		if !proto.IsOrchestratorModelID(b.Model) {
 			b.Orchestrator = proto.OrchestratorConfig{}
 		}
@@ -69,10 +73,16 @@ func (c *Component) ApplyModelBinding(ctx context.Context, id string, params map
 			b.Orchestrator = proto.OrchestratorConfig{}
 		}
 	}
-	if effort, _ := params["effort"].(string); effort != "" {
-		b.Effort = effort
+	if effort, _ := params["effort"].(string); strings.TrimSpace(effort) != "" {
+		b.Effort = strings.TrimSpace(effort)
 	} else if native, _ := params["launcher_default_effort"].(bool); id == "agent.new" && native && launcher != "" {
 		b.Effort = ""
+	} else if modelOverridden {
+		// An explicit model override different from the purpose's configured model must not inherit that
+		// configured default's thinking effort (e.g. default agy gemini-4-neon-xhigh + xhigh overriding
+		// an explicit gemini-4-neon-low start back to xhigh).
+		b.Effort = ""
+		delete(params, "effort")
 	}
 	if mode, _ := params["permission_mode"].(string); strings.TrimSpace(mode) != "" {
 		b.PermissionMode = strings.TrimSpace(mode)

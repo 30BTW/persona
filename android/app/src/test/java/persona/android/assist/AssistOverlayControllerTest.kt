@@ -2659,4 +2659,116 @@ class AssistOverlayControllerTest {
         )
         assertFalse("worked on and idle again: no reply is coming", after.awaitingReply)
     }
+
+    @Test
+    fun matchModelChoiceInCatalogUpgradesLegacyMissingEffortAndPreservesExplicitEffort() {
+        val catalog = DigitalAssistantModelCatalog(
+            groups = listOf(
+                DigitalAssistantModelGroup(
+                    launcher = "agy",
+                    title = "Antigravity",
+                    options = listOf(
+                        DigitalAssistantModelOption(
+                            pick = ModelPick("agy", "gemini-4-neon-low", effort = "low"),
+                            modelLabel = "Gemini 4 Neon (Low)",
+                            launcherLabel = "Antigravity",
+                        ),
+                    ),
+                ),
+                DigitalAssistantModelGroup(
+                    launcher = "claude",
+                    title = "Claude Code",
+                    options = listOf(
+                        DigitalAssistantModelOption(
+                            pick = ModelPick("claude", "claude-opus-5-5", effort = "high"),
+                            modelLabel = "Opus 5.5",
+                            launcherLabel = "Claude Code",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val legacyPersisted = DigitalAssistantModelChoice(
+            pick = ModelPick("agy", "gemini-4-neon-low", effort = null),
+            modelLabel = "gemini-4-neon-low",
+            launcherLabel = "agy",
+        )
+        val upgraded = matchModelChoiceInCatalog(legacyPersisted, catalog)
+        assertEquals(
+            DigitalAssistantModelChoice(
+                pick = ModelPick("agy", "gemini-4-neon-low", effort = "low"),
+                modelLabel = "Gemini 4 Neon (Low)",
+                launcherLabel = "Antigravity",
+            ),
+            upgraded,
+        )
+
+        val explicitEffort = DigitalAssistantModelChoice(
+            pick = ModelPick("claude", "claude-opus-5-5", effort = "xhigh"),
+            modelLabel = "Opus 5.5",
+            launcherLabel = "Claude Code",
+        )
+        val preserved = matchModelChoiceInCatalog(explicitEffort, catalog)
+        assertEquals(ModelPick("claude", "claude-opus-5-5", effort = "xhigh"), preserved?.pick)
+
+        // Remote existing conversation picks stay untouched so opening an existing chat never triggers a spurious PUT.
+        val resolvedRemote = resolveModelChoiceForPick(ModelPick("agy", "gemini-4-neon-low", effort = null), catalog)
+        assertEquals(ModelPick("agy", "gemini-4-neon-low", effort = null), resolvedRemote.pick)
+    }
+
+    @Test
+    fun newChatAndMainSendForwardAgyLowEffortPickEndToEnd() = runTest {
+        val agyLowPick = ModelPick(launcher = "agy", model = "gemini-4-neon-low", effort = "low")
+        val agyLowChoice = DigitalAssistantModelChoice(
+            pick = agyLowPick,
+            modelLabel = "Gemini 4 Neon (Low)",
+            launcherLabel = "Antigravity",
+        )
+        val harness = Harness(
+            scope = this,
+            initialSelection = AssistOverlaySelection(
+                target = AssistTargetConversation.NewChat,
+                targetModelChoice = agyLowChoice,
+            ),
+        )
+        harness.catalogResponse = DigitalAssistantModelCatalog(
+            groups = listOf(
+                DigitalAssistantModelGroup(
+                    launcher = "agy",
+                    title = "Antigravity",
+                    options = listOf(
+                        DigitalAssistantModelOption(
+                            pick = agyLowPick,
+                            modelLabel = "Gemini 4 Neon (Low)",
+                            launcherLabel = "Antigravity",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        harness.controller.beginSession(supportsScreenshot = false)
+        harness.controller.onHubUpdate(
+            AssistHubSnapshot(status = AssistHubStatus.Ready, mainSession = mainKey, conversationsLoaded = true),
+        )
+        runCurrent()
+
+        harness.controller.updateDraftText("Quick check with low thinking")
+        harness.controller.send()
+        runCurrent()
+
+        assertEquals(listOf(agyLowPick), harness.createdNewConversations)
+
+        harness.controller.selectMainConversation()
+        harness.controller.selectModel(agyLowChoice)
+        harness.controller.updateDraftText("Main turn with low thinking")
+        harness.controller.send()
+        runCurrent()
+
+        assertEquals(agyLowPick, harness.preparedModels.last().pick)
+
+        harness.controller.endSession()
+        runCurrent()
+    }
 }
