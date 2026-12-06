@@ -23,7 +23,7 @@ func TestReportedWaitSurvivesMissedStartSettlement(t *testing.T) {
 			}
 			t.Run(fmt.Sprintf("prior=%s/park_before_repair=%t", prior, parkFirst), func(t *testing.T) {
 				s, f, task := newSupervisedServiceOn(t, repositorystore.New(todoTestDB(t)))
-				holdDigest(s)
+				s.stopSuperviseTimers() // Keep immediate signals pending for the watch assertions.
 				ctx := t.Context()
 				agent := task.Agents[0]
 				start := time.Now().Add(-time.Minute).UTC()
