@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testkit"
 	"github.com/nwverse/persona/server/internal/update"
 	"github.com/nwverse/persona/server/internal/update/updatetest"
@@ -995,8 +996,9 @@ func TestOnlyTheHubsVersionDeploysByItself(t *testing.T) {
 			d.cfg.AutoUpdateNodes = true
 			m := newMachine(d, MachineConfig{ID: "box", Name: "box", Kind: "ssh", SSHHost: "box.invalid"})
 			d.addEntry(m)
+			// Connected to a node with nothing at work: an automatic update asks it before restarting it (#23086).
+			attachExplicitSessionsListPeer(t, m, func(*rpc.Peer) (any, error) { return map[string]any{"sessions": []proto.Session{}}, nil })
 			m.mu.Lock()
-			m.online = true
 			m.info = proto.NodeInfo{OS: otherOS, Arch: otherArch, Version: "v8-1", Protocol: nodeproto.Version,
 				ProtocolMin: nodeproto.MinManagerVersion, Capabilities: nodeproto.Announced}
 			m.mu.Unlock()
