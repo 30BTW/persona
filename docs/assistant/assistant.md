@@ -1920,6 +1920,14 @@ default. Existing notification preferences still apply.
 For a worker supervised by a task-leader Agent, the conversation above that leader reviews the decision through
 its existing authority and receives the owner's answer. The worker stays supervised by its leader.
 Another pending owner decision is never overwritten; a failed escalation is retried on a later assessment.
+A follow-up that knows its to-do waits on something outside anyone's control (a quota queue, out-of-stock
+resources, a remote build or release) can set `stall_policy: keep_waiting` on `schedule_followup` (`ask`, the default,
+restores the behavior above; a new `todo_id` resets it). The streak is still assessed and counted, but neither the
+supervisor's `no_progress` signal nor the owner's question is raised while the linked to-do's `waiting_kind` is
+`external` and the task has been quiet for less than 72 hours (`StallKeepWaitingMax`). Nothing is marked signaled or
+escalated during the hold, so the first assessment after the wait turns into `owner_decision` or `owner_action`, ends,
+or passes 72 hours raises both as usual. Failed runs, a paused, cancelled or unlinked schedule and every other
+waiting kind keep the default. The policy is part of the task definition a consent card confirms.
 The first escalation attempt's run identity is saved with the assessment before creating its review. If the
 review succeeded but the final escalation-marker write failed, later assessments or restart replays recognize
 that exact pending review and repair the marker without replacing the decision or claiming another owner question.

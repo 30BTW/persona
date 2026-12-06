@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -94,6 +93,7 @@ func (s *Service) scheduledTodoSnapshot(ctx context.Context, task schedule.Task,
 	if !ok || !scheduledTodoOpen(t) {
 		return out, false
 	}
+	out.Waiting = t.WaitingKind // a keep_waiting schedule's hold needs an external wait (schedule package, stall_policy)
 	for _, c := range t.Supervision.Criteria {
 		out.Criteria[c.Criterion] = c.State
 	}
@@ -169,10 +169,7 @@ func (s *Service) raiseScheduledTodo(ctx context.Context, task schedule.Task, ru
 	})
 	// How long nothing new came: from the streak's baseline to this run's own read of the evidence. A run sent while
 	// the one before it was still being read (each in a new chat) starts before that baseline was read.
-	quiet := time.Duration(0)
-	if seen := cmp.Or(progress.Snapshot.At, run.At); !progress.Since.IsZero() && seen.After(progress.Since) {
-		quiet = seen.Sub(progress.Since)
-	}
+	quiet := progress.Quiet(run.At)
 	if !progress.Signaled {
 		// The hub's check, about the task's Agent: its computer and session, not those of the conversation the run
 		// went to, and never worded as the Agent's own report (#11587).

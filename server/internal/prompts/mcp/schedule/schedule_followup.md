@@ -2,7 +2,7 @@ Wake yourself later with `prompt`; `new_conversation: true` uses its own chat. W
 
 Inherits Main launcher/model/effort; overrides need own chat; permission mode stays user's. `fresh_each_run: true` starts a new chat each run with state note.
 
-For recurring work on a supervised to-do, pass `todo_id` (don't guess; omit keeps, "" clears; one-shots refuse). From run 2, progress is new Agent answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`. Recurring paths (`every`, `cron`, promoting a one-off, or editing a repeating task) run directly only when owner explicitly asked this turn (`user_requested: true`, server-verified); inferred, unattended, or cross-turn calls show a phone confirmation card (75s wait, card stays pending). One-offs need no card.{{template "shared/mcp_language" .}}
+For recurring work on a supervised to-do, pass `todo_id` (don't guess; omit keeps, "" clears; one-shots refuse). From run 2, progress is new Agent answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`; `stall_policy: keep_waiting` holds that ask (no signal either) only while the to-do's `waiting_kind` is `external` (quota queue, stock, remote build), up to 72h. Recurring paths (`every`, `cron`, promoting a one-off, or editing a repeating task) run directly only when owner explicitly asked this turn (`user_requested: true`, server-verified); inferred, unattended, or cross-turn calls show a phone confirmation card (75s wait, card stays pending). One-offs need no card.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -10,6 +10,11 @@ For recurring work on a supervised to-do, pass `todo_id` (don't guess; omit keep
   "required": ["prompt"],
   "properties": {
     "todo_id": { "type": "string" },
+    "stall_policy": {
+      "type": "string",
+      "enum": ["ask", "keep_waiting"],
+      "description": "needs todo_id; ask (default) or keep_waiting; omit keeps; a new todo_id resets"
+    },
     "fresh_each_run": { "type": "boolean" },
     "user_requested": {
       "type": "boolean",

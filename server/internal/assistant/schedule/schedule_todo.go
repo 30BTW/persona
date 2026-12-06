@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -32,9 +34,12 @@ type ScheduleTodoSnapshot struct {
 	Unreadable    map[string]bool   `json:"unreadable,omitempty"` // Agent identities whose evidence could not be read
 	// Calls: each Agent's distinct tool calls in its latest turn, hashed (scheduleCallKeys); At: when it was read. The
 	// next check tells new work from waits and repeats by them (scheduledTodoWork).
-	Calls map[string][]string           `json:"calls,omitempty"`
-	At    time.Time                     `json:"at,omitzero"`
-	Seen  map[string][]ScheduleToolCall `json:"-"` // the latest turns' calls as read, for comparing; not kept
+	Calls map[string][]string `json:"calls,omitempty"`
+	At    time.Time           `json:"at,omitzero"`
+	// Waiting: the to-do's waiting_kind when it was read; a keep_waiting schedule holds its owner ask only on
+	// "external" (stallKeepsWaiting).
+	Waiting string                        `json:"waiting,omitempty"`
+	Seen    map[string][]ScheduleToolCall `json:"-"` // the latest turns' calls as read, for comparing; not kept
 }
 
 func (v ScheduleTodoSnapshot) validate() error {
@@ -74,18 +79,82 @@ type ScheduleTodoProgress struct {
 	EscalationRun string `json:"escalation_run,omitempty"`
 }
 
-func bindScheduleTodo(t *Task, id *string) error {
-	if id == nil {
-		return nil
-	}
-	value := strings.TrimSpace(*id)
-	if value != "" && t.Repeat == RepeatOnce {
-		return errors.New("todo_id progress tracking requires a recurring schedule")
-	}
-	if t.TodoID != value {
-		t.TodoID, t.TodoProgress = value, nil
+// todoLink is a tool call's todo_id and stall_policy: nil leaves each as it is.
+type todoLink struct {
+	id, stallPolicy *string
+}
+
+// The stall policies a linked schedule takes (stall_policy). "" (or "ask" from a tool) is the default: a long
+// no-progress streak asks the owner Change approach / Keep waiting (the host's RaiseScheduledTodo).
+const (
+	StallPolicyAsk         = "ask"
+	StallPolicyKeepWaiting = "keep_waiting"
+)
+
+// StallKeepWaitingMax bounds a keep_waiting hold: a to-do quiet this long is raised as if it had no policy, so a
+// wait that never ends still reaches the owner.
+const StallKeepWaitingMax = 72 * time.Hour
+
+var errStallPolicyNeedsTodo = errors.New("stall_policy needs a todo_id on a recurring schedule")
+
+func checkStallPolicy(p string) error {
+	if p != "" && p != StallPolicyKeepWaiting {
+		return fmt.Errorf("stall_policy %q: use \"ask\" (default: a long stall asks the owner) or \"keep_waiting\" (hold that ask while the to-do waits on something external)", p)
 	}
 	return nil
+}
+
+// todoLinkArg checks a tool call's todo_id and stall_policy; "ask" is stored as "".
+func todoLinkArg(id, policy *string) (todoLink, error) {
+	link := todoLink{id: id}
+	if policy != nil {
+		p := strings.TrimSpace(*policy)
+		if p == StallPolicyAsk {
+			p = ""
+		}
+		if err := checkStallPolicy(p); err != nil {
+			return todoLink{}, err
+		}
+		link.stallPolicy = &p
+	}
+	return link, nil
+}
+
+func bindScheduleTodo(t *Task, link todoLink) error {
+	if id := link.id; id != nil {
+		value := strings.TrimSpace(*id)
+		if value != "" && t.Repeat == RepeatOnce {
+			return errors.New("todo_id progress tracking requires a recurring schedule")
+		}
+		if t.TodoID != value {
+			// A policy was given for the wait of the to-do it named, not for another one.
+			t.TodoID, t.TodoProgress, t.StallPolicy = value, nil, ""
+		}
+	}
+	if link.stallPolicy != nil {
+		t.StallPolicy = *link.stallPolicy
+	}
+	if t.StallPolicy != "" && (t.TodoID == "" || t.Repeat == RepeatOnce) {
+		return errStallPolicyNeedsTodo
+	}
+	return nil
+}
+
+// Quiet is how long the streak of p has gone without progress as of its latest read: from the evidence its baseline
+// compared with to the read itself (or run, the run's time, for a snapshot without one). Zero without a streak.
+func (p ScheduleTodoProgress) Quiet(run time.Time) time.Duration {
+	if seen := cmp.Or(p.Snapshot.At, run); !p.Since.IsZero() && seen.After(p.Since) {
+		return seen.Sub(p.Since)
+	}
+	return 0
+}
+
+// stallKeepsWaiting says whether a no-progress streak is held from the supervisor's signal and the owner's question:
+// only under keep_waiting, only while the linked to-do waits on something external (a quota queue, stock, a remote
+// build or release), and only for StallKeepWaitingMax. A to-do waiting on the owner (owner_decision, owner_action) or on
+// nothing, a failed run (not_run) and a cancelled or unlinked schedule follow the default.
+func stallKeepsWaiting(policy, waiting string, quiet time.Duration) bool {
+	return policy == StallPolicyKeepWaiting && waiting == db.WaitingKindExternal && quiet < StallKeepWaitingMax
 }
 
 func ScheduledTodoAdvanced(before, after ScheduleTodoSnapshot) bool {
@@ -449,6 +518,10 @@ func (s *Component) FinishScheduledTodo(ctx context.Context, task Task, run Sche
 	}
 	s.BroadcastSchedule()
 	if result.State != "no_progress" || !cur.Enabled || cur.TodoProgress == nil || cur.TodoProgress.Run != run.ID {
+		return
+	}
+	if p := cur.TodoProgress; stallKeepsWaiting(cur.StallPolicy, p.Snapshot.Waiting, p.Quiet(run.At)) {
+		// Nothing marked signaled or escalated: the first run past the hold, or after the wait ends, raises it.
 		return
 	}
 	s.EscalateScheduledTodo(ctx, cur, run, result)
