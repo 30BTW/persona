@@ -233,7 +233,10 @@ func TestDistBudget(t *testing.T) {
 	// interrupt/close/modes while rewinding or forking (#23966) add 1,706 B (416,044 B -> 417,750 B).
 	// Measured on main before #24118: 418,380 B. Answering the hub's tail probes of unchanged Antigravity transcripts
 	// from a size-independent cold-history tip (#24118) adds 564 B (418,380 B -> 418,944 B).
-	const budget = 418_944
+	// The 2026-12-05/06 Antigravity merge wave (through main 0e39288dc4) makes the generated package set measure
+	// 419,161 B with the releasecheck tag, reproduced locally and in cli-web-release run 47623937617 (v0.10.1);
+	// raise the budget to the measured size rather than weakening the gate (#24179).
+	const budget = 419_161
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
