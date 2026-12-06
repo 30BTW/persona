@@ -95,10 +95,11 @@ func launchHostedProcess(parent context.Context, dataDir, conv, runtime string, 
 }
 
 // hostedCompanion is a long-lived runner-hosted process this node process supervises that serves no single
-// conversation. state is its adapter state at a hot exit.
+// conversation. state is its adapter state, at a hot exit and in its periodic record; dataDir holds its runner.
 type hostedCompanion struct {
-	runner *runnerProcess
-	state  func() ([]byte, error)
+	runner  *runnerProcess
+	state   func() ([]byte, error)
+	dataDir string
 }
 
 // liveCompanions are the companions this process supervises now, by their runner's conversation name.
@@ -108,6 +109,116 @@ var liveCompanions sync.Map // string -> *hostedCompanion
 // attached it through. It returns an error for a companion it cannot keep; the caller releases it.
 var companionRestorers = map[string]func(ctx context.Context, n *Node, entry sessionhost.Hosted, s *runnerHostStream) error{
 	agyCompanionRuntime: restoreAgyCompanion,
+}
+
+// companionRuntime says whether a runner's recorded runtime is a companion's: the one place a hosted entry's role
+// comes from, for the snapshot a hot exit writes, the stdio host's list a take over verifies against, and the crash
+// path's records.
+func companionRuntime(runtime string) bool {
+	_, ok := companionRestorers[runtime]
+	return ok
+}
+
+// companionRecord is what a node process leaves about a companion it supervises for the next one, should it be killed
+// outright with no hot exit to write a generation (a crash, SIGKILL): the exact runner, the output it applied and the
+// adapter state a hot exit would have written. It holds no message text and no credentials. The next node makes a
+// companion entry of it (importLegacyRunnerRecords) instead of reclaiming a runner that kept the companion alive.
+type companionRecord struct {
+	Conv        string          `json:"conv"`
+	Runtime     string          `json:"runtime"`
+	RunnerPID   int             `json:"runner_pid"`
+	RunnerStart string          `json:"runner_start"`
+	LastSeq     uint64          `json:"last_seq"`
+	State       json.RawMessage `json:"state"`
+}
+
+// companionRecordDir keeps the companion records beside the conversations' (runnerHandoverDir), apart from them.
+func companionRecordDir(dataDir string) string {
+	return filepath.Join(runnerHandoverDir(dataDir), "companions")
+}
+
+func companionRecordPath(dataDir, conv string) string {
+	return filepath.Join(companionRecordDir(dataDir), conv+".json")
+}
+
+// companionRecordKey is a companion record's key in runnerRecords.written.
+func companionRecordKey(conv string) string { return "companion:" + conv }
+
+// recordCompanion writes c's record unless it is what was written last, or c was handed off or is no longer
+// supervised by this process meanwhile.
+func recordCompanion(c *hostedCompanion) error {
+	r := c.runner
+	if c.dataDir == "" || r == nil || r.handedOff.Load() {
+		return nil
+	}
+	state, err := c.state()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(companionRecord{Conv: r.conv, Runtime: r.runtime, RunnerPID: r.meta.PID, RunnerStart: r.meta.StartTime,
+		LastSeq: r.appliedCursor(), State: state})
+	if err != nil {
+		return err
+	}
+	runnerRecords.Lock()
+	defer runnerRecords.Unlock()
+	if v, ok := liveCompanions.Load(r.conv); !ok || v.(*hostedCompanion) != c || r.handedOff.Load() {
+		return nil
+	}
+	key := companionRecordKey(r.conv)
+	if string(runnerRecords.written[key]) == string(data) {
+		return nil
+	}
+	if err := writePrivateFile(companionRecordPath(c.dataDir, r.conv), data); err != nil {
+		return err
+	}
+	runnerRecords.written[key] = data
+	return nil
+}
+
+// recordCompanionsOnce refreshes the record of every companion this process supervises (recordRunners).
+func recordCompanionsOnce() {
+	liveCompanions.Range(func(k, v any) bool {
+		if err := recordCompanion(v.(*hostedCompanion)); err != nil {
+			log.Printf("node: companion %s: handover record: %v", k, err)
+		}
+		return true
+	})
+}
+
+// readCompanionRecords reads every companion record under dataDir, removing the unreadable ones and temporary files.
+func readCompanionRecords(dataDir string, logf func(string, ...any)) map[string]companionRecord {
+	out := map[string]companionRecord{}
+	dir := companionRecordDir(dataDir)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		conv, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || strings.HasPrefix(e.Name(), ".") {
+			if strings.HasPrefix(e.Name(), ".tmp-") {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
+			continue
+		}
+		path := companionRecordPath(dataDir, conv)
+		var rec companionRecord
+		b, err := os.ReadFile(path)
+		if err == nil {
+			err = json.Unmarshal(b, &rec)
+		}
+		if err == nil && rec.Conv != conv {
+			err = errors.New("record names another companion")
+		}
+		if err == nil && !companionRuntime(rec.Runtime) {
+			err = fmt.Errorf("no companion runtime %q", rec.Runtime)
+		}
+		if err != nil {
+			logf("companion %s: unreadable handover record dropped: %v", conv, err)
+			_ = os.Remove(path)
+			continue
+		}
+		out[conv] = rec
+	}
+	return out
 }
 
 // handOffCompanions lets go of every companion this process supervises for a hot exit's snapshot, each one at the
@@ -157,7 +268,8 @@ func handOffCompanions() func(onDisk map[sessionhost.ConvID]sessionhost.Hosted) 
 				release = append(release, conv)
 				continue
 			}
-			e.Runtime, e.Companion, e.AdapterBlob = r.c.runner.runtime, true, state
+			e.Runtime, e.AdapterBlob = r.c.runner.runtime, state
+			e.Companion = companionRuntime(e.Runtime) // as the host lists it (runnerSessionHost.List)
 			e.OutSeq, e.InSeq = r.cursor, 0
 			entries = append(entries, e)
 			log.Printf("node: companion %s: handed over at seq %d", conv, r.cursor)
@@ -185,6 +297,7 @@ func (n *Node) restoreCompanion(ctx context.Context, host sessionhost.Host, e se
 	if err != nil {
 		_ = s.Close()
 		n.logf("companion %s: take over failed (%v): released", conv, err)
+		retireRunnerRecord(n.dir, conv)
 		if rerr := host.Release(ctx, e.Ref(), "take over failed"); rerr != nil {
 			n.logf("companion %s: release after a failed take over: %v", conv, rerr)
 		}
@@ -252,12 +365,13 @@ func (c *agyCompanion) pid() int { return c.runner.childPID }
 func (c *agyCompanion) handedOff() bool { return c.runner.handedOff.Load() }
 
 // stop releases the companion: the only way it ends (sessionhost.Host.Release). A term first, a kill after
-// agyBridgeStopWait, and the runner's names are reclaimed if it does not end either way.
+// agyBridgeStopWait, and the runner's names are reclaimed if it does not end either way. Its record goes with it.
 func (c *agyCompanion) stop(dataDir string) {
 	liveCompanions.Delete(c.runner.conv)
 	if c.handedOff() {
 		return
 	}
+	retireRunnerRecord(dataDir, c.runner.conv)
 	_ = c.runner.signal(false)
 	timer := time.NewTimer(agyBridgeStopWait)
 	defer timer.Stop()
@@ -280,11 +394,18 @@ func (c *agyCompanion) stop(dataDir string) {
 	}
 }
 
-// supervise registers c as a companion a hot exit hands over, with its adapter state.
-func (c *agyCompanion) supervise(socket string) {
-	liveCompanions.Store(c.runner.conv, &hostedCompanion{runner: c.runner, state: func() ([]byte, error) {
+// supervise registers c, whose runner is under dataDir, as a companion a hot exit hands over, with its adapter state,
+// and records it at once for a node killed before its first periodic record (recordRunners).
+func (c *agyCompanion) supervise(dataDir, socket string) {
+	hc := &hostedCompanion{runner: c.runner, dataDir: dataDir, state: func() ([]byte, error) {
 		return agyCompanionState{Instance: c.instance, Socket: socket, AgyBin: c.bin.path, PackageHash: c.pkgHash}.encode()
-	}})
+	}}
+	liveCompanions.Store(c.runner.conv, hc)
+	if runnerHandoverPossible() {
+		if err := recordCompanion(hc); err != nil {
+			log.Printf("node: companion %s: handover record: %v", c.runner.conv, err)
+		}
+	}
 }
 
 // agyCompanionDataDir is the data directory whose runners hold the Antigravity companion: the runtime socket's

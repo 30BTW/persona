@@ -139,12 +139,14 @@ func writeRunnerRecord(dataDir string, rec runnerRecord, still func() bool) erro
 	return nil
 }
 
-// retireRunnerRecord removes conv's record: its runner ended in this process.
+// retireRunnerRecord removes conv's record, a conversation's or a companion's: its runner ended in this process.
 func retireRunnerRecord(dataDir, conv string) {
 	runnerRecords.Lock()
 	defer runnerRecords.Unlock()
 	delete(runnerRecords.written, conv)
+	delete(runnerRecords.written, companionRecordKey(conv))
 	_ = os.Remove(runnerRecordPath(dataDir, conv))
+	_ = os.Remove(companionRecordPath(dataDir, conv))
 }
 
 // writePrivateFile replaces path atomically with data, readable by this account only.
@@ -263,6 +265,7 @@ func recordRunners(ctx context.Context, keeper *assistantKeeper) {
 		runnerHandover.Unlock()
 		if runnerHandoverPossible() && !frozen {
 			recordRunnersOnce(keeper)
+			recordCompanionsOnce() // sessionhost_external.go
 		}
 	}
 }
@@ -615,8 +618,16 @@ func (h runnerSessionHost) Launch(ctx context.Context, spec sessionhost.LaunchSp
 	return sessionhost.Ref{Conv: spec.Conv, Impl: sessionhost.ImplNodeRunner}, nil
 }
 
+// List is every session the runners hold, each with its role from the runtime its runner recorded: a runner whose
+// runtime is a companion's (companionRuntime) is a companion entry. The role is part of an entry's identity in the
+// handover's verification, so it must come from the same host fact on both sides of a handover: the snapshot a hot exit
+// writes and the list the node that takes it over checks against it.
 func (h runnerSessionHost) List(ctx context.Context) ([]sessionhost.Hosted, error) {
-	return noderunner.List(ctx, h.dataDir)
+	listed, err := noderunner.List(ctx, h.dataDir)
+	for i := range listed {
+		listed[i].Companion = companionRuntime(listed[i].Runtime)
+	}
+	return listed, err
 }
 
 func (h runnerSessionHost) Attach(ctx context.Context, ref sessionhost.Ref, cursor sessionhost.Cursor) (sessionhost.Stream, error) {
@@ -1000,9 +1011,10 @@ func adoptOrReclaimRunnersIn(ctx context.Context, dataDir, version string, logf 
 	}
 	store := handover.NewStore(runnerHandoverStoreDir(dataDir))
 	records := readRunnerRecords(dataDir, logf)
+	companions := readCompanionRecords(dataDir, logf)
 	var pending *runnerPending
 	if possible {
-		pending = pendingRunnerHandover(ctx, store, dataDir, version, tx, records, logf)
+		pending = pendingRunnerHandover(ctx, store, dataDir, version, tx, records, companions, logf)
 	} else {
 		closeRunnerHandover(store, logf)
 	}
@@ -1015,6 +1027,11 @@ func adoptOrReclaimRunnersIn(ctx context.Context, dataDir, version string, logf 
 	for conv := range records {
 		if !keep[conv] {
 			_ = os.Remove(runnerRecordPath(dataDir, conv))
+		}
+	}
+	for conv := range companions {
+		if !keep[conv] {
+			_ = os.Remove(companionRecordPath(dataDir, conv))
 		}
 	}
 	found, err := noderunner.ReclaimAllExcept(ctx, dataDir, keep)
@@ -1039,7 +1056,7 @@ func adoptOrReclaimRunnersIn(ctx context.Context, dataDir, version string, logf 
 
 // pendingRunnerHandover is the generation the first Node takes over: the one an earlier process wrote and no node
 // took over yet (current is one above committed), or else the one importLegacyRunnerRecords makes of the records.
-func pendingRunnerHandover(ctx context.Context, store handover.Store, dataDir, version string, tx *runnerTx, records map[string]legacyRunnerRecord, logf func(string, ...any)) *runnerPending {
+func pendingRunnerHandover(ctx context.Context, store handover.Store, dataDir, version string, tx *runnerTx, records map[string]legacyRunnerRecord, companions map[string]companionRecord, logf func(string, ...any)) *runnerPending {
 	committed, err := store.Committed()
 	if err != nil {
 		logf("runner handover: %v (every runner reclaimed)", err)
@@ -1052,15 +1069,16 @@ func pendingRunnerHandover(ctx context.Context, store handover.Store, dataDir, v
 		}
 		logf("runner handover: generation %d unreadable (%v); the handover records are used instead", current, err)
 	}
-	return importLegacyRunnerRecords(ctx, store, committed, dataDir, version, tx, records, logf)
+	return importLegacyRunnerRecords(ctx, store, committed, dataDir, version, tx, records, companions, logf)
 }
 
-// importLegacyRunnerRecords is the one transitional entry from v1 handover records into the state machine: a node
-// that crashed or was killed (no hot exit wrote a generation), or an image that predates v2 snapshots, left only its
-// records. Each record whose exact runner still runs becomes an entry of the next generation, its record as the
-// Claude runtime's adapter state; the others are dropped. It goes once every image writes generations at its exit
-// and the crash path has its own.
-func importLegacyRunnerRecords(ctx context.Context, store handover.Store, committed uint64, dataDir, version string, tx *runnerTx, records map[string]legacyRunnerRecord, logf func(string, ...any)) *runnerPending {
+// importLegacyRunnerRecords is the entry from the periodic handover records into the state machine: a node that
+// crashed or was killed (no hot exit wrote a generation), or an image that predates v2 snapshots, left only its
+// records. Each conversation record whose exact runner still runs becomes an entry of the next generation, its record
+// as the Claude runtime's adapter state, and each companion record whose exact runner still runs a companion entry,
+// its adapter state as recorded (companionRecord); the others are dropped. Without the companions here a node killed
+// outright would reclaim the companion its predecessor left running, which its runner kept alive for it.
+func importLegacyRunnerRecords(ctx context.Context, store handover.Store, committed uint64, dataDir, version string, tx *runnerTx, records map[string]legacyRunnerRecord, companions map[string]companionRecord, logf func(string, ...any)) *runnerPending {
 	var entries []sessionhost.Hosted
 	for _, conv := range slices.Sorted(maps.Keys(records)) {
 		r := records[conv]
@@ -1075,10 +1093,31 @@ func importLegacyRunnerRecords(ctx context.Context, store handover.Store, commit
 			OutSeq: r.rec.LastSeq, Phase: sessionhost.PhaseRunning, AdapterBlob: r.raw,
 		})
 	}
-	if len(entries) == 0 {
+	var companionEntries []sessionhost.Hosted
+	for _, conv := range slices.Sorted(maps.Keys(companions)) {
+		if _, taken := records[conv]; taken {
+			continue // a conversation's name: never both
+		}
+		c := companions[conv]
+		meta, err := noderunner.Locate(ctx, dataDir, conv, c.RunnerPID, c.RunnerStart)
+		if err != nil {
+			logf("companion %s: handover record names no live runner (%v): reclaimed", conv, err)
+			continue
+		}
+		if meta.Runtime != c.Runtime {
+			logf("companion %s: its runner runs %q, the record names %q: reclaimed", conv, meta.Runtime, c.Runtime)
+			continue
+		}
+		companionEntries = append(companionEntries, sessionhost.Hosted{
+			Conv: sessionhost.ConvID(conv), Runtime: c.Runtime, HostImpl: sessionhost.ImplNodeRunner,
+			HostPID: meta.PID, HostStart: meta.StartTime, ChildPID: meta.ChildPID, ChildStart: meta.ChildStartTime,
+			OutSeq: c.LastSeq, Phase: sessionhost.PhaseRunning, Companion: true, AdapterBlob: c.State,
+		})
+	}
+	if len(entries) == 0 && len(companionEntries) == 0 {
 		return nil
 	}
-	snap := sessionhost.Snapshot{Generation: committed + 1, FromInstance: version, CreatedAt: time.Now(), Entries: entries}
+	snap := sessionhost.Snapshot{Generation: committed + 1, FromInstance: version, CreatedAt: time.Now(), Entries: entries, Companions: companionEntries}
 	if tx != nil {
 		snap.Update = sessionhost.UpdateID(tx.ID)
 	}

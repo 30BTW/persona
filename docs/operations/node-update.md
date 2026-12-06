@@ -366,6 +366,16 @@ Audience: maintainers of the node's handover (`server/internal/node/runner_hando
   `startExternalHosted` runs under runtime `external:<adapter id>`; its adapter state (`persona.external-adapter/v1`) is
   the adapter protocol version, adapter and target ids and the target's revision around the conversation's handover
   record, and an image that speaks another protocol, or a record bound to another launcher, releases it instead.
+- **A companion's role is a host fact.** The stdio host lists a runner whose recorded runtime is a companion's
+  (`companionRuntime`) as a companion entry, so the snapshot a hot exit writes and the list a take over verifies it
+  against name it the same way; verification compares sessions and companions as distinct identities and never
+  relaxes that.
+- **A companion after a crash.** Each companion the node supervises also has a record,
+  `<DataDir>/run/runner-handover/companions/<conv>.json` (written when it is supervised, refreshed with the
+  conversations' records, removed when it is released or ends in this process): its runner's exact pid and start time,
+  the applied cursor and its adapter state. A node killed outright (`SIGKILL`, a crash) leaves the companion running in
+  its runner, which reconnects to `runtime.sock` on its own; the restarted image makes a companion entry of the record
+  (`importLegacyRunnerRecords`) instead of reclaiming that runner, and takes it over under the same instance.
 - **Input sequence.** The node numbers each input of a runner-hosted conversation one above the last the runner wrote
   (`runnerInputs`), and a node that takes a session over starts from the higher of the generation's and the runner's
   own (`in_seq`), so an input replayed after a handover or a rollback never reaches the CLI twice.

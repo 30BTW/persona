@@ -218,7 +218,7 @@ func (rh *RuntimeHost) setAgyBridge(on bool) {
 		select {
 		case c := <-b.adopted:
 			if armed, _, _ := runnerHandoverArmed(); armed {
-				c.supervise(rh.dialPath())
+				c.supervise(agyCompanionDataDir(rh), rh.dialPath())
 			} else {
 				b.mu.Unlock()
 				c.stop(agyCompanionDataDir(rh))
@@ -467,7 +467,7 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 	rh.agy.instance, rh.agy.pid, rh.agy.bin, rh.agy.expected = instance, c.pid(), c.bin.path, ""
 	rh.agy.mu.Unlock()
 	defer rh.clearAgyCompanion(instance)
-	c.supervise(rh.dialPath())
+	c.supervise(dataDir, rh.dialPath())
 	proxySig := agyProxySignature(ctx)
 	bin := c.bin // the file the companion runs; a different one later restarts it once idle (agyChange)
 	rh.logger.Printf("agy runtime: running (pid %d, agy %s)", c.pid(), bin.path)
@@ -523,6 +523,7 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 		select {
 		case err := <-exited:
 			liveCompanions.Delete(c.runner.conv)
+			retireRunnerRecord(dataDir, c.runner.conv) // it ended here: nothing left for a next node to take over
 			return false, err
 		case <-wake:
 		case <-probe.C:
