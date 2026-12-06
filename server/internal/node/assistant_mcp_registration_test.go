@@ -45,7 +45,12 @@ func TestAssistantMCPRegistrationAtStart(t *testing.T) {
 					t.Fatal(err)
 				}
 				if engine == "guest" {
-					n.state.put(id, sessionState{Guest: []string{"lark_agent_reply"}})
+					// A guest runs in a guest's directory, never the owner's assistant workspace (checkGuestCwd, #24466).
+					cwd = filepath.Join(n.home, ".persona", "guest", "lark")
+					if err := os.MkdirAll(cwd, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					n.state.put(id, sessionState{Guest: []string{"lark_agent_reply"}, Cwd: cwd})
 				}
 				p, err := n.spawnClaude(id, cwd, "claude", tc.resume, false)
 				if err != nil {
