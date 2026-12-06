@@ -385,7 +385,7 @@
   color: var(--ink);
 }
 
-.sv2-scope-pill[aria-selected="true"] {
+.sv2-scope-pill[aria-checked="true"] {
   background: var(--surface);
   font-weight: 500;
   color: var(--ink);

@@ -16,7 +16,7 @@ import { ONE_PANE, useMedia } from "../../lib/viewport";
 import { Button, cx, IconButton, Loading, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
-import { SegmentedTrack } from "../../ui/Segmented";
+import { onSegmentKey, SegmentedTrack } from "../../ui/Segmented";
 import { TreePaneSplitter } from "../../ui/TreePaneSplitter";
 import {
   createTask,
@@ -611,21 +611,23 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
         {!kernelUnavailable && (
               <div className="tasks-core-toolbar">
                 <SegmentedTrack
-                  role="tablist"
+                  role="radiogroup"
                   label={t("tasks-core.filter_label")}
                   className="grid grid-cols-3 rounded-control bg-inset p-0.5 shadow-hairline"
                   thumbClassName="rounded-chip bg-surface shadow-btn"
                 >
-                  {filters.map((item) => {
+                  {filters.map((item, i) => {
                     const selected = filter === item.id;
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        role="tab"
-                        aria-selected={selected}
+                        role="radio"
+                        aria-checked={selected}
+                        tabIndex={selected ? 0 : -1}
                         data-selected={selected ? "true" : "false"}
                         onClick={() => setFilter(item.id)}
+                        onKeyDown={(e) => onSegmentKey(e, i, filters.length, (j) => setFilter(filters[j]!.id))}
                         className={cx(
                           "relative z-[1] flex min-w-0 items-center justify-center gap-1.5 rounded-chip px-2 py-1.5 text-label font-medium transition-colors whitespace-nowrap",
                           selected ? "text-ink" : "text-ink-2 hover:text-ink",

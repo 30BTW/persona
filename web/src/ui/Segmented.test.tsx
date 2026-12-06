@@ -3,7 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Segmented } from "../views/assistant/parts";
-import { SegmentedTrack, selectedBox } from "./Segmented";
+import { onSegmentKey, SegmentedTrack, selectedBox } from "./Segmented";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -135,5 +135,42 @@ describe("segmented track resize observer", () => {
     await act(async () => ro.fire());
     expect(thumb().style.width).toBe("70px");
     expect(thumb().style.transform).toBe("translate(64px, 2px)");
+  });
+});
+
+// A value picked in a row that is not the shared Segmented (the sidebar's computers, a map's routes): the same keys
+// through onSegmentKey (#24539).
+function Picker({ onPick }: { onPick: (v: string) => void }) {
+  const ids = ["all", "mac", "nas"];
+  const [v, setV] = useState("all");
+  const choose = (id: string) => { setV(id); onPick(id); };
+  return (
+    <SegmentedTrack role="radiogroup" label="computers" thumbClassName="">
+      {ids.map((id, i) => (
+        <button key={id} type="button" role="radio" aria-checked={v === id} tabIndex={v === id ? 0 : -1} data-selected={v === id}
+          onClick={() => choose(id)} onKeyDown={(e) => onSegmentKey(e, i, ids.length, (j) => choose(ids[j]!))}>{id}</button>
+      ))}
+    </SegmentedTrack>
+  );
+}
+
+describe("onSegmentKey", () => {
+  it("chooses with Arrow keys, Home and End, wrapping, and moves the focus with the choice", () => {
+    const picked = vi.fn();
+    act(() => root.render(<Picker onPick={picked} />));
+    const press = (k: string) => act(() => { (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
+    radio("all").focus();
+    press("ArrowRight");
+    expect(document.activeElement).toBe(radio("mac"));
+    expect(radio("mac").getAttribute("aria-checked")).toBe("true");
+    press("ArrowDown");
+    press("ArrowRight");
+    expect(document.activeElement).toBe(radio("all"));
+    press("ArrowLeft");
+    press("Home");
+    press("End");
+    press("Enter");
+    expect(picked.mock.calls.map(([v]) => v)).toEqual(["mac", "nas", "all", "nas", "all", "nas"]);
+    expect([...host.querySelectorAll<HTMLElement>('[role="radio"]')].map((r) => r.tabIndex)).toEqual([-1, -1, 0]);
   });
 });

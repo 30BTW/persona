@@ -373,7 +373,7 @@ describe("TasksBasicPage", () => {
     expect(requestedUrls.some((u) => u.includes("filter=active") && u.includes("cursor=page2"))).toBe(true);
 
     // Switch filter to Done -> passes filter=closed and isolates cache per (manager, filter).
-    const doneTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.includes(t("tasks-core.filter_done"))) as HTMLElement;
+    const doneTab = [...host.querySelectorAll('[role="radio"]')].find((el) => el.textContent?.includes(t("tasks-core.filter_done"))) as HTMLElement;
     act(() => doneTab.click());
     await flush();
     expect(requestedUrls.some((u) => u.includes("filter=closed"))).toBe(true);
@@ -638,8 +638,8 @@ describe("TasksBasicPage", () => {
     act(() => root.render(<TasksBasicPage />));
     await flush();
 
-    const doneTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.includes(t("tasks-core.filter_done"))) as HTMLElement;
-    const activeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.includes(t("tasks-core.filter_active"))) as HTMLElement;
+    const doneTab = [...host.querySelectorAll('[role="radio"]')].find((el) => el.textContent?.includes(t("tasks-core.filter_done"))) as HTMLElement;
+    const activeTab = [...host.querySelectorAll('[role="radio"]')].find((el) => el.textContent?.includes(t("tasks-core.filter_active"))) as HTMLElement;
 
     act(() => doneTab.click());
     await flush();
@@ -691,7 +691,7 @@ describe("TasksBasicPage", () => {
     await flush();
     expect(host.textContent).toContain(review.title);
 
-    const needsTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) =>
+    const needsTab = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((el) =>
       el.textContent?.includes(t("tasks-core.filter_needs_you")),
     )!;
     act(() => needsTab.click());
@@ -760,7 +760,7 @@ describe("TasksBasicPage", () => {
 
     // Switch to Needs you where every page is empty with a fresh cursor: stops cleanly after the safety cap (8).
     requestedCursors.length = 0;
-    const needsTab = [...host.querySelectorAll('[role="tab"]')].find((el) =>
+    const needsTab = [...host.querySelectorAll('[role="radio"]')].find((el) =>
       el.textContent?.includes(t("tasks-core.filter_needs_you")),
     ) as HTMLElement;
     act(() => needsTab.click());

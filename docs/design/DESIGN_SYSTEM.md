@@ -1692,6 +1692,16 @@ sidebar and chat header keep the CLI title in the hover text, and search can
 show it on the secondary line. The existing Rename dialog uses one **Name**
 field for these sessions.
 
+### 3.7.1.1 Segmented choices (web, #24539)
+
+A row that picks one value (a view such as Workspace / List, a filter such as one computer or all, a mode such as
+Preview / Tail, a route on a map, the assistant whose settings show) is a radio group, never a tab list: `Segmented`
+(`web/src/views/assistant/parts.tsx`), or, where a segment holds more than words (a status mark, a count, an avatar),
+the page's own buttons on `SegmentedTrack` with `role="radio"` and `aria-checked`. One keyboard stop: the chosen
+segment has `tabIndex` 0, and `onSegmentKey` (`web/src/ui/Segmented.tsx`) makes Arrow keys, Home and End choose the
+segment they reach and move the focus to it. A kind that is a page of its own (the knowledge base's Projects, Topics,
+Chats…) is a link marked `aria-current="page"`, not a choice.
+
 ### 3.7.2 Tick boxes (iOS)
 
 - `.toggleStyle(.tickBox)` (`TickBoxToggleStyle` in `apple/Persona/DesignSystem/Components.swift`): a box, ticked (`Theme.Icon.checkedBox`, positive) or not (`Theme.Icon.uncheckedBox`, secondary), beside a short label. Tapping the box or the label flips it, and VoiceOver reads it as the toggle it is.

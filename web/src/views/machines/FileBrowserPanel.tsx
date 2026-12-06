@@ -20,6 +20,7 @@ import type { Machine } from "../../lib/types";
 import { MachineTool, type MachineToolProps } from "./MachinePicker";
 import { Button, cx, IconButton, Loading, Menu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { onSegmentKey } from "../../ui/Segmented";
 import {
   classifySensitivePathClient,
   computeLineDiff,
@@ -1631,12 +1632,15 @@ function FileBrowser({ machine, path, routed }: { machine?: Machine } & Director
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     {!activeMediaKind && (
-                      <div className="flex items-center rounded-control bg-inset p-0.5 shadow-hairline" role="tablist">
+                      // how the file is shown, picked in a radio group (#24539: not a tab bar)
+                      <div className="flex items-center rounded-control bg-inset p-0.5 shadow-hairline" role="radiogroup" aria-label={t("machines-files.mode_label")}>
                         <button
                           type="button"
-                          role="tab"
-                          aria-selected={mode === "preview"}
+                          role="radio"
+                          aria-checked={mode === "preview"}
+                          tabIndex={mode === "preview" ? 0 : -1}
                           onClick={() => switchMode("preview")}
+                          onKeyDown={(e) => onSegmentKey(e, 0, 2, (j) => switchMode(j ? "tail" : "preview"))}
                           className={cx(
                             "rounded-chip px-2 py-1 text-xs transition-colors",
                             mode === "preview" ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-3 hover:text-ink",
@@ -1646,9 +1650,11 @@ function FileBrowser({ machine, path, routed }: { machine?: Machine } & Director
                         </button>
                         <button
                           type="button"
-                          role="tab"
-                          aria-selected={mode === "tail"}
+                          role="radio"
+                          aria-checked={mode === "tail"}
+                          tabIndex={mode === "tail" ? 0 : -1}
                           onClick={() => switchMode("tail")}
+                          onKeyDown={(e) => onSegmentKey(e, 1, 2, (j) => switchMode(j ? "tail" : "preview"))}
                           className={cx(
                             "rounded-chip px-2 py-1 text-xs transition-colors",
                             mode === "tail" ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-3 hover:text-ink",

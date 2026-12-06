@@ -65,7 +65,7 @@ describe("the project tree view", () => {
     expect(node("garden-app")).toBeTruthy();
     expect(node("seeds")).toBeTruthy();
     expect(host.querySelector('[data-node="seeds"] [data-flag="open"]')?.textContent).toBe("12-15");
-    const byTag = [...host.querySelectorAll('[role="tab"]')].find((b) => b.textContent === "By tag")!;
+    const byTag = [...host.querySelectorAll('[role="radio"]')].find((b) => b.textContent === "By tag")!;
     await act(async () => (byTag as HTMLElement).click());
     expect(host.textContent).toContain("#home");
     expect(host.textContent).toContain("No tag");

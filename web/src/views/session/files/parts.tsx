@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { gitTone } from "../../../lib/files";
 import { cx, IconButton } from "../../../ui/atoms";
 import { t } from "../../../i18n";
-import { SegmentedTrack } from "../../../ui/Segmented";
+import { onSegmentKey, SegmentedTrack } from "../../../ui/Segmented";
 
 // Empty and FileGlyph live in their own files, so the app shell (Empty) and the palette (FileGlyph) do not carry the
 // rest of these parts on the first screen and the idle tier (#17321).
@@ -76,18 +76,21 @@ export function GitDot({ letter }: { letter: string }) {
   return <span role="img" aria-label={t("session-files-parts.contains", { change: LETTER[letter] ?? t("session-files-parts.changes") })} className={cx("size-1.5 shrink-0 rounded-full", TONE[gitTone(letter)].dot)} />;
 }
 
-/** Two (or a few) ways to show the same thing; single-line labels. */
+/** Two (or a few) ways to show the same thing; single-line labels. A value picked in a radio group (#24539: not a tab
+ *  bar): one keyboard stop, Arrow keys, Home and End choose. */
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
   return (
-    <SegmentedTrack role="tablist" label={label} className="flex h-7 shrink-0 items-center rounded-[8px] p-0.5" thumbClassName="rounded-[6px]">
-      {options.map(([v, text]) => (
+    <SegmentedTrack role="radiogroup" label={label} className="flex h-7 shrink-0 items-center rounded-[8px] p-0.5" thumbClassName="rounded-[6px]">
+      {options.map(([v, text], i) => (
         <button
           key={v}
           type="button"
-          role="tab"
-          aria-selected={v === value}
+          role="radio"
+          aria-checked={v === value}
+          tabIndex={v === value || (i === 0 && !options.some(([o]) => o === value)) ? 0 : -1}
           data-selected={v === value}
           onClick={() => onChange(v)}
+          onKeyDown={(e) => onSegmentKey(e, i, options.length, (j) => onChange(options[j]![0]))}
           className={cx(
             "relative z-[1] h-6 whitespace-nowrap rounded-[6px] px-2 text-[12px] font-medium transition-colors duration-150",
             v === value ? "text-ink" : "text-ink-3 hover:text-ink",

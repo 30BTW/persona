@@ -110,7 +110,7 @@ describe("the review panel opened again", () => {
   it("offers This turn and Whole session beside the other review scopes", async () => {
     draw({ opened: {} });
     await settle();
-    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
     expect(tabs).toHaveLength(5);
     await act(async () => tabs[2]!.click());
     await settle();

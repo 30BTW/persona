@@ -69,7 +69,7 @@ const render = async () => {
   await flush();
 };
 const block = () => host.querySelector<HTMLElement>("[data-sidebar-agents]")!;
-const tabs = () => [...block().querySelectorAll<HTMLButtonElement>("[data-machine-tabs] [role=tab]")];
+const tabs = () => [...block().querySelectorAll<HTMLButtonElement>("[data-machine-tabs] [role=radio]")];
 /** The Agents shown under the controls, the Pinned group aside. */
 const listed = () => [...block().querySelectorAll<HTMLElement>("a, [role=link], button")].map((e) => e.textContent ?? "").filter((x) => sessions.some((s) => x.includes(s.title!)));
 const headings = () => machines.map((m) => m.name).filter((name) => [...block().querySelectorAll("button[aria-expanded]")].some((b) => b.textContent?.includes(name)));
@@ -104,7 +104,7 @@ describe("the machine tabs", () => {
     const box = (left: number, right: number) => ({ left, right, top: 0, bottom: 28, width: right - left, height: 28, x: left, y: 0, toJSON: () => ({}) });
     Object.defineProperty(Element.prototype, "getBoundingClientRect", { configurable: true, value(this: Element) {
       if (this.hasAttribute("data-machine-tabs")) return box(0, 200);
-      if (this.getAttribute("role") === "tab") return this.textContent === "工作室" ? box(180, 250) : box(10, 90);
+      if (this.getAttribute("role") === "radio") return this.textContent === "工作室" ? box(180, 250) : box(10, 90);
       return box(0, 0);
     } });
     Object.defineProperty(HTMLElement.prototype, "scrollBy", { configurable: true, value(o: ScrollToOptions) { scrolls.push(o); } });
@@ -124,12 +124,12 @@ describe("the machine tabs", () => {
   it("show one computer's workspaces alone, and every computer again", async () => {
     await render();
     expect(tabs().map((b) => b.textContent)).toEqual([t("sidebar.machine_tabs_all"), "工作电脑", "工作室"]);
-    expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
+    expect(tabs()[0].getAttribute("aria-checked")).toBe("true");
     expect(headings()).toEqual(["工作电脑", "工作室"]);
 
     await act(async () => tabs()[2].click());
     await flush();
-    expect(tabs()[2].getAttribute("aria-selected")).toBe("true");
+    expect(tabs()[2].getAttribute("aria-checked")).toBe("true");
     expect(headings()).toEqual([]);
     expect(listed().join("|")).toContain("迁移博客");
     expect(listed().join("|")).not.toContain("改发布脚本");
@@ -144,7 +144,7 @@ describe("the machine tabs", () => {
   it("keep the computer chosen last, and are not there for one computer", async () => {
     localStorage.setItem("persona.agentMachineTab", "mac");
     await render();
-    expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
+    expect(tabs()[1].getAttribute("aria-checked")).toBe("true");
     expect(listed().join("|")).not.toContain("迁移博客");
     act(() => root.unmount());
     root = createRoot(host);

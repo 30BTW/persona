@@ -17,6 +17,7 @@ import { onHubEvent } from "../../lib/store";
 import { Button, cx, IconButton, Menu, PageLoading } from "../../ui/atoms";
 import { type MenuAt } from "../../ui/menu-model";
 import { Icon } from "../../ui/icons";
+import { onSegmentKey } from "../../ui/Segmented";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { settingsHref } from "../../lib/settings-href";
 import { ErrorBox } from "./KBList";
@@ -314,6 +315,7 @@ function usePinchZoom(host: RefObject<HTMLDivElement | null>, zoom: number, setZ
 
 // ── page ────────────────────────────────────────────────
 const VIEWS: View[] = ["topics", "projects", "tree"];
+const ARRANGE = ["tree", "tag"] as const;
 /** A segment of the header's tab bars (the views, By hierarchy | By tag). */
 const TAB = "h-7 whitespace-nowrap rounded-[6px] text-[12.5px]";
 const VIEW_LABEL: Record<View, string> = { topics: "knowledge-knowledgemap.view_topics", projects: "knowledge-knowledgemap.view_projects", tree: "knowledge-knowledgemap.view_tree" };
@@ -449,11 +451,14 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
       : <TreeRootPanel data={tree} />
     : <Panel node={n} root={load && "root" in load ? load.root : n} parents={parents} failed={load && "root" in load ? load.failed : 0} onOpen={reveal} />;
 
-  // By hierarchy | By tag: in the header, and on a narrow screen over the map's corner, where the header has no room.
+  // By hierarchy | By tag: in the header, and on a narrow screen over the map's corner, where the header has no room. How
+  // the tree is arranged, picked in a radio group (#24539: not a tab bar).
+  const arrangeBy = (m: "tree" | "tag") => { setMode(m); setSel(""); };
   const arrange = (className: string) => (
-    <div role="tablist" aria-label={t("knowledge-knowledgemap.arrange")} className={cx("shrink-0 rounded-control bg-inset p-0.5 shadow-[inset_0_0_0_1px_var(--line)]", className)}>
-      {(["tree", "tag"] as const).map((m) => (
-        <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setSel(""); }}
+    <div role="radiogroup" aria-label={t("knowledge-knowledgemap.arrange")} className={cx("shrink-0 rounded-control bg-inset p-0.5 shadow-[inset_0_0_0_1px_var(--line)]", className)}>
+      {ARRANGE.map((m, i) => (
+        <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={mode === m ? 0 : -1} onClick={() => arrangeBy(m)}
+          onKeyDown={(e) => onSegmentKey(e, i, ARRANGE.length, (j) => arrangeBy(ARRANGE[j]!))}
           className={cx(TAB, "px-2.5", mode === m ? "bg-surface font-semibold text-ink shadow-btn" : "text-ink-2 hover:text-ink")}>
           {t(m === "tree" ? "knowledge-knowledgemap.by_hierarchy" : "knowledge-knowledgemap.by_tag")}
         </button>

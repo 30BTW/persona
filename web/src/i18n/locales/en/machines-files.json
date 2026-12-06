@@ -44,6 +44,7 @@
   "sensitive_banner": "Sensitive file ({reason}). Review carefully before editing, deleting, or downloading.",
   "select_file": "Select a file to inspect, edit small UTF-8 text, tail logs, or download.",
   "mode_preview": "Preview",
+  "mode_label": "Show the file as",
   "mode_tail": "Tail",
   "tail_lines_label": "Tail lines",
   "tail_lines_option": "Last {count} lines",

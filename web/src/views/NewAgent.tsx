@@ -53,7 +53,7 @@ import { addAgentWorktree, agentBranch, agentNameHint, suggestedPath, worktreeSt
 import { getState, useStore } from "../lib/store";
 import type { Launcher, Machine } from "../lib/types";
 import { Button, cx, Dialog, IconButton, Menu, Spinner, Switch, toast, useMenu } from "../ui/atoms";
-import { SegmentedTrack } from "../ui/Segmented";
+import { onSegmentKey, SegmentedTrack } from "../ui/Segmented";
 import { Pill } from "./settings/SettingsParts";
 import { startBlocked, ultracodeStartOffered } from "../lib/ultracode";
 import { UltracodeStartRow } from "./chat/UltracodeControls";
@@ -77,6 +77,9 @@ import { NewAgentModel, useModelList } from "./NewAgentModel";
 import { ExecutionCheck } from "./execution/ExecutionCheck";
 import { useNewAgentSlots } from "../core/NewAgentSlots";
 import { ProjectDocumentContext, ProjectDocumentSource, projectDocumentText, type ProjectDocumentSnapshot } from "./NewAgentProjectDocument";
+
+/** The folder list's two views, picked in a radio group (#24539: not a tab bar). */
+const FOLDER_VIEWS = ["browse", "recent"] as const;
 
 // The terminal engines a document's start goes to as its first message, as any first message does: Orca's terminals too
 // (#17053), which open in the chosen folder since #17036. Paseo and the other runtimes are not terminals.
@@ -1796,22 +1799,24 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
                 {!showRecent && !drivesView && desktopStart && dirs?.path && !naming && <Suspense fallback={null}><NewFolderButton onClick={() => setNaming(true)} /></Suspense>}
                 {recentFolders.length > 0 && (
                   <SegmentedTrack
-                    role="tablist"
+                    role="radiogroup"
                     label={t("newagent.folder_view")}
                     data-testid="folder-view-toggle"
                     className="flex h-6 shrink-0 items-center rounded-[6px] p-0.5"
                     thumbClassName="rounded-[4px]"
                   >
-                    {(["browse", "recent"] as const).map((view) => {
+                    {FOLDER_VIEWS.map((view, i) => {
                       const selected = (showRecent ? "recent" : "browse") === view;
                       return (
                         <button
                           key={view}
                           type="button"
-                          role="tab"
-                          aria-selected={selected}
+                          role="radio"
+                          aria-checked={selected}
+                          tabIndex={selected ? 0 : -1}
                           data-selected={selected}
                           onClick={() => { setDrivesView(false); setFolderView(view); }}
+                          onKeyDown={(e) => onSegmentKey(e, i, FOLDER_VIEWS.length, (j) => { setDrivesView(false); setFolderView(FOLDER_VIEWS[j]!); })}
                           className={cx(
                             "touch-hit relative z-[1] h-5 whitespace-nowrap rounded-[4px] px-1.5 text-submeta font-medium transition-colors duration-150",
                             selected ? "text-ink" : "text-ink-3 hover:text-ink",

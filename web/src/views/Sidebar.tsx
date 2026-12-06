@@ -78,7 +78,7 @@ import type { LinkTargetSpace } from "./LinkTodoDialog";
 import { lazyDialog } from "./LazyOverlay";
 import { lazyPage, type LazyPageComponent } from "../lib/lazy-page";
 import { scrollBehavior } from "../ui/stream/motion";
-import { SegmentedTrack } from "../ui/Segmented";
+import { onSegmentKey, SegmentedTrack } from "../ui/Segmented";
 import { FoldScope, useFolded } from "../lib/use-folded";
 import { clipsOverflow, glideBox, glideStyle, sameBox, type GlideBox, type Span } from "../lib/glide";
 import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY, sidebarScrollHeld } from "../lib/sidebar-api";
@@ -2386,13 +2386,15 @@ const MACHINE_TAB_KEY = "persona.agentMachineTab";
 /** By machine, the computers as tabs (the owner, 2026-12-04: a tap filters, where a heading only folded): All, then each
  *  computer in the list's order, a needs-you mark on one that waits for you. The quick filters' track and thumb. */
 const MachineTabs = memo(function MachineTabs({ machines, all, selection, onChoose }: { machines: readonly HerdrMachine[]; all: Machine[]; selection: string; onChoose: (id: string) => void }) {
+  // a filter: one computer, or all of them, picked in a radio group (#24539: not a tab bar)
+  const ids = ["", ...machines.map((m) => m.machine.id)];
   // the selected tab is kept in view (#23823): past the strip's edge, or under its fade, it scrolls in — at once when the
   // strip first draws, gliding when the selection moves, as reduced motion allows
   const strip = useRef<HTMLDivElement>(null);
   const drawn = useRef(false);
   useEffect(() => {
     const el = strip.current;
-    const on = el?.querySelector<HTMLElement>("[role=tab][data-selected=true]");
+    const on = el?.querySelector<HTMLElement>("[role=radio][data-selected=true]");
     const first = !drawn.current;
     drawn.current = true;
     if (!el || !on) return;
@@ -2405,7 +2407,8 @@ const MachineTabs = memo(function MachineTabs({ machines, all, selection, onChoo
   const tab = (id: string, label: React.ReactNode, name: string, dim?: boolean) => {
     const on = id === selection;
     return (
-      <button key={id || "all"} type="button" role="tab" aria-selected={on} data-selected={on} title={name} onClick={() => onChoose(id)}
+      <button key={id || "all"} type="button" role="radio" aria-checked={on} tabIndex={on || (!id && !ids.includes(selection)) ? 0 : -1} data-selected={on} title={name} onClick={() => onChoose(id)}
+        onKeyDown={(e) => onSegmentKey(e, ids.indexOf(id), ids.length, (j) => onChoose(ids[j]!))}
         className={cx(SEGMENT, on ? "font-medium text-ink" : dim ? "text-ink-3 hover:text-ink" : "text-ink-2 hover:text-ink")}>
         {label}
       </button>
@@ -2414,7 +2417,7 @@ const MachineTabs = memo(function MachineTabs({ machines, all, selection, onChoo
   const everything = t("sidebar.machine_tabs_all");
   return (
     <div ref={strip} data-machine-tabs className="scrollbar-none mt-1 flex gap-0.5 overflow-x-auto px-1" style={CHIPS_FADE}>
-      <SegmentedTrack role="tablist" label={t("lib-agent-groups.by_machine")} className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5" thumbClassName="rounded-full">
+      <SegmentedTrack role="radiogroup" label={t("lib-agent-groups.by_machine")} className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5" thumbClassName="rounded-full">
         {tab("", everything, everything)}
         {machines.map((m) => {
           const name = machineWithHub(m.machine.id, all);

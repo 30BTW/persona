@@ -222,14 +222,15 @@ export function ListPane({
                     The chips carry no count: a count on the selected one only changed its width, so picking another kind
                     re-wrapped the row and moved every chip after it; each section under them says how many it holds. With
                     nothing that changes their width they stay put, while a kind loads too. */}
-                <div role="tablist" aria-label={t("knowledge-kblist.kinds")} className="flex min-w-0 flex-1 flex-wrap gap-1">
+                {/* Each kind is a page of its own (its route): links, the current one marked aria-current, not a tab bar
+                    (#24539). */}
+                <nav aria-label={t("knowledge-kblist.kinds")} className="flex min-w-0 flex-1 flex-wrap gap-1">
                   {LIST_KINDS.map((k) => {
                     const on = k === kind;
                     return (
                       <a
                         key={k}
-                        role="tab"
-                        aria-selected={on}
+                        aria-current={on ? "page" : undefined}
                         href={href({ name: "kb", kind: k })}
                         onClick={(e) => onPlainClick(e, () => navigate({ name: "kb", kind: k }))}
                         className={cx(
@@ -241,7 +242,7 @@ export function ListPane({
                       </a>
                     );
                   })}
-                </div>
+                </nav>
                 <TagFilter tags={list?.tags ?? lists.get(listKey(kind))?.tags ?? []} value={tag} onChange={setTag} />
               </div>
               {tag && (

@@ -19,6 +19,7 @@ import { linkHref, openLink, opensInApp } from "../../lib/links";
 import { useLinkManager } from "../../lib/manager-choice";
 import { cx, IconButton, Spinner } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { onSegmentKey } from "../../ui/Segmented";
 import { useEscapeClose, useModalFocus } from "../../ui/overlay";
 import { ROW_ICON } from "./ViewBody";
 import { glyphOf } from "./ViewBody6";
@@ -1040,9 +1041,10 @@ export function MapCanvas({
     </div>
   );
 
+  // which route the map draws, picked in a radio group (#24539: not a tab bar)
   const routeSelector = routes.length > 1 ? (
     <div
-      role="tablist"
+      role="radiogroup"
       aria-label={t("extensions-viewbody.map_routes")}
       className="flex items-center gap-2 overflow-x-auto pb-0.5"
     >
@@ -1054,10 +1056,12 @@ export function MapCanvas({
           <button
             key={r.id}
             type="button"
-            role="tab"
-            aria-selected={selected}
+            role="radio"
+            aria-checked={selected}
+            tabIndex={selected || (i === 0 && !routes.some((x) => x.id === activeRouteId)) ? 0 : -1}
             data-map-route={r.id}
             onClick={() => selectRoute(r.id)}
+            onKeyDown={(e) => onSegmentKey(e, i, routes.length, (j) => selectRoute(routes[j]!.id))}
             className={cx(
               "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-label font-medium transition-colors",
               selected

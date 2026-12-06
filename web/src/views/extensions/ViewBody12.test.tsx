@@ -159,7 +159,7 @@ describe("UI 12: vector map canvas", () => {
     expect(d.querySelectorAll("polyline[data-map-route-line]")).toHaveLength(2);
     expect(d.querySelector('[data-map-route-line="r-fastest"]')?.getAttribute("data-selected")).toBe("true");
     expect(d.querySelectorAll("[data-map-marker]")).toHaveLength(3);
-    expect(d.querySelectorAll('[role="tab"]')).toHaveLength(2);
+    expect(d.querySelectorAll('[role="radio"]')).toHaveLength(2);
     expect(d.querySelector("[data-map-scale]")).not.toBeNull();
     const links = [...d.querySelectorAll("[data-map-link]")];
     expect(links).toHaveLength(1);
@@ -193,7 +193,7 @@ describe("UI 12: vector map canvas", () => {
 
     const altTab = host.querySelector<HTMLButtonElement>('[data-map-route="r-alt"]')!;
     await act(async () => altTab.click());
-    expect(altTab.getAttribute("aria-selected")).toBe("true");
+    expect(altTab.getAttribute("aria-checked")).toBe("true");
     expect(host.querySelector('[data-map-route-line="r-alt"]')?.getAttribute("data-selected")).toBe("true");
     expect(resetBtn().disabled).toBe(false);
 
@@ -246,12 +246,12 @@ describe("UI 12: vector map canvas", () => {
 
     // Different owner starts fresh.
     await mount(drawItem(), { owner: "ext-b" });
-    expect(host.querySelector('[data-map-route="r-alt"]')?.getAttribute("aria-selected")).toBe("false");
+    expect(host.querySelector('[data-map-route="r-alt"]')?.getAttribute("aria-checked")).toBe("false");
     expect(host.querySelector<HTMLButtonElement>(`button[aria-label="${t("extensions-viewbody.map_reset")}"]`)!.disabled).toBe(true);
 
     // Same owner restores route and zoom state.
     await mount(drawItem(), { owner: "ext-a" });
-    expect(host.querySelector('[data-map-route="r-alt"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector('[data-map-route="r-alt"]')?.getAttribute("aria-checked")).toBe("true");
     expect(host.querySelector<HTMLButtonElement>(`button[aria-label="${t("extensions-viewbody.map_reset")}"]`)!.disabled).toBe(false);
   });
 

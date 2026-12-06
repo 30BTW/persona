@@ -10,6 +10,7 @@ import { multiManager, statusLine, useRoster, type Manager } from "../../lib/man
 import { AssistantAvatar } from "../../ui/AssistantAvatar";
 import { Button, Dialog, Loading, Pill, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { onSegmentKey } from "../../ui/Segmented";
 
 export const PORTABLE_COPY_KEYS = [
   "main_tasks_quiet",
@@ -89,17 +90,23 @@ export function AssistantScopeBar({ assistantScoped }: { assistantScoped?: boole
       <div data-settings-scope-bar="" className="sv2-scope-bar">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="sv2-scope-label">{t("settings-v2.scope_configuring")}</span>
-          <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label={t("settings-nav.switch_label")}>
-            {roster.managers.map((m) => {
+          {/* whose settings these are: an assistant picked in a radio group (#24539: not a tab bar) */}
+          <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={t("settings-nav.switch_label")}>
+            {roster.managers.map((m, i) => {
               const active = m.id === current.id;
               const st = statusLine(m);
               return (
                 <button
                   key={m.id}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
+                  role="radio"
+                  aria-checked={active}
+                  tabIndex={active ? 0 : -1}
                   onClick={() => chooseManager(m.id === roster.default ? null : m.id)}
+                  onKeyDown={(e) => onSegmentKey(e, i, roster.managers.length, (j) => {
+                    const next = roster.managers[j]!;
+                    chooseManager(next.id === roster.default ? null : next.id);
+                  })}
                   className="sv2-scope-pill"
                 >
                   <AssistantAvatar

@@ -11,6 +11,18 @@ export function selectedBox(track: HTMLElement): ThumbBox | null {
   return { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
 }
 
+/** A radio group's keys (Segmented's, #24539): Arrow keys, Home and End choose the segment they reach and move the focus
+ *  to it, one keyboard stop for the whole row (the chosen segment has tabIndex 0, the others -1). `choose` gets the
+ *  reached segment's index; the focus goes to that `[role="radio"]` among the pressed one's siblings. */
+export function onSegmentKey(e: React.KeyboardEvent<HTMLElement>, i: number, n: number, choose: (j: number) => void) {
+  const k = e.key;
+  const j = k === "ArrowRight" || k === "ArrowDown" ? (i + 1) % n : k === "ArrowLeft" || k === "ArrowUp" ? (i - 1 + n) % n : k === "Home" ? 0 : k === "End" ? n - 1 : -1;
+  if (j < 0) return;
+  e.preventDefault();
+  choose(j);
+  e.currentTarget.parentElement?.querySelectorAll<HTMLElement>(':scope > [role="radio"]')[j]?.focus();
+}
+
 /** The track every segmented control draws (#3559, after Moshi): a ~7% ink bed with one thumb that slides under the
  *  chosen segment (a transform, 200 ms on the design system's ease; none under reduced motion). The segments are the
  *  children, each a button marked `data-selected` and `relative z-[1]`; roles and keyboard stay the callers'. The thumb
