@@ -139,7 +139,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
           </div>
         </>
       ) : <Loading />}
-      <div data-settings-group="todo-detail-layout-lab" className="mb-6"><ConfigurationForm source={todoDetail} /></div>
+      <div data-settings-group="todo-detail-layout-lab" className="mb-6"><ConfigurationForm source={todoDetail} tocTitle={labTocTitle} /></div>
       {card(TERMINAL_LABS_ID, terminal)}
       <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} tocTitle={labTocTitle} /></div>
       <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} tocTitle={labTocTitle} /></div>
