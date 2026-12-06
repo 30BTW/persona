@@ -97,6 +97,30 @@ afterEach(() => {
 });
 
 describe("the machine tabs", () => {
+  // #23823: a strip 200 px wide whose second computer's tab sits past its fade
+  it("bring a chosen tab that sits past the strip's edge into view, gliding as reduced motion allows", async () => {
+    const rect = Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect")!;
+    const scrolls: ScrollToOptions[] = [];
+    const box = (left: number, right: number) => ({ left, right, top: 0, bottom: 28, width: right - left, height: 28, x: left, y: 0, toJSON: () => ({}) });
+    Object.defineProperty(Element.prototype, "getBoundingClientRect", { configurable: true, value(this: Element) {
+      if (this.hasAttribute("data-machine-tabs")) return box(0, 200);
+      if (this.getAttribute("role") === "tab") return this.textContent === "工作室" ? box(180, 250) : box(10, 90);
+      return box(0, 0);
+    } });
+    Object.defineProperty(HTMLElement.prototype, "scrollBy", { configurable: true, value(o: ScrollToOptions) { scrolls.push(o); } });
+    try {
+      await render();
+      expect(scrolls).toEqual([]);
+      await act(async () => tabs()[2].click());
+      await flush();
+      // its right edge 250, the strip's 200 less the 16 px fade: 66 px further
+      expect(scrolls).toEqual([{ left: 66, behavior: "smooth" }]);
+    } finally {
+      Object.defineProperty(Element.prototype, "getBoundingClientRect", rect);
+      delete (HTMLElement.prototype as { scrollBy?: unknown }).scrollBy;
+    }
+  });
+
   it("show one computer's workspaces alone, and every computer again", async () => {
     await render();
     expect(tabs().map((b) => b.textContent)).toEqual([t("sidebar.machine_tabs_all"), "工作电脑", "工作室"]);

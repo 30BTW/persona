@@ -77,6 +77,7 @@ import { buildTerminalTree, filterTerminalTree, shellsOnly, type TermSpace } fro
 import type { LinkTargetSpace } from "./LinkTodoDialog";
 import { lazyDialog } from "./LazyOverlay";
 import { lazyPage, type LazyPageComponent } from "../lib/lazy-page";
+import { scrollBehavior } from "../ui/stream/motion";
 import { SegmentedTrack } from "../ui/Segmented";
 import { FoldScope, useFolded } from "../lib/use-folded";
 import { clipsOverflow, glideBox, glideStyle, sameBox, type GlideBox, type Span } from "../lib/glide";
@@ -160,7 +161,10 @@ function PinnedAgentsButton({ onNavigate, sessions }: { onNavigate?: () => void;
   return hasPinned ? <Suspense fallback={null}><PinnedQuickChip onNavigate={onNavigate} sessions={sessions} className={PIN_BUTTON} countClassName={TITLE_COUNT} /></Suspense> : null;
 }
 // Menus and edit controls load on intent; the ordinary sidebar keeps its first-screen budget (#12017).
-const ConversationRowMenu = lazy(() => import("./ConversationRowMenu"));
+// A conversation row's menu: its code is fetched once the pointer reaches the rows, so the first ⋯ or right click opens
+// it at once rather than a beat later (#23823); a lazyPage draws it on that click without a round through Suspense.
+const ConversationRowMenu = lazyPage(() => import("./ConversationRowMenu").then((m) => m.default));
+const preloadRowMenu = () => void ConversationRowMenu.preload().catch(() => {});
 const SidebarTagGroups = lazy(() => import("./SidebarTagGroups"));
 const SidebarTagGroupsEditor = lazy(() => import("./assistant/SidebarTagGroupsEditor"));
 const ClearSeenButton = lazy(() => import("./agents/ClearSeenButton"));
@@ -649,7 +653,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
       {/* isolate: the rows' own layers (the sticky Persona row and group headers at z-30, chips, segments) stay inside this
           column, so the usage popover that opens upward over it from the bottom is never drawn under them */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={nav} data-sidebar-rows onMouseOver={hoverOver} onMouseLeave={() => hover(null)} className="relative isolate flex min-h-0 flex-1 flex-col scroll-pt-16 px-2.5">
+      <div ref={nav} data-sidebar-rows onMouseOver={hoverOver} onMouseLeave={() => hover(null)} onPointerEnter={preloadRowMenu} onFocus={preloadRowMenu} className="relative isolate flex min-h-0 flex-1 flex-col scroll-pt-16 px-2.5">
         <div ref={track} data-row-scroller data-sidebar-scroller className="relative min-h-0 flex-1 -mx-2.5 overflow-y-auto overscroll-contain px-2.5 pb-3">
         {highlight}
         {narrow ? (
@@ -2320,6 +2324,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
 /** The chips' line fades out at its end, so one cut by the sidebar's edge reads as more to scroll to; the room after the
  *  last chip keeps a line that fits clear of the fade. */
 const CHIPS_FADE = { maskImage: "linear-gradient(to right, #000 calc(100% - 16px), transparent)" };
+/** How far inside the machine strip a selected tab is kept: its 4 px padding at the start, the 16 px fade at the end. */
+const MACHINE_TAB_EDGE = { start: 4, end: 16 };
 
 /** Where a dragged pinned row would land: the row it is over, and which half. */
 type PinDrop = { key: string; over: string; after: boolean };
@@ -2380,6 +2386,22 @@ const MACHINE_TAB_KEY = "persona.agentMachineTab";
 /** By machine, the computers as tabs (the owner, 2026-12-04: a tap filters, where a heading only folded): All, then each
  *  computer in the list's order, a needs-you mark on one that waits for you. The quick filters' track and thumb. */
 const MachineTabs = memo(function MachineTabs({ machines, all, selection, onChoose }: { machines: readonly HerdrMachine[]; all: Machine[]; selection: string; onChoose: (id: string) => void }) {
+  // the selected tab is kept in view (#23823): past the strip's edge, or under its fade, it scrolls in — at once when the
+  // strip first draws, gliding when the selection moves, as reduced motion allows
+  const strip = useRef<HTMLDivElement>(null);
+  const drawn = useRef(false);
+  useEffect(() => {
+    const el = strip.current;
+    const on = el?.querySelector<HTMLElement>("[role=tab][data-selected=true]");
+    const first = !drawn.current;
+    drawn.current = true;
+    if (!el || !on) return;
+    const box = el.getBoundingClientRect();
+    const tab = on.getBoundingClientRect();
+    const dx = tab.left < box.left + MACHINE_TAB_EDGE.start ? tab.left - box.left - MACHINE_TAB_EDGE.start
+      : tab.right > box.right - MACHINE_TAB_EDGE.end ? tab.right - box.right + MACHINE_TAB_EDGE.end : 0;
+    if (dx) el.scrollBy?.({ left: dx, behavior: first ? "auto" : scrollBehavior() });
+  }, [selection]);
   const tab = (id: string, label: React.ReactNode, name: string, dim?: boolean) => {
     const on = id === selection;
     return (
@@ -2391,7 +2413,7 @@ const MachineTabs = memo(function MachineTabs({ machines, all, selection, onChoo
   };
   const everything = t("sidebar.machine_tabs_all");
   return (
-    <div data-machine-tabs className="scrollbar-none mt-1 flex gap-0.5 overflow-x-auto px-1" style={CHIPS_FADE}>
+    <div ref={strip} data-machine-tabs className="scrollbar-none mt-1 flex gap-0.5 overflow-x-auto px-1" style={CHIPS_FADE}>
       <SegmentedTrack role="tablist" label={t("lib-agent-groups.by_machine")} className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5" thumbClassName="rounded-full">
         {tab("", everything, everything)}
         {machines.map((m) => {

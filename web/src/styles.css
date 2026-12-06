@@ -396,7 +396,8 @@ body {
 @keyframes fade-in{0%{opacity:0}to{opacity:1}}
 @keyframes eq-bounce{0%,to{transform:scaleY(.35)}50%{transform:scaleY(1)}}
 @keyframes stream-in{0%{opacity:0;filter:blur(4px)}to{opacity:1;filter:blur()}}
-@keyframes pop-in{0%{opacity:0;transform:translateY(-2px) scale(.96)}to{opacity:1;transform:none}}
+/* --pop-dy: the 2 px it comes in from, toward what opened it; a menu above its button comes up (ui/atoms.tsx MenuPanel) */
+@keyframes pop-in{0%{opacity:0;transform:translateY(var(--pop-dy,-2px)) scale(.96)}to{opacity:1;transform:none}}
 /* Spinners turn 100 times per cycle (lib/busy-motion.ts SPIN_TURNS): a looping CSS animation sends React's root listener an
    animationiteration event, and the page a style recalc, every cycle; at 100 turns that is once a minute or so, not every
    turn. --busy-cycles tells the reduced-motion rule below how many turns one cycle is. */

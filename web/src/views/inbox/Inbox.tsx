@@ -16,7 +16,7 @@ import { backToInboxList } from "../../lib/inbox-nav";
 import { canAddInboxTodo, useInboxWorkScope } from "../../lib/inbox-work";
 import { InboxViewMemoryContext, useInboxViewMemory } from "../../lib/inbox-view-memory";
 import { t } from "../../i18n";
-import { Button, cx, IconButton, Loading, Spinner } from "../../ui/atoms";
+import { Button, cx, IconButton, PageLoading, Spinner } from "../../ui/atoms";
 import { Segmented } from "../assistant/parts";
 import { navigate } from "../../lib/router";
 import { DetailPlaceholder, InboxDetail } from "./InboxDetail";
@@ -202,8 +202,9 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
           </>
         )}
       </header>
+      {/* while the History tab's code loads: the page loading, after 250 ms so a quick load does not flash it (#23823) */}
       {history ? (
-        <Suspense fallback={<div className="flex flex-1 justify-center py-12"><Loading /></div>}>
+        <Suspense fallback={<PageLoading className="min-h-0 flex-1" />}>
           <InboxHistory focus={focus} reload={historyReload} />
         </Suspense>
       ) : (

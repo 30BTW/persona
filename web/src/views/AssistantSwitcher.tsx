@@ -36,6 +36,9 @@ const NewManager = lazyDialog(() => import("./ManagerInstall").then((m) => m.New
 const CodeDialog = lazyDialog<CodeProps>(() => import("./ManagerInstall").then(({ CodeDialog: Code }) => ({ open: _open, ...rest }: CodeProps) => <Code {...rest} />));
 // Roster, appearance and hub rows load only when their menu opens; the eager owner below retains every dialog and action state.
 const SwitcherMenu = lazyOverlay(() => import("./AssistantSwitcherMenu").then((m) => m.AssistantSwitcherMenu));
+/** Its menu's code, fetched once the pointer is over its button (or a key or finger on it): loaded by the click, the
+ *  menu opens on it rather than a beat later (#23823). A failed fetch is tried again on the open. */
+const preloadMenu = () => void SwitcherMenu.preload().catch(() => {});
 
 // The install codes this page was given, by manager: a row still installing shows its code again while it lasts,
 // rather than asking for a new one (which ends the old).
@@ -235,6 +238,9 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
       <button
         type="button"
         onClick={menu.open}
+        onPointerEnter={preloadMenu}
+        onPointerDown={preloadMenu}
+        onFocus={preloadMenu}
         aria-haspopup="menu"
         aria-expanded={Boolean(menu.anchor)}
         aria-label={me ? t(othersWaiting ? "sidebar.switcher_label_waiting" : "sidebar.switcher_label", { name }) : undefined}
@@ -298,6 +304,9 @@ function SwitchButton({ route, badges }: { route: Route; badges: Record<string, 
       <button
         type="button"
         onClick={menu.open}
+        onPointerEnter={preloadMenu}
+        onPointerDown={preloadMenu}
+        onFocus={preloadMenu}
         aria-haspopup="menu"
         aria-expanded={Boolean(menu.anchor)}
         aria-label={t("settings-nav.switch_label")}

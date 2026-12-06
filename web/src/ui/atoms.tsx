@@ -713,6 +713,15 @@ export function Menu({
   );
 }
 
+/** The edge a placed menu grows from, next to what opened it, and the 2 px it comes in from (pop-in's `--pop-dy`):
+ *  above its opener it comes up from its bottom edge, below it down from its top; a submenu from the side its row is
+ *  on; otherwise from the side its opener's edge lines up with. */
+export function growFrom(at: { left: number; top: number; width: number }, height: number, opener: { left: number; right: number; top: number }, submenu = false): { origin: string; dy: string } {
+  const above = !submenu && at.top + height <= opener.top + 1;
+  const right = submenu ? at.left < opener.left : Math.abs(at.left + at.width - opener.right) < Math.abs(at.left - opener.left);
+  return { origin: `${above ? "bottom" : "top"} ${right ? "right" : "left"}`, dy: above ? "2px" : "-2px" };
+}
+
 /** The height of the fade a cut menu draws at an edge with more rows beyond it (`data-menu-more`, h-6). */
 const MENU_FADE = 24;
 
@@ -770,7 +779,17 @@ function MenuPanel({
   // only lines to read (#4054): a popover that explains something, not a menu to choose from
   const reading = items.length > 0 && items.every((it) => it.note);
   const root = place.rect === undefined;
-  const origin = root && place.point ? "top left" : root && place.side === "top" ? `bottom ${place.align}` : root ? `top ${place.align}` : "top left";
+  // It grows from the edge next to what opened it, on the side it ended up (#23823): a menu with no room below its
+  // button opens above it and comes up from its bottom edge, one with no room on the right grows from its right edge
+  // (set with its place, before it is first painted)
+  const [from, setFrom] = useState({ origin: "top left", dy: "-2px" });
+  // Closed, it goes back toward what opened it (#23823): its callers drop it at once, so a copy plays the exit
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    return () => {
+      if (panel) leaveAsCopy(panel);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const reposition = () => {
@@ -792,14 +811,22 @@ function MenuPanel({
       el.style.maxHeight = capped;
       el.scrollTop = scrollTop;
       let at: MenuPlace;
-      if (place.rect) at = placeSubmenu(place.rect, h, { width: place.width, screenW: innerWidth, screenH: innerHeight, view });
-      else if (place.point) {
+      let opener: { left: number; right: number; top: number };
+      if (place.rect) {
+        opener = place.rect;
+        at = placeSubmenu(place.rect, h, { width: place.width, screenW: innerWidth, screenH: innerHeight, view });
+      } else if (place.point) {
         const { x, y } = place.point;
+        opener = { left: x, right: x, top: y };
         const right = x + Math.min(place.width, innerWidth - 16) + 8 > innerWidth; // no room on the right: it opens leftwards
         at = placeMenu({ left: x, right: x, top: y, bottom: y }, h, { width: place.width, align: right ? "right" : "left", side: "bottom", screenW: innerWidth, screenH: innerHeight, view, gap: 0, beside: !narrow });
       } else if (place.anchor) {
-        at = placeMenu(place.anchor.getBoundingClientRect(), h, { width: place.width, align: place.align, side: place.side, screenW: innerWidth, screenH: innerHeight, view, beside: !narrow });
+        const r = place.anchor.getBoundingClientRect();
+        opener = r;
+        at = placeMenu(r, h, { width: place.width, align: place.align, side: place.side, screenW: innerWidth, screenH: innerHeight, view, beside: !narrow });
       } else return;
+      const grow = growFrom(at, Math.min(h, at.maxHeight ?? h), opener, Boolean(place.rect));
+      setFrom((was) => (was.origin === grow.origin && was.dy === grow.dy ? was : grow));
       const { maxHeight, ...rest } = at;
       // as tall as the window (or what the keyboard leaves) allows, 8px inside it, as placeMenu keeps it (the class's cap)
       setPos(maxHeight === undefined ? rest : { ...rest, maxHeight: `${maxHeight}px` });
@@ -843,7 +870,7 @@ function MenuPanel({
       data-menu={id}
       data-side-panel={inSidePanel ? "" : undefined}
       className="fixed z-50 max-h-[calc(100dvh-(--spacing(4)))] overflow-y-auto rounded-card bg-surface p-1 shadow-overlay"
-      style={{ ...pos, animation: "pop-in 180ms var(--ease-spring) both", transformOrigin: origin }}
+      style={{ ...pos, animation: "pop-in 180ms var(--ease-spring) both", transformOrigin: from.origin, ["--pop-dy" as string]: from.dy }}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
       onScroll={measureMore}
@@ -1116,6 +1143,42 @@ export function useExit(open: boolean, ms: number, play: () => (Animation | unde
     return afterAll(play(), ms, () => setLeaving(false));
   }, [leaving]);
   return { mounted: open || leaving, leaving };
+}
+
+/** A menu panel's exit (#23823): its entrance played back, toward the edge it grew from (pop-in's `--pop-dy`), as the
+ *  all-chats panel leaves (views/assistant/AllChatsPopover.tsx). */
+export const MENU_OUT_MS = 140;
+
+/** Plays a closed menu panel's exit on a copy of it. Menus are dropped by their callers the moment they close (about
+ *  130 places), so the panel itself cannot stay while it leaves. The copy is taken while the panel is still on the page
+ *  (its layout effect's cleanup) and put in its place only once React has removed the panel, a microtask later, before
+ *  the next paint: a panel still on the page (React's development double run of effects) leaves no copy, and neither
+ *  does one whose layer went with it. The copy is inert, hidden from assistive tech and takes no pointer; it keeps no
+ *  ids, roles or menu markers (`data-menu…`), so nothing that looks for a menu finds it; it keeps the panel's scroll and
+ *  is removed when its animation ends. Where exits do not play (`exitsPlay`) the panel goes at once, as before. */
+function leaveAsCopy(panel: HTMLElement) {
+  if (!exitsPlay() || !panel.isConnected) return;
+  const parent = panel.parentNode;
+  const next = panel.nextSibling;
+  const scroll = panel.scrollTop;
+  const dy = panel.style.getPropertyValue("--pop-dy") || "-2px";
+  const copy = panel.cloneNode(true) as HTMLElement;
+  for (const el of [copy, ...copy.querySelectorAll<HTMLElement>("*")]) {
+    for (const { name } of [...el.attributes]) if (name === "id" || name === "role" || name.startsWith("data-menu")) el.removeAttribute(name);
+  }
+  copy.setAttribute("data-menu-leaving", "");
+  copy.setAttribute("aria-hidden", "true");
+  copy.inert = true;
+  copy.style.pointerEvents = "none";
+  copy.style.animation = "none";
+  queueMicrotask(() => {
+    if (panel.isConnected || !parent?.isConnected || !exitsPlay()) return;
+    parent.insertBefore(copy, next?.parentNode === parent ? next : null);
+    copy.scrollTop = scroll;
+    const out = copy.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateY(${dy}) scale(0.96)` }],
+      { duration: MENU_OUT_MS, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" });
+    afterAll([out], MENU_OUT_MS, () => copy.remove());
+  });
 }
 
 // ── modal dialog ────────────────────────────────────────

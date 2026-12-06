@@ -33,7 +33,8 @@ describe("first-screen code loaded on demand", () => {
     for (const file of ["../views/ConversationMenu.tsx", "../views/Sidebar.tsx", "../views/assistant/AssistantChat.tsx", "../views/chat/ChatView.tsx"]) {
       expect(read(file), file).not.toMatch(valueImport("ConversationMenuItems"));
     }
-    expect(read("../views/Sidebar.tsx")).toContain('lazy(() => import("./ConversationRowMenu"))');
+    // its own chunk, fetched when the pointer reaches the rows (#23823)
+    expect(read("../views/Sidebar.tsx")).toContain('lazyPage(() => import("./ConversationRowMenu")');
     expect(read("../views/ConversationRowMenu.tsx")).toMatch(valueImport("ConversationMenuItems"));
   });
 
