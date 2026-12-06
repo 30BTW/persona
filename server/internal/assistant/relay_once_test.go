@@ -391,7 +391,7 @@ func TestRelayInDoubtSameWordsFromAnotherConversationIsNotIt(t *testing.T) {
 	f.onAssistantSend = func(f *fakeHub, p map[string]any) {
 		prev(f, p)
 		f.items = append(f.items, proto.Item{Seq: len(f.items) + 1, Role: "user", Kind: proto.KindText,
-			Text: prompts.MessageSourceText(relayText(other), other.source()), TS: time.Now()})
+			Text: prompts.MessageSourceText(relayText(other, quoteWords{}), other.source()), TS: time.Now()})
 	}
 	f.failAssistant = context.DeadlineExceeded
 	f.mu.Unlock()
@@ -468,7 +468,7 @@ func TestRelayInDoubtSurvivesManagerAndNodeRestart(t *testing.T) {
 			restarted, node := newQuietServiceOn(t, store)
 			t.Cleanup(func() { stopRelayTimer(restarted, "conv1") })
 			node.mu.Lock()
-			node.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(msg), TS: written}}
+			node.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(msg, quoteWords{}), TS: written}}
 			node.mu.Unlock()
 			if name == "node restarted" {
 				drainRelayTest(t, restarted, idle)
@@ -593,7 +593,7 @@ func TestRelayFailedReadWaitsForLateTranscript(t *testing.T) {
 		t.Fatalf("retried after an early transcript miss: %v", got)
 	}
 	f.mu.Lock()
-	f.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(msg), TS: time.Now()}}
+	f.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(msg, quoteWords{}), TS: time.Now()}}
 	f.mu.Unlock()
 	advanceRelayLook(t, s, "conv1", 2)
 	drainRelayTest(t, s, idle)
@@ -640,12 +640,12 @@ func TestRelayContextOnlyMatchesItsOwnPayload(t *testing.T) {
 	tries := relayTries(f, "conv1")
 	f.mu.Lock()
 	f.failAssistant = context.DeadlineExceeded
-	f.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(other), TS: time.Now()}}
+	f.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(other, quoteWords{}), TS: time.Now()}}
 	f.mu.Unlock()
 	drainRelayTest(t, s, idle)
 	advanceRelayLook(t, s, "conv1", 1) // another context-only line from the same sender did not match
 	f.mu.Lock()
-	line := prompts.MessageSourceText(relayDeliveryText(msg), msg.source())
+	line := prompts.MessageSourceText(relayDeliveryText(msg, quoteWords{}), msg.source())
 	f.items = append(f.items, proto.Item{Role: "user", Kind: proto.KindText, Text: line, TS: time.Now()})
 	f.mu.Unlock()
 	drainRelayTest(t, s, idle)

@@ -9,7 +9,8 @@ import (
 )
 
 func (s *Service) budgetRelayEvent(ctx context.Context, machine, to, onceID string, msg relayMsg) (text string, spilled bool, err error) {
-	text = relayDeliveryText(msg)
+	words := s.quoteWords(ctx, msg.Quote)
+	text = relayDeliveryText(msg, words)
 	if msg.Owner || msg.ApprovalResultMarker != "" || msg.Card != "" || msg.Interject {
 		return text, false, nil
 	}
@@ -20,7 +21,7 @@ func (s *Service) budgetRelayEvent(ctx context.Context, machine, to, onceID stri
 			return text, false, err
 		}
 		msg.Text = body
-		return relayDeliveryText(msg), true, nil
+		return relayDeliveryText(msg, words), true, nil
 	case superviseTool, noticeTool:
 		if len(text) <= eventFYIBytes {
 			return text, false, nil

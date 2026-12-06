@@ -1084,22 +1084,30 @@ func RenderTaskGoal(criteria []string) string {
 
 // Relay is a message one assistant conversation sends another (conversation_send / conversation_new): what was
 // written, behind a note saying where it comes from and how many hops it is from the user's own message.
+// Language is the owner's (answerLanguage: "" Chinese, "English", "日本語") and only the owner-request block follows
+// it: the context block is matched verbatim by every client to hide it, so it is never translated
+// (docs/protocol/rolling-upgrade-compatibility.md).
 type Relay struct {
 	FromID, FromTitle string
 	Tool              string // conversation_send | conversation_new
 	Hop, MaxHops      int
+	Language          string
 	Text              string
 	// Quote: the owner's own message the sender carried, as the hub verified it (#3822); nil sends none.
 	Quote *RelayQuote
 }
 
-// RelayQuote is the owner's message a relay carries: its id, when and in which conversation they wrote it, the
-// conversations that passed it on after that one (oldest first), and the text verbatim. ParseRelayQuoteID reads the id back.
+// RelayQuote is the owner's message a relay carries: its id, when they wrote it (in their own zone, written out by
+// the template in their own language) and where — Main for the main conversation, which each language names itself,
+// else the conversation's own name, empty when Persona has no name for it, which leaves the place unsaid rather than
+// print an id whoever reads that chat can do nothing with. The text is verbatim. ParseRelayQuoteID reads the id back
+// from the block's attribute.
 type RelayQuote struct {
-	Part                 bool // the text is an excerpt from the source message
-	ID, At, Conversation string
-	Via                  []string
-	Text                 string
+	Part             bool // the text is an excerpt from the source message
+	Main             bool // the owner wrote it in the main conversation
+	ID, Conversation string
+	At               time.Time // in the owner's zone
+	Text             string
 }
 
 // RenderRelay is the message the other conversation gets (assistant/relay).

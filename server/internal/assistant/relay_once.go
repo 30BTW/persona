@@ -108,7 +108,7 @@ func relayWords(s string) string {
 // debounced session revision updates arrive. An error means the transcript could not be read. A successful read
 // without a match can still miss a late write.
 func (s *Service) relayArrived(machine, to string, msg relayMsg) (bool, error) {
-	text := strings.TrimSpace(relayDeliveryText(msg))
+	text := strings.TrimSpace(relayDeliveryText(msg, s.quoteWords(context.Background(), msg.Quote)))
 	want := relayWords(text)
 	approvalResult := msg.Tool == askAnswerTool && strings.HasPrefix(msg.From, approvalResultFrom)
 	if approvalResult {

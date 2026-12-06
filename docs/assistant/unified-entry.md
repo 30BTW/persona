@@ -750,6 +750,11 @@ Just me question remains ineligible afterwards. A refusal uses no relay allowanc
 
 The hub keeps the verified words for 14 days, up to 64 entries in `assistant.quotes`, keyed by sender and the id
 in the receiver's `<persona-context kind="owner-request" message_id="…">` block. A whole message keeps its id.
+Whoever reads the receiving chat reads the line that block opens with, so it says only that the words are the owner's
+own and when and where they wrote them: their own clock, written out, and the conversation by the name it is called
+(the main conversation by its own name). With no name for it the place goes unsaid rather than as an id, and no tool
+name belongs in that line (#24746, the card audit's P6): how to pass the quote on is in the `conversation_send` tool
+description, and the quote's id stays in the block's attribute, where the hub reads it back.
 Each passage has its own stable reference so different receivers can pass on their own passage using the id in
 their block. A source message's id selects the whole message when the receiver has it. The receiver's brief takes
 the stored words by that reference and the relay item's source. On upgrade, the manager discards retained quote

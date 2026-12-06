@@ -37,7 +37,7 @@ func TestApprovalResultRelayMarkerLeavesJournalBodyAndIdentityIntact(t *testing.
 			if relayMsgID("s1", marked) != relayMsgID("s1", old) {
 				t.Fatal("markup changed the delivery identity")
 			}
-			text := relayDeliveryText(marked)
+			text := relayDeliveryText(marked, quoteWords{})
 			in := prompts.ParseInjected(text)
 			if in == nil || in.State != tc.wantState || in.Detail != tc.body || prompts.ApprovalResultBody(text) != tc.body {
 				t.Fatalf("relayed result %q parsed as %+v", text, in)
@@ -60,7 +60,7 @@ func TestApprovalRelayMatchesLegacyAndMarkedTranscript(t *testing.T) {
 	for _, pending := range []relayMsg{msg, marked} {
 		for _, recorded := range []relayMsg{msg, marked} {
 			f.mu.Lock()
-			f.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(recorded)}}
+			f.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(recorded, quoteWords{})}}
 			f.mu.Unlock()
 			if arrived, err := s.relayArrived("server", "conv1", pending); !arrived || err != nil {
 				t.Fatalf("delivery not detected across marker versions: %v, %v", arrived, err)

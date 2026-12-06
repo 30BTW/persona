@@ -1029,10 +1029,11 @@ func (s *Service) scheduledWake(id string, now time.Time) {
 	s.saveRelayBestEffortLocked()
 }
 
-// relayText is the message as the receiver gets it (prompts/assistant/relay.md).
-func relayText(msg relayMsg) string {
+// relayText is the message as the receiver gets it (prompts/assistant/relay.md). w says where and when a carried
+// quote was written; Service.quoteWords builds it.
+func relayText(msg relayMsg, w quoteWords) string {
 	return prompts.RenderRelay(prompts.Relay{FromID: msg.From, FromTitle: msg.FromTitle, Tool: msg.Tool, Hop: msg.Hop,
-		MaxHops: relayMaxHops, Text: msg.Text, Quote: relayQuoteOf(msg.Quote)})
+		MaxHops: relayMaxHops, Language: w.lang, Text: msg.Text, Quote: relayQuoteOf(msg.Quote, w)})
 }
 
 // queueRelay keeps a message for a conversation until it may go in: its turn ended and the owner is not talking in it
@@ -1383,7 +1384,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 
 // relayDeliveryText sends cards, notices, supervision messages and answers as written.
 // A message from another conversation says where it comes from.
-func relayDeliveryText(msg relayMsg) string {
+func relayDeliveryText(msg relayMsg, w quoteWords) string {
 	if msg.ApprovalResultMarker != "" {
 		return msg.ApprovalResultMarker + "\n" + msg.Text
 	}
@@ -1391,7 +1392,7 @@ func relayDeliveryText(msg relayMsg) string {
 		msg.Tool == chatReplyTool || msg.Tool == relayRefusedTool || msg.Tool == keptwatch.Tool || msg.Tool == pushDeliveryFailedTool || msg.Tool == extensionEventTool {
 		return msg.Text
 	}
-	return relayText(msg)
+	return relayText(msg, w)
 }
 
 // relayDelivered notes a message that went into conversation to: the hop it is working on, or the report turn a
@@ -2504,6 +2505,7 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 	}
 	sctx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
+	words := s.quoteWords(sctx, quote)
 	space, err := s.knownSpace(ctx, self)
 	if err != nil {
 		return "", err
@@ -2512,7 +2514,7 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 	c, err := s.startSystemEvent(sctx, targetMachine, event, func(machine, body string) (proto.Session, error) {
 		delivery := msg
 		delivery.Text = body
-		return s.startSignedIn(sctx, StartParams{Text: prompts.MessageSourceText(relayText(delivery), msg.source()), MachineID: machine, Space: space, Origin: OriginSpawned, OriginRef: self,
+		return s.startSignedIn(sctx, StartParams{Text: prompts.MessageSourceText(relayText(delivery, words), msg.source()), MachineID: machine, Space: space, Origin: OriginSpawned, OriginRef: self,
 			Launcher: preset.Launcher, Model: preset.Model, Effort: preset.Effort, RequireLauncher: a.Tier != ""})
 	})
 	if err != nil && c.SessionID == "" {

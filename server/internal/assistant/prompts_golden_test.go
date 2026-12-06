@@ -79,7 +79,7 @@ func TestGoldenSessionTitleHinted(t *testing.T) {
 
 func TestGoldenRelay(t *testing.T) {
 	golden(t, "relay", relayText(relayMsg{From: "b2e4d6f8-0000-4000-8000-000000000002", FromTitle: `1101 | 研究 | "示例"<主题>`,
-		Tool: "conversation_send", Text: "示例消息：把结果整理一下", Hop: 2}))
+		Tool: "conversation_send", Text: "示例消息：把结果整理一下", Hop: 2}, quoteWords{}))
 }
 
 func TestGoldenRelayQuote(t *testing.T) {
@@ -88,10 +88,25 @@ func TestGoldenRelayQuote(t *testing.T) {
 		Conversation: "b2e4d6f8-0000-4000-8000-000000000001", MessageID: "msg-1",
 		Via: []string{"b2e4d6f8-0000-4000-8000-000000000001", "b2e4d6f8-0000-4000-8000-000000000003"},
 	}}
-	msg := relayMsg{From: q.Conversation, FromTitle: "Persona", Tool: "conversation_send", Text: "示例消息：这件交给你", Hop: 1, Quote: &q}
-	golden(t, "relay.quote", relayText(msg))
-	q.Text, q.Part, q.PartRef = "把导出修好", true, "example-part-id"
-	golden(t, "relay.quote_part", relayText(msg))
+	msg := relayMsg{From: q.Conversation, FromTitle: "主对话", Tool: "conversation_send", Text: "示例消息：这件交给你", Hop: 1, Quote: &q}
+	// What whoever reads the receiving chat reads: the owner's own clock and language, the conversation the owner
+	// wrote in. The zone and the language are passed in, so the output depends on neither the machine's zone nor a
+	// title book. The context block above it stays as it is in every language: the clients match it to hide it.
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := q
+	part.Text, part.Part, part.PartRef = "把导出修好", true, "example-part-id"
+	for _, l := range []struct{ suffix, language string }{{"", ""}, {".en", "English"}, {".ja", "日本語"}} {
+		w := quoteWords{main: q.Conversation, zone: shanghai, lang: l.language}
+		whole := msg
+		whole.Quote = &q
+		golden(t, "relay.quote"+l.suffix, relayText(whole, w))
+		excerpt := msg
+		excerpt.Quote = &part
+		golden(t, "relay.quote_part"+l.suffix, relayText(excerpt, w))
+	}
 }
 
 func TestGoldenTaskPrompt(t *testing.T) {
