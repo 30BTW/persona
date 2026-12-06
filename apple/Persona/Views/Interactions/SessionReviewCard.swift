@@ -165,20 +165,12 @@ struct SessionReviewCard: View {
                 .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
                 .accessibilityIdentifier("session-review-card.report")
 
+            // The report past its first lines folds with the app's one fold (3.10.1: Show Full Text / Show Less).
             if reportNeedsCollapse || expanded {
-                Button {
+                DisclosureButton(kind: .full, open: expanded, identifier: "session-review-card.toggle") {
                     Haptics.tap()
                     withAnimation(Theme.Motion.standard) { expanded.toggle() }
-                } label: {
-                    HStack(spacing: Theme.Space.xs) {
-                        Text(expanded ? String(localized: "Collapse report") : String(localized: "Show full report"))
-                        ThemedIcon(expanded ? Theme.Icon.collapse : Theme.Icon.expand)
-                    }
-                    .font(Theme.Font.captionMedium)
-                    .foregroundStyle(Theme.accent)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("session-review-card.toggle")
             }
         }
     }

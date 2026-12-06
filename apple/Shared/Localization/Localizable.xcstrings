@@ -280781,29 +280781,6 @@
         }
       }
     },
-    "Collapse report": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse report"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "レポートを閉じる"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "收起报告"
-          }
-        }
-      }
-    },
     "Concern [Second Opinion]": {
       "extractionState": "manual",
       "localizations": {
@@ -281467,29 +281444,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "复用进行中评审"
-          }
-        }
-      }
-    },
-    "Show full report": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show full report"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "レポート全体を表示"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "展开完整报告"
           }
         }
       }
