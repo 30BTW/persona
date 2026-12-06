@@ -15,6 +15,7 @@ always-loaded text stays bounded.
 
 | Area | Docs |
 | --- | --- |
+| Optional integrations | [Guacamole Remote Desktop](../integrations/guacamole-rdp/README.md) deployment and verification |
 | Agent-to-Agent communication | `docs/integrations/a2a.md` session addresses, durable delivery, and the A2A JSON-RPC interface |
 | Super rules | `docs/SUPER_RULES.md` highest-priority rules and prior administrator approval for changes |
 | Start | `docs/README.md` navigation · `docs/operations/getting-started.md` setup without a terminal · `docs/assistant/onboarding.md` new-user onboarding · `docs/operations/config.md` config.json and hub.json · `docs/operations/collaboration.md` claims, PRs, templates · `docs/operations/development-workflow.md` complete change flow, build commands and local verification · `docs/protocol/i18n.md` localization |

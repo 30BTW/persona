@@ -213,7 +213,7 @@ export function MachineExtensionSections({ mid, heading }: { mid: string; headin
   return (
     <>
       {sections.map((s) => (
-        <MachineSection key={`${manager ?? ""}/${s.extension}/${s.id}`} place={s} mid={mid} manager={manager} heading={heading} />
+        <MachineSection key={`${manager ?? ""}/${s.extension}/${s.id}/${mid}`} place={s} mid={mid} manager={manager} heading={heading} />
       ))}
     </>
   );
@@ -236,7 +236,7 @@ function MachineSection({ place, mid, manager, heading }: { place: UIPlace; mid:
         ),
       )}
       <Suspense fallback={<Loading />}>
-        <OwnerScope extension={place.extension}><ExtensionUI extension={place.extension} ui={place.id} context={context} manager={manager} bare title={place.title} pages="open" onMissing={() => setGone(true)} /></OwnerScope>
+        <OwnerScope extension={place.extension}><ExtensionUI extension={place.extension} ui={place.id} context={context} manager={manager} bare title={place.title} pages="open" onMissing={() => setGone(true)} onUnsupported={() => setGone(true)} /></OwnerScope>
       </Suspense>
     </section>
   );

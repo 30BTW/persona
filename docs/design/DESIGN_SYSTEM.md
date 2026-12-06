@@ -3618,6 +3618,7 @@ its own issue.
 - Add a view-level `colorScheme` read only for drawn content that a dynamic color cannot express.
 - Web: class on the root, set before first paint, plus a `color-scheme` meta.
 - Web terminal: Terminal settings › Appearance (Match page by default, Light, Dark) gives the terminal's screen one scheme's page tokens with `[data-terminal-scheme]`, theme color and extension theme included, never a palette of its own (`docs/integrations/terminal.md` "Appearance").
+- Optional Web remote desktop viewers use a light or dark toolbar around a dark framebuffer. Connection feedback and controls stay outside the remote desktop. A new connection starts in view-only mode. Turning on keyboard and pointer input requires an explicit action, and the user can release input or disconnect from the toolbar. The operator adds the entry under the computer's Management tab through the [Guacamole extension](../../integrations/guacamole-rdp/README.md).
 
 ### 6.2 Dynamic Type
 
