@@ -66,6 +66,7 @@
 /server/internal/modules/phone-extra/
 /server/internal/modules/recording/
 /server/internal/modules/screen-share/
+/server/internal/modules/second-opinion/
 /server/internal/modules/task-workspace/
 /server/internal/modules/voice/
 /server/internal/modules/volc/

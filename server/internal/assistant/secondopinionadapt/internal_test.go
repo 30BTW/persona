@@ -67,7 +67,7 @@ func TestRepoAllowedHardening(t *testing.T) {
 		if got := normalizeRepoToken("github.com/org/pkg@v2"); got != "github.com/org/pkg@v2" {
 			t.Fatalf("@ inside path segment was truncated: %q", got)
 		}
-		if got := normalizeRepoToken("https://github.com/nwverse/evil/../persona"); got != "" {
+		if got := normalizeRepoToken("https://github.com/example/evil/../persona"); got != "" {
 			t.Fatalf("path traversal in remote URL must be rejected, got %q", got)
 		}
 	})
