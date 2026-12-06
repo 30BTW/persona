@@ -1501,6 +1501,20 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   landed (a fold). A line count has no allowance rows. A
   count that falls passes with a notice: `python3 scripts/ci/lower_baselines.py --only assistant-root` lowers the
   baseline ("Count ratchets" in `docs/operations/testing.md`).
+- **A component's `Host` only narrows**: `TestAssistantHostWidthOnlyShrinks`
+  (`server/internal/archguard/assistant_host_width_test.go`, #24451) counts every `type Host interface` under
+  `server/internal/assistant` with `go/parser`, every file whatever its build constraints, against
+  `server/internal/archguard/testdata/assistant_host_width.txt`. A component package is only a split if the component
+  asks the rest of the assistant for little, and a 149-method `Host` is the root package under another import path.
+  The number is the methods the interface declares itself; the interfaces it embeds are named beside it, not folded
+  in, so moving a method into a shared port is a visible act and not a way to make a number fall for free. The same
+  file holds `platform.Base` and every exported interface the `platform` package declares, and an embedded interface
+  no line caps fails until a line names it (`settings`, whose `Host` is four interfaces of its own). A component no
+  line knows takes at most 30 methods: `knowledge` at 30 is the widest `Host` anybody would call narrow today. With
+  `CI_BASE_SHA` a width is held to the merge base's too, so the room a narrowing left is not the next change's to
+  spend, and the baseline may only fall;
+  `python3 scripts/ci/lower_baselines.py --only assistant-host-width` lowers a line and drops one whose interface is
+  gone.
 - **Where new code goes**, in this order:
   1. a module, when it passes #13430's membership test (`docs/architecture/core-and-modules.md`: the owner can say "I
      never use this" and the core still works);

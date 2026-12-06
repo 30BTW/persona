@@ -74,11 +74,9 @@ def domain_counts(data):
     return counts
 
 
-def assistant_root_counts(data):
-    """The assistant root ratchet's baseline (server/internal/archguard/testdata/assistant_root.txt) as counts:
-    {"<key>": count} of its "<key> <count>" lines. Its allowances are a file of their own that the update leaves alone,
-    and scripts/test/assistant_root_pending.py fold, not this, takes a landed one into a count. Comments and blank lines
-    are left out."""
+def key_counts(data):
+    """A baseline of "<key> <count>" lines as counts, {"<key>": count}: one line per key, each key once, comments and
+    blank lines left out. The two archguard ratchets below read their baselines this way."""
     counts = {}
     for line in data.decode("utf-8").splitlines():
         fields = line.split("#", 1)[0].split()
@@ -88,6 +86,22 @@ def assistant_root_counts(data):
             raise ValueError("not a <key> <count> line of its own: " + line)
         counts[fields[0]] = int(fields[1])
     return counts
+
+
+def assistant_root_counts(data):
+    """The assistant root ratchet's baseline (server/internal/archguard/testdata/assistant_root.txt) as counts:
+    {"<key>": count} of its "<key> <count>" lines. Its allowances are a file of their own that the update leaves alone,
+    and scripts/test/assistant_root_pending.py fold, not this, takes a landed one into a count."""
+    return key_counts(data)
+
+
+def assistant_host_width_counts(data):
+    """The Host width ratchet's baseline (server/internal/archguard/testdata/assistant_host_width.txt) as counts:
+    {"<key>": count} of its "<key> <methods>" lines, the key a component's package path under
+    server/internal/assistant or platform.<Name>. The interfaces a line names beside its number are part of its
+    comment, which the update leaves alone, and the update adds no line: a component the baseline does not know is
+    held to the cap until a reviewed change gives it one (docs/server/architecture.md "The assistant root package")."""
+    return key_counts(data)
 
 
 RATCHETS = (
@@ -158,6 +172,11 @@ RATCHETS = (
             ["server/internal/archguard/testdata/assistant_root.txt"],
             ["go", "test", "-count=1", "-run", "^TestAssistantRootOnlyShrinks$", "./internal/archguard/"], cwd="server",
             env={"ASSISTANT_ROOT_UPDATE": "1"}, needs=("go",), parse=assistant_root_counts),
+    Ratchet("assistant-host-width", "methods each assistant component's Host interface declares, and the platform's "
+            "own interfaces", ["server/internal/archguard/testdata/assistant_host_width.txt"],
+            ["go", "test", "-count=1", "-run", "^TestAssistantHostWidthOnlyShrinks$", "./internal/archguard/"],
+            cwd="server", env={"ASSISTANT_HOST_WIDTH_UPDATE": "1"}, needs=("go",),
+            parse=assistant_host_width_counts),
 )
 
 

@@ -94,6 +94,28 @@ class AssistantRootCountsTests(unittest.TestCase):
             b"src_files 3\ntest_files 5\nservice_fields 1\n")), ["service_fields: added"])
 
 
+class AssistantHostWidthCountsTests(unittest.TestCase):
+    """The Host width baseline is "<key> <methods>" lines, the interfaces a line names beside its number part of its
+    comment; a lowering or a dropped line passes and a raise or a new line does not."""
+
+    def test_lines_read_as_counts(self):
+        self.assertEqual(lower_baselines.assistant_host_width_counts(
+            b"# a header\n\nschedule 149  # embeds platform.Base\nplatform.Base 16  # the shared base\n"),
+            {"schedule": 149, "platform.Base": 16})
+        for bad in (b"schedule many\n", b"schedule 149 16\n", b"schedule 149\nschedule 148\n"):
+            with self.subTest(text=bad), self.assertRaises(ValueError):
+                lower_baselines.assistant_host_width_counts(bad)
+
+    def test_a_lowering_or_a_dropped_line_passes_and_a_raise_or_a_new_line_does_not(self):
+        old = lower_baselines.assistant_host_width_counts(b"schedule 149\nagentdays 1\n")
+        self.assertEqual(only_lowers(old, lower_baselines.assistant_host_width_counts(b"schedule 148\nagentdays 1\n")), [])
+        self.assertEqual(only_lowers(old, lower_baselines.assistant_host_width_counts(b"schedule 149\n")), [])
+        self.assertEqual(only_lowers(old, lower_baselines.assistant_host_width_counts(b"schedule 150\nagentdays 1\n")),
+                         ["schedule: 149 -> 150"])
+        self.assertEqual(only_lowers(old, lower_baselines.assistant_host_width_counts(
+            b"schedule 149\nagentdays 1\nsettings 0\n")), ["settings: added"])
+
+
 class AssistantRootRatchetTests(unittest.TestCase):
     """The real update, TestAssistantRootOnlyShrinks with ASSISTANT_ROOT_UPDATE, over the checkout's baseline raised by
     one (put back afterwards): it comes back down to the counts, and --only assistant-root names it."""
