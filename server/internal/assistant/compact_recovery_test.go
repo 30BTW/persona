@@ -56,6 +56,37 @@ func TestCompactRecoveryAssemblyAndByteBudget(t *testing.T) {
 	}
 }
 
+func TestCompactRecoveryAssemblyDeduplicatesEntries(t *testing.T) {
+	const original = "  Keep\t<example> together. "
+	entries := func(category string) []prompts.RecoveryEntry {
+		return []prompts.RecoveryEntry{
+			{Source: category + "/first", Text: original},
+			{Source: category + "/duplicate", Text: "Keep <example>\n together."},
+			{Source: category + "/different-case", Text: "keep <example> together."},
+		}
+	}
+	for _, dedupAbout := range []bool{false, true} {
+		data := compactRecoveryData{
+			Rules: entries("rules"), Decisions: entries("decisions"), Pins: entries("pins"),
+			About: "Keep  <example> together.\nKeep the unique rule.",
+		}
+		// The first occurrence has too much provenance to fit, but the second can still be delivered.
+		data.Decisions = append(data.Decisions,
+			prompts.RecoveryEntry{Source: strings.Repeat("long-source", compactRecoveryBytes), Text: "Another decision."},
+			prompts.RecoveryEntry{Source: "decisions/fits", Text: "Another  decision."},
+		)
+		block := assembleCompactRecovery("English", "checkpoint", data, compactRecoveryBytes, dedupAbout)
+		if len(block) > compactRecoveryBytes || strings.Count(html.UnescapeString(block), original) != 3 ||
+			strings.Count(block, "/different-case") != 3 || strings.Contains(block, "/duplicate") ||
+			strings.Contains(block, "long-source") || !strings.Contains(block, "decisions/fits") {
+			t.Fatalf("expected unique entries with original text and provenance (About dedup %v):\n%s", dedupAbout, block)
+		}
+		if strings.Contains(block, "Keep  &lt;example&gt; together.") || strings.Contains(block, "Keep the unique rule.") == dedupAbout {
+			t.Fatalf("unexpected About Me rules (About dedup %v):\n%s", dedupAbout, block)
+		}
+	}
+}
+
 func TestCompactRecoveryTodoNotes(t *testing.T) {
 	ctx := context.Background()
 	s := newKBService(t, newFakeHub().withMachine())

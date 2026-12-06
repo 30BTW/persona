@@ -25,8 +25,8 @@ import (
 // conversation in memory and forgotten when it is compacted, which summarizes the old blocks away. A node restart
 // forgets it too, and the next message carries the whole snapshot again.
 //
-// A changed section is sent whole, except the ones whose rows carry an id of their own (rowIDs): of those only the
-// rows that are new or changed go out, with the ids of the rows that are gone (#9078). One task's row changes on
+// A changed section is sent whole unless its rows can be matched (rowIDs): of those only the rows that are new or
+// changed go out, with the identities of the rows that are gone (#9078). One task's row changes on
 // almost every message, and its siblings were most of what a conversation was told again.
 
 // snapshotSection is one top-level line of the snapshot with the indented lines under it; key is what it is about
@@ -63,6 +63,9 @@ var sectionCount = lazyre.New(` \d+ 个$`)
 // calendar: no more meetings today", "Following (3):" and "Following: nothing", "Lark unread chats 3 (…)" and
 // "Lark unread chats 4 (…)" (all in Chinese).
 func sectionKey(line string) string {
+	if strings.HasPrefix(line, englishTopicsSection+" (") {
+		return englishTopicsSection
+	}
 	k, _, _ := strings.Cut(line, "：")
 	k, _, _ = strings.Cut(k, "（")
 	k, _, _ = strings.Cut(k, "今天")
@@ -70,21 +73,26 @@ func sectionKey(line string) string {
 }
 
 const (
-	timeSection = "- 现在"
+	timeSection           = "- 现在"
+	knowledgeSection      = "- 知识库"
+	chineseTopicsSection  = "- 当前对话议题"
+	englishTopicsSection  = "- Conversation topics"
+	japaneseTopicsSection = "- この会話のトピック"
 	// listMark starts the snapshot's own sections; the lines before them say what the conversation is.
 	listMark = "- "
 )
 
-// rowIDs are the sections whose rows each carry an id of their own, and how a row tells it: a task's row its to-do
-// id, an Agents or unread-chats row the label it starts with (one row per label). The keys are sectionKeys of
-// prompts/assistant/snapshot.md and snapshot_own_tasks.md (TestSnapshotRowIDs renders them). The other sections have
-// no such rows and are compared whole: one line of items joined by "；", which their free text may hold too; the
-// Inbox follow-ups, which show a title and no id; the knowledge digest, whose rows sit under headings of its own.
+// rowIDs identifies rows by their to-do ID, label, knowledge path or rendered topic text. TestSnapshotRowIDs
+// exercises the templates that produce the section keys and rows.
 var rowIDs = map[string]func(row string) string{
-	"- Agents":       rowLabel,
-	"- 优先显示的开放任务详情":  rowTodo,
-	"- 这个对话派出或督办的任务": rowTodo,
-	"- 飞书未读会话":       rowLabel,
+	"- Agents":            rowLabel,
+	"- 优先显示的开放任务详情":       rowTodo,
+	"- 这个对话派出或督办的任务":      rowTodo,
+	"- 飞书未读会话":            rowLabel,
+	knowledgeSection:      rowKnowledge,
+	chineseTopicsSection:  rowTopic,
+	englishTopicsSection:  rowTopic,
+	japaneseTopicsSection: rowTopic,
 }
 
 // rowTodoID reads the task ID after its title. The source conversation can contain its own full-width parentheses.
@@ -107,6 +115,48 @@ func rowLabel(row string) string {
 	label, _, _ = strings.Cut(label, "：")
 	label, _, _ = strings.Cut(label, "（")
 	return strings.TrimSpace(label)
+}
+
+var (
+	knowledgeGroup = lazyre.New(`^  [^ -][^\r\n]*[（(][^()（）\r\n]+ ([a-z][a-z0-9_-]*)/[）)][：:]$`)
+	knowledgePath  = lazyre.New(`^  - .+（([a-z][a-z0-9_-]*/[^()（）\s；]+)）$`)
+	topicLine      = lazyre.New(`^\[(待处理|已交出|已了结|Needs action|Handed off|Resolved|対応が必要|引き継ぎ済み|解決済み)\] .+$`)
+	topicTrailer   = lazyre.New(`^(（另有 [1-9][0-9]* 项未列出）|\(\+[1-9][0-9]* more omitted\)|（ほか [1-9][0-9]* 件省略）)$`)
+)
+
+// rowKnowledge reads an entity path from a row paired with its group heading. A mismatched group or malformed
+// entity line has no ID.
+func rowKnowledge(row string) string {
+	group, line, _ := strings.Cut(row, "\n")
+	kind := knowledgeGroup.FindStringSubmatch(group)
+	path := knowledgePath.FindStringSubmatch(line)
+	if kind == nil || path == nil || !strings.HasPrefix(path[1], kind[1]+"/") {
+		return ""
+	}
+	return path[1]
+}
+
+const topicTrailerID = "omitted topics"
+
+// rowTopic uses the complete rendered row because titles and details have no unambiguous boundary or visible ID.
+// The optional count has its own identity so a new count replaces the old one.
+func rowTopic(row string) string {
+	line, ok := strings.CutPrefix(row, "  - ")
+	if !ok {
+		return ""
+	}
+	if topicTrailer.MatchString(line) {
+		return topicTrailerID
+	}
+	_, body, _ := strings.Cut(line, "] ")
+	if topicLine.MatchString(line) && strings.TrimSpace(body) != "" {
+		return line
+	}
+	return ""
+}
+
+func isTopicsSection(key string) bool {
+	return key == chineseTopicsSection || key == englishTopicsSection || key == japaneseTopicsSection
 }
 
 // sectionRows is a section's heading line and its rows: each indented line, with the lines indented deeper under it.
@@ -144,19 +194,56 @@ func idsOf(rows []string, id func(string) string) (ids []string, ok bool) {
 	return ids, true
 }
 
+// snapshotRowIDs pairs knowledge items with their group headings and validates the shape of knowledge and topic
+// sections. Omitted sections, empty groups and incomplete or ambiguous lists must be sent whole.
+func snapshotRowIDs(key, text string) (head string, rows, ids []string, ok bool) {
+	id := rowIDs[key]
+	if id == nil {
+		return "", nil, nil, false
+	}
+	head, rows = sectionRows(text)
+	if key == knowledgeSection {
+		if !strings.HasSuffix(head, "：") {
+			return "", nil, nil, false
+		}
+		var grouped []string
+		group := ""
+		emptyGroup := false
+		for _, row := range rows {
+			if strings.HasPrefix(row, "  - ") {
+				if group == "" {
+					return "", nil, nil, false
+				}
+				grouped = append(grouped, group+"\n"+row)
+				emptyGroup = false
+				continue
+			}
+			if emptyGroup || !knowledgeGroup.MatchString(row) {
+				return "", nil, nil, false
+			}
+			group = row
+			emptyGroup = true
+		}
+		if len(grouped) == 0 || emptyGroup {
+			return "", nil, nil, false
+		}
+		rows = grouped
+	}
+	ids, ok = idsOf(rows, id)
+	if ok && isTopicsSection(key) {
+		trailer := slices.Index(ids, topicTrailerID)
+		ok = len(rows) > 0 && (trailer == -1 || trailer > 0 && trailer == len(rows)-1)
+	}
+	return head, rows, ids, ok
+}
+
 // rowDelta is what changed in section key between the text a conversation has (old) and the snapshot's (text), row
 // by row: the rows that are new or changed, the ids of those that are gone, and the rows' order when the reader
 // could not tell it (prompts.TurnSection). ok is false when the section is not one to tell by rows: no rowIDs for
 // it, or a row on either side without an id of its own.
 func rowDelta(key, old, text string) (delta prompts.TurnSection, ok bool) {
-	id := rowIDs[key]
-	if id == nil {
-		return delta, false
-	}
-	oldHead, oldRows := sectionRows(old)
-	head, rows := sectionRows(text)
-	oldIDs, oldOK := idsOf(oldRows, id)
-	ids, newOK := idsOf(rows, id)
+	oldHead, oldRows, oldIDs, oldOK := snapshotRowIDs(key, old)
+	head, rows, ids, newOK := snapshotRowIDs(key, text)
 	if !oldOK || !newOK {
 		return delta, false
 	}
@@ -170,6 +257,7 @@ func rowDelta(key, old, text string) (delta prompts.TurnSection, ok bool) {
 	}
 	has := make(map[string]bool, len(rows))
 	var added []string
+	lastGroup := ""
 	for i, k := range ids {
 		has[k] = true
 		before, known := had[k]
@@ -177,18 +265,31 @@ func rowDelta(key, old, text string) (delta prompts.TurnSection, ok bool) {
 			added = append(added, k)
 		}
 		if !known || before != rows[i] {
-			delta.Rows = append(delta.Rows, rows[i])
+			row := rows[i]
+			if key == knowledgeSection {
+				group, line, _ := strings.Cut(row, "\n")
+				if group != lastGroup {
+					delta.Rows = append(delta.Rows, group)
+					lastGroup = group
+				}
+				row = line
+			}
+			delta.Rows = append(delta.Rows, row)
 		}
 	}
 	var kept []string // the order the reader has without being told: the rows it knew, then the new ones
-	for _, k := range oldIDs {
+	for i, k := range oldIDs {
 		if has[k] {
 			kept = append(kept, k)
 		} else {
+			if k == topicTrailerID {
+				k = strings.TrimPrefix(oldRows[i], "  - ")
+			}
 			delta.Removed = append(delta.Removed, k)
 		}
 	}
-	if !slices.Equal(append(kept, added...), ids) {
+	// These summaries are ranked again on each snapshot. Their rows communicate the relevant paths and statuses.
+	if key != knowledgeSection && !isTopicsSection(key) && !slices.Equal(append(kept, added...), ids) {
 		delta.Order = ids
 	}
 	return delta, true
@@ -268,7 +369,7 @@ func inlineDelta(key, old, text string) (delta prompts.TurnSection, skip, ok boo
 
 // changedSection is how section s goes to a conversation that has old of it: by rows where that is shorter (the
 // two are rendered to compare), else whole, which replaces all the conversation had of it. skip: it need not go at all
-// (inlineDelta).
+// (for example, when only a digest's ranking changed).
 func changedSection(s snapshotSection, old string) (section prompts.TurnSection, skip bool) {
 	whole := prompts.TurnSection{Text: s.text}
 	if delta, skip, ok := inlineDelta(s.key, old, s.text); ok {
@@ -280,8 +381,13 @@ func changedSection(s snapshotSection, old string) (section prompts.TurnSection,
 		}
 		return whole, false
 	}
-	if delta, ok := rowDelta(s.key, old, s.text); ok && turnSectionLen(delta) < turnSectionLen(whole) {
-		return delta, false
+	if delta, ok := rowDelta(s.key, old, s.text); ok {
+		if delta.Text == "" && len(delta.Rows) == 0 && len(delta.Removed) == 0 && len(delta.Order) == 0 {
+			return delta, true
+		}
+		if turnSectionLen(delta) < turnSectionLen(whole) {
+			return delta, false
+		}
 	}
 	return whole, false
 }
