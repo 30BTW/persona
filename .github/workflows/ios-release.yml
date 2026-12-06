@@ -210,7 +210,12 @@ jobs:
           test "$PERSONA_PRIVACY_PUBLIC_WORDS" = 'chyroc'
           umask 077
           mkdir -p "$RUNNER_TEMP/persona-public-config/persona"
-          printf '# The public account identifier is not private; all other privacy checks remain active.\n!chyroc\n' > "$RUNNER_TEMP/persona-public-config/persona/private-words.txt"
+          # !chyroc takes back the public account identifier. !chen takes back the ASC review
+          # contact's surname carried by the Apple release config: the same token is a generic
+          # Chinese surname used by committed public test fixtures (e.g. "Alice Chen"), so the
+          # release scan must not treat that common word as a repo leak (#24338). The scanner,
+          # its baselines and every other private value stay active; the value is never printed.
+          printf '# Public identifiers/generic fixture words are not private; all other checks remain active.\n!chyroc\n!chen\n' > "$RUNNER_TEMP/persona-public-config/persona/private-words.txt"
           printf 'XDG_CONFIG_HOME=%s\n' "$RUNNER_TEMP/persona-public-config" >> "$GITHUB_ENV"
 
       - name: Stage the exact source and its Meta-specific package-resolution input
