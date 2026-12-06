@@ -43,8 +43,8 @@ const launcherURL = () => `/api/v1/machines/${session().machine_id}/launchers`;
 const catalogCalls = () => fetchCalls.filter(({ url }) => url.includes("/launchers"));
 const requests = (manager: string, launcher = "codex") => [
   `${launcherURL()}?purpose=assistant`,
-  `${launcherURL()}?purpose=assistant.main`,
   `${launcherURL()}/${launcher}/models?purpose=assistant`,
+  `${launcherURL()}?purpose=assistant.main`,
 ].map((url) => ({ url, manager }));
 function expectManagerCatalogs(...managers: string[]) {
   const expected = managers.flatMap((manager) => requests(manager));

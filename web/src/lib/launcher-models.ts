@@ -123,6 +123,8 @@ export interface MachineLaunchers {
   launchers: Launcher[];
   /** Absent from an older hub; null when the purpose is not a launcher use. */
   default?: LauncherDefault | null;
+  /** Present only for `?purpose=assistant` on managers that include the main chat's default. */
+  main_default?: LauncherDefault | null;
   /** "New agent" only: absent from an older hub, with no profile in use, or none whose launcher this computer has. */
   tiers?: PickerTier[];
   /** The profile the presets come from (they follow its switches). */
