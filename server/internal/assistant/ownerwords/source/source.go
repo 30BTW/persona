@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/chatsearch"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -21,8 +22,10 @@ import (
 // the weekly review's OwnerWords reads: what it leaves out is sorted only by why (ownerElsewhere). Of what it keeps, a
 // line the transcript does not count as a typed turn (transcript.UserInputPositions: a task's notice, a wake-up, a
 // supervision line) is the system's. A Persona conversation's other lines are the owner's, written in the app. In an
-// Agent's session every message reaches the transcript the same way, typed by the owner or not, so the rest is told
-// apart by what proves its sender, strongest first:
+// Agent's session every message reaches the transcript the same way, typed by the owner or not. What the manager
+// typed there itself without a mark is known by its exact template (personaTyped, #24235): a task leader's supervision
+// message is the system's, the owner's card answer it worded for a task's Agent a relay. The rest is told apart by what
+// proves its sender, strongest first:
 //
 //   - the owner-input record of the owner's own app send (owner_agent_words.go, #22076): owner_app;
 //   - another session's tool call that carried the same words in the ownerLookback before the line arrived (an Agent
@@ -91,6 +94,9 @@ func judgeOwnerLine(l ownerLine) ownerVerdict {
 		return ownerVerdict{skip: true}
 	}
 	text := textfmt.Clip(words, ownerTextMax)
+	if source, why, ok := personaTyped(words); ok && !l.persona {
+		return ownerVerdict{source: source, why: why, text: text}
+	}
 	switch {
 	case !l.typedTurn:
 		return ownerVerdict{source: ownerSourceSystem, why: "the transcript does not count it as a typed turn (a notice, a wake-up or a supervision line)", text: text}
@@ -100,6 +106,26 @@ func judgeOwnerLine(l ownerLine) ownerVerdict {
 		return ownerVerdict{source: ownerSourceRoute, why: "sent through Persona's message route, with no record that the owner's app sent it", text: text, words: words}
 	}
 	return ownerVerdict{source: ownerSourceTyped, why: "no other sender found: typed at the computer, or sent from the app before Persona recorded app sends", text: text, words: words}
+}
+
+// agentRelays are the strings the manager words the owner's answer in for a task's Agent (a card's option, a reply
+// from another channel): assistant-reports' *_to_agent, in every language.
+var agentRelays = i18n.NewCatalogMatcher(func(key string) bool {
+	return strings.HasPrefix(key, "assistant-reports.") && strings.HasSuffix(key, "_to_agent")
+})
+
+// personaTyped is the source of words the manager typed into an Agent's terminal itself, known by their exact
+// template: such a line reaches the transcript as typed text (a long one as a paste the reader unwraps), with no id and
+// no message-source block, as if the owner had typed it (#24235). false for anything else.
+func personaTyped(words string) (source, why string, ok bool) {
+	words = strings.TrimSpace(words)
+	if prompts.IsWorkerSupervise(words) {
+		return ownerSourceSystem, "Persona's supervision message to a task leader (agents/worker_supervise)", true
+	}
+	if key := agentRelays.Key(words); key != "" {
+		return ownerSourceRelay, "Persona relayed the owner's answer to the task's Agent (" + key + ")", true
+	}
+	return "", "", false
 }
 
 // NotOwnerWords: words the chat search index keeps that are still not the owner's to read back: a command, or

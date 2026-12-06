@@ -3,6 +3,8 @@ package prompts
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 func RenderAgentSessionName() string { return render("agents/session_name", nil) }
@@ -371,6 +373,16 @@ func RenderSlimTaskHandoff(h SlimTaskHandoff) string { return render("agents/tas
 // assistant/task_leader.go): what each task of its own needs, from the same entries a conversation's message lists.
 func RenderWorkerSupervise(entries []SuperviseEntry) string {
 	return render("agents/worker_supervise", struct{ Entries []SuperviseEntry }{entries})
+}
+
+// workerSuperviseHeadRe is the first line of agents/worker_supervise, exactly as it renders.
+var workerSuperviseHeadRe = lazyre.New(`^Persona · supervision: [0-9]+ (?:of the worker tasks you handed out with task_plan need you|updates need your attention)\. This message is not from the user\.$`)
+
+// IsWorkerSupervise says whether text is a supervision message a task leader's agent got (RenderWorkerSupervise),
+// read by its first line: the manager types it into the leader's terminal with nothing else that marks it (#24235).
+func IsWorkerSupervise(text string) bool {
+	head, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return workerSuperviseHeadRe.MatchString(head)
 }
 
 // AgentCloseoutRequired is what an agent is told when its stop is held for a missing closeout (#3612).
