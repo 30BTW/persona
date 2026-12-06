@@ -641,6 +641,9 @@ describe("read-only collapsed history branches (#18238)", () => {
           anchor_item_id: "a1#0",
           replaced_item_id: "u2_old#0",
           version_index: 1,
+          // The hub counts a rewound tail with the current conversation, before any replacement (#24122).
+          total: 2,
+          return_version_index: 2,
           kind: "rewind",
           source: "hub",
           read_only: true,
