@@ -132,6 +132,7 @@
   "chat-sessiondialogs.permission_mode",
   "chat-sessiondialogs.speed_fast",
   "chat-steps",
+  "chat-subagentcard.group_title",
   "chat-subagentcard.harness_workflow",
   "chat-subagentcard.open_in_background",
   "chat-subagentcard.running_for",

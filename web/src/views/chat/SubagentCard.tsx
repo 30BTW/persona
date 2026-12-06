@@ -235,7 +235,6 @@ function SubagentCardView({
   };
   return (
     <TaskCard
-      icon="agent"
       label={t("chat-subagentcard.subagent")}
       title={title}
       status={status}
@@ -246,7 +245,7 @@ function SubagentCardView({
       data={{ "data-subagent-card": status, "data-tool-use": use.tool_use_id }}
     >
       <Collapse open={open} lazy>
-        <div className="mt-2 border-l-2 border-tool-rail pl-3 text-[13px] leading-5 text-ink-2" data-subagent-details>
+        <div className="mt-1 mr-3.5 mb-2.5 ml-11 border-l-2 border-tool-rail pl-3 text-[13px] leading-5 text-ink-2" data-subagent-details>
           <StepTelemetry items={stepItems} durationMs={tookMs} className="mb-1.5" />
           {summary && prompt && summary !== prompt && <p className="mb-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{summary}</p>}
           {(prompt || summary) && <p className="mb-1 whitespace-pre-wrap [overflow-wrap:anywhere]" data-subagent-prompt>{prompt || summary}</p>}

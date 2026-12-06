@@ -133,7 +133,8 @@ describe("FeedLineView in the main chat", () => {
     expect(host.querySelector('input[type="checkbox"]')).toBeNull();
     const handoff = host.querySelector('button[data-handoff-card="box/worker"]');
     expect(handoff?.textContent).toContain("Check the build");
-    expect(handoff?.textContent).toContain("已启动");
+    // its session is not in yet, so the row's state column says it is starting (P6 N2: no "Started" chip)
+    expect(handoff?.querySelector('[data-handoff-state="starting"]')?.textContent).toBe("正在启动 Agent");
   });
 
   it("recovers the existing handoff without exposing an older hub's stale Start refusal", async () => {
@@ -175,7 +176,7 @@ describe("FeedLineView in the main chat", () => {
     emit("task_plan", { plan: { ...settled, tasks: [{ ...settled.tasks[0]!, todo_id: "t-retried" }] } });
 
     expect(host.querySelectorAll("[data-handoff-card]")).toHaveLength(1);
-    expect(host.querySelector('button[data-handoff-card="box/retry-worker"] [data-handoff-wake="started"]')).not.toBeNull();
+    expect(host.querySelector('button[data-handoff-card="box/retry-worker"] [data-handoff-state="starting"]')).not.toBeNull();
     expect(host.querySelector("[data-handoff-failure]")).toBeNull();
     expect(host.querySelector("[data-plan-actions]")).toBeNull();
   });

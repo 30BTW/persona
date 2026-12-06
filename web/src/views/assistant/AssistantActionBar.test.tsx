@@ -637,10 +637,13 @@ describe("Assistant Needs you / In progress trays", () => {
   it("draws the dispatched Agent as a hand-off card that opens it in the side panel, or its page set to Full page, not the In progress tray (#3700, #5096, #5424)", () => {
     const card = host.querySelector<HTMLButtonElement>('[data-handoff-card="demo/worker"]')!;
     expect(card.tagName).toBe("BUTTON");
-    // the Agent's own title, Started, and its state
-    expect(card.textContent).toContain("Demo agent");
-    expect(card.querySelector('[data-handoff-wake="started"]')?.textContent).toBe(t("assistant-tasks.handoff_wake_started"));
-    expect(card.querySelector('[data-handoff-state="working"]')).not.toBeNull();
+    // the task's own words and its state; the Agent's own title is in the row's tooltip, and an Agent the dispatch
+    // started wears no chip: the state column says what it is doing (P6 N1 / N2, the owner 2026-12-06)
+    expect(card.textContent).toContain("Demo task");
+    expect(card.textContent).not.toContain("Demo agent");
+    expect(card.title).toContain("Demo agent");
+    expect(card.querySelector("[data-handoff-wake]")).toBeNull();
+    expect(card.querySelector('[data-handoff-state="working"]')?.textContent).toBe(t("lib-state-labels.working"));
     act(() => card.click());
     expect(getPanel()).toEqual({ kind: "agent", mid: "demo", sid: "worker" });
     expect(opened()).toBe("/");
@@ -676,22 +679,21 @@ describe("Assistant Needs you / In progress trays", () => {
         await vi.dynamicImportSettled();
         await new Promise((r) => setTimeout(r, 0));
       });
-      // 3+ cards default to a compact summary group (#17766) while surfacing up to 2 urgent attention cards (failed + needs_you)
+      // several hand-offs share one card: a head counting them, then every one as a progress row, in plan order with
+      // no duplicates (P6 Q3 / N3, the owner 2026-12-06; a fold only past HANDOFF_ROWS_SHOWN)
       const group = host.querySelector("[data-handoff-cards]")!;
       expect(group.getAttribute("data-handoff-cards")).toBe("4");
-      expect(group.getAttribute("data-handoff-group")).toBe("collapsed");
-      const toggle = group.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]")!;
-      expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      const surfaced = [...group.querySelectorAll<HTMLElement>("[data-handoff-card]")];
-      expect(surfaced.map((el) => el.getAttribute("data-handoff-card"))).toEqual(["tray-plan-many/2", "demo/second"]);
-      // expanding reveals all 4 cards in original plan order with no duplicates
-      act(() => toggle.click());
-      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(group.getAttribute("data-handoff-group")).toBe("open");
+      expect(group.querySelector("[data-handoff-group-head]")!.textContent).toContain(t("assistant-tasks.multi_handoff_title", { count: 4 }));
+      expect(group.querySelector("[data-handoff-group-toggle]")).toBeNull();
+      expect(group.querySelector('[data-testid="handoff-group-more"]')).toBeNull();
       const cards = [...group.querySelectorAll<HTMLElement>("[data-handoff-card]")];
       expect(cards.map((el) => [el.tagName, el.getAttribute("data-handoff-card")])).toEqual([["BUTTON", "demo/worker"], ["BUTTON", "demo/second"], ["BUTTON", "demo/third"], ["DIV", "tray-plan-many/2"]]);
-      // an Agent that needs you says so on its card; one without a title of its own takes its task's
+      // an Agent that needs you says so in its row's state column; every row is named by its task, the Agent's own
+      // title in the tooltip, so the two Agents of one task read alike (P6 N1's accepted cost)
       expect(cards[1]!.querySelector('[data-handoff-state="needs_you"]')).not.toBeNull();
-      expect(cards[1]!.textContent).toContain("Second agent");
+      expect(cards[1]!.textContent).toContain("Second task");
+      expect(cards[1]!.getAttribute("title")).toContain("Second agent");
       expect(cards[2]!.textContent).toContain("Second task");
       expect(cards[3]!.textContent).toContain("Failed task");
       // in plain words (#8237): the raw "machine offline" is the task's details'
@@ -1125,7 +1127,7 @@ describe("Assistant Needs you / In progress trays", () => {
     await act(async () => putTodo(todo));
     await act(async () => { entry("needs").click(); await import("./TaskDecision"); });
     await openRows();
-    expect(host.textContent!.split(todo.title).length - 1, "an opened row names its task once").toBe(1);
+    expect(trays()!.split(todo.title).length - 1, "an opened row names its task once").toBe(1);
     const row = host.querySelector('[data-brief-row="accept"]')!;
     expect([...row.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual([t("assistant-brief.open"), t("assistant-brief.finish"), t("assistant-task-actions.later"), t("assistant-task-actions.dismiss_draft"), t("assistant-brief.take")]);
     const read = vi.mocked(fetch).getMockImplementation()!;

@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Item } from "../../lib/types";
 import type { Step } from "../../lib/turns";
-import type { ToolStep, WorkGroupNode } from "../../lib/work-groups";
+import type { ToolStep, WorkGroupNode, WorkNode } from "../../lib/work-groups";
 import { Icon } from "../../ui/icons";
 import { ActionRow, argumentLines, computeIntralineDiff, DIFF_FOLD_LINES, DiffBlocks, diffStats, editDiffs, foldDiffs, formatUnifiedDiff, inlineInput, lineDiff, presentAction, truncateParam } from "./ActionRow";
 import { inOpenedFold, MAX_EXPANDED_ENTRIES, openFoldRange } from "./expanded";
@@ -12,8 +12,9 @@ import { SubagentCard } from "./SubagentCard";
 import { LiveThinking } from "./ThinkingCard";
 import { ThinkingRow } from "./ThinkingRow";
 import { turnCapsule } from "./TurnStatusCapsule";
-import { clusterWorkChildren, summarizeWorkSteps, WorkGroup, type WorkProps } from "./WorkGroup";
+import { clusterWorkChildren, summarizeWorkSteps, WorkGroup, WorkNodes, type WorkProps } from "./WorkGroup";
 import { ClusterRow } from "./ClusterRow";
+import { t } from "../../i18n";
 
 beforeAll(async () => {
   await turnCapsule.load();
@@ -33,8 +34,22 @@ describe("WorkGroup", () => {
     const head = renderToStaticMarkup(<WorkGroup g={group([tool("t1", "Grep", { pattern: "x" })], false, 3000)} p={props} />);
     // the margin gives back what the height adds, so the group does not move
     expect(head).toContain(`[@media(pointer:coarse)]:-my-[7.5px] ${coarse}`);
-    expect(renderToStaticMarkup(<SubagentCard step={tool("a1", "Task", { description: "查", prompt: "p" })} status="completed" mid="m" />)).toContain(coarse);
+    // a task the agent started is a progress row, a finger tall on every pointer (#24666, P6 Q3)
+    expect(renderToStaticMarkup(<SubagentCard step={tool("a1", "Task", { description: "查", prompt: "p" })} status="completed" mid="m" />)).toContain("min-h-11");
     expect(renderToStaticMarkup(<PlanCard id="p" todos={[{ content: "读", status: "pending" }]} />)).toContain(coarse);
+  });
+
+  it("draws the tasks the agent started next to each other as rows of one card, one as a card of its own (#24666)", () => {
+    const nodes = (ids: string[]): WorkNode[] => ids.map((id) => ({ kind: "step", step: tool(id, "Task", { description: id, prompt: "p" }) }));
+    const two = renderToStaticMarkup(<WorkNodes nodes={nodes(["a1", "a2"])} p={props} />);
+    expect(two).toContain('data-task-cards="2"');
+    expect(two).toContain(t("chat-subagentcard.group_title", { count: 2 }));
+    const one = renderToStaticMarkup(<WorkNodes nodes={nodes(["a1"])} p={props} />);
+    expect(one).toContain('data-task-cards="1"');
+    expect(one).not.toContain("data-task-cards-head");
+    // a row between them is a row: the tasks on either side are cards of their own
+    const split = renderToStaticMarkup(<WorkNodes nodes={[...nodes(["a1"]), { kind: "step", step: tool("t1", "Grep", { pattern: "x" }) }, ...nodes(["a2"])]} p={props} />);
+    expect(split.match(/data-task-cards="1"/g)).toHaveLength(2);
   });
 
   it("while live: shows current active action in capsule, shimmer and trailing inline clock, with no zero counter or preview", () => {

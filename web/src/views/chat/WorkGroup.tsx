@@ -18,6 +18,7 @@ import { nodeItemIds } from "../../lib/chat-search";
 import { Answer } from "./SegmentView";
 import { NoticeRow, Thumb } from "./Steps";
 import { TurnStatusCapsule } from "./TurnStatusCapsule";
+import { TaskCardGroup } from "./TaskCard";
 import { WorkflowCallCard } from "./WorkflowCard";
 import { LiveThinking as LiveThinkingLine } from "./ThinkingCard";
 import { t } from "../../i18n";
@@ -72,6 +73,11 @@ const workflowCard = (s: ToolStep, p: WorkProps) => isWorkflowStep(s) && Boolean
 /** A step drawn as an action row, sitting with the rows next to it. */
 const drawnAsRow = (s: Step, p: WorkProps): s is ToolStep =>
   (p.trace && s.kind === "tool") || isRowStep(s) || (isWorkflowStep(s) && !workflowCard(s, p)) || (isPlanStep(s) && p.plan !== undefined && s.id !== p.plan);
+
+/** A step drawn as a task the agent started (TaskCard): a subagent, a child session or a workflow run. Those next to
+ *  each other are rows of one card (#24666, P6 Q3), in the order they were started. */
+const drawnAsTask = (s: Step, p: WorkProps): s is ToolStep =>
+  !p.trace && s.kind === "tool" && (isChildSessionStep(s) || isAgentStep(s) || workflowCard(s, p));
 
 const READ_TOOLS = new Set(["Read", "NotebookRead"]);
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -377,18 +383,24 @@ export function clusterWorkChildren(children: readonly WorkNode[]): ClusteredWor
   return out;
 }
 
-/** Nodes in order; tool calls next to each other sit together without a gap, like cindy's tool segments; each subagent
- *  is a card of its own, in the order it was launched (#5030). `fade`: the agent's words among them that just
- *  came in fade in (fresh-words.ts); not inside a group. `limit`: only the first that many steps for now (an open
- *  group's budget, work-budget.ts); absent, all of them. */
+/** The tasks the agent started next to each other, drawn as rows of one card (#24666, P6 Q3). */
+type TaskRun = { kind: "tasks"; steps: ToolStep[] };
+
+/** Nodes in order; tool calls next to each other sit together without a gap, like cindy's tool segments; the tasks the
+ *  agent started are rows of one card, in the order it started them (#5030, #24666). `fade`: the agent's words among
+ *  them that just came in fade in (fresh-words.ts); not inside a group. `limit`: only the first that many steps for
+ *  now (an open group's budget, work-budget.ts); absent, all of them. */
 export function WorkNodes({ nodes, p, live, fade, limit, liveAnswerTarget }: { nodes: WorkNode[]; p: WorkProps; live?: boolean; fade?: boolean; limit?: number; liveAnswerTarget?: RefObject<HTMLDivElement | null> }) {
   const { shown, limits } = withinBudget(nodes, limit);
-  const runs: (WorkNode | ToolStep[])[] = [];
+  const runs: (WorkNode | ToolStep[] | TaskRun)[] = [];
   for (const n of shown) {
     const last = runs[runs.length - 1];
     if (n.kind === "step" && drawnAsRow(n.step, p)) {
       if (Array.isArray(last)) last.push(n.step);
       else runs.push([n.step]);
+    } else if (n.kind === "step" && drawnAsTask(n.step, p)) {
+      if (!Array.isArray(last) && last?.kind === "tasks") last.steps.push(n.step);
+      else runs.push({ kind: "tasks", steps: [n.step] });
     } else {
       runs.push(n);
     }
@@ -402,6 +414,10 @@ export function WorkNodes({ nodes, p, live, fade, limit, liveAnswerTarget }: { n
               <ActionRow key={s.id} step={s} running={live && !s.result} mid={p.mid} sid={p.sid} trace={p.trace} inlineDiff={Boolean(p.nested && p.currentRun && p.rowsLive)} />
             ))}
           </div>
+        ) : run.kind === "tasks" ? (
+          <TaskCardGroup key={run.steps[0]!.id} count={run.steps.length}>
+            {run.steps.map((step) => <StepView key={step.id} step={step} p={p} live={live} />)}
+          </TaskCardGroup>
         ) : run.kind === "group" ? (
           <WorkGroup key={run.id} g={run} p={p} limit={limits?.get(run)} liveAnswerTarget={run.live ? liveAnswerTarget : undefined} />
         ) : (

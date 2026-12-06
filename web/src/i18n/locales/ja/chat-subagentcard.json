@@ -1,5 +1,6 @@
 {
   "subagent": "サブエージェント",
+  "group_title_other": "Agent が出した{count}件の仕事",
   "untitled_task": "サブエージェントのタスク",
   "expand_details": "サブエージェントの詳細を展開",
   "collapse_details": "サブエージェントの詳細を折りたたむ",

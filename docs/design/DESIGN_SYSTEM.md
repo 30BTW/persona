@@ -3176,6 +3176,16 @@ line. Order, kicker and the source label (#18618) are unchanged, and an opened r
 Why a line of its own and not the kicker column: the kicker says what kind of wait it is, and a time of several parts
 would push it off a narrow row. iOS follows; Android after it, as #17115 does.
 
+**Progress is a row, not a card** (#24666, the card audit's P6, the owner 2026-12-06). Nothing that only reports
+progress is a card: a hand-off, a subagent, a child session and a workflow run are each one row — the state's mark,
+the title, a second line saying when it last moved or what holds it, the state word in a right-hand column and a
+fixed end slot. The title is the task's own words; an Agent session's own title, often a branch-like code name, lives
+in the row's tooltip and on its page. A chip on the row says only where the Agent came from (Already active,
+Continuation): a chip that repeats the state column is dropped. Two or more rows that belong to one dispatch, or that
+the agent started next to each other, share one card under a one-line head that counts them; five rows show at once
+and **Show all N** opens the rest. One of them is the same row in a card of its own. Colour says state only, never
+the kind of task. iOS follows.
+
 The task cards follow `docs/design/task-cards.md`, which holds the state tables and the reasons.
 
 The Web task panel (#23130) shows the to-do's notes, acceptance criteria, links, timing and actions below any startup

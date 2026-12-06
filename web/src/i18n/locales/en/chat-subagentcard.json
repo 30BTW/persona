@@ -1,5 +1,7 @@
 {
   "subagent": "Subagent",
+  "group_title_one": "{count} job the agent started",
+  "group_title_other": "{count} jobs the agent started",
   "untitled_task": "Subagent task",
   "expand_details": "Show subagent details",
   "collapse_details": "Hide subagent details",
