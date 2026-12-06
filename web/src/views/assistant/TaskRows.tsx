@@ -108,8 +108,10 @@ export function AssistantReviewRow({ item: { card, todo, countsOpen }, waitingFo
 /** One slot, one row: live task/session state wins over historical feed metadata. `fresh`: a Finished row the owner has
  *  not opened since it finished (#10922), drawn as new with Just finished's mark and word, as the To-dos page names it.
  *  `steps`: the In progress tray's row (#24551), which opens in place onto its steps (lib/assistant-overview
- *  `buildRowSteps`) and the Agent's own words, which its folded line leaves out; without it a click opens the task. */
-export function ProgressTaskRow({ card, conversation, activity, countsOpen, subtasks, supervisorReview, inFinished, fresh = false, onOpen, steps }: { card: TaskCardMetadata; conversation: string; activity?: BackgroundWork; countsOpen: boolean; subtasks?: readonly Todo[]; supervisorReview?: boolean; inFinished?: boolean; fresh?: boolean; onOpen?: () => void; steps?: RowSteps }) {
+ *  `buildRowSteps`) and the Agent's own words, which its folded line leaves out; without it a click opens the task.
+ *  `endSlotTaken`: the caller draws its own control over the row's end slot (the Finished rows' ×, #24596), so the row
+ *  leaves the slot's room but no mark of its own. */
+export function ProgressTaskRow({ card, conversation, activity, countsOpen, subtasks, supervisorReview, inFinished, fresh = false, onOpen, steps, endSlotTaken = false }: { card: TaskCardMetadata; conversation: string; activity?: BackgroundWork; countsOpen: boolean; subtasks?: readonly Todo[]; supervisorReview?: boolean; inFinished?: boolean; fresh?: boolean; onOpen?: () => void; steps?: RowSteps; endSlotTaken?: boolean }) {
   const [open, setOpen] = useState(false);
   const stepsId = useId();
   const opened = useRef<HTMLDivElement>(null);
@@ -269,7 +271,8 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, subt
         {stateLabel}
       </span>
       <span className="flex w-4 shrink-0 justify-center">
-        {usageLimitMark ? <Icon name="info" className="text-orange" />
+        {endSlotTaken ? <Icon name="chevronRight" className="text-ink-3 group-hover/finished:opacity-0 [@media(hover:none)]:opacity-0" />
+          : usageLimitMark ? <Icon name="info" className="text-orange" />
           : opens ? <DisclosureChevron open={open} size={15} className="text-ink-3" />
           : <Icon name="chevronRight" className="text-ink-3" />}
       </span>
@@ -452,7 +455,7 @@ export function NeedsYouBody({ item, nested = false, calmVerify = false, onOpenC
   if (status === "failed")
     return (
       <Suspense fallback={<div data-needs-row={item.key} {...taskOpenAttr} className="truncate rounded-control bg-danger-wash px-3 py-2 text-sm">{todo.title}</div>}>
-        <NeedsYouPart rowKey={item.key} failed={todo} countsOpenAttr={taskOpenAttr} />
+        <NeedsYouPart rowKey={item.key} failed={todo} hideTitle={nested} countsOpenAttr={taskOpenAttr} />
       </Suspense>
     );
   return (

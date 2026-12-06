@@ -430,7 +430,7 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
     expect(queued.textContent).toContain("Build backend API");
     expect(row("run-1")).not.toBeNull();
     expect(row("ext-1")).not.toBeNull();
-    expect(host.querySelector("[data-progress-shelved]")?.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-progress-shelved] button")?.getAttribute("aria-expanded")).toBe("false");
     expect(row("shelved-1")).toBeNull();
   });
 

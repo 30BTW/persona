@@ -10,13 +10,15 @@ import { heldDelivery, interruption, updateTodo, type Todo, type TodoStatus } fr
 import { cx, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { progressOf, useTaskNow } from "./Tasks";
-import { retryTaskNow, ROW_ACTIONS, useRetrying, waitsLabel } from "./TaskRows";
+import { OpenEntry, retryTaskNow, ROW_ACTIONS, useRetrying, waitsLabel } from "./TaskRows";
+import { TaskWaitInfo } from "./TaskWaitInfo";
 
 /** A task in Needs you that only waits (#8237): cut off by the model service, with why and Continue (its receipt card's
  *  until then); waiting for review, with what it handed in; finished work held for the owner's OK, with what holds it
  *  and Open task, the pull request when there is one and a two-step Mark done with Undo (nothing to approve on the row
- *  itself, #13191, #13541); else what it waits for. The title opens the task. */
-export default function WaitingTaskRow({ rowKey, todo, status, countsOpenAttr }: { rowKey?: string; todo: Todo; status: TodoStatus; countsOpenAttr: { "data-counts-open"?: string } }) {
+ *  itself, #13191, #13541); else what it waits for. The title opens the task. `hideTitle`: drawn inside its opened
+ *  Needs you row (#24596), whose folded line already says the title and what it waits for. */
+export default function WaitingTaskRow({ rowKey, todo, status, countsOpenAttr, hideTitle = false }: { rowKey?: string; todo: Todo; status: TodoStatus; countsOpenAttr: { "data-counts-open"?: string }; hideTitle?: boolean }) {
   const task = useTaskNow(todo);
   const retrying = useRetrying(todo.id);
   const summary = useFeed((s) => {
@@ -70,14 +72,14 @@ export default function WaitingTaskRow({ rowKey, todo, status, countsOpenAttr }:
   };
   return (
     <div data-needs-row={rowKey} {...countsOpenAttr} data-waiting-task={todo.id} className={cx("flex flex-col gap-1.5 rounded-control px-3 py-2 text-sm", cutOff ? "bg-danger-wash" : "bg-field")}>
-      <div className="flex min-w-0 items-center gap-2">
+      {!hideTitle && <div className="flex min-w-0 items-center gap-2">
         <Icon name={cutOff ? "info" : "hand"} className={cx("shrink-0", cutOff ? "text-red" : "text-status-needs-ink")} />
         <button type="button" onClick={() => openTask(todo.id)} className="min-w-0 flex-1 truncate text-left hover:underline">{todo.title}</button>
         <span className={cx("shrink-0 text-xs", cutOff ? "text-ink" : "text-ink-2")}>{label}</span>
-      </div>
-      {line && <div className={cx("pl-6 text-xs", cut && !cut.canContinue ? "whitespace-normal" : "truncate", cutOff ? "text-ink" : "text-ink-2")}>{line}</div>}
+      </div>}
+      {line && <div className={cx("text-xs", hideTitle ? "" : "pl-6", cut && !cut.canContinue ? "whitespace-normal" : "truncate", cutOff ? "text-ink" : "text-ink-2")}>{line}</div>}
       {approval && (
-        <div data-card-keys className={cx(ROW_ACTIONS, "flex-wrap")}>
+        <div data-card-keys className={cx(ROW_ACTIONS, "flex-wrap", hideTitle && "pl-0")}>
           <button type="button" data-open-task={todo.id} onClick={() => openTask(todo.id)} className="touch-hit inline-flex items-center gap-1 whitespace-nowrap font-semibold text-ink hover:underline">
             {t("assistant-tasks.open_task")}
           </button>
@@ -106,8 +108,11 @@ export default function WaitingTaskRow({ rowKey, todo, status, countsOpenAttr }:
           </button>
         </div>
       )}
+      {/* opened from its folded row (#24596): what it waits for in full, since the folded line says only the kind */}
+      {hideTitle && todo.wait != null && <TaskWaitInfo todo={todo} expanded />}
+      {hideTitle && !approval && !canContinue && <OpenEntry title={todo.title} onOpen={() => openTask(todo.id)} />}
       {canContinue && (
-        <div className={ROW_ACTIONS}>
+        <div className={cx(ROW_ACTIONS, hideTitle && "pl-0")}>
           <button type="button" data-continue-task={todo.id} disabled={retrying} onClick={() => retryTaskNow(todo, "continue")} className="touch-hit inline-flex items-center gap-1 whitespace-nowrap font-semibold text-ink hover:underline disabled:opacity-50 disabled:hover:no-underline">
             <Icon name="retry" size={12} />
             {retrying ? t("assistant-tasks.retrying") : t("assistant-tasks.continue")}

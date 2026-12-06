@@ -7,7 +7,9 @@ import { compareWaitAge } from "../../lib/task-wait";
 import { openMergePRs } from "../../lib/todo-triage";
 import type { Todo } from "../../lib/todos";
 import { Icon } from "../../ui/icons";
-import { cx, useNow } from "../../ui/atoms";
+import { useNow } from "../../ui/atoms";
+import { DisclosureChevron } from "../../ui/Disclosure";
+import { DisclosureBody } from "../../ui/DisclosureSection";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 
 // The Finished tray's rows (#10922) load in this chunk too: one lazy entry for the trays drawn on intent, not one each.
@@ -69,13 +71,11 @@ function ParkedTaskGroupRow({ item, subtasks }: { item: RunningTask; subtasks: r
         subtasksId={subtasksId}
         onToggleSubtasks={() => setOpen((was) => !was)}
       />
-      {open && (
-        <div id={subtasksId} data-parked-subtasks={item.todo.id} className="border-t border-line/60 bg-field/35 pl-5">
-          <div className="divide-y divide-line/60 border-l-2 border-line/80">
-            {subtasks.map((child) => <ParkedTaskRow key={child.key} todo={child.todo} countsOpen={child.countsOpen} />)}
-          </div>
+      <DisclosureBody open={open} lazy id={subtasksId} className="border-t border-line/60 bg-field/35 pl-5">
+        <div data-parked-subtasks={item.todo.id} className="divide-y divide-line/60 border-l-2 border-line/80">
+          {subtasks.map((child) => <ParkedTaskRow key={child.key} todo={child.todo} countsOpen={child.countsOpen} />)}
         </div>
-      )}
+      </DisclosureBody>
     </div>
   );
 }
@@ -118,7 +118,8 @@ export function ParkedTaskRow({
               className="touch-hit ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-line/70 bg-field/80 px-2 py-0.5 text-xs font-medium leading-4 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
             >
               <span>{t("task-wait.parked_subtasks", { count: subtaskCount })}</span>
-              <Icon name="chevron" size={11} className={cx("transition-transform", subtasksExpanded && "rotate-180")} />
+              {/* the shared fold's chevron, as every other fold in the trays turns one (#24596, S06) */}
+              <DisclosureChevron open={subtasksExpanded} size={11} />
             </button>
           )}
         </div>
