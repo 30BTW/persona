@@ -17,9 +17,14 @@ import org.junit.Test
 class HttpTasksApiTest {
     private fun api(server: MockWebServer, lookup: Boolean = false): HttpTasksApi {
         val http = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
-        return HttpTasksApi({ path, method, body ->
+        // Use the 4-arg requestWithOptions constructor so the test double forwards
+        // TasksRequestOptions.headers (e.g. X-Persona-Features from feed reads, #23057); the
+        // legacy 3-arg bridge drops options and made the feed header assertions fail (#24404).
+        return HttpTasksApi({ path, method, body, options ->
             val rb = body?.toString()?.toRequestBody("application/json".toMediaType())
-            http.newCall(Request.Builder().url(server.url(path)).method(method, rb).build()).execute()
+            val builder = Request.Builder().url(server.url(path)).method(method, rb)
+            options.headers.forEach { (name, value) -> builder.header(name, value) }
+            http.newCall(builder.build()).execute()
         }, kotlinx.coroutines.flow.MutableStateFlow(if (lookup) setOf("sessions_lookup") else emptySet()))
     }
 
