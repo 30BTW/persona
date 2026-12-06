@@ -207,11 +207,14 @@ func TestNothingRunsWithoutTheLoop(t *testing.T) {
 
 // A whole run: the card is there at once when asked for, the run's conversation reads a task (its sessions after the
 // owner's line, the reading model's findings and a token), writes what it judged (refused whole when it does not hold),
-// and finishes; the card fills in, in its fixed order; the next run reads only after the cursors this one left.
+// and finishes; the card fills in, in its fixed order, each task where its to-do view puts it; the next run reads only
+// after the cursors this one left.
 func TestAWholeRun(t *testing.T) {
 	w := newWorld(t)
 	lines := w.task("todo_login", "Fix the login page", []string{"agent-1"}, "fix the redirect", "and add a test")
 	w.task("todo_docs", "Write the docs", []string{"agent-2"})
+	w.view("todo_login", assistantwire.TodoListSectionNeedsYou)
+	w.view("todo_docs", assistantwire.TodoListSectionWorking)
 	w.sessions("agent-1", "agent-2")
 	w.transcript("agent-1",
 		proto.Item{ID: "todo_login-0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "fix the redirect"},
@@ -287,7 +290,7 @@ func TestAWholeRun(t *testing.T) {
 		t.Errorf("the progress: %+v", p)
 	}
 	v := w.card()
-	if keys := sectionKeys(v); !slices.Equal(keys, []string{"status", "decide", "unanswered"}) {
+	if keys := sectionKeys(v); !slices.Equal(keys, []string{"status", "decide", "unanswered", "working"}) {
 		t.Errorf("the card's sections: %v", keys)
 	}
 	decide := v.Sections[1].Items
@@ -302,6 +305,7 @@ func TestAWholeRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.view("todo_docs", assistantwire.TodoListSectionJustFinished) // its Agent finished
 	if _, err := w.p.Write(ctx, call(s), modapi.OwnerWordsProgressWrite{Task: "todo_docs", Read: strings.Fields(strings.TrimPrefix(docs, "Read token: "))[0],
 		Progress: &modapi.OwnerWordsTaskProgress{Summary: "Written; read them.", State: "done_for_review"}}); err != nil {
 		t.Fatal(err)

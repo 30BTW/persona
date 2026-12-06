@@ -38,9 +38,10 @@ type lastRun struct {
 
 // cardNote is the card in the main chat: where it is, how many times it was drawn, what its form offers (each field's
 // name and the values it takes), so a submit is checked against what the card offers now, and the rows the owner settled
-// with it
-// (field name → what became of it, in the owner's language); its title and status line, which a redraw after its run
-// keeps; and the decisions its run put to the owner.
+// with it (field name → what became of it, in the owner's language); its title and status line, which a redraw after
+// its run keeps; the decisions its run put to the owner; and, for whether it still needs the owner's look (#23246), the
+// rows it counted as last drawn and as it was when an app last opened it (their keys, builder.mark), with what it showed
+// (digest) so a drawing that changes nothing is skipped.
 type cardNote struct {
 	Machine      string             `json:"machine"`
 	Conversation string             `json:"conversation"`
@@ -51,6 +52,9 @@ type cardNote struct {
 	Title        string             `json:"title,omitempty"`
 	Status       string             `json:"status,omitempty"`
 	Decisions    []decisionNote     `json:"decisions,omitempty"`
+	Rows         []string           `json:"rows,omitempty"`
+	Looked       []string           `json:"looked,omitempty"`
+	Digest       string             `json:"digest,omitempty"`
 }
 
 // decisionNote is a decision the card's run put to the owner: the task, the question and its options, and the run's

@@ -52,6 +52,7 @@ func TestAssistantViewRefuses(t *testing.T) {
 		"extension push":        `{"fallback":"summary","sections":[{"items":[{"type":"button","title":"detail","action":{"id":"x","push":{"page":"p","ui":"other"}}}]}],"pages":{"p":{"sections":[]}}}`,
 		"nested pages":          `{"fallback":"summary","sections":[],"pages":{"p":{"sections":[],"pages":{"q":{"sections":[]}}}}}`,
 		"counts on a page":      `{"fallback":"summary","sections":[],"pages":{"p":{"sections":[],"counts":[{"label":"Done","count":1}]}}}`,
+		"needs_look on a page":  `{"fallback":"summary","sections":[],"pages":{"p":{"sections":[],"needs_look":true}}}`,
 		"five counts":           `{"fallback":"summary","sections":[],"counts":[{"label":"a","count":1},{"label":"b","count":1},{"label":"c","count":1},{"label":"d","count":1},{"label":"e","count":1}]}`,
 		"count without label":   `{"fallback":"summary","sections":[],"counts":[{"label":"","count":1}]}`,
 		"negative count":        `{"fallback":"summary","sections":[],"counts":[{"label":"Done","count":-1}]}`,
@@ -97,14 +98,14 @@ func TestAssistantOpen(t *testing.T) {
 }
 
 func TestStripAssistantFields(t *testing.T) {
-	v := View{Fallback: "summary", Pages: map[string]View{"detail": {Sections: []Section{}}}, Counts: []ViewCount{{Label: "Done", Count: 1}}, Sections: []Section{{Items: []Component{
+	v := View{Fallback: "summary", Pages: map[string]View{"detail": {Sections: []Section{}}}, Counts: []ViewCount{{Label: "Done", Count: 1}}, NeedsLook: true, Sections: []Section{{Items: []Component{
 		{Type: "row", Title: "readable", Action: &Action{ID: "reply", Reply: "yes"}},
 		{Type: "button", Title: "reply", Action: &Action{ID: "reply-button", Reply: "yes"}},
 		{Type: "html", Html: "<p>untrusted</p>"},
 		{Type: "button", Title: "extension", Action: &Action{ID: "extension", Push: &Push{UI: "detail", State: "state"}}},
 	}}}}
 	dropped := StripAssistantFields(&v)
-	if v.Fallback != "" || v.Pages != nil || v.Counts != nil || len(v.Sections[0].Items) != 2 || v.Sections[0].Items[0].Action != nil || len(dropped) != 5 {
+	if v.Fallback != "" || v.Pages != nil || v.Counts != nil || v.NeedsLook || len(v.Sections[0].Items) != 2 || v.Sections[0].Items[0].Action != nil || len(dropped) != 6 {
 		t.Fatalf("got %#v, dropped %v", v, dropped)
 	}
 	if err := CheckView(&v); err != nil {
@@ -660,16 +661,17 @@ func TestHasImageRefAndAssistantViewRejectDiffThreadAvatarRef(t *testing.T) {
 	}
 }
 
-// A card's counts (#23000) come back from the wire as they went, in order, with their colors.
+// A card's counts (#23000) come back from the wire as they went, in order, with their colors; and whether it still needs
+// the owner's look (#23246).
 func TestAssistantViewCounts(t *testing.T) {
-	raw := `{"title":"While you were away","fallback":"While you were away","sections":[],"counts":[{"label":"Your call","count":1,"color":"blue"},{"label":"To sort","count":2,"color":"purple"},{"label":"Done","count":0}]}`
+	raw := `{"title":"While you were away","fallback":"While you were away","sections":[],"counts":[{"label":"Your call","count":1,"color":"blue"},{"label":"To sort","count":2,"color":"purple"},{"label":"Done","count":0}],"needs_look":true}`
 	v, err := ParseAssistantView([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []ViewCount{{Label: "Your call", Count: 1, Color: "blue"}, {Label: "To sort", Count: 2, Color: "purple"}, {Label: "Done"}}
-	if !reflect.DeepEqual(v.Counts, want) {
-		t.Fatalf("counts %+v, want %+v", v.Counts, want)
+	if !reflect.DeepEqual(v.Counts, want) || !v.NeedsLook {
+		t.Fatalf("counts %+v, want %+v; needs_look %v", v.Counts, want, v.NeedsLook)
 	}
 	out, err := json.Marshal(v)
 	if err != nil {

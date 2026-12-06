@@ -90,10 +90,7 @@ var sentinelRecoveryMaxNudges = sentinelRecoveryMaxNudgesDefault
 // historical model-judged sigUnjudged behavior.
 func (s *Service) sentinelRecoveryEnabled(ctx context.Context) bool {
 	cfg := s.settings(ctx)
-	if cfg.SentinelRecovery != nil && !*cfg.SentinelRecovery {
-		return false
-	}
-	return true
+	return cfg.SentinelRecovery == nil || *cfg.SentinelRecovery
 }
 
 func sentinelRecoveryCap(cfg Settings) int {

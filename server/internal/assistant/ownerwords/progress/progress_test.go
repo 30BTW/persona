@@ -1,6 +1,7 @@
 package progress_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -125,6 +126,14 @@ func (w *world) task(id, title string, sessions []string, lines ...string) []int
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+// view gives task id the to-do view the To-dos list has in section (#23246): its phase as the list pairs them, ready for
+// just_finished (finished work nobody ticked).
+func (w *world) view(id string, section assistantwire.TodoListSection) {
+	phase := map[assistantwire.TodoListSection]assistantwire.TodoPhase{assistantwire.TodoListSectionCanWait: assistantwire.TodoPhaseNeedsYou,
+		assistantwire.TodoListSectionJustFinished: assistantwire.TodoPhaseReady}[section]
+	w.host.SetView(id, cmp.Or(phase, assistantwire.TodoPhase(section)), section)
 }
 
 // sessions lists the sessions on mac-1, each updated now.

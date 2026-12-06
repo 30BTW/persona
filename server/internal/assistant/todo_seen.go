@@ -178,10 +178,7 @@ func workerSessionFinishedForAutoSeen(c proto.Session) bool {
 	if c.State == proto.StateWorking || c.State == proto.StateNeedsYou {
 		return false
 	}
-	if c.BackgroundWorking {
-		return false
-	}
-	return true
+	return !c.BackgroundWorking
 }
 
 func (s *Service) todoSeenRoutes() {

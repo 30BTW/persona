@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/utterance/utteranceadapt"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -96,6 +97,18 @@ func (h ownerWordsHost) ArchiveConversation(ctx context.Context, machine, id str
 }
 func (h ownerWordsHost) DrawCard(ctx context.Context, conversation, id string, v wire.View) error {
 	return h.s.viewsComp().RewriteView(ctx, conversation, id, func(old *wire.View) bool { *old = v; return true })
+}
+
+// TaskViews are ids' to-do views as a list read works them out, with the to-dos they read (ownerwords/progress, #23246).
+func (h ownerWordsHost) TaskViews(ctx context.Context, ids map[string]bool) (map[string]assistantwire.TodoSummary, error) {
+	if err := h.s.ensureTodosLoaded(ctx); err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	h.s.todos.mu.RLock()
+	around := h.s.todosAroundLocked(ids)
+	h.s.todos.mu.RUnlock()
+	p, err := h.s.todoViewsOf(ctx, around, h.s.todoViewNow())
+	return p.byID(), err
 }
 
 func (h ownerWordsHost) StartConversation(ctx context.Context, text string, src *proto.MessageSource, title string) (string, string, error) {

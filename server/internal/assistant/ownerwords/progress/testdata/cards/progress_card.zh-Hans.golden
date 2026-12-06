@@ -181,6 +181,10 @@
                   "title": "Write the API docs"
                 },
                 {
+                  "value": "task:todo_idle",
+                  "title": "Rename the settings page"
+                },
+                {
                   "value": "task:todo_login",
                   "title": "Fix the login redirect"
                 },
@@ -225,5 +229,6 @@
       "count": 2,
       "color": "purple"
     }
-  ]
+  ],
+  "needs_look": true
 }

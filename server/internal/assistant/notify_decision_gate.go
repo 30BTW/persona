@@ -64,10 +64,7 @@ func isOwnerSubscribedTask(t schedule.Task) bool {
 	if t.PageID != "" || t.TodoID != "" || t.WorkoutID != "" || t.Internal {
 		return false
 	}
-	if t.CreatedBy == "device" {
-		return false
-	}
-	return true
+	return t.CreatedBy != "device"
 }
 
 // isInternalScheduleCaller reports whether session is an internal non-owner conversation (Inbox AI twin or

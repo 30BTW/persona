@@ -8,15 +8,15 @@ import (
 )
 
 // What the progress conversation reads and writes (docs/assistant/owner-utterances.md "Progress"): the open tasks with
-// their sessions, the Task Workspace's row and their newest line; each task's latest lines with their responses; the
-// lines the triage left unsure; and a run's write of responses and a task's progress in one transaction, on a task the
-// triage opened and on one it only attached lines to, never over what the triage keeps.
+// their sessions, the Task Workspace's row, their newest line and whether they are quiet; each task's latest lines with
+// their responses; the lines the triage left unsure; and a run's write of responses and a task's progress in one
+// transaction, on a task the triage opened and on one it only attached lines to, never over what the triage keeps.
 func TestOwnerWordsProgress(t *testing.T) {
 	d := open(t)
 	ctx := t.Context()
 	base := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	for _, todo := range []TodoRow{
-		{ID: "todo_login", Title: "Fix the login page", ItemType: ItemTypeTask, CreatedAt: base, UpdatedAt: base},
+		{ID: "todo_login", Title: "Fix the login page", ItemType: ItemTypeTask, CreatedAt: base, UpdatedAt: base, Quiet: true},
 		{ID: "todo_docs", Title: "Write the docs", ItemType: ItemTypeTask, CreatedAt: base, UpdatedAt: base.Add(time.Minute)},
 		{ID: "todo_personal", Title: "Buy milk", ItemType: ItemTypePersonal, CreatedAt: base, UpdatedAt: base},
 	} {
@@ -62,10 +62,10 @@ func TestOwnerWordsProgress(t *testing.T) {
 		t.Fatalf("open tasks: %+v %v", tasks, err)
 	}
 	docs, login := tasks[0], tasks[1]
-	if !docs.Opened || docs.Seen || docs.LastID != c || docs.ProgressState != "" || len(docs.Sessions) != 0 {
+	if !docs.Opened || docs.Seen || docs.Quiet || docs.LastID != c || docs.ProgressState != "" || len(docs.Sessions) != 0 {
 		t.Fatalf("the task the triage opened: %+v", docs)
 	}
-	if login.Opened || login.LastID != b || !login.LastAt.Equal(base.Add(2*time.Minute)) || len(login.Sessions) != 1 ||
+	if login.Opened || !login.Quiet || login.LastID != b || !login.LastAt.Equal(base.Add(2*time.Minute)) || len(login.Sessions) != 1 ||
 		login.Sessions[0].SessionID != "agent-1" {
 		t.Fatalf("the task with attached lines: %+v", login)
 	}

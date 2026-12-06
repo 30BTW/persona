@@ -30,8 +30,9 @@ type Store struct {
 	NoTable bool
 	// The triage's side (triage_store.go): the owner's open tasks, the turns around a line by its item id (before,
 	// after), whether another holder has the background lease, how many triage writes are to fail, and the Task
-	// Workspace's links.
+	// Workspace's links. Quiet are the tasks that are quiet (todos.quiet), by id.
 	Tasks     []db.TriageTask
+	Quiet     map[string]bool
 	Turns     map[string][2][]db.SearchItemRow
 	Busy      bool
 	FailSorts int // the next FailSorts triage writes fail

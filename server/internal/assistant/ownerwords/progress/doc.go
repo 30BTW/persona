@@ -9,7 +9,9 @@
 // what the conversation's model judged (per line a response, per task its progress, the decisions it put to the owner;
 // report checks the shape, never the meaning); Finish ends the run. Whether a line was answered, how far a task got,
 // whether it is done, stuck or waiting is the models' judgment from the original text, never a rule here. The card is
-// drawn from what is stored, in a fixed order; its confirm page applies the owner's own choices about the triage at once
+// drawn from what is stored, in a fixed order, each task's row where the hub's to-do view of it puts it (#23246), the
+// models' words its line; between runs the loop keeps it current, and whether it still needs the owner's look is the
+// hub's (an app's opened action clears it). Its confirm page applies the owner's own choices about the triage at once
 // (Apply).
 //
 // It runs only while a loaded module runs its loop (Run, the Task Workspace's background job); the core reaches it

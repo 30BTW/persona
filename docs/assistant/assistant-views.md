@@ -123,7 +123,9 @@ its other pages keep their titles. No client counts the card's rows or reads its
 conversation's ([owner-utterances.md](owner-utterances.md) "Progress"); the model's `view_show` and `view_update` neither set
 nor keep it, and `view_update` refuses the progress card. A conversation has at most one pinned card
 (`assistant_views_one_pin`): a newer one takes the pin from the one before in the same write. A client without the
-bar draws the card where it was shown.
+bar draws the card where it was shown. Whether the pinned card still needs the owner's look is the card's own
+`View.needs_look` (#23246, the card's root only): the hub's answer, the same on every device; an app sends the card's
+action `opened` when the owner opens it and only reads the field ([owner-utterances.md](owner-utterances.md) "Progress").
 
 A live card is for this conversation: its progress, a choice, a form. What the owner comes back to over days (a streak, a reading list, a weekly watch) is a dashboard instead: the `page` tool drafts a page with the same View, offered on a preview card made through `view_show`'s path, and kept in the sidebar once the owner taps Keep on it ([dashboards.md](dashboards.md)). That preview card is the hub's: `view_update` refuses it, and `page update` redraws it while the page is a draft.
 

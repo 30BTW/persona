@@ -2663,6 +2663,11 @@ type View struct {
 	// (a pinned card's bar) shows them beside its title, and keeps them on top as the open card's index. Absent for
 	// none. The card's root only: a detail page carries none, and extension views leave it out.
 	Counts []ViewCount `json:"counts,omitempty"`
+	// An assistant card still needs the owner's look (#23246): the hub sets it while the card shows something for the
+	// owner that no app of theirs has opened the card since, and clears it once one does (the card's action `opened`) or
+	// nothing is left for them on it, so every device shows the same. Clients only read it. Absent for false. The card's
+	// root only: a detail page carries none, and extension views leave it out.
+	NeedsLook bool `json:"needs_look,omitempty"`
 }
 
 type Section struct {

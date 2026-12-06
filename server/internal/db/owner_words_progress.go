@@ -35,13 +35,13 @@ const (
 
 // ProgressTask is one of the owner's open tasks as a progress run lists it: the task, its Agents' sessions that are not
 // released, the Task Workspace's row of it (Opened: the triage opened it; Seen: the owner has seen it since; its
-// progress as the latest run wrote it, ProgressState "" for none), and the newest of the owner's lines attached to it
-// (LastAt zero for none).
+// progress as the latest run wrote it, ProgressState "" for none), the newest of the owner's lines attached to it
+// (LastAt zero for none), and whether the task is quiet (todos.quiet: its Needs you is not counted).
 type ProgressTask struct {
 	ID, Title, Notes, Project string
 	UpdatedAt                 time.Time
 	Sessions                  []TriageTaskSession
-	Opened, Seen              bool
+	Opened, Seen, Quiet       bool
 	ProgressSummary           string
 	ProgressState             string
 	ProgressOn                string
@@ -55,7 +55,7 @@ type ProgressTask struct {
 func (d *DB) ProgressTasks(ctx context.Context, limit int) ([]ProgressTask, error) {
 	rows, err := d.pool.Query(ctx, `SELECT t.id, t.title, t.notes, t.project, t.updated_at,
 			w.opened_by_words_at IS NOT NULL, w.seen_at IS NOT NULL, coalesce(w.progress_summary, ''),
-			coalesce(w.progress_state, ''), coalesce(w.progress_on, ''), w.progress_at, l.at, coalesce(l.id, 0)
+			coalesce(w.progress_state, ''), coalesce(w.progress_on, ''), w.progress_at, l.at, coalesce(l.id, 0), t.quiet
 		FROM todos t
 		LEFT JOIN task_workspace_tasks w ON w.task_id = t.id
 		LEFT JOIN LATERAL (SELECT u.at, u.id FROM task_workspace_utterances x JOIN owner_utterances u ON u.id = x.utterance_id
@@ -70,7 +70,7 @@ func (d *DB) ProgressTasks(ctx context.Context, limit int) ([]ProgressTask, erro
 		var t ProgressTask
 		var progressAt, lastAt *time.Time
 		if err := rows.Scan(&t.ID, &t.Title, &t.Notes, &t.Project, &t.UpdatedAt, &t.Opened, &t.Seen, &t.ProgressSummary,
-			&t.ProgressState, &t.ProgressOn, &progressAt, &lastAt, &t.LastID); err != nil {
+			&t.ProgressState, &t.ProgressOn, &progressAt, &lastAt, &t.LastID, &t.Quiet); err != nil {
 			rows.Close()
 			return nil, err
 		}

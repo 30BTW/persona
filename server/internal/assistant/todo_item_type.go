@@ -65,10 +65,7 @@ func todoSessionActive(c proto.Session) bool {
 	if c.Status == proto.StatusOffline || c.Status == proto.StatusInterrupted || c.State == proto.StateOffline {
 		return false
 	}
-	if c.ReadOnlyReason == "stopped" || stoppedAgent(c) {
-		return false
-	}
-	return true
+	return c.ReadOnlyReason != "stopped" && !stoppedAgent(c)
 }
 
 // todoHasActiveAgents reports whether completing t would stop or close any still-running linked Agent (#15758).

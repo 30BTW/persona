@@ -726,10 +726,7 @@ func outboundTargetExcludedByVisibility(cfg *assistantwire.InboxVisibilityConfig
 			return true
 		}
 	}
-	if cfg.DirectChats && scope != connectorwire.OutboundChatScopeGroup {
-		return true
-	}
-	return false
+	return cfg.DirectChats && scope != connectorwire.OutboundChatScopeGroup
 }
 
 func hasVerifiedOutboundName(opt assistantwire.InboxOutboundOption, rawTarget string) bool {

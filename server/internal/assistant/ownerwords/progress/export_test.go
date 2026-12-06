@@ -28,3 +28,6 @@ func Settle(p *Progress) {
 	p.kicks <- kick{barrier: b}
 	<-b
 }
+
+// Refresh is the loop's tick keeping the card current (refresh), as its ticker would.
+func Refresh(p *Progress) { p.refresh(context.Background()) }

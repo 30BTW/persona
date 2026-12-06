@@ -303,11 +303,11 @@ func TestTodosV2BlockersProjectionRanksAndRechecks(t *testing.T) {
 		}
 	}
 
-	gen := s.todoViewGen()
-	ids := map[string]bool{first: true}
+	gen, ids := s.todoViewGen(), map[string]bool{first: true}
+	hosted, hostErr := ownerWordsHost{s, s}.TaskViews(t.Context(), ids) // the progress card's read (#23246), as the list has it
 	recheck, err := s.todoViewsOf(t.Context(), ids, s.todoViewNow())
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || hostErr != nil || hosted[first].Section != byID[first].Section || hosted[first].Reason != byID[first].Reason {
+		t.Fatal(err, hostErr, hosted)
 	}
 	if len(recheck.waits) != 1 || recheck.waits[0] == nil || recheck.waits[0].Kind != assistantwire.TodoWaitKindPrMerge {
 		t.Errorf("recheck lost the blocker wait: %+v", recheck.waits)

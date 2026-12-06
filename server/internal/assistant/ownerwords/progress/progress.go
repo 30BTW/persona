@@ -53,7 +53,7 @@ const (
 
 // Host is what the progress needs of the manager: the triage's host (platform.Base, the purpose models, the Task
 // Kernel's create path and gate), and the few things only the assistant does: its main chat, starting and archiving a
-// run's conversation, its live card there, closing a task, and the module's stored setting.
+// run's conversation, its live card there, closing a task, the tasks' to-do views, and the module's stored setting.
 type Host interface {
 	triage.Host
 	// MainConversation is the main chat: its computer and id; "" for none.
@@ -70,6 +70,9 @@ type Host interface {
 	DrawCard(ctx context.Context, conversation, id string, v wire.View) error
 	// CloseTask closes a task through the Task Kernel's path (the owner says it is none).
 	CloseTask(ctx context.Context, id string) error
+	// TaskViews are the to-do views of the tasks ids as the To-dos list has them now, by id (none for a task that is
+	// gone): the card places its task rows by them (#23246).
+	TaskViews(ctx context.Context, ids map[string]bool) (map[string]assistantwire.TodoSummary, error)
 	// AwaySetting is the module's stored setting the away threshold is read from, JSON; nil when never set.
 	AwaySetting(ctx context.Context) []byte
 }
@@ -147,8 +150,8 @@ func (p *Progress) store() Store {
 	return st
 }
 
-// Run is the progress's loop until ctx ends: it starts the runs the presence signal and Start ask for, one at a time, and
-// ends a run that stayed quiet longer than quietMost.
+// Run is the progress's loop until ctx ends: it starts the runs the presence signal and Start ask for, one at a time,
+// ends a run that stayed quiet longer than quietMost, and between runs keeps the card current (refresh).
 func (p *Progress) Run(ctx context.Context, away func(stored json.RawMessage) time.Duration) error {
 	if !p.running.CompareAndSwap(false, true) {
 		return modapi.ErrOwnerWordsProgressRunning
@@ -172,6 +175,7 @@ func (p *Progress) Run(ctx context.Context, away func(stored json.RawMessage) ti
 			p.begin(ctx, k)
 		case <-tk.C:
 			p.lapse(ctx)
+			p.refresh(ctx)
 		}
 	}
 }

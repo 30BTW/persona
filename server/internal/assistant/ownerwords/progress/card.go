@@ -2,6 +2,8 @@ package progress
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -34,9 +37,10 @@ const (
 	fallbackMost = 2000
 )
 
-// The form's actions and values (the confirm page).
+// The form's actions and values (the confirm page), and the action an app sends when the owner opens the card.
 const (
 	applyAction  = "apply"
+	openedAction = "opened"
 	confirmPage  = "confirm"
 	valueKeep    = "keep"
 	valueNotTask = "not_task"
@@ -76,7 +80,7 @@ func (p *Progress) showCard(ctx context.Context, r *run) {
 	defer p.drawing.Unlock()
 	prev := p.loadState(ctx).Card
 	n := &cardNote{Machine: machine, Conversation: conversation, ID: cardID(r.id)}
-	v, offered, status := p.view(ctx, r, n)
+	v, offered, status, _ := p.view(ctx, r, n)
 	if err := checkCard(v); err != nil {
 		p.host.Logf("assistant: owner words progress: run %s: its card does not hold: %v", r.id, err)
 		return
@@ -87,7 +91,7 @@ func (p *Progress) showCard(ctx context.Context, r *run) {
 		p.host.Logf("assistant: owner words progress: run %s: show its card: %v", r.id, err)
 		return
 	}
-	n.Draws, n.Offered, n.Status = 1, offered, status
+	n.Draws, n.Offered, n.Status, n.Digest = 1, offered, status, digest(v)
 	p.logCard(n, v)
 	p.updateState(ctx, func(s *state) { s.Card = n })
 	if prev != nil && prev.ID != n.ID {
@@ -105,27 +109,58 @@ func (p *Progress) drawCard(ctx context.Context, r *run) {
 	if note.Card == nil || note.Card.ID != cardID(r.id) {
 		return
 	}
-	p.redraw(ctx, r, note.Card)
+	p.redraw(ctx, r, note.Card, true)
 }
 
-// redraw draws card n of r (nil r: its run is over) and keeps its new version; p.drawing is held.
-func (p *Progress) redraw(ctx context.Context, r *run, n *cardNote) {
-	v, offered, status := p.view(ctx, r, n)
+// redraw draws card n of r (nil r: its run is over) and keeps its new version; p.drawing is held. Unless always, a card
+// that reads as it was last drawn, or that could not be read whole (a read failed: it would lose rows for a moment), is
+// left as it is.
+func (p *Progress) redraw(ctx context.Context, r *run, n *cardNote, always bool) {
+	v, offered, status, whole := p.view(ctx, r, n)
 	if err := checkCard(v); err != nil {
 		p.host.Logf("assistant: owner words progress: the card %s does not hold: %v", n.ID, err)
+		return
+	}
+	sum := digest(v)
+	if !always && (!whole || sum == n.Digest) {
 		return
 	}
 	if err := p.host.DrawCard(ctx, n.Conversation, n.ID, v); err != nil {
 		p.host.Logf("assistant: owner words progress: draw the card %s: %v", n.ID, err)
 		return
 	}
-	n.Draws, n.Offered, n.Status = n.Draws+1, offered, status
+	n.Draws, n.Offered, n.Status, n.Digest = n.Draws+1, offered, status, sum
 	p.logCard(n, v)
 	p.updateState(ctx, func(s *state) {
-		if s.Card != nil && s.Card.ID == n.ID {
-			s.Card.Draws, s.Card.Offered, s.Card.Status, s.Card.Title = n.Draws, offered, status, n.Title
+		if c := s.Card; c != nil && c.ID == n.ID {
+			c.Draws, c.Offered, c.Status, c.Title, c.Rows, c.Looked, c.Digest = n.Draws, offered, status, n.Title, n.Rows, n.Looked, sum
 		}
 	})
+}
+
+// refresh draws the card again on the loop's tick when what it shows changed since it was drawn (#23246): a task's to-do
+// view moved, a decision was answered elsewhere, so a handled row leaves it and needs_look follows. Only between runs (a
+// run draws its own card) and while an app of the owner's is online (none would show it otherwise). One card, the
+// newest, at most once a tick: the reads of a drawing (facts, with the tasks' views), and a draw only when it changed.
+func (p *Progress) refresh(ctx context.Context) {
+	p.mu.Lock()
+	idle := p.run == nil && p.presence.online
+	p.mu.Unlock()
+	if !idle {
+		return
+	}
+	p.drawing.Lock()
+	defer p.drawing.Unlock()
+	if n := p.loadState(ctx).Card; n != nil {
+		p.redraw(ctx, nil, n, false)
+	}
+}
+
+// digest names what a card shows, to tell a drawing that changes nothing.
+func digest(v wire.View) string {
+	raw, _ := json.Marshal(v)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:12])
 }
 
 // logCard logs that card n was drawn: its id, how many times and its size, never its words.
@@ -155,13 +190,47 @@ func withFallback(v wire.View, text string) wire.View {
 	return v
 }
 
-// cardFacts is what a card is drawn from: the open tasks with their progress, the owner's recent lines with their
-// responses, the tasks and lines waiting to be confirmed, and the run's decisions.
+// cardFacts is what a card is drawn from: the open tasks with their progress and the section their to-do views put them
+// in (stands), the owner's recent lines with their responses, the tasks and lines waiting to be confirmed, and the run's
+// decisions; whole unless a read failed.
 type cardFacts struct {
+	whole     bool
 	tasks     []db.ProgressTask
+	stands    map[string]string
 	lines     []db.ProgressLine
 	confirm   confirmations
 	decisions map[string][]decisionRow
+}
+
+// The sections a task's row may be in, by key; a task in none has no row but on the confirm page.
+const (
+	sectionDecide  = "decide"
+	sectionDone    = db.ProgressDoneForReview
+	sectionWorking = "working"
+)
+
+// stands are the sections the tasks' to-do views put them in, by task (#23246): the hub's view of a task, never the
+// run's word on it, places its row, so the card counts what the To-dos list and the main chat's chips count. Waiting
+// for your decision while the view says Needs you (a quiet task's is not counted, as the list's counts leave it out);
+// In progress while it says Working or Waiting (the counts' in_progress); Done while its work is finished and nobody
+// ticked it. A task anywhere else (not started, put off, can wait) or with no view is in none.
+func stands(tasks []db.ProgressTask, views map[string]assistantwire.TodoSummary) map[string]string {
+	out := map[string]string{}
+	for _, t := range tasks {
+		v, ok := views[t.ID]
+		switch {
+		case !ok:
+		case v.Section == assistantwire.TodoListSectionNeedsYou:
+			if !t.Quiet {
+				out[t.ID] = sectionDecide
+			}
+		case v.Section == assistantwire.TodoListSectionWorking || v.Section == assistantwire.TodoListSectionWaiting:
+			out[t.ID] = sectionWorking
+		case v.Phase == assistantwire.TodoPhaseReady:
+			out[t.ID] = sectionDone
+		}
+	}
+	return out
 }
 
 // decisionRow is a decision the run put to the owner, with where its question card is.
@@ -197,7 +266,7 @@ func (p *Progress) confirmations(ctx context.Context, st Store) (confirmations, 
 // facts reads what card n is drawn from: the database, and the decisions its run put to the owner (kept on the card's
 // note, so they stay after the run).
 func (p *Progress) facts(ctx context.Context, n *cardNote) cardFacts {
-	f := cardFacts{decisions: map[string][]decisionRow{}}
+	f := cardFacts{whole: true, decisions: map[string][]decisionRow{}}
 	st := p.store()
 	if st == nil {
 		return f
@@ -205,6 +274,21 @@ func (p *Progress) facts(ctx context.Context, n *cardNote) cardFacts {
 	var err error
 	if f.tasks, err = withTimeout(ctx, func(ctx context.Context) ([]db.ProgressTask, error) { return st.ProgressTasks(ctx, tasksRead) }); err != nil {
 		p.host.Logf("assistant: owner words progress: card: tasks: %v", err)
+		f.whole = false
+	}
+	if len(f.tasks) > 0 {
+		all := make(map[string]bool, len(f.tasks))
+		for _, t := range f.tasks {
+			all[t.ID] = true
+		}
+		views, err := withTimeout(ctx, func(ctx context.Context) (map[string]assistantwire.TodoSummary, error) {
+			return p.host.TaskViews(ctx, all)
+		})
+		if err != nil {
+			p.host.Logf("assistant: owner words progress: card: the tasks' views: %v", err)
+			f.whole = false
+		}
+		f.stands = stands(f.tasks, views)
 	}
 	var ids []string
 	for _, t := range f.tasks {
@@ -216,9 +300,11 @@ func (p *Progress) facts(ctx context.Context, n *cardNote) cardFacts {
 		return st.ProgressLines(ctx, ids, time.Now().Add(-linesSince), linesPerTask)
 	}); err != nil {
 		p.host.Logf("assistant: owner words progress: card: lines: %v", err)
+		f.whole = false
 	}
 	if f.confirm, err = p.confirmations(ctx, st); err != nil {
 		p.host.Logf("assistant: owner words progress: card: confirmations: %v", err)
+		f.whole = false
 	}
 	for _, d := range n.Decisions {
 		f.decisions[d.Task] = append(f.decisions[d.Task], decisionRow{question: d.Question, options: strings.Join(d.Options, " / "),
@@ -228,8 +314,9 @@ func (p *Progress) facts(ctx context.Context, n *cardNote) cardFacts {
 }
 
 // view is card n of r (nil: a run that is over, whose status line n keeps) as stored now, with the rows the owner settled
-// on it; and what its form offers and its status line.
-func (p *Progress) view(ctx context.Context, r *run, n *cardNote) (wire.View, map[string]offer, string) {
+// on it and whether it still needs their look; what its form offers, its status line, and whether every read held. It
+// keeps the card's counted rows on n (Rows).
+func (p *Progress) view(ctx context.Context, r *run, n *cardNote) (wire.View, map[string]offer, string, bool) {
 	l := p.host.Lang(ctx)
 	f := p.facts(ctx, n)
 	b := builder{l: l, loc: p.host.Location(ctx), settled: n.Settled, offered: map[string]offer{}, pages: map[string]wire.View{}}
@@ -243,9 +330,10 @@ func (p *Progress) view(ctx context.Context, r *run, n *cardNote) (wire.View, ma
 	}
 	b.decide(f)
 	b.unanswered(f)
-	b.state(f, db.ProgressDoneForReview, lookDone)
+	b.state(f, sectionDone, lookDone)
 	b.working(f)
 	b.confirm(f)
+	n.Rows = b.rows
 	head := cmpOr(n.Title, tr(l, "progress_title_asked"))
 	if r != nil && !r.asked {
 		head = tr(l, "progress_title_away")
@@ -253,11 +341,11 @@ func (p *Progress) view(ctx context.Context, r *run, n *cardNote) (wire.View, ma
 	if r != nil {
 		n.Title = head
 	}
-	v := wire.View{Title: head, Sections: b.sections, Counts: b.counts}
+	v := wire.View{Title: head, Sections: b.sections, Counts: b.counts, NeedsLook: fresh(b.rows, n.Looked)}
 	if len(b.pages) > 0 {
 		v.Pages = b.pages
 	}
-	return withFallback(v, strings.Join(append([]string{head}, b.fallback...), "\n")), b.offered, status
+	return withFallback(v, strings.Join(append([]string{head}, b.fallback...), "\n")), b.offered, status, f.whole
 }
 
 // builder draws a card section by section: its first page's sections, its pages, its fallback lines and what its form
@@ -272,6 +360,7 @@ type builder struct {
 	fallback []string
 	offered  map[string]offer
 	counts   []wire.ViewCount
+	rows     []string // the counted rows, by key (mark)
 }
 
 // statusOf is the line that says where r stands.
@@ -357,14 +446,37 @@ func (b *builder) count(lk look, n int) {
 	}
 }
 
-// add adds a section of rows: the first rowsMost on the first page, all on a page of their own when there are more.
-func (b *builder) add(key string, lk look, rows []wire.Component) {
+// mark keeps the keys of rows the card counts in section key: what a row says and opens, so a row that changed is
+// another row.
+func (b *builder) mark(key string, rows []wire.Component) {
+	for _, r := range rows {
+		open := ""
+		if r.Action != nil {
+			open = r.Action.Open
+		}
+		sum := sha256.Sum256([]byte(key + "\x00" + r.Title + "\x00" + r.Subtitle + "\x00" + open))
+		b.rows = append(b.rows, hex.EncodeToString(sum[:8]))
+	}
+}
+
+// fresh: the card counts a row that was not on it when an app last opened it (looked), so it still needs the owner's
+// look (#23246); with no counted row left there is nothing for them.
+func fresh(rows, looked []string) bool {
+	return slices.ContainsFunc(rows, func(r string) bool { return !slices.Contains(looked, r) })
+}
+
+// add adds a section of rows, n of them counted: the first rowsMost on the first page, all on a page of their own when
+// there are more.
+func (b *builder) add(key string, lk look, rows []wire.Component, n int) {
 	if len(rows) == 0 {
 		return
 	}
 	head, page := tr(b.l, lk.title), lk.page
-	b.fallback = append(b.fallback, head+": "+fmt.Sprint(len(rows)))
-	b.count(lk, len(rows))
+	b.fallback = append(b.fallback, head+": "+fmt.Sprint(n))
+	b.count(lk, n)
+	if lk.count != "" {
+		b.mark(key, rows)
+	}
 	s := b.section(key, lk, slices.Clone(rows[:min(len(rows), rowsMost)]))
 	if len(rows) > rowsMost {
 		b.pages[page] = wire.View{Title: head, Sections: []wire.Section{{Items: b.again(rows[:min(len(rows), pageRowsMost)])}}}
@@ -384,12 +496,18 @@ func (f cardFacts) taskTitle(id string) string {
 	return id
 }
 
-// decide is "Waiting for your decision": the run's decisions (the question itself, its options under it), the owner's
-// lines an Agent waits on them for, and the tasks waiting for them with no line or decision that says so.
+// decide is "Waiting for your decision": the tasks whose to-do view says they need the owner (stands), counted by task
+// as the To-dos list counts Needs you. On them, the run's decisions (the question itself, its options under it) and the
+// owner's lines an Agent waits on them for; a task neither speaks for is a row of its own, under the run's word on it.
+// A decision or line on a task that no longer needs the owner is handled: it leaves the card.
 func (b *builder) decide(f cardFacts) {
 	var rows []wire.Component
-	told := map[string]bool{}
+	told, tasks := map[string]bool{}, 0
 	for _, t := range f.tasks {
+		if f.stands[t.ID] != sectionDecide {
+			continue
+		}
+		tasks++
 		for _, d := range f.decisions[t.ID] {
 			rows = append(rows, b.row(d.question, tr(b.l, "progress_options", i18n.Args{"options": d.options}),
 				sessionLink(d.machine, d.conversation)))
@@ -397,17 +515,17 @@ func (b *builder) decide(f cardFacts) {
 		}
 	}
 	for _, line := range f.lines {
-		if line.Response.Kind == db.ResponseWaitingOnYou {
+		if line.Response.Kind == db.ResponseWaitingOnYou && f.stands[line.TaskID] == sectionDecide {
 			rows = append(rows, b.row(f.taskTitle(line.TaskID), line.Response.Summary, sessionLink(line.MachineID, line.SessionID)))
 			told[line.TaskID] = true
 		}
 	}
 	for _, t := range f.tasks {
-		if t.ProgressState == db.ProgressWaitingOnYou && !told[t.ID] {
+		if f.stands[t.ID] == sectionDecide && !told[t.ID] {
 			rows = append(rows, b.row(t.Title, cmpOr(t.ProgressOn, t.ProgressSummary), taskLink(t.ID)))
 		}
 	}
-	b.add("decide", lookDecide, rows)
+	b.add(sectionDecide, lookDecide, rows, tasks)
 }
 
 // unanswered is "Your messages with no answer": lines whose response says nothing came of them.
@@ -419,35 +537,38 @@ func (b *builder) unanswered(f cardFacts) {
 				sessionLink(line.MachineID, line.SessionID)))
 		}
 	}
-	b.add("unanswered", lookUnanswered, rows)
+	b.add("unanswered", lookUnanswered, rows, len(rows))
 }
 
-// state is a section of the tasks in one state, a row each.
-func (b *builder) state(f cardFacts, state string, lk look) {
+// state is a section of the tasks their to-do views put there (stands), a row each under the run's word on it.
+func (b *builder) state(f cardFacts, section string, lk look) {
 	var rows []wire.Component
 	for _, t := range f.tasks {
-		if t.ProgressState == state {
+		if f.stands[t.ID] == section {
 			rows = append(rows, b.row(t.Title, t.ProgressSummary, taskLink(t.ID)))
 		}
 	}
-	b.add(state, lk, rows)
+	b.add(section, lk, rows, len(rows))
 }
 
-// working is "In progress": the tasks under way or stuck, one line each; a stuck one says what it is stuck on under a
-// Stuck badge in the caution tone.
+// working is "In progress": the tasks whose to-do view says they are under way or wait on something, one line each
+// under the run's word on it; one the run found stuck says what on under a Stuck badge in the caution tone (the run's
+// word, which never moves a task between sections).
 func (b *builder) working(f cardFacts) {
 	var rows []wire.Component
 	for _, t := range f.tasks {
-		switch t.ProgressState {
-		case db.ProgressStuck:
-			r := b.row(t.Title, t.ProgressOn, taskLink(t.ID))
-			r.Badge = &wire.Badge{Text: tr(b.l, "progress_stuck"), Tone: "caution"}
-			rows = append(rows, r)
-		case db.ProgressWorking:
-			rows = append(rows, b.row(t.Title, t.ProgressSummary, taskLink(t.ID)))
+		if f.stands[t.ID] != sectionWorking {
+			continue
 		}
+		if t.ProgressState != db.ProgressStuck {
+			rows = append(rows, b.row(t.Title, t.ProgressSummary, taskLink(t.ID)))
+			continue
+		}
+		r := b.row(t.Title, t.ProgressOn, taskLink(t.ID))
+		r.Badge = &wire.Badge{Text: tr(b.l, "progress_stuck"), Tone: "caution"}
+		rows = append(rows, r)
 	}
-	b.add("working", lookWorking, rows)
+	b.add(sectionWorking, lookWorking, rows, len(rows))
 }
 
 // confirm is "New tasks and unsure sorting": a row each on the first page (a new task's is its title under a New task
@@ -498,6 +619,7 @@ func (b *builder) confirm(f cardFacts) {
 	s := b.section("confirm", lookConfirm, rows[:min(len(rows), rowsMost*2)])
 	b.fallback = append(b.fallback, head+": "+fmt.Sprint(len(rows)))
 	b.count(lookConfirm, len(fields))
+	b.mark("confirm", rows[:len(fields)])
 	if len(fields) > 0 {
 		s.Items = append(s.Items, wire.Component{Type: "button", Title: tr(b.l, "progress_review"),
 			Action: &wire.Action{ID: b.action(), Push: &wire.Push{Page: confirmPage, Title: tr(b.l, "progress_confirm_title")}}})

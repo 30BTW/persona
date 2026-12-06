@@ -181,6 +181,11 @@ func TestEndToEndDemo(t *testing.T) {
 	fake := progresstest.New(base, &ownerwordstest.Store{})
 	fake.OnCard = rec.card
 	host := demoHost{Host: fake, d: d}
+	// The tasks' to-do views as the To-dos list has them (#23246): the login fix waits on the owner, CI waits on a decision,
+	// the docs are finished; the release-notes task the triage opens has no Agent yet, so the card counts it nowhere.
+	fake.SetView("todo_login", assistantwire.TodoPhaseNeedsYou, assistantwire.TodoListSectionNeedsYou)
+	fake.SetView("todo_ci", assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting)
+	fake.SetView("todo_docs", assistantwire.TodoPhaseReady, assistantwire.TodoListSectionJustFinished)
 	var list []proto.Session
 	for _, x := range tasks {
 		list = append(list, proto.Session{MachineID: "mac-1", SessionID: x.session, Title: x.title, Cwd: "/work/" + x.session,

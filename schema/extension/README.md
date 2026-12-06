@@ -357,7 +357,7 @@ bundle together, so a new extension does not get old types.
 
 ## Assistant cards (#2018)
 
-They still use View and Component, adding `View.fallback` / `pages` / `counts`, `Action.reply` / `open` / `pop`,
+They still use View and Component, adding `View.fallback` / `pages` / `counts` / `needs_look`, `Action.reply` / `open` / `pop`,
 `Push.page` and the `html` component. `AssistantView` is a live card with an owner and a version; `ViewAction` is a stored
 submission (pending / sent / failed). The full spec is in [Assistant rich UI](../../docs/assistant/assistant-views.md).
 
@@ -369,6 +369,9 @@ submission (pending / sent / failed). The full spec is in [Assistant rich UI](..
 - `counts` (#23000) are at most four `ViewCount`s (`label`, `count`, a named `color`) on the card's root, never a detail
   page: the hub's own words for what a folded card (a pinned card's bar) shows beside its title. A client draws them as
   they come and never counts the card's rows itself.
+- `needs_look` (#23246) on the card's root, never a detail page, says the card still needs the owner's look: the hub
+  sets it and clears it (an app sends the card action `opened` when the owner opens the card), so every device shows the
+  same; a client only reads it.
 - `wire.StripAssistantFields` is for extensions' Fit: it takes out the assistant's fields, actions and html, leaving
   extensions' existing id / push.ui / state behavior as it was.
 - html's `x-since: 4` lets older renderers recognize it; this stage **does not raise extensions' ui_version (still

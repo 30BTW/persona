@@ -527,6 +527,17 @@ extension's View with the card's other fields.
 | New client, older manager | No card carries `counts`: the pinned card shows its title and status with no numbers. |
 | Older client, new manager | The older client ignores the field (unknown fields decode as absent) and draws the card as before. |
 
+`needs_look` (#23246) is a new optional field of the card itself (`View.needs_look`, on the card's root only): the
+hub's answer to whether the card still needs the owner's look. It travels inside the stored card like `counts`. An app
+tells the hub the owner opened the card with the card action `opened` on the existing actions route; no new route,
+column or capability.
+
+| Pair | What happens |
+| --- | --- |
+| New client, new manager | The client shows the card as new while `needs_look` is true and sends `opened` when the owner opens it; every device follows the hub's answer. |
+| New client, older manager | No card carries `needs_look`, and an older manager answers `opened` with `400` (not an action the card offers): the client shows nothing as new and ignores that answer. |
+| Older client, new manager | The older client ignores the field and never sends `opened`: the card stays marked for the other devices until one of them opens it or nothing is left on it. |
+
 ### A reply's language (#21695)
 
 `text_lang` is a new optional field of assistant text items. The node reads it off the reply on every path that hands

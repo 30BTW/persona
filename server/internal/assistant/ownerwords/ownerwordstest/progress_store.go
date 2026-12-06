@@ -37,6 +37,7 @@ func (s *Store) ProgressTasks(_ context.Context, limit int) ([]db.ProgressTask, 
 			Sessions: slices.Clone(t.Sessions)}
 		_, pt.Opened = w.opened[t.ID]
 		_, pt.Seen = w.seen[t.ID]
+		pt.Quiet = s.Quiet[t.ID]
 		if p, ok := pw.progress[t.ID]; ok {
 			pt.ProgressSummary, pt.ProgressState, pt.ProgressOn, pt.ProgressAt = p.Summary, p.State, p.On, p.At
 		}
