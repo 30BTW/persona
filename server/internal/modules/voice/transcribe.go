@@ -46,7 +46,7 @@ func (pl *Plugin) transcriptionCaller(w http.ResponseWriter, r *http.Request) bo
 		writeHTTPJSON(w, http.StatusNotFound, map[string]any{"error": "no such transcription contribution", "code": "not_found"})
 		return false
 	}
-	if role := r.Header.Get(extwire.HeaderRole); role != "" && role != roleFull {
+	if _, ok := callerRole(r, roleFull); !ok {
 		writeHTTPJSON(w, http.StatusForbidden, map[string]any{"error": "only the manager transcribes meetings", "code": codeForbidden})
 		return false
 	}

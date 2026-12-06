@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -127,6 +128,12 @@ func (pl *Plugin) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, r *http.Request) {
 		// Only the hub reaches this socket (0600), and it has checked the app.
+		// Validate caller role before upgrading to WebSocket (docs/assistant/voice.md "Permissions").
+		role, ok := callerRole(r, roleFull, roleExtension)
+		if !ok {
+			writeHTTPJSON(w, http.StatusForbidden, map[string]any{"error": "caller role is not allowed for voice sessions", "code": codeForbidden})
+			return
+		}
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
 			return
@@ -134,11 +141,56 @@ func (pl *Plugin) Handler() http.Handler {
 		c.SetReadLimit(1 << 20)
 		// Who is calling, as the hub found it (docs/extensions/extensions.md "The caller on forwarded requests"): the role decides the tools, the
 		// language the words the model is told.
-		role, lang := r.Header.Get(extwire.HeaderRole), i18n.Resolve(r.Header.Get(extwire.HeaderLang))
+		lang := i18n.Resolve(r.Header.Get(extwire.HeaderLang))
 		pl.converse(context.WithoutCancel(r.Context()), c, role, lang, r.Header.Get(extwire.HeaderDevice))
 	})
 	pl.transcriptionRoutes(mux) // meeting transcription (transcribe.go)
 	return mux
+}
+
+// roleExtension is X-Persona-Role of another extension calling the voice API.
+const roleExtension = "extension"
+
+// roleHeaderValues returns all values sent for X-Persona-Role, including any non-canonical map keys.
+func roleHeaderValues(h http.Header) []string {
+	roles := h.Values(extwire.HeaderRole)
+	var merged []string
+	for k, vals := range h {
+		if k == extwire.HeaderRole || !strings.EqualFold(k, extwire.HeaderRole) {
+			continue
+		}
+		if merged == nil {
+			merged = append([]string(nil), roles...)
+		}
+		merged = append(merged, vals...)
+	}
+	if merged != nil {
+		return merged
+	}
+	return roles
+}
+
+// callerRole validates X-Persona-Role against allowed single-value roles, failing closed on
+// multi-value, explicit empty/whitespace, comma-joined, or unexpected role headers.
+// An absent header preserves direct trusted socket calls and returns ("", true).
+func callerRole(r *http.Request, allowed ...string) (string, bool) {
+	roles := roleHeaderValues(r.Header)
+	if len(roles) == 0 {
+		return "", true
+	}
+	if len(roles) != 1 {
+		return "", false
+	}
+	role := strings.TrimSpace(roles[0])
+	if role == "" {
+		return "", false
+	}
+	for _, want := range allowed {
+		if role == want {
+			return role, true
+		}
+	}
+	return "", false
 }
 
 func writeHTTPJSON(w http.ResponseWriter, status int, v any) {
