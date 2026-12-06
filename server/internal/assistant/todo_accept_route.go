@@ -133,7 +133,7 @@ func (s *Service) todoAcceptRoute() {
 		if err != nil { // another delivery failure: nothing typed or taken, the button works again
 			// In the request's language, the reason too when the hub words it (an offline computer, no agent).
 			writeTypedNothing(w, http.StatusBadGateway, "accept_not_taken", i18n.Err("assistant-reports.accept_not_taken",
-				i18n.Args{"error": clip(oneLine(i18n.Localize(err, s.requestCtxLang(r.Context()))), 120)}))
+				i18n.Args{"error": clip(oneLine(i18n.Localize(err, s.models().RequestCtxLang(r.Context()))), 120)}))
 			return
 		}
 		if !result.taken {
@@ -142,10 +142,10 @@ func (s *Service) todoAcceptRoute() {
 		}
 		reply := acceptRouteReply{OK: true}
 		if result.undelivered != nil {
-			reply.Delivered, reply.Reason = "none", decisionNotDeliveredReason(result.undelivered, s.requestCtxLang(r.Context()))
+			reply.Delivered, reply.Reason = "none", decisionNotDeliveredReason(result.undelivered, s.models().RequestCtxLang(r.Context()))
 		} else if result.supervisorHandled {
 			reply.Delivered = "none"
-			reply.Reason = i18n.T(s.requestCtxLang(r.Context()), "assistant-reports.finding_drop_for_supervisor")
+			reply.Reason = i18n.T(s.models().RequestCtxLang(r.Context()), "assistant-reports.finding_drop_for_supervisor")
 		}
 		apierr.WriteJSON(w, reply)
 	})

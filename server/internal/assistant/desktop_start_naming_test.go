@@ -47,7 +47,7 @@ func desktopStarted(t *testing.T, s *Service, seeded, text string) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		t.Fatal(err)
 	}
-	s.StartEnded(context.Background(), p)
+	s.models().StartEnded(context.Background(), p)
 }
 
 // desktopListed is d1's title as the apps' lists get it.
@@ -304,7 +304,7 @@ func TestADesktopStartIsNamedOnce(t *testing.T) {
 	s3.agentNames.runs.Wait()
 	setSettings(t, s3, func(v *Settings) { v.AgentAutoNaming = nil })
 	desktopStarted(t, s3, "report", "   ")
-	s3.StartEnded(context.Background(), StartEnded{MachineID: "server", Launcher: "claude-desktop", OK: true})
+	s3.models().StartEnded(context.Background(), StartEnded{MachineID: "server", Launcher: "claude-desktop", OK: true})
 	s3.agentNames.runs.Wait()
 	if calls3.Load() != 0 || desktopListed(s3, f3).Title != "report" {
 		t.Fatalf("named without a reason to: %d calls, %q", calls3.Load(), desktopListed(s3, f3).Title)

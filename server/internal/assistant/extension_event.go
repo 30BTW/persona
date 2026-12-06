@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -62,7 +63,7 @@ func (s *Service) extensionEventRequest(ctx context.Context, method string, para
 	decode := func(out any) error {
 		return strictParams(method, params, out)
 	}
-	return handleAssistantRequest(ctx, assistantwire.ExtensionEventMethod, decode, s.extensionEvent)
+	return models.HandleAssistantRequest(ctx, assistantwire.ExtensionEventMethod, decode, s.extensionEvent)
 }
 
 // checkedEvent is an event whose fields are within their limits, trimmed, with its severity and replace filled in.

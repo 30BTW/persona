@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -43,7 +44,7 @@ func TestRetryOnAnotherLauncherOfATaskWhoseLauncherWasChosenForIt(t *testing.T) 
 			ctx := context.Background()
 			conv := "retry_" + randomHex(6)
 			setSettings(t, s, func(v *Settings) { v.Main = conv; v.MachineID = "server" })
-			saveTier(t, s, "fast", ModelTier{Launcher: "work"})
+			saveTier(t, s, "fast", models.ModelTier{Launcher: "work"})
 			task := map[string]any{"title": "Fix the build", "prompt": "Fix the build", "machine": "box", "cwd": "/code/app",
 				"permission": "bypassPermissions", "why": "the code is on box"}
 			if c.policy {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -271,11 +272,11 @@ func TestTaskPlanRoleContractTierDefaultsUnchanged(t *testing.T) {
 	ctx := context.Background()
 	s, _, st := newProfileTaskService(t)
 	const model = "synthetic-tier-default-6bf2"
-	profiles := modelProfiles{Revision: 2, Profiles: []ModelProfile{{
+	profiles := models.ModelProfiles{Revision: 2, Profiles: []models.ModelProfile{{
 		ID: "economy", Name: "Economy",
-		Tiers: map[string]ModelTier{"standard": {Launcher: "claude", Model: model, Effort: "low"}},
+		Tiers: map[string]models.ModelTier{"standard": {Launcher: "claude", Model: model, Effort: "low"}},
 	}}}
-	if err := st.PutSetting(ctx, modelProfilesKey, profiles); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfilesKey, profiles); err != nil {
 		t.Fatal(err)
 	}
 	for _, role := range []string{"worker", "leader", ""} {

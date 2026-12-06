@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -218,8 +219,8 @@ func TestUnknownTaskStartNeverReroutesAFlexibleTask(t *testing.T) {
 		s, f := reconcileHub(t, "box", "alt")
 		ctx := context.Background()
 		// box carries a failing record (what used to justify the detour); alt is healthy and has the directory.
-		s.recordHealth(ctx, "box", "claude", healthResult{err: "context deadline exceeded", source: healthSourceStart})
-		s.recordHealth(ctx, "alt", "claude", healthResult{ok: true, source: healthSourceCheck})
+		s.models().RecordHealth(ctx, "box", "claude", models.HealthResult{Err: "context deadline exceeded", Source: models.HealthSourceStart})
+		s.models().RecordHealth(ctx, "alt", "claude", models.HealthResult{Ok: true, Source: models.HealthSourceCheck})
 		lateSessionAfterTheWait(f, "box")
 		todo := startReconcileTask(t, s, "box", machineFlexible)
 		waitFor(t, "the late session to be linked", func() bool { return len(todoNow(s, todo.ID).Agents) == 1 })
@@ -236,8 +237,8 @@ func TestUnknownTaskStartNeverReroutesAFlexibleTask(t *testing.T) {
 	t.Run("nothing confirmed still fails on the same machine", func(t *testing.T) {
 		s, f := reconcileHub(t, "box", "alt")
 		ctx := context.Background()
-		s.recordHealth(ctx, "box", "claude", healthResult{err: "context deadline exceeded", source: healthSourceStart})
-		s.recordHealth(ctx, "alt", "claude", healthResult{ok: true, source: healthSourceCheck})
+		s.models().RecordHealth(ctx, "box", "claude", models.HealthResult{Err: "context deadline exceeded", Source: models.HealthSourceStart})
+		s.models().RecordHealth(ctx, "alt", "claude", models.HealthResult{Ok: true, Source: models.HealthSourceCheck})
 		todo := startReconcileTask(t, s, "box", machineFlexible)
 		waitFor(t, "the task to end as a failed start", func() bool { return todoNow(s, todo.ID).DoneAt != nil })
 

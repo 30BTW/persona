@@ -303,7 +303,8 @@ func TestStoresTouchTheirOwnTables(t *testing.T) {
 		set    string
 	}{
 		{[]string{"."}, hubTables, "hub"},
-		{[]string{"../assistant", "../devices", "../extmgr", "../extension", "../mail", "../agents"}, managerTables, "manager"},
+		{[]string{"../assistant", "../assistant/models", "../devices", "../extmgr", "../extension", "../mail", "../agents"},
+			managerTables, "manager"},
 	} {
 		for _, dir := range side.dirs {
 			for _, m := range storeMethods(t, dir) {
@@ -393,7 +394,7 @@ func TestSettingsKeysAreOneSidesOwn(t *testing.T) {
 	if len(hub) < 10 {
 		t.Fatalf("found only %d of the hub's setting keys: the scan is broken", len(hub))
 	}
-	for _, dir := range []string{"../assistant", "../devices", "../extmgr", "../extension", "../mail", "../agents"} {
+	for _, dir := range []string{"../assistant", "../assistant/models", "../devices", "../extmgr", "../extension", "../mail", "../agents"} {
 		for k, where := range settingKeys(t, dir) {
 			if at, ok := hub[k]; ok {
 				t.Errorf("setting %q is used by the hub (%s) and by internal/%s (%s): a key is one side's; hand the value "+

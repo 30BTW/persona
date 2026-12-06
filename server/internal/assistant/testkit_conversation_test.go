@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
@@ -1916,7 +1917,7 @@ func newOwnerStyleHub(t *testing.T) (*inboxHub, *kb.Engine, *ownerStyleMemLedger
 		s.knowledge.End()
 	})
 	in.svc = s
-	setModel(t, s, purposeTranslate, ModelBinding{Provider: "legacy.kb"})
+	setModel(t, s, models.PurposeTranslate, ModelBinding{Provider: "legacy.kb"})
 	h := &inboxHub{Service: s, f: f, in: in, st: mem}
 	h.inbox.init()
 	e := kbEng(t, s)
@@ -2392,14 +2393,14 @@ func stubStartDefaults(s *Service, fn func(StartFacts) (StartDefaults, bool)) (s
 }
 
 // saveTiers makes a model profile with these tiers in use.
-func saveTiers(t *testing.T, s *Service, tiers map[string]ModelTier) {
+func saveTiers(t *testing.T, s *Service, tiers map[string]models.ModelTier) {
 	t.Helper()
 	ctx := context.Background()
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{{ID: "p", Name: "P", Tiers: tiers}}}
-	if err := s.store().PutSetting(ctx, modelProfilesKey, ps); err != nil {
+	ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{{ID: "p", Name: "P", Tiers: tiers}}}
+	if err := s.store().PutSetting(ctx, models.ModelProfilesKey, ps); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store().PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "p"}); err != nil {
+	if err := s.store().PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "p"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -2425,7 +2426,7 @@ func defaultsTask() PlanTask {
 func defaultsHub(t *testing.T) (*Service, *fakeHub) {
 	t.Helper()
 	s, f := launcherFitHub(t)
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"deep":  {Launcher: "gateway", Model: "gw-deep", Effort: "high"},
 		"quick": {Launcher: "gateway", Model: "gw-quick"},
 		"plain": {Launcher: "claude", Model: "claude-plain"},

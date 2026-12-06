@@ -46,6 +46,12 @@ func TestOnlyUserActionsCloseAgentTerminals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The models component (internal/assistant/models, #23574) asks nodes too.
+	component, err := filepath.Glob(filepath.Join("models", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, component...)
 	consts := map[string]string{
 		"deviceSessionRetire":        "session.retire",
 		"deviceSessionRetireGuarded": "session.retire_guarded",

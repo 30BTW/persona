@@ -162,7 +162,7 @@ const (
 // cannot give a launcher the API budget. A resolution error is returned as is (the todo keeps its title); it is not
 // retried through a second lookup.
 func (s *Service) laterTodoTitleModel(ctx context.Context) (*ai.Client, time.Duration, error) {
-	client, c, err := s.resolvePurposeClient(ctx, "todo.title", "")
+	client, c, err := s.models().ResolvePurposeClient(ctx, "todo.title", "")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -176,7 +176,7 @@ func (s *Service) laterTodoTitleModel(ctx context.Context) (*ai.Client, time.Dur
 // todoTitleFromModel is todoTitleWithin with the budget of a caller that waits (resolution happens inside it).
 func (s *Service) todoTitleFromModel(ctx context.Context, prompt string) string {
 	return s.todoTitleWithin(ctx, prompt, func(context.Context) (*ai.Client, time.Time, error) {
-		return s.purposeModel("todo.title"), time.Now().Add(todoTitleTimeout), nil
+		return s.models().PurposeModel("todo.title"), time.Now().Add(todoTitleTimeout), nil
 	})
 }
 

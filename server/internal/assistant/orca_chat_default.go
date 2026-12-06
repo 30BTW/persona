@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -59,12 +60,12 @@ type orcaChatRoute struct {
 // orcaChatFor is the Orca chat a person's new start on m with params (what the start resolved: the default's launcher,
 // model, effort and permission mode, and what the person picked, own) opens as; false when it stays where it goes.
 // Read by AgentStartParams for the start and by the launchers route for the form, so both say the same.
-func (s *Service) orcaChatFor(ctx context.Context, m Device, own startPick, params map[string]any) (orcaChatRoute, bool) {
-	if s.orcaChats == nil || own.explicitLauncher() || own.model != "" {
+func (s *Service) orcaChatFor(ctx context.Context, m Device, own models.StartPick, params map[string]any) (orcaChatRoute, bool) {
+	if s.orcaChats == nil || own.ExplicitLauncher() || own.Model != "" {
 		return orcaChatRoute{}, false
 	}
 	str := func(k string) string { v, _ := params[k].(string); return strings.TrimSpace(v) }
-	if host := str("host"); host != "" && host != proto.EngineOrca || agentStartHost(m, str("host")) != "" {
+	if host := str("host"); host != "" && host != proto.EngineOrca || models.AgentStartHost(m, str("host")) != "" {
 		return orcaChatRoute{}, false // another host, or an engine runtime that runs only its own launchers
 	}
 	if str("resume_session_id") != "" || str("permission_mode") == proto.ModePlan || params["work_session"] == true {
@@ -80,21 +81,21 @@ func (s *Service) orcaChatFor(ctx context.Context, m Device, own startPick, para
 	if provider != "claude" && provider != "codex" || !s.orcaChats.OrcaChatStarts(ctx, m.ID) {
 		return orcaChatRoute{}, false
 	}
-	if slices.ContainsFunc(s.storedLaunchers(ctx), func(l storedLauncher) bool { return l.Name == provider }) {
+	if slices.ContainsFunc(s.models().StoredLaunchers(ctx), func(l models.StoredLauncher) bool { return l.Name == provider }) {
 		return orcaChatRoute{}, false // a provider kept in Persona under that name: not the plain CLI
 	}
-	list, known := s.launchersHere(ctx, m.ID) // the hidden ones left out: a hidden Orca chat launcher is not routed to
+	list, known := s.models().LaunchersHere(ctx, m.ID) // the hidden ones left out: a hidden Orca chat launcher is not routed to
 	if !known {
 		return orcaChatRoute{}, false // nothing is routed on a guess
 	}
 	i := slices.IndexFunc(list, func(l proto.Launcher) bool {
 		return l.Name == orcaChatLauncherPrefix+provider && l.Source == proto.EngineOrca
 	})
-	if i < 0 || s.launcherScopeErr(ctx, m.ID, list[i].Name) != nil {
+	if i < 0 || s.models().LauncherScopeErr(ctx, m.ID, list[i].Name) != nil {
 		return orcaChatRoute{}, false
 	}
 	chat := list[i]
-	if mode := str("permission_mode"); !permissionModeSupported(cmp.Or(chat.Agent, "claude"), chat.PermissionModes, mode) {
+	if mode := str("permission_mode"); !models.PermissionModeSupported(cmp.Or(chat.Agent, "claude"), chat.PermissionModes, mode) {
 		return orcaChatRoute{}, false
 	}
 	route := orcaChatRoute{launcher: chat}
@@ -105,7 +106,7 @@ func (s *Service) orcaChatFor(ctx context.Context, m Device, own startPick, para
 	cctx, cancel := context.WithTimeout(ctx, orcaChatModelsTimeout)
 	defer cancel()
 	var row *proto.AgentModel
-	if res, err := s.launcherModelRows(cctx, m.ID, chat.Name, false); err == nil {
+	if res, err := s.models().LauncherModelRows(cctx, m.ID, chat.Name, false); err == nil {
 		for j := range res.Models {
 			if model != "" && res.Models[j].ID == model || model == "" && res.Models[j].Default {
 				row = &res.Models[j]
@@ -132,7 +133,7 @@ func (s *Service) orcaChatFor(ctx context.Context, m Device, own startPick, para
 // routeOrcaChat sends a person's New Agent start to its Orca chat (orcaChatFor) by rewriting params: the chat
 // launcher, its provider as the agent, the model and effort that go with it; the terminal launcher's fingerprint goes.
 // agent is what the start runs from then on; note says what of the start did not go with it ("" none).
-func (s *Service) routeOrcaChat(ctx context.Context, m Device, own startPick, params map[string]any, agent startAgent) (startAgent, string) {
+func (s *Service) routeOrcaChat(ctx context.Context, m Device, own models.StartPick, params map[string]any, agent models.StartAgent) (models.StartAgent, string) {
 	route, ok := s.orcaChatFor(ctx, m, own, params)
 	if !ok {
 		return agent, ""
@@ -155,7 +156,7 @@ func (s *Service) routeOrcaChat(ctx context.Context, m Device, own startPick, pa
 		note = i18n.T(s.lang(ctx), "assistant-tasks.orca_chat_option_dropped", i18n.Args{"to": orcaChatName(route.launcher),
 			"option": route.dropped})
 	}
-	return startAgent{agent: provider, source: route.launcher.Source, permissionModes: route.launcher.PermissionModes}, note
+	return models.StartAgent{Agent: provider, Source: route.launcher.Source, PermissionModes: route.launcher.PermissionModes}, note
 }
 
 // orcaChatName is what the apps call an Orca chat launcher ("Orca chat · Claude Code").
@@ -176,13 +177,13 @@ func (s *Service) orcaChatDefault(ctx context.Context, m Device, def map[string]
 			params[to] = v
 		}
 	}
-	route, ok := s.orcaChatFor(ctx, m, startPick{}, params)
+	route, ok := s.orcaChatFor(ctx, m, models.StartPick{}, params)
 	if !ok {
 		return nil
 	}
 	var modes []string
 	for _, mode := range proto.PermissionModes {
-		if mode != proto.ModePlan && permissionModeSupported(cmp.Or(route.launcher.Agent, "claude"), route.launcher.PermissionModes, mode) {
+		if mode != proto.ModePlan && models.PermissionModeSupported(cmp.Or(route.launcher.Agent, "claude"), route.launcher.PermissionModes, mode) {
 			modes = append(modes, mode)
 		}
 	}

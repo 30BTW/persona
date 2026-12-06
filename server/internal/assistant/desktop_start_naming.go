@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -132,12 +133,12 @@ func (s *Service) nameDesktopStartNow(ctx context.Context, machine, sid, seeded,
 // startsInDesktopApp says a new start runs in Claude's desktop app, which has no tab to name (AgentStartParams): by
 // what its launcher runs, or by its name when that is unknown (the computer's list could not be read and the last one
 // seen there does not name it, fitLauncher).
-func startsInDesktopApp(agent startAgent, params map[string]any) bool {
-	if source := compat.Source(agent.source); source != "" {
+func startsInDesktopApp(agent models.StartAgent, params map[string]any) bool {
+	if source := compat.Source(agent.Source); source != "" {
 		return source == proto.SourceClaudeDesktop
 	}
 	launcher, _ := params["launcher"].(string)
-	return launcher == claudeDesktopLauncher
+	return launcher == models.ClaudeDesktopLauncher
 }
 
 // startsSession says a node call is session.start. Service.call reads its answer after the call; the start is its

@@ -1395,6 +1395,17 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `TestComponentTestEntriesOnlyShrink` and `TestComponentTestEntriesAreNotCalledInProduction` hold them the same way:
   the knowledge base's `Request`, `Event`, `RPCRequest` and `End` (#22702), which go once the root's tests ask the
   kernel (`Registry.Answer`, `Event`, `Stopped`) or move into the component.
+- **The models component** is `assistant/models` (#23574): the model configuration and profiles, the launchers and
+  their health, fit and repair, the execution channels and declarations, key rotation and the launch catalog, moved
+  with the same codemod (`server/scripts/assistant_extract/models.map` has the replay command). Its state (the model
+  configuration, the launcher and purpose health books, the model picks, the execution channels) is the component's;
+  the root reaches it through `s.models()` (`models_wire.go`, with its `Host`), which makes it for a `Service` a test
+  builds as a literal too. It still registers its routes itself through `Host.Handle`, as they were before the move.
+  The root's integration tests of these clusters stay in the root while they build a `Service`; the hooks they seed and
+  read its state through, and the two rediscovery waits the root's `TestMain` shortens, are its `hooks.go`. The 147
+  tests of those clusters that need no root production code are internal tests of the component, so a change to it
+  runs them without compiling the root package; the key rotation's take their own database (`dbtest`) in the
+  component's own `TestMain`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

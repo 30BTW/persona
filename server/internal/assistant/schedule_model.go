@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -30,10 +31,10 @@ func (s *Service) taskModel(ctx context.Context, taskID string, launcher, model,
 	if launcher != nil && *launcher != "" && !launcherName.MatchString(*launcher) {
 		return ModelBinding{}, i18n.Err("assistant-schedule.bad_launcher", i18n.Args{"launcher": strconv.Quote(*launcher)})
 	}
-	ctx = withSettingsMemo(ctx)
+	ctx = models.WithSettingsMemo(ctx)
 	id := "task." + taskID
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	if save {
 		// An owner save takes the same model lock before changing the schedule.
 		// Recheck the current task after the tool's earlier schedule write.
@@ -48,27 +49,27 @@ func (s *Service) taskModel(ctx context.Context, taskID string, launcher, model,
 			return ModelBinding{}, errTaskSelectionsOwner
 		}
 	}
-	providers := s.modelProviders(ctx)
-	p, err := s.modelPurpose(ctx, id, providers)
+	providers := s.models().ModelProviders(ctx)
+	p, err := s.models().ModelPurpose(ctx, id, providers)
 	if err != nil {
 		return ModelBinding{}, err
 	}
 	if len(p.Fields) == 0 {
 		return ModelBinding{}, i18n.Err("assistant-models.err_purpose_readonly")
 	}
-	in := modelPatch{Model: jsonStringOrNull(model), Effort: jsonStringOrNull(effort)}
+	in := models.ModelPatch{Model: jsonStringOrNull(model), Effort: jsonStringOrNull(effort)}
 	if launcher != nil {
 		if *launcher == "" {
 			in.Provider = json.RawMessage("null")
 		} else {
-			in.Provider, _ = json.Marshal(launcherProvider(*launcher))
+			in.Provider, _ = json.Marshal(models.LauncherProvider(*launcher))
 		}
 	}
-	b, err := patchModel(p.Override, in)
+	b, err := models.PatchModel(p.Override, in)
 	if err != nil {
 		return ModelBinding{}, err
 	}
-	base, _, err := s.modelBaseline(ctx, p)
+	base, _, err := s.models().ModelBaseline(ctx, p)
 	if err != nil {
 		return ModelBinding{}, err
 	}
@@ -78,20 +79,20 @@ func (s *Service) taskModel(ctx context.Context, taskID string, launcher, model,
 		b.Provider = base.Provider
 	}
 	if p.Kind == "launcher" {
-		if err := checkModelID(b.Model); err != nil {
+		if err := models.CheckModelID(b.Model); err != nil {
 			return ModelBinding{}, err
 		}
 	}
-	effective := mergeModel(base, b)
+	effective := models.MergeModel(base, b)
 	if b != (ModelBinding{}) {
-		if err := s.validateModel(ctx, p, effective, providers); err != nil {
+		if err := s.models().ValidateModel(ctx, p, effective, providers); err != nil {
 			return ModelBinding{}, err
 		}
 	}
 	if !save {
 		return b, nil
 	}
-	return b, s.saveModelRecord(ctx, id, p.Revision, b)
+	return b, s.models().SaveModelRecord(ctx, id, p.Revision, b)
 }
 
 // setTaskModel writes the task's own model configuration from the schedule tools.
@@ -110,13 +111,13 @@ func (s *Service) validateTaskModel(ctx context.Context, taskID string, launcher
 // inherit it. Best effort: a task without a record writes nothing.
 func (s *Service) forgetTaskModel(ctx context.Context, taskID string) {
 	id := "task." + taskID
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
-	r, err := s.modelRecord(ctx, id)
+	s.models().LockModels()
+	defer s.models().UnlockModels()
+	r, err := s.models().ModelRecord(ctx, id)
 	if err != nil || (r.Revision == 0 && r.Binding == (ModelBinding{})) {
 		return
 	}
-	if err := s.saveModelRecord(ctx, id, r.Revision, ModelBinding{}); err != nil {
+	if err := s.models().SaveModelRecord(ctx, id, r.Revision, ModelBinding{}); err != nil {
 		s.logf("task %s: clear its model configuration: %v", taskID, err)
 	}
 }

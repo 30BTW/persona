@@ -143,7 +143,7 @@ func validateAcceptVerificationItems(raw []acceptVerificationItem) ([]acceptVeri
 // others as they are.
 func (s *Service) acceptVerifications(ctx context.Context, items []acceptVerificationItem) acceptVerificationsResponse {
 	out := acceptVerificationsResponse{Results: make([]acceptVerificationResult, 0, len(items))}
-	l := s.requestCtxLang(ctx)
+	l := s.models().RequestCtxLang(ctx)
 	for _, it := range items {
 		res := acceptVerificationResult{TodoID: it.TodoID}
 		taken, err := s.acceptOneVerification(ctx, it)

@@ -165,7 +165,7 @@ func TestShellAliasesUnreadableFiles(t *testing.T) {
 	}
 }
 
-// The hub writes an imported alias's other variables as env lines (assistant/models_import_env.go importEnvLine):
+// The hub writes an imported alias's other variables as env lines (assistant/models/models_import_env.go importEnvLine):
 // these are its expectations, and envLine must read back exactly the value from each.
 func TestImportedEnvLinesReadBack(t *testing.T) {
 	for _, c := range []struct{ line, name, value string }{

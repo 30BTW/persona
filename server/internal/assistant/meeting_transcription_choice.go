@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -26,7 +27,7 @@ func (s *Service) meetingChoiceRequest(ctx context.Context, method string, param
 		}
 		return nil
 	}
-	return handleAssistantRequest(ctx, assistantwire.MeetingTranscriptionChoiceMethod, decode, s.meetingTranscriptionChoice)
+	return models.HandleAssistantRequest(ctx, assistantwire.MeetingTranscriptionChoiceMethod, decode, s.meetingTranscriptionChoice)
 }
 
 func (s *Service) meetingTranscriptionChoice(ctx context.Context, p assistantwire.MeetingTranscriptionChoose) (assistantwire.MeetingTranscriptionChoice, error) {

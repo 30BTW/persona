@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -310,7 +311,7 @@ func (h larkHost) MainChat(ctx context.Context) (string, string) {
 
 func (h larkHost) MainModel(ctx context.Context, machine, main string, l i18n.Lang) (string, string, string, error) {
 	params := map[string]any{}
-	if err := h.s.sendModel(withLauncherPurpose(ctx, "assistant"), machine, main, params, l); err != nil {
+	if err := h.s.sendModel(models.WithLauncherPurpose(ctx, "assistant"), machine, main, params, l); err != nil {
 		return "", "", "", err
 	}
 	launcher, _ := params["launcher"].(string)
@@ -320,22 +321,22 @@ func (h larkHost) MainModel(ctx context.Context, machine, main string, l i18n.La
 }
 
 func (h larkHost) LauncherModels(ctx context.Context, machine, launcher string) (proto.LauncherModels, error) {
-	ctx = withLauncherPurpose(ctx, "assistant")
+	ctx = models.WithLauncherPurpose(ctx, "assistant")
 	listCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	res, err := h.s.askLauncherModels(listCtx, machine, launcher, false)
+	res, err := h.s.models().AskLauncherModels(listCtx, machine, launcher, false)
 	if err != nil {
 		return proto.LauncherModels{}, err
 	}
-	return h.s.withCustomModels(ctx, machine, launcher, res), nil
+	return h.s.models().WithCustomModels(ctx, machine, launcher, res), nil
 }
 
 func (h larkHost) ListsModel(res proto.LauncherModels, model string) bool {
-	return listsModel(res, model)
+	return models.ListsModel(res, model)
 }
 
 func (h larkHost) PickModel(ctx context.Context, main, machine string, pick proto.ModelPick, l i18n.Lang) error {
-	_, err := h.s.pickModel(withLauncherPurpose(ctx, "assistant"), main, machine, pick, l)
+	_, err := h.s.models().PickModel(models.WithLauncherPurpose(ctx, "assistant"), main, machine, pick, l)
 	return err
 }
 
@@ -478,7 +479,7 @@ func (h larkHost) LaterHandled(ctx context.Context, id string) (bool, error) {
 func (h larkHost) TabName(ctx context.Context, prompt string) string { return localTabName(prompt) }
 
 func (h larkHost) ApplyModel(ctx context.Context, kind string, params map[string]any) error {
-	return h.s.applyModel(ctx, kind, params)
+	return h.s.models().ApplyModel(ctx, kind, params)
 }
 
 func (h larkHost) StartAgent(ctx context.Context, machine string, params map[string]any) (proto.Session, error) {
@@ -488,7 +489,7 @@ func (h larkHost) StartAgent(ctx context.Context, machine string, params map[str
 // startChatAgent starts the coding agent the owner asked for on the Lark bot's /start card.
 func (s *Service) startChatAgent(ctx context.Context, machine string, params map[string]any) (proto.Session, error) {
 	str := func(k string) string { v, _ := params[k].(string); return strings.TrimSpace(v) }
-	resolved, _, err := s.resolveLaunch(ctx, launchResolveReq{
+	resolved, _, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
 		Draft: assistantwire.LaunchDraftInput{
 			Machine: machine, Workdir: str("cwd"), Host: str("host"), Preset: str("tier"),
 			Runtime: str("runtime"), Channel: str("channel"), Launcher: str("launcher"),

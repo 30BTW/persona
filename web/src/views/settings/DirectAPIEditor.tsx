@@ -65,7 +65,7 @@ export function expectedDirectProbeEffort(provider: ModelProvider, model: string
     if (!exact) return effort;
     wanted = "none";
   }
-  // Keep in sync with chatEffortForModel in server/internal/assistant/models_resolve.go.
+  // Keep in sync with chatEffortForModel in server/internal/assistant/models/models_resolve.go.
   return levels.includes(wanted) ? effort : "";
 }
 

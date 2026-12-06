@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/execpoolhost"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -75,24 +76,24 @@ func TestExecutionPoolsAreOnlySavedPools(t *testing.T) {
 		t.Fatalf("seed channel: %d %s", code, raw)
 	}
 	// Model profile tiers and a direct-API purpose no longer turn into pools (#18707).
-	profiles := modelProfiles{
+	profiles := models.ModelProfiles{
 		Revision: 1,
-		Profiles: []ModelProfile{{
+		Profiles: []models.ModelProfile{{
 			ID:   "performance",
 			Name: "Performance",
-			Tiers: map[string]ModelTier{
+			Tiers: map[string]models.ModelTier{
 				"core": {Launcher: "gw-claude", Model: "m1", Effort: "high", Aliases: []string{"strong"}},
 			},
 			UpdatedAt: time.Now().UTC(),
 		}},
 	}
-	if err := s.store().PutSetting(ctx, modelProfilesKey, profiles); err != nil {
+	if err := s.store().PutSetting(ctx, models.ModelProfilesKey, profiles); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store().PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "performance"}); err != nil {
+	if err := s.store().PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "performance"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store().PutSetting(ctx, "model_config.kb", modelRecord{
+	if err := s.store().PutSetting(ctx, "model_config.kb", models.ModelRecord{
 		Revision: 1,
 		Binding:  ModelBinding{Provider: "gw", Model: "m1", Effort: "low"},
 	}); err != nil {
@@ -134,7 +135,7 @@ func TestExecutionPoolsAreOnlySavedPools(t *testing.T) {
 	}
 
 	// Pools never write model settings.
-	afterProfiles, ok, err := s.readModelProfiles(ctx)
+	afterProfiles, ok, err := s.models().ReadModelProfiles(ctx)
 	if err != nil || !ok || afterProfiles.Profiles[0].Tiers["core"].Launcher != "gw-claude" {
 		t.Fatalf("model_profiles changed: ok=%v err=%v %+v", ok, err, afterProfiles)
 	}
@@ -184,7 +185,7 @@ func TestExecutionPoolResolveStickyFailoverAndTaskPlanHook(t *testing.T) {
 		{ID: "m3", Name: "box-3", Online: false, Home: "/home/u3"},
 	}
 	// Seed last-seen launchers on each machine so execDecl marks runtimes ready.
-	if err := s.store().PutSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"m1": {{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}},
 		"m2": {{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}},
 		"m3": {{Name: "claude", Agent: "claude"}},
@@ -324,7 +325,7 @@ func TestExecutionPoolStickyContinuesAndAdmissionCap(t *testing.T) {
 		{ID: "m1", Name: "box-1", Online: true, Home: "/home/u1"},
 		{ID: "m2", Name: "box-2", Online: true, Home: "/home/u2"},
 	}
-	if err := s.store().PutSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"m1": {{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}},
 		"m2": {{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}},
 	}); err != nil {
@@ -412,15 +413,15 @@ func TestExecutionPoolStickyContinuesAndAdmissionCap(t *testing.T) {
 
 	// 5. Runtime-optional pool (runtime omitted) preserves empty runtime on save and dynamically picks
 	// whichever runtime is ready on each target machine at resolve time.
-	if err := s.store().PutSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"m1": {{Name: "claude", Agent: "claude"}},
 		"m2": {{Name: "codex", Agent: "codex"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.models.zshrcMu.Lock()
-	s.models.zshrc = nil
-	s.models.zshrcMu.Unlock()
+	s.models().ModelsConfigState().ZshrcMu.Lock()
+	s.models().ModelsConfigState().Zshrc = nil
+	s.models().ModelsConfigState().ZshrcMu.Unlock()
 	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/execution/pools/auto-rt", `{
 		"name":"Auto Runtime Gateway",
 		"kind":"node",
@@ -488,7 +489,7 @@ func TestExecutionTopologyProjectPlacementAndModelRuntimeEdges(t *testing.T) {
 		{ID: "devbox-2", Name: "DevBox 2", Online: true, Home: "/home/dev"},
 		{ID: "mac-studio", Name: "Mac Studio", Online: true, Home: "/Users/dev"},
 	}
-	if err := s.store().PutSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"devbox-1":   {{Name: "codex", Agent: "codex"}},
 		"devbox-2":   {{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}},
 		"mac-studio": {{Name: "claude", Agent: "claude"}, {Name: "agy", Agent: "agy"}},
@@ -639,7 +640,7 @@ func TestExecutionPoolResolveMixedHeadroom(t *testing.T) {
 		channel := proto.ChannelConfig{Name: machine, BaseURL: "https://gateway.example.com", Share: "selected", ScopeMachines: []string{machine},
 			Endpoints: []proto.ChannelEndpoint{{Protocol: proto.ProtocolOpenAIResponses}}, Models: []proto.ChannelModel{{Canonical: "m1"}},
 			Quota: &proto.ChannelQuota{Source: machine, Provider: "codex"}}
-		if err := s.saveChannel(t.Context(), channel, nil); err != nil {
+		if err := s.models().SaveChannel(t.Context(), channel, nil); err != nil {
 			t.Fatal(err)
 		}
 		if machine != "b" {
@@ -738,7 +739,7 @@ func TestExecutionPoolAgentStartKeepsTheLauncherOnTheNode(t *testing.T) {
 	mux := http.Handler(s)
 	f.sessions["m1"] = nil
 	f.devices = []Device{{ID: "m1", Name: "box-1", Online: true, Home: "/home/u1"}}
-	if err := s.store().PutSetting(t.Context(), launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(t.Context(), models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"m1": {{Name: "claude", Agent: "claude"}},
 	}); err != nil {
 		t.Fatal(err)
@@ -763,7 +764,7 @@ func seedCappedNodePool(t *testing.T, cap int) *Service {
 	mux := http.Handler(s)
 	f.sessions["m1"] = nil
 	f.devices = []Device{{ID: "m1", Name: "box-1", Online: true, Home: "/home/u1"}}
-	if err := s.store().PutSetting(t.Context(), launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(t.Context(), models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"m1": {{Name: "claude", Agent: "claude"}},
 	}); err != nil {
 		t.Fatal(err)

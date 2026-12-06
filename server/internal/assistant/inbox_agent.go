@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -723,7 +724,7 @@ func (s *Service) startInboxAgentAuthorized(ctx context.Context, cfg InboxAgentC
 		// In particular, never reuse a prompt built under an older read profile after KB/device preparation.
 		return "", "", errInboxStartAuthorization
 	}
-	sess, err := s.Start(ctx, StartParams{Text: prompt, Purpose: purposeAgent, MachineID: machine, Untitled: true, Origin: OriginInbox,
+	sess, err := s.Start(ctx, StartParams{Text: prompt, Purpose: models.PurposeAgent, MachineID: machine, Untitled: true, Origin: OriginInbox,
 		OriginRef: it.ID})
 	if err != nil {
 		return "", "", err
@@ -738,7 +739,7 @@ func (s *Service) startInboxAgentAuthorized(ctx context.Context, cfg InboxAgentC
 // launcher missing, an incompatible launcher for origin:inbox, or a node that must be updated first. Anything else
 // (a timeout, a dropped RPC, an offline or waking machine, an unknown error) leaves the result unknown and is retried.
 func definiteStartError(err error) bool {
-	if errors.Is(err, errNoInboxMachine) || errors.Is(err, ErrNoDevice) || errors.Is(err, errInboxLauncherIncompatible) {
+	if errors.Is(err, errNoInboxMachine) || errors.Is(err, ErrNoDevice) || errors.Is(err, models.ErrInboxLauncherIncompatible) {
 		return true
 	}
 	var re *rpc.Error
@@ -753,7 +754,7 @@ func definiteStartError(err error) bool {
 }
 
 func isLauncherIncompatibleError(err error) bool {
-	if errors.Is(err, errInboxLauncherIncompatible) {
+	if errors.Is(err, models.ErrInboxLauncherIncompatible) {
 		return true
 	}
 	var re *rpc.Error

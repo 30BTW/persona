@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -22,15 +23,15 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 	ctx := context.Background()
 	inherited := ModelBinding{Provider: "launcher.claude", Model: "agents-default", Effort: "medium"}
 	setModel(t, s, "agent.new", inherited)
-	legacy := modelRecord{Revision: 42, Binding: ModelBinding{Provider: "launcher.retired", Model: "retired", Effort: "low"}}
-	if err := st.PutSetting(ctx, modelKey(purposeLarkAgent), legacy); err != nil {
+	legacy := models.ModelRecord{Revision: 42, Binding: ModelBinding{Provider: "launcher.retired", Model: "retired", Effort: "low"}}
+	if err := st.PutSetting(ctx, models.ModelKey(models.PurposeLarkAgent), legacy); err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom", Model: "provider-default"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom", Model: "provider-default"}})
 
 	assertState := func(want ModelBinding, revision int64, overridden bool) {
 		t.Helper()
-		p := purposeOf(t, s, purposeLarkAgent)
+		p := purposeOf(t, s, models.PurposeLarkAgent)
 		if p.Effective != want || p.Revision != revision || p.CategoryID != "agent.new" || p.Parent != "agent.new" ||
 			!slices.Equal(p.Fields, []string{"provider", "model", "effort", "permission_mode"}) {
 			t.Fatalf("purpose: %+v; want binding %+v at revision %d", p, want, revision)
@@ -62,36 +63,36 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 			t.Fatalf("node startup: %+v; want %+v", send, want)
 		}
 		t.Logf("node startup launcher=%s model=%s effort=%s revision=%d", send["launcher"], send["model"], send["effort"], revision)
-		var untouched modelRecord
-		if _, err := st.Setting(ctx, modelKey(purposeLarkAgent), &untouched); err != nil || !reflect.DeepEqual(untouched, legacy) {
+		var untouched models.ModelRecord
+		if _, err := st.Setting(ctx, models.ModelKey(models.PurposeLarkAgent), &untouched); err != nil || !reflect.DeepEqual(untouched, legacy) {
 			t.Fatalf("dormant record changed: %+v %v", untouched, err)
 		}
-		if b, err := s.resolveModel(ctx, "inbox.agent"); err != nil || b != inherited {
+		if b, err := s.models().ResolveModel(ctx, "inbox.agent"); err != nil || b != inherited {
 			t.Fatalf("another Agents purpose changed: %+v %v", b, err)
 		}
 	}
 
 	t.Run("no override ignores dormant record", func(t *testing.T) { assertState(inherited, 0, false) })
 	custom := ModelBinding{Provider: "launcher.lark-custom", Model: "lark-selected", Effort: "high"}
-	w := modelRequest(s, http.MethodPut, purposeLarkAgent, `{"revision":0,"provider":"launcher.lark-custom","model":"lark-selected","effort":"high"}`)
+	w := modelRequest(s, http.MethodPut, models.PurposeLarkAgent, `{"revision":0,"provider":"launcher.lark-custom","model":"lark-selected","effort":"high"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("save: %d %s", w.Code, w.Body.String())
 	}
 	t.Run("explicit override reaches node", func(t *testing.T) { assertState(custom, 1, true) })
 	// A sparse update keeps the provider and model; both verbs share optimistic locking.
-	w = modelRequest(s, http.MethodPatch, purposeLarkAgent, `{"revision":1,"effort":"xhigh"}`)
+	w = modelRequest(s, http.MethodPatch, models.PurposeLarkAgent, `{"revision":1,"effort":"xhigh"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("sparse update: %d %s", w.Code, w.Body.String())
 	}
 	custom.Effort = "xhigh"
 	assertState(custom, 2, true)
 	for _, method := range []string{http.MethodPut, http.MethodPatch} {
-		w = modelRequest(s, method, purposeLarkAgent, `{"revision":0,"model":"stale"}`)
+		w = modelRequest(s, method, models.PurposeLarkAgent, `{"revision":0,"model":"stale"}`)
 		if w.Code != http.StatusConflict {
 			t.Fatalf("%s stale write: %d %s", method, w.Code, w.Body.String())
 		}
 	}
-	w = modelRequest(s, http.MethodPut, purposeLarkAgent, `{"revision":2,"provider":null,"model":null,"effort":null}`)
+	w = modelRequest(s, http.MethodPut, models.PurposeLarkAgent, `{"revision":2,"provider":null,"model":null,"effort":null}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("reset: %d %s", w.Code, w.Body.String())
 	}
@@ -101,7 +102,7 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 	assertState(inherited, 3, false)
 	// The saved override survives a manager restart, without restoring the retired namespace.
 	s2 := newServiceOn(t, f, st)
-	p := purposeOf(t, s2, purposeLarkAgent)
+	p := purposeOf(t, s2, models.PurposeLarkAgent)
 	if p.Revision != 3 || p.Override != (ModelBinding{}) || p.Effective != inherited {
 		t.Fatalf("restart: %+v", p)
 	}
@@ -109,7 +110,7 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 
 func TestLarkAgentModelValidationAndProviderUse(t *testing.T) {
 	s, _, _ := modelService(t)
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom"}})
 	for _, body := range []string{
 		`{"provider":"launcher.lark-custom"}`,
 		`{"revision":0,"provider":"launcher.missing"}`,
@@ -117,18 +118,18 @@ func TestLarkAgentModelValidationAndProviderUse(t *testing.T) {
 		`{"revision":0,"effort":"off"}`,
 		`{"revision":0,"effort":"none"}`,
 	} {
-		if w := modelRequest(s, http.MethodPut, purposeLarkAgent, body); w.Code != http.StatusBadRequest {
+		if w := modelRequest(s, http.MethodPut, models.PurposeLarkAgent, body); w.Code != http.StatusBadRequest {
 			t.Fatalf("invalid %s: %d %s", body, w.Code, w.Body.String())
 		}
 	}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom"}}, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex-custom"}})
-	if w := modelRequest(s, http.MethodPut, purposeLarkAgent, `{"revision":0,"provider":"launcher.codex-custom","model":"selected","effort":"high"}`); w.Code != http.StatusOK {
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom"}}, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex-custom"}})
+	if w := modelRequest(s, http.MethodPut, models.PurposeLarkAgent, `{"revision":0,"provider":"launcher.codex-custom","model":"selected","effort":"high"}`); w.Code != http.StatusOK {
 		t.Fatalf("Codex effort rejected: %d %s", w.Code, w.Body.String())
 	}
-	if w := modelRequest(s, http.MethodPut, purposeLarkAgent, `{"revision":1,"provider":"launcher.lark-custom","model":"selected"}`); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPut, models.PurposeLarkAgent, `{"revision":1,"provider":"launcher.lark-custom","model":"selected"}`); w.Code != http.StatusOK {
 		t.Fatalf("save: %d %s", w.Code, w.Body.String())
 	}
-	uses, err := s.providerModelUses(context.Background(), "launcher.lark-custom")
+	uses, err := s.models().ProviderModelUses(context.Background(), "launcher.lark-custom")
 	if err != nil || len(uses) != 1 {
 		t.Fatalf("override provider not protected: %v %v", uses, err)
 	}
@@ -147,7 +148,7 @@ func TestLarkAgentModelValidationAndProviderUse(t *testing.T) {
 func TestLarkAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := context.Background()
-	l := s.requestCtxLang(ctx)
+	l := s.models().RequestCtxLang(ctx)
 	f.mu.Lock()
 	f.hello.Models.AI.API = "messages"
 	f.hello.Models.AI.BaseURL = "https://api.example.invalid"
@@ -169,7 +170,7 @@ func TestLarkAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 	f.mu.Unlock()
 	putLaunchers(t, s, apiProvider(t, s, "msgs", "messages"), apiProvider(t, s, "resp", "responses"))
 
-	p := purposeOf(t, s, purposeLarkAgent)
+	p := purposeOf(t, s, models.PurposeLarkAgent)
 	for _, want := range []string{"launcher.claude", "launcher.codex", "launcher.msgs", "launcher.agy"} {
 		if !slices.Contains(p.ProviderIDs, want) {
 			t.Fatalf("lark.agent missing compatible provider %s: %v", want, p.ProviderIDs)
@@ -184,7 +185,7 @@ func TestLarkAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 	wantErr := i18n.T(l, "assistant-models.err_lark_agent_launcher")
 	// Direct saves without a model must reject traex, pi, cursor, plain agy, omp, and non-Messages APIs.
 	for _, bad := range []string{"launcher.traex", "launcher.pi", "launcher.cursor", "launcher.omp", "launcher.agy-shell", "launcher.resp", "legacy.ai"} {
-		w := modelRequest(s, http.MethodPatch, purposeLarkAgent, fmt.Sprintf(`{"revision":0,"provider":%q}`, bad))
+		w := modelRequest(s, http.MethodPatch, models.PurposeLarkAgent, fmt.Sprintf(`{"revision":0,"provider":%q}`, bad))
 		if w.Code != http.StatusBadRequest || errorOf(t, w.Body.Bytes()) != wantErr {
 			t.Fatalf("save %s on lark.agent = %d %s; want 400 %q", bad, w.Code, w.Body.String(), wantErr)
 		}
@@ -194,12 +195,12 @@ func TestLarkAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 	f.mu.Lock()
 	f.zshrc["server"] = append(f.zshrc["server"], proto.Launcher{Name: "mystery-wrap", Source: "zshrc"})
 	f.mu.Unlock()
-	s.invalidateLauncherListCache("server")
-	s.zshrcLaunchers(ctx, true)
+	s.models().InvalidateLauncherListCache("server")
+	s.models().ZshrcLaunchers(ctx, true)
 	f.answerNode(assistantwire.DeviceLaunchersModelCheck, func(string, json.RawMessage) (any, error) {
 		return map[string]any{"agent": "traex"}, nil
 	})
-	if w := modelRequest(s, http.MethodPatch, purposeLarkAgent, `{"revision":0,"provider":"launcher.mystery-wrap","model":"m1"}`); w.Code != http.StatusBadRequest || errorOf(t, w.Body.Bytes()) != wantErr {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeLarkAgent, `{"revision":0,"provider":"launcher.mystery-wrap","model":"m1"}`); w.Code != http.StatusBadRequest || errorOf(t, w.Body.Bytes()) != wantErr {
 		t.Fatalf("modelCheck traex on lark.agent = %d %s; want 400 %q", w.Code, w.Body.String(), wantErr)
 	}
 	f.answerNode(assistantwire.DeviceLaunchersModelCheck, nil)
@@ -213,15 +214,15 @@ func TestLarkAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 		{"launcher.pi", "pi"},
 	} {
 		setModel(t, s, "agent.new", ModelBinding{Provider: tc.provider})
-		got := purposeOf(t, s, purposeLarkAgent)
-		wantStatus := mc(l, "status_lark_agent_incompatible", i18n.Args{"launcher": tc.label})
-		if got.Effective.Provider != tc.provider || got.Status != wantStatus || got.Status == modelUnverified || !got.ProviderIncompatible {
+		got := purposeOf(t, s, models.PurposeLarkAgent)
+		wantStatus := models.Mc(l, "status_lark_agent_incompatible", i18n.Args{"launcher": tc.label})
+		if got.Effective.Provider != tc.provider || got.Status != wantStatus || got.Status == models.ModelUnverified || !got.ProviderIncompatible {
 			t.Fatalf("inherited %s on lark.agent: effective=%+v status=%q incompatible=%v, want %q / true", tc.provider, got.Effective, got.Status, got.ProviderIncompatible, wantStatus)
 		}
 	}
 	// Companion agy (Assistant=true) is compatible with lark.agent and clears the status.
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.agy"})
-	if got := purposeOf(t, s, purposeLarkAgent); got.Status != modelUnverified || got.ProviderIncompatible {
-		t.Fatalf("lark.agent inheriting companion agy status = %q incompatible=%v, want %q / false", got.Status, got.ProviderIncompatible, modelUnverified)
+	if got := purposeOf(t, s, models.PurposeLarkAgent); got.Status != models.ModelUnverified || got.ProviderIncompatible {
+		t.Fatalf("lark.agent inheriting companion agy status = %q incompatible=%v, want %q / false", got.Status, got.ProviderIncompatible, models.ModelUnverified)
 	}
 }

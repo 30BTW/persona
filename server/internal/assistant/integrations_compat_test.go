@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -69,7 +70,7 @@ func TestIntegrationsGARejectsDisableBeforeSideEffects(t *testing.T) {
 	s := newServiceOn(t, newFakeHub().withMachine(), &memStore{})
 	setSettings(t, s, func(v *Settings) { v.Main = "current-main" })
 	s.originSet(t.Context(), "server", "extension-chat", OriginExtension, "", "example-ext")
-	keys := []string{settingsKey, modelRecordKey("assistant"), originsKey}
+	keys := []string{settingsKey, models.ModelRecordKey("assistant"), originsKey}
 	before := make(map[string]string, len(keys))
 	for _, key := range keys {
 		before[key] = rawSetting(t, s, key)

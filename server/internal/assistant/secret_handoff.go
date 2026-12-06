@@ -142,7 +142,7 @@ func (s *Service) handoffPrepare(ctx context.Context, machine, machineName strin
 		return nil, s.secretNodeMissing(ctx, machine, nodes, "handed to an Agent")
 	}
 	launcher, _ := params["launcher"].(string)
-	launcher = s.startLauncher(ctx, launcher)
+	launcher = s.models().StartLauncher(ctx, launcher)
 	kind, shown, err := s.handoffLauncher(ctx, machine, machineName, launcher, nodes)
 	if err != nil {
 		return nil, err
@@ -179,7 +179,7 @@ func (s *Service) handoffPrepare(ctx context.Context, machine, machineName strin
 func (s *Service) handoffLauncher(ctx context.Context, machine, machineName, launcher string, nodes nodeAnnouncer) (proto.HandoffLauncherKind, string, error) {
 	refuse := fmt.Errorf("secrets can be handed only to Claude Code started by a provider Persona manages, plain claude, "+
 		"a launcher script or a function or alias of the computer's shell, not %q", launcher)
-	if l, managed := s.managedNamed(ctx, launcher); managed {
+	if l, managed := s.models().ManagedNamed(ctx, launcher); managed {
 		if l.AgentType() != "claude" {
 			return "", "", refuse
 		}
@@ -188,7 +188,7 @@ func (s *Service) handoffLauncher(ctx context.Context, machine, machineName, lau
 	if launcher == "claude" {
 		return proto.HandoffLauncherClaude, launcher, nil
 	}
-	list, err := s.machineLaunchers(ctx, machine)
+	list, err := s.models().MachineLaunchers(ctx, machine)
 	if err != nil {
 		return "", "", fmt.Errorf("%v (the launchers of %s could not be read: %v)", refuse, machineName, err)
 	}

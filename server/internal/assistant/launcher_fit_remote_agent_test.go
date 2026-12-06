@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -19,10 +20,10 @@ func TestLauncherReplacementSkipsRemoteAgentLaunchers(t *testing.T) {
 	remote := proto.Launcher{Name: "agy-remote-cli", Agent: "agy", Source: "zshrc", DisplayName: "Antigravity CLI (remote)", RemoteAgent: true}
 	wrapper := proto.Launcher{Name: "agy-research", Agent: "agy", Source: "path", RemoteAgent: true}
 	local := proto.Launcher{Name: "agy", Agent: "agy", Source: "zshrc", DisplayName: "Antigravity CLI"}
-	if got := launcherInsteadForFamily(Device{}, []proto.Launcher{remote, wrapper, local}, "agy"); got != "agy" {
+	if got := models.LauncherInsteadForFamily(Device{}, []proto.Launcher{remote, wrapper, local}, "agy"); got != "agy" {
 		t.Fatalf("replacement = %q, want the local agy", got)
 	}
-	if got := launcherInsteadForFamily(Device{}, []proto.Launcher{remote, wrapper}, "agy"); got != "claude" {
+	if got := models.LauncherInsteadForFamily(Device{}, []proto.Launcher{remote, wrapper}, "agy"); got != "claude" {
 		t.Fatalf("replacement = %q, want no remote launcher", got)
 	}
 }
@@ -31,16 +32,16 @@ func TestLauncherReplacementSkipsRemoteAgentLaunchers(t *testing.T) {
 // discovered agy wrapper, the row is shown only once the user turns it on; the test turns everything on.)
 func TestLauncherViewsKeepRemoteAgentOutOfModelRuns(t *testing.T) {
 	s, _ := discoveredTestService(t)
-	s.discoveredAllowAll = true
-	zshrc := []zshrcLaunchers{{MachineID: "box-a", Launchers: []proto.Launcher{
+	s.models().AllowAllDiscovered(true)
+	zshrc := []models.ZshrcLaunchers{{MachineID: "box-a", Launchers: []proto.Launcher{
 		{Name: "agy", Source: "zshrc", Agent: "agy", DisplayName: "Antigravity CLI"},
 		{Name: "agy-remote-cli", Source: "zshrc", Agent: "agy", DisplayName: "Antigravity CLI (remote)", RemoteAgent: true},
 	}}}
 	seen := map[string]bool{}
-	for _, v := range s.launcherViewsFrom(t.Context(), zshrc, s.storedLaunchers(t.Context())) {
+	for _, v := range s.models().LauncherViewsFrom(t.Context(), zshrc, s.models().StoredLaunchers(t.Context())) {
 		seen[v.Name] = true
-		if want := v.Name == "agy"; (len(v.modelRunMachines) > 0) != want {
-			t.Errorf("%s model-run machines = %v, want any: %v", v.Name, v.modelRunMachines, want)
+		if want := v.Name == "agy"; (len(v.ModelRunMachines) > 0) != want {
+			t.Errorf("%s model-run machines = %v, want any: %v", v.Name, v.ModelRunMachines, want)
 		}
 	}
 	if !seen["agy"] || !seen["agy-remote-cli"] {
@@ -77,12 +78,12 @@ func TestWebBundleReviewCatalogSkipsRuntimeNamedClaude(t *testing.T) {
 			}}
 			s := newTestService(t, f)
 			ctx := t.Context()
-			if err := s.store().PutSetting(ctx, "model_config.assistant", modelRecord{
+			if err := s.store().PutSetting(ctx, "model_config.assistant", models.ModelRecord{
 				Revision: 1, Binding: ModelBinding{Provider: "launcher.claude"},
 			}); err != nil {
 				t.Fatal(err)
 			}
-			options := s.webBundleReviewCatalog(ctx, webBundleReviewCatalogFleet{}).Options()
+			options := s.models().WebBundleReviewCatalog(ctx, webBundleReviewCatalogFleet{}).Options()
 			if i := slices.IndexFunc(options, func(o extwire.WebBundleReviewOption) bool { return o.Default }); i == -1 || options[i].Provider != tc.provider {
 				t.Fatalf("reviewer options = %+v, want %s as default", options, tc.provider)
 			}

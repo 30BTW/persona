@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -103,4 +104,16 @@ func (s *Service) prepareTrackSoon(slug string) {
 			s.logf("tracks: prepare %q on %s: %v", slug, machine, err)
 		}
 	}()
+}
+
+func (s *Service) spaceDispatchDefaults(ctx context.Context, space string) assistantwire.LaunchDefaultsInput {
+	if t, ok := s.spaceTrack(ctx, strings.TrimSpace(space)); ok && t.Config.Dispatch != nil {
+		dp := t.Config.Dispatch
+		return assistantwire.LaunchDefaultsInput{
+			Machine: dp.Machine, Pool: dp.Pool, Workdir: dp.Workdir, Host: dp.Host,
+			Runtime: dp.Runtime, Channel: dp.Channel, Launcher: dp.Launcher,
+			Model: dp.Model, Effort: dp.Effort, Speed: dp.Speed, Capability: dp.Capability,
+		}
+	}
+	return assistantwire.LaunchDefaultsInput{}
 }

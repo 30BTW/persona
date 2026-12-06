@@ -340,7 +340,7 @@ func (s *Service) askGroup(ctx context.Context, c assistantwire.InboxSource, t c
 		in.Kind = s.inbox.kindWords(c.ID, t.Kind)
 	}
 	budget := groupOutputBudget(len(t.Group.New), len(events))
-	model := s.purposeModelFor(purposeTriage, "inbox_group")
+	model := s.models().PurposeModelFor(purposeTriage, "inbox_group")
 	retried := false
 	for {
 		in.Left = groupCalls - len(in.Calls)

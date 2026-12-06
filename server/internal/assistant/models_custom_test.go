@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelhttp"
@@ -56,14 +57,14 @@ func TestCustomModelsRememberedPerMachineAndLauncher(t *testing.T) {
 	s, f, _ := modelService(t)
 	f.agentModels = map[string][]proto.AgentModel{"work": {{ID: "default", Default: true, Resolved: "claude-x-1"}, {ID: "opus"}}}
 	used := func(machine, launcher, model string) {
-		s.ModelUsed(ctx, assistantwire.ModelUsed{MachineID: machine, Launcher: launcher, Model: model})
+		s.models().ModelUsed(ctx, assistantwire.ModelUsed{MachineID: machine, Launcher: launcher, Model: model})
 	}
 	used("server", "work", "opus")       // listed
 	used("server", "work", "claude-x-1") // what default resolves to
 	used("server", "work", "a b")        // no model id
 	used("server", "work", "")
 	used("server", "", "gw/x")
-	if got := s.customModels(ctx, "server", "work"); len(got) != 0 {
+	if got := s.models().CustomModels(ctx, "server", "work"); len(got) != 0 {
 		t.Fatalf("remembered what needs no typing or is no id: %v", got)
 	}
 	used("server", "work", " gw/model-x ")
@@ -71,10 +72,10 @@ func TestCustomModelsRememberedPerMachineAndLauncher(t *testing.T) {
 	used("server", "work", "gw/model-x") // again: first again, once
 	used("server", "other", "gw/model-z")
 	used("box", "work", "gw/model-w")
-	if got := s.customModels(ctx, "server", "work"); fmt.Sprint(got) != "[gw/model-x gw/model-y]" {
+	if got := s.models().CustomModels(ctx, "server", "work"); fmt.Sprint(got) != "[gw/model-x gw/model-y]" {
 		t.Fatalf("server/work: %v", got)
 	}
-	if got := s.customModels(ctx, "server", "other"); fmt.Sprint(got) != "[gw/model-z]" {
+	if got := s.models().CustomModels(ctx, "server", "other"); fmt.Sprint(got) != "[gw/model-z]" {
 		t.Fatalf("server/other: %v", got)
 	}
 
@@ -86,19 +87,19 @@ func TestCustomModelsRememberedPerMachineAndLauncher(t *testing.T) {
 		t.Fatalf("a custom entry: %+v", m)
 	}
 	// It counts as the launcher's for a message that carries it over (sendModel).
-	if !s.launcherHasModel(ctx, "server", "work", "gw/model-y") || s.launcherHasModel(ctx, "server", "work", "gw/never") {
+	if !s.models().LauncherHasModel(ctx, "server", "work", "gw/model-y") || s.models().LauncherHasModel(ctx, "server", "work", "gw/never") {
 		t.Fatal("launcherHasModel and the remembered ids")
 	}
 
 	// At most maxCustomModels per machine and launcher: the oldest goes; the others' stay.
-	for i := range maxCustomModels + 2 {
+	for i := range models.MaxCustomModels + 2 {
 		used("server", "work", fmt.Sprintf("gw/m-%d", i))
 	}
-	got := s.customModels(ctx, "server", "work")
-	if len(got) != maxCustomModels || got[0] != fmt.Sprintf("gw/m-%d", maxCustomModels+1) || slices.Contains(got, "gw/model-x") {
+	got := s.models().CustomModels(ctx, "server", "work")
+	if len(got) != models.MaxCustomModels || got[0] != fmt.Sprintf("gw/m-%d", models.MaxCustomModels+1) || slices.Contains(got, "gw/model-x") {
 		t.Fatalf("capped: %v", got)
 	}
-	if fmt.Sprint(s.customModels(ctx, "server", "other")) != "[gw/model-z]" || fmt.Sprint(s.customModels(ctx, "box", "work")) != "[gw/model-w]" {
+	if fmt.Sprint(s.models().CustomModels(ctx, "server", "other")) != "[gw/model-z]" || fmt.Sprint(s.models().CustomModels(ctx, "box", "work")) != "[gw/model-w]" {
 		t.Fatal("another machine's or launcher's went too")
 	}
 
@@ -106,9 +107,9 @@ func TestCustomModelsRememberedPerMachineAndLauncher(t *testing.T) {
 	forget := func(machine, launcher, model string) int {
 		return request(s, "DELETE", "/api/v1/machines/"+machine+"/launchers/"+launcher+"/models/custom?model="+url.QueryEscape(model), "").Code
 	}
-	if c := forget("server", "work", got[0]); c != http.StatusOK || slices.Contains(s.customModels(ctx, "server", "work"), got[0]) ||
-		len(s.customModels(ctx, "server", "work")) != maxCustomModels-1 {
-		t.Fatalf("forget: %d %v", c, s.customModels(ctx, "server", "work"))
+	if c := forget("server", "work", got[0]); c != http.StatusOK || slices.Contains(s.models().CustomModels(ctx, "server", "work"), got[0]) ||
+		len(s.models().CustomModels(ctx, "server", "work")) != models.MaxCustomModels-1 {
+		t.Fatalf("forget: %d %v", c, s.models().CustomModels(ctx, "server", "work"))
 	}
 	if c := forget("server", "work", got[0]); c != http.StatusOK {
 		t.Fatalf("forget again: %d", c)
@@ -116,7 +117,7 @@ func TestCustomModelsRememberedPerMachineAndLauncher(t *testing.T) {
 	if c := forget("server", "work", "a b"); c != http.StatusBadRequest {
 		t.Fatalf("forget a bad id: %d", c)
 	}
-	if c := forget("box", "work", "gw/model-w"); c != http.StatusOK || len(s.customModels(ctx, "box", "work")) != 0 {
+	if c := forget("box", "work", "gw/model-w"); c != http.StatusOK || len(s.models().CustomModels(ctx, "box", "work")) != 0 {
 		t.Fatalf("forget on box: %d", c)
 	}
 	r := request(s, "DELETE", "/api/v1/machines/server/launchers/other/models/custom?model=gw/model-z", "")
@@ -130,13 +131,13 @@ func TestCustomModelsMergedOnce(t *testing.T) {
 	ctx := context.Background()
 	s, f, _ := modelService(t)
 	f.agentModels = map[string][]proto.AgentModel{"work": {{ID: "opus"}}}
-	s.ModelUsed(ctx, assistantwire.ModelUsed{MachineID: "server", Launcher: "work", Model: "gw/new"})
+	s.models().ModelUsed(ctx, assistantwire.ModelUsed{MachineID: "server", Launcher: "work", Model: "gw/new"})
 	f.agentModels["work"] = []proto.AgentModel{{ID: "opus"}, {ID: "gw/new", Name: "New"}} // the gateway lists it now
-	res := s.withCustomModels(ctx, "server", "work", proto.LauncherModels{Agent: "claude", Models: f.agentModels["work"]})
+	res := s.models().WithCustomModels(ctx, "server", "work", proto.LauncherModels{Agent: "claude", Models: f.agentModels["work"]})
 	if len(res.Models) != 2 || res.Models[1].Custom || res.Models[1].Name != "New" {
 		t.Fatalf("listed twice: %+v", res.Models)
 	}
-	if res := s.withCustomModels(ctx, "elsewhere", "work", proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{}}); len(res.Models) != 0 {
+	if res := s.models().WithCustomModels(ctx, "elsewhere", "work", proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{}}); len(res.Models) != 0 {
 		t.Fatalf("another machine's: %+v", res.Models)
 	}
 }
@@ -150,18 +151,18 @@ func TestCustomModelsOnlyWhereATypedModelReachesTheAgent(t *testing.T) {
 	f.agentModels = map[string][]proto.AgentModel{"work": {{ID: "opus"}}, "codex-w": {{ID: "gpt-x"}}}
 	f.modelsLocked = map[string]string{"fixed": "the launcher sets its own --model"}
 	for _, launcher := range []string{"gemini-w", "fixed", "work", "codex-w"} {
-		s.ModelUsed(ctx, assistantwire.ModelUsed{MachineID: "server", Launcher: launcher, Model: "gw/typed"})
+		s.models().ModelUsed(ctx, assistantwire.ModelUsed{MachineID: "server", Launcher: launcher, Model: "gw/typed"})
 	}
 	for launcher, want := range map[string]string{"gemini-w": "[]", "fixed": "[]", "work": "[gw/typed]", "codex-w": "[gw/typed]"} {
-		if got := s.customModels(ctx, "server", launcher); fmt.Sprint(got) != want {
+		if got := s.models().CustomModels(ctx, "server", launcher); fmt.Sprint(got) != want {
 			t.Errorf("%s remembered %v, want %s", launcher, got, want)
 		}
 	}
 	// Remembered before (an older hub, a launcher changed since): not offered where it would not reach the agent.
-	s.ModelUsed(ctx, assistantwire.ModelUsed{MachineID: "server", Launcher: "work", Model: "gw/other"})
+	s.models().ModelUsed(ctx, assistantwire.ModelUsed{MachineID: "server", Launcher: "work", Model: "gw/other"})
 	for _, res := range []proto.LauncherModels{{Agent: "gemini", Models: []proto.AgentModel{}}, {Agent: "agy", Models: []proto.AgentModel{}},
 		{Agent: "claude", Models: []proto.AgentModel{{ID: "opus"}}, Locked: "fixed"}} {
-		if got := s.withCustomModels(ctx, "server", "work", res); len(got.Models) != len(res.Models) {
+		if got := s.models().WithCustomModels(ctx, "server", "work", res); len(got.Models) != len(res.Models) {
 			t.Errorf("%+v got custom entries: %+v", res, got.Models)
 		}
 	}
@@ -182,7 +183,7 @@ func TestOldConfiguredModelThatIsNoID(t *testing.T) {
 	f.launcherList = []proto.Launcher{{Name: "claude"}}
 	f.agentModels = map[string][]proto.AgentModel{"claude": {{ID: "opus"}}}
 	for _, id := range []string{"agent.new", "assistant"} {
-		if err := s.saveModelRecord(ctx, id, 0, ModelBinding{Provider: "launcher.claude", Model: "old model+x"}); err != nil {
+		if err := s.models().SaveModelRecord(ctx, id, 0, ModelBinding{Provider: "launcher.claude", Model: "old model+x"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -191,7 +192,7 @@ func TestOldConfiguredModelThatIsNoID(t *testing.T) {
 		t.Fatalf("New Agent on the old record: %v %v", p, err)
 	}
 	params := map[string]any{}
-	if err := s.applyModel(ctx, "assistant", params); err != nil || params["model"] != nil {
+	if err := s.models().ApplyModel(ctx, "assistant", params); err != nil || params["model"] != nil {
 		t.Fatalf("the main chat on the old record: %v %v", params, err)
 	}
 	// This start's own pick is still held to the rule.
@@ -271,7 +272,7 @@ func TestSendParamsKeepsATypedModel(t *testing.T) {
 	if err != nil || p["model"] != nil {
 		t.Fatalf("a carried-over model that is no id: %v %v", p, err)
 	}
-	s.ModelUsed(ctx, assistantwire.ModelUsed{MachineID: "server", Launcher: "side-l", Model: "gw/dropped"}) // typed there before
+	s.models().ModelUsed(ctx, assistantwire.ModelUsed{MachineID: "server", Launcher: "side-l", Model: "gw/dropped"}) // typed there before
 	p, err = s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "hi"}})
 	if err != nil || p["model"] != "gw/dropped" {
 		t.Fatalf("a carried-over model the user typed: %v %v", p, err)
@@ -422,15 +423,15 @@ func issue11075GatewayReply(w http.ResponseWriter, r *http.Request, api string) 
 
 func issue11075StoreDirect(t *testing.T, s *Service, api, baseURL, headers, via string) {
 	t.Helper()
-	key, err := s.sealKey(fakeKey)
+	key, err := s.models().SealKey(fakeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+	l := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 		Name: "direct", Kind: "api", API: api, BaseURL: baseURL, Model: "m",
 	}, KeySealed: key, ViaMachine: via}
 	if headers != "" {
-		l.HeadersSealed, err = s.sealKey(headers)
+		l.HeadersSealed, err = s.models().SealKey(headers)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -445,17 +446,17 @@ func issue11075Call(t *testing.T, s *Service, operation string) (bool, string) {
 	ctx := i18n.With(context.Background(), i18n.En)
 	switch operation {
 	case "test":
-		out := s.providerTest(ctx, probeInput{Name: "direct"})
+		out := s.models().ProviderTest(ctx, models.ProbeInput{Name: "direct"})
 		return out["ok"] == true, jsonText(out)
 	case "discover":
-		out := s.providerDiscover(ctx, probeInput{Name: "direct"})
+		out := s.models().ProviderDiscover(ctx, models.ProbeInput{Name: "direct"})
 		return out["error"] == nil, jsonText(out)
 	case "inference":
-		cfg, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.direct"})
+		cfg, err := s.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.direct"})
 		if err != nil {
 			return false, fmt.Sprintf("resolve: %v", err)
 		}
-		answer, err := s.aiClient(cfg).Complete(ctx, "system", "hello", 8)
+		answer, err := s.models().AiClient(cfg).Complete(ctx, "system", "hello", 8)
 		return err == nil && answer == "ok", fmt.Sprintf("answer=%q err=%v", answer, err)
 	default:
 		t.Fatalf("unknown operation %q", operation)
@@ -501,7 +502,7 @@ func TestIssue11075DirectAPIHeadersSaveAndPrivacy(t *testing.T) {
 					}
 				}
 				var got struct {
-					Launchers []LauncherView `json:"launchers"`
+					Launchers []models.LauncherView `json:"launchers"`
 				}
 				if err := json.Unmarshal([]byte(raw), &got); err != nil {
 					t.Fatal(err)
@@ -528,11 +529,11 @@ func TestIssue11075DirectAPIHeadersSaveAndPrivacy(t *testing.T) {
 			if strings.Contains(raw, issue11075HeaderSecret) || strings.Contains(raw, issue11075RouteValue) || strings.Contains(raw, fakeKey) {
 				t.Fatalf("save response exposed a secret: %s", raw)
 			}
-			stored := s.storedLaunchers(context.Background())
+			stored := s.models().StoredLaunchers(context.Background())
 			if len(stored) != 1 || stored[0].HeadersSealed == "" || stored[0].Headers != "" {
 				t.Fatalf("headers were not kept sealed: %+v", stored)
 			}
-			if opened, err := s.openKey(stored[0].HeadersSealed); err != nil || opened != original {
+			if opened, err := s.models().OpenKey(stored[0].HeadersSealed); err != nil || opened != original {
 				t.Fatalf("sealed headers = %q, %v; want %q", opened, err, original)
 			}
 			if raw := jsonText(stored); strings.Contains(raw, issue11075HeaderSecret) || strings.Contains(raw, issue11075RouteValue) || strings.Contains(raw, fakeKey) {
@@ -546,8 +547,8 @@ func TestIssue11075DirectAPIHeadersSaveAndPrivacy(t *testing.T) {
 			if code != http.StatusOK || strings.Contains(raw, "replacement-header-secret") {
 				t.Fatalf("replace headers: %d %s", code, raw)
 			}
-			stored = s.storedLaunchers(context.Background())
-			if opened, err := s.openKey(stored[0].HeadersSealed); err != nil || opened != replacement {
+			stored = s.models().StoredLaunchers(context.Background())
+			if opened, err := s.models().OpenKey(stored[0].HeadersSealed); err != nil || opened != replacement {
 				t.Fatalf("replacement = %q, %v", opened, err)
 			}
 			if stored[0].KeySealed == "" {
@@ -561,14 +562,14 @@ func TestIssue11075DirectAPIHeadersSaveAndPrivacy(t *testing.T) {
 			if code != http.StatusOK {
 				t.Fatalf("retain replacement: %d %s", code, raw)
 			}
-			if opened, err := s.openKey(s.storedLaunchers(context.Background())[0].HeadersSealed); err != nil || opened != replacement {
+			if opened, err := s.models().OpenKey(s.models().StoredLaunchers(context.Background())[0].HeadersSealed); err != nil || opened != replacement {
 				t.Fatalf("omitted headers changed the replacement: %q, %v", opened, err)
 			}
 			code, raw = save(http.MethodPut, "/api/v1/launchers/direct", map[string]any{"headers": ""})
 			if code != http.StatusOK {
 				t.Fatalf("remove headers: %d %s", code, raw)
 			}
-			stored = s.storedLaunchers(context.Background())
+			stored = s.models().StoredLaunchers(context.Background())
 			if stored[0].HeadersSealed != "" || stored[0].Headers != "" {
 				t.Fatalf("headers were not removed: %+v", stored[0])
 			}
@@ -694,13 +695,13 @@ func TestIssue11075ManagerLauncherFallbackSendsAllHeaders(t *testing.T) {
 			}))
 			defer gw.Close()
 			s, _, _ := modelService(t)
-			key, err := s.sealKey(fakeKey)
+			key, err := s.models().SealKey(fakeKey)
 			if err != nil {
 				t.Fatal(err)
 			}
-			l := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "launcher", API: "messages", BaseURL: gw.URL, Model: "m"}, KeySealed: key}
+			l := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "launcher", API: "messages", BaseURL: gw.URL, Model: "m"}, KeySealed: key}
 			if withHeaders {
-				l.HeadersSealed, err = s.sealKey("User-Agent: gateway-agent/1\n" + issue11075Header + ": " + issue11075Value + "\n" + issue11075RouteHeader + ": " + issue11075RouteValue)
+				l.HeadersSealed, err = s.models().SealKey("User-Agent: gateway-agent/1\n" + issue11075Header + ": " + issue11075Value + "\n" + issue11075RouteHeader + ": " + issue11075RouteValue)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -741,9 +742,9 @@ func TestIssue11075DirectAPIHeadersSendThrough(t *testing.T) {
 			s, _, _ := modelService(t)
 			devs := &viaDevs{}
 			waitFor(t, "the launcher refresh", func() bool {
-				s.models.zshrcMu.Lock()
-				defer s.models.zshrcMu.Unlock()
-				return !s.models.zshrcRefreshing
+				s.models().ModelsConfigState().ZshrcMu.Lock()
+				defer s.models().ModelsConfigState().ZshrcMu.Unlock()
+				return !s.models().ModelsConfigState().ZshrcRefreshing
 			})
 			s.devs = devs
 			t.Cleanup(func() { s.devs = nil })
@@ -891,9 +892,9 @@ func TestIssue11075DirectAPIRejectsProtocolManagedHeaders(t *testing.T) {
 					if err := json.Unmarshal([]byte(raw), &response); err != nil {
 						t.Fatal(err)
 					}
-					legacy := errAPITransport
+					legacy := models.ErrAPITransport
 					if api == "chat" {
-						legacy = errChatTransport
+						legacy = models.ErrChatTransport
 					}
 					if response.Error == i18n.Localize(legacy, s.lang(context.Background())) {
 						t.Fatalf("reserved header was rejected only by the blanket transport ban, not by name validation: %s", raw)
@@ -901,13 +902,13 @@ func TestIssue11075DirectAPIRejectsProtocolManagedHeaders(t *testing.T) {
 					if strings.Contains(raw, issue11075HeaderSecret) {
 						t.Fatalf("validation error exposed the header value: %s", raw)
 					}
-					if stored := s.storedLaunchers(context.Background()); len(stored) != 0 {
+					if stored := s.models().StoredLaunchers(context.Background()); len(stored) != 0 {
 						t.Fatalf("rejected header changed storage: %+v", stored)
 					}
 				})
 			}
-			in := launcherInput{Name: "direct", Kind: "api", API: api, BaseURL: "https://gateway.example.com", Model: "m", Headers: ptr(issue11075Header + ": " + issue11075Value)}
-			if err := in.check(); err != nil {
+			in := models.LauncherInput{Name: "direct", Kind: "api", API: api, BaseURL: "https://gateway.example.com", Model: "m", Headers: ptr(issue11075Header + ": " + issue11075Value)}
+			if err := in.Check(); err != nil {
 				t.Fatalf("ordinary custom header rejected: %v", err)
 			}
 		})

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -28,7 +29,7 @@ type providerReadFailureStore struct {
 }
 
 func (st *providerReadFailureStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == launchersManagedKey {
+	if key == models.LaunchersManagedKey {
 		st.faultMu.Lock()
 		st.reads++
 		fail := st.failAt == st.reads || st.failAt < 0 || st.afterWrite && st.wrote
@@ -42,7 +43,7 @@ func (st *providerReadFailureStore) Setting(ctx context.Context, key string, out
 
 func (st *providerReadFailureStore) PutSetting(ctx context.Context, key string, value any) error {
 	err := st.memStore.PutSetting(ctx, key, value)
-	if err == nil && key == launchersManagedKey {
+	if err == nil && key == models.LaunchersManagedKey {
 		st.faultMu.Lock()
 		st.wrote = true
 		st.faultMu.Unlock()
@@ -104,21 +105,21 @@ func providerReadFixture(t *testing.T) (*Service, *fakeHub, *providerReadFailure
 	}
 	// Keep API fallback purposes on the surviving gateway, so deletion tests exercise an unused provider.
 	for _, id := range []string{"kb", "inbox.triage"} {
-		if err := st.memStore.PutSetting(context.Background(), modelRecordKey(id), modelRecord{Revision: 1, Binding: ModelBinding{Provider: "launcher.old_launcher"}}); err != nil {
+		if err := st.memStore.PutSetting(context.Background(), models.ModelRecordKey(id), models.ModelRecord{Revision: 1, Binding: ModelBinding{Provider: "launcher.old_launcher"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Settle display caches before counting mutation effects.
-	s.launcherViews(context.Background())
+	s.models().LauncherViews(context.Background())
 	fault := &providerReadFailureStore{memStore: st.memStore}
 	s.setStore(func() Store { return fault })
 	return s, f, fault
 }
 
-func storedProviders(t *testing.T, st *memStore) []storedLauncher {
+func storedProviders(t *testing.T, st *memStore) []models.StoredLauncher {
 	t.Helper()
-	var list []storedLauncher
-	if _, err := st.Setting(context.Background(), launchersManagedKey, &list); err != nil {
+	var list []models.StoredLauncher
+	if _, err := st.Setting(context.Background(), models.LaunchersManagedKey, &list); err != nil {
 		t.Fatal(err)
 	}
 	return list
@@ -243,13 +244,13 @@ func TestProviderReadFailureAfterCommitPublishesConfirmedSnapshot(t *testing.T) 
 				}
 				m := l.ManagedLauncher
 				var err error
-				if m.APIKey, err = s.openKey(l.KeySealed); err != nil {
+				if m.APIKey, err = s.models().OpenKey(l.KeySealed); err != nil {
 					t.Fatal(err)
 				}
-				if m.Headers, err = s.openKey(l.HeadersSealed); err != nil {
+				if m.Headers, err = s.models().OpenKey(l.HeadersSealed); err != nil {
 					t.Fatal(err)
 				}
-				if m.Env, err = s.openKey(l.EnvSealed); err != nil {
+				if m.Env, err = s.models().OpenKey(l.EnvSealed); err != nil {
 					t.Fatal(err)
 				}
 				m.HasHeaders, m.HasEnv = m.Headers != "", m.Env != ""
@@ -259,12 +260,12 @@ func TestProviderReadFailureAfterCommitPublishesConfirmedSnapshot(t *testing.T) 
 				t.Error("published providers differ from the complete committed snapshot")
 			}
 			// Profile notifications and trust changes must also retain the last good configuration.
-			s.pushManaged(context.Background(), "")
+			s.models().PushManaged(context.Background(), "")
 			if len(providerPushes(f)) != len(pushes) {
 				t.Error("failed post-commit read published a replacement")
 			}
 			st.recover()
-			s.pushManaged(context.Background(), "")
+			s.models().PushManaged(context.Background(), "")
 			if len(providerPushes(f)) != len(pushes)+1 {
 				t.Error("healthy publication retry did not recover")
 			}
@@ -275,7 +276,7 @@ func TestProviderReadFailureAfterCommitPublishesConfirmedSnapshot(t *testing.T) 
 func TestProviderReadFailureMissingSettingAllowsFirstCreation(t *testing.T) {
 	s, _, st := modelService(t)
 	values, _ := providerSettings(st.memStore)
-	if _, ok := values[launchersManagedKey]; ok {
+	if _, ok := values[models.LaunchersManagedKey]; ok {
 		t.Fatal("fixture already has providers")
 	}
 	r := request(s, "POST", "/api/v1/launchers", providerCreateBody)
@@ -290,7 +291,7 @@ func TestProviderReadFailureMissingSettingAllowsFirstCreation(t *testing.T) {
 
 func TestProviderReadFailureInvalidJSONIsNotEmpty(t *testing.T) {
 	s, f, st := providerReadFixture(t)
-	st.SetRaw(launchersManagedKey, []byte(`[{"name":"partial"},`))
+	st.SetRaw(models.LaunchersManagedKey, []byte(`[{"name":"partial"},`))
 	before, writes := providerSettings(st.memStore)
 	pushes := providerPushes(f)
 	for _, call := range []struct{ method, path, body string }{
@@ -302,7 +303,7 @@ func TestProviderReadFailureInvalidJSONIsNotEmpty(t *testing.T) {
 			t.Errorf("%s invalid JSON: %d", call.method, r.Code)
 		}
 	}
-	s.pushManaged(context.Background(), "")
+	s.models().PushManaged(context.Background(), "")
 	after, afterWrites := providerSettings(st.memStore)
 	if writes != afterWrites || !reflect.DeepEqual(before, after) || !reflect.DeepEqual(pushes, providerPushes(f)) {
 		t.Error("invalid JSON mutated or published configuration")
@@ -334,7 +335,7 @@ func TestProviderReadFailureConcurrentCreatesPreserveProviders(t *testing.T) {
 		t.Fatal("concurrent creation lost an existing provider")
 	}
 	for _, name := range names {
-		if !slices.ContainsFunc(got, func(l storedLauncher) bool { return l.Name == name }) {
+		if !slices.ContainsFunc(got, func(l models.StoredLauncher) bool { return l.Name == name }) {
 			t.Errorf("missing %s", name)
 		}
 	}
@@ -367,10 +368,10 @@ func TestProviderReadFailureReconnectKeepsNodeConfiguration(t *testing.T) {
 	before, writes := providerSettings(st.memStore)
 	pushes := providerPushes(f)
 	st.failAt = -1
-	if calls := s.managedNodeCalls(ctx, "server"); len(calls) != 0 {
+	if calls := s.models().ManagedNodeCalls(ctx, "server"); len(calls) != 0 {
 		t.Fatal("failed read produced a reconnect replacement")
 	}
-	if nodes, err := s.managedForNodes(ctx); err == nil || nodes != nil {
+	if nodes, err := s.models().ManagedForNodes(ctx); err == nil || nodes != nil {
 		t.Fatal("node preparation hid its read failure")
 	}
 	after, afterWrites := providerSettings(st.memStore)
@@ -378,12 +379,12 @@ func TestProviderReadFailureReconnectKeepsNodeConfiguration(t *testing.T) {
 		t.Fatal("failed reconnect read mutated settings or the node")
 	}
 	st.recover()
-	calls := s.managedNodeCalls(ctx, "server")
+	calls := s.models().ManagedNodeCalls(ctx, "server")
 	if len(calls) != 1 {
 		t.Fatalf("recovery produced %d calls", len(calls))
 	}
 	_, err := f.DeviceCall(ctx, DeviceCall{Device: calls[0].MachineID, Method: calls[0].Method, Params: calls[0].Params})
-	if fb := calls[0].Fallback; isUnknownMethod(err) && fb != nil { // a node from before the catalog, as internal/devices does
+	if fb := calls[0].Fallback; models.IsUnknownMethod(err) && fb != nil { // a node from before the catalog, as internal/devices does
 		_, err = f.DeviceCall(ctx, DeviceCall{Device: fb.MachineID, Method: fb.Method, Params: fb.Params})
 	}
 	if err != nil {
@@ -395,7 +396,7 @@ func TestProviderReadFailureReconnectKeepsNodeConfiguration(t *testing.T) {
 	}
 	s.trustSrc = &trustStore{memStore: st.memStore, pending: []string{"pending_example"}}
 	reads := st.reads
-	if calls := s.managedNodeCalls(ctx, "pending_example"); len(calls) != 0 || st.reads != reads {
+	if calls := s.models().ManagedNodeCalls(ctx, "pending_example"); len(calls) != 0 || st.reads != reads {
 		t.Error("pending computer received or read credentials")
 	}
 }
@@ -404,8 +405,8 @@ func TestProviderReadFailureAssignmentIsCheckedAndRecovers(t *testing.T) {
 	s, _, st := providerReadFixture(t)
 	before, writes := providerSettings(st.memStore)
 	st.failAt = 1
-	assigned, kept := s.assignIfDefault(context.Background(), "launcher.old_launcher", []string{"agent.new"})
-	if len(assigned) != 0 || !reflect.DeepEqual(kept, []keptPurpose{{Purpose: "agent.new", Reason: keptFailed}}) {
+	assigned, kept := s.models().AssignIfDefault(context.Background(), "launcher.old_launcher", []string{"agent.new"})
+	if len(assigned) != 0 || !reflect.DeepEqual(kept, []models.KeptPurpose{{Purpose: "agent.new", Reason: models.KeptFailed}}) {
 		t.Fatalf("failed assignment: assigned=%v kept=%v", assigned, kept)
 	}
 	after, afterWrites := providerSettings(st.memStore)
@@ -413,7 +414,7 @@ func TestProviderReadFailureAssignmentIsCheckedAndRecovers(t *testing.T) {
 		t.Fatal("failed assignment wrote configuration")
 	}
 	st.recover()
-	assigned, kept = s.assignIfDefault(context.Background(), "launcher.old_launcher", []string{"agent.new"})
+	assigned, kept = s.models().AssignIfDefault(context.Background(), "launcher.old_launcher", []string{"agent.new"})
 	if !reflect.DeepEqual(assigned, []string{"agent.new"}) || len(kept) != 0 {
 		t.Fatalf("healthy assignment did not recover: assigned=%v kept=%v", assigned, kept)
 	}
@@ -423,8 +424,8 @@ func TestProviderReadFailureDeleteRetainsExplicitUse(t *testing.T) {
 	s, f, st := providerReadFixture(t)
 	// Explicit choices keep these API purposes on the first managed API provider.
 	for _, id := range []string{"kb", "inbox.triage"} {
-		binding := modelRecord{Binding: ModelBinding{Provider: "launcher.old_api"}}
-		if err := st.memStore.PutSetting(context.Background(), modelRecordKey(id), binding); err != nil {
+		binding := models.ModelRecord{Binding: ModelBinding{Provider: "launcher.old_api"}}
+		if err := st.memStore.PutSetting(context.Background(), models.ModelRecordKey(id), binding); err != nil {
 			t.Fatal(err)
 		}
 	}

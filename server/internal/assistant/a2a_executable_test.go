@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -70,7 +71,7 @@ func a2aExecFixture(t *testing.T) (*Service, *a2aExecTestHub, *memA2AStore) {
 		},
 	}
 	s := New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)})
-	s.discoveredAllowAll = true
+	s.models().AllowAllDiscovered(true)
 	return s, h, st
 }
 
@@ -398,7 +399,7 @@ func TestA2ALaunchAndDispatchStartExecutable(t *testing.T) {
 			name:     "managed claude launcher",
 			launcher: "managed-cc",
 			setup: func(_ *testing.T, _ *Service, _ *a2aExecTestHub) context.Context {
-				return withManagedSnapshot(t.Context(), []storedLauncher{{Name: "managed-cc", Agent: "claude"}})
+				return models.WithManagedSnapshot(t.Context(), []models.StoredLauncher{{Name: "managed-cc", Agent: "claude"}})
 			},
 			wantExec: false, wantInfo: false,
 		},
@@ -406,7 +407,7 @@ func TestA2ALaunchAndDispatchStartExecutable(t *testing.T) {
 			name:     "managed codex launcher",
 			launcher: "managed-cx",
 			setup: func(_ *testing.T, _ *Service, _ *a2aExecTestHub) context.Context {
-				return withManagedSnapshot(t.Context(), []storedLauncher{{Name: "managed-cx", Agent: "codex"}})
+				return models.WithManagedSnapshot(t.Context(), []models.StoredLauncher{{Name: "managed-cx", Agent: "codex"}})
 			},
 			wantExec: true, wantInfo: true,
 		},
@@ -414,7 +415,7 @@ func TestA2ALaunchAndDispatchStartExecutable(t *testing.T) {
 			name:     "managed agy launcher uses ACP runtime",
 			launcher: "managed-agy",
 			setup: func(_ *testing.T, _ *Service, _ *a2aExecTestHub) context.Context {
-				return withManagedSnapshot(t.Context(), []storedLauncher{{Name: "managed-agy", Agent: "agy"}})
+				return models.WithManagedSnapshot(t.Context(), []models.StoredLauncher{{Name: "managed-agy", Agent: "agy"}})
 			},
 			wantExec: false, wantInfo: false,
 		},
@@ -440,9 +441,9 @@ func TestA2ALaunchAndDispatchStartExecutable(t *testing.T) {
 			name:     "runtime launcher from last-seen snapshot (Paseo)",
 			launcher: "codex-cpa",
 			setup: func(_ *testing.T, s *Service, _ *a2aExecTestHub) context.Context {
-				s.models.zshrcMu.Lock()
-				s.models.zshrc = map[string][]proto.Launcher{"box": {{Name: "codex-cpa", Agent: "codex", Source: proto.EnginePaseo}}}
-				s.models.zshrcMu.Unlock()
+				s.models().ModelsConfigState().ZshrcMu.Lock()
+				s.models().ModelsConfigState().Zshrc = map[string][]proto.Launcher{"box": {{Name: "codex-cpa", Agent: "codex", Source: proto.EnginePaseo}}}
+				s.models().ModelsConfigState().ZshrcMu.Unlock()
 				return t.Context()
 			},
 			wantExec: false, wantInfo: false,
@@ -482,8 +483,8 @@ func TestA2ALaunchAndDispatchStartExecutable(t *testing.T) {
 				if mode == "a2a_launch" {
 					// Managed snapshot is carried in ctx; a2aLaunch runs its start goroutine on s.runCtx(), so persist
 					// managed launchers in the store when a test exercises managed snapshots.
-					if snap, ok := ctx.Value(managedSnapshotKey{}).([]storedLauncher); ok {
-						if err := st.PutSetting(t.Context(), launchersManagedKey, snap); err != nil {
+					if snap, ok := ctx.Value(models.ManagedSnapshotKey{}).([]models.StoredLauncher); ok {
+						if err := st.PutSetting(t.Context(), models.LaunchersManagedKey, snap); err != nil {
 							t.Fatal(err)
 						}
 					}

@@ -253,7 +253,7 @@ func batchDecisionErrStatus(err error) int {
 }
 
 func (s *Service) batchDecisionErrText(ctx context.Context, err error) string {
-	return i18n.Localize(err, s.requestCtxLang(ctx))
+	return i18n.Localize(err, s.models().RequestCtxLang(ctx))
 }
 
 type pendingDecisionEntry struct {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -363,7 +364,7 @@ func awaitCard(s *Service) (proto.Interaction, bool) {
 func TestModelTiersSettingRejectsStaleApproval(t *testing.T) {
 	ctx := t.Context()
 	s := newTestService(t, newFakeHub().withMachine())
-	putTierProfiles(t, s, "economy", map[string]ModelTier{"review": {Launcher: "claude"}}, nil)
+	putTierProfiles(t, s, "economy", map[string]models.ModelTier{"review": {Launcher: "claude"}}, nil)
 	done := make(chan proto.ToolResult, 1)
 	go func() {
 		done <- s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "c1",
@@ -373,7 +374,7 @@ func TestModelTiersSettingRejectsStaleApproval(t *testing.T) {
 	if !ok || !strings.Contains(card.Summary, "Economy · review") {
 		t.Fatalf("missing tier approval: %+v", card)
 	}
-	if _, err := s.saveModelProfile(ctx, nil, "economy", ProfileActor{Kind: "hub"}, func(p *ModelProfile, _ bool) error {
+	if _, err := s.models().SaveModelProfile(ctx, nil, "economy", models.ProfileActor{Kind: "hub"}, func(p *models.ModelProfile, _ bool) error {
 		p.Description = "edited meanwhile"
 		return nil
 	}); err != nil {

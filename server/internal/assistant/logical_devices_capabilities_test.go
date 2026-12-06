@@ -40,11 +40,18 @@ func TestNodeCapabilitiesThroughLogicalDevices(t *testing.T) {
 	}
 }
 
+// The models component (internal/assistant/models, #23574) reaches the devices through its Host's DeviceLayer, which
+// is the same wrapper: a type assertion on it misses the same capabilities.
 func TestOptionalDeviceCapabilitiesAreAskedOfThePhysicalDevices(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	component, err := filepath.Glob(filepath.Join("models", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, component...)
 	fset := token.NewFileSet()
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
@@ -57,6 +64,13 @@ func TestOptionalDeviceCapabilitiesAreAskedOfThePhysicalDevices(t *testing.T) {
 		ast.Inspect(f, func(n ast.Node) bool {
 			a, ok := n.(*ast.TypeAssertExpr)
 			if !ok {
+				return true
+			}
+			if call, ok := a.X.(*ast.CallExpr); ok {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "DeviceLayer" {
+					t.Errorf("%s: a type assertion on the Host's DeviceLayer misses what logicalDevices does not promote: "+
+						"assert on the Host's PhysicalDeviceLayer()", fset.Position(a.Pos()))
+				}
 				return true
 			}
 			sel, ok := a.X.(*ast.SelectorExpr)

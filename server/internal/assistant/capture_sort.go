@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -27,8 +28,6 @@ import (
 // conversation gets a turn. A sensitive capture's push says only "1 capture".
 
 const (
-	// purposeCaptureSort is the model use that sorts and tags a capture: Sorting's model until it is given its own.
-	purposeCaptureSort = "capture.sort"
 	// captureNoteMax bounds how much of a capture the model reads, in characters.
 	captureNoteMax = 2000
 	// captureSortTimeout bounds one sorting call; captureFileTimeout one write on the node.
@@ -95,8 +94,8 @@ func (s *Service) captureLoop(ctx context.Context) {
 // captureSortConfigured: the capture.sort use resolves to a model it can call. Without one, captures stay new, listed
 // for the user.
 func (s *Service) captureSortConfigured(ctx context.Context) bool {
-	b, err := s.resolveModel(ctx, purposeCaptureSort)
-	return err == nil && s.modelUsable(ctx, b)
+	b, err := s.models().ResolveModel(ctx, models.PurposeCaptureSort)
+	return err == nil && s.models().ModelUsable(ctx, b)
 }
 
 // captureRound sorts (or files) up to captureBatch captures, captureWorkers at a time; full says a whole batch was
@@ -220,9 +219,9 @@ func (s *Service) sortCapture(ctx context.Context, st captureStore, c db.Capture
 	for _, e := range targets {
 		in.Spaces = append(in.Spaces, captureSpace{Slug: e.Slug, Title: oneLine(e.Title), Description: clip(oneLine(e.Description), 200)})
 	}
-	b, _ := s.resolveModel(ctx, purposeCaptureSort)
+	b, _ := s.models().ResolveModel(ctx, models.PurposeCaptureSort)
 	cctx, cancel := context.WithTimeout(ctx, captureSortTimeout)
-	a, err := sortCaptureWith(cctx, s.purposeModel(purposeCaptureSort), in)
+	a, err := sortCaptureWith(cctx, s.models().PurposeModel(models.PurposeCaptureSort), in)
 	cancel()
 	if err != nil {
 		if modelUnconfigured(err) || ctx.Err() != nil {

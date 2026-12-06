@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -274,7 +275,7 @@ func TestTaskSpawnModelFollowsTheAssignment(t *testing.T) {
 			s, f, todo := spawnFixture(t, tc.agent, "default")
 			ctx := context.Background()
 			if tc.assigned == "" {
-				if got := s.startLauncher(ctx, ""); got != "claude" {
+				if got := s.models().StartLauncher(ctx, ""); got != "claude" {
 					t.Fatalf("fixture default launcher = %q, want claude for the empty-assignment-launcher case", got)
 				}
 			}
@@ -363,11 +364,11 @@ func TestTaskSpawnStartsWithTheParentsLaunchModel(t *testing.T) {
 			}
 			if tc.assignmentDefault || tc.requested == &launcherDefault {
 				want := map[string]any{}
-				if err := s.finishModel(ctx, "agent.new", want, ModelBinding{Provider: "launcher.claude", Effort: "high"}); err != nil {
+				if err := s.models().FinishModel(ctx, "agent.new", want, ModelBinding{Provider: "launcher.claude", Effort: "high"}); err != nil {
 					t.Fatal(err)
 				}
 				ordinary := map[string]any{"launcher": "claude", "effort": "high"}
-				if err := s.applyModel(ctx, "agent.new", ordinary); err != nil {
+				if err := s.models().ApplyModel(ctx, "agent.new", ordinary); err != nil {
 					t.Fatal(err)
 				}
 				if start["model"] != nil || start["effort"] != "high" || start["model_fingerprint"] != want["model_fingerprint"] ||
@@ -381,25 +382,25 @@ func TestTaskSpawnStartsWithTheParentsLaunchModel(t *testing.T) {
 
 func TestTaskSpawnKeepsExactGatewayID(t *testing.T) {
 	const name, reply, route = "test-relay", "upstream/model-x", "relay/model-x-1m"
-	models := []proto.ProviderModel{{ID: reply}}
+	modelList := []proto.ProviderModel{{ID: reply}}
 	presetModels := []extwire.ProviderModel{{ID: reply}}
 	for _, tc := range []struct {
 		name, kind, presetKind string
 		models                 []proto.ProviderModel
 	}{
-		{name: "provider catalog", kind: "launcher", models: models},
-		{name: "Messages API catalog", kind: "api", models: models},
+		{name: "provider catalog", kind: "launcher", models: modelList},
+		{name: "Messages API catalog", kind: "api", models: modelList},
 		{name: "associated launcher preset", kind: "launcher", presetKind: "launcher"},
 		{name: "associated Messages API preset", kind: "api", presetKind: "api"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			s, f, todo := spawnFixtureOn(t, name, "plan", &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
-			provider := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: name, Kind: tc.kind, API: "messages",
+			provider := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: name, Kind: tc.kind, API: "messages",
 				BaseURL: "https://relay.example.invalid", Models: tc.models}}
 			if tc.presetKind != "" {
 				provider.Preset = "plugin/relay"
-				f.presets = []LauncherPreset{{ID: provider.Preset, Kind: tc.presetKind, API: "messages", Models: presetModels}}
+				f.presets = []models.LauncherPreset{{ID: provider.Preset, Kind: tc.presetKind, API: "messages", Models: presetModels}}
 			}
 			putLaunchers(t, s, provider)
 			f.agentModels = map[string][]proto.AgentModel{name: {{ID: route, Resolved: reply}}}
@@ -443,7 +444,7 @@ func TestTaskSpawnReadsOnlyTheParentsCatalog(t *testing.T) {
 			s, f := newQuietServiceOn(t, &memStore{})
 			f.devices = []Device{{ID: "box", Online: true, Engine: tc.defaultHost}, {ID: "other", Online: true}}
 			if !tc.exact {
-				putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: launcher, Model: reply}})
+				putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: launcher, Model: reply}})
 			}
 			rows := []proto.AgentModel{{ID: route, Resolved: reply}}
 			if tc.exact {
@@ -486,16 +487,16 @@ func TestTaskSpawnUsesOnlyDeclarationsOnTheParentsMachine(t *testing.T) {
 	ctx := t.Context()
 	s, f := newQuietServiceOn(t, &memStore{})
 	f.devices = []Device{{ID: "box", Online: true}, {ID: "other", Online: true}}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "scoped", Model: reply},
-		Share: shareSelected, ScopeMachines: []string{"other"}})
-	if err := s.putSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "scoped", Model: reply},
+		Share: models.ShareSelected, ScopeMachines: []string{"other"}})
+	if err := s.models().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"box":   {{Name: "shell", Source: "zshrc", BaseURL: gateway + "/v1"}, {Name: "wrapper", Source: "path", Model: reply}},
 		"other": {{Name: "other-shell", Source: "zshrc", BaseURL: gateway}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.presets = []LauncherPreset{{ID: "plugin/gw", Kind: "launcher", BaseURL: gateway, Models: []extwire.ProviderModel{{ID: reply}}}}
-	if err := s.putSetting(ctx, launchersCustomModelsKey, []customModel{
+	f.presets = []models.LauncherPreset{{ID: "plugin/gw", Kind: "launcher", BaseURL: gateway, Models: []extwire.ProviderModel{{ID: reply}}}}
+	if err := s.models().PutSetting(ctx, models.LaunchersCustomModelsKey, []models.CustomModel{
 		{Machine: "box", Launcher: "remembered", Model: reply}, {Machine: "other", Launcher: "other-pick", Model: reply},
 	}); err != nil {
 		t.Fatal(err)

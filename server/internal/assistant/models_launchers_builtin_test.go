@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,7 +26,7 @@ func TestMachineLaunchersIncludeReportedBuiltinClaude(t *testing.T) {
 		"without-version": {{Name: "work", Source: "zshrc"}},
 	}
 
-	got, err := s.machineLaunchers(ctx, "server")
+	got, err := s.models().MachineLaunchers(ctx, "server")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestMachineLaunchersIncludeReportedBuiltinClaude(t *testing.T) {
 	}
 
 	// A version reported for another computer, or wrappers alone, are not evidence that this computer has claude.
-	got, err = s.machineLaunchers(ctx, "without-version")
+	got, err = s.models().MachineLaunchers(ctx, "without-version")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,23 +51,23 @@ func TestMachineLaunchersIncludeReportedBuiltinClaude(t *testing.T) {
 	}
 
 	// Hide / restore keeps working while wrappers remain.
-	if err := s.putSetting(ctx, launchersHiddenKey, []string{"claude"}); err != nil {
+	if err := s.models().PutSetting(ctx, models.LaunchersHiddenKey, []string{"claude"}); err != nil {
 		t.Fatal(err)
 	}
-	got, err = s.machineLaunchers(ctx, "server")
+	got, err = s.models().MachineLaunchers(ctx, "server")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "claude" }) {
 		t.Fatalf("the hidden built-in is still offered: %+v", got)
 	}
-	if err := s.putSetting(ctx, launchersHiddenKey, []string{}); err != nil {
+	if err := s.models().PutSetting(ctx, models.LaunchersHiddenKey, []string{}); err != nil {
 		t.Fatal(err)
 	}
 
 	// Newer nodes that list claude themselves, and a hub.json override, must not create a second row.
 	f.zshrc["server"] = append(f.zshrc["server"], proto.Launcher{Name: "claude"})
-	got, err = s.machineLaunchers(ctx, "server")
+	got, err = s.models().MachineLaunchers(ctx, "server")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func TestMachineLaunchersIncludeReportedBuiltinClaude(t *testing.T) {
 	f.hello.Models.Launchers = map[string][]ConfiguredLauncher{
 		"server": {{Launcher: proto.Launcher{Name: "claude", Model: "configured-model"}, AgentType: "claude"}},
 	}
-	picker, err := s.pickerLaunchers(ctx, "server")
+	picker, err := s.models().PickerLaunchers(ctx, "server")
 	if err != nil {
 		t.Fatal(err)
 	}

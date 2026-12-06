@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -24,7 +25,7 @@ const resolvedTaskCwdWait = 10 * time.Second
 
 func writeTaskExecutionError(w http.ResponseWriter, err error) {
 	status := http.StatusBadRequest
-	if errors.Is(err, errModelConflict) {
+	if errors.Is(err, models.ErrModelConflict) {
 		status = http.StatusConflict
 	}
 	apierr.Write(w, status, err)
@@ -76,7 +77,7 @@ func (s *Service) checkTaskSourceRestore(ctx context.Context, previous, next Tas
 	if !previous.startsFresh() || !next.continuesSource() {
 		return nil
 	}
-	record, err := s.modelRecord(ctx, "task."+next.ID)
+	record, err := s.models().ModelRecord(ctx, "task."+next.ID)
 	if err != nil {
 		return err
 	}
@@ -156,7 +157,7 @@ func (s *Service) taskExecutionOn(ctx context.Context, t Task, machine string, v
 	ex.PermissionMode = cmp.Or(t.PermissionMode, b.PermissionMode, s.settings(ctx).DefaultPermissionMode, "bypassPermissions")
 	ex.BindingFingerprint, ex.Fingerprint = s.taskExecutionFingerprints(ctx, machine, b)
 	if !validate {
-		ex.Agent = s.launcherAgent(withUnhidden(ctx, ex.Launcher), machine, ex.Launcher)
+		ex.Agent = s.models().LauncherAgent(models.WithUnhidden(ctx, ex.Launcher), machine, ex.Launcher)
 		if ex.Cwd == "" {
 			if d, ok := s.device(ctx, machine); ok {
 				ex.Cwd = s.spaceCwd(ctx, d, t.Space) // "" for a space without a directory, never the assistant's
@@ -171,8 +172,8 @@ func (s *Service) taskExecutionOn(ctx context.Context, t Task, machine string, v
 	if !ok || !d.Online {
 		return ex, i18n.Err("assistant-schedule.execution_offline")
 	}
-	p := ModelPurpose{ID: "task." + t.ID, Kind: "launcher", CategoryID: "assistant", Parent: "assistant", MachineID: machine}
-	if err := checkModelID(b.Model); err != nil {
+	p := models.ModelPurpose{ID: "task." + t.ID, Kind: "launcher", CategoryID: "assistant", Parent: "assistant", MachineID: machine}
+	if err := models.CheckModelID(b.Model); err != nil {
 		return ex, err
 	}
 	previous := t.RunExecution
@@ -189,7 +190,7 @@ func (s *Service) taskExecutionOn(ctx context.Context, t Task, machine string, v
 	if err := s.checkTaskModelCapabilities(ctx, machine, b); err != nil {
 		return ex, err
 	}
-	ex.Agent = s.launcherAgent(withUnhidden(ctx, ex.Launcher), machine, ex.Launcher)
+	ex.Agent = s.models().LauncherAgent(models.WithUnhidden(ctx, ex.Launcher), machine, ex.Launcher)
 	if ex.Cwd != "" {
 		var result struct {
 			Cwd string `json:"cwd"`
@@ -210,13 +211,13 @@ func (s *Service) taskExecutionOn(ctx context.Context, t Task, machine string, v
 
 type taskExecutionEdit struct {
 	revision int64
-	record   *modelRecord
+	record   *models.ModelRecord
 }
 
 // prepareTaskExecutionEdit reads the model revision that the node checks will validate against.
 // The schedule and model writers remain free while the node answers.
 func (s *Service) prepareTaskExecutionEdit(ctx context.Context, previous Task, t *Task, raw map[string]json.RawMessage) (taskExecutionEdit, error) {
-	old, err := s.modelRecord(ctx, "task."+t.ID)
+	old, err := s.models().ModelRecord(ctx, "task."+t.ID)
 	if err != nil {
 		return taskExecutionEdit{}, err
 	}
@@ -224,7 +225,7 @@ func (s *Service) prepareTaskExecutionEdit(ctx context.Context, previous Task, t
 	return taskExecutionEdit{revision: old.Revision, record: record}, err
 }
 
-func (s *Service) patchTaskExecution(ctx context.Context, t *Task, raw map[string]json.RawMessage, old modelRecord, wasFresh bool) (*modelRecord, error) {
+func (s *Service) patchTaskExecution(ctx context.Context, t *Task, raw map[string]json.RawMessage, old models.ModelRecord, wasFresh bool) (*models.ModelRecord, error) {
 	changed := false
 	destinationChanged := false
 	for key, dst := range map[string]*string{"execution_machine_id": &t.ExecutionMachineID, "cwd": &t.Cwd} {
@@ -251,7 +252,7 @@ func (s *Service) patchTaskExecution(ctx context.Context, t *Task, raw map[strin
 		return nil, err
 	}
 	changed = changed || tierChanged
-	patch := modelPatch{}
+	patch := models.ModelPatch{}
 	for key, dst := range map[string]*json.RawMessage{"launcher": &patch.Provider, "model": &patch.Model, "effort": &patch.Effort} {
 		if v, ok := raw[key]; ok {
 			var text string
@@ -263,7 +264,7 @@ func (s *Service) patchTaskExecution(ctx context.Context, t *Task, raw map[strin
 				if !launcherName.MatchString(text) {
 					return nil, i18n.Err("assistant-models.err_field_invalid")
 				}
-				text = launcherProvider(text)
+				text = models.LauncherProvider(text)
 			}
 			*dst = jsonStringOrNull(&text)
 			changed = true
@@ -275,10 +276,10 @@ func (s *Service) patchTaskExecution(ctx context.Context, t *Task, raw map[strin
 			return nil, err
 		}
 		if rev != old.Revision {
-			return nil, errModelConflict
+			return nil, models.ErrModelConflict
 		}
 	}
-	b, err := patchModel(old.Binding, patch)
+	b, err := models.PatchModel(old.Binding, patch)
 	if err != nil {
 		return nil, err
 	}
@@ -286,12 +287,12 @@ func (s *Service) patchTaskExecution(ctx context.Context, t *Task, raw map[strin
 	// execution-aware clients. Preserve an equal effective binding rather than creating new pins.
 	if changed && raw["model_revision"] == nil && raw["model"] == nil && raw["cwd"] == nil && raw["execution_machine_id"] == nil && string(patch.Provider) != "null" && string(patch.Effort) != "null" {
 		if b != old.Binding {
-			p := ModelPurpose{ID: "task." + t.ID, Kind: "launcher", CategoryID: "assistant", Parent: "assistant", MachineID: s.taskMachine(ctx, *t)}
-			base, _, err := s.modelBaseline(ctx, p)
+			p := models.ModelPurpose{ID: "task." + t.ID, Kind: "launcher", CategoryID: "assistant", Parent: "assistant", MachineID: s.taskMachine(ctx, *t)}
+			base, _, err := s.models().ModelBaseline(ctx, p)
 			if err != nil {
 				return nil, err
 			}
-			if mergeModel(base, b) == mergeModel(base, old.Binding) {
+			if models.MergeModel(base, b) == models.MergeModel(base, old.Binding) {
 				b = old.Binding
 			}
 		}
@@ -315,24 +316,24 @@ func (s *Service) patchTaskExecution(ctx context.Context, t *Task, raw map[strin
 			return nil, nil
 		}
 		t.StartGrant = nil // a conversation-backed task cannot use a schedule start grant
-		return &modelRecord{Revision: old.Revision + 1, Binding: b}, nil
+		return &models.ModelRecord{Revision: old.Revision + 1, Binding: b}, nil
 	}
-	p := ModelPurpose{ID: "task." + t.ID, Kind: "launcher", CategoryID: "assistant", Parent: "assistant", MachineID: s.taskMachine(ctx, *t)}
-	base, _, err := s.modelBaseline(ctx, p)
+	p := models.ModelPurpose{ID: "task." + t.ID, Kind: "launcher", CategoryID: "assistant", Parent: "assistant", MachineID: s.taskMachine(ctx, *t)}
+	base, _, err := s.models().ModelBaseline(ctx, p)
 	if err != nil {
 		return nil, err
 	}
 	if b.Provider == "" && (b.Model != "" || b.Effort != "") {
 		b.Provider = base.Provider
 	}
-	effective := mergeModel(base, b)
+	effective := models.MergeModel(base, b)
 	if t.Tier != "" {
 		// Checked as its next run would resolve it: on this computer, in the profile in use now.
 		if effective, err = s.resolveTaskTier(ctx, t.Tier, p.MachineID, true); err != nil {
 			return nil, err
 		}
 	}
-	if err := checkModelID(effective.Model); err != nil {
+	if err := models.CheckModelID(effective.Model); err != nil {
 		return nil, err
 	}
 	d, ok := s.device(ctx, p.MachineID)
@@ -378,18 +379,18 @@ func (s *Service) patchTaskExecution(ctx context.Context, t *Task, raw map[strin
 			t.StartGrant = nil
 		}
 	}
-	return &modelRecord{Revision: old.Revision + 1, Binding: b}, nil
+	return &models.ModelRecord{Revision: old.Revision + 1, Binding: b}, nil
 }
 
-func (s *Service) validateTaskExecutionModel(ctx context.Context, p ModelPurpose, b ModelBinding, catalogKnown bool) error {
-	ctx = withLauncherPurpose(ctx, "assistant")
-	providers := s.modelProviders(ctx)
+func (s *Service) validateTaskExecutionModel(ctx context.Context, p models.ModelPurpose, b ModelBinding, catalogKnown bool) error {
+	ctx = models.WithLauncherPurpose(ctx, "assistant")
+	providers := s.models().ModelProviders(ctx)
 	name := strings.TrimPrefix(b.Provider, "launcher.")
-	if !catalogKnown && strings.HasPrefix(b.Provider, "launcher.") && launcherName.MatchString(name) && !slices.ContainsFunc(providers, func(v ModelProvider) bool { return v.ID == b.Provider }) {
+	if !catalogKnown && strings.HasPrefix(b.Provider, "launcher.") && launcherName.MatchString(name) && !slices.ContainsFunc(providers, func(v models.ModelProvider) bool { return v.ID == b.Provider }) {
 		// Unknown discovery cannot prove absence. Keep model, effort, capability and machine-scope checks.
-		providers = append(providers, ModelProvider{ID: b.Provider, Kind: "launcher"})
+		providers = append(providers, models.ModelProvider{ID: b.Provider, Kind: "launcher"})
 	}
-	return s.validateModel(ctx, p, b, providers)
+	return s.models().ValidateModel(ctx, p, b, providers)
 }
 
 // A successful task catalog is authoritative, including an empty list. The ordinary assistant's legacy fallback
@@ -409,11 +410,11 @@ func (s *Service) checkTaskLauncher(ctx context.Context, machine, name string, p
 		// Refuse this run without suggesting a different launcher or losing the conversation binding.
 		bound := len(previous) > 0 && previous[0] != nil && previous[0].Agent == "agy" &&
 			previous[0].MachineID == machine && previous[0].Launcher == name
-		if bound && cmp.Or(picker[i].AgentType, picker[i].Agent) == "agy" && machineSource(picker[i].Source) {
+		if bound && cmp.Or(picker[i].AgentType, picker[i].Agent) == "agy" && models.MachineSource(picker[i].Source) {
 			d, _ := s.device(ctx, machine)
 			return true, i18n.Err("assistant-schedule.execution_antigravity_unavailable", i18n.Args{"machine": firstNonEmpty(d.Name, machine)})
 		}
-		return true, s.mainChatRefusal(ctx, machine, name, "")
+		return true, s.models().MainChatRefusal(ctx, machine, name, "")
 	}
 	return true, i18n.Err("assistant-models.err_provider_missing")
 }
@@ -421,17 +422,17 @@ func (s *Service) checkTaskLauncher(ctx context.Context, machine, name string, p
 // taskLauncherCatalog takes one authoritative snapshot for a direct launcher or all candidates
 // of a tier, including hidden launchers that the saved configuration explicitly names.
 func (s *Service) taskLauncherCatalog(ctx context.Context, machine string, names ...string) (picker, fits []ConfiguredLauncher, known bool) {
-	stored, known := s.storedLaunchersKnown(ctx)
+	stored, known := s.models().StoredLaunchersKnown(ctx)
 	if !known {
 		return nil, nil, false
 	}
-	ctx, cancel := context.WithTimeout(withUnhidden(withManagedSnapshot(ctx, stored), names...), 10*time.Second)
+	ctx, cancel := context.WithTimeout(models.WithUnhidden(models.WithManagedSnapshot(ctx, stored), names...), 10*time.Second)
 	defer cancel()
-	picker, known, err := s.pickerLaunchersKnown(ctx, machine, "")
+	picker, known, err := s.models().PickerLaunchersKnown(ctx, machine, "")
 	if err != nil || !known {
 		return nil, nil, false
 	}
-	fits, err = s.assistantLaunchersOf(ctx, machine, picker)
+	fits, err = s.models().AssistantLaunchersOf(ctx, machine, picker)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -474,7 +475,7 @@ func taskInputEditNeedsValidation(before, after Task) bool {
 
 func mergeTaskEditRuntime(task *Task, before, current Task) error {
 	if !reflect.DeepEqual(taskEditConfig(before), taskEditConfig(current)) {
-		return errModelConflict
+		return models.ErrModelConflict
 	}
 	if reflect.DeepEqual(before.StateNote, task.StateNote) {
 		task.StateNote = current.StateNote
@@ -496,8 +497,8 @@ func mergeTaskEditRuntime(task *Task, before, current Task) error {
 
 // commitTaskExecutionEdit commits the validated configuration with the scheduler's latest runtime state.
 func (s *Service) commitTaskExecutionEdit(ctx context.Context, before *Task, task Task, edit taskExecutionEdit) error {
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	sc, err := s.lockedSchedule(ctx)
 	if err != nil {
 		return err
@@ -508,14 +509,14 @@ func (s *Service) commitTaskExecutionEdit(ctx context.Context, before *Task, tas
 		return errTaskEditGone
 	}
 	if before == nil && i >= 0 {
-		return errModelConflict
+		return models.ErrModelConflict
 	}
-	current, err := s.modelRecord(ctx, "task."+task.ID)
+	current, err := s.models().ModelRecord(ctx, "task."+task.ID)
 	if err != nil {
 		return err
 	}
 	if current.Revision != edit.revision {
-		return errModelConflict
+		return models.ErrModelConflict
 	}
 	if before != nil {
 		if err := mergeTaskEditRuntime(&task, *before, sc.tasks[i]); err != nil {
@@ -537,14 +538,14 @@ func writeTaskExecutionCommitError(w http.ResponseWriter, err error) {
 		apierr.Write(w, http.StatusNotFound, err)
 	case errors.Is(err, errTaskStateChanged):
 		writeTaskStateError(w, err)
-	case errors.Is(err, errModelConflict):
+	case errors.Is(err, models.ErrModelConflict):
 		writeTaskExecutionError(w, err)
 	default:
 		apierr.Write(w, http.StatusServiceUnavailable, err)
 	}
 }
 
-func (s *Service) saveTaskConfiguredLocked(ctx context.Context, sc *schedule, tasks []Task, id string, record *modelRecord) error {
+func (s *Service) saveTaskConfiguredLocked(ctx context.Context, sc *schedule, tasks []Task, id string, record *models.ModelRecord) error {
 	if record == nil {
 		return s.saveLocked(sc, tasks)
 	}
@@ -553,7 +554,7 @@ func (s *Service) saveTaskConfiguredLocked(ctx context.Context, sc *schedule, ta
 		baseTasks := sc.persistedTasks
 		targetTasks := cloneTasks(tasks)
 		curTasks := targetTasks
-		modelKey := modelRecordKey("task." + id)
+		modelKey := models.ModelRecordKey("task." + id)
 		for range maxSettingCASAttempts {
 			revs, saved, err := cas.CompareSettingsRevisions(ctx,
 				map[string]int64{tasksKey: sc.tasksRev, modelKey: -1},
@@ -584,7 +585,7 @@ func (s *Service) saveTaskConfiguredLocked(ctx context.Context, sc *schedule, ta
 	if !ok {
 		return errors.New("atomic task configuration storage is unavailable")
 	}
-	if err := batch.PutSettings(ctx, map[string]any{tasksKey: tasks, modelRecordKey("task." + id): *record}); err != nil {
+	if err := batch.PutSettings(ctx, map[string]any{tasksKey: tasks, models.ModelRecordKey("task." + id): *record}); err != nil {
 		s.observeStoreWriteErr(err)
 		return err
 	}
@@ -632,8 +633,8 @@ func (s *Service) taskRunSnapshot(ctx context.Context, t Task) (Task, taskRunMod
 }
 
 func (s *Service) taskRecordSnapshot(ctx context.Context, t Task) (Task, taskRunModel, error) {
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	sc, err := s.lockedSchedule(ctx)
 	if err != nil {
 		return t, taskRunModel{}, err
@@ -645,7 +646,7 @@ func (s *Service) taskRecordSnapshot(ctx context.Context, t Task) (Task, taskRun
 	if err := checkTaskExecutionSpace(t); err != nil {
 		return t, taskRunModel{}, err
 	}
-	r, err := s.modelRecord(ctx, "task."+t.ID)
+	r, err := s.models().ModelRecord(ctx, "task."+t.ID)
 	if err != nil {
 		return t, taskRunModel{}, err
 	}
@@ -656,7 +657,7 @@ func (s *Service) taskRecordSnapshot(ctx context.Context, t Task) (Task, taskRun
 		t.runGrantBasis = t.grantBasis() // a grant given under the tier, which grantBasis names
 		return t, taskRunModel{}, nil
 	}
-	b, err := s.resolveModelRecord(ctx, "task."+t.ID, &r)
+	b, err := s.models().ResolveModelRecord(ctx, "task."+t.ID, &r)
 	t.runGrantBasis = t.grantBasis()
 	if r.Binding != (ModelBinding{}) {
 		t.runGrantBasis = t.grantBasis(b)
@@ -676,17 +677,17 @@ func taskConversationUnavailable(err error, id string) bool {
 func (s *Service) checkTaskModelCapabilities(ctx context.Context, machine string, b ModelBinding) error {
 	// Scheduled conversations run on the Assistant backend, independently of the Agent engine.
 	// Its same-named provider can have a different model catalog and thinking vocabulary.
-	ctx = withLauncherPurpose(ctx, "assistant")
+	ctx = models.WithLauncherPurpose(ctx, "assistant")
 	launcher := strings.TrimPrefix(b.Provider, "launcher.")
 	if b.Model != "" {
-		if err := s.pickedModelRefusal(ctx, machine, launcher, b.Model); err != nil {
+		if err := s.models().PickedModelRefusal(ctx, machine, launcher, b.Model); err != nil {
 			return err
 		}
 	}
 	if b.Effort == "" {
 		return nil
 	}
-	list, err := s.askLauncherModels(ctx, machine, launcher, false)
+	list, err := s.models().AskLauncherModels(ctx, machine, launcher, false)
 	if err != nil {
 		return nil
 	} // older catalogs do not advertise these levels; the node still validates its input

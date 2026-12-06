@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -55,7 +56,7 @@ func TestTaskPlanStartHost(t *testing.T) {
 				if tc.tierHost != nil {
 					st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
 					s.setStore(func() Store { return st })
-					putTierProfiles(t, s, "economy", map[string]ModelTier{"agy-work": {Launcher: "agy", Host: tc.tierHost}}, nil)
+					putTierProfiles(t, s, "economy", map[string]models.ModelTier{"agy-work": {Launcher: "agy", Host: tc.tierHost}}, nil)
 					task.Tier = "agy-work"
 				}
 				if _, err := s.toolTaskPlan(ctx, "host-chat", readonlyTaskArgs(t, task)); err != nil {
@@ -141,7 +142,7 @@ func TestAgentStartHost(t *testing.T) {
 			s, f := newTaskServiceOn(t, st)
 			f.launcherList = tc.launchers
 			if tc.usePreset {
-				putTierProfiles(t, s, "economy", map[string]ModelTier{"agy-work": {Launcher: "agy", Host: new(proto.EngineHerdr)}}, nil)
+				putTierProfiles(t, s, "economy", map[string]models.ModelTier{"agy-work": {Launcher: "agy", Host: new(proto.EngineHerdr)}}, nil)
 			}
 			if tc.away {
 				f.refuseHost = map[string]error{proto.HostAgy: companionAwayErr}

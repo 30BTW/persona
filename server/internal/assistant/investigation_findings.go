@@ -368,7 +368,7 @@ func (s *Service) todoAgentLiveListedAt(ctx context.Context, a TodoAgent, hasOrp
 	if !reachable {
 		return true
 	}
-	connected := s.deviceConnectedAt(a.MachineID)
+	connected := s.models().DeviceConnectedAt(a.MachineID)
 	if !connected.IsZero() && now.Sub(connected) < orphanReconnectWait {
 		return true
 	}

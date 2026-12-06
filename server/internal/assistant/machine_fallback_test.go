@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -255,8 +256,8 @@ func TestMachineFallbackReconnectNoSplitBrainAndEpochFenceProtectsManualChange(t
 			Machine:        "server",
 			ConversationID: "main-chat",
 			ExpectedEpoch:  1, // stale: current epoch is 2
-			Before:         conversationExecution{Machine: "server", Launcher: "claude", PermissionMode: "default"},
-			Target:         conversationExecution{Machine: "backup-b", Launcher: "claude", PermissionMode: "default"},
+			Before:         models.ConversationExecution{Machine: "server", Launcher: "claude", PermissionMode: "default"},
+			Target:         models.ConversationExecution{Machine: "backup-b", Launcher: "claude", PermissionMode: "default"},
 			OperationID:    "stale-op",
 			Outcome:        conversationSwitchQueued,
 		}},

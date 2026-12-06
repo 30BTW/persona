@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,9 +26,9 @@ func TestTaskOnSlowListUsesLastSeenAgent(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, f := readonlyTaskService(t)
 				f.launcherList = nil // the live list can't be read
-				s.models.zshrcMu.Lock()
-				s.models.zshrc = map[string][]proto.Launcher{"box": {{Name: tc.name, Agent: tc.agent, Source: "path"}}}
-				s.models.zshrcMu.Unlock()
+				s.models().ModelsConfigState().ZshrcMu.Lock()
+				s.models().ModelsConfigState().Zshrc = map[string][]proto.Launcher{"box": {{Name: tc.name, Agent: tc.agent, Source: "path"}}}
+				s.models().ModelsConfigState().ZshrcMu.Unlock()
 				task := readonlyTestTask("plan")
 				task.Launcher = tc.name
 				if _, err := s.toolTaskPlan(context.Background(), "slow-chat", readonlyTaskArgs(t, task)); err != nil {
@@ -45,16 +46,16 @@ func TestTaskOnSlowListUsesLastSeenAgent(t *testing.T) {
 // Nothing is guessed when the snapshot does not name the launcher either.
 func TestLastSeenAgentUnknownLauncher(t *testing.T) {
 	s, _ := readonlyTaskService(t)
-	s.models.zshrcMu.Lock()
-	s.models.zshrc = map[string][]proto.Launcher{"box": {{Name: "relay"}}}
-	s.models.zshrcMu.Unlock()
-	if got := s.lastSeenAgent(context.Background(), "box", "other"); got != (startAgent{}) {
+	s.models().ModelsConfigState().ZshrcMu.Lock()
+	s.models().ModelsConfigState().Zshrc = map[string][]proto.Launcher{"box": {{Name: "relay"}}}
+	s.models().ModelsConfigState().ZshrcMu.Unlock()
+	if got := s.models().LastSeenAgent(context.Background(), "box", "other"); got != (models.StartAgent{}) {
 		t.Fatalf("lastSeenAgent(other) = %+v, want nothing", got)
 	}
-	if got := s.lastSeenAgent(context.Background(), "elsewhere", "relay"); got != (startAgent{}) {
+	if got := s.models().LastSeenAgent(context.Background(), "elsewhere", "relay"); got != (models.StartAgent{}) {
 		t.Fatalf("lastSeenAgent on another machine = %+v, want nothing", got)
 	}
-	if got := s.lastSeenAgent(context.Background(), "box", "relay"); got != (startAgent{agent: "claude"}) {
+	if got := s.models().LastSeenAgent(context.Background(), "box", "relay"); got != (models.StartAgent{Agent: "claude"}) {
 		t.Fatalf("lastSeenAgent(relay) = %+v, want claude", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -46,7 +47,7 @@ func TestProviderDeepSeekDiscoveryEndpoint(t *testing.T) {
 	if out := probeResult(t, mux, "/api/v1/launchers/test", `{"name":"custom-name"}`); out["ok"] != true {
 		t.Fatalf("Messages probe failed: %v", out)
 	}
-	for _, in := range []probeInput{
+	for _, in := range []models.ProbeInput{
 		{Name: "custom-name"},
 		{BaseURL: base, APIKey: fakeKey, API: "messages"},
 		{BaseURL: base + "/v1/", APIKey: fakeKey},
@@ -54,7 +55,7 @@ func TestProviderDeepSeekDiscoveryEndpoint(t *testing.T) {
 		{BaseURL: "https://api.deepseek.com/v1", APIKey: fakeKey, API: "responses"},
 		{BaseURL: "https://API.DeepSeek.COM:443/anthropic", APIKey: fakeKey},
 	} {
-		out := s.providerDiscover(i18n.With(context.Background(), i18n.En), in)
+		out := s.models().ProviderDiscover(i18n.With(context.Background(), i18n.En), in)
 		models, _ := out["models"].([]proto.ProviderModel)
 		if out["error"] != nil || len(models) != 1 || models[0].ID != "deepseek-v4-pro" || models[0].Name == "" || models[0].ContextWindow != 1048576 {
 			t.Fatalf("discovery for %+v: %v", in, out)
@@ -68,7 +69,7 @@ func TestProviderDeepSeekDiscoveryEndpoint(t *testing.T) {
 	if !reflect.DeepEqual(requests, want) {
 		t.Fatalf("requests = %v, want %v", requests, want)
 	}
-	if stored := s.storedLaunchers(context.Background()); len(stored) != 1 || stored[0].BaseURL != base {
+	if stored := s.models().StoredLaunchers(context.Background()); len(stored) != 1 || stored[0].BaseURL != base {
 		t.Fatalf("discovery changed the stored Messages base: %+v", stored)
 	}
 }
@@ -117,7 +118,7 @@ func TestProviderDiscoveryPreservesCustomGateway(t *testing.T) {
 		"https://api.deepseek.com/%61nthropic",
 	} {
 		got = ""
-		out := s.providerDiscover(context.Background(), probeInput{BaseURL: base, APIKey: fakeKey})
+		out := s.models().ProviderDiscover(context.Background(), models.ProbeInput{BaseURL: base, APIKey: fakeKey})
 		want := base + "/v1/models"
 		if strings.HasSuffix(base, "/v1") {
 			want = base + "/models"
@@ -137,12 +138,12 @@ func TestProviderDiscovery404ExplainsManualFallback(t *testing.T) {
 		}
 		return probeResponse(r, 404, `{"error":{"message":"missing `+fakeKey+`"}}`), nil
 	})
-	in := probeInput{BaseURL: "https://gateway.example.com/anthropic", APIKey: fakeKey, Model: "custom-model"}
+	in := models.ProbeInput{BaseURL: "https://gateway.example.com/anthropic", APIKey: fakeKey, Model: "custom-model"}
 	ctx := i18n.With(context.Background(), i18n.En)
-	if out := s.providerTest(ctx, in); out["ok"] != true {
+	if out := s.models().ProviderTest(ctx, in); out["ok"] != true {
 		t.Fatalf("Messages probe: %v", out)
 	}
-	out := s.providerDiscover(ctx, in)
+	out := s.models().ProviderDiscover(ctx, in)
 	msg, _ := out["error"].(string)
 	if out["code"] != "not_found" || !strings.Contains(msg, "404") || !strings.Contains(msg, "manually") ||
 		strings.Contains(msg, "check the Base URL") || strings.Contains(msg, fakeKey) {
@@ -169,7 +170,7 @@ func TestProviderDeepSeekDiscoveryPagination(t *testing.T) {
 				}
 				return probeResponse(r, 200, `{"data":["second"]}`), nil
 			})
-			out := s.providerDiscover(context.Background(), probeInput{BaseURL: "https://api.deepseek.com/anthropic", APIKey: fakeKey})
+			out := s.models().ProviderDiscover(context.Background(), models.ProbeInput{BaseURL: "https://api.deepseek.com/anthropic", APIKey: fakeKey})
 			models := out["models"].([]proto.ProviderModel)
 			if next == "?page=2" {
 				if calls != 2 || out["error"] != nil || len(models) != 2 {

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -43,11 +44,11 @@ func TestStandingAuthorizationConfiguredModelAndFallback(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"content": []any{map[string]any{"type": "text", "text": reply}}})
 			}))
 			defer srv.Close()
-			key, err := e.s.sealKey("synthetic-test-key")
+			key, err := e.s.models().SealKey("synthetic-test-key")
 			if err != nil {
 				t.Fatal(err)
 			}
-			putLaunchers(t, e.s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "task-judge", Kind: "api", API: "messages", BaseURL: srv.URL, Model: "provider-default"}, KeySealed: key})
+			putLaunchers(t, e.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "task-judge", Kind: "api", API: "messages", BaseURL: srv.URL, Model: "provider-default"}, KeySealed: key})
 			setModel(t, e.s, "agent.delegate", ModelBinding{Provider: "launcher.task-judge", Model: "configured-task-judge"})
 			ix := proto.Interaction{ID: "configured-judge-card", MachineID: "mac", SessionID: "worker-1", Kind: proto.IxPlan,
 				ToolName: "ExitPlanMode", Plan: "Merge the pull request, then run local tests.", CreatedAt: decisionNow(), ExpiresAt: time.Now().Add(time.Hour)}

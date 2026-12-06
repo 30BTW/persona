@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -60,7 +61,7 @@ func TestTasksViewMemoSharesDiscovery(t *testing.T) {
 	s, _, tasks := taskViewFixture(t)
 	// Expire the manager cache between reads to exercise the request's reuse (#22219).
 	now := time.Now()
-	s.models.launcherLists.UseClock(func() time.Time {
+	s.models().ModelsConfigState().LauncherLists.UseClock(func() time.Time {
 		now = now.Add(2 * launcherlist.CacheTTL)
 		return now
 	})
@@ -114,7 +115,7 @@ func TestTaskViewResolvesOnlyRequestedTask(t *testing.T) {
 }
 
 func TestTasksViewMemoSkipsLauncherRecovery(t *testing.T) {
-	productionWait(t, &launcherRecoverySecond)
+	productionWait(t, launcherRecoverySecond)
 	s, f, _ := taskViewFixture(t)
 	f.setHello(func(h *Hello) {
 		h.Models.LauncherRecovery = map[string]LauncherRecovery{
@@ -125,7 +126,7 @@ func TestTasksViewMemoSkipsLauncherRecovery(t *testing.T) {
 	f.zshrc["remote"] = []proto.Launcher{{Name: "codex", Agent: "codex"}}
 	f.mu.Unlock()
 	setTasks(s, Task{ID: "remote", Repeat: repeatInterval, EveryMinutes: 30, ExecutionMachineID: "remote"})
-	if fit := s.mainChatFitState(t.Context(), "remote", "wrap", false); fit.fit != mainChatGone || !fit.transient {
+	if fit := s.models().MainChatFitState(t.Context(), "remote", "wrap", false); fit.Fit != models.MainChatGone || !fit.Transient {
 		t.Fatalf("fixture does not need launcher recovery: %+v", fit)
 	}
 

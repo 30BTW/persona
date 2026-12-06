@@ -40,6 +40,18 @@ var movedClusters = []struct {
 	// The knowledge base as the first component on platform.Base (#22547): kb.go, kb_* and its two service files. Each
 	// name is a prefix, so kb.go and the service files are listed by their own names, not only by the kb_ prefix.
 	{"assistant", "assistant/knowledge", []string{"kb_", "kb.go", "kbhistory_service", "kbrecovery_service"}, nil},
+	// The models component (#23574): the models and launcher clusters, the model execution and the launch catalog.
+	// The files of those clusters that stay in the root (the model tools, the sources' model, models_wire.go) match
+	// none of these prefixes.
+	{"assistant", "assistant/models", []string{"candidate_", "execution_", "keyrotate", "launch_catalog", "launcher_balance",
+		"launcher_fit", "launcher_health", "launcher_kind", "launcher_mainchat", "launcher_model_", "launcher_modes",
+		"launcher_purpose", "launcher_repair", "launcher_replacement", "launcher_secrets", "launcher_speed",
+		"model_candidates", "model_pick", "model_probe", "model_profiles", "model_rpc", "model_schema", "model_usage",
+		"models.go", "models_api_", "models_apply", "models_assign", "models_catalog", "models_check", "models_custom",
+		"models_desktop", "models_discover_", "models_edit", "models_external", "models_hub", "models_import",
+		"models_launchers", "models_main_", "models_presets", "models_probe", "models_quota", "models_resolve",
+		"models_room", "models_routes", "models_run", "models_tier_", "models_via", "capacity.go", "compatibility.go",
+		"profile_trial", "purpose_circuit", "schedule_view_memo", "switch_level", "tier_pick"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

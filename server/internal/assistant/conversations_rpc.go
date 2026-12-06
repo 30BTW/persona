@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -48,19 +49,19 @@ func (s *Service) conversationsRequest(ctx context.Context, method string, param
 	decode := func(out any) error { return strictParams(method, params, out) }
 	switch method {
 	case assistantwire.MethodExtensionTrustForget: // an extension was removed (extension_trust.go)
-		return handleAssistantRequest(ctx, assistantwire.ExtensionTrustForgetMethod, decode, func(ctx context.Context, p assistantwire.ExtensionTrustForget) (buswire.None, error) {
+		return models.HandleAssistantRequest(ctx, assistantwire.ExtensionTrustForgetMethod, decode, func(ctx context.Context, p assistantwire.ExtensionTrustForget) (buswire.None, error) {
 			return buswire.None{}, s.forgetExtensionTrust(ctx, p.Extension)
 		})
 	case assistantwire.MethodAssistantExtensionRead: // one of them for an extension the extension manager names
-		return handleAssistantRequest(ctx, assistantwire.AssistantExtensionReadMethod, decode, s.extensionRead)
+		return models.HandleAssistantRequest(ctx, assistantwire.AssistantExtensionReadMethod, decode, s.extensionRead)
 	case assistantwire.MethodAssistantConversations:
-		return handleAssistantRequest(ctx, assistantwire.AssistantConversationsMethod, decode, s.extensionConversations)
+		return models.HandleAssistantRequest(ctx, assistantwire.AssistantConversationsMethod, decode, s.extensionConversations)
 	case assistantwire.MethodAssistantMessages:
-		return handleAssistantRequest(ctx, assistantwire.AssistantMessagesMethod, decode, s.extensionMessages)
+		return models.HandleAssistantRequest(ctx, assistantwire.AssistantMessagesMethod, decode, s.extensionMessages)
 	case assistantwire.MethodAssistantEntriesList:
-		return handleAssistantRequest(ctx, assistantwire.AssistantEntriesListMethod, decode, s.extensionEntries)
+		return models.HandleAssistantRequest(ctx, assistantwire.AssistantEntriesListMethod, decode, s.extensionEntries)
 	case assistantwire.MethodAssistantMemory:
-		return handleAssistantRequest(ctx, assistantwire.AssistantMemoryMethod, decode, s.extensionMemory)
+		return models.HandleAssistantRequest(ctx, assistantwire.AssistantMemoryMethod, decode, s.extensionMemory)
 	}
 	return nil, false, nil
 }

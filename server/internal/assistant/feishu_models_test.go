@@ -43,11 +43,11 @@ func TestFeishuModelCommands(t *testing.T) {
 		t.Fatalf("list: %q", note)
 	}
 	command("/modelchange absent")
-	if _, ok := s.modelPickOf(ctx, "server", "main"); ok {
+	if _, ok := s.models().ModelPickOf(ctx, "server", "main"); ok {
 		t.Fatal("unknown model was saved")
 	}
 	command("/modelchange m2")
-	pick, ok := s.modelPickOf(ctx, "server", "main")
+	pick, ok := s.models().ModelPickOf(ctx, "server", "main")
 	if !ok || pick.Launcher != "gw" || pick.Model != "m2" {
 		t.Fatalf("pick: %+v %v; note %q", pick, ok, note)
 	}
@@ -57,13 +57,13 @@ func TestFeishuModelCommands(t *testing.T) {
 	}
 	s.larkModule().SetTarget(botTarget{Kind: targetAgent, MachineID: "server", SessionID: "agent"})
 	command("/modelchange m1")
-	pick, _ = s.modelPickOf(ctx, "server", "main")
+	pick, _ = s.models().ModelPickOf(ctx, "server", "main")
 	if pick.Model != "m2" {
 		t.Fatalf("agent target changed main: %+v", pick)
 	}
 	s.larkModule().SetTarget(botTarget{Kind: targetPersona, MachineID: "server", SessionID: "side"})
 	command("/modelchange m1")
-	pick, _ = s.modelPickOf(ctx, "server", "main")
+	pick, _ = s.models().ModelPickOf(ctx, "server", "main")
 	if pick.Model != "m2" {
 		t.Fatalf("side target changed main: %+v", pick)
 	}

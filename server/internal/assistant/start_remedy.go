@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -314,7 +315,7 @@ func (s *Service) toolTaskRetry(ctx context.Context, self string, args json.RawM
 			if with.launcher == "" && with.model != "" {
 				return "", i18n.Err("assistant-tasks.retry_model_without_launcher")
 			}
-			if err := checkModelID(with.model); err != nil {
+			if err := models.CheckModelID(with.model); err != nil {
 				return "", err
 			}
 			q := s.pendingPlacementQueueEntry(ctx, p.ID, 1, 0, s.placementNow())

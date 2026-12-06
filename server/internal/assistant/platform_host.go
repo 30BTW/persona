@@ -6,6 +6,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -135,14 +136,14 @@ func (h settingsHost) BroadcastLabsSeen(ctx context.Context, event assistantwire
 }
 
 func (h settingsHost) ReadTierProfiles(ctx context.Context) (int64, []assistantwire.ModelProfile, error) {
-	h.models.mu.Lock()
-	defer h.models.mu.Unlock()
-	ps, err := h.modelProfilesLocked(ctx)
+	h.models().LockModels()
+	defer h.models().UnlockModels()
+	ps, err := h.models().ModelProfilesLocked(ctx)
 	return ps.Revision, ps.Profiles, err
 }
 
 func (h settingsHost) ListTierProfiles(ctx context.Context) (string, []assistantwire.ModelProfile, error) {
-	v, err := h.modelProfilesView(ctx)
+	v, err := h.models().ModelProfilesView(ctx)
 	if err != nil {
 		return "", nil, err
 	}
@@ -154,23 +155,23 @@ func (h settingsHost) ListTierProfiles(ctx context.Context) (string, []assistant
 }
 
 func (h settingsHost) SaveTierProfiles(ctx context.Context, edit func(int64, []assistantwire.ModelProfile, time.Time) ([]string, error)) (string, error) {
-	return h.saveTierProfiles(ctx, edit)
+	return h.models().SaveTierProfiles(ctx, edit)
 }
 
 func (h settingsHost) CheckEditedTiers(tiers map[string]assistantwire.ModelTier, edited string, before *assistantwire.ModelTier) error {
-	if err := checkModelTiers(tiers); err != nil {
+	if err := models.CheckModelTiers(tiers); err != nil {
 		return err
 	}
 	if tier, ok := tiers[edited]; ok {
-		return checkTierModel(edited, tier, before)
+		return models.CheckTierModel(edited, tier, before)
 	}
 	return nil
 }
 
 func (h settingsHost) ManagedTierLaunchers(ctx context.Context) iter.Seq2[string, bool] {
 	return func(yield func(string, bool) bool) {
-		for _, l := range h.storedLaunchers(ctx) {
-			if !yield(l.Name, l.Kind != "api" || messagesAPI(l.API)) {
+		for _, l := range h.models().StoredLaunchers(ctx) {
+			if !yield(l.Name, l.Kind != "api" || models.MessagesAPI(l.API)) {
 				return
 			}
 		}
@@ -179,7 +180,7 @@ func (h settingsHost) ManagedTierLaunchers(ctx context.Context) iter.Seq2[string
 
 func (h settingsHost) ComputerTierLaunchers(ctx context.Context, refresh bool) []string {
 	var names []string
-	for _, m := range h.zshrcLaunchers(ctx, refresh) {
+	for _, m := range h.models().ZshrcLaunchers(ctx, refresh) {
 		for _, l := range m.Launchers {
 			names = append(names, l.Name)
 		}
@@ -188,5 +189,5 @@ func (h settingsHost) ComputerTierLaunchers(ctx context.Context, refresh bool) [
 }
 
 func (h settingsHost) TierPermissionModes(ctx context.Context, launcher string) []string {
-	return h.permissionModesForLauncher(ctx, "", launcher, nil)
+	return h.models().PermissionModesForLauncher(ctx, "", launcher, nil)
 }

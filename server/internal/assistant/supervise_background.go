@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -29,9 +30,6 @@ type backgroundBook struct {
 	mu     sync.Mutex
 	rounds superviseRounds
 }
-
-// purposeSupervise is the model purpose the background supervisor runs under; it inherits the main chat's.
-const purposeSupervise = "assistant.supervise"
 
 // backgroundGrace is how long after its start a legacy background conversation counts as there without its machine
 // listing it yet.
@@ -403,7 +401,7 @@ func (s *Service) startBackground(ctx context.Context) (string, error) {
 	defer cancel()
 	sctx = context.WithValue(sctx, supervisionStartup{}, supervisionrole.RoleBackground())
 	c, err := s.startConversation(sctx, startParams{Text: prompts.RenderSupervisorStart(prompts.SupervisorStart{Owner: s.owner(ctx)}),
-		Purpose: purposeSupervise, Origin: OriginTask, Source: &proto.MessageSource{Kind: proto.SourceSupervision}})
+		Purpose: models.PurposeSupervise, Origin: OriginTask, Source: &proto.MessageSource{Kind: proto.SourceSupervision}})
 	if err != nil {
 		return "", err
 	}
@@ -457,7 +455,7 @@ func (s *Service) backgroundNeeded(ctx context.Context, cfg Settings, list []sup
 // the purpose cannot be resolved: the conversation then goes on with what it ran last.
 func (s *Service) backgroundModel(ctx context.Context, params map[string]any) {
 	p := maps.Clone(params)
-	if err := preservePermissionMode(p, func() error { return s.applyModel(ctx, purposeSupervise, p) }); err != nil {
+	if err := preservePermissionMode(p, func() error { return s.models().ApplyModel(ctx, models.PurposeSupervise, p) }); err != nil {
 		s.logf("supervise: the background supervisor's model: %v; it keeps what it ran last", err)
 		return
 	}

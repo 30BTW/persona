@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -26,18 +27,18 @@ func (s *Service) taskTierBinding(ctx context.Context, tier, machine string) (Mo
 }
 
 func (s *Service) resolveTaskTier(ctx context.Context, tier, machine string, requireCatalog bool) (ModelBinding, error) {
-	ctx = withSettingsMemo(withLauncherPurpose(ctx, "assistant"))
-	pick, err := s.pickTierCandidate(ctx, tier, tierFacts{Machine: machine, scheduledChat: true, requireTaskCatalog: requireCatalog})
+	ctx = models.WithSettingsMemo(models.WithLauncherPurpose(ctx, "assistant"))
+	pick, err := s.models().PickTierCandidate(ctx, tier, models.TierFacts{Machine: machine, ScheduledChat: true, RequireTaskCatalog: requireCatalog})
 	if err != nil {
 		return ModelBinding{}, err
 	}
 	c := pick.Tier.First()
-	return ModelBinding{Provider: launcherProvider(c.Launcher), Model: c.Model, Effort: c.Effort, PermissionMode: c.PermissionMode}, nil
+	return ModelBinding{Provider: models.LauncherProvider(c.Launcher), Model: c.Model, Effort: c.Effort, PermissionMode: c.PermissionMode}, nil
 }
 
 // Use the direct task launcher's machine check before ranking. Otherwise the picker can
 // prefer a healthy terminal launcher to an assistant-compatible fallback in the same tier.
-func (s *Service) taskTierCandidates(ctx context.Context, tier, machine string, candidates []TierCandidate, requireCatalog bool) ([]TierCandidate, error) {
+func (s *Service) taskTierCandidates(ctx context.Context, tier, machine string, candidates []models.TierCandidate, requireCatalog bool) ([]models.TierCandidate, error) {
 	names := make([]string, 0, len(candidates))
 	for _, c := range candidates {
 		names = append(names, c.Launcher)
@@ -46,11 +47,11 @@ func (s *Service) taskTierCandidates(ctx context.Context, tier, machine string, 
 	if !known && requireCatalog {
 		return nil, i18n.Err("assistant-schedule.execution_launcher_unverified", i18n.Args{"tier": tier, "machine": machine})
 	}
-	var eligible []TierCandidate
+	var eligible []models.TierCandidate
 	for _, c := range candidates {
 		// External adapters only serve explicit main-chat picks. An unreadable catalog at
 		// dispatch cannot establish that a previously saved launcher disappeared (#19241).
-		if externalProvider(launcherProvider(c.Launcher)) {
+		if models.ExternalProvider(models.LauncherProvider(c.Launcher)) {
 			continue
 		}
 		if !known || slices.ContainsFunc(fits, func(l ConfiguredLauncher) bool { return l.Name == c.Launcher }) {
@@ -69,7 +70,7 @@ func (s *Service) taskBinding(ctx context.Context, t Task, machine string) (Mode
 	if t.Tier != "" {
 		return s.taskTierBinding(ctx, t.Tier, machine)
 	}
-	return s.resolveModel(ctx, "task."+t.ID)
+	return s.models().ResolveModel(ctx, "task."+t.ID)
 }
 
 // scheduleToolTier returns the requested replacement. Omitting all fields preserves the existing tier.

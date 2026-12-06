@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -18,7 +19,7 @@ import (
 const (
 	// limitContinueAfter / limitContinueSpread: the manager continues a turn its usage limit stopped this long after
 	// the reset, spread over limitContinueSpread so that the agents on one account do not all start in the same second.
-	limitContinueAfter  = time.Minute
+	limitContinueAfter  = models.LimitContinueAfter
 	limitContinueSpread = 30 * time.Second
 	// maxLimitContinues: how many times the manager continues after a usage limit with no turn that did any work in
 	// between (a reset read too early: each continuation is refused again at once).
@@ -39,7 +40,7 @@ func usageLimitTurnText(text string) bool {
 	if kind, _ := proto.CLIErrorKind(text); kind != "" {
 		return kind == proto.CLIErrorQuota
 	}
-	return classifyLauncherError(text) == errKindUsageLimit
+	return models.ClassifyLauncherError(text) == models.ErrKindUsageLimit
 }
 
 // decorateLimit completes what the session list says of a usage limit (sess decorated with its turn error): Claude
@@ -59,7 +60,7 @@ func decorateLimit(sess *proto.Session) {
 		return
 	}
 	if sess.TurnErrorResetsAt == nil {
-		if t, ok := usageLimitResetText(sess.TurnError, sess.UpdatedAt); ok {
+		if t, ok := models.UsageLimitResetText(sess.TurnError, sess.UpdatedAt); ok {
 			sess.TurnErrorResetsAt = &t
 		}
 	}

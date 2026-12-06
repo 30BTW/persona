@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -18,8 +19,8 @@ import (
 
 func storedBase(t *testing.T, s *Service, name string) string {
 	t.Helper()
-	list := s.storedLaunchers(context.Background())
-	i := slices.IndexFunc(list, func(l storedLauncher) bool { return l.Name == name })
+	list := s.models().StoredLaunchers(context.Background())
+	i := slices.IndexFunc(list, func(l models.StoredLauncher) bool { return l.Name == name })
 	if i < 0 {
 		t.Fatalf("%s not stored: %+v", name, list)
 	}
@@ -52,23 +53,23 @@ func TestSavingDropsATrailingV1FromMessagesBases(t *testing.T) {
 
 func TestSavingFromAPresetWithV1StoresItWithout(t *testing.T) {
 	s, f, _ := modelService(t)
-	f.presets = []LauncherPreset{{ID: "team/gw", Extension: "team", Name: "GW", Kind: "launcher", BaseURL: "https://gw.example.com/v1", Model: "gw-large"}}
+	f.presets = []models.LauncherPreset{{ID: "team/gw", Extension: "team", Name: "GW", Kind: "launcher", BaseURL: "https://gw.example.com/v1", Model: "gw-large"}}
 	if code, out := postLauncher(t, s, "en", `{"preset":"team/gw","api_key":"`+fakeKey+`"}`); code != 200 {
 		t.Fatalf("%d %s", code, out["error"])
 	}
-	l := s.storedLaunchers(context.Background())
+	l := s.models().StoredLaunchers(context.Background())
 	if len(l) != 1 || l[0].BaseURL != "https://gw.example.com" || l[0].Preset != "team/gw" {
 		t.Fatalf("%+v", l)
 	}
 	// A provider added by hand on that gateway still finds the preset by address.
-	if pr, ok := presetFor(f.presets, "", "https://gw.example.com"); !ok || pr.ID != "team/gw" {
+	if pr, ok := models.PresetFor(f.presets, "", "https://gw.example.com"); !ok || pr.ID != "team/gw" {
 		t.Fatalf("by address: %+v %v", pr, ok)
 	}
 }
 
 func TestUpdatingAStoredV1ProviderDropsIt(t *testing.T) {
 	s, mux := launcherTestService(t)
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "legacy", BaseURL: "https://relay.example.net/v1", Model: "m"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "legacy", BaseURL: "https://relay.example.net/v1", Model: "m"}})
 	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/legacy", `{"base_url":"https://relay.example.net/v1","model":"m"}`); code != 200 {
 		t.Fatalf("%d %s", code, raw)
 	}
@@ -119,19 +120,19 @@ func TestProbeAndLaunchReachTheSameMessagesEndpoint(t *testing.T) {
 }
 
 func TestImportDropsATrailingV1AndMatchesAStoredV1Provider(t *testing.T) {
-	aliases := []zshrcAlias{{Alias: "rcc", Command: "claude", Env: map[string]string{
+	aliases := []models.ZshrcAlias{{Alias: "rcc", Command: "claude", Env: map[string]string{
 		"ANTHROPIC_BASE_URL": "https://gw.example.com/v1/", "ANTHROPIC_API_KEY": importKeyA, "ANTHROPIC_MODEL": "glm-5"}}}
-	groups := mergeZshrcAliases("m1", aliases, nil)
+	groups := models.MergeZshrcAliases("m1", aliases, nil)
 	if len(groups) != 1 || groups[0].BaseURL != "https://gw.example.com" {
 		t.Fatalf("%+v", groups)
 	}
 	s, mux := importTestHub(t, aliases, nil)
-	sealed, err := s.sealKey(importKeyA)
+	sealed, err := s.models().SealKey(importKeyA)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Stored before saving dropped the /v1: the same gateway and key, so the import adds its model there.
-	putLaunchers(t, s, storedLauncher{KeySealed: sealed, ManagedLauncher: proto.ManagedLauncher{Name: "relay", BaseURL: "https://gw.example.com/v1", Model: "kept"}})
+	putLaunchers(t, s, models.StoredLauncher{KeySealed: sealed, ManagedLauncher: proto.ManagedLauncher{Name: "relay", BaseURL: "https://gw.example.com/v1", Model: "kept"}})
 	r := importRequest(mux, "POST", `{"machine":"m1","providers":["rcc"]}`)
 	if want := `{"created":[],"updated":["relay"],"hidden":[],"kept":[]}`; r.Code != 200 || strings.TrimSpace(r.Body.String()) != want {
 		t.Fatalf("%d %s", r.Code, r.Body.String())
@@ -168,8 +169,8 @@ func TestProbeByNameKeepsTheKeyForTheSameGatewayWithV1(t *testing.T) {
 func TestNodesGetAStoredV1MessagesBaseWithoutIt(t *testing.T) {
 	s, _ := launcherTestService(t)
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "legacy", BaseURL: "https://gw.example.com/team/v1", Model: "m"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", API: "messages", BaseURL: "https://api.example.com/v1", Model: "m"}})
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "legacy", BaseURL: "https://gw.example.com/team/v1", Model: "m"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", API: "messages", BaseURL: "https://api.example.com/v1", Model: "m"}})
 	want := map[string]string{"legacy": "https://gw.example.com/team", "cx": "https://api.example.com/v1"}
 	check := func(what string, list []proto.ManagedLauncher) {
 		t.Helper()
@@ -183,17 +184,17 @@ func TestNodesGetAStoredV1MessagesBaseWithoutIt(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	stored, err := s.readStoredLaunchers(ctx)
+	stored, err := s.models().ReadStoredLaunchers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pushed, err := s.nodeLaunchers(stored)
+	pushed, err := s.models().NodeLaunchers(stored)
 	if err != nil {
 		t.Fatal(err)
 	}
 	check("pushed", pushed)
-	keys, _ := s.readMachineKeys(ctx)
-	catalog, legacy, err := s.nodeLaunchersFor(ctx, stored, keys, "mac")
+	keys, _ := s.models().ReadMachineKeys(ctx)
+	catalog, legacy, err := s.models().NodeLaunchersFor(ctx, stored, keys, "mac")
 	if err != nil {
 		t.Fatal(err)
 	}

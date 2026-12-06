@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -976,7 +977,7 @@ func (s *Service) keptCredentialRevoked(ctx context.Context, id string) (bool, e
 
 // withLauncherNoteDiscarded: a resend has no app to tell that it ran on another launcher.
 func withLauncherNoteDiscarded(ctx context.Context) context.Context {
-	ctx, _ = withLauncherNote(ctx)
+	ctx, _ = models.WithLauncherNote(ctx)
 	return ctx
 }
 

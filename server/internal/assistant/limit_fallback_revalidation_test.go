@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -81,7 +82,7 @@ func TestLimitFallbackRestoreKeepsOwnerSwitchBackToBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	active, ok := owner.Active()
-	if !ok || owner.Epoch != b.Items[0].ExpectedEpoch+3 || !sameConversationExecution(conversationExecutionNow("server", proto.Session{}, owner), b.Items[0].Target) {
+	if !ok || owner.Epoch != b.Items[0].ExpectedEpoch+3 || !models.SameConversationExecution(conversationExecutionNow("server", proto.Session{}, owner), b.Items[0].Target) {
 		t.Fatalf("expected a new epoch with the original backup settings: %+v", owner)
 	}
 	forceLimitRestoreDue(t, r.s, b.ID)

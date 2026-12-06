@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
@@ -71,7 +72,7 @@ func knownSegmentTarget(target segmentTarget) bool {
 }
 func (s *Service) logicalTarget(ctx context.Context, machine, launcher string) (segmentTarget, error) {
 	var target segmentTarget
-	if err := s.launcherScopeErr(ctx, machine, launcher); err != nil {
+	if err := s.models().LauncherScopeErr(ctx, machine, launcher); err != nil {
 		return target, err
 	}
 	raw, err := s.logicalPhysical(switchProtocolPhysical(ctx, 0), machine, "assistant.segment.check", map[string]any{"launcher": launcher})
@@ -137,7 +138,7 @@ func (s *Service) logicalSwitchRoutes() {
 		}
 		ctx := r.Context()
 		machine, id := r.URL.Query().Get("machine_id"), r.PathValue("id")
-		if machine == "" || !s.keepsPickOn(ctx, id, machine) {
+		if machine == "" || !s.models().KeepsPickOn(ctx, id, machine) {
 			apierr.Call(w, logicalRefusal(ctx, "unavailable"))
 			return
 		}
@@ -316,7 +317,7 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 	if err != nil {
 		return nil, err
 	}
-	if health, bad := s.launcherUnusable(ctx, p.MachineID, p.Launcher); bad {
+	if health, bad := s.models().LauncherUnusable(ctx, p.MachineID, p.Launcher); bad {
 		return nil, s.logicalUnhealthyTargetRefusal(ctx, p.MachineID, p.Launcher, health)
 	}
 	p.ConfigDir, err = s.conversationSwitchConfigDir(ctx, target.Engine, p.ConfigDir)
@@ -365,11 +366,11 @@ func (s *Service) adoptLogicalSwitchSource(ctx context.Context, st logicalSwitch
 	var err error
 	var historyGen string
 	var sourceEngine string
-	if known && assistantKind(sessionEngineAgent(row)) != "" {
+	if known && models.AssistantKind(sessionEngineAgent(row)) != "" {
 		sourceEngine = proto.AssistantExecutionIdentity(sessionEngineAgent(row), row.SourceKind, row.SourceInstanceID, row.Launcher)
 	}
 	if !offlineSource {
-		if assistantKind(sessionEngineAgent(row)) == "" {
+		if models.AssistantKind(sessionEngineAgent(row)) == "" {
 			return nil, logicalRefusal(ctx, "unknown_engine")
 		}
 		var page historyPage
@@ -389,8 +390,8 @@ func (s *Service) adoptLogicalSwitchSource(ctx context.Context, st logicalSwitch
 		}
 		if sourceEngine == "" {
 			cfg := s.settings(ctx)
-			agent := s.launcherAgent(ctx, machine, cfg.Launcher)
-			if assistantKind(agent) == "" {
+			agent := s.models().LauncherAgent(ctx, machine, cfg.Launcher)
+			if models.AssistantKind(agent) == "" {
 				agent = "claude"
 			}
 			sourceEngine = proto.AssistantExecutionIdentity(agent, "", "", cfg.Launcher)
@@ -1097,7 +1098,7 @@ func (s *Service) conversationSwitchConfigDir(ctx context.Context, engine, reque
 	if requested != "" {
 		return requested, nil
 	}
-	binding, err := s.resolveModel(ctx, "assistant")
+	binding, err := s.models().ResolveModel(ctx, "assistant")
 	if err != nil {
 		return "", err
 	}
@@ -1253,7 +1254,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		defaultMode, _ := queued.Params[assistantwire.DefaultPermissionModeParam].(string)
 		useDefault := defaultMode != "" && !proto.IsExternalLauncher(a.Launcher) && s.startPermissionModeSupported(ctx, a.MachineID, a.Launcher, defaultMode)
 		if useDefault && a.Launcher != "" && a.Launcher != "claude" {
-			agent := s.launcherAgent(withUnhidden(ctx, a.Launcher), a.MachineID, a.Launcher)
+			agent := s.models().LauncherAgent(models.WithUnhidden(ctx, a.Launcher), a.MachineID, a.Launcher)
 			useDefault = agent == "" || agent == "claude"
 		}
 		if useDefault && a.Ordinal != c.ClearFloorOrdinal {
@@ -1555,12 +1556,12 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 		payload["previous_execution"] = map[string]string{"launcher": h.FromLauncher, "model": h.FromModel}
 	}
 	input, _ := json.Marshal(payload)
-	call, err := checkModelCall(assistantwire.ModelCompleteParams{System: prompts.RenderSegmentSummary(answerLanguage(s.hello(ctx).Locale)), Messages: []assistantwire.ModelMessage{{Role: "user", Content: string(input)}}, MaxTokens: 2048})
+	call, err := models.CheckModelCall(assistantwire.ModelCompleteParams{System: prompts.RenderSegmentSummary(answerLanguage(s.hello(ctx).Locale)), Messages: []assistantwire.ModelMessage{{Role: "user", Content: string(input)}}, MaxTokens: 2048})
 	if err != nil {
 		return h, err
 	}
 	h, fallback, err := summarizeLogicalHandoff(ctx, h, previousSummary, func(ctx context.Context) (assistantwire.ModelCompleteResult, error) {
-		return s.runModelCall(ctx, "kb", "conversation handoff", "conversation handoff", call)
+		return s.models().RunModelCall(ctx, "kb", "conversation handoff", "conversation handoff", call)
 	})
 	if err != nil {
 		return h, err
@@ -1689,30 +1690,7 @@ func logicalNodeOperation(c *db.LogicalConversation, operation string) string {
 	return "segment-" + hex.EncodeToString(digest[:])
 }
 
-func (s *Service) healthyLauncherAlternatives(ctx context.Context, machine, exclude string) []string {
-	b := &s.health
-	b.mu.Lock()
-	s.healthLoadLocked(ctx)
-	var names []string
-	seen := map[string]bool{exclude: true}
-	for _, r := range b.recs {
-		if r == nil || r.Machine != machine || r.Launcher == "" || seen[r.Launcher] {
-			continue
-		}
-		if r.State == healthOK && !r.unusable() {
-			seen[r.Launcher] = true
-			names = append(names, r.Launcher)
-		}
-	}
-	b.mu.Unlock()
-	slices.Sort(names)
-	if len(names) > 3 {
-		names = names[:3]
-	}
-	return names
-}
-
-func (s *Service) logicalUnhealthyTargetRefusal(ctx context.Context, machine, launcher string, health LauncherHealth) error {
+func (s *Service) logicalUnhealthyTargetRefusal(ctx context.Context, machine, launcher string, health models.LauncherHealth) error {
 	lang := i18n.From(ctx)
 	reason := ""
 	if detail := strings.TrimSpace(clip(oneLine(health.Error), 120)); detail != "" {
@@ -1724,7 +1702,7 @@ func (s *Service) logicalUnhealthyTargetRefusal(ctx context.Context, machine, la
 		"reason":   reason,
 	}
 	key := "assistant-conversation_segments.target_unhealthy"
-	if alts := s.healthyLauncherAlternatives(ctx, machine, launcher); len(alts) > 0 {
+	if alts := s.models().HealthyLauncherAlternatives(ctx, machine, launcher); len(alts) > 0 {
 		args["alternatives"] = strings.Join(alts, ", ")
 		key = "assistant-conversation_segments.target_unhealthy_alternatives"
 	}
@@ -1732,5 +1710,44 @@ func (s *Service) logicalUnhealthyTargetRefusal(ctx context.Context, machine, la
 		Code:    CodeBadRequest,
 		Message: i18n.T(lang, key, args),
 		Data:    json.RawMessage(`{"delivered":"none","reason":"launcher_unhealthy"}`),
+	}
+}
+
+// specSwitchRequest is p with its spec and alias (projectSpec) on its target computer: a switch that names a runtime
+// or a channel runs that spec, one that names only a launcher the spec it stands for. A switch to a launcher no
+// declaration stands for (an external adapter, a computer's own) is p as it is.
+func (s *Service) specSwitchRequest(ctx context.Context, p logicalSwitchRequest) (logicalSwitchRequest, error) {
+	p.Launcher, p.Runtime, p.Channel = strings.TrimSpace(p.Launcher), strings.TrimSpace(p.Runtime), strings.TrimSpace(p.Channel)
+	if (proto.IsExternalLauncher(p.Launcher) && p.Runtime == "" && p.Channel == "") || p.Launcher == "" && p.Runtime == "" && p.Channel == "" {
+		return p, nil
+	}
+	on := ""
+	if p.Runtime != "" || p.Channel != "" {
+		on = p.MachineID
+	}
+	got, err := s.models().ExecDecl(ctx).ProjectSpec(p.Launcher, proto.ExecutionSpec{Runtime: p.Runtime, Channel: p.Channel, Model: p.Model, Effort: p.Effort}, on)
+	if err != nil {
+		return p, &rpc.Error{Code: CodeBadRequest, Message: err.Error(), Data: json.RawMessage(`{"delivered":"none"}`)}
+	}
+	p.Launcher, p.Runtime, p.Channel, p.Model, p.Effort = got.Launcher, got.Spec.Runtime, got.Spec.Channel, got.Spec.Model, got.Spec.Effort
+	return p, nil
+}
+
+// withSwitchExec puts the turn a switch's target segment runs into params (assistant.segment.prepare / receipt), as
+// withExecTurn does for a send: "exec", and the upstream's model and effort beside the alias.
+func (s *Service) withSwitchExec(ctx context.Context, params map[string]any, p logicalSwitchRequest) {
+	out, ok := s.models().ExecDecl(ctx).ExecTurnOn(proto.ExecutionSpec{Runtime: p.Runtime, Channel: p.Channel, Model: p.Model, Effort: p.Effort}, p.MachineID)
+	if !ok {
+		return
+	}
+	params["exec"] = out.Turn
+	if out.Turn.WireModel != "" {
+		params["model"] = out.Turn.WireModel
+	}
+	switch {
+	case out.Folded:
+		delete(params, "effort")
+	case out.Turn.WireEffort != "":
+		params["effort"] = out.Turn.WireEffort
 	}
 }

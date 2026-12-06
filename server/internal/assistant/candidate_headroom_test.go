@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -79,7 +80,7 @@ func TestHeadroomPace(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := headroomOf(c.accounts, c.provider, c.model, now)
+			got := models.HeadroomOf(c.accounts, c.provider, c.model, now)
 			if got.Known != c.known || got.Stale != c.stale || got.Accounts != c.nAccounts {
 				t.Fatalf("known/stale/accounts = %v/%v/%d, want %v/%v/%d (%+v)", got.Known, got.Stale, got.Accounts, c.known, c.stale, c.nAccounts, got)
 			}
@@ -96,35 +97,15 @@ func TestHeadroomPace(t *testing.T) {
 	}
 }
 
-func TestUsageWindowMinutes(t *testing.T) {
-	for _, c := range []struct {
-		w    proto.UsageWindow
-		want int
-	}{
-		{proto.UsageWindow{Label: "5h"}, 300},
-		{proto.UsageWindow{Label: "7d", WindowMinutes: 1}, 10080},
-		{proto.UsageWindow{Label: "45m"}, 45},
-		{proto.UsageWindow{Label: "weekly", WindowMinutes: 10080}, 10080},
-		{proto.UsageWindow{}, 0},
-	} {
-		if got := usageWindowMinutes(c.w); got != c.want {
-			t.Errorf("%+v: %d, want %d", c.w, got, c.want)
-		}
-	}
-	if paceFor(300) != paceShort || paceFor(10080) != paceLong || paceFor(60) != paceShort {
-		t.Fatal("pace parameters by window length")
-	}
-}
-
 func TestUsageAccountsComeFromTheDevices(t *testing.T) {
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	devs := &fleetDevs{accounts: []proto.UsageAccount{{ID: "a", Provider: "codex", Windows: []proto.UsageWindow{paceAt(now, "5h", 300, time.Hour, 0, "")}}}}
 	s := withKnowledge(&Service{devs: devs})
-	got := headroomOf(s.usageAccounts(context.Background()), "codex", "", now)
+	got := models.HeadroomOf(s.models().UsageAccounts(context.Background()), "codex", "", now)
 	if !got.Known || math.Abs(got.H-0.17) > 1e-9 {
 		t.Fatalf("headroom from the devices = %+v", got)
 	}
-	if (withKnowledge(&Service{})).usageAccounts(context.Background()) != nil {
+	if (withKnowledge(&Service{})).models().UsageAccounts(context.Background()) != nil {
 		t.Fatal("no fleet is no accounts")
 	}
 }
@@ -170,8 +151,8 @@ func TestCandidateHeadroomLocalSubscriptionScopedPerMachine(t *testing.T) {
 			},
 		}
 
-		hA := s.candidateHeadroomAtFor(ctx, d.accounts, "machine-a", "agy", "gemini", now, candidatePolicyPace)
-		hB := s.candidateHeadroomAtFor(ctx, d.accounts, "machine-b", "agy", "gemini", now, candidatePolicyPace)
+		hA := s.models().CandidateHeadroomAtFor(ctx, d.accounts, "machine-a", "agy", "gemini", now, models.CandidatePolicyPace)
+		hB := s.models().CandidateHeadroomAtFor(ctx, d.accounts, "machine-b", "agy", "gemini", now, models.CandidatePolicyPace)
 		if !hA.Known || hA.Accounts != 1 || hA.H != 0 || hA.RecoversAt == nil {
 			t.Fatalf("machine-a pace headroom = %+v, want known 1 exhausted account", hA)
 		}
@@ -183,8 +164,8 @@ func TestCandidateHeadroomLocalSubscriptionScopedPerMachine(t *testing.T) {
 		}
 
 		// Under ordered policy as well, machine B has strictly more headroom than machine A.
-		oA := s.candidateHeadroomAtFor(ctx, d.accounts, "machine-a", "agy", "gemini", now, candidatePolicyOrdered)
-		oB := s.candidateHeadroomAtFor(ctx, d.accounts, "machine-b", "agy", "gemini", now, candidatePolicyOrdered)
+		oA := s.models().CandidateHeadroomAtFor(ctx, d.accounts, "machine-a", "agy", "gemini", now, models.CandidatePolicyOrdered)
+		oB := s.models().CandidateHeadroomAtFor(ctx, d.accounts, "machine-b", "agy", "gemini", now, models.CandidatePolicyOrdered)
 		if !oA.Known || oA.H != 0 || !oB.Known || math.Abs(oB.H-0.81) > 1e-9 {
 			t.Fatalf("ordered headroom A=%+v B=%+v, want A=0 B=0.81", oA, oB)
 		}
@@ -208,14 +189,14 @@ func TestCandidateHeadroomLocalSubscriptionScopedPerMachine(t *testing.T) {
 		}
 		d.accounts = []proto.UsageAccount{shared, sharedPass}
 
-		codexA := s.candidateHeadroomAt(ctx, d.accounts, "machine-a", "codex", "gpt-5", now)
-		codexB := s.candidateHeadroomAt(ctx, d.accounts, "machine-b", "codex", "gpt-5", now)
+		codexA := s.models().CandidateHeadroomAt(ctx, d.accounts, "machine-a", "codex", "gpt-5", now)
+		codexB := s.models().CandidateHeadroomAt(ctx, d.accounts, "machine-b", "codex", "gpt-5", now)
 		if !codexA.Known || !codexB.Known || codexA.Accounts != 1 || codexB.Accounts != 1 || math.Abs(codexA.H-0.12) > 1e-9 || codexA.H != codexB.H {
 			t.Fatalf("shared codex headroom A=%+v B=%+v, want both known H=0.12", codexA, codexB)
 		}
 
-		claudeA := s.candidateHeadroomAt(ctx, d.accounts, "machine-a", "claude", "claude-opus-5-5", now)
-		claudeB := s.candidateHeadroomAt(ctx, d.accounts, "machine-b", "claude", "claude-opus-5-5", now)
+		claudeA := s.models().CandidateHeadroomAt(ctx, d.accounts, "machine-a", "claude", "claude-opus-5-5", now)
+		claudeB := s.models().CandidateHeadroomAt(ctx, d.accounts, "machine-b", "claude", "claude-opus-5-5", now)
 		if !claudeA.Known || !claudeB.Known || claudeA.Accounts != 1 || claudeB.Accounts != 1 || math.Abs(claudeA.H-0.10) > 1e-9 || claudeA.H != claudeB.H {
 			t.Fatalf("shared pass-through claude headroom A=%+v B=%+v, want both known H=0.10", claudeA, claudeB)
 		}
@@ -259,21 +240,21 @@ func TestCandidateHeadroomLocalSubscriptionScopedPerMachine(t *testing.T) {
 			},
 		}
 
-		staleA := s.candidateHeadroomAt(ctx, d.accounts, "machine-a", "agy", "gemini", now)
+		staleA := s.models().CandidateHeadroomAt(ctx, d.accounts, "machine-a", "agy", "gemini", now)
 		if staleA.Known || !staleA.Stale {
 			t.Fatalf("machine-a stale agy headroom = %+v, want known=false stale=true", staleA)
 		}
-		freshB := s.candidateHeadroomAt(ctx, d.accounts, "machine-b", "agy", "gemini", now)
+		freshB := s.models().CandidateHeadroomAt(ctx, d.accounts, "machine-b", "agy", "gemini", now)
 		if !freshB.Known || freshB.Accounts != 1 || math.Abs(freshB.H-0.15) > 1e-9 {
 			t.Fatalf("machine-b fresh agy headroom = %+v, want known H=0.15", freshB)
 		}
 
 		// Machine A has no local claude sample: must stay unknown, never borrowing machine B, Pool A, or CapacitySnapshot.
-		missingA := s.candidateHeadroomAt(ctx, d.accounts, "machine-a", "claude", "claude-opus-5-5", now)
+		missingA := s.models().CandidateHeadroomAt(ctx, d.accounts, "machine-a", "claude", "claude-opus-5-5", now)
 		if missingA.Known || missingA.Stale {
 			t.Fatalf("machine-a missing claude headroom = %+v, want unknown (known=false stale=false)", missingA)
 		}
-		freshClaudeB := s.candidateHeadroomAt(ctx, d.accounts, "machine-b", "claude", "claude-opus-5-5", now)
+		freshClaudeB := s.models().CandidateHeadroomAt(ctx, d.accounts, "machine-b", "claude", "claude-opus-5-5", now)
 		if !freshClaudeB.Known || freshClaudeB.Accounts != 1 || math.Abs(freshClaudeB.H-0.15) > 1e-9 {
 			t.Fatalf("machine-b fresh claude headroom = %+v, want known H=0.15", freshClaudeB)
 		}
@@ -282,9 +263,9 @@ func TestCandidateHeadroomLocalSubscriptionScopedPerMachine(t *testing.T) {
 	t.Run("gateway pool path stays shared across machines and ignores machine-local accounts", func(t *testing.T) {
 		s, d := setupTwoMachines(t)
 		ctx := context.Background()
-		withLauncherGroups(s, LauncherGroup{
+		withLauncherGroups(s, models.LauncherGroup{
 			Name: "gw", Launchers: []string{"gw-claude"}, Cap: 2,
-			QuotaPool: &GatewayQuotaPool{Source: "pool-a", Provider: "claude"},
+			QuotaPool: &models.GatewayQuotaPool{Source: "pool-a", Provider: "claude"},
 		})
 		d.accounts = []proto.UsageAccount{
 			{
@@ -304,8 +285,8 @@ func TestCandidateHeadroomLocalSubscriptionScopedPerMachine(t *testing.T) {
 			},
 		}
 
-		gwA := s.candidateHeadroomAt(ctx, d.accounts, "machine-a", "gw-claude", "claude-opus-5-5", now)
-		gwB := s.candidateHeadroomAt(ctx, d.accounts, "machine-b", "gw-claude", "claude-opus-5-5", now)
+		gwA := s.models().CandidateHeadroomAt(ctx, d.accounts, "machine-a", "gw-claude", "claude-opus-5-5", now)
+		gwB := s.models().CandidateHeadroomAt(ctx, d.accounts, "machine-b", "gw-claude", "claude-opus-5-5", now)
 		if !gwA.Known || !gwB.Known || gwA.Accounts != 1 || gwB.Accounts != 1 || math.Abs(gwA.H-0.10) > 1e-9 || gwA.H != gwB.H {
 			t.Fatalf("gateway pool headroom A=%+v B=%+v, want both known pool-a H=0.10", gwA, gwB)
 		}

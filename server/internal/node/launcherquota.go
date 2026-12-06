@@ -62,7 +62,7 @@ func launcherQuotaAnswer(ctx context.Context, p Probe, req *quota.Request, do la
 	return do(ctx, &http.Client{Timeout: 25 * time.Second}, base, key, *req)
 }
 
-// launcherQuotaUnsupported is the req==nil metadata shape with no gateway: the manager (assistant/models_hub.go) turns
+// launcherQuotaUnsupported is the req==nil metadata shape with no gateway: the manager (assistant/models/models_hub.go) turns
 // the empty base into the structured no_gateway answer, and the web shows the unsupported state.
 func launcherQuotaUnsupported() map[string]any {
 	return map[string]any{"base_url": "", "has_key": false}

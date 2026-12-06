@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -14,7 +15,7 @@ func TestNewConversationProfileEffortIgnoresBareStartEffort(t *testing.T) {
 		t.Helper()
 		s, f := pickFixture(t)
 		putLaunchers(t, s,
-			storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+			models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 				Name:    "gw",
 				BaseURL: "https://gw.example",
 				Model:   "claude-opus-5-5[1m]",

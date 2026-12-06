@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
@@ -155,10 +156,10 @@ func admissionText(s *Service, key string, args ...i18n.Args) string {
 
 // The launcher group the tests configure: the tasks' launcher "work" and a second member "work-2" share one budget of
 // two running tasks; "free" is a launcher outside every group.
-var testPool = LauncherGroup{Name: "pool", Launchers: []string{"work", "work-2"}, Cap: 2}
+var testPool = models.LauncherGroup{Name: "pool", Launchers: []string{"work", "work-2"}, Cap: 2}
 
 // withLauncherGroups pins an admission setting carrying groups (the cache stands in for the stored setting).
-func withLauncherGroups(s *Service, groups ...LauncherGroup) {
+func withLauncherGroups(s *Service, groups ...models.LauncherGroup) {
 	on := true
 	s.admission.mu.Lock()
 	s.admission.cached = &AdmissionSettings{Enabled: &on, LauncherGroups: groups}
@@ -1473,14 +1474,14 @@ func newPlacementTestEnv(t *testing.T) *placementTestEnv {
 		Logf:  func(string, ...any) {},
 	})
 	env.s = s
-	s.discoveredAllowAll = true
+	s.models().AllowAllDiscovered(true)
 	t.Cleanup(func() {
 		waitFor(t, "task starts settle", func() bool { return s.taskStarting.Load() == 0 })
 	})
 	s.devs = d
-	s.health.loaded = true
-	s.health.recheck = map[string]*healthRecheck{}
-	s.health.recheckAt = map[string]time.Time{}
+	s.models().HealthState().Loaded = true
+	s.models().HealthState().Recheck = map[string]*models.HealthRecheck{}
+	s.models().HealthState().RecheckAt = map[string]time.Time{}
 	on := true
 	s.admission.cached = &AdmissionSettings{Enabled: &on}
 	s.admission.at = time.Now()
@@ -1567,7 +1568,7 @@ func checkPlacementGolden(t *testing.T, p *placement, want string) {
 
 // The test store keeps placement rows under their IDs. A reconciliation must
 // finish the row written at bind, so a second row is also a test failure.
-func onlyStoredPlacement(t *testing.T, store settingsPrefixStore) placement {
+func onlyStoredPlacement(t *testing.T, store models.SettingsPrefixStore) placement {
 	t.Helper()
 	records, err := store.SettingsPrefix(context.Background(), "placement.")
 	if err != nil || len(records) != 1 {

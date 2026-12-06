@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -82,7 +83,7 @@ func TestWritableNonClaudeTaskGetsNoDefaultModeOrEffort(t *testing.T) {
 			// The start, of a task on a tier with an effort (model profiles need a store).
 			s, f = noModesService(t, tc.agent)
 			setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "acceptEdits" })
-			saveTier(t, s, "standard", ModelTier{Launcher: tc.agent, Effort: "high"})
+			saveTier(t, s, "standard", models.ModelTier{Launcher: tc.agent, Effort: "high"})
 			task.Launcher, task.Tier = "", "standard"
 			if _, _, err := s.startTaskAgent(ctx, &task, false); err != nil {
 				t.Fatal(err)
@@ -199,7 +200,7 @@ func TestAgentStartNonClaudeEffort(t *testing.T) {
 		t.Helper()
 		s, f := newQuietServiceOn(t, &memStore{})
 		f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}, {Name: agent, Agent: agent}}
-		saveTier(t, s, "standard", ModelTier{Launcher: agent, Effort: "high"})
+		saveTier(t, s, "standard", models.ModelTier{Launcher: agent, Effort: "high"})
 		input["machine"], input["cwd"], input["prompt"] = "box", "/code/app", "Fix the failure"
 		args, err := json.Marshal(input)
 		if err != nil {

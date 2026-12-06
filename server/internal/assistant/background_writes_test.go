@@ -132,7 +132,7 @@ func TestModelUsageWriteSurvivesCheckpoint(t *testing.T) {
 		// The process-wide CLI gate keeps a wake channel owned by this bubble.
 		// Give each invocation its own gate key, including repeated runs of the same test name.
 		model := fmt.Sprintf("usage-checkpoint-%d", usageCheckpointModelSequence.Add(1))
-		c := s.countedClient("test", "", "test", ai.Config{ViaMachine: "server", RunLauncher: "codex", Model: model})
+		c := s.models().CountedClient("test", "", "test", ai.Config{ViaMachine: "server", RunLauncher: "codex", Model: model})
 		start := time.Now()
 		if _, err := c.Complete(t.Context(), "", "example", 16); err != nil {
 			t.Fatal(err)

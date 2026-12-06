@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -59,9 +60,9 @@ func TestReadinessProbeUsesMainTurnModel(t *testing.T) {
 // A kept pick of the main conversation is what its next turn runs: the check goes to the pick's launcher and model.
 func TestReadinessProbeUsesConversationPick(t *testing.T) {
 	f, s, _ := readyMachine(t, proto.Session{SessionID: "m1", Assistant: true, Launcher: "gw", State: proto.StateIdle})
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "opus"})
-	if err := s.setModelPick(context.Background(), "m1", &modelPick{MachineID: "server", Launcher: "gw", Model: "vendor/m2", Effort: "low", At: time.Now()}); err != nil {
+	if err := s.models().SetModelPick(context.Background(), "m1", &models.ModelPick{MachineID: "server", Launcher: "gw", Model: "vendor/m2", Effort: "low", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	r := getReadiness(t, s, "probe=1", "en")
@@ -88,9 +89,9 @@ func TestReadinessProbePickOnAnotherLauncherClearsModelRoute(t *testing.T) {
 		UpdatedAt: time.Now().Add(-time.Minute)}
 	setup := func(t *testing.T) (*fakeHub, *Service) {
 		f, s, _ := readyMachine(t, failedTurn)
-		putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
+		putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
 		setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "model-a"})
-		if err := s.setModelPick(context.Background(), "m1", &modelPick{MachineID: "server", Launcher: "gw", Model: "vendor/m2", At: time.Now()}); err != nil {
+		if err := s.models().SetModelPick(context.Background(), "m1", &models.ModelPick{MachineID: "server", Launcher: "gw", Model: "vendor/m2", At: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		return f, s
@@ -214,7 +215,7 @@ func TestReadinessProbeUnshapedLauncherClearsModelRoute(t *testing.T) {
 			f.zshrc = map[string][]proto.Launcher{"server": {l}}
 			f.oldCheck = l.Assistant // the runtime's own probe runs it: never shaped as the turn
 			f.mu.Unlock()
-			setModel(t, s, "assistant", ModelBinding{Provider: launcherProvider(l.Name), Model: "model-a"})
+			setModel(t, s, "assistant", ModelBinding{Provider: models.LauncherProvider(l.Name), Model: "model-a"})
 			if m := readinessStep(t, getReadiness(t, s, "", "en"), StepModel); m.Code != proto.TurnErrorModelRoute {
 				t.Fatalf("model step before the try: %+v", m)
 			}
@@ -232,7 +233,7 @@ func TestReadinessProbeUnshapedLauncherClearsModelRoute(t *testing.T) {
 // What a probe may take on the hub, which the clients wait past: web/src/lib/readiness.ts PROBE_HUB_MS and the probe's
 // line in docs/protocol/protocol.md ("Main chat readiness") say 202 s. A change here needs them changed too.
 func TestReadinessProbeBoundIsWhatClientsWait(t *testing.T) {
-	if got := readinessTargetWait + healthCheckTimeout + readinessWaitGet; got != 202*time.Second {
+	if got := readinessTargetWait + models.HealthCheckTimeout + readinessWaitGet; got != 202*time.Second {
 		t.Fatalf("a probe takes up to %v on the hub: change PROBE_HUB_MS and the protocol doc to match", got)
 	}
 }
@@ -241,7 +242,7 @@ func TestReadinessProbeBoundIsWhatClientsWait(t *testing.T) {
 // the first message is not counted as answered.
 func TestReadinessProbePickRefusal(t *testing.T) {
 	s, f := pickFixture(t)
-	if err := s.setModelPick(context.Background(), "main", &modelPick{MachineID: "server", Launcher: "far", Model: "m", At: time.Now()}); err != nil {
+	if err := s.models().SetModelPick(context.Background(), "main", &models.ModelPick{MachineID: "server", Launcher: "far", Model: "m", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	res := s.readinessProbe(context.Background(), "server", s.settings(context.Background()))

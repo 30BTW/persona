@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -45,11 +46,11 @@ func oversizedSnapshot(now time.Time, lookup string) prompts.Snapshot {
 		s.Chats.Other = append(s.Chats.Other, prompts.SnapshotChat{Name: fmt.Sprintf("普通闲聊群 %03d", i), Unread: 9})
 	}
 	s.ModelProfile = &prompts.SnapshotProfile{ID: "performance", Name: "Performance", Lookup: lookup}
-	for i := range maxModelTiers {
+	for i := range models.MaxModelTiers {
 		tier := prompts.SnapshotTier{Name: fmt.Sprintf("tier-%02d", i), Launcher: "launcher-gateway", Model: fmt.Sprintf("provider/model-name-%02d", i),
-			Effort: "high", Speed: "fast", PermissionMode: "acceptEdits", More: maxTierCandidates - 1,
-			Description: strings.Repeat("适合这一类活的用途说明", modelTierAbout/11+1)[:modelTierAbout*3]}
-		for j := range maxTierAliases {
+			Effort: "high", Speed: "fast", PermissionMode: "acceptEdits", More: models.MaxTierCandidates - 1,
+			Description: strings.Repeat("适合这一类活的用途说明", models.ModelTierAbout/11+1)[:models.ModelTierAbout*3]}
+		for j := range models.MaxTierAliases {
 			tier.Aliases = append(tier.Aliases, fmt.Sprintf("old-name-%02d-%d", i, j))
 		}
 		s.ModelProfile.Tiers = append(s.ModelProfile.Tiers, tier)
@@ -126,7 +127,7 @@ func TestSnapshotKeepsTierPurposesWithoutALookup(t *testing.T) {
 			t.Errorf("missing %q:\n%s", want, got)
 		}
 	}
-	if n := strings.Count(got, "适合这一类活的用途说明"); n < maxModelTiers*(modelTierAbout/11) {
+	if n := strings.Count(got, "适合这一类活的用途说明"); n < models.MaxModelTiers*(models.ModelTierAbout/11) {
 		t.Errorf("%d tier descriptions' worth of text stayed, want every tier's:\n%s", n, got)
 	}
 	for _, unwanted := range []string{"做完没看的任务", "一天内做完的任务", "session_id=f0", "普通闲聊群", "model_profiles_list 查", "model_profile_get 查"} {
@@ -187,13 +188,13 @@ func boundedService(t *testing.T) (*Service, *downStore) {
 	st := &downStore{memStore: &memStore{}}
 	s := newServiceOn(t, f, st)
 	ctx := context.Background()
-	profiles := modelProfiles{Revision: 1, Profiles: []ModelProfile{{ID: "performance", Name: "Performance", Tiers: map[string]ModelTier{
+	profiles := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{{ID: "performance", Name: "Performance", Tiers: map[string]models.ModelTier{
 		"review": {Launcher: "gw", Model: "gw/model-x", Effort: "high", Description: "Code review and design"},
 		"dev":    {Launcher: "claude", Description: "Development and debugging"}}}}}
-	if err := st.PutSetting(ctx, modelProfilesKey, profiles); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfilesKey, profiles); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "performance"}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "performance"}); err != nil {
 		t.Fatal(err)
 	}
 	s.live.mu.Lock()
@@ -288,7 +289,7 @@ func TestContextTiersByToolList(t *testing.T) {
 		t.Errorf("the background supervisor's profile line, want %q:\n%s", whole, round)
 	}
 	// No profile in use, so no tiers to look up: the conversation's tool list is not read for the message.
-	if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{}); err != nil {
 		t.Fatal(err)
 	}
 	none := s.contextSnapshot(ctx, "", false, func() string {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -34,7 +35,7 @@ func busyTranslateModel(t *testing.T, h *inboxHub, busy int32, reply string) (se
 	}))
 	t.Cleanup(srv.Close)
 	h.in.mu.Lock()
-	h.in.models[purposeTranslate] = modelAt(t, srv.URL)
+	h.in.models[models.PurposeTranslate] = modelAt(t, srv.URL)
 	h.in.mu.Unlock()
 	return sent
 }

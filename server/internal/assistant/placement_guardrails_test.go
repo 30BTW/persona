@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
 const placementGuardrailVerdictsPath = "/api/v1/assistant/placement/machine-verdicts"
@@ -361,8 +363,8 @@ func TestPlacementAssignNodeRPCTimeoutLeavesTaskImmediatelyReassignable(t *testi
 		e.s.placementSched.assignRPCBudget = time.Second
 		_ = e.doReq(http.MethodGet, "/api/v1/assistant/placement/pending", roleExtension, "sched-ext", "")
 		planID, todoID := placementGuardrailPendingTask(t, e, "Hung node assignment")
-		e.s.health.recs = map[string]*LauncherHealth{}
-		e.s.recordHealth(context.Background(), "linux-idle", "codex", healthResult{err: "previous failure", source: healthSourceCheck})
+		e.s.models().HealthState().Recs = map[string]*models.LauncherHealth{}
+		e.s.models().RecordHealth(context.Background(), "linux-idle", "codex", models.HealthResult{Err: "previous failure", Source: models.HealthSourceCheck})
 		e.f.mu.Lock()
 		e.f.checkWait = func(ctx context.Context) error {
 			<-ctx.Done()

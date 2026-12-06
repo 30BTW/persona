@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -50,7 +51,21 @@ type requestDeviceMemo struct {
 
 // withRequestDeviceMemo shares the first inventory read and memoizes settings for this request (#22794).
 func withRequestDeviceMemo(ctx context.Context) context.Context {
-	return context.WithValue(withSettingsMemo(ctx), requestDeviceMemoKey{}, &requestDeviceMemo{})
+	return context.WithValue(models.WithSettingsMemo(ctx), requestDeviceMemoKey{}, &requestDeviceMemo{})
+}
+
+// withRequestDevices is ctx with a request's device memo that already holds devs: what reads the inventory under it
+// asks the hub for no list.
+func withRequestDevices(ctx context.Context, devs ...Device) context.Context {
+	memo := &requestDeviceMemo{reply: devicesListReply{Devices: devs}}
+	memo.once.Do(func() {})
+	return context.WithValue(ctx, requestDeviceMemoKey{}, memo)
+}
+
+// withTaskViewMemo lets a task view share its reads across rows: the hub's inventory, the settings and the
+// launchers' (#22219).
+func withTaskViewMemo(ctx context.Context) context.Context {
+	return models.WithLauncherViewMemo(withRequestDeviceMemo(withCachedDevices(ctx)))
 }
 
 // withoutRequestDeviceMemo keeps caller metadata for a launcher refresh but hides its read-only snapshots.
@@ -60,7 +75,7 @@ func withoutRequestDeviceMemo(ctx context.Context) context.Context {
 		return ctx
 	}
 	ctx = context.WithValue(ctx, requestDeviceMemoKey{}, nil)
-	return context.WithValue(ctx, settingsMemoKey{}, nil)
+	return context.WithValue(ctx, models.SettingsMemoKey{}, nil)
 }
 
 func (s *Service) invalidateDevicesList() {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -411,23 +412,23 @@ func TestOutboundToneAdaptAvailabilityAndCircuitBreaker(t *testing.T) {
 		f := newFakeHub()
 		f.hello.Models = assistantwire.HubModels{}
 		s := newTestService(t, f)
-		if err := s.saveModel(t.Context(), outboundTonePurpose, modelRecord{Binding: ModelBinding{Provider: "launcher.claude", Model: "sonnet"}}); err != nil {
+		if err := s.models().SaveModel(t.Context(), outboundTonePurpose, models.ModelRecord{Binding: ModelBinding{Provider: "launcher.claude", Model: "sonnet"}}); err != nil {
 			t.Fatal(err)
 		}
-		key := purposeHealthKey{Purpose: outboundTonePurpose, Provider: "launcher.claude", Model: "sonnet"}
-		s.purposeHealth.mu.Lock()
-		s.purposeHealth.entries = map[purposeHealthKey]*purposeHealthEntry{
-			key: {state: assistantwire.PurposeCircuitOpen, openUntil: time.Now().Add(-time.Minute)},
+		key := models.PurposeHealthKey{Purpose: outboundTonePurpose, Provider: "launcher.claude", Model: "sonnet"}
+		s.models().PurposeHealthState().Mu.Lock()
+		s.models().PurposeHealthState().Entries = map[models.PurposeHealthKey]*models.PurposeHealthEntry{
+			key: {State: assistantwire.PurposeCircuitOpen, OpenUntil: time.Now().Add(-time.Minute)},
 		}
-		s.purposeHealth.mu.Unlock()
+		s.models().PurposeHealthState().Mu.Unlock()
 
 		rec, out := postToneAdapt(t, s, payload, fullHeaders)
 		if rec.Code != http.StatusServiceUnavailable || out["code"] != assistantwire.CodeToneAdaptUnavailable {
 			t.Fatalf("status=%d out=%v, want 503 %s", rec.Code, out, assistantwire.CodeToneAdaptUnavailable)
 		}
-		s.purposeHealth.mu.Lock()
-		leaked := s.purposeHealth.entries[key].probing
-		s.purposeHealth.mu.Unlock()
+		s.models().PurposeHealthState().Mu.Lock()
+		leaked := s.models().PurposeHealthState().Entries[key].Probing
+		s.models().PurposeHealthState().Mu.Unlock()
 		if leaked {
 			t.Fatal("leaked half-open probe for CLI launcher binding")
 		}
@@ -455,27 +456,27 @@ func TestOutboundToneAdaptAvailabilityAndCircuitBreaker(t *testing.T) {
 
 		f := newFakeHub()
 		s := newTestService(t, f)
-		kp, _ := s.sealKey("k-primary")
-		putLaunchers(t, s, storedLauncher{
+		kp, _ := s.models().SealKey("k-primary")
+		putLaunchers(t, s, models.StoredLauncher{
 			KeySealed: kp,
 			ManagedLauncher: proto.ManagedLauncher{
 				Name: "tone-primary", Kind: "api", BaseURL: srv.URL, Model: "primary-model",
 			},
 		})
-		if err := s.saveModelRecord(t.Context(), outboundTonePurpose, 0, ModelBinding{Provider: "launcher.tone-primary", Model: "primary-model"}); err != nil {
+		if err := s.models().SaveModelRecord(t.Context(), outboundTonePurpose, 0, ModelBinding{Provider: "launcher.tone-primary", Model: "primary-model"}); err != nil {
 			t.Fatal(err)
 		}
 
-		key := purposeHealthKey{Purpose: outboundTonePurpose, Provider: "launcher.tone-primary", Model: "primary-model"}
-		s.purposeHealth.mu.Lock()
-		s.purposeHealth.entries = map[purposeHealthKey]*purposeHealthEntry{
+		key := models.PurposeHealthKey{Purpose: outboundTonePurpose, Provider: "launcher.tone-primary", Model: "primary-model"}
+		s.models().PurposeHealthState().Mu.Lock()
+		s.models().PurposeHealthState().Entries = map[models.PurposeHealthKey]*models.PurposeHealthEntry{
 			key: {
-				ring:      make([]bool, purposeCircuitWindow),
-				state:     assistantwire.PurposeCircuitOpen,
-				openUntil: time.Now().Add(10 * time.Minute),
+				Ring:      make([]bool, models.PurposeCircuitWindow),
+				State:     assistantwire.PurposeCircuitOpen,
+				OpenUntil: time.Now().Add(10 * time.Minute),
 			},
 		}
-		s.purposeHealth.mu.Unlock()
+		s.models().PurposeHealthState().Mu.Unlock()
 
 		rec, out := postToneAdapt(t, s, payload, fullHeaders)
 		if rec.Code != http.StatusServiceUnavailable || out["code"] != assistantwire.CodeToneAdaptUnavailable {
@@ -503,35 +504,35 @@ func TestOutboundToneAdaptAvailabilityAndCircuitBreaker(t *testing.T) {
 		f := newFakeHub()
 		f.hello.Owner = "Example Owner"
 		s := newTestService(t, f)
-		kp, _ := s.sealKey("k-primary")
-		kf, _ := s.sealKey("k-fb")
+		kp, _ := s.models().SealKey("k-primary")
+		kf, _ := s.models().SealKey("k-fb")
 		putLaunchers(t, s,
-			storedLauncher{KeySealed: kp, ManagedLauncher: proto.ManagedLauncher{
+			models.StoredLauncher{KeySealed: kp, ManagedLauncher: proto.ManagedLauncher{
 				Name: "tone-primary", Kind: "api", BaseURL: primarySrv.URL, Model: "primary-model",
 			}},
-			storedLauncher{KeySealed: kf, ManagedLauncher: proto.ManagedLauncher{
+			models.StoredLauncher{KeySealed: kf, ManagedLauncher: proto.ManagedLauncher{
 				Name: "tone-fb", Kind: "api", BaseURL: fallbackSrv.URL, Model: "fb-model",
 			}},
 		)
-		if err := s.saveModelRecord(t.Context(), outboundTonePurpose, 0, ModelBinding{Provider: "launcher.tone-primary", Model: "primary-model"}); err != nil {
+		if err := s.models().SaveModelRecord(t.Context(), outboundTonePurpose, 0, ModelBinding{Provider: "launcher.tone-primary", Model: "primary-model"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.store().PutSetting(t.Context(), purposeFallbacksKey, map[string][]assistantwire.PurposeFallbackBinding{
+		if err := s.store().PutSetting(t.Context(), models.PurposeFallbacksKey, map[string][]assistantwire.PurposeFallbackBinding{
 			outboundTonePurpose: {{Provider: "launcher.tone-fb", Model: "fb-model"}},
 		}); err != nil {
 			t.Fatal(err)
 		}
 
-		key := purposeHealthKey{Purpose: outboundTonePurpose, Provider: "launcher.tone-primary", Model: "primary-model"}
-		s.purposeHealth.mu.Lock()
-		s.purposeHealth.entries = map[purposeHealthKey]*purposeHealthEntry{
+		key := models.PurposeHealthKey{Purpose: outboundTonePurpose, Provider: "launcher.tone-primary", Model: "primary-model"}
+		s.models().PurposeHealthState().Mu.Lock()
+		s.models().PurposeHealthState().Entries = map[models.PurposeHealthKey]*models.PurposeHealthEntry{
 			key: {
-				ring:      make([]bool, purposeCircuitWindow),
-				state:     assistantwire.PurposeCircuitOpen,
-				openUntil: time.Now().Add(10 * time.Minute),
+				Ring:      make([]bool, models.PurposeCircuitWindow),
+				State:     assistantwire.PurposeCircuitOpen,
+				OpenUntil: time.Now().Add(10 * time.Minute),
 			},
 		}
-		s.purposeHealth.mu.Unlock()
+		s.models().PurposeHealthState().Mu.Unlock()
 
 		rec, out := postToneAdapt(t, s, payload, fullHeaders)
 		if rec.Code != http.StatusOK || out["text"] != "I will send it shortly." {

@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -48,7 +49,7 @@ func TestTaskExecutionSaveAndRun(t *testing.T) {
 		t.Fatalf("saved configuration: %v", got.Task)
 	}
 	id := got.Task["id"].(string)
-	if b, _ := s.resolveModel(context.Background(), "assistant"); b.Provider != "launcher.claude" {
+	if b, _ := s.models().ResolveModel(context.Background(), "assistant"); b.Provider != "launcher.claude" {
 		t.Fatalf("main changed: %+v", b)
 	}
 	first, err := runNow(t, s, id)
@@ -146,7 +147,7 @@ func TestTaskExecutionSaveIsAtomicAndRevisionChecked(t *testing.T) {
 		t.Fatal("failed transaction was accepted")
 	}
 	task, _ := taskByID(s, "job")
-	record, err := s.modelRecord(context.Background(), "task.job")
+	record, err := s.models().ModelRecord(context.Background(), "task.job")
 	if err != nil || task.Title != "Before" || task.Cwd != "" || task.ExecutionMachineID != "" || record.Revision != 0 {
 		t.Fatalf("partial save: %+v %+v %v", task, record, err)
 	}
@@ -207,7 +208,7 @@ type taskEditReadStore struct {
 }
 
 func (st *taskEditReadStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if ctx.Value(taskEditReadKey{}) == true && key == modelRecordKey("task.job") {
+	if ctx.Value(taskEditReadKey{}) == true && key == models.ModelRecordKey("task.job") {
 		st.once.Do(func() { close(st.entered) })
 		select {
 		case <-st.release:
@@ -369,7 +370,7 @@ func TestTaskExecutionSaveAllowsConcurrentScheduleActivity(t *testing.T) {
 						return
 					}
 				case "model changed":
-					if err := s.saveModel(context.Background(), "task.job", modelRecord{Binding: ModelBinding{Provider: "launcher.claude", Model: "concurrent-model"}}); err != nil {
+					if err := s.models().SaveModel(context.Background(), "task.job", models.ModelRecord{Binding: ModelBinding{Provider: "launcher.claude", Model: "concurrent-model"}}); err != nil {
 						progress <- err
 						return
 					}
@@ -512,7 +513,7 @@ func TestTaskExecutionLegacyDefaultsRemainInherited(t *testing.T) {
 	}
 	s := newServiceOn(t, f, st)
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "inherited-model", Effort: "low"})
-	main, err := s.resolveModel(ctx, "assistant")
+	main, err := s.models().ResolveModel(ctx, "assistant")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,8 +525,8 @@ func TestTaskExecutionLegacyDefaultsRemainInherited(t *testing.T) {
 	if r.Code != http.StatusOK {
 		t.Fatalf("legacy edit: %s", r.Body.String())
 	}
-	var override modelRecord
-	if exists, err := st.Setting(ctx, modelRecordKey("task.legacy"), &override); err != nil || exists {
+	var override models.ModelRecord
+	if exists, err := st.Setting(ctx, models.ModelRecordKey("task.legacy"), &override); err != nil || exists {
 		t.Fatalf("legacy edit created an override: %v %v %+v", exists, err, override)
 	}
 	first, err := runNow(t, s, "legacy")
@@ -813,7 +814,7 @@ func TestTaskExecutionLegacySourceEcho(t *testing.T) {
 			if binding != (ModelBinding{}) {
 				setModel(t, s, "task.job", binding)
 			}
-			old, err := s.modelRecord(context.Background(), "task.job")
+			old, err := s.models().ModelRecord(context.Background(), "task.job")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -822,7 +823,7 @@ func TestTaskExecutionLegacySourceEcho(t *testing.T) {
 				t.Fatalf("legacy title edit: %d %s", r.Code, r.Body.String())
 			}
 			task, _ := taskByID(s, "job")
-			after, err := s.modelRecord(context.Background(), "task.job")
+			after, err := s.models().ModelRecord(context.Background(), "task.job")
 			if err != nil || after != old || task.Title != "After" || task.SessionID != "origin" || task.ExecutionMachineID != "" {
 				t.Fatalf("title edit changed execution: task=%+v record=%+v old=%+v error=%v", task, after, old, err)
 			}
@@ -832,7 +833,7 @@ func TestTaskExecutionLegacySourceEcho(t *testing.T) {
 					t.Fatalf("explicit source override accepted: %s: %d %s", field, r.Code, r.Body.String())
 				}
 			}
-			if current, err := s.modelRecord(context.Background(), "task.job"); err != nil || current != old || f.sent() != 0 {
+			if current, err := s.models().ModelRecord(context.Background(), "task.job"); err != nil || current != old || f.sent() != 0 {
 				t.Fatalf("refused edit changed or sent execution: %+v %v sends=%d", current, err, f.sent())
 			}
 			if _, err := runNow(t, s, "job"); err != nil {
@@ -851,9 +852,9 @@ func TestTaskViewShowsManagedExecutionAgentWithoutNodeCatalog(t *testing.T) {
 		return nil, errors.New("synthetic catalog unavailable")
 	})
 	s := newTestService(t, f)
-	putLaunchers(t, s, storedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{
 		ManagedLauncher: proto.ManagedLauncher{Name: "task-wrapper", Agent: "codex", BaseURL: "https://provider.example"},
-		Share:           shareAll,
+		Share:           models.ShareAll,
 	})
 	setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
 	setModel(t, s, "task.job", ModelBinding{Provider: "launcher.task-wrapper", Model: "test-model"})
@@ -881,7 +882,7 @@ func TestTaskExecutionUnknownCatalogRetainsValidation(t *testing.T) {
 			case "model-effort":
 				f.agentModels = map[string][]proto.AgentModel{"unseen-custom": {{ID: "test-model", Efforts: []string{"high"}}}}
 			case "scope":
-				putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "unseen-custom", Agent: "claude", BaseURL: "https://provider.example"}, Share: shareSelected, ScopeMachines: []string{"remote"}})
+				putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "unseen-custom", Agent: "claude", BaseURL: "https://provider.example"}, Share: models.ShareSelected, ScopeMachines: []string{"remote"}})
 			}
 			body, _ := json.Marshal(map[string]any{"title": "Check", "prompt": "Check files", "repeat": "interval", "every_minutes": 30, "launcher": "unseen-custom", "model": b.Model, "effort": b.Effort, "model_revision": 0})
 			if r := request(s, "POST", "/api/v1/assistant/tasks", string(body)); r.Code != http.StatusBadRequest {
@@ -917,7 +918,7 @@ func TestTaskExecutionLegacyCreationKeepsComputerInherited(t *testing.T) {
 			if saved.Task.ExecutionMachineID != "" {
 				t.Errorf("legacy creation pinned the default computer: %+v", saved.Task)
 			}
-			if record, err := s.modelRecord(ctx, "task."+saved.Task.ID); err != nil || record.Binding != (ModelBinding{}) || record.Revision != 0 {
+			if record, err := s.models().ModelRecord(ctx, "task."+saved.Task.ID); err != nil || record.Binding != (ModelBinding{}) || record.Revision != 0 {
 				t.Fatalf("inherited legacy echo created a model override: %+v %v", record, err)
 			}
 			setSettings(t, s, func(v *Settings) { v.MachineID = "remote" })
@@ -945,12 +946,12 @@ func TestTaskExecutionLegacyExplicitClear(t *testing.T) {
 					binding.Provider = "launcher.claude"
 				}
 				setModel(t, s, "task.job", binding)
-				before, _ := s.modelRecord(context.Background(), "task.job")
+				before, _ := s.models().ModelRecord(context.Background(), "task.job")
 				body := fmt.Sprintf(`{"title":"After","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,"session_id":%q,%q:""}`, source, field)
 				if r := request(s, "PUT", "/api/v1/assistant/tasks/job", body); r.Code != http.StatusOK {
 					t.Fatalf("legacy clear: %d %s", r.Code, r.Body.String())
 				}
-				after, err := s.modelRecord(context.Background(), "task.job")
+				after, err := s.models().ModelRecord(context.Background(), "task.job")
 				task, _ := taskByID(s, "job")
 				if err != nil || after.Binding != (ModelBinding{}) || after.Revision != before.Revision+1 || task.ExecutionMachineID != "" || task.SessionID != source {
 					t.Fatalf("explicit clear became an echo or pin: task=%+v before=%+v after=%+v error=%v", task, before, after, err)
@@ -1018,7 +1019,7 @@ func TestTaskExecutionHealthRejectsDirectoryOnSave(t *testing.T) {
 		t.Fatalf("health directory edit accepted: %d %s", r.Code, r.Body)
 	}
 	task, _ := taskByID(s, "health")
-	record, err := s.modelRecord(context.Background(), "task.health")
+	record, err := s.models().ModelRecord(context.Background(), "task.health")
 	if err != nil || task.Title != "Health check" || task.Cwd != "" || record.Revision != 0 || f.sent() != 0 {
 		t.Fatalf("rejection changed configuration: %+v %+v %v", task, record, err)
 	}

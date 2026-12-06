@@ -11,6 +11,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settingcard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -64,7 +65,7 @@ type ownChange struct {
 	// predecessors, while an external write still conflicts.
 	revision          *int64
 	modelProfileWrite bool
-	profileAfter      map[string]ModelProfile
+	profileAfter      map[string]models.ModelProfile
 	// applyChecksProposal marks an apply that re-reads current state and
 	// atomically checks the exact card revision itself. Rebuilding such an
 	// operation would move its revision baseline forward and hide a conflict.
@@ -1814,7 +1815,7 @@ func (s *Service) launchers(ctx context.Context) ([]proto.Launcher, error) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	ls, err := s.assistantLaunchers(cctx, machine)
+	ls, err := s.models().AssistantLaunchers(cctx, machine)
 	if err != nil {
 		return nil, err
 	}
@@ -1867,29 +1868,29 @@ func (s *Service) setLauncher(ctx context.Context, v json.RawMessage) (*ownChang
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
-	providers := s.modelProviders(ctx)
-	p, err := s.modelPurpose(ctx, "assistant", providers)
+	providers := s.models().ModelProviders(ctx)
+	p, err := s.models().ModelPurpose(ctx, "assistant", providers)
 	if err != nil {
 		return nil, err
 	}
 	provider, _ := json.Marshal("launcher." + name)
-	binding, err := patchModel(p.Override, modelPatch{Provider: provider})
+	binding, err := models.PatchModel(p.Override, models.ModelPatch{Provider: provider})
 	if err != nil {
 		return nil, err
 	}
-	base, _, err := s.modelBaseline(ctx, p)
+	base, _, err := s.models().ModelBaseline(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.validateModel(ctx, p, mergeModel(base, binding), providers); err != nil {
+	if err := s.models().ValidateModel(ctx, p, models.MergeModel(base, binding), providers); err != nil {
 		return nil, err
 	}
-	rec := modelRecord{Revision: p.Revision, Binding: binding}
+	rec := models.ModelRecord{Revision: p.Revision, Binding: binding}
 	return &ownChange{cardText: func(l i18n.Lang) string {
 		return i18n.T(l, "assistant-settings_tool.change_launcher", i18n.Args{"before": before, "after": name})
 	},
 		apply: func(ctx context.Context) (string, error) {
-			if err := s.saveModel(ctx, "assistant", rec); err != nil {
+			if err := s.models().SaveModel(ctx, "assistant", rec); err != nil {
 				return "", err
 			}
 			return "New Persona conversations start with " + name + ".", nil
@@ -1911,7 +1912,7 @@ func (s *Service) setModelTiers(ctx context.Context, raw json.RawMessage) (*ownC
 	revision := proposal.Revision()
 	after := proposal.ProfilesAfter()
 	for id, p := range after {
-		after[id] = cloneModelProfile(p)
+		after[id] = models.CloneModelProfile(p)
 	}
 	return &ownChange{
 		cardText: proposal.CardText, apply: proposal.Apply,

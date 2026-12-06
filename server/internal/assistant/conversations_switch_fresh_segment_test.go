@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -83,7 +84,7 @@ func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
 		Model: model, RequestedModel: &model, Status: proto.StatusIdle, State: proto.StateIdle, Rev: 100,
 	})
 	r.f.mu.Unlock()
-	putLaunchers(t, r.s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+	putLaunchers(t, r.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 		Name: "gem-agy", Agent: "agy", BaseURL: "https://provider.example", Model: model,
 		Models: []proto.ProviderModel{{ID: model}},
 	}})
@@ -257,7 +258,7 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 			Model: model, RequestedModel: &model, Status: proto.StatusIdle, State: proto.StateIdle, Rev: 100,
 		})
 		r.f.mu.Unlock()
-		putLaunchers(t, r.s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+		putLaunchers(t, r.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 			Name: "gem-agy", Agent: "agy", BaseURL: "https://provider.example", Model: model,
 			Models: []proto.ProviderModel{{ID: model}},
 		}})
@@ -318,7 +319,7 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 			Model: model, RequestedModel: &model, Status: proto.StatusIdle, State: proto.StateIdle, Rev: 100,
 		})
 		r.f.mu.Unlock()
-		putLaunchers(t, r.s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+		putLaunchers(t, r.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 			Name: "gem-agy", Agent: "agy", BaseURL: "https://provider.example", Model: model,
 			Models: []proto.ProviderModel{{ID: model}},
 		}})

@@ -94,7 +94,7 @@ export function findAssistantLauncher(info: AssistantLaunchers | undefined, name
 }
 
 /** The model a chat's default (`def`) names on `launcher`, which a pick of that launcher with no model runs too: the hub
- *  fills in the purpose's model where its launcher is the one picked (assistant/model_pick.go applyPick). None where the
+ *  fills in the purpose's model where its launcher is the one picked (assistant/models/model_pick.go ApplyPick). None where the
  *  default is another launcher's or names no model of its own (`model_source` "launcher": that launcher's default). */
 export const followedModel = (def: LauncherDefault | null | undefined, launcher: string): string | undefined =>
   def?.provider && def.model_source !== "launcher" && canonicalLauncher(def.provider) === canonicalLauncher(launcher) ? explicitLauncherModel(def.model) : undefined;

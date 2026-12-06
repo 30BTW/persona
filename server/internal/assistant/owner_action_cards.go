@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -166,7 +167,7 @@ func (s *Service) toolOwnerActionPrepare(ctx context.Context, machine, self stri
 		return "", errors.New("owner_action_prepare accepts exactly one JSON object")
 	}
 	drafts := make([]ownerActionDraft, 0, len(in.Items))
-	ctx = withOwnerProfilePlan(ctx)
+	ctx = models.WithOwnerProfilePlan(ctx)
 	for _, item := range in.Items {
 		canonical, err := canonicalOwnerAction(item.Input)
 		if err != nil {

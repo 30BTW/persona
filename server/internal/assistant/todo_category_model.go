@@ -183,10 +183,10 @@ func (s *Service) askTodoCategoryModel(ctx context.Context, job todoCategoryJob)
 	}
 	req := ai.Request{System: prompts.RenderTodoCategory(), Messages: []ai.Message{{Role: ai.RoleUser, Content: string(raw)}},
 		MaxTokens: 80, DisableThinking: true, BoundOutput: true}
-	err := s.purposeModel(purposeTriage).JSONRequest(ctx, req, &answer)
+	err := s.models().PurposeModel(purposeTriage).JSONRequest(ctx, req, &answer)
 	if modelUnconfigured(err) {
 		answer.CategoryID = ""
-		err = s.purposeModel("kb").JSONRequest(ctx, req, &answer)
+		err = s.models().PurposeModel("kb").JSONRequest(ctx, req, &answer)
 	}
 	if err != nil {
 		return ""

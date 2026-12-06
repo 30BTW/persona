@@ -5,6 +5,7 @@ package assistant
 import (
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -29,7 +30,7 @@ func TestLogicalSegmentWithoutExplicitModelInheritsConfiguredModel(t *testing.T)
 		}
 
 		// A main-specific override on the same launcher applies equally to user sends and relayed messages.
-		setModel(t, s, purposeMain, ModelBinding{Provider: "launcher.agy", Model: "gemini-4-neon-main", Effort: "high"})
+		setModel(t, s, models.PurposeMain, ModelBinding{Provider: "launcher.agy", Model: "gemini-4-neon-main", Effort: "high"})
 		userParams = map[string]any{}
 		if err := s.sendModel(t.Context(), "server", "main", userParams, s.lang(t.Context())); err != nil {
 			t.Fatal(err)

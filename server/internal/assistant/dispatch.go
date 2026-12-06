@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -211,7 +212,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	var refused error
 	if !s.dispatchRetry(sctx, source, a.MessageID) {
 		var rerr error
-		resolved, _, rerr = s.resolveLaunch(sctx, launchResolveReq{
+		resolved, _, rerr = s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
 			Draft: assistantwire.LaunchDraftInput{
 				Machine: am.ID, Workdir: a.Cwd, Branch: launch.Branch, Preset: launch.Tier,
 				Runtime: launch.Runtime, Channel: launch.Channel, Launcher: launch.Launcher,
@@ -267,7 +268,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	if resolved.Runtime == "" && launch.Resolved != nil {
 		resolved = *launch.Resolved
 	}
-	s.applyResolvedToParams(sctx, resolved, params)
+	s.models().ApplyResolvedToParams(sctx, resolved, params)
 	if resolved.Capability != "readonly" && resolved.Sources.Capability != "explicit" {
 		delete(params, "permission_mode")
 		dispatchAllowAll(sctx, s, am, cmp.Or(resolved.LegacyLauncher, a.Launcher), params)
@@ -293,9 +294,9 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	}
 	if launch.Tier != "" && resolved.Runtime != "" {
 		note += fmt.Sprintf(" Preset %s: runs on %s.", launch.Tier,
-			ModelTier{Launcher: cmp.Or(resolved.LegacyLauncher, resolved.Runtime), Model: resolved.EffectiveModel(), Effort: resolved.Effort, Speed: resolved.Speed}.Runs())
+			models.ModelTier{Launcher: cmp.Or(resolved.LegacyLauncher, resolved.Runtime), Model: resolved.EffectiveModel(), Effort: resolved.Effort, Speed: resolved.Speed}.Runs())
 	}
-	if rn := formatLaunchNotices(resolved, s.lang(sctx)); rn != "" {
+	if rn := models.FormatLaunchNotices(resolved, s.lang(sctx)); rn != "" {
 		note += " " + rn
 	}
 	s.setPlanThen(ctx, am.ID, params)
@@ -567,8 +568,8 @@ func dispatchAllowAll(ctx context.Context, s *Service, am Device, launcher strin
 		return
 	}
 	probe := maps.Clone(params)
-	_, fit, err := s.fitLauncher(ctx, am, startPick{launcher: strings.TrimSpace(launcher)}, probe)
-	if err != nil || probe["launcher"] != params["launcher"] || !startTakesModes(fit.agent) || !fit.allowAll() {
+	_, fit, err := s.models().FitLauncher(ctx, am, models.StartPick{Launcher: strings.TrimSpace(launcher)}, probe)
+	if err != nil || probe["launcher"] != params["launcher"] || !models.StartTakesModes(fit.Agent) || !fit.AllowAll() {
 		return
 	}
 	params["permission_mode"] = "bypassPermissions"

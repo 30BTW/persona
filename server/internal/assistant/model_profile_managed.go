@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -41,8 +42,8 @@ type modelProfilePurposeInput struct {
 type modelProfileProposal struct {
 	id       string
 	revision int64
-	before   ModelProfile
-	after    ModelProfile
+	before   models.ModelProfile
+	after    models.ModelProfile
 	changed  []string
 	capture  bool
 }
@@ -55,7 +56,7 @@ func decodeManagedProfileJSON(raw json.RawMessage, dst any) error {
 	if top == nil {
 		return errors.New("value must be a JSON object")
 	}
-	if err := checkForbiddenProfilePayload(top); err != nil {
+	if err := models.CheckForbiddenProfilePayload(top); err != nil {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -77,63 +78,63 @@ func parseManagedPurpose(raw json.RawMessage) (ModelBinding, error) {
 	return ModelBinding{Provider: in.Provider, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode}, nil
 }
 
-func parseManagedLauncher(raw json.RawMessage) (LauncherModels, error) {
+func parseManagedLauncher(raw json.RawMessage) (models.LauncherModels, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return LauncherModels{}, err
+		return models.LauncherModels{}, err
 	}
 	if fields == nil {
-		return LauncherModels{}, errors.New("a launcher patch must be an object of model fields")
+		return models.LauncherModels{}, errors.New("a launcher patch must be an object of model fields")
 	}
-	if err := checkForbiddenObjectKeys(fields); err != nil {
-		return LauncherModels{}, err
+	if err := models.CheckForbiddenObjectKeys(fields); err != nil {
+		return models.LauncherModels{}, err
 	}
-	var out LauncherModels
-	known := launcherModelFields(&out, nil)
+	var out models.LauncherModels
+	known := models.LauncherModelFields(&out, nil)
 	for name, rawValue := range fields {
-		i := slices.IndexFunc(known, func(f launcherField) bool { return f.name == name })
+		i := slices.IndexFunc(known, func(f models.LauncherField) bool { return f.Name == name })
 		if i < 0 {
-			return LauncherModels{}, fmt.Errorf("unknown launcher model field %q", name)
+			return models.LauncherModels{}, fmt.Errorf("unknown launcher model field %q", name)
 		}
 		if bytes.Equal(bytes.TrimSpace(rawValue), []byte("null")) {
-			*known[i].set = profileValue("")
+			*known[i].Set = models.ProfileValue("")
 			continue
 		}
 		var value string
 		if err := json.Unmarshal(rawValue, &value); err != nil {
-			return LauncherModels{}, fmt.Errorf("launcher field %s must be a string or null: %w", name, err)
+			return models.LauncherModels{}, fmt.Errorf("launcher field %s must be a string or null: %w", name, err)
 		}
 		if name != "effort" && value != "" && !proto.ValidModelID(value) {
-			return LauncherModels{}, fmt.Errorf("launcher field %s has an invalid model identifier", name)
+			return models.LauncherModels{}, fmt.Errorf("launcher field %s has an invalid model identifier", name)
 		}
-		*known[i].set = profileValue(value)
+		*known[i].Set = models.ProfileValue(value)
 	}
 	return out, nil
 }
 
 // prepareModelProfileProposal reads and validates one target under the profile lock, but performs no write.
-func (s *Service) prepareModelProfileProposal(ctx context.Context, id string, capture bool, edit func(*ModelProfile) error) (*modelProfileProposal, error) {
+func (s *Service) prepareModelProfileProposal(ctx context.Context, id string, capture bool, edit func(*models.ModelProfile) error) (*modelProfileProposal, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, errors.New("profile id is required; use model_profiles_list")
 	}
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
-	ps, err := s.modelProfilesLocked(ctx)
+	s.models().LockModels()
+	defer s.models().UnlockModels()
+	ps, err := s.models().ModelProfilesLocked(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if len(ps.Profiles) == 0 {
-		return nil, errModelProfileEmpty
+		return nil, models.ErrModelProfileEmpty
 	}
-	i := slices.IndexFunc(ps.Profiles, func(p ModelProfile) bool { return p.ID == id })
+	i := slices.IndexFunc(ps.Profiles, func(p models.ModelProfile) bool { return p.ID == id })
 	if i < 0 {
-		return nil, errModelProfileNotFound
+		return nil, models.ErrModelProfileNotFound
 	}
-	before := cloneModelProfile(ps.Profiles[i])
-	after := cloneModelProfile(before)
+	before := models.CloneModelProfile(ps.Profiles[i])
+	after := models.CloneModelProfile(before)
 	if capture {
-		purposes, launchers, _, err := s.captureModels(ctx)
+		purposes, launchers, _, err := s.models().CaptureModels(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -143,11 +144,11 @@ func (s *Service) prepareModelProfileProposal(ctx context.Context, id string, ca
 			return nil, err
 		}
 	}
-	if err := s.checkModelProfileForSave(ctx, &after, before.Tiers); err != nil {
+	if err := s.models().CheckModelProfileForSave(ctx, &after, before.Tiers); err != nil {
 		return nil, err
 	}
 	return &modelProfileProposal{id: id, revision: ps.Revision, before: before, after: after,
-		changed: modelProfileChangedFields(before, after), capture: capture}, nil
+		changed: models.ModelProfileChangedFields(before, after), capture: capture}, nil
 }
 
 func (s *Service) setModelProfileBindings(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
@@ -166,7 +167,7 @@ func (s *Service) setModelProfileBindings(ctx context.Context, raw json.RawMessa
 		}
 		purposes[id] = binding
 	}
-	launchers := make(map[string]LauncherModels, len(in.Launchers))
+	launchers := make(map[string]models.LauncherModels, len(in.Launchers))
 	for name, value := range in.Launchers {
 		fields, err := parseManagedLauncher(value)
 		if err != nil {
@@ -174,7 +175,7 @@ func (s *Service) setModelProfileBindings(ctx context.Context, raw json.RawMessa
 		}
 		launchers[name] = fields
 	}
-	proposal, err := s.prepareModelProfileProposal(ctx, in.Profile, false, func(p *ModelProfile) error {
+	proposal, err := s.prepareModelProfileProposal(ctx, in.Profile, false, func(p *models.ModelProfile) error {
 		if purposes != nil {
 			p.Purposes = maps.Clone(p.Purposes)
 			if p.Purposes == nil {
@@ -185,17 +186,17 @@ func (s *Service) setModelProfileBindings(ctx context.Context, raw json.RawMessa
 			}
 		}
 		if launchers != nil {
-			current := make(map[string]LauncherModels, len(p.Launchers))
+			current := make(map[string]models.LauncherModels, len(p.Launchers))
 			for name, fields := range p.Launchers {
-				current[name] = cloneLauncherModels(fields)
+				current[name] = models.CloneLauncherModels(fields)
 			}
 			for _, name := range slices.Sorted(maps.Keys(launchers)) {
-				fields := cloneLauncherModels(current[name])
+				fields := models.CloneLauncherModels(current[name])
 				patchModel := launchers[name]
-				patch := launcherModelFields(&patchModel, nil)
-				for i, f := range launcherModelFields(&fields, nil) {
-					if *patch[i].set != nil {
-						*f.set = profileValue(**patch[i].set)
+				patch := models.LauncherModelFields(&patchModel, nil)
+				for i, f := range models.LauncherModelFields(&fields, nil) {
+					if *patch[i].Set != nil {
+						*f.Set = models.ProfileValue(**patch[i].Set)
 					}
 				}
 				current[name] = fields
@@ -234,7 +235,7 @@ func (s *Service) modelProfileOwnChange(p *modelProfileProposal, lang i18n.Lang)
 		return &ownChange{summary: i18n.T(lang, "assistant-settings_tool.model_profile_unchanged", i18n.Args{"profile": p.id})}
 	}
 	return &ownChange{applyChecksProposal: true, revision: &p.revision, modelProfileWrite: true,
-		profileAfter: map[string]ModelProfile{p.id: cloneModelProfile(p.after)}, cardText: func(l i18n.Lang) string {
+		profileAfter: map[string]models.ModelProfile{p.id: models.CloneModelProfile(p.after)}, cardText: func(l i18n.Lang) string {
 			lines := make([]string, 0, len(p.changed)+2)
 			for _, field := range p.changed {
 				lines = append(lines, modelProfileCardChange(l, p.id, field, p.before, p.after))
@@ -247,21 +248,21 @@ func (s *Service) modelProfileOwnChange(p *modelProfileProposal, lang i18n.Lang)
 		}, apply: func(ctx context.Context) (string, error) { return s.applyModelProfileProposal(ctx, p) }}
 }
 
-func modelProfileSaveImageEqual(a, b ModelProfile) bool {
+func modelProfileSaveImageEqual(a, b models.ModelProfile) bool {
 	// A planned batch edit and its approved save get their own timestamps.
 	a.UpdatedAt = b.UpdatedAt
 	return reflect.DeepEqual(a, b)
 }
 
 func (s *Service) applyModelProfileProposal(ctx context.Context, p *modelProfileProposal) (string, error) {
-	_, err := s.saveModelProfile(ctx, &p.revision, p.id, ProfileActor{Kind: "assistant"}, func(current *ModelProfile, exists bool) error {
+	_, err := s.models().SaveModelProfile(ctx, &p.revision, p.id, models.ProfileActor{Kind: "assistant"}, func(current *models.ModelProfile, exists bool) error {
 		if !exists || !modelProfileSaveImageEqual(*current, p.before) {
 			return fmt.Errorf("the model profile changed after the card was shown, so nothing was saved: %w", approvalops.ErrStale)
 		}
-		*current = cloneModelProfile(p.after)
+		*current = models.CloneModelProfile(p.after)
 		return nil
 	})
-	if errors.Is(err, errModelProfileConflict) {
+	if errors.Is(err, models.ErrModelProfileConflict) {
 		err = fmt.Errorf("the model profiles changed after the card was shown, so nothing was saved: %w", approvalops.ErrStale)
 	}
 	if err != nil {
@@ -270,91 +271,27 @@ func (s *Service) applyModelProfileProposal(ctx context.Context, p *modelProfile
 	// A successful save is followed by an independent read-back. Any failure
 	// below is after the commit: exact batches record the item as completed and
 	// stop later items rather than falsely saying the write did not happen.
-	view, err := s.modelProfilesView(ctx)
+	view, err := s.models().ModelProfilesView(ctx)
 	if err != nil {
 		return "", ownerActionCompletedError{err: err}
 	}
-	i := slices.IndexFunc(view.Profiles, func(candidate ModelProfileView) bool { return candidate.ID == p.id })
+	i := slices.IndexFunc(view.Profiles, func(candidate models.ModelProfileView) bool { return candidate.ID == p.id })
 	if i < 0 {
 		return "", ownerActionCompletedError{err: errors.New("the saved model profile was not present on read-back")}
 	}
 	saved := view.Profiles[i]
-	if changed := modelProfileChangedFields(p.after, saved.ModelProfile); len(changed) != 0 {
+	if changed := models.ModelProfileChangedFields(p.after, saved.ModelProfile); len(changed) != 0 {
 		return "", ownerActionCompletedError{err: fmt.Errorf("saved model profile read-back differs in %s", strings.Join(changed, ", "))}
 	}
 	raw, err := json.Marshal(struct {
-		Revision int64            `json:"revision"`
-		Profile  ModelProfileView `json:"profile"`
-		Note     string           `json:"note"`
+		Revision int64                   `json:"revision"`
+		Profile  models.ModelProfileView `json:"profile"`
+		Note     string                  `json:"note"`
 	}{Revision: view.Revision, Profile: saved, Note: i18n.T(s.lang(ctx), "assistant-settings_tool.model_profile_save_only")})
 	return string(raw), err
 }
 
-// modelProfileChangedFields is the save audit's ground truth. It deliberately excludes UpdatedAt and describes the
-// stored value, not ModelProfileView.Changes (which is drift from the current configuration).
-func modelProfileChangedFields(before, after ModelProfile) []string {
-	var changed []string
-	if before.Name != after.Name {
-		changed = append(changed, "name")
-	}
-	if before.Description != after.Description {
-		changed = append(changed, "description")
-	}
-	purposeIDs := map[string]bool{}
-	for id := range before.Purposes {
-		purposeIDs[id] = true
-	}
-	for id := range after.Purposes {
-		purposeIDs[id] = true
-	}
-	for _, id := range slices.Sorted(maps.Keys(purposeIDs)) {
-		a, aok := before.Purposes[id]
-		b, bok := after.Purposes[id]
-		if aok != bok || a != b {
-			changed = append(changed, "purposes."+id)
-		}
-	}
-	launcherNames := map[string]bool{}
-	for name := range before.Launchers {
-		launcherNames[name] = true
-	}
-	for name := range after.Launchers {
-		launcherNames[name] = true
-	}
-	for _, name := range slices.Sorted(maps.Keys(launcherNames)) {
-		a, aok := before.Launchers[name]
-		b, bok := after.Launchers[name]
-		fieldChanged := false
-		af, bf := launcherModelFields(&a, nil), launcherModelFields(&b, nil)
-		for i := range af {
-			av, bv := *af[i].set, *bf[i].set
-			if (av == nil) != (bv == nil) || av != nil && *av != *bv {
-				changed = append(changed, "launchers."+name+"."+af[i].name)
-				fieldChanged = true
-			}
-		}
-		if aok != bok && !fieldChanged {
-			changed = append(changed, "launchers."+name)
-		}
-	}
-	tierNames := map[string]bool{}
-	for name := range before.Tiers {
-		tierNames[name] = true
-	}
-	for name := range after.Tiers {
-		tierNames[name] = true
-	}
-	for _, name := range slices.Sorted(maps.Keys(tierNames)) {
-		a, aok := before.Tiers[name]
-		b, bok := after.Tiers[name]
-		if aok != bok || !a.Equal(b) {
-			changed = append(changed, "tiers."+name)
-		}
-	}
-	return changed
-}
-
-func modelProfileCardChange(l i18n.Lang, id, field string, before, after ModelProfile) string {
+func modelProfileCardChange(l i18n.Lang, id, field string, before, after models.ModelProfile) string {
 	beforeText, afterText := "(unknown)", "(unknown)"
 	switch {
 	case strings.HasPrefix(field, "purposes."):
@@ -381,7 +318,7 @@ func modelProfileCardChange(l i18n.Lang, id, field string, before, after ModelPr
 	return i18n.T(l, "assistant-settings_tool.change_model_binding", i18n.Args{"profile": id, "field": field, "before": beforeText, "after": afterText})
 }
 
-func mapTier(t ModelTier, ok bool) *ModelTier {
+func mapTier(t models.ModelTier, ok bool) *models.ModelTier {
 	if !ok {
 		return nil
 	}
@@ -400,40 +337,40 @@ func bindingCardText(l i18n.Lang, bindings map[string]ModelBinding, id string) s
 	return string(raw)
 }
 
-func launcherCardText(l i18n.Lang, launchers map[string]LauncherModels, name, field string) string {
+func launcherCardText(l i18n.Lang, launchers map[string]models.LauncherModels, name, field string) string {
 	m, ok := launchers[name]
 	if !ok {
 		return i18n.T(l, "assistant-settings_tool.none")
 	}
-	for _, f := range launcherModelFields(&m, nil) {
-		if f.name != field {
+	for _, f := range models.LauncherModelFields(&m, nil) {
+		if f.Name != field {
 			continue
 		}
-		if *f.set == nil {
+		if *f.Set == nil {
 			return i18n.T(l, "assistant-settings_tool.none")
 		}
-		if **f.set == "" {
+		if **f.Set == "" {
 			return i18n.T(l, "assistant-settings_tool.model_launcher_default")
 		}
-		return **f.set
+		return **f.Set
 	}
 	return i18n.T(l, "assistant-settings_tool.none")
 }
 
 func (s *Service) getModelProfileBindings(ctx context.Context) (string, error) {
-	view, err := s.modelProfilesView(ctx)
+	view, err := s.models().ModelProfilesView(ctx)
 	if err != nil {
 		return "", err
 	}
 	if len(view.Profiles) == 0 {
-		return "", errModelProfileEmpty
+		return "", models.ErrModelProfileEmpty
 	}
 	type bindings struct {
-		ID        string                    `json:"id"`
-		Name      string                    `json:"name"`
-		Active    bool                      `json:"active,omitempty"`
-		Purposes  map[string]ModelBinding   `json:"purposes,omitempty"`
-		Launchers map[string]LauncherModels `json:"launchers,omitempty"`
+		ID        string                           `json:"id"`
+		Name      string                           `json:"name"`
+		Active    bool                             `json:"active,omitempty"`
+		Purposes  map[string]ModelBinding          `json:"purposes,omitempty"`
+		Launchers map[string]models.LauncherModels `json:"launchers,omitempty"`
 	}
 	out := struct {
 		Revision int64      `json:"revision"`

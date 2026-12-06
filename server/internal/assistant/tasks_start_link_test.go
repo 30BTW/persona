@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -56,7 +57,7 @@ func dropFirstStart(f *fakeHub, back time.Duration, then func(f *fakeHub, p map[
 
 func noHealthRecord(t *testing.T, s *Service) {
 	t.Helper()
-	if r, ok := s.launcherHealth(context.Background(), "box", "claude"); ok && r.State != healthOK {
+	if r, ok := s.models().LauncherHealth(context.Background(), "box", "claude"); ok && r.State != models.HealthOK {
 		t.Fatalf("a link failure was counted against the launcher: %+v", r)
 	}
 }

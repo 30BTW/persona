@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -130,7 +131,7 @@ func TestGuestConversationFailedStartForgetsRegistration(t *testing.T) {
 // SDK runtime starts it with no runtime. Its no-built-in-tools restriction is the node's.
 func TestGuestConversationKeepsThePurposesModel(t *testing.T) {
 	f, s, _ := guestService(t)
-	if err := s.store().PutSetting(context.Background(), modelRecordKey("lark.agent"),
+	if err := s.store().PutSetting(context.Background(), models.ModelRecordKey("lark.agent"),
 		json.RawMessage(`{"revision":1,"binding":{"provider":"launcher.claude","model":"test-guest","runtime":"agentsdk"}}`)); err != nil {
 		t.Fatal(err)
 	}

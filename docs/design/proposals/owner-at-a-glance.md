@@ -71,7 +71,7 @@ Agents                                   (only agents under no task; unchanged b
 
 **New chat** (the compose icon on the Persona chats title, section 3). Its first message is the one sentence. The hub
 reads it right after it is sent, off the conversation's path, with a small model under its own purpose
-`assistant.route` (like `assistant.title` in `server/internal/assistant/models.go`), and shows a strip:
+`assistant.route` (like `assistant.title` in `server/internal/assistant/models/models.go`), and shows a strip:
 
 ```
 ┌───────────────────────────────────────────────────────────┐

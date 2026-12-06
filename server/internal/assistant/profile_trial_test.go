@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -60,7 +61,7 @@ func (m *memStore) ModelRoutingTrialSummaries(_ context.Context, since time.Time
 }
 
 // Trials run on their own goroutine in production; the package's tests run them in place so rows are there to read.
-func init() { startTrial = func(f func()) { f() } }
+func init() { models.StartTrial = func(f func()) { f() } }
 
 // trialTestStore wraps memStore with programmable failure on trial writes and summaries, and optional 14-day
 // efficiency samples.
@@ -99,49 +100,49 @@ func TestDispatchTrialsInactiveProfiles(t *testing.T) {
 	s := newServiceOn(t, f, st)
 	ctx := context.Background()
 
-	profiles := []ModelProfile{
-		{ID: "active-prof", Name: "Active", Tiers: map[string]ModelTier{
+	profiles := []models.ModelProfile{
+		{ID: "active-prof", Name: "Active", Tiers: map[string]models.ModelTier{
 			"dev": {Launcher: "claude", Model: "m-active"},
 		}},
 		// Resolved by alias "dev", with two candidates so scores/headroom detail is recorded.
-		{ID: "z-alias", Name: "Z Alias", Tiers: map[string]ModelTier{
+		{ID: "z-alias", Name: "Z Alias", Tiers: map[string]models.ModelTier{
 			"coding": {
 				Launcher:   "fast",
 				Model:      "m-fast",
 				Aliases:    []string{"dev"},
-				Candidates: []TierCandidate{{Launcher: "fast", Model: "m-fast"}, {Launcher: "claude", Model: "m-alt"}},
+				Candidates: []models.TierCandidate{{Launcher: "fast", Model: "m-fast"}, {Launcher: "claude", Model: "m-alt"}},
 			},
 		}},
 		// Has no "dev" tier: must write nothing.
-		{ID: "a-notier", Name: "No Tier", Tiers: map[string]ModelTier{
+		{ID: "a-notier", Name: "No Tier", Tiers: map[string]models.ModelTier{
 			"deploy": {Launcher: "claude", Model: "m-deploy"},
 		}},
 	}
 	// Add 22 more inactive profiles with "dev" so total inactive profiles with/without tier exceeds maxModelProfiles (20).
 	for i := 1; i <= 22; i++ {
 		id := fmt.Sprintf("p-%02d", i)
-		profiles = append(profiles, ModelProfile{
+		profiles = append(profiles, models.ModelProfile{
 			ID:   id,
 			Name: id,
-			Tiers: map[string]ModelTier{
+			Tiers: map[string]models.ModelTier{
 				"dev": {Launcher: "fast", Model: fmt.Sprintf("m-%02d", i)},
 			},
 		})
 	}
-	if err := st.PutSetting(ctx, modelProfilesKey, modelProfiles{Revision: 1, Profiles: profiles}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfilesKey, models.ModelProfiles{Revision: 1, Profiles: profiles}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "active-prof"}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "active-prof"}); err != nil {
 		t.Fatal(err)
 	}
 
-	activePick, err := s.pickTierCandidate(ctx, "dev", tierFacts{Machine: "server"})
+	activePick, err := s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := modelRoutingOf(activePick, "server")
+	row := models.ModelRoutingOf(activePick, "server")
 	row.TodoID, row.PlanID, row.TaskIndex, row.SessionID = "todo-1", "plan-1", 0, "sess-1"
-	s.recordModelRouting(ctx, row)
+	s.models().RecordModelRouting(ctx, row)
 
 	rows := st.ModelRoutings()
 	// 1 active row + at most 20 inactive profiles considered: "a-notier" is #1 in sorted ID order (writes nothing),
@@ -161,10 +162,10 @@ func TestDispatchTrialsInactiveProfiles(t *testing.T) {
 
 	// Now test with just active-prof, a-notier, and z-alias to verify alias resolution and multi-candidate score detail.
 	st.SetModelRoutings(nil)
-	if err := st.PutSetting(ctx, modelProfilesKey, modelProfiles{Revision: 2, Profiles: profiles[:3]}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfilesKey, models.ModelProfiles{Revision: 2, Profiles: profiles[:3]}); err != nil {
 		t.Fatal(err)
 	}
-	s.recordModelRouting(ctx, row)
+	s.models().RecordModelRouting(ctx, row)
 	rows = st.ModelRoutings()
 	if len(rows) != 2 {
 		t.Fatalf("got %d rows, want 2 (active + z-alias): %+v", len(rows), rows)
@@ -173,7 +174,7 @@ func TestDispatchTrialsInactiveProfiles(t *testing.T) {
 	if tr.Active || tr.ProfileID != "z-alias" || tr.Tier != "coding" || tr.Candidate != 0 || tr.Of != 2 || tr.Launcher != "fast" || tr.Model != "m-fast" {
 		t.Fatalf("alias trial row = %+v", tr)
 	}
-	var detail modelRoutingDetail
+	var detail models.ModelRoutingDetail
 	if err := json.Unmarshal(tr.Detail, &detail); err != nil || len(detail.Scores) != 2 || detail.Scores[0].Score == nil {
 		t.Fatalf("trial detail missing per-candidate scores: %s (%v)", tr.Detail, err)
 	}
@@ -199,34 +200,34 @@ func TestDispatchStartUnaffectedByTrialErrors(t *testing.T) {
 			ts := &trialTestStore{memStore: &memStore{}, failTrialWrite: tc.failTrialWrite}
 			s := newServiceOn(t, f, ts)
 			ctx := context.Background()
-			ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{
-				{ID: "perf", Name: "Perf", Tiers: map[string]ModelTier{"dev": {Launcher: "claude", Model: "m-perf"}}},
-				{ID: "econ", Name: "Econ", Tiers: map[string]ModelTier{
-					"dev": {Launcher: "fast", Model: "m-econ", Candidates: []TierCandidate{{Launcher: "fast", Model: "m-econ"}, {Launcher: "claude", Model: "m-fb"}}},
+			ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{
+				{ID: "perf", Name: "Perf", Tiers: map[string]models.ModelTier{"dev": {Launcher: "claude", Model: "m-perf"}}},
+				{ID: "econ", Name: "Econ", Tiers: map[string]models.ModelTier{
+					"dev": {Launcher: "fast", Model: "m-econ", Candidates: []models.TierCandidate{{Launcher: "fast", Model: "m-econ"}, {Launcher: "claude", Model: "m-fb"}}},
 				}},
 			}}
-			if err := ts.PutSetting(ctx, modelProfilesKey, ps); err != nil {
+			if err := ts.PutSetting(ctx, models.ModelProfilesKey, ps); err != nil {
 				t.Fatal(err)
 			}
-			if err := ts.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "perf"}); err != nil {
+			if err := ts.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "perf"}); err != nil {
 				t.Fatal(err)
 			}
 			if tc.panicOnTrial {
-				s.tierRank = func(_ context.Context, in tierRankInput) (int, string, bool) {
+				s.models().SetTierRank(func(_ context.Context, in models.TierRankInput) (int, string, bool) {
 					if !in.Active {
 						panic("simulated trial scoring panic")
 					}
-					return 0, dispatchFirst, true
-				}
+					return 0, models.DispatchFirst, true
+				})
 			}
 
-			pick, err := s.pickTierCandidate(ctx, "dev", tierFacts{Machine: "server"})
+			pick, err := s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			row := modelRoutingOf(pick, "server")
+			row := models.ModelRoutingOf(pick, "server")
 			row.TodoID, row.SessionID = "todo-ok", "sess-ok"
-			s.recordModelRouting(ctx, row)
+			s.models().RecordModelRouting(ctx, row)
 
 			rows := ts.ModelRoutings()
 			if len(rows) != 1 || !rows[0].Active || rows[0].ProfileID != "perf" {
@@ -242,11 +243,11 @@ func TestModelProfilesViewTrialSummary(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
 	storeProfiles(t, st,
-		ModelProfile{ID: "perf", Name: "Performance", Tiers: map[string]ModelTier{"dev": {Launcher: "claude", Model: "m1"}}},
-		ModelProfile{ID: "econ", Name: "Economy", Tiers: map[string]ModelTier{"dev": {Launcher: "codex", Model: "m2"}}},
-		ModelProfile{ID: "idle", Name: "Idle"},
+		models.ModelProfile{ID: "perf", Name: "Performance", Tiers: map[string]models.ModelTier{"dev": {Launcher: "claude", Model: "m1"}}},
+		models.ModelProfile{ID: "econ", Name: "Economy", Tiers: map[string]models.ModelTier{"dev": {Launcher: "codex", Model: "m2"}}},
+		models.ModelProfile{ID: "idle", Name: "Idle"},
 	)
-	if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "perf"}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "perf"}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
@@ -285,13 +286,13 @@ func TestModelProfilesViewTrialSummary(t *testing.T) {
 	if _, hasTrial := byID["perf"]["trial"]; hasTrial {
 		t.Fatalf("active profile must omit trial, got %s", byID["perf"]["trial"])
 	}
-	checkTrial := func(id string, want ModelProfileTrial) {
+	checkTrial := func(id string, want models.ModelProfileTrial) {
 		t.Helper()
 		rawTrial, ok := byID[id]["trial"]
 		if !ok {
 			t.Fatalf("inactive profile %s missing trial", id)
 		}
-		var got ModelProfileTrial
+		var got models.ModelProfileTrial
 		if err := json.Unmarshal(rawTrial, &got); err != nil {
 			t.Fatal(err)
 		}
@@ -299,8 +300,8 @@ func TestModelProfilesViewTrialSummary(t *testing.T) {
 			t.Fatalf("profile %s trial = %+v, want %+v", id, got, want)
 		}
 	}
-	checkTrial("econ", ModelProfileTrial{Days: 7, Dispatches: 2, WouldSwitch: 1})
-	checkTrial("idle", ModelProfileTrial{Days: 7, Dispatches: 0, WouldSwitch: 0})
+	checkTrial("econ", models.ModelProfileTrial{Days: 7, Dispatches: 2, WouldSwitch: 1})
+	checkTrial("idle", models.ModelProfileTrial{Days: 7, Dispatches: 0, WouldSwitch: 0})
 }
 
 // GET /api/v1/model-profiles/{id}/candidates returns the exact contract shape (0-based index, known/stale/unknown
@@ -323,7 +324,7 @@ func TestModelProfileCandidatesEndpoint(t *testing.T) {
 	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
 
 	// Managed launchers map launcher names to their upstream providers (claude, codex, unknown-api).
-	if err := ts.PutSetting(ctx, launchersManagedKey, []storedLauncher{
+	if err := ts.PutSetting(ctx, models.LaunchersManagedKey, []models.StoredLauncher{
 		{ManagedLauncher: proto.ManagedLauncher{Name: "gw-claude", Agent: "claude"}},
 		{ManagedLauncher: proto.ManagedLauncher{Name: "gw-codex", Agent: "codex"}},
 		{ManagedLauncher: proto.ManagedLauncher{Name: "third-party", Agent: ""}},
@@ -341,15 +342,15 @@ func TestModelProfileCandidatesEndpoint(t *testing.T) {
 	}
 	s.devs = &fleetDevs{accounts: []proto.UsageAccount{freshAcct, staleAcct}}
 
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{
+	ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{
 		{
 			ID:   "economy",
 			Name: "Economy",
-			Tiers: map[string]ModelTier{
+			Tiers: map[string]models.ModelTier{
 				"dev": {
 					Launcher: "gw-claude",
 					Model:    "m-a",
-					Candidates: []TierCandidate{
+					Candidates: []models.TierCandidate{
 						{Launcher: "gw-claude", Model: "m-a"},
 						{Launcher: "gw-codex", Model: "m-b"},
 						{Launcher: "third-party", Model: "m-c"},
@@ -358,7 +359,7 @@ func TestModelProfileCandidatesEndpoint(t *testing.T) {
 			},
 		},
 	}}
-	if err := ts.PutSetting(ctx, modelProfilesKey, ps); err != nil {
+	if err := ts.PutSetting(ctx, models.ModelProfilesKey, ps); err != nil {
 		t.Fatal(err)
 	}
 
@@ -371,7 +372,7 @@ func TestModelProfileCandidatesEndpoint(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET candidates: %d %s", w.Code, w.Body.String())
 	}
-	var got ModelProfileCandidatesView
+	var got models.ModelProfileCandidatesView
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -414,30 +415,30 @@ func TestModelProfileCandidatesRouteRegistered(t *testing.T) {
 // A dispatch does not wait for its trial: the active row is written, and the trial runs on its own (#14702).
 func TestDispatchDoesNotWaitForTheTrial(t *testing.T) {
 	var pending []func()
-	startTrial = func(f func()) { pending = append(pending, f) }
-	t.Cleanup(func() { startTrial = func(f func()) { f() } })
+	models.StartTrial = func(f func()) { pending = append(pending, f) }
+	t.Cleanup(func() { models.StartTrial = func(f func()) { f() } })
 	f := newFakeHub().withMachine()
 	f.launcherList = []proto.Launcher{{Name: "claude"}, {Name: "fast"}}
 	st := &memStore{}
 	s := newServiceOn(t, f, st)
 	ctx := context.Background()
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{
-		{ID: "perf", Name: "Perf", Tiers: map[string]ModelTier{"dev": {Launcher: "claude", Model: "m-perf"}}},
-		{ID: "econ", Name: "Econ", Tiers: map[string]ModelTier{"dev": {Launcher: "fast", Model: "m-econ"}}},
+	ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{
+		{ID: "perf", Name: "Perf", Tiers: map[string]models.ModelTier{"dev": {Launcher: "claude", Model: "m-perf"}}},
+		{ID: "econ", Name: "Econ", Tiers: map[string]models.ModelTier{"dev": {Launcher: "fast", Model: "m-econ"}}},
 	}}
-	if err := st.PutSetting(ctx, modelProfilesKey, ps); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfilesKey, ps); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "perf"}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "perf"}); err != nil {
 		t.Fatal(err)
 	}
-	pick, err := s.pickTierCandidate(ctx, "dev", tierFacts{Machine: "server"})
+	pick, err := s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := modelRoutingOf(pick, "server")
+	row := models.ModelRoutingOf(pick, "server")
 	row.SessionID = "sess-async"
-	s.recordModelRouting(ctx, row)
+	s.models().RecordModelRouting(ctx, row)
 	if rows := st.ModelRoutings(); len(rows) != 1 || !rows[0].Active || len(pending) != 1 {
 		t.Fatalf("before the trial runs: rows %+v, pending trials %d; want the active row only and one trial queued", rows, len(pending))
 	}
@@ -454,23 +455,23 @@ func TestTrialMatchesTheActiveTiersAliases(t *testing.T) {
 	st := &memStore{}
 	s := newServiceOn(t, f, st)
 	ctx := context.Background()
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{
-		{ID: "perf", Name: "Perf", Tiers: map[string]ModelTier{"review": {Launcher: "claude", Model: "m-perf", Aliases: []string{"check"}}}},
-		{ID: "old", Name: "Old", Tiers: map[string]ModelTier{"check": {Launcher: "fast", Model: "m-old"}}},
+	ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{
+		{ID: "perf", Name: "Perf", Tiers: map[string]models.ModelTier{"review": {Launcher: "claude", Model: "m-perf", Aliases: []string{"check"}}}},
+		{ID: "old", Name: "Old", Tiers: map[string]models.ModelTier{"check": {Launcher: "fast", Model: "m-old"}}},
 	}}
-	if err := st.PutSetting(ctx, modelProfilesKey, ps); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfilesKey, ps); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "perf"}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "perf"}); err != nil {
 		t.Fatal(err)
 	}
-	pick, err := s.pickTierCandidate(ctx, "check", tierFacts{Machine: "server"})
+	pick, err := s.models().PickTierCandidate(ctx, "check", models.TierFacts{Machine: "server"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := modelRoutingOf(pick, "server")
+	row := models.ModelRoutingOf(pick, "server")
 	row.SessionID = "sess-alias"
-	s.recordModelRouting(ctx, row)
+	s.models().RecordModelRouting(ctx, row)
 	rows := st.ModelRoutings()
 	if len(rows) != 2 || rows[0].Tier != "review" || rows[1].ProfileID != "old" || rows[1].Tier != "check" || rows[1].Model != "m-old" {
 		t.Fatalf("rows = %+v, want the active review row and a trial on old's check tier", rows)
@@ -481,12 +482,12 @@ func TestTrialMatchesTheActiveTiersAliases(t *testing.T) {
 func TestTrialSummariesUnknownWhenTheStoreFails(t *testing.T) {
 	ts := &trialTestStore{memStore: &memStore{}, failSummaries: errors.New("db down")}
 	s := newServiceOn(t, newFakeHub(), ts)
-	if got, ok := s.modelProfileTrialSummaries(context.Background(), time.Now().UTC()); ok || got != nil {
+	if got, ok := s.models().ModelProfileTrialSummaries(context.Background(), time.Now().UTC()); ok || got != nil {
 		t.Fatalf("summaries = %v, %v; want nil, false", got, ok)
 	}
 	ok := &trialTestStore{memStore: &memStore{}}
 	s = newServiceOn(t, newFakeHub(), ok)
-	if got, known := s.modelProfileTrialSummaries(context.Background(), time.Now().UTC()); !known || len(got) != 0 {
+	if got, known := s.models().ModelProfileTrialSummaries(context.Background(), time.Now().UTC()); !known || len(got) != 0 {
 		t.Fatalf("summaries on an empty store = %v, %v; want empty, true", got, known)
 	}
 }

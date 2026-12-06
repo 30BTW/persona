@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 GOLDEN = ROOT / "server" / "internal" / "assistant" / "testdata" / "readiness_scenarios"
-PRESETS = ROOT / "server" / "internal" / "assistant" / "presets_builtin.json"
+PRESETS = ROOT / "server" / "internal" / "assistant" / "models" / "presets_builtin.json"
 # Scenarios with no golden: demo is full on the mock's usual data, assistant_offline is the hub's own 503.
 NO_GOLDEN = {"demo", "assistant_offline"}
 # The fake hub of the Go test cannot refuse a start for an offline computer (test_offline_start_is_the_offline_machines).

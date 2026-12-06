@@ -2744,7 +2744,7 @@ func (s *Service) keepAlways(ix proto.Interaction, r proto.Resolution) {
 // claimed again end (resumable ones wait for their hook through the next connection), its list shows it.
 func (s *Service) NodeDetached(machine string) {
 	s.invalidateDevicesList()
-	s.invalidateLauncherListCache(machine)
+	s.models().InvalidateLauncherListCache(machine)
 	s.noteNodeOffline(machine, time.Now())
 	if !s.fleetOn() {
 		return

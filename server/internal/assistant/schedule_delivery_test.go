@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -139,7 +140,7 @@ func TestTaskPreparationFailureNotifiesAndRetries(t *testing.T) {
 			s := newServiceOn(t, f, st)
 			s.runRetry = time.Second
 			if phase == "model snapshot" {
-				st.setFailRead(modelRecordKey("task.job"))
+				st.setFailRead(models.ModelRecordKey("task.job"))
 			} else {
 				f.answerNode(DeviceAssistantPrepare, func(string, json.RawMessage) (any, error) {
 					return nil, errors.New("directory unavailable")

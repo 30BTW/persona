@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
 )
 
@@ -58,11 +59,11 @@ func (s *Service) infoTagConfig(ctx context.Context) (ai.Config, bool) {
 	if s.noInfoTag {
 		return ai.Config{}, false
 	}
-	b, err := s.resolveModel(ctx, purposeInfoTag)
+	b, err := s.models().ResolveModel(ctx, models.PurposeInfoTag)
 	if err != nil {
 		return ai.Config{}, false
 	}
-	c, err := s.apiConfig(ctx, b)
+	c, err := s.models().ApiConfig(ctx, b)
 	return c, err == nil && c.Configured()
 }
 

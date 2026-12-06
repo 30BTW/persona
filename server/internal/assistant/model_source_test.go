@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -65,7 +66,7 @@ func TestScheduledModelSourceIncludesBothIDs(t *testing.T) {
 	if got := s.startModelSource(context.Background(), StartParams{Origin: OriginInbox}, false); got.Role != "background" {
 		t.Fatal("Inbox start not background")
 	}
-	if got := s.startModelSource(context.Background(), StartParams{Purpose: purposeSupervise}, false); got.Role != "background" {
+	if got := s.startModelSource(context.Background(), StartParams{Purpose: models.PurposeSupervise}, false); got.Role != "background" {
 		t.Fatal("supervisor start not background")
 	}
 }

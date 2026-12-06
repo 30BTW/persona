@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -199,7 +200,7 @@ func TestReadonlyTaskResolveStartFailureDoesNotSavePlan(t *testing.T) {
 	t.Cleanup(database.Close)
 	s, f := newTaskServiceOn(t, database)
 	f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}}
-	if err := s.putSetting(ctx, launchersManagedKey, []storedLauncher{{ManagedLauncher: proto.ManagedLauncher{
+	if err := s.models().PutSetting(ctx, models.LaunchersManagedKey, []models.StoredLauncher{{ManagedLauncher: proto.ManagedLauncher{
 		Name: "direct", Kind: "api", API: "responses", BaseURL: "https://api.example.com", Model: "m",
 	}}}); err != nil {
 		t.Fatal(err)
@@ -255,7 +256,7 @@ func TestReadonlyTaskUnsupportedLauncherReportsFailure(t *testing.T) {
 				if len(f.starts) != 1 || f.agents != 0 || len(f.checked) != 0 {
 					t.Fatalf("refusal retried or probed the launcher: starts=%v agents=%d checks=%v", f.starts, f.agents, f.checked)
 				}
-				if health, ok := s.launcherHealth(ctx, "box", "claude"); ok {
+				if health, ok := s.models().LauncherHealth(ctx, "box", "claude"); ok {
 					t.Fatalf("unsupported mode poisoned launcher health: %+v", health)
 				}
 			})
@@ -799,7 +800,7 @@ func readonlyCompanionService(t *testing.T) (*Service, *fakeHub) {
 	f.sessions["box"] = nil
 	f.ownModels = true
 	s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"simple":   {Launcher: "agy"},
 		"agy-auto": {Launcher: "agy", PermissionMode: "auto"},
 	})
@@ -922,7 +923,7 @@ func TestReadonlyAgyKeepsCodexSandboxAndWritableRegression(t *testing.T) {
 			f.launcherList = companionLaunchers()
 			st := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
 			s := newServiceOn(t, f, st)
-			saveTiers(t, s, map[string]ModelTier{"agy-auto": {Launcher: "agy", PermissionMode: "auto"}})
+			saveTiers(t, s, map[string]models.ModelTier{"agy-auto": {Launcher: "agy", PermissionMode: "auto"}})
 			task := readonlyTestTask("")
 			task.Readonly, task.Tier = false, "agy-auto"
 			ctx := context.Background()

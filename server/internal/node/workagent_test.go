@@ -493,7 +493,7 @@ func TestSessionStartPiUsesTheWorkAgent(t *testing.T) {
 }
 
 // The hub decides what to do with a permission mode or effort by proto.WorkAgentTypes and proto.NoModeAgentTypes
-// (assistant/launcher_modes.go, #7559): it drops them for the agents a start goes through without (work agents) and
+// (assistant/models/launcher_modes.go, #7559): it drops them for the agents a start goes through without (work agents) and
 // refuses unsupported choices. TRAE CLI keeps an effort even though it takes no Persona permission mode.
 func TestStartModeAgentTypesMatchTheNode(t *testing.T) {
 	kinds := []string{piAgent, cursorAgent, agyAgent, traexAgent, ompAgent}

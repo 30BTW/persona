@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -206,7 +207,7 @@ func TestInboxDefiniteStartError(t *testing.T) {
 	}{
 		{"no inbox machine", errNoInboxMachine, true},
 		{"no device", ErrNoDevice, true},
-		{"inbox launcher incompatible sentinel", errInboxLauncherIncompatible, true},
+		{"inbox launcher incompatible sentinel", models.ErrInboxLauncherIncompatible, true},
 		{"no machine code", &rpc.Error{Code: proto.CodeNoMachine}, true},
 		{"machine pending", &rpc.Error{Code: proto.CodeMachinePending}, true},
 		{"claude missing", &rpc.Error{Code: proto.CodeClaudeMissing}, true},

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -137,11 +138,11 @@ func TestOpenCodeGoProbeCheckAndLegacyStoredEndpoint(t *testing.T) {
 	}
 
 	// 3. Legacy stored provider with unstripped /chat/completions works in both /launchers/test and /launchers/{name}/check.
-	sealed, err := s.sealKey(fakeKey)
+	sealed, err := s.models().SealKey(fakeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, storedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{
 		KeySealed: sealed,
 		ManagedLauncher: proto.ManagedLauncher{
 			Name:    "legacy-go",
@@ -220,16 +221,16 @@ func TestProbeCredentialScopingRejectsEndpointSuffixOverrides(t *testing.T) {
 
 	// Endpoint-shaped, non-canonical or protocol-switched overrides must never receive stored credentials,
 	// including when the legacy stored record itself still holds an unnormalized /v1/messages or /v1//messages path.
-	sealedKey, err := s.sealKey(fakeKey)
+	sealedKey, err := s.models().SealKey(fakeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealedHdr, err := s.sealKey("X-Team: secret-team")
+	sealedHdr, err := s.models().SealKey("X-Team: secret-team")
 	if err != nil {
 		t.Fatal(err)
 	}
 	putLaunchers(t, s,
-		storedLauncher{
+		models.StoredLauncher{
 			KeySealed:     sealedKey,
 			HeadersSealed: sealedHdr,
 			ManagedLauncher: proto.ManagedLauncher{
@@ -238,7 +239,7 @@ func TestProbeCredentialScopingRejectsEndpointSuffixOverrides(t *testing.T) {
 				Model:   "m",
 			},
 		},
-		storedLauncher{
+		models.StoredLauncher{
 			KeySealed: sealedKey,
 			ManagedLauncher: proto.ManagedLauncher{
 				Name:    "msg-plain-v1",
@@ -246,7 +247,7 @@ func TestProbeCredentialScopingRejectsEndpointSuffixOverrides(t *testing.T) {
 				Model:   "m",
 			},
 		},
-		storedLauncher{
+		models.StoredLauncher{
 			KeySealed: sealedKey,
 			ManagedLauncher: proto.ManagedLauncher{
 				Name:    "chat-v1",
@@ -256,7 +257,7 @@ func TestProbeCredentialScopingRejectsEndpointSuffixOverrides(t *testing.T) {
 				Model:   "m",
 			},
 		},
-		storedLauncher{
+		models.StoredLauncher{
 			KeySealed: sealedKey,
 			ManagedLauncher: proto.ManagedLauncher{
 				Name:    "resp-v1",
@@ -266,7 +267,7 @@ func TestProbeCredentialScopingRejectsEndpointSuffixOverrides(t *testing.T) {
 				Model:   "m",
 			},
 		},
-		storedLauncher{
+		models.StoredLauncher{
 			KeySealed:     sealedKey,
 			HeadersSealed: sealedHdr,
 			ManagedLauncher: proto.ManagedLauncher{
@@ -275,7 +276,7 @@ func TestProbeCredentialScopingRejectsEndpointSuffixOverrides(t *testing.T) {
 				Model:   "m",
 			},
 		},
-		storedLauncher{
+		models.StoredLauncher{
 			KeySealed:     sealedKey,
 			HeadersSealed: sealedHdr,
 			ManagedLauncher: proto.ManagedLauncher{

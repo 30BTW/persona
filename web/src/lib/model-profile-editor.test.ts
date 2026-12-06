@@ -193,7 +193,7 @@ describe("model-profile-editor", () => {
       changes: [],
     };
     const draft = profileToDraft(legacy);
-    // Untouched legacy model ID does not block editing unrelated fields (mirrors server/internal/assistant/model_profiles_edit.go).
+    // Untouched legacy model ID does not block editing unrelated fields (mirrors server/internal/assistant/models/model_profiles_edit.go).
     expect(profileDraftProblems(draft)).toEqual([]);
 
     // Adding a duplicate tier name is flagged.

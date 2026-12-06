@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -79,7 +80,7 @@ func autoRetryableStart(err error) bool {
 			return false // bare operation_unknown or a node-stalled start cannot heal by blind auto-retry
 		}
 	}
-	if startRefused(err) || startStalled(err) || launcherSpecificFailure(err) {
+	if models.StartRefused(err) || models.StartStalled(err) || launcherSpecificFailure(err) {
 		return false
 	}
 	var re *rpc.Error
@@ -90,7 +91,7 @@ func autoRetryableStart(err error) bool {
 	if errors.As(err, &m) && !errors.Is(err, errMachineOffline) {
 		return false // the hub's own refusal, in words
 	}
-	if transientStartErr(err) || startWaitEnded(err) || errors.Is(err, errMachineOffline) || errors.Is(err, apierr.ErrOffline) {
+	if transientStartErr(err) || models.StartWaitEnded(err) || errors.Is(err, errMachineOffline) || errors.Is(err, apierr.ErrOffline) {
 		return true
 	}
 	text := err.Error()
@@ -198,8 +199,8 @@ func (s *Service) findLateWorkspaceSessions(ctx context.Context, m Device, t Pla
 		return nil
 	}
 	dirKey := s.taskDirKey(ctx, m.ID)
-	launcher := s.startLauncher(ctx, t.Launcher)
-	wantAgent := s.launcherAgent(ctx, m.ID, launcher)
+	launcher := s.models().StartLauncher(ctx, t.Launcher)
+	wantAgent := s.models().LauncherAgent(ctx, m.ID, launcher)
 	dedicated := t.hasDedicatedTaskWorkspace()
 	var matches []proto.Session
 	for _, c := range list {

@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -37,7 +38,7 @@ func (s *Service) logicalPickConversation(ctx context.Context, machine, session 
 	}
 	return c, nil
 }
-func (s *Service) logicalUpdatePick(ctx context.Context, session string, change func(modelPick, bool) (*modelPick, bool)) (bool, error) {
+func (s *Service) logicalUpdatePick(ctx context.Context, session string, change func(models.ModelPick, bool) (*models.ModelPick, bool)) (bool, error) {
 	st, ok := s.store().(logicalPickStore)
 	if !ok {
 		return false, nil
@@ -55,13 +56,13 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 			return false, nil
 		}
 		route := c.Route(a.ID)
-		old := modelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Runtime: route.Runtime, Channel: route.Channel}
+		old := models.ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Runtime: route.Runtime, Channel: route.Channel}
 		next, changed := change(old, true)
 		if !changed {
 			return true, nil
 		}
 		if next == nil {
-			next = &modelPick{MachineID: c.MachineID, Launcher: a.Launcher}
+			next = &models.ModelPick{MachineID: c.MachineID, Launcher: a.Launcher}
 		}
 		if next.MachineID != c.MachineID {
 			return true, db.ErrConversationEpoch

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
 // Launcher start options belong to the manager: the hub relays the request,
@@ -30,12 +31,12 @@ func (s *Service) workSessionStartOptions(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !slices.ContainsFunc(listed.Devices, func(d Device) bool { return d.ID == mid }) {
-		apierr.Write(w, http.StatusNotFound, errUnknownMachine)
+		apierr.Write(w, http.StatusNotFound, models.ErrUnknownMachine)
 		return
 	}
 	name := r.PathValue("name")
 	params := map[string]any{"name": name}
-	if l, configured := s.configuredLauncher(r.Context(), mid, name); configured {
+	if l, configured := s.models().ConfiguredLauncher(r.Context(), mid, name); configured {
 		params["configured"] = true
 		params["configured_agent"] = l.AgentType
 	}

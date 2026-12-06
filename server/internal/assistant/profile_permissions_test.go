@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
@@ -270,7 +271,7 @@ func TestDefaultPermissionExistingCustomClaudeConversationUsesManagerDefault(t *
 		v.DefaultPermissionMode = proto.ModePlan
 		v.Main, v.MainMachineID = "existing", "server"
 	})
-	setModel(t, s, purposeMain, ModelBinding{Provider: "launcher.custom-claude"})
+	setModel(t, s, models.PurposeMain, ModelBinding{Provider: "launcher.custom-claude"})
 
 	got, err := s.SendParams(context.Background(), SendParams{MachineID: "server", SessionID: "existing", Params: map[string]any{"text": "next"}})
 	if err != nil {
@@ -292,7 +293,7 @@ func TestDefaultPermissionExistingNonClaudeConversationKeepsLegacyMode(t *testin
 		v.DefaultPermissionMode = proto.ModePlan
 		v.Main, v.MainMachineID = "existing", "server"
 	})
-	setModel(t, s, purposeMain, ModelBinding{Provider: "launcher.custom-runtime"})
+	setModel(t, s, models.PurposeMain, ModelBinding{Provider: "launcher.custom-runtime"})
 
 	t.Run("manager default is not emitted", func(t *testing.T) {
 		got, err := s.SendParams(context.Background(), SendParams{MachineID: "server", SessionID: "existing", Params: map[string]any{"text": "next"}})

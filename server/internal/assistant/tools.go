@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -237,7 +238,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		"model_profile_deactivate", "model_profile_clear":
 		return s.toolModelProfile(ctx, machine, self, name, args)
 	case "model_probe":
-		return s.toolModelProbe(ctx, args)
+		return s.models().ToolModelProbe(ctx, args)
 	case "launcher_import":
 		return s.toolLauncherImport(ctx, ToolCall{MachineID: machine, SessionID: self}, args)
 	case "task_start_screen": // a failed start's kept tab (start_remedy.go)
@@ -973,8 +974,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				return "", fmt.Errorf("agy_mode is not allowed in %s conversations; no agent was started", agyRestrictionLabel(orig, guest))
 			}
 		}
-		if a.Host = strings.TrimSpace(a.Host); checkStartHostName(a.Host) != nil {
-			return "", fmt.Errorf("%w; no agent was started", checkStartHostName(a.Host))
+		if a.Host = strings.TrimSpace(a.Host); models.CheckStartHostName(a.Host) != nil {
+			return "", fmt.Errorf("%w; no agent was started", models.CheckStartHostName(a.Host))
 		}
 		a.Pool = strings.TrimSpace(a.Pool)
 		if a.Pool == "" && strings.TrimSpace(a.Machine) == "" {
@@ -1039,8 +1040,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		decision := newPlacement(am.ID, "enforce")
 		ctx = context.WithValue(ctx, placementKey{}, decision)
-		var fit startAgent
-		resolved, tierChoice, err := s.resolveLaunch(ctx, launchResolveReq{
+		var fit models.StartAgent
+		resolved, tierChoice, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
 			Draft:           draftIn,
 			DraftFn:         launchadapt.DraftFromAgentStart,
 			Space:           callerSpace,
@@ -1062,10 +1063,10 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", err
 		}
 		if resolved.Host == "companion" && resolved.Runtime != "agy" {
-			return "", fmt.Errorf("host agy (the Antigravity companion) runs only the Antigravity CLI, and runtime %s runs %s; no agent was started", resolved.Runtime, kindName(resolved.Runtime))
+			return "", fmt.Errorf("host agy (the Antigravity companion) runs only the Antigravity CLI, and runtime %s runs %s; no agent was started", resolved.Runtime, models.KindName(resolved.Runtime))
 		}
 		gated := cmp.Or(resolved.LegacyLauncher, resolved.Runtime)
-		if err := s.checkAgentStartInPool(ctx, am.ID, s.startLauncher(ctx, gated), a.Pool); err != nil {
+		if err := s.checkAgentStartInPool(ctx, am.ID, s.models().StartLauncher(ctx, gated), a.Pool); err != nil {
 			decision.markFailed(am.ID, err.Error())
 			s.savePlacement(ctx, decision)
 			return "", fmt.Errorf("%w; no agent was started", err)
@@ -1073,14 +1074,14 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		branch := strings.TrimSpace(a.Worktree.Branch)
 		where := am.Name + " · " + a.Cwd
 		var runs string
-		swapped := formatLaunchNotices(resolved, s.lang(ctx))
+		swapped := models.FormatLaunchNotices(resolved, s.lang(ctx))
 		if branch != "" {
 			where += i18n.T(s.lang(ctx), "assistant-tools.new_worktree", i18n.Args{"branch": branch})
 		}
 		effModel, effMode := resolved.EffectiveModel(), resolved.EffectiveLegacyMode()
 		switch { // the user sees what it will run on before saying yes
 		case tier != "":
-			runs = ModelTier{Launcher: gated, Model: effModel, Effort: resolved.Effort, Speed: resolved.Speed, PermissionMode: effMode, Host: &a.Host}.Runs()
+			runs = models.ModelTier{Launcher: gated, Model: effModel, Effort: resolved.Effort, Speed: resolved.Speed, PermissionMode: effMode, Host: &a.Host}.Runs()
 			where += i18n.T(s.lang(ctx), "assistant-tools.with_tier", i18n.Args{"tier": tier, "runs": runs})
 		case effModel != "":
 			where += i18n.T(s.lang(ctx), "assistant-tools.with_model", i18n.Args{"model": effModel})
@@ -1096,7 +1097,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if a.Ultracode {
 			where += " · ultracode"
 		}
-		if a.AgyMode != "" && fit.agent == agentprompt.Antigravity {
+		if a.AgyMode != "" && fit.Agent == agentprompt.Antigravity {
 			where += " · agy_mode=" + a.AgyMode
 		}
 		if ok, outcome, err := s.confirmOutbound(ctx, machine, self, name, a.Prompt, where+"\n\n"+a.Prompt, withoutSecretEnv(args)); err != nil {
@@ -1129,19 +1130,19 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		// A launcher that failed its health check here runs on a machine where it works (launcher_health_check.go).
 		picked := gated
-		launcher := s.startLauncher(ctx, picked)
+		launcher := s.models().StartLauncher(ctx, picked)
 		alt, note, moved := am, "", false
 		if a.Pool == "" { // a pool chose the computer among its own: the detour chooses among every computer
-			alt, note, moved = s.healthDetour(ctx, am, launcher)
+			alt, note, moved = s.models().HealthDetour(ctx, am, launcher)
 		}
 		decision.Reason = note
 		if moved {
 			decision.markPending(alt.ID)
-			a.Cwd = rehome(a.Cwd, am, alt)
+			a.Cwd = models.Rehome(a.Cwd, am, alt)
 			params["cwd"], am = a.Cwd, alt
 			detourDraft := draftIn
 			detourDraft.Machine, detourDraft.Workdir = alt.ID, a.Cwd
-			reResolved, _, rerr := s.resolveLaunch(sctx, launchResolveReq{
+			reResolved, _, rerr := s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
 				Draft:           detourDraft,
 				DraftFn:         launchadapt.DraftFromAgentStart,
 				Space:           callerSpace,
@@ -1159,19 +1160,19 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			resolved = reResolved
 			picked = cmp.Or(resolved.LegacyLauncher, resolved.Runtime)
 		}
-		s.applyResolvedToParams(sctx, resolved, params)
+		s.models().ApplyResolvedToParams(sctx, resolved, params)
 		companion := resolved.Host == "companion" && strings.TrimSpace(a.Host) == ""
-		prompt = agentprompt.ApplyAgyMode(fit.agent, a.AgyMode, prompt)
+		prompt = agentprompt.ApplyAgyMode(fit.Agent, a.AgyMode, prompt)
 		if !a.SkipProjectMemory {
-			prompt = s.withProjectContextForAgent(sctx, am.ID, a.Cwd, self, fit.agent, prompt)
+			prompt = s.withProjectContextForAgent(sctx, am.ID, a.Cwd, self, fit.Agent, prompt)
 		}
 		params["prompt"] = s.withCloseoutBrief(sctx, am.ID, prompt, false)
-		if !startTakesModes(fit.agent) {
+		if !models.StartTakesModes(fit.Agent) {
 			delete(params, "permission_mode")
-		} else if resolved.Sources.Capability == "launcher_default" && resolved.Capability != "readonly" && fit.allowAll() {
+		} else if resolved.Sources.Capability == "launcher_default" && resolved.Capability != "readonly" && fit.AllowAll() {
 			params["permission_mode"] = "bypassPermissions"
 		}
-		if !startTakesEffort(fit.agent) {
+		if !models.StartTakesEffort(fit.Agent) {
 			delete(params, "effort")
 		} else if _, set := params["effort"]; !set {
 			params["effort"] = ""
@@ -1231,7 +1232,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		// its admission slot across the session.start call before creating a to-do or feed card, so a pre-admission
 		// refusal never leaves a failed-start card behind (#21809).
 		final, _ := params["launcher"].(string)
-		release, err := s.admitAgentStartInPool(sctx, am.ID, s.startLauncher(ctx, final), a.Pool)
+		release, err := s.admitAgentStartInPool(sctx, am.ID, s.models().StartLauncher(ctx, final), a.Pool)
 		if err != nil {
 			decision.markFailed(am.ID, err.Error())
 			s.savePlacement(ctx, decision)
@@ -1287,7 +1288,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		// instead of guessing from launcher and directory (session_adopt.go). The id is generated once, so an
 		// ultracode refusal's retry still names the same session.
 		expectID := ""
-		if fit.agent == "claude" {
+		if fit.Agent == "claude" {
 			expectID = newStartSessionID()
 			params["session_id"] = expectID
 		}
@@ -1317,7 +1318,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		sctx = context.WithValue(sctx, placementBindKey{}, decision)
 		start := func() error {
-			return s.startWithCodexRouteNotice(sctx, task.ID, fit.agent, params, func() error { return s.call(sctx, am.ID, DeviceSessionStart, params, &res) })
+			return s.startWithCodexRouteNotice(sctx, task.ID, fit.Agent, params, func() error { return s.call(sctx, am.ID, DeviceSessionStart, params, &res) })
 		}
 		err = start()
 		if reason, refused := s.ultracodeRefusal(ctx, err, params); refused {
@@ -1343,11 +1344,11 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		values.wipe()
 		if err != nil {
-			s.recordStartFailure(ctx, am.ID, launcher, err)
+			s.models().RecordStartFailure(ctx, am.ID, launcher, err)
 			if startResultUnknown(err) {
 				// The node may already have the session and a running agent although the answer never came back:
 				// do not report failure (the model would start it again, duplicating the run).
-				return s.startedWithoutAnswer(ctx, decision, am, picked, fit.snapshot, a.Cwd, note, expectID, knownIDs, task, told, params["tab_name"].(string), a.Prompt, startRun), nil
+				return s.startedWithoutAnswer(ctx, decision, am, picked, fit.Snapshot, a.Cwd, note, expectID, knownIDs, task, told, params["tab_name"].(string), a.Prompt, startRun), nil
 			}
 			if ferr := s.failAgentStartTodo(ctx, task.ID, clip(oneLine(err.Error()), 200), startRun); ferr != nil {
 				s.logf("task %s: fail: %v", task.ID, ferr)
@@ -1356,23 +1357,23 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		s.nameStartedAgent(sctx, am.ID, res.Session, title)
 		s.nameAgentTabLater(agentTabNameStart(am.ID, res.Session, title, a.Prompt))
-		s.recordStartSuccess(ctx, am.ID, ranLauncher(launcher, res.Instead, res.Session))
+		s.models().RecordStartSuccess(ctx, am.ID, models.RanLauncher(launcher, res.Instead, res.Session))
 		s.recordCustodyResolvedLaunch(sctx, am.ID, res.Session.SessionID, resolved, launchCustodyMeta{
 			ParentKind: db.CustodyParentConversation, ParentSession: self, Origin: "assistant_start", TodoID: task.ID,
 		})
 		if tierChoice != nil {
-			row := modelRoutingOf(*tierChoice, am.ID)
+			row := models.ModelRoutingOf(*tierChoice, am.ID)
 			row.TodoID, row.SessionID = task.ID, res.Session.SessionID
-			s.recordModelRouting(ctx, row)
+			s.models().RecordModelRouting(ctx, row)
 		}
-		if said := s.startInsteadNote(ctx, am, res.Instead, res.Session); said != "" {
+		if said := s.models().StartInsteadNote(ctx, am, res.Instead, res.Session); said != "" {
 			note += " Note: " + said + "." // the engine ran another of the same kind, its default model, a lower effort (#8140)
 		}
 		finish := func(receipt string) string {
 			return s.waitAgentReply(ctx, receipt, inputID, wait, fixedWaitTarget(am.ID, res.Session.SessionID))
 		}
 		s.inboxAgentStarted(ctx, self, am.ID, res.Session.SessionID, a.Prompt) // an inbox event's conversation: its chain
-		closedDuringStart, linkErr := s.linkStartedAgentTask(ctx, task, am, a.Cwd, res.Session.SessionID, cmp.Or(res.Session.Agent, fit.snapshot), startRun)
+		closedDuringStart, linkErr := s.linkStartedAgentTask(ctx, task, am, a.Cwd, res.Session.SessionID, cmp.Or(res.Session.Agent, fit.Snapshot), startRun)
 		warning := agentStartTaskWarning(closedDuringStart, linkErr)
 		return finish(fmt.Sprintf("Started on %s in %s: session %s, a task of this conversation (its card is in the conversation; "+
 			"%s).%s", am.Name, a.Cwd, res.Session.SessionID, told, note) + warning), nil
@@ -2437,7 +2438,7 @@ func (s *Service) describeAgentsFor(ctx context.Context, callerMachine, self, st
 		fmt.Fprintf(&b, "(unresponsive machines, calls to them may hang: %s)\n", strings.Join(unresponsive, ", "))
 	}
 	if machine == "" || wanted {
-		b.WriteString(s.healthLines(ctx, want.ID))
+		b.WriteString(s.models().HealthLines(ctx, want.ID))
 	}
 	return b.String()
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -323,29 +324,29 @@ func TestInboxStartUsesOnlyItsOwnPermissionOverride(t *testing.T) {
 
 	// The parent's bypass and an explicit caller mode never elevate an unconfigured Inbox chat.
 	setModel(t, h.Service, "agent.new", ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
-	inboxStart, sess := start(StartParams{Text: "Investigate", Purpose: purposeAgent, Origin: OriginInbox, PermissionMode: proto.ModeBypass})
+	inboxStart, sess := start(StartParams{Text: "Investigate", Purpose: models.PurposeAgent, Origin: OriginInbox, PermissionMode: proto.ModeBypass})
 	if inboxStart["permission_mode"] != proto.ModeDefault || sess.PermissionMode != proto.ModeDefault {
 		t.Fatalf("unconfigured Inbox start params=%v session mode=%q", inboxStart, sess.PermissionMode)
 	}
 
 	// A mode saved on inbox.agent itself is the owner's explicit choice and takes effect.
-	setModel(t, h.Service, purposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
-	inboxStart, sess = start(StartParams{Text: "Investigate with the saved mode", Purpose: purposeAgent, Origin: OriginInbox})
+	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
+	inboxStart, sess = start(StartParams{Text: "Investigate with the saved mode", Purpose: models.PurposeAgent, Origin: OriginInbox})
 	if inboxStart["permission_mode"] != proto.ModeBypass || sess.PermissionMode != proto.ModeBypass {
 		t.Fatalf("configured Inbox start params=%v session mode=%q", inboxStart, sess.PermissionMode)
 	}
 
 	// A legacy record can contain a mode this build does not know. The manager must normalize it before assistant.send;
 	// otherwise the node's generic mode validation rejects it before the Inbox-specific default fallback can run.
-	setModel(t, h.Service, purposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: "future-mode"})
-	inboxStart, sess = start(StartParams{Text: "Investigate with an unknown saved mode", Purpose: purposeAgent, Origin: OriginInbox})
+	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: "future-mode"})
+	inboxStart, sess = start(StartParams{Text: "Investigate with an unknown saved mode", Purpose: models.PurposeAgent, Origin: OriginInbox})
 	if inboxStart["permission_mode"] != proto.ModeDefault || sess.PermissionMode != proto.ModeDefault {
 		t.Fatalf("unknown saved mode start params=%v session mode=%q, want default", inboxStart, sess.PermissionMode)
 	}
 
 	// Clearing the override restores default rather than inheriting Agents' bypass.
-	setModel(t, h.Service, purposeAgent, ModelBinding{Provider: "launcher.claude"})
-	inboxStart, sess = start(StartParams{Text: "Investigate after reset", Purpose: purposeAgent, Origin: OriginInbox})
+	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude"})
+	inboxStart, sess = start(StartParams{Text: "Investigate after reset", Purpose: models.PurposeAgent, Origin: OriginInbox})
 	if inboxStart["permission_mode"] != proto.ModeDefault || sess.PermissionMode != proto.ModeDefault {
 		t.Fatalf("reset Inbox start params=%v session mode=%q", inboxStart, sess.PermissionMode)
 	}
@@ -364,7 +365,7 @@ func TestInboxLaterSendReattestsManagerOrigin(t *testing.T) {
 	const session = "inbox-after-node-restart"
 	h.f.setSessions("server", proto.Session{SessionID: session, Assistant: true, Status: proto.StatusWorking, Cwd: "/work"})
 	h.originSet(t.Context(), "server", session, OriginInbox, "lark:real-item:1", "")
-	setModel(t, h.Service, purposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
+	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
 	params, err := h.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: session,
 		Params: map[string]any{"text": "Continue", "origin": OriginUser, "origin_known": false, "permission_mode": proto.ModePlan, "inbox_permission_mode": proto.ModeDefault}})
 	if err != nil {
@@ -383,7 +384,7 @@ func TestInboxLaterSendReattestsManagerOrigin(t *testing.T) {
 func TestInboxDeliverNotesReattestsSessionSendOrigin(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
-	setModel(t, h.Service, purposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
+	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
 	h.inbox.mu.Lock()
 	h.inbox.tell(it, inboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
 	h.inbox.mu.Unlock()

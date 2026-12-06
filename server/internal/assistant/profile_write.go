@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -373,10 +374,10 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Launcher != "" {
-		rec, err := s.modelRecord(ctx, "assistant")
+		rec, err := s.models().ModelRecord(ctx, "assistant")
 		if err == nil {
-			rec.Binding = mergeModel(rec.Binding, ModelBinding{Provider: "launcher." + in.Launcher})
-			err = s.saveModel(ctx, "assistant", rec)
+			rec.Binding = models.MergeModel(rec.Binding, ModelBinding{Provider: "launcher." + in.Launcher})
+			err = s.models().SaveModel(ctx, "assistant", rec)
 		}
 		if err != nil {
 			apierr.Write(w, http.StatusInternalServerError, err)
@@ -878,7 +879,7 @@ func (s *Service) runtimeAssistantLauncher(ctx context.Context, machine, launche
 	var res struct {
 		Launchers []proto.Launcher `json:"launchers"`
 	}
-	if err := s.cachedLauncherList(ctx, machine, launcherlist.ReadIn(""), &res); err != nil {
+	if err := s.models().CachedLauncherList(ctx, machine, launcherlist.ReadIn(""), &res); err != nil {
 		return false
 	}
 	return slices.ContainsFunc(res.Launchers, func(l proto.Launcher) bool { return l.Name == launcher && l.Assistant })

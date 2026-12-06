@@ -26,6 +26,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -370,14 +371,14 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	// before the database closes.
 	keyDone := make(chan struct{})
 	if o.RotateSecretKey && !o.OnHubDatabase {
-		pending, err := rotateSecretKey(ctx, database, home, o.SecretKey, logf)
+		pending, err := models.RotateSecretKey(ctx, database, home, o.SecretKey, logf)
 		if err != nil {
 			return err
 		}
 		if pending {
 			go func() {
 				defer close(keyDone)
-				keepDroppingOldKey(ctx, database, home, o.SecretKey, logf)
+				models.KeepDroppingOldKey(ctx, database, home, o.SecretKey, logf)
 			}()
 		} else {
 			close(keyDone)
@@ -437,20 +438,20 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 			if svc == nil {
 				return nil
 			}
-			return svc.machineDoctorChecks(ctx, machine, lang, fix)
+			return svc.models().MachineDoctorChecks(ctx, machine, lang, fix)
 		},
 		// A node's new connection gets its own settings and the launchers added in Persona, with their keys
 		// (models_launchers_push.go). Not one waiting to be confirmed: it gets them when it is (trustChanged,
 		// machine_trust.go).
 		NodeCalls: func(ctx context.Context, machine string) []devicewire.NodeCall {
-			return svc.nodeConnectCalls(ctx, machine)
+			return svc.models().NodeConnectCalls(ctx, machine)
 		},
 		DialRelay: func(ctx context.Context, query string) (*websocket.Conn, error) {
 			return bus.DialAt(ctx, hub, token, httpClient, devicewire.RelayPath, query)
 		},
 		Connected: func() bool { return bh.Client().Peer() != nil },
 		// The official DeepSeek launchers' prepaid balances (#11825): the manager holds their sealed keys.
-		LauncherBalances: func(ctx context.Context) ([]proto.UsageAccount, bool) { return svc.LauncherBalances(ctx) },
+		LauncherBalances: func(ctx context.Context) ([]proto.UsageAccount, bool) { return svc.models().LauncherBalances(ctx) },
 		// Usage sources of type extension (#12402): the extensions are made below; ext is read when a source is due.
 		UsageExtension: func(ctx context.Context, id, launcher string) (json.RawMessage, error) {
 			if ext == nil {
@@ -491,10 +492,10 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 			if !svc.hello(ctx).WebBundleReviewSelection {
 				return nil
 			}
-			return svc.webBundleReviewCatalog(ctx, devs).Options()
+			return svc.models().WebBundleReviewCatalog(ctx, devs).Options()
 		},
 		WebBundleReviewer: func(ctx context.Context, selection *extwire.WebBundleReviewerSelection) (wireids.MachineID, webbundlereview.Run, error) {
-			return svc.webBundleReviewCatalog(ctx, devs).Select(selection)
+			return svc.models().WebBundleReviewCatalog(ctx, devs).Select(selection)
 		},
 		// A meeting's audio socket (assistantwire.SocketRoutes): svc is made below, before the extensions run.
 		AssistantSocket: func(w http.ResponseWriter, r *http.Request) { svc.ServeSocket(w, r) },
@@ -515,7 +516,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		},
 		AssistantTools: func() []proto.Tool { return svc.toolsNow() },
 		// The model providers' keys that are references, for their provider extensions' details (launcher_secrets.go).
-		LauncherReferences: func(ctx context.Context) []extmgr.LauncherReference { return svc.launcherReferences(ctx) },
+		LauncherReferences: func(ctx context.Context) []extmgr.LauncherReference { return svc.models().LauncherReferences(ctx) },
 		AssistantMachine:   func() string { return svc.mainMachine(context.Background()) },
 		// A browser fill's readiness and hand-off card (secret_fill.go).
 		SecretFillReady: func(ctx context.Context, machine string) error { return svc.SecretFillReady(ctx, machine) },

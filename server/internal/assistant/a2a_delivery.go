@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -602,7 +603,7 @@ func (s *Service) a2aSessionExecutable(ctx context.Context, machine string, sess
 // starts with its MCP tools) (#13893).
 func (s *Service) a2aLaunchExecutable(ctx context.Context, dev Device, params map[string]any) string {
 	asked, _ := params["host"].(string)
-	if agentStartHost(dev, asked) != "" {
+	if models.AgentStartHost(dev, asked) != "" {
 		return ""
 	}
 	launcher, _ := params["launcher"].(string)
@@ -610,14 +611,14 @@ func (s *Service) a2aLaunchExecutable(ctx context.Context, dev Device, params ma
 	if launcher == "" || launcher == "claude" || proto.IsExternalLauncher(launcher) {
 		return ""
 	}
-	if m, ok := s.managedNamed(ctx, launcher); ok {
+	if m, ok := s.models().ManagedNamed(ctx, launcher); ok {
 		if m.AgentType() == "claude" || m.AgentType() == "agy" {
 			return ""
 		}
 		return s.nodeExecutable(ctx, dev.ID)
 	}
 	if fit, ok := s.a2aLaunchAgent(ctx, dev.ID, launcher); ok {
-		if !isTerminalLauncherSource(fit.source, fit.agent) || fit.agent == "claude" {
+		if !models.IsTerminalLauncherSource(fit.Source, fit.Agent) || fit.Agent == "claude" {
 			return ""
 		}
 		return s.nodeExecutable(ctx, dev.ID)
@@ -628,39 +629,39 @@ func (s *Service) a2aLaunchExecutable(ctx context.Context, dev Device, params ma
 	return s.nodeExecutable(ctx, dev.ID)
 }
 
-func (s *Service) a2aLaunchAgent(ctx context.Context, machine, launcher string) (startAgent, bool) {
-	normalize := func(fit startAgent) startAgent {
-		if fit.snapshot == "" && fit.agent == "claude" && (proto.IsWorkAgentType(launcher) || proto.IsNoModeAgentType(launcher)) {
-			fit.agent = launcher
+func (s *Service) a2aLaunchAgent(ctx context.Context, machine, launcher string) (models.StartAgent, bool) {
+	normalize := func(fit models.StartAgent) models.StartAgent {
+		if fit.Snapshot == "" && fit.Agent == "claude" && (proto.IsWorkAgentType(launcher) || proto.IsNoModeAgentType(launcher)) {
+			fit.Agent = launcher
 		}
 		return fit
 	}
-	lctx, cancel := context.WithTimeout(withUnhidden(ctx, launcher), min(agentStartListTimeout, time.Second))
+	lctx, cancel := context.WithTimeout(models.WithUnhidden(ctx, launcher), min(agentStartListTimeout, time.Second))
 	defer cancel()
-	if list, known := s.launchersHere(lctx, machine); known {
+	if list, known := s.models().LaunchersHere(lctx, machine); known {
 		discovered := make([]ConfiguredLauncher, 0, len(list))
 		for _, l := range list {
 			discovered = append(discovered, ConfiguredLauncher{Launcher: l})
 		}
 		overrides := s.hello(ctx).Models.Launchers[machine]
-		if fit := configuredStartAgentLookup(discovered, overrides)(launcher); fit != (startAgent{}) {
+		if fit := models.ConfiguredStartAgentLookup(discovered, overrides)(launcher); fit != (models.StartAgent{}) {
 			return normalize(fit), true
 		}
 	}
-	if fit := s.lastSeenAgent(ctx, machine, launcher); fit != (startAgent{}) {
+	if fit := s.models().LastSeenAgent(ctx, machine, launcher); fit != (models.StartAgent{}) {
 		return normalize(fit), true
 	}
-	if l, ok := s.configuredLauncher(ctx, machine, launcher); ok && l.Source != proto.ExternalLauncherSource {
-		fit := launcherStartAgent(l)
-		if fit.agent == "" {
-			fit.agent = cmp.Or(l.Agent, "claude")
+	if l, ok := s.models().ConfiguredLauncher(ctx, machine, launcher); ok && l.Source != proto.ExternalLauncherSource {
+		fit := models.LauncherStartAgent(l)
+		if fit.Agent == "" {
+			fit.Agent = cmp.Or(l.Agent, "claude")
 			if l.Agent == "" && (launcher == "codex" || proto.IsWorkAgentType(launcher) || proto.IsNoModeAgentType(launcher)) {
-				fit.agent = launcher
+				fit.Agent = launcher
 			}
 		}
 		return fit, true
 	}
-	return startAgent{}, false
+	return models.StartAgent{}, false
 }
 
 func a2aKnownRuntimeLauncher(name string) bool {
@@ -722,7 +723,7 @@ func (s *Service) a2aLaunch(ctx context.Context, st a2aStore, t *a2aTask) error 
 		if launchCopy.Resolved != nil {
 			resolved = *launchCopy.Resolved
 		} else {
-			resolved, _, err = s.resolveLaunch(ctx, launchResolveReq{
+			resolved, _, err = s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
 				Draft: assistantwire.LaunchDraftInput{
 					Machine: mid, Workdir: launchCopy.CWD, Branch: launchCopy.Branch, Preset: launchCopy.Tier,
 					Runtime: launchCopy.Runtime, Channel: launchCopy.Channel, Launcher: launchCopy.Launcher, Model: launchCopy.Model,
@@ -736,7 +737,7 @@ func (s *Service) a2aLaunch(ctx context.Context, st a2aStore, t *a2aTask) error 
 		var started proto.Session
 		definite := err != nil
 		if err == nil {
-			s.applyResolvedToParams(ctx, resolved, request)
+			s.models().ApplyResolvedToParams(ctx, resolved, request)
 			request["prompt"] = a2aPrompt(&taskSnap, &first, from, lang, s.a2aLaunchExecutable(ctx, dev, request))
 			started, err = s.startResolved(context.WithValue(ctx, placementTaskKey{}, taskID), resolved, request, launchCustodyMeta{
 				ParentMachine: from.Machine,

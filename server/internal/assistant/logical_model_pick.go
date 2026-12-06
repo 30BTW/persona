@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -14,13 +15,13 @@ func (s *Service) logicalAdapterPick(ctx context.Context, machine string, row pr
 	}
 	runtime := row.SourceKind == proto.SourceRuntime
 	if !runtime {
-		list, err := s.pickerLaunchers(ctx, machine)
+		list, err := s.models().PickerLaunchers(ctx, machine)
 		if err != nil {
 			return err
 		}
 		for _, l := range list {
 			if l.Name == launcher {
-				runtime = runtimeSource(l.Source)
+				runtime = models.RuntimeSource(l.Source)
 				break
 			}
 		}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,7 +21,7 @@ func poolRoutingFleet(t *testing.T) (*Service, http.Handler) {
 		{ID: "m1", Name: "box-1", Online: true, Home: "/home/u1"},
 		{ID: "m2", Name: "box-2", Online: true, Home: "/home/u2"},
 	}
-	if err := s.store().PutSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"m1": {{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}},
 		"m2": {{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}},
 	}); err != nil {

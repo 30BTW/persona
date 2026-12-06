@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -276,8 +277,8 @@ func (s *Service) collectSelfCheckPurposes(ctx context.Context, until time.Time,
 	byPurpose := map[string]assistantwire.SelfCheckPurposeFailure{}
 	liveHealthy := map[string]bool{}
 
-	for _, snap := range s.purposeHealth.snapshots("") {
-		if snap.State == assistantwire.PurposeCircuitClosed && snap.WindowCalls >= purposeCircuitMinSamples && snap.WindowFailures == 0 {
+	for _, snap := range s.models().PurposeHealthSnapshots() {
+		if snap.State == assistantwire.PurposeCircuitClosed && snap.WindowCalls >= models.PurposeCircuitMinSamples && snap.WindowFailures == 0 {
 			liveHealthy[snap.Purpose] = true
 			continue
 		}
@@ -307,7 +308,7 @@ func (s *Service) collectSelfCheckPurposes(ctx context.Context, until time.Time,
 		}
 	}
 
-	if st := s.modelUsageStore(); st != nil {
+	if st := s.models().ModelUsageStore(); st != nil {
 		days := max(2, (windowHours+23)/24+1)
 		usageMap, err := st.ModelUsageByPurpose(ctx, until, days)
 		if err != nil {
@@ -630,7 +631,7 @@ func buildSelfCheckRecommendations(lang i18n.Lang, rep *assistantwire.SelfCheckR
 			break
 		}
 		tripped := fp.CircuitState == assistantwire.PurposeCircuitOpen || fp.CircuitState == assistantwire.PurposeCircuitHalfOpen
-		highRate := fp.Calls >= purposeCircuitMinSamples && fp.Failures*purposeCircuitFailDen > fp.Calls*purposeCircuitFailNum
+		highRate := fp.Calls >= models.PurposeCircuitMinSamples && fp.Failures*models.PurposeCircuitFailDen > fp.Calls*models.PurposeCircuitFailNum
 		if !tripped && !highRate {
 			continue
 		}
@@ -846,7 +847,7 @@ func (s *Service) selfCheckBriefLines(ctx context.Context, lang i18n.Lang, now t
 	var out []string
 	for _, fp := range rep.Hotspots.FailingPurposes {
 		tripped := fp.CircuitState == assistantwire.PurposeCircuitOpen || fp.CircuitState == assistantwire.PurposeCircuitHalfOpen
-		highRate := fp.Calls >= purposeCircuitMinSamples && fp.Failures*purposeCircuitFailDen > fp.Calls*purposeCircuitFailNum
+		highRate := fp.Calls >= models.PurposeCircuitMinSamples && fp.Failures*models.PurposeCircuitFailDen > fp.Calls*models.PurposeCircuitFailNum
 		if !tripped && !highRate {
 			continue
 		}
@@ -917,7 +918,7 @@ func (s *Service) selfCheckRoutes() {
 			}
 			hours = n
 		}
-		lang := s.requestCtxLang(r.Context())
+		lang := s.models().RequestCtxLang(r.Context())
 		if rawLang := strings.TrimSpace(r.URL.Query().Get("lang")); rawLang != "" {
 			if resolved := i18n.Match(rawLang); resolved != "" {
 				lang = resolved

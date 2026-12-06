@@ -226,7 +226,7 @@ func (s *Service) Delegate(ctx context.Context, p DelegateParams) (DelegateResul
 	}
 	in := s.delegateInput(ctx, ix, c)
 	sys := prompts.AgentDelegate{Language: answerLanguage(hello.Locale), Owner: strings.TrimSpace(hello.Owner), Rules: strings.TrimSpace(hello.Agents.Delegate.Rules)}
-	res, err := judgeDelegateWith(ctx, s.purposeModel("agent.delegate"), sys, in, ix)
+	res, err := judgeDelegateWith(ctx, s.models().PurposeModel("agent.delegate"), sys, in, ix)
 	if err != nil {
 		s.workEvent(ix.MachineID, ix.SessionID, "delegate_failed", map[string]any{"error": clip(err.Error(), 200)})
 		return asIs, err

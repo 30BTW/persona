@@ -32,7 +32,7 @@ import (
 // read from the file's api_key_file and never printed. --concurrency sorts that many batches at once, for a run that
 // must finish in less time; each batch then sees only what the database holds (triage.DryRun).
 
-// The settings the binding check reads, as the manager stores them (assistant/models.go modelKeyPrefix and
+// The settings the binding check reads, as the manager stores them (assistant/models/models.go modelKeyPrefix and
 // models_launchers.go launchersManagedKey): the triage's category's record and the managed launchers.
 const (
 	triageModelRecordKey = "model_config.inbox.triage"

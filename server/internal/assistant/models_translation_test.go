@@ -8,16 +8,17 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func translationProvider(t *testing.T, s *Service, name, model, haiku string) {
 	t.Helper()
-	key, err := s.sealKey("translation-test-key")
+	key, err := s.models().SealKey("translation-test-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, storedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{
 		ManagedLauncher: proto.ManagedLauncher{Name: name, Kind: "api", API: "messages", BaseURL: "https://api.example.com", Model: model, HaikuModel: haiku, Effort: "high"},
 		KeySealed:       key,
 	})
@@ -41,7 +42,7 @@ func TestTranslateIsAnEditableIndependentCategory(t *testing.T) {
 	if len(p.Uses) != 1 || p.Uses[0].Name == "" {
 		t.Fatalf("translation category does not own its use: %+v", p.Uses)
 	}
-	ids := modelCategoryIDs
+	ids := models.ModelCategoryIDs
 	if ids[len(ids)-1] != "translate" {
 		t.Fatalf("translation category is not last among categories: %v", ids)
 	}
@@ -56,11 +57,11 @@ func TestTranslateUsesCheapClaudeDefaultAndManagedHaiku(t *testing.T) {
 			s, _, _ := modelService(t)
 			translationProvider(t, s, "claude-gateway", "claude-sonnet-5-5", tc.configured)
 			selectTranslationScreeningProvider(t, s, "launcher.claude-gateway", "claude-sonnet-5-5")
-			b, err := s.resolveModel(context.Background(), "translate")
+			b, err := s.models().ResolveModel(context.Background(), "translate")
 			if err != nil || b.Provider != "launcher.claude-gateway" || b.Model != tc.want || b.Effort != "off" {
 				t.Fatalf("translation default = %+v, %v; want model %q and reasoning off", b, err, tc.want)
 			}
-			if c, err := s.apiConfig(context.Background(), b); err != nil || c.ReasoningEffort != "off" {
+			if c, err := s.models().ApiConfig(context.Background(), b); err != nil || c.ReasoningEffort != "off" {
 				t.Fatalf("translation inherited an expensive provider effort: %+v, %v", c, err)
 			}
 		})
@@ -71,7 +72,7 @@ func TestTranslateKeepsNonClaudeScreeningModel(t *testing.T) {
 	s, _, _ := modelService(t)
 	translationProvider(t, s, "vendor-gateway", "vendor-model", "")
 	selectTranslationScreeningProvider(t, s, "launcher.vendor-gateway", "vendor-model")
-	b, err := s.resolveModel(context.Background(), "translate")
+	b, err := s.models().ResolveModel(context.Background(), "translate")
 	if err != nil || b.Provider != "launcher.vendor-gateway" || b.Model != "vendor-model" {
 		t.Fatalf("non-Claude translation default = %+v, %v", b, err)
 	}
@@ -96,7 +97,7 @@ func TestTranslatePatchDoesNotChangeOtherCategories(t *testing.T) {
 	if r.Code != http.StatusOK {
 		t.Fatalf("patch translation: %d %s", r.Code, r.Body.String())
 	}
-	got, err := s.resolveModel(context.Background(), "translate")
+	got, err := s.models().ResolveModel(context.Background(), "translate")
 	if err != nil || got.Provider != "launcher.translation" || got.Model != "translation-model" {
 		t.Fatalf("translation binding = %+v, %v", got, err)
 	}
@@ -106,7 +107,7 @@ func TestTranslatePatchDoesNotChangeOtherCategories(t *testing.T) {
 		"inbox.triage":      {Provider: "legacy.triage", Model: "screening-model"},
 		purposeMeetingTitle: {Provider: "legacy.kb", Model: "knowledge-model"},
 	} {
-		got, err := s.resolveModel(context.Background(), id)
+		got, err := s.models().ResolveModel(context.Background(), id)
 		if err != nil || got.Provider != want.Provider || got.Model != want.Model {
 			t.Fatalf("editing translation changed %s: %+v, %v", id, got, err)
 		}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -27,24 +28,8 @@ type ownerBuiltinPreparation struct {
 	digest            string
 	revision          *int64
 	modelProfileWrite bool
-	profileAfter      map[string]ModelProfile
+	profileAfter      map[string]models.ModelProfile
 	clearsProfiles    bool
-}
-
-type ownerProfilePlan struct {
-	loaded   bool
-	profiles modelProfiles
-}
-
-type ownerProfilePlanContextKey struct{}
-
-func withOwnerProfilePlan(ctx context.Context) context.Context {
-	return context.WithValue(ctx, ownerProfilePlanContextKey{}, &ownerProfilePlan{})
-}
-
-func ownerProfilePlanFrom(ctx context.Context) *ownerProfilePlan {
-	plan, _ := ctx.Value(ownerProfilePlanContextKey{}).(*ownerProfilePlan)
-	return plan
 }
 
 // advanceOwnerProfilePlan applies one prepared catalog write only to the
@@ -54,18 +39,18 @@ func advanceOwnerProfilePlan(ctx context.Context, prepared ownerBuiltinPreparati
 	if !prepared.modelProfileWrite && !prepared.clearsProfiles {
 		return nil
 	}
-	plan := ownerProfilePlanFrom(ctx)
-	if plan == nil || !plan.loaded || prepared.revision == nil || (!prepared.clearsProfiles && len(prepared.profileAfter) == 0) {
+	plan := models.OwnerProfilePlanFrom(ctx)
+	if plan == nil || !plan.Loaded || prepared.revision == nil || (!prepared.clearsProfiles && len(prepared.profileAfter) == 0) {
 		return errors.New("a model-profile batch write did not produce its complete planned after-image")
 	}
 	if prepared.clearsProfiles {
-		plan.profiles = modelProfiles{Revision: *prepared.revision + 1}
+		plan.Profiles = models.ModelProfiles{Revision: *prepared.revision + 1}
 		return nil
 	}
 	for id, after := range prepared.profileAfter {
 		i := -1
-		for j := range plan.profiles.Profiles {
-			if plan.profiles.Profiles[j].ID == id {
+		for j := range plan.Profiles.Profiles {
+			if plan.Profiles.Profiles[j].ID == id {
 				i = j
 				break
 			}
@@ -73,9 +58,9 @@ func advanceOwnerProfilePlan(ctx context.Context, prepared ownerBuiltinPreparati
 		if i < 0 {
 			return fmt.Errorf("planned model profile %s disappeared", id)
 		}
-		plan.profiles.Profiles[i] = cloneModelProfile(after)
+		plan.Profiles.Profiles[i] = models.CloneModelProfile(after)
 	}
-	plan.profiles.Revision = *prepared.revision + 1
+	plan.Profiles.Revision = *prepared.revision + 1
 	return nil
 }
 
@@ -129,7 +114,7 @@ func (s *Service) prepareOwnerBuiltin(ctx context.Context, machine, session, too
 			modelProfileWrite: change.modelProfileWrite, profileAfter: change.profileAfter}, nil
 	}
 
-	var approval modelProfileApproval
+	var approval models.ModelProfileApproval
 	var err error
 	switch tool {
 	case "model_profile_switch":
@@ -139,14 +124,14 @@ func (s *Service) prepareOwnerBuiltin(ctx context.Context, machine, session, too
 		dec := json.NewDecoder(bytes.NewReader(input))
 		dec.DisallowUnknownFields()
 		if err = dec.Decode(&in); err == nil {
-			approval, err = s.prepareModelProfileSwitch(ctx, in.ID)
+			approval, err = s.models().PrepareModelProfileSwitch(ctx, in.ID)
 		}
 	case "model_profile_rollback":
 		var in struct{}
 		dec := json.NewDecoder(bytes.NewReader(input))
 		dec.DisallowUnknownFields()
 		if err = dec.Decode(&in); err == nil {
-			approval, err = s.prepareModelProfileRollback(ctx)
+			approval, err = s.models().PrepareModelProfileRollback(ctx)
 		}
 	case "model_profile_deactivate", "model_profile_clear":
 		if err = decodeManagedProfileJSON(input, &struct{}{}); err == nil {
@@ -158,7 +143,7 @@ func (s *Service) prepareOwnerBuiltin(ctx context.Context, machine, session, too
 	if err != nil {
 		return ownerBuiltinPreparation{}, err
 	}
-	return ownerBuiltinPreparation{display: approval.display, revision: &approval.revision, clearsProfiles: tool == "model_profile_clear"}, nil
+	return ownerBuiltinPreparation{display: approval.Display, revision: &approval.Revision, clearsProfiles: tool == "model_profile_clear"}, nil
 }
 
 func ownerChangeMatches(change *ownChange, display, digest string, item ownerActionItem) bool {

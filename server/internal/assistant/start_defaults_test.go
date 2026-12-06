@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -118,14 +119,14 @@ func TestStartDefaultsNoneLeaveTheStartAsItWas(t *testing.T) {
 func TestStartDefaultsPassOverPresetsThatCannotRun(t *testing.T) {
 	s, f := defaultsHub(t)
 	ctx := context.Background()
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"elsewhere": {Launcher: "other", Model: "o-1"}, // l4's, not box's
 		"limited":   {Launcher: "gateway", Model: "gw-deep"},
 		"plain":     {Launcher: "claude", Model: "claude-plain"},
 	})
 	resets := time.Now().Add(2 * time.Hour)
-	s.recordHealth(ctx, "box", "gateway", healthResult{err: "You've hit your usage limit", source: healthSourceSession,
-		kind: errKindUsageLimit, resetsAt: &resets})
+	s.models().RecordHealth(ctx, "box", "gateway", models.HealthResult{Err: "You've hit your usage limit", Source: models.HealthSourceSession,
+		Kind: models.ErrKindUsageLimit, ResetsAt: &resets})
 	stubStartDefaults(s, func(StartFacts) (StartDefaults, bool) {
 		return fullDefaults("gone", "elsewhere", "limited", "plain"), true
 	})
@@ -494,7 +495,7 @@ func TestStartDefaultsDroppedKeepsTheCallersModelAndUltracode(t *testing.T) {
 	if _, _, err := s.startTaskAgent(context.Background(), &task, false); err != nil {
 		t.Fatal(err)
 	}
-	if !task.startFilled.any() {
+	if !task.startFilled.Any() {
 		t.Fatal("the first try did not take the policy")
 	}
 	// The policy may not override the caller's model or its explicit ultracode off.
@@ -629,7 +630,7 @@ func TestStartDefaultsDroppedWhenThePolicyNoLongerApplies(t *testing.T) {
 	if _, _, err := s.startTaskAgent(context.Background(), &task, false); err != nil {
 		t.Fatal(err)
 	}
-	if !task.startFilled.any() || task.planFirst != true || task.Tier != "deep" || task.Effort != "max" {
+	if !task.startFilled.Any() || task.planFirst != true || task.Tier != "deep" || task.Effort != "max" {
 		t.Fatalf("the first try did not take the defaults: %+v", task)
 	}
 	on = off
@@ -637,7 +638,7 @@ func TestStartDefaultsDroppedWhenThePolicyNoLongerApplies(t *testing.T) {
 	if _, _, err := s.startTaskAgent(context.Background(), &task, false); err != nil {
 		t.Fatal(err)
 	}
-	if task.startFilled.any() && (task.planFirst || task.Tier == "deep" || task.Effort == "max") {
+	if task.startFilled.Any() && (task.planFirst || task.Tier == "deep" || task.Effort == "max") {
 		t.Fatalf("the second try kept the dropped policy: %+v", task)
 	}
 	st := startsOf(f)[1]
@@ -655,10 +656,10 @@ func TestStartDefaultsDroppedWhenThePolicyNoLongerApplies(t *testing.T) {
 func TestStartDefaultsPresetOnAHiddenLauncher(t *testing.T) {
 	s, f := defaultsHub(t)
 	f.zshrc["box"] = append(f.zshrc["box"], proto.Launcher{Name: "secret", Source: "zshrc"})
-	if err := s.putSetting(context.Background(), launchersHiddenKey, []string{"secret"}); err != nil {
+	if err := s.models().PutSetting(context.Background(), models.LaunchersHiddenKey, []string{"secret"}); err != nil {
 		t.Fatal(err)
 	}
-	saveTiers(t, s, map[string]ModelTier{"h": {Launcher: "secret", Model: "m-1"}})
+	saveTiers(t, s, map[string]models.ModelTier{"h": {Launcher: "secret", Model: "m-1"}})
 	stubStartDefaults(s, func(StartFacts) (StartDefaults, bool) {
 		return StartDefaults{Presets: []PresetChoice{{Name: "h"}}}, true
 	})
@@ -838,8 +839,8 @@ func TestStartDefaultsStoredTaskKeepsItsOwnValues(t *testing.T) {
 				t.Fatalf("starts: %v", startsOf(f))
 			}
 			kept := task.storedLaunch()
-			if (kept.ultracode == nil) != (c.ultracode == nil) || kept.ultracode != nil && *kept.ultracode != *c.ultracode ||
-				kept.effort != c.effort || kept.tier != "" || kept.model != "" || kept.launcher != "" {
+			if (kept.Ultracode == nil) != (c.ultracode == nil) || kept.Ultracode != nil && *kept.Ultracode != *c.ultracode ||
+				kept.Effort != c.effort || kept.Tier != "" || kept.Model != "" || kept.Launcher != "" {
 				t.Fatalf("stored launch = %+v, want the task's own (ultracode %v, effort %q)", kept, c.ultracode, c.effort)
 			}
 		})
@@ -903,7 +904,7 @@ func TestStartDefaultsPermissionOfThePolicysAgentNotStored(t *testing.T) {
 // the feature, and the launch the plan keeps is the same as without the feature: the task's own, which names nothing,
 // not the launcher and model Model configuration › Agents resolved for this try (#12618).
 func TestStartDefaultsARuleThatFillsNothingStoresAsWithout(t *testing.T) {
-	stored := func(rule bool) startPick {
+	stored := func(rule bool) models.StartPick {
 		t.Helper()
 		s, _ := defaultsHub(t)
 		if rule {
@@ -914,13 +915,13 @@ func TestStartDefaultsARuleThatFillsNothingStoresAsWithout(t *testing.T) {
 		if _, _, err := s.startTaskAgent(context.Background(), &task, false); err != nil {
 			t.Fatal(err)
 		}
-		if task.startFilled.any() {
+		if task.startFilled.Any() {
 			t.Fatalf("the rule filled something in: %+v", task.startFilled)
 		}
 		return task.storedLaunch()
 	}
 	with, without := stored(true), stored(false)
-	if !reflect.DeepEqual(with, without) || with.launcher != "" || with.model != "" || with.effort != "" {
+	if !reflect.DeepEqual(with, without) || with.Launcher != "" || with.Model != "" || with.Effort != "" {
 		t.Fatalf("with a rule that fills nothing: %+v\nwithout the feature: %+v", with, without)
 	}
 }
@@ -1153,17 +1154,17 @@ func TestDefaultGoalRefusedOn(t *testing.T) {
 		name   string
 		m      Device
 		params map[string]any
-		agent  startAgent
+		agent  models.StartAgent
 		want   bool
 	}{
-		{"terminal codex", term, map[string]any{}, startAgent{agent: "codex", source: "zshrc"}, false},
-		{"managed launcher", term, map[string]any{}, startAgent{agent: "codex", source: "persona"}, false},
-		{"unknown source", term, map[string]any{}, startAgent{agent: "codex"}, false},
-		{"codex app", term, map[string]any{}, startAgent{agent: "codex", source: "codex_app"}, true},
-		{"claude desktop", term, map[string]any{}, startAgent{agent: "claude", source: "claude_desktop"}, true},
-		{"a runtime's launcher", term, map[string]any{}, startAgent{agent: "codex", source: proto.EnginePaseo}, true},
-		{"a runtime machine", paseo, map[string]any{}, startAgent{agent: "codex", source: "zshrc"}, true},
-		{"a runtime asked for", term, map[string]any{"host": proto.EngineCindy}, startAgent{agent: "codex"}, true},
+		{"terminal codex", term, map[string]any{}, models.StartAgent{Agent: "codex", Source: "zshrc"}, false},
+		{"managed launcher", term, map[string]any{}, models.StartAgent{Agent: "codex", Source: "persona"}, false},
+		{"unknown source", term, map[string]any{}, models.StartAgent{Agent: "codex"}, false},
+		{"codex app", term, map[string]any{}, models.StartAgent{Agent: "codex", Source: "codex_app"}, true},
+		{"claude desktop", term, map[string]any{}, models.StartAgent{Agent: "claude", Source: "claude_desktop"}, true},
+		{"a runtime's launcher", term, map[string]any{}, models.StartAgent{Agent: "codex", Source: proto.EnginePaseo}, true},
+		{"a runtime machine", paseo, map[string]any{}, models.StartAgent{Agent: "codex", Source: "zshrc"}, true},
+		{"a runtime asked for", term, map[string]any{"host": proto.EngineCindy}, models.StartAgent{Agent: "codex"}, true},
 	} {
 		if got := defaultGoalRefusedOn(c.m, c.params, c.agent); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
@@ -1219,7 +1220,7 @@ func TestAgentStartCodexFallbackKeepsPlacement(t *testing.T) {
 		t.Fatalf("expected the announced retry, got %v", starts)
 	}
 	task := onlyTodo(s)
-	p := onlyStoredPlacement(t, s.store().(settingsPrefixStore))
+	p := onlyStoredPlacement(t, s.store().(models.SettingsPrefixStore))
 	if len(task.Agents) != 1 || p.Mode != "enforce" || p.Choice != "box" || p.TaskID != task.ID || p.SessionID == "" || p.SessionID != task.Agents[0].SessionID {
 		t.Fatalf("placement %+v for task %s, agents %+v", p, task.ID, task.Agents)
 	}

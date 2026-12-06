@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -14,7 +15,7 @@ func (b *BusHub) agentRequest(ctx context.Context, s *Service, method string, de
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		ctx, note := withLauncherNote(ctx)
+		ctx, note := models.WithLauncherNote(ctx)
 		params, err := s.AgentStartParams(ctx, p)
 		if err != nil {
 			return nil, err

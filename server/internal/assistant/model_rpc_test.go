@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -32,13 +33,13 @@ func TestExtensionIdentityKeepsModelPurposeWithoutModelCalls(t *testing.T) {
 	if p.Name != "Renamed Curator" || p.Override.Model != "stored-choice" {
 		t.Fatalf("stored purpose lost: %+v", p)
 	}
-	if _, ok := s.extensionPurposeDef(context.Background(), "extension.renamed-curator"); ok {
+	if _, ok := s.models().ExtensionPurposeDef(context.Background(), "extension.renamed-curator"); ok {
 		t.Fatal("second model purpose created")
 	}
 	if len(calls()) != 0 {
 		t.Fatal("identity preference test called a model")
 	}
-	out, handled, err := s.modelsRequest(t.Context(), assistantwire.MethodExtensionIdentity, json.RawMessage(`{"future":true}`))
+	out, handled, err := s.models().ModelsRequest(t.Context(), assistantwire.MethodExtensionIdentity, json.RawMessage(`{"future":true}`))
 	if data, marshalErr := json.Marshal(out); !handled || err != nil || marshalErr != nil || string(data) != `{"supported":true}` {
 		t.Fatalf("identity capability: %s, handled %v, error %v, marshal error %v", data, handled, err, marshalErr)
 	}
@@ -93,7 +94,7 @@ func extensionModelService(t *testing.T, replies ...string) (*Service, *fakeHub,
 
 func completeAs(s *Service, ext, params string) (assistantwire.ModelCompleteResult, error) {
 	raw, _ := json.Marshal(assistantwire.ExtensionComplete{Extension: ext, Params: json.RawMessage(params)})
-	out, ok, err := s.modelsRequest(context.Background(), assistantwire.MethodModelsExtensionComplete, raw)
+	out, ok, err := s.models().ModelsRequest(context.Background(), assistantwire.MethodModelsExtensionComplete, raw)
 	var res assistantwire.ModelCompleteResult
 	if !ok {
 		return res, errors.New("not answered")
@@ -115,7 +116,7 @@ func TestExtensionPurposeFollowsTheKnowledgeBaseUntilPicked(t *testing.T) {
 		t.Fatalf("purpose %+v", p)
 	}
 	var list struct {
-		Purposes []ModelPurpose `json:"purposes"`
+		Purposes []models.ModelPurpose `json:"purposes"`
 	}
 	_ = json.Unmarshal(modelRequest(s, "GET", "", "").Body.Bytes(), &list)
 	if last := list.Purposes[len(list.Purposes)-1]; last.ID != "extension.kb-curator" {
@@ -125,16 +126,16 @@ func TestExtensionPurposeFollowsTheKnowledgeBaseUntilPicked(t *testing.T) {
 	if r := modelRequest(s, "PATCH", "kb", `{"revision":0,"model":"kb-picked"}`); r.Code != 200 {
 		t.Fatal(r.Body.String())
 	}
-	if b, _ := s.resolveModel(ctx, "extension.kb-curator"); b.Model != "kb-picked" {
+	if b, _ := s.models().ResolveModel(ctx, "extension.kb-curator"); b.Model != "kb-picked" {
 		t.Fatalf("does not follow the knowledge base: %+v", b)
 	}
 	if r := modelRequest(s, "PATCH", "extension.kb-curator", `{"revision":0,"model":"curator-model"}`); r.Code != 200 {
 		t.Fatal(r.Body.String())
 	}
-	if b, _ := s.resolveModel(ctx, "extension.kb-curator"); b.Model != "curator-model" {
+	if b, _ := s.models().ResolveModel(ctx, "extension.kb-curator"); b.Model != "curator-model" {
 		t.Fatalf("its own pick: %+v", b)
 	}
-	if b, _ := s.resolveModel(ctx, "kb"); b.Model != "kb-picked" {
+	if b, _ := s.models().ResolveModel(ctx, "kb"); b.Model != "kb-picked" {
 		t.Fatalf("the knowledge base changed: %+v", b)
 	}
 	if p := purposeOf(t, s, "extension.kb-curator"); p.Override.Model != "curator-model" || p.Revision != 1 {
@@ -247,13 +248,13 @@ func TestModelRPCDecodingCompatibility(t *testing.T) {
 		{assistantwire.MethodModelsPurposeComplete, ``, `EOF`},
 		{assistantwire.MethodModelsPurposeComplete, `{"purpose":"subscription.recipe","future":true}`, `json: unknown field "future"`},
 	} {
-		out, handled, err := s.modelsRequest(t.Context(), tc.method, json.RawMessage(tc.params))
+		out, handled, err := s.models().ModelsRequest(t.Context(), tc.method, json.RawMessage(tc.params))
 		var wireErr *rpc.Error
 		if !handled || out != nil || !errors.As(err, &wireErr) || wireErr.Code != bus.CodeInvalidParams || wireErr.Message != "model.complete: "+tc.message {
 			t.Errorf("%s %s: reply %v, handled %v, error %v", tc.method, tc.params, out, handled, err)
 		}
 	}
-	_, handled, err := s.modelsRequest(t.Context(), assistantwire.MethodModelsExtensionComplete,
+	_, handled, err := s.models().ModelsRequest(t.Context(), assistantwire.MethodModelsExtensionComplete,
 		json.RawMessage(`{"extension":"kb-curator","future":true,"params":{"messages":[{"role":"user","content":"example"}]}}`))
 	if !handled || err != nil {
 		t.Fatalf("extension envelope with an unknown field: handled %v, error %v", handled, err)
@@ -262,7 +263,7 @@ func TestModelRPCDecodingCompatibility(t *testing.T) {
 
 func TestModelsUsableRejectsMalformedParams(t *testing.T) {
 	s, _, _ := modelService(t)
-	out, handled, err := s.modelsRequest(t.Context(), assistantwire.MethodModelsUsable, json.RawMessage(`{"purpose":`))
+	out, handled, err := s.models().ModelsRequest(t.Context(), assistantwire.MethodModelsUsable, json.RawMessage(`{"purpose":`))
 	var wireErr *rpc.Error
 	if !handled || out != nil || !errors.As(err, &wireErr) || wireErr.Code != bus.CodeInvalidParams ||
 		wireErr.Message != "models.usable: unexpected end of JSON input" {
@@ -330,48 +331,13 @@ func TestExtensionCompleteRespectsAHeldConnection(t *testing.T) {
 	}
 }
 
-func TestReplySchemaSubset(t *testing.T) {
-	schema, err := compileSchema(json.RawMessage(`{"$defs":{"kind":{"enum":["a","b"]}},"type":"object",
-		"properties":{"k":{"$ref":"#/$defs/kind"},"n":{"type":"number","exclusiveMaximum":1},"s":{"type":"string","maxLength":2},
-		"list":{"type":"array","minItems":1,"items":{"anyOf":[{"type":"integer"},{"type":"null"}]}},"c":{"const":"x"}},
-		"additionalProperties":{"type":"boolean"}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for reply, want := range map[string]string{
-		`{"k":"a","n":0.5,"s":"中文","list":[1,null],"c":"x","extra":true}`: "",
-		`{"k":"c"}`:               `$.k: should be one of ["a","b"]`,
-		`{"n":1}`:                 "$.n: should be less than 1",
-		`{"s":"abc"}`:             "$.s: should be at most 2 characters",
-		`{"list":[]}`:             "$.list: should have at least 1 items, has 0",
-		`{"list":[1.5]}`:          "$.list[0]: matches none of anyOf",
-		`{"c":"y"}`:               `$.c: should be "x"`,
-		`{"extra":1}`:             "$.extra: should be boolean, is a number",
-		`[1]`:                     "$: should be object, is an array",
-		`好的：{"k":"b"} 就这样`:        "",
-		"```\n{\"k\":\"a\"}\n```": "",
-	} {
-		v, err := decodeReply(reply)
-		if err != nil {
-			t.Fatalf("%s: %v", reply, err)
-		}
-		got := validateSchema(schema, schema, v, "$", 0)
-		if (want == "") != (got == "") || !strings.HasPrefix(got, want) {
-			t.Errorf("%s: %q, want %q", reply, got, want)
-		}
-	}
-	if _, err := decodeReply("没有 JSON"); err == nil {
-		t.Fatal("no JSON decoded")
-	}
-}
-
 // The manager's own calls (models.purpose_complete): only its built-in purposes, on Information processing's model,
 // with model.complete's schema check and retry.
 func TestPurposeCompleteRunsTheManagersPurposeOnInformationProcessing(t *testing.T) {
 	s, f, calls := extensionModelService(t, `{"tool":"x"`, `{"tool":"list","args":{}}`)
 	call := func(purpose string, params assistantwire.ModelCompleteParams) (assistantwire.ModelCompleteResult, error) {
 		raw, _ := json.Marshal(assistantwire.PurposeComplete{Purpose: purpose, Params: params})
-		out, ok, err := s.modelsRequest(context.Background(), assistantwire.MethodModelsPurposeComplete, raw)
+		out, ok, err := s.models().ModelsRequest(context.Background(), assistantwire.MethodModelsPurposeComplete, raw)
 		var res assistantwire.ModelCompleteResult
 		if !ok {
 			return res, errors.New("not answered")
@@ -414,7 +380,7 @@ func TestPurposeCompleteRunsTheManagersPurposeOnInformationProcessing(t *testing
 	// models.usable names what it runs on, for the consent before a sample goes there.
 	usable := func() string {
 		raw, _ := json.Marshal(map[string]string{"purpose": assistantwire.PurposeSubscriptionRecipe})
-		out, ok, err := s.modelsRequest(context.Background(), assistantwire.MethodModelsUsable, raw)
+		out, ok, err := s.models().ModelsRequest(context.Background(), assistantwire.MethodModelsUsable, raw)
 		if !ok || err != nil {
 			t.Fatalf("models.usable: %v %v", ok, err)
 		}
@@ -424,7 +390,7 @@ func TestPurposeCompleteRunsTheManagersPurposeOnInformationProcessing(t *testing
 		}
 		return string(reply)
 	}
-	provider, _ := json.Marshal(mc(s.lang(context.Background()), "provider_legacy_kb"))
+	provider, _ := json.Marshal(models.Mc(s.lang(context.Background()), "provider_legacy_kb"))
 	if got, want := usable(), `{"usable":true,"provider":`+string(provider)+`,"model":"kb-model"}`; got != want {
 		t.Fatalf("models.usable = %s, want %s", got, want)
 	}
@@ -506,14 +472,14 @@ func TestExtensionCompleteTruncatedSchemaRetryMaxTokens(t *testing.T) {
 			name:           "large_budget_truncated_caps_at_limit",
 			initialMax:     40000,
 			firstReply:     scriptedModelReply{text: `{"ok":`, stopReason: "max_tokens"},
-			wantRetryMax:   modelCallTokensLimit,
+			wantRetryMax:   models.ModelCallTokensLimit,
 			wantCutoffHint: true,
 		},
 		{
 			name:           "at_limit_truncated_stays_at_limit",
-			initialMax:     modelCallTokensLimit,
+			initialMax:     models.ModelCallTokensLimit,
 			firstReply:     scriptedModelReply{text: `{"ok":`, stopReason: "max_tokens"},
-			wantRetryMax:   modelCallTokensLimit,
+			wantRetryMax:   models.ModelCallTokensLimit,
 			wantCutoffHint: true,
 		},
 		{

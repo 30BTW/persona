@@ -446,7 +446,7 @@ func TestReadOnlyRouteMatrixScopesAndRelayHeaders(t *testing.T) {
 		relayMu.Lock()
 		lastRelayed = req.Header
 		relayMu.Unlock()
-		// The quota route's degradation contract (assistant/models_quota.go): a known launcher without an inferable
+		// The quota route's degradation contract (assistant/models/models_quota.go): a known launcher without an inferable
 		// gateway answers 200 {unsupported:true}; the hub relay passes status and body through unchanged.
 		if strings.HasPrefix(req.Path, "/api/v1/launchers/") && strings.HasSuffix(req.Path, "/quota") {
 			return assistantwire.HTTPResponse{Status: http.StatusOK, Header: map[string][]string{"Content-Type": {"application/json"}}, Body: quotaUnsupportedBody}, nil

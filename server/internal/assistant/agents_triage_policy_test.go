@@ -9,6 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -27,7 +28,7 @@ func TestTriageNaturalRequestsStayInTheReply(t *testing.T) {
 		for _, todosV2 := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/todos_v2=%t", tc.lang, todosV2), func(t *testing.T) {
 				s, f := workService(t)
-				setSettings(t, s, func(cfg *Settings) { cfg.TodosV2 = boolPtr(todosV2) })
+				setSettings(t, s, func(cfg *Settings) { cfg.TodosV2 = models.BoolPtr(todosV2) })
 				out, err := json.Marshal(map[string]any{"phase": proto.WorkBlocked, "on": proto.WaitUser,
 					"questions": []proto.Question{{Question: tc.request}}})
 				if err != nil {

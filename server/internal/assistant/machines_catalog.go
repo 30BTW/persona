@@ -33,7 +33,7 @@ func (s *Service) toolMachinesListWithArgs(ctx context.Context, args json.RawMes
 	case "":
 		return s.toolMachinesList(ctx)
 	case "launch":
-		catalog := s.launchCatalog(ctx, strings.TrimSpace(a.MachineID))
+		catalog := s.models().LaunchCatalog(ctx, strings.TrimSpace(a.MachineID))
 		out, err := json.Marshal(machinesLaunchCatalogResult{
 			Detail:    "launch",
 			Computers: catalog,

@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -585,20 +586,20 @@ func TestAutopullQuotaUsageLimitAndHeadroomFailClosed(t *testing.T) {
 		s, f, _, now := newAutopullFixture(t, base, "lead1")
 		putTestTodo(s, &Todo{ID: "t_ready", Title: "Add parser tests", DirectionID: "lead1", CreatedAt: base})
 		resetAt := base.Add(15 * time.Minute)
-		s.health.mu.Lock()
-		s.health.loaded = true
-		s.health.recs = map[string]*LauncherHealth{
-			channelHealthKey("server", proto.NativeChannel("claude")): {
+		s.models().HealthState().Mu.Lock()
+		s.models().HealthState().Loaded = true
+		s.models().HealthState().Recs = map[string]*models.LauncherHealth{
+			models.ChannelHealthKey("server", proto.NativeChannel("claude")): {
 				Machine:   "server",
 				Launcher:  "claude",
 				Channel:   proto.NativeChannel("claude"),
-				State:     healthFailing,
-				Kind:      errKindUsageLimit,
+				State:     models.HealthFailing,
+				Kind:      models.ErrKindUsageLimit,
 				CheckedAt: base.Add(-1 * time.Minute),
 				ResetsAt:  &resetAt,
 			},
 		}
-		s.health.mu.Unlock()
+		s.models().HealthState().Mu.Unlock()
 		if got := s.autopullIdleDirectionsTick(ctx); got != 0 || f.sent() != 0 {
 			t.Fatalf("launcher health usage limit: woken=%d sends=%d", got, f.sent())
 		}
@@ -640,7 +641,7 @@ func TestAutopullQuotaUsageLimitAndHeadroomFailClosed(t *testing.T) {
 		s, f, st, _ := newAutopullFixture(t, base, "lead1")
 		putTestTodo(s, &Todo{ID: "t_ready", Title: "Add parser tests", DirectionID: "lead1", CreatedAt: base})
 		if err := st.PutSetting(ctx, admissionSettingsKey, AdmissionSettings{
-			LauncherGroups: []LauncherGroup{{Name: "shared-pool", Launchers: []string{"claude"}, Cap: 1}},
+			LauncherGroups: []models.LauncherGroup{{Name: "shared-pool", Launchers: []string{"claude"}, Cap: 1}},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -1181,46 +1182,46 @@ func TestAutopullQuotaEdgeCasesClockSkewAGYAndRecovery(t *testing.T) {
 			Agent: "agy", Launcher: "agy", TurnErrorKind: proto.TurnErrorUsageLimit,
 			TurnErrorResetsAt: &resetAt, UpdatedAt: base.Add(-time.Minute),
 		})
-		s.health.mu.Lock()
-		s.health.loaded = true
-		s.health.recs = map[string]*LauncherHealth{
-			channelHealthKey("server", proto.NativeChannel("agy")): {
-				Machine: "server", Launcher: "agy", Agent: "agy", State: healthFailing, Kind: errKindUsageLimit,
+		s.models().HealthState().Mu.Lock()
+		s.models().HealthState().Loaded = true
+		s.models().HealthState().Recs = map[string]*models.LauncherHealth{
+			models.ChannelHealthKey("server", proto.NativeChannel("agy")): {
+				Machine: "server", Launcher: "agy", Agent: "agy", State: models.HealthFailing, Kind: models.ErrKindUsageLimit,
 				CheckedAt: base.Add(-time.Minute), ResetsAt: &resetAt,
 			},
-			channelHealthKey("server", proto.NativeChannel("claude")): {
-				Machine: "server", Launcher: "claude", QuotaScope: "acct1", State: healthOK,
+			models.ChannelHealthKey("server", proto.NativeChannel("claude")): {
+				Machine: "server", Launcher: "claude", QuotaScope: "acct1", State: models.HealthOK,
 				CheckedAt: base.Add(-time.Minute),
 			},
 		}
-		s.health.quotaLimits = map[accountQuotaKey]accountQuotaLimit{
+		s.models().HealthState().QuotaLimits = map[models.AccountQuotaKey]models.AccountQuotaLimit{
 			{Machine: "server", Scope: "acct1"}: {
-				accountQuotaKey: accountQuotaKey{Machine: "server", Scope: "acct1"},
+				AccountQuotaKey: models.AccountQuotaKey{Machine: "server", Scope: "acct1"},
 				Launcher:        "claude", At: base.Add(-5 * time.Minute), Reset: resetAt,
 			},
 		}
-		s.health.mu.Unlock()
+		s.models().HealthState().Mu.Unlock()
 		if got := s.autopullIdleDirectionsTick(ctx); got != 1 || f.sent() != 1 {
 			t.Fatalf("AGY limit + recovered quotaLimit should not lock Claude direction: woken=%d sends=%d", got, f.sent())
 		}
 
 		s2, f2, _, _ := newAutopullFixture(t, base, "lead1")
 		putTestTodo(s2, &Todo{ID: "t_ready", Title: "Add parser tests", DirectionID: "lead1", CreatedAt: base})
-		s2.health.mu.Lock()
-		s2.health.loaded = true
-		s2.health.recs = map[string]*LauncherHealth{
-			channelHealthKey("server", proto.NativeChannel("claude")): {
-				Machine: "server", Launcher: "claude", QuotaScope: "acct1", State: healthOK,
+		s2.models().HealthState().Mu.Lock()
+		s2.models().HealthState().Loaded = true
+		s2.models().HealthState().Recs = map[string]*models.LauncherHealth{
+			models.ChannelHealthKey("server", proto.NativeChannel("claude")): {
+				Machine: "server", Launcher: "claude", QuotaScope: "acct1", State: models.HealthOK,
 				CheckedAt: base.Add(-10 * time.Minute),
 			},
 		}
-		s2.health.quotaLimits = map[accountQuotaKey]accountQuotaLimit{
+		s2.models().HealthState().QuotaLimits = map[models.AccountQuotaKey]models.AccountQuotaLimit{
 			{Machine: "server", Scope: "acct1"}: {
-				accountQuotaKey: accountQuotaKey{Machine: "server", Scope: "acct1"},
+				AccountQuotaKey: models.AccountQuotaKey{Machine: "server", Scope: "acct1"},
 				Launcher:        "claude", At: base.Add(-2 * time.Minute), Reset: resetAt,
 			},
 		}
-		s2.health.mu.Unlock()
+		s2.models().HealthState().Mu.Unlock()
 		if got := s2.autopullIdleDirectionsTick(ctx); got != 0 || f2.sent() != 0 {
 			t.Fatalf("unrecovered quotaLimit must block: woken=%d sends=%d", got, f2.sent())
 		}
@@ -1345,10 +1346,10 @@ func TestAutopullInFlightSlotsCapsLauncherGroupsAndBoundMachines(t *testing.T) {
 	})
 
 	t.Run("non_default_launcher_group_via_plan_task_and_model_pick", func(t *testing.T) {
-		groups := []LauncherGroup{{Name: "claude-grp", Launchers: []string{"claude"}, Cap: 2}, {Name: "codex-grp", Launchers: []string{"codex"}, Cap: 1}}
+		groups := []models.LauncherGroup{{Name: "claude-grp", Launchers: []string{"claude"}, Cap: 2}, {Name: "codex-grp", Launchers: []string{"codex"}, Cap: 1}}
 		s, f, st, _ := newAutopullFixture(t, base, "lead1")
 		_ = st.PutSetting(ctx, admissionSettingsKey, AdmissionSettings{LauncherGroups: groups})
-		_ = s.setModelPick(ctx, "lead1", &modelPick{MachineID: "server", Launcher: "codex"})
+		_ = s.models().SetModelPick(ctx, "lead1", &models.ModelPick{MachineID: "server", Launcher: "codex"})
 		release, _, claimed := s.tryClaimGroup("codex-grp", 0, 1)
 		if !claimed {
 			t.Fatal("failed to claim codex-grp")

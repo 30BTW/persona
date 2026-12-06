@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -17,16 +18,16 @@ import (
 // override and inherit Main chat. It never resurrects the retired model_config
 // record or permits a new binding for a nonexistent task.
 func (s *Service) orphanTaskOwnSetting(ctx context.Context, key string) (ownSetting, bool, error) {
-	id := strings.TrimPrefix(key, modelKeyPrefix)
-	if key != modelKey(id) || !isTaskPurpose(id) || strings.TrimPrefix(id, "task.") == "" {
+	id := strings.TrimPrefix(key, models.ModelKeyPrefix)
+	if key != models.ModelKey(id) || !models.IsTaskPurpose(id) || strings.TrimPrefix(id, "task.") == "" {
 		return ownSetting{}, false, nil
 	}
 	orphan, err := s.orphanTaskID(ctx, id)
 	if err != nil || !orphan || s.store() == nil {
 		return ownSetting{}, false, err
 	}
-	var record modelRecord
-	found, err := s.store().Setting(ctx, modelRecordKey(id), &record)
+	var record models.ModelRecord
+	found, err := s.store().Setting(ctx, models.ModelRecordKey(id), &record)
 	if err != nil || !found || record.Binding == (ModelBinding{}) {
 		return ownSetting{}, false, err
 	}
@@ -34,13 +35,13 @@ func (s *Service) orphanTaskOwnSetting(ctx context.Context, key string) (ownSett
 		Actions: []string{"get", "set"}, About: "a saved model override for a task that no longer exists; get reads it, set null clears it to inherit Main chat; non-empty new bindings are refused",
 		Value: "null clears the orphaned override; no other value is accepted"}}
 	setting.get = func(ctx context.Context) (string, error) {
-		var current modelRecord
-		found, err := s.store().Setting(ctx, modelRecordKey(id), &current)
+		var current models.ModelRecord
+		found, err := s.store().Setting(ctx, models.ModelRecordKey(id), &current)
 		if err != nil {
 			return "", err
 		}
 		if !found {
-			return "", errModelPurposeNotFound
+			return "", models.ErrModelPurposeNotFound
 		}
 		raw, err := json.Marshal(map[string]any{"key": key, "revision": current.Revision, "override": current.Binding, "task_exists": false})
 		return string(raw), err
@@ -67,29 +68,29 @@ func (s *Service) orphanTaskID(ctx context.Context, id string) (bool, error) {
 	return true, nil
 }
 
-func (s *Service) orphanTaskRecordLocked(ctx context.Context, id string) (modelRecord, error) {
+func (s *Service) orphanTaskRecordLocked(ctx context.Context, id string) (models.ModelRecord, error) {
 	orphan, err := s.orphanTaskID(ctx, id)
 	if err != nil {
-		return modelRecord{}, err
+		return models.ModelRecord{}, err
 	}
 	if !orphan {
-		return modelRecord{}, errors.New("the task exists again; its model override was not cleared")
+		return models.ModelRecord{}, errors.New("the task exists again; its model override was not cleared")
 	}
-	var record modelRecord
-	found, err := s.store().Setting(ctx, modelRecordKey(id), &record)
+	var record models.ModelRecord
+	found, err := s.store().Setting(ctx, models.ModelRecordKey(id), &record)
 	if err != nil {
-		return modelRecord{}, err
+		return models.ModelRecord{}, err
 	}
 	if !found || record.Binding == (ModelBinding{}) {
-		return modelRecord{}, errModelPurposeNotFound
+		return models.ModelRecord{}, models.ErrModelPurposeNotFound
 	}
 	return record, nil
 }
 
 func (s *Service) prepareOrphanTaskClear(ctx context.Context, id string) (*ownChange, error) {
-	s.models.mu.Lock()
+	s.models().LockModels()
 	record, err := s.orphanTaskRecordLocked(ctx, id)
-	s.models.mu.Unlock()
+	s.models().UnlockModels()
 	if err != nil {
 		return nil, err
 	}
@@ -100,27 +101,27 @@ func (s *Service) prepareOrphanTaskClear(ctx context.Context, id string) (*ownCh
 			"task": id, "before": modelGroupCardBinding(l, record.Binding),
 			"after": i18n.T(l, "assistant-settings_tool.orphan_task_inherit")})
 	}, apply: func(ctx context.Context) (string, error) {
-		s.models.mu.Lock()
+		s.models().LockModels()
 		current, err := s.orphanTaskRecordLocked(ctx, id)
 		if err == nil && (current.Revision != revision || current.Binding != record.Binding) {
 			err = fmt.Errorf("the orphaned task override changed after the card was shown: %w", approvalops.ErrStale)
 		}
 		if err == nil {
-			err = s.saveModelRecord(ctx, id, revision, ModelBinding{})
+			err = s.models().SaveModelRecord(ctx, id, revision, ModelBinding{})
 		}
-		s.models.mu.Unlock()
+		s.models().UnlockModels()
 		if err != nil {
 			return "", err
 		}
-		var saved modelRecord
-		found, err := s.store().Setting(ctx, modelRecordKey(id), &saved)
+		var saved models.ModelRecord
+		found, err := s.store().Setting(ctx, models.ModelRecordKey(id), &saved)
 		if err != nil || !found || saved.Binding != (ModelBinding{}) {
 			if err == nil {
 				err = errors.New("cleared override was not empty on read-back")
 			}
-			return "", ownerActionCompletedError{err: fmt.Errorf("cleared %s, but read-back failed: %w", modelKey(id), err)}
+			return "", ownerActionCompletedError{err: fmt.Errorf("cleared %s, but read-back failed: %w", models.ModelKey(id), err)}
 		}
-		raw, err := json.Marshal(map[string]any{"key": modelKey(id), "before": before, "revision": saved.Revision, "override": saved.Binding, "inherited": true})
+		raw, err := json.Marshal(map[string]any{"key": models.ModelKey(id), "before": before, "revision": saved.Revision, "override": saved.Binding, "inherited": true})
 		return string(raw), err
 	}}, nil
 }

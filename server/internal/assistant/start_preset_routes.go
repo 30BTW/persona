@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
 // startPresetRoutes: GET /api/v1/assistant/worker-presets?machine=<id> lists the Agent presets (the active model
@@ -21,7 +22,7 @@ func (s *Service) startPresetRoutes() {
 		machine := r.URL.Query().Get("machine")
 		m, ok := s.machineByName(ctx, machine)
 		if !ok {
-			apierr.Write(w, http.StatusNotFound, errUnknownMachine)
+			apierr.Write(w, http.StatusNotFound, models.ErrUnknownMachine)
 			return
 		}
 		out, err := s.machinePresets(ctx, m.ID, "") // by id: the rest of the manager addresses machines so, not by name or ssh alias
@@ -40,14 +41,14 @@ func (s *Service) startPresetRoutes() {
 // does not work. GET /api/v1/assistant/worker-presets lists them, and Agents read them before starting one
 // (presetsOn: dispatch_read's overview, a2a_sessions).
 func (s *Service) machinePresets(ctx context.Context, machine, host string) ([]workerPreset, error) {
-	launchers, err := s.pickerLaunchersOn(ctx, machine, host)
+	launchers, err := s.models().PickerLaunchersOn(ctx, machine, host)
 	if err != nil {
 		return nil, err
 	}
-	_, tiers := s.pickerTiers(ctx, machine, launchers)
+	_, tiers := s.models().PickerTiers(ctx, machine, launchers)
 	out := make([]workerPreset, 0, len(tiers))
 	for _, t := range tiers {
-		_, unavailable := s.launcherUnusable(ctx, machine, t.Launcher)
+		_, unavailable := s.models().LauncherUnusable(ctx, machine, t.Launcher)
 		out = append(out, workerPreset{
 			Name: t.Name, Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, Speed: t.Speed,
 			Description: t.Description, Unavailable: unavailable,

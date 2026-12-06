@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -33,7 +34,7 @@ func TestToolSearchRefusalIsItsOwnTurnError(t *testing.T) {
 	if userTurnError(proto.TurnErrorToolSearchUnsupported) {
 		t.Error("a tool-search refusal is not the user's to fix")
 	}
-	if got := classifyLauncherError(toolSearchRefusal); got == errKindModelRoute || got == errKindAuth {
+	if got := models.ClassifyLauncherError(toolSearchRefusal); got == models.ErrKindModelRoute || got == models.ErrKindAuth {
 		t.Errorf("launcher health class %q", got)
 	}
 

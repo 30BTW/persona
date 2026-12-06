@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -33,7 +34,7 @@ func TestLauncherBalancesReadsTheOfficialDeepSeekBalance(t *testing.T) {
 		requests = append(requests, r.Clone(context.Background()))
 		return probeResponse(r, 200, `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"12.34","granted_balance":"0.00","topped_up_balance":"12.34"}]}`), nil
 	})
-	accounts, known := s.LauncherBalances(context.Background())
+	accounts, known := s.models().LauncherBalances(context.Background())
 	if !known || len(accounts) != 1 {
 		t.Fatalf("known=%v accounts=%+v", known, accounts)
 	}
@@ -73,7 +74,7 @@ func TestLauncherBalancesKeepsAGenuineZero(t *testing.T) {
 	interceptProbe(t, func(r *http.Request) (*http.Response, error) {
 		return probeResponse(r, 200, `{"is_available":false,"balance_infos":[{"currency":"cny","total_balance":"0.00"}]}`), nil
 	})
-	accounts, _ := s.LauncherBalances(context.Background())
+	accounts, _ := s.models().LauncherBalances(context.Background())
 	if len(accounts) != 1 || accounts[0].Balance == nil || accounts[0].Balance.Amount != "0.00" || accounts[0].Balance.Currency != "CNY" || accounts[0].Problem != "" {
 		t.Fatalf("zero balance: %+v", accounts)
 	}
@@ -109,7 +110,7 @@ func TestLauncherBalancesReportsFailures(t *testing.T) {
 				}
 				return probeResponse(r, tc.status, tc.body), nil
 			})
-			accounts, known := s.LauncherBalances(context.Background())
+			accounts, known := s.models().LauncherBalances(context.Background())
 			if !known || len(accounts) != 1 || accounts[0].Problem != tc.want || accounts[0].Balance != nil {
 				t.Fatalf("%s: known=%v %+v", tc.name, known, accounts)
 			}
@@ -136,7 +137,7 @@ func TestLauncherBalancesIgnoresOtherOrigins(t *testing.T) {
 			asked = true
 			return probeResponse(r, 200, `{}`), nil
 		})
-		if accounts, known := s.LauncherBalances(context.Background()); !known || len(accounts) != 0 || asked {
+		if accounts, known := s.models().LauncherBalances(context.Background()); !known || len(accounts) != 0 || asked {
 			t.Fatalf("%s: known=%v accounts=%+v asked=%v", base, known, accounts, asked)
 		}
 	}
@@ -150,11 +151,11 @@ func TestLauncherBalancesUsesAComputersKey(t *testing.T) {
 		`{"name":"deepseek","base_url":"https://api.deepseek.com/anthropic","model":"deepseek-v4-pro"}`); code != 200 {
 		t.Fatal(code, raw)
 	}
-	sealed, err := s.sealKey(fakeKey)
+	sealed, err := s.models().SealKey(fakeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.putSetting(context.Background(), launchersMachineKeysKey, []machineKey{{Launcher: "deepseek", Machine: "m1", KeySealed: sealed}}); err != nil {
+	if err := s.models().PutSetting(context.Background(), models.LaunchersMachineKeysKey, []models.MachineKey{{Launcher: "deepseek", Machine: "m1", KeySealed: sealed}}); err != nil {
 		t.Fatal(err)
 	}
 	var key string
@@ -162,7 +163,7 @@ func TestLauncherBalancesUsesAComputersKey(t *testing.T) {
 		key = r.Header.Get("Authorization")
 		return probeResponse(r, 200, `{"balance_infos":[{"currency":"CNY","total_balance":"3.00"}]}`), nil
 	})
-	accounts, _ := s.LauncherBalances(context.Background())
+	accounts, _ := s.models().LauncherBalances(context.Background())
 	if len(accounts) != 1 || accounts[0].Balance == nil || accounts[0].Balance.Amount != "3.00" || key != "Bearer "+fakeKey {
 		t.Fatalf("accounts=%+v key=%q", accounts, key)
 	}
@@ -182,7 +183,7 @@ func TestLauncherBalancesDeduplicatesOneKey(t *testing.T) {
 		requests++
 		return probeResponse(r, 200, `{"balance_infos":[{"currency":"CNY","total_balance":"1.00"}]}`), nil
 	})
-	accounts, _ := s.LauncherBalances(context.Background())
+	accounts, _ := s.models().LauncherBalances(context.Background())
 	if len(accounts) != 1 || requests != 1 {
 		t.Fatalf("accounts=%+v requests=%d", accounts, requests)
 	}
@@ -195,11 +196,11 @@ func TestLauncherBalancesTriesTheNextComputersKey(t *testing.T) {
 		`{"name":"deepseek","base_url":"https://api.deepseek.com/anthropic","model":"deepseek-v4-pro"}`); code != 200 {
 		t.Fatal(code, raw)
 	}
-	sealed, err := s.sealKey(fakeKey)
+	sealed, err := s.models().SealKey(fakeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.putSetting(context.Background(), launchersMachineKeysKey, []machineKey{
+	if err := s.models().PutSetting(context.Background(), models.LaunchersMachineKeysKey, []models.MachineKey{
 		{Launcher: "deepseek", Machine: "a-first", KeySealed: "not-a-sealed-value"},
 		{Launcher: "deepseek", Machine: "b-second", KeySealed: sealed},
 	}); err != nil {
@@ -210,7 +211,7 @@ func TestLauncherBalancesTriesTheNextComputersKey(t *testing.T) {
 		key = r.Header.Get("Authorization")
 		return probeResponse(r, 200, `{"balance_infos":[{"currency":"CNY","total_balance":"3.00"}]}`), nil
 	})
-	accounts, known := s.LauncherBalances(context.Background())
+	accounts, known := s.models().LauncherBalances(context.Background())
 	if !known || len(accounts) != 1 || accounts[0].Balance == nil || accounts[0].Balance.Amount != "3.00" || key != "Bearer "+fakeKey {
 		t.Fatalf("known=%v accounts=%+v key=%q", known, accounts, key)
 	}
@@ -220,14 +221,14 @@ func TestLauncherBalancesTriesTheNextComputersKey(t *testing.T) {
 // provider turning the key away ("rejected") (#11825).
 func TestLauncherBalancesReportsAnUnopenableKeyAsFailed(t *testing.T) {
 	s, _ := launcherTestService(t)
-	putLaunchers(t, s, storedLauncher{KeySealed: "not-a-sealed-value",
+	putLaunchers(t, s, models.StoredLauncher{KeySealed: "not-a-sealed-value",
 		ManagedLauncher: proto.ManagedLauncher{Name: "deepseek", BaseURL: "https://api.deepseek.com/anthropic"}})
 	asked := false
 	interceptProbe(t, func(r *http.Request) (*http.Response, error) {
 		asked = true
 		return probeResponse(r, 200, `{"balance_infos":[{"currency":"CNY","total_balance":"1.00"}]}`), nil
 	})
-	accounts, known := s.LauncherBalances(context.Background())
+	accounts, known := s.models().LauncherBalances(context.Background())
 	if !known || len(accounts) != 1 || accounts[0].Problem != "failed" || accounts[0].Balance != nil || asked {
 		t.Fatalf("known=%v accounts=%+v asked=%v", known, accounts, asked)
 	}
@@ -237,12 +238,12 @@ func TestLauncherBalancesReportsAnUnopenableKeyAsFailed(t *testing.T) {
 func TestLauncherBalancesReportsASharedBrokenKeyOnce(t *testing.T) {
 	s, _ := launcherTestService(t)
 	putLaunchers(t, s,
-		storedLauncher{KeySealed: "not-a-sealed-value",
+		models.StoredLauncher{KeySealed: "not-a-sealed-value",
 			ManagedLauncher: proto.ManagedLauncher{Name: "deepseek", BaseURL: "https://api.deepseek.com/anthropic"}},
-		storedLauncher{KeySealed: "not-a-sealed-value",
+		models.StoredLauncher{KeySealed: "not-a-sealed-value",
 			ManagedLauncher: proto.ManagedLauncher{Name: "deepseek-flash", BaseURL: "https://api.deepseek.com/anthropic"}},
 	)
-	accounts, known := s.LauncherBalances(context.Background())
+	accounts, known := s.models().LauncherBalances(context.Background())
 	if !known || len(accounts) != 1 || accounts[0].Problem != "failed" || accounts[0].Balance != nil {
 		t.Fatalf("known=%v accounts=%+v", known, accounts)
 	}
@@ -266,24 +267,24 @@ func (s keyFailStore) Setting(ctx context.Context, key string, out any) (bool, e
 func TestLauncherBalancesKeepsSamplesWhenTheMachineKeyStoreCannotBeRead(t *testing.T) {
 	ctx := context.Background()
 	s, _, st := modelService(t)
-	putLaunchers(t, s, storedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{
 		ManagedLauncher: proto.ManagedLauncher{Name: "deepseek", BaseURL: "https://api.deepseek.com/anthropic"}})
-	sealed, err := s.sealKey(fakeKey)
+	sealed, err := s.models().SealKey(fakeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.putSetting(ctx, launchersMachineKeysKey, []machineKey{{Launcher: "deepseek", Machine: "m1", KeySealed: sealed}}); err != nil {
+	if err := s.models().PutSetting(ctx, models.LaunchersMachineKeysKey, []models.MachineKey{{Launcher: "deepseek", Machine: "m1", KeySealed: sealed}}); err != nil {
 		t.Fatal(err)
 	}
 	interceptProbe(t, func(r *http.Request) (*http.Response, error) {
 		return probeResponse(r, 200, `{"balance_infos":[{"currency":"CNY","total_balance":"3.00"}]}`), nil
 	})
-	if accounts, known := s.LauncherBalances(ctx); !known || len(accounts) != 1 || accounts[0].Balance == nil {
+	if accounts, known := s.models().LauncherBalances(ctx); !known || len(accounts) != 1 || accounts[0].Balance == nil {
 		t.Fatalf("first read: known=%v accounts=%+v", known, accounts)
 	}
 
-	s.setStore(func() Store { return keyFailStore{Store: st, fail: launchersMachineKeysKey} })
-	if accounts, known := s.LauncherBalances(ctx); known || accounts != nil {
+	s.setStore(func() Store { return keyFailStore{Store: st, fail: models.LaunchersMachineKeysKey} })
+	if accounts, known := s.models().LauncherBalances(ctx); known || accounts != nil {
 		t.Fatalf("an unreadable key store must not answer: known=%v accounts=%+v", known, accounts)
 	}
 }
@@ -292,11 +293,11 @@ func TestLauncherBalancesKeepsSamplesWhenTheMachineKeyStoreCannotBeRead(t *testi
 // computer it names, with the same no-redirect policy as a probe (#11825).
 func TestBalanceClientFollowsTheLaunchersRoute(t *testing.T) {
 	s, _ := launcherTestService(t)
-	direct, err := s.balanceClient(storedLauncher{})
-	if err != nil || direct.Timeout != balanceTimeout || direct.CheckRedirect == nil || direct.Transport != nil {
+	direct, err := s.models().BalanceClient(models.StoredLauncher{})
+	if err != nil || direct.Timeout != models.BalanceTimeout || direct.CheckRedirect == nil || direct.Transport != nil {
 		t.Fatalf("direct: err=%v client=%+v", err, direct)
 	}
-	proxied, err := s.balanceClient(storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+	proxied, err := s.models().BalanceClient(models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 		Proxy: "http://proxy.example.com:8080", NoProxy: "localhost"}})
 	if err != nil {
 		t.Fatalf("proxied err: %v", err)
@@ -319,11 +320,11 @@ func TestBalanceClientFollowsTheLaunchersRoute(t *testing.T) {
 	if u, err := tr.Proxy(bypassed); err != nil || u != nil {
 		t.Fatalf("no_proxy must exempt its addresses: %v %v", u, err)
 	}
-	via, err := s.balanceClient(storedLauncher{ViaMachine: "m1"})
+	via, err := s.models().BalanceClient(models.StoredLauncher{ViaMachine: "m1"})
 	if err != nil {
 		t.Fatalf("via err: %v", err)
 	}
-	if v, ok := via.Transport.(viaNode); !ok || v.machine != "m1" || v.s != s {
+	if v, ok := via.Transport.(models.ViaNode); !ok || v.Machine != "m1" || v.S != s.models() {
 		t.Fatalf("via machine: %#v", via.Transport)
 	}
 }
@@ -343,11 +344,11 @@ func TestLauncherBalancesRejectsInvalidOrHostlessProxyWithoutDirectRequest(t *te
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := launcherTestService(t)
-			sealed, err := s.sealKey(fakeKey)
+			sealed, err := s.models().SealKey(fakeKey)
 			if err != nil {
 				t.Fatal(err)
 			}
-			l := storedLauncher{
+			l := models.StoredLauncher{
 				KeySealed: sealed,
 				ManagedLauncher: proto.ManagedLauncher{
 					Name:    "deepseek",
@@ -355,7 +356,7 @@ func TestLauncherBalancesRejectsInvalidOrHostlessProxyWithoutDirectRequest(t *te
 					Proxy:   tc.proxy,
 				},
 			}
-			if client, err := s.balanceClient(l); err == nil || client != nil {
+			if client, err := s.models().BalanceClient(l); err == nil || client != nil {
 				t.Fatalf("balanceClient(%q) must return error, got client=%+v err=%v", tc.proxy, client, err)
 			}
 			putLaunchers(t, s, l)
@@ -364,7 +365,7 @@ func TestLauncherBalancesRejectsInvalidOrHostlessProxyWithoutDirectRequest(t *te
 				asked = true
 				return probeResponse(r, http.StatusOK, `{"balance_infos":[{"currency":"CNY","total_balance":"12.34"}]}`), nil
 			})
-			accounts, known := s.LauncherBalances(context.Background())
+			accounts, known := s.models().LauncherBalances(context.Background())
 			if !known || len(accounts) != 1 || accounts[0].Balance != nil || accounts[0].Problem != "failed" || asked {
 				t.Fatalf("proxy %q must fail without sending a direct request: known=%v asked=%v accounts=%+v", tc.proxy, known, asked, accounts)
 			}
@@ -392,7 +393,7 @@ func TestLauncherBalancesCredentialChangesWhenReferenceRotates(t *testing.T) {
 		`{"name":"deepseek","base_url":"https://api.deepseek.com/anthropic","model":"deepseek-v4-pro","api_key_reference":"`+ref+`"}`); code != 200 {
 		t.Fatal(code, raw)
 	}
-	storedBefore := s.storedLaunchers(ctx)
+	storedBefore := s.models().StoredLaunchers(ctx)
 	if len(storedBefore) != 1 || storedBefore[0].KeySealed == "" {
 		t.Fatalf("stored: %+v", storedBefore)
 	}
@@ -409,7 +410,7 @@ func TestLauncherBalancesCredentialChangesWhenReferenceRotates(t *testing.T) {
 		}
 	})
 
-	first, known := s.LauncherBalances(ctx)
+	first, known := s.models().LauncherBalances(ctx)
 	if !known || len(first) != 1 || first[0].Balance == nil || first[0].Balance.Amount != "12.34" || first[0].Problem != "" {
 		t.Fatalf("first read: known=%v %+v", known, first)
 	}
@@ -417,8 +418,8 @@ func TestLauncherBalancesCredentialChangesWhenReferenceRotates(t *testing.T) {
 	if first[0].BalanceCredential != hex.EncodeToString(want1[:]) {
 		t.Fatalf("first credential=%q want=%q", first[0].BalanceCredential, hex.EncodeToString(want1[:]))
 	}
-	if first[0].BalanceSealedCredential != sealedCredential(sealedBefore) {
-		t.Fatalf("first sealed credential=%q want=%q", first[0].BalanceSealedCredential, sealedCredential(sealedBefore))
+	if first[0].BalanceSealedCredential != models.SealedCredential(sealedBefore) {
+		t.Fatalf("first sealed credential=%q want=%q", first[0].BalanceSealedCredential, models.SealedCredential(sealedBefore))
 	}
 
 	// Temporarily fail reference resolution without changing the stored sealed reference (e.g. vault locked).
@@ -426,26 +427,26 @@ func TestLauncherBalancesCredentialChangesWhenReferenceRotates(t *testing.T) {
 	vault.mu.Lock()
 	delete(vault.values, ref)
 	vault.mu.Unlock()
-	tempBroken, known := s.LauncherBalances(ctx)
+	tempBroken, known := s.models().LauncherBalances(ctx)
 	if !known || len(tempBroken) != 1 || tempBroken[0].Balance != nil || tempBroken[0].Problem != "failed" {
 		t.Fatalf("temporary broken reference read: known=%v %+v", known, tempBroken)
 	}
 	if tempBroken[0].BalanceCredential != "" {
 		t.Fatalf("temporary broken read must leave BalanceCredential empty, got %q", tempBroken[0].BalanceCredential)
 	}
-	if tempBroken[0].BalanceSealedCredential != sealedCredential(sealedBefore) {
-		t.Fatalf("temporary broken sealed credential=%q want=%q", tempBroken[0].BalanceSealedCredential, sealedCredential(sealedBefore))
+	if tempBroken[0].BalanceSealedCredential != models.SealedCredential(sealedBefore) {
+		t.Fatalf("temporary broken sealed credential=%q want=%q", tempBroken[0].BalanceSealedCredential, models.SealedCredential(sealedBefore))
 	}
 
 	// Rotate the secret behind the same sealed reference without touching the stored launcher.
 	vault.mu.Lock()
 	vault.values[ref] = key2
 	vault.mu.Unlock()
-	if storedAfter := s.storedLaunchers(ctx); len(storedAfter) != 1 || storedAfter[0].KeySealed != sealedBefore {
+	if storedAfter := s.models().StoredLaunchers(ctx); len(storedAfter) != 1 || storedAfter[0].KeySealed != sealedBefore {
 		t.Fatalf("sealed reference should be unchanged: %+v", storedAfter)
 	}
 
-	second, known := s.LauncherBalances(ctx)
+	second, known := s.models().LauncherBalances(ctx)
 	if !known || len(second) != 1 || second[0].Balance != nil || second[0].Problem != "rejected" {
 		t.Fatalf("rotated read: known=%v %+v", known, second)
 	}
@@ -453,8 +454,8 @@ func TestLauncherBalancesCredentialChangesWhenReferenceRotates(t *testing.T) {
 	if second[0].BalanceCredential != hex.EncodeToString(want2[:]) {
 		t.Fatalf("rotated credential=%q want=%q", second[0].BalanceCredential, hex.EncodeToString(want2[:]))
 	}
-	if second[0].BalanceSealedCredential != sealedCredential(sealedBefore) {
-		t.Fatalf("rotated sealed credential=%q want=%q", second[0].BalanceSealedCredential, sealedCredential(sealedBefore))
+	if second[0].BalanceSealedCredential != models.SealedCredential(sealedBefore) {
+		t.Fatalf("rotated sealed credential=%q want=%q", second[0].BalanceSealedCredential, models.SealedCredential(sealedBefore))
 	}
 	if second[0].BalanceCredential == first[0].BalanceCredential {
 		t.Fatalf("rotating a reference must change BalanceCredential: %q", second[0].BalanceCredential)
@@ -475,28 +476,28 @@ func TestLauncherBalancesCredentialChangesWhenReferenceRotates(t *testing.T) {
 	vault.mu.Lock()
 	delete(vault.values, ref2)
 	vault.mu.Unlock()
-	storedReplaced := s.storedLaunchers(ctx)
+	storedReplaced := s.models().StoredLaunchers(ctx)
 	if len(storedReplaced) != 1 || storedReplaced[0].KeySealed == "" || storedReplaced[0].KeySealed == sealedBefore {
 		t.Fatalf("replaced stored launcher: %+v", storedReplaced)
 	}
-	replaced, known := s.LauncherBalances(ctx)
+	replaced, known := s.models().LauncherBalances(ctx)
 	if !known || len(replaced) != 1 || replaced[0].Balance != nil || replaced[0].Problem != "failed" {
 		t.Fatalf("replaced reference read: known=%v %+v", known, replaced)
 	}
 	if replaced[0].BalanceCredential != "" {
 		t.Fatalf("replaced unopenable read must leave BalanceCredential empty, got %q", replaced[0].BalanceCredential)
 	}
-	if replaced[0].BalanceSealedCredential != sealedCredential(storedReplaced[0].KeySealed) || replaced[0].BalanceSealedCredential == first[0].BalanceSealedCredential {
-		t.Fatalf("replaced sealed credential=%q want=%q (distinct from %q)", replaced[0].BalanceSealedCredential, sealedCredential(storedReplaced[0].KeySealed), first[0].BalanceSealedCredential)
+	if replaced[0].BalanceSealedCredential != models.SealedCredential(storedReplaced[0].KeySealed) || replaced[0].BalanceSealedCredential == first[0].BalanceSealedCredential {
+		t.Fatalf("replaced sealed credential=%q want=%q (distinct from %q)", replaced[0].BalanceSealedCredential, models.SealedCredential(storedReplaced[0].KeySealed), first[0].BalanceSealedCredential)
 	}
 }
 
 // Multiple slow launchers must not consume the whole poll budget sequentially and starve a later healthy launcher
 // (#11825): deduplicated balance reads run concurrently with a bounded worker count.
 func TestLauncherBalancesReadsConcurrentlySoSlowLaunchersDoNotStarveHealthyOnes(t *testing.T) {
-	oldTimeout := balanceTimeout
-	balanceTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { balanceTimeout = oldTimeout })
+	oldTimeout := models.BalanceTimeout
+	models.BalanceTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { models.BalanceTimeout = oldTimeout })
 
 	s, mux := launcherTestService(t)
 	for _, tc := range []struct{ name, key string }{
@@ -524,7 +525,7 @@ func TestLauncherBalancesReadsConcurrentlySoSlowLaunchersDoNotStarveHealthyOnes(
 	// healthy was ever attempted.
 	ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
 	defer cancel()
-	accounts, known := s.LauncherBalances(ctx)
+	accounts, known := s.models().LauncherBalances(ctx)
 	if !known || len(accounts) != 3 {
 		t.Fatalf("known=%v accounts=%+v", known, accounts)
 	}
@@ -546,12 +547,12 @@ func TestLauncherBalancesReadsConcurrentlySoSlowLaunchersDoNotStarveHealthyOnes(
 // When the overall poll context expires before every launcher gets a full attempt, neither in-flight nor queued
 // launchers are misreported as unreachable (#11825).
 func TestLauncherBalancesDoesNotTurnContextExhaustionIntoUnreachable(t *testing.T) {
-	oldTimeout, oldWorkers := balanceTimeout, balanceReadWorkers
-	balanceTimeout = 2 * time.Second
-	balanceReadWorkers = 2
+	oldTimeout, oldWorkers := models.BalanceTimeout, models.BalanceReadWorkers
+	models.BalanceTimeout = 2 * time.Second
+	models.BalanceReadWorkers = 2
 	t.Cleanup(func() {
-		balanceTimeout = oldTimeout
-		balanceReadWorkers = oldWorkers
+		models.BalanceTimeout = oldTimeout
+		models.BalanceReadWorkers = oldWorkers
 	})
 
 	s, mux := launcherTestService(t)
@@ -578,7 +579,7 @@ func TestLauncherBalancesDoesNotTurnContextExhaustionIntoUnreachable(t *testing.
 
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
 	defer cancel()
-	accounts, known := s.LauncherBalances(ctx)
+	accounts, known := s.models().LauncherBalances(ctx)
 	if !known || len(accounts) != 3 {
 		t.Fatalf("known=%v accounts=%+v", known, accounts)
 	}
@@ -620,11 +621,11 @@ func TestLauncherBalancesPrefersPerComputerKeyOverGlobalKey(t *testing.T) {
 			`{"name":"deepseek","base_url":"https://api.deepseek.com/anthropic","model":"deepseek-v4-pro","api_key":"`+globalKey+`"}`); code != 200 {
 			t.Fatal(code, raw)
 		}
-		sealedM1, err := s.sealKey(m1Key)
+		sealedM1, err := s.models().SealKey(m1Key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.putSetting(context.Background(), launchersMachineKeysKey, []machineKey{
+		if err := s.models().PutSetting(context.Background(), models.LaunchersMachineKeysKey, []models.MachineKey{
 			{Launcher: "deepseek", Machine: "m1", KeySealed: sealedM1},
 		}); err != nil {
 			t.Fatal(err)
@@ -634,7 +635,7 @@ func TestLauncherBalancesPrefersPerComputerKeyOverGlobalKey(t *testing.T) {
 			gotAuth = r.Header.Get("Authorization")
 			return respondByKey(r)
 		})
-		accounts, known := s.LauncherBalances(context.Background())
+		accounts, known := s.models().LauncherBalances(context.Background())
 		if !known || len(accounts) != 1 || accounts[0].Balance == nil || accounts[0].Balance.Amount != "88.88" || gotAuth != "Bearer "+m1Key {
 			t.Fatalf("per-computer key must override global key: known=%v auth=%q accounts=%+v", known, gotAuth, accounts)
 		}
@@ -642,25 +643,25 @@ func TestLauncherBalancesPrefersPerComputerKeyOverGlobalKey(t *testing.T) {
 
 	t.Run("shareSelected ignores out-of-scope machine keys and prefers in-scope overrides", func(t *testing.T) {
 		s, _ := launcherTestService(t)
-		sealedGlobal, err := s.sealKey(globalKey)
+		sealedGlobal, err := s.models().SealKey(globalKey)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sealedM1, err := s.sealKey(m1Key)
+		sealedM1, err := s.models().SealKey(m1Key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sealedB, err := s.sealKey(bKey)
+		sealedB, err := s.models().SealKey(bKey)
 		if err != nil {
 			t.Fatal(err)
 		}
-		putLaunchers(t, s, storedLauncher{
+		putLaunchers(t, s, models.StoredLauncher{
 			KeySealed:       sealedGlobal,
-			Share:           shareSelected,
+			Share:           models.ShareSelected,
 			ScopeMachines:   []string{"m2"},
 			ManagedLauncher: proto.ManagedLauncher{Name: "deepseek", BaseURL: "https://api.deepseek.com/anthropic"},
 		})
-		if err := s.putSetting(context.Background(), launchersMachineKeysKey, []machineKey{
+		if err := s.models().PutSetting(context.Background(), models.LaunchersMachineKeysKey, []models.MachineKey{
 			{Launcher: "deepseek", Machine: "m1", KeySealed: sealedM1},
 			{Launcher: "deepseek", Machine: "b-override", KeySealed: sealedB},
 		}); err != nil {
@@ -668,19 +669,19 @@ func TestLauncherBalancesPrefersPerComputerKeyOverGlobalKey(t *testing.T) {
 		}
 		interceptProbe(t, respondByKey)
 		// m2 has no machine key and m1/b-override are out of scope -> falls back to globalKey (12.34).
-		accounts, known := s.LauncherBalances(context.Background())
+		accounts, known := s.models().LauncherBalances(context.Background())
 		if !known || len(accounts) != 1 || accounts[0].Balance == nil || accounts[0].Balance.Amount != "12.34" {
 			t.Fatalf("in-scope machine without override must use global fallback: known=%v accounts=%+v", known, accounts)
 		}
 
 		// Adding b-override alongside a-default in ScopeMachines must still prefer b-override's per-computer key (66.66).
-		putLaunchers(t, s, storedLauncher{
+		putLaunchers(t, s, models.StoredLauncher{
 			KeySealed:       sealedGlobal,
-			Share:           shareSelected,
+			Share:           models.ShareSelected,
 			ScopeMachines:   []string{"a-default", "b-override"},
 			ManagedLauncher: proto.ManagedLauncher{Name: "deepseek", BaseURL: "https://api.deepseek.com/anthropic"},
 		})
-		accounts, known = s.LauncherBalances(context.Background())
+		accounts, known = s.models().LauncherBalances(context.Background())
 		if !known || len(accounts) != 1 || accounts[0].Balance == nil || accounts[0].Balance.Amount != "66.66" {
 			t.Fatalf("in-scope per-computer override must beat global fallback: known=%v accounts=%+v", known, accounts)
 		}
@@ -701,19 +702,19 @@ func TestLauncherBalancesViaMachineRejectsBrokenOverride(t *testing.T) {
 		s, _ := launcherTestService(t)
 		devs := &viaDevs{}
 		s.devs = devs
-		sealedGlobal, _ := s.sealKey(globalKey)
-		putLaunchers(t, s, storedLauncher{
+		sealedGlobal, _ := s.models().SealKey(globalKey)
+		putLaunchers(t, s, models.StoredLauncher{
 			KeySealed:       sealedGlobal,
 			ViaMachine:      "server",
 			ManagedLauncher: proto.ManagedLauncher{Name: "deepseek", BaseURL: "https://api.deepseek.com/anthropic"},
 		})
-		if err := s.putSetting(context.Background(), launchersMachineKeysKey, []machineKey{
+		if err := s.models().PutSetting(context.Background(), models.LaunchersMachineKeysKey, []models.MachineKey{
 			{Launcher: "deepseek", Machine: "server", KeySealed: "not-a-sealed-value"},
 		}); err != nil {
 			t.Fatal(err)
 		}
 		interceptProbe(t, respondByKey)
-		accounts, known := s.LauncherBalances(context.Background())
+		accounts, known := s.models().LauncherBalances(context.Background())
 		if !known || len(accounts) != 1 || accounts[0].Balance != nil || accounts[0].Problem != "failed" || devs.calls.Load() != 0 {
 			t.Fatalf("broken ViaMachine override must not fall back to global key: known=%v calls=%d accounts=%+v", known, devs.calls.Load(), accounts)
 		}

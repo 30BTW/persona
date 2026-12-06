@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -58,12 +59,12 @@ func TestLauncherQuotaKnownGatewaylessLaunchersReturnUnsupported(t *testing.T) {
 	ctx := context.Background()
 	for _, name := range []string{"claude", "orca-claude", "orca-codex", "orca-antigravity"} {
 		t.Run(name, func(t *testing.T) {
-			e, err := s.launcherQuota(ctx, name, "server", false)
+			e, err := s.models().LauncherQuota(ctx, name, "server", false)
 			if err != nil {
 				t.Fatalf("launcherQuota: %v", err)
 			}
-			if !errors.Is(e.cause, errNoGateway) {
-				t.Fatalf("cause = %v, want errNoGateway", e.cause)
+			if !errors.Is(e.Cause, models.ErrNoGateway) {
+				t.Fatalf("cause = %v, want errNoGateway", e.Cause)
 			}
 
 			rec := request(s, http.MethodGet, "/api/v1/launchers/"+name+"/quota?machine=server", "")
@@ -151,7 +152,7 @@ func TestLauncherQuotaNodeEmptyMetadataMapsToUnsupportedAndCaches(t *testing.T) 
 // unsupported answer (it already returned CodeNoGateway from models_hub.go).
 func TestLauncherQuotaManagedEmptyGatewayUnsupported(t *testing.T) {
 	s, _ := quotaTestService(t)
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed-official"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed-official"}})
 
 	rec := request(s, http.MethodGet, "/api/v1/launchers/managed-official/quota", "")
 	if rec.Code != http.StatusOK {
@@ -169,7 +170,7 @@ func TestLauncherQuotaManagedEmptyGatewayUnsupported(t *testing.T) {
 func TestLauncherQuotaUnknownNameStillNoLauncher(t *testing.T) {
 	s, _ := quotaTestService(t, proto.Launcher{Name: "orca-claude", Source: "orca"})
 	ctx := context.Background()
-	if _, err := s.launcherQuota(ctx, "ghost-launcher", "server", false); !errors.Is(err, errNoLauncher) {
+	if _, err := s.models().LauncherQuota(ctx, "ghost-launcher", "server", false); !errors.Is(err, models.ErrNoLauncher) {
 		t.Fatalf("launcherQuota err = %v, want errNoLauncher", err)
 	}
 	rec := request(s, http.MethodGet, "/api/v1/launchers/ghost-launcher/quota?machine=server", "")

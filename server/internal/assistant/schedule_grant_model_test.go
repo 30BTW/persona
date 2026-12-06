@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,7 +23,7 @@ func TestScheduleRunPersistenceDoesNotReadAnotherTasksGrantModel(t *testing.T) {
 	if run.ID == "" {
 		t.Fatal("run was not recorded")
 	}
-	key := modelRecordKey("task." + guarded.ID)
+	key := models.ModelRecordKey("task." + guarded.ID)
 	reads := st.readCount(key)
 	st.setFailRead(key)
 	if _, err := s.updateRunResult(run, runOK, "", true); err != nil {
@@ -121,13 +122,13 @@ func TestScheduleGrantModelEditsRevokeAuthorization(t *testing.T) {
 			// Explicit clearing restores inheritance and revokes the configured grant atomically.
 			patch(map[string]any{"launcher": "", "model": "", "effort": "", "execution_machine_id": ""})
 			cleared, _ := taskByID(g.s, "deps")
-			record, err := g.s.modelRecord(context.Background(), "task.deps")
+			record, err := g.s.models().ModelRecord(context.Background(), "task.deps")
 			if err != nil || record.Binding != (ModelBinding{}) || cleared.StartGrant != nil {
 				t.Fatalf("clear did not restore inheritance/revoke: %+v %+v %v", cleared, record, err)
 			}
 			g.s.endRound(machine, session, "deps")
 			machine, session = g.round("deps", nil)
-			base, err := g.s.resolveModel(context.Background(), "assistant")
+			base, err := g.s.models().ResolveModel(context.Background(), "assistant")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -167,7 +167,7 @@ func assistantModelUnavailable(result string) bool {
 }
 
 // assistantModelRouteRe matches gateway model-routing rejections beyond literal model_not_found strings (matching
-// assistant/launcher_health.go's errKindModelRoute).
+// assistant/models/launcher_health.go's errKindModelRoute).
 var assistantModelRouteRe = lazyre.New(`(?i)bare claude model name|cannot be routed|no account match|model[^.\n]{0,60}(not found|not supported|not available|does not exist|unknown)|unknown model|invalid model`)
 
 // assistantModelRouteUnavailable reports whether a failed turn's error says the requested model does not exist or

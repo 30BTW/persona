@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -20,7 +21,7 @@ func TestRecurringTaskKeepsItsConversationDuringLauncherDiscoveryFailure(t *test
 	setModel(t, s, "task.job", ModelBinding{Provider: "launcher.codex", Model: "task-model"})
 
 	catalog := func(baseURL string) {
-		s.invalidateLauncherListCache("server")
+		s.models().InvalidateLauncherListCache("server")
 		f.answerNode(DeviceLaunchersList, func(string, json.RawMessage) (any, error) {
 			return map[string]any{"launchers": []proto.Launcher{{Name: "codex", Agent: "codex", Source: "zshrc", BaseURL: baseURL}}}, nil
 		})
@@ -58,7 +59,7 @@ func TestRecurringTaskKeepsItsConversationDuringLauncherDiscoveryFailure(t *test
 	if first.Execution.Fingerprint == "" || first.Execution.BindingFingerprint == "" {
 		t.Fatalf("missing observed execution: %+v", first.Execution)
 	}
-	s.invalidateLauncherListCache("server")
+	s.models().InvalidateLauncherListCache("server")
 	f.answerNode(DeviceLaunchersList, func(string, json.RawMessage) (any, error) {
 		return nil, errors.New("synthetic catalog unavailable")
 	})
@@ -73,12 +74,12 @@ func TestRecurringTaskKeepsItsConversationDuringLauncherDiscoveryFailure(t *test
 	legacy.BindingFingerprint = "" // the previous release stored only the combined digest
 	stored.RunExecution = &legacy
 	setTasks(s, stored)
-	s.invalidateLauncherListCache("server")
+	s.models().InvalidateLauncherListCache("server")
 	f.answerNode(DeviceLaunchersList, func(string, json.RawMessage) (any, error) {
 		return nil, context.DeadlineExceeded
 	})
 	assertResumed(run(3), first)
-	s.invalidateLauncherListCache("server")
+	s.models().InvalidateLauncherListCache("server")
 	f.answerNode(DeviceLaunchersList, func(string, json.RawMessage) (any, error) {
 		return map[string]any{"launchers": []proto.Launcher{{Name: "codex", Agent: "codex", Source: "builtin"}}}, nil
 	})
@@ -128,8 +129,8 @@ func TestTaskExecutionInheritsOnItsComputer(t *testing.T) {
 			s := newTestService(t, f)
 			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.shared", Model: "main-only", Effort: "high"})
 			setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, ExecutionMachineID: "remote"})
-			b, err := s.resolveModel(context.Background(), "task.job")
-			if err != nil || b.Provider != launcherProvider(name) || b.Model != "" || b.Effort != "" {
+			b, err := s.models().ResolveModel(context.Background(), "task.job")
+			if err != nil || b.Provider != models.LauncherProvider(name) || b.Model != "" || b.Effort != "" {
 				t.Fatalf("wrong computer's inheritance: %+v %v", b, err)
 			}
 			first, err := runNow(t, s, "job")
@@ -228,7 +229,7 @@ func TestTaskExecutionMovingComputersKeepsInheritanceSparse(t *testing.T) {
 		if p := f.lastSend(t); p["launcher"] != machine+"-agent" || p["model"] != nil {
 			t.Fatalf("old computer's default leaked: %v", p)
 		}
-		rc, err := s.modelRecord(context.Background(), "task.job")
+		rc, err := s.models().ModelRecord(context.Background(), "task.job")
 		if err != nil || rc.Binding != (ModelBinding{}) {
 			t.Fatalf("inherited provider was pinned: %+v %v", rc, err)
 		}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -268,7 +269,7 @@ func TestATaskOnACodexLauncherTheHubCannotTellStarts(t *testing.T) {
 		attempts int
 	}{
 		{"hidden from the pickers", func(t *testing.T, s *Service, _ *fakeHub) {
-			if err := s.putSetting(context.Background(), launchersHiddenKey, []string{"codex-work"}); err != nil {
+			if err := s.models().PutSetting(context.Background(), models.LaunchersHiddenKey, []string{"codex-work"}); err != nil {
 				t.Fatal(err)
 			}
 		}, 1},

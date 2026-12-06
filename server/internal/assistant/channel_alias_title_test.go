@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,11 +23,11 @@ func TestChannelAliasTitleNamesRuntimeAndChannel(t *testing.T) {
 		t.Fatal(code, raw)
 	}
 	want := map[string]string{"gw-claude": "Claude Code · Team Gateway", "gw-codex": "Codex · Team Gateway", "gw-omp": "Oh My Pi · Team Gateway"}
-	for _, l := range s.storedLaunchers(ctx) {
-		if got := channelAliasTitle(l); got != want[l.Name] {
+	for _, l := range s.models().StoredLaunchers(ctx) {
+		if got := models.ChannelAliasTitle(l); got != want[l.Name] {
 			t.Errorf("%s: %q, want %q", l.Name, got, want[l.Name])
 		}
-		if strings.Contains(channelAliasTitle(l), l.Name) {
+		if strings.Contains(models.ChannelAliasTitle(l), l.Name) {
 			t.Errorf("%s: title shows the launcher ID", l.Name)
 		}
 	}
@@ -54,21 +55,5 @@ func TestChannelAliasTitleNamesRuntimeAndChannel(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Fatalf("no channel alias in the picker: %s", raw)
-	}
-}
-
-func TestChannelAliasTitleFallsBackToTheChannelName(t *testing.T) {
-	l := storedLauncher{channelAlias: "gw"}
-	l.Name, l.Agent = "gw-codex", "codex"
-	if got := channelAliasTitle(l); got != "Codex · gw" {
-		t.Fatalf("no display name: %q", got)
-	}
-	l.Agent = "newcli"
-	if got := channelAliasTitle(l); got != "newcli · gw" {
-		t.Fatalf("unknown runtime: %q", got)
-	}
-	l.Kind, l.DisplayName = "api", "Team Gateway"
-	if got := channelAliasTitle(l); got != "Team Gateway" {
-		t.Fatalf("direct API: %q", got)
 	}
 }

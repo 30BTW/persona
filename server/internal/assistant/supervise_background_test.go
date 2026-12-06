@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -1074,45 +1075,45 @@ func TestBackgroundSupervisorAloneDoesNotRouteAsks(t *testing.T) {
 func TestBackgroundSupervisorModelPurpose(t *testing.T) {
 	s, _, _ := modelService(t)
 	ctx := context.Background()
-	p, err := s.modelPurposeDef(ctx, purposeSupervise)
+	p, err := s.models().ModelPurposeDef(ctx, models.PurposeSupervise)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Parent != "assistant" || p.CategoryID != "assistant" || p.launch() != "headless" || modelRecordID(p) != purposeSupervise {
-		t.Fatalf("purpose = %+v, record %q", p, modelRecordID(p))
+	if p.Parent != "assistant" || p.CategoryID != "assistant" || p.LaunchForm() != "headless" || models.ModelRecordID(p) != models.PurposeSupervise {
+		t.Fatalf("purpose = %+v, record %q", p, models.ModelRecordID(p))
 	}
-	main, err := s.resolveModel(ctx, "assistant")
+	main, err := s.models().ResolveModel(ctx, "assistant")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.resolveModel(ctx, purposeSupervise); err != nil || got != main {
+	if got, err := s.models().ResolveModel(ctx, models.PurposeSupervise); err != nil || got != main {
 		t.Fatalf("with nothing saved it runs %+v, the main chat %+v (%v)", got, main, err)
 	}
-	if got := purposeOf(t, s, purposeSupervise); len(got.Fields) == 0 || got.Effective != purposeOf(t, s, "assistant").Effective {
+	if got := purposeOf(t, s, models.PurposeSupervise); len(got.Fields) == 0 || got.Effective != purposeOf(t, s, "assistant").Effective {
 		t.Fatalf("the purpose as the apps read it: %+v", got)
 	}
-	if r := modelRequest(s, "PATCH", purposeSupervise, `{"revision":0,"model":"small-model"}`); r.Code != 200 {
+	if r := modelRequest(s, "PATCH", models.PurposeSupervise, `{"revision":0,"model":"small-model"}`); r.Code != 200 {
 		t.Fatalf("giving it its own model: %d %s", r.Code, r.Body.String())
 	}
-	if got, err := s.resolveModel(ctx, purposeSupervise); err != nil || got.Model != "small-model" || got.Provider != main.Provider {
+	if got, err := s.models().ResolveModel(ctx, models.PurposeSupervise); err != nil || got.Model != "small-model" || got.Provider != main.Provider {
 		t.Fatalf("its own model: %+v %v", got, err)
 	}
-	if again, _ := s.resolveModel(ctx, "assistant"); again != main {
+	if again, _ := s.models().ResolveModel(ctx, "assistant"); again != main {
 		t.Fatalf("the main chat's model moved with it: %+v", again)
 	}
 	// The catalog lists it once, after the other built-in uses but the two meeting purposes (#5806, #7980), as the one
 	// read by its own id: an app that still asks for it apart finds it listed and draws one row.
 	var catalog struct {
-		Purposes []ModelPurpose `json:"purposes"`
+		Purposes []models.ModelPurpose `json:"purposes"`
 	}
 	if r := modelRequest(s, "GET", "", ""); r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &catalog) != nil {
 		t.Fatalf("catalog: %d %s", r.Code, r.Body.String())
 	}
-	listed := slices.DeleteFunc(slices.Clone(catalog.Purposes), func(p ModelPurpose) bool { return p.ID != purposeSupervise })
-	if len(listed) != 1 || catalog.Purposes[len(catalog.Purposes)-4].ID != purposeSupervise || catalog.Purposes[len(catalog.Purposes)-3].ID != purposeMeetingRoom {
+	listed := slices.DeleteFunc(slices.Clone(catalog.Purposes), func(p models.ModelPurpose) bool { return p.ID != models.PurposeSupervise })
+	if len(listed) != 1 || catalog.Purposes[len(catalog.Purposes)-4].ID != models.PurposeSupervise || catalog.Purposes[len(catalog.Purposes)-3].ID != purposeMeetingRoom {
 		t.Fatalf("the catalog's rows for it: %+v", listed)
 	}
-	if own := purposeOf(t, s, purposeSupervise); !reflect.DeepEqual(listed[0], own) || own.Description == "" || own.Launch != "headless" {
+	if own := purposeOf(t, s, models.PurposeSupervise); !reflect.DeepEqual(listed[0], own) || own.Description == "" || own.Launch != "headless" {
 		t.Fatalf("listed %+v, by its id %+v", listed[0], own)
 	}
 }
@@ -1122,22 +1123,22 @@ func TestBackgroundSupervisorModelPurpose(t *testing.T) {
 func TestProviderOfBackgroundSupervisorIsNotDeleted(t *testing.T) {
 	s, _, _ := modelService(t)
 	ctx := context.Background()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "supervise-only"}}, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "unused"}})
-	if uses, err := s.providerModelUses(ctx, "launcher.supervise-only"); err != nil || len(uses) != 0 {
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "supervise-only"}}, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "unused"}})
+	if uses, err := s.models().ProviderModelUses(ctx, "launcher.supervise-only"); err != nil || len(uses) != 0 {
 		t.Fatalf("before it is chosen: %v %v", uses, err)
 	}
-	if r := modelRequest(s, "PATCH", purposeSupervise, `{"revision":0,"provider":"launcher.supervise-only","model":"small-model"}`); r.Code != 200 {
+	if r := modelRequest(s, "PATCH", models.PurposeSupervise, `{"revision":0,"provider":"launcher.supervise-only","model":"small-model"}`); r.Code != 200 {
 		t.Fatalf("giving it its own provider: %d %s", r.Code, r.Body.String())
 	}
-	if main, err := s.resolveModel(ctx, "assistant"); err != nil || main.Provider == "launcher.supervise-only" {
+	if main, err := s.models().ResolveModel(ctx, "assistant"); err != nil || main.Provider == "launcher.supervise-only" {
 		t.Fatalf("the main chat runs on it too: %+v %v", main, err)
 	}
-	before, err := s.readStoredLaunchers(ctx)
+	before, err := s.models().ReadStoredLaunchers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		name := purposeName(l, purposeSupervise)
+		name := models.PurposeName(l, models.PurposeSupervise)
 		res, err := serveHTTP(ctx, s, assistantwire.HTTPRequest{
 			Method: "DELETE", Path: "/api/v1/launchers/supervise-only", Header: map[string][]string{"Accept-Language": {string(l)}},
 		}, s.lang)
@@ -1153,15 +1154,15 @@ func TestProviderOfBackgroundSupervisorIsNotDeleted(t *testing.T) {
 			t.Fatalf("%s delete: %d %s; want 409 %q", l, res.Status, res.Body, want)
 		}
 	}
-	if after, err := s.readStoredLaunchers(ctx); err != nil || !reflect.DeepEqual(after, before) {
+	if after, err := s.models().ReadStoredLaunchers(ctx); err != nil || !reflect.DeepEqual(after, before) {
 		t.Fatalf("the refused deletion changed the providers: %+v %v", after, err)
 	}
 	// One nothing runs on still goes, and so does this one once the background supervisor follows the main chat again.
 	if r := request(s, "DELETE", "/api/v1/launchers/unused", ""); r.Code != 200 {
 		t.Fatalf("an unused provider: %d %s", r.Code, r.Body.String())
 	}
-	rev := purposeOf(t, s, purposeSupervise).Revision
-	if r := modelRequest(s, "PATCH", purposeSupervise, fmt.Sprintf(`{"revision":%d,"provider":null,"model":null}`, rev)); r.Code != 200 {
+	rev := purposeOf(t, s, models.PurposeSupervise).Revision
+	if r := modelRequest(s, "PATCH", models.PurposeSupervise, fmt.Sprintf(`{"revision":%d,"provider":null,"model":null}`, rev)); r.Code != 200 {
 		t.Fatalf("following the main chat again: %d %s", r.Code, r.Body.String())
 	}
 	if r := request(s, "DELETE", "/api/v1/launchers/supervise-only", ""); r.Code != 200 {
@@ -1174,9 +1175,9 @@ func TestProviderOfBackgroundSupervisorIsNotDeleted(t *testing.T) {
 // provider of its own it is named alone.
 func TestProviderUsesNameTheBackgroundSupervisor(t *testing.T) {
 	s, _, _ := modelService(t)
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "shared"}}, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "supervise-only"}})
-	l := s.requestCtxLang(context.Background())
-	main, own, room, mainOnly := purposeName(l, "assistant"), purposeName(l, purposeSupervise), purposeName(l, purposeMeetingRoom), purposeName(l, purposeMain)
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "shared"}}, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "supervise-only"}})
+	l := s.models().RequestCtxLang(context.Background())
+	main, own, room, mainOnly := models.PurposeName(l, "assistant"), models.PurposeName(l, models.PurposeSupervise), models.PurposeName(l, purposeMeetingRoom), models.PurposeName(l, models.PurposeMain)
 	uses := func(name string) []string {
 		t.Helper()
 		r := request(s, "GET", "/api/v1/launchers/"+name+"/uses", "")
@@ -1192,7 +1193,7 @@ func TestProviderUsesNameTheBackgroundSupervisor(t *testing.T) {
 	if r := modelRequest(s, "PATCH", "assistant", fmt.Sprintf(`{"revision":%d,"provider":"launcher.shared","model":"big-model"}`, rev)); r.Code != 200 {
 		t.Fatalf("the main chat's provider: %d %s", r.Code, r.Body.String())
 	}
-	if p := purposeOf(t, s, purposeSupervise); p.Override.Provider != "" || p.Effective.Provider != "launcher.shared" {
+	if p := purposeOf(t, s, models.PurposeSupervise); p.Override.Provider != "" || p.Effective.Provider != "launcher.shared" {
 		t.Fatalf("it does not follow the main chat: %+v", p)
 	}
 	// The In-meeting conversation follows the main chat as well (#7980).
@@ -1212,7 +1213,7 @@ func TestProviderUsesNameTheBackgroundSupervisor(t *testing.T) {
 	if got := uses("supervise-only"); len(got) != 0 {
 		t.Fatalf("uses before it is chosen: %v", got)
 	}
-	if r := modelRequest(s, "PATCH", purposeSupervise, `{"revision":0,"provider":"launcher.supervise-only","model":"small-model"}`); r.Code != 200 {
+	if r := modelRequest(s, "PATCH", models.PurposeSupervise, `{"revision":0,"provider":"launcher.supervise-only","model":"small-model"}`); r.Code != 200 {
 		t.Fatalf("giving it its own provider: %d %s", r.Code, r.Body.String())
 	}
 	if got := uses("supervise-only"); !reflect.DeepEqual(got, []string{own}) {

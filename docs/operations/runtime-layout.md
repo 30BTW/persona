@@ -24,8 +24,8 @@ older version can still use.
 | `web/` | [Hub](../../server/internal/hub/web.go) | Yes | Yes | Active Web override for the installed Hub. A web deploy also leaves the previous build's hashed assets in it, listed by `.assets-own` ([web-swap.sh](../../scripts/deploy/web-swap.sh)). |
 | `hub.json` | [Hub](../../server/internal/hub/config.go) | Yes | Yes | Hub configuration and credentials used by database and settings migrations. |
 | `secret.key` | [Hub](../../server/internal/hub/secretkey.go) | Yes | Yes | Encryption key for secrets in the Hub database dump. |
-| `secret.key.prev` | [Manager key rotation](../../server/internal/assistant/keyrotate.go) | Yes | Yes | Fallback keys still needed to open secrets during rotation. |
-| `secret.key.next-*` | [Manager key rotation](../../server/internal/assistant/keyrotate.go) | Yes | Yes | Staged key material needed to recover an unfinished key rotation. |
+| `secret.key.prev` | [Manager key rotation](../../server/internal/assistant/models/keyrotate.go) | Yes | Yes | Fallback keys still needed to open secrets during rotation. |
+| `secret.key.next-*` | [Manager key rotation](../../server/internal/assistant/models/keyrotate.go) | Yes | Yes | Staged key material needed to recover an unfinished key rotation. |
 | `tls/` | [Hub](../../server/internal/hub/tlscert.go) | Yes | Yes | Hub TLS identity and trust material used by paired clients. |
 | `docker/db-password` | [Container installer](../../deploy/docker/personad.sh) | Yes | Yes | Password for the managed Postgres cluster, kept with its Hub configuration. |
 | `hub.machines_kept/` | [Hub and legacy restore tooling](../../server/internal/operations/backup/files.go) | Yes | Yes | Retained machine ownership files on older installs. Current ownership is in Postgres. |

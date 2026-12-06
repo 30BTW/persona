@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -56,32 +57,32 @@ func chooseDesktopForAgents(t *testing.T, s *Service, extra string) *http.Respon
 // uses, and the Inbox AI twin's and Lark /agent's own choices.
 func TestDesktopAppIsAgentsProviderOnly(t *testing.T) {
 	s, f := desktopHub(t)
-	l := s.requestCtxLang(context.Background())
+	l := s.models().RequestCtxLang(context.Background())
 	agents := purposeOf(t, s, "agent.new")
 	if !slices.Contains(agents.ProviderIDs, "launcher.claude-desktop") {
 		t.Fatalf("Agents does not offer the desktop app: %v", agents.ProviderIDs)
 	}
-	for _, id := range []string{"assistant", purposeMain, purposeSupervise, purposeMeetingRoom, purposeAgent, purposeLarkAgent, "kb", "inbox.triage"} {
+	for _, id := range []string{"assistant", models.PurposeMain, models.PurposeSupervise, purposeMeetingRoom, models.PurposeAgent, models.PurposeLarkAgent, "kb", "inbox.triage"} {
 		if p := purposeOf(t, s, id); slices.Contains(p.ProviderIDs, "launcher.claude-desktop") {
 			t.Fatalf("%s offers the desktop app: %v", id, p.ProviderIDs)
 		}
 	}
-	for _, p := range []string{"agent.new", "assistant", purposeAgent} {
+	for _, p := range []string{"agent.new", "assistant", models.PurposeAgent} {
 		if slices.ContainsFunc(purposeOf(t, s, p).ProviderIDs, func(id string) bool { return id == "launcher.codex-app" }) {
 			t.Fatalf("%s offers the Codex App", p)
 		}
 	}
 	var catalog struct {
-		Providers []ModelProvider `json:"providers"`
+		Providers []models.ModelProvider `json:"providers"`
 	}
 	if r := modelRequest(s, "GET", "", ""); r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &catalog) != nil {
 		t.Fatalf("catalog: %d %s", r.Code, r.Body.String())
 	}
-	i := slices.IndexFunc(catalog.Providers, func(p ModelProvider) bool { return p.ID == "launcher.claude-desktop" })
+	i := slices.IndexFunc(catalog.Providers, func(p models.ModelProvider) bool { return p.ID == "launcher.claude-desktop" })
 	if i < 0 {
 		t.Fatalf("no desktop provider: %+v", catalog.Providers)
 	}
-	if p := catalog.Providers[i]; p.Name != mc(l, "provider_claude_desktop") || p.Kind != "launcher" || p.Agent != "claude" ||
+	if p := catalog.Providers[i]; p.Name != models.Mc(l, "provider_claude_desktop") || p.Kind != "launcher" || p.Agent != "claude" ||
 		p.Source != proto.SourceClaudeDesktop || !slices.Equal(p.Machines, []string{"mac"}) {
 		t.Fatalf("desktop provider: %+v", p)
 	}
@@ -92,7 +93,7 @@ func TestDesktopAppIsAgentsProviderOnly(t *testing.T) {
 		if err := json.Unmarshal(raw, &args); err != nil {
 			return nil, err
 		}
-		if args.Name == claudeDesktopLauncher {
+		if args.Name == models.ClaudeDesktopLauncher {
 			return nil, errors.New("launcher claude-desktop not found")
 		}
 		return map[string]any{"agent": launcherAgent(args.Name)}, nil
@@ -102,7 +103,7 @@ func TestDesktopAppIsAgentsProviderOnly(t *testing.T) {
 	}
 	agents = purposeOf(t, s, "agent.new")
 	if agents.Effective.Provider != "launcher.claude-desktop" || agents.Effective.Model != "opus" || agents.Effective.Effort != "high" ||
-		agents.Status != modelUnverified {
+		agents.Status != models.ModelUnverified {
 		t.Fatalf("Agents after the save: %+v (%s)", agents.Effective, agents.Status)
 	}
 	// The app runs no read-only plan start: the permission mode Plan is refused for it.
@@ -115,26 +116,26 @@ func TestDesktopAppIsAgentsProviderOnly(t *testing.T) {
 // Code, and their row says why; one set apart keeps its own choice.
 func TestHeadlessAgentsUsesDoNotFollowTheDesktopApp(t *testing.T) {
 	s, _ := desktopHub(t)
-	l := s.requestCtxLang(context.Background())
+	l := s.models().RequestCtxLang(context.Background())
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.claude-desktop", Model: "opus"})
-	for _, id := range []string{purposeAgent, purposeLarkAgent} {
+	for _, id := range []string{models.PurposeAgent, models.PurposeLarkAgent} {
 		p := purposeOf(t, s, id)
-		if p.Effective.Provider != "launcher.claude" || p.Effective.Model != "" || p.InheritedFrom != mc(l, "source_desktop_fallback") ||
-			p.Status == mc(l, "status_provider_incompatible") {
+		if p.Effective.Provider != "launcher.claude" || p.Effective.Model != "" || p.InheritedFrom != models.Mc(l, "source_desktop_fallback") ||
+			p.Status == models.Mc(l, "status_provider_incompatible") {
 			t.Fatalf("%s: %+v from %q (%s)", id, p.Effective, p.InheritedFrom, p.Status)
 		}
-		b, err := s.resolveModel(context.Background(), id)
+		b, err := s.models().ResolveModel(context.Background(), id)
 		if err != nil || b.Provider != "launcher.claude" {
 			t.Fatalf("%s resolves to %+v %v", id, b, err)
 		}
 	}
-	setModel(t, s, purposeAgent, ModelBinding{Provider: "launcher.claude", Model: "sonnet"})
-	if p := purposeOf(t, s, purposeAgent); p.Effective.Model != "sonnet" || p.InheritedFrom != "" {
+	setModel(t, s, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", Model: "sonnet"})
+	if p := purposeOf(t, s, models.PurposeAgent); p.Effective.Model != "sonnet" || p.InheritedFrom != "" {
 		t.Fatalf("set apart: %+v from %q", p.Effective, p.InheritedFrom)
 	}
 	// Following another launcher, they follow it again.
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.other"})
-	if p := purposeOf(t, s, purposeLarkAgent); p.Effective.Provider != "launcher.other" || p.InheritedFrom != purposeName(l, "agent.new") {
+	if p := purposeOf(t, s, models.PurposeLarkAgent); p.Effective.Provider != "launcher.other" || p.InheritedFrom != models.PurposeName(l, "agent.new") {
 		t.Fatalf("Lark /agent after Agents moved: %+v from %q", p.Effective, p.InheritedFrom)
 	}
 }
@@ -167,7 +168,7 @@ func TestDesktopAppDefaultOnEachComputer(t *testing.T) {
 		t.Fatalf("l4's default: %v", d)
 	}
 	// Hidden from the pickers, a default still runs (#4659): the form says so where the computer has it.
-	if err := s.putSetting(ctx, launchersHiddenKey, []string{"claude-desktop"}); err != nil {
+	if err := s.models().PutSetting(ctx, models.LaunchersHiddenKey, []string{"claude-desktop"}); err != nil {
 		t.Fatal(err)
 	}
 	if d := defaultOn("mac"); d["provider"] != "claude-desktop" {
@@ -176,7 +177,7 @@ func TestDesktopAppDefaultOnEachComputer(t *testing.T) {
 	if d := defaultOn("l4"); d["provider"] != "claude" {
 		t.Fatalf("l4's default, hidden: %v", d)
 	}
-	if err := s.putSetting(ctx, launchersHiddenKey, []string{}); err != nil {
+	if err := s.models().PutSetting(ctx, models.LaunchersHiddenKey, []string{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -230,12 +231,12 @@ func TestDesktopAppDefaultOnAnUnreadableList(t *testing.T) {
 	delete(f.zshrc, "mac")
 	f.launcherList = nil // mac's live list can't be read
 	f.mu.Unlock()
-	s.models.zshrcMu.Lock()
-	s.models.zshrc = map[string][]proto.Launcher{"mac": {{Name: claudeDesktopLauncher, Source: proto.SourceClaudeDesktop, Agent: "claude"}}}
-	s.models.zshrcMu.Unlock()
+	s.models().ModelsConfigState().ZshrcMu.Lock()
+	s.models().ModelsConfigState().Zshrc = map[string][]proto.Launcher{"mac": {{Name: models.ClaudeDesktopLauncher, Source: proto.SourceClaudeDesktop, Agent: "claude"}}}
+	s.models().ModelsConfigState().ZshrcMu.Unlock()
 
 	params, err := s.AgentStartParams(ctx, AgentStartParams{MachineID: "mac", Params: map[string]any{"cwd": "", "launcher": ""}})
-	if err != nil || params["launcher"] != claudeDesktopLauncher {
+	if err != nil || params["launcher"] != models.ClaudeDesktopLauncher {
 		t.Fatalf("New Agent: %v %v", params, err)
 	}
 	out, err := s.runTool(ctx, "server", "conv9", "agent_start", json.RawMessage(`{"machine":"mac","cwd":"/Users/me/code","prompt":"Reply with pong"}`))

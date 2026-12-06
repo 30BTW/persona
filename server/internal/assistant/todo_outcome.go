@@ -229,7 +229,7 @@ func (s *Service) pullOutcome(ctx context.Context, t Todo, agents []outcomeAgent
 		in.Replies = append(in.Replies, prompts.TodoOutcomeReply{Machine: a.Machine, Cwd: a.Cwd, Text: clipMiddle(a.Text, outcomeReplyMax)})
 	}
 	var out taskOutcome
-	err := s.purposeModel("kb.project").JSONMax(ctx, prompts.RenderTodoOutcome(prompts.TodoOutcome{Language: language, Owner: s.owner(ctx)}),
+	err := s.models().PurposeModel("kb.project").JSONMax(ctx, prompts.RenderTodoOutcome(prompts.TodoOutcome{Language: language, Owner: s.owner(ctx)}),
 		prompts.RenderTodoOutcomeInput(in), 2048, &out)
 	return out, err
 }

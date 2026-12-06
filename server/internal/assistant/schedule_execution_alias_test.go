@@ -21,7 +21,7 @@ func TestTaskExecutionFoldedAliasKeepsModelEffortChecks(t *testing.T) {
 			{ID: "test-alias", Resolved: "test-model", Efforts: []string{"low"}},
 		}}
 		s := newTestService(t, f)
-		catalog, err := s.askLauncherModels(context.Background(), "server", "claude", false)
+		catalog, err := s.models().AskLauncherModels(context.Background(), "server", "claude", false)
 		if err != nil || len(catalog.Models) != 1 || !slices.Contains(catalog.Models[0].Aliases, "test-alias") {
 			t.Fatalf("alias was not folded into its model: %+v %v", catalog, err)
 		}

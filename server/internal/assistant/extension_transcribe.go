@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -100,7 +101,7 @@ func (s *Service) transcriptionRequest(ctx context.Context, method string, param
 		}
 		return nil
 	}
-	return handleAssistantRequest(ctx, assistantwire.TranscriptionExtensionMethod, decode, s.extensionTranscription)
+	return models.HandleAssistantRequest(ctx, assistantwire.TranscriptionExtensionMethod, decode, s.extensionTranscription)
 }
 
 func (s *Service) extensionTranscription(ctx context.Context, call assistantwire.ExtensionTranscription) (json.RawMessage, error) {

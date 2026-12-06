@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -43,25 +44,25 @@ func TestManagedLauncherHTTPFallbackSendsAllProviderHeaders(t *testing.T) {
 			defer gw.Close()
 
 			s, _, _ := modelService(t)
-			key, err := s.sealKey("synthetic-key")
+			key, err := s.models().SealKey("synthetic-key")
 			if err != nil {
 				t.Fatal(err)
 			}
-			l := storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+			l := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 				Name: "stored", Kind: "launcher", API: "messages", BaseURL: gw.URL, Model: "m",
 			}, KeySealed: key}
 			if tc.headers != "" {
-				l.HeadersSealed, err = s.sealKey(tc.headers)
+				l.HeadersSealed, err = s.models().SealKey(tc.headers)
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
 			putLaunchers(t, s, l)
-			cfg, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.stored"})
+			cfg, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.stored"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			answer, err := s.aiClient(cfg).Complete(context.Background(), "system", "hello", 8)
+			answer, err := s.models().AiClient(cfg).Complete(context.Background(), "system", "hello", 8)
 			if err != nil || answer != "ok" {
 				t.Fatalf("answer = %q, error = %v", answer, err)
 			}
@@ -85,24 +86,24 @@ func TestManagedLauncherHTTPFallbackRedactsProviderHeaderValues(t *testing.T) {
 	defer gw.Close()
 
 	s, _, _ := modelService(t)
-	key, err := s.sealKey("synthetic-key")
+	key, err := s.models().SealKey("synthetic-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	headers, err := s.sealKey("X-Custom-Header: " + ac3ManagerHeaderValue)
+	headers, err := s.models().SealKey("X-Custom-Header: " + ac3ManagerHeaderValue)
 	if err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, storedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{
 		ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: "launcher", API: "messages", BaseURL: gw.URL, Model: "m"},
 		KeySealed:       key,
 		HeadersSealed:   headers,
 	})
-	cfg, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.stored"})
+	cfg, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.stored"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.aiClient(cfg).Complete(context.Background(), "system", "hello", 8)
+	_, err = s.models().AiClient(cfg).Complete(context.Background(), "system", "hello", 8)
 	if err == nil {
 		t.Fatal("the synthetic gateway failure was ignored")
 	}
@@ -148,21 +149,21 @@ func TestProviderTestManagedHeaderSupport(t *testing.T) {
 			defer gw.Close()
 
 			s, _, _ := modelService(t)
-			key, err := s.sealKey("synthetic-key")
+			key, err := s.models().SealKey("synthetic-key")
 			if err != nil {
 				t.Fatal(err)
 			}
-			l := storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+			l := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 				Name: "stored", Kind: "launcher", Agent: tc.agent, API: tc.api, BaseURL: gw.URL + "/v1", Model: tc.model,
 			}, KeySealed: key}
 			if tc.headers {
-				l.HeadersSealed, err = s.sealKey("X-Custom-Header: " + ac3ManagerHeaderValue)
+				l.HeadersSealed, err = s.models().SealKey("X-Custom-Header: " + ac3ManagerHeaderValue)
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
 			putLaunchers(t, s, l)
-			out := s.providerTest(i18n.With(context.Background(), i18n.En), probeInput{Name: "stored"})
+			out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{Name: "stored"})
 			if got, _ := out["ok"].(bool); got != tc.wantOK {
 				t.Fatalf("connection test ok = %v, want %v (error: %v)", got, tc.wantOK, out["error"])
 			}

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -50,29 +51,29 @@ func TestModelConfigRequestDeviceMemo(t *testing.T) {
 	room := ModelBinding{Provider: "launcher.claude", Model: "room-model"}
 	setModel(t, s, "assistant", assistant)
 	setModel(t, s, purposeMeetingRoom, room)
-	s.zshrcLaunchers(t.Context(), false)
+	s.models().ZshrcLaunchers(t.Context(), false)
 
-	checkBinding := func(p ModelPurpose, want ModelBinding) {
+	checkBinding := func(p models.ModelPurpose, want ModelBinding) {
 		t.Helper()
-		if p.MachineID != "server" || p.Effective.Provider != want.Provider || p.Effective.Model != want.Model || p.Status != modelUnverified {
+		if p.MachineID != "server" || p.Effective.Provider != want.Provider || p.Effective.Model != want.Model || p.Status != models.ModelUnverified {
 			t.Fatalf("purpose %s on %q resolved to %+v (%q), want %+v on the online server", p.ID, p.MachineID, p.Effective, p.Status, want)
 		}
 	}
 	checkCatalog := func(wantMachines []string) {
 		t.Helper()
 		var out struct {
-			Providers []ModelProvider `json:"providers"`
-			Purposes  []ModelPurpose  `json:"purposes"`
+			Providers []models.ModelProvider `json:"providers"`
+			Purposes  []models.ModelPurpose  `json:"purposes"`
 		}
 		if err := json.Unmarshal(readModelRouteWithDeviceMemo(t, s, f, path), &out); err != nil {
 			t.Fatal(err)
 		}
-		i := slices.IndexFunc(out.Providers, func(p ModelProvider) bool { return p.ID == "launcher.claude" })
+		i := slices.IndexFunc(out.Providers, func(p models.ModelProvider) bool { return p.ID == "launcher.claude" })
 		if i < 0 || !slices.Equal(out.Providers[i].Machines, wantMachines) {
 			t.Fatalf("providers = %+v, want built-in Claude on %v", out.Providers, wantMachines)
 		}
 		for _, id := range []string{"assistant", purposeMeetingRoom} {
-			i := slices.IndexFunc(out.Purposes, func(p ModelPurpose) bool { return p.ID == id })
+			i := slices.IndexFunc(out.Purposes, func(p models.ModelPurpose) bool { return p.ID == id })
 			if i < 0 {
 				t.Fatalf("missing purpose %s", id)
 			}
@@ -92,7 +93,7 @@ func TestModelConfigRequestDeviceMemo(t *testing.T) {
 	checkCatalog([]string{"server", "new-machine"})
 
 	var detail struct {
-		Purpose ModelPurpose `json:"purpose"`
+		Purpose models.ModelPurpose `json:"purpose"`
 	}
 	if err := json.Unmarshal(readModelRouteWithDeviceMemo(t, s, f, path+"/purposes/"+purposeMeetingRoom), &detail); err != nil {
 		t.Fatal(err)
@@ -108,7 +109,7 @@ func TestMachineLaunchersRequestDeviceMemo(t *testing.T) {
 	s := newTestService(t, f)
 	launcherListTestClock(s)
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude"})
-	s.zshrcLaunchers(t.Context(), false)
+	s.models().ZshrcLaunchers(t.Context(), false)
 	if n := countLauncherListRPCs(f, "server"); n != 1 {
 		t.Fatalf("cache warm-up sent %d launchers.list calls, want 1", n)
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -37,10 +38,10 @@ func TestMachinesListFacts(t *testing.T) {
 	d.add("stale", "Stale")
 	s := newTestService(t, f)
 	s.devs = d
-	s.health.loaded = true
-	s.health.recs = map[string]*LauncherHealth{
-		"active/broken": {Machine: "active", Launcher: "broken", State: healthFailing, CheckedAt: time.Now()},
-		"active/old":    {Machine: "active", Launcher: "old", State: healthFailing, CheckedAt: time.Now().Add(-24 * time.Hour)},
+	s.models().HealthState().Loaded = true
+	s.models().HealthState().Recs = map[string]*models.LauncherHealth{
+		"active/broken": {Machine: "active", Launcher: "broken", State: models.HealthFailing, CheckedAt: time.Now()},
+		"active/old":    {Machine: "active", Launcher: "old", State: models.HealthFailing, CheckedAt: time.Now().Add(-24 * time.Hour)},
 	}
 	text, err := s.runTool(context.Background(), "", "", "machines_list", json.RawMessage(`{}`))
 	if err != nil {
@@ -195,7 +196,7 @@ func TestMachinesListSilentNodeIsNotOnline(t *testing.T) {
 	d.mu.Unlock()
 	s := newTestService(t, f)
 	s.devs = d
-	s.health.loaded = true
+	s.models().HealthState().Loaded = true
 	text, err := s.runTool(context.Background(), "", "", "machines_list", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)

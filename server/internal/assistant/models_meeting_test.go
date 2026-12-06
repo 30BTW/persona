@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -22,13 +23,13 @@ import (
 // Names, addresses and models are placeholders.
 
 // apiProvider is a keyed direct API connection speaking api.
-func apiProvider(t *testing.T, s *Service, name, api string) storedLauncher {
+func apiProvider(t *testing.T, s *Service, name, api string) models.StoredLauncher {
 	t.Helper()
-	key, err := s.sealKey("private-test-key")
+	key, err := s.models().SealKey("private-test-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: name, Kind: "api", API: api,
+	return models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: name, Kind: "api", API: api,
 		BaseURL: "https://" + name + ".example.invalid", Model: name + "-model"}, KeySealed: key}
 }
 
@@ -54,22 +55,22 @@ func TestMeetingPurposesInTheCatalog(t *testing.T) {
 	f.modelExts = []assistantwire.ModelExtension{{ID: "curator", Name: "Curator"}}
 	f.mu.Unlock()
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "main-model", Effort: "high"})
-	l := s.requestCtxLang(context.Background())
+	l := s.models().RequestCtxLang(context.Background())
 	r := modelRequest(s, "GET", "", "")
 	var catalog struct {
-		Purposes []ModelPurpose `json:"purposes"`
+		Purposes []models.ModelPurpose `json:"purposes"`
 	}
 	if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &catalog) != nil {
 		t.Fatalf("catalog: %d %s", r.Code, r.Body.String())
 	}
 	var ids []string
-	rows := map[string]ModelPurpose{}
+	rows := map[string]models.ModelPurpose{}
 	for _, p := range catalog.Purposes {
 		ids = append(ids, p.ID)
 		rows[p.ID] = p
 	}
-	i := slices.Index(ids, purposeSupervise)
-	if i < 0 || i+5 > len(ids) || !slices.Equal(ids[i:i+5], []string{purposeSupervise, purposeMeetingRoom, purposeMeetingMinutes, purposeMain, "extension.curator"}) {
+	i := slices.Index(ids, models.PurposeSupervise)
+	if i < 0 || i+5 > len(ids) || !slices.Equal(ids[i:i+5], []string{models.PurposeSupervise, purposeMeetingRoom, purposeMeetingMinutes, models.PurposeMain, "extension.curator"}) {
 		t.Fatalf("catalog order: %v", ids)
 	}
 	for _, c := range []struct {
@@ -85,12 +86,12 @@ func TestMeetingPurposesInTheCatalog(t *testing.T) {
 		}
 		parent := purposeOf(t, s, c.parent)
 		follows := parent.Effective
-		if p.Kind != c.kind || p.Launch != c.launch || p.Parent != c.parent || p.CategoryID != c.parent || p.Group != mc(l, c.group) ||
+		if p.Kind != c.kind || p.Launch != c.launch || p.Parent != c.parent || p.CategoryID != c.parent || p.Group != models.Mc(l, c.group) ||
 			p.MachineID != c.machine || !slices.Equal(p.Fields, c.fields) || len(p.Uses) != 0 {
 			t.Fatalf("%s: %+v", c.id, p)
 		}
-		if p.Name != purposeName(l, c.id) || p.Description != purposeDescription(l, c.id) || p.Description == "" ||
-			p.Revision != 0 || p.Override != (ModelBinding{}) || p.InheritedFrom != purposeName(l, c.parent) || p.Effective != follows {
+		if p.Name != models.PurposeName(l, c.id) || p.Description != models.PurposeDescription(l, c.id) || p.Description == "" ||
+			p.Revision != 0 || p.Override != (ModelBinding{}) || p.InheritedFrom != models.PurposeName(l, c.parent) || p.Effective != follows {
 			t.Fatalf("%s while it follows %s (%+v): %+v", c.id, c.parent, parent.Effective, p)
 		}
 	}
@@ -104,13 +105,13 @@ func TestMeetingPurposesInTheCatalog(t *testing.T) {
 		}
 		return names
 	}
-	if got := usesOf("kb"); !slices.Contains(got, mc(l, "use_meeting_minutes")) || !slices.Contains(got, mc(l, "use_meeting_answer")) {
+	if got := usesOf("kb"); !slices.Contains(got, models.Mc(l, "use_meeting_minutes")) || !slices.Contains(got, models.Mc(l, "use_meeting_answer")) {
 		t.Fatalf("Information processing's uses: %v", got)
 	}
-	if got := usesOf("assistant"); !slices.Contains(got, mc(l, "use_meeting_room")) {
+	if got := usesOf("assistant"); !slices.Contains(got, models.Mc(l, "use_meeting_room")) {
 		t.Fatalf("Main chat's uses: %v", got)
 	}
-	if answer := purposeOf(t, s, purposeMeetingAnswer); answer.CategoryID != "kb" || len(answer.Fields) != 0 || answer.InheritedFrom != purposeName(l, "kb") {
+	if answer := purposeOf(t, s, purposeMeetingAnswer); answer.CategoryID != "kb" || len(answer.Fields) != 0 || answer.InheritedFrom != models.PurposeName(l, "kb") {
 		t.Fatalf("meeting.answer is no longer a read-only use of Information processing: %+v", answer)
 	}
 }
@@ -120,12 +121,12 @@ func TestMeetingPurposesInTheCatalog(t *testing.T) {
 func TestMeetingPurposesEditAndReset(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "room-cc", Model: "room-default"}}, apiProvider(t, s, "direct", "messages"))
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "room-cc", Model: "room-default"}}, apiProvider(t, s, "direct", "messages"))
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "main-model", Effort: "high"})
 	setModel(t, s, "kb", ModelBinding{Provider: "launcher.direct", Model: "kb-model"})
-	l := s.requestCtxLang(ctx)
+	l := s.models().RequestCtxLang(ctx)
 	categories := func() string {
-		raw, _ := json.Marshal([]modelRecord{modelRecordOf(t, s, "assistant"), modelRecordOf(t, s, "kb")})
+		raw, _ := json.Marshal([]models.ModelRecord{modelRecordOf(t, s, "assistant"), modelRecordOf(t, s, "kb")})
 		return string(raw)
 	}
 	before := categories()
@@ -135,7 +136,7 @@ func TestMeetingPurposesEditAndReset(t *testing.T) {
 	} {
 		follows := purposeOf(t, s, c.parent).Effective
 		p := purposeOf(t, s, c.id)
-		if p.Revision != 0 || p.Override != (ModelBinding{}) || p.Effective != follows || p.InheritedFrom != purposeName(l, c.parent) {
+		if p.Revision != 0 || p.Override != (ModelBinding{}) || p.Effective != follows || p.InheritedFrom != models.PurposeName(l, c.parent) {
 			t.Fatalf("%s unset: %+v; want %+v", c.id, p, follows)
 		}
 		own := ModelBinding{Provider: c.provider, Model: c.model, Effort: "low"}
@@ -157,8 +158,8 @@ func TestMeetingPurposesEditAndReset(t *testing.T) {
 				t.Fatalf("%s %s stale: %d %s", c.id, method, w.Code, w.Body.String())
 			}
 		}
-		var stored modelRecord
-		if ok, err := st.Setting(ctx, modelKey(c.id), &stored); !ok || err != nil || stored.Revision != 2 || stored.Binding != own {
+		var stored models.ModelRecord
+		if ok, err := st.Setting(ctx, models.ModelKey(c.id), &stored); !ok || err != nil || stored.Revision != 2 || stored.Binding != own {
 			t.Fatalf("%s's record model_config.%s: %+v %v %v", c.id, c.id, stored, ok, err)
 		}
 		if got := categories(); got != before {
@@ -167,17 +168,17 @@ func TestMeetingPurposesEditAndReset(t *testing.T) {
 		if w := modelRequest(s, http.MethodPut, c.id, `{"revision":2,"provider":null,"model":null,"effort":null}`); w.Code != http.StatusOK {
 			t.Fatalf("%s reset: %d %s", c.id, w.Code, w.Body.String())
 		}
-		if p = purposeOf(t, s, c.id); p.Revision != 3 || p.Override != (ModelBinding{}) || p.Effective != follows || p.InheritedFrom != purposeName(l, c.parent) {
+		if p = purposeOf(t, s, c.id); p.Revision != 3 || p.Override != (ModelBinding{}) || p.Effective != follows || p.InheritedFrom != models.PurposeName(l, c.parent) {
 			t.Fatalf("%s reset: %+v; want %+v", c.id, p, follows)
 		}
 	}
 	// Following again includes the category's later changes.
 	setModel(t, s, "kb", ModelBinding{Provider: "launcher.direct", Model: "kb-changed"})
-	if b, err := s.resolveModel(ctx, purposeMeetingMinutes); err != nil || b.Model != "kb-changed" {
+	if b, err := s.models().ResolveModel(ctx, purposeMeetingMinutes); err != nil || b.Model != "kb-changed" {
 		t.Fatalf("the minutes after Information processing changed: %+v %v", b, err)
 	}
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "main-changed"})
-	if b, err := s.resolveModel(ctx, purposeMeetingRoom); err != nil || b.Model != "main-changed" {
+	if b, err := s.models().ResolveModel(ctx, purposeMeetingRoom); err != nil || b.Model != "main-changed" {
 		t.Fatalf("the room after Main chat changed: %+v %v", b, err)
 	}
 }
@@ -187,34 +188,34 @@ func TestMeetingPurposesEditAndReset(t *testing.T) {
 func TestMeetingPurposesOutsideProfilesAndAssignment(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "room-cc"}}, apiProvider(t, s, "direct", "messages"),
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "fresh"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "room-cc"}}, apiProvider(t, s, "direct", "messages"),
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "fresh"}})
 	room := ModelBinding{Provider: "launcher.room-cc", Model: "room-model", Effort: "low"}
 	minutes := ModelBinding{Provider: "launcher.direct", Model: "minutes-model"}
 	setModel(t, s, purposeMeetingRoom, room)
 	setModel(t, s, purposeMeetingMinutes, minutes)
 	records := func() string {
-		raw, _ := json.Marshal([]modelRecord{modelRecordOf(t, s, purposeMeetingRoom), modelRecordOf(t, s, purposeMeetingMinutes)})
+		raw, _ := json.Marshal([]models.ModelRecord{modelRecordOf(t, s, purposeMeetingRoom), modelRecordOf(t, s, purposeMeetingMinutes)})
 		return string(raw)
 	}
 	before := records()
-	storeProfiles(t, st, ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{
+	storeProfiles(t, st, models.ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{
 		"assistant": {Provider: "launcher.claude", Model: "profile-main"}, "kb": {Provider: "launcher.direct", Model: "profile-kb"},
 	}})
-	if _, err := s.applyModelProfile(ctx, "selected", ProfileActor{}); err != nil {
+	if _, err := s.models().ApplyModelProfile(ctx, "selected", models.ProfileActor{}); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := s.resolveModel(ctx, "kb"); b.Model != "profile-kb" {
+	if b, _ := s.models().ResolveModel(ctx, "kb"); b.Model != "profile-kb" {
 		t.Fatalf("the profile was not applied: %+v", b)
 	}
-	assigned, _ := s.assignIfDefault(ctx, "launcher.fresh", assignablePurposes)
+	assigned, _ := s.models().AssignIfDefault(ctx, "launcher.fresh", models.AssignablePurposes)
 	if got := records(); got != before || slices.Contains(assigned, purposeMeetingRoom) || slices.Contains(assigned, purposeMeetingMinutes) {
 		t.Fatalf("a profile or an assignment wrote them: %s (assigned %v); was %s", got, assigned, before)
 	}
-	if b, _ := s.resolveModel(ctx, purposeMeetingRoom); b != room {
+	if b, _ := s.models().ResolveModel(ctx, purposeMeetingRoom); b != room {
 		t.Fatalf("the room: %+v", b)
 	}
-	if b, _ := s.resolveModel(ctx, purposeMeetingMinutes); b != minutes {
+	if b, _ := s.models().ResolveModel(ctx, purposeMeetingMinutes); b != minutes {
 		t.Fatalf("the minutes: %+v", b)
 	}
 }
@@ -260,8 +261,8 @@ func TestMeetingRoomRunsOnlyOnClaudeCode(t *testing.T) {
 	f.zshrc = map[string][]proto.Launcher{"server": {{Name: "cc-wrapper", Source: "zshrc"}, {Name: "cx", Agent: "codex", Source: "zshrc"}}}
 	f.mu.Unlock()
 	putLaunchers(t, s, apiProvider(t, s, "msgs", "messages"), apiProvider(t, s, "resp", "responses"),
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex-gw", Agent: "codex", BaseURL: "https://gw.example.invalid/v1", Model: "gpt"}})
-	l := s.requestCtxLang(ctx)
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex-gw", Agent: "codex", BaseURL: "https://gw.example.invalid/v1", Model: "gpt"}})
+	l := s.models().RequestCtxLang(ctx)
 	claudeOnly := i18n.T(l, "assistant-models.err_meeting_room_claude_only")
 
 	p := purposeOf(t, s, purposeMeetingRoom)
@@ -301,7 +302,7 @@ func TestMeetingRoomRunsOnlyOnClaudeCode(t *testing.T) {
 
 	// A main chat on Codex: the room says why it can't start, and a model saved alone on it is refused.
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.cx"})
-	notClaude := mc(l, "status_meeting_room_not_claude", i18n.Args{"launcher": "cx"})
+	notClaude := models.Mc(l, "status_meeting_room_not_claude", i18n.Args{"launcher": "cx"})
 	if p = purposeOf(t, s, purposeMeetingRoom); p.Effective.Provider != "launcher.cx" || p.Status != notClaude {
 		t.Fatalf("following Codex: %+v; want status %q", p, notClaude)
 	}
@@ -314,7 +315,7 @@ func TestMeetingRoomRunsOnlyOnClaudeCode(t *testing.T) {
 	if p = purposeOf(t, s, purposeMeetingRoom); p.Effective.Provider != "launcher.claude" || p.Status == notClaude {
 		t.Fatalf("set apart: %+v", p)
 	}
-	if b, _ := s.resolveModel(ctx, "assistant"); b.Provider != "launcher.cx" {
+	if b, _ := s.models().ResolveModel(ctx, "assistant"); b.Provider != "launcher.cx" {
 		t.Fatalf("the main chat moved: %+v", b)
 	}
 }
@@ -334,12 +335,12 @@ func TestMeetingRoomStartsOnItsModel(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRoomFixture(t)
-			putLaunchers(t, r.s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "room-cc"}})
-			if err := r.s.saveModelRecord(ctx, "assistant", 0, mainChat); err != nil {
+			putLaunchers(t, r.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "room-cc"}})
+			if err := r.s.models().SaveModelRecord(ctx, "assistant", 0, mainChat); err != nil {
 				t.Fatal(err)
 			}
 			if c.room != nil {
-				if err := r.s.saveModelRecord(ctx, purposeMeetingRoom, 0, *c.room); err != nil {
+				if err := r.s.models().SaveModelRecord(ctx, purposeMeetingRoom, 0, *c.room); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -354,7 +355,7 @@ func TestMeetingRoomStartsOnItsModel(t *testing.T) {
 				t.Fatalf("room start %v; want %+v", start, c.want)
 			}
 			main := map[string]any{}
-			if err := r.s.applyModel(ctx, "assistant", main); err != nil || main["model"] != "main-model" || main["effort"] != "high" {
+			if err := r.s.models().ApplyModel(ctx, "assistant", main); err != nil || main["model"] != "main-model" || main["effort"] != "high" {
 				t.Fatalf("the main chat: %v %v", main, err)
 			}
 		})
@@ -368,12 +369,12 @@ func TestMeetingPurposesProtectTheirProviders(t *testing.T) {
 	s, _, _ := modelService(t)
 	ctx := context.Background()
 	putLaunchers(t, s, apiProvider(t, s, "api1", "messages"), apiProvider(t, s, "api2", "messages"),
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "room-only"}})
-	l := s.requestCtxLang(ctx)
-	minutes, room, kb := purposeName(l, purposeMeetingMinutes), purposeName(l, purposeMeetingRoom), purposeName(l, "kb")
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "room-only"}})
+	l := s.models().RequestCtxLang(ctx)
+	minutes, room, kb := models.PurposeName(l, purposeMeetingMinutes), models.PurposeName(l, purposeMeetingRoom), models.PurposeName(l, "kb")
 	uses := func(name string) []string {
 		t.Helper()
-		got, err := s.providerModelUses(ctx, "launcher."+name)
+		got, err := s.models().ProviderModelUses(ctx, "launcher."+name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -391,7 +392,7 @@ func TestMeetingPurposesProtectTheirProviders(t *testing.T) {
 		}
 	}
 
-	if b, _ := s.resolveModel(ctx, purposeMeetingMinutes); b.Provider != "launcher.api1" {
+	if b, _ := s.models().ResolveModel(ctx, purposeMeetingMinutes); b.Provider != "launcher.api1" {
 		t.Fatalf("the minutes do not follow Information processing's automatic pick: %+v", b)
 	}
 	if got := uses("api1"); len(got) != 0 {
@@ -454,15 +455,15 @@ func TestMeetingRoomReadsTheAssistantsComputer(t *testing.T) {
 		"server": {{Launcher: proto.Launcher{Name: "fixed"}, AgentType: "claude"}, {Launcher: proto.Launcher{Name: "turned"}, AgentType: "codex"}},
 	}
 	f.mu.Unlock()
-	listed := map[string]ModelProvider{}
-	for _, v := range s.modelProviders(ctx) {
+	listed := map[string]models.ModelProvider{}
+	for _, v := range s.models().ModelProviders(ctx) {
 		listed[v.ID] = v
 	}
 	if relay, other := listed["launcher.relay"], listed["launcher.other"]; relay.Agent != "codex" || other.Agent != "claude" ||
 		!slices.Contains(relay.Machines, "server") || !slices.Contains(other.Machines, "server") {
 		t.Fatalf("the list does not keep the laptop's entries, so this proves nothing: %+v %+v", relay, other)
 	}
-	claudeOnly := i18n.T(s.requestCtxLang(ctx), "assistant-models.err_meeting_room_claude_only")
+	claudeOnly := i18n.T(s.models().RequestCtxLang(ctx), "assistant-models.err_meeting_room_claude_only")
 	p := purposeOf(t, s, purposeMeetingRoom)
 	for id, offered := range map[string]bool{"launcher.relay": true, "launcher.fixed": true, "launcher.other": false, "launcher.turned": false} {
 		if slices.Contains(p.ProviderIDs, id) != offered {
@@ -479,7 +480,7 @@ func TestMeetingRoomReadsTheAssistantsComputer(t *testing.T) {
 		if w := modelRequest(s, http.MethodPut, purposeMeetingRoom, fmt.Sprintf(`{"revision":%d,"provider":%q}`, i, provider)); w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", provider, w.Code, w.Body.String())
 		}
-		if p = purposeOf(t, s, purposeMeetingRoom); p.Effective.Provider != provider || p.Status == mc(s.requestCtxLang(ctx), "status_meeting_room_not_claude", i18n.Args{"launcher": provider[len("launcher."):]}) {
+		if p = purposeOf(t, s, purposeMeetingRoom); p.Effective.Provider != provider || p.Status == models.Mc(s.models().RequestCtxLang(ctx), "status_meeting_room_not_claude", i18n.Args{"launcher": provider[len("launcher."):]}) {
 			t.Fatalf("%s saved: %+v", provider, p)
 		}
 	}
@@ -496,10 +497,10 @@ func TestMeetingRoomRefusesAConfiguredWrapperOfAnotherAgentOffline(t *testing.T)
 		"server": {{Launcher: proto.Launcher{Name: "other-wrapper"}, AgentType: "codex"}, {Launcher: proto.Launcher{Name: "cc-wrapper"}, AgentType: "claude"}},
 	}
 	f.mu.Unlock()
-	if slices.ContainsFunc(s.modelProviders(ctx), func(v ModelProvider) bool { return v.ID == "launcher.other-wrapper" }) {
+	if slices.ContainsFunc(s.models().ModelProviders(ctx), func(v models.ModelProvider) bool { return v.ID == "launcher.other-wrapper" }) {
 		t.Fatal("the provider list names the wrapper, so this proves nothing")
 	}
-	claudeOnly := i18n.T(s.requestCtxLang(ctx), "assistant-models.err_meeting_room_claude_only")
+	claudeOnly := i18n.T(s.models().RequestCtxLang(ctx), "assistant-models.err_meeting_room_claude_only")
 	for _, method := range []string{http.MethodPut, http.MethodPatch} {
 		w := modelRequest(s, method, purposeMeetingRoom, `{"revision":0,"provider":"launcher.other-wrapper"}`)
 		if w.Code != http.StatusBadRequest || errorOf(t, w.Body.Bytes()) != claudeOnly {
@@ -525,7 +526,7 @@ func TestMeetingRoomExplainsAMainChatOnARuntime(t *testing.T) {
 	if names := pickerNames(t, s, "assistant"); !slices.Contains(names, "dsh-rt") {
 		t.Fatalf("the main chat can't run on the runtime, so this proves nothing: %v", names)
 	}
-	if slices.ContainsFunc(s.modelProviders(ctx), func(v ModelProvider) bool { return v.ID == "launcher.dsh-rt" }) {
+	if slices.ContainsFunc(s.models().ModelProviders(ctx), func(v models.ModelProvider) bool { return v.ID == "launcher.dsh-rt" }) {
 		t.Fatal("the provider list names the runtime's launcher, so this proves nothing")
 	}
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.dsh-rt"})
@@ -536,12 +537,12 @@ func TestMeetingRoomExplainsAMainChatOnARuntime(t *testing.T) {
 			t.Fatalf("%s: %v %d %s", l, err, res.Status, res.Body)
 		}
 		var out struct {
-			Purpose ModelPurpose `json:"purpose"`
+			Purpose models.ModelPurpose `json:"purpose"`
 		}
 		if err := json.Unmarshal(res.Body, &out); err != nil {
 			t.Fatal(err)
 		}
-		want := mc(l, "status_meeting_room_not_claude", i18n.Args{"launcher": "dsh-rt"})
+		want := models.Mc(l, "status_meeting_room_not_claude", i18n.Args{"launcher": "dsh-rt"})
 		if p := out.Purpose; p.Effective.Provider != "launcher.dsh-rt" || p.Status != want || !strings.Contains(want, "dsh-rt") {
 			t.Fatalf("%s following the runtime: %+v; want status %q", l, p, want)
 		}
@@ -572,11 +573,11 @@ func TestMeetingRoomAcceptsOptInGuestIsolatedRuntime(t *testing.T) {
 	if w := modelRequest(s, http.MethodPut, purposeMeetingRoom, `{"revision":0,"provider":"launcher.agy"}`); w.Code != http.StatusOK {
 		t.Fatalf("PUT meeting.room launcher.agy: %d %s", w.Code, w.Body.String())
 	}
-	notClaude := mc(s.requestCtxLang(ctx), "status_meeting_room_not_claude", i18n.Args{"launcher": "agy"})
+	notClaude := models.Mc(s.models().RequestCtxLang(ctx), "status_meeting_room_not_claude", i18n.Args{"launcher": "agy"})
 	if p = purposeOf(t, s, purposeMeetingRoom); p.Effective.Provider != "launcher.agy" || p.ProviderIncompatible || p.Status == notClaude {
 		t.Fatalf("meeting.room after save = %+v, want launcher.agy compatible without not-claude status", p)
 	}
-	claudeOnly := i18n.T(s.requestCtxLang(ctx), "assistant-models.err_meeting_room_claude_only")
+	claudeOnly := i18n.T(s.models().RequestCtxLang(ctx), "assistant-models.err_meeting_room_claude_only")
 	if w := modelRequest(s, http.MethodPut, purposeMeetingRoom, `{"revision":1,"provider":"launcher.dsh-rt"}`); w.Code != http.StatusBadRequest || errorOf(t, w.Body.Bytes()) != claudeOnly {
 		t.Fatalf("PUT meeting.room unisolated runtime: %d %s, want 400 %q", w.Code, w.Body.String(), claudeOnly)
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -229,7 +230,7 @@ func (s *Service) logicalOwnerAction(w http.ResponseWriter, r *http.Request, ses
 	for _, m := range machines {
 		owned = owned || m == machine
 	}
-	if !owned || !s.keepsPickOn(r.Context(), session, machine) {
+	if !owned || !s.models().KeepsPickOn(r.Context(), session, machine) {
 		apierr.Write(w, http.StatusNotFound, errors.New("no such message"))
 		return true
 	}
@@ -237,7 +238,7 @@ func (s *Service) logicalOwnerAction(w http.ResponseWriter, r *http.Request, ses
 	if retry {
 		action = "retry"
 	}
-	actor, _ := json.Marshal(profileActor(r))
+	actor, _ := json.Marshal(models.RequestActor(r))
 	changed, err := store.ResolveExpiredConversationInput(r.Context(), machine, session, msg, string(actor), retry)
 	switch {
 	case errors.Is(err, db.ErrConversationEpoch):

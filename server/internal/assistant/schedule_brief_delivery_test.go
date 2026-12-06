@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -31,7 +32,7 @@ func TestTaskBriefingModelSnapshotFailureKeepsFixedFacts(t *testing.T) {
 				At: time.Now().Add(-time.Minute), MachineID: "server", Facts: !report, Report: report}
 			setTasks(s, task)
 			s.briefSetTaskRun(task.ID, &briefRun{Facts: briefFallbackFacts(), Label: "Earlier briefing"})
-			st.setFailRead(modelRecordKey("task." + task.ID))
+			st.setFailRead(models.ModelRecordKey("task." + task.ID))
 			if _, err := s.runTask(task, task.At, time.Now(), true, false); err == nil || f.sent() != 0 {
 				t.Fatalf("model preparation failure sent a turn: %v, sends=%d", err, f.sent())
 			}

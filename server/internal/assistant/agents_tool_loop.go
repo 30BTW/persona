@@ -456,7 +456,7 @@ func (s *Service) reviewToolLoop(ctx context.Context, k [2]string, st *toolLoopS
 			Decision string `json:"decision"`
 		}
 		mctx, cancel := context.WithTimeout(ctx, toolLoopTimeout)
-		err := s.purposeModel("agent.triage").JSON(mctx, prompts.RenderAgentToolLoop(), string(input), &out)
+		err := s.models().PurposeModel("agent.triage").JSON(mctx, prompts.RenderAgentToolLoop(), string(input), &out)
 		cancel()
 		stop = err == nil && strings.TrimSpace(out.Decision) == "STOP"
 	}

@@ -323,7 +323,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 			NoChange           bool   `json:"no_change"`
 			CommunicationStyle string `json:"communication_style"`
 		}
-		if err := s.purposeModel("kb").JSONMax(ctx, sysPrompt, userPrompt, memoryDreamStyleModelMaxTokens, &result); err != nil {
+		if err := s.models().PurposeModel("kb").JSONMax(ctx, sysPrompt, userPrompt, memoryDreamStyleModelMaxTokens, &result); err != nil {
 			if ctx.Err() == nil && !ai.IsPaused(err) {
 				s.logf("memory dreaming (style): model request failed for %s", verified.Key)
 			}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -26,7 +27,7 @@ const nodeEventCheckWait = 3 * time.Second
 // manager tells it what follows instead).
 func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool {
 	if event == "launchers.changed" {
-		s.launchersChanged(machine)
+		s.models().LaunchersChanged(machine)
 		return false
 	}
 	// Bounded (#18578): a stalled database drops this event after a few seconds instead of holding the node's read loop.
@@ -382,7 +383,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		r, err := s.nodeInteraction(ctx, p.Interaction)
 		return r, true, err
 	case assistantwire.MethodCloseoutCheck: // a turn that did work ends without a closeout (agents_closeout.go)
-		return handleAssistantRequest(ctx, assistantwire.CloseoutCheckMethod, decode, func(ctx context.Context, p assistantwire.CloseoutCheckRequest) (assistantwire.CloseoutCheckResponse, error) {
+		return models.HandleAssistantRequest(ctx, assistantwire.CloseoutCheckMethod, decode, func(ctx context.Context, p assistantwire.CloseoutCheckRequest) (assistantwire.CloseoutCheckResponse, error) {
 			return s.closeoutCheck(ctx, machine, p), nil
 		})
 	case devicewire.MethodAuthorizeTaskTerminal:
@@ -392,7 +393,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		}
 		return map[string]bool{"authorized": s.authorizeTaskTerminal(ctx, machine, p)}, true, nil
 	case assistantwire.MethodCloseoutBrief: // a session starts: the closeout's form, up front (agents_closeout_brief.go)
-		return handleAssistantRequest(ctx, assistantwire.CloseoutBriefMethod, decode, func(ctx context.Context, p assistantwire.CloseoutBriefRequest) (assistantwire.CloseoutBriefResponse, error) {
+		return models.HandleAssistantRequest(ctx, assistantwire.CloseoutBriefMethod, decode, func(ctx context.Context, p assistantwire.CloseoutBriefRequest) (assistantwire.CloseoutBriefResponse, error) {
 			return s.closeoutStart(ctx, machine, p), nil
 		})
 	case "assistant.lark":

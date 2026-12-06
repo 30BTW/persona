@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -778,7 +779,7 @@ func reconcileFoldedEffort(row *proto.Session) {
 	if row == nil || row.ModelPick == nil || row.ModelPick.Effort == "" || row.Model == "" {
 		return
 	}
-	base, suffixEffort, ok := splitEffortSuffix(proto.TrimModelWindow(row.Model))
+	base, suffixEffort, ok := models.SplitEffortSuffix(proto.TrimModelWindow(row.Model))
 	if !ok || suffixEffort != row.ModelPick.Effort {
 		return
 	}

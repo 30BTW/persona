@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -139,7 +140,7 @@ func (s *Service) resolveOutboundToneModel(ctx context.Context) (outboundToneCha
 	if s.toneAdaptModel != nil {
 		return s.toneAdaptModel, nil
 	}
-	client, cfg, err := s.resolveDirectPurposeClientFailFast(ctx, outboundTonePurpose, outboundToneOperation)
+	client, cfg, err := s.models().ResolveDirectPurposeClientFailFast(ctx, outboundTonePurpose, outboundToneOperation)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +311,7 @@ func (s *Service) outboundToneRoutes() {
 
 		model, err := s.resolveOutboundToneModel(ctx)
 		if err != nil {
-			if errors.Is(err, errPurposeCircuitOpen) {
+			if errors.Is(err, models.ErrPurposeCircuitOpen) {
 				s.logf("outbound_tone_adapt: purpose=%q circuit open (fail-fast)", outboundTonePurpose)
 			} else {
 				s.logf("outbound_tone_adapt: resolve model: %v", err)

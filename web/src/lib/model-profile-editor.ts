@@ -1,5 +1,5 @@
 // Pure draft state, validation, and payload serialization for editing a ModelProfile
-// (server/internal/assistant/model_profiles_edit.go). Kept separate from lib/model-profiles.ts
+// (server/internal/assistant/models/model_profiles_edit.go). Kept separate from lib/model-profiles.ts
 // so only the lazy-loaded editor chunk carries it.
 import { t } from "../i18n";
 import { EFFORT_LEVELS } from "./providers";
@@ -186,7 +186,7 @@ function providerSupportsPermission(providerId: string, mode: string, providers:
   return permissionModesForLauncher(provider, providerAgent(provider, providerId)).some((item) => item.id === mode);
 }
 
-/** Client-side checks mirroring server/internal/assistant/model_profiles_edit.go so users see clear inline reasons before saving. */
+/** Client-side checks mirroring server/internal/assistant/models/model_profiles_edit.go so users see clear inline reasons before saving. */
 export function profileDraftProblems(draft: ProfileDraft, launcherKinds?: Readonly<Record<string, "launcher" | "api" | undefined>>, providers: ModelProvider[] = [], purposes: ModelPurpose[] = []): string[] {
   const problems: string[] = [];
   const name = draft.name.trim();

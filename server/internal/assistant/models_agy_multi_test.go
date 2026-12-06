@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -35,12 +36,12 @@ func TestCustomAntigravityRuntimeLauncherViewsAndDetails(t *testing.T) {
 		t.Fatalf("GET /api/v1/launchers: %d %s %v", listRes.Status, listRes.Body, err)
 	}
 	var listed struct {
-		Launchers []LauncherView `json:"launchers"`
+		Launchers []models.LauncherView `json:"launchers"`
 	}
 	if err := json.Unmarshal(listRes.Body, &listed); err != nil {
 		t.Fatal(err)
 	}
-	var found *LauncherView
+	var found *models.LauncherView
 	for i := range listed.Launchers {
 		if listed.Launchers[i].Name == "agy-wrap" {
 			found = &listed.Launchers[i]
@@ -62,7 +63,7 @@ func TestCustomAntigravityRuntimeLauncherViewsAndDetails(t *testing.T) {
 		t.Fatalf("GET /api/v1/launchers/agy-wrap: %d %s %v", detailRes.Status, detailRes.Body, err)
 	}
 	var detail struct {
-		Launcher LauncherView `json:"launcher"`
+		Launcher models.LauncherView `json:"launcher"`
 	}
 	if err := json.Unmarshal(detailRes.Body, &detail); err != nil {
 		t.Fatal(err)

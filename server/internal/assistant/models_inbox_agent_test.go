@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -30,7 +31,7 @@ func TestTraexIsOfferedForTerminalAgentsAndInboxExecution(t *testing.T) {
 	if p := purposeOf(t, s, "agent.new"); !slices.Contains(p.ProviderIDs, "launcher.traex") {
 		t.Fatalf("terminal provider missing: %+v", p)
 	}
-	if p := purposeOf(t, s, purposeAgent); !slices.Contains(p.ProviderIDs, "launcher.traex") {
+	if p := purposeOf(t, s, models.PurposeAgent); !slices.Contains(p.ProviderIDs, "launcher.traex") {
 		t.Fatalf("TRAE CLI missing for Inbox execution: %+v", p)
 	}
 	w := request(s, http.MethodGet, "/api/v1/model-config/providers/launcher.traex/models", "")
@@ -40,7 +41,7 @@ func TestTraexIsOfferedForTerminalAgentsAndInboxExecution(t *testing.T) {
 		t.Fatalf("provider catalog: %d %s", w.Code, w.Body.String())
 	}
 	body := `{"revision":0,"provider":"launcher.traex","model":"example-fast","effort":"xhigh"}`
-	if w := modelRequest(s, http.MethodPatch, purposeAgent, body); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, body); w.Code != http.StatusOK {
 		t.Fatalf("Inbox write: %d %s", w.Code, w.Body.String())
 	}
 	if w := modelRequest(s, http.MethodPatch, "agent.new", body); w.Code != http.StatusOK {
@@ -53,21 +54,21 @@ func TestTraexIsOfferedForTerminalAgentsAndInboxExecution(t *testing.T) {
 	if err != nil || params["launcher"] != "traex" || params["model"] != "example-fast" || params["effort"] != "xhigh" {
 		t.Fatalf("saved terminal configuration did not reach session.start: %+v, %v", params, err)
 	}
-	if p := purposeOf(t, s, purposeAgent); p.Effective.Model != "example-fast" || p.Effective.Effort != "xhigh" {
+	if p := purposeOf(t, s, models.PurposeAgent); p.Effective.Model != "example-fast" || p.Effective.Effort != "xhigh" {
 		t.Fatalf("Inbox configuration did not keep picker values: %+v", p)
 	}
 	for _, unsupported := range []string{proto.ModePlan, "unknown"} {
 		body := fmt.Sprintf(`{"revision":1,"permission_mode":%q}`, unsupported)
-		if w := modelRequest(s, http.MethodPatch, purposeAgent, body); w.Code != http.StatusBadRequest {
+		if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, body); w.Code != http.StatusBadRequest {
 			t.Fatalf("Inbox %s write: %d %s", unsupported, w.Code, w.Body.String())
 		}
 	}
 	for revision, mode := range []string{proto.ModeDefault, "acceptEdits", "auto", proto.ModeBypass} {
 		body := fmt.Sprintf(`{"revision":%d,"permission_mode":%q}`, revision+1, mode)
-		if w := modelRequest(s, http.MethodPatch, purposeAgent, body); w.Code != http.StatusOK {
+		if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, body); w.Code != http.StatusOK {
 			t.Fatalf("Inbox %s write: %d %s", mode, w.Code, w.Body.String())
 		}
-		if got := purposeOf(t, s, purposeAgent).Effective.PermissionMode; got != mode {
+		if got := purposeOf(t, s, models.PurposeAgent).Effective.PermissionMode; got != mode {
 			t.Fatalf("Inbox mode = %q, want %q", got, mode)
 		}
 	}
@@ -120,18 +121,18 @@ func TestInboxAgentModelOverrideAndReset(t *testing.T) {
 	inherited := ModelBinding{Provider: "launcher.claude", Model: "agents-default", Effort: "medium"}
 	setModel(t, s, "agent.new", inherited)
 	// What the twin had before category-only settings: still there, never read or copied.
-	legacy := modelRecord{Revision: 42, Binding: ModelBinding{Provider: "launcher.retired", Model: "retired", Effort: "low"}}
-	if err := st.PutSetting(ctx, modelKey(purposeAgent), legacy); err != nil {
+	legacy := models.ModelRecord{Revision: 42, Binding: ModelBinding{Provider: "launcher.retired", Model: "retired", Effort: "low"}}
+	if err := st.PutSetting(ctx, models.ModelKey(models.PurposeAgent), legacy); err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "twin-fast", Model: "provider-default"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "twin-fast", Model: "provider-default"}})
 	// Lark /agent set apart: the twin neither follows nor changes it.
 	lark := ModelBinding{Provider: "launcher.claude", Model: "lark-selected", Effort: "high"}
-	setModel(t, s, purposeLarkAgent, lark)
+	setModel(t, s, models.PurposeLarkAgent, lark)
 
 	assertState := func(want ModelBinding, revision int64, overridden bool) {
 		t.Helper()
-		p := purposeOf(t, s, purposeAgent)
+		p := purposeOf(t, s, models.PurposeAgent)
 		if p.Effective != want || p.Revision != revision || p.CategoryID != "agent.new" || p.Parent != "agent.new" ||
 			!slices.Equal(p.Fields, []string{"provider", "model", "effort", "permission_mode"}) {
 			t.Fatalf("purpose: %+v; want binding %+v at revision %d", p, want, revision)
@@ -163,14 +164,14 @@ func TestInboxAgentModelOverrideAndReset(t *testing.T) {
 			t.Fatalf("node startup: %+v; want %+v", send, want)
 		}
 		t.Logf("node startup launcher=%s model=%s effort=%s revision=%d", send["launcher"], send["model"], send["effort"], revision)
-		var untouched modelRecord
-		if _, err := st.Setting(ctx, modelKey(purposeAgent), &untouched); err != nil || !reflect.DeepEqual(untouched, legacy) {
+		var untouched models.ModelRecord
+		if _, err := st.Setting(ctx, models.ModelKey(models.PurposeAgent), &untouched); err != nil || !reflect.DeepEqual(untouched, legacy) {
 			t.Fatalf("dormant record changed: %+v %v", untouched, err)
 		}
-		if b, err := s.resolveModel(ctx, purposeLarkAgent); err != nil || b != lark {
+		if b, err := s.models().ResolveModel(ctx, models.PurposeLarkAgent); err != nil || b != lark {
 			t.Fatalf("Lark /agent changed: %+v %v", b, err)
 		}
-		if b, err := s.resolveModel(ctx, "agent.new"); err != nil || b != inherited {
+		if b, err := s.models().ResolveModel(ctx, "agent.new"); err != nil || b != inherited {
 			t.Fatalf("Agents changed: %+v %v", b, err)
 		}
 	}
@@ -178,7 +179,7 @@ func TestInboxAgentModelOverrideAndReset(t *testing.T) {
 	t.Run("no override ignores dormant record", func(t *testing.T) { assertState(inherited, 0, false) })
 	custom := ModelBinding{Provider: "launcher.twin-fast", Model: "twin-selected", Effort: "low"}
 	keys := settingsSnapshot(st)
-	w := modelRequest(s, http.MethodPut, purposeAgent, `{"revision":0,"provider":"launcher.twin-fast","model":"twin-selected","effort":"low"}`)
+	w := modelRequest(s, http.MethodPut, models.PurposeAgent, `{"revision":0,"provider":"launcher.twin-fast","model":"twin-selected","effort":"low"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("save: %d %s", w.Code, w.Body.String())
 	}
@@ -188,7 +189,7 @@ func TestInboxAgentModelOverrideAndReset(t *testing.T) {
 	}
 	t.Run("explicit override reaches node", func(t *testing.T) { assertState(custom, 1, true) })
 	// A sparse update keeps the provider and model; both verbs share optimistic locking.
-	w = modelRequest(s, http.MethodPatch, purposeAgent, `{"revision":1,"effort":"high"}`)
+	w = modelRequest(s, http.MethodPatch, models.PurposeAgent, `{"revision":1,"effort":"high"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("sparse update: %d %s", w.Code, w.Body.String())
 	}
@@ -196,17 +197,17 @@ func TestInboxAgentModelOverrideAndReset(t *testing.T) {
 	assertState(custom, 2, true)
 	// Agents changing underneath leaves a saved override as it is.
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.claude", Model: "agents-meanwhile"})
-	if p := purposeOf(t, s, purposeAgent); p.Effective != custom {
+	if p := purposeOf(t, s, models.PurposeAgent); p.Effective != custom {
 		t.Fatalf("Agents' change reached the override: %+v", p)
 	}
 	setModel(t, s, "agent.new", inherited)
 	for _, method := range []string{http.MethodPut, http.MethodPatch} {
-		w = modelRequest(s, method, purposeAgent, `{"revision":0,"model":"stale"}`)
+		w = modelRequest(s, method, models.PurposeAgent, `{"revision":0,"model":"stale"}`)
 		if w.Code != http.StatusConflict {
 			t.Fatalf("%s stale write: %d %s", method, w.Code, w.Body.String())
 		}
 	}
-	w = modelRequest(s, http.MethodPut, purposeAgent, `{"revision":2,"provider":null,"model":null,"effort":null}`)
+	w = modelRequest(s, http.MethodPut, models.PurposeAgent, `{"revision":2,"provider":null,"model":null,"effort":null}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("reset: %d %s", w.Code, w.Body.String())
 	}
@@ -216,7 +217,7 @@ func TestInboxAgentModelOverrideAndReset(t *testing.T) {
 	assertState(inherited, 3, false)
 	// The reset survives a manager restart, without restoring the retired namespace.
 	s2 := newServiceOn(t, f, st)
-	p := purposeOf(t, s2, purposeAgent)
+	p := purposeOf(t, s2, models.PurposeAgent)
 	if p.Revision != 3 || p.Override != (ModelBinding{}) || p.Effective != inherited {
 		t.Fatalf("restart: %+v", p)
 	}
@@ -224,26 +225,26 @@ func TestInboxAgentModelOverrideAndReset(t *testing.T) {
 
 func TestInboxAgentModelValidationAndProviderUse(t *testing.T) {
 	s, _, _ := modelService(t)
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "twin-fast"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "twin-fast"}})
 	for _, body := range []string{
 		`{"provider":"launcher.twin-fast"}`,
 		`{"revision":0,"provider":"launcher.missing"}`,
 		`{"revision":0,"effort":"unsupported"}`,
 		`{"revision":0,"model":"not a model id"}`,
 	} {
-		if w := modelRequest(s, http.MethodPut, purposeAgent, body); w.Code != http.StatusBadRequest {
+		if w := modelRequest(s, http.MethodPut, models.PurposeAgent, body); w.Code != http.StatusBadRequest {
 			t.Fatalf("invalid %s: %d %s", body, w.Code, w.Body.String())
 		}
 	}
 	// The twin is an Agents run: Codex accepts the same explicit purpose effort.
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "twin-fast"}}, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex-custom"}})
-	if w := modelRequest(s, http.MethodPut, purposeAgent, `{"revision":0,"provider":"launcher.codex-custom","model":"selected","effort":"high"}`); w.Code != http.StatusOK {
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "twin-fast"}}, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex-custom"}})
+	if w := modelRequest(s, http.MethodPut, models.PurposeAgent, `{"revision":0,"provider":"launcher.codex-custom","model":"selected","effort":"high"}`); w.Code != http.StatusOK {
 		t.Fatalf("Codex effort rejected: %d %s", w.Code, w.Body.String())
 	}
-	if w := modelRequest(s, http.MethodPut, purposeAgent, `{"revision":1,"provider":"launcher.twin-fast","model":"selected"}`); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPut, models.PurposeAgent, `{"revision":1,"provider":"launcher.twin-fast","model":"selected"}`); w.Code != http.StatusOK {
 		t.Fatalf("save: %d %s", w.Code, w.Body.String())
 	}
-	uses, err := s.providerModelUses(context.Background(), "launcher.twin-fast")
+	uses, err := s.models().ProviderModelUses(context.Background(), "launcher.twin-fast")
 	if err != nil || len(uses) != 1 {
 		t.Fatalf("override provider not protected: %v %v", uses, err)
 	}
@@ -290,7 +291,7 @@ func changedSettings(before, after map[string][]byte) []string {
 func TestInboxAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := context.Background()
-	l := s.requestCtxLang(ctx)
+	l := s.models().RequestCtxLang(ctx)
 	f.mu.Lock()
 	f.hello.Models.AI.API = "messages"
 	f.hello.Models.AI.BaseURL = "https://api.example.invalid"
@@ -324,11 +325,11 @@ func TestInboxAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 	putLaunchers(t, s,
 		apiProvider(t, s, "msgs", "messages"),
 		apiProvider(t, s, "resp", "responses"),
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "agy-gw", Agent: "agy", BaseURL: "https://gw.example.invalid", Model: "m1"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "omp-gw", Agent: "omp", BaseURL: "https://gw.example.invalid", Model: "m1"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "agy-gw", Agent: "agy", BaseURL: "https://gw.example.invalid", Model: "m1"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "omp-gw", Agent: "omp", BaseURL: "https://gw.example.invalid", Model: "m1"}},
 	)
 
-	p := purposeOf(t, s, purposeAgent)
+	p := purposeOf(t, s, models.PurposeAgent)
 	for _, want := range []string{"launcher.claude", "launcher.codex", "launcher.traex", "launcher.msgs"} {
 		if !slices.Contains(p.ProviderIDs, want) {
 			t.Fatalf("inbox.agent missing compatible provider %s: %v", want, p.ProviderIDs)
@@ -343,7 +344,7 @@ func TestInboxAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 	wantErr := i18n.T(l, "assistant-models.err_inbox_agent_launcher")
 	// Direct save with empty model must reject every incompatible provider with localized 400.
 	for _, bad := range []string{"launcher.omp", "launcher.pi", "launcher.cursor", "launcher.agy", "launcher.agy-ext", "launcher.agy-gw", "launcher.omp-gw", "launcher.grok", "launcher.resp", "legacy.ai"} {
-		w := modelRequest(s, http.MethodPatch, purposeAgent, fmt.Sprintf(`{"revision":0,"provider":%q}`, bad))
+		w := modelRequest(s, http.MethodPatch, models.PurposeAgent, fmt.Sprintf(`{"revision":0,"provider":%q}`, bad))
 		if w.Code != http.StatusBadRequest || errorOf(t, w.Body.Bytes()) != wantErr {
 			t.Fatalf("save %s on inbox.agent = %d %s; want 400 %q", bad, w.Code, w.Body.String(), wantErr)
 		}
@@ -353,8 +354,8 @@ func TestInboxAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 	f.mu.Lock()
 	f.zshrc["server"] = append(f.zshrc["server"], proto.Launcher{Name: "mystery-wrap", Source: "zshrc"})
 	f.mu.Unlock()
-	s.invalidateLauncherListCache("server")
-	s.zshrcLaunchers(ctx, true)
+	s.models().InvalidateLauncherListCache("server")
+	s.models().ZshrcLaunchers(ctx, true)
 	for _, probedAgent := range []string{"omp", "pi", "agy"} {
 		var gotPurpose string
 		f.answerNode(assistantwire.DeviceLaunchersModelCheck, func(_ string, raw json.RawMessage) (any, error) {
@@ -363,7 +364,7 @@ func TestInboxAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 			gotPurpose, _ = p["purpose"].(string)
 			return map[string]any{"agent": probedAgent}, nil
 		})
-		w := modelRequest(s, http.MethodPatch, purposeAgent, `{"revision":0,"provider":"launcher.mystery-wrap","model":"m1"}`)
+		w := modelRequest(s, http.MethodPatch, models.PurposeAgent, `{"revision":0,"provider":"launcher.mystery-wrap","model":"m1"}`)
 		if w.Code != http.StatusBadRequest || errorOf(t, w.Body.Bytes()) != wantErr {
 			t.Fatalf("modelCheck agent=%s on inbox.agent = %d %s; want 400 %q", probedAgent, w.Code, w.Body.String(), wantErr)
 		}
@@ -384,15 +385,15 @@ func TestInboxAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 		{"launcher.grok", "Grok"},
 	} {
 		setModel(t, s, "agent.new", ModelBinding{Provider: tc.provider})
-		got := purposeOf(t, s, purposeAgent)
-		wantStatus := mc(l, "status_inbox_agent_incompatible", i18n.Args{"launcher": tc.label})
-		if got.Effective.Provider != tc.provider || got.Status != wantStatus || got.Status == modelUnverified || !got.ProviderIncompatible {
+		got := purposeOf(t, s, models.PurposeAgent)
+		wantStatus := models.Mc(l, "status_inbox_agent_incompatible", i18n.Args{"launcher": tc.label})
+		if got.Effective.Provider != tc.provider || got.Status != wantStatus || got.Status == models.ModelUnverified || !got.ProviderIncompatible {
 			t.Fatalf("inherited %s: effective=%+v status=%q incompatible=%v, want %q / true", tc.provider, got.Effective, got.Status, got.ProviderIncompatible, wantStatus)
 		}
 		before := len(f.sends)
-		_, err := s.startOn(ctx, "server", StartParams{Text: "handle inbox", Purpose: purposeAgent, Origin: OriginInbox}, false)
+		_, err := s.startOn(ctx, "server", StartParams{Text: "handle inbox", Purpose: models.PurposeAgent, Origin: OriginInbox}, false)
 		var re *rpc.Error
-		if !errors.Is(err, errInboxLauncherIncompatible) || !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible {
+		if !errors.Is(err, models.ErrInboxLauncherIncompatible) || !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible {
 			t.Fatalf("startOn inbox with %s returned %v, want CodeLauncherIncompatible", tc.provider, err)
 		}
 		if len(f.sends) != before {
@@ -409,10 +410,10 @@ func TestInboxAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 		}
 	}
 	f.mu.Unlock()
-	s.invalidateLauncherListCache("server")
-	s.zshrcLaunchers(ctx, true)
+	s.models().InvalidateLauncherListCache("server")
+	s.models().ZshrcLaunchers(ctx, true)
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.agy"})
-	unlocked := purposeOf(t, s, purposeAgent)
+	unlocked := purposeOf(t, s, models.PurposeAgent)
 	for _, id := range []string{"launcher.agy", "launcher.agy-gw"} {
 		if !slices.Contains(unlocked.ProviderIDs, id) {
 			t.Fatalf("verified built-in agy with InboxPolicy missing %s: %v", id, unlocked.ProviderIDs)
@@ -421,24 +422,24 @@ func TestInboxAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 	if slices.Contains(unlocked.ProviderIDs, "launcher.agy-ext") {
 		t.Fatalf("external agy without BuiltinCompanion must stay excluded: %v", unlocked.ProviderIDs)
 	}
-	if unlocked.Status != modelUnverified || unlocked.ProviderIncompatible {
-		t.Fatalf("unlocked inbox.agent status = %q incompatible=%v, want %q / false", unlocked.Status, unlocked.ProviderIncompatible, modelUnverified)
+	if unlocked.Status != models.ModelUnverified || unlocked.ProviderIncompatible {
+		t.Fatalf("unlocked inbox.agent status = %q incompatible=%v, want %q / false", unlocked.Status, unlocked.ProviderIncompatible, models.ModelUnverified)
 	}
-	if w := modelRequest(s, http.MethodPatch, purposeAgent, `{"revision":0,"provider":"launcher.agy"}`); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, `{"revision":0,"provider":"launcher.agy"}`); w.Code != http.StatusOK {
 		t.Fatalf("save verified built-in agy on inbox.agent: %d %s", w.Code, w.Body.String())
 	}
-	if w := modelRequest(s, http.MethodPatch, purposeAgent, `{"revision":1,"provider":"launcher.agy-gw"}`); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, `{"revision":1,"provider":"launcher.agy-gw"}`); w.Code != http.StatusOK {
 		t.Fatalf("save managed agy-gw with InboxPolicy companion on inbox.agent: %d %s", w.Code, w.Body.String())
 	}
 	// Switching inbox machine to m2 (no InboxPolicy) excludes both agy and managed agy-gw again.
 	f.mu.Lock()
 	f.hello.Models.InboxAgentMachine = "m2"
 	f.mu.Unlock()
-	onM2 := purposeOf(t, s, purposeAgent)
+	onM2 := purposeOf(t, s, models.PurposeAgent)
 	if slices.Contains(onM2.ProviderIDs, "launcher.agy") || slices.Contains(onM2.ProviderIDs, "launcher.agy-gw") {
 		t.Fatalf("m2 without InboxPolicy offered agy: %v", onM2.ProviderIDs)
 	}
-	if onM2.Status == modelUnverified || !onM2.ProviderIncompatible {
+	if onM2.Status == models.ModelUnverified || !onM2.ProviderIncompatible {
 		t.Fatalf("m2 without InboxPolicy did not flag incompatibility: %+v", onM2)
 	}
 }
@@ -446,7 +447,7 @@ func TestInboxAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 func TestFinishMainChatModelInboxFailFastAndFallbackIsolation(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := context.Background()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "omp-gw", Agent: "omp", BaseURL: "https://gw.example.invalid", Model: "m1"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "omp-gw", Agent: "omp", BaseURL: "https://gw.example.invalid", Model: "m1"}})
 
 	t.Run("offline managed omp with no fallbacks fails fast with zero RPC", func(t *testing.T) {
 		f.mu.Lock()
@@ -460,10 +461,10 @@ func TestFinishMainChatModelInboxFailFastAndFallbackIsolation(t *testing.T) {
 		})
 		defer f.answerNode(DeviceLaunchersList, nil)
 
-		inboxCtx := context.WithValue(ctx, inboxAssistantFitKey{}, true)
-		_, err := s.finishMainChatModel(inboxCtx, "server", purposeAgent, map[string]any{"launcher": "omp-gw"}, false)
+		inboxCtx := context.WithValue(ctx, models.InboxAssistantFitKey{}, true)
+		_, err := s.models().FinishMainChatModel(inboxCtx, "server", models.PurposeAgent, map[string]any{"launcher": "omp-gw"}, false)
 		var re *rpc.Error
-		if !errors.Is(err, errInboxLauncherIncompatible) || !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible {
+		if !errors.Is(err, models.ErrInboxLauncherIncompatible) || !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible {
 			t.Fatalf("offline managed omp returned %v, want CodeLauncherIncompatible", err)
 		}
 		if listCalls != 0 {
@@ -483,10 +484,10 @@ func TestFinishMainChatModelInboxFailFastAndFallbackIsolation(t *testing.T) {
 		})
 		defer f.answerNode(DeviceLaunchersList, nil)
 
-		inboxCtx := context.WithValue(ctx, inboxAssistantFitKey{}, true)
-		_, err := s.finishMainChatModel(inboxCtx, "server", purposeAgent, map[string]any{"launcher": "omp-gw"}, false)
+		inboxCtx := context.WithValue(ctx, models.InboxAssistantFitKey{}, true)
+		_, err := s.models().FinishMainChatModel(inboxCtx, "server", models.PurposeAgent, map[string]any{"launcher": "omp-gw"}, false)
 		var re *rpc.Error
-		if !errors.Is(err, errInboxLauncherIncompatible) || !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible {
+		if !errors.Is(err, models.ErrInboxLauncherIncompatible) || !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible {
 			t.Fatalf("offline refresh failure downgraded refusal to %v, want CodeLauncherIncompatible", err)
 		}
 	})
@@ -504,13 +505,13 @@ func TestFinishMainChatModelInboxFailFastAndFallbackIsolation(t *testing.T) {
 			"server": {WaitSeconds: 1, Fallbacks: map[string][]string{"omp-gw": {"grok"}}},
 		}
 		f.mu.Unlock()
-		s.invalidateLauncherListCache("server")
+		s.models().InvalidateLauncherListCache("server")
 
-		inboxCtx := context.WithValue(ctx, inboxAssistantFitKey{}, true)
+		inboxCtx := context.WithValue(ctx, models.InboxAssistantFitKey{}, true)
 		params := map[string]any{"launcher": "omp-gw"}
-		_, err := s.finishMainChatModel(inboxCtx, "server", purposeAgent, params, false)
+		_, err := s.models().FinishMainChatModel(inboxCtx, "server", models.PurposeAgent, params, false)
 		var re *rpc.Error
-		if !errors.Is(err, errInboxLauncherIncompatible) || !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible {
+		if !errors.Is(err, models.ErrInboxLauncherIncompatible) || !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible {
 			t.Fatalf("inbox fallback to Paseo returned %v (params=%+v), want CodeLauncherIncompatible", err, params)
 		}
 		if params["launcher"] != "omp-gw" {
@@ -520,7 +521,7 @@ func TestFinishMainChatModelInboxFailFastAndFallbackIsolation(t *testing.T) {
 }
 
 func TestSessionLaunchersAndHeadlessGuardsPreserveBareNonClaudeNames(t *testing.T) {
-	got := sessionLaunchers(
+	got := models.SessionLaunchers(
 		[]ConfiguredLauncher{
 			{Launcher: proto.Launcher{Name: "pi", Source: "zshrc"}},
 			{Launcher: proto.Launcher{Name: "cursor", Source: "zshrc"}},
@@ -548,10 +549,10 @@ func TestSessionLaunchersAndHeadlessGuardsPreserveBareNonClaudeNames(t *testing.
 		},
 	}
 	f.mu.Unlock()
-	s.invalidateLauncherListCache("server")
-	s.zshrcLaunchers(context.Background(), true)
+	s.models().InvalidateLauncherListCache("server")
+	s.models().ZshrcLaunchers(context.Background(), true)
 
-	for _, purposeID := range []string{purposeAgent, purposeLarkAgent} {
+	for _, purposeID := range []string{models.PurposeAgent, models.PurposeLarkAgent} {
 		p := purposeOf(t, s, purposeID)
 		for _, bad := range []string{"launcher.pi", "launcher.cursor", "launcher.omp"} {
 			if slices.Contains(p.ProviderIDs, bad) {
@@ -568,7 +569,7 @@ func TestSessionLaunchersAndHeadlessGuardsPreserveBareNonClaudeNames(t *testing.
 func TestValidateModelOfflineUnlistedAndModelCheckDefenseInDepth(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := context.Background()
-	l := s.requestCtxLang(ctx)
+	l := s.models().RequestCtxLang(ctx)
 	f.mu.Lock()
 	f.devices = []Device{
 		{ID: "server", Name: "server", Online: true, Reachable: true, ClaudeVersion: "2.1.0"},
@@ -597,25 +598,25 @@ func TestValidateModelOfflineUnlistedAndModelCheckDefenseInDepth(t *testing.T) {
 		},
 	}
 	f.mu.Unlock()
-	s.zshrcLaunchers(ctx, true)
+	s.models().ZshrcLaunchers(ctx, true)
 
 	// Defense-in-depth (m2): runtime launchers reporting agent="claude" in modelCheck stay blocked for inbox (and non-assistant DSH for lark.agent).
-	if s.inboxModelCheckAgentAllowed(ctx, "server", "grok", "claude") {
+	if s.models().InboxModelCheckAgentAllowed(ctx, "server", "grok", "claude") {
 		t.Fatal("Paseo runtime spoofing agent=claude must be rejected for inbox.agent")
 	}
-	if s.larkAgentModelCheckAgentAllowed(ctx, "server", "dsh", "claude") {
+	if s.models().LarkAgentModelCheckAgentAllowed(ctx, "server", "dsh", "claude") {
 		t.Fatal("non-assistant runtime spoofing agent=claude must be rejected for lark.agent")
 	}
-	if !s.larkAgentModelCheckAgentAllowed(ctx, "server", "grok", "claude") {
+	if !s.models().LarkAgentModelCheckAgentAllowed(ctx, "server", "grok", "claude") {
 		t.Fatal("assistant-capable Paseo runtime should be allowed for lark.agent")
 	}
 
 	// M2 online multi-machine check: codex on m2 only (not installed on online server) must NOT falsely report "codex can't run AI twin".
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.codex"})
-	onOnlineServer := purposeOf(t, s, purposeAgent)
-	if onOnlineServer.Status != mc(l, "status_provider_incompatible") || onOnlineServer.ProviderIncompatible {
+	onOnlineServer := purposeOf(t, s, models.PurposeAgent)
+	if onOnlineServer.Status != models.Mc(l, "status_provider_incompatible") || onOnlineServer.ProviderIncompatible {
 		t.Fatalf("online server missing m2-only codex: status=%q incompatible=%v, want %q / false",
-			onOnlineServer.Status, onOnlineServer.ProviderIncompatible, mc(l, "status_provider_incompatible"))
+			onOnlineServer.Status, onOnlineServer.ProviderIncompatible, models.Mc(l, "status_provider_incompatible"))
 	}
 
 	// Now take server offline.
@@ -623,29 +624,29 @@ func TestValidateModelOfflineUnlistedAndModelCheckDefenseInDepth(t *testing.T) {
 	f.devices[0].Online = false
 	f.devices[0].Reachable = false
 	f.mu.Unlock()
-	s.invalidateLauncherListCache("server")
+	s.models().InvalidateLauncherListCache("server")
 
 	// M2 offline checks: type-compatible Claude/Codex/TRAE CLI fall through to Machine offline (not "can't run AI twin").
 	for _, provider := range []string{"launcher.codex", "launcher.traex"} {
 		setModel(t, s, "agent.new", ModelBinding{Provider: provider})
-		got := purposeOf(t, s, purposeAgent)
-		if got.Status != mc(l, "status_machine_offline") || got.ProviderIncompatible {
+		got := purposeOf(t, s, models.PurposeAgent)
+		if got.Status != models.Mc(l, "status_machine_offline") || got.ProviderIncompatible {
 			t.Fatalf("offline server inbox.agent inheriting %s: status=%q incompatible=%v, want %q / false",
-				provider, got.Status, got.ProviderIncompatible, mc(l, "status_machine_offline"))
+				provider, got.Status, got.ProviderIncompatible, models.Mc(l, "status_machine_offline"))
 		}
 	}
 	// On lark.agent, codex on offline server falls through to Machine offline, while traex is genuinely incompatible even offline.
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.codex"})
-	if got := purposeOf(t, s, purposeLarkAgent); got.Status != mc(l, "status_machine_offline") || got.ProviderIncompatible {
+	if got := purposeOf(t, s, models.PurposeLarkAgent); got.Status != models.Mc(l, "status_machine_offline") || got.ProviderIncompatible {
 		t.Fatalf("offline server lark.agent inheriting codex: status=%q incompatible=%v", got.Status, got.ProviderIncompatible)
 	}
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.traex"})
-	if got := purposeOf(t, s, purposeLarkAgent); got.Status != mc(l, "status_lark_agent_incompatible", i18n.Args{"launcher": "traex"}) || !got.ProviderIncompatible {
+	if got := purposeOf(t, s, models.PurposeLarkAgent); got.Status != models.Mc(l, "status_lark_agent_incompatible", i18n.Args{"launcher": "traex"}) || !got.ProviderIncompatible {
 		t.Fatalf("offline server lark.agent inheriting traex: status=%q incompatible=%v", got.Status, got.ProviderIncompatible)
 	}
 	// Compatible Paseo grok on offline server for lark.agent stays Machine offline (provider_incompatible=false).
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.grok"})
-	if got := purposeOf(t, s, purposeLarkAgent); got.Status != mc(l, "status_machine_offline") || got.ProviderIncompatible {
+	if got := purposeOf(t, s, models.PurposeLarkAgent); got.Status != models.Mc(l, "status_machine_offline") || got.ProviderIncompatible {
 		t.Fatalf("offline server lark.agent inheriting grok: status=%q incompatible=%v", got.Status, got.ProviderIncompatible)
 	}
 
@@ -653,21 +654,21 @@ func TestValidateModelOfflineUnlistedAndModelCheckDefenseInDepth(t *testing.T) {
 	wantInboxErr := i18n.T(l, "assistant-models.err_inbox_agent_launcher")
 	wantLarkErr := i18n.T(l, "assistant-models.err_lark_agent_launcher")
 	for _, bad := range []string{"launcher.my-pi", "launcher.codex-app", "launcher.grok"} {
-		w := modelRequest(s, http.MethodPatch, purposeAgent, fmt.Sprintf(`{"revision":0,"provider":%q}`, bad))
+		w := modelRequest(s, http.MethodPatch, models.PurposeAgent, fmt.Sprintf(`{"revision":0,"provider":%q}`, bad))
 		if w.Code != http.StatusBadRequest || errorOf(t, w.Body.Bytes()) != wantInboxErr {
 			t.Fatalf("offline inbox.agent save %s = %d %s, want 400 %q", bad, w.Code, w.Body.String(), wantInboxErr)
 		}
 	}
 	for _, bad := range []string{"launcher.my-pi", "launcher.codex-app"} {
-		w := modelRequest(s, http.MethodPatch, purposeLarkAgent, fmt.Sprintf(`{"revision":0,"provider":%q}`, bad))
+		w := modelRequest(s, http.MethodPatch, models.PurposeLarkAgent, fmt.Sprintf(`{"revision":0,"provider":%q}`, bad))
 		if w.Code != http.StatusBadRequest || errorOf(t, w.Body.Bytes()) != wantLarkErr {
 			t.Fatalf("offline lark.agent save %s = %d %s, want 400 %q", bad, w.Code, w.Body.String(), wantLarkErr)
 		}
 	}
-	if w := modelRequest(s, http.MethodPatch, purposeLarkAgent, `{"revision":0,"provider":"launcher.grok"}`); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeLarkAgent, `{"revision":0,"provider":"launcher.grok"}`); w.Code != http.StatusOK {
 		t.Fatalf("offline lark.agent save assistant-capable grok = %d %s, want 200", w.Code, w.Body.String())
 	}
-	if w := modelRequest(s, http.MethodPatch, purposeAgent, `{"revision":0,"provider":"launcher.my-claude"}`); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, `{"revision":0,"provider":"launcher.my-claude"}`); w.Code != http.StatusOK {
 		t.Fatalf("offline inbox.agent save hub.json my-claude = %d %s, want 200", w.Code, w.Body.String())
 	}
 }
@@ -685,19 +686,19 @@ func TestInboxAgentAgyPermissionModeGuard(t *testing.T) {
 		},
 	}
 	f.mu.Unlock()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "agy-gw", Agent: "agy", BaseURL: "https://gw.example.invalid", Model: "m1"}})
-	s.invalidateLauncherListCache("server")
-	s.zshrcLaunchers(ctx, true)
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "agy-gw", Agent: "agy", BaseURL: "https://gw.example.invalid", Model: "m1"}})
+	s.models().InvalidateLauncherListCache("server")
+	s.models().ZshrcLaunchers(ctx, true)
 
 	// Select verified built-in agy for inbox.agent.
-	if w := modelRequest(s, http.MethodPatch, purposeAgent, `{"revision":0,"provider":"launcher.agy"}`); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, `{"revision":0,"provider":"launcher.agy"}`); w.Code != http.StatusOK {
 		t.Fatalf("save agy on inbox.agent: %d %s", w.Code, w.Body.String())
 	}
 
 	// Plan and auto MUST be rejected (400) for inbox.agent + agy.
 	for _, forbidden := range []string{proto.ModePlan, "auto"} {
 		body := fmt.Sprintf(`{"revision":1,"permission_mode":%q}`, forbidden)
-		if w := modelRequest(s, http.MethodPatch, purposeAgent, body); w.Code != http.StatusBadRequest {
+		if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, body); w.Code != http.StatusBadRequest {
 			t.Fatalf("save agy inbox.agent permission_mode=%q = %d %s, want 400", forbidden, w.Code, w.Body.String())
 		}
 	}
@@ -706,30 +707,30 @@ func TestInboxAgentAgyPermissionModeGuard(t *testing.T) {
 	rev := 1
 	for _, allowed := range []string{proto.ModeDefault, "acceptEdits", proto.ModeBypass} {
 		body := fmt.Sprintf(`{"revision":%d,"permission_mode":%q}`, rev, allowed)
-		if w := modelRequest(s, http.MethodPatch, purposeAgent, body); w.Code != http.StatusOK {
+		if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, body); w.Code != http.StatusOK {
 			t.Fatalf("save agy inbox.agent permission_mode=%q = %d %s, want 200", allowed, w.Code, w.Body.String())
 		}
 		rev++
-		if got := purposeOf(t, s, purposeAgent).Effective.PermissionMode; got != allowed {
+		if got := purposeOf(t, s, models.PurposeAgent).Effective.PermissionMode; got != allowed {
 			t.Fatalf("effective permission_mode = %q, want %q", got, allowed)
 		}
 	}
 
 	// Managed agy-gw must also reject auto and plan.
-	if w := modelRequest(s, http.MethodPatch, purposeAgent, fmt.Sprintf(`{"revision":%d,"provider":"launcher.agy-gw"}`, rev)); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, fmt.Sprintf(`{"revision":%d,"provider":"launcher.agy-gw"}`, rev)); w.Code != http.StatusOK {
 		t.Fatalf("save managed agy-gw on inbox.agent: %d %s", w.Code, w.Body.String())
 	}
 	rev++
 	for _, forbidden := range []string{proto.ModePlan, "auto"} {
 		body := fmt.Sprintf(`{"revision":%d,"permission_mode":%q}`, rev, forbidden)
-		if w := modelRequest(s, http.MethodPatch, purposeAgent, body); w.Code != http.StatusBadRequest {
+		if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, body); w.Code != http.StatusBadRequest {
 			t.Fatalf("save managed agy-gw inbox.agent permission_mode=%q = %d %s, want 400", forbidden, w.Code, w.Body.String())
 		}
 	}
 
 	// Even if a pre-existing stored inbox.agent record contains PermissionMode="auto", inboxPermissionMode and
 	// startInboxAgent normalize it to "default" for agy and managed agy-gw.
-	if err := st.PutSetting(ctx, modelRecordKey(purposeAgent), modelRecord{
+	if err := st.PutSetting(ctx, models.ModelRecordKey(models.PurposeAgent), models.ModelRecord{
 		Revision: int64(rev),
 		Binding:  ModelBinding{Provider: "launcher.agy", PermissionMode: "auto"},
 	}); err != nil {

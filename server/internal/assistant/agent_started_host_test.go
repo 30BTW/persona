@@ -216,7 +216,7 @@ func TestAgentStartedRetryIsAnsweredAsBefore(t *testing.T) {
 	h.mu.Lock()
 	h.launcherList = paneLaunchers()
 	h.mu.Unlock()
-	s.invalidateLauncherListCache("box") // launchers.list is cached for a minute (assistant/launcherlist)
+	s.models().InvalidateLauncherListCache("box") // launchers.list is cached for a minute (assistant/launcherlist)
 	var again a2aTaskView
 	res := startedCall(ctx, s, parent, "a2a_send", launch)
 	if res.IsError || json.Unmarshal([]byte(resultText(res)), &again) != nil || again.ID != first.ID {
@@ -294,7 +294,7 @@ func TestDispatchStartTakesTheAgentStartHost(t *testing.T) {
 		h.mu.Lock()
 		h.launcherList = paneLaunchers()
 		h.mu.Unlock()
-		s.invalidateLauncherListCache("box") // launchers.list is cached for a minute (assistant/launcherlist)
+		s.models().InvalidateLauncherListCache("box") // launchers.list is cached for a minute (assistant/launcherlist)
 		res := startedCall(ctx, s, parent, "dispatch_start", `{"machine":"box","cwd":"/code/app","launcher":"agy","prompt":"Review the change.","message_id":"d-pane"}`)
 		if text := resultText(res); !res.IsError || !strings.HasPrefix(text, "agy on box starts ") || !strings.HasSuffix(text, "launchers: claude") {
 			t.Fatalf("read-only dispatch to a pane: %s", text)
@@ -306,7 +306,7 @@ func TestDispatchStartTakesTheAgentStartHost(t *testing.T) {
 		h.launcherList = companionLaunchers()
 		h.refuseHost = map[string]error{proto.HostAgy: companionAwayErr}
 		h.mu.Unlock()
-		s.invalidateLauncherListCache("box")
+		s.models().InvalidateLauncherListCache("box")
 		res = startedCall(ctx, s, parent, "dispatch_start", `{"machine":"box","cwd":"/code/app","prompt":"Review the change.","message_id":"d-away"}`)
 		if !res.IsError || !strings.Contains(resultText(res), companionAwayErr.Message) {
 			t.Fatalf("read-only dispatch whose companion went away: %s", resultText(res))

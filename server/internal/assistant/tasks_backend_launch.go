@@ -478,7 +478,7 @@ func (s *Service) startBackendTask(ctx context.Context, t *PlanTask, params map[
 		}
 	}
 	if t.Resolved != nil {
-		s.applyResolvedToParams(ctx, *t.Resolved, params)
+		s.models().ApplyResolvedToParams(ctx, *t.Resolved, params)
 	}
 	envelope := *req
 	envelope.TaskDispatch = t.nodeDispatchedWorkspace()

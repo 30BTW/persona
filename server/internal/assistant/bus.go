@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
@@ -777,7 +778,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		if s.keepsBehind(ctx, p) { // older owner messages to it are kept: this one goes after them (undelivered.go)
 			return nil, &rpc.Error{Code: assistantwire.CodeUndeliveredAhead, Message: "older messages to this conversation wait to go in"}
 		}
-		ctx, note := withLauncherNote(ctx)
+		ctx, note := models.WithLauncherNote(ctx)
 		// The owner's message, which the hub sends and reports: its parameters may move a direction's notes block
 		// (direction_notes.go), settled by the hub's notice, or now when they are refused and nothing is sent. A
 		// message they were already given for is the hub's retry, which moves nothing: it is tied to its first attempt
@@ -830,7 +831,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			return nil, &rpc.Error{Code: proto.CodeNotFound, Message: err.Error()}
 		}
 		if err != nil {
-			return nil, badRequest(err, s.requestCtxLang(ctx))
+			return nil, badRequest(err, s.models().RequestCtxLang(ctx))
 		}
 		return map[string]any{"ok": true, "links": links}, nil
 	// The channels' (channels.go, feishu.go).
@@ -920,7 +921,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			return out, err
 		}
 	}
-	if out, ok, err := s.modelsRequest(ctx, method, params); ok { // the hub's plugins' (models_hub.go)
+	if out, ok, err := s.models().ModelsRequest(ctx, method, params); ok { // the hub's plugins' (models_hub.go)
 		return out, err
 	}
 	if out, ok, err := s.transcriptionRequest(ctx, method, params); ok { // extensions' transcription (extension_transcribe.go)
@@ -1054,7 +1055,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				}
 			}
 			if err == nil && method == devicewire.MethodCall {
-				s.nodeCallDone(ctx, params) // an effort set on a conversation with a model pick (model_pick.go)
+				s.models().NodeCallDone(ctx, params) // an effort set on a conversation with a model pick (model_pick.go)
 			}
 			return out, err
 		}
@@ -1253,7 +1254,7 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		if err := decode(&p); err != nil {
 			return err
 		}
-		go s.StartEnded(context.WithoutCancel(ctx), p)
+		go s.models().StartEnded(context.WithoutCancel(ctx), p)
 	case assistantwire.EventAgentTabNameStarted:
 		var p assistantwire.AgentTabNameStart
 		if err := decode(&p); err != nil {
@@ -1323,7 +1324,7 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		if err := decode(&p); err != nil {
 			return err
 		}
-		go s.ModelUsed(context.WithoutCancel(ctx), p)
+		go s.models().ModelUsed(context.WithoutCancel(ctx), p)
 	case assistantwire.EventTodoSpaceRenamed:
 		var p TodoSpaceRenamed
 		if err := decode(&p); err != nil {

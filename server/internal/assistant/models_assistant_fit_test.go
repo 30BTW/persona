@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -27,7 +28,7 @@ func TestModelConfigAssistantFitFiltersIncompatibleLaunchers(t *testing.T) {
 				{Name: "omp", Source: "zshrc", Agent: "omp", DisplayName: "Oh My Pi"},
 			}}, nil
 		})
-		for _, id := range []string{"assistant", purposeMain, purposeSupervise, "schedule"} {
+		for _, id := range []string{"assistant", models.PurposeMain, models.PurposeSupervise, "schedule"} {
 			p := purposeOf(t, s, id)
 			if slices.Contains(p.ProviderIDs, "launcher.agy") || slices.Contains(p.ProviderIDs, "launcher.omp") {
 				t.Fatalf("%s offered incompatible launchers: %v", id, p.ProviderIDs)
@@ -64,8 +65,8 @@ func TestModelConfigAssistantFitFiltersIncompatibleLaunchers(t *testing.T) {
 	t.Run("managed agy follows assistant machine companion and managed omp stays omitted", func(t *testing.T) {
 		s, f, _ := modelService(t)
 		putLaunchers(t, s,
-			storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "agy-gw", Agent: "agy", BaseURL: "https://gw.example", Model: "m1"}},
-			storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "omp-gw", Agent: "omp", BaseURL: "https://gw.example", Model: "m1"}},
+			models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "agy-gw", Agent: "agy", BaseURL: "https://gw.example", Model: "m1"}},
+			models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "omp-gw", Agent: "omp", BaseURL: "https://gw.example", Model: "m1"}},
 		)
 		// Unscanned machine (no catalog yet) keeps managed agy open, while managed omp is always rejected.
 		if p := purposeOf(t, s, "assistant"); !slices.Contains(p.ProviderIDs, "launcher.agy-gw") || slices.Contains(p.ProviderIDs, "launcher.omp-gw") {
@@ -76,21 +77,21 @@ func TestModelConfigAssistantFitFiltersIncompatibleLaunchers(t *testing.T) {
 		f.answerNode(DeviceLaunchersList, func(string, json.RawMessage) (any, error) {
 			return map[string]any{"launchers": m2Launchers}, nil
 		})
-		s.zshrcLaunchers(ctx, true)
+		s.models().ZshrcLaunchers(ctx, true)
 		if p := purposeOf(t, s, "assistant"); slices.Contains(p.ProviderIDs, "launcher.agy-gw") {
 			t.Fatalf("managed agy offered with empty-source fallback catalog and no agy companion: %v", p.ProviderIDs)
 		}
 
 		m2Launchers = []proto.Launcher{{Name: "claude"}, {Name: "agy", Source: "zshrc", Agent: "agy"}}
-		s.invalidateLauncherListCache("server")
-		s.zshrcLaunchers(ctx, true)
+		s.models().InvalidateLauncherListCache("server")
+		s.models().ZshrcLaunchers(ctx, true)
 		if p := purposeOf(t, s, "assistant"); slices.Contains(p.ProviderIDs, "launcher.agy-gw") {
 			t.Fatalf("managed agy offered without agy companion on machine: %v", p.ProviderIDs)
 		}
 
 		m2Launchers = []proto.Launcher{{Name: "claude"}, {Name: "agy", Source: "agy", Agent: "agy", Assistant: true}}
-		s.invalidateLauncherListCache("server")
-		s.zshrcLaunchers(ctx, true)
+		s.models().InvalidateLauncherListCache("server")
+		s.models().ZshrcLaunchers(ctx, true)
 		if p := purposeOf(t, s, "assistant"); !slices.Contains(p.ProviderIDs, "launcher.agy-gw") {
 			t.Fatalf("managed agy omitted despite agy companion on machine: %v", p.ProviderIDs)
 		}
@@ -109,8 +110,8 @@ func TestModelConfigAssistantFitFiltersIncompatibleLaunchers(t *testing.T) {
 		}
 
 		list = []proto.Launcher{{Name: "claude"}, {Name: "agy", Source: "zshrc", Agent: "agy", DisplayName: "Antigravity CLI"}}
-		s.invalidateLauncherListCache("server")
-		s.zshrcLaunchers(ctx, true)
+		s.models().InvalidateLauncherListCache("server")
+		s.models().ZshrcLaunchers(ctx, true)
 
 		after := purposeOf(t, s, "assistant")
 		if after.Status != "供应商不存在或不兼容" && !strings.Contains(after.Status, "incompatible") {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -190,18 +191,18 @@ func (s *Service) nodeAnswer(ctx context.Context, machine, method string, params
 			return outsideErrorReply(err), true, nil
 		}
 		return outsideReply(rec, false), true, nil
-	case NodeLaunchersPull: // a provider's secrets for this computer (models_launchers_scope.go): the connection's machine decides
-		out, err := s.pullLauncher(ctx, machine, params)
+	case models.NodeLaunchersPull: // a provider's secrets for this computer (models_launchers_scope.go): the connection's machine decides
+		out, err := s.models().PullLauncher(ctx, machine, params)
 		return out, true, err
-	case NodeAgentsDefault: // what pi starts a new session on (models_launchers_scope.go agentsDefault)
-		return s.agentsDefault(ctx, machine), true, nil
+	case models.NodeAgentsDefault: // what pi starts a new session on (models_launchers_scope.go agentsDefault)
+		return s.models().AgentsDefault(ctx, machine), true, nil
 	case "assistant.model":
 		_ = json.Unmarshal(params, &p)
 		allowed := s.assistantCaller(ctx, machine, p.SessionID)
 		if !allowed {
 			// The main conversation may still run on its confirmed computer after the
 			// default computer changes. Only its kept external pick grants this scope.
-			pick, kept := s.modelPickOf(ctx, machine, p.SessionID)
+			pick, kept := s.models().ModelPickOf(ctx, machine, p.SessionID)
 			allowed = kept && proto.IsExternalLauncher(pick.Launcher) && s.externalScope(ctx, machine, p.SessionID)
 		}
 		if !allowed {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -302,7 +303,7 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 		"permission_mode": cfg.PermissionMode(), "tab_name": "review-" + short(todoID)}
 	sctx, cancel := context.WithTimeout(ctx, taskStartTimeout)
 	sctx = context.WithValue(sctx, placementTaskKey{}, todoID)
-	resolved, _, err := s.resolveLaunch(sctx, launchResolveReq{
+	resolved, _, err := s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
 		Draft: assistantwire.LaunchDraftInput{
 			Machine: run.MachineID, Workdir: snap.Path, Launcher: cfg.Launcher,
 			Model: cfg.Model, Effort: cfg.Effort, Capability: "readonly", ReadonlyWork: true, Todo: todoID,

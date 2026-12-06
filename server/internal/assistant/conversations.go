@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1275,7 +1276,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	if msg.Interject {
 		params["interject_background"] = true
 	}
-	pick, kept, err := s.readModelPick(ctx, machine, to)
+	pick, kept, err := s.models().ReadModelPick(ctx, machine, to)
 	if err != nil {
 		return superviseRoundReply{}, false, err // unknown is not permission to use a process that still has an older ordinary connection
 	}
@@ -1283,13 +1284,13 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 		return superviseRoundReply{}, false, i18n.Err("external-adapter.scope_required") // a kept choice on another machine is not a fallback on this one
 	}
 	if kept {
-		if err := s.relayOnPick(ctx, machine, to, params, pick); err != nil {
+		if err := s.models().RelayOnPick(ctx, machine, to, params, pick); err != nil {
 			return superviseRoundReply{}, false, err
 		}
 	} else if s.isBackground(ctx, to) {
 		s.backgroundModel(ctx, params) // its own model purpose, on every message as the main chat's is (supervise_background.go)
-	} else if s.conversationModelPurpose(ctx, machine, to) == purposeMain {
-		s.relayMainModel(ctx, machine, to, params)
+	} else if s.conversationModelPurpose(ctx, machine, to) == models.PurposeMain {
+		s.models().RelayMainModel(ctx, machine, to, params)
 	}
 	if msg.standalonePermission() {
 		cfg := s.settings(ctx)
@@ -2443,12 +2444,12 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 	if err != nil {
 		return "", err
 	}
-	var preset ModelTier
-	var tierChoice tierPick
+	var preset models.ModelTier
+	var tierChoice models.TierPick
 	a.Tier = strings.TrimSpace(a.Tier)
 	if a.Tier != "" {
 		// Pick the tier's candidate for the computer where the conversation will start.
-		tierChoice, err = s.pickTierCandidate(ctx, a.Tier, tierFacts{Machine: cmp.Or(targetMachine, s.settings(ctx).MachineID)})
+		tierChoice, err = s.models().PickTierCandidate(ctx, a.Tier, models.TierFacts{Machine: cmp.Or(targetMachine, s.settings(ctx).MachineID)})
 		if err != nil {
 			return "", err
 		}
@@ -2511,13 +2512,13 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 	note := quoteNote(quote)
 	lang := s.lang(ctx)
 	if a.Tier != "" {
-		run := ModelTier{Launcher: c.Launcher, Model: c.Model, Effort: c.Effort}
+		run := models.ModelTier{Launcher: c.Launcher, Model: c.Model, Effort: c.Effort}
 		note += " " + i18n.T(lang, "assistant-conversations.started_on", i18n.Args{"run": run.Runs()})
-		row := modelRoutingOf(tierChoice, c.MachineID)
+		row := models.ModelRoutingOf(tierChoice, c.MachineID)
 		row.SessionID = c.SessionID
-		s.recordModelRouting(ctx, row)
-		pick := modelPick{MachineID: c.MachineID, Launcher: preset.Launcher, Model: preset.Model, Effort: preset.Effort, At: time.Now().UTC()}
-		if err := s.setModelPick(sctx, c.SessionID, &pick); err != nil {
+		s.models().RecordModelRouting(ctx, row)
+		pick := models.ModelPick{MachineID: c.MachineID, Launcher: preset.Launcher, Model: preset.Model, Effort: preset.Effort, At: time.Now().UTC()}
+		if err := s.models().SetModelPick(sctx, c.SessionID, &pick); err != nil {
 			note += " " + i18n.T(lang, "assistant-conversations.pick_save_failed", i18n.Args{"error": err.Error()})
 		}
 	}

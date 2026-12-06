@@ -76,7 +76,7 @@ func (s *Service) stopTransientRetry(ctx context.Context, machine string, c prot
 	case e.Retries >= maxRetries:
 		reason = fmt.Sprintf("transient retry budget exhausted (sent %d, budget %d)", e.Retries, maxRetries)
 	case c.Launcher != "":
-		if h, unusable := s.launcherUnusable(ctx, machine, c.Launcher); unusable {
+		if h, unusable := s.models().LauncherUnusable(ctx, machine, c.Launcher); unusable {
 			reason = fmt.Sprintf("launcher %s unusable (%s)", c.Launcher, cmp.Or(h.Kind, h.State))
 		}
 	}

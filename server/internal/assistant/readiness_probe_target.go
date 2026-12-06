@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -31,25 +32,25 @@ type readinessTarget struct {
 // main conversation's start when there is none yet). It only reads: nothing is kept, started or switched, and a pick
 // that can't run there is the refusal the message would get.
 func (s *Service) readinessProbeTarget(ctx context.Context, machine string, v Settings) (readinessTarget, error) {
-	ctx, cancel := context.WithTimeout(withLauncherPurpose(ctx, "assistant"), readinessTargetWait)
+	ctx, cancel := context.WithTimeout(models.WithLauncherPurpose(ctx, "assistant"), readinessTargetWait)
 	defer cancel()
 	p := map[string]any{}
 	if v.Main != "" {
-		if err := s.sendModel(ctx, machine, v.Main, p, s.requestCtxLang(ctx)); err != nil {
-			if other := (*launcherOtherKind)(nil); errors.As(err, &other) {
-				return readinessTarget{}, other.message()
+		if err := s.sendModel(ctx, machine, v.Main, p, s.models().RequestCtxLang(ctx)); err != nil {
+			if other := (*models.LauncherOtherKind)(nil); errors.As(err, &other) {
+				return readinessTarget{}, other.Message()
 			}
 			return readinessTarget{}, err
 		}
 	} else {
-		if err := s.applyModel(ctx, purposeMain, p); err != nil {
+		if err := s.models().ApplyModel(ctx, models.PurposeMain, p); err != nil {
 			return readinessTarget{}, err
 		}
-		if _, err := s.finishMainChatModel(ctx, machine, purposeMain, p, false); err != nil {
+		if _, err := s.models().FinishMainChatModel(ctx, machine, models.PurposeMain, p, false); err != nil {
 			return readinessTarget{}, err
 		}
 	}
-	s.withNewConversationProfile(ctx, machine, p)
+	s.models().WithNewConversationProfile(ctx, machine, p)
 	t := readinessTarget{conversation: v.Main}
 	t.launcher, _ = p["launcher"].(string)
 	t.model, _ = p["model"].(string)
@@ -116,7 +117,7 @@ func (s *Service) readinessCheckShaped(ctx context.Context, machine, launcher, a
 // mainLauncher.
 func (s *Service) readinessTurnLauncher(ctx context.Context, machine, mainLauncher string) string {
 	if main := s.settings(ctx).Main; main != "" {
-		if pick, ok := s.modelPickOf(ctx, machine, main); ok && pick.Launcher != "" && !proto.IsExternalLauncher(pick.Launcher) {
+		if pick, ok := s.models().ModelPickOf(ctx, machine, main); ok && pick.Launcher != "" && !proto.IsExternalLauncher(pick.Launcher) {
 			return pick.Launcher
 		}
 	}
@@ -129,7 +130,7 @@ func (s *Service) readinessTurnLauncher(ctx context.Context, machine, mainLaunch
 // launcher's default. ok is false when the kept pick runs on another launcher: no probe of launcher speaks for it.
 func (s *Service) readinessTurnModel(ctx context.Context, machine, launcher string, binding ModelBinding) (string, bool) {
 	if main := s.settings(ctx).Main; main != "" {
-		if pick, ok := s.modelPickOf(ctx, machine, main); ok {
+		if pick, ok := s.models().ModelPickOf(ctx, machine, main); ok {
 			if pick.Launcher != launcher {
 				return "", false
 			}
@@ -138,7 +139,7 @@ func (s *Service) readinessTurnModel(ctx context.Context, machine, launcher stri
 			}
 		}
 	}
-	if binding.Provider == launcherProvider(launcher) && proto.ValidModelID(binding.Model) {
+	if binding.Provider == models.LauncherProvider(launcher) && proto.ValidModelID(binding.Model) {
 		return binding.Model, true // applyModel drops one that is no model id
 	}
 	return "", true

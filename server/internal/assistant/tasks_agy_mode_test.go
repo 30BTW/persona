@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -29,7 +30,7 @@ func agyDefaultsHub(t *testing.T) (*Service, *fakeHub) {
 		proto.Launcher{Name: "cx", Source: "zshrc", Agent: "codex"},
 		proto.Launcher{Name: "cursor", Source: "zshrc", Agent: "cursor"},
 	)
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"deep":     {Launcher: "gateway", Model: "gw-deep", Effort: "high"},
 		"quick":    {Launcher: "gateway", Model: "gw-quick"},
 		"plain":    {Launcher: "claude", Model: "claude-plain"},

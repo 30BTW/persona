@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -26,8 +27,8 @@ func TestLauncherHealthUsageLimitRechecksBeforeReset(t *testing.T) {
 			f.hello.Agents.LauncherHealth.Enabled = nil
 			ctx := context.Background()
 			line, reset := sessionLimitLine(3 * time.Hour)
-			s.recordHealth(ctx, "l4", "work", healthResult{err: line, kind: errKindUsageLimit, resetsAt: &reset, source: healthSourceSession})
-			editHealth(s, "l4", "work", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-time.Minute) })
+			s.models().RecordHealth(ctx, "l4", "work", models.HealthResult{Err: line, Kind: models.ErrKindUsageLimit, ResetsAt: &reset, Source: models.HealthSourceSession})
+			editHealth(s, "l4", "work", func(r *models.LauncherHealth) { r.CheckedAt = time.Now().Add(-time.Minute) })
 			before := healthState(s, "l4", "work")
 			if restored {
 				delete(f.checks, "l4/work")
@@ -54,14 +55,14 @@ func TestLauncherHealthUsageLimitRechecksBeforeReset(t *testing.T) {
 			}
 			r := healthState(s, "l4", "work")
 			if restored {
-				if r.State != healthOK || r.Kind != "" || r.ResetsAt != nil || r.Fails != 0 || r.Source != healthSourceCheck {
+				if r.State != models.HealthOK || r.Kind != "" || r.ResetsAt != nil || r.Fails != 0 || r.Source != models.HealthSourceCheck {
 					t.Fatalf("passing probe did not clear quota record: %+v", r)
 				}
 				if starts := taskStartMachines(f); len(starts) != 2 || starts[0] != "l4" || starts[1] != "l4" {
 					t.Fatalf("restored starts changed machine: %v", starts)
 				}
 			} else {
-				if !r.unusable() || !r.CheckedAt.After(before.CheckedAt) || r.Kind != errKindUsageLimit || !r.ResetsAt.Equal(reset) || r.Fails != before.Fails+1 {
+				if !r.Unusable() || !r.CheckedAt.After(before.CheckedAt) || r.Kind != models.ErrKindUsageLimit || !r.ResetsAt.Equal(reset) || r.Fails != before.Fails+1 {
 					t.Fatalf("failed probe did not retain fresh quota evidence: before %+v, after %+v", before, r)
 				}
 				if starts := taskStartMachines(f); len(starts) != 0 {
@@ -76,8 +77,8 @@ func TestAgentStartUsageLimitRecoversBeforeReset(t *testing.T) {
 	s, f := launcherHealthHub(t)
 	ctx := context.Background()
 	line, reset := sessionLimitLine(3 * time.Hour)
-	s.recordHealth(ctx, "l4", "work", healthResult{err: line, kind: errKindUsageLimit, resetsAt: &reset, source: healthSourceSession})
-	editHealth(s, "l4", "work", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-time.Minute) })
+	s.models().RecordHealth(ctx, "l4", "work", models.HealthResult{Err: line, Kind: models.ErrKindUsageLimit, ResetsAt: &reset, Source: models.HealthSourceSession})
+	editHealth(s, "l4", "work", func(r *models.LauncherHealth) { r.CheckedAt = time.Now().Add(-time.Minute) })
 	delete(f.checks, "l4/work")
 	res, err := s.runTool(ctx, "server", "conv9", "agent_start", json.RawMessage(`{"machine":"l4","cwd":"/work","launcher":"work","prompt":"Inspect files"}`))
 	if err != nil {
@@ -86,7 +87,7 @@ func TestAgentStartUsageLimitRecoversBeforeReset(t *testing.T) {
 	if starts := taskStartMachines(f); len(starts) != 1 || starts[0] != "l4" || checkedCount(f, "l4/work") != 1 {
 		t.Fatalf("restored agent start: starts %v, probes %d, answer %s", starts, checkedCount(f, "l4/work"), res)
 	}
-	if r := healthState(s, "l4", "work"); r.State != healthOK || r.ResetsAt != nil {
+	if r := healthState(s, "l4", "work"); r.State != models.HealthOK || r.ResetsAt != nil {
 		t.Fatalf("agent start retained quota record: %+v", r)
 	}
 }
@@ -95,10 +96,10 @@ func TestLauncherHealthUsageLimitDoesNotProbeFreshEvidence(t *testing.T) {
 	s, f := launcherHealthHubOn(t, newStorelessService)
 	ctx := context.Background()
 	line, reset := sessionLimitLine(3 * time.Hour)
-	s.recordHealth(ctx, "l4", "work", healthResult{err: line, kind: errKindUsageLimit, resetsAt: &reset, source: healthSourceSession})
+	s.models().RecordHealth(ctx, "l4", "work", models.HealthResult{Err: line, Kind: models.ErrKindUsageLimit, ResetsAt: &reset, Source: models.HealthSourceSession})
 	delete(f.checks, "l4/work")
-	s.recordStartSuccess(ctx, "l4", "work")
-	if r, bad := s.launcherUnusableNow(ctx, "l4", "work"); !bad || r.Kind != errKindUsageLimit {
+	s.models().RecordStartSuccess(ctx, "l4", "work")
+	if r, bad := s.models().LauncherUnusableNow(ctx, "l4", "work"); !bad || r.Kind != models.ErrKindUsageLimit {
 		t.Fatalf("fresh limit or terminal start was treated as recovery: %+v, unusable=%v", r, bad)
 	}
 	if n := checkedCount(f, "l4/work"); n != 0 {
@@ -111,8 +112,8 @@ func TestFixedTaskUsageLimitRecoversOnRetryBeforeReset(t *testing.T) {
 	ctx := context.Background()
 	line, reset := sessionLimitLine(3 * time.Hour)
 	f.checks["l4/work"] = proto.LauncherCheck{Agent: "claude", Error: line}
-	s.recordHealth(ctx, "l4", "work", healthResult{err: line, kind: errKindUsageLimit, resetsAt: &reset, source: healthSourceSession})
-	editHealth(s, "l4", "work", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-time.Minute) })
+	s.models().RecordHealth(ctx, "l4", "work", models.HealthResult{Err: line, Kind: models.ErrKindUsageLimit, ResetsAt: &reset, Source: models.HealthSourceSession})
+	editHealth(s, "l4", "work", func(r *models.LauncherHealth) { r.CheckedAt = time.Now().Add(-time.Minute) })
 	res, err := s.toolTaskPlan(ctx, "conv9", json.RawMessage(`{"tasks":[{"title":"Inspect files","prompt":"Inspect local files","machine":"l4","cwd":"/work","launcher":"work","permission":"bypassPermissions"}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -131,10 +132,12 @@ func TestFixedTaskUsageLimitRecoversOnRetryBeforeReset(t *testing.T) {
 	f.mu.Lock()
 	delete(f.checks, "l4/work")
 	f.mu.Unlock()
-	editHealth(s, "l4", "work", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-healthRecheckThrottle - time.Second) })
-	s.health.mu.Lock()
-	s.health.recheckAt[healthKey("l4", "work")] = time.Now().Add(-healthRecheckThrottle - time.Second)
-	s.health.mu.Unlock()
+	editHealth(s, "l4", "work", func(r *models.LauncherHealth) {
+		r.CheckedAt = time.Now().Add(-models.HealthRecheckThrottle - time.Second)
+	})
+	s.models().HealthState().Mu.Lock()
+	s.models().HealthState().RecheckAt[models.HealthKey("l4", "work")] = time.Now().Add(-models.HealthRecheckThrottle - time.Second)
+	s.models().HealthState().Mu.Unlock()
 	if _, err := s.retryTask(ctx, todoID); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +151,7 @@ func TestFixedTaskUsageLimitRecoversOnRetryBeforeReset(t *testing.T) {
 	if starts := taskStartMachines(f); len(starts) != 1 || starts[0] != "l4" || checkedCount(f, "l4/work") != 2 {
 		t.Fatalf("retry: starts %v, probes %d", starts, checkedCount(f, "l4/work"))
 	}
-	if r := healthState(s, "l4", "work"); r.State != healthOK || r.ResetsAt != nil {
+	if r := healthState(s, "l4", "work"); r.State != models.HealthOK || r.ResetsAt != nil {
 		t.Fatalf("retry retained quota record: %+v", r)
 	}
 }
@@ -162,10 +165,10 @@ func TestLauncherHealthQuotaRecoveryWithGeneralScansOff(t *testing.T) {
 	f.mu.Unlock()
 	ctx := context.Background()
 	reset := time.Now().Add(48 * time.Hour)
-	s.recordHealth(ctx, "l4", "agy", healthResult{err: "usage limit reached", kind: errKindUsageLimit, resetsAt: &reset, source: healthSourceSession})
-	s.recordHealth(ctx, "l4", "work", healthResult{err: "401 invalid api key", kind: errKindAuth, source: healthSourceStart})
-	editHealth(s, "l4", "agy", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-22 * time.Hour) })
-	s.healthRound(ctx, true)
+	s.models().RecordHealth(ctx, "l4", "agy", models.HealthResult{Err: "usage limit reached", Kind: models.ErrKindUsageLimit, ResetsAt: &reset, Source: models.HealthSourceSession})
+	s.models().RecordHealth(ctx, "l4", "work", models.HealthResult{Err: "401 invalid api key", Kind: models.ErrKindAuth, Source: models.HealthSourceStart})
+	editHealth(s, "l4", "agy", func(r *models.LauncherHealth) { r.CheckedAt = time.Now().Add(-22 * time.Hour) })
+	s.models().HealthRound(ctx, true)
 	if n := checkedCount(f, "l4/agy"); n != 1 {
 		t.Fatalf("quota recovery checks = %d, want 1", n)
 	}
@@ -173,13 +176,13 @@ func TestLauncherHealthQuotaRecoveryWithGeneralScansOff(t *testing.T) {
 		t.Fatalf("general scans ran while off: %v", got)
 	}
 	h := healthState(s, "l4", "agy")
-	if h.State != healthOK || h.ResetsAt != nil || h.Kind != "" {
+	if h.State != models.HealthOK || h.ResetsAt != nil || h.Kind != "" {
 		t.Fatalf("recovered subscription remains blocked: %+v", h)
 	}
 	if len(f.starts) != 0 || len(f.repairs) != 0 {
 		t.Fatal("quota recovery started an Agent or repair")
 	}
-	s.healthRound(ctx, true)
+	s.models().HealthRound(ctx, true)
 	if checkedCount(f, "l4/agy") != 1 {
 		t.Fatal("healthy runtime was probed again")
 	}
@@ -196,25 +199,25 @@ func TestLauncherHealthQuotaRecoveryCadenceBeforeReset(t *testing.T) {
 				at := time.Now().Add(48 * time.Hour)
 				reset = &at
 			}
-			s.recordHealth(ctx, "l4", "work", healthResult{err: "usage limit reached", kind: errKindUsageLimit, resetsAt: reset, source: healthSourceSession})
+			s.models().RecordHealth(ctx, "l4", "work", models.HealthResult{Err: "usage limit reached", Kind: models.ErrKindUsageLimit, ResetsAt: reset, Source: models.HealthSourceSession})
 			f.checks["l4/work"] = proto.LauncherCheck{Error: "usage limit reached"}
-			s.healthRound(ctx, true)
+			s.models().HealthRound(ctx, true)
 			if checkedCount(f, "l4/work") != 0 {
 				t.Fatal("fresh failure was reprobed immediately")
 			}
-			editHealth(s, "l4", "work", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-healthQuotaRecheck - time.Second) })
-			s.healthRound(ctx, true)
-			if checkedCount(f, "l4/work") != 1 || healthState(s, "l4", "work").Kind != errKindUsageLimit {
+			editHealth(s, "l4", "work", func(r *models.LauncherHealth) { r.CheckedAt = time.Now().Add(-models.HealthQuotaRecheck - time.Second) })
+			s.models().HealthRound(ctx, true)
+			if checkedCount(f, "l4/work") != 1 || healthState(s, "l4", "work").Kind != models.ErrKindUsageLimit {
 				t.Fatal("due quota failure was not rechecked/retained")
 			}
-			s.healthRound(ctx, true)
+			s.models().HealthRound(ctx, true)
 			if checkedCount(f, "l4/work") != 1 {
 				t.Fatal("failure was reprobed within the recovery interval")
 			}
 			delete(f.checks, "l4/work")
-			editHealth(s, "l4", "work", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-healthQuotaRecheck - time.Second) })
-			s.healthRound(ctx, true)
-			if checkedCount(f, "l4/work") != 2 || healthState(s, "l4", "work").State != healthOK {
+			editHealth(s, "l4", "work", func(r *models.LauncherHealth) { r.CheckedAt = time.Now().Add(-models.HealthQuotaRecheck - time.Second) })
+			s.models().HealthRound(ctx, true)
+			if checkedCount(f, "l4/work") != 2 || healthState(s, "l4", "work").State != models.HealthOK {
 				t.Fatal("successful check did not correct quota before its reset")
 			}
 		})

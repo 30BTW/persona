@@ -226,7 +226,7 @@ nonisolated enum AssistantModelChoice {
         raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "paseo" && !provider.isEmpty ? provider : raw
     }
 
-    /// Server-recognized assistant conversation engine kinds (`server/internal/assistant/launcher_kind.go`).
+    /// Server-recognized assistant conversation engine kinds (`server/internal/assistant/models/launcher_kind.go`).
     private static let knownEngines: Set<String> = [
         "claude", "codex", "agy", "pi", "opencode", "omp", "dsh",
         "grok", "gemini", "qwen", "kimi", "droid", "cursor", "traex",
@@ -262,7 +262,7 @@ nonisolated enum AssistantModelChoice {
     }
 
     /// An existing conversation keeps its known engine when switching is unavailable, matching the hub and web
-    /// (`server/internal/assistant/launcher_kind.go`). Unknown runtimes stay selectable so nothing is refused on a
+    /// (`server/internal/assistant/models/launcher_kind.go`). Unknown runtimes stay selectable so nothing is refused on a
     /// guess; the hub remains authoritative.
     static func isOtherEngine(sessionAgent: String?, launcherAgent: String?) -> Bool {
         guard let session = engine(sessionAgent), let launcher = engine(launcherAgent, nilIsClaude: true) else { return false }

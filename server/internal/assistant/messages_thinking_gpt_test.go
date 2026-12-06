@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -267,10 +268,10 @@ func TestPurposeCircuitLastFailureIncludesSanitizedGatewayMessage(t *testing.T) 
 			t.Fatal("expected HTTP 400 error")
 		}
 
-		var book purposeHealthBook
-		key := purposeHealthKey{Purpose: "kb", Provider: "launcher.gw", Model: "gpt-6-astra"}
-		book.record(key, callErr, false, 0, false, nil)
-		snap := book.purposeSnapshot(key.Purpose, key.Provider, key.Model)
+		var book models.PurposeHealthBook
+		key := models.PurposeHealthKey{Purpose: "kb", Provider: "launcher.gw", Model: "gpt-6-astra"}
+		book.Record(key, callErr, false, 0, false, nil)
+		snap := book.PurposeSnapshot(key.Purpose, key.Provider, key.Model)
 		if snap == nil {
 			t.Fatal("missing purpose snapshot")
 		}
@@ -300,10 +301,10 @@ func TestPurposeCircuitLastFailureIncludesSanitizedGatewayMessage(t *testing.T) 
 			Messages:  []ai.Message{{Role: ai.RoleUser, Content: "ping"}},
 			MaxTokens: 32,
 		})
-		var book purposeHealthBook
-		key := purposeHealthKey{Purpose: "kb", Provider: "launcher.gw", Model: "gpt-6-astra"}
-		book.record(key, callErr, false, 0, false, nil)
-		snap := book.purposeSnapshot(key.Purpose, key.Provider, key.Model)
+		var book models.PurposeHealthBook
+		key := models.PurposeHealthKey{Purpose: "kb", Provider: "launcher.gw", Model: "gpt-6-astra"}
+		book.Record(key, callErr, false, 0, false, nil)
+		snap := book.PurposeSnapshot(key.Purpose, key.Provider, key.Model)
 		if snap == nil || snap.LastFailure != "ai: HTTP 502" {
 			t.Fatalf("plain-body LastFailure = %+v, want exactly 'ai: HTTP 502'", snap)
 		}
@@ -354,12 +355,12 @@ func TestMessagesEffortUsesDeclaredModelCapabilities(t *testing.T) {
 		{name: "unlisted non-claude sends thinking.disabled on off", model: "gpt-unlisted", effort: "off", wantResolved: "off", wantThinking: "disabled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.msg-caps", Model: tc.model, Effort: tc.effort})
+			cfg, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.msg-caps", Model: tc.model, Effort: tc.effort})
 			if err != nil || cfg.ReasoningEffort != tc.wantResolved {
 				t.Fatalf("apiConfig ReasoningEffort = %q, err=%v; want %q", cfg.ReasoningEffort, err, tc.wantResolved)
 			}
 			effort := tc.effort
-			out := s.providerTest(context.Background(), probeInput{Name: "msg-caps", Model: tc.model, Effort: &effort})
+			out := s.models().ProviderTest(context.Background(), models.ProbeInput{Name: "msg-caps", Model: tc.model, Effort: &effort})
 			if out["ok"] != true {
 				t.Fatalf("providerTest failed: %v", out)
 			}
@@ -457,13 +458,13 @@ func TestMessagesProbeEffortRejectionRetryAndCache(t *testing.T) {
 			s, _ := launcherTestService(t)
 			for range 2 {
 				effort := "off"
-				out := s.providerTest(context.Background(), probeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: model, API: "messages", Effort: &effort})
+				out := s.models().ProviderTest(context.Background(), models.ProbeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: model, API: "messages", Effort: &effort})
 				if out["ok"] != true || out["effort"] != "" {
 					t.Fatalf("degraded messages probe = %v, want ok=true effort=\"\"", out)
 				}
 			}
 			effort := "high"
-			out := s.providerTest(context.Background(), probeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: model, API: "messages", Effort: &effort})
+			out := s.models().ProviderTest(context.Background(), models.ProbeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: model, API: "messages", Effort: &effort})
 			if out["ok"] != true || out["effort"] != "high" {
 				t.Fatalf("explicit high probe = %v, want ok=true effort=high", out)
 			}
@@ -511,12 +512,12 @@ func TestMessagesProbeAndRuntimeShareV1EffortCache(t *testing.T) {
 
 	// Probe sends BaseURL with /v1 -> attempt 1 gets 400, attempt 2 succeeds and populates 1h cache.
 	off := "off"
-	if out := s.providerTest(context.Background(), probeInput{Name: "v1-gw", Model: "acme/chat-v1", Effort: &off}); out["ok"] != true {
+	if out := s.models().ProviderTest(context.Background(), models.ProbeInput{Name: "v1-gw", Model: "acme/chat-v1", Effort: &off}); out["ok"] != true {
 		t.Fatalf("providerTest failed: %v", out)
 	}
 
 	// Runtime apiConfig normalizes base URL (stripping /v1) and must hit the exact same 1h cache (0 wasted 400s).
-	cfg, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.v1-gw", Model: "acme/chat-v1"})
+	cfg, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.v1-gw", Model: "acme/chat-v1"})
 	if err != nil {
 		t.Fatal(err)
 	}

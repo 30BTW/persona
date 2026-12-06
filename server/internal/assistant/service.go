@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
@@ -206,12 +207,11 @@ type Service struct {
 	// startCandidates lists the presets a start-defaults rule can pick on a machine (start_candidates.go); nil: the
 	// built-in model-profile source. A dynamic candidates source is injected here without touching matching or retries.
 	startCandidates startCandidateSource
-	// tierRank orders the usable candidates of a tier with several (tier_pick.go); nil: the scorer (candidate_score.go,
-	// #14701), which keeps the user's order without data. A trial of a profile not in use (#14702) calls
-	// pickTierCandidateIn with that profile.
-	tierRank tierRanker
+	// modelsComponent is the models component (models_wire.go: models() reads it, and makes it for a Service a test
+	// builds as a literal).
+	modelsComponent atomic.Pointer[models.Component]
 	// refs is the provider extensions' values for launcher keys that are references (launcher_secrets.go); nil: none.
-	refs launcherSecrets
+	refs models.LauncherSecrets
 	// trans reaches the transcription contributions (meeting_transcribe_ext.go): the extensions' when they offer it
 	// (SetExtensions); nil: none (tests).
 	trans              transcribers
@@ -268,9 +268,6 @@ type Service struct {
 	// noReportHold: a report goes out without waiting for its Agent's stop (reportStopHold). Tests about what a report
 	// says set it; supervise_slim_test.go's turn it off again.
 	noReportHold bool
-	// discoveredAllowAll: legacy tests whose fake hubs list synthetic non-core launchers set this so they stay focused
-	// on their own behavior; production always keeps it false, and execution_discovered_test.go verifies production opt-in.
-	discoveredAllowAll bool
 	// todoAskAfter is how long a linked to-do goes without progress before its recurring check asks the owner (0:
 	// scheduleAskAfter's floor; tests shorten it, schedule_todo_evidence.go).
 	todoAskAfter time.Duration
@@ -405,12 +402,6 @@ type Service struct {
 	interactiveTurnWake  chan struct{}
 	conversationsOut     conversationInflight // conversation_inflight.go
 
-	modelPicks modelPickBook // model_pick.go
-	// execChannels caches the managed channels for reads (execution_channels.go); lastGood is the conversations'
-	// last known good execution (execution_lastgood.go).
-	execChannels execChannelBook
-	// lastGood: see execChannels.
-	lastGood lastGoodBook
 	// noBackground: there is no background supervisor whatever the setting says, so the main conversation gets its
 	// own tasks' signals. Only the tests of what the main conversation's own supervision does set it; the hub never does.
 	noBackground bool
@@ -536,12 +527,9 @@ type Service struct {
 	ixResolved func(InteractionResolved)
 	// postCardHook runs after a Feishu post's first terminal/occurrence check and
 	// before it claims the ledger (tests: an older in-flight post racing a replacement).
-	postCardHook  func(proto.Interaction)
-	models        modelsState       // models.go: the model configuration
-	purposeHealth purposeHealthBook // purpose_circuit.go: sliding-window error-rate circuit breaker for API purposes
-	health        healthBook        // launcher_health.go: each machine's launchers
-	trust         trustBook         // machine_trust.go: the computers waiting to be confirmed
-	ready         readinessBook     // readiness.go: the main conversation's readiness
+	postCardHook func(proto.Interaction)
+	trust        trustBook     // machine_trust.go: the computers waiting to be confirmed
+	ready        readinessBook // readiness.go: the main conversation's readiness
 
 	// pieceWriteHook, when set, runs as a write of part_of/after (editTodo, insertTodo) has passed its caller's check
 	// and is about to take todoBook.writing (tests: two writes held there both passed against the same graph).
@@ -627,7 +615,7 @@ func New(o Options) *Service {
 	s.commandGate = commandgate.New(commandGateHost{s})
 	s.expireSupervisionHolds(context.Background(), time.Now())
 	// The kept old keys too while a rotation keeps them (keyrotate.go).
-	s.models.secret = secretkey.NewWithFallback(o.SecretKey)
+	s.models().SetModelsSecret(secretkey.NewWithFallback(o.SecretKey))
 	s.archiveRoutes()
 	s.conversationTagRoutes()
 	s.conversationTopicRoutes()
@@ -636,11 +624,11 @@ func New(o Options) *Service {
 	s.conversationBranchRoutes()
 	s.conversationSwitchRoutes()
 	s.machineHandoffRoutes()
-	s.modelPickRoutes()
-	s.lastGoodRoutes()      // execution_lastgood.go
-	s.executionRoutes()     // execution_routes.go
-	s.executionPoolRoutes() // execpool_layer.go
-	s.entityLinksRoutes()   // entity_links.go
+	s.models().ModelPickRoutes()
+	s.models().LastGoodRoutes()  // execution_lastgood.go
+	s.models().ExecutionRoutes() // execution_routes.go
+	s.executionPoolRoutes()      // execpool_layer.go
+	s.entityLinksRoutes()        // entity_links.go
 	s.agentArchiveRoutes()
 	s.spaceCloseRoutes()
 	s.idleArchiveRoutes()
@@ -733,17 +721,17 @@ func New(o Options) *Service {
 	s.searchRoutes()
 	s.historyRoutes()
 	reg.Register(newInboxModule(s)) // the Inbox's routes, bus methods, hooks and snapshot part (inbox_module.go)
-	s.modelConfigRoutes()
-	s.purposeHealthRoutes()
-	s.modelProfileRoutes()
-	s.launcherRoutes()
-	s.machineLauncherRoutes()
+	s.models().ModelConfigRoutes()
+	s.models().PurposeHealthRoutes()
+	s.models().ModelProfileRoutes()
+	s.models().LauncherRoutes()
+	s.models().MachineLauncherRoutes()
 	s.workSessionStartRoutes()
-	s.launcherQuotaRoutes()
-	s.providerProbeRoutes()
-	s.providerCatalogRoutes()
-	s.launcherImportRoutes()
-	s.launcherHealthRoutes()
+	s.models().LauncherQuotaRoutes()
+	s.models().ProviderProbeRoutes()
+	s.models().ProviderCatalogRoutes()
+	s.models().LauncherImportRoutes()
+	s.models().LauncherHealthRoutes()
 	s.remoteImageRoutes()
 	s.moduleSwitchRoutes()
 	// Core routes form the reserved namespace for module routes. Runtime module access starts only after New returns.
@@ -807,6 +795,9 @@ func (s *Service) store() Store {
 	}
 	return nil
 }
+
+// storeInstalled: a store accessor is installed (New installs one; a bare Service has none).
+func (s *Service) storeInstalled() bool { return s.storeFn.Load() != nil }
 
 // storeAccessor returns the installed store accessor (nil on a bare Service created without New).
 func (s *Service) storeAccessor() func() Store {
@@ -1031,14 +1022,14 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			p["claude_interactive"] = true
 		}
 	}
-	if p, ok := params.(map[string]any); ok && startScopeMethods[method] {
+	if p, ok := params.(map[string]any); ok && models.StartScopeMethods[method] {
 		// A Persona-managed provider out of this computer's scope does not run there (models_launchers_scope.go).
 		if name, _ := p["launcher"].(string); name != "" {
 			scopeMachine := device
 			if id, _ := p["session_id"].(string); id != "" {
 				scopeMachine = s.logicalExecutionMachine(ctx, device, id)
 			}
-			if err := s.launcherScopeErr(ctx, scopeMachine, name); err != nil {
+			if err := s.models().LauncherScopeErr(ctx, scopeMachine, name); err != nil {
 				if method == DeviceAssistantSend {
 					s.recordManagerSend(device, p, nil, err) // a failed start or resume all the same (north_star.go)
 				}
@@ -1208,6 +1199,10 @@ func (s *Service) sessionState(ctx context.Context, machine, id string) (proto.S
 	}
 	return proto.Session{}, s.probeUnlistedSession(ctx, machine, id, false), nil
 }
+
+// standalone: the assistant runs with neither a hub nor a devices layer (a test's, an embedder's), so there is no
+// computer to sync with.
+func (s *Service) standalone() bool { return s.hub == nil && s.devs == nil }
 
 // devices are the user's machines.
 func (s *Service) devices(ctx context.Context) []Device {
@@ -1399,10 +1394,10 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 			view(id, rec.MachineID).Tags = slices.Clone(rec.Tags)
 		}
 	}
-	picks, ok := s.modelPicksSet()
+	picks, ok := s.models().ModelPicksSet()
 	snap.Partial = snap.Partial || !ok
 	for id, p := range picks {
-		view(id, p.MachineID).ModelPick = p.wire()
+		view(id, p.MachineID).ModelPick = p.ProtoPick()
 	}
 	directions, ok := s.directionViews(ctx)
 	snap.Partial = snap.Partial || !ok
@@ -1577,9 +1572,9 @@ func (s *Service) turnEnded(ctx context.Context, r SessionRef, meeting bool) {
 		go s.channelTurnEnded(context.WithoutCancel(ctx), r.MachineID, r.SessionID) // a channel's answer, the sync mirror
 	}
 	// A usage limit marks the launcher there until it resets (launcher_health.go).
-	s.afterSettle(context.WithoutCancel(ctx), s.launcherLimitTurnSettled, r.MachineID, r.SessionID)
+	s.afterSettle(context.WithoutCancel(ctx), s.models().LauncherLimitTurnSettled, r.MachineID, r.SessionID)
 	// A turn that ended well keeps what it ran on as the conversation's last known good (execution_lastgood.go).
-	s.afterSettle(context.WithoutCancel(ctx), s.lastGoodTurnSettled, r.MachineID, r.SessionID)
+	s.afterSettle(context.WithoutCancel(ctx), s.models().LastGoodTurnSettled, r.MachineID, r.SessionID)
 	if !meeting {
 		// An assistant turn that failed is logged; a conversation conversation_new opened tells its parent (spawned.go).
 		s.afterSettle(context.WithoutCancel(ctx), s.assistantTurnSettled, r.MachineID, r.SessionID)
@@ -1662,7 +1657,7 @@ func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
 	s.nativeArchivesListed(d.MachineID) // agent_archive_native.go
 	s.switchQueueListed(d.MachineID)    // a queued launcher switch whose turn ended (agents_switch.go)
 	s.wakeConversationSwitches()        // queued Assistant conversation batch items (conversations_switch.go)
-	s.followStarts(ctx, d)              // the app's starts, for launcher health (launcher_health_starts.go)
+	s.models().FollowStarts(ctx, d)     // the app's starts, for launcher health (launcher_health_starts.go)
 	s.directionTreeSessions(d)          // an Agent of the direction tree may have moved (direction_tree.go)
 	s.agentNamesChanged(d)
 	s.mainAutoCompactSessions(ctx, d.MachineID, d.Sessions)

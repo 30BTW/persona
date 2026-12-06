@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -18,9 +19,9 @@ func TestCapacityGap1_LauncherProviderAnthropicBaseURLAndManagedDefault(t *testi
 	ctx := context.Background()
 
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed-claude", BaseURL: "https://gateway-a.example.com", Model: "claude-opus-5-5"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct-api", Kind: "api", API: "messages", BaseURL: "https://gateway-a.example.com", Model: "claude-opus-5-5"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "opaque-managed", Agent: ""}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed-claude", BaseURL: "https://gateway-a.example.com", Model: "claude-opus-5-5"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct-api", Kind: "api", API: "messages", BaseURL: "https://gateway-a.example.com", Model: "claude-opus-5-5"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "opaque-managed", Agent: ""}},
 	)
 	putRcLaunchers(t, s, map[string][]proto.Launcher{
 		"m1": {
@@ -41,7 +42,7 @@ func TestCapacityGap1_LauncherProviderAnthropicBaseURLAndManagedDefault(t *testi
 		{"m1", "opaque-wrapper", ""},
 		{"m2", "gw-claude", ""},
 	} {
-		if got := s.launcherProvider(ctx, tc.machine, tc.launcher); got != tc.want {
+		if got := s.models().LauncherProvider(ctx, tc.machine, tc.launcher); got != tc.want {
 			t.Errorf("launcherProvider(%q, %q) = %q, want %q", tc.machine, tc.launcher, got, tc.want)
 		}
 	}
@@ -76,13 +77,13 @@ func TestCapacityGap1_AnthropicBaseURLMapsToGatewayPool(t *testing.T) {
 		}
 
 		// gw-claude maps strictly to gateway-a (12pp = 0.12), ignoring exhausted local and gateway-b.
-		got := s.dispatchHeadroom(ctx, TierCandidate{Launcher: "gw-claude", Model: "claude-opus-5-5"}, "scope-1", d.accounts, "m1", now, candidatePolicyPace)
+		got := s.models().DispatchHeadroom(ctx, models.TierCandidate{Launcher: "gw-claude", Model: "claude-opus-5-5"}, "scope-1", d.accounts, "m1", now, models.CandidatePolicyPace)
 		if !got.Known || got.Accounts != 1 || math.Abs(got.H-0.12) > 1e-9 {
 			t.Fatalf("gw-claude headroom = %+v, want known 1 account H=0.12", got)
 		}
 
 		// Official api.anthropic.com is never bound to a third-party gateway pool.
-		if _, ok := s.gatewayPoolFor(ctx, "m1", "official-claude"); ok {
+		if _, ok := s.models().GatewayPoolFor(ctx, "m1", "official-claude"); ok {
 			t.Fatal("official api.anthropic.com must not map to a gateway pool")
 		}
 	})
@@ -90,7 +91,7 @@ func TestCapacityGap1_AnthropicBaseURLMapsToGatewayPool(t *testing.T) {
 	t.Run("maps via channel BaseURL and falls back to gateway inventory when windows are absent", func(t *testing.T) {
 		s, d := routingRig(t)
 		ctx := context.Background()
-		if err := s.saveChannel(ctx, proto.ChannelConfig{
+		if err := s.models().SaveChannel(ctx, proto.ChannelConfig{
 			Name:      "gateway-a",
 			BaseURL:   "https://gateway-a.example.com",
 			Endpoints: []proto.ChannelEndpoint{{Protocol: proto.ProtocolAnthropicMessages}},
@@ -106,7 +107,7 @@ func TestCapacityGap1_AnthropicBaseURLMapsToGatewayPool(t *testing.T) {
 			{Source: "gateway-a", AccountID: "acct-2", Provider: "codex", Status: "active", Schedulable: true},
 		}}
 
-		got := s.candidateHeadroomAt(ctx, nil, "m1", "alias-claude", "claude-opus-5-5", now)
+		got := s.models().CandidateHeadroomAt(ctx, nil, "m1", "alias-claude", "claude-opus-5-5", now)
 		if !got.Known || got.Accounts != 1 || math.Abs(got.H-0.17) > 1e-9 {
 			t.Fatalf("channel BaseURL headroom = %+v, want known 1 claude account H=0.17", got)
 		}
@@ -115,63 +116,28 @@ func TestCapacityGap1_AnthropicBaseURLMapsToGatewayPool(t *testing.T) {
 	t.Run("maps via admission group sibling launcher BaseURL", func(t *testing.T) {
 		s, d := routingRig(t)
 		ctx := context.Background()
-		putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+		putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 			Name: "managed-gw", BaseURL: "https://gateway-a.example.com", Model: "claude-opus-5-5",
 		}})
 		putRcLaunchers(t, s, map[string][]proto.Launcher{
 			"m1": {{Name: "shell-gw", BaseURL: "https://gateway-a.example.com/v1", Source: "zshrc"}},
 		})
-		withLauncherGroups(s, LauncherGroup{
+		withLauncherGroups(s, models.LauncherGroup{
 			Name:      "gw-group",
 			Launchers: []string{"managed-gw"},
 			Cap:       2,
-			QuotaPool: &GatewayQuotaPool{Source: "gateway-a", Provider: "claude"},
+			QuotaPool: &models.GatewayQuotaPool{Source: "gateway-a", Provider: "claude"},
 		})
 		d.accounts = []proto.UsageAccount{
 			{ID: "acct-1", Provider: "claude", Ref: "gateway-a:acct-1", SampledAt: now,
 				Windows: []proto.UsageWindow{paceAt(now, "5h", 300, time.Hour, 7, "")}},
 		}
 
-		got := s.candidateHeadroomAt(ctx, d.accounts, "m1", "shell-gw", "claude-opus-5-5", now)
+		got := s.models().CandidateHeadroomAt(ctx, d.accounts, "m1", "shell-gw", "claude-opus-5-5", now)
 		if !got.Known || got.Accounts != 1 || math.Abs(got.H-0.10) > 1e-9 {
 			t.Fatalf("admission sibling BaseURL headroom = %+v, want known 1 account H=0.10", got)
 		}
 	})
-}
-
-// Gap 2: unused windows (used=0%) with nil, zero, or epoch-zero resets_at are valid readings
-// rather than unknown, under both pace and ordered policies; used windows or expired past resets stay unknown.
-func TestCapacityGap2_UnusedWindowWithoutResetTime(t *testing.T) {
-	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	zeroTime := time.Time{}
-	epochZero := time.Unix(0, 0).UTC()
-	pastReal := now.Add(-15 * time.Minute)
-
-	cases := []struct {
-		name   string
-		policy string
-		w      proto.UsageWindow
-		wantOK bool
-		wantPP float64
-	}{
-		{"pace 5h nil reset", candidatePolicyPace, proto.UsageWindow{Label: "5h", WindowMinutes: 300, UsedPercent: 0}, true, 17},
-		{"pace 7d nil reset", candidatePolicyPace, proto.UsageWindow{Label: "7d", WindowMinutes: 10080, UsedPercent: 0}, true, 90.0 / 7},
-		{"pace 5h zero time reset", candidatePolicyPace, proto.UsageWindow{Label: "5h", WindowMinutes: 300, UsedPercent: 0, ResetsAt: &zeroTime}, true, 17},
-		{"pace 5h epoch-zero reset", candidatePolicyPace, proto.UsageWindow{Label: "5h", WindowMinutes: 300, UsedPercent: 0, ResetsAt: &epochZero}, true, 17},
-		{"ordered 5h nil reset", candidatePolicyOrdered, proto.UsageWindow{Label: "5h", WindowMinutes: 300, UsedPercent: 0}, true, 85},
-		{"ordered 7d epoch-zero reset", candidatePolicyOrdered, proto.UsageWindow{Label: "7d", WindowMinutes: 10080, UsedPercent: 0, ResetsAt: &epochZero}, true, 90},
-		{"used > 0 with nil reset stays unknown", candidatePolicyPace, proto.UsageWindow{Label: "5h", WindowMinutes: 300, UsedPercent: 1}, false, 0},
-		{"used > 0 with epoch-zero reset stays unknown", candidatePolicyPace, proto.UsageWindow{Label: "5h", WindowMinutes: 300, UsedPercent: 1, ResetsAt: &epochZero}, false, 0},
-		{"used == 0 with real expired reset stays unknown", candidatePolicyPace, proto.UsageWindow{Label: "5h", WindowMinutes: 300, UsedPercent: 0, ResetsAt: &pastReal}, false, 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			pp, _, ok := windowHeadroomFor(tc.w, now, tc.policy)
-			if ok != tc.wantOK || (ok && math.Abs(pp-tc.wantPP) > 1e-9) {
-				t.Fatalf("windowHeadroomFor = (pp=%.6f, ok=%v), want (pp=%.6f, ok=%v)", pp, ok, tc.wantPP, tc.wantOK)
-			}
-		})
-	}
 }
 
 // Gap 3: gateway Claude and Codex readings are strictly decoupled on shared multi-provider gateways
@@ -182,7 +148,7 @@ func TestCapacityGap3_GatewayClaudeAndCodexDecoupled(t *testing.T) {
 	t.Run("shared auto channel splits claude, codex, and bridged antigravity windows", func(t *testing.T) {
 		s, d := routingRig(t)
 		ctx := context.Background()
-		if err := s.saveChannel(ctx, proto.ChannelConfig{
+		if err := s.models().SaveChannel(ctx, proto.ChannelConfig{
 			Name:    "gateway-a",
 			BaseURL: "https://gateway-a.example.com",
 			Endpoints: []proto.ChannelEndpoint{
@@ -212,17 +178,17 @@ func TestCapacityGap3_GatewayClaudeAndCodexDecoupled(t *testing.T) {
 				Windows: []proto.UsageWindow{paceAt(now, "5h", 300, time.Hour, 7, "Gemini models")}}, // 10pp headroom
 		}
 
-		claudeH := s.candidateHeadroomAt(ctx, d.accounts, "m1", "gw-claude", "claude-opus-5-5", now)
+		claudeH := s.models().CandidateHeadroomAt(ctx, d.accounts, "m1", "gw-claude", "claude-opus-5-5", now)
 		if !claudeH.Known || claudeH.Accounts != 1 || claudeH.H != 0 || claudeH.RecoversAt == nil {
 			t.Fatalf("gw-claude headroom = %+v, want known exhausted claude account", claudeH)
 		}
 
-		codexH := s.candidateHeadroomAt(ctx, d.accounts, "m1", "gw-codex", "gpt-5", now)
+		codexH := s.models().CandidateHeadroomAt(ctx, d.accounts, "m1", "gw-codex", "gpt-5", now)
 		if !codexH.Known || codexH.Accounts != 1 || math.Abs(codexH.H-0.15) > 1e-9 {
 			t.Fatalf("gw-codex headroom = %+v, want known codex account H=0.15", codexH)
 		}
 
-		bridgedH := s.candidateHeadroomAt(ctx, d.accounts, "m1", "gw-claude", "gemini-4-neon", now)
+		bridgedH := s.models().CandidateHeadroomAt(ctx, d.accounts, "m1", "gw-claude", "gemini-4-neon", now)
 		if !bridgedH.Known || bridgedH.Accounts != 1 || math.Abs(bridgedH.H-0.10) > 1e-9 {
 			t.Fatalf("bridged antigravity headroom = %+v, want known antigravity account H=0.10", bridgedH)
 		}
@@ -231,7 +197,7 @@ func TestCapacityGap3_GatewayClaudeAndCodexDecoupled(t *testing.T) {
 	t.Run("shared auto gateway inventory fallback isolates claude from codex", func(t *testing.T) {
 		s, d := routingRig(t)
 		ctx := context.Background()
-		if err := s.saveChannel(ctx, proto.ChannelConfig{
+		if err := s.models().SaveChannel(ctx, proto.ChannelConfig{
 			Name:    "gateway-a",
 			BaseURL: "https://gateway-a.example.com",
 			Endpoints: []proto.ChannelEndpoint{
@@ -257,11 +223,11 @@ func TestCapacityGap3_GatewayClaudeAndCodexDecoupled(t *testing.T) {
 			{Source: "gateway-a", AccountID: "acct-codex-1", Provider: "codex", Status: "active", Schedulable: true},
 		}}
 
-		claudeH := s.candidateHeadroomAt(ctx, d.accounts, "m1", "gw-claude", "claude-opus-5-5", now)
+		claudeH := s.models().CandidateHeadroomAt(ctx, d.accounts, "m1", "gw-claude", "claude-opus-5-5", now)
 		if !claudeH.Known || claudeH.Accounts != 1 || claudeH.H != 0 || claudeH.RecoversAt == nil || !claudeH.RecoversAt.Equal(cool) {
 			t.Fatalf("gw-claude inventory headroom = %+v, want exhausted until %v", claudeH, cool)
 		}
-		codexH := s.candidateHeadroomAt(ctx, d.accounts, "m1", "gw-codex", "gpt-5", now)
+		codexH := s.models().CandidateHeadroomAt(ctx, d.accounts, "m1", "gw-codex", "gpt-5", now)
 		if !codexH.Known || codexH.Accounts != 1 || math.Abs(codexH.H-0.17) > 1e-9 {
 			t.Fatalf("gw-codex window headroom = %+v, want known 0.17", codexH)
 		}
@@ -270,7 +236,7 @@ func TestCapacityGap3_GatewayClaudeAndCodexDecoupled(t *testing.T) {
 	t.Run("explicit provider quota never cross-contaminates another runtime on the same channel", func(t *testing.T) {
 		s, d := routingRig(t)
 		ctx := context.Background()
-		if err := s.saveChannel(ctx, proto.ChannelConfig{
+		if err := s.models().SaveChannel(ctx, proto.ChannelConfig{
 			Name:    "gateway-a",
 			BaseURL: "https://gateway-a.example.com",
 			Endpoints: []proto.ChannelEndpoint{
@@ -291,11 +257,11 @@ func TestCapacityGap3_GatewayClaudeAndCodexDecoupled(t *testing.T) {
 		}
 
 		// gw-claude MUST NOT read gateway-a's codex accounts.
-		if got := s.candidateHeadroomAt(ctx, d.accounts, "m1", "gw-claude", "claude-opus-5-5", now); got.Known {
+		if got := s.models().CandidateHeadroomAt(ctx, d.accounts, "m1", "gw-claude", "claude-opus-5-5", now); got.Known {
 			t.Fatalf("gw-claude read codex quota: %+v", got)
 		}
 		// gw-codex still reads its codex accounts.
-		if got := s.candidateHeadroomAt(ctx, d.accounts, "m1", "gw-codex", "gpt-5", now); !got.Known || math.Abs(got.H-0.17) > 1e-9 {
+		if got := s.models().CandidateHeadroomAt(ctx, d.accounts, "m1", "gw-codex", "gpt-5", now); !got.Known || math.Abs(got.H-0.17) > 1e-9 {
 			t.Fatalf("gw-codex headroom = %+v, want known 0.17", got)
 		}
 	})
@@ -331,8 +297,8 @@ func TestCapacityGap4_ColdStartAndAllFourGapsEndToEnd(t *testing.T) {
 			Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 0}}},
 	}
 
-	hA := s.candidateHeadroomAt(ctx, d.accounts, "m1", "gw-a-claude", "claude-opus-5-5", now)
-	hB := s.candidateHeadroomAt(ctx, d.accounts, "m1", "gw-b-claude", "claude-opus-5-5", now)
+	hA := s.models().CandidateHeadroomAt(ctx, d.accounts, "m1", "gw-a-claude", "claude-opus-5-5", now)
+	hB := s.models().CandidateHeadroomAt(ctx, d.accounts, "m1", "gw-b-claude", "claude-opus-5-5", now)
 	if !hA.Known || math.Abs(hA.H-0.05) > 1e-9 {
 		t.Fatalf("gw-a-claude headroom = %+v, want known 0.05", hA)
 	}
@@ -342,16 +308,16 @@ func TestCapacityGap4_ColdStartAndAllFourGapsEndToEnd(t *testing.T) {
 
 	// gw-a-claude already has 3 samples; gw-b-claude is cold-start (n=0).
 	// With shortagePenalty(0, t) == 0 and higher known headroom on gateway-b, gw-b-claude wins its first sample.
-	prior := candidateStats{N: 3, MinutesP50: 40, FirstPass: 1}
-	choice := scoreCandidatesWithOptions([]scoreInput{
+	prior := models.CandidateStats{N: 3, MinutesP50: 40, FirstPass: 1}
+	choice := models.ScoreCandidatesWithOptions([]models.ScoreInput{
 		{Index: 0, Launcher: "gw-a-claude", Agent: "claude", Model: "claude-opus-5-5", Usable: true, Headroom: hA, Stats: prior},
 		{Index: 1, Launcher: "gw-b-claude", Agent: "claude", Model: "claude-opus-5-5", Usable: true, Headroom: hB},
-	}, prior, candidatePolicyPace, scoreOptions{CodexFallbackOnly: true, PreferReplacementOrder: true})
+	}, prior, models.CandidatePolicyPace, models.ScoreOptions{CodexFallbackOnly: true, PreferReplacementOrder: true})
 
-	if choice.Index != 1 || choice.Reason != dispatchScore {
-		t.Fatalf("choice = index %d (%s), want index 1 (%s): %+v", choice.Index, choice.Reason, dispatchScore, choice.Scores)
+	if choice.Index != 1 || choice.Reason != models.DispatchScore {
+		t.Fatalf("choice = index %d (%s), want index 1 (%s): %+v", choice.Index, choice.Reason, models.DispatchScore, choice.Scores)
 	}
-	if shortagePenalty(0, 40) != 0 {
-		t.Fatalf("shortagePenalty(0, 40) = %v, want 0", shortagePenalty(0, 40))
+	if models.ShortagePenalty(0, 40) != 0 {
+		t.Fatalf("shortagePenalty(0, 40) = %v, want 0", models.ShortagePenalty(0, 40))
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -53,7 +54,7 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 	}
 	delete(params, "external")
 	if resume, _ := params["resume_session_id"].(string); resume == "" {
-		if err := s.projectStartSpec(ctx, p.MachineID, params); err != nil {
+		if err := s.models().ProjectStartSpec(ctx, p.MachineID, params); err != nil {
 			return nil, badRequest(err, s.appLang(ctx, p.Lang))
 		}
 	}
@@ -67,21 +68,21 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 		}
 		delete(params, "speed")
 	} else {
-		if idx := slices.IndexFunc(modelPurposes, func(mp ModelPurpose) bool { return mp.ID == "agent.new" }); idx >= 0 && modelPurposes[idx].launch() != "engine" {
+		if idx := slices.IndexFunc(models.ModelPurposes, func(mp models.ModelPurpose) bool { return mp.ID == "agent.new" }); idx >= 0 && models.ModelPurposes[idx].LaunchForm() != "engine" {
 			return nil, badRequest(fmt.Errorf("purpose agent.new requires an engine launcher"), s.appLang(ctx, p.Lang))
 		}
 		str := func(k string) string { v, _ := params[k].(string); return strings.TrimSpace(v) }
-		own := startPick{
-			launcher: str("launcher"), model: str("model"), effort: str("effort"),
-			speed: str("speed"), tier: str("tier"), permission: str("permission_mode"),
+		own := models.StartPick{
+			Launcher: str("launcher"), Model: str("model"), Effort: str("effort"),
+			Speed: str("speed"), Tier: str("tier"), Permission: str("permission_mode"),
 		}
-		var agent startAgent
-		req := launchResolveReq{
+		var agent models.StartAgent
+		req := models.LaunchResolveReq{
 			Draft: assistantwire.LaunchDraftInput{
-				Machine: p.MachineID, Workdir: str("cwd"), Host: str("host"), Preset: own.tier,
-				Runtime: str("runtime"), Channel: str("channel"), Launcher: own.launcher,
-				Model: own.model, Effort: own.effort, Speed: own.speed,
-				Capability: str("capability"), LegacyPermissionMode: own.permission, Todo: str("todo_id"),
+				Machine: p.MachineID, Workdir: str("cwd"), Host: str("host"), Preset: own.Tier,
+				Runtime: str("runtime"), Channel: str("channel"), Launcher: own.Launcher,
+				Model: own.Model, Effort: own.Effort, Speed: own.Speed,
+				Capability: str("capability"), LegacyPermissionMode: own.Permission, Todo: str("todo_id"),
 			},
 			DraftFn:               launchadapt.DraftFromHTTPSession,
 			Caller:                assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
@@ -91,19 +92,19 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 			RequireLauncher:       params["require_launcher"] == true,
 			LauncherDefaultEffort: params["launcher_default_effort"] == true,
 		}
-		resolved, _, err := s.resolveLaunch(withPersonStart(ctx), req)
+		resolved, _, err := s.models().ResolveLaunch(models.WithPersonStart(ctx), req)
 		if err != nil {
 			if code, _ := relayErrCode(err); code == proto.CodeLauncherOutOfScope || code == proto.CodeLauncherOwnService {
 				return nil, err
 			}
 			return nil, badRequest(err, s.appLang(ctx, p.Lang))
 		}
-		s.applyResolvedToParams(ctx, resolved, params)
+		s.models().ApplyResolvedToParams(ctx, resolved, params)
 		delete(params, "capability")
 		delete(params, "channel")
-		note := formatLaunchNotices(resolved, s.appLang(ctx, p.Lang))
-		if agent.agent == "" && resolved.Runtime != "unknown" {
-			agent.agent = resolved.Runtime
+		note := models.FormatLaunchNotices(resolved, s.appLang(ctx, p.Lang))
+		if agent.Agent == "" && resolved.Runtime != "unknown" {
+			agent.Agent = resolved.Runtime
 		}
 		if m, ok := s.device(ctx, p.MachineID); ok {
 			var routed string
@@ -122,19 +123,19 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 					return nil, badRequest(err, s.appLang(ctx, p.Lang))
 				}
 			}
-			if own.tier != "" {
+			if own.Tier != "" {
 				if err := checkHostLauncher(params, agent); err != nil {
 					return nil, badRequest(err, s.appLang(ctx, p.Lang))
 				}
 			}
-			leaveLauncherNote(ctx, note) // the app says so (agents_bus.go launcher_note, #4661)
+			models.LeaveLauncherNote(ctx, note) // the app says so (agents_bus.go launcher_note, #4661)
 			inDesktopApp = startsInDesktopApp(agent, params)
 			// AGY returns a session only after startup, including for a launcher resolved from Model settings.
-			if declared, _ := params["agent_type"].(string); declared == "" && agent.agent == "agy" {
-				params["agent_type"] = agent.agent
+			if declared, _ := params["agent_type"].(string); declared == "" && agent.Agent == "agy" {
+				params["agent_type"] = agent.Agent
 			}
-			if rawOrch, ok := params["orchestrator"]; ok && rawOrch != nil && agent.agent != "" && agent.agent != "agy" {
-				if orch, err := parseOrchestratorParam(rawOrch); err != nil {
+			if rawOrch, ok := params["orchestrator"]; ok && rawOrch != nil && agent.Agent != "" && agent.Agent != "agy" {
+				if orch, err := models.ParseOrchestratorParam(rawOrch); err != nil {
 					return nil, badRequest(err, s.appLang(ctx, p.Lang))
 				} else if orch != nil {
 					return nil, badRequest(fmt.Errorf("orchestrator settings require an Antigravity launcher"), s.appLang(ctx, p.Lang))
@@ -142,7 +143,7 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 			}
 		}
 		if name, _ := params["launcher"].(string); name != "" {
-			if err := s.launcherScopeErr(ctx, p.MachineID, name); err != nil {
+			if err := s.models().LauncherScopeErr(ctx, p.MachineID, name); err != nil {
 				return nil, err
 			}
 		}
@@ -163,7 +164,7 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 // signed in there (node/sendsafe.go resumeLauncher). When that cannot run as a launcher the message goes as it was.
 func (s *Service) AgentResumeParams(ctx context.Context, p AgentResumeParams) (map[string]any, error) {
 	if err := webbundlereview.CheckSessions(p.SessionID); err != nil {
-		return nil, badRequest(err, s.requestCtxLang(ctx))
+		return nil, badRequest(err, s.models().RequestCtxLang(ctx))
 	}
 	params := p.Params
 	if params == nil {
@@ -171,21 +172,21 @@ func (s *Service) AgentResumeParams(ctx context.Context, p AgentResumeParams) (m
 	}
 	delete(params, "external")
 	if launcher, _ := params["launcher"].(string); proto.IsExternalLauncher(launcher) {
-		return nil, badRequest(i18n.Err("external-adapter.purpose_unsupported"), s.requestCtxLang(ctx))
+		return nil, badRequest(i18n.Err("external-adapter.purpose_unsupported"), s.models().RequestCtxLang(ctx))
 	}
 	if sp, _ := params["speed"].(string); proto.FasterSpeed(strings.TrimSpace(sp)) {
-		return nil, badRequest(i18n.ErrEnglish("assistant-tasks.speed_resume", i18n.Args{"speed": fmt.Sprintf("%q", strings.TrimSpace(sp))}), s.requestCtxLang(ctx))
+		return nil, badRequest(i18n.ErrEnglish("assistant-tasks.speed_resume", i18n.Args{"speed": fmt.Sprintf("%q", strings.TrimSpace(sp))}), s.models().RequestCtxLang(ctx))
 	}
 	delete(params, "speed")
 	q := map[string]any{}
-	if err := s.applyModel(ctx, "agent.new", q); err != nil {
+	if err := s.models().ApplyModel(ctx, "agent.new", q); err != nil {
 		s.logf("resume %s: 新建 Agent's launcher not applied: %v", p.SessionID, err)
 		return params, nil
 	}
 	// One the computer lacks gives way to one it has (#2640; a default is never refused).
 	if m, ok := s.device(ctx, p.MachineID); ok {
 		savedLauncher, savedEffort := q["launcher"], q["effort"]
-		if _, _, err := s.fitLauncher(ctx, m, startPick{}, q); err != nil {
+		if _, _, err := s.models().FitLauncher(ctx, m, models.StartPick{}, q); err != nil {
 			s.logf("resume %s: the New Agent launcher not applied: %v", p.SessionID, err)
 			return params, nil
 		}
@@ -193,7 +194,7 @@ func (s *Service) AgentResumeParams(ctx context.Context, p AgentResumeParams) (m
 			q["effort"] = savedEffort
 		}
 	}
-	if name, _ := q["launcher"].(string); s.launcherScopeErr(ctx, p.MachineID, name) != nil {
+	if name, _ := q["launcher"].(string); s.models().LauncherScopeErr(ctx, p.MachineID, name) != nil {
 		return params, nil // out of this computer's scope: the message goes as it was
 	}
 	for _, k := range []string{"launcher", "model", "effort", "orchestrator", "model_fingerprint", "proc_fingerprint"} {
@@ -229,7 +230,7 @@ func (s *Service) tabNameWithTimeout(ctx context.Context, prompt string, timeout
 	defer cancel()
 	// Reasoning models think first: 20 tokens came back empty. Thinking is off for this short tab name, and a
 	// cut-off chain-of-thought line is rejected before tabSlug turns it into "we-need-answer-title".
-	r, err := s.purposeModel("agent.title").Chat(cctx, ai.Request{
+	r, err := s.models().PurposeModel("agent.title").Chat(cctx, ai.Request{
 		System:          prompts.RenderTabName(),
 		Messages:        []ai.Message{{Role: ai.RoleUser, Content: prompt}},
 		MaxTokens:       200,

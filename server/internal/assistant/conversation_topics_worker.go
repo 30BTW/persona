@@ -940,7 +940,7 @@ func (s *Service) conversationTopicModel() conversationTopicJSONModel {
 	if s.conversationTopicJSON != nil {
 		return s.conversationTopicJSON
 	}
-	return s.purposeModel("kb")
+	return s.models().PurposeModel("kb")
 }
 
 func (s *Service) organizeConversationTopics(ctx context.Context, resolved conversationTopicResolved) error {

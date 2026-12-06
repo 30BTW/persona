@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -72,7 +73,7 @@ var setupSettings = map[string]string{
 	setupDecide: triageSettingKey + ".decide", setupAutoContinue: triageSettingKey + ".auto_continue", setupWake: triageSettingKey + ".wake",
 	setupStanding: standingAuthorizationsKey, setupTrust: trustSetting,
 	setupSample: "assistant.review_sample_percent", setupReview: "agents.review.launcher",
-	setupSupervisorTier: purposeSupervise,
+	setupSupervisorTier: models.PurposeSupervise,
 }
 
 // setupPages is the web app's settings page a mechanism is on, for those that have one: the assistant's own page
@@ -82,7 +83,7 @@ var setupSettings = map[string]string{
 var setupPages = map[string]string{
 	setupDecide: deeplink.Settings("persona", ""), setupAutoContinue: deeplink.Settings("persona", ""),
 	setupWake: deeplink.Settings("persona", ""), setupStanding: deeplink.Settings("persona", ""),
-	setupTrust: deeplink.Settings("persona", ""), setupSupervisorTier: deeplink.Settings("models", purposeSupervise),
+	setupTrust: deeplink.Settings("persona", ""), setupSupervisorTier: deeplink.Settings("models", models.PurposeSupervise),
 }
 
 // setupBook is the setting setupKey: the week whose first briefing reached the owner, and when each mechanism was

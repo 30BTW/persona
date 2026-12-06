@@ -2,7 +2,7 @@
 docs/protocol/protocol.md "Main chat readiness" "Error body"), for mock_hub.py's MOCK_READINESS scenarios (docs/operations/testing.md "Readiness scenarios").
 
 Nothing here is copied from the server: the words come from the hub's own catalogs (server/internal/i18n/locales) and
-the built-in providers from server/internal/assistant/presets_builtin.json, so a change there shows up here. The
+the built-in providers from server/internal/assistant/models/presets_builtin.json, so a change there shows up here. The
 shapes follow server/internal/assistant/readiness.go, models_presets.go and apierr/apierr.go; test_readiness_mock.py
 pins them. Standard library only, no state of its own: mock_hub.py holds the scenario and the machines.
 """
@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LOCALES = os.path.join(ROOT, "server", "internal", "i18n", "locales")
-PRESETS_JSON = os.path.join(ROOT, "server", "internal", "assistant", "presets_builtin.json")
+PRESETS_JSON = os.path.join(ROOT, "server", "internal", "assistant", "models", "presets_builtin.json")
 LANGS = ("zh-Hans", "en", "ja")
 DEFAULT_LANG = "zh-Hans"  # i18n.Default: the hub's words were Chinese before i18n
 
@@ -293,7 +293,7 @@ def pending_agent_refusal(lang):
     return 409, {"error": t(lang, "hub-machine_trust.start_pending"), "code": "machine_pending"}
 
 
-# ---------- the built-in providers (assistant/models_presets.go) ----------
+# ---------- the built-in providers (assistant/models/models_presets.go) ----------
 
 def builtin_presets(lang):
     """builtinLauncherPresets: plugin builtin, the names and descriptions in lang, the ones that open from where lang

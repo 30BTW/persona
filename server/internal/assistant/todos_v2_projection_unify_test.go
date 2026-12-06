@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,7 +19,7 @@ func timePtr(t time.Time) *time.Time { return &t }
 func setProjectionUnifySettings(t *testing.T, s *Service, todosV2 bool, pendingSLA, canWaitSLA *int) {
 	t.Helper()
 	setSettings(t, s, func(cfg *Settings) {
-		cfg.TodosV2 = boolPtr(todosV2)
+		cfg.TodosV2 = models.BoolPtr(todosV2)
 		cfg.TodosV2PendingReviewSLAHours = pendingSLA
 		cfg.TodosV2CanWaitSLAHours = canWaitSLA
 	})
@@ -258,12 +259,12 @@ func TestTodosV2ProjectionUnifyLeaderReports(t *testing.T) {
 func TestTodosV2ProjectionUnifyTasksSnapshot(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	cfgV2 := Settings{
-		TodosV2:                      boolPtr(true),
+		TodosV2:                      models.BoolPtr(true),
 		TodosV2PendingReviewSLAHours: intPtr(12),
 		TodosV2CanWaitSLAHours:       intPtr(24),
 	}
 	cfgLegacy := Settings{
-		TodosV2:                      boolPtr(false),
+		TodosV2:                      models.BoolPtr(false),
 		TodosV2PendingReviewSLAHours: intPtr(12),
 		TodosV2CanWaitSLAHours:       intPtr(24),
 	}
@@ -411,7 +412,7 @@ func TestTodosV2TasksSnapshotUsesProjectedCanWait(t *testing.T) {
 	}
 	for _, v2 := range []bool{true, false} {
 		setSettings(t, s, func(v *Settings) {
-			v.TodosV2 = boolPtr(v2)
+			v.TodosV2 = models.BoolPtr(v2)
 			v.TodosV2CanWaitSLAHours = intPtr(24)
 		})
 		var order []string

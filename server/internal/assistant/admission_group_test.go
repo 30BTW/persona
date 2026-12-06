@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -277,11 +278,11 @@ func TestAdmissionWithoutLauncherGroupsIsUnchanged(t *testing.T) {
 
 // The setting refuses groups that could not be applied as written.
 func TestAdmissionLauncherGroupValidation(t *testing.T) {
-	ok := AdmissionSettings{LauncherGroups: []LauncherGroup{testPool, {Name: "other", Launchers: []string{"free"}, Cap: 1}}}
+	ok := AdmissionSettings{LauncherGroups: []models.LauncherGroup{testPool, {Name: "other", Launchers: []string{"free"}, Cap: 1}}}
 	if err := ok.validate(); err != nil {
 		t.Fatalf("valid groups refused: %v", err)
 	}
-	for name, groups := range map[string][]LauncherGroup{
+	for name, groups := range map[string][]models.LauncherGroup{
 		"no name":         {{Launchers: []string{"work"}, Cap: 1}},
 		"no launcher":     {{Name: "pool", Cap: 1}},
 		"empty launcher":  {{Name: "pool", Launchers: []string{" "}, Cap: 1}},

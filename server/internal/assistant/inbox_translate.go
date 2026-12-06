@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -72,7 +73,7 @@ func translateKey(parts ...string) string {
 // translateFingerprint names the translation model now (models_resolve.go): a changed model does not answer from
 // the cache.
 func (s *Service) translateFingerprint(ctx context.Context) (string, error) {
-	return s.modelFingerprint(ctx, purposeTranslate)
+	return s.models().ModelFingerprint(ctx, models.PurposeTranslate)
 }
 
 // translateTexts translates short texts, keeping their order; cached ones are not sent again.
@@ -124,7 +125,7 @@ func (s *Service) translateTextsLimit(ctx context.Context, texts []string, targe
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	// A reasoning model spends hidden tokens first (docs/lessons/agents.md): leave plenty.
-	if err := s.inboxModelJSON(cctx, purposeTranslate, prompts.RenderTranslateTexts(prompts.Translation{Language: answerLanguage(s.hello(ctx).Locale), Target: lang}), string(body), min(4000+total*3, 32000), &res); err != nil {
+	if err := s.inboxModelJSON(cctx, models.PurposeTranslate, prompts.RenderTranslateTexts(prompts.Translation{Language: answerLanguage(s.hello(ctx).Locale), Target: lang}), string(body), min(4000+total*3, 32000), &res); err != nil {
 		return nil, err
 	}
 	if len(res.Texts) != len(in) {
@@ -199,7 +200,7 @@ func (s *Service) translateMailFresh(ctx context.Context, ref assistantwire.Inbo
 	defer cancel()
 	language := answerLanguage(s.hello(ctx).Locale)
 	in := prompts.RenderTranslateMailInput(language, m.Subject, text)
-	if err := s.inboxModelJSON(cctx, purposeTranslate, prompts.RenderTranslateMail(prompts.Translation{Language: language, Target: lang}), in, min(4000+len([]rune(in))*3, 48000), &t); err != nil {
+	if err := s.inboxModelJSON(cctx, models.PurposeTranslate, prompts.RenderTranslateMail(prompts.Translation{Language: language, Target: lang}), in, min(4000+len([]rune(in))*3, 48000), &t); err != nil {
 		return mailTranslation{}, err
 	}
 	t.Subject, t.Text = strings.TrimSpace(t.Subject), strings.TrimSpace(t.Text)

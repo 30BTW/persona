@@ -242,7 +242,7 @@ func (s *Service) dispatchSeparation(ctx context.Context, task PlanTask, todo To
 		Separate *bool  `json:"separate"`
 		Evidence string `json:"evidence"`
 	}
-	err := s.purposeModelFor("inbox.judge", "dispatch_reuse").JSON(judgeCtx, prompts.RenderDispatchSeparation(), string(raw), &result)
+	err := s.models().PurposeModelFor("inbox.judge", "dispatch_reuse").JSON(judgeCtx, prompts.RenderDispatchSeparation(), string(raw), &result)
 	if err != nil || result.Separate == nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(judgeCtx.Err(), context.DeadlineExceeded) {
 			return false, i18n.Err("assistant-tasks.automatic_start_timeout")

@@ -141,7 +141,7 @@ func (s *Service) switchReachable(ctx context.Context, am Device, launcher, capa
 		return fmt.Errorf("%s cannot move an agent to another launcher now: its node is offline or older than this. "+
 			"Update it; meanwhile the user can switch it from the agent's chat on the web", am.Name)
 	}
-	return s.launcherScopeErr(ctx, am.ID, launcher) // a provider out of this computer's scope
+	return s.models().LauncherScopeErr(ctx, am.ID, launcher) // a provider out of this computer's scope
 }
 
 // moveAgent switches agent c on am to t now: the pick (session.modes with the launcher and from), then text with

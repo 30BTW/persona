@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -24,7 +25,7 @@ func TestCodexAndPiAssistantConversationRoles(t *testing.T) {
 					f.launcherList = append(f.launcherList, proto.Launcher{Name: launcher, Agent: "pi", Source: "pi-web", Assistant: true, SupervisionPolicy: true})
 				}
 				binding := ModelBinding{Provider: "launcher." + launcher}
-				for _, purpose := range []string{"assistant", purposeMain, purposeSupervise} {
+				for _, purpose := range []string{"assistant", models.PurposeMain, models.PurposeSupervise} {
 					setModel(t, s, purpose, binding)
 				}
 				yes := role != "background_supervisor"

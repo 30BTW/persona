@@ -111,7 +111,7 @@ func (s *Service) learnTaskLessons(ctx context.Context, t Todo, doneAt time.Time
 	mctx, mcancel := context.WithTimeout(ctx, lessonsModelTimeout)
 	defer mcancel()
 	var out lessonsReply
-	err = s.purposeModel("kb.project").JSONMax(mctx, prompts.RenderTodoLessons(prompts.TodoLessons{Language: language, Owner: s.owner(ctx)}),
+	err = s.models().PurposeModel("kb.project").JSONMax(mctx, prompts.RenderTodoLessons(prompts.TodoLessons{Language: language, Owner: s.owner(ctx)}),
 		prompts.RenderTodoLessonsInput(in), lessonsModelTokens, &out)
 	if err != nil {
 		if !ai.IsPaused(err) {

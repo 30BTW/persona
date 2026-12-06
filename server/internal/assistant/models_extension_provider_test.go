@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,14 +21,14 @@ func extensionProviderService(t *testing.T, ext assistantwire.ModelExtension) (*
 	t.Helper()
 	s, f, _ := modelService(t)
 	f.modelExts = []assistantwire.ModelExtension{ext}
-	key, err := s.sealKey("synthetic-provider-key")
+	key, err := s.models().SealKey("synthetic-provider-key")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Categories automatically use the first provider; only the extension will select the second.
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "processing", Kind: "api", BaseURL: "https://api.example.com", Model: "processing-model"}, KeySealed: key},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "extension-only", Kind: "api", BaseURL: "https://api.example.com", Model: "extension-model"}, KeySealed: key})
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "processing", Kind: "api", BaseURL: "https://api.example.com", Model: "processing-model"}, KeySealed: key},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "extension-only", Kind: "api", BaseURL: "https://api.example.com", Model: "extension-model"}, KeySealed: key})
 	return s, f
 }
 
@@ -43,11 +44,11 @@ func TestExtensionProviderDeletionProtectsItsOwnPurpose(t *testing.T) {
 			if w := modelRequest(s, http.MethodPut, id, `{"revision":0,"provider":"launcher.extension-only","model":"selected-model"}`); w.Code != http.StatusOK {
 				t.Fatalf("select extension provider: %d %s", w.Code, w.Body.String())
 			}
-			uses, err := s.providerModelUses(ctx, "launcher.extension-only")
+			uses, err := s.models().ProviderModelUses(ctx, "launcher.extension-only")
 			if err != nil || !slices.Equal(uses, []string{ext.Name}) {
 				t.Fatalf("extension-only provider uses: %v %v", uses, err)
 			}
-			beforeProviders, err := s.readStoredLaunchers(ctx)
+			beforeProviders, err := s.models().ReadStoredLaunchers(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -71,7 +72,7 @@ func TestExtensionProviderDeletionProtectsItsOwnPurpose(t *testing.T) {
 					t.Fatalf("%s delete: %d %s; want 409 %q", lang, res.Status, res.Body, want)
 				}
 			}
-			afterProviders, err := s.readStoredLaunchers(ctx)
+			afterProviders, err := s.models().ReadStoredLaunchers(ctx)
 			if err != nil || !reflect.DeepEqual(afterProviders, beforeProviders) {
 				t.Fatalf("rejected deletion changed providers: %+v %v", afterProviders, err)
 			}
@@ -102,7 +103,7 @@ func TestExtensionProviderDeletionAfterSwitchOrReset(t *testing.T) {
 			if w := request(s, http.MethodDelete, "/api/v1/launchers/extension-only", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":true`) {
 				t.Fatalf("delete released provider: %d %s", w.Code, w.Body.String())
 			}
-			providers, err := s.readStoredLaunchers(context.Background())
+			providers, err := s.models().ReadStoredLaunchers(context.Background())
 			if err != nil || len(providers) != 1 || providers[0].Name != "processing" {
 				t.Fatalf("remaining providers: %+v %v", providers, err)
 			}
@@ -120,7 +121,7 @@ func TestExtensionProviderDeletionAfterSwitchOrReset(t *testing.T) {
 func TestExtensionProviderUsesFollowActivePurposes(t *testing.T) {
 	t.Run("inherited", func(t *testing.T) {
 		s, _ := extensionProviderService(t, assistantwire.ModelExtension{ID: "curator", Name: "Curator"})
-		uses, err := s.providerModelUses(context.Background(), "launcher.processing")
+		uses, err := s.models().ProviderModelUses(context.Background(), "launcher.processing")
 		if err != nil || !slices.Contains(uses, "Curator") {
 			t.Fatalf("inherited extension use missing: %v %v", uses, err)
 		}
@@ -135,7 +136,7 @@ func TestExtensionProviderUsesFollowActivePurposes(t *testing.T) {
 		if w := modelRequest(s, http.MethodPut, id, `{"revision":0,"provider":"launcher.extension-only"}`); w.Code != http.StatusOK {
 			t.Fatalf("select: %d %s", w.Code, w.Body.String())
 		}
-		before, err := s.modelRecord(ctx, id)
+		before, err := s.models().ModelRecord(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +145,7 @@ func TestExtensionProviderUsesFollowActivePurposes(t *testing.T) {
 		if w := request(s, http.MethodDelete, "/api/v1/launchers/extension-only", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":true`) {
 			t.Fatalf("dormant purpose blocked deletion: %d %s", w.Code, w.Body.String())
 		}
-		after, err := s.modelRecord(ctx, id)
+		after, err := s.models().ModelRecord(ctx, id)
 		if err != nil || after != before {
 			t.Fatalf("deletion changed dormant record: before %+v, after %+v, error %v", before, after, err)
 		}

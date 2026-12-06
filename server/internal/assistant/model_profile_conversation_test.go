@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -19,11 +20,11 @@ func (h *spawnHarness) openConversation(args string) proto.ToolResult {
 func TestConversationNewTier(t *testing.T) {
 	h := newSpawnHarness(t)
 	h.f.launcherList = []proto.Launcher{{Name: "claude"}, {Name: "cx", Agent: "codex"}, {Name: "terminal", Source: "paseo"}}
-	codex := ModelTier{Launcher: "cx", Model: "test-codex", Effort: "high", Speed: "fast", PermissionMode: proto.ModePlan}
-	putTierProfiles(t, h.s, "performance", map[string]ModelTier{"review": {Launcher: "claude"}}, map[string]ModelTier{"review": codex, "terminal": {Launcher: "terminal"}, "gone": {Launcher: "uninstalled"}})
+	codex := models.ModelTier{Launcher: "cx", Model: "test-codex", Effort: "high", Speed: "fast", PermissionMode: proto.ModePlan}
+	putTierProfiles(t, h.s, "performance", map[string]models.ModelTier{"review": {Launcher: "claude"}}, map[string]models.ModelTier{"review": codex, "terminal": {Launcher: "terminal"}, "gone": {Launcher: "uninstalled"}})
 	ctx := context.Background()
-	fit, refusal := h.s.mainChatFit(ctx, "server", "terminal")
-	if fit != mainChatRefused {
+	fit, refusal := h.s.models().MainChatFit(ctx, "server", "terminal")
+	if fit != models.MainChatRefused {
 		t.Fatal("terminal fixture must be unavailable for assistant conversations")
 	}
 	for _, tc := range []struct{ tier, reason string }{{"unknown", "unknown"}, {"terminal", refusal.Error()}, {"gone", "uninstalled"}} {
@@ -46,7 +47,7 @@ func TestConversationNewTier(t *testing.T) {
 	}
 	// A new manager reads the pick from storage.
 	reloaded := newSpawnHarnessOn(t, h.s.store())
-	pick, ok := reloaded.s.modelPickOf(ctx, "server", match[1])
+	pick, ok := reloaded.s.models().ModelPickOf(ctx, "server", match[1])
 	if !ok || pick.Launcher != codex.Launcher || pick.Model != codex.Model || pick.Effort != codex.Effort {
 		t.Fatalf("saved pick: %+v, found %v", pick, ok)
 	}

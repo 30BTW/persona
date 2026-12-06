@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -390,7 +391,7 @@ func (s *Service) outboundPrivacyNeedsOwner(ctx context.Context, text string) (c
 	var out struct {
 		Categories []string `json:"categories"`
 	}
-	err = s.purposeModel(purposeInfoTag).JSON(modelCtx,
+	err = s.models().PurposeModel(models.PurposeInfoTag).JSON(modelCtx,
 		prompts.RenderInfoTag(prompts.InfoTag{Outbound: true}), text, &out)
 	if err != nil || modelCtx.Err() != nil || out.Categories == nil {
 		return true

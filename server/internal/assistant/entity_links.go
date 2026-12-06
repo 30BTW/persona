@@ -114,8 +114,8 @@ func parseEntityLinkRelation(raw proto.EntityLinkRelation) (proto.EntityLinkRela
 }
 
 func (s *Service) listEntityResources(ctx context.Context, kind, uri, query string) (proto.EntityResourcesView, error) {
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	doc, st, err := s.readEntityGraph(ctx)
 	if err != nil {
 		return proto.EntityResourcesView{}, err
@@ -142,8 +142,8 @@ func (s *Service) listEntityResources(ctx context.Context, kind, uri, query stri
 }
 
 func (s *Service) upsertEntityResource(ctx context.Context, in proto.ResourceEntity) (proto.ResourceEntity, int64, error) {
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	id, err := proto.ValidateEntitySlug(string(in.ID))
 	if err != nil {
 		return proto.ResourceEntity{}, 0, err
@@ -190,8 +190,8 @@ func (s *Service) upsertEntityResource(ctx context.Context, in proto.ResourceEnt
 }
 
 func (s *Service) deleteEntityResource(ctx context.Context, rawID string) (int64, error) {
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	id, err := proto.ValidateEntitySlug(rawID)
 	if err != nil {
 		return 0, err
@@ -263,8 +263,8 @@ func parentLinkCreatesCycle(links []proto.EntityLink, cand proto.EntityLink) boo
 }
 
 func (s *Service) listEntityLinks(ctx context.Context, node, from, to, relation string) (proto.EntityLinksView, error) {
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	doc, st, err := s.readEntityGraph(ctx)
 	if err != nil {
 		return proto.EntityLinksView{}, err
@@ -357,8 +357,8 @@ func (doc entityGraphDoc) checkLink(link proto.EntityLink) error {
 }
 
 func (s *Service) upsertEntityLink(ctx context.Context, in proto.EntityLink) (proto.EntityLink, int64, error) {
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	in, err := checkEntityLink(in)
 	if err != nil {
 		return proto.EntityLink{}, 0, err
@@ -398,8 +398,8 @@ func (s *Service) upsertEntityLink(ctx context.Context, in proto.EntityLink) (pr
 }
 
 func (s *Service) deleteEntityLink(ctx context.Context, rawID string) (int64, error) {
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	id, err := proto.ValidateEntitySlug(rawID)
 	if err != nil {
 		return 0, err
@@ -465,8 +465,8 @@ func (s *Service) attachSessionStartLinks(ctx context.Context, sessRef proto.Ent
 		links = append(links, link)
 	}
 
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	doc, st, err := s.readEntityGraph(ctx)
 	if err != nil {
 		return nil, err

@@ -37,7 +37,7 @@ func (s *Service) noteOwnerAgentInput(ref SessionRef, text, inputSource, clientM
 type ownerWordsHost struct{ *Service }
 
 func (h ownerWordsHost) Canonical(id string) string             { return h.canonical(id) }
-func (h ownerWordsHost) PurposeModel(id string) *ai.Client      { return h.purposeModel(id) }
+func (h ownerWordsHost) PurposeModel(id string) *ai.Client      { return h.models().PurposeModel(id) }
 func (h ownerWordsHost) TasksKernelOn(ctx context.Context) bool { return h.tasksKernelEnabled(ctx) }
 func (h ownerWordsHost) TriageSetting(ctx context.Context) []byte {
 	return moduleStored(h.settings(ctx), modapi.OwnerWordsTriageEnabledKey)

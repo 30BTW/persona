@@ -27,7 +27,7 @@ func TestManagedCodexLauncherFollowsTheNodes(t *testing.T) {
 			if rec := request(s, "POST", "/api/v1/launchers", `{"name":"mycx","agent":"codex","base_url":"https://gw.example.com","model":"m"}`); rec.Code != 200 {
 				t.Fatalf("%d %s", rec.Code, rec.Body.String())
 			}
-			got, err := s.machineLaunchers(context.Background(), "server")
+			got, err := s.models().MachineLaunchers(context.Background(), "server")
 			if err != nil {
 				t.Fatal(err)
 			}

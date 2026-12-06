@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -671,29 +672,29 @@ func TestDriftCheckCircuitProbeNoLeakAndBudgetCancelExempt(t *testing.T) {
 		f.mu.Lock()
 		f.hello.Models = assistantwire.HubModels{}
 		f.mu.Unlock()
-		if err := s.saveModel(ctx, driftCheckPurpose, modelRecord{Binding: ModelBinding{Provider: "launcher.claude", Model: "sonnet"}}); err != nil {
+		if err := s.models().SaveModel(ctx, driftCheckPurpose, models.ModelRecord{Binding: ModelBinding{Provider: "launcher.claude", Model: "sonnet"}}); err != nil {
 			t.Fatalf("save launcher binding: %v", err)
 		}
 
 		// Force the circuit for this launcher key into open->probe-ready state.
-		key := purposeHealthKey{Purpose: driftCheckPurpose, Provider: "launcher.claude", Model: "sonnet"}
-		s.purposeHealth.mu.Lock()
-		if s.purposeHealth.entries == nil {
-			s.purposeHealth.entries = map[purposeHealthKey]*purposeHealthEntry{}
+		key := models.PurposeHealthKey{Purpose: driftCheckPurpose, Provider: "launcher.claude", Model: "sonnet"}
+		s.models().PurposeHealthState().Mu.Lock()
+		if s.models().PurposeHealthState().Entries == nil {
+			s.models().PurposeHealthState().Entries = map[models.PurposeHealthKey]*models.PurposeHealthEntry{}
 		}
-		s.purposeHealth.entries[key] = &purposeHealthEntry{
-			state:     assistantwire.PurposeCircuitOpen,
-			openUntil: time.Now().Add(-time.Minute), // expired cooldown -> acquire would grant half-open probe
+		s.models().PurposeHealthState().Entries[key] = &models.PurposeHealthEntry{
+			State:     assistantwire.PurposeCircuitOpen,
+			OpenUntil: time.Now().Add(-time.Minute), // expired cooldown -> acquire would grant half-open probe
 		}
-		s.purposeHealth.mu.Unlock()
+		s.models().PurposeHealthState().Mu.Unlock()
 
-		client, cfg, err := s.resolveDirectPurposeClient(ctx, driftCheckPurpose, driftCheckOperation)
+		client, cfg, err := s.models().ResolveDirectPurposeClient(ctx, driftCheckPurpose, driftCheckOperation)
 		if err != nil || client != nil || cfg.Configured() {
 			t.Fatalf("expected (nil, zero, nil) for CLI launcher binding, got client=%v cfg=%+v err=%v", client, cfg, err)
 		}
-		s.purposeHealth.mu.Lock()
-		probeInFlight := s.purposeHealth.entries[key].probing
-		s.purposeHealth.mu.Unlock()
+		s.models().PurposeHealthState().Mu.Lock()
+		probeInFlight := s.models().PurposeHealthState().Entries[key].Probing
+		s.models().PurposeHealthState().Mu.Unlock()
 		if probeInFlight {
 			t.Fatal("resolveDirectPurposeClient leaked a half-open probe for a CLI launcher binding")
 		}
@@ -739,9 +740,9 @@ func TestDriftCheckCircuitProbeNoLeakAndBudgetCancelExempt(t *testing.T) {
 		f.hello.Models.AI = ai.Config{BaseURL: srv.URL, APIKey: "test-key", Model: "slow-model"}
 		f.mu.Unlock()
 
-		s.purposeHealth.windowSize = 4
-		s.purposeHealth.minSamples = 2
-		s.purposeHealth.cooldown = 15 * time.Minute
+		s.models().PurposeHealthState().WindowSize = 4
+		s.models().PurposeHealthState().MinSamples = 2
+		s.models().PurposeHealthState().Cooldown = 15 * time.Minute
 		// Per-call timeout is long (5s), while local digest budget expires quickly (200ms) -> context.Canceled!
 		s.driftChecks.timeout = 5 * time.Second
 		s.driftChecks.digestBudget = 200 * time.Millisecond
@@ -759,7 +760,7 @@ func TestDriftCheckCircuitProbeNoLeakAndBudgetCancelExempt(t *testing.T) {
 			t.Fatalf("expected 3 HTTP calls cancelled by local budget, got %d", serverHits.Load())
 		}
 		// M4b must exempt local budget context.Canceled: 0 failures recorded, circuit NOT open!
-		snaps := s.purposeHealth.snapshots(driftCheckPurpose)
+		snaps := s.models().PurposeHealthState().Snapshots(driftCheckPurpose)
 		for _, snap := range snaps {
 			if snap.TotalFailures > 0 || snap.WindowFailures > 0 || snap.State == assistantwire.PurposeCircuitOpen {
 				t.Fatalf("local digest budget cancellation falsely tripped M4b purposeHealth: %+v", snap)
@@ -1356,7 +1357,7 @@ func TestDriftCheckFailOpenAndSanitization(t *testing.T) {
 		f.mu.Lock()
 		f.hello.Models = assistantwire.HubModels{}
 		f.mu.Unlock()
-		if err := s.saveModel(ctx, driftCheckPurpose, modelRecord{Binding: ModelBinding{Provider: "launcher.claude"}}); err != nil {
+		if err := s.models().SaveModel(ctx, driftCheckPurpose, models.ModelRecord{Binding: ModelBinding{Provider: "launcher.claude"}}); err != nil {
 			t.Fatalf("save launcher binding: %v", err)
 		}
 		if m, ok := s.resolveDriftCheckModel(ctx); ok || m != nil {
@@ -1747,9 +1748,9 @@ func TestDriftCheckIntegratesWithPurposeCircuitBreaker(t *testing.T) {
 	f.mu.Unlock()
 
 	// Configure a small window so the circuit breaker records genuine upstream 500 failures.
-	s.purposeHealth.windowSize = 4
-	s.purposeHealth.minSamples = 2
-	s.purposeHealth.cooldown = 15 * time.Minute
+	s.models().PurposeHealthState().WindowSize = 4
+	s.models().PurposeHealthState().MinSamples = 2
+	s.models().PurposeHealthState().Cooldown = 15 * time.Minute
 
 	curNow := now
 	s.driftCheckNow = func() time.Time { return curNow }
@@ -1765,7 +1766,7 @@ func TestDriftCheckIntegratesWithPurposeCircuitBreaker(t *testing.T) {
 		}
 	}
 
-	snaps := s.purposeHealth.snapshots(driftCheckPurpose)
+	snaps := s.models().PurposeHealthState().Snapshots(driftCheckPurpose)
 	if len(snaps) == 0 {
 		t.Fatal("expected drift check failures to be recorded in M4b purposeHealth")
 	}

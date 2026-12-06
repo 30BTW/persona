@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -133,7 +134,7 @@ func TestAgentStartParams(t *testing.T) {
 	// A configuration that cannot run: Agents on a direct API connection that speaks Responses (a Messages one starts
 	// Claude on its gateway, #2455).
 	s2 := newTestService(t, newFakeHub())
-	if err := s2.putSetting(ctx, launchersManagedKey, []storedLauncher{{ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "api",
+	if err := s2.models().PutSetting(ctx, models.LaunchersManagedKey, []models.StoredLauncher{{ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "api",
 		API: "responses", BaseURL: "https://api.example.com", Model: "m"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestAgentStartParamsExplicitLauncherDefaultEffort(t *testing.T) {
 func TestAgentStartParamsKeepsPinWhenLauncherDefaultChanges(t *testing.T) {
 	const pin = "gpt-6.2-sol"
 	s, _, _ := modelService(t)
-	launcher := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", Model: pin}}
+	launcher := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", Model: pin}}
 	check := func(params map[string]any, model, explicit any) {
 		t.Helper()
 		got, err := s.AgentStartParams(t.Context(), AgentStartParams{MachineID: "server", Params: params})
@@ -232,8 +233,8 @@ func TestAgentStartParamsKeepsExplicitPresetModelAndEffort(t *testing.T) {
 			f := newFakeHub().withMachine()
 			f.launcherList = []proto.Launcher{{Name: tc.launcher, Agent: tc.agent, Source: "zshrc"}}
 			s := newTestService(t, f)
-			setModel(t, s, "agent.new", ModelBinding{Provider: launcherProvider(tc.launcher), Model: tc.model, Effort: "max"})
-			saveTier(t, s, tc.preset, ModelTier{Launcher: tc.launcher, Model: tc.model, Effort: tc.effort})
+			setModel(t, s, "agent.new", ModelBinding{Provider: models.LauncherProvider(tc.launcher), Model: tc.model, Effort: "max"})
+			saveTier(t, s, tc.preset, models.ModelTier{Launcher: tc.launcher, Model: tc.model, Effort: tc.effort})
 
 			presets, err := s.machinePresets(t.Context(), "server", "")
 			if err != nil || len(presets) != 1 || presets[0].Name != tc.canonical || presets[0].Model != tc.model || presets[0].Effort != tc.effort {

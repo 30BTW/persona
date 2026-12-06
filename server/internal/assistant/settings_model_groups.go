@@ -9,24 +9,21 @@ import (
 	"strings"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
-
-// The four background API categories have their own model_config records. Uses that only inherit from a category stay
-// out of persona_settings: changing the category here has the same effect as changing it in Model Settings.
-var backgroundModelGroupIDs = []string{"kb", "inbox.triage", "agent.delegate", "translate"}
 
 // modelGroupOwnSettings exposes the existing model configuration through the same approval gate as other own settings.
 // Provider IDs, effective bindings and revisions come from modelPurpose; no credential field is part of either view.
 func (s *Service) modelGroupOwnSettings() []ownSetting {
 	actions := []string{"get", "set", "test"}
-	out := make([]ownSetting, 0, len(backgroundModelGroupIDs))
-	for _, id := range backgroundModelGroupIDs {
+	out := make([]ownSetting, 0, len(models.BackgroundModelGroupIDs))
+	for _, id := range models.BackgroundModelGroupIDs {
 		id := id
 		out = append(out, ownSetting{
 			Setting: Setting{
-				Key:     modelKey(id),
-				Title:   purposeName(i18n.En, id),
+				Key:     models.ModelKey(id),
+				Title:   models.PurposeName(i18n.En, id),
 				Actions: actions,
 				About:   "provider for this background model group; get returns the effective provider, model, effort and revision plus valid provider IDs; set waits for phone approval and a provider change clears the old provider's model, effort and permission mode; test makes one bounded connection request and saves no model-group setting",
 				Value:   "provider ID string from get's purpose.provider_ids (set and test)",
@@ -38,7 +35,7 @@ func (s *Service) modelGroupOwnSettings() []ownSetting {
 			change: func(ctx context.Context, action string, v json.RawMessage) (*ownChange, error) {
 				return s.testModelGroupProvider(ctx, id, action, v)
 			},
-			cardTitle: func(l i18n.Lang) string { return purposeName(l, id) },
+			cardTitle: func(l i18n.Lang) string { return models.PurposeName(l, id) },
 		})
 	}
 	return out
@@ -47,19 +44,19 @@ func (s *Service) modelGroupOwnSettings() []ownSetting {
 // getModelGroupSetting returns only providers compatible with this purpose. ModelProvider and ModelPurpose contain
 // connection metadata and effective bindings, never API keys, sealed keys, tokens or secret header values.
 func (s *Service) getModelGroupSetting(ctx context.Context, id string) (string, error) {
-	providers := s.modelProviders(ctx)
-	p, err := s.modelPurpose(ctx, id, providers)
+	providers := s.models().ModelProviders(ctx)
+	p, err := s.models().ModelPurpose(ctx, id, providers)
 	if err != nil {
 		return "", err
 	}
-	compatible := make([]ModelProvider, 0, len(p.ProviderIDs))
+	compatible := make([]models.ModelProvider, 0, len(p.ProviderIDs))
 	for _, provider := range providers {
 		if slices.Contains(p.ProviderIDs, provider.ID) {
 			compatible = append(compatible, provider)
 		}
 	}
-	p = p.localized(s.requestCtxLang(ctx))
-	raw, err := json.Marshal(map[string]any{"key": modelKey(id), "purpose": p, "providers": compatible})
+	p = p.Localized(s.models().RequestCtxLang(ctx))
+	raw, err := json.Marshal(map[string]any{"key": models.ModelKey(id), "purpose": p, "providers": compatible})
 	return string(raw), err
 }
 
@@ -73,7 +70,7 @@ func modelGroupProviderValue(v json.RawMessage) (string, error) {
 
 // modelGroupProviderChoice is deliberately checked before a card or a probe. An unknown or incompatible value can
 // neither create an approval nor cause a paid request, and the refusal tells the assistant exactly what is configured.
-func modelGroupProviderChoice(p ModelPurpose, providers []ModelProvider, id string) (ModelProvider, error) {
+func modelGroupProviderChoice(p models.ModelPurpose, providers []models.ModelProvider, id string) (models.ModelProvider, error) {
 	for _, provider := range providers {
 		if provider.ID == id && slices.Contains(p.ProviderIDs, id) {
 			return provider, nil
@@ -83,21 +80,21 @@ func modelGroupProviderChoice(p ModelPurpose, providers []ModelProvider, id stri
 	if choices == "" {
 		choices = "(none configured)"
 	}
-	return ModelProvider{}, fmt.Errorf("%q is not a valid provider for %s; valid configured providers: %s", id, modelKey(p.ID), choices)
+	return models.ModelProvider{}, fmt.Errorf("%q is not a valid provider for %s; valid configured providers: %s", id, models.ModelKey(p.ID), choices)
 }
 
 // testModelGroupProvider is the read-only test action. It uses the existing launcher check and returns an ordinary
 // result even when the remote check fails: the structured check, not a tool transport error, is what failed.
 func (s *Service) testModelGroupProvider(ctx context.Context, id, action string, v json.RawMessage) (*ownChange, error) {
 	if action != "test" {
-		return nil, fmt.Errorf("%s does not take %q", modelKey(id), action)
+		return nil, fmt.Errorf("%s does not take %q", models.ModelKey(id), action)
 	}
 	providerID, err := modelGroupProviderValue(v)
 	if err != nil {
 		return nil, err
 	}
-	providers := s.modelProviders(ctx)
-	p, err := s.modelPurpose(ctx, id, providers)
+	providers := s.models().ModelProviders(ctx)
+	p, err := s.models().ModelPurpose(ctx, id, providers)
 	if err != nil {
 		return nil, err
 	}
@@ -105,13 +102,13 @@ func (s *Service) testModelGroupProvider(ctx context.Context, id, action string,
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, launcherCheckTimeout)
+	ctx, cancel := context.WithTimeout(ctx, models.LauncherCheckTimeout)
 	defer cancel()
-	machine, check, err := s.checkModelProvider(ctx, provider, "", "model_run")
+	machine, check, err := s.models().CheckModelProvider(ctx, provider, "", "model_run")
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(map[string]any{"key": modelKey(id), "provider": providerID, "machine": machine, "check": check, "api_warning": s.bindingAPIWarning(ctx, p.Kind, ModelBinding{Provider: providerID, Model: provider.Model})})
+	raw, err := json.Marshal(map[string]any{"key": models.ModelKey(id), "provider": providerID, "machine": machine, "check": check, "api_warning": s.models().BindingAPIWarning(ctx, p.Kind, ModelBinding{Provider: providerID, Model: provider.Model})})
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +117,7 @@ func (s *Service) testModelGroupProvider(ctx context.Context, id, action string,
 
 // modelGroupProviderPreparation is one validated provider edit at one model-record revision.
 type modelGroupProviderPreparation struct {
-	purpose         ModelPurpose
+	purpose         models.ModelPurpose
 	binding         ModelBinding
 	before, after   ModelBinding
 	inheritedBefore bool
@@ -138,7 +135,7 @@ func (p modelGroupProviderPreparation) card(l i18n.Lang) string {
 	}
 	after += " (" + i18n.T(l, "assistant-settings_tool.model_group_explicit") + ")"
 	text := i18n.T(l, "assistant-settings_tool.change_model_group_provider", i18n.Args{
-		"purpose": purposeName(l, p.purpose.ID) + " (" + modelKey(p.purpose.ID) + ")",
+		"purpose": models.PurposeName(l, p.purpose.ID) + " (" + models.ModelKey(p.purpose.ID) + ")",
 		"before":  before,
 		"after":   after,
 	})
@@ -170,8 +167,8 @@ func (s *Service) prepareModelGroupProviderLocked(ctx context.Context, id, provi
 	if s.store() == nil {
 		return out, i18n.Err("assistant-models.err_no_database")
 	}
-	providers := s.modelProviders(ctx)
-	p, err := s.modelPurpose(ctx, id, providers)
+	providers := s.models().ModelProviders(ctx)
+	p, err := s.models().ModelPurpose(ctx, id, providers)
 	if err != nil {
 		return out, err
 	}
@@ -185,25 +182,25 @@ func (s *Service) prepareModelGroupProviderLocked(ctx context.Context, id, provi
 		return out, nil
 	}
 	raw, _ := json.Marshal(providerID)
-	b, err := patchModel(p.Override, modelPatch{Provider: raw})
+	b, err := models.PatchModel(p.Override, models.ModelPatch{Provider: raw})
 	if err != nil {
 		return out, err
 	}
-	base, _, err := s.modelBaseline(ctx, p)
+	base, _, err := s.models().ModelBaseline(ctx, p)
 	if err != nil {
 		return out, err
 	}
-	effective := effectiveModel(p, base, b)
-	if body, err := s.triageInUse(ctx, id, effective); err != nil {
+	effective := models.EffectiveModel(p, base, b)
+	if body, err := s.models().TriageInUse(ctx, id, effective); err != nil {
 		return out, err
 	} else if body != nil {
 		return out, fmt.Errorf("%v", body["error"])
 	}
-	if err := s.validateModel(ctx, p, effective, providers); err != nil {
+	if err := s.models().ValidateModel(ctx, p, effective, providers); err != nil {
 		return out, err
 	}
 	out.binding, out.after = b, effective
-	out.apiWarning = s.bindingAPIWarning(ctx, p.Kind, effective)
+	out.apiWarning = s.models().BindingAPIWarning(ctx, p.Kind, effective)
 	if out.after.Model == "" {
 		out.after.Model = selected.Model
 	}
@@ -215,15 +212,15 @@ func (s *Service) setModelGroupProvider(ctx context.Context, id string, v json.R
 	if err != nil {
 		return nil, err
 	}
-	s.models.mu.Lock()
+	s.models().LockModels()
 	prep, err := s.prepareModelGroupProviderLocked(ctx, id, providerID)
-	s.models.mu.Unlock()
+	s.models().UnlockModels()
 	if err != nil {
 		return nil, err
 	}
 	if prep.unchanged {
-		text := fmt.Sprintf("%s already has provider %s; nothing to change.", modelKey(id), providerID)
-		if warning := s.bindingAPIWarning(ctx, prep.purpose.Kind, prep.purpose.Effective); warning != "" {
+		text := fmt.Sprintf("%s already has provider %s; nothing to change.", models.ModelKey(id), providerID)
+		if warning := s.models().BindingAPIWarning(ctx, prep.purpose.Kind, prep.purpose.Effective); warning != "" {
 			text += "\n\n" + warning
 		}
 		return &ownChange{summary: text}, nil
@@ -244,24 +241,24 @@ func (s *Service) setModelGroupProvider(ctx context.Context, id string, v json.R
 // applyModelGroupProvider revalidates the exact approved card under the model-configuration lock. A record revision
 // or approved effective-binding change invalidates the approval instead of rebasing it onto something else.
 func (s *Service) applyModelGroupProvider(ctx context.Context, id, providerID string, revision int64, l i18n.Lang, approved string) (string, error) {
-	s.models.mu.Lock()
+	s.models().LockModels()
 	fresh, err := s.prepareModelGroupProviderLocked(ctx, id, providerID)
 	if err != nil {
-		s.models.mu.Unlock()
+		s.models().UnlockModels()
 		return "", fmt.Errorf("%w: revalidate the approved model-group provider: %v", approvalops.ErrNotApplied, err)
 	}
 	if fresh.unchanged || fresh.purpose.Revision != revision || fresh.card(l) != approved {
-		s.models.mu.Unlock()
+		s.models().UnlockModels()
 		return "", fmt.Errorf("the model group or its providers changed after the card was shown, so nothing was saved: %w", approvalops.ErrStale)
 	}
-	err = s.writeModelRecord(ctx, id, fresh.purpose.Revision, fresh.binding, nil, false)
-	s.models.mu.Unlock()
+	err = s.models().WriteModelRecord(ctx, id, fresh.purpose.Revision, fresh.binding, nil, false)
+	s.models().UnlockModels()
 	if err != nil {
 		return "", err
 	}
 	text, err := s.getModelGroupSetting(ctx, id)
 	if err != nil {
-		return fmt.Sprintf("Saved %s, but reading back the saved view failed: %v", modelKey(id), err), nil
+		return fmt.Sprintf("Saved %s, but reading back the saved view failed: %v", models.ModelKey(id), err), nil
 	}
 	return text, nil
 }

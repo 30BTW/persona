@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -110,7 +111,7 @@ func TestReportTaskRuntimeSurvivesToggleAndReload(t *testing.T) {
 	st := repositorystore.New(todoTestDB(t))
 	s, f, todo := newSupervisedServiceOn(t, st)
 	a := todo.Agents[0]
-	setSettings(t, s, func(v *Settings) { v.TodosV2 = boolPtr(true) })
+	setSettings(t, s, func(v *Settings) { v.TodosV2 = models.BoolPtr(true) })
 	if got := s.agentTool(t.Context(), a.MachineID, a.SessionID, "report_to_supervisor", json.RawMessage(runtimeReportWait)); got.IsError {
 		t.Fatalf("structured report: %+v", got)
 	}
@@ -130,7 +131,7 @@ func TestReportTaskRuntimeSurvivesToggleAndReload(t *testing.T) {
 		t.Fatalf("runtime state was not kept: %v", want)
 	}
 	for _, on := range []bool{false, true} {
-		setSettings(t, s, func(v *Settings) { v.TodosV2 = boolPtr(on) })
+		setSettings(t, s, func(v *Settings) { v.TodosV2 = models.BoolPtr(on) })
 		// Start without applying the fake hub's default settings over the stored toggle.
 		s = New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
 		if err := s.ensureTodosLoaded(t.Context()); err != nil {

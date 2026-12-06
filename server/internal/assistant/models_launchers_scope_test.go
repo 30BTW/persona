@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,35 +27,35 @@ func names(list []proto.ManagedLauncher) []string {
 func TestProviderScopeDefaults(t *testing.T) {
 	s, _ := scopeService(t)
 	v := addProvider(t, s, `{"name":"fresh","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-fresh-0000"}`)
-	if v.Share != shareAll || v.Delivery != proto.DeliveryOnDemand || v.OwnService != proto.OwnServiceSkip || v.LegacyScope {
+	if v.Share != models.ShareAll || v.Delivery != proto.DeliveryOnDemand || v.OwnService != proto.OwnServiceSkip || v.LegacyScope {
 		t.Fatalf("new provider's scope: %+v", v)
 	}
 	v = addProvider(t, s, `{"name":"assigned","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-assigned-00","assign":["agent.new"]}`)
 	if v.OwnService != proto.OwnServiceUse {
 		t.Fatalf("a provider assigned on adding skips computers with their own service: %+v", v)
 	}
-	stored := s.storedLaunchers(context.Background())
-	stored = append(stored, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "old", BaseURL: "https://gw.example.com", Model: "m1"}})
+	stored := s.models().StoredLaunchers(context.Background())
+	stored = append(stored, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "old", BaseURL: "https://gw.example.com", Model: "m1"}})
 	putLaunchers(t, s, stored...)
 	r := request(s, "GET", "/api/v1/launchers/old", "")
 	var got struct {
-		Launcher LauncherView `json:"launcher"`
+		Launcher models.LauncherView `json:"launcher"`
 	}
 	_ = json.Unmarshal(r.Body.Bytes(), &got)
-	if !got.Launcher.LegacyScope || got.Launcher.Share != shareAll || got.Launcher.Delivery != proto.DeliveryPush || got.Launcher.OwnService != proto.OwnServiceUse {
+	if !got.Launcher.LegacyScope || got.Launcher.Share != models.ShareAll || got.Launcher.Delivery != proto.DeliveryPush || got.Launcher.OwnService != proto.OwnServiceUse {
 		t.Fatalf("legacy provider's scope: %+v", got.Launcher)
 	}
 	// An edit without scope fields keeps it legacy; one with them makes it explicit as it read.
 	if r := request(s, "PUT", "/api/v1/launchers/old", `{"base_url":"https://gw.example.com","model":"m2"}`); r.Code != 200 {
 		t.Fatalf("edit: %d %s", r.Code, r.Body)
 	}
-	if l, _ := s.managedNamed(context.Background(), "old"); l.Share != "" {
+	if l, _ := s.models().ManagedNamed(context.Background(), "old"); l.Share != "" {
 		t.Fatalf("an edit without scope fields changed the scope: %+v", l)
 	}
 	if r := request(s, "PUT", "/api/v1/launchers/old", `{"base_url":"https://gw.example.com","model":"m2","delivery":"on_demand"}`); r.Code != 200 {
 		t.Fatalf("edit: %d %s", r.Code, r.Body)
 	}
-	if l, _ := s.managedNamed(context.Background(), "old"); l.Share != shareAll || l.Delivery != proto.DeliveryOnDemand || l.OwnService != proto.OwnServiceUse {
+	if l, _ := s.models().ManagedNamed(context.Background(), "old"); l.Share != models.ShareAll || l.Delivery != proto.DeliveryOnDemand || l.OwnService != proto.OwnServiceUse {
 		t.Fatalf("explicit scope: %+v", l)
 	}
 }
@@ -73,7 +74,7 @@ func TestProviderScopeValidation(t *testing.T) {
 			t.Errorf("%s: %d %s", body, r.Code, r.Body)
 		}
 	}
-	if len(s.storedLaunchers(context.Background())) != 0 {
+	if len(s.models().StoredLaunchers(context.Background())) != 0 {
 		t.Fatal("a refused provider was saved")
 	}
 }
@@ -101,7 +102,7 @@ func TestProviderCatalogFollowsScope(t *testing.T) {
 	f.catalogNodes = false
 	f.managed = map[string][]proto.ManagedLauncher{}
 	f.mu.Unlock()
-	s.pushManaged(context.Background(), "")
+	s.models().PushManaged(context.Background(), "")
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !slices.Equal(names(f.managed["server"]), []string{"box", "shared"}) || !slices.Equal(names(f.managed["mac"]), []string{"shared"}) {
@@ -115,9 +116,9 @@ func TestProviderCatalogFollowsScope(t *testing.T) {
 	}
 	// The connection's configuration: the catalog with launchers.managed to fall back to.
 	f.mu.Unlock()
-	calls := s.managedNodeCalls(context.Background(), "mac")
+	calls := s.models().ManagedNodeCalls(context.Background(), "mac")
 	f.mu.Lock()
-	if len(calls) != 1 || calls[0].Method != DeviceLaunchersCatalog || calls[0].Fallback == nil || calls[0].Fallback.Method != DeviceLaunchersManaged {
+	if len(calls) != 1 || calls[0].Method != models.DeviceLaunchersCatalog || calls[0].Fallback == nil || calls[0].Fallback.Method != DeviceLaunchersManaged {
 		t.Fatalf("node calls: %+v", calls)
 	}
 	if strings.Contains(string(calls[0].Params), "sk-test") || strings.Contains(string(calls[0].Params), "box") {
@@ -183,7 +184,7 @@ func TestProviderKeyForOneComputer(t *testing.T) {
 	if r := request(s, "DELETE", "/api/v1/launchers/gw", ""); r.Code != 200 {
 		t.Fatalf("delete: %d %s", r.Code, r.Body)
 	}
-	if keys, err := s.readMachineKeys(context.Background()); err != nil || len(keys) != 0 {
+	if keys, err := s.models().ReadMachineKeys(context.Background()); err != nil || len(keys) != 0 {
 		t.Fatalf("a deleted provider's keys stayed: %+v %v", keys, err)
 	}
 }
@@ -247,7 +248,7 @@ func TestProviderSkipsComputersWithTheirOwnService(t *testing.T) {
 type blockedOwnServiceHub struct{ Hub }
 
 func (h blockedOwnServiceHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method == DeviceLaunchersOwnService {
+	if p.Method == models.DeviceLaunchersOwnService {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
@@ -258,9 +259,9 @@ func TestPickerOwnServiceKeepsTheLastAnswerWhenTimeRunsOut(t *testing.T) {
 	s, f := scopeService(t)
 	s.hub = blockedOwnServiceHub{Hub: f}
 	previous := proto.OwnServiceState{Agent: "claude", Known: true, Own: true, Via: "login"}
-	s.models.ownMu.Lock()
-	s.models.own = map[string]ownSeen{"mac/claude": {st: previous, at: time.Now().Add(-2 * ownServiceFresh)}}
-	s.models.ownMu.Unlock()
+	s.models().ModelsConfigState().OwnMu.Lock()
+	s.models().ModelsConfigState().Own = map[string]models.OwnSeen{"mac/claude": {St: previous, At: time.Now().Add(-2 * models.OwnServiceFresh)}}
+	s.models().ModelsConfigState().OwnMu.Unlock()
 	for _, tc := range []struct {
 		name   string
 		budget time.Duration
@@ -269,11 +270,11 @@ func TestPickerOwnServiceKeepsTheLastAnswerWhenTimeRunsOut(t *testing.T) {
 		{name: "shortened probe times out", budget: 50 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.WithValue(t.Context(), pickerDiscoveryDeadline{}, time.Now().Add(tc.budget))
-			if got := s.ownService(ctx, "mac", "claude"); got != previous {
+			ctx := context.WithValue(t.Context(), models.PickerDiscoveryDeadline{}, time.Now().Add(tc.budget))
+			if got := s.models().OwnService(ctx, "mac", "claude"); got != previous {
 				t.Fatalf("own service = %+v, want last answer %+v", got, previous)
 			}
-			if got, fresh := s.ownServiceCached("mac", "claude"); got != previous || fresh {
+			if got, fresh := s.models().OwnServiceCached("mac", "claude"); got != previous || fresh {
 				t.Fatalf("cached own service = %+v, fresh=%v, want the original stale answer", got, fresh)
 			}
 		})
@@ -283,10 +284,10 @@ func TestPickerOwnServiceKeepsTheLastAnswerWhenTimeRunsOut(t *testing.T) {
 	f.ownServices = map[string]proto.OwnServiceState{"mac/claude": current}
 	f.mu.Unlock()
 	s.hub = f
-	if got := s.ownService(t.Context(), "mac", "claude"); got != current {
+	if got := s.models().OwnService(t.Context(), "mac", "claude"); got != current {
 		t.Fatalf("own service after a successful probe = %+v, want %+v", got, current)
 	}
-	if got, fresh := s.ownServiceCached("mac", "claude"); got != current || !fresh {
+	if got, fresh := s.models().OwnServiceCached("mac", "claude"); got != current || !fresh {
 		t.Fatalf("updated own service = %+v, fresh=%v, want the new answer", got, fresh)
 	}
 }
@@ -361,15 +362,15 @@ func TestAFailedCheckDoesNotChangeTheOwnServiceReason(t *testing.T) {
 		"server/claude": {Agent: "claude", Known: true},
 	}
 	addProvider(t, s, `{"name":"fill","display_name":"DeepSeek","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-fill-00000"}`)
-	failed := func(machine string) *LauncherHealth {
-		return &LauncherHealth{Machine: machine, Launcher: "fill", State: healthFailing, Error: "exit status 1", CheckedAt: time.Now()}
+	failed := func(machine string) *models.LauncherHealth {
+		return &models.LauncherHealth{Machine: machine, Launcher: "fill", State: models.HealthFailing, Error: "exit status 1", CheckedAt: time.Now()}
 	}
-	s.health.loaded = true
-	s.health.recs = map[string]*LauncherHealth{healthKey("mac", "fill"): failed("mac"), healthKey("server", "fill"): failed("server")}
-	fill := func(p picker) (unavailableLauncher, bool) {
-		i := slices.IndexFunc(p.Unavailable, func(u unavailableLauncher) bool { return u.Name == "fill" })
+	s.models().HealthState().Loaded = true
+	s.models().HealthState().Recs = map[string]*models.LauncherHealth{models.HealthKey("mac", "fill"): failed("mac"), models.HealthKey("server", "fill"): failed("server")}
+	fill := func(p picker) (models.UnavailableLauncher, bool) {
+		i := slices.IndexFunc(p.Unavailable, func(u models.UnavailableLauncher) bool { return u.Name == "fill" })
 		if i < 0 {
-			return unavailableLauncher{}, false
+			return models.UnavailableLauncher{}, false
 		}
 		return p.Unavailable[i], true
 	}
@@ -380,12 +381,12 @@ func TestAFailedCheckDoesNotChangeTheOwnServiceReason(t *testing.T) {
 		}
 		server := pickerOf(t, s, "server", purpose)
 		u, ok := fill(server)
-		if slices.Contains(server.names(), "fill") || !ok || u.Code != unavailableUnhealthy {
+		if slices.Contains(server.names(), "fill") || !ok || u.Code != models.UnavailableUnhealthy {
 			t.Fatalf("%q: server lists %v, unavailable %+v", purpose, server.names(), server.Unavailable)
 		}
 	}
 	// The check passing again: the server lists it, the mac still says why not.
-	s.health.recs = map[string]*LauncherHealth{}
+	s.models().HealthState().Recs = map[string]*models.LauncherHealth{}
 	if server := pickerOf(t, s, "server", ""); !slices.Contains(server.names(), "fill") {
 		t.Fatalf("server after the check passed: %v", server.names())
 	}
@@ -402,7 +403,7 @@ func TestModelConfigExplainsAnOutOfScopeProvider(t *testing.T) {
 	if r := modelRequest(s, "PUT", "assistant", `{"revision":0,"provider":"launcher.box","model":"m1"}`); r.Code != http.StatusBadRequest {
 		t.Fatalf("binding the main chat to a provider out of its computer's scope: %d %s", r.Code, r.Body)
 	}
-	if err := s.putSetting(context.Background(), modelRecordKey("assistant"), modelRecord{Binding: ModelBinding{Provider: "launcher.box", Model: "m1"}}); err != nil {
+	if err := s.models().PutSetting(context.Background(), models.ModelRecordKey("assistant"), models.ModelRecord{Binding: ModelBinding{Provider: "launcher.box", Model: "m1"}}); err != nil {
 		t.Fatal(err)
 	}
 	p := purposeOf(t, s, "assistant")
@@ -419,7 +420,7 @@ func TestAgentsDefaultForPi(t *testing.T) {
 	addProvider(t, s, `{"name":"gem","agent":"agy","base_url":"https://gm.example.com","model":"g1","api_key":"sk-test-gem-000000"}`)
 	ask := func(machine string) map[string]any {
 		t.Helper()
-		out, handled, err := s.NodeAnswer(context.Background(), machine, NodeAgentsDefault, []byte(`{}`))
+		out, handled, err := s.NodeAnswer(context.Background(), machine, models.NodeAgentsDefault, []byte(`{}`))
 		if !handled || err != nil {
 			t.Fatalf("not answered: %v %v", handled, err)
 		}
@@ -441,7 +442,7 @@ func TestAgentsDefaultForPi(t *testing.T) {
 		t.Fatalf("a provider pi cannot use: %v", got)
 	}
 	var list struct {
-		Launchers []LauncherView `json:"launchers"`
+		Launchers []models.LauncherView `json:"launchers"`
 	}
 	_ = json.Unmarshal(request(s, "GET", "/api/v1/launchers", "").Body.Bytes(), &list)
 	pi := map[string]bool{}

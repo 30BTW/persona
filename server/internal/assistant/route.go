@@ -65,7 +65,7 @@ func (s *Service) askRouteModel(ctx context.Context, system, input string, out a
 	if ask := s.offers.ask; ask != nil {
 		return ask(ctx, system, input, out)
 	}
-	return s.purposeModel("assistant.route").JSONMax(ctx, system, input, routeMaxTokens, out)
+	return s.models().PurposeModel("assistant.route").JSONMax(ctx, system, input, routeMaxTokens, out)
 }
 
 // routeLeaders lists the conversation-backed directions a new Agent can be assigned to.

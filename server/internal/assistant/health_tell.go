@@ -262,8 +262,8 @@ func (s *Service) deliverHealthTell(ctx context.Context, st healthTellStore, r d
 		if healthTellOffline(err) {
 			return false, false
 		}
-		binding, bindErr := s.resolveModel(ctx, "assistant")
-		claude := bindErr == nil && s.launcherAgent(ctx, machine, strings.TrimPrefix(binding.Provider, "launcher.")) == "claude"
+		binding, bindErr := s.models().ResolveModel(ctx, "assistant")
+		claude := bindErr == nil && s.models().LauncherAgent(ctx, machine, strings.TrimPrefix(binding.Provider, "launcher.")) == "claude"
 		return s.healthTellAttempt(ctx, st, r, err, sendUnknown(err) && !claude)
 	}
 	ref := SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}

@@ -1214,7 +1214,7 @@ func (s *Service) resolveDriftCheckModel(ctx context.Context) (driftChatModel, b
 	if s.driftCheckModel != nil {
 		return s.driftCheckModel, true
 	}
-	client, cfg, err := s.resolveDirectPurposeClient(ctx, driftCheckPurpose, driftCheckOperation)
+	client, cfg, err := s.models().ResolveDirectPurposeClient(ctx, driftCheckPurpose, driftCheckOperation)
 	if err != nil || client == nil || !cfg.Configured() || cfg.RunLauncher != "" {
 		return nil, false
 	}

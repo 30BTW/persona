@@ -12,7 +12,7 @@ type Launcher struct {
 	QuotaScope string `json:"quota_scope,omitempty"`
 	BaseURL    string `json:"base_url"`
 	Model      string `json:"model"`
-	// Source: "zshrc" (a function in the machine's ~/.zshrc), "path" (a wrapper script on its PATH, node/pathlaunchers.go), "persona" (managed in Settings › Models, the manager's assistant/models_launchers.go) "claude_desktop" (claude-desktop, a new session in Claude's desktop app, node/claudedesktop_new.go) or "codex_app" (codex-app, a new chat in the Codex App, node/codexapp_new.go). Empty
+	// Source: "zshrc" (a function in the machine's ~/.zshrc), "path" (a wrapper script on its PATH, node/pathlaunchers.go), "persona" (managed in Settings › Models, the manager's assistant/models/models_launchers.go) "claude_desktop" (claude-desktop, a new session in Claude's desktop app, node/claudedesktop_new.go) or "codex_app" (codex-app, a new chat in the Codex App, node/codexapp_new.go). Empty
 	// from an older node: zshrc.
 	Source string `json:"source,omitempty"`
 	// Path is where a launcher of source "path" is, from "~" under the home directory: the wrapper script the shell
@@ -251,14 +251,14 @@ type AgentModel struct {
 	// ServiceTiers: the speed choices this model natively advertises (Codex's serviceTiers), unchanged.
 	ServiceTiers []ServiceTier `json:"service_tiers,omitempty"`
 	// Custom: an id the user typed that the agent's own list does not have, remembered on the hub for this machine
-	// and launcher after it ran (#1644, assistant/models_custom.go); listed after the agent's own, most recent first.
+	// and launcher after it ran (#1644, assistant/models/models_custom.go); listed after the agent's own, most recent first.
 	// Its efforts are not known, so none are given.
 	Custom bool `json:"custom,omitempty"`
 	// Price is the built-in catalog's exact-entry reference price; nil when unknown or inherited from another model.
 	Price *ModelPrice `json:"price,omitempty"`
 	// Aliases: the other spellings the manager folded into this row because they run the same model with the same
 	// context window on this launcher (Claude Code's tier aliases on a gateway whose tiers name one model, #10365,
-	// assistant/models_launchers_fold.go). Each still picks this row: a saved pick of one keeps working.
+	// assistant/models/models_launchers_fold.go). Each still picks this row: a saved pick of one keeps working.
 	Aliases []string `json:"aliases,omitempty"`
 	// EffortModels: the upstream takes this model's effort as a model id suffix, and the manager folded those ids into
 	// this one row (docs/assistant/model-config.md "One row per model"): the id each effort runs as, by effort. They
@@ -541,7 +541,7 @@ func APIBaseURL(base, api string) string {
 
 // MessagesBaseURL is a gateway address as ANTHROPIC_BASE_URL takes it. Unlike APIBaseURL for "chat" and "responses",
 // MessagesBaseURL produces an ANTHROPIC_BASE_URL without a trailing /v1: Claude Code (node/launcherenv.go) and
-// connection probes (assistant/models_probe.go) unconditionally append /v1/messages themselves, and saving plus
+// connection probes (assistant/models/models_probe.go) unconditionally append /v1/messages themselves, and saving plus
 // launch-time re-application require strict idempotence (MessagesBaseURL(got) == got; a run of /v1 goes whole).
 //
 // Normalization runs in two ordered phases: first strip a pasted /v1/messages endpoint suffix (only /messages
@@ -610,7 +610,7 @@ func trimBasePathSuffix(base, suffix string) string {
 }
 
 // The agents the node starts without Claude Code's permission mode and effort (Codex takes its own sandbox and
-// effort): the hub matches what the node does with one a start names (assistant/launcher_modes.go), and node
+// effort): the hub matches what the node does with one a start names (assistant/models/launcher_modes.go), and node
 // TestStartModeAgentTypesMatchTheNode keeps these lists and the node's together.
 //
 // WorkAgentTypes are the work agents (docs/integrations/launchers.md "Work agents"): pi, the Cursor CLI and the

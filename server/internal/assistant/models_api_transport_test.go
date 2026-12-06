@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelhttp"
@@ -53,19 +54,19 @@ func TestLauncherUserAgent(t *testing.T) {
 			}))
 			defer gw.Close()
 			s, _, _ := modelService(t)
-			key, err := s.sealKey("synthetic-key")
+			key, err := s.models().SealKey("synthetic-key")
 			if err != nil {
 				t.Fatal(err)
 			}
-			l := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: "launcher", API: "messages", BaseURL: gw.URL, Model: "m"}, KeySealed: key}
+			l := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: "launcher", API: "messages", BaseURL: gw.URL, Model: "m"}, KeySealed: key}
 			if tc.headers != "" {
-				l.HeadersSealed, err = s.sealKey(tc.headers)
+				l.HeadersSealed, err = s.models().SealKey(tc.headers)
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
 			putLaunchers(t, s, l)
-			cfg, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.stored"})
+			cfg, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.stored"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +80,7 @@ func TestLauncherUserAgent(t *testing.T) {
 			if strings.Contains(string(raw), "UserAgent") || strings.Contains(string(raw), "user_agent") || (tc.want != "" && strings.Contains(string(raw), tc.want)) {
 				t.Fatalf("User-Agent leaked into JSON: %s", raw)
 			}
-			answer, err := s.aiClient(cfg).Complete(context.Background(), "system", "hello", 8)
+			answer, err := s.models().AiClient(cfg).Complete(context.Background(), "system", "hello", 8)
 			if err != nil || answer != "ok" || calls != 1 {
 				t.Fatalf("answer=%q err=%v calls=%d", answer, err, calls)
 			}
@@ -89,12 +90,12 @@ func TestLauncherUserAgent(t *testing.T) {
 
 func TestLauncherUserAgentUnreadableHeaders(t *testing.T) {
 	s, _, _ := modelService(t)
-	key, err := s.sealKey("synthetic-key")
+	key, err := s.models().SealKey("synthetic-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: "launcher", API: "messages", BaseURL: "https://api.example.com", Model: "m"}, KeySealed: key, HeadersSealed: "synthetic-secret-invalid-ciphertext"})
-	_, err = s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.stored"})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: "launcher", API: "messages", BaseURL: "https://api.example.com", Model: "m"}, KeySealed: key, HeadersSealed: "synthetic-secret-invalid-ciphertext"})
+	_, err = s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.stored"})
 	if err == nil || strings.Contains(err.Error(), "synthetic-secret") {
 		t.Fatalf("unsafe or missing error: %v", err)
 	}
@@ -120,7 +121,7 @@ func TestDirectAPITransportSave(t *testing.T) {
 				if code, response := launcherCall(t, s, "POST", "/api/v1/launchers", string(raw)); code != 200 {
 					t.Fatalf("plain create: %d %s", code, response)
 				}
-				if cfg, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.direct"}); err != nil || !cfg.Configured() {
+				if cfg, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.direct"}); err != nil || !cfg.Configured() {
 					t.Fatalf("plain provider unusable: %v", err)
 				}
 				body[field] = value
@@ -142,15 +143,15 @@ func TestDirectAPITransportStoredRepair(t *testing.T) {
 	for _, api := range []string{"", "messages", "responses"} {
 		t.Run(api, func(t *testing.T) {
 			s, _, st := modelService(t)
-			sealed, err := s.sealKey("X-Example: synthetic-header")
+			sealed, err := s.models().SealKey("X-Example: synthetic-header")
 			if err != nil {
 				t.Fatal(err)
 			}
-			key, err := s.sealKey("synthetic-key")
+			key, err := s.models().SealKey("synthetic-key")
 			if err != nil {
 				t.Fatal(err)
 			}
-			putLaunchers(t, s, storedLauncher{KeySealed: key, ManagedLauncher: proto.ManagedLauncher{Name: "old", Kind: "api", API: api, BaseURL: "https://api.example.com", Model: "m", Proxy: "http://proxy.example.com", NoProxy: "example.com"}, HeadersSealed: sealed})
+			putLaunchers(t, s, models.StoredLauncher{KeySealed: key, ManagedLauncher: proto.ManagedLauncher{Name: "old", Kind: "api", API: api, BaseURL: "https://api.example.com", Model: "m", Proxy: "http://proxy.example.com", NoProxy: "example.com"}, HeadersSealed: sealed})
 			body := fmt.Sprintf(`{"kind":"api","api":%q,"base_url":"https://api.example.com","model":"changed"}`, api)
 			before, writes := providerSettings(st.memStore)
 			if code, response := launcherCall(t, s, "PUT", "/api/v1/launchers/old", body); code != 400 {
@@ -163,11 +164,11 @@ func TestDirectAPITransportStoredRepair(t *testing.T) {
 			if code, response := launcherCall(t, s, "PUT", "/api/v1/launchers/old", clear); code != 200 {
 				t.Fatalf("clear: %d %s", code, response)
 			}
-			got := s.storedLaunchers(context.Background())[0]
+			got := s.models().StoredLaunchers(context.Background())[0]
 			if got.HeadersSealed != "" || got.Proxy != "" || got.NoProxy != "" || got.Model != "changed" {
 				t.Fatalf("clear not applied: %+v", got.ManagedLauncher)
 			}
-			if cfg, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.old"}); err != nil || !cfg.Configured() {
+			if cfg, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.old"}); err != nil || !cfg.Configured() {
 				t.Fatalf("repaired provider unusable: %v", err)
 			}
 		})
@@ -177,7 +178,7 @@ func TestDirectAPITransportStoredRepair(t *testing.T) {
 func TestDirectAPITransportPresetAndLocalization(t *testing.T) {
 	for _, api := range []string{"", "messages", "responses"} {
 		s, hub, _ := modelService(t)
-		hub.presets = []LauncherPreset{{ID: "team/direct", Kind: "api", API: api, BaseURL: "https://api.example.com", Model: "m"}}
+		hub.presets = []models.LauncherPreset{{ID: "team/direct", Kind: "api", API: api, BaseURL: "https://api.example.com", Model: "m"}}
 		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 			result, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{Method: "POST", Path: "/api/v1/launchers", Body: []byte(`{"name":"preset","preset":"team/direct","proxy":"http://proxy.example.com"}`), Header: map[string][]string{"Accept-Language": {string(lang)}}}, nil)
 			if err != nil {
@@ -222,12 +223,12 @@ func TestDirectAPITransportProbe(t *testing.T) {
 				}))
 				defer gw.Close()
 				s, hub, _ := modelService(t)
-				l := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: tc.kind, API: tc.api, BaseURL: gw.URL, Model: "m"}}
-				in := probeInput{Name: "stored"}
+				l := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: tc.kind, API: tc.api, BaseURL: gw.URL, Model: "m"}}
+				in := models.ProbeInput{Name: "stored"}
 				switch tc.field {
 				case "headers":
 					var err error
-					l.HeadersSealed, err = s.sealKey("X-Example: synthetic-header")
+					l.HeadersSealed, err = s.models().SealKey("X-Example: synthetic-header")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -238,11 +239,11 @@ func TestDirectAPITransportProbe(t *testing.T) {
 				}
 				putLaunchers(t, s, l)
 				if tc.preset {
-					hub.presets = []LauncherPreset{{ID: "team/probe", Kind: tc.kind, API: tc.api, BaseURL: gw.URL, Model: "m"}}
-					in = probeInput{Preset: "team/probe", Headers: ptr("X-Example: synthetic-header")}
+					hub.presets = []models.LauncherPreset{{ID: "team/probe", Kind: tc.kind, API: tc.api, BaseURL: gw.URL, Model: "m"}}
+					in = models.ProbeInput{Preset: "team/probe", Headers: ptr("X-Example: synthetic-header")}
 				}
 				if tc.anonymous {
-					in = probeInput{API: tc.api, BaseURL: gw.URL, Model: "m", Headers: ptr("X-Example: synthetic-header")}
+					in = models.ProbeInput{API: tc.api, BaseURL: gw.URL, Model: "m", Headers: ptr("X-Example: synthetic-header")}
 				}
 				if tc.clear {
 					in.Headers = ptr("")
@@ -254,9 +255,9 @@ func TestDirectAPITransportProbe(t *testing.T) {
 				ctx := i18n.With(context.Background(), i18n.En)
 				var out map[string]any
 				if operation == "test" {
-					out = s.providerTest(ctx, in)
+					out = s.models().ProviderTest(ctx, in)
 				} else {
-					out = s.providerDiscover(ctx, in)
+					out = s.models().ProviderDiscover(ctx, in)
 				}
 				want := int32(1)
 				if operation == "discover" {
@@ -282,11 +283,11 @@ func TestDirectAPITransportRuntime(t *testing.T) {
 				gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(http.StatusBadRequest) }))
 				defer gw.Close()
 				s, _, _ := modelService(t)
-				key, err := s.sealKey("synthetic-key")
+				key, err := s.models().SealKey("synthetic-key")
 				if err != nil {
 					t.Fatal(err)
 				}
-				l := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: "api", API: api, BaseURL: gw.URL, Model: "m"}, KeySealed: key}
+				l := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: "api", API: api, BaseURL: gw.URL, Model: "m"}, KeySealed: key}
 				switch field {
 				case "headers":
 					l.HeadersSealed = "unreadable-sealed-header"
@@ -297,14 +298,14 @@ func TestDirectAPITransportRuntime(t *testing.T) {
 				}
 				putLaunchers(t, s, l)
 				ctx := i18n.With(context.Background(), i18n.En)
-				if _, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.stored"}); err == nil {
+				if _, err := s.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.stored"}); err == nil {
 					t.Error("runtime config silently discarded transport")
 				}
-				if s.modelUsable(ctx, ModelBinding{Provider: "launcher.stored"}) {
+				if s.models().ModelUsable(ctx, ModelBinding{Provider: "launcher.stored"}) {
 					t.Error("invalid direct provider reported usable")
 				}
-				_, err = s.purposeModel("kb").Complete(ctx, "synthetic system", "synthetic input", 8)
-				if !errors.Is(err, errAPITransport) {
+				_, err = s.models().PurposeModel("kb").Complete(ctx, "synthetic system", "synthetic input", 8)
+				if !errors.Is(err, models.ErrAPITransport) {
 					t.Errorf("runtime error=%v", err)
 				}
 				if calls.Load() != 0 {

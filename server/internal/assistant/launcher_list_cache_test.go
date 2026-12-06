@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -37,28 +38,28 @@ func TestLauncherListCachePerMachineAndHostIsolation(t *testing.T) {
 	s := newTestService(t, f)
 	ctx := context.Background()
 
-	l1, hostRT, _, err := s.machineLaunchersOn(ctx, "m1", "")
+	l1, hostRT, _, err := s.models().MachineLaunchersOn(ctx, "m1", "")
 	if err != nil || hostRT || !slices.ContainsFunc(l1, func(l proto.Launcher) bool { return l.Name == "m1-shell" }) {
 		t.Fatalf("m1 default = %v hostRT=%v err=%v", l1, hostRT, err)
 	}
-	l1Paseo, hostRT, _, err := s.machineLaunchersOn(ctx, "m1", "paseo")
+	l1Paseo, hostRT, _, err := s.models().MachineLaunchersOn(ctx, "m1", "paseo")
 	if err != nil || !hostRT || !slices.ContainsFunc(l1Paseo, func(l proto.Launcher) bool { return l.Name == "m1-paseo" }) {
 		t.Fatalf("m1 paseo = %v hostRT=%v err=%v", l1Paseo, hostRT, err)
 	}
-	l2, hostRT, _, err := s.machineLaunchersOn(ctx, "m2", "")
+	l2, hostRT, _, err := s.models().MachineLaunchersOn(ctx, "m2", "")
 	if err != nil || hostRT || !slices.ContainsFunc(l2, func(l proto.Launcher) bool { return l.Name == "m2-shell" }) {
 		t.Fatalf("m2 default = %v hostRT=%v err=%v", l2, hostRT, err)
 	}
 
 	// Repeat all three reads; each distinct (machine, host) key must hit its own cached entry.
 	for i := 0; i < 3; i++ {
-		if got, rt, _, err := s.machineLaunchersOn(ctx, "m1", ""); err != nil || rt || len(got) != len(l1) {
+		if got, rt, _, err := s.models().MachineLaunchersOn(ctx, "m1", ""); err != nil || rt || len(got) != len(l1) {
 			t.Fatalf("repeat m1 default: %v rt=%v err=%v", got, rt, err)
 		}
-		if got, rt, _, err := s.machineLaunchersOn(ctx, "m1", "paseo"); err != nil || !rt || len(got) != len(l1Paseo) {
+		if got, rt, _, err := s.models().MachineLaunchersOn(ctx, "m1", "paseo"); err != nil || !rt || len(got) != len(l1Paseo) {
 			t.Fatalf("repeat m1 paseo: %v rt=%v err=%v", got, rt, err)
 		}
-		if got, rt, _, err := s.machineLaunchersOn(ctx, "m2", ""); err != nil || rt || len(got) != len(l2) {
+		if got, rt, _, err := s.models().MachineLaunchersOn(ctx, "m2", ""); err != nil || rt || len(got) != len(l2) {
 			t.Fatalf("repeat m2 default: %v rt=%v err=%v", got, rt, err)
 		}
 	}
@@ -71,13 +72,13 @@ func TestLauncherListCachePerMachineAndHostIsolation(t *testing.T) {
 }
 
 type launcherListTestRead struct {
-	list launcherListing
+	list models.LauncherListing
 	err  error
 }
 
 func readLauncherListForTest(ctx context.Context, s *Service) launcherListTestRead {
 	var read launcherListTestRead
-	read.err = s.cachedLauncherList(ctx, "server", launcherlist.ReadIn(""), &read.list)
+	read.err = s.models().CachedLauncherList(ctx, "server", launcherlist.ReadIn(""), &read.list)
 	return read
 }
 
@@ -93,7 +94,7 @@ func TestLauncherListCacheServesStaleWhileRefreshing(t *testing.T) {
 		f := newFakeHub().withMachine()
 		f.launcherList = []proto.Launcher{{Name: "before"}}
 		h := &concurrentLauncherHub{fakeHub: f, onLaunchersList: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
-			if ctx.Value(requestDeviceMemoKey{}) != nil || ctx.Value(settingsMemoKey{}) != nil {
+			if ctx.Value(requestDeviceMemoKey{}) != nil || ctx.Value(models.SettingsMemoKey{}) != nil {
 				t.Error("shared launcher list flight inherited a request memo")
 			}
 			return f.DeviceCall(ctx, call)
@@ -162,12 +163,12 @@ func TestLauncherBackgroundRefreshReadsFreshDevices(t *testing.T) {
 		f.devices[0].Online = true
 		f.mu.Unlock()
 
-		s.refreshZshrcLaunchers(ctx, "server")
+		s.models().RefreshZshrcLaunchers(ctx, "server")
 		cancel()
 		synctest.Wait()
 
 		var snapshot map[string][]proto.Launcher
-		found, err := st.Setting(t.Context(), launchersZshrcKey, &snapshot)
+		found, err := st.Setting(t.Context(), models.LaunchersZshrcKey, &snapshot)
 		if err != nil || !found || !slices.ContainsFunc(snapshot["server"], func(l proto.Launcher) bool { return l.Name == "fresh-launcher" }) {
 			t.Fatalf("saved background snapshot = %+v, found = %v, err = %v; want the newly online server's launchers", snapshot, found, err)
 		}
@@ -209,9 +210,9 @@ func TestLauncherListCacheStaleBoundaries(t *testing.T) {
 				case "reconnect":
 					devs.conn["server"] = devs.conn["server"].Add(time.Second)
 				case "machine invalidation":
-					s.invalidateLauncherListCache("server")
+					s.models().InvalidateLauncherListCache("server")
 				case "all invalidation":
-					s.invalidateLauncherListCache("")
+					s.models().InvalidateLauncherListCache("")
 				}
 				wantRPCs := 2
 				if boundary != "age limit" {
@@ -254,7 +255,7 @@ func TestLauncherListCacheSingleflightDeduplicatesConcurrentRequests(t *testing.
 	const callers = 10
 	var entered atomic.Int32
 	allEntered := make(chan struct{})
-	s.models.launcherLists.OnFlightEnter(func(launcherlist.Key) {
+	s.models().ModelsConfigState().LauncherLists.OnFlightEnter(func(launcherlist.Key) {
 		if entered.Add(1) == callers {
 			close(allEntered)
 		}
@@ -267,7 +268,7 @@ func TestLauncherListCacheSingleflightDeduplicatesConcurrentRequests(t *testing.
 		go func(i int) {
 			defer wg.Done()
 			if i%2 == 0 {
-				list, err := s.machineLaunchers(context.Background(), "server")
+				list, err := s.models().MachineLaunchers(context.Background(), "server")
 				if err != nil {
 					errs <- err
 					return
@@ -277,7 +278,7 @@ func TestLauncherListCacheSingleflightDeduplicatesConcurrentRequests(t *testing.
 				}
 				return
 			}
-			res, err := s.listLaunchers(context.Background(), Device{ID: "server", Online: true})
+			res, err := s.models().ListLaunchers(context.Background(), Device{ID: "server", Online: true})
 			if err != nil {
 				errs <- err
 				return
@@ -318,7 +319,7 @@ func TestLauncherListCacheSingleflightCancelIsolation(t *testing.T) {
 
 		var entered atomic.Int32
 		bothEntered := make(chan struct{})
-		s.models.launcherLists.OnFlightEnter(func(launcherlist.Key) {
+		s.models().ModelsConfigState().LauncherLists.OnFlightEnter(func(launcherlist.Key) {
 			if entered.Add(1) == 2 {
 				close(bothEntered)
 			}
@@ -328,11 +329,11 @@ func TestLauncherListCacheSingleflightCancelIsolation(t *testing.T) {
 		errA := make(chan error, 1)
 		errB := make(chan error, 1)
 		go func() {
-			_, err := s.machineLaunchers(ctxA, "server")
+			_, err := s.models().MachineLaunchers(ctxA, "server")
 			errA <- err
 		}()
 		go func() {
-			list, err := s.machineLaunchers(context.Background(), "server")
+			list, err := s.models().MachineLaunchers(context.Background(), "server")
 			if err == nil && !slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Name == "alive" }) {
 				err = errors.New("missing alive launcher")
 			}
@@ -521,10 +522,10 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		s := newTestService(t, f)
 		ctx := context.Background()
 
-		if _, err := s.machineLaunchers(ctx, "m1"); err != nil {
+		if _, err := s.models().MachineLaunchers(ctx, "m1"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.machineLaunchers(ctx, "m2"); err != nil {
+		if _, err := s.models().MachineLaunchers(ctx, "m2"); err != nil {
 			t.Fatal(err)
 		}
 
@@ -536,11 +537,11 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		// launchers.changed on m1 invalidates m1 without touching m2's cache.
 		s.NodeEvent("m1", "launchers.changed", json.RawMessage(`{}`))
 
-		gotM1, err := s.machineLaunchers(ctx, "m1")
+		gotM1, err := s.models().MachineLaunchers(ctx, "m1")
 		if err != nil || !slices.ContainsFunc(gotM1, func(l proto.Launcher) bool { return l.Name == "m1-v2" }) {
 			t.Fatalf("m1 after launchers.changed = %v, %v; want m1-v2", gotM1, err)
 		}
-		gotM2, err := s.machineLaunchers(ctx, "m2")
+		gotM2, err := s.models().MachineLaunchers(ctx, "m2")
 		if err != nil || !slices.ContainsFunc(gotM2, func(l proto.Launcher) bool { return l.Name == "m2-v1" }) {
 			t.Fatalf("m2 was unexpectedly invalidated = %v, %v; want cached m2-v1", gotM2, err)
 		}
@@ -559,11 +560,11 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		s := newTestService(t, f)
 
 		entered := make(chan struct{})
-		s.models.launcherLists.OnFlightEnter(func(launcherlist.Key) { close(entered) })
+		s.models().ModelsConfigState().LauncherLists.OnFlightEnter(func(launcherlist.Key) { close(entered) })
 
 		firstDone := make(chan error, 1)
 		go func() {
-			_, err := s.machineLaunchers(context.Background(), "server")
+			_, err := s.models().MachineLaunchers(context.Background(), "server")
 			firstDone <- err
 		}()
 		select {
@@ -578,7 +579,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 			return countLauncherListRPCs(f, "server") >= 1
 		})
 
-		s.models.launcherLists.OnFlightEnter(nil)
+		s.models().ModelsConfigState().LauncherLists.OnFlightEnter(nil)
 		// Node state changes and reconnect/invalidation arrives while the first RPC is in flight.
 		s.NodeConnected(context.Background(), "server")
 		f.mu.Lock()
@@ -591,7 +592,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 			t.Fatalf("first fetch err = %v", err)
 		}
 		// Next read must fetch fresh data rather than reading the stale in-flight result.
-		got, err := s.machineLaunchers(context.Background(), "server")
+		got, err := s.models().MachineLaunchers(context.Background(), "server")
 		if err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "fresh" }) {
 			t.Fatalf("post-invalidation read = %v, %v; want fresh", got, err)
 		}
@@ -614,10 +615,10 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		s.devs = devs
 		ctx := context.Background()
 
-		if _, err := s.machineLaunchers(ctx, "m1"); err != nil {
+		if _, err := s.models().MachineLaunchers(ctx, "m1"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.machineLaunchers(ctx, "m2"); err != nil {
+		if _, err := s.models().MachineLaunchers(ctx, "m2"); err != nil {
 			t.Fatal(err)
 		}
 
@@ -626,7 +627,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		f.zshrc["m1"] = []proto.Launcher{{Name: "v2", Source: "zshrc"}}
 		f.mu.Unlock()
 		s.NodeDetached("m1")
-		if got, err := s.machineLaunchers(ctx, "m1"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v2" }) {
+		if got, err := s.models().MachineLaunchers(ctx, "m1"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v2" }) {
 			t.Fatalf("after NodeDetached: %v, %v", got, err)
 		}
 
@@ -635,7 +636,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		f.zshrc["m1"] = []proto.Launcher{{Name: "v3", Source: "zshrc"}}
 		f.mu.Unlock()
 		s.NodeConnected(ctx, "m1")
-		if got, err := s.machineLaunchers(ctx, "m1"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v3" }) {
+		if got, err := s.models().MachineLaunchers(ctx, "m1"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v3" }) {
 			t.Fatalf("after NodeConnected: %v, %v", got, err)
 		}
 
@@ -643,8 +644,8 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		f.mu.Lock()
 		f.zshrc["m1"] = []proto.Launcher{{Name: "v4", Source: "zshrc"}}
 		f.mu.Unlock()
-		_ = s.managedNodeCalls(ctx, "m1")
-		if got, err := s.machineLaunchers(ctx, "m1"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v4" }) {
+		_ = s.models().ManagedNodeCalls(ctx, "m1")
+		if got, err := s.models().MachineLaunchers(ctx, "m1"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v4" }) {
 			t.Fatalf("after managedNodeCalls: %v, %v", got, err)
 		}
 
@@ -655,7 +656,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		devs.mu.Lock()
 		devs.conn["m1"] = conn1.Add(10 * time.Second)
 		devs.mu.Unlock()
-		if got, err := s.machineLaunchers(ctx, "m1"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v5" }) {
+		if got, err := s.models().MachineLaunchers(ctx, "m1"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v5" }) {
 			t.Fatalf("after ConnectedAt change: %v, %v", got, err)
 		}
 
@@ -676,7 +677,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		f.mu.Unlock()
 		ctx := context.Background()
 
-		if _, err := s.machineLaunchers(ctx, "server"); err != nil {
+		if _, err := s.models().MachineLaunchers(ctx, "server"); err != nil {
 			t.Fatal(err)
 		}
 
@@ -687,7 +688,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		if code, body := launcherCall(t, s, "POST", "/api/v1/launchers", `{"name":"gw","base_url":"https://gw.example","model":"m1","api_key":"k"}`); code != http.StatusOK {
 			t.Fatalf("POST /launchers: %d %s", code, body)
 		}
-		if got, err := s.machineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v2" }) {
+		if got, err := s.models().MachineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v2" }) {
 			t.Fatalf("after POST /launchers: %v, %v", got, err)
 		}
 
@@ -698,7 +699,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		if code, body := launcherCall(t, s, "PUT", "/api/v1/launchers/gw", `{"base_url":"https://gw.example","model":"m2"}`); code != http.StatusOK {
 			t.Fatalf("PUT /launchers: %d %s", code, body)
 		}
-		if got, err := s.machineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v3" }) {
+		if got, err := s.models().MachineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v3" }) {
 			t.Fatalf("after PUT /launchers: %v, %v", got, err)
 		}
 
@@ -709,7 +710,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		if code, body := launcherCall(t, s, "DELETE", "/api/v1/launchers/gw", ""); code != http.StatusOK {
 			t.Fatalf("DELETE /launchers: %d %s", code, body)
 		}
-		if got, err := s.machineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v4" }) {
+		if got, err := s.models().MachineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v4" }) {
 			t.Fatalf("after DELETE /launchers: %v, %v", got, err)
 		}
 
@@ -720,7 +721,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		if code, body := launcherCall(t, s, "DELETE", "/api/v1/launchers/claude", ""); code != http.StatusOK {
 			t.Fatalf("hide /launchers/claude: %d %s", code, body)
 		}
-		if got, err := s.machineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v5" }) {
+		if got, err := s.models().MachineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v5" }) {
 			t.Fatalf("after hide /launchers/claude: %v, %v", got, err)
 		}
 
@@ -730,7 +731,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		if code, body := launcherCall(t, s, "POST", "/api/v1/launchers/claude/restore", ""); code != http.StatusOK {
 			t.Fatalf("restore /launchers/claude: %d %s", code, body)
 		}
-		if got, err := s.machineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v6" }) {
+		if got, err := s.models().MachineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v6" }) {
 			t.Fatalf("after restore /launchers/claude: %v, %v", got, err)
 		}
 
@@ -739,7 +740,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 		f.zshrc["server"] = []proto.Launcher{{Name: "claude"}, {Name: "v7", Source: "zshrc"}}
 		f.mu.Unlock()
 		s.ProfileChanged(ctx)
-		if got, err := s.machineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v7" }) {
+		if got, err := s.models().MachineLaunchers(ctx, "server"); err != nil || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "v7" }) {
 			t.Fatalf("after ProfileChanged: %v, %v", got, err)
 		}
 	})
@@ -777,20 +778,20 @@ func TestLauncherListCacheFailureWindow(t *testing.T) {
 			case "expiry":
 				advance(time.Second)
 			case "machine invalidation":
-				s.invalidateLauncherListCache("server")
+				s.models().InvalidateLauncherListCache("server")
 			case "all invalidation":
-				s.invalidateLauncherListCache("")
+				s.models().InvalidateLauncherListCache("")
 			case "reconnect":
 				devs.mu.Lock()
 				devs.conn["server"] = devs.conn["server"].Add(time.Second)
 				devs.mu.Unlock()
 			case "refresh", "bypass read":
 				opts := launcherlist.ReadIn("").WithRefresh(reset == "refresh").WithBypass(reset == "bypass read")
-				if err := s.cachedLauncherList(ctx, "server", opts, nil); err != nil {
+				if err := s.models().CachedLauncherList(ctx, "server", opts, nil); err != nil {
 					t.Fatalf("%s during failure window: %v", reset, err)
 				}
 			case "start read": // a start's fit asks again rather than act on the remembered failure (#22385)
-				if _, _, _, err := s.machineLaunchersOn(withLauncherStartRead(ctx), "server", ""); err != nil {
+				if _, _, _, err := s.models().MachineLaunchersOn(models.WithLauncherStartRead(ctx), "server", ""); err != nil {
 					t.Fatalf("start read during failure window: %v", err)
 				}
 			}
@@ -842,7 +843,7 @@ func TestLauncherListCacheOutOfOrderRefreshDoesNotOverwriteNewerEntry(t *testing
 		}
 		r1Done := make(chan res, 1)
 		go func() {
-			list, err := s.machineLaunchers(withLauncherRefresh(ctx), "server")
+			list, err := s.models().MachineLaunchers(models.WithLauncherRefresh(ctx), "server")
 			r1Done <- res{list: list, err: err}
 		}()
 
@@ -854,7 +855,7 @@ func TestLauncherListCacheOutOfOrderRefreshDoesNotOverwriteNewerEntry(t *testing
 		}
 
 		// Second refresh starts after R1 and completes before R1 finishes.
-		r2List, err := s.machineLaunchers(withLauncherRefresh(ctx), "server")
+		r2List, err := s.models().MachineLaunchers(models.WithLauncherRefresh(ctx), "server")
 		if err != nil || !slices.ContainsFunc(r2List, func(l proto.Launcher) bool { return l.Name == "fresh-r2" }) {
 			close(releaseR1)
 			t.Fatalf("second refresh = %v, %v; want fresh-r2", r2List, err)
@@ -867,7 +868,7 @@ func TestLauncherListCacheOutOfOrderRefreshDoesNotOverwriteNewerEntry(t *testing
 			t.Fatalf("first refresh = %v, %v; want stale-r1", r1.list, r1.err)
 		}
 
-		cached, err := s.machineLaunchers(ctx, "server")
+		cached, err := s.models().MachineLaunchers(ctx, "server")
 		if err != nil || !slices.ContainsFunc(cached, func(l proto.Launcher) bool { return l.Name == "fresh-r2" }) ||
 			slices.ContainsFunc(cached, func(l proto.Launcher) bool { return l.Name == "stale-r1" }) {
 			t.Fatalf("cached entry after out-of-order refresh = %v, %v; want fresh-r2", cached, err)
@@ -902,7 +903,7 @@ func TestLauncherListCacheOutOfOrderRefreshDoesNotOverwriteNewerEntry(t *testing
 		ctx := context.Background()
 		refreshDone := make(chan error, 1)
 		go func() {
-			_, err := s.machineLaunchers(withLauncherRefresh(ctx), "server")
+			_, err := s.models().MachineLaunchers(models.WithLauncherRefresh(ctx), "server")
 			refreshDone <- err
 		}()
 
@@ -914,7 +915,7 @@ func TestLauncherListCacheOutOfOrderRefreshDoesNotOverwriteNewerEntry(t *testing
 		}
 
 		// Concurrent bypassRead (e.g. zshrcLaunchers snapshot refresh) returns fast from node cache.
-		if _, err := s.listLaunchersWith(ctx, Device{ID: "server", Online: true}, launcherlist.ReadIn("").WithBypass(true)); err != nil {
+		if _, err := s.models().ListLaunchersWith(ctx, Device{ID: "server", Online: true}, launcherlist.ReadIn("").WithBypass(true)); err != nil {
 			close(releaseRefresh)
 			t.Fatalf("bypassRead err = %v", err)
 		}
@@ -924,7 +925,7 @@ func TestLauncherListCacheOutOfOrderRefreshDoesNotOverwriteNewerEntry(t *testing
 			t.Fatalf("explicit refresh err = %v", err)
 		}
 
-		cached, err := s.machineLaunchers(ctx, "server")
+		cached, err := s.models().MachineLaunchers(ctx, "server")
 		if err != nil || !slices.ContainsFunc(cached, func(l proto.Launcher) bool { return l.Name == "fresh-refresh" }) ||
 			slices.ContainsFunc(cached, func(l proto.Launcher) bool { return l.Name == "stale-bypass" }) {
 			t.Fatalf("cached entry = %v, %v; want fresh-refresh", cached, err)

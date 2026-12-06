@@ -2,8 +2,6 @@ package assistant
 
 import (
 	"context"
-	"reflect"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -94,22 +92,4 @@ func (s *Service) waitWorkEvents() { s.work.eventWrites.Wait() }
 func withKnowledge(s *Service) *Service {
 	s.knowledge = newKnowledge(s, nil)
 	return s
-}
-
-// sealedJSONFields are the JSON names of typ's fields that say they hold a sealed value, embedded structs' too (their
-// fields are the object's in JSON).
-func sealedJSONFields(typ reflect.Type) []string {
-	var out []string
-	for i := range typ.NumField() {
-		f := typ.Field(i)
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct {
-			out = append(out, sealedJSONFields(f.Type)...)
-			continue
-		}
-		if strings.HasSuffix(name, "_sealed") || strings.HasSuffix(name, "_enc") || name == "enc" {
-			out = append(out, name)
-		}
-	}
-	return out
 }

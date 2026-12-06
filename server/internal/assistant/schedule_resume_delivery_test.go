@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -166,7 +167,7 @@ func TestTaskResumeModelPreparationRetriesBeforeSend(t *testing.T) {
 	f.answerNode(DeviceAssistantPrepare, func(string, json.RawMessage) (any, error) {
 		if prepares.Add(1) == 1 {
 			// A provider changes after the run snapshot but before finishModel builds the resume request.
-			putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "claude", Kind: "api", API: "responses"}})
+			putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "claude", Kind: "api", API: "responses"}})
 		}
 		return map[string]string{"cwd": "/tmp/assistant"}, nil
 	})

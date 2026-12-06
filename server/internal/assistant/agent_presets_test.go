@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -37,7 +38,7 @@ func presetsA2AFixture(t *testing.T) (*Service, *a2aTestHub, *memA2AStore, a2aCa
 		"box": {{Name: "gateway", Source: "zshrc", Agent: "codex"}},
 	}
 	h.mu.Unlock()
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"review": {Launcher: "gateway", Model: "gw-big", Effort: "max", Speed: "fast", PermissionMode: "bypassPermissions", Description: "Reviews a change before merge"},
 		"plain":  {Launcher: "claude", Description: "Everyday work"},
 	})
@@ -170,7 +171,7 @@ func TestAgentStartRetryMatchesOnTheTier(t *testing.T) {
 		t.Fatalf("a dispatch retry naming another tier matched: %s", resultText(res))
 	}
 
-	saveTiers(t, s, map[string]ModelTier{"plain": {Launcher: "claude"}})
+	saveTiers(t, s, map[string]models.ModelTier{"plain": {Launcher: "claude"}})
 	if again := presetsTaskID(t, presetsCall(ctx, s, parent, "a2a_send", send)); again != id {
 		t.Fatalf("a retry after the tier was removed made task %s, want %s", again, id)
 	}
@@ -193,7 +194,7 @@ func TestAgentsSeeThePresetsEachComputerCanStart(t *testing.T) {
 	h.sessions["l4"], h.sessions["flaky"] = nil, nil
 	h.zshrc["l4"] = []proto.Launcher{{Name: "other", Source: "zshrc"}}
 	h.mu.Unlock()
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"review": {Launcher: "gateway", Model: "gw-big", Effort: "max", Speed: "fast", Description: "Reviews a change before merge"},
 		"plain":  {Launcher: "claude", Description: "Everyday work"},
 		"cloud":  {Launcher: "nowhere", Description: "On no computer"},
@@ -263,7 +264,7 @@ func TestAgentsSeeThePresetsEachComputerCanStart(t *testing.T) {
 	if strings.Contains(out, "tier plain") || strings.Contains(out, "tier cloud") {
 		t.Fatalf("the overview lists a preset no computer a task can go to has:\n%s", out)
 	}
-	s.recordHealth(ctx, "box", "gateway", healthResult{err: "authentication failed", source: healthSourceStart, kind: errKindAuth})
+	s.models().RecordHealth(ctx, "box", "gateway", models.HealthResult{Err: "authentication failed", Source: models.HealthSourceStart, Kind: models.ErrKindAuth})
 	if out = resultText(presetsCall(ctx, s, parent, "dispatch_read", `{}`)); !strings.Contains(out,
 		"  - tier review: gateway · gw-big · max · fast (Reviews a change before merge); unavailable now: its launcher's latest check failed\n") {
 		t.Fatalf("a preset whose launcher fails is not marked:\n%s", out)

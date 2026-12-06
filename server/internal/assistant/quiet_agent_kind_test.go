@@ -75,7 +75,7 @@ func TestQuietAgentKindSnapshot(t *testing.T) {
 					}
 				}
 				if test.path == "repair" {
-					s.healthRound(ctx, true)
+					s.models().HealthRound(ctx, true)
 				} else {
 					const args = `{"machine":"box","cwd":"/code/app","launcher":"work","prompt":"Verify release checks"}`
 					if _, err := s.runTool(ctx, "server", "conv1", "agent_start", json.RawMessage(args)); err != nil {

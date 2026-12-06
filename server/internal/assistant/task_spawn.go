@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -74,7 +75,7 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 			project = d.Project
 		}
 	}
-	assignmentLauncherDefault := assignment != nil && assignment.LauncherDefaultModel && s.startLauncher(ctx, assignment.Launcher) == parent.Launcher
+	assignmentLauncherDefault := assignment != nil && assignment.LauncherDefaultModel && s.models().StartLauncher(ctx, assignment.Launcher) == parent.Launcher
 	parentModel := s.taskSpawnModel(ctx, machine, parent, assignment)
 	parentDefaults := assistantwire.LaunchDefaultsInput{
 		Machine:    machine,
@@ -97,7 +98,7 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 	if launcherDefault {
 		parentDefaults.Model = ""
 	}
-	resolved, _, rerr := s.resolveLaunch(ctx, launchResolveReq{
+	resolved, _, rerr := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
 		Draft: assistantwire.LaunchDraftInput{
 			Machine: machine, Workdir: parent.Cwd, Todo: t.ID,
 			LegacyPermissionMode: mode, ReadonlyWork: mode == "plan",
@@ -159,7 +160,7 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 // An assignment identifies its own Agent's model. Other managed sessions report the exact launch argument,
 // including an empty value for the launcher's default. Only older or observed sessions need a catalog lookup.
 func (s *Service) taskSpawnModel(ctx context.Context, machine string, parent proto.Session, assignment *PlanTask) string {
-	if assignment != nil && s.startLauncher(ctx, assignment.Launcher) == parent.Launcher {
+	if assignment != nil && s.models().StartLauncher(ctx, assignment.Launcher) == parent.Launcher {
 		if assignment.LauncherDefaultModel {
 			return ""
 		}
@@ -176,9 +177,9 @@ func (s *Service) taskSpawnModel(ctx context.Context, machine string, parent pro
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if parent.Host != "" {
-		ctx = context.WithValue(ctx, launcherModelHostKey{}, parent.Host)
+		ctx = context.WithValue(ctx, models.LauncherModelHostKey{}, parent.Host)
 	}
-	catalog, err := s.launcherModelRows(ctx, machine, parent.Launcher, false)
+	catalog, err := s.models().LauncherModelRows(ctx, machine, parent.Launcher, false)
 	if err != nil {
 		return parent.Model
 	}
@@ -189,7 +190,7 @@ func (s *Service) taskSpawnModel(ctx context.Context, machine string, parent pro
 		if row.ID == parent.Model || row.ResolvedOffered && row.Resolved == parent.Model || slices.Contains(row.Aliases, parent.Model) {
 			return parent.Model
 		}
-		if row.Resolved != parent.Model || !proto.ValidModelID(row.ID) || row.ID == "default" || slices.Contains(unfoldedAliases, strings.TrimSuffix(strings.ToLower(row.ID), "[1m]")) {
+		if row.Resolved != parent.Model || !proto.ValidModelID(row.ID) || row.ID == "default" || slices.Contains(models.UnfoldedAliases, strings.TrimSuffix(strings.ToLower(row.ID), "[1m]")) {
 			continue
 		}
 		if match != "" && match != row.ID {
@@ -197,7 +198,7 @@ func (s *Service) taskSpawnModel(ctx context.Context, machine string, parent pro
 		}
 		match = row.ID
 	}
-	if match == "" || s.declaredSpawnModel(ctx, machine, parent) {
+	if match == "" || s.models().DeclaredSpawnModel(ctx, machine, parent) {
 		return parent.Model
 	}
 	return match

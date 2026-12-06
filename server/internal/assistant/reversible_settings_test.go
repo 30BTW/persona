@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -719,7 +720,7 @@ func TestSpecialSensitiveSettingsStillRequireApprovalWhenSwitchOn(t *testing.T) 
 		f.hello.Assistant.AutoApproveReversibleSettings = true
 		f.launcherList = []proto.Launcher{{Name: "claude"}, {Name: "fast", Model: "m-fast"}}
 		s := newTestService(t, f)
-		putTierProfiles(t, s, "economy", map[string]ModelTier{"standard": {Launcher: "claude"}}, nil)
+		putTierProfiles(t, s, "economy", map[string]models.ModelTier{"standard": {Launcher: "claude"}}, nil)
 		requireReversibleApproval(t, s, "model_profiles.tiers", `{"tier":"review","launcher":"claude"}`, false)
 	})
 	t.Run("assistant.admission", func(t *testing.T) {

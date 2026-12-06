@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -31,7 +32,7 @@ type computerPresets struct {
 // profile in use has no tiers.
 func (s *Service) presetsOn(ctx context.Context, machines []Device) map[string]computerPresets {
 	out := map[string]computerPresets{}
-	if p, _, err := s.activeModelProfile(ctx); err != nil || p == nil || len(p.Tiers) == 0 || len(machines) == 0 {
+	if p, _, err := s.models().ActiveModelProfile(ctx); err != nil || p == nil || len(p.Tiers) == 0 || len(machines) == 0 {
 		return out
 	}
 	ctx, cancel := context.WithTimeout(ctx, presetsWait)
@@ -40,7 +41,7 @@ func (s *Service) presetsOn(ctx context.Context, machines []Device) map[string]c
 	var wg sync.WaitGroup
 	for _, m := range machines {
 		wg.Go(func() {
-			presets, err := s.machinePresets(ctx, m.ID, agentStartHost(m, ""))
+			presets, err := s.machinePresets(ctx, m.ID, models.AgentStartHost(m, ""))
 			mu.Lock()
 			out[m.ID] = computerPresets{presets: presets, err: err}
 			mu.Unlock()
@@ -53,7 +54,7 @@ func (s *Service) presetsOn(ctx context.Context, machines []Device) map[string]c
 // runs is what preset p runs on, in a line (ModelTier.runs without a permission mode, which Agent-started Agents do
 // not take from a tier).
 func (p workerPreset) runs() string {
-	return ModelTier{Launcher: p.Launcher, Model: p.Model, Effort: p.Effort, Speed: p.Speed}.Runs()
+	return models.ModelTier{Launcher: p.Launcher, Model: p.Model, Effort: p.Effort, Speed: p.Speed}.Runs()
 }
 
 // writePresets puts the presets read for machine under its line in dispatch_read's overview: one line each, with
@@ -111,7 +112,7 @@ func (s *Service) a2aComputers(ctx context.Context, cfg assistantwire.A2AConfig,
 	read := s.presetsOn(ctx, online)
 	runtimesByMachine := map[string][]assistantwire.LaunchCatalogRuntime{}
 	if len(online) > 0 {
-		for _, mc := range s.launchCatalog(ctx, machine) {
+		for _, mc := range s.models().LaunchCatalog(ctx, machine) {
 			runtimesByMachine[string(mc.Machine)] = mc.Runtimes
 		}
 	}
@@ -137,12 +138,12 @@ func (s *Service) a2aLaunchWhere(ctx context.Context, launch *a2aLaunch) string 
 	}
 	r := *launch.Resolved
 	if launch.Tier != "" {
-		runs := ModelTier{Launcher: cmp.Or(r.LegacyLauncher, r.Runtime), Model: r.EffectiveModel(), Effort: r.Effort, Speed: r.Speed}.Runs()
+		runs := models.ModelTier{Launcher: cmp.Or(r.LegacyLauncher, r.Runtime), Model: r.EffectiveModel(), Effort: r.Effort, Speed: r.Speed}.Runs()
 		where += i18n.T(s.lang(ctx), "assistant-tools.with_tier", i18n.Args{"tier": launch.Tier, "runs": runs})
 	} else if m := r.EffectiveModel(); m != "" {
 		where += i18n.T(s.lang(ctx), "assistant-tools.with_model", i18n.Args{"model": m})
 	}
-	if note := formatLaunchNotices(r, s.lang(ctx)); note != "" {
+	if note := models.FormatLaunchNotices(r, s.lang(ctx)); note != "" {
 		where += " · " + note
 	}
 	return where

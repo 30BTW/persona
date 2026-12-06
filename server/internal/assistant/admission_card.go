@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -156,7 +157,7 @@ type admissionLines struct {
 	runtimeBusyWait        admissionSide
 	machines               map[string]MachineAdmission
 	byDirection, byProject map[string]int
-	groups                 map[string]LauncherGroup // by trimmed name
+	groups                 map[string]models.LauncherGroup // by trimmed name
 	hubMachine             string
 	lang                   i18n.Lang
 }
@@ -179,7 +180,7 @@ func resolveAdmissionLines(l i18n.Lang, cfg AdmissionSettings, hubMachine string
 		machines:    cfg.Machines,
 		byDirection: cfg.DirectionCapByDirection,
 		byProject:   cfg.DirectionCapByProject,
-		groups:      map[string]LauncherGroup{},
+		groups:      map[string]models.LauncherGroup{},
 		hubMachine:  hubMachine,
 		lang:        l,
 	}

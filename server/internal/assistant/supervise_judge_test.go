@@ -99,7 +99,7 @@ func TestSupervisedUnjudgedSaysTheJudgeHasNoModel(t *testing.T) {
 	f.hello.Models.AI, f.hello.Models.TriageAI = ai.Config{}, nil
 	f.mu.Unlock()
 	s.settingsChanged(context.Background())
-	if _, err := s.purposeModel("inbox.judge").Complete(context.Background(), "", "reply", 16); !ai.IsNotConfigured(err) {
+	if _, err := s.models().PurposeModel("inbox.judge").Complete(context.Background(), "", "reply", 16); !ai.IsNotConfigured(err) {
 		t.Fatalf("the judge has a model: %v", err)
 	}
 	f.setItems(text("assistant", fullReport))
@@ -467,7 +467,7 @@ func TestSupervisedJudgeCodexQuotaAndRateLimitShortCircuitRetries(t *testing.T) 
 			devs := &judgeRunDevs{err: tc.err, hub: f}
 			s.devs = devs
 
-			_, probeErr := s.purposeModel("inbox.judge").Complete(context.Background(), "", "probe", 16)
+			_, probeErr := s.models().PurposeModel("inbox.judge").Complete(context.Background(), "", "probe", 16)
 			if paused, quota := modelPaused(probeErr); !ai.IsPaused(probeErr) || !paused || quota != tc.wantQuota {
 				t.Fatalf("purposeModel err = %v; IsPaused=%v modelPaused=(%v,%v), want quota=%v", probeErr, ai.IsPaused(probeErr), paused, quota, tc.wantQuota)
 			}

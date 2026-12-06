@@ -207,7 +207,7 @@ func (s *Service) continuationSwitchKind(ctx context.Context, todo Todo, targetM
 	if !ok {
 		return continuationSwitch{}
 	}
-	return pred.switchTo(targetMachine, s.startLauncher(ctx, strings.TrimSpace(targetLauncher)), targetAgent)
+	return pred.switchTo(targetMachine, s.models().StartLauncher(ctx, strings.TrimSpace(targetLauncher)), targetAgent)
 }
 
 func (p todoPredecessorInfo) switchTo(machine, launcher, agent string) continuationSwitch {

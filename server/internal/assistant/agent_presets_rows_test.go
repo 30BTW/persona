@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -23,7 +24,7 @@ func TestAgentStartTierResolvesAsAgentStart(t *testing.T) {
 	h.mu.Lock()
 	h.zshrc["box"] = append(h.zshrc["box"], proto.Launcher{Name: "worker", Source: "zshrc", Agent: "pi"})
 	h.mu.Unlock()
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"review": {Launcher: "gateway", Model: "gw-big", Effort: "max", Speed: "fast", PermissionMode: "bypassPermissions"},
 		"light":  {Launcher: "worker", Effort: "high"},
 	})
@@ -32,7 +33,7 @@ func TestAgentStartTierResolvesAsAgentStart(t *testing.T) {
 		t.Fatal("no box")
 	}
 	resolveTier := func(tier, launcher string) (assistantwire.ResolvedLaunchWire, error) {
-		r, _, err := s.resolveLaunch(ctx, launchResolveReq{
+		r, _, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
 			Draft: assistantwire.LaunchDraftInput{Machine: box.ID, Preset: tier, Launcher: launcher, Capability: "full"}, DraftFn: launchadapt.DraftFromA2ASend,
 			Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"}, IgnorePresetPermission: true, AllowUnlistedExplicitLauncher: true,
 		})
@@ -54,7 +55,7 @@ func TestAgentStartTierResolvesAsAgentStart(t *testing.T) {
 	h.mu.Lock()
 	h.zshrc["box"] = []proto.Launcher{{Name: "other", Source: "zshrc"}}
 	h.mu.Unlock()
-	s.invalidateLauncherListCache("box")
+	s.models().InvalidateLauncherListCache("box")
 	if _, err := resolveTier("review", "gateway"); err == nil {
 		t.Fatal("a tier whose launcher box lacks was accepted")
 	}

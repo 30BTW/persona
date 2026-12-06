@@ -15321,7 +15321,7 @@ LAUNCHERS = [
     # its codex is from its last list (stale).
     {"name": "codex", "source": "zshrc", "model": "默认", "machines": ["server", "studio"], "rc_files": ["~/.bashrc", "~/.zshrc"], "stale": ["studio"]},
     {"name": "cc_bash", "source": "zshrc", "base_url": "https://relay.example.net", "model": "example-pro", "machines": ["server"], "rc_files": ["~/.bashrc"]},
-    # Plain claude on every machine that has it (GET /api/v1/launchers, server/internal/assistant/models_launchers_list.go builtinClaude).
+    # Plain claude on every machine that has it (GET /api/v1/launchers, server/internal/assistant/models/models_launchers_list.go builtinClaude).
     {"name": "claude", "source": "builtin", "machines": ["server", "macbook", "studio"], "stale": ["studio"],
      "versions": {"server": "2.1.200", "macbook": "2.1.206", "studio": "2.1.190"}},
 ]
@@ -15479,7 +15479,7 @@ if MOCK_PROVIDERS:
         return _features_without_providers() + ["launcher_auto_name", "launcher_import_parse", "launcher_auth_auto", "launcher_import_link"]
 
 
-# The hub's names for providers it names itself (server/internal/assistant/models_presets.go): the slug rule, the
+# The hub's names for providers it names itself (server/internal/assistant/models/models_presets.go): the slug rule, the
 # names its routes keep, -2, -3… while taken.
 RESERVED_LAUNCHER_NAMES = ("claude", "presets", "test", "discover", "import", "health")
 
@@ -16302,7 +16302,7 @@ def parse_route(h, body):
 # POST /api/v1/launchers/catalog (#4975): the hub's built-in model catalog for ids typed by hand, read from the file the
 # hub embeds. Exact rows only (the hub also lets an unlisted newer generation inherit; the mock does not).
 MODEL_CATALOG_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "server", "internal", "assistant",
-                                  "models_catalog.json")
+                                  "models", "models_catalog.json")
 _MODEL_CATALOG = {}
 
 
@@ -33939,7 +33939,7 @@ if MODEL_FALLBACK:
 # cost), or on Haiku 5.5, which the catalog has no price for (unpriced: "… tokens" and the tooltip). Its run of work
 # folds, so fold_work sums those items' usage into fold.usage. The main conversation's last exchange ran on the same
 # models: "≈ $…" (1, multi with each model's share), nothing at all on Haiku (unpriced). A cost needs the catalog's
-# cache_write prices (server/internal/assistant/models_catalog.json); without them a turn that wrote to the cache
+# cache_write prices (server/internal/assistant/models/models_catalog.json); without them a turn that wrote to the cache
 # shows its tokens.
 MOCK_TURN_USAGE = os.environ.get("MOCK_TURN_USAGE", "")
 TURN_USAGE = "a1f3c2d4-0000-4000-8000-000000005426"

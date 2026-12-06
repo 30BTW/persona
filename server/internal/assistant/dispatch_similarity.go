@@ -34,7 +34,7 @@ func (s *Service) similarDispatch(ctx context.Context, task PlanTask, request *B
 	}
 	judgeCtx, cancel := context.WithTimeout(ctx, dispatchSimilarityTimeout)
 	defer cancel()
-	todo, matched, err := judgeDispatchSimilarity(judgeCtx, s.purposeModelFor("inbox.judge", "dispatch_reuse"), proposed, candidates)
+	todo, matched, err := judgeDispatchSimilarity(judgeCtx, s.models().PurposeModelFor("inbox.judge", "dispatch_reuse"), proposed, candidates)
 	if err != nil {
 		s.logf("dispatch reuse: similarity check unavailable")
 	}

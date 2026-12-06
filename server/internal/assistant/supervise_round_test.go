@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -532,8 +533,8 @@ func TestBackgroundOutgrownKeepsExistingModelPick(t *testing.T) {
 	ctx := context.Background()
 	bg := withBackgroundBG1(t, s, f)
 	machine := s.settings(ctx).BackgroundSupervisorMachineID
-	pick := modelPick{MachineID: machine, Launcher: "claude", Model: "example-model", At: time.Now().UTC()}
-	if err := s.setModelPick(ctx, bg, &pick); err != nil {
+	pick := models.ModelPick{MachineID: machine, Launcher: "claude", Model: "example-model", At: time.Now().UTC()}
+	if err := s.models().SetModelPick(ctx, bg, &pick); err != nil {
 		t.Fatal(err)
 	}
 	roundAnswers(f, map[string]any{"context": "fresh", "transcript_bytes": backgroundTranscriptLimit + 1})
@@ -542,7 +543,7 @@ func TestBackgroundOutgrownKeepsExistingModelPick(t *testing.T) {
 	listRound(f, bg, proto.StatusIdle, false)
 	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: "k2"})
 	waitFor(t, "the legacy work in main", func() bool { return len(f.noticesTo("conv1")) > 0 })
-	got, ok := s.modelPickOf(ctx, machine, bg)
+	got, ok := s.models().ModelPickOf(ctx, machine, bg)
 	if !ok || got.Launcher != pick.Launcher || got.Model != pick.Model {
 		t.Fatalf("the existing conversation's pick: %+v %v, want %+v", got, ok, pick)
 	}

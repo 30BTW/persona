@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
 // GET /api/v1/assistant/worker-presets lists only the profile's presets whose launcher the computer has, with the
@@ -17,14 +19,14 @@ import (
 func TestWorkerPresetsRoute(t *testing.T) {
 	s, f := defaultsHub(t)
 	ctx := context.Background()
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"deep":      {Launcher: "gateway", Model: "gw-deep", Effort: "high", Description: "the deep one"},
 		"elsewhere": {Launcher: "other", Model: "o-1"}, // l4's launcher, not box's
 		"plain":     {Launcher: "claude", Model: "claude-plain"},
 	})
 	resets := time.Now().Add(2 * time.Hour)
-	s.recordHealth(ctx, "box", "gateway", healthResult{err: "usage limit reached", source: healthSourceSession,
-		kind: errKindUsageLimit, resetsAt: &resets})
+	s.models().RecordHealth(ctx, "box", "gateway", models.HealthResult{Err: "usage limit reached", Source: models.HealthSourceSession,
+		Kind: models.ErrKindUsageLimit, ResetsAt: &resets})
 
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/worker-presets?machine=box", nil))
@@ -59,7 +61,7 @@ func TestWorkerPresetsRoute(t *testing.T) {
 	}
 
 	// No profile in use: an empty list, not an error.
-	if err := s.store().PutSetting(ctx, modelProfileStateKey, modelProfileState{}); err != nil {
+	if err := s.store().PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{}); err != nil {
 		t.Fatal(err)
 	}
 	rec = httptest.NewRecorder()

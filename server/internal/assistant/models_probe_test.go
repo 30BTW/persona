@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -130,9 +131,9 @@ func TestProviderTestTimesOut(t *testing.T) {
 	}))
 	defer gw.Close()
 	defer close(release)
-	old := probeTimeout
-	probeTimeout = 200 * time.Millisecond
-	defer func() { probeTimeout = old }()
+	old := models.ProbeTimeout
+	models.ProbeTimeout = 200 * time.Millisecond
+	defer func() { models.ProbeTimeout = old }()
 	out := probeResult(t, mux, "/api/v1/launchers/test", `{"base_url":"`+gw.URL+`","api_key":"`+fakeKey+`","model":"m"}`)
 	if msg, _ := out["error"].(string); out["ok"] != false || !strings.Contains(msg, "没有响应") {
 		t.Fatalf("timeout: %v", out)
@@ -247,7 +248,7 @@ func TestLauncherHeadersSealedAndNewFields(t *testing.T) {
 	if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers", create); code != 200 || strings.Contains(raw, "hdr-secret-value") {
 		t.Fatal(code, raw)
 	}
-	stored := s.storedLaunchers(ctx)
+	stored := s.models().StoredLaunchers(ctx)
 	if len(stored) != 1 || stored[0].HeadersSealed == "" || stored[0].Headers != "" || strings.Contains(jsonText(stored), "hdr-secret-value") {
 		t.Fatalf("stored: %+v", stored)
 	}
@@ -255,7 +256,7 @@ func TestLauncherHeadersSealedAndNewFields(t *testing.T) {
 	if strings.Contains(list, "hdr-secret-value") || strings.Contains(list, fakeKey) {
 		t.Fatal("secret in GET", list)
 	}
-	var got struct{ Launchers []LauncherView }
+	var got struct{ Launchers []models.LauncherView }
 	_ = json.Unmarshal([]byte(list), &got)
 	v := got.Launchers[0]
 	if !v.HasHeaders || !v.HasKey || len(v.Models) != 1 || v.Models[0].ContextWindow != 1000000 || v.OpusModel != "glm-5.3" || !v.SubagentForce ||
@@ -270,14 +271,14 @@ func TestLauncherHeadersSealedAndNewFields(t *testing.T) {
 	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/gw", `{"base_url":"https://gw.example.com","model":"glm-5.2"}`); code != 200 {
 		t.Fatal(raw)
 	}
-	l := s.storedLaunchers(ctx)[0]
+	l := s.models().StoredLaunchers(ctx)[0]
 	if l.HeadersSealed == "" || len(l.Models) != 1 || l.Effort != "high" || l.Model != "glm-5.2" || l.KeySealed == "" {
 		t.Fatalf("kept: %+v", l)
 	}
 	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/gw", `{"base_url":"https://gw.example.com","model":"glm-5.2","headers":"","effort":""}`); code != 200 {
 		t.Fatal(raw)
 	}
-	if l := s.storedLaunchers(ctx)[0]; l.HeadersSealed != "" || l.Effort != "" {
+	if l := s.models().StoredLaunchers(ctx)[0]; l.HeadersSealed != "" || l.Effort != "" {
 		t.Fatalf("cleared: %+v", l)
 	}
 	if m := mustManagedForNodes(t, s, ctx); m[0].Headers != "" || m[0].HasHeaders {
@@ -305,7 +306,7 @@ func TestNoProxyOfTheGatewayFollowsItsAddress(t *testing.T) {
 		if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/gw", tc.body); code != 200 {
 			t.Fatal(code, raw)
 		}
-		if got := s.storedLaunchers(ctx)[0].NoProxy; got != tc.want {
+		if got := s.models().StoredLaunchers(ctx)[0].NoProxy; got != tc.want {
 			t.Errorf("%s: no_proxy %q, want %q", tc.body, got, tc.want)
 		}
 	}
@@ -321,12 +322,12 @@ func TestLauncherEnvSealed(t *testing.T) {
 	if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers", create); code != 200 || strings.Contains(raw, "env-secret-value") {
 		t.Fatal(code, raw)
 	}
-	stored := s.storedLaunchers(ctx)
+	stored := s.models().StoredLaunchers(ctx)
 	if len(stored) != 1 || stored[0].EnvSealed == "" || stored[0].Env != "" || strings.Contains(jsonText(stored), "env-secret-value") {
 		t.Fatalf("stored: %+v", stored)
 	}
 	_, list := launcherCall(t, mux, "GET", "/api/v1/launchers", "")
-	var got struct{ Launchers []LauncherView }
+	var got struct{ Launchers []models.LauncherView }
 	_ = json.Unmarshal([]byte(list), &got)
 	if strings.Contains(list, "env-secret-value") || len(got.Launchers) != 1 || !got.Launchers[0].HasEnv {
 		t.Fatal("GET:", list)
@@ -334,7 +335,7 @@ func TestLauncherEnvSealed(t *testing.T) {
 	if m := mustManagedForNodes(t, s, ctx); len(m) != 1 || !m[0].HasEnv || m[0].Env != "# no proxy for this one\nHTTPS_PROXY=\nX_TEAM_TOKEN=env-secret-value" {
 		t.Fatalf("managed: %+v", m)
 	}
-	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/gw", `{"base_url":"https://gw.example.com","model":"glm-5.2"}`); code != 200 || s.storedLaunchers(ctx)[0].EnvSealed == "" {
+	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/gw", `{"base_url":"https://gw.example.com","model":"glm-5.2"}`); code != 200 || s.models().StoredLaunchers(ctx)[0].EnvSealed == "" {
 		t.Fatal("a PUT without env dropped it:", raw)
 	}
 	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/gw", `{"base_url":"https://gw.example.com","model":"glm-5.2","env":"BAD NAME=1"}`); code == 200 || strings.Contains(raw, "BAD NAME") {
@@ -343,7 +344,7 @@ func TestLauncherEnvSealed(t *testing.T) {
 	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/gw", `{"base_url":"https://gw.example.com","model":"glm-5.2","env":""}`); code != 200 {
 		t.Fatal(raw)
 	}
-	if l, m := s.storedLaunchers(ctx)[0], mustManagedForNodes(t, s, ctx)[0]; l.EnvSealed != "" || m.Env != "" || m.HasEnv {
+	if l, m := s.models().StoredLaunchers(ctx)[0], mustManagedForNodes(t, s, ctx)[0]; l.EnvSealed != "" || m.Env != "" || m.HasEnv {
 		t.Fatalf("cleared: %+v / %+v", l, m)
 	}
 }
@@ -352,8 +353,8 @@ func TestLauncherEnvSealed(t *testing.T) {
 func TestManagedForNodesSendsMessagesAPIProviders(t *testing.T) {
 	s, _ := launcherTestService(t)
 	ctx := context.Background()
-	key, _ := s.sealKey(fakeKey)
-	_ = s.putSetting(ctx, launchersManagedKey, []storedLauncher{
+	key, _ := s.models().SealKey(fakeKey)
+	_ = s.models().PutSetting(ctx, models.LaunchersManagedKey, []models.StoredLauncher{
 		{ManagedLauncher: proto.ManagedLauncher{Name: "msg", Kind: "api", API: "messages", BaseURL: "https://a.example.com", Model: "m"}, KeySealed: key},
 		{ManagedLauncher: proto.ManagedLauncher{Name: "plain", Kind: "api", BaseURL: "https://b.example.com", Model: "m"}, KeySealed: key},
 		{ManagedLauncher: proto.ManagedLauncher{Name: "resp", Kind: "api", API: "responses", BaseURL: "https://c.example.com", Model: "m"}, KeySealed: key},
@@ -364,81 +365,6 @@ func TestManagedForNodesSendsMessagesAPIProviders(t *testing.T) {
 	}
 	if strings.Join(names, ",") != "msg,plain" {
 		t.Fatalf("managed: %v", names)
-	}
-}
-
-func TestLauncherProviderFieldsAreChecked(t *testing.T) {
-	ok := launcherInput{Name: "gw", BaseURL: "https://gw.example.com", Model: "m"}
-	if err := ok.check(); err != nil {
-		t.Fatal(err)
-	}
-	neg, bad, empty := -1, "huge", ""
-	header := "no colon here"
-	models := func(m ...proto.ProviderModel) *[]proto.ProviderModel { return &m }
-	for name, in := range map[string]launcherInput{
-		"effort":         {Effort: &bad},
-		"model effort":   {Models: models(proto.ProviderModel{ID: "a", Efforts: []string{"low", "turbo"}})},
-		"default effort": {Models: models(proto.ProviderModel{ID: "a", Efforts: []string{"low"}, DefaultEffort: "max"})},
-		"no id":          {Models: models(proto.ProviderModel{ID: " "})},
-		"duplicate":      {Models: models(proto.ProviderModel{ID: "a"}, proto.ProviderModel{ID: "a"})},
-		"window":         {Models: models(proto.ProviderModel{ID: "a", ContextWindow: -5})},
-		"timeout":        {TimeoutMS: &neg},
-		"compact":        {CompactWindow: &neg},
-		"max context":    {MaxContext: &neg},
-		"proxy":          {Proxy: &bad},
-		"proxy password": {Proxy: ptr("http://user:pw-secret@127.0.0.1:7890")},
-		"headers":        {Headers: &header},
-		"env name":       {Env: ptr("1ST=x")},
-		"env line":       {Env: ptr("FOO=1\njust words")},
-		"env export":     {Env: ptr("export =1")},
-		"reserved name":  {Name: "discover"},
-		"url":            {BaseURL: "gw.example.com"},
-	} {
-		in.Name, in.BaseURL, in.Model = orStr(in.Name, ok.Name), orStr(in.BaseURL, ok.BaseURL), ok.Model
-		if in.check() == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-	if err := (launcherInput{Name: "gw", BaseURL: ok.BaseURL, Model: "m", Effort: &empty, Headers: &empty, Env: &empty}).check(); err != nil {
-		t.Fatal("empty effort / headers / env rejected:", err)
-	}
-	if err := (launcherInput{Name: "gw", BaseURL: ok.BaseURL, Model: "m", Env: ptr("# a note\n\nexport HTTP_PROXY=\nno_proxy=*.example.com\nA_1='x y'\nexport\tB=1\n\uFEFFC=2 # c")}).check(); err != nil {
-		t.Fatal("a good environment rejected:", err)
-	}
-}
-
-func orStr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
-func TestCatalogLookup(t *testing.T) {
-	for _, id := range []string{"claude-opus-4-8", "anthropic/claude-opus-4-8", "Claude-Opus-4-8[1m]", "claude-opus-4-8-20260101"} {
-		if m, ok := catalogModel(id); !ok || m.ContextWindow != 1000000 {
-			t.Errorf("%s: %+v %v", id, m, ok)
-		}
-	}
-	if _, ok := catalogModel("nobody-knows"); ok {
-		t.Fatal("unknown model found")
-	}
-	// What the gateway said wins; a [1m] id unknown to the catalog is 1M.
-	if m := enrichModel(proto.ProviderModel{ID: "glm-5.3", ContextWindow: 128000}); m.ContextWindow != 128000 || m.DefaultEffort != "high" {
-		t.Fatalf("enrich: %+v", m)
-	}
-	if m := enrichModel(proto.ProviderModel{ID: "own[1m]"}); m.ContextWindow != 1000000 {
-		t.Fatalf("1m: %+v", m)
-	}
-	for id, m := range modelCatalog().byID {
-		if m.ID == "" || m.Name == "" || m.ContextWindow < 0 {
-			t.Errorf("catalog %s: %+v", id, m)
-		}
-		for _, e := range append(append([]string{}, m.Efforts...), m.DefaultEffort) {
-			if err := checkEffort("model", id, e); err != nil {
-				t.Error(err)
-			}
-		}
 	}
 }
 
@@ -498,7 +424,7 @@ func TestProviderProbeRegionBlocked(t *testing.T) {
 	for _, path := range []string{"/api/v1/launchers/test", "/api/v1/launchers/discover"} {
 		out := probeResult(t, mux, path, `{"base_url":"`+gw.URL+`","api_key":"`+fakeKey+`","model":"claude-sonnet-5-5"}`)
 		msg := jsonText(out["error"])
-		if out["code"] != probeCodeRegionBlocked || !strings.Contains(msg, "地区") || !strings.Contains(msg, "DeepSeek") ||
+		if out["code"] != models.ProbeCodeRegionBlocked || !strings.Contains(msg, "地区") || !strings.Contains(msg, "DeepSeek") ||
 			!strings.Contains(msg, "智谱 GLM") || strings.Contains(msg, "Anthropic 官方、") || strings.Contains(msg, "国际版") ||
 			strings.Contains(msg, "没有权限") || strings.Contains(msg, "Request not allowed") {
 			t.Fatalf("%s: %v", path, out)
@@ -527,32 +453,10 @@ func TestProviderTestOtherForbiddenUnchanged(t *testing.T) {
 func TestProviderTestRegionBlockedEnglish(t *testing.T) {
 	s, _ := launcherTestService(t)
 	gw := forbiddenGateway(t, anthropicRegionBlocked)
-	out := s.providerTest(i18n.With(context.Background(), i18n.En), probeInput{BaseURL: gw.URL, APIKey: fakeKey, Model: "m"})
+	out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, APIKey: fakeKey, Model: "m"})
 	msg := jsonText(out["error"])
-	if out["code"] != probeCodeRegionBlocked || !strings.Contains(msg, "region") || !strings.Contains(msg, "DeepSeek, ") {
+	if out["code"] != models.ProbeCodeRegionBlocked || !strings.Contains(msg, "region") || !strings.Contains(msg, "DeepSeek, ") {
 		t.Fatalf("en: %v", out)
-	}
-}
-
-func TestRegionBlockedBodies(t *testing.T) {
-	untyped := `{"error":{"message":"Request not allowed."}}`
-	for _, c := range []struct {
-		body      string
-		anthropic bool
-		want      bool
-	}{
-		{anthropicRegionBlocked, true, true},
-		{anthropicRegionBlocked, false, true}, // a relay passing Anthropic's block through
-		{untyped, true, true},
-		{untyped, false, false}, // a generic phrase from some other gateway
-		{anthropicPermission, true, false},
-		{openAIStyleForbidden, false, false},
-		{plainForbidden, true, false},
-		{`{"error":{"type":"permission_error","message":"Request not allowed"}}`, true, false},
-	} {
-		if got := regionBlocked([]byte(c.body), c.anthropic); got != c.want {
-			t.Errorf("regionBlocked(%s, %v) = %v", c.body, c.anthropic, got)
-		}
 	}
 }
 
@@ -628,7 +532,7 @@ func TestProviderTestInheritsSavedEffortWithoutSaving(t *testing.T) {
 			for _, tc := range []struct{ effort, want string }{
 				{"", "high"}, {"max", "max"}, {"off", "off"},
 			} {
-				c, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.gateway", Effort: tc.effort})
+				c, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.gateway", Effort: tc.effort})
 				if err != nil || c.ReasoningEffort != tc.want {
 					t.Errorf("runtime effort %q: got %q, %v; want %q", tc.effort, c.ReasoningEffort, err, tc.want)
 				}
@@ -745,7 +649,7 @@ func TestChatProbeReasoningEffortRetry(t *testing.T) {
 			var logs []string
 			s.logf = func(format string, args ...any) { logs = append(logs, format) }
 			effort := "high"
-			out := s.providerTest(context.Background(), probeInput{BaseURL: gateway.URL, Model: "m", API: "chat", Effort: &effort})
+			out := s.models().ProviderTest(context.Background(), models.ProbeInput{BaseURL: gateway.URL, Model: "m", API: "chat", Effort: &effort})
 			if len(requests) != tc.wantCalls || out["ok"] != tc.ok || len(logs) != tc.wantLogs {
 				t.Fatalf("requests=%d out=%v logs=%q", len(requests), out, logs)
 			}
@@ -799,12 +703,12 @@ func TestChatEffortUsesDeclaredModelCapabilities(t *testing.T) {
 		{name: "direct levels include none", model: "direct-off", effort: "off", resolved: "off", wire: "none"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			config, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.chat", Model: tc.model, Effort: tc.effort})
+			config, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.chat", Model: tc.model, Effort: tc.effort})
 			if err != nil || config.ReasoningEffort != tc.resolved {
 				t.Fatalf("resolved effort = %q, %v; want %q", config.ReasoningEffort, err, tc.resolved)
 			}
 			effort := tc.effort
-			out := s.providerTest(context.Background(), probeInput{Name: "chat", Model: tc.model, Effort: &effort})
+			out := s.models().ProviderTest(context.Background(), models.ProbeInput{Name: "chat", Model: tc.model, Effort: &effort})
 			if out["ok"] != true || out["effort"] != tc.resolved && (tc.resolved != "" || out["effort"] != nil) {
 				t.Fatalf("probe = %v, want resolved effort %q", out, tc.resolved)
 			}
@@ -830,7 +734,7 @@ func TestChatProbeResolvesLegacyTierAliasCapabilities(t *testing.T) {
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\n"))
 	}))
 	defer gateway.Close()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 		Name: "old", Kind: "api", API: "chat", BaseURL: gateway.URL, Model: "sonnet", SonnetModel: "limited",
 		Models: []proto.ProviderModel{{ID: "limited", Efforts: []string{"low"}, AllEfforts: []string{"none", "low"}}},
 	}})
@@ -839,12 +743,12 @@ func TestChatProbeResolvesLegacyTierAliasCapabilities(t *testing.T) {
 		{effort: "low", resolved: "low", wire: "low"},
 	} {
 		t.Run(tc.effort, func(t *testing.T) {
-			config, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.old", Model: "Sonnet[1m]", Effort: tc.effort})
+			config, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.old", Model: "Sonnet[1m]", Effort: tc.effort})
 			if err != nil || config.Model != "limited" || config.ReasoningEffort != tc.resolved {
 				t.Fatalf("runtime = %+v, %v; want model limited and effort %q", config, err, tc.resolved)
 			}
 			effort := tc.effort
-			out := s.providerTest(context.Background(), probeInput{Name: "old", Model: "Sonnet[1m]", Effort: &effort})
+			out := s.models().ProviderTest(context.Background(), models.ProbeInput{Name: "old", Model: "Sonnet[1m]", Effort: &effort})
 			if out["ok"] != true || out["model"] != "limited" || out["effort"] != tc.resolved && (tc.resolved != "" || out["effort"] != nil) {
 				t.Fatalf("probe = %v, want model limited and effort %q", out, tc.resolved)
 			}
@@ -870,14 +774,14 @@ func TestChatDiscoveryDoesNotResolveUnusedDefaultAlias(t *testing.T) {
 		}
 	}))
 	defer gateway.Close()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 		Name: "old", Kind: "api", API: "chat", BaseURL: gateway.URL, Model: "sonnet",
 	}})
-	out := s.providerDiscover(context.Background(), probeInput{Name: "old"})
+	out := s.models().ProviderDiscover(context.Background(), models.ProbeInput{Name: "old"})
 	if out["error"] != nil || modelLists != 1 {
 		t.Fatalf("discovery = %v, model lists = %d; want the gateway model list", out, modelLists)
 	}
-	probe := s.providerTest(context.Background(), probeInput{Name: "old"})
+	probe := s.models().ProviderTest(context.Background(), models.ProbeInput{Name: "old"})
 	if probe["ok"] != false || probe["error"] == nil || modelLists != 1 {
 		t.Fatalf("unresolved named probe = %v, model lists = %d; want a local alias error", probe, modelLists)
 	}
@@ -904,11 +808,11 @@ func TestChatDefaultTriageOffValueFallbackAndCache(t *testing.T) {
 	if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers", create); code != http.StatusOK {
 		t.Fatal(raw)
 	}
-	binding, err := s.resolveModel(context.Background(), "inbox.triage")
+	binding, err := s.models().ResolveModel(context.Background(), "inbox.triage")
 	if err != nil || binding.Provider != "launcher.chat-triage" || binding.Effort != "off" {
 		t.Fatalf("default triage binding = %+v, %v", binding, err)
 	}
-	config, err := s.apiConfig(context.Background(), binding)
+	config, err := s.models().ApiConfig(context.Background(), binding)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -954,13 +858,13 @@ func TestChatProbeOffValueRetryAndCache(t *testing.T) {
 	s, _ := launcherTestService(t)
 	for i := 0; i < 2; i++ {
 		effort := "off"
-		out := s.providerTest(context.Background(), probeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: "m", API: "chat", Effort: &effort})
+		out := s.models().ProviderTest(context.Background(), models.ProbeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: "m", API: "chat", Effort: &effort})
 		if out["ok"] != true || out["effort"] != "" {
 			t.Fatalf("degraded off probe = %v", out)
 		}
 	}
 	effort := "high"
-	out := s.providerTest(context.Background(), probeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: "m", API: "chat", Effort: &effort})
+	out := s.models().ProviderTest(context.Background(), models.ProbeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: "m", API: "chat", Effort: &effort})
 	if out["ok"] != true || out["effort"] != "high" {
 		t.Fatalf("explicit high probe = %v", out)
 	}

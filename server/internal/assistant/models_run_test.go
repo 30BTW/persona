@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -48,7 +49,7 @@ func TestModelRunErrorDoesNotReuseExpiredContextForDeviceName(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	<-ctx.Done()
-	err := s.modelRunErr(ctx, config, context.DeadlineExceeded)
+	err := s.models().ModelRunErr(ctx, config, context.DeadlineExceeded)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("timeout identity was lost: %v", err)
 	}
@@ -63,7 +64,7 @@ func TestModelRunErrorDoesNotReuseExpiredContextForDeviceName(t *testing.T) {
 		t.Errorf("secondary devices log: %s", logs.String())
 	}
 
-	err = s.modelRunErr(context.Background(), config, context.DeadlineExceeded)
+	err = s.models().ModelRunErr(context.Background(), config, context.DeadlineExceeded)
 	want = i18n.T(s.lang(context.Background()), "assistant-models.err_run_timeout", i18n.Args{"name": "Build machine", "launcher": "claude"})
 	if !strings.Contains(err.Error(), want) {
 		t.Fatalf("live context did not use the display name: %q does not contain %q", err, want)
@@ -90,17 +91,17 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 	if r := modelRequest(s, "PATCH", "kb", `{"revision":0,"provider":"launcher.claude","model":"m-1"}`); r.Code != 200 {
 		t.Fatalf("pick claude: %d %s", r.Code, r.Body.String())
 	}
-	if p := purposeOf(t, s, "kb"); p.Status != modelUnverified {
+	if p := purposeOf(t, s, "kb"); p.Status != models.ModelUnverified {
 		t.Fatalf("status: %q", p.Status)
 	}
-	text, err := s.purposeModel("kb.compress").Complete(context.Background(), "sys", "hi", 64)
+	text, err := s.models().PurposeModel("kb.compress").Complete(context.Background(), "sys", "hi", 64)
 	if err != nil || text != "answer to hi" || len(devs.saw) != 1 {
 		t.Fatalf("complete: %q %v %d", text, err, len(devs.saw))
 	}
 	if got := devs.saw[0]; got.Launcher != "claude" || got.Model != "m-1" || got.System != "sys" || got.TimeoutMS <= 0 {
 		t.Fatalf("params: %+v", got)
 	}
-	reply, err := s.purposeModel("kb").Chat(context.Background(), ai.Request{Messages: []ai.Message{
+	reply, err := s.models().PurposeModel("kb").Chat(context.Background(), ai.Request{Messages: []ai.Message{
 		{Role: ai.RoleUser, Content: "first"}, {Role: ai.RoleAssistant, Content: "reply"}, {Role: ai.RoleUser, Content: "second"}}})
 	if err != nil || reply.Model != "m-run" {
 		t.Fatalf("chat: %+v %v", reply, err)
@@ -113,7 +114,7 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 	if r := modelRequest(s, "PATCH", "inbox.triage", `{"revision":0,"provider":"launcher.claude"}`); r.Code != 200 {
 		t.Fatalf("triage: %d %s", r.Code, r.Body.String())
 	}
-	if _, err := s.purposeModel("inbox.judge").Complete(context.Background(), "", "x", 16); err != nil || devs.saw[2].Effort != "" {
+	if _, err := s.models().PurposeModel("inbox.judge").Complete(context.Background(), "", "x", 16); err != nil || devs.saw[2].Effort != "" {
 		t.Fatalf("triage run: %v %+v", err, devs.saw[2])
 	}
 
@@ -131,7 +132,7 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 		{&rpc.Error{Code: proto.CodeNodeOutdated, Message: "Update the node"}, "Update the node"},
 	} {
 		devs.err = tc.err
-		if _, err := s.purposeModel("kb").Complete(context.Background(), "", "x", 16); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := s.models().PurposeModel("kb").Complete(context.Background(), "", "x", 16); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%v: got %v, want %q", tc.err, err, tc.want)
 		}
 	}
@@ -140,9 +141,9 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 	// and deleted launchers remain rejected.
 	devs.err = nil
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti", Agent: "agy", API: "responses"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", API: "responses"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "myomp", Agent: "omp", API: "responses"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti", Agent: "agy", API: "responses"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", API: "responses"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "myomp", Agent: "omp", API: "responses"}},
 	)
 	p = purposeOf(t, s, "kb")
 	for _, wantID := range []string{"launcher.claude", "launcher.anti", "launcher.cx"} {
@@ -165,7 +166,7 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 			t.Fatalf("pick %s: %d %s", tc.name, r.Code, r.Body.String())
 		}
 		before := len(devs.saw)
-		text, err := s.purposeModel("kb").Complete(context.Background(), "sys-"+tc.name, "hi-"+tc.name, 64)
+		text, err := s.models().PurposeModel("kb").Complete(context.Background(), "sys-"+tc.name, "hi-"+tc.name, 64)
 		if err != nil || text != "answer to hi-"+tc.name || len(devs.saw) != before+1 {
 			t.Fatalf("%s complete: %q %v", tc.name, text, err)
 		}
@@ -180,7 +181,7 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 		t.Fatalf("restore claude: %d %s", r.Code, r.Body.String())
 	}
 	for _, name := range []string{"myomp", "gone"} {
-		if _, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher." + name}); err == nil {
+		if _, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher." + name}); err == nil {
 			t.Fatalf("%s runs", name)
 		}
 	}
@@ -217,7 +218,7 @@ func TestInboxGroupUsageReportsBothRoutes(t *testing.T) {
 
 	call := func(want string) {
 		t.Helper()
-		text, err := s.purposeModelFor(purposeTriage, "inbox_group").Complete(ctx, "", "private-test-prompt", 64)
+		text, err := s.models().PurposeModelFor(purposeTriage, "inbox_group").Complete(ctx, "", "private-test-prompt", 64)
 		if err != nil || text != want {
 			t.Fatalf("reply: %q %v, want %q", text, err, want)
 		}
@@ -247,14 +248,14 @@ func TestInboxGroupUsageReportsBothRoutes(t *testing.T) {
 // launchers as explicit choices alongside keyed API connections) in each language, even when Codex is installed.
 func TestCodexOnlyAPIPurposeStatusExplainsTheLimitation(t *testing.T) {
 	s, _, _ := modelService(t)
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex", Agent: "codex", API: "responses"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex", Agent: "codex", API: "responses"}})
 	for _, lang := range []i18n.Lang{i18n.Default, i18n.En, i18n.Lang("ja")} {
 		ctx := i18n.With(context.Background(), lang)
-		p, err := s.modelPurpose(ctx, "inbox.judge", s.modelProviders(ctx))
+		p, err := s.models().ModelPurpose(ctx, "inbox.judge", s.models().ModelProviders(ctx))
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := mc(lang, modelNoAPIStatus)
+		want := models.Mc(lang, models.ModelNoAPIStatus)
 		if p.Status != want || !strings.Contains(p.Status, "Codex") || !strings.Contains(p.Status, "Claude Code") || !strings.Contains(p.Status, "Antigravity") {
 			t.Errorf("%s: status %q, want %q naming Claude Code, Codex, and Antigravity", lang, p.Status, want)
 		}
@@ -265,14 +266,14 @@ func TestCodexOnlyAPIPurposeStatusExplainsTheLimitation(t *testing.T) {
 func TestNoAPIStatusUsesStoredNodeLauncherSnapshot(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := context.Background()
-	if err := s.store().PutSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"server": {{Name: "cx", Source: "zshrc", Agent: "codex"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	before := len(f.calls)
-	if got := s.noAPIStatus(ctx); got != modelNoAPIStatus {
-		t.Fatalf("status key %q, want %q", got, modelNoAPIStatus)
+	if got := s.models().NoAPIStatus(ctx); got != models.ModelNoAPIStatus {
+		t.Fatalf("status key %q, want %q", got, models.ModelNoAPIStatus)
 	}
 	for _, call := range f.calls[before:] {
 		if call.Method == DeviceLaunchersList {
@@ -285,19 +286,19 @@ func TestNoAPIStatusUsesStoredNodeLauncherSnapshot(t *testing.T) {
 func TestUnconfiguredDoneJudgeLeavesTheReasonOnTheTask(t *testing.T) {
 	s, f, _ := modelService(t)
 	f.hello.Locale = "en"
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex", Agent: "codex", API: "responses"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex", Agent: "codex", API: "responses"}})
 	ctx := i18n.With(context.Background(), i18n.En)
 	todo, err := s.createTodo(ctx, "Check the result", "", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, judgeErr := s.purposeModel("inbox.judge").Complete(ctx, "", "reply", 16)
+	_, judgeErr := s.models().PurposeModel("inbox.judge").Complete(ctx, "", "reply", 16)
 	if !ai.IsNotConfigured(judgeErr) {
 		t.Fatalf("judge error: %v", judgeErr)
 	}
 	s.applyTaskDone(ctx, todo, todo.CreatedAt, false, taskDoneCheck{}, judgeErr)
 	got := todoNow(s, todo.ID)
-	want := mc(i18n.En, modelNoAPIStatus)
+	want := models.Mc(i18n.En, models.ModelNoAPIStatus)
 	if got.DoneAt != nil || got.Check == nil || got.Check.Verdict != verdictWaiting || got.Check.Reason != want {
 		t.Fatalf("task: done %v, check %+v, want waiting with %q", got.DoneAt, got.Check, want)
 	}
@@ -308,11 +309,11 @@ func TestNoAPIStatusDoesNotBlameCodexWithoutIt(t *testing.T) {
 	s, _, _ := modelService(t)
 	for _, lang := range []i18n.Lang{i18n.Default, i18n.En, i18n.Lang("ja")} {
 		ctx := i18n.With(context.Background(), lang)
-		p, err := s.modelPurpose(ctx, "inbox.judge", s.modelProviders(ctx))
+		p, err := s.models().ModelPurpose(ctx, "inbox.judge", s.models().ModelProviders(ctx))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := mc(lang, modelNoAPIStatus); p.Status != want {
+		if want := models.Mc(lang, models.ModelNoAPIStatus); p.Status != want {
 			t.Errorf("%s: status %q, want %q", lang, p.Status, want)
 		}
 	}
@@ -327,13 +328,13 @@ func TestUnconfiguredDoneJudgeUsesNeutralReasonWithoutCodex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, judgeErr := s.purposeModel("inbox.judge").Complete(ctx, "", "reply", 16)
+	_, judgeErr := s.models().PurposeModel("inbox.judge").Complete(ctx, "", "reply", 16)
 	if !ai.IsNotConfigured(judgeErr) {
 		t.Fatalf("judge error: %v", judgeErr)
 	}
 	s.applyTaskDone(ctx, todo, todo.CreatedAt, false, taskDoneCheck{}, judgeErr)
 	got := todoNow(s, todo.ID)
-	if got.Check == nil || got.Check.Verdict != verdictWaiting || got.Check.Reason != mc(i18n.En, modelNoAPIStatus) {
+	if got.Check == nil || got.Check.Verdict != verdictWaiting || got.Check.Reason != models.Mc(i18n.En, models.ModelNoAPIStatus) {
 		t.Fatalf("task check: %+v", got.Check)
 	}
 }
@@ -342,13 +343,13 @@ func TestUnconfiguredDoneJudgeUsesNeutralReasonWithoutCodex(t *testing.T) {
 func TestUnconfiguredDoneJudgeDoesNotRefreshLaunchers(t *testing.T) {
 	s, f, _ := modelService(t)
 	f.hello.Locale = "en"
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex", Agent: "codex", API: "responses"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex", Agent: "codex", API: "responses"}})
 	ctx := i18n.With(context.Background(), i18n.En)
 	todo, err := s.createTodo(ctx, "Check the result", "", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, judgeErr := s.purposeModel("inbox.judge").Complete(ctx, "", "reply", 16)
+	_, judgeErr := s.models().PurposeModel("inbox.judge").Complete(ctx, "", "reply", 16)
 	if !ai.IsNotConfigured(judgeErr) {
 		t.Fatalf("judge error: %v", judgeErr)
 	}
@@ -359,14 +360,9 @@ func TestUnconfiguredDoneJudgeDoesNotRefreshLaunchers(t *testing.T) {
 			t.Fatalf("done judge refreshed launchers on %s just to choose its reason", call.Device)
 		}
 	}
-	if got := todoNow(s, todo.ID); got.Check == nil || got.Check.Reason != mc(i18n.En, modelNoAPIStatus) {
+	if got := todoNow(s, todo.ID); got.Check == nil || got.Check.Reason != models.Mc(i18n.En, models.ModelNoAPIStatus) {
 		t.Fatalf("task check: %+v", got.Check)
 	}
-}
-
-// Several turns go to the CLI as one transcript (tools/launcher_run_input).
-func TestGoldenLauncherRunInput(t *testing.T) {
-	golden(t, "launcher_run_input", runPrompt([]ai.Message{{Role: ai.RoleUser, Content: "first"}, {Role: ai.RoleAssistant, Content: "reply"}, {Role: ai.RoleUser, Content: "second"}}))
 }
 
 // Runtime provenance (#12043 P1): only the verified built-in Antigravity companion (or shell/PATH/managed CLIs) is
@@ -404,7 +400,7 @@ func TestAPIPurposeRuntimeProvenanceFiltering(t *testing.T) {
 		if slices.Contains(p.ProviderIDs, reject) {
 			t.Fatalf("unsupported runtime provider %s offered in provider_ids: %v", reject, p.ProviderIDs)
 		}
-		if _, err := s.apiConfig(ctx, ModelBinding{Provider: reject}); err == nil {
+		if _, err := s.models().ApiConfig(ctx, ModelBinding{Provider: reject}); err == nil {
 			t.Fatalf("apiConfig unexpectedly admitted %s", reject)
 		}
 		if r := modelRequest(s, http.MethodPatch, "kb", fmt.Sprintf(`{"revision":%d,"provider":%q}`, p.Revision, reject)); r.Code != http.StatusBadRequest {
@@ -413,7 +409,7 @@ func TestAPIPurposeRuntimeProvenanceFiltering(t *testing.T) {
 	}
 
 	// Built-in Antigravity companion is accepted by apiConfig and PATCH.
-	if c, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.agy"}); err != nil || c.RunLauncher != "agy" {
+	if c, err := s.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.agy"}); err != nil || c.RunLauncher != "agy" {
 		t.Fatalf("apiConfig for built-in agy companion: %+v %v", c, err)
 	}
 	if r := modelRequest(s, http.MethodPatch, "kb", fmt.Sprintf(`{"revision":%d,"provider":"launcher.agy"}`, p.Revision)); r.Code != http.StatusOK {
@@ -422,7 +418,7 @@ func TestAPIPurposeRuntimeProvenanceFiltering(t *testing.T) {
 
 	// modelLauncherCompatible also rejects external agy and runtime-backed codex for API purposes while admitting
 	// built-in companion agy and shell codex.
-	apiPurpose, err := s.modelPurposeDef(ctx, "kb")
+	apiPurpose, err := s.models().ModelPurposeDef(ctx, "kb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +434,7 @@ func TestAPIPurposeRuntimeProvenanceFiltering(t *testing.T) {
 		{"paseo codex runtime", ConfiguredLauncher{Launcher: proto.Launcher{Name: "paseo-codex", Source: "paseo", Agent: "codex"}}, false},
 		{"zshrc codex launcher", ConfiguredLauncher{Launcher: proto.Launcher{Name: "codex", Source: "zshrc", Agent: "codex"}}, true},
 	} {
-		if got := s.modelLauncherCompatible(apiPurpose, tc.l, nil); got != tc.want {
+		if got := s.models().ModelLauncherCompatible(apiPurpose, tc.l, nil); got != tc.want {
 			t.Errorf("modelLauncherCompatible(%s) = %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -460,7 +456,7 @@ func TestAPIPurposeRuntimeProvenanceFiltering(t *testing.T) {
 		if p := purposeOf(t, ms, "kb"); slices.Contains(p.ProviderIDs, "launcher.shared-agy") {
 			t.Fatalf("external runtime on main machine server should not be offered: %v", p.ProviderIDs)
 		}
-		if _, err := ms.apiConfig(ctx, ModelBinding{Provider: "launcher.shared-agy"}); err == nil {
+		if _, err := ms.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.shared-agy"}); err == nil {
 			t.Fatal("apiConfig admitted external runtime on main machine server")
 		}
 		mf.hello.Assistant.MachineID = "m2"
@@ -468,7 +464,7 @@ func TestAPIPurposeRuntimeProvenanceFiltering(t *testing.T) {
 		if p := purposeOf(t, ms, "kb"); !slices.Contains(p.ProviderIDs, "launcher.shared-agy") {
 			t.Fatalf("built-in companion on main machine m2 should be offered: %v", p.ProviderIDs)
 		}
-		if c, err := ms.apiConfig(ctx, ModelBinding{Provider: "launcher.shared-agy"}); err != nil || c.RunLauncher != "shared-agy" || c.ViaMachine != "m2" {
+		if c, err := ms.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.shared-agy"}); err != nil || c.RunLauncher != "shared-agy" || c.ViaMachine != "m2" {
 			t.Fatalf("apiConfig for built-in companion on m2: %+v %v", c, err)
 		}
 	})
@@ -483,14 +479,14 @@ func TestAPIPurposeCodexEffortsValidationAndRun(t *testing.T) {
 	s.devs = devs
 
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", API: "responses"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx-msg-unkeyed", Agent: "codex"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx-msg-explicit", Agent: "codex", API: "messages"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx-msg-keyed", Agent: "codex", API: "messages", BaseURL: "https://api.example.com", Model: "m-1"}, KeySealed: "sealed"},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti", Agent: "agy", API: "responses"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "api", API: "responses", BaseURL: "https://api.example.com", Model: "m-1"}, KeySealed: "sealed"},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", API: "responses"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx-msg-unkeyed", Agent: "codex"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx-msg-explicit", Agent: "codex", API: "messages"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx-msg-keyed", Agent: "codex", API: "messages", BaseURL: "https://api.example.com", Model: "m-1"}, KeySealed: "sealed"},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti", Agent: "agy", API: "responses"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "api", API: "responses", BaseURL: "https://api.example.com", Model: "m-1"}, KeySealed: "sealed"},
 	)
-	if err := s.store().PutSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"server": {
 			{Name: "codex", Source: "zshrc", Agent: "codex"},
 			{Name: "agy", Source: "zshrc", Agent: "agy"},
@@ -508,7 +504,7 @@ func TestAPIPurposeCodexEffortsValidationAndRun(t *testing.T) {
 				t.Fatalf("PATCH %s effort=%s: %d %s", launcher, effort, r.Code, r.Body.String())
 			}
 			before := len(devs.saw)
-			text, err := s.purposeModel("kb").Complete(ctx, "sys", "hello-"+effort, 64)
+			text, err := s.models().PurposeModel("kb").Complete(ctx, "sys", "hello-"+effort, 64)
 			if err != nil || text != "answer to hello-"+effort || len(devs.saw) != before+1 {
 				t.Fatalf("Complete %s effort=%s: %q %v", launcher, effort, text, err)
 			}
@@ -545,7 +541,7 @@ func TestAPIPurposeCodexEffortsValidationAndRun(t *testing.T) {
 	} {
 		before := len(devs.saw)
 		cfg := ai.Config{RunLauncher: tc.launcher, ViaMachine: "server", ReasoningEffort: tc.effort}
-		if _, err := s.runClient(cfg).Complete(ctx, "sys", "legacy-"+tc.launcher+"-"+tc.effort, 64); err != nil {
+		if _, err := s.models().RunClient(cfg).Complete(ctx, "sys", "legacy-"+tc.launcher+"-"+tc.effort, 64); err != nil {
 			t.Fatalf("runClient(%s, %s): %v", tc.launcher, tc.effort, err)
 		}
 		if len(devs.saw) != before+1 {
@@ -558,10 +554,10 @@ func TestAPIPurposeCodexEffortsValidationAndRun(t *testing.T) {
 
 	// ModelProvider exposes Source so Web/clients can distinguish Persona-managed empty-API Messages launchers from
 	// shell/PATH launchers without inferring from HasKey (#12120 P2).
-	providers := s.modelProviders(ctx)
+	providers := s.models().ModelProviders(ctx)
 	checkSource := func(id, want string) {
 		t.Helper()
-		i := slices.IndexFunc(providers, func(p ModelProvider) bool { return p.ID == id })
+		i := slices.IndexFunc(providers, func(p models.ModelProvider) bool { return p.ID == id })
 		if i < 0 || providers[i].Source != want {
 			t.Fatalf("provider %s source = %q (idx=%d), want %q", id, func() string {
 				if i < 0 {
@@ -625,7 +621,7 @@ func TestModelRunDisableThinkingAndOffEffortForAgy(t *testing.T) {
 	s.devs = devs
 
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 			Name: "anti", Agent: "agy", API: "responses",
 			Models: []proto.ProviderModel{
 				{ID: "gemini-2.5-flash-lite", NoEffort: true},
@@ -633,11 +629,11 @@ func TestModelRunDisableThinkingAndOffEffortForAgy(t *testing.T) {
 				{ID: "gemini-4-hydrogen", Efforts: []string{"low", "medium", "high"}},
 			},
 		}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti-high", Agent: "agy", API: "responses", Model: "gemini-4-hydrogen-high"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti-low", Agent: "agy", API: "responses", Model: "gemini-4-hydrogen-low"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti-orch", Agent: "agy", API: "responses", Model: "gemini-pro-orchestrator"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti-override", Agent: "agy", API: "responses", Model: "gemini-4-hydrogen"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", API: "responses"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti-high", Agent: "agy", API: "responses", Model: "gemini-4-hydrogen-high"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti-low", Agent: "agy", API: "responses", Model: "gemini-4-hydrogen-low"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti-orch", Agent: "agy", API: "responses", Model: "gemini-pro-orchestrator"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti-override", Agent: "agy", API: "responses", Model: "gemini-4-hydrogen"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", API: "responses"}},
 	)
 	f.hello.Models.Launchers = map[string][]ConfiguredLauncher{
 		"server": {
@@ -646,7 +642,7 @@ func TestModelRunDisableThinkingAndOffEffortForAgy(t *testing.T) {
 			{Launcher: proto.Launcher{Name: "anti-override", Agent: "agy", Model: "gemini-4-hydrogen-high"}, AgentType: "agy"},
 		},
 	}
-	s.cacheLauncherModelRows(ctx, "server", "agy", []proto.AgentModel{
+	s.models().CacheLauncherModelRows(ctx, "server", "agy", []proto.AgentModel{
 		{ID: "gemini-catalog-no-low", Efforts: []string{"medium", "high"}},
 		{ID: "gemini-catalog-orch", Orchestrator: &proto.OrchestratorSpec{DefaultPlanner: "gemini-4-neon-high"}},
 		{ID: "gemini-catalog-ok", Efforts: []string{"low", "medium", "high"}},
@@ -663,7 +659,7 @@ func TestModelRunDisableThinkingAndOffEffortForAgy(t *testing.T) {
 			{Name: "codex", Source: "zshrc", Agent: "codex"},
 		}}, nil
 	})
-	if err := s.store().PutSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"server": {
 			{Name: "agy", Source: "agy", Agent: "agy", Model: "gemini-4-hydrogen-high", BuiltinCompanion: true},
 			{Name: "custom-agy", Source: "zshrc", Agent: "agy"},
@@ -924,7 +920,7 @@ func TestModelRunDisableThinkingAndOffEffortForAgy(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(devs.saw)
-			_, err := s.runClient(tc.cfg).Chat(ctx, ai.Request{
+			_, err := s.models().RunClient(tc.cfg).Chat(ctx, ai.Request{
 				Messages:        []ai.Message{{Role: ai.RoleUser, Content: "ping"}},
 				DisableThinking: tc.disableThinking,
 			})
@@ -951,7 +947,7 @@ func TestModelRunDisableThinkingAndOffEffortForAgy(t *testing.T) {
 			t.Fatalf("PATCH kb: %d %s", r.Code, r.Body.String())
 		}
 		before := len(devs.saw)
-		if _, err := s.purposeModel("kb.compress").Complete(ctx, "sys", "compress", 64); err != nil {
+		if _, err := s.models().PurposeModel("kb.compress").Complete(ctx, "sys", "compress", 64); err != nil {
 			t.Fatalf("kb.compress: %v", err)
 		}
 		if got := devs.saw[before]; got.Effort != "high" || got.EffortOptional {
@@ -959,7 +955,7 @@ func TestModelRunDisableThinkingAndOffEffortForAgy(t *testing.T) {
 		}
 
 		before = len(devs.saw)
-		if _, err := s.purposeModel("assistant.title").Chat(ctx, ai.Request{
+		if _, err := s.models().PurposeModel("assistant.title").Chat(ctx, ai.Request{
 			Messages:        []ai.Message{{Role: ai.RoleUser, Content: "name this chat"}},
 			DisableThinking: true,
 		}); err != nil {
@@ -974,7 +970,7 @@ func TestModelRunDisableThinkingAndOffEffortForAgy(t *testing.T) {
 			t.Fatalf("PATCH inbox.triage: %d %s", r.Code, r.Body.String())
 		}
 		before = len(devs.saw)
-		if _, err := s.purposeModel("inbox.judge").Complete(ctx, "", "judge", 32); err != nil {
+		if _, err := s.models().PurposeModel("inbox.judge").Complete(ctx, "", "judge", 32); err != nil {
 			t.Fatalf("inbox.judge: %v", err)
 		}
 		if got := devs.saw[before]; got.Effort != "low" || !got.EffortOptional {
@@ -1017,7 +1013,7 @@ func TestModelRunPropagatesTruncatedRefusedEmptyAndCLIErrors(t *testing.T) {
 		var out struct {
 			OK bool `json:"ok"`
 		}
-		if err := s.runClient(cfg).JSONRequest(ctx, ai.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}}, &out); err != nil {
+		if err := s.models().RunClient(cfg).JSONRequest(ctx, ai.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}}, &out); err != nil {
 			t.Fatalf("JSONRequest failed: %v", err)
 		}
 		if !out.OK || devs.calls != 2 {
@@ -1034,7 +1030,7 @@ func TestModelRunPropagatesTruncatedRefusedEmptyAndCLIErrors(t *testing.T) {
 		}
 		s.devs = devs
 		var out map[string]any
-		err := s.runClient(cfg).JSONRequest(ctx, ai.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}}, &out)
+		err := s.models().RunClient(cfg).JSONRequest(ctx, ai.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}}, &out)
 		if !errors.Is(err, ai.ErrTruncated) || devs.calls != 2 {
 			t.Fatalf("got err=%v calls=%d, want ErrTruncated after 2 calls", err, devs.calls)
 		}
@@ -1048,7 +1044,7 @@ func TestModelRunPropagatesTruncatedRefusedEmptyAndCLIErrors(t *testing.T) {
 		}
 		s.devs = devs
 		var out map[string]any
-		err := s.runClient(cfg).JSONRequest(ctx, ai.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}}, &out)
+		err := s.models().RunClient(cfg).JSONRequest(ctx, ai.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}}, &out)
 		var ref *ai.RefusalError
 		if !errors.Is(err, ai.ErrRefused) || !errors.As(err, &ref) || ref.StopReason != "refusal" || devs.calls != 1 {
 			t.Fatalf("got err=%v calls=%d, want RefusalError(refusal) after 1 call", err, devs.calls)
@@ -1062,7 +1058,7 @@ func TestModelRunPropagatesTruncatedRefusedEmptyAndCLIErrors(t *testing.T) {
 			},
 		}
 		s.devs = devs
-		_, err := s.runClient(cfg).Chat(ctx, ai.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}})
+		_, err := s.models().RunClient(cfg).Chat(ctx, ai.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}})
 		if err == nil || !strings.Contains(err.Error(), "empty answer") {
 			t.Fatalf("got err=%v, want empty answer error", err)
 		}
@@ -1079,7 +1075,7 @@ func TestModelRunPropagatesTruncatedRefusedEmptyAndCLIErrors(t *testing.T) {
 				answers: []proto.ModelRunAnswer{{Text: line, Model: "m-run"}},
 			}
 			s.devs = devs
-			_, err := s.runClient(cfg).Chat(ctx, ai.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}})
+			_, err := s.models().RunClient(cfg).Chat(ctx, ai.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}})
 			if err == nil {
 				t.Fatalf("expected error for CLI output %q, got nil", line)
 			}
@@ -1103,7 +1099,7 @@ func TestModelRunTimeoutTripsSharedRunGate(t *testing.T) {
 	ctx := context.Background()
 
 	// First timeout preserves DeadlineExceeded and leaves the gate open.
-	if _, err := s.purposeModel("kb.compress").Complete(ctx, "", "first", 16); !errors.Is(err, context.DeadlineExceeded) || ai.IsPaused(err) {
+	if _, err := s.models().PurposeModel("kb.compress").Complete(ctx, "", "first", 16); !errors.Is(err, context.DeadlineExceeded) || ai.IsPaused(err) {
 		t.Fatalf("first timeout = %v; want DeadlineExceeded without pause", err)
 	}
 	if p := ai.Held(cfg); p != nil {
@@ -1111,7 +1107,7 @@ func TestModelRunTimeoutTripsSharedRunGate(t *testing.T) {
 	}
 
 	// Second consecutive timeout trips the shared run gate.
-	if _, err := s.purposeModel("kb.topics").Complete(ctx, "", "second", 16); !ai.IsPaused(err) {
+	if _, err := s.models().PurposeModel("kb.topics").Complete(ctx, "", "second", 16); !ai.IsPaused(err) {
 		t.Fatalf("second timeout = %v; want PausedError", err)
 	}
 	if p := ai.Held(cfg); p == nil || p.Reason != ai.ReasonBusy {
@@ -1119,7 +1115,7 @@ func TestModelRunTimeoutTripsSharedRunGate(t *testing.T) {
 	}
 
 	// Third call is put off by the gate without making another node RPC.
-	if _, err := s.purposeModel("kb.compress").Complete(ctx, "", "third", 16); !ai.IsPaused(err) {
+	if _, err := s.models().PurposeModel("kb.compress").Complete(ctx, "", "third", 16); !ai.IsPaused(err) {
 		t.Fatalf("third call while held = %v; want PausedError", err)
 	}
 	if got := len(devs.saw); got != 2 {

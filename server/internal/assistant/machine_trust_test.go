@@ -21,7 +21,7 @@ func TestNoPendingComputerChangesNothing(t *testing.T) {
 			f.mu.Lock()
 			clear(f.managed)
 			f.mu.Unlock()
-			s.pushManaged(context.Background(), "")
+			s.models().PushManaged(context.Background(), "")
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if _, ok := f.managed["server"]; !ok {
@@ -48,7 +48,7 @@ func TestPendingComputerGetsKeysOnlyOnceConfirmed(t *testing.T) {
 	f.mu.Lock()
 	clear(f.managed)
 	f.mu.Unlock()
-	s.pushManaged(ctx, "")
+	s.models().PushManaged(ctx, "")
 	f.mu.Lock()
 	_, server := f.managed["server"]
 	_, mac := f.managed["mac"]

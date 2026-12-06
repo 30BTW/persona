@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -226,7 +227,7 @@ func TestSupervisionInstructionsFirstStartAndWarm(t *testing.T) {
 	}{
 		{"main", "", true, true},
 		{"side", "", false, false},
-		{"purpose alone is not authority", purposeSupervise, false, false},
+		{"purpose alone is not authority", models.PurposeSupervise, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := s.startOn(ctx, "server", StartParams{Text: "Hello", Purpose: tc.purpose}, tc.main); err != nil {

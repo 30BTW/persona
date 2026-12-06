@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -52,7 +53,7 @@ func (s *Service) startLinkDown(ctx context.Context, machine string, err error) 
 	if transientStartErr(err) {
 		return true
 	}
-	return startWaitEnded(err) && !s.machineUp(context.WithoutCancel(ctx), machine)
+	return models.StartWaitEnded(err) && !s.machineUp(context.WithoutCancel(ctx), machine)
 }
 
 // machineUp: the hub has machine connected now (online and reachable).
@@ -91,7 +92,7 @@ var nodeStartBudget = nodeproto.SessionStartSeconds * time.Second
 // own budget when the request was written (the link dropped with it out, or the wait ran out); zero for one that
 // provably never left (closed before writing, no connection).
 func startMayHaveArrived(err error, sentAt time.Time) time.Time {
-	if errors.Is(err, rpc.ErrDropped) || startWaitEnded(err) {
+	if errors.Is(err, rpc.ErrDropped) || models.StartWaitEnded(err) {
 		return sentAt.Add(nodeStartBudget)
 	}
 	var re *rpc.Error
@@ -111,7 +112,7 @@ func (s *Service) linkFailureText(ctx context.Context, machine string, err error
 		return i18n.T(lang, "assistant-tasks.start_link_lost", i18n.Args{"machine": lost.machine, "reason": lost.err.Error()})
 	case errors.As(err, &lost):
 		return i18n.T(lang, "assistant-tasks.start_link_down", i18n.Args{"machine": lost.machine, "reason": lost.err.Error()})
-	case startWaitEnded(err):
+	case models.StartWaitEnded(err):
 		return i18n.T(lang, "assistant-tasks.start_machine_busy", i18n.Args{"machine": s.machineName(machine), "reason": err.Error()})
 	}
 	return ""

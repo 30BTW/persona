@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -344,7 +345,7 @@ func (s *Service) devicePassesPlacementHardConstraints(ctx context.Context, pt P
 		}
 		return false, false
 	}
-	if checkPresence && !s.launcherOn(checkCtx, d.ID, resolved) {
+	if checkPresence && !s.models().LauncherOn(checkCtx, d.ID, resolved) {
 		pl.hit(d.ID, "launcher_missing", i18n.Args{"launcher": resolved})
 		return false, false
 	}
@@ -354,7 +355,7 @@ func (s *Service) devicePassesPlacementHardConstraints(ctx context.Context, pt P
 	// The same on-the-spot probe assignPendingPlacement runs: a stale failing record clears here too instead
 	// of requeuing a task a healthy computer could start. A transient launcher failure leaves the computer
 	// structurally eligible so online non-hub workers still protect the hub from unintended fallback.
-	if h, bad := s.launcherUnusableNow(checkCtx, d.ID, resolved); bad {
+	if h, bad := s.models().LauncherUnusableNow(checkCtx, d.ID, resolved); bad {
 		pl.hit(d.ID, "launcher_unhealthy", i18n.Args{"launcher": resolved, "kind": cmp.Or(h.Kind, "unhealthy")})
 		return false, true
 	}
@@ -748,16 +749,16 @@ func (s *Service) sweepPendingPlacement(ctx context.Context) time.Duration {
 // missing or unhealthy, which would reject the assignment every 30s until the 30m queue deadline.
 func (s *Service) fallbackTaskLauncher(ctx context.Context, pt PlanTask, machine string) (string, error) {
 	if pt.Launcher != "" {
-		return s.startLauncher(ctx, pt.Launcher), nil
+		return s.models().StartLauncher(ctx, pt.Launcher), nil
 	}
 	if pt.Tier != "" {
-		pick, err := s.pickTierCandidate(ctx, pt.Tier, tierFacts{Machine: machine})
+		pick, err := s.models().PickTierCandidate(ctx, pt.Tier, models.TierFacts{Machine: machine})
 		if err != nil {
 			return "", err
 		}
-		return s.startLauncher(ctx, pick.Tier.Launcher), nil
+		return s.models().StartLauncher(ctx, pick.Tier.Launcher), nil
 	}
-	return s.startLauncher(ctx, ""), nil
+	return s.models().StartLauncher(ctx, ""), nil
 }
 
 func (s *Service) runPlacementFallback(ctx context.Context, p *TaskPlan, idx int, pt PlanTask, version int, now time.Time) {
@@ -1064,27 +1065,27 @@ func (s *Service) assignPendingPlacementWith(
 		}
 		switch {
 		case candidate.Readonly:
-			if fit.allowAll() {
+			if fit.AllowAll() {
 				candidate.Permission = "bypassPermissions"
 			}
-		case configuredMode != "" && fit.supportsPermissionMode(configuredMode):
+		case configuredMode != "" && fit.SupportsPermissionMode(configuredMode):
 			if candidate.Permission == "" {
 				candidate.Permission = configuredMode
 			}
-		case fit.allowAllOver(candidate.Permission):
+		case fit.AllowAllOver(candidate.Permission):
 			candidate.Permission = "bypassPermissions"
 		}
 	}
-	takesModes := startTakesModes(fit.agent)
+	takesModes := models.StartTakesModes(fit.Agent)
 	if !takesModes {
-		if err := startModesRefused(cmp.Or(candidate.Launcher, resolvedLauncher), fit.agent, asked, own.effort); err != nil {
+		if err := models.StartModesRefused(cmp.Or(candidate.Launcher, resolvedLauncher), fit.Agent, asked, own.Effort); err != nil {
 			return nil, &placementHTTPError{status: http.StatusUnprocessableEntity, code: "launcher_unavailable", err: err}
 		}
 		if asked != "" {
 			candidate.Permission = ""
 		}
 	}
-	if !startTakesEffort(fit.agent) {
+	if !models.StartTakesEffort(fit.Agent) {
 		candidate.Effort = ""
 	}
 	if candidate.Permission == "" && takesModes {
@@ -1092,15 +1093,15 @@ func (s *Service) assignPendingPlacementWith(
 	}
 	// Name the resolved launcher, not the task's possibly empty field: a default-launcher task must never format a
 	// blank launcher in fixed_launcher_unhealthy.
-	checkedLauncher := s.startLauncher(ctx, cmp.Or(candidate.Launcher, resolvedLauncher))
+	checkedLauncher := s.models().StartLauncher(ctx, cmp.Or(candidate.Launcher, resolvedLauncher))
 	if candidate.Launcher == "" && candidate.Tier == "" && candidate.Runtime == "" && candidate.Channel == "" {
-		if def := s.startLauncher(ctx, ""); def != "" && def != checkedLauncher {
-			if _, bad := s.launcherUnusable(ctx, m.ID, def); bad {
+		if def := s.models().StartLauncher(ctx, ""); def != "" && def != checkedLauncher {
+			if _, bad := s.models().LauncherUnusable(ctx, m.ID, def); bad {
 				checkedLauncher = def
 			}
 		}
 	}
-	r, bad := s.launcherUnusableNow(ctx, m.ID, checkedLauncher)
+	r, bad := s.models().LauncherUnusableNow(ctx, m.ID, checkedLauncher)
 	if timeout := placementAssignRPCError(ctx, m.ID, budget, nil); timeout != nil {
 		return nil, timeout
 	}
@@ -1157,7 +1158,7 @@ func (s *Service) assignPendingPlacementWith(
 	if s.devs != nil && s.admissionEnabled(ctx) {
 		cfg := s.admissionSettings(ctx)
 		direction := s.taskDirection(ctx, &candidate)
-		launcher := s.startLauncher(ctx, cmp.Or(candidate.Launcher, resolvedLauncher))
+		launcher := s.models().StartLauncher(ctx, cmp.Or(candidate.Launcher, resolvedLauncher))
 		lim := s.limitsFor(ctx, m.ID, direction, candidate.Project, cfg).withLauncher(cfg, launcher)
 		var violation *i18n.Message
 		release, violation = s.claimIfAllowed(context.WithValue(ctx, placementKey{}, pl), m.ID, direction, lim)

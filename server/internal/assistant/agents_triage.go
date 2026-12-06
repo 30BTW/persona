@@ -82,7 +82,7 @@ func (s *Service) triageTurnModel(ctx context.Context, v *workView, machine stri
 		in.Answered = triageAnswered(records)
 	}
 	hello := s.hello(ctx)
-	return judgeTriageWith(ctx, s.purposeModel("agent.triage"), triageJudgeInput{
+	return judgeTriageWith(ctx, s.models().PurposeModel("agent.triage"), triageJudgeInput{
 		System: prompts.AgentTriage{Owner: strings.TrimSpace(hello.Owner), Language: answerLanguage(hello.Locale)},
 		Input:  in, Others: byShort, Lang: i18n.Lang(hello.Locale).Or(i18n.Default),
 	})

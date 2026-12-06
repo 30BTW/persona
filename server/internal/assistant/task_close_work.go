@@ -195,9 +195,9 @@ func (s *Service) confirmOwnerTaskClose(ctx context.Context, t Todo, work *taskC
 	}
 	v := s.settings(ctx)
 	args := i18n.Args{"title": clip(t.Title, 80), "agent": clip(work.title, 80)}
-	summary := i18n.T(s.requestCtxLang(ctx), key, args)
+	summary := i18n.T(s.models().RequestCtxLang(ctx), key, args)
 	if work.quote != "" {
-		summary += "\n" + i18n.T(s.requestCtxLang(ctx), "assistant-todos.latest_agent_message", i18n.Args{"message": work.quote})
+		summary += "\n" + i18n.T(s.models().RequestCtxLang(ctx), "assistant-todos.latest_agent_message", i18n.Args{"message": work.quote})
 	}
 	payload, _ := json.Marshal(map[string]string{"id": t.ID})
 	now := time.Now().UTC()

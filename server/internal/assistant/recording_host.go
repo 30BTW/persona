@@ -238,13 +238,13 @@ func (h recordingHost) Model(purpose string) kb.Model {
 	if purpose == purposeMeetingAnswer && h.s.meetingModel != nil {
 		return h.s.meetingModel
 	}
-	return h.s.purposeModel(purpose)
+	return h.s.models().PurposeModel(purpose)
 }
 func (h recordingHost) ModelUnavailable(err error) bool {
 	return ai.IsNotConfigured(err) || ai.IsPaused(err)
 }
 func (h recordingHost) ApplyModel(ctx context.Context, purpose string, params map[string]any) error {
-	return h.s.applyModel(ctx, purpose, params)
+	return h.s.models().ApplyModel(ctx, purpose, params)
 }
 
 func (h recordingHost) Call(ctx context.Context, device, method string, params, out any) error {

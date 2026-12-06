@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -42,7 +43,7 @@ func TestChatProviderUpdateProtocolGuard(t *testing.T) {
 			}
 		}
 	}
-	if list := s.storedLaunchers(context.Background()); len(list) != 1 || list[0].API != "chat" || list[0].Model != "m" {
+	if list := s.models().StoredLaunchers(context.Background()); len(list) != 1 || list[0].API != "chat" || list[0].Model != "m" {
 		t.Fatalf("mutated: %+v", list)
 	}
 	if code, body := launcherCall(t, mux, "PUT", "/api/v1/launchers/chat", `{"kind":"api","api":"chat","base_url":"https://api.example.com","model":"changed"}`); code != 200 {
@@ -87,7 +88,7 @@ func TestChatProviderTransportGuard(t *testing.T) {
 			t.Fatalf("update %s: %d %s", field, code, body)
 		}
 	}
-	hub.presets = []LauncherPreset{{ID: "team/chat", Kind: "api", API: "chat", BaseURL: "https://api.example.com", Model: "m"}}
+	hub.presets = []models.LauncherPreset{{ID: "team/chat", Kind: "api", API: "chat", BaseURL: "https://api.example.com", Model: "m"}}
 	if code, body := launcherCall(t, mux, "POST", "/api/v1/launchers", `{"name":"preset","preset":"team/chat","proxy":"http://proxy.example.com"}`); code != 400 {
 		t.Fatalf("preset: %d %s", code, body)
 	}
@@ -98,11 +99,11 @@ func TestChatProviderTransportGuard(t *testing.T) {
 		t.Fatalf("conversion retained unsupported settings: %d %s", code, body)
 	}
 	// A previously stored invalid chat configuration cannot silently retain ignored settings.
-	sealed, err := s.sealKey("X-Example: value")
+	sealed, err := s.models().SealKey("X-Example: value")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "old", Kind: "api", API: "chat", BaseURL: "https://api.example.com", Model: "m", Proxy: "http://proxy.example.com"}, HeadersSealed: sealed})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "old", Kind: "api", API: "chat", BaseURL: "https://api.example.com", Model: "m", Proxy: "http://proxy.example.com"}, HeadersSealed: sealed})
 	if code, body := launcherCall(t, mux, "PUT", "/api/v1/launchers/old", `{"kind":"api","api":"chat","base_url":"https://api.example.com","model":"m"}`); code != 400 {
 		t.Fatalf("retained settings: %d %s", code, body)
 	}
@@ -159,7 +160,7 @@ func TestChatProviderRejectsLaunchSettings(t *testing.T) {
 	if code, body := launcherCall(t, mux, "PUT", "/api/v1/launchers/p", clear); code != 200 {
 		t.Fatalf("clear settings and retain metadata: %d %s", code, body)
 	}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "old", Kind: "api", API: "chat", BaseURL: "https://api.example.com", Model: "m", TimeoutMS: 1000}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "old", Kind: "api", API: "chat", BaseURL: "https://api.example.com", Model: "m", TimeoutMS: 1000}})
 	if code, body := launcherCall(t, mux, "PUT", "/api/v1/launchers/old", `{"kind":"api","api":"chat","base_url":"https://api.example.com","model":"m"}`); code != 400 {
 		t.Fatalf("retained timeout: %d %s", code, body)
 	}
@@ -174,10 +175,10 @@ func TestChatProviderAndPurposeAcceptEffort(t *testing.T) {
 	if code, body := launcherCall(t, mux, "POST", "/api/v1/launchers", create); code != 200 {
 		t.Fatalf("create with default effort: %d %s", code, body)
 	}
-	if got := s.storedLaunchers(context.Background())[0].Effort; got != "high" {
+	if got := s.models().StoredLaunchers(context.Background())[0].Effort; got != "high" {
 		t.Fatalf("saved default effort = %q", got)
 	}
-	if !slices.ContainsFunc(s.modelProviders(context.Background()), func(p ModelProvider) bool {
+	if !slices.ContainsFunc(s.models().ModelProviders(context.Background()), func(p models.ModelProvider) bool {
 		return p.ID == "launcher.chat" && p.ChatEffort
 	}) {
 		t.Fatal("Chat provider does not advertise purpose effort support")
@@ -186,7 +187,7 @@ func TestChatProviderAndPurposeAcceptEffort(t *testing.T) {
 	if code, body := launcherCall(t, mux, "PUT", "/api/v1/launchers/chat", update); code != 200 {
 		t.Fatalf("edit default effort: %d %s", code, body)
 	}
-	if got := s.storedLaunchers(context.Background())[0].Effort; got != "max" {
+	if got := s.models().StoredLaunchers(context.Background())[0].Effort; got != "max" {
 		t.Fatalf("edited default effort = %q", got)
 	}
 	if r := modelRequest(s, "PATCH", "kb", `{"revision":0,"provider":"launcher.chat","effort":"low"}`); r.Code != http.StatusOK {
@@ -196,7 +197,7 @@ func TestChatProviderAndPurposeAcceptEffort(t *testing.T) {
 	if p.Effective.Effort != "low" || !slices.Contains(p.Fields, "effort") {
 		t.Fatalf("purpose after save: %+v", p)
 	}
-	c, err := s.apiConfig(context.Background(), p.Effective)
+	c, err := s.models().ApiConfig(context.Background(), p.Effective)
 	if err != nil || c.ReasoningEffort != "low" {
 		t.Fatalf("resolved Chat effort = %q, %v", c.ReasoningEffort, err)
 	}
@@ -210,7 +211,7 @@ func TestChatProviderAndPurposeAcceptEffort(t *testing.T) {
 	if code, body := launcherCall(t, mux, "PUT", "/api/v1/launchers/chat", update); code != 200 {
 		t.Fatalf("clear default effort: %d %s", code, body)
 	}
-	if got := s.storedLaunchers(context.Background())[0].Effort; got != "" {
+	if got := s.models().StoredLaunchers(context.Background())[0].Effort; got != "" {
 		t.Fatalf("cleared default effort = %q", got)
 	}
 }
@@ -221,8 +222,8 @@ func TestChatModelProviderIncludesStoredCapabilities(t *testing.T) {
 	if code, body := launcherCall(t, mux, "POST", "/api/v1/launchers", create); code != 200 {
 		t.Fatalf("create: %d %s", code, body)
 	}
-	providers := s.modelProviders(context.Background())
-	i := slices.IndexFunc(providers, func(p ModelProvider) bool { return p.ID == "launcher.chat" })
+	providers := s.models().ModelProviders(context.Background())
+	i := slices.IndexFunc(providers, func(p models.ModelProvider) bool { return p.ID == "launcher.chat" })
 	if i < 0 || len(providers[i].Models) != 1 || !providers[i].Models[0].NoEffort || providers[i].Effort != "high" {
 		t.Fatalf("stored capabilities or default effort missing from model configuration: %+v", providers)
 	}
@@ -230,11 +231,11 @@ func TestChatModelProviderIncludesStoredCapabilities(t *testing.T) {
 
 func TestChatModelProviderIncludesTierAliases(t *testing.T) {
 	s, _ := launcherTestService(t)
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 		Name: "old", Kind: "api", API: "chat", BaseURL: "https://api.example.com", Model: "sonnet", SonnetModel: "gw/sonnet",
 	}})
-	providers := s.modelProviders(context.Background())
-	i := slices.IndexFunc(providers, func(p ModelProvider) bool { return p.ID == "launcher.old" })
+	providers := s.models().ModelProviders(context.Background())
+	i := slices.IndexFunc(providers, func(p models.ModelProvider) bool { return p.ID == "launcher.old" })
 	if i < 0 || providers[i].ModelAliases["sonnet"] != "gw/sonnet" {
 		t.Fatalf("Chat tier alias missing from model configuration: %+v", providers)
 	}
@@ -267,10 +268,10 @@ func TestChatProbeRejectsUnsupportedTransport(t *testing.T) {
 				if kind == "" {
 					kind = "api"
 				}
-				l := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: kind, API: tc.api, BaseURL: gw.URL, Model: "m"}}
+				l := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "stored", Kind: kind, API: tc.api, BaseURL: gw.URL, Model: "m"}}
 				if tc.storedHeaders != "" {
 					var err error
-					l.HeadersSealed, err = s.sealKey(tc.storedHeaders)
+					l.HeadersSealed, err = s.models().SealKey(tc.storedHeaders)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -279,9 +280,9 @@ func TestChatProbeRejectsUnsupportedTransport(t *testing.T) {
 					l.Proxy = gw.URL
 				}
 				putLaunchers(t, s, l)
-				in := probeInput{Name: "stored"}
+				in := models.ProbeInput{Name: "stored"}
 				if tc.direct {
-					in = probeInput{API: tc.api, BaseURL: gw.URL, Model: "m"}
+					in = models.ProbeInput{API: tc.api, BaseURL: gw.URL, Model: "m"}
 				}
 				if tc.overrideHeaders {
 					in.Headers = &tc.inputHeaders
@@ -292,9 +293,9 @@ func TestChatProbeRejectsUnsupportedTransport(t *testing.T) {
 				ctx := i18n.With(context.Background(), i18n.En)
 				var out map[string]any
 				if operation == "test" {
-					out = s.providerTest(ctx, in)
+					out = s.models().ProviderTest(ctx, in)
 				} else {
-					out = s.providerDiscover(ctx, in)
+					out = s.models().ProviderDiscover(ctx, in)
 				}
 				want := int32(1)
 				if operation == "discover" {
@@ -326,7 +327,7 @@ func TestChatProbeDoesNotRetryStreamError(t *testing.T) {
 	}))
 	defer gw.Close()
 	s, _ := launcherTestService(t)
-	out := s.providerTest(i18n.With(context.Background(), i18n.En), probeInput{BaseURL: gw.URL, Model: "m", API: "chat"})
+	out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, Model: "m", API: "chat"})
 	if calls != 1 || out["ok"] != false || out["error"] == nil {
 		t.Fatalf("calls=%d out=%v", calls, out)
 	}
@@ -341,7 +342,7 @@ func TestChatProbeDoesNotRetryAfterRetryFailure(t *testing.T) {
 	}))
 	defer gw.Close()
 	s, _ := launcherTestService(t)
-	out := s.providerTest(i18n.With(context.Background(), i18n.En), probeInput{BaseURL: gw.URL, Model: "m", API: "chat"})
+	out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, Model: "m", API: "chat"})
 	if calls != 2 || out["ok"] != false || out["error"] == nil {
 		t.Fatalf("calls=%d out=%v", calls, out)
 	}
@@ -373,7 +374,7 @@ func TestChatProbeRecognizedErrorCodeSuppressesCompatibilityRequest(t *testing.T
 			}))
 			defer gw.Close()
 			s, _ := launcherTestService(t)
-			out := s.providerTest(i18n.With(context.Background(), i18n.En), probeInput{BaseURL: gw.URL, Model: "m", API: "chat"})
+			out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, Model: "m", API: "chat"})
 			msg, _ := out["error"].(string)
 			code, _ := out["code"].(string)
 			if calls != 1 || out["ok"] != false || code != tc.wantCode || !strings.Contains(msg, tc.wantHead) {
@@ -423,7 +424,7 @@ func TestChatProbeTokenRetry(t *testing.T) {
 			}))
 			defer gw.Close()
 			s, _ := launcherTestService(t)
-			out := s.providerTest(i18n.With(context.Background(), i18n.En), probeInput{BaseURL: gw.URL, Model: "m", API: "chat"})
+			out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, Model: "m", API: "chat"})
 			wantCalls := 1
 			if tc.retry {
 				wantCalls = 2

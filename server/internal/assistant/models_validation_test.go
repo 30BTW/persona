@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -58,8 +59,8 @@ func TestModelValidationOnlineMachine(t *testing.T) {
 						f.mu.Lock()
 						f.launcherList = []proto.Launcher{}
 						f.mu.Unlock()
-						putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "work", Model: "default"}})
-					} else if err := st.PutSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+						putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "work", Model: "default"}})
+					} else if err := st.PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 						"a": {{Name: "work", Source: "zshrc", Agent: "claude"}},
 						"b": {{Name: "work", Source: "zshrc", Agent: "claude"}},
 					}); err != nil {
@@ -88,14 +89,14 @@ func TestModelValidationOnlineMachine(t *testing.T) {
 					}
 					patch := map[string]any{"revision": 0, "provider": binding.Provider, "model": binding.Model}
 					if tt.effortOnly {
-						if err := st.PutSetting(ctx, modelRecordKey(purpose), modelRecord{Binding: binding}); err != nil {
+						if err := st.PutSetting(ctx, models.ModelRecordKey(purpose), models.ModelRecord{Binding: binding}); err != nil {
 							t.Fatal(err)
 						}
 						binding.Effort = "high"
 						patch = map[string]any{"revision": 0, "effort": "high"}
 					}
 					// Warm the catalog before the write snapshot: launcher discovery may persist reports.
-					providers := s.modelProviders(ctx)
+					providers := s.models().ModelProviders(ctx)
 					for _, p := range providers {
 						if p.ID == binding.Provider && !tt.managed && !slices.Equal(p.Machines, []string{"a", "b"}) {
 							t.Fatalf("fixture lost offline-first provider ordering: %v", p.Machines)
@@ -109,7 +110,7 @@ func TestModelValidationOnlineMachine(t *testing.T) {
 						}
 					}
 					if profile {
-						storeProfiles(t, st, ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{purpose: binding}})
+						storeProfiles(t, st, models.ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{purpose: binding}})
 					}
 					before, puts := profileStoreSnapshot(st.memStore)
 					body, err := json.Marshal(patch)
@@ -146,11 +147,11 @@ func TestModelValidationOnlineMachine(t *testing.T) {
 					}
 					if tt.wantError {
 						requireProfileStoreUnchanged(t, st.memStore, before, puts)
-					} else if got, err := s.modelRecord(ctx, purpose); err != nil || got.Binding != binding || got.Revision != 1 {
+					} else if got, err := s.models().ModelRecord(ctx, purpose); err != nil || got.Binding != binding || got.Revision != 1 {
 						t.Errorf("saved binding: %+v, %v; want %+v at revision 1", got, err, binding)
 					}
 					if profile {
-						state, err := s.readModelProfileState(ctx)
+						state, err := s.models().ReadModelProfileState(ctx)
 						if err != nil || (!tt.wantError && state.Active != "selected") || (tt.wantError && state.Active != "") {
 							t.Errorf("profile state: %+v %v", state, err)
 						}

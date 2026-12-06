@@ -20,53 +20,68 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
-// TestAllAssistantPushesTagCardSource guards every non-test push/deliver call site in internal/assistant
-// so no new untagged owner push can quietly slip into card ledger category 0.
+// TestAllAssistantPushesTagCardSource guards every non-test push/deliver call site in internal/assistant and in the
+// models component (internal/assistant/models, which pushes through its Host's Push, #23574) so no new untagged owner
+// push can quietly slip into card ledger category 0.
 func TestAllAssistantPushesTagCardSource(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
 	fset := token.NewFileSet()
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, filepath.Join(".", name), nil, 0)
+	for _, dir := range []string{".", "models"} {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
+			t.Fatal(err)
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".go") && !strings.HasSuffix(entry.Name(), "_test.go") {
+				checkPushesTagCardSource(t, fset, filepath.Join(dir, entry.Name()))
 			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			pos := fset.Position(call.Pos())
-			switch sel.Sel.Name {
-			case "push", "pushResult":
-				// Service.push(ctx, n) / pushResult(ctx, n) always take 2 arguments (excluding
-				// Service.push itself in service.go, the platform.Base forwarder Push in platform_host.go that hands
-				// on its caller's ctx, and unrelated 1-arg helpers like r.push(kind)).
-				if name == "service.go" || name == "platform_host.go" || len(call.Args) != 2 {
-					return true
-				}
-				if !isWithCardExpr(call.Args[0]) {
-					t.Errorf("%s:%d: %s call must tag its ledger source with withCard(ctx, ...)", name, pos.Line, sel.Sel.Name)
-				}
-			case "deliver":
-				// Service.deliver is allowed only for NotifyDone (which deliverCard maps to agent_done).
-				if len(call.Args) == 0 || !isNotifyDoneExpr(call.Args[0]) {
-					t.Errorf("%s:%d: deliver call must use deliverCard(source, ...) unless Notification.Kind is assistantwire.NotifyDone", name, pos.Line)
-				}
-			}
-			return true
-		})
+		}
 	}
+}
+
+// checkPushesTagCardSource is TestAllAssistantPushesTagCardSource on one file.
+func checkPushesTagCardSource(t *testing.T, fset *token.FileSet, name string) {
+	t.Helper()
+	f, err := parser.ParseFile(fset, name, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		pos := fset.Position(call.Pos())
+		switch sel.Sel.Name {
+		case "push", "pushResult", "Push":
+			// Service.push(ctx, n) / pushResult(ctx, n) and a component's c.host.Push(ctx, n) always take 2
+			// arguments (excluding Service.push itself in service.go, the platform.Base forwarder Push in
+			// platform_host.go that hands on its caller's ctx, unrelated 1-arg helpers like r.push(kind), and a
+			// Push that is no Host's, heap.Push).
+			if name == "service.go" || name == "platform_host.go" || len(call.Args) != 2 ||
+				sel.Sel.Name == "Push" && !isHostExpr(sel.X) {
+				return true
+			}
+			if !isWithCardExpr(call.Args[0]) {
+				t.Errorf("%s:%d: %s call must tag its ledger source with withCard(ctx, ...)", name, pos.Line, sel.Sel.Name)
+			}
+		case "deliver":
+			// Service.deliver is allowed only for NotifyDone (which deliverCard maps to agent_done).
+			if len(call.Args) == 0 || !isNotifyDoneExpr(call.Args[0]) {
+				t.Errorf("%s:%d: deliver call must use deliverCard(source, ...) unless Notification.Kind is assistantwire.NotifyDone", name, pos.Line)
+			}
+		}
+		return true
+	})
+}
+
+// isHostExpr says whether expr is a component's Host: c.host.
+func isHostExpr(expr ast.Expr) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "host"
 }
 
 func isWithCardExpr(expr ast.Expr) bool {

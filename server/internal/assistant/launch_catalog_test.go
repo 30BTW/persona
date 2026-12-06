@@ -9,11 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/launch"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/domainkit/domaintest"
-	"github.com/nwverse/persona/server/internal/domainkit/opt"
-	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -24,7 +21,7 @@ func launchCatalogFixture(t *testing.T) (*Service, *a2aTestHub, a2aCaller) {
 	ctx := t.Context()
 
 	// Build 18 models on a managed gateway: model #2 is a cross-family experimental bridge over Anthropic Messages.
-	models := make([]proto.ChannelModel, 0, 18)
+	modelList := make([]proto.ChannelModel, 0, 18)
 	for i := 1; i <= 18; i++ {
 		cm := proto.ChannelModel{
 			Canonical: "claude-synth-" + strconv.Itoa(i),
@@ -41,7 +38,7 @@ func launchCatalogFixture(t *testing.T) (*Service, *a2aTestHub, a2aCaller) {
 				}},
 			}
 		}
-		models = append(models, cm)
+		modelList = append(modelList, cm)
 	}
 	ch := proto.ChannelConfig{
 		Name:          "gw-synth",
@@ -49,24 +46,24 @@ func launchCatalogFixture(t *testing.T) (*Service, *a2aTestHub, a2aCaller) {
 		BaseURL:       "https://gateway.example.invalid",
 		APIKey:        "test-key-synthetic",
 		Endpoints:     []proto.ChannelEndpoint{{Protocol: proto.ProtocolAnthropicMessages}},
-		Models:        models,
+		Models:        modelList,
 		ModelPolicy:   &proto.ModelPolicy{Mode: proto.ModelPolicyFixed},
 		Share:         "selected",
 		ScopeMachines: []string{"mac", "box"},
 	}
-	if err := s.saveChannel(ctx, ch, nil); err != nil {
+	if err := s.models().SaveChannel(ctx, ch, nil); err != nil {
 		t.Fatalf("saveChannel: %v", err)
 	}
 	// Persist per-machine launcher snapshots so execDecl sees mac and box as known online machines.
-	if err := s.store().PutSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.store().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"mac": {{Name: "claude", Agent: "claude", Source: "zshrc"}},
 		"box": {{Name: "claude", Agent: "claude", Source: "zshrc"}, {Name: "codex", Agent: "codex", Source: "zshrc"}},
 	}); err != nil {
 		t.Fatalf("put launchersZshrcKey: %v", err)
 	}
-	s.models.zshrcMu.Lock()
-	s.models.zshrc = nil
-	s.models.zshrcMu.Unlock()
+	s.models().ModelsConfigState().ZshrcMu.Lock()
+	s.models().ModelsConfigState().Zshrc = nil
+	s.models().ModelsConfigState().ZshrcMu.Unlock()
 	return s, h, parent
 }
 
@@ -191,7 +188,7 @@ func TestLaunchCatalogSingleProjectionAcrossFourOutlets(t *testing.T) {
 	}
 
 	// 4. Outlet 4: refusal model list formatter from the exact same CatalogView projection (capped at 8 + overflow).
-	refusalList := formatLaunchRefusalFromCatalog(mlOut.Computers, "mac", "claude", "gw-synth", i18n.ZhHans)
+	refusalList := models.FormatLaunchRefusalFromCatalog(mlOut.Computers, "mac", "claude", "gw-synth", i18n.ZhHans)
 	if !strings.Contains(refusalList, "claude-synth-1 (low/medium/high)") ||
 		!strings.Contains(refusalList, "gemini-synth-bridge (medium/high; 兼容桥（实验）)") ||
 		!strings.Contains(refusalList, "还有 10 个，用 a2a_sessions 查") ||
@@ -203,57 +200,5 @@ func TestLaunchCatalogSingleProjectionAcrossFourOutlets(t *testing.T) {
 	spaceCtx := s.spaceContext(ctx, "qa-plain")
 	if len([]rune(spaceCtx)) > spaceContextMax || strings.Contains(spaceCtx, "gw-synth") || strings.Contains(spaceCtx, "claude-synth") {
 		t.Fatalf("space context leaked catalog or exceeded budget: %q", spaceCtx)
-	}
-}
-
-func TestFormatLaunchFailureRefusalHelper(t *testing.T) {
-	var offers []launch.ModelOffer
-	for i := 1; i <= 11; i++ {
-		id := domaintest.Ok(t, launch.ParseModelID("synth-model-"+strconv.Itoa(i)))
-		b := launch.NewModelOfferBuilder(id).WithEfforts(
-			launch.NewEffortList([]launch.Effort{launch.EffortLow(), launch.EffortHigh()}),
-			opt.None[launch.Effort](),
-		)
-		if i == 2 {
-			b = b.WithWire(launch.EdgeTierBridgedExperimental(), opt.None[launch.ModelID](), launch.EffortWireCLIFlag())
-		}
-		offers = append(offers, domaintest.Ok(t, b.Build()))
-	}
-	alt := launch.NewExecAlternative(
-		domaintest.Ok(t, launch.ParseRuntimeName("codex")),
-		domaintest.Ok(t, launch.ParseChannelName("gw-alt")),
-		launch.EdgeTierBridgedExperimental(),
-	)
-	cands := domaintest.Ok(t, launch.NewModelCandidatesBuilder(launch.CatalogStateKnown(), launch.ModelPolicyFixed()).
-		WithOffers(launch.NewModelOfferList(offers)).
-		WithAlternatives(launch.NewExecAlternativeList([]launch.ExecAlternative{alt})).
-		Build())
-
-	_, notFound := kitoutcome.Unpack(launch.MatchModel(domaintest.Ok(t, launch.ParseModelQuery("nonexistent-model")), opt.None[launch.Effort](), cands))
-	if notFound == nil {
-		t.Fatal("expected model_not_found failure")
-	}
-	zhErr := formatLaunchFailure(notFound, i18n.ZhHans).Error()
-	for _, want := range []string{"nonexistent-model", "synth-model-1 (low/high)", "synth-model-2 (low/high; 兼容桥（实验）)", "还有 3 个，用 a2a_sessions 查", "codex / gw-alt (兼容桥（实验）)"} {
-		if !strings.Contains(zhErr, want) {
-			t.Errorf("zh refusal missing %q:\n%s", want, zhErr)
-		}
-	}
-	if strings.Contains(zhErr, "synth-model-9") {
-		t.Errorf("zh refusal exceeded 8-model cap:\n%s", zhErr)
-	}
-
-	enErr := formatLaunchFailure(notFound, i18n.En).Error()
-	if !strings.Contains(enErr, "3 more (check with a2a_sessions)") || !strings.Contains(enErr, "compatibility bridge (experimental)") {
-		t.Errorf("en refusal = %q", enErr)
-	}
-
-	_, ambigPrefix := kitoutcome.Unpack(launch.MatchModel(domaintest.Ok(t, launch.ParseModelQuery("synth-model")), opt.None[launch.Effort](), cands))
-	if ambigPrefix == nil {
-		t.Fatal("expected model_ambiguous for prefix synth-model")
-	}
-	ambigErr := formatLaunchFailure(ambigPrefix, i18n.ZhHans).Error()
-	if !strings.Contains(ambigErr, "对应多个模型") || !strings.Contains(ambigErr, "还有 3 个，用 a2a_sessions 查") {
-		t.Errorf("ambiguous refusal = %q", ambigErr)
 	}
 }

@@ -22,7 +22,7 @@ import { StepView, type WorkProps } from "./WorkGroup";
 
 const copied = vi.hoisted(() => vi.fn(async (..._: unknown[]) => true));
 vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), copyText: copied }));
-// the hub's catalog: Opus and Sonnet have prices, Haiku none (server/internal/assistant/models_catalog.json)
+// the hub's catalog: Opus and Sonnet have prices, Haiku none (server/internal/assistant/models/models_catalog.json)
 const PRICES: Record<string, object> = {
   "claude-opus-5-5": { input: 4, output: 20, cache_read: 0.2, cache_write: 5, cache_write_1h: 8 },
   "claude-sonnet-5-5": { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },

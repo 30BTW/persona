@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -719,13 +720,13 @@ func (s *Service) taskStartDefaults(ctx context.Context, t *PlanTask) (StartDefa
 // start is resolved: the start then goes through the tier exactly as if the task had named it (the launcher fit, its
 // permission and the launch fingerprint all follow). params' launcher, model and effort go back to the caller's own,
 // so a preset chosen by an earlier try does not pin this one. The returned note is for the task's why.
-func (s *Service) applyStartPreset(ctx context.Context, t *PlanTask, caller startPick, d StartDefaults, params map[string]any) string {
-	if caller.launcher != "" || caller.model != "" || caller.tier != "" {
+func (s *Service) applyStartPreset(ctx context.Context, t *PlanTask, caller models.StartPick, d StartDefaults, params map[string]any) string {
+	if caller.Launcher != "" || caller.Model != "" || caller.Tier != "" {
 		return "" // a preset would override a launcher, model or tier the task named itself
 	}
 	// Start every try from what the task named, so a preset an earlier try picked cannot pin this one; only a new
 	// pick below changes it.
-	params["launcher"], params["model"], params["effort"], params["speed"], params["tier"] = "", "", caller.effort, caller.speed, ""
+	params["launcher"], params["model"], params["effort"], params["speed"], params["tier"] = "", "", caller.Effort, caller.Speed, ""
 	t.Tier = ""
 	if len(d.Presets) == 0 {
 		return ""
@@ -734,9 +735,9 @@ func (s *Service) applyStartPreset(ctx context.Context, t *PlanTask, caller star
 	if !found {
 		return note
 	}
-	params["launcher"], params["model"], params["effort"], params["speed"], params["tier"] = "", "", caller.effort, caller.speed, name
+	params["launcher"], params["model"], params["effort"], params["speed"], params["tier"] = "", "", caller.Effort, caller.Speed, name
 	t.Tier = name
-	t.startFilled.preset = true // the preset now decides the launch, from here to the end of this try
+	t.startFilled.Preset = true // the preset now decides the launch, from here to the end of this try
 	return note
 }
 
@@ -744,37 +745,37 @@ func (s *Service) applyStartPreset(ctx context.Context, t *PlanTask, caller star
 // launcher fit (agent: what runs, "claude" for Claude Code, "agy" for Antigravity); the goal is applyStartGoal's. caller
 // is what the task named before any tier, Model Settings, the fit or a preset filled something in. Explicit caller values
 // always win; why is the preset's note, said with the rest.
-func (s *Service) applyStartExtras(ctx context.Context, t *PlanTask, caller startPick, facts StartFacts, d StartDefaults, agent string, params map[string]any, why string) {
+func (s *Service) applyStartExtras(ctx context.Context, t *PlanTask, caller models.StartPick, facts StartFacts, d StartDefaults, agent string, params map[string]any, why string) {
 	claude := agent == "claude"
 	// Effort, strongest first: the caller's own effort, then the effort of a tier the caller named; otherwise the
 	// policy's effort wins over a preset's and Model Settings' default (the policy says how this kind of task starts).
 	// Claude Code only; other agents keep whatever they were given.
 	tierEffort := false
-	if caller.tier != "" {
-		if pick, err := s.pickTierCandidate(ctx, caller.tier, tierFacts{Machine: t.Machine}); err == nil && pick.Tier.Effort != "" {
+	if caller.Tier != "" {
+		if pick, err := s.models().PickTierCandidate(ctx, caller.Tier, models.TierFacts{Machine: t.Machine}); err == nil && pick.Tier.Effort != "" {
 			tierEffort = true
 		}
 	}
-	if claude && strings.TrimSpace(d.Effort) != "" && caller.effort == "" && !tierEffort {
+	if claude && strings.TrimSpace(d.Effort) != "" && caller.Effort == "" && !tierEffort {
 		params["effort"] = d.Effort
 		t.Effort = d.Effort
-		t.startFilled.effort = true
+		t.startFilled.Effort = true
 	}
 	if claude && d.Ultracode != nil && *d.Ultracode && t.Ultracode == nil {
 		params["ultracode"] = true
 		on := true
 		t.Ultracode = &on
-		t.startFilled.ultracode = true
+		t.startFilled.Ultracode = true
 	}
 	if d.AgyMode != "" && t.AgyMode == nil {
 		// Preserve any read-only plan permission settled before or after fitting.
-		if strings.TrimSpace(t.Permission) == "plan" || strings.TrimSpace(caller.permission) == "plan" {
+		if strings.TrimSpace(t.Permission) == "plan" || strings.TrimSpace(caller.Permission) == "plan" {
 			facts.Permission = "plan"
 		}
 		if eff, ignored := resolveStartDefaultsAgyMode(d.AgyMode, facts, agent); eff != "" {
 			mode := eff
 			t.AgyMode = &mode
-			t.startFilled.agyMode = true
+			t.startFilled.AgyMode = true
 			if why != "" {
 				why += "; agy_mode " + eff
 			} else {
@@ -844,12 +845,12 @@ func (s *Service) applyStartGoal(t *PlanTask, d StartDefaults, ruled bool, agent
 // defaultGoalRefusedOn says, from what the hub already knows, that m's node refuses a goal for this start: one in an
 // engine runtime (Paseo, Cindy) or a desktop app's launcher (claude-desktop, codex-app), which have no screen to type
 // /goal at (node/startgoal.go). Other refusals (an old node, a screenless terminal host) show only when it answers.
-func defaultGoalRefusedOn(m Device, params map[string]any, agent startAgent) bool {
+func defaultGoalRefusedOn(m Device, params map[string]any, agent models.StartAgent) bool {
 	host, _ := params["host"].(string)
-	if agentStartHost(m, host) != "" {
+	if models.AgentStartHost(m, host) != "" {
 		return true
 	}
-	switch source := compat.Source(agent.source); {
+	switch source := compat.Source(agent.Source); {
 	case source == "codex_app", source == "claude_desktop", proto.RuntimeEngine(source):
 		return true
 	}

@@ -47,7 +47,7 @@ func TestTaskInputContextUsesDraftExecutionWithoutSaving(t *testing.T) {
 	if len(s.tasksView(context.Background(), nil)) != 0 {
 		t.Fatal("discovery saved a task")
 	}
-	b, _ := s.modelRecord(context.Background(), "task.__input_draft")
+	b, _ := s.models().ModelRecord(context.Background(), "task.__input_draft")
 	if b.Revision != 0 {
 		t.Fatal("discovery saved a model override")
 	}
@@ -340,7 +340,7 @@ func TestTaskInputSaveReopenAndBothRunPaths(t *testing.T) {
 		t.Fatalf("resume lost refs: %v", got)
 	}
 	f.answerNode("assistant.content", func(string, json.RawMessage) (any, error) { return nil, errors.New("reference changed") })
-	before, err := s.modelRecord(t.Context(), "task."+reply.Task.ID)
+	before, err := s.models().ModelRecord(t.Context(), "task."+reply.Task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestTaskInputSaveReopenAndBothRunPaths(t *testing.T) {
 		t.Fatal("stale reference accepted")
 	}
 	kept, _ := taskByID(s, reply.Task.ID)
-	after, err := s.modelRecord(t.Context(), "task."+reply.Task.ID)
+	after, err := s.models().ModelRecord(t.Context(), "task."+reply.Task.ID)
 	if err != nil || before != after || kept.Prompt != prompt || kept.Title != "Review" {
 		t.Fatal("failed save changed task")
 	}

@@ -59,7 +59,7 @@ func TestLogicalAdoptedConversationRowIsReadFromTheFleet(t *testing.T) {
 	if calls := raw.callsTo("server", DeviceSessionGet); len(calls) != 0 {
 		t.Fatalf("session.get reached the node: %s", calls)
 	}
-	if !s.keepsPickOn(ctx, "side-chat", "server") {
+	if !s.models().KeepsPickOn(ctx, "side-chat", "server") {
 		t.Fatal("adopted conversation lost its pick (segments state refuses it)")
 	}
 	// Switched: the public root reads as its active segment, and the private segment stays hidden.
@@ -69,7 +69,7 @@ func TestLogicalAdoptedConversationRowIsReadFromTheFleet(t *testing.T) {
 	if !ok || row.SessionID != "side-chat" || row.Agent != "codex" {
 		t.Fatalf("switched conversation row: %+v %v", row, ok)
 	}
-	if !s.keepsPickOn(ctx, "side-chat", "server") {
+	if !s.models().KeepsPickOn(ctx, "side-chat", "server") {
 		t.Fatal("switched conversation lost its pick (a switch back is refused)")
 	}
 	if _, ok := s.session(ctx, "server", "target-chat"); ok {

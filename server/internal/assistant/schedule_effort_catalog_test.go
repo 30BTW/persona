@@ -41,7 +41,7 @@ func scheduledCatalogFixture(t *testing.T, assistantEfforts []string) (*Service,
 		}}, nil
 	})
 	// Visiting New Agent before the scheduled run must not select that catalog or cache partition.
-	if !s.launcherModelSet(t.Context(), "server", "shared")["engine-model"] {
+	if !s.models().LauncherModelSet(t.Context(), "server", "shared")["engine-model"] {
 		t.Fatal("Agent catalog was not primed")
 	}
 	return s, f
@@ -98,7 +98,7 @@ func TestScheduledAssistantUsesExecutionCatalog(t *testing.T) {
 				if got["launcher"] != "shared" || got["effort"] != "xhigh" || wantModel != "" && got["model"] != wantModel || wantModel == "" && got["model"] != nil {
 					t.Fatalf("requested binding changed: %v", got)
 				}
-				if current, err := s.resolveModel(t.Context(), "assistant"); err != nil || current != binding {
+				if current, err := s.models().ResolveModel(t.Context(), "assistant"); err != nil || current != binding {
 					t.Fatalf("Main binding changed: %+v %v", current, err)
 				}
 			})
@@ -128,7 +128,7 @@ func TestScheduledProviderOverrideKeepsItsOwnDefaults(t *testing.T) {
 	f.mu.Lock()
 	f.launcherList = append(f.launcherList, proto.Launcher{Name: "other", Source: "zshrc", Agent: "claude"})
 	f.mu.Unlock()
-	s.invalidateLauncherListCache("server")
+	s.models().InvalidateLauncherListCache("server")
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.shared", Model: "shell-model", Effort: "xhigh"})
 	setTasks(s, Task{ID: "report", Prompt: "Report", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
 	setModel(t, s, "task.report", ModelBinding{Provider: "launcher.other"})

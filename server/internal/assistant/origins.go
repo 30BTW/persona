@@ -46,9 +46,6 @@ const (
 	OriginAside = "aside"
 )
 
-// purposeLarkAgent is the model purpose the Feishu plugin's /agent conversations run under.
-const purposeLarkAgent = "lark.agent"
-
 // Who noted an origin: the start itself, or the backfill (which a redo may judge again).
 const (
 	originByStart    = "start"

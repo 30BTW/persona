@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -426,7 +427,7 @@ func TestTodosV2BlockerGuardRunPlanTaskStartFromWorkspaceAndGatewayClaims(t *tes
 		}
 		now := time.Now().UTC()
 		wait := &taskGatewayWait{
-			Pool:     GatewayQuotaPool{Source: "gw1", Provider: "claude"},
+			Pool:     models.GatewayQuotaPool{Source: "gw1", Provider: "claude"},
 			Launcher: "claude",
 			Since:    now.Add(-2 * time.Minute),
 			Deadline: now.Add(20 * time.Minute),
@@ -513,7 +514,7 @@ func TestTodosV2BlockerGuardRunPlanTaskStartFromWorkspaceAndGatewayClaims(t *tes
 			QueuedAt: now.Add(-2 * time.Minute),
 			NextAt:   now.Add(-time.Minute),
 			Gateway: &taskGatewayWait{
-				Pool:     GatewayQuotaPool{Source: "gw1", Provider: "claude"},
+				Pool:     models.GatewayQuotaPool{Source: "gw1", Provider: "claude"},
 				Launcher: "claude",
 				Since:    now.Add(-2 * time.Minute),
 				Deadline: now.Add(20 * time.Minute),

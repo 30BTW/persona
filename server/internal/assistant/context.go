@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -244,7 +245,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 // defaultCodingAgentSummary describes the configured Coding (agent.new) default for the snapshot line using stored
 // bindings and managed metadata only (never RPCs), so main chat and orchestrators honor it instead of guessing.
 func (s *Service) defaultCodingAgentSummary(ctx context.Context) string {
-	b, err := s.resolveModel(ctx, "agent.new")
+	b, err := s.models().ResolveModel(ctx, "agent.new")
 	if err != nil || b.Provider == "" {
 		return ""
 	}
@@ -253,14 +254,14 @@ func (s *Service) defaultCodingAgentSummary(ctx context.Context) string {
 		return ""
 	}
 	label := name
-	if managed, ok := s.managedNamed(ctx, name); ok {
+	if managed, ok := s.models().ManagedNamed(ctx, name); ok {
 		display := cmp.Or(managed.DisplayName, name)
-		if agent := agentDisplayName(managed.AgentType()); agent != "" && !strings.EqualFold(display, agent) {
+		if agent := models.AgentDisplayName(managed.AgentType()); agent != "" && !strings.EqualFold(display, agent) {
 			label = display + " (" + agent + ")"
 		} else {
 			label = display
 		}
-	} else if agent := agentDisplayName(inferAgentFromLauncherName(name)); agent != "" {
+	} else if agent := models.AgentDisplayName(models.InferAgentFromLauncherName(name)); agent != "" {
 		if strings.EqualFold(name, agent) {
 			label = agent
 		} else {
@@ -539,7 +540,7 @@ func (s *Service) ProfileChanged(context.Context) {
 	s.prefs.mu.Lock()
 	s.prefs.at = time.Time{}
 	s.prefs.mu.Unlock()
-	s.invalidateLauncherListCache("")
+	s.models().InvalidateLauncherListCache("")
 	// A manager.json pin may have changed the supervision interval even though the saved settings did not.
 	s.rescheduleSupervision()
 }

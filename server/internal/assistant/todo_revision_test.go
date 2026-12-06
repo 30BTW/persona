@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -48,7 +49,7 @@ func TestTodosListKeepsItsSettingsSnapshotDuringAToggle(t *testing.T) {
 					// The PUT has committed while the list has collected its rows, before it projects
 					// them and before the PUT publishes the revision invalidation.
 					_, err := s.updateSettings(context.Background(), func(v *Settings) error {
-						v.TodosV2 = boolPtr(!on)
+						v.TodosV2 = models.BoolPtr(!on)
 						return nil
 					})
 					if err != nil {

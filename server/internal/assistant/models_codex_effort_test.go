@@ -21,11 +21,11 @@ func TestModelCodexAgentCategoryAcceptsExplicitEffort(t *testing.T) {
 		t.Fatalf("save: %d %s", r.Code, r.Body.String())
 	}
 	ctx := context.Background()
-	b, err := s.resolveModel(ctx, "agent.new")
+	b, err := s.models().ResolveModel(ctx, "agent.new")
 	if err != nil || b.Provider != "launcher.codex" || b.Model != "specific" || b.Effort != "high" {
 		t.Fatalf("saved binding: %+v, %v", b, err)
 	}
-	if inherited, err := s.resolveModel(ctx, "inbox.agent"); err != nil || inherited != b {
+	if inherited, err := s.models().ResolveModel(ctx, "inbox.agent"); err != nil || inherited != b {
 		t.Fatalf("child did not inherit the Agents binding: %+v, %v", inherited, err)
 	}
 	f.mu.Lock()

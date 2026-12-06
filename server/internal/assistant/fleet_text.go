@@ -1,11 +1,14 @@
 package assistant
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -270,4 +273,24 @@ func startErrorText(l i18n.Lang, machine string, s proto.Session) string {
 		return text
 	}
 	return s.StartError
+}
+
+// startFailureText is why an agent did not start on machine, for the task it was for: the hub's sentence in the
+// user's language for a coded refusal (a launcher the new terminal tab cannot run, #1642), else err's own text.
+func (s *Service) startFailureText(ctx context.Context, machine string, err error) string {
+	code, args := models.CodedStartRefusal(err)
+	if code == proto.CodeStartOutcomeUnknown || code == proto.CodeStartIdempotencyExpired {
+		return i18n.T(s.lang(ctx), "assistant-tasks.start_outcome_unknown")
+	}
+	var checkout taskCheckoutRefusal
+	if code == proto.CodeCheckoutDirty && errors.As(err, &checkout) {
+		return checkout.Text(s.lang(ctx))
+	}
+	if code == "" {
+		if text := s.linkFailureText(ctx, machine, err); text != "" { // machine busy or link down (#7511)
+			return text
+		}
+		return err.Error()
+	}
+	return startErrorText(s.lang(ctx), s.machineName(machine), proto.Session{StartError: err.Error(), StartErrorCode: code, StartErrorArgs: args})
 }

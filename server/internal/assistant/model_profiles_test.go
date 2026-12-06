@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -26,20 +27,20 @@ import (
 func TestModelProfilesCaptureCurrentConfiguration(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()
-	sealed, err := s.sealKey("test-secret-key")
+	sealed, err := s.models().SealKey("test-secret-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "current", Model: "test-current", SmallModel: "test-small",
+	l := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "current", Model: "test-current", SmallModel: "test-small",
 		SubagentModel: "test-subagent", OpusModel: "test-opus", SonnetModel: "test-sonnet", HaikuModel: "test-haiku",
 		FableModel: "test-fable", Effort: "high", BaseURL: "https://example.invalid", Args: []string{"test-argument"}}, KeySealed: sealed}
 	putLaunchers(t, s, l)
 	for id, binding := range map[string]ModelBinding{
-		"assistant":      {Provider: "launcher.current", Model: "test-chat", ConfigDir: assistantConfigDirLegacy},
+		"assistant":      {Provider: "launcher.current", Model: "test-chat", ConfigDir: models.AssistantConfigDirLegacy},
 		"agent.new":      {Provider: "launcher.current", Model: "test-agents"},
 		"agent.delegate": {Model: "test-delegate"},
 	} {
-		if err := st.PutSetting(ctx, modelRecordKey(id), modelRecord{Revision: 3, Binding: binding}); err != nil {
+		if err := st.PutSetting(ctx, models.ModelRecordKey(id), models.ModelRecord{Revision: 3, Binding: binding}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,9 +62,9 @@ func TestModelProfilesCaptureCurrentConfiguration(t *testing.T) {
 			t.Fatalf("capture differs from the current model-only configuration: %+v", p)
 		}
 		m := p.Launchers["current"]
-		for _, field := range launcherModelFields(&m, &l.ManagedLauncher) {
-			if *field.set == nil || **field.set != *field.launcher {
-				t.Fatalf("capture lost launcher field %s", field.name)
+		for _, field := range models.LauncherModelFields(&m, &l.ManagedLauncher) {
+			if *field.Set == nil || **field.Set != *field.Launcher {
+				t.Fatalf("capture lost launcher field %s", field.Name)
 			}
 		}
 		// Core is the main chat's choice and dev the Agents'.
@@ -73,14 +74,14 @@ func TestModelProfilesCaptureCurrentConfiguration(t *testing.T) {
 		}
 		core.Description, dev.Description = "", ""
 		// Each answers to its older name too, as a migrated one does (#15010).
-		if !core.Equal(ModelTier{Launcher: "current", Model: "test-chat", Aliases: []string{"strong"}}) ||
-			!dev.Equal(ModelTier{Launcher: "current", Model: "test-agents", Aliases: []string{"standard"}}) {
+		if !core.Equal(models.ModelTier{Launcher: "current", Model: "test-chat", Aliases: []string{"strong"}}) ||
+			!dev.Equal(models.ModelTier{Launcher: "current", Model: "test-agents", Aliases: []string{"standard"}}) {
 			t.Fatalf("tiers are not the current configuration: %+v", p.Tiers)
 		}
 	}
 	after, n := profileStoreSnapshot(st.memStore)
-	delete(after, modelProfilesKey)
-	delete(after, modelProfileStateKey)
+	delete(after, models.ModelProfilesKey)
+	delete(after, models.ModelProfileStateKey)
 	if !reflect.DeepEqual(before, after) || n != puts+4 {
 		t.Fatal("capturing reset model defaults or changed another setting")
 	}
@@ -92,12 +93,12 @@ func TestModelProfilesCaptureCurrentConfiguration(t *testing.T) {
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
 
 	// Capture changes only the selected profile, retaining its existing tier definitions.
-	if err := st.PutSetting(ctx, modelRecordKey("assistant"), modelRecord{Revision: 4,
-		Binding: ModelBinding{Provider: "launcher.current", Model: "test-later", ConfigDir: assistantConfigDirLegacy}}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{Revision: 4,
+		Binding: ModelBinding{Provider: "launcher.current", Model: "test-later", ConfigDir: models.AssistantConfigDirLegacy}}); err != nil {
 		t.Fatal(err)
 	}
-	customTiers := map[string]ModelTier{"custom": {Launcher: "current", Model: "test-custom"}}
-	if _, err := s.saveModelProfile(ctx, nil, "performance", ProfileActor{Kind: "hub"}, func(p *ModelProfile, _ bool) error {
+	customTiers := map[string]models.ModelTier{"custom": {Launcher: "current", Model: "test-custom"}}
+	if _, err := s.models().SaveModelProfile(ctx, nil, "performance", models.ProfileActor{Kind: "hub"}, func(p *models.ModelProfile, _ bool) error {
 		p.Tiers = customTiers
 		return nil
 	}); err != nil {
@@ -112,7 +113,7 @@ func TestModelProfilesCaptureCurrentConfiguration(t *testing.T) {
 		!reflect.DeepEqual(v.Profiles[0].Tiers, customTiers) || v.Profiles[1].Purposes["assistant"].Model != "test-chat" || v.Active != "" {
 		t.Fatalf("capture applied or overwrote other profile data: %+v", v)
 	}
-	if got, err := s.modelRecord(ctx, "assistant"); err != nil || got.Binding.Model != "test-later" || got.Revision != 4 {
+	if got, err := s.models().ModelRecord(ctx, "assistant"); err != nil || got.Binding.Model != "test-later" || got.Revision != 4 {
 		t.Fatalf("capture changed running configuration: %+v %v", got, err)
 	}
 }
@@ -120,52 +121,52 @@ func TestModelProfilesCaptureCurrentConfiguration(t *testing.T) {
 func TestModelProfileSwitchRollbackPreservesSecretsAndNewConversationProfile(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()
-	sealed, err := s.sealKey("test-key")
+	sealed, err := s.models().SealKey("test-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	headers, err := s.sealKey("X-Test: test-header-secret")
+	headers, err := s.models().SealKey("X-Test: test-header-secret")
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := s.sealKey("TEST_SECRET=test-env-secret")
+	env, err := s.models().SealKey("TEST_SECRET=test-env-secret")
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://example.invalid", Model: "test-original",
+	l := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://example.invalid", Model: "test-original",
 		SmallModel: "test-small", Effort: "low", Auth: "bearer", Args: []string{"test-argument"}, Proxy: "http://proxy.invalid",
 		TimeoutMS: 123, MaxContext: 456, CompactWindow: 789, SubagentForce: true, Source: "test-source",
 		CustomModel: "test-custom", CustomModelName: "Custom", CustomModelDescription: "Description",
 		Models: []proto.ProviderModel{{ID: "test-original"}}}, KeySealed: sealed, HeadersSealed: headers, EnvSealed: env,
 		Preset: "test-preset", DisplayName: "Current gateway", Created: time.Now().UTC()}
 	putLaunchers(t, s, l)
-	original := modelRecord{Revision: 7, Binding: ModelBinding{Provider: "launcher.gw", Model: "test-chat", ConfigDir: assistantConfigDirLegacy}}
-	if err := st.PutSetting(ctx, modelRecordKey("assistant"), original); err != nil {
+	original := models.ModelRecord{Revision: 7, Binding: ModelBinding{Provider: "launcher.gw", Model: "test-chat", ConfigDir: models.AssistantConfigDirLegacy}}
+	if err := st.PutSetting(ctx, models.ModelRecordKey("assistant"), original); err != nil {
 		t.Fatal(err)
 	}
-	storeProfiles(t, st, ModelProfile{ID: "economy", Name: "Economy", Purposes: map[string]ModelBinding{"assistant": {Model: "test-selected"}},
-		Launchers: map[string]LauncherModels{"gw": {Model: profileValue("test-economy"), SmallModel: profileValue(""), Effort: profileValue("high")}}})
+	storeProfiles(t, st, models.ModelProfile{ID: "economy", Name: "Economy", Purposes: map[string]ModelBinding{"assistant": {Model: "test-selected"}},
+		Launchers: map[string]models.LauncherModels{"gw": {Model: models.ProfileValue("test-economy"), SmallModel: models.ProfileValue(""), Effort: models.ProfileValue("high")}}})
 	// Make the assistant's inherited provider match the existing explicit binding.
 	setSettings(t, s, func(p *Settings) { p.Launcher = "gw" })
-	by := ProfileActor{Kind: "device", Name: "Test device"}
-	sw, err := s.applyModelProfile(ctx, "economy", by)
+	by := models.ProfileActor{Kind: "device", Name: "Test device"}
+	sw, err := s.models().ApplyModelProfile(ctx, "economy", by)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(sw.Changed, []string{"assistant", "gw.model", "gw.small_model", "gw.effort"}) {
 		t.Fatalf("changes: %+v", sw)
 	}
-	r, err := s.modelRecord(ctx, "assistant")
-	if err != nil || r.Revision != 8 || r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-selected", ConfigDir: assistantConfigDirLegacy}) {
+	r, err := s.models().ModelRecord(ctx, "assistant")
+	if err != nil || r.Revision != 8 || r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-selected", ConfigDir: models.AssistantConfigDirLegacy}) {
 		t.Fatalf("switch did not migrate legacy model-only binding or lost the new conversations' profile: %+v %v", r, err)
 	}
-	got := s.storedLaunchers(ctx)[0]
+	got := s.models().StoredLaunchers(ctx)[0]
 	want := l
 	want.Model, want.SmallModel, want.Effort, want.Updated = "test-economy", "", "high", got.Updated
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal("switch changed credentials or non-model launcher fields")
 	}
-	state, err := s.readModelProfileState(ctx)
+	state, err := s.models().ReadModelProfileState(ctx)
 	if err != nil || state.Previous.Purposes["assistant"] != original.Binding || len(state.Events) != 1 || state.By != by {
 		t.Fatalf("switch did not save history and rollback: %+v %v", state, err)
 	}
@@ -181,7 +182,7 @@ func TestModelProfileSwitchRollbackPreservesSecretsAndNewConversationProfile(t *
 	f.mu.Lock()
 	calls := len(f.calls)
 	f.mu.Unlock()
-	if sw, err := s.applyModelProfile(ctx, "economy", by); err != nil || len(sw.Changed) != 0 {
+	if sw, err := s.models().ApplyModelProfile(ctx, "economy", by); err != nil || len(sw.Changed) != 0 {
 		t.Fatalf("repeat switch: %+v %v", sw, err)
 	}
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
@@ -199,20 +200,20 @@ func TestModelProfileSwitchRollbackPreservesSecretsAndNewConversationProfile(t *
 
 	// The new conversations' profile and credentials edited after the switch must survive rollback and redo.
 	r.Binding.ConfigDir = ""
-	if err := st.PutSetting(ctx, modelRecordKey("assistant"), r); err != nil {
+	if err := st.PutSetting(ctx, models.ModelRecordKey("assistant"), r); err != nil {
 		t.Fatal(err)
 	}
-	rotated, err := s.sealKey("rotated-test-key")
+	rotated, err := s.models().SealKey("rotated-test-key")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got.KeySealed, got.Proxy, got.DisplayName = rotated, "http://later-proxy.invalid", "Later display name"
 	putLaunchers(t, s, got)
 	for _, redo := range []bool{false, true} {
-		if _, err := s.rollbackModelProfile(ctx, by); err != nil {
+		if _, err := s.models().RollbackModelProfile(ctx, by); err != nil {
 			t.Fatal(err)
 		}
-		r, err = s.modelRecord(ctx, "assistant")
+		r, err = s.models().ModelRecord(ctx, "assistant")
 		if err != nil || r.Binding.ConfigDir != "" {
 			t.Fatalf("rollback restored an obsolete profile for new conversations: %+v %v", r, err)
 		}
@@ -224,7 +225,7 @@ func TestModelProfileSwitchRollbackPreservesSecretsAndNewConversationProfile(t *
 		if r.Binding != wantBinding {
 			t.Fatalf("rollback/redo binding: %+v", r.Binding)
 		}
-		rolled := s.storedLaunchers(ctx)[0]
+		rolled := s.models().StoredLaunchers(ctx)[0]
 		if rolled.Model != wantModel || rolled.KeySealed != rotated || rolled.HeadersSealed != headers || rolled.EnvSealed != env ||
 			rolled.Proxy != "http://later-proxy.invalid" || rolled.DisplayName != "Later display name" {
 			t.Fatal("rollback lost current credentials or non-model fields")
@@ -264,9 +265,9 @@ func TestModelProfilesInheritedOverridesAndValidation(t *testing.T) {
 			s, f, st := modelService(t)
 			ctx := context.Background()
 			f.hello.Models.AI = ai.Config{API: tt.api, BaseURL: "https://example.invalid", APIKey: "test-key", Model: "test-original"}
-			storeProfiles(t, st, ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{"inbox.triage": tt.b}})
+			storeProfiles(t, st, models.ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{"inbox.triage": tt.b}})
 			before, puts := profileStoreSnapshot(st.memStore)
-			_, err := s.applyModelProfile(ctx, "selected", ProfileActor{Kind: "hub"})
+			_, err := s.models().ApplyModelProfile(ctx, "selected", models.ProfileActor{Kind: "hub"})
 			if (err != nil) != tt.wantError {
 				t.Fatalf("switch error: %v", err)
 			}
@@ -275,7 +276,7 @@ func TestModelProfilesInheritedOverridesAndValidation(t *testing.T) {
 				if f.eventTypes() != "" {
 					t.Fatal("failed validation broadcast an event")
 				}
-			} else if r, err := s.modelRecord(ctx, "inbox.triage"); err != nil || r.Binding != tt.want {
+			} else if r, err := s.models().ModelRecord(ctx, "inbox.triage"); err != nil || r.Binding != tt.want {
 				t.Fatalf("binding = %+v, want %+v (err=%v)", r, tt.want, err)
 			}
 		})
@@ -315,24 +316,24 @@ func TestModelProfilesFailuresAreAtomicAndPropagated(t *testing.T) {
 		operation string
 		failures  []string
 	}{
-		{"view", []string{modelProfilesKey, modelProfileStateKey, launchersManagedKey, modelRecordKey("assistant")}},
-		{"capture", []string{launchersManagedKey, modelRecordKey("assistant")}},
-		{"switch", []string{modelProfilesKey, modelProfileStateKey, launchersManagedKey, modelRecordKey("assistant"), "write", "non-atomic"}},
-		{"rollback", []string{modelProfileStateKey, launchersManagedKey, modelRecordKey("assistant"), "write", "non-atomic"}},
-		{"save", []string{modelProfilesKey, modelProfileStateKey, launchersManagedKey, "write", "non-atomic"}},
-		{"delete", []string{modelProfilesKey, modelProfileStateKey, "write", "non-atomic"}},
-		{"deactivate", []string{modelProfileStateKey, "write", "non-atomic"}},
-		{"clear", []string{modelProfilesKey, modelProfileStateKey, "write", "non-atomic"}},
+		{"view", []string{models.ModelProfilesKey, models.ModelProfileStateKey, models.LaunchersManagedKey, models.ModelRecordKey("assistant")}},
+		{"capture", []string{models.LaunchersManagedKey, models.ModelRecordKey("assistant")}},
+		{"switch", []string{models.ModelProfilesKey, models.ModelProfileStateKey, models.LaunchersManagedKey, models.ModelRecordKey("assistant"), "write", "non-atomic"}},
+		{"rollback", []string{models.ModelProfileStateKey, models.LaunchersManagedKey, models.ModelRecordKey("assistant"), "write", "non-atomic"}},
+		{"save", []string{models.ModelProfilesKey, models.ModelProfileStateKey, models.LaunchersManagedKey, "write", "non-atomic"}},
+		{"delete", []string{models.ModelProfilesKey, models.ModelProfileStateKey, "write", "non-atomic"}},
+		{"deactivate", []string{models.ModelProfileStateKey, "write", "non-atomic"}},
+		{"clear", []string{models.ModelProfilesKey, models.ModelProfileStateKey, "write", "non-atomic"}},
 	} {
 		for _, failure := range tc.failures {
 			t.Run(tc.operation+"/"+failure, func(t *testing.T) {
 				s, f, st := modelService(t)
 				f.hello.Models.AI = ai.Config{API: "responses", BaseURL: "https://example.invalid", APIKey: "test-key", Model: "test-original"}
-				putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "test-original"}})
-				storeProfiles(t, st, ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{"assistant": {Model: "test-selected"}},
-					Launchers: map[string]LauncherModels{"gw": {Model: profileValue("test-selected")}}})
-				if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "selected", Previous: &modelProfileImage{Profile: "before",
-					Purposes: map[string]ModelBinding{"assistant": {Model: "test-before"}}, Launchers: map[string]LauncherModels{"gw": {Model: profileValue("test-before")}}}}); err != nil {
+				putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "test-original"}})
+				storeProfiles(t, st, models.ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{"assistant": {Model: "test-selected"}},
+					Launchers: map[string]models.LauncherModels{"gw": {Model: models.ProfileValue("test-selected")}}})
+				if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "selected", Previous: &models.ModelProfileImage{Profile: "before",
+					Purposes: map[string]ModelBinding{"assistant": {Model: "test-before"}}, Launchers: map[string]models.LauncherModels{"gw": {Model: models.ProfileValue("test-before")}}}}); err != nil {
 					t.Fatal(err)
 				}
 				failed := errors.New("test database failure")
@@ -352,25 +353,25 @@ func TestModelProfilesFailuresAreAtomicAndPropagated(t *testing.T) {
 				var err error
 				switch tc.operation {
 				case "view":
-					_, err = s.modelProfilesView(ctx)
+					_, err = s.models().ModelProfilesView(ctx)
 				case "capture":
-					_, _, _, err = s.captureModels(ctx)
+					_, _, _, err = s.models().CaptureModels(ctx)
 				case "switch":
-					_, err = s.applyModelProfile(ctx, "selected", ProfileActor{})
+					_, err = s.models().ApplyModelProfile(ctx, "selected", models.ProfileActor{})
 				case "rollback":
-					_, err = s.rollbackModelProfile(ctx, ProfileActor{})
+					_, err = s.models().RollbackModelProfile(ctx, models.ProfileActor{})
 				case "save":
-					_, err = s.saveModelProfile(ctx, nil, "selected", ProfileActor{}, func(p *ModelProfile, _ bool) error { p.Name = "Edited"; return nil })
+					_, err = s.models().SaveModelProfile(ctx, nil, "selected", models.ProfileActor{}, func(p *models.ModelProfile, _ bool) error { p.Name = "Edited"; return nil })
 				case "delete":
-					err = s.deleteModelProfile(ctx, nil, "selected", ProfileActor{})
+					err = s.models().DeleteModelProfile(ctx, nil, "selected", models.ProfileActor{})
 				case "deactivate":
-					err = s.deactivateModelProfile(ctx, ProfileActor{})
+					err = s.models().DeactivateModelProfile(ctx, models.ProfileActor{})
 				case "clear":
-					err = s.clearModelProfiles(ctx, nil, ProfileActor{})
+					err = s.models().ClearModelProfiles(ctx, nil, models.ProfileActor{})
 				}
 				want := failed
 				if failure == "non-atomic" {
-					want = errModelProfileAtomicStore
+					want = models.ErrModelProfileAtomicStore
 				}
 				if !errors.Is(err, want) {
 					t.Fatalf("failure not propagated: %v, want %v", err, want)
@@ -391,13 +392,13 @@ func TestModelProfileMissingLauncherRejectedBeforeTransaction(t *testing.T) {
 				s, f, st := modelService(t)
 				ctx := context.Background()
 				purposes := map[string]ModelBinding{"assistant": {Model: "test-before"}}
-				launchers := map[string]LauncherModels{"missing": {Model: profileValue("test-model")}}
+				launchers := map[string]models.LauncherModels{"missing": {Model: models.ProfileValue("test-model")}}
 				if scope == "purpose provider" {
 					purposes["assistant"] = ModelBinding{Provider: "launcher.missing", Model: "test-before"}
 					launchers = nil
 				}
-				storeProfiles(t, st, ModelProfile{ID: "selected", Name: "Selected", Purposes: purposes, Launchers: launchers})
-				if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "selected", Previous: &modelProfileImage{
+				storeProfiles(t, st, models.ModelProfile{ID: "selected", Name: "Selected", Purposes: purposes, Launchers: launchers})
+				if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "selected", Previous: &models.ModelProfileImage{
 					Profile: "before", Purposes: purposes, Launchers: launchers}}); err != nil {
 					t.Fatal(err)
 				}
@@ -406,9 +407,9 @@ func TestModelProfileMissingLauncherRejectedBeforeTransaction(t *testing.T) {
 				before, puts := profileStoreSnapshot(st.memStore)
 				var err error
 				if rollback {
-					_, err = s.rollbackModelProfile(ctx, ProfileActor{})
+					_, err = s.models().RollbackModelProfile(ctx, models.ProfileActor{})
 				} else {
-					_, err = s.applyModelProfile(ctx, "selected", ProfileActor{})
+					_, err = s.models().ApplyModelProfile(ctx, "selected", models.ProfileActor{})
 				}
 				if err == nil || fs.batches != 0 {
 					t.Fatalf("missing launcher was not rejected before writing: %v, batches %d", err, fs.batches)
@@ -484,11 +485,11 @@ func TestModelProfilesRoutesRolesRevisionsAndLocales(t *testing.T) {
 func TestUnconfiguredModelProfileFailureDoesNotWrite(t *testing.T) {
 	s, _, st := modelService(t)
 	before, puts := profileStoreSnapshot(st.memStore)
-	if _, err := s.applyModelProfile(context.Background(), "missing", ProfileActor{}); !errors.Is(err, errModelProfileNotFound) {
+	if _, err := s.models().ApplyModelProfile(context.Background(), "missing", models.ProfileActor{}); !errors.Is(err, models.ErrModelProfileNotFound) {
 		t.Fatal(err)
 	}
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
-	if _, err := s.saveModelProfile(context.Background(), nil, "bad", ProfileActor{}, func(p *ModelProfile, _ bool) error { return nil }); err == nil {
+	if _, err := s.models().SaveModelProfile(context.Background(), nil, "bad", models.ProfileActor{}, func(p *models.ModelProfile, _ bool) error { return nil }); err == nil {
 		t.Fatal("invalid profile was accepted")
 	}
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
@@ -529,21 +530,21 @@ func TestModelProfileAtomicMemoryStoreAndDownStore(t *testing.T) {
 func TestModelProfileRollbackNoOpPreservesPreviousAndCaches(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()
-	binding := ModelBinding{Model: "test-current", ConfigDir: assistantConfigDirLegacy}
-	if err := st.PutSetting(ctx, modelRecordKey("assistant"), modelRecord{Revision: 4, Binding: binding}); err != nil {
+	binding := ModelBinding{Model: "test-current", ConfigDir: models.AssistantConfigDirLegacy}
+	if err := st.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{Revision: 4, Binding: binding}); err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "test-current"}})
-	if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "selected", Previous: &modelProfileImage{
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "test-current"}})
+	if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "selected", Previous: &models.ModelProfileImage{
 		Profile: "selected", Purposes: map[string]ModelBinding{"assistant": {Model: "test-current"}},
-		Launchers: map[string]LauncherModels{"gw": {Model: profileValue("test-current")}}}}); err != nil {
+		Launchers: map[string]models.LauncherModels{"gw": {Model: models.ProfileValue("test-current")}}}}); err != nil {
 		t.Fatal(err)
 	}
 	cached := &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}
 	s.live.snap, s.live.at, s.prefs.at = cached, time.Now(), time.Now()
 	cacheAt, prefsAt := s.live.at, s.prefs.at
 	before, puts := profileStoreSnapshot(st.memStore)
-	if sw, err := s.rollbackModelProfile(ctx, ProfileActor{}); err != nil || len(sw.Changed) != 0 {
+	if sw, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{}); err != nil || len(sw.Changed) != 0 {
 		t.Fatalf("no-op rollback: %+v %v", sw, err)
 	}
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
@@ -556,12 +557,12 @@ func TestModelProfileCaptureDirectAPIAndUnrelatedLaunchers(t *testing.T) {
 	s, _, _ := modelService(t)
 	ctx := context.Background()
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "direct", Model: "test-direct", BaseURL: "https://example.invalid", Effort: "high"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "unused", Model: "test-unused"}})
-	if err := s.saveModel(ctx, "kb", modelRecord{Binding: ModelBinding{Provider: "launcher.direct"}}); err != nil {
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "direct", Model: "test-direct", BaseURL: "https://example.invalid", Effort: "high"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "unused", Model: "test-unused"}})
+	if err := s.models().SaveModel(ctx, "kb", models.ModelRecord{Binding: ModelBinding{Provider: "launcher.direct"}}); err != nil {
 		t.Fatal(err)
 	}
-	_, launchers, _, err := s.captureModels(ctx)
+	_, launchers, _, err := s.models().CaptureModels(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,30 +575,30 @@ func TestModelProfileCaptureDirectAPIAndUnrelatedLaunchers(t *testing.T) {
 func TestModelProfileCaptureDoesNotTurnMissingAliasesIntoClears(t *testing.T) {
 	s, _, store := modelService(t)
 	ctx := t.Context()
-	launcher := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "work", Model: "vendor/main", SonnetModel: "vendor/standard"}}
+	launcher := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "work", Model: "vendor/main", SonnetModel: "vendor/standard"}}
 	putLaunchers(t, s, launcher)
-	if err := s.saveModel(ctx, "agent.new", modelRecord{Binding: ModelBinding{Provider: "launcher.work"}}); err != nil {
+	if err := s.models().SaveModel(ctx, "agent.new", models.ModelRecord{Binding: ModelBinding{Provider: "launcher.work"}}); err != nil {
 		t.Fatal(err)
 	}
-	_, launchers, _, err := s.captureModels(ctx)
+	_, launchers, _, err := s.models().CaptureModels(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	models := launchers["work"]
-	if models.SonnetModel == nil || *models.SonnetModel != "vendor/standard" || models.OpusModel != nil ||
-		models.HaikuModel != nil || models.FableModel != nil || models.SubagentModel != nil {
+	modelList := launchers["work"]
+	if modelList.SonnetModel == nil || *modelList.SonnetModel != "vendor/standard" || modelList.OpusModel != nil ||
+		modelList.HaikuModel != nil || modelList.FableModel != nil || modelList.SubagentModel != nil {
 		t.Fatal("capture did not distinguish configured aliases from missing aliases")
 	}
-	storeProfiles(t, store, ModelProfile{ID: "captured", Name: "Captured", Launchers: launchers})
+	storeProfiles(t, store, models.ModelProfile{ID: "captured", Name: "Captured", Launchers: launchers})
 	launcher.OpusModel = "vendor/strong"
 	launcher.HaikuModel = "vendor/fast"
 	launcher.FableModel = "vendor/fable"
 	launcher.SubagentModel = "vendor/helper"
 	putLaunchers(t, s, launcher)
-	if _, err := s.applyModelProfile(ctx, "captured", ProfileActor{Kind: "hub"}); err != nil {
+	if _, err := s.models().ApplyModelProfile(ctx, "captured", models.ProfileActor{Kind: "hub"}); err != nil {
 		t.Fatal(err)
 	}
-	got := s.storedLaunchers(ctx)[0]
+	got := s.models().StoredLaunchers(ctx)[0]
 	if got.SonnetModel != "vendor/standard" || got.OpusModel != "vendor/strong" || got.HaikuModel != "vendor/fast" ||
 		got.FableModel != "vendor/fable" || got.SubagentModel != "vendor/helper" {
 		t.Fatalf("profile switch erased aliases set after capture: %+v", got)
@@ -611,21 +612,21 @@ func TestModelProfileSwitchAllowsMessagesEffort(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, st := modelService(t)
-			key, err := s.sealKey("test-key")
+			key, err := s.models().SealKey("test-key")
 			if err != nil {
 				t.Fatal(err)
 			}
-			putLaunchers(t, s, storedLauncher{
+			putLaunchers(t, s, models.StoredLauncher{
 				ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "direct", API: tc.api, Model: "test-direct", BaseURL: "https://example.invalid"},
 				KeySealed:       key,
 			})
-			storeProfiles(t, st, ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{
+			storeProfiles(t, st, models.ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{
 				"inbox.triage": {Provider: "launcher.direct", Effort: tc.effort},
 			}})
-			if _, err := s.applyModelProfile(context.Background(), "selected", ProfileActor{}); err != nil {
+			if _, err := s.models().ApplyModelProfile(context.Background(), "selected", models.ProfileActor{}); err != nil {
 				t.Fatalf("switch Messages profile: %v", err)
 			}
-			b, err := s.resolveModel(context.Background(), "inbox.triage")
+			b, err := s.models().ResolveModel(context.Background(), "inbox.triage")
 			if err != nil || b.Provider != "launcher.direct" || b.Effort != tc.effort {
 				t.Fatalf("profile effort did not survive: %+v, %v", b, err)
 			}
@@ -638,29 +639,29 @@ func TestModelProfileUnrelatedDefaultsStayIntact(t *testing.T) {
 	ctx := context.Background()
 	f.hello.Models.AI = ai.Config{API: "responses", BaseURL: "https://example.invalid", APIKey: "test-key", Model: "test-default"}
 	for id, b := range map[string]ModelBinding{
-		"assistant":      {Provider: "launcher.claude", Model: "test-current-sol", ConfigDir: assistantConfigDirLegacy},
+		"assistant":      {Provider: "launcher.claude", Model: "test-current-sol", ConfigDir: models.AssistantConfigDirLegacy},
 		"agent.new":      {Provider: "launcher.claude", Model: "test-new-sol"},
 		"agent.delegate": {Model: "test-delegate"},
 	} {
-		if err := st.PutSetting(ctx, modelRecordKey(id), modelRecord{Revision: 9, Binding: b}); err != nil {
+		if err := st.PutSetting(ctx, models.ModelRecordKey(id), models.ModelRecord{Revision: 9, Binding: b}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	storeProfiles(t, st, ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{"kb": {Model: "test-kb"}}})
+	storeProfiles(t, st, models.ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{"kb": {Model: "test-kb"}}})
 	before, _ := profileStoreSnapshot(st.memStore)
 	for _, rollback := range []bool{false, true} {
 		var err error
 		if rollback {
-			_, err = s.rollbackModelProfile(ctx, ProfileActor{})
+			_, err = s.models().RollbackModelProfile(ctx, models.ProfileActor{})
 		} else {
-			_, err = s.applyModelProfile(ctx, "selected", ProfileActor{})
+			_, err = s.models().ApplyModelProfile(ctx, "selected", models.ProfileActor{})
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		after, _ := profileStoreSnapshot(st.memStore)
 		for _, id := range []string{"assistant", "agent.new", "agent.delegate"} {
-			if string(before[modelRecordKey(id)]) != string(after[modelRecordKey(id)]) {
+			if string(before[models.ModelRecordKey(id)]) != string(after[models.ModelRecordKey(id)]) {
 				t.Fatalf("partial profile reset %s's default", id)
 			}
 		}
@@ -671,12 +672,12 @@ func TestModelProfileCannotClearTriageWhilePluginsNeedIt(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()
 	f.needTriage = []string{"Test inbox plugin"}
-	if err := st.PutSetting(ctx, modelRecordKey("inbox.triage"), modelRecord{Binding: ModelBinding{Provider: "launcher.current", Model: "test-current"}}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelRecordKey("inbox.triage"), models.ModelRecord{Binding: ModelBinding{Provider: "launcher.current", Model: "test-current"}}); err != nil {
 		t.Fatal(err)
 	}
-	storeProfiles(t, st, ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{"inbox.triage": {}}})
+	storeProfiles(t, st, models.ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{"inbox.triage": {}}})
 	before, puts := profileStoreSnapshot(st.memStore)
-	if _, err := s.applyModelProfile(ctx, "selected", ProfileActor{}); err == nil || !strings.Contains(err.Error(), "Test inbox plugin") {
+	if _, err := s.models().ApplyModelProfile(ctx, "selected", models.ProfileActor{}); err == nil || !strings.Contains(err.Error(), "Test inbox plugin") {
 		t.Fatalf("triage safety check was bypassed: %v", err)
 	}
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
@@ -690,9 +691,9 @@ type recordReadStore struct {
 }
 
 func (st *recordReadStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if i := slices.IndexFunc(modelCategoryIDs, func(id string) bool { return modelRecordKey(id) == key }); i >= 0 {
+	if i := slices.IndexFunc(models.ModelCategoryIDs, func(id string) bool { return models.ModelRecordKey(id) == key }); i >= 0 {
 		st.mu.Lock()
-		st.reads[modelCategoryIDs[i]]++
+		st.reads[models.ModelCategoryIDs[i]]++
 		st.mu.Unlock()
 	}
 	return st.downStore.Setting(ctx, key, out)
@@ -721,7 +722,7 @@ func storeManyProfiles(tb testing.TB, st *downStore, n int) [][]string {
 	tb.Helper()
 	ctx := context.Background()
 	records := map[string]ModelBinding{
-		"assistant":      {Provider: "launcher.current", Model: "test-chat", ConfigDir: assistantConfigDirLegacy},
+		"assistant":      {Provider: "launcher.current", Model: "test-chat", ConfigDir: models.AssistantConfigDirLegacy},
 		"agent.new":      {Provider: "launcher.current", Model: "test-agents"},
 		"kb":             {Model: "test-kb"},
 		"inbox.triage":   {Effort: "high"},
@@ -729,11 +730,11 @@ func storeManyProfiles(tb testing.TB, st *downStore, n int) [][]string {
 		"translate":      {Model: "test-translation"},
 	}
 	for id, b := range records {
-		if err := st.PutSetting(ctx, modelRecordKey(id), modelRecord{Revision: 2, Binding: b}); err != nil {
+		if err := st.PutSetting(ctx, models.ModelRecordKey(id), models.ModelRecord{Revision: 2, Binding: b}); err != nil {
 			tb.Fatal(err)
 		}
 	}
-	profiles, want := make([]ModelProfile, n), make([][]string, n)
+	profiles, want := make([]models.ModelProfile, n), make([][]string, n)
 	for i := range profiles {
 		purposes := maps.Clone(records)
 		purposes["assistant"] = ModelBinding{Provider: "launcher.current", Model: "test-chat"}
@@ -742,9 +743,9 @@ func storeManyProfiles(tb testing.TB, st *downStore, n int) [][]string {
 			purposes["kb"], purposes["agent.delegate"] = ModelBinding{Model: "test-kb-other"}, ModelBinding{}
 			want[i] = []string{"kb", "agent.delegate"}
 		}
-		profiles[i] = ModelProfile{ID: fmt.Sprintf("profile-%d", i), Name: fmt.Sprintf("Profile %d", i), Purposes: purposes}
+		profiles[i] = models.ModelProfile{ID: fmt.Sprintf("profile-%d", i), Name: fmt.Sprintf("Profile %d", i), Purposes: purposes}
 	}
-	if err := st.PutSetting(ctx, modelProfilesKey, modelProfiles{Revision: 1, Profiles: profiles}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfilesKey, models.ModelProfiles{Revision: 1, Profiles: profiles}); err != nil {
 		tb.Fatal(err)
 	}
 	return want
@@ -759,8 +760,8 @@ func TestModelProfilesViewReadsEachRecordOnce(t *testing.T) {
 			want := storeManyProfiles(t, st, n)
 			counter := countRecordReads(s, st)
 			v := profilesOf(t, s)
-			if reads := counter.takeReads(); len(reads) != len(modelCategoryIDs) || slices.ContainsFunc(modelCategoryIDs, func(id string) bool { return reads[id] != 1 }) {
-				t.Fatalf("record reads = %v, want each of %v once", reads, modelCategoryIDs)
+			if reads := counter.takeReads(); len(reads) != len(models.ModelCategoryIDs) || slices.ContainsFunc(models.ModelCategoryIDs, func(id string) bool { return reads[id] != 1 }) {
+				t.Fatalf("record reads = %v, want each of %v once", reads, models.ModelCategoryIDs)
 			}
 			if len(v.Profiles) != n {
 				t.Fatalf("profiles = %d, want %d", len(v.Profiles), n)
@@ -775,8 +776,8 @@ func TestModelProfilesViewReadsEachRecordOnce(t *testing.T) {
 
 	// A category no profile names is not read.
 	s, _, st := modelService(t)
-	storeProfiles(t, st, ModelProfile{ID: "one", Name: "One", Purposes: map[string]ModelBinding{"kb": {Model: "test-kb"}}},
-		ModelProfile{ID: "two", Name: "Two", Purposes: map[string]ModelBinding{"kb": {}, "assistant": {Model: "test-chat"}}})
+	storeProfiles(t, st, models.ModelProfile{ID: "one", Name: "One", Purposes: map[string]ModelBinding{"kb": {Model: "test-kb"}}},
+		models.ModelProfile{ID: "two", Name: "Two", Purposes: map[string]ModelBinding{"kb": {}, "assistant": {Model: "test-chat"}}})
 	counter := countRecordReads(s, st)
 	v := profilesOf(t, s)
 	if reads := counter.takeReads(); !maps.Equal(reads, map[string]int{"assistant": 1, "kb": 1}) {
@@ -790,7 +791,7 @@ func TestModelProfilesViewReadsEachRecordOnce(t *testing.T) {
 	s, _, st = modelService(t)
 	counter = countRecordReads(s, st)
 	capture := map[string]int{"assistant": 1, "agent.new": 1, "kb": 1, "inbox.triage": 3, "agent.delegate": 1, "translate": 1}
-	if _, _, _, err := s.captureModels(context.Background()); err != nil {
+	if _, _, _, err := s.models().CaptureModels(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if reads := counter.takeReads(); !maps.Equal(reads, capture) {
@@ -816,7 +817,7 @@ func BenchmarkModelProfilesView(b *testing.B) {
 			ctx := context.Background()
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := s.modelProfilesView(ctx); err != nil {
+				if _, err := s.models().ModelProfilesView(ctx); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -833,22 +834,22 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 	t.Run("identical stale templates A->B->A step-by-step rollback", func(t *testing.T) {
 		s, _, st := modelService(t)
 		ctx := context.Background()
-		key, err := s.sealKey("test-key")
+		key, err := s.models().SealKey("test-key")
 		if err != nil {
 			t.Fatal(err)
 		}
-		putLaunchers(t, s, storedLauncher{
+		putLaunchers(t, s, models.StoredLauncher{
 			ManagedLauncher: proto.ManagedLauncher{Name: "gw", API: "messages", Model: "test-default", BaseURL: "https://example.invalid"},
 			KeySealed:       key,
 		})
 		// Store legacy templates with explicit empty bindings, as installed hubs did in #14060.
-		purposes, launchers, tiers, err := s.captureModels(ctx)
+		purposes, launchers, tiers, err := s.models().CaptureModels(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		storeProfiles(t, st, ModelProfile{ID: "performance", Name: "Performance", Purposes: purposes, Launchers: launchers, Tiers: tiers},
-			ModelProfile{ID: "economy", Name: "Economy", Purposes: purposes, Launchers: launchers, Tiers: tiers})
-		if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "performance"}); err != nil {
+		storeProfiles(t, st, models.ModelProfile{ID: "performance", Name: "Performance", Purposes: purposes, Launchers: launchers, Tiers: tiers},
+			models.ModelProfile{ID: "economy", Name: "Economy", Purposes: purposes, Launchers: launchers, Tiers: tiers})
+		if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "performance"}); err != nil {
 			t.Fatal(err)
 		}
 		// User customizes five live categories without updating the stale templates.
@@ -860,7 +861,7 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 			"agent.delegate": {Provider: "launcher.gw", Model: "live-delegate"},
 		}
 		for id, b := range live0 {
-			if err := st.PutSetting(ctx, modelRecordKey(id), modelRecord{Revision: 3, Binding: b}); err != nil {
+			if err := st.PutSetting(ctx, models.ModelRecordKey(id), models.ModelRecord{Revision: 3, Binding: b}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -873,7 +874,7 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 			t.Fatalf("apply performance: %d %s", r.Code, r.Body.String())
 		}
 		for id := range live0 {
-			if got, err := s.modelRecord(ctx, id); err != nil || got.Binding != (ModelBinding{}) {
+			if got, err := s.models().ModelRecord(ctx, id); err != nil || got.Binding != (ModelBinding{}) {
 				t.Fatalf("expected stale template to clear %s, got %+v (%v)", id, got, err)
 			}
 		}
@@ -903,7 +904,7 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 			t.Fatalf("after second rollback: %+v", v)
 		}
 		for id, want := range live0 {
-			if got, err := s.modelRecord(ctx, id); err != nil || got.Binding != want {
+			if got, err := s.models().ModelRecord(ctx, id); err != nil || got.Binding != want {
 				t.Fatalf("pre-switch %s not restored: got %+v, want %+v (%v)", id, got, want, err)
 			}
 		}
@@ -912,11 +913,11 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 	t.Run("distinct templates direct jump composes purposes and launcher fields", func(t *testing.T) {
 		s, _, st := modelService(t)
 		ctx := context.Background()
-		key, err := s.sealKey("test-key")
+		key, err := s.models().SealKey("test-key")
 		if err != nil {
 			t.Fatal(err)
 		}
-		putLaunchers(t, s, storedLauncher{
+		putLaunchers(t, s, models.StoredLauncher{
 			ManagedLauncher: proto.ManagedLauncher{Name: "gw", API: "messages", Model: "live-gw", SmallModel: "live-small", BaseURL: "https://example.invalid"},
 			KeySealed:       key,
 		})
@@ -926,31 +927,31 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 			"kb":        {Provider: "launcher.gw", Model: "live-kb"},
 		}
 		for id, b := range live0 {
-			if err := st.PutSetting(ctx, modelRecordKey(id), modelRecord{Revision: 2, Binding: b}); err != nil {
+			if err := st.PutSetting(ctx, models.ModelRecordKey(id), models.ModelRecord{Revision: 2, Binding: b}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		storeProfiles(t, st,
-			ModelProfile{
+			models.ModelProfile{
 				ID: "performance", Name: "Performance",
 				Purposes:  map[string]ModelBinding{"assistant": {Provider: "launcher.gw", Model: "perf-chat"}, "agent.new": {Provider: "launcher.gw", Model: "perf-agent"}},
-				Launchers: map[string]LauncherModels{"gw": {SmallModel: profileValue("perf-small")}},
+				Launchers: map[string]models.LauncherModels{"gw": {SmallModel: models.ProfileValue("perf-small")}},
 			},
-			ModelProfile{
+			models.ModelProfile{
 				ID: "economy", Name: "Economy",
 				Purposes:  map[string]ModelBinding{"assistant": {Provider: "launcher.gw", Model: "econ-chat"}, "kb": {Provider: "launcher.gw", Model: "econ-kb"}},
-				Launchers: map[string]LauncherModels{"gw": {Model: profileValue("econ-gw")}},
+				Launchers: map[string]models.LauncherModels{"gw": {Model: models.ProfileValue("econ-gw")}},
 			},
 		)
-		if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "performance"}); err != nil {
+		if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "performance"}); err != nil {
 			t.Fatal(err)
 		}
 
 		// performance (live0) -> economy -> performance (stale perf) touches overlapping and disjoint fields.
-		if _, err := s.applyModelProfile(ctx, "economy", ProfileActor{Kind: "hub"}); err != nil {
+		if _, err := s.models().ApplyModelProfile(ctx, "economy", models.ProfileActor{Kind: "hub"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.applyModelProfile(ctx, "performance", ProfileActor{Kind: "hub"}); err != nil {
+		if _, err := s.models().ApplyModelProfile(ctx, "performance", models.ProfileActor{Kind: "hub"}); err != nil {
 			t.Fatal(err)
 		}
 		v := profilesOf(t, s)
@@ -969,22 +970,22 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 			t.Fatalf("direct rollback: %d %s", r.Code, r.Body.String())
 		}
 		for id, want := range live0 {
-			if got, err := s.modelRecord(ctx, id); err != nil || got.Binding != want {
+			if got, err := s.models().ModelRecord(ctx, id); err != nil || got.Binding != want {
 				t.Fatalf("direct rollback %s = %+v, want %+v (%v)", id, got, want, err)
 			}
 		}
-		gw := s.storedLaunchers(ctx)[0]
+		gw := s.models().StoredLaunchers(ctx)[0]
 		if gw.Model != "live-gw" || gw.SmallModel != "live-small" {
 			t.Fatalf("direct rollback launcher = %+v, want live-gw/live-small", gw.ManagedLauncher)
 		}
 		// A second rollback redoes back to the post-switch state cleanly.
-		if _, err := s.rollbackModelProfile(ctx, ProfileActor{Kind: "hub"}); err != nil {
+		if _, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{Kind: "hub"}); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := s.modelRecord(ctx, "assistant"); got.Binding.Model != "perf-chat" {
+		if got, _ := s.models().ModelRecord(ctx, "assistant"); got.Binding.Model != "perf-chat" {
 			t.Fatalf("redo assistant = %+v, want perf-chat", got)
 		}
-		if got, _ := s.modelRecord(ctx, "kb"); got.Binding.Model != "econ-kb" {
+		if got, _ := s.models().ModelRecord(ctx, "kb"); got.Binding.Model != "econ-kb" {
 			t.Fatalf("redo kb = %+v, want econ-kb", got)
 		}
 	})
@@ -992,31 +993,31 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 	t.Run("new forward switch clears redo entry", func(t *testing.T) {
 		s, _, st := modelService(t)
 		ctx := context.Background()
-		putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "live-model"}})
+		putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "live-model"}})
 		storeProfiles(t, st,
-			ModelProfile{ID: "economy", Name: "Economy", Launchers: map[string]LauncherModels{"gw": {Model: profileValue("econ-model")}}},
-			ModelProfile{ID: "budget", Name: "Budget", Launchers: map[string]LauncherModels{"gw": {Model: profileValue("budget-model")}}},
+			models.ModelProfile{ID: "economy", Name: "Economy", Launchers: map[string]models.LauncherModels{"gw": {Model: models.ProfileValue("econ-model")}}},
+			models.ModelProfile{ID: "budget", Name: "Budget", Launchers: map[string]models.LauncherModels{"gw": {Model: models.ProfileValue("budget-model")}}},
 		)
-		if _, err := s.applyModelProfile(ctx, "economy", ProfileActor{Kind: "hub"}); err != nil {
+		if _, err := s.models().ApplyModelProfile(ctx, "economy", models.ProfileActor{Kind: "hub"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.rollbackModelProfile(ctx, ProfileActor{Kind: "hub"}); err != nil {
+		if _, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{Kind: "hub"}); err != nil {
 			t.Fatal(err)
 		}
 		if v := profilesOf(t, s); v.Rollback == nil || !v.Rollback.Redo {
 			t.Fatalf("expected redo entry after rolling back only switch: %+v", v)
 		}
-		if _, err := s.applyModelProfile(ctx, "budget", ProfileActor{Kind: "hub"}); err != nil {
+		if _, err := s.models().ApplyModelProfile(ctx, "budget", models.ProfileActor{Kind: "hub"}); err != nil {
 			t.Fatal(err)
 		}
 		v := profilesOf(t, s)
 		if len(v.Rollbacks) != 1 || v.Rollbacks[0].Redo || v.Rollbacks[0].To != "" {
 			t.Fatalf("expected forward switch to replace redo branch: %+v", v.Rollbacks)
 		}
-		if _, err := s.rollbackModelProfile(ctx, ProfileActor{Kind: "hub"}); err != nil {
+		if _, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{Kind: "hub"}); err != nil {
 			t.Fatal(err)
 		}
-		if got := s.storedLaunchers(ctx)[0].Model; got != "live-model" {
+		if got := s.models().StoredLaunchers(ctx)[0].Model; got != "live-model" {
 			t.Fatalf("rollback after forward switch restored %q, want live-model", got)
 		}
 	})
@@ -1024,19 +1025,19 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 	t.Run("legacy Previous-only storage and unknown rollback id", func(t *testing.T) {
 		s, _, st := modelService(t)
 		ctx := context.Background()
-		putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "after"}})
-		if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{
+		putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "after"}})
+		if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{
 			Active: "economy",
-			Previous: &modelProfileImage{
+			Previous: &models.ModelProfileImage{
 				Profile:   "performance",
 				At:        time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC),
-				Launchers: map[string]LauncherModels{"gw": {Model: profileValue("before")}},
+				Launchers: map[string]models.LauncherModels{"gw": {Model: models.ProfileValue("before")}},
 			},
 		}); err != nil {
 			t.Fatal(err)
 		}
 		v := profilesOf(t, s)
-		if v.Rollback == nil || v.Rollback.ID != legacyRollbackID || len(v.Rollbacks) != 1 || v.Rollbacks[0].To != "performance" {
+		if v.Rollback == nil || v.Rollback.ID != models.LegacyRollbackID || len(v.Rollbacks) != 1 || v.Rollbacks[0].To != "performance" {
 			t.Fatalf("legacy Previous view: %+v", v)
 		}
 		before, puts := profileStoreSnapshot(st.memStore)
@@ -1047,7 +1048,7 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 		if r := request(s, http.MethodPost, "/api/v1/model-profiles/rollback", `{"id":"previous"}`); r.Code != http.StatusOK {
 			t.Fatalf("legacy rollback id: %d %s", r.Code, r.Body.String())
 		}
-		if got := s.storedLaunchers(ctx)[0].Model; got != "before" {
+		if got := s.models().StoredLaunchers(ctx)[0].Model; got != "before" {
 			t.Fatalf("legacy rollback model = %q, want before", got)
 		}
 	})
@@ -1056,49 +1057,49 @@ func TestModelProfileRoundTripRollbackPreservesPreSwitchConfig(t *testing.T) {
 func TestModelProfileRollbackHistoryBounded(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "m-0"}})
-	profiles := make([]ModelProfile, 0, maxProfileRollbacks+4)
-	for i := 1; i <= maxProfileRollbacks+4; i++ {
-		profiles = append(profiles, ModelProfile{
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "m-0"}})
+	profiles := make([]models.ModelProfile, 0, models.MaxProfileRollbacks+4)
+	for i := 1; i <= models.MaxProfileRollbacks+4; i++ {
+		profiles = append(profiles, models.ModelProfile{
 			ID:        fmt.Sprintf("p%d", i),
 			Name:      fmt.Sprintf("Profile %d", i),
-			Launchers: map[string]LauncherModels{"gw": {Model: profileValue(fmt.Sprintf("m-%d", i))}},
+			Launchers: map[string]models.LauncherModels{"gw": {Model: models.ProfileValue(fmt.Sprintf("m-%d", i))}},
 		})
 	}
 	storeProfiles(t, st, profiles...)
 	var droppedID string
-	for i := 1; i <= maxProfileRollbacks+4; i++ {
-		if _, err := s.applyModelProfile(ctx, fmt.Sprintf("p%d", i), ProfileActor{Kind: "hub"}); err != nil {
+	for i := 1; i <= models.MaxProfileRollbacks+4; i++ {
+		if _, err := s.models().ApplyModelProfile(ctx, fmt.Sprintf("p%d", i), models.ProfileActor{Kind: "hub"}); err != nil {
 			t.Fatalf("switch %d: %v", i, err)
 		}
 		if i == 1 {
 			droppedID = profilesOf(t, s).Rollbacks[0].ID
 		}
 	}
-	state, err := s.readModelProfileState(ctx)
+	state, err := s.models().ReadModelProfileState(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Rollbacks) != maxProfileRollbacks {
-		t.Fatalf("stored rollbacks = %d, want %d", len(state.Rollbacks), maxProfileRollbacks)
+	if len(state.Rollbacks) != models.MaxProfileRollbacks {
+		t.Fatalf("stored rollbacks = %d, want %d", len(state.Rollbacks), models.MaxProfileRollbacks)
 	}
-	if state.Previous == nil || state.Previous.ID != state.Rollbacks[maxProfileRollbacks-1].ID {
-		t.Fatalf("Previous out of sync with top rollback: prev=%+v top=%+v", state.Previous, state.Rollbacks[maxProfileRollbacks-1])
+	if state.Previous == nil || state.Previous.ID != state.Rollbacks[models.MaxProfileRollbacks-1].ID {
+		t.Fatalf("Previous out of sync with top rollback: prev=%+v top=%+v", state.Previous, state.Rollbacks[models.MaxProfileRollbacks-1])
 	}
 	v := profilesOf(t, s)
-	if len(v.Rollbacks) != maxProfileRollbacks || v.Rollback == nil || v.Rollback.ID != v.Rollbacks[0].ID {
-		t.Fatalf("view rollbacks = %d, want %d", len(v.Rollbacks), maxProfileRollbacks)
+	if len(v.Rollbacks) != models.MaxProfileRollbacks || v.Rollback == nil || v.Rollback.ID != v.Rollbacks[0].ID {
+		t.Fatalf("view rollbacks = %d, want %d", len(v.Rollbacks), models.MaxProfileRollbacks)
 	}
 	// Evicted rollback ID is rejected cleanly with 409.
 	if r := request(s, http.MethodPost, "/api/v1/model-profiles/rollback", fmt.Sprintf(`{"id":%q}`, droppedID)); r.Code != http.StatusConflict {
 		t.Fatalf("evicted rollback id %q: %d %s", droppedID, r.Code, r.Body.String())
 	}
 	// Unwinding all maxProfileRollbacks steps reaches m-4 (the state before switch 5).
-	for step := maxProfileRollbacks + 3; step >= 4; step-- {
-		if _, err := s.rollbackModelProfile(ctx, ProfileActor{Kind: "hub"}); err != nil {
+	for step := models.MaxProfileRollbacks + 3; step >= 4; step-- {
+		if _, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{Kind: "hub"}); err != nil {
 			t.Fatalf("rollback to m-%d: %v", step, err)
 		}
-		if got := s.storedLaunchers(ctx)[0].Model; got != fmt.Sprintf("m-%d", step) {
+		if got := s.models().StoredLaunchers(ctx)[0].Model; got != fmt.Sprintf("m-%d", step) {
 			t.Fatalf("after rollback got %q, want m-%d", got, step)
 		}
 	}
@@ -1132,11 +1133,11 @@ func TestPresetHostProfileRoundTrip(t *testing.T) {
 
 func TestModelProfilePutCrossVersionTolerantDecoding(t *testing.T) {
 	s, _, st := modelService(t)
-	key, err := s.sealKey("test-key")
+	key, err := s.models().SealKey("test-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, storedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{
 		ManagedLauncher: proto.ManagedLauncher{Name: "gw", API: "messages", Model: "base-model", BaseURL: "https://example.invalid"},
 		KeySealed:       key,
 	})
@@ -1164,14 +1165,14 @@ func TestModelProfilePutCrossVersionTolerantDecoding(t *testing.T) {
 	if r.Code != http.StatusOK {
 		t.Fatalf("tolerant PUT failed: %d %s", r.Code, r.Body.String())
 	}
-	rawStored := rawSetting(t, s, modelProfilesKey)
+	rawStored := rawSetting(t, s, models.ModelProfilesKey)
 	for _, unknown := range []string{"schema_version", "ui_color", "thinking_budget", "future_flags", "future_opt", "future_alias", "future_tier_opt"} {
 		if strings.Contains(rawStored, unknown) {
 			t.Fatalf("unknown field %q was persisted: %s", unknown, rawStored)
 		}
 	}
 	v = profilesOf(t, s)
-	idx := slices.IndexFunc(v.Profiles, func(p ModelProfileView) bool { return p.ID == "cross" })
+	idx := slices.IndexFunc(v.Profiles, func(p models.ModelProfileView) bool { return p.ID == "cross" })
 	if idx < 0 || v.Profiles[idx].Purposes["assistant"].Model != "claude-opus-5-5" ||
 		v.Profiles[idx].Purposes["assistant"].PermissionMode != "auto" ||
 		v.Profiles[idx].Tiers["core"].Speed != "fast" || !slices.Contains(v.Profiles[idx].Tiers["core"].Aliases, "strong") {
@@ -1233,28 +1234,28 @@ func TestModelProfileLegacyModelOnlyBindingMigration(t *testing.T) {
 	t.Run("display save capture apply and rollback normalize legacy model-only bindings", func(t *testing.T) {
 		s, _, st := modelService(t)
 		ctx := context.Background()
-		key, err := s.sealKey("test-key")
+		key, err := s.models().SealKey("test-key")
 		if err != nil {
 			t.Fatal(err)
 		}
 		putLaunchers(t, s,
-			storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", API: "messages", Model: "gw-default", BaseURL: "https://gw.example.invalid"}, KeySealed: key},
-			storedLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "api-default", API: "messages", Model: "api-model", BaseURL: "https://api.example.invalid"}, KeySealed: key},
-			storedLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "triage-gw", API: "messages", Model: "triage-model", BaseURL: "https://triage.example.invalid"}, KeySealed: key},
+			models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", API: "messages", Model: "gw-default", BaseURL: "https://gw.example.invalid"}, KeySealed: key},
+			models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "api-default", API: "messages", Model: "api-model", BaseURL: "https://api.example.invalid"}, KeySealed: key},
+			models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "triage-gw", API: "messages", Model: "triage-model", BaseURL: "https://triage.example.invalid"}, KeySealed: key},
 		)
 		setSettings(t, s, func(p *Settings) { p.Launcher = "gw" })
 
 		// Live assistant already has the explicit provider+model; live inbox.triage points to api-default.
-		if err := st.PutSetting(ctx, modelRecordKey("assistant"), modelRecord{Revision: 1, Binding: ModelBinding{Provider: "launcher.gw", Model: "chat-model"}}); err != nil {
+		if err := st.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{Revision: 1, Binding: ModelBinding{Provider: "launcher.gw", Model: "chat-model"}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.PutSetting(ctx, modelRecordKey("inbox.triage"), modelRecord{Revision: 1, Binding: ModelBinding{Provider: "launcher.api-default", Model: "old-triage"}}); err != nil {
+		if err := st.PutSetting(ctx, models.ModelRecordKey("inbox.triage"), models.ModelRecord{Revision: 1, Binding: ModelBinding{Provider: "launcher.api-default", Model: "old-triage"}}); err != nil {
 			t.Fatal(err)
 		}
 
 		// Stored legacy profile carries model-only bindings (no provider), an empty "follow default" binding, and an effort-only binding.
 		storeProfiles(t, st,
-			ModelProfile{
+			models.ModelProfile{
 				ID: "legacy", Name: "Legacy",
 				Purposes: map[string]ModelBinding{
 					"assistant":      {Model: "chat-model"},                             // resolves to launcher.gw (matches live!)
@@ -1265,7 +1266,7 @@ func TestModelProfileLegacyModelOnlyBindingMigration(t *testing.T) {
 					"translate":      {Model: "translate-model"},                        // must follow profile's inbox.triage (launcher.triage-gw)
 				},
 			},
-			ModelProfile{
+			models.ModelProfile{
 				ID: "preserve", Name: "Preserve",
 				Purposes: map[string]ModelBinding{
 					"assistant":    {},               // empty = follow default, must stay empty
@@ -1302,11 +1303,11 @@ func TestModelProfileLegacyModelOnlyBindingMigration(t *testing.T) {
 		}
 
 		// 2. Apply writes explicit providers to live records and keeps assistant untouched (no downgrade to "").
-		if _, err := s.applyModelProfile(ctx, "legacy", ProfileActor{Kind: "hub"}); err != nil {
+		if _, err := s.models().ApplyModelProfile(ctx, "legacy", models.ProfileActor{Kind: "hub"}); err != nil {
 			t.Fatalf("apply legacy: %v", err)
 		}
 		for id, want := range wantPurposes {
-			if got, err := s.modelRecord(ctx, id); err != nil || got.Binding != want {
+			if got, err := s.models().ModelRecord(ctx, id); err != nil || got.Binding != want {
 				t.Fatalf("applied %s = %+v, want %+v (%v)", id, got, want, err)
 			}
 		}
@@ -1316,29 +1317,29 @@ func TestModelProfileLegacyModelOnlyBindingMigration(t *testing.T) {
 		if r := request(s, http.MethodPut, "/api/v1/model-profiles/migrated", putBody); r.Code != http.StatusOK {
 			t.Fatalf("PUT migrated: %d %s", r.Code, r.Body.String())
 		}
-		storedProfiles, _, err := s.readModelProfiles(ctx)
+		storedProfiles, _, err := s.models().ReadModelProfiles(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		mi := slices.IndexFunc(storedProfiles.Profiles, func(p ModelProfile) bool { return p.ID == "migrated" })
+		mi := slices.IndexFunc(storedProfiles.Profiles, func(p models.ModelProfile) bool { return p.ID == "migrated" })
 		if mi < 0 || storedProfiles.Profiles[mi].Purposes["assistant"] != (ModelBinding{Provider: "launcher.gw", Model: "saved-chat"}) ||
 			storedProfiles.Profiles[mi].Purposes["agent.delegate"] != (ModelBinding{Provider: "launcher.triage-gw", Model: "saved-del"}) {
 			t.Fatalf("persisted migrated profile = %+v", storedProfiles.Profiles[mi])
 		}
 
 		// 4. capture: true migrates live legacy model-only records into explicit providers.
-		if err := st.PutSetting(ctx, modelRecordKey("kb"), modelRecord{Revision: 5, Binding: ModelBinding{Model: "live-legacy-kb"}}); err != nil {
+		if err := st.PutSetting(ctx, models.ModelRecordKey("kb"), models.ModelRecord{Revision: 5, Binding: ModelBinding{Model: "live-legacy-kb"}}); err != nil {
 			t.Fatal(err)
 		}
 		captureBody := fmt.Sprintf(`{"revision":%d,"name":"Migrated","capture":true}`, profilesOf(t, s).Revision)
 		if r := request(s, http.MethodPut, "/api/v1/model-profiles/migrated", captureBody); r.Code != http.StatusOK {
 			t.Fatalf("capture migrated: %d %s", r.Code, r.Body.String())
 		}
-		storedProfiles, _, err = s.readModelProfiles(ctx)
+		storedProfiles, _, err = s.models().ReadModelProfiles(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		mi = slices.IndexFunc(storedProfiles.Profiles, func(p ModelProfile) bool { return p.ID == "migrated" })
+		mi = slices.IndexFunc(storedProfiles.Profiles, func(p models.ModelProfile) bool { return p.ID == "migrated" })
 		if storedProfiles.Profiles[mi].Purposes["kb"] != (ModelBinding{Provider: "launcher.api-default", Model: "live-legacy-kb"}) {
 			t.Fatalf("captured legacy live kb = %+v", storedProfiles.Profiles[mi].Purposes["kb"])
 		}
@@ -1346,7 +1347,7 @@ func TestModelProfileLegacyModelOnlyBindingMigration(t *testing.T) {
 
 	t.Run("unconfigured API baseline preserves model without inventing ghost legacy provider", func(t *testing.T) {
 		s, _, st := modelService(t)
-		storeProfiles(t, st, ModelProfile{
+		storeProfiles(t, st, models.ModelProfile{
 			ID: "no-api", Name: "No API",
 			Purposes: map[string]ModelBinding{"kb": {Model: "custom-kb-model"}},
 		})
@@ -1360,8 +1361,8 @@ func TestModelProfileLegacyModelOnlyBindingMigration(t *testing.T) {
 func TestModelProfileOrchestratorBuiltInClaudeAndMultiAgy(t *testing.T) {
 	s, _, _ := modelService(t)
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "launcher", Name: "agy-work", Agent: "agy", BaseURL: "https://agy.example.invalid"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "api-provider", API: "messages", Model: "api-default", BaseURL: "https://api.example.invalid"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "launcher", Name: "agy-work", Agent: "agy", BaseURL: "https://agy.example.invalid"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "api-provider", API: "messages", Model: "api-default", BaseURL: "https://api.example.invalid"}},
 	)
 
 	// Unmanaged built-in claude purpose rejects orchestrator with 400.
@@ -1404,7 +1405,7 @@ func TestPresetHostSettingsApproval(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.launcherList = companionLaunchers()
 	s := newTestService(t, f)
-	putTierProfiles(t, s, "economy", map[string]ModelTier{"agy-work": {Launcher: "agy"}}, nil)
+	putTierProfiles(t, s, "economy", map[string]models.ModelTier{"agy-work": {Launcher: "agy"}}, nil)
 	call := ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "c1",
 		Arguments: json.RawMessage(`{"action":"set","key":"model_profiles.tiers","value":{"tier":"agy-work","host":"herdr","profiles":["economy"]}}`)}
 	out := runSpeedTool11141(t, s, f, call, true)
@@ -1418,35 +1419,16 @@ func TestPresetHostSettingsApproval(t *testing.T) {
 	}
 }
 
-// A tier's model goes to the agent as --model and its description is in every snapshot: both are checked on save.
-func TestCheckModelTiers(t *testing.T) {
-	if checkTierModel("review", ModelTier{Launcher: "claude", Model: "x;rm"}, nil) == nil || checkTierModel("review", ModelTier{Launcher: "claude", Model: "gw/model-x[1m]"}, nil) != nil {
-		t.Error("checkTierModel")
-	}
-	for name, tier := range map[string]ModelTier{
-		"long description":     {Launcher: "claude", Description: strings.Repeat("长", modelTierAbout+1)},
-		"two-line description": {Launcher: "claude", Description: "one\ntwo"},
-	} {
-		if err := checkModelTiers(map[string]ModelTier{"review": tier}); err == nil {
-			t.Errorf("%s accepted", name)
-		}
-	}
-	tiers := map[string]ModelTier{"review": {Launcher: "claude", Model: "gw/model-x[1m]", Description: "  Code review  "}}
-	if err := checkModelTiers(tiers); err != nil || tiers["review"].Description != "Code review" {
-		t.Fatalf("a good tier: %v %+v", err, tiers)
-	}
-}
-
 func TestStoredSeededProfileStaysActive(t *testing.T) {
 	s, _, store := modelService(t)
 	ctx := context.Background()
-	putTierProfiles(t, s, "performance", nil, map[string]ModelTier{"strong": {Launcher: "claude", Model: "test-model"}})
+	putTierProfiles(t, s, "performance", nil, map[string]models.ModelTier{"strong": {Launcher: "claude", Model: "test-model"}})
 	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	by := ProfileActor{Kind: "system"}
-	state := modelProfileState{Active: "performance", At: at, By: by,
-		Previous: &modelProfileImage{Profile: "economy", At: at},
-		Events:   []ModelProfileEvent{{Action: "seed", To: "performance", At: at, By: by}}}
-	if err := store.PutSetting(ctx, modelProfileStateKey, state); err != nil {
+	by := models.ProfileActor{Kind: "system"}
+	state := models.ModelProfileState{Active: "performance", At: at, By: by,
+		Previous: &models.ModelProfileImage{Profile: "economy", At: at},
+		Events:   []models.ModelProfileEvent{{Action: "seed", To: "performance", At: at, By: by}}}
+	if err := store.PutSetting(ctx, models.ModelProfileStateKey, state); err != nil {
 		t.Fatal(err)
 	}
 	before, puts := profileStoreSnapshot(store.memStore)
@@ -1456,7 +1438,7 @@ func TestStoredSeededProfileStaysActive(t *testing.T) {
 		v.Rollback == nil || v.Rollback.To != "economy" {
 		t.Fatalf("stored profiles and state: %+v", v)
 	}
-	tier, err := s.pickTierCandidate(ctx, "strong", tierFacts{})
+	tier, err := s.models().PickTierCandidate(ctx, "strong", models.TierFacts{})
 	if err != nil || tier.Name != "core" || tier.Tier.Model != "test-model" {
 		t.Fatalf("legacy tier alias: %+v %v", tier, err)
 	}
@@ -1467,7 +1449,7 @@ func TestStoredSeededProfileStaysActive(t *testing.T) {
 func TestProfileEditTellsTheApps(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := context.Background()
-	if _, err := s.saveModelProfile(ctx, nil, "custom", ProfileActor{Kind: "hub"}, func(p *ModelProfile, _ bool) error {
+	if _, err := s.models().SaveModelProfile(ctx, nil, "custom", models.ProfileActor{Kind: "hub"}, func(p *models.ModelProfile, _ bool) error {
 		p.Name = "Custom"
 		return nil
 	}); err != nil {
@@ -1476,7 +1458,7 @@ func TestProfileEditTellsTheApps(t *testing.T) {
 	if got := f.eventTypes(); got != "model_profile" {
 		t.Fatalf("save: %q", got)
 	}
-	if err := s.deleteModelProfile(ctx, nil, "custom", ProfileActor{Kind: "hub"}); err != nil {
+	if err := s.models().DeleteModelProfile(ctx, nil, "custom", models.ProfileActor{Kind: "hub"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.eventTypes(); got != "model_profile model_profile" {
@@ -1499,27 +1481,27 @@ func TestLegacyTierModelBlocksNothing(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
 	for _, id := range []string{"assistant", "agent.new"} {
-		if err := st.PutSetting(ctx, modelRecordKey(id), modelRecord{Revision: 1, Binding: ModelBinding{Provider: "launcher.claude", Model: "old+model"}}); err != nil {
+		if err := st.PutSetting(ctx, models.ModelRecordKey(id), models.ModelRecord{Revision: 1, Binding: ModelBinding{Provider: "launcher.claude", Model: "old+model"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, _, tiers, err := s.captureModels(ctx)
+	_, _, tiers, err := s.models().CaptureModels(ctx)
 	if err != nil || len(tiers) != 2 || tiers["core"].Model != "" || tiers["dev"].Model != "" {
 		t.Fatalf("unexpected captured tiers: %+v, %v", tiers, err)
 	}
-	old := map[string]ModelTier{"strong": {Launcher: "claude", Model: "old+model"}, "standard": {Launcher: "claude", Model: "old+model"}}
-	storeProfiles(t, st, ModelProfile{ID: "economy", Name: "Economy", Tiers: old}, ModelProfile{ID: "performance", Name: "Performance"})
-	if _, err := s.applyModelProfile(ctx, "economy", ProfileActor{Kind: "hub"}); err != nil {
+	old := map[string]models.ModelTier{"strong": {Launcher: "claude", Model: "old+model"}, "standard": {Launcher: "claude", Model: "old+model"}}
+	storeProfiles(t, st, models.ModelProfile{ID: "economy", Name: "Economy", Tiers: old}, models.ModelProfile{ID: "performance", Name: "Performance"})
+	if _, err := s.models().ApplyModelProfile(ctx, "economy", models.ProfileActor{Kind: "hub"}); err != nil {
 		t.Fatalf("switch: %v", err)
 	}
-	if _, err := s.saveModelProfile(ctx, nil, "economy", ProfileActor{Kind: "hub"}, func(p *ModelProfile, _ bool) error {
+	if _, err := s.models().SaveModelProfile(ctx, nil, "economy", models.ProfileActor{Kind: "hub"}, func(p *models.ModelProfile, _ bool) error {
 		p.Description = "edited"
 		return nil
 	}); err != nil {
 		t.Fatalf("an edit of something else: %v", err)
 	}
-	if _, err := s.saveModelProfile(ctx, nil, "economy", ProfileActor{Kind: "hub"}, func(p *ModelProfile, _ bool) error {
-		p.Tiers["bulk"] = ModelTier{Launcher: "claude", Model: "new+model"}
+	if _, err := s.models().SaveModelProfile(ctx, nil, "economy", models.ProfileActor{Kind: "hub"}, func(p *models.ModelProfile, _ bool) error {
+		p.Tiers["bulk"] = models.ModelTier{Launcher: "claude", Model: "new+model"}
 		return nil
 	}); err == nil {
 		t.Fatal("a new tier with a model that is no model id was saved")
@@ -1537,7 +1519,7 @@ func TestProfileSettingsRequireSavedProfiles(t *testing.T) {
 	ctx := context.Background()
 	before, puts := profileStoreSnapshot(store.memStore)
 	for _, get := range []func(context.Context) (string, error){s.getModelTiers, s.getModelProfileBindings} {
-		if _, err := get(ctx); !errors.Is(err, errModelProfileEmpty) {
+		if _, err := get(ctx); !errors.Is(err, models.ErrModelProfileEmpty) {
 			t.Fatalf("reading profile settings: %v", err)
 		}
 	}
@@ -1548,7 +1530,7 @@ func TestProfileSettingsRequireSavedProfiles(t *testing.T) {
 		{s.setModelTiers, `{"tier":"dev","launcher":"missing"}`},
 		{s.setModelProfileBindings, `{"profile":"performance","purposes":{"agent.new":{}}}`},
 	} {
-		if _, err := set.apply(ctx, json.RawMessage(set.value)); !errors.Is(err, errModelProfileEmpty) {
+		if _, err := set.apply(ctx, json.RawMessage(set.value)); !errors.Is(err, models.ErrModelProfileEmpty) {
 			t.Fatalf("writing profile settings: %v", err)
 		}
 	}

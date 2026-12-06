@@ -3,6 +3,7 @@ package assistant
 import (
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -10,7 +11,7 @@ import (
 
 // setPins stores the hub's pinned spaces and sessions (from Hello.Pins or fleet.pins, #18806).
 func (s *Service) setPins(p assistantwire.Pins) {
-	cp := assistantwire.Pins{Spaces: nonNil(p.Spaces), Sessions: nonNil(p.Sessions)}
+	cp := assistantwire.Pins{Spaces: models.NonNil(p.Spaces), Sessions: models.NonNil(p.Sessions)}
 	s.fleet.pinsMu.Lock()
 	s.fleet.pins = &cp
 	s.fleet.pinsMu.Unlock()

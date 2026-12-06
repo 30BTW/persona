@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -15,11 +16,11 @@ func TestLarkAgentExistingConversationFollowsModelChanges(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := context.Background()
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom", Model: "selected"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "other-custom", Agent: "claude", Model: "other"}})
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom", Model: "selected"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "other-custom", Agent: "claude", Model: "other"}})
 	f.setSessions("server", proto.Session{SessionID: "lark-chat", MachineID: "server", Assistant: true, Launcher: "lark-custom", Agent: "claude", Model: "selected", Effort: "high"})
 	s.originSet(ctx, "server", "lark-chat", OriginLarkAgent, "lark-extension", "lark-extension")
-	setModel(t, s, purposeLarkAgent, ModelBinding{Provider: "launcher.lark-custom", Model: "selected", Effort: "high"})
+	setModel(t, s, models.PurposeLarkAgent, ModelBinding{Provider: "launcher.lark-custom", Model: "selected", Effort: "high"})
 	params := map[string]any{}
 	if err := s.sendModel(ctx, "server", "lark-chat", params, s.lang(ctx)); err != nil {
 		t.Fatal(err)
@@ -27,7 +28,7 @@ func TestLarkAgentExistingConversationFollowsModelChanges(t *testing.T) {
 	if params["launcher"] != "lark-custom" || params["model"] != "selected" || params["effort"] != "high" {
 		t.Fatalf("initial inherited binding: %v", params)
 	}
-	setModel(t, s, purposeLarkAgent, ModelBinding{Provider: "launcher.lark-custom", Model: "selected-new", Effort: "low"})
+	setModel(t, s, models.PurposeLarkAgent, ModelBinding{Provider: "launcher.lark-custom", Model: "selected-new", Effort: "low"})
 	params = map[string]any{}
 	if err := s.sendModel(ctx, "server", "lark-chat", params, s.lang(ctx)); err != nil {
 		t.Fatal(err)
@@ -35,7 +36,7 @@ func TestLarkAgentExistingConversationFollowsModelChanges(t *testing.T) {
 	if params["launcher"] != "lark-custom" || params["model"] != "selected-new" || params["effort"] != "low" {
 		t.Fatalf("same-launcher model or effort stayed stale: %v", params)
 	}
-	setModel(t, s, purposeLarkAgent, ModelBinding{Provider: "launcher.other-custom", Model: "changed", Effort: "medium"})
+	setModel(t, s, models.PurposeLarkAgent, ModelBinding{Provider: "launcher.other-custom", Model: "changed", Effort: "medium"})
 	params = map[string]any{}
 	if err := s.sendModel(ctx, "server", "lark-chat", params, s.lang(ctx)); err != nil {
 		t.Fatal(err)
@@ -58,9 +59,9 @@ func TestLarkAgentExistingBusyConversationQueuesOneSwitch(t *testing.T) {
 	ctx := context.Background()
 	sid := "busy-chat"
 	r.s.originSet(ctx, "server", sid, OriginLarkAgent, "lark-extension", "lark-extension")
-	setModel(t, r.s, purposeLarkAgent, ModelBinding{Provider: "launcher.codex", Model: "new-model", Effort: "high"})
+	setModel(t, r.s, models.PurposeLarkAgent, ModelBinding{Provider: "launcher.codex", Model: "new-model", Effort: "high"})
 	for i := 0; i < 2; i++ {
-		if err := r.s.larkAgentStartSwitch(ctx, "server", sid, conversationExecution{Machine: "server", Launcher: "codex", Model: "new-model", Effort: "high"}); err != nil {
+		if err := r.s.larkAgentStartSwitch(ctx, "server", sid, models.ConversationExecution{Machine: "server", Launcher: "codex", Model: "new-model", Effort: "high"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -79,7 +80,7 @@ func TestLarkAgentExistingConversationSwitchesExecutionBeforeSending(t *testing.
 	ctx := context.Background()
 	sid := "fresh-chat"
 	r.s.originSet(ctx, "server", sid, OriginLarkAgent, "lark-extension", "lark-extension")
-	setModel(t, r.s, purposeLarkAgent, ModelBinding{Provider: "launcher.codex", Model: "new-model", Effort: "high"})
+	setModel(t, r.s, models.PurposeLarkAgent, ModelBinding{Provider: "launcher.codex", Model: "new-model", Effort: "high"})
 	sends := &limitSends{}
 	r.f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
 		var p map[string]any

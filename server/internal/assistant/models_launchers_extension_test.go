@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/extension"
-	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -36,105 +36,6 @@ var strippedLauncherKeys = []string{
 	"machine_key_references", "definitions", "details",
 }
 
-// richLauncherView fills every sensitive field LauncherView carries, so the whitelist test below fails when a new
-// field leaks into the extension's answer.
-func richLauncherView() LauncherView {
-	return LauncherView{
-		Kind:        "launcher",
-		Agent:       "claude",
-		API:         "messages",
-		Name:        "gw",
-		DisplayName: "Gateway",
-		Source:      "persona",
-		BaseURL:     "https://gw.example.com",
-		Model:       "m1",
-		SmallModel:  "m1s",
-		Args:        []string{"--dangerously-skip-permissions"},
-		HasKey:      true,
-		Auth:        "api_key",
-		Machines:    []string{"server", "mac"},
-		RCFiles:     []string{"~/.zshrc"},
-		Stale:       []string{"work"},
-		Versions:    map[string]string{"server": "2.0.0"},
-		Models: []proto.ProviderModel{{
-			ID:              "m1",
-			Name:            "Model One",
-			ContextWindow:   200000,
-			MaxOutputTokens: 8192,
-			Efforts:         []string{"low", "high"},
-			Price:           &proto.ModelPrice{Input: 3, Output: 15},
-		}},
-		HasHeaders:  true,
-		HeaderNames: []string{"X-Api-Header"},
-		HasEnv:      true,
-		Proxy:       "http://proxy.example.net:8080",
-		NoProxy:     "localhost",
-		Effort:      "high",
-		Origin:      "zshrc:gw@server",
-		KeyMachines: []string{"server"},
-		KeyReference: &extmgr.SecretReferenceView{
-			Provider:  "secret-provider",
-			Reference: "gw-key",
-		},
-		MachineKeyReferences: map[string]*extmgr.SecretReferenceView{
-			"mac": {Provider: "secret-provider", Reference: "gw-mac-key"},
-		},
-		Definitions: map[string]string{"server": "gw() { curl ... }"},
-		Details:     map[string]proto.LauncherDetail{"server": {Auth: "api_key"}},
-		Pi:          true,
-	}
-}
-
-// The redaction function's output is a whitelist, not a filtered view: a fully loaded LauncherView keeps only the
-// selector fields, and each model keeps only id and name.
-func TestLaunchersForExtensionWhitelist(t *testing.T) {
-	got := launchersForExtension([]LauncherView{richLauncherView()})
-	if len(got) != 1 {
-		t.Fatalf("one launcher in, %d out", len(got))
-	}
-	raw, err := json.Marshal(got[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var entry map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &entry); err != nil {
-		t.Fatal(err)
-	}
-	for key := range entry {
-		if !slices.Contains(extensionLauncherKeys, key) {
-			t.Errorf("redacted entry names a key outside the whitelist: %q", key)
-		}
-	}
-	for _, key := range strippedLauncherKeys {
-		if _, ok := entry[key]; ok {
-			t.Errorf("redacted entry still names stripped key %q", key)
-		}
-	}
-	if string(entry["name"]) != `"gw"` || string(entry["model"]) != `"m1"` || string(entry["small_model"]) != `"m1s"` ||
-		string(entry["effort"]) != `"high"` || string(entry["agent"]) != `"claude"` || string(entry["kind"]) != `"launcher"` ||
-		string(entry["display_name"]) != `"Gateway"` {
-		t.Errorf("a kept field lost its value: %s", raw)
-	}
-	if string(entry["has_key"]) != "true" || string(entry["pi"]) != "true" {
-		t.Errorf("has_key/pi were not kept: %s", raw)
-	}
-	var models []map[string]json.RawMessage
-	if err := json.Unmarshal(entry["models"], &models); err != nil {
-		t.Fatal(err)
-	}
-	if len(models) != 1 {
-		t.Fatalf("one model in, %d out", len(models))
-	}
-	for key := range models[0] {
-		if !slices.Contains(extensionProviderModelKeys, key) {
-			t.Errorf("redacted model names a key outside id/name: %q", key)
-		}
-	}
-	if string(models[0]["id"]) != `"m1"` || string(models[0]["name"]) != `"Model One"` {
-		t.Errorf("the model's id/name were not kept: %s", models[0])
-	}
-}
-
 // extensionListRequest answers GET /api/v1/launchers as an extension's token (the hub already checked its scope).
 func extensionListRequest(t *testing.T, s *Service) *httptest.ResponseRecorder {
 	t.Helper()
@@ -149,7 +50,7 @@ func extensionListRequest(t *testing.T, s *Service) *httptest.ResponseRecorder {
 // seedRedactionProvider stores a launcher carrying every kind of sensitive field through the service's own path.
 func seedRedactionProvider(t *testing.T, s *Service) {
 	t.Helper()
-	putLaunchers(t, s, storedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{
 		ManagedLauncher: proto.ManagedLauncher{
 			Name:       "gw",
 			BaseURL:    "https://gw.example.com",

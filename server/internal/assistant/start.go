@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	assistantsettings "github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -410,21 +411,21 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 			p.Launcher, p.Runtime, p.Channel, p.Model, p.Effort = dp.Launcher, dp.Runtime, dp.Channel, dp.Model, cmp.Or(strings.TrimSpace(p.Effort), dp.Effort)
 		}
 	}
-	p, err := s.projectConversationStart(ctx, machine, p)
+	p, err := s.models().ProjectConversationStart(ctx, machine, p)
 	if err != nil {
-		return proto.Session{}, refusePick(http.StatusBadRequest, err)
+		return proto.Session{}, models.RefusePick(http.StatusBadRequest, err)
 	}
-	var externalSpacePick *modelPick
+	var externalSpacePick *models.ModelPick
 	var cleanupExternal func()
 	if proto.IsExternalLauncher(p.Launcher) {
 		if !main && p.Space != "" {
 			if ctx, p, externalSpacePick, cleanupExternal, err = s.prepareExternalSpace(ctx, machine, p); err != nil {
-				return proto.Session{}, refusePick(http.StatusBadRequest, err)
+				return proto.Session{}, models.RefusePick(http.StatusBadRequest, err)
 			}
-		} else if scope, ok := ctx.Value(externalPickKey{}).(externalPickScope); !main || p.GuestTools != nil || p.Space != "" || p.Purpose != "" || !ok ||
-			p.Launcher != scope.pick.Launcher || p.Model != scope.pick.Model || p.NewSessionID != scope.execution.SessionID ||
-			!s.externalMainStartScope(ctx, machine, p.NewSessionID, scope.pick) {
-			return proto.Session{}, refusePick(http.StatusBadRequest, i18n.Err("external-adapter.scope_required"))
+		} else if scope, ok := ctx.Value(models.ExternalPickKey{}).(models.ExternalPickScope); !main || p.GuestTools != nil || p.Space != "" || p.Purpose != "" || !ok ||
+			p.Launcher != scope.Pick.Launcher || p.Model != scope.Pick.Model || p.NewSessionID != scope.Execution.SessionID ||
+			!s.externalMainStartScope(ctx, machine, p.NewSessionID, scope.Pick) {
+			return proto.Session{}, models.RefusePick(http.StatusBadRequest, i18n.Err("external-adapter.scope_required"))
 		}
 	}
 	started := false
@@ -434,7 +435,7 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 		}
 	}()
 	if p.RequireLauncher {
-		if err := s.modelPickRefusal(ctx, machine, p.Launcher, s.lang(ctx), true); err != nil {
+		if err := s.models().ModelPickRefusal(ctx, machine, p.Launcher, s.lang(ctx), true); err != nil {
 			return proto.Session{}, err
 		}
 	}
@@ -519,15 +520,15 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	if purpose == "" {
 		purpose = "assistant"
 		if main {
-			purpose = purposeMain
+			purpose = models.PurposeMain
 		}
 	}
 	if p.Origin == OriginInbox {
-		ctx = context.WithValue(ctx, inboxAssistantFitKey{}, true)
+		ctx = context.WithValue(ctx, models.InboxAssistantFitKey{}, true)
 	}
 	if p.Launcher != "" && !p.RequireLauncher {
-		fit, refusal := s.mainChatFit(ctx, machine, p.Launcher)
-		if fit == mainChatRefused {
+		fit, refusal := s.models().MainChatFit(ctx, machine, p.Launcher)
+		if fit == models.MainChatRefused {
 			return proto.Session{}, refusal
 		}
 		// A missing launcher stays in params: finishMainChatModel owns its bounded rediscovery and explicitly configured
@@ -535,24 +536,24 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	}
 	if p.TaskModel != nil && p.TaskExecution {
 		params["launch"] = "headless"
-		if err := s.finishModel(ctx, purpose, params, *p.TaskModel); err != nil {
+		if err := s.models().FinishModel(ctx, purpose, params, *p.TaskModel); err != nil {
 			return proto.Session{}, err
 		}
-	} else if err := s.applyModelBinding(ctx, purpose, params, p.Runtime != "" || p.Channel != ""); err != nil {
+	} else if err := s.models().ApplyModelBinding(ctx, purpose, params, p.Runtime != "" || p.Channel != ""); err != nil {
 		return proto.Session{}, err
 	}
 	if params["launch"] != "headless" {
 		return proto.Session{}, badRequest(fmt.Errorf("purpose %q requires headless launch for assistant.send", purpose))
 	}
 	if !p.TaskExecution && !p.RequireLauncher {
-		if _, err := s.finishMainChatModel(ctx, machine, purpose, params, false); err != nil {
+		if _, err := s.models().FinishMainChatModel(ctx, machine, purpose, params, false); err != nil {
 			return proto.Session{}, err
 		}
 	}
 	// A guest's profile is its own: the main chat's setting is for the user's conversations only. So is the Inbox AI
 	// twin's: it acts on what strangers sent, and the user's own setup (allow rules, hooks, MCP servers) stays out of it
 	// in Persona's profile (#10859).
-	fromSetting := p.GuestTools == nil && purpose != purposeAgent && s.withNewConversationProfile(ctx, machine, params)
+	fromSetting := p.GuestTools == nil && purpose != models.PurposeAgent && s.models().WithNewConversationProfile(ctx, machine, params)
 	used, _ := params["launcher"].(string)
 	// Settle permission_mode after model resolution so Model Configuration's permission_mode applies before falling
 	// back to the assistant default / bypassPermissions, while preserving Inbox and guest safety boundaries.
@@ -585,14 +586,14 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	// reads it); one whose agent is not known here keeps the profile, which the node refuses for another agent before
 	// starting anything, and the start goes again without it: startSignedIn's, and the main chat's below (#6884).
 	if _, asked := params["config_dir"]; asked && used != "" && used != "claude" {
-		if agent := s.launcherAgent(withUnhidden(ctx, used), machine, used); agent != "" && agent != "claude" {
+		if agent := s.models().LauncherAgent(models.WithUnhidden(ctx, used), machine, used); agent != "" && agent != "claude" {
 			delete(params, "config_dir")
 		}
 	}
 	if model, _ := params["model"].(string); p.Model != "" && model == p.Model {
 		// A launcher that sets its own --model, or whose agent takes none, would not run it (model_pick.go).
-		if err := s.pickedModelRefusal(ctx, machine, used, model); err != nil {
-			return proto.Session{}, refusePick(http.StatusBadRequest, err)
+		if err := s.models().PickedModelRefusal(ctx, machine, used, model); err != nil {
+			return proto.Session{}, models.RefusePick(http.StatusBadRequest, err)
 		}
 	}
 	if p.TaskExecution {
@@ -654,14 +655,14 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	sess.Model, _ = params["model"].(string) // what it was started with ("": the launcher's default)
 	started = true
 	if externalSpacePick != nil {
-		sess.ModelPick = externalSpacePick.wire()
+		sess.ModelPick = externalSpacePick.ProtoPick()
 	} else if (p.Runtime != "" || p.Channel != "") && p.Purpose == "" && p.GuestTools == nil {
 		// An explicit route remains this conversation's choice, including a new Space conversation.
-		pick := modelPick{MachineID: machine, Launcher: used, Runtime: p.Runtime, Channel: p.Channel, Model: p.Model, Effort: p.Effort, At: time.Now().UTC()}
-		if err := s.setModelPick(ctx, sess.SessionID, &pick); err != nil {
+		pick := models.ModelPick{MachineID: machine, Launcher: used, Runtime: p.Runtime, Channel: p.Channel, Model: p.Model, Effort: p.Effort, At: time.Now().UTC()}
+		if err := s.models().SetModelPick(ctx, sess.SessionID, &pick); err != nil {
 			s.logf("[%s] %s: keep the execution route it started on: %v", machine, short(sess.SessionID), err)
 		} else {
-			sess.ModelPick = pick.wire()
+			sess.ModelPick = pick.ProtoPick()
 		}
 	}
 	if startup := ctx.Value(supervisionStartup{}); startup != nil && sess.SessionID != "" {
@@ -680,13 +681,13 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 // run return to default: Plan rejects the Persona MCP calls that investigation and inbox_suggest require before their
 // allowlist runs, and an unknown value must be normalized before the node's generic mode validation.
 func (s *Service) inboxPermissionMode(ctx context.Context, machine, used string) (string, error) {
-	record, err := s.modelRecord(ctx, purposeAgent)
+	record, err := s.models().ModelRecord(ctx, models.PurposeAgent)
 	if err != nil {
 		return "", i18n.Err("assistant-models.err_read_config", i18n.Args{"error": err.Error()})
 	}
 	mode := cmp.Or(record.Binding.PermissionMode, proto.ModeDefault)
 	if mode == proto.ModePlan || !slices.Contains(proto.PermissionModes, mode) ||
-		!s.startPurposePermissionModeSupported(ctx, machine, used, purposeAgent, mode) {
+		!s.startPurposePermissionModeSupported(ctx, machine, used, models.PurposeAgent, mode) {
 		mode = proto.ModeDefault
 	}
 	return mode, nil
@@ -723,11 +724,11 @@ func (s *Service) startPurposePermissionModeSupported(ctx context.Context, machi
 	if used == "" || used == "claude" {
 		return true
 	}
-	if l, ok := s.targetMachineLauncher(ctx, machine, used); ok {
-		return permissionModeSupportedForPurpose(purpose, cmp.Or(l.AgentType, l.Agent), l.PermissionModes, mode)
+	if l, ok := s.models().TargetMachineLauncher(ctx, machine, used); ok {
+		return models.PermissionModeSupportedForPurpose(purpose, cmp.Or(l.AgentType, l.Agent), l.PermissionModes, mode)
 	}
-	if agent := s.launcherAgent(withUnhidden(ctx, used), machine, used); agent != "" {
-		return permissionModeSupportedForPurpose(purpose, agent, 0, mode)
+	if agent := s.models().LauncherAgent(models.WithUnhidden(ctx, used), machine, used); agent != "" {
+		return models.PermissionModeSupportedForPurpose(purpose, agent, 0, mode)
 	}
 	return true
 }
@@ -875,7 +876,7 @@ type mainHandoff struct {
 	} `json:"recent,omitempty"`
 	// Pick: the model pick of a main conversation cleared in place (clearMain), for the next one to start on and keep
 	// (model_pick.go). A new main conversation (newMain) starts on the default, so its handoff has none.
-	Pick *modelPick `json:"pick,omitempty"`
+	Pick *models.ModelPick `json:"pick,omitempty"`
 }
 
 // mainBook holds the main conversation still while it changes, and the handoff with no database.
@@ -931,7 +932,7 @@ func (s *Service) startMainLocked(ctx context.Context, p StartParams) (proto.Ses
 	if handoff.From != "" && !empty {
 		cfg := s.effective(ctx, s.settings(ctx))
 		launcher := cmp.Or(p.Launcher, cfg.Launcher)
-		p.Text = s.renderHandoff(ctx, handoff, p.Text, s.launcherAgent(ctx, cfg.MachineID, launcher))
+		p.Text = s.renderHandoff(ctx, handoff, p.Text, s.models().LauncherAgent(ctx, cfg.MachineID, launcher))
 	}
 	p.MachineID, p.Purpose, p.Main = "", "", false
 	p.Origin, p.OriginRef, p.OpenedBy = OriginUser, "", "" // the main conversation is the user's, whatever channel opened it
@@ -949,13 +950,13 @@ func (s *Service) startMainLocked(ctx context.Context, p StartParams) (proto.Ses
 		if externalCarried {
 			ctx, p, handoff, err = s.prepareExternalMain(ctx, p, handoff)
 			if err != nil {
-				return proto.Session{}, refusePick(http.StatusBadRequest, err)
+				return proto.Session{}, models.RefusePick(http.StatusBadRequest, err)
 			}
-		} else if err := s.modelPickRefusal(ctx, s.settings(ctx).MachineID, carried.Launcher, s.requestCtxLang(ctx), true); err != nil {
+		} else if err := s.models().ModelPickRefusal(ctx, s.settings(ctx).MachineID, carried.Launcher, s.models().RequestCtxLang(ctx), true); err != nil {
 			// Ordinary carried picks keep the existing one-refusal behavior. An external choice is retained for retry.
 			s.dropCarriedPick(ctx, handoff)
-			if !storedPickRefused(err) {
-				err = refusePick(http.StatusBadRequest, err) // it can't run assistant chats
+			if !models.StoredPickRefused(err) {
+				err = models.RefusePick(http.StatusBadRequest, err) // it can't run assistant chats
 			}
 			return proto.Session{}, err
 		}
@@ -963,21 +964,21 @@ func (s *Service) startMainLocked(ctx context.Context, p StartParams) (proto.Ses
 	}
 	sess, err := s.startConversationOn(ctx, p, true)
 	if err != nil {
-		var refused *pickError
+		var refused *models.PickError
 		if carried != nil && !externalCarried && errors.As(err, &refused) {
 			s.dropCarriedPick(ctx, handoff) // its model can't reach that launcher's agent (pickedModelRefusal)
 		}
 		return proto.Session{}, err
 	}
 	if externalCarried {
-		kept, persisted := s.modelPickOf(ctx, sess.MachineID, sess.SessionID)
+		kept, persisted := s.models().ModelPickOf(ctx, sess.MachineID, sess.SessionID)
 		if sess.SessionID != p.NewSessionID || !persisted || kept != *carried ||
 			!s.externalMainStartScope(ctx, sess.MachineID, sess.SessionID, *carried) {
-			return proto.Session{}, refusePick(http.StatusBadRequest, i18n.Err("external-adapter.scope_required"))
+			return proto.Session{}, models.RefusePick(http.StatusBadRequest, i18n.Err("external-adapter.scope_required"))
 		}
-		sess.ModelPick = carried.wire() // persisted before the node was called
+		sess.ModelPick = carried.ProtoPick() // persisted before the node was called
 	} else if carried != nil {
-		s.keepStartPick(ctx, &sess, carried.Launcher, carried.Model, carried.Effort, true)
+		s.models().KeepStartPick(ctx, &sess, carried.Launcher, carried.Model, carried.Effort, true)
 	}
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
 		*v = s.effective(ctx, *v)
@@ -1154,7 +1155,7 @@ func (s *Service) clearMainLocked(ctx context.Context, expect string) (old, mach
 		if h.Pick != nil && proto.IsExternalLauncher(h.Pick.Launcher) {
 			cleared.For = h.For // a failed external start keeps its manager-reserved ID
 		}
-	} else if p, ok := s.modelPickOf(ctx, cfg.mainRouteMachine(), old); ok {
+	} else if p, ok := s.models().ModelPickOf(ctx, cfg.mainRouteMachine(), old); ok {
 		cleared.Pick = &p // the context is cleared, not the model the user picked for the main conversation
 	}
 	if err := s.saveHandoff(ctx, cleared); err != nil {
@@ -1299,7 +1300,7 @@ func requestOrigin(r *http.Request, purpose string) (origin, ref string) {
 		return OriginUser, ""
 	}
 	ext := r.Header.Get(ExtensionHeader)
-	if purpose == purposeLarkAgent {
+	if purpose == models.PurposeLarkAgent {
 		return OriginLarkAgent, ext
 	}
 	return OriginExtension, ext
@@ -1344,7 +1345,7 @@ func (s *Service) launchAppConversation(ctx context.Context, app appConversation
 	}
 	p.OpenedBy, p.OriginDeviceID = app.OpenedBy, app.Device
 	p.Human = own && app.Via == "" && (app.HumanStart || app.ReplyInput)
-	ctx, note := withLauncherNote(ctx)
+	ctx, note := models.WithLauncherNote(ctx)
 	sess, err := s.Start(ctx, p)
 	if err != nil {
 		return appConversationStarted{}, err
@@ -1361,7 +1362,7 @@ func (s *Service) launchAppConversation(ctx context.Context, app appConversation
 		}
 	}
 	if p.Purpose == "" && !app.Guest && p.Main && strings.TrimSpace(p.Runtime) == "" && strings.TrimSpace(p.Channel) == "" {
-		s.keepStartPick(ctx, &sess, p.Launcher, p.Model, p.Effort, p.Main)
+		s.models().KeepStartPick(ctx, &sess, p.Launcher, p.Model, p.Effort, p.Main)
 	}
 	if app.ReportTasks && !p.Main {
 		s.markReporter(ctx, sess.MachineID, sess.SessionID)
@@ -1412,7 +1413,7 @@ func (s *Service) startRoutes() {
 		ctx, cancel := context.WithTimeout(r.Context(), 110*time.Second)
 		defer cancel()
 		if in.Purpose != "" {
-			if _, err := s.resolveModel(ctx, in.Purpose); err != nil {
+			if _, err := s.models().ResolveModel(ctx, in.Purpose); err != nil {
 				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("purpose %q: %w", in.Purpose, err))
 				return
 			}
@@ -1425,8 +1426,8 @@ func (s *Service) startRoutes() {
 			apierr.WriteCode(w, http.StatusForbidden, "permission_denied", i18n.Err("apierr-apierr.health_start_forbidden"))
 			return
 		}
-		if in.Model = strings.TrimSpace(in.Model); checkModelID(in.Model) != nil {
-			apierr.Write(w, http.StatusBadRequest, checkModelID(in.Model))
+		if in.Model = strings.TrimSpace(in.Model); models.CheckModelID(in.Model) != nil {
+			apierr.Write(w, http.StatusBadRequest, models.CheckModelID(in.Model))
 			return
 		}
 		if err := in.Orchestrator.Validate(); err != nil {
@@ -1473,10 +1474,10 @@ func (s *Service) startRoutes() {
 			}
 		}
 		result, err := s.launchAppConversation(ctx, p)
-		var refused *pickError
+		var refused *models.PickError
 		switch {
 		case errors.As(err, &refused):
-			apierr.Write(w, refused.status, refused.err)
+			apierr.Write(w, refused.Status, refused.Err)
 		case err != nil:
 			apierr.Call(w, err)
 		default:
@@ -1717,7 +1718,7 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 		params["origin_known"] = true // an empty origin is an explicit ordinary decision, including on assistant.model
 	}
 	if originKnown && origin == OriginInbox {
-		ctx = context.WithValue(ctx, inboxAssistantFitKey{}, true)
+		ctx = context.WithValue(ctx, models.InboxAssistantFitKey{}, true)
 	}
 	if !originKnown || origin == OriginInbox {
 		delete(params, "agy_mode")
@@ -1789,7 +1790,7 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 		// The manager default is a Claude Code resume policy. Other agents keep their saved AppMode even when their
 		// declared mode list contains the default; an unknown launcher keeps the node's existing validation path.
 		if used != "" && used != "claude" {
-			if agent := s.launcherAgent(withUnhidden(ctx, used), executionMachine, used); agent != "" && agent != "claude" {
+			if agent := s.models().LauncherAgent(models.WithUnhidden(ctx, used), executionMachine, used); agent != "" && agent != "claude" {
 				return
 			}
 		}
@@ -1805,11 +1806,11 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 	}()
 	if err := s.sendModel(ctx, p.MachineID, p.SessionID, params, s.appLang(ctx, p.Lang)); err != nil {
 		sendModelFailed = true
-		var other *launcherOtherKind
+		var other *models.LauncherOtherKind
 		if errors.As(err, &other) {
-			return nil, false, other.rpcError(s.appLang(ctx, p.Lang)) // 409 launcher_other_kind, with the kinds for the app
+			return nil, false, other.RpcError(s.appLang(ctx, p.Lang)) // 409 launcher_other_kind, with the kinds for the app
 		}
-		if storedPickRefused(err) {
+		if models.StoredPickRefused(err) {
 			return nil, false, err // the conversation's pick is out of scope or gone: its code goes to the app (model_pick.go)
 		}
 		return nil, false, badRequest(err, s.appLang(ctx, p.Lang)) // a typed model that is no id is the app's user's to read
@@ -1825,7 +1826,7 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 			}
 			if _, command := agentprompt.WorkflowCommand(text); command {
 				if used, _ := params["launcher"].(string); agent == "" && used != "" {
-					agent = s.launcherAgent(withUnhidden(ctx, used), s.logicalExecutionMachine(ctx, p.MachineID, p.SessionID), used)
+					agent = s.models().LauncherAgent(models.WithUnhidden(ctx, used), s.logicalExecutionMachine(ctx, p.MachineID, p.SessionID), used)
 				}
 			}
 			left := s.handoffForAgent(ctx, p.SessionID, agent, text)
@@ -1854,7 +1855,7 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 // …/conversations/{id}/model, model_pick.go), its effort under the message's own: that is the user's choice for the
 // conversation, so it is never replaced; a pick that can't run here refuses the message, saying why in lang.
 func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[string]any, lang i18n.Lang) error {
-	ctx = withLauncherPurpose(ctx, "assistant")
+	ctx = models.WithLauncherPurpose(ctx, "assistant")
 	delete(p, "external")
 	cfg := s.settings(ctx)
 	p["is_main"] = cfg.Main != "" && cfg.Main == sid && cfg.mainRouteMachine() == machine
@@ -1890,7 +1891,7 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	picked := false // a model picked with this message
 	if m, ok := p["model"].(string); ok && strings.TrimSpace(m) != "" {
 		m = strings.TrimSpace(m)
-		if err := checkModelID(m); err != nil {
+		if err := models.CheckModelID(m); err != nil {
 			return err
 		}
 		p["model"], picked = m, !inheritedLarkModel
@@ -1901,12 +1902,12 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	}
 	asked := l != "" // picked in the chat's menu for this message
 	if asked {
-		if err := s.otherKindPick(ctx, machine, sid, l); err != nil {
+		if err := s.models().OtherKindPick(ctx, machine, sid, l); err != nil {
 			return err // another agent kind can't resume this conversation: refused, not swapped on the node
 		}
 	}
 	if !asked {
-		pick, ok, err := s.readModelPick(ctx, machine, sid)
+		pick, ok, err := s.models().ReadModelPick(ctx, machine, sid)
 		if err != nil {
 			return err // an unreadable pick book is not permission to fall back to the default
 		}
@@ -1931,16 +1932,16 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 			if p["is_main"] != true {
 				return nil
 			}
-			record, err := s.modelRecord(ctx, purposeMain)
+			record, err := s.models().ModelRecord(ctx, models.PurposeMain)
 			if err != nil {
 				return err
 			}
 			if record.Binding == (ModelBinding{}) {
-				resolved, err := s.resolveModel(ctx, purposeMain)
+				resolved, err := s.models().ResolveModel(ctx, models.PurposeMain)
 				if err != nil {
 					return err
 				}
-				if c.Launcher == "" || resolved.Provider != launcherProvider(c.Launcher) || (resolved.Model == "" && resolved.Effort == "") {
+				if c.Launcher == "" || resolved.Provider != models.LauncherProvider(c.Launcher) || (resolved.Model == "" && resolved.Effort == "") {
 					return nil
 				}
 			}
@@ -1976,16 +1977,16 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	// gone or no longer compatible. Replacing it with launcherNow here would bypass that policy before it can run.
 	if l != "" {
 		model, _ := p["model"].(string)
-		fit, refusal := s.mainChatFit(ctx, machine, l)
+		fit, refusal := s.models().MainChatFit(ctx, machine, l)
 		switch {
-		case fit == mainChatRefused && asked:
+		case fit == models.MainChatRefused && asked:
 			return refusal
-		case fit == mainChatFits && model != "" && !picked:
-			resolved, ok := s.resolveLauncherModel(ctx, machine, l, model)
+		case fit == models.MainChatFits && model != "" && !picked:
+			resolved, ok := s.models().ResolveLauncherModel(ctx, machine, l, model)
 			if !ok {
 				s.logf("[%s] %s: model %s is not in %s's list any more, using its default", machine, short(sid), model, l)
 				delete(p, "model")
-				leaveLauncherNote(ctx, i18n.T(lang, "assistant-start.model_missing", i18n.Args{"model": model, "launcher": l}))
+				models.LeaveLauncherNote(ctx, i18n.T(lang, "assistant-start.model_missing", i18n.Args{"model": model, "launcher": l}))
 			} else if resolved != "" && resolved != model {
 				// The gateway echoed a routed name for an older node's row: send the launcher's clean declared id.
 				p["model"] = resolved
@@ -1997,20 +1998,20 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	// writes to it: the hub's relays already do (backgroundModel), so a message typed to it must too.
 	purpose := s.conversationModelPurpose(ctx, machine, sid)
 	if pickedLauncher {
-		if err := s.applyPickedModel(ctx, p); err != nil {
+		if err := s.models().ApplyPickedModel(ctx, p); err != nil {
 			return err
 		}
 	} else {
-		if err := preservePermissionMode(p, func() error { return s.applyModel(ctx, purpose, p) }); err != nil {
+		if err := preservePermissionMode(p, func() error { return s.models().ApplyModel(ctx, purpose, p) }); err != nil {
 			return err
 		}
 	}
-	if purpose == purposeMain {
-		if err := s.mainDefaultExecution(ctx, machine, sid, p); err != nil {
+	if purpose == models.PurposeMain {
+		if err := s.models().MainDefaultExecution(ctx, machine, sid, p); err != nil {
 			return err
 		}
 	}
-	_, err := s.finishMainChatModel(ctx, machine, purpose, p, pickedLauncher)
+	_, err := s.models().FinishMainChatModel(ctx, machine, purpose, p, pickedLauncher)
 	return err
 }
 
@@ -2032,32 +2033,34 @@ func preservePermissionMode(p map[string]any, fn func() error) error {
 // sendOnPick puts conversation sid's pick into p (sendModel): its launcher, model and effort (an effort sent with the
 // message wins), checked and fingerprinted like a message's pick. One that can't run on machine, or runs the other
 // agent kind (launcher_kind.go), refuses the message.
-func (s *Service) sendOnPick(ctx context.Context, machine, sid string, p map[string]any, pick modelPick, lang i18n.Lang) error {
+func (s *Service) sendOnPick(ctx context.Context, machine, sid string, p map[string]any, pick models.ModelPick, lang i18n.Lang) error {
 	if proto.IsExternalLauncher(pick.Launcher) {
 		var err error
-		ctx, err = s.externalPickContext(ctx, machine, sid, pick)
+		ctx, err = s.models().ExternalPickContext(ctx, machine, sid, pick)
 		if err != nil {
 			return err
 		}
 	} else {
-		if err := s.modelPickRefusal(ctx, machine, pick.Launcher, lang, true); err != nil {
+		if err := s.models().ModelPickRefusal(ctx, machine, pick.Launcher, lang, true); err != nil {
 			return err
 		}
 		pick.MachineID = machine
 	}
-	if err := s.otherKindPick(ctx, machine, sid, pick.Launcher); err != nil {
+	if err := s.models().OtherKindPick(ctx, machine, sid, pick.Launcher); err != nil {
 		return err
 	}
-	return preservePermissionMode(p, func() error { return s.applyPickFor(ctx, s.conversationModelPurpose(ctx, machine, sid), p, pick) })
+	return preservePermissionMode(p, func() error {
+		return s.models().ApplyPickFor(ctx, s.conversationModelPurpose(ctx, machine, sid), p, pick)
+	})
 }
 
 func (s *Service) conversationModelPurpose(ctx context.Context, machine, sid string) string {
 	cfg := s.settings(ctx)
 	if cfg.Main != "" && cfg.Main == sid && cfg.mainRouteMachine() == machine {
-		return purposeMain
+		return models.PurposeMain
 	}
 	if s.isBackground(ctx, sid) {
-		return purposeSupervise
+		return models.PurposeSupervise
 	}
 	return "assistant"
 }
@@ -2129,4 +2132,160 @@ func answerLanguage(locale string) string {
 		return ""
 	}
 	return l.Name()
+}
+
+func (s *Service) externalSpaceAllowed(ctx context.Context, space string) bool {
+	e, ok := s.spaceTrack(ctx, space)
+	return ok && (e.Config.Dispatch == nil || e.Config.Dispatch.ExternalAdapters.Allows())
+}
+
+func (s *Service) externalMainScope(ctx context.Context, machine, sid string) bool {
+	cfg, known := s.savedSettings(ctx)
+	cfg = s.effective(ctx, cfg)
+	return known && sid != "" && cfg.Main == sid && cfg.mainRouteMachine() == machine && s.externalSessionScope(ctx, machine, sid)
+}
+
+func (s *Service) externalSpaceScope(ctx context.Context, machine, sid string) bool {
+	if sid == "" || machine == "" {
+		return false
+	}
+	space := ""
+	if sess, ok := s.nodeSession(machine, sid); ok {
+		space = sess.Space
+	} else if sess, ok := s.session(ctx, machine, sid); ok && sess.Assistant && sess.PaneID == "" && sess.Origin != OriginMeeting {
+		space = sess.Space
+	} else if s.settings(ctx).MachineID != machine {
+		return false
+	}
+	if space == "" {
+		space, _ = s.conversationSpace(ctx, sid)
+	}
+	return s.externalSpaceAllowed(ctx, space) && s.externalSessionScope(ctx, machine, sid)
+}
+
+func (s *Service) externalScope(ctx context.Context, machine, sid string) bool {
+	return s.externalMainScope(ctx, machine, sid) || s.externalSpaceScope(ctx, machine, sid)
+}
+
+func (s *Service) externalSessionScope(ctx context.Context, machine, sid string) bool {
+	_, guest, err := s.guestOf(ctx, machine, sid)
+	if err != nil || guest {
+		return false
+	}
+	if sess, ok := s.nodeSession(machine, sid); ok {
+		if sess.PaneID != "" || sess.Origin == OriginMeeting {
+			return false
+		}
+		if sess.Space != "" && !s.externalSpaceAllowed(ctx, sess.Space) {
+			return false
+		}
+		if sess.Cwd != "" {
+			m, known := s.fleetMachine(machine)
+			if !known || !m.isAssistant(sess) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+type externalMainStartKey struct{}
+
+type externalMainStart struct {
+	session string
+	pick    models.ModelPick
+}
+
+// externalMainStartScope is a one-start authority made only by startMain under its lock.
+// The persisted handoff, not a client's main flag or session ID, proves the cleared choice.
+func (s *Service) externalMainStartScope(ctx context.Context, machine, sid string, pick models.ModelPick) bool {
+	start, ok := ctx.Value(externalMainStartKey{}).(externalMainStart)
+	if !ok || start.session != sid || start.pick != pick || pick.MachineID != machine || sid == "" {
+		return false
+	}
+	cfg, known := s.savedSettings(ctx)
+	cfg = s.effective(ctx, cfg)
+	if !known || cfg.Main != "" && (cfg.Main != sid || cfg.mainRouteMachine() != machine) {
+		return false
+	}
+	h, err := s.readHandoff(ctx)
+	return err == nil && h.From == "" && h.For == sid && h.Pick != nil && *h.Pick == pick && s.externalSessionScope(ctx, machine, sid)
+}
+
+// prepareExternalMain reserves the cleared choice's new ID before any node call. A failed
+// start keeps this reservation, so retries and manager restarts cannot change its source.
+func (s *Service) prepareExternalMain(ctx context.Context, p StartParams, h mainHandoff) (context.Context, StartParams, mainHandoff, error) {
+	if h.Pick == nil || h.Pick.Model == "" {
+		return ctx, p, h, i18n.Err("external-adapter.scope_required")
+	}
+	if h.For == "" {
+		h.For = newGuestSessionID()
+		if err := s.saveHandoff(ctx, h); err != nil {
+			return ctx, p, h, err
+		}
+	}
+	ctx = context.WithValue(ctx, externalMainStartKey{}, externalMainStart{session: h.For, pick: *h.Pick})
+	if !s.externalMainStartScope(ctx, h.Pick.MachineID, h.For, *h.Pick) {
+		return ctx, p, h, i18n.Err("external-adapter.scope_required")
+	}
+	conflict := false
+	if err := s.models().UpdateModelPick(ctx, h.For, func(current models.ModelPick, had bool) (*models.ModelPick, bool) {
+		if had && current != *h.Pick {
+			conflict = true
+			return nil, false // the user changed this reserved conversation while its start was being retried
+		}
+		return h.Pick, true
+	}); err != nil {
+		return ctx, p, h, err
+	}
+	if conflict {
+		return ctx, p, h, i18n.Err("external-adapter.scope_required")
+	}
+	ctx, err := s.models().ExternalPickContext(ctx, h.Pick.MachineID, h.For, *h.Pick)
+	if err != nil {
+		return ctx, p, h, err
+	}
+	p.MachineID, p.NewSessionID = h.Pick.MachineID, h.For
+	return ctx, p, h, nil
+}
+
+type externalSpaceStartKey struct{}
+type externalSpaceStart struct {
+	machine, session, space string
+	pick                    models.ModelPick
+}
+
+func (s *Service) externalSpaceStartScope(ctx context.Context, machine, sid string, pick models.ModelPick) bool {
+	st, ok := ctx.Value(externalSpaceStartKey{}).(externalSpaceStart)
+	return ok && st.machine == machine && st.session == sid && st.pick == pick && pick.MachineID == machine && sid != "" &&
+		s.externalSpaceAllowed(ctx, st.space) && s.externalSessionScope(ctx, machine, sid)
+}
+
+func (s *Service) externalStartScope(ctx context.Context, machine, sid string, pick models.ModelPick) bool {
+	return s.externalMainStartScope(ctx, machine, sid, pick) || s.externalSpaceStartScope(ctx, machine, sid, pick)
+}
+
+func (s *Service) prepareExternalSpace(ctx context.Context, machine string, p StartParams) (context.Context, StartParams, *models.ModelPick, func(), error) {
+	if p.GuestTools != nil || p.Purpose != "" || !s.externalSpaceAllowed(ctx, p.Space) {
+		return ctx, p, nil, nil, i18n.Err("external-adapter.scope_required")
+	}
+	e, err := s.models().ExternalTarget(ctx, machine, p.Launcher)
+	if err != nil {
+		return ctx, p, nil, nil, err
+	}
+	if p.Model, err = models.ExternalModel(e, p.Model); err != nil {
+		return ctx, p, nil, nil, err
+	}
+	p.NewSessionID = cmp.Or(p.NewSessionID, newGuestSessionID())
+	pick := models.ModelPick{MachineID: machine, Launcher: p.Launcher, Model: p.Model, Effort: p.Effort, Runtime: p.Runtime, Channel: p.Channel, At: time.Now().UTC()}
+	ctx = context.WithValue(ctx, externalSpaceStartKey{}, externalSpaceStart{machine: machine, session: p.NewSessionID, space: p.Space, pick: pick})
+	if err := s.models().SetModelPick(ctx, p.NewSessionID, &pick); err != nil {
+		return ctx, p, nil, nil, err
+	}
+	cleanup := func() { _ = s.models().SetModelPick(context.WithoutCancel(ctx), p.NewSessionID, nil) }
+	if ctx, err = s.models().ExternalPickContext(ctx, machine, p.NewSessionID, pick); err != nil {
+		cleanup()
+		return ctx, p, nil, nil, err
+	}
+	return ctx, p, &pick, cleanup, nil
 }

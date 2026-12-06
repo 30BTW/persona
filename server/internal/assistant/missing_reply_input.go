@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -90,7 +91,7 @@ func (s *Service) replyInputCurrent(ctx context.Context, machine, sid string, ow
 // recheckMissingReplies covers a manager that comes up after a node stopped
 // reporting a live owner turn. Only recent recorded inputs are candidates.
 func (s *Service) recheckMissingReplies(ctx context.Context, machine string, list []proto.Session) {
-	st, ok := s.store().(settingsPrefixStore)
+	st, ok := s.store().(models.SettingsPrefixStore)
 	if !ok {
 		return
 	}

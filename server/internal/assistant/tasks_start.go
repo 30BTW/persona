@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome"
@@ -142,7 +143,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		if p.Tasks[i].Machine == "" && (p.Tasks[i].backendWorkspace() || p.Tasks[i].containerWorkspace()) {
 			return nil, planInvalid{errors.New("workspace.backend and workspace.container require an explicit machine")}
 		}
-		if err := checkModelID(p.Tasks[i].Model); err != nil { // typed on the card (#1644): refused before anything starts
+		if err := models.CheckModelID(p.Tasks[i].Model); err != nil { // typed on the card (#1644): refused before anything starts
 			return nil, planInvalid{err}
 		}
 		if err := p.Tasks[i].ModelAliases.Validate(); err != nil {
@@ -169,7 +170,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			ReadonlyWork: preview.Readonly, Todo: preview.TodoID,
 		}
 		if _, df := kitoutcome.Unpack(launchadapt.DraftFromTaskPlan(draftIn)); df != nil {
-			return nil, planInvalid{formatLaunchFailure(df, s.lang(ctx))}
+			return nil, planInvalid{models.FormatLaunchFailure(df, s.lang(ctx))}
 		}
 		if p.Tasks[i].Machine != "" {
 			if !s.placeTask(ctx, &p.Tasks[i]) {
@@ -1563,7 +1564,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		defer rcancel()
 		ctx = rctx
 		mid, sid, err = s.startTaskAgent(ctx, &t, retry)
-	} else if !t.reconnectReplay && t.startAttempt == nil && !t.startWithoutReplay() && err != nil && ctx.Err() == nil && !startStalled(err) &&
+	} else if !t.reconnectReplay && t.startAttempt == nil && !t.startWithoutReplay() && err != nil && ctx.Err() == nil && !models.StartStalled(err) &&
 		!errors.As(err, &quota) && !errors.As(err, &wsWait) && !errors.As(err, &blocked) {
 		// The machine's link dropped (a node restarting, a tunnel blinking): try once more after a moment. Any other
 		// launcher failure may move a flexible task, after verifying its directory on the destination.
@@ -1660,7 +1661,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	launched := err == nil
 	linkedDone := false
 	if !launched && t.Dispatch != nil {
-		if t.tierChoice == nil || !t.tierChoice.quotaBlocked {
+		if t.tierChoice == nil || !t.tierChoice.QuotaBlocked {
 			t.Dispatch.QuotaNote = ""
 		}
 		// A failed start keeps its dispatch, with the candidate's failed starts in a row, for the next try to read
@@ -1797,7 +1798,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer cancel()
 	limit := 200
-	if code, _ := codedStartRefusal(err); code != "" {
+	if code, _ := models.CodedStartRefusal(err); code != "" {
 		limit = proto.CodedStartErrorMax // the hub's sentence, whose remedy comes last (#1642): kept whole
 	}
 	reason := clip(oneLine(s.startFailureText(ctx, t.Machine, err)), limit)
@@ -1808,7 +1809,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	}
 	// The new tab's shell waits on a question, or the agent's screen stopped, and the computer keeps the tab: a
 	// supervised task's start is remedied first, not failed yet (start_remedy.go, #2570).
-	code, args := codedStartRefusal(err)
+	code, args := models.CodedStartRefusal(err)
 	// The launcher this start ran, when the refusal does not name it: a tier, a start-defaults policy or the agent.new
 	// binding may have chosen it, which the plan does not keep, and a retry on another launcher starts from it
 	// (ranLauncher, #10365).
@@ -1816,7 +1817,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		if args == nil {
 			args = map[string]string{}
 		}
-		args["launcher"] = s.startLauncher(ctx, t.Launcher)
+		args["launcher"] = s.models().StartLauncher(ctx, t.Launcher)
 	}
 	if !t.usesPreparedWorkspace() && t.RequestGate == "" && s.beginRemedy(ctx, planID, i, t, err, code, args, reason) {
 		return
@@ -2143,7 +2144,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 		if with.launcher == "" && with.model != "" {
 			return nil, false, planInvalid{i18n.Err("assistant-tasks.retry_model_without_launcher")}
 		}
-		if err := checkModelID(with.model); err != nil {
+		if err := models.CheckModelID(with.model); err != nil {
 			return nil, false, planInvalid{err}
 		}
 		from := s.ranLauncher(ctx, t)
@@ -2699,4 +2700,13 @@ func (s *Service) dismissPlan(ctx context.Context, id string) (*TaskPlan, error)
 	}
 	s.broadcastEvent(ctx, assistantwire.TaskPlanEvent[*TaskPlan]{Type: assistantwire.TaskPlanChanged, Plan: s.planWithSpace(ctx, p)})
 	return p, nil
+}
+
+// failedStart is whether a start's error counts against its candidate: a start that waits in a queue (admission, a
+// workspace, a gateway's quota) or was handled elsewhere did not fail.
+func failedStart(err error) bool {
+	var quota *gatewayQuotaWaitError
+	var wsWait *workspaceBusyQueueError
+	return err != nil && !errors.As(err, &quota) && !errors.As(err, &wsWait) && !isAdmissionDenied(err) &&
+		!errors.Is(err, errGatewayTaskHandled)
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -119,16 +120,16 @@ func decodeLauncherImportInput(args json.RawMessage) (launcherImportInput, error
 // launcherImportGroups applies names without weakening the engine's grouping rules. A preview provider name selects
 // its whole group; a raw shell alias (or a variant's normalized name) selects only that alias. Selected aliases are
 // merged again through mergeZshrcAliases, so models, Existing and variants follow the same rules as an unfiltered import.
-func (s *Service) launcherImportGroups(ctx context.Context, in launcherImportInput) ([]importGroup, []storedLauncher, error) {
-	aliases, err := zshrcAliases(ctx, s, in.Machine)
+func (s *Service) launcherImportGroups(ctx context.Context, in launcherImportInput) ([]models.ImportGroup, []models.StoredLauncher, error) {
+	aliases, err := models.ZshrcAliases(ctx, s.models(), in.Machine)
 	if err != nil {
 		return nil, nil, errLauncherImportDiscovery
 	}
-	stored, known, err := s.storedKnown(ctx)
+	stored, known, err := s.models().StoredKnown(ctx)
 	if err != nil {
 		return nil, nil, errLauncherImportDiscovery
 	}
-	groups := mergeZshrcAliases(in.Machine, aliases, known)
+	groups := models.MergeZshrcAliases(in.Machine, aliases, known)
 	if len(in.Names) == 0 {
 		return groups, stored, nil
 	}
@@ -148,7 +149,7 @@ func (s *Service) launcherImportGroups(ctx context.Context, in launcherImportInp
 				found = true
 				break
 			}
-			for _, variant := range g.variants {
+			for _, variant := range g.VariantGroups {
 				if variant.Name == name {
 					selected[variant.Aliases[0]] = true
 					found = true
@@ -163,26 +164,26 @@ func (s *Service) launcherImportGroups(ctx context.Context, in launcherImportInp
 			return nil, nil, errLauncherImportName
 		}
 	}
-	aliases = slices.DeleteFunc(slices.Clone(aliases), func(a zshrcAlias) bool { return !selected[a.Alias] })
-	return mergeZshrcAliases(in.Machine, aliases, known), stored, nil
+	aliases = slices.DeleteFunc(slices.Clone(aliases), func(a models.ZshrcAlias) bool { return !selected[a.Alias] })
+	return models.MergeZshrcAliases(in.Machine, aliases, known), stored, nil
 }
 
-func launcherImportProviderOf(g importGroup) launcherImportProvider {
+func launcherImportProviderOf(g models.ImportGroup) launcherImportProvider {
 	out := launcherImportProvider{
-		Name: g.Name, Aliases: nonNil(slices.Clone(g.Aliases)), BaseURL: g.BaseURL,
+		Name: g.Name, Aliases: models.NonNil(slices.Clone(g.Aliases)), BaseURL: g.BaseURL,
 		Models: slices.Clone(g.Models), HasKey: g.HasKey, HasHeaders: g.HasHeaders, HasEnv: g.HasEnv,
 		EnvNames: slices.Clone(g.EnvNames), Existing: g.Existing, CreateAs: g.CreateAs, Differs: slices.Clone(g.Differs),
 	}
 	if out.Models == nil {
 		out.Models = []proto.ProviderModel{}
 	}
-	for _, variant := range g.variants {
+	for _, variant := range g.VariantGroups {
 		out.Variants = append(out.Variants, launcherImportProviderOf(variant))
 	}
 	return out
 }
 
-func launcherImportStoredProvider(l storedLauncher) launcherImportProvider {
+func launcherImportStoredProvider(l models.StoredLauncher) launcherImportProvider {
 	models := slices.Clone(l.Models)
 	if models == nil {
 		models = []proto.ProviderModel{}
@@ -208,10 +209,10 @@ func (s *Service) launcherImportPreview(ctx context.Context, in launcherImportIn
 	if err != nil {
 		return "", err
 	}
-	ctx = withSettingsMemo(ctx)
-	rc := s.zshrcLaunchers(ctx, false)
-	importNames(groups, s.importTaken(ctx, rc, stored))
-	s.importPreviewSources(ctx, in.Machine, rc, stored, groups)
+	ctx = models.WithSettingsMemo(ctx)
+	rc := s.models().ZshrcLaunchers(ctx, false)
+	models.ImportNames(groups, s.models().ImportTaken(ctx, rc, stored))
+	s.models().ImportPreviewSources(ctx, in.Machine, rc, stored, groups)
 	out := launcherImportPreviewOutput{Machine: in.Machine, Providers: make([]launcherImportProvider, 0, len(groups))}
 	for _, g := range groups {
 		out.Providers = append(out.Providers, launcherImportProviderOf(g))
@@ -226,7 +227,7 @@ func launcherImportBool(l i18n.Lang, value bool) string {
 	return i18n.T(l, "assistant-settings_tool.off")
 }
 
-func launcherImportCard(l i18n.Lang, picks []importGroup, in launcherImportInput) string {
+func launcherImportCard(l i18n.Lang, picks []models.ImportGroup, in launcherImportInput) string {
 	lines := make([]string, 0, len(picks)+1)
 	for _, g := range picks {
 		action, name := i18n.T(l, "assistant-settings_tool.launcher_import_create"), cmp.Or(g.CreateAs, g.Name)
@@ -266,21 +267,21 @@ func (s *Service) prepareLauncherImportCommit(ctx context.Context, in launcherIm
 	if err != nil {
 		return nil, err
 	}
-	ctx = withSettingsMemo(ctx)
-	rc := s.zshrcLaunchers(ctx, false)
-	importNames(groups, s.importTaken(ctx, rc, stored))
-	body := importBody{Machine: in.Machine, Providers: make([]string, 0, len(groups)), HideAliases: in.HideOriginals}
+	ctx = models.WithSettingsMemo(ctx)
+	rc := s.models().ZshrcLaunchers(ctx, false)
+	models.ImportNames(groups, s.models().ImportTaken(ctx, rc, stored))
+	body := models.ImportBody{Machine: in.Machine, Providers: make([]string, 0, len(groups)), HideAliases: in.HideOriginals}
 	for _, g := range groups {
 		body.Providers = append(body.Providers, g.Name)
-		if in.Split && len(g.variants) > 0 {
+		if in.Split && len(g.VariantGroups) > 0 {
 			body.Split = append(body.Split, g.Name)
 		}
 	}
-	picks, err := importPicks(groups, body)
+	picks, err := models.ImportPicks(groups, body)
 	if err != nil || len(picks) == 0 {
 		return nil, errLauncherImportName
 	}
-	remote := s.importRemoteAliases(ctx, groups, body, rc, stored)
+	remote := s.models().ImportRemoteAliases(ctx, groups, body, rc, stored)
 	return &ownChange{
 		cardText: func(l i18n.Lang) string { return launcherImportCard(l, picks, in) },
 		apply: func(ctx context.Context) (text string, err error) {
@@ -298,26 +299,26 @@ func (s *Service) prepareLauncherImportCommit(ctx context.Context, in launcherIm
 			}()
 			ctx, cancel := context.WithTimeout(ctx, launcherImportOperationTimeout)
 			defer cancel()
-			result, err := s.importLaunchers(ctx, groups, body, rc, remote)
+			result, err := s.models().ImportLaunchers(ctx, groups, body, rc, remote)
 			if err != nil {
 				return "", errLauncherImportCommit
 			}
 			committed = true
-			var list []storedLauncher
+			var list []models.StoredLauncher
 			func() {
-				s.models.mu.Lock()
-				defer s.models.mu.Unlock()
-				list, err = s.readStoredLaunchers(ctx)
+				s.models().LockModels()
+				defer s.models().UnlockModels()
+				list, err = s.models().ReadStoredLaunchers(ctx)
 			}()
 			if err != nil {
 				return "", errLauncherImportReadback
 			}
 			out := launcherImportCommitOutput{
-				Machine: in.Machine, Created: nonNil(result.Created), Updated: nonNil(result.Updated), Hidden: nonNil(result.Hidden),
+				Machine: in.Machine, Created: models.NonNil(result.Created), Updated: models.NonNil(result.Updated), Hidden: models.NonNil(result.Hidden),
 				Providers: make([]launcherImportProvider, 0, len(result.Created)+len(result.Updated)),
 			}
 			for _, name := range append(slices.Clone(result.Created), result.Updated...) {
-				if i := slices.IndexFunc(list, func(l storedLauncher) bool { return l.Name == name }); i >= 0 && !slices.ContainsFunc(out.Providers, func(p launcherImportProvider) bool { return p.Name == name }) {
+				if i := slices.IndexFunc(list, func(l models.StoredLauncher) bool { return l.Name == name }); i >= 0 && !slices.ContainsFunc(out.Providers, func(p launcherImportProvider) bool { return p.Name == name }) {
 					out.Providers = append(out.Providers, launcherImportStoredProvider(list[i]))
 				}
 			}

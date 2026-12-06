@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,8 +11,11 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func a2aSessionCaller(ref a2aRef) a2aCaller {
@@ -213,7 +217,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 	}
 	view := t.view()
 	if t != nil && t.Launch != nil && t.Launch.Resolved != nil {
-		view.LaunchNote = formatLaunchNotices(*t.Launch.Resolved, s.lang(ctx))
+		view.LaunchNote = models.FormatLaunchNotices(*t.Launch.Resolved, s.lang(ctx))
 	}
 	return view, nil
 }
@@ -422,4 +426,51 @@ func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, 
 		}
 	}
 	return out
+}
+
+func (s *Service) resolveA2ALaunch(ctx context.Context, cfg assistantwire.A2AConfig, caller, to a2aRef, contextID string, launch *a2aLaunch) error {
+	dev, ok := s.machineByName(ctx, to.Machine)
+	if launch == nil || to.Session != "" || contextID != "" || !ok || dev.ID != to.Machine || !s.a2aMachineAllowed(ctx, cfg, to.Machine) || !cfg.LaunchAllowed() {
+		return nil
+	}
+	ceiling, reqPerm, reqCap := "readonly", strings.TrimSpace(launch.PermissionMode), strings.TrimSpace(launch.Capability)
+	if reqPerm != "" {
+		mode, err := s.a2aLaunchPermissionMode(ctx, caller, reqPerm)
+		if err != nil {
+			return err
+		}
+		launch.PermissionMode, reqPerm = mode, mode
+	}
+	if want := cmp.Or(reqCap, reqPerm); want != "" && want != "plan" && want != "readonly" {
+		if _, err := s.a2aLaunchPermissionMode(ctx, caller, want); err == nil {
+			ceiling = "full"
+		}
+	} else if _, err := s.a2aLaunchPermissionMode(ctx, caller, "bypassPermissions"); err == nil {
+		ceiling = "full"
+	} else if _, err := s.a2aLaunchPermissionMode(ctx, caller, "default"); err == nil {
+		ceiling = "workspace"
+	}
+	callerSpace := ""
+	if row, ok := s.a2aSessionRow(ctx, caller); ok {
+		callerSpace = runSpace(row)
+	}
+	resolved, _, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
+		Draft: assistantwire.LaunchDraftInput{
+			Machine: to.Machine, Workdir: launch.CWD, Branch: launch.Branch, Preset: launch.Tier,
+			Runtime: launch.Runtime, Channel: launch.Channel, Launcher: launch.Launcher, Model: launch.Model,
+			Effort: launch.Effort, Speed: launch.Speed, Capability: launch.Capability, LegacyPermissionMode: launch.PermissionMode,
+		},
+		DraftFn: launchadapt.DraftFromA2ASend, Space: callerSpace, Target: &dev,
+		IgnorePresetPermission: true, AllowUnlistedExplicitLauncher: true, AllowManagedAgyReadonly: true,
+		Caller: assistantwire.LaunchCallerInput{Ceiling: ceiling, ParentMachine: caller.Machine, ParentSession: caller.Session, Outbound: "allowed"},
+	})
+	if err != nil {
+		var re *rpc.Error
+		if errors.As(err, &re) && re.Code == "readonly_unsupported" {
+			return err
+		}
+		return fmt.Errorf("%w; nothing was started", err)
+	}
+	launch.Resolved = &resolved
+	return nil
 }

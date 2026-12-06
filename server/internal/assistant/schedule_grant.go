@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -119,7 +120,7 @@ func (s *Service) taskGrantBasis(ctx context.Context, t Task) (string, error) {
 	if t.Tier != "" {
 		return t.grantBasis(), nil // as its runs consume it (taskRecordSnapshot)
 	}
-	record, err := s.modelRecord(ctx, "task."+t.ID)
+	record, err := s.models().ModelRecord(ctx, "task."+t.ID)
 	if err != nil {
 		return "", err
 	}
@@ -130,7 +131,7 @@ func (s *Service) taskGrantBasis(ctx context.Context, t Task) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return t.grantBasis(mergeModel(base, record.Binding)), nil
+	return t.grantBasis(models.MergeModel(base, record.Binding)), nil
 }
 
 type scheduleGrantKey struct{}
@@ -152,8 +153,8 @@ func (s *Service) grantScheduleKind(ctx context.Context, id string, t PlanTask) 
 	if t.ScheduleBasis == "" {
 		return
 	}
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
+	s.models().LockModels()
+	defer s.models().UnlockModels()
 	sc, err := s.lockedSchedule(ctx)
 	if err != nil {
 		s.logf("schedule grant: task %s: %v", id, err)

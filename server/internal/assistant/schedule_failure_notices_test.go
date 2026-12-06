@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -669,13 +670,13 @@ func TestTierUnreadableCatalogStaysUnknown(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newTestService(t, f)
 	f.launcherList = []proto.Launcher{{Name: "fast"}, {Name: "claude"}}
-	putTierProfiles(t, s, "economy", map[string]ModelTier{
-		"dev": {Launcher: "fast", Model: "m0", Candidates: []TierCandidate{{Launcher: "fast", Model: "m0"}, {Launcher: "claude", Model: "m1"}}},
+	putTierProfiles(t, s, "economy", map[string]models.ModelTier{
+		"dev": {Launcher: "fast", Model: "m0", Candidates: []models.TierCandidate{{Launcher: "fast", Model: "m0"}, {Launcher: "claude", Model: "m1"}}},
 	}, nil)
 	f.answerNode(assistantwire.DeviceLaunchersModels, func(string, json.RawMessage) (any, error) {
 		return nil, errors.New("model list unavailable")
 	})
-	pick, err := s.pickTierCandidate(context.Background(), "dev", tierFacts{Machine: "server"})
+	pick, err := s.models().PickTierCandidate(context.Background(), "dev", models.TierFacts{Machine: "server"})
 	if err != nil {
 		t.Fatal(err)
 	}

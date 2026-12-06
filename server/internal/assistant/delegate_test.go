@@ -151,14 +151,14 @@ func TestDelegateModel(t *testing.T) {
 		f.hello.Models.AI = ai.Config{BaseURL: "http://127.0.0.1:1", APIKeyFile: key, Model: tc.triage}
 		s := newTestService(t, f)
 		ctx := context.Background()
-		b, err := s.resolveModel(ctx, "agent.delegate")
+		b, err := s.models().ResolveModel(ctx, "agent.delegate")
 		if err != nil || b.Model != tc.want || b.Provider != "legacy.triage" {
 			t.Fatalf("%s: agent.delegate %+v %v, want %s", tc.triage, b, err, tc.want)
 		}
-		if b, _ := s.resolveModel(ctx, "agent.triage"); b.Model != tc.triage {
+		if b, _ := s.models().ResolveModel(ctx, "agent.triage"); b.Model != tc.triage {
 			t.Fatalf("agent.triage moved: %+v", b)
 		}
-		p, err := s.modelPurpose(ctx, "agent.delegate", s.modelProviders(ctx))
+		p, err := s.models().ModelPurpose(ctx, "agent.delegate", s.models().ModelProviders(ctx))
 		if err != nil || p.CategoryID != "agent.delegate" || len(p.Fields) == 0 || p.Effective.Model != tc.want {
 			t.Fatalf("%s: settings show %+v %v", tc.triage, p, err)
 		}
@@ -167,14 +167,14 @@ func TestDelegateModel(t *testing.T) {
 			t.Fatalf("%s: inherited from %q, want %q", tc.triage, p.InheritedFrom, want)
 		}
 		setModel(t, s, "agent.delegate", ModelBinding{Model: "claude-sonnet-5-5"})
-		if b, _ := s.resolveModel(ctx, "agent.delegate"); b.Model != "claude-sonnet-5-5" {
+		if b, _ := s.models().ResolveModel(ctx, "agent.delegate"); b.Model != "claude-sonnet-5-5" {
 			t.Fatalf("the user's pick: %+v", b)
 		}
-		if p, _ := s.modelPurpose(ctx, "agent.delegate", s.modelProviders(ctx)); p.InheritedFrom != "跟「信息筛选」同一个接入（hub 分拣 API）" {
+		if p, _ := s.models().ModelPurpose(ctx, "agent.delegate", s.models().ModelProviders(ctx)); p.InheritedFrom != "跟「信息筛选」同一个接入（hub 分拣 API）" {
 			t.Fatalf("%s: a model of the user's: inherited from %q", tc.triage, p.InheritedFrom)
 		}
 		setModel(t, s, "agent.delegate", ModelBinding{Provider: "launcher.claude", Model: "claude-sonnet-5-5"})
-		if p, _ := s.modelPurpose(ctx, "agent.delegate", s.modelProviders(ctx)); p.InheritedFrom != "" {
+		if p, _ := s.models().ModelPurpose(ctx, "agent.delegate", s.models().ModelProviders(ctx)); p.InheritedFrom != "" {
 			t.Fatalf("%s: a connection of the user's: inherited from %q", tc.triage, p.InheritedFrom)
 		}
 	}

@@ -153,7 +153,7 @@ func (s *Service) adoptStartedSession(ctx context.Context, m Device, launcher, c
 			if !launcherMatch && launcher != "" && sess.Agent == "agy" && (sess.Launcher == "" || sess.Launcher == "agy") {
 				if !wantAgentResolved {
 					wantAgentResolved = true
-					wantAgent = s.launcherAgent(ctx, m.ID, launcher)
+					wantAgent = s.models().LauncherAgent(ctx, m.ID, launcher)
 				}
 				launcherMatch = wantAgent == "agy"
 			}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -1226,7 +1227,7 @@ func (s *Service) judgeTaskDone(ctx context.Context, t Todo) (taskDoneCheck, err
 		// Spot-checking on: the judge records each criterion as delivery evidence; it never accepts or closes the task.
 		in.Checks = len(in.Criteria) > 0 && s.reviewSamplePercent(ctx) < 100
 	}
-	return judgeTaskDoneWith(ctx, s.purposeModel("inbox.judge"), in)
+	return judgeTaskDoneWith(ctx, s.models().PurposeModel("inbox.judge"), in)
 }
 
 // jsonModel is the one call each single-call judge makes (done, delegation, triage): a system and a user text in, a
@@ -1495,7 +1496,7 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 	if ai.IsNotConfigured(err) && c.Verdict != verdictNeedsUser {
 		// A missing provider is not a transient judge failure: keep the same localized explanation the settings row shows.
 		// A deterministic owner-only action remains actionable without a judge and must reach the visible wait (#5732).
-		c = taskDoneCheck{Verdict: verdictWaiting, Reason: mc(s.lang(ctx), s.noAPIStatus(ctx))}
+		c = taskDoneCheck{Verdict: verdictWaiting, Reason: models.Mc(s.lang(ctx), s.models().NoAPIStatus(ctx))}
 	}
 	if err == nil || ai.IsNotConfigured(err) {
 		s.keepTaskCheck(ctx, t, work, c) // why it is (not) done, on the todo (task_check.go)
@@ -1524,7 +1525,7 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 			}
 			reason := c.Reason
 			if reason == "" {
-				reason = mc(s.lang(ctx), doneReasonFallback)
+				reason = models.Mc(s.lang(ctx), doneReasonFallback)
 			}
 			if !worked {
 				work = t.CreatedAt

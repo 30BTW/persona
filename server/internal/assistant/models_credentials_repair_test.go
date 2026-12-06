@@ -10,9 +10,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
-func corruptProviderCredential(t *testing.T, st *memStore, index int, field string) []storedLauncher {
+func corruptProviderCredential(t *testing.T, st *memStore, index int, field string) []models.StoredLauncher {
 	t.Helper()
 	list := storedProviders(t, st)
 	switch field {
@@ -25,7 +27,7 @@ func corruptProviderCredential(t *testing.T, st *memStore, index int, field stri
 	default:
 		t.Fatalf("unknown credential field %s", field)
 	}
-	if err := st.PutSetting(context.Background(), launchersManagedKey, list); err != nil {
+	if err := st.PutSetting(context.Background(), models.LaunchersManagedKey, list); err != nil {
 		t.Fatal(err)
 	}
 	return list
@@ -67,7 +69,7 @@ func TestProviderCredentialRepairPreservesSealedRecords(t *testing.T) {
 				sealed = after[tc.index].EnvSealed
 				want.EnvSealed = sealed
 			}
-			if plain, err := s.openKey(sealed); err != nil || plain != tc.plain {
+			if plain, err := s.models().OpenKey(sealed); err != nil || plain != tc.plain {
 				t.Fatalf("replacement credential was not sealed: %v", err)
 			}
 			if !reflect.DeepEqual(want, after[tc.index]) || !reflect.DeepEqual(before[1-tc.index], after[1-tc.index]) {
@@ -86,7 +88,7 @@ func TestProviderCredentialRemovalPreservesHealthyProvider(t *testing.T) {
 			s, f, st := providerReadFixture(t)
 			if index == 1 {
 				for _, id := range []string{"kb", "inbox.triage"} {
-					if err := st.memStore.PutSetting(context.Background(), modelRecordKey(id), modelRecord{Binding: ModelBinding{Provider: "launcher.old_api"}}); err != nil {
+					if err := st.memStore.PutSetting(context.Background(), models.ModelRecordKey(id), models.ModelRecord{Binding: ModelBinding{Provider: "launcher.old_api"}}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -126,9 +128,9 @@ func TestProviderCredentialFailureRetainsRecordsAndNodeConfiguration(t *testing.
 			if !reflect.DeepEqual(want, got[0]) || !reflect.DeepEqual(before[1], got[1]) {
 				t.Fatal("unrelated edit changed the corrupt sealed record")
 			}
-			s.pushManaged(context.Background(), "")
-			s.pushManaged(context.Background(), "server") // the newly trusted computer's publication path
-			if calls := s.managedNodeCalls(context.Background(), "server"); len(calls) != 0 {
+			s.models().PushManaged(context.Background(), "")
+			s.models().PushManaged(context.Background(), "server") // the newly trusted computer's publication path
+			if calls := s.models().ManagedNodeCalls(context.Background(), "server"); len(calls) != 0 {
 				t.Fatal("credential failure produced reconnect configuration")
 			}
 			if len(providerPushes(f)) != count {
@@ -203,15 +205,15 @@ func TestProviderCredentialProfilePreservesOpaqueRecords(t *testing.T) {
 	s, f, st := providerReadFixture(t)
 	before := corruptProviderCredential(t, st.memStore, 1, "key")
 	pushes := providerPushes(f)
-	_, err := s.saveModelProfile(context.Background(), nil, "synthetic", ProfileActor{}, func(p *ModelProfile, _ bool) error {
+	_, err := s.models().SaveModelProfile(context.Background(), nil, "synthetic", models.ProfileActor{}, func(p *models.ModelProfile, _ bool) error {
 		p.Name = "Synthetic profile"
-		p.Launchers = map[string]LauncherModels{"old_launcher": {Model: profileValue("profile-model")}}
+		p.Launchers = map[string]models.LauncherModels{"old_launcher": {Model: models.ProfileValue("profile-model")}}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.applyModelProfile(context.Background(), "synthetic", ProfileActor{}); err != nil {
+	if _, err := s.models().ApplyModelProfile(context.Background(), "synthetic", models.ProfileActor{}); err != nil {
 		t.Fatal(err)
 	}
 	after := storedProviders(t, st.memStore)
@@ -223,7 +225,7 @@ func TestProviderCredentialProfilePreservesOpaqueRecords(t *testing.T) {
 	if !reflect.DeepEqual(pushes, providerPushes(f)) {
 		t.Fatal("profile notification published broken credentials")
 	}
-	if _, err := s.rollbackModelProfile(context.Background(), ProfileActor{}); err != nil {
+	if _, err := s.models().RollbackModelProfile(context.Background(), models.ProfileActor{}); err != nil {
 		t.Fatal(err)
 	}
 	rolled := storedProviders(t, st.memStore)

@@ -21,6 +21,8 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
 // The converged wire names (#11719): applies_when and candidates, with priority. The old names still decode, reads
@@ -144,7 +146,7 @@ func TestStartDefaultsPriorityOrdersAndFallsThrough(t *testing.T) {
 	}
 	// The top group's presets cannot run here: the next group is used, and the skip is named.
 	s, f = defaultsHub(t)
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"elsewhere": {Launcher: "other", Model: "o-1"},
 		"quick":     {Launcher: "gateway", Model: "gw-quick"},
 		"plain":     {Launcher: "claude", Model: "claude-plain"},
@@ -466,12 +468,12 @@ func TestTierModelResolutionErrorsLocalized(t *testing.T) {
 		setup                   func(*testing.T, *Service)
 	}{
 		{name: "no active profile", tier: "quick", key: "assistant-model_profiles.err_no_active_profile", wantEN: "no model profile is in use: switch to one with model_profile_switch, or leave tier out", setup: func(t *testing.T, s *Service) {
-			if err := s.putSetting(context.Background(), modelProfileStateKey, modelProfileState{}); err != nil {
+			if err := s.models().PutSetting(context.Background(), models.ModelProfileStateKey, models.ModelProfileState{}); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{name: "deleted active profile", tier: "quick", key: "assistant-model_profiles.err_active_profile_missing", wantEN: "the model profile in use (gone) no longer exists: switch to another with model_profile_switch, or leave tier out", args: i18n.Args{"profile": i18n.Verbatim("gone")}, setup: func(t *testing.T, s *Service) {
-			putTierProfiles(t, s, "gone", map[string]ModelTier{"quick": {Launcher: "claude"}}, nil)
+			putTierProfiles(t, s, "gone", map[string]models.ModelTier{"quick": {Launcher: "claude"}}, nil)
 		}},
 		{name: "unknown tier", tier: "typo", key: "assistant-model_profiles.err_tier_not_found", wantEN: "the model profile in use (P) has no tier typo; its tiers: deep, plain, quick", args: i18n.Args{"profile": i18n.Verbatim("P"), "tier": i18n.Verbatim("typo"), "tiers": i18n.Verbatim("deep, plain, quick")}},
 	} {
@@ -480,7 +482,7 @@ func TestTierModelResolutionErrorsLocalized(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(t, s)
 			}
-			_, err := s.pickTierCandidate(context.Background(), tc.tier, tierFacts{})
+			_, err := s.models().PickTierCandidate(context.Background(), tc.tier, models.TierFacts{})
 			if err == nil || err.Error() != tc.wantEN {
 				t.Fatalf("legacy error = %v, want %q", err, tc.wantEN)
 			}
@@ -553,7 +555,7 @@ func TestStartDefaultsPreviewCallerResolutionMatchesStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			str := func(k string) string { v, _ := tc.params[k].(string); return v }
-			_, _, realErr := s.resolveLaunch(context.Background(), launchResolveReq{
+			_, _, realErr := s.models().ResolveLaunch(context.Background(), models.LaunchResolveReq{
 				Draft:   assistantwire.LaunchDraftInput{Machine: "box", Launcher: str("launcher"), Model: str("model"), Preset: str("tier")},
 				DraftFn: launchadapt.DraftFromTaskPlan,
 				Caller:  assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
@@ -575,7 +577,7 @@ func TestStartDefaultsPreviewCallerResolutionMatchesStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.store().(*profileTaskStore).FailKey(modelProfilesKey, errors.New("profile read failed"))
+		s.store().(*profileTaskStore).FailKey(models.ModelProfilesKey, errors.New("profile read failed"))
 		code, out := postStartDefaultsPreview(t, s, `{"task":{"machine":"box"},"caller":{"tier":"quick"}}`)
 		if code != http.StatusInternalServerError || !strings.Contains(out["error"].(string), "profile read failed") {
 			t.Fatalf("profile read failure: %d %v", code, out)
@@ -760,7 +762,7 @@ func TestStartDefaultsPreviewMatchedRuleTrimsCallerEffort(t *testing.T) {
 // With no active profile every named tier is unknown, but its passed-over reason is still part of preview.
 func TestStartDefaultsPreviewNoProfileKeepsPassedOverReason(t *testing.T) {
 	s, _ := defaultsHub(t)
-	if err := s.putSetting(context.Background(), modelProfileStateKey, modelProfileState{}); err != nil {
+	if err := s.models().PutSetting(context.Background(), models.ModelProfileStateKey, models.ModelProfileState{}); err != nil {
 		t.Fatal(err)
 	}
 	code, out := postStartDefaultsPreview(t, s, `{"task":{"machine":"box"},"start_defaults":{"rules":[{"applies_when":{},"then":{"candidates":[{"name":"deep"}]}}]}}`)
@@ -932,7 +934,7 @@ func TestStartDefaultsPreviewTierSpeedValidation(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					s, f := defaultsHub(t)
-					saveTiers(t, s, map[string]ModelTier{"speed-tier": {Launcher: "gateway", Model: "gw-speed", Speed: tc.speed}})
+					saveTiers(t, s, map[string]models.ModelTier{"speed-tier": {Launcher: "gateway", Model: "gw-speed", Speed: tc.speed}})
 					before, err := json.Marshal(s.settings(context.Background()))
 					if err != nil {
 						t.Fatal(err)
@@ -991,14 +993,14 @@ func TestStartSpeedErrorsLocalized(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected resume speed error")
 	}
-	if _, _, err := s.resolveLaunch(context.Background(), launchResolveReq{
+	if _, _, err := s.models().ResolveLaunch(context.Background(), models.LaunchResolveReq{
 		Draft:   assistantwire.LaunchDraftInput{Machine: "box", Launcher: "gateway", Speed: "warp"},
 		DraftFn: launchadapt.DraftFromTaskPlan,
 		Caller:  assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 	}); err == nil {
 		t.Fatal("expected invalid speed error")
 	}
-	if _, _, err := s.resolveLaunch(context.Background(), launchResolveReq{
+	if _, _, err := s.models().ResolveLaunch(context.Background(), models.LaunchResolveReq{
 		Draft:   assistantwire.LaunchDraftInput{Machine: "box", Launcher: "gateway", Speed: "ultrafast"},
 		DraftFn: launchadapt.DraftFromTaskPlan,
 		Caller:  assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
@@ -1010,7 +1012,7 @@ func TestStartSpeedErrorsLocalized(t *testing.T) {
 // A tier-inherited speed refusal is localized through the actual preview relay, not only when calling the helper.
 func TestStartDefaultsPreviewSpeedErrorLocalized(t *testing.T) {
 	s, _ := defaultsHub(t)
-	saveTiers(t, s, map[string]ModelTier{"speed-tier": {Launcher: "gateway", Model: "gw-speed", Speed: "ultrafast"}})
+	saveTiers(t, s, map[string]models.ModelTier{"speed-tier": {Launcher: "gateway", Model: "gw-speed", Speed: "ultrafast"}})
 	body := `{"task":{"machine":"box"},"start_defaults":{"rules":[{"applies_when":{},"then":{"candidates":[{"name":"speed-tier"}]}}]}}`
 	res, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{
 		Method: http.MethodPost, Path: "/api/v1/assistant/start-defaults/preview", Body: []byte(body),
@@ -1128,16 +1130,16 @@ func TestStartDefaultsCandidateSourceScopesAndCachesHidden(t *testing.T) {
 			if tc.secretPresent {
 				f.zshrc["box"] = append(f.zshrc["box"], proto.Launcher{Name: "secret", Source: "zshrc"})
 			}
-			if err := s.putSetting(ctx, launchersHiddenKey, []string{"secret"}); err != nil {
+			if err := s.models().PutSetting(ctx, models.LaunchersHiddenKey, []string{"secret"}); err != nil {
 				t.Fatal(err)
 			}
-			tiers := map[string]ModelTier{
+			tiers := map[string]models.ModelTier{
 				"quick":    {Launcher: "gateway", Model: "gw-quick"},
 				"hidden-a": {Launcher: "secret", Model: "secret-a"},
 				"hidden-b": {Launcher: "secret", Model: "secret-b"},
 			}
 			for i := 0; i < 11; i++ {
-				tiers[fmt.Sprintf("unrelated-%d", i)] = ModelTier{Launcher: "secret", Model: "secret-other"}
+				tiers[fmt.Sprintf("unrelated-%d", i)] = models.ModelTier{Launcher: "secret", Model: "secret-other"}
 			}
 			saveTiers(t, s, tiers)
 			f.mu.Lock()
@@ -1145,7 +1147,7 @@ func TestStartDefaultsCandidateSourceScopesAndCachesHidden(t *testing.T) {
 			f.mu.Unlock()
 			task := defaultsTask()
 			params := map[string]any{}
-			s.applyStartPreset(ctx, &task, startPick{}, StartDefaults{Presets: tc.choices}, params)
+			s.applyStartPreset(ctx, &task, models.StartPick{}, StartDefaults{Presets: tc.choices}, params)
 			f.mu.Lock()
 			calls := 0
 			for _, call := range f.calls[before:] {
@@ -1170,10 +1172,10 @@ func TestStartDefaultsHiddenCandidateCacheIsPerLauncherAndAttempt(t *testing.T) 
 	s, f := defaultsHub(t)
 	ctx := context.Background()
 	f.zshrc["box"] = append(f.zshrc["box"], proto.Launcher{Name: "present", Source: "zshrc"})
-	if err := s.putSetting(ctx, launchersHiddenKey, []string{"present", "absent"}); err != nil {
+	if err := s.models().PutSetting(ctx, models.LaunchersHiddenKey, []string{"present", "absent"}); err != nil {
 		t.Fatal(err)
 	}
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"present": {Launcher: "present", Model: "present-model"},
 		"absent":  {Launcher: "absent", Model: "absent-model"},
 	})
@@ -1209,7 +1211,7 @@ func TestStartDefaultsHiddenCandidateCacheIsPerLauncherAndAttempt(t *testing.T) 
 	f.mu.Lock()
 	f.zshrc["box"] = append(f.zshrc["box"], proto.Launcher{Name: "absent", Source: "zshrc"})
 	f.mu.Unlock()
-	s.invalidateLauncherListCache("box")
+	s.models().InvalidateLauncherListCache("box")
 	rows, err = s.candidateSource().candidates(ctx, "box", []string{"absent"})
 	if err != nil {
 		t.Fatal(err)
@@ -1508,7 +1510,7 @@ func codexDefaultsHub(t *testing.T) (*Service, *fakeHub) {
 	t.Helper()
 	s, f := launcherFitHub(t)
 	f.zshrc["box"] = append(f.zshrc["box"], proto.Launcher{Name: "cx", Source: "zshrc", Agent: "codex"})
-	saveTiers(t, s, map[string]ModelTier{
+	saveTiers(t, s, map[string]models.ModelTier{
 		"codex-tier": {Launcher: "cx", Model: "cx-model"},
 		"deep":       {Launcher: "gateway", Model: "gw-deep", Effort: "high"},
 		"quick":      {Launcher: "gateway", Model: "gw-quick"},
@@ -1667,23 +1669,23 @@ func postStartDefaultsPreview(t *testing.T, s *Service, body string) (int, map[s
 func TestStartDefaultsCandidateAgentMetadataDoesNotGuessUnknownWrappers(t *testing.T) {
 	s, _ := defaultsHub(t)
 	ctx := context.Background()
-	if err := s.putSetting(ctx, launchersZshrcKey, map[string][]proto.Launcher{
+	if err := s.models().PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
 		"box": {{Name: "seen", Source: "zshrc", Agent: "codex"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.putSetting(ctx, launchersManagedKey, []storedLauncher{{
+	if err := s.models().PutSetting(ctx, models.LaunchersManagedKey, []models.StoredLauncher{{
 		ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "api", Agent: "codex", BaseURL: "http://example.test"},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	lastSeen := s.candidateAgentLookup(ctx, "box", nil, false)
+	lastSeen := s.models().CandidateAgentLookup(ctx, "box", nil, false)
 	for name, want := range map[string]string{"claude": "claude", "seen": "codex", "direct": "codex", "absent": ""} {
 		if got := lastSeen(name); got != want {
 			t.Fatalf("last-seen metadata for %q = %q, want %q", name, got, want)
 		}
 	}
-	known := s.candidateAgentLookup(ctx, "box", []proto.Launcher{{Name: "gateway", Source: "zshrc"}}, true)
+	known := s.models().CandidateAgentLookup(ctx, "box", []proto.Launcher{{Name: "gateway", Source: "zshrc"}}, true)
 	if got := known("gateway"); got != "claude" {
 		t.Fatalf("ordinary gateway agent = %q, want claude", got)
 	}
@@ -1697,7 +1699,7 @@ func TestStartDefaultsCandidateAgentMetadataDoesNotGuessUnknownWrappers(t *testi
 func TestStartDefaultsPreviewHiddenCodexCandidateMatchesStart(t *testing.T) {
 	s, f := codexDefaultsHub(t)
 	ctx := context.Background()
-	if err := s.putSetting(ctx, launchersHiddenKey, []string{"cx"}); err != nil {
+	if err := s.models().PutSetting(ctx, models.LaunchersHiddenKey, []string{"cx"}); err != nil {
 		t.Fatal(err)
 	}
 	policy := `{"start_defaults":{"rules":[{"applies_when":{},"then":{"candidates":[{"name":"codex-tier"}],"effort":"max","ultracode":true}}]}}`
@@ -1785,7 +1787,7 @@ func TestStartDefaultsPreviewMetadataDoesNotAddInventoryReads(t *testing.T) {
 	})
 	t.Run("non-sampled hidden row reuses its candidate read", func(t *testing.T) {
 		s, f := codexDefaultsHub(t)
-		if err := s.putSetting(context.Background(), launchersHiddenKey, []string{"cx"}); err != nil {
+		if err := s.models().PutSetting(context.Background(), models.LaunchersHiddenKey, []string{"cx"}); err != nil {
 			t.Fatal(err)
 		}
 		draft := `{"task":{"machine":"box","done_when":2},"start_defaults":{"rules":[{"applies_when":{},"then":{"candidates":[{"name":"quick"},{"name":"codex-tier"}]}}]}}`

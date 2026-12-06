@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -120,7 +121,7 @@ func TestInteractiveTurnStartEffortAfterClear(t *testing.T) {
 				t.Run(tc.name, func(t *testing.T) {
 					h := newInboxHub(t)
 					store := useInteractiveLatencyStore(h)
-					putLaunchers(t, h.Service, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+					putLaunchers(t, h.Service, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 						Name: "gw", BaseURL: "https://gw.example", Model: "opus", Effort: "high",
 					}})
 					setModel(t, h.Service, "assistant", ModelBinding{Provider: "launcher.gw", Model: "opus", Effort: "xhigh"})

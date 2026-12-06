@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,7 +29,7 @@ func TestTaskExecutionManagedEligibilityBeforeSend(t *testing.T) {
 			case "managed-runtime":
 				agent = "dsh"
 			}
-			putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed", Agent: agent, BaseURL: "https://provider.example"}, Share: shareAll, ScopeMachines: []string{"remote"}})
+			putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed", Agent: agent, BaseURL: "https://provider.example"}, Share: models.ShareAll, ScopeMachines: []string{"remote"}})
 			main := ModelBinding{Provider: "launcher.managed", Model: "selected-model", Effort: "high"}
 			setModel(t, s, "assistant", main)
 			if b, err := s.taskModelBaseline(context.Background(), "remote"); err != nil || b != main {
@@ -46,7 +47,7 @@ func TestTaskExecutionManagedEligibilityBeforeSend(t *testing.T) {
 			} else if err == nil || f.sent() != 0 {
 				t.Fatalf("ineligible managed target sent: error=%v sends=%d", err, f.sent())
 			}
-			if got, err := s.resolveModel(context.Background(), "assistant"); err != nil || got != main {
+			if got, err := s.models().ResolveModel(context.Background(), "assistant"); err != nil || got != main {
 				t.Fatalf("task changed the assistant default: %+v %v", got, err)
 			}
 		})
@@ -83,7 +84,7 @@ func TestTaskExecutionSavedLauncherCatalogAuthority(t *testing.T) {
 			setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
 			setModel(t, s, "task.job", ModelBinding{Provider: "launcher.saved"})
 			if catalog == "unknown-managed" {
-				st.FailKey(launchersManagedKey, errors.New("provider catalog unavailable"))
+				st.FailKey(models.LaunchersManagedKey, errors.New("provider catalog unavailable"))
 			}
 			_, err := runNow(t, s, "job")
 			allowed := catalog == "unknown" || catalog == "omitted" || catalog == "null" || catalog == "unknown-managed" || catalog == "legacy" || catalog == "configured"
@@ -102,7 +103,7 @@ func TestTaskExecutionSavedLauncherCatalogAuthority(t *testing.T) {
 				if r.Code != http.StatusBadRequest || f.sent() != 0 {
 					t.Fatalf("unavailable launcher edit: status=%d sends=%d body=%s", r.Code, f.sent(), r.Body.String())
 				}
-				if got, err := s.resolveModel(context.Background(), "task.job"); err != nil || got.Provider != "launcher.saved" || got.Model != "" {
+				if got, err := s.models().ResolveModel(context.Background(), "task.job"); err != nil || got.Provider != "launcher.saved" || got.Model != "" {
 					t.Fatalf("rejected edit changed the saved binding: %+v %v", got, err)
 				}
 			}
@@ -120,8 +121,8 @@ func TestTaskPickerDefaultDoesNotChangeAssistantPicker(t *testing.T) {
 	}
 	s := newTestService(t, f)
 	// The last successful discovery on the source computer establishes the inherited launcher's agent kind.
-	s.models.zshrc = map[string][]proto.Launcher{"server": {{Name: "main", Source: "zshrc"}}}
-	s.models.zshrcSync = map[string]LauncherSync{}
+	s.models().ModelsConfigState().Zshrc = map[string][]proto.Launcher{"server": {{Name: "main", Source: "zshrc"}}}
+	s.models().ModelsConfigState().ZshrcSync = map[string]models.LauncherSync{}
 	f.hello.Models.LauncherRecovery = map[string]LauncherRecovery{
 		"remote": {WaitSeconds: 1, Fallbacks: map[string][]string{"main": {"remote"}}},
 	}
@@ -149,7 +150,7 @@ func TestTaskPickerDefaultDoesNotChangeAssistantPicker(t *testing.T) {
 			}
 		}
 	}
-	if got, err := s.resolveModel(context.Background(), "assistant"); err != nil || got != main {
+	if got, err := s.models().ResolveModel(context.Background(), "assistant"); err != nil || got != main {
 		t.Fatalf("picker changed the assistant configuration: %+v %v", got, err)
 	}
 }

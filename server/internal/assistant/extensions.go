@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -146,7 +147,7 @@ func (s *Service) SetExtensions(e ExtensionTools) {
 	s.integrationReads, _ = e.(integrationReads)
 	s.trackKindsExt, _ = e.(domainTrackKinds)
 	s.heard, _ = e.(ownerHeard)
-	if r, ok := e.(launcherSecrets); ok {
+	if r, ok := e.(models.LauncherSecrets); ok {
 		s.refs = r
 	}
 	s.trans, _ = e.(transcribers)

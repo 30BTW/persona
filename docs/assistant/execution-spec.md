@@ -13,7 +13,7 @@ What an Agent or a conversation runs on has four dimensions:
 (`ExecutionSpec.Inherit`): a conversation's pick over the model profile's tier over Settings › Model configuration
 over the launcher's own defaults. The platform only declares capabilities: no channel name or model list is built in.
 
-Server code: `server/internal/proto/execspec.go` (contract), `server/internal/assistant/execution_spec.go` (the
+Server code: `server/internal/proto/execspec.go` (contract), `server/internal/assistant/models/execution_spec.go` (the
 matrix, pure), `execution_decl.go` (the declarations the hub knows), `execution_channels.go` (managed channels, their
 aliases and the ledger), `execution_project.go` (tiers and picks), `execution_lastgood.go`, `execution_routes.go`.
 
@@ -255,7 +255,7 @@ The spec is what a record runs: a conversation's pick, a model profile's tier an
 
 ## Switch levels
 
-Changing what a conversation runs on is classified once, on the hub, by `classifySwitch` (`assistant/switch_level.go`)
+Changing what a conversation runs on is classified once, on the hub, by `classifySwitch` (`assistant/models/switch_level.go`)
 from the dimensions that change; clients only show the result (`switch_level` on `POST /api/v1/execution/validate`
 given `from`):
 

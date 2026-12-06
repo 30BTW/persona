@@ -48,7 +48,7 @@ func (s *Service) reportLineFromModel(ctx context.Context, title, kind, text str
 	locale := s.hello(ctx).Locale
 	max := reportLineMax(locale)
 	// Reasoning models think first: a small max_tokens comes back empty (todo_titles.go).
-	out, err := s.purposeModel("agent.triage").Complete(ctx,
+	out, err := s.models().PurposeModel("agent.triage").Complete(ctx,
 		prompts.RenderAgentReportLine(prompts.AgentReportLine{Language: answerLanguage(locale), Max: max}),
 		prompts.RenderAgentReportLineInput(prompts.AgentReportLineInput{Language: answerLanguage(locale), Task: clip(oneLine(title), 120), Kind: kind,
 			Text: clipMiddleRunes(text, 1500)}), 300)

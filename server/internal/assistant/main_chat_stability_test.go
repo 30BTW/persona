@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -256,27 +257,27 @@ func TestBeginLogicalSwitchRefusesUnhealthyTargetLauncher(t *testing.T) {
 	})
 
 	now := time.Now().UTC()
-	s.health.mu.Lock()
-	s.health.loaded = true
-	s.health.recs = map[string]*LauncherHealth{
-		healthKey("server", "broken-codex"): {
+	s.models().HealthState().Mu.Lock()
+	s.models().HealthState().Loaded = true
+	s.models().HealthState().Recs = map[string]*models.LauncherHealth{
+		models.HealthKey("server", "broken-codex"): {
 			Machine:   "server",
 			Launcher:  "broken-codex",
 			Agent:     "codex",
-			State:     healthFailing,
+			State:     models.HealthFailing,
 			Error:     "upstream 503 service unavailable",
 			CheckedAt: now,
 			Fails:     2,
 		},
-		healthKey("server", "healthy-claude"): {
+		models.HealthKey("server", "healthy-claude"): {
 			Machine:   "server",
 			Launcher:  "healthy-claude",
 			Agent:     "claude",
-			State:     healthOK,
+			State:     models.HealthOK,
 			CheckedAt: now,
 		},
 	}
-	s.health.mu.Unlock()
+	s.models().HealthState().Mu.Unlock()
 
 	_, err := s.beginLogicalSwitch(t.Context(), "server", "switch-chat", logicalSwitchRequest{
 		MachineID:     "server",

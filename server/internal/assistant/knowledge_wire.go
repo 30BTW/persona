@@ -65,13 +65,15 @@ func (h knowledgeHost) SavedOwnerAliases(ctx context.Context) ([]string, bool) {
 	return v.OwnerAliases, ok
 }
 
-func (h knowledgeHost) RequestCtxLang(ctx context.Context) i18n.Lang { return h.requestCtxLang(ctx) }
+func (h knowledgeHost) RequestCtxLang(ctx context.Context) i18n.Lang {
+	return h.models().RequestCtxLang(ctx)
+}
 
 func (h knowledgeHost) TopicsNow() bool { return h.kbTopicsNow() }
 
 func (h knowledgeHost) ModuleSwitch() moduleswitch.Set { return h.moduleSwitch }
 
-func (h knowledgeHost) PurposeModel(id string) *ai.Client { return h.purposeModel(id) }
+func (h knowledgeHost) PurposeModel(id string) *ai.Client { return h.models().PurposeModel(id) }
 
 func (h knowledgeHost) ExtensionGrant(ctx context.Context, ext string) knowledge.DocGrant {
 	return h.extensionGrantOf(ctx, ext)

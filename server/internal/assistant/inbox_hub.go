@@ -22,23 +22,20 @@ const (
 	purposeTriage = "inbox.triage" // model 1: triage and summary, relating batches to events
 	purposeJudge  = "inbox.judge"  // model 2: which "Needs you" items the AI twin takes
 	purposeDraft  = "inbox.draft"  // "AI draft reply"
-	purposeAgent  = "inbox.agent"  // model 3: the AI twin's own conversation (a launcher)
-	// purposeTranslate translates mail and short texts (translation, inbox_translate.go).
-	purposeTranslate = "translate"
 )
 
 // inboxModelJSON asks purpose's model (the assistant's model configuration, models.go) for a JSON object into out;
 // maxTokens is the room the answer needs (0: the model's default). ctx's deadline bounds the call.
 func (s *Service) inboxModelJSON(ctx context.Context, purpose, system, input string, maxTokens int, out any) error {
 	if maxTokens > 0 {
-		return s.purposeModel(purpose).JSONMax(ctx, system, input, maxTokens, out)
+		return s.models().PurposeModel(purpose).JSONMax(ctx, system, input, maxTokens, out)
 	}
-	return s.purposeModel(purpose).JSON(ctx, system, input, out)
+	return s.models().PurposeModel(purpose).JSON(ctx, system, input, out)
 }
 
 // inboxModelComplete asks purpose's model for text (ctx with a deadline, like inboxModelJSON).
 func (s *Service) inboxModelComplete(ctx context.Context, purpose, system, input string, maxTokens int) (string, error) {
-	return s.purposeModel(purpose).Complete(ctx, system, input, maxTokens)
+	return s.models().PurposeModel(purpose).Complete(ctx, system, input, maxTokens)
 }
 
 // modelUnconfigured: nothing is set up for the purpose.

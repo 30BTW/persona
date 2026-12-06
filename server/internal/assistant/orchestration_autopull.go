@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -392,7 +393,7 @@ func (s *Service) autopullIdleDirectionsTick(ctx context.Context) int {
 			recordSkip(dir.id, leaderReason)
 			continue
 		}
-		dirPick, _, pickErr := s.readModelPick(ctx, dir.machine, dir.id)
+		dirPick, _, pickErr := s.models().ReadModelPick(ctx, dir.machine, dir.id)
 		if pickErr != nil {
 			recordSkip(dir.id, assistantwire.SelfCheckAutopullLeaderBusy)
 			continue
@@ -612,23 +613,10 @@ func (s *Service) autopullUsageLimitActive(ctx context.Context, now time.Time, s
 		}
 	}
 
-	b := &s.health
-	b.mu.Lock()
-	s.healthLoadLocked(ctx)
-	recs := make([]LauncherHealth, 0, len(b.recs))
-	for _, r := range b.recs {
-		if r != nil {
-			recs = append(recs, *r)
-		}
-	}
-	limits := make([]accountQuotaLimit, 0, len(b.quotaLimits))
-	for _, limit := range b.quotaLimits {
-		limits = append(limits, limit)
-	}
-	b.mu.Unlock()
+	recs, limits := s.models().LauncherHealthSnapshot(ctx)
 
 	for _, r := range recs {
-		if r.Kind != errKindUsageLimit || r.State == "" || r.State == healthOK || r.State == healthNotLoggedIn || r.agyQuota() {
+		if r.Kind != models.ErrKindUsageLimit || r.State == "" || r.State == models.HealthOK || r.State == models.HealthNotLoggedIn || r.AgyQuota() {
 			continue
 		}
 		if autopull.HealthUsageLimited(r.ResetsAt, r.LimitResets, r.CheckedAt, now) {
@@ -646,13 +634,13 @@ func (s *Service) autopullUsageLimitActive(ctx context.Context, now time.Time, s
 	return false
 }
 
-func (s *Service) autopullQuotaLimitRecovered(limit accountQuotaLimit, recs []LauncherHealth) bool {
+func (s *Service) autopullQuotaLimitRecovered(limit models.AccountQuotaLimit, recs []models.LauncherHealth) bool {
 	limitCanon := s.canonical(limit.Machine)
 	for _, r := range recs {
 		if r.Machine != limit.Machine && s.canonical(r.Machine) != limitCanon {
 			continue
 		}
-		if quotaCheckedSince(r, limit.Launcher, limit.Scope, limit.At) {
+		if models.QuotaCheckedSince(r, limit.Launcher, limit.Scope, limit.At) {
 			return true
 		}
 	}
@@ -711,7 +699,7 @@ func (s *Service) autopullMachineHasHeadroom(ctx context.Context, admCfg Admissi
 	return true
 }
 
-func (s *Service) autopullGroupActive(g LauncherGroup, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool) int {
+func (s *Service) autopullGroupActive(g models.LauncherGroup, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool) int {
 	members := make(map[string]bool, len(g.Launchers))
 	for _, name := range g.Launchers {
 		if name = strings.TrimSpace(name); name != "" {
@@ -983,7 +971,7 @@ func (s *Service) autopullLeaderPolicyBlocked(ctx context.Context, machine, dirI
 	return noted[dirID] != "" && driftTrackPolicyBlocked(s.trackPolicy(ctx, noted[dirID]))
 }
 
-func (s *Service) classifyAutopullDirectionTodos(ctx context.Context, cfg Settings, admCfg AdmissionSettings, dir autopullDirection, dirActive int, dirPick modelPick, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, headroomByMachine map[string]bool, pending autopullPendingSnapshot, now time.Time) autopullDirectionTodos {
+func (s *Service) classifyAutopullDirectionTodos(ctx context.Context, cfg Settings, admCfg AdmissionSettings, dir autopullDirection, dirActive int, dirPick models.ModelPick, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, headroomByMachine map[string]bool, pending autopullPendingSnapshot, now time.Time) autopullDirectionTodos {
 	var out autopullDirectionTodos
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return out
@@ -1151,7 +1139,7 @@ func (s *Service) autopullAncestorsBlocked(ctx context.Context, machine string, 
 	return false
 }
 
-func (s *Service) autopullTodoEligible(ctx context.Context, cfg Settings, admCfg AdmissionSettings, dir autopullDirection, dirActive int, dirPick modelPick, todo Todo, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, headroomByMachine map[string]bool, pending autopullPendingSnapshot, now time.Time) bool {
+func (s *Service) autopullTodoEligible(ctx context.Context, cfg Settings, admCfg AdmissionSettings, dir autopullDirection, dirActive int, dirPick models.ModelPick, todo Todo, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, headroomByMachine map[string]bool, pending autopullPendingSnapshot, now time.Time) bool {
 	if pending.hasTodoCard(todo) || s.autopullAncestorsBlocked(ctx, dir.machine, todo, pending, now) || s.autopullTodoPolicyOrSpacesBlocked(ctx, dir.machine, todo) {
 		return false
 	}
@@ -1197,7 +1185,7 @@ func (s *Service) autopullTodoEligible(ctx context.Context, cfg Settings, admCfg
 	}
 	if targetLauncher == "agy" {
 		if targetModel := strings.TrimSpace(cmp.Or(poolTask.Model, dirPick.Model)); targetModel != "" {
-			if _, blocked := s.modelQuotaUnavailable(ctx, cmp.Or(boundMachine, dir.machine), targetLauncher, targetModel); blocked {
+			if _, blocked := s.models().ModelQuotaUnavailable(ctx, cmp.Or(boundMachine, dir.machine), targetLauncher, targetModel); blocked {
 				return false
 			}
 		}
@@ -1289,7 +1277,7 @@ func (s *Service) autopullDirectionLessons(ctx context.Context, dir autopullDire
 	return autopull.DirectionLessons(e, dir.project)
 }
 
-func (s *Service) autopullReplenishCapacityCheck(ctx context.Context, cfg Settings, admCfg AdmissionSettings, dir autopullDirection, dirPick modelPick, boundRepos autopull.BoundRepos, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, headroomByMachine map[string]bool) assistantwire.SelfCheckAutopullOutcome {
+func (s *Service) autopullReplenishCapacityCheck(ctx context.Context, cfg Settings, admCfg AdmissionSettings, dir autopullDirection, dirPick models.ModelPick, boundRepos autopull.BoundRepos, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, headroomByMachine map[string]bool) assistantwire.SelfCheckAutopullOutcome {
 	boundMachine := strings.TrimSpace(cmp.Or(dirPick.MachineID, dir.boundMachine))
 	if strings.EqualFold(boundMachine, "auto") {
 		boundMachine = ""
@@ -1306,7 +1294,7 @@ func (s *Service) autopullReplenishCapacityCheck(ctx context.Context, cfg Settin
 	}
 	if targetLauncher == "agy" {
 		if targetModel := strings.TrimSpace(dirPick.Model); targetModel != "" {
-			if _, blocked := s.modelQuotaUnavailable(ctx, cmp.Or(boundMachine, dir.machine), targetLauncher, targetModel); blocked {
+			if _, blocked := s.models().ModelQuotaUnavailable(ctx, cmp.Or(boundMachine, dir.machine), targetLauncher, targetModel); blocked {
 				return assistantwire.SelfCheckAutopullQuotaLimit
 			}
 		}
@@ -1439,7 +1427,7 @@ func (s *Service) collectSelfCheckAutopullStatus(ctx context.Context, until time
 		}
 
 		active := s.autopullDirectionActive(sctx, dir.id, sessionsByMachine, sessionReadOK)
-		dirPick, _, pickErr := s.readModelPick(sctx, dir.machine, dir.id)
+		dirPick, _, pickErr := s.models().ReadModelPick(sctx, dir.machine, dir.id)
 		var classified autopullDirectionTodos
 		if todosOK && pickErr == nil {
 			classified = s.classifyAutopullDirectionTodos(sctx, cfg, admCfg, dir, active, dirPick, sessionsByMachine, sessionReadOK, headroomByMachine, pending, until)

@@ -82,7 +82,7 @@ func (s *Service) skillRoutes() {
 				}
 			}
 		}
-		if err := s.sendModel(ctx, machine, sid, params, s.requestCtxLang(ctx)); err != nil {
+		if err := s.sendModel(ctx, machine, sid, params, s.models().RequestCtxLang(ctx)); err != nil {
 			apierr.Call(w, err)
 			return
 		}
@@ -134,7 +134,7 @@ func (s *Service) validateTaskSelections(ctx context.Context, machine, sid strin
 		params["task_input"] = true
 	}
 	if len(files) > 0 {
-		params["prompt_language"] = s.requestCtxLang(ctx).Name()
+		params["prompt_language"] = s.models().RequestCtxLang(ctx).Name()
 	}
 	return nil
 }

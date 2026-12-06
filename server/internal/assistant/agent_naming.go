@@ -568,7 +568,7 @@ func (s *Service) agentNameFromDialogue(ctx context.Context, first, recent strin
 		return "", agentNamingCtxReason(ctx, "no_dialogue")
 	}
 	reason = "model_call_failed"
-	reply, err := s.purposeModel("inbox.triage").Chat(ctx, ai.Request{System: prompts.RenderAgentSessionName(), Messages: []ai.Message{{Role: ai.RoleUser, Content: prompts.RenderAgentSessionNameInput(prompts.AgentSessionNameInput{First: first, Recent: recent})}}, MaxTokens: 256, BoundOutput: true})
+	reply, err := s.models().PurposeModel("inbox.triage").Chat(ctx, ai.Request{System: prompts.RenderAgentSessionName(), Messages: []ai.Message{{Role: ai.RoleUser, Content: prompts.RenderAgentSessionNameInput(prompts.AgentSessionNameInput{First: first, Recent: recent})}}, MaxTokens: 256, BoundOutput: true})
 	if ai.IsNotConfigured(err) {
 		reason = "model_not_configured"
 	}

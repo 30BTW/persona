@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -550,7 +551,7 @@ func TestOutageHoldUsesGatewayRetryAtRecoveryMetadata(t *testing.T) {
 	f.setLocale("en")
 	group := testPool
 	group.Launchers = []string{"gw-claude"}
-	group.QuotaPool = &GatewayQuotaPool{Source: "gw1", Provider: "claude"}
+	group.QuotaPool = &models.GatewayQuotaPool{Source: "gw1", Provider: "claude"}
 	withLauncherGroups(s, group)
 	f.setSessions("box", proto.Session{
 		MachineID:     "box",

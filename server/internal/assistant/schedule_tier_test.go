@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -68,8 +69,8 @@ func TestRoutineTierFollowsTheProfileInUse(t *testing.T) {
 	}
 
 	putTierProfiles(t, s, "performance",
-		map[string]ModelTier{"core": {Launcher: "alpha", Model: "m-fast", Effort: "medium"}},
-		map[string]ModelTier{"core": {Launcher: "beta", Model: "m-deep", Effort: "high"}, "deep": {Launcher: "beta", Effort: "xhigh"}})
+		map[string]models.ModelTier{"core": {Launcher: "alpha", Model: "m-fast", Effort: "medium"}},
+		map[string]models.ModelTier{"core": {Launcher: "beta", Model: "m-deep", Effort: "high"}, "deep": {Launcher: "beta", Effort: "xhigh"}})
 	if _, err := runNow(t, s, "report"); err != nil {
 		t.Fatal(err)
 	}
@@ -242,9 +243,9 @@ func TestScheduleTierRequiresAssistantLauncher(t *testing.T) {
 		proto.Launcher{Name: "pi", Agent: "pi", Source: "zshrc"},
 		proto.Launcher{Name: "editor", Agent: "cursor", Source: "zshrc"},
 		proto.Launcher{Name: "traex", Agent: "traex", Source: "zshrc", Assistant: true})
-	putTierProfiles(t, s, "economy", map[string]ModelTier{
-		"terminal": {Launcher: "pi", Candidates: []TierCandidate{{Launcher: "pi"}, {Launcher: "editor"}, {Launcher: proto.ExternalLauncherName("fixture", "target")}}},
-		"mixed":    {Launcher: "pi", CandidatePolicy: "ordered", Candidates: []TierCandidate{{Launcher: "pi"}, {Launcher: "traex", Model: "m-fast", Effort: "high"}}},
+	putTierProfiles(t, s, "economy", map[string]models.ModelTier{
+		"terminal": {Launcher: "pi", Candidates: []models.TierCandidate{{Launcher: "pi"}, {Launcher: "editor"}, {Launcher: proto.ExternalLauncherName("fixture", "target")}}},
+		"mixed":    {Launcher: "pi", CandidatePolicy: "ordered", Candidates: []models.TierCandidate{{Launcher: "pi"}, {Launcher: "traex", Model: "m-fast", Effort: "high"}}},
 	}, nil)
 	ctx := t.Context()
 	setTasks(s, Task{ID: "report", Title: "Report", Prompt: "Review changes", Enabled: true, Repeat: repeatInterval, EveryMinutes: 30})
@@ -299,7 +300,7 @@ func TestScheduleTierWithUnreadableLauncherCatalog(t *testing.T) {
 	f.answerNode(DeviceLaunchersList, func(string, json.RawMessage) (any, error) {
 		return map[string]any{}, nil
 	})
-	ctx := withLauncherRefresh(t.Context())
+	ctx := models.WithLauncherRefresh(t.Context())
 	if _, err := s.resolveTaskTier(ctx, "core", "server", true); err == nil || !strings.Contains(err.Error(), "core") {
 		t.Fatalf("binding a new tier without a launcher catalog: %v", err)
 	}
@@ -348,11 +349,11 @@ func TestTraexAssistantLauncherScope(t *testing.T) {
 		capable, want bool
 	}{
 		{"assistant", true, true}, {"schedule", true, true}, {"task.report", true, true},
-		{"assistant", false, false}, {purposeAgent, false, true}, {purposeMeetingRoom, true, false}, {purposeLarkAgent, true, false},
+		{"assistant", false, false}, {models.PurposeAgent, false, true}, {purposeMeetingRoom, true, false}, {models.PurposeLarkAgent, true, false},
 	} {
-		p := ModelPurpose{ID: tc.id, Kind: "launcher", MachineID: "server"}
+		p := models.ModelPurpose{ID: tc.id, Kind: "launcher", MachineID: "server"}
 		l := ConfiguredLauncher{Launcher: proto.Launcher{Name: "traex", Agent: "traex", Source: "zshrc", Assistant: tc.capable}}
-		if got := s.modelLauncherCompatible(p, l, nil); got != tc.want {
+		if got := s.models().ModelLauncherCompatible(p, l, nil); got != tc.want {
 			t.Errorf("%s capable=%v: got %v", tc.id, tc.capable, got)
 		}
 	}

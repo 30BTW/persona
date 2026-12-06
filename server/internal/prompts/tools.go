@@ -37,7 +37,7 @@ type LauncherRunTurn struct {
 }
 
 // RenderLauncherRunInput is a conversation of several turns as one prompt, for a CLI run that takes a single message
-// (assistant/models_run.go).
+// (assistant/models/models_run.go).
 func RenderLauncherRunInput(turns []LauncherRunTurn) string {
 	return render("tools/launcher_run_input", turns)
 }
@@ -79,7 +79,7 @@ func RenderSessionTitleInput(in SessionTitleInput) string {
 }
 
 // JSONSchema is an extension's system prompt (may be empty) and the JSON Schema its reply must match, indented
-// (tools/json_schema, model.complete's json_schema; assistant/model_rpc.go).
+// (tools/json_schema, model.complete's json_schema; assistant/models/model_rpc.go).
 type JSONSchema struct{ System, Schema string }
 
 func RenderJSONSchema(in JSONSchema) string { return render("tools/json_schema", in) }

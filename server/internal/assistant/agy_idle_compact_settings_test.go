@@ -95,7 +95,7 @@ func TestAgyIdleCompactSettingsToolAndNodeConfig(t *testing.T) {
 
 	connectedPolicy := func() assistantwire.AgyIdleCompaction {
 		t.Helper()
-		calls := s.nodeConnectCalls(ctx, "server")
+		calls := s.models().NodeConnectCalls(ctx, "server")
 		for _, call := range calls {
 			if call.Method != "node.configure" || !strings.Contains(string(call.Params), `"agy_idle_compaction"`) {
 				continue // Other node.configure calls carry settings such as the BotMux Owner Union ID.

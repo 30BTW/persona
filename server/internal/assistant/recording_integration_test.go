@@ -18,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -968,11 +969,11 @@ func TestMeetingRoomTools(t *testing.T) {
 func TestMeetingRoomRunsOnTheCLI(t *testing.T) {
 	r := newRoomFixture(t)
 	ctx := context.Background()
-	if err := r.s.store().PutSetting(ctx, modelRecordKey("assistant"), json.RawMessage(`{"revision":1,"binding":{"runtime":"agentsdk"}}`)); err != nil {
+	if err := r.s.store().PutSetting(ctx, models.ModelRecordKey("assistant"), json.RawMessage(`{"revision":1,"binding":{"runtime":"agentsdk"}}`)); err != nil {
 		t.Fatal(err)
 	}
 	main := map[string]any{}
-	if err := r.s.applyModel(ctx, "assistant", main); err != nil || main["runtime"] != nil {
+	if err := r.s.models().ApplyModel(ctx, "assistant", main); err != nil || main["runtime"] != nil {
 		t.Fatalf("the main chat %v %v", main, err)
 	}
 	r.roomUp(meetingRec, "participant")

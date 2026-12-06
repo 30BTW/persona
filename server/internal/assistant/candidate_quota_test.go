@@ -10,12 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestTierDispatchMatchesAccountInsteadOfLauncherName(t *testing.T) {
-	s, f := pickerService(t, map[string]ModelTier{"dev": {Candidates: []TierCandidate{
+	s, f := pickerService(t, map[string]models.ModelTier{"dev": {Candidates: []models.TierCandidate{
 		{Launcher: "first-account"}, {Launcher: "second-account"},
 	}}})
 	f.launcherList = append(f.launcherList,
@@ -39,32 +40,32 @@ func TestTierDispatchMatchesAccountInsteadOfLauncherName(t *testing.T) {
 	stale := limit("stale", "second-account", "retired-account", now.Add(8*time.Hour))
 	expired := limit("expired", "second-account", "account-b", now.Add(-time.Second))
 	d.setSessions("server", []proto.Session{first, stale, expired})
-	pick, err := s.pickTierCandidate(ctx, "dev", tierFacts{Machine: "server", taskDispatch: true})
+	pick, err := s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server", TaskDispatch: true})
 	if err != nil || pick.Tier.Launcher != "second-account" || pick.Checks[0].Available || !pick.Checks[1].Available {
 		t.Fatalf("pick with one account exhausted: %+v, %v", pick, err)
 	}
 	d.setSessions("server", nil)
-	pick, err = s.pickTierCandidate(ctx, "dev", tierFacts{Machine: "server", taskDispatch: true})
+	pick, err = s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server", TaskDispatch: true})
 	if err != nil || pick.Tier.Launcher != "second-account" {
 		t.Fatalf("closing the exhausted session released its account: %+v, %v", pick, err)
 	}
 	d.setSessions("server", []proto.Session{limit("second", "second-account", "account-b", now.Add(time.Hour))})
-	pick, err = s.pickTierCandidate(ctx, "dev", tierFacts{Machine: "server", taskDispatch: true})
-	if err != nil || !pick.quotaBlocked {
+	pick, err = s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server", TaskDispatch: true})
+	if err != nil || !pick.QuotaBlocked {
 		t.Fatalf("all accounts exhausted: %+v, %v", pick, err)
 	}
-	if text, _ := pick.quotaExplanation(i18n.En, now); !strings.Contains(text, "1 hr") || strings.Contains(text, "3 hr") {
+	if text, _ := pick.QuotaExplanation(i18n.En, now); !strings.Contains(text, "1 hr") || strings.Contains(text, "3 hr") {
 		t.Fatalf("wrong earliest recovery: %q", text)
 	}
 }
 
 func TestQuotaDispatchExplanationSurvivesCardAndReceiptProjection(t *testing.T) {
 	now := time.Now().UTC()
-	pick := tierPick{Candidate: 1, Of: 2, Tier: ModelTier{Launcher: "backup"}, Reason: tierReasonUnavailable,
-		Checks: []tierCandidateCheck{{Launcher: "preferred", quotaReset: now.Add(2 * time.Hour)}, {Launcher: "backup", Available: true}}}
-	pick.quotaNote, pick.quotaBlocked = pick.quotaExplanation(i18n.En, now)
+	pick := models.TierPick{Candidate: 1, Of: 2, Tier: models.ModelTier{Launcher: "backup"}, Reason: models.TierReasonUnavailable,
+		Checks: []models.TierCandidateCheck{{Launcher: "preferred", QuotaReset: now.Add(2 * time.Hour)}, {Launcher: "backup", Available: true}}}
+	pick.QuotaNote, pick.QuotaBlocked = pick.QuotaExplanation(i18n.En, now)
 	const want = "Using backup instead. preferred is expected to recover in about 2 hr."
-	card := PlanTask{Title: "Check the files", Dispatch: pick.dispatch()}
+	card := PlanTask{Title: "Check the files", Dispatch: pick.Dispatch()}
 	raw, err := json.Marshal(card)
 	if err != nil {
 		t.Fatal(err)
@@ -92,8 +93,8 @@ func TestTaskPlanAccountQuotaReachesNodeAndCard(t *testing.T) {
 				{Name: "primary", Agent: "codex", QuotaScope: "account-a"},
 				{Name: "backup", Agent: "codex", QuotaScope: "account-b"},
 			}
-			putTierProfiles(t, s, "economy", map[string]ModelTier{
-				"dev": {Candidates: []TierCandidate{{Launcher: "primary"}, {Launcher: "backup"}}},
+			putTierProfiles(t, s, "economy", map[string]models.ModelTier{
+				"dev": {Candidates: []models.TierCandidate{{Launcher: "primary"}, {Launcher: "backup"}}},
 			}, nil)
 			now := time.Now()
 			reset := now.Add(2 * time.Hour)
@@ -147,33 +148,33 @@ func TestTaskPlanAccountQuotaReachesNodeAndCard(t *testing.T) {
 
 func TestTierQuotaDoesNotReuseAProbeFromAnotherAccount(t *testing.T) {
 	ctx := context.Background()
-	s, _ := pickerService(t, map[string]ModelTier{})
+	s, _ := pickerService(t, map[string]models.ModelTier{})
 	reset := time.Now().Add(time.Hour)
-	s.recordHealth(ctx, "server", "same-launcher", healthResult{
-		source: healthSourceCheck, scope: "account-a", kind: errKindUsageLimit, err: "usage limit reached", resetsAt: &reset,
+	s.models().RecordHealth(ctx, "server", "same-launcher", models.HealthResult{
+		Source: models.HealthSourceCheck, Scope: "account-a", Kind: models.ErrKindUsageLimit, Err: "usage limit reached", ResetsAt: &reset,
 	})
-	if _, limited := s.candidateLauncherHealth(ctx, "server", "same-launcher", "account-a"); !limited {
+	if _, limited := s.models().CandidateLauncherHealth(ctx, "server", "same-launcher", "account-a"); !limited {
 		t.Fatal("the account with the failing check is still eligible")
 	}
-	if _, limited := s.candidateLauncherHealth(ctx, "server", "same-launcher", "account-b"); limited {
+	if _, limited := s.models().CandidateLauncherHealth(ctx, "server", "same-launcher", "account-b"); limited {
 		t.Fatal("the same launcher's other account inherited a failing check")
 	}
 }
 
 func TestScopedCandidateIsNotExcludedByProviderWideHeadroom(t *testing.T) {
-	s, _ := pickerService(t, map[string]ModelTier{})
+	s, _ := pickerService(t, map[string]models.ModelTier{})
 	ctx := context.Background()
 	now := time.Now()
-	s.recordHealth(ctx, "server", "codex", healthResult{ok: true, agent: "codex", source: healthSourceCheck})
+	s.models().RecordHealth(ctx, "server", "codex", models.HealthResult{Ok: true, Agent: "codex", Source: models.HealthSourceCheck})
 	accounts := []proto.UsageAccount{{Provider: "codex", SampledAt: now, Windows: []proto.UsageWindow{
 		paceAt(now, "5h", 300, time.Hour, 100, ""),
 	}}}
-	candidate := TierCandidate{Launcher: "codex"}
-	unscoped := s.dispatchHeadroom(ctx, candidate, "", accounts, "server", now, candidatePolicyOrdered)
+	candidate := models.TierCandidate{Launcher: "codex"}
+	unscoped := s.models().DispatchHeadroom(ctx, candidate, "", accounts, "server", now, models.CandidatePolicyOrdered)
 	if !unscoped.Known || unscoped.H != 0 {
 		t.Fatalf("fixture did not report exhausted provider headroom: %+v", unscoped)
 	}
-	if scoped := s.dispatchHeadroom(ctx, candidate, "account-b", accounts, "server", now, candidatePolicyOrdered); scoped.Known {
+	if scoped := s.models().DispatchHeadroom(ctx, candidate, "account-b", accounts, "server", now, models.CandidatePolicyOrdered); scoped.Known {
 		t.Fatalf("provider aggregate was applied to a known account: %+v", scoped)
 	}
 }

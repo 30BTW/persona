@@ -187,7 +187,7 @@ func (s *Service) assessStandingInteraction(ctx context.Context, ix proto.Intera
 	}
 	m := s.standingJudgeModel
 	if m == nil {
-		m = s.purposeModel("agent.delegate")
+		m = s.models().PurposeModel("agent.delegate")
 	}
 	return assessStandingWith(ctx, m, ix, task, directory...)
 }

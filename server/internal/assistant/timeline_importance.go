@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
@@ -31,7 +32,6 @@ import (
 //     never wait on the model and rewind / in-place edits invalidate automatically.
 
 const (
-	purposeTimelineImportance       = "timeline.importance"
 	timelineImportancePromptVer     = 2
 	timelineImportanceBackfillMax   = 40
 	timelineImportanceBatchSize     = 8
@@ -104,7 +104,7 @@ func (s *Service) timelineImportanceModel() timelineImportanceChatModel {
 	if s.timelineImportanceChat != nil {
 		return s.timelineImportanceChat
 	}
-	return s.purposeModel(purposeTimelineImportance)
+	return s.models().PurposeModel(models.PurposeTimelineImportance)
 }
 
 func (s *Service) timelineHighlightsEnabled(ctx context.Context) bool {
@@ -375,7 +375,7 @@ func (s *Service) maybeEnqueueTimelineBackfill(ctx context.Context, machine, sid
 	}
 	// Quick check: do not advertise pending backfill when no model is configured (unless a test chat hook is set).
 	if s.timelineImportanceChat == nil {
-		if _, err := s.modelFingerprint(ctx, purposeTimelineImportance); modelUnconfigured(err) {
+		if _, err := s.models().ModelFingerprint(ctx, models.PurposeTimelineImportance); modelUnconfigured(err) {
 			return false
 		}
 	}
@@ -425,7 +425,7 @@ func (s *Service) executeTimelineImportanceJob(ctx context.Context, job timeline
 	}
 	modelFP := ""
 	if s.timelineImportanceChat == nil {
-		fp, err := s.modelFingerprint(ctx, purposeTimelineImportance)
+		fp, err := s.models().ModelFingerprint(ctx, models.PurposeTimelineImportance)
 		if modelUnconfigured(err) {
 			return
 		}

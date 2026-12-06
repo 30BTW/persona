@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -66,7 +67,7 @@ func orcaChatHub(t *testing.T) (*Service, *fakeHub, fakeOrcaChats) {
 // startOn is a person's New Agent start on machine with params, as the hub asks for it, and its launcher note.
 func startOn(t *testing.T, s *Service, machine string, params map[string]any) (map[string]any, string) {
 	t.Helper()
-	ctx, note := withLauncherNote(context.Background())
+	ctx, note := models.WithLauncherNote(context.Background())
 	out, err := s.AgentStartParams(ctx, AgentStartParams{MachineID: machine, Params: params})
 	if err != nil {
 		t.Fatalf("%s %v: %v", machine, params, err)
@@ -150,7 +151,7 @@ func TestOrcaChatDefaultRoutesPersonStarts(t *testing.T) {
 		for k, v := range extra {
 			p[k] = v
 		}
-		ctx, _ := withLauncherNote(context.Background())
+		ctx, _ := models.WithLauncherNote(context.Background())
 		out, err := s.AgentStartParams(ctx, AgentStartParams{MachineID: "box", Params: p})
 		if err == nil && strings.HasPrefix(stringOf(out["launcher"]), orcaChatLauncherPrefix) {
 			t.Errorf("%s: routed to %v", why, out["launcher"])

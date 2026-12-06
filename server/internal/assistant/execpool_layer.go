@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/execpoolhost"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -135,7 +136,7 @@ func (s *Service) withPoolLimit(ctx context.Context, lim admissionLimits, poolID
 		return lim
 	}
 	lim.grouped = true
-	lim.group = LauncherGroup{
+	lim.group = models.LauncherGroup{
 		Name:      name,
 		Launchers: launchers,
 		Cap:       capVal,
@@ -160,7 +161,7 @@ func (h execPoolHost) Setting(ctx context.Context, key string, out any) (bool, e
 	if st == nil {
 		return false, nil
 	}
-	return memoSetting(ctx, st, key, out)
+	return models.MemoSetting(ctx, st, key, out)
 }
 
 func (h execPoolHost) PutSettings(ctx context.Context, values map[string]any) error {
@@ -182,7 +183,7 @@ func (h execPoolHost) PutSettings(ctx context.Context, values map[string]any) er
 }
 
 func (h execPoolHost) ExecDecl(ctx context.Context) execpoolhost.ExecDecl {
-	return execDeclAdapter{h.s.execDecl(ctx)}
+	return execDeclAdapter{h.s.models().ExecDecl(ctx)}
 }
 
 func (h execPoolHost) DeviceIDs(ctx context.Context) []string {
@@ -207,9 +208,9 @@ func (h execPoolHost) Sessions(ctx context.Context, machineID string) ([]proto.S
 }
 
 func (h execPoolHost) HeadroomChecker(ctx context.Context) func(machine, launcher, model string, now time.Time) (bool, float64, float64) {
-	accounts := h.s.usageAccounts(ctx)
+	accounts := h.s.models().UsageAccounts(ctx)
 	return func(machine, launcher, model string, now time.Time) (bool, float64, float64) {
-		hr := h.s.candidateHeadroomAt(ctx, accounts, machine, launcher, model, now)
+		hr := h.s.models().CandidateHeadroomAt(ctx, accounts, machine, launcher, model, now)
 		return hr.Known, hr.H, hr.Percent
 	}
 }
@@ -226,23 +227,23 @@ func (h execPoolHost) AppLang(ctx context.Context, lang string) i18n.Lang {
 	return h.s.appLang(ctx, lang)
 }
 
-type execDeclAdapter struct{ d execDecl }
+type execDeclAdapter struct{ d models.ExecDecl }
 
 func (a execDeclAdapter) Alias(name string) (proto.ExecutionSpec, bool) {
-	al, ok := a.d.alias(name)
+	al, ok := a.d.Alias(name)
 	if !ok {
 		return proto.ExecutionSpec{}, false
 	}
-	return al.spec, true
+	return al.Spec, true
 }
 
 func (a execDeclAdapter) HasRuntime(runtime string) bool {
-	_, ok := a.d.runtimes[runtime]
+	_, ok := a.d.Runtimes[runtime]
 	return ok
 }
 
 func (a execDeclAdapter) CheckChannelModel(channel, model string) (string, bool, bool) {
-	ch, ok := a.d.channels[channel]
+	ch, ok := a.d.Channels[channel]
 	if !ok {
 		return "", false, false
 	}
@@ -250,40 +251,40 @@ func (a execDeclAdapter) CheckChannelModel(channel, model string) (string, bool,
 	if model == "" || len(ch.Models) == 0 {
 		return display, true, true
 	}
-	_, _, listed := findModel(ch, model)
+	_, _, listed := models.FindModel(ch, model)
 	return display, true, listed
 }
 
 func (a execDeclAdapter) Resolve(spec proto.ExecutionSpec, machine string) execpoolhost.ExecVerdict {
-	return execVerdictAdapter{a.d.resolve(spec, machine)}
+	return execVerdictAdapter{a.d.Resolve(spec, machine)}
 }
 
 func (a execDeclAdapter) MachineIDs() []string {
-	return slices.Sorted(maps.Keys(a.d.machines))
+	return slices.Sorted(maps.Keys(a.d.Machines))
 }
 
 func (a execDeclAdapter) MachineOnline(id string) bool {
-	mr, ok := a.d.machines[id]
+	mr, ok := a.d.Machines[id]
 	return ok && mr.Online
 }
 
 func (a execDeclAdapter) LaunchersForChannel(channel string) []string {
 	var out []string
-	for _, al := range a.d.aliases {
-		if al.spec.Channel == channel {
-			out = append(out, al.name)
+	for _, al := range a.d.Aliases {
+		if al.Spec.Channel == channel {
+			out = append(out, al.Name)
 		}
 	}
 	return out
 }
 
-type execVerdictAdapter struct{ v execVerdict }
+type execVerdictAdapter struct{ v models.ExecVerdict }
 
-func (a execVerdictAdapter) Spec() proto.ExecutionSpec                   { return a.v.spec }
-func (a execVerdictAdapter) Launcher() string                            { return a.v.launcher }
-func (a execVerdictAdapter) WireModel() string                           { return a.v.wireModel }
-func (a execVerdictAdapter) Blocked() bool                               { return a.v.blocked() }
-func (a execVerdictAdapter) Level() proto.CombinationLevel               { return a.v.level() }
-func (a execVerdictAdapter) Rank() int                                   { return a.v.rank() }
-func (a execVerdictAdapter) Err() error                                  { return a.v.err() }
-func (a execVerdictAdapter) Format(l i18n.Lang) proto.CombinationVerdict { return a.v.wire(l) }
+func (a execVerdictAdapter) Spec() proto.ExecutionSpec                   { return a.v.Spec }
+func (a execVerdictAdapter) Launcher() string                            { return a.v.Launcher }
+func (a execVerdictAdapter) WireModel() string                           { return a.v.WireModel }
+func (a execVerdictAdapter) Blocked() bool                               { return a.v.Blocked() }
+func (a execVerdictAdapter) Level() proto.CombinationLevel               { return a.v.Level() }
+func (a execVerdictAdapter) Rank() int                                   { return a.v.Rank() }
+func (a execVerdictAdapter) Err() error                                  { return a.v.Err() }
+func (a execVerdictAdapter) Format(l i18n.Lang) proto.CombinationVerdict { return a.v.ProtoVerdict(l) }

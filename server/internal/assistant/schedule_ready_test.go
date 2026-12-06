@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -295,7 +296,7 @@ func TestRoutineGoesOnceANewerHealthCheckAnswers(t *testing.T) {
 	if r := lastRunOf(t, s, "morning"); r.Status != runSkipped || r.Error != "还没接好电脑或模型，这次跳过" || len(f.sends) != 0 {
 		t.Fatalf("the old not-logged-in turn holds it: %+v", r)
 	}
-	s.recordHealth(ctx, "server", s.launcherNow(ctx), healthResult{ok: true, model: "m", source: "check"})
+	s.models().RecordHealth(ctx, "server", s.launcherNow(ctx), models.HealthResult{Ok: true, Model: "m", Source: "check"})
 	s.runDue(ctx, at.Add(24*time.Hour))
 	s.sched.inflight.Wait()
 	if r := lastRunOf(t, s, "morning"); r.Status != runOK || len(f.sends) != 1 {
@@ -311,13 +312,13 @@ func TestRoutineOnMainChatsLauncherDoesNotWaitOnThePicksFailure(t *testing.T) {
 	_, s, _ := readyMachine(t, proto.Session{SessionID: "m1", Assistant: true, Launcher: "gw", Model: "vendor/m2", State: proto.StateIdle,
 		LastText: routeText, UpdatedAt: time.Now().Add(-time.Minute)})
 	ctx := context.Background()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "model-a"})
 	morning := Task{ID: "morning", Title: "早报", Prompt: "x", Repeat: repeatDaily, Time: "09:00", Enabled: true}
 	gwJob := Task{ID: "gwjob", Title: "巡检", Prompt: "y", Repeat: repeatDaily, Time: "10:00", Enabled: true}
 	setTasks(s, morning, gwJob)
 	setModel(t, s, "task.gwjob", ModelBinding{Provider: "launcher.gw", Model: "vendor/m2"})
-	if err := s.setModelPick(ctx, "m1", &modelPick{MachineID: "server", Launcher: "gw", Model: "vendor/m2", At: time.Now()}); err != nil {
+	if err := s.models().SetModelPick(ctx, "m1", &models.ModelPick{MachineID: "server", Launcher: "gw", Model: "vendor/m2", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	r := s.readiness(ctx, false, readinessWaitGet)

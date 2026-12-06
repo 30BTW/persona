@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
 func TestPlacementForcedHealthRerouteAuditsFinalTarget(t *testing.T) {
@@ -19,9 +21,9 @@ func TestPlacementForcedHealthRerouteAuditsFinalTarget(t *testing.T) {
 	healthyIdle(d)
 	d.machines["busy"] = admissionMachine(8)
 	d.samples["busy"] = admissionSample(0.5, 16*1024*1024*1024, 6*1024*1024*1024, 2)
-	s.health.recs = map[string]*LauncherHealth{}
-	s.recordHealth(context.Background(), "busy", "work", healthResult{
-		err: "terminal launcher is unavailable", kind: errKindNotInTerminal, source: healthSourceStart,
+	s.models().HealthState().Recs = map[string]*models.LauncherHealth{}
+	s.models().RecordHealth(context.Background(), "busy", "work", models.HealthResult{
+		Err: "terminal launcher is unavailable", Kind: models.ErrKindNotInTerminal, Source: models.HealthSourceStart,
 	})
 	now := s.placementNow()
 	s.touchPlacementLease("sched-ext", now)
@@ -109,9 +111,9 @@ func TestPlacementGuardrailFlexibleHealthRerouteCannotBypassBlocked(t *testing.T
 	if rec := placementGuardrailPutVerdict(t, e, "blocked", "requested machine is under maintenance", e.clockNow().Add(time.Minute)); rec.Code != http.StatusOK {
 		t.Fatalf("PUT blocked = %d %s", rec.Code, rec.Body.String())
 	}
-	e.s.health.recs = map[string]*LauncherHealth{}
-	e.s.recordHealth(context.Background(), "linux-idle", "codex", healthResult{
-		err: "terminal launcher is unavailable", kind: errKindNotInTerminal, source: healthSourceStart,
+	e.s.models().HealthState().Recs = map[string]*models.LauncherHealth{}
+	e.s.models().RecordHealth(context.Background(), "linux-idle", "codex", models.HealthResult{
+		Err: "terminal launcher is unavailable", Kind: models.ErrKindNotInTerminal, Source: models.HealthSourceStart,
 	})
 	raw := placementGuardrailPlanArgs(t, "Blocked flexible task", "linux-idle", false, "")
 	var in map[string]any

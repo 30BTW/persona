@@ -54,7 +54,7 @@ func TestFitStartModelMapsFamiliesAndRefusesMismatches(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			params := map[string]any{}
-			s.applyResolvedToParams(ctx, r, params)
+			s.models().ApplyResolvedToParams(ctx, r, params)
 			if tc.want != "" && (params["model"] != tc.want || params["explicit_model"] != tc.want) {
 				t.Fatalf("params = %v; want model %q", params, tc.want)
 			}

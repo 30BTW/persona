@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
@@ -208,8 +209,8 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if err := s.normalizePlacementConstraints(ctx, t); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
-		if t.Host = strings.TrimSpace(t.Host); checkStartHostName(t.Host) != nil {
-			return "", fmt.Errorf("task %d: %w", i+1, checkStartHostName(t.Host))
+		if t.Host = strings.TrimSpace(t.Host); models.CheckStartHostName(t.Host) != nil {
+			return "", fmt.Errorf("task %d: %w", i+1, models.CheckStartHostName(t.Host))
 		}
 		if t.OwnerStep = strings.TrimSpace(t.OwnerStep); !validOwnerStep(t.OwnerStep) {
 			return "", fmt.Errorf("task %d: owner_step must be empty, %q, %q or %q", i+1, ownerStepMoney, ownerStepOutward, ownerStepIrreversible)
@@ -327,10 +328,10 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 				ReadonlyWork: t.Readonly, Todo: t.TodoID,
 			}
 			if _, df := kitoutcome.Unpack(launchadapt.DraftFromTaskPlan(draftIn)); df != nil {
-				return "", fmt.Errorf("task %d: %w", i+1, formatLaunchFailure(df, s.lang(ctx)))
+				return "", fmt.Errorf("task %d: %w", i+1, models.FormatLaunchFailure(df, s.lang(ctx)))
 			}
 			if t.Tier != "" {
-				if _, err := s.pickTierCandidate(ctx, t.Tier, tierFacts{Launcher: t.Launcher, Model: t.Model, taskDispatch: true}); err != nil {
+				if _, err := s.models().PickTierCandidate(ctx, t.Tier, models.TierFacts{Launcher: t.Launcher, Model: t.Model, TaskDispatch: true}); err != nil {
 					return "", fmt.Errorf("task %d: %w", i+1, err)
 				}
 			}
@@ -367,8 +368,8 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
-		if pick != nil && pick.quotaNote != "" {
-			quotaPreviews[i] = pick.quotaNote
+		if pick != nil && pick.QuotaNote != "" {
+			quotaPreviews[i] = pick.QuotaNote
 		}
 		preview.Launcher = cmp.Or(resolved.LegacyLauncher, resolved.Runtime)
 		if s.previewHealthPlacement(ctx, &preview) {
@@ -396,7 +397,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		} else {
 			t.Resolved = preview.Resolved
 		}
-		if notice := formatLaunchNotices(resolved, s.lang(ctx)); notice != "" {
+		if notice := models.FormatLaunchNotices(resolved, s.lang(ctx)); notice != "" {
 			t.Launcher, t.Model, t.Effort = cmp.Or(resolved.LegacyLauncher, resolved.Runtime), resolved.EffectiveModel(), resolved.Effort
 			t.noteWhy(notice)
 		}
@@ -407,7 +408,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			if prevTodo, ok := s.todoNow(t.Continues); ok {
 				targetAgent := ""
 				if fitOK {
-					targetAgent = fit.agent
+					targetAgent = fit.Agent
 				}
 				sw := s.continuationSwitchKind(ctx, prevTodo, t.Machine, resolvedLauncher, targetAgent)
 				providerSwitch := sw.any()
@@ -421,7 +422,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 						inherit := asked == ""
 						if t.Readonly {
 							inherit = srcPerm == "plan" ||
-								requestedPermission == "" && srcPerm == "bypassPermissions" && fitOK && fit.allowAll()
+								requestedPermission == "" && srcPerm == "bypassPermissions" && fitOK && fit.AllowAll()
 						}
 						if inherit {
 							t.Permission = srcPerm
@@ -455,27 +456,27 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			if !t.preservePermission {
 				switch {
 				case t.Readonly:
-					if fit.allowAll() {
+					if fit.AllowAll() {
 						t.Permission = "bypassPermissions"
 					}
-				case configuredMode != "" && fit.supportsPermissionMode(configuredMode):
+				case configuredMode != "" && fit.SupportsPermissionMode(configuredMode):
 					if t.Permission == "" {
 						t.Permission = configuredMode
 					}
-				case fit.allowAllOver(t.Permission) && s.planCallerCapabilityCeiling(ctx, machine, sessionID) >= planCapFull:
+				case fit.AllowAllOver(t.Permission) && s.planCallerCapabilityCeiling(ctx, machine, sessionID) >= planCapFull:
 					t.Permission = "bypassPermissions"
 				}
 			}
 			// Check the caller's choices before saving a plan for a launcher with limited start options.
-			if takesModes = startTakesModes(fit.agent); !takesModes {
-				if err := startModesRefused(cmp.Or(t.Launcher, resolvedLauncher), fit.agent, asked, own.effort); err != nil {
+			if takesModes = models.StartTakesModes(fit.Agent); !takesModes {
+				if err := models.StartModesRefused(cmp.Or(t.Launcher, resolvedLauncher), fit.Agent, asked, own.Effort); err != nil {
 					return "", fmt.Errorf("task %d: %w", i+1, err)
 				}
 				if asked != "" { // a work agent's, not refused: the card shows none, as none will run
 					t.Permission = ""
 				}
 			}
-			if !startTakesEffort(fit.agent) {
+			if !models.StartTakesEffort(fit.Agent) {
 				t.Effort = ""
 			}
 		}
@@ -968,7 +969,7 @@ func applyPlanEdit(t *PlanTask, e PlanTask) {
 		t.Ultracode = e.Ultracode
 	}
 	if e.AgyMode != nil {
-		t.AgyMode = copyString(e.AgyMode)
+		t.AgyMode = models.CopyString(e.AgyMode)
 	}
 }
 
@@ -1201,4 +1202,36 @@ func (s *Service) planCapabilityCovers(ctx context.Context, machine, sessionID s
 		}
 	}
 	return true
+}
+
+func quotaPreviewNotes(lang i18n.Lang, tasks []PlanTask, notes []string) string {
+	var out strings.Builder
+	for i, task := range tasks {
+		if i >= len(notes) || notes[i] == "" || task.Error != "" || task.Dispatch != nil {
+			continue
+		}
+		out.WriteString("\n" + task.Title + ": " + i18n.T(lang, "assistant-tasks.quota_preview", i18n.Args{"route": notes[i]}))
+	}
+	return out.String()
+}
+
+// taskPlanRoutingNotes carries the recorded skip reasons into a synchronous task_plan receipt.
+func taskPlanRoutingNotes(tasks []PlanTask) string {
+	var b strings.Builder
+	for _, task := range tasks {
+		if task.Dispatch == nil {
+			continue
+		}
+		if note := task.Dispatch.QuotaNote; note != "" {
+			b.WriteString("\n" + task.Title + ": " + note)
+		}
+		// Plans read back from storage decode argument arrays as []any.
+		raw, _ := json.Marshal(task.Dispatch.Args["passed_over_reasons"])
+		var reasons []string
+		_ = json.Unmarshal(raw, &reasons)
+		for _, reason := range reasons {
+			b.WriteString("\n" + task.Title + ": " + reason)
+		}
+	}
+	return b.String()
 }

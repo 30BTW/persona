@@ -381,7 +381,7 @@ func (s *Service) writeAnswerError(w http.ResponseWriter, r *http.Request, id st
 		writeNodeRefusal(w, err)
 	default: // nothing taken; the owner can answer again
 		writeTypedNothing(w, http.StatusBadGateway, "accept_not_taken", i18n.Err("assistant-reports.accept_not_taken",
-			i18n.Args{"error": clip(oneLine(i18n.Localize(err, s.requestCtxLang(r.Context()))), 120)}))
+			i18n.Args{"error": clip(oneLine(i18n.Localize(err, s.models().RequestCtxLang(r.Context()))), 120)}))
 	}
 	return true
 }

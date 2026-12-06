@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -313,15 +314,13 @@ func (s *Service) collectMachineSnapshots(ctx context.Context, excludeSpaceSessi
 				sum.WorkingAgents = &count
 			}
 		}
-		recs := s.healthRecords(ctx, "", d.ID)
-		s.health.mu.Lock()
-		loaded := s.health.loaded
-		s.health.mu.Unlock()
+		recs := s.models().HealthRecords(ctx, "", d.ID)
+		loaded := s.models().HealthLoaded()
 		if loaded {
-			failed := make([]LauncherHealth, 0)
+			failed := make([]models.LauncherHealth, 0)
 			names := make([]string, 0)
 			for _, r := range recs {
-				if r.failing() {
+				if r.Failing() {
 					failed = append(failed, r)
 					if name := strings.TrimSpace(r.Launcher); name != "" && !slices.Contains(names, name) {
 						names = append(names, name)

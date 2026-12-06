@@ -405,7 +405,7 @@ Sources: [Agent sandbox and limitations](../server/agent-sandbox.md),
 [Linux implementation](../../server/internal/extension/sandbox/agent_bwrap.go),
 [command-gate proxy](../../server/internal/node/gateproxy.go),
 [secret handoff](../../server/internal/node/secretenv.go),
-[channel credentials](../../server/internal/assistant/execution_channel_credentials.go)
+[channel credentials](../../server/internal/assistant/models/execution_channel_credentials.go)
 and [MCP configuration](../../server/internal/node/assistant_mcp.go).
 
 **[P]:** sign task-bound profiles for engine/model, MCP/tools, skills, pinned

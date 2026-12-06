@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -16,21 +17,21 @@ import (
 // refused when the connection names none (#9165): a gateway has no model called "sonnet".
 func TestAPIConfigResolvesTierAlias(t *testing.T) {
 	s, _, _ := modelService(t)
-	key, err := s.sealKey("synthetic-key")
+	key, err := s.models().SealKey("synthetic-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tiers := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "tiers", Kind: "launcher", API: "messages",
+	tiers := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "tiers", Kind: "launcher", API: "messages",
 		BaseURL: "https://gateway.example.com", Model: "gw/claude-default",
 		OpusModel: "gw/claude-opus-5-5", SonnetModel: "gw/claude-sonnet-5-5", HaikuModel: "gw/claude-haiku-5-5",
 		FableModel: "gw/claude-fable-5"}, KeySealed: key}
-	bare := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "bare", Kind: "api", API: "messages",
+	bare := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "bare", Kind: "api", API: "messages",
 		BaseURL: "https://other.example.com", Model: "sonnet"}, KeySealed: key}
-	loop := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "loop", Kind: "launcher", API: "messages",
+	loop := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "loop", Kind: "launcher", API: "messages",
 		BaseURL: "https://loop.example.com", Model: "m", SonnetModel: "opus"}, KeySealed: key}
-	small := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "small", Kind: "launcher", API: "messages",
+	small := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "small", Kind: "launcher", API: "messages",
 		BaseURL: "https://small.example.com", Model: "m", SmallModel: "gw/fast"}, KeySealed: key}
-	aliasDefault := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "aliasdefault", Kind: "launcher", API: "messages",
+	aliasDefault := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "aliasdefault", Kind: "launcher", API: "messages",
 		BaseURL: "https://alias.example.com", Model: "sonnet", SonnetModel: "gw/claude-sonnet-5-5"}, KeySealed: key}
 	putLaunchers(t, s, tiers, bare, loop, small, aliasDefault)
 
@@ -55,13 +56,13 @@ func TestAPIConfigResolvesTierAlias(t *testing.T) {
 		{name: "tier field is itself an alias", b: ModelBinding{Provider: "launcher.loop", Model: "sonnet"}, refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, err := s.apiConfig(context.Background(), tc.b)
+			c, err := s.models().ApiConfig(context.Background(), tc.b)
 			if tc.refused {
 				var m *i18n.Message
 				if !errors.As(err, &m) || m.Key != "assistant-models.err_tier_alias_unresolved" {
 					t.Fatalf("model %q: err = %v, want the tier alias refusal", c.Model, err)
 				}
-				if s.modelUsable(context.Background(), tc.b) {
+				if s.models().ModelUsable(context.Background(), tc.b) {
 					t.Fatal("an unresolvable tier alias counts as usable")
 				}
 				return
@@ -72,25 +73,16 @@ func TestAPIConfigResolvesTierAlias(t *testing.T) {
 			if c.Model != tc.want {
 				t.Fatalf("model = %q, want %q", c.Model, tc.want)
 			}
-			if !s.modelUsable(context.Background(), tc.b) {
+			if !s.models().ModelUsable(context.Background(), tc.b) {
 				t.Fatal("a resolved binding is not usable")
 			}
 		})
 	}
 }
 
-func TestSameTierAliasTargetsChecksSmallBehindHaiku(t *testing.T) {
-	a := storedLauncher{ManagedLauncher: proto.ManagedLauncher{HaikuModel: "gw/haiku", SmallModel: "gw/fast"}}
-	b := a
-	b.SmallModel = "gw/other"
-	if sameTierAliasTargets(a, b) {
-		t.Fatal("small_model change hidden by a nonempty haiku_model")
-	}
-}
-
 func TestChatSaveMigratesTierAliasesWithProvider(t *testing.T) {
 	s, mux := launcherTestService(t)
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 		Name: "chat", Kind: "api", API: "chat", BaseURL: "https://chat.example.com",
 		Model: "Sonnet[1m]", SonnetModel: "gw/sonnet", SmallModel: "gw/fast",
 	}})
@@ -104,7 +96,7 @@ func TestChatSaveMigratesTierAliasesWithProvider(t *testing.T) {
 	if code, body := launcherCall(t, mux, "PUT", "/api/v1/launchers/chat", clear); code != 200 {
 		t.Fatalf("clear legacy tier fields: %d %s", code, body)
 	}
-	stored := s.storedLaunchers(context.Background())
+	stored := s.models().StoredLaunchers(context.Background())
 	if len(stored) != 1 || stored[0].Model != "gw/sonnet" || stored[0].SonnetModel != "" || stored[0].SmallModel != "" {
 		t.Fatalf("stored provider = %+v", stored)
 	}
@@ -113,7 +105,7 @@ func TestChatSaveMigratesTierAliasesWithProvider(t *testing.T) {
 		if p.Override.Model != want || p.Revision != 2 {
 			t.Fatalf("%s override = %+v, revision %d", id, p.Override, p.Revision)
 		}
-		config, err := s.apiConfig(context.Background(), p.Effective)
+		config, err := s.models().ApiConfig(context.Background(), p.Effective)
 		if err != nil || config.Model != want {
 			t.Fatalf("%s resolved model = %q, err = %v", id, config.Model, err)
 		}
@@ -129,11 +121,11 @@ func chatAliasFixture(t *testing.T) (*Service, *fakeHub, *settingsFaultStore) {
 	f.ownModels = true
 	st := newSettingsFaultStore()
 	s := newServiceOn(t, f, st)
-	key, err := s.sealKey("chat-alias-test-key")
+	key, err := s.models().SealKey("chat-alias-test-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 		Name: "chat", Kind: "api", API: "chat", BaseURL: "https://chat.example.com",
 		Model: "gw/default", SonnetModel: "gw/sonnet", SmallModel: "gw/fast",
 	}, KeySealed: key})
@@ -148,14 +140,14 @@ func clearChatAliasTiers(t *testing.T, s *Service) (int, string) {
 
 func putAliasRecord(t *testing.T, st *settingsFaultStore, key string, revision int64, binding ModelBinding) {
 	t.Helper()
-	if err := st.PutSetting(context.Background(), key, modelRecord{Revision: revision, Binding: binding}); err != nil {
+	if err := st.PutSetting(context.Background(), key, models.ModelRecord{Revision: revision, Binding: binding}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func aliasRecord(t *testing.T, st *settingsFaultStore, key string) modelRecord {
+func aliasRecord(t *testing.T, st *settingsFaultStore, key string) models.ModelRecord {
 	t.Helper()
-	var record modelRecord
+	var record models.ModelRecord
 	if _, err := st.Setting(context.Background(), key, &record); err != nil {
 		t.Fatal(err)
 	}
@@ -164,15 +156,15 @@ func aliasRecord(t *testing.T, st *settingsFaultStore, key string) modelRecord {
 
 func TestChatSaveMigratesEveryPersistedRecordWithoutExtensionCatalog(t *testing.T) {
 	s, f, st := chatAliasFixture(t)
-	putAliasRecord(t, st, modelRecordKey("kb"), 1, ModelBinding{Provider: "launcher.chat", Model: "gw/default"})
-	putAliasRecord(t, st, modelRecordKey("agent.new"), 1, ModelBinding{Provider: "launcher.chat", Model: "gw/default"})
+	putAliasRecord(t, st, models.ModelRecordKey("kb"), 1, ModelBinding{Provider: "launcher.chat", Model: "gw/default"})
+	putAliasRecord(t, st, models.ModelRecordKey("agent.new"), 1, ModelBinding{Provider: "launcher.chat", Model: "gw/default"})
 	for key, binding := range map[string]ModelBinding{
-		modelKey("extension.disabled"):         {Provider: "launcher.chat", Model: "sonnet"},
-		modelKey("extension.ungranted"):        {Model: "haiku"},
-		modelKey("unknown.retained"):           {Provider: "launcher.chat", Model: "Sonnet[1m]"},
-		modelKey("inbox.agent"):                {Model: "sonnet"},
-		modelOverrideKeyPrefix + "inbox.agent": {Model: "haiku"},
-		modelKey("extension.unrelated"):        {Provider: "launcher.other", Model: "sonnet"},
+		models.ModelKey("extension.disabled"):         {Provider: "launcher.chat", Model: "sonnet"},
+		models.ModelKey("extension.ungranted"):        {Model: "haiku"},
+		models.ModelKey("unknown.retained"):           {Provider: "launcher.chat", Model: "Sonnet[1m]"},
+		models.ModelKey("inbox.agent"):                {Model: "sonnet"},
+		models.ModelOverrideKeyPrefix + "inbox.agent": {Model: "haiku"},
+		models.ModelKey("extension.unrelated"):        {Provider: "launcher.other", Model: "sonnet"},
 	} {
 		putAliasRecord(t, st, key, 4, binding)
 	}
@@ -180,17 +172,17 @@ func TestChatSaveMigratesEveryPersistedRecordWithoutExtensionCatalog(t *testing.
 		t.Fatalf("save: %d %s", code, body)
 	}
 	for key, want := range map[string]string{
-		modelKey("extension.disabled"):         "gw/sonnet",
-		modelKey("extension.ungranted"):        "gw/fast",
-		modelKey("unknown.retained"):           "gw/sonnet",
-		modelKey("inbox.agent"):                "gw/sonnet",
-		modelOverrideKeyPrefix + "inbox.agent": "gw/fast",
+		models.ModelKey("extension.disabled"):         "gw/sonnet",
+		models.ModelKey("extension.ungranted"):        "gw/fast",
+		models.ModelKey("unknown.retained"):           "gw/sonnet",
+		models.ModelKey("inbox.agent"):                "gw/sonnet",
+		models.ModelOverrideKeyPrefix + "inbox.agent": "gw/fast",
 	} {
 		if got := aliasRecord(t, st, key); got.Binding.Model != want || got.Revision != 5 {
 			t.Fatalf("%s = %+v, want model %s at revision 5", key, got, want)
 		}
 	}
-	if got := aliasRecord(t, st, modelKey("extension.unrelated")); got.Binding.Model != "sonnet" || got.Revision != 4 {
+	if got := aliasRecord(t, st, models.ModelKey("extension.unrelated")); got.Binding.Model != "sonnet" || got.Revision != 4 {
 		t.Fatalf("another provider's record changed: %+v", got)
 	}
 	f.mu.Lock()
@@ -206,31 +198,31 @@ func TestChatSaveMigratesProfilesAndRollbackWithTheirOwnInheritance(t *testing.T
 	s, f, st := chatAliasFixture(t)
 	ctx := context.Background()
 	setSettings(t, s, func(settings *Settings) { settings.Launcher = "chat" })
-	putAliasRecord(t, st, modelRecordKey("kb"), 2, ModelBinding{Provider: "launcher.other", Model: "current-other"})
-	putAliasRecord(t, st, modelRecordKey("assistant"), 2, ModelBinding{Provider: "launcher.other", Model: "current-other"})
-	profiles := modelProfiles{Revision: 7, Profiles: []ModelProfile{
+	putAliasRecord(t, st, models.ModelRecordKey("kb"), 2, ModelBinding{Provider: "launcher.other", Model: "current-other"})
+	putAliasRecord(t, st, models.ModelRecordKey("assistant"), 2, ModelBinding{Provider: "launcher.other", Model: "current-other"})
+	profiles := models.ModelProfiles{Revision: 7, Profiles: []models.ModelProfile{
 		{ID: "one", Name: "One", Purposes: map[string]ModelBinding{
 			"kb": {Provider: "launcher.chat", Model: "sonnet"}, purposeMeetingMinutes: {Model: "haiku"},
 			"task.t1": {Model: "sonnet"},
-		}, Launchers: map[string]LauncherModels{"chat": {Model: profileValue("sonnet"), Effort: profileValue("high")}}},
+		}, Launchers: map[string]models.LauncherModels{"chat": {Model: models.ProfileValue("sonnet"), Effort: models.ProfileValue("high")}}},
 		{ID: "two", Name: "Two", Purposes: map[string]ModelBinding{
 			"kb": {}, "extension.disabled": {Model: "sonnet"}, "task.t1": {Model: "sonnet"},
-		}, Launchers: map[string]LauncherModels{"chat": {Model: profileValue("haiku")}}},
+		}, Launchers: map[string]models.LauncherModels{"chat": {Model: models.ProfileValue("haiku")}}},
 		{ID: "applicable", Name: "Applicable", Purposes: map[string]ModelBinding{
 			"kb": {Provider: "launcher.chat", Model: "sonnet"},
-		}, Launchers: map[string]LauncherModels{"chat": {Model: profileValue("sonnet")}}},
+		}, Launchers: map[string]models.LauncherModels{"chat": {Model: models.ProfileValue("sonnet")}}},
 	}}
-	state := modelProfileState{Active: "one", Previous: &modelProfileImage{Profile: "before", Purposes: map[string]ModelBinding{
+	state := models.ModelProfileState{Active: "one", Previous: &models.ModelProfileImage{Profile: "before", Purposes: map[string]ModelBinding{
 		"kb": {Provider: "launcher.chat", Model: "sonnet"}, purposeMeetingMinutes: {Model: "haiku"},
-	}, Launchers: map[string]LauncherModels{"chat": {Model: profileValue("haiku")}}}}
-	if err := st.PutSettings(ctx, map[string]any{modelProfilesKey: profiles, modelProfileStateKey: state}); err != nil {
+	}, Launchers: map[string]models.LauncherModels{"chat": {Model: models.ProfileValue("haiku")}}}}
+	if err := st.PutSettings(ctx, map[string]any{models.ModelProfilesKey: profiles, models.ModelProfileStateKey: state}); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := clearChatAliasTiers(t, s); code != 200 {
 		t.Fatalf("save: %d %s", code, body)
 	}
-	var gotProfiles modelProfiles
-	if _, err := st.Setting(ctx, modelProfilesKey, &gotProfiles); err != nil {
+	var gotProfiles models.ModelProfiles
+	if _, err := st.Setting(ctx, models.ModelProfilesKey, &gotProfiles); err != nil {
 		t.Fatal(err)
 	}
 	if gotProfiles.Revision != 8 {
@@ -249,7 +241,7 @@ func TestChatSaveMigratesProfilesAndRollbackWithTheirOwnInheritance(t *testing.T
 	if applicable.Purposes["kb"].Model != "gw/sonnet" || *applicable.Launchers["chat"].Model != "gw/sonnet" {
 		t.Fatalf("applicable profile = %+v", applicable)
 	}
-	gotState, err := s.readModelProfileState(ctx)
+	gotState, err := s.models().ReadModelProfileState(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,19 +254,19 @@ func TestChatSaveMigratesProfilesAndRollbackWithTheirOwnInheritance(t *testing.T
 	}
 
 	// The migrated rollback and profile can both be applied; neither sends an alias to the Chat gateway.
-	if _, err := s.rollbackModelProfile(ctx, ProfileActor{Kind: "hub"}); err != nil {
+	if _, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{Kind: "hub"}); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
 	if got := modelRecordOf(t, s, "kb").Binding.Model; got != "gw/sonnet" {
 		t.Fatalf("rollback model = %q", got)
 	}
-	if config, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.chat"}); err != nil || config.Model != "gw/fast" {
+	if config, err := s.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.chat"}); err != nil || config.Model != "gw/fast" {
 		t.Fatalf("rollback provider default = %q, %v", config.Model, err)
 	}
-	if _, err := s.applyModelProfile(ctx, "applicable", ProfileActor{Kind: "hub"}); err != nil {
+	if _, err := s.models().ApplyModelProfile(ctx, "applicable", models.ProfileActor{Kind: "hub"}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if config, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.chat"}); err != nil || config.Model != "gw/sonnet" {
+	if config, err := s.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.chat"}); err != nil || config.Model != "gw/sonnet" {
 		t.Fatalf("applied provider default = %q, %v", config.Model, err)
 	}
 }
@@ -287,29 +279,29 @@ func TestChatSaveTierAliasUsesProfileLauncherOverlay(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, st := chatAliasFixture(t)
 			ctx := context.Background()
-			launchers := s.storedLaunchers(ctx)
+			launchers := s.models().StoredLaunchers(ctx)
 			launchers[0].SonnetModel = tc.sonnet
 			launchers[0].HaikuModel = tc.haiku
 			putLaunchers(t, s, launchers...)
-			overlay := LauncherModels{Model: profileValue("haiku"), HaikuModel: profileValue("")}
-			profiles := modelProfiles{Revision: 3, Profiles: []ModelProfile{{
+			overlay := models.LauncherModels{Model: models.ProfileValue("haiku"), HaikuModel: models.ProfileValue("")}
+			profiles := models.ModelProfiles{Revision: 3, Profiles: []models.ModelProfile{{
 				ID: "overlay", Name: "Overlay",
 				Purposes:  map[string]ModelBinding{"kb": {Provider: "launcher.chat", Model: "haiku"}},
-				Launchers: map[string]LauncherModels{"chat": overlay},
+				Launchers: map[string]models.LauncherModels{"chat": overlay},
 			}}}
-			state := modelProfileState{Previous: &modelProfileImage{
+			state := models.ModelProfileState{Previous: &models.ModelProfileImage{
 				Profile:   "before",
 				Purposes:  map[string]ModelBinding{"kb": {Provider: "launcher.chat", Model: "haiku"}},
-				Launchers: map[string]LauncherModels{"chat": overlay},
+				Launchers: map[string]models.LauncherModels{"chat": overlay},
 			}}
-			if err := st.PutSettings(ctx, map[string]any{modelProfilesKey: profiles, modelProfileStateKey: state}); err != nil {
+			if err := st.PutSettings(ctx, map[string]any{models.ModelProfilesKey: profiles, models.ModelProfileStateKey: state}); err != nil {
 				t.Fatal(err)
 			}
 			if code, body := clearChatAliasTiers(t, s); code != 200 {
 				t.Fatalf("save: %d %s", code, body)
 			}
-			var gotProfiles modelProfiles
-			if _, err := st.Setting(ctx, modelProfilesKey, &gotProfiles); err != nil {
+			var gotProfiles models.ModelProfiles
+			if _, err := st.Setting(ctx, models.ModelProfilesKey, &gotProfiles); err != nil {
 				t.Fatal(err)
 			}
 			profile := gotProfiles.Profiles[0]
@@ -319,7 +311,7 @@ func TestChatSaveTierAliasUsesProfileLauncherOverlay(t *testing.T) {
 			if got := profile.Purposes["kb"].Model; got != "gw/fast" {
 				t.Fatalf("profile purpose = %q, want the overlaid small model", got)
 			}
-			gotState, err := s.readModelProfileState(ctx)
+			gotState, err := s.models().ReadModelProfileState(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -330,25 +322,25 @@ func TestChatSaveTierAliasUsesProfileLauncherOverlay(t *testing.T) {
 			if got := previous.Purposes["kb"].Model; got != "gw/fast" {
 				t.Fatalf("rollback purpose = %q, want the overlaid small model", got)
 			}
-			if _, err := s.rollbackModelProfile(ctx, ProfileActor{Kind: "hub"}); err != nil {
+			if _, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{Kind: "hub"}); err != nil {
 				t.Fatalf("rollback: %v", err)
 			}
 			if got := modelRecordOf(t, s, "kb").Binding.Model; got != "gw/fast" {
 				t.Fatalf("rolled back purpose = %q", got)
 			}
-			if config, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.chat"}); err != nil || config.Model != "gw/fast" {
+			if config, err := s.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.chat"}); err != nil || config.Model != "gw/fast" {
 				t.Fatalf("rolled back provider default = %q, %v", config.Model, err)
 			}
-			if _, err := s.rollbackModelProfile(ctx, ProfileActor{Kind: "hub"}); err != nil {
+			if _, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{Kind: "hub"}); err != nil {
 				t.Fatalf("redo: %v", err)
 			}
-			if config, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.chat"}); err != nil || config.Model != "gw/default" {
+			if config, err := s.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.chat"}); err != nil || config.Model != "gw/default" {
 				t.Fatalf("redone provider default = %q, %v", config.Model, err)
 			}
-			if _, err := s.applyModelProfile(ctx, "overlay", ProfileActor{Kind: "hub"}); err != nil {
+			if _, err := s.models().ApplyModelProfile(ctx, "overlay", models.ProfileActor{Kind: "hub"}); err != nil {
 				t.Fatalf("apply: %v", err)
 			}
-			if config, err := s.apiConfig(ctx, ModelBinding{Provider: "launcher.chat"}); err != nil || config.Model != "gw/fast" {
+			if config, err := s.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.chat"}); err != nil || config.Model != "gw/fast" {
 				t.Fatalf("applied provider default = %q, %v", config.Model, err)
 			}
 		})
@@ -358,49 +350,49 @@ func TestChatSaveTierAliasUsesProfileLauncherOverlay(t *testing.T) {
 func TestChatSaveTierAliasRollbackOnlyKeepsProfileRevision(t *testing.T) {
 	s, f, st := chatAliasFixture(t)
 	ctx := context.Background()
-	profiles := modelProfiles{Revision: 9, Profiles: []ModelProfile{{ID: "one", Name: "One"}}}
-	launchers := LauncherModels{
-		Model: profileValue("sonnet"), SmallModel: profileValue("haiku"), SubagentModel: profileValue("sonnet"),
-		OpusModel: profileValue("haiku"), SonnetModel: profileValue("sonnet"), HaikuModel: profileValue("haiku"),
-		FableModel: profileValue("sonnet"), Effort: profileValue("high"),
+	profiles := models.ModelProfiles{Revision: 9, Profiles: []models.ModelProfile{{ID: "one", Name: "One"}}}
+	launchers := models.LauncherModels{
+		Model: models.ProfileValue("sonnet"), SmallModel: models.ProfileValue("haiku"), SubagentModel: models.ProfileValue("sonnet"),
+		OpusModel: models.ProfileValue("haiku"), SonnetModel: models.ProfileValue("sonnet"), HaikuModel: models.ProfileValue("haiku"),
+		FableModel: models.ProfileValue("sonnet"), Effort: models.ProfileValue("high"),
 	}
-	state := modelProfileState{Active: "one", Previous: &modelProfileImage{
+	state := models.ModelProfileState{Active: "one", Previous: &models.ModelProfileImage{
 		Purposes:  map[string]ModelBinding{"kb": {Provider: "launcher.chat", Model: "sonnet"}},
-		Launchers: map[string]LauncherModels{"chat": launchers},
+		Launchers: map[string]models.LauncherModels{"chat": launchers},
 	}}
-	if err := st.PutSettings(ctx, map[string]any{modelProfilesKey: profiles, modelProfileStateKey: state}); err != nil {
+	if err := st.PutSettings(ctx, map[string]any{models.ModelProfilesKey: profiles, models.ModelProfileStateKey: state}); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := clearChatAliasTiers(t, s); code != 200 {
 		t.Fatalf("save: %d %s", code, body)
 	}
-	var gotProfiles modelProfiles
-	if _, err := st.Setting(ctx, modelProfilesKey, &gotProfiles); err != nil {
+	var gotProfiles models.ModelProfiles
+	if _, err := st.Setting(ctx, models.ModelProfilesKey, &gotProfiles); err != nil {
 		t.Fatal(err)
 	}
 	if gotProfiles.Revision != 9 {
 		t.Fatalf("rollback-only save changed profile revision to %d", gotProfiles.Revision)
 	}
-	gotState, err := s.readModelProfileState(ctx)
+	gotState, err := s.models().ReadModelProfileState(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if gotState.Previous.Purposes["kb"].Model != "gw/sonnet" {
 		t.Fatalf("rollback purpose = %+v", gotState.Previous.Purposes["kb"])
 	}
-	models := gotState.Previous.Launchers["chat"]
-	for _, field := range launcherModelFields(&models, nil) {
-		if *field.set == nil {
-			t.Fatalf("%s was cleared", field.name)
+	modelList := gotState.Previous.Launchers["chat"]
+	for _, field := range models.LauncherModelFields(&modelList, nil) {
+		if *field.Set == nil {
+			t.Fatalf("%s was cleared", field.Name)
 		}
 		want := "gw/sonnet"
-		if field.name == "small_model" || field.name == "opus_model" || field.name == "haiku_model" {
+		if field.Name == "small_model" || field.Name == "opus_model" || field.Name == "haiku_model" {
 			want = "gw/fast"
-		} else if field.name == "effort" {
+		} else if field.Name == "effort" {
 			want = "high"
 		}
-		if **field.set != want {
-			t.Fatalf("%s = %q, want %q", field.name, **field.set, want)
+		if **field.Set != want {
+			t.Fatalf("%s = %q, want %q", field.Name, **field.Set, want)
 		}
 	}
 	if f.eventTypes() != "model_profile" {
@@ -411,25 +403,25 @@ func TestChatSaveTierAliasRollbackOnlyKeepsProfileRevision(t *testing.T) {
 func TestChatSaveMigratesBlankProviderRootsWithoutFixingTheirProvider(t *testing.T) {
 	s, _, st := chatAliasFixture(t)
 	setSettings(t, s, func(settings *Settings) { settings.Launcher = "chat" })
-	putAliasRecord(t, st, modelRecordKey("kb"), 1, ModelBinding{Model: "sonnet"})
-	putAliasRecord(t, st, modelRecordKey("task.t1"), 1, ModelBinding{Model: "haiku"})
-	putAliasRecord(t, st, modelRecordKey("extension.disabled"), 1, ModelBinding{Model: "sonnet"})
-	putAliasRecord(t, st, modelRecordKey("plugin.voice"), 1, ModelBinding{Model: "sonnet"})
-	putAliasRecord(t, st, modelRecordKey("agent.new"), 1, ModelBinding{Model: "sonnet"})
+	putAliasRecord(t, st, models.ModelRecordKey("kb"), 1, ModelBinding{Model: "sonnet"})
+	putAliasRecord(t, st, models.ModelRecordKey("task.t1"), 1, ModelBinding{Model: "haiku"})
+	putAliasRecord(t, st, models.ModelRecordKey("extension.disabled"), 1, ModelBinding{Model: "sonnet"})
+	putAliasRecord(t, st, models.ModelRecordKey("plugin.voice"), 1, ModelBinding{Model: "sonnet"})
+	putAliasRecord(t, st, models.ModelRecordKey("agent.new"), 1, ModelBinding{Model: "sonnet"})
 	if code, body := clearChatAliasTiers(t, s); code != 200 {
 		t.Fatalf("save: %d %s", code, body)
 	}
 	for key, want := range map[string]string{
-		modelRecordKey("kb"): "gw/sonnet", modelRecordKey("task.t1"): "gw/fast", modelRecordKey("extension.disabled"): "gw/sonnet",
+		models.ModelRecordKey("kb"): "gw/sonnet", models.ModelRecordKey("task.t1"): "gw/fast", models.ModelRecordKey("extension.disabled"): "gw/sonnet",
 	} {
 		if got := aliasRecord(t, st, key); got.Binding.Provider != "" || got.Binding.Model != want || got.Revision != 2 {
 			t.Fatalf("%s = %+v, want inherited model %s at revision 2", key, got, want)
 		}
 	}
-	if got := aliasRecord(t, st, modelRecordKey("agent.new")); got.Binding.Model != "sonnet" || got.Revision != 1 {
+	if got := aliasRecord(t, st, models.ModelRecordKey("agent.new")); got.Binding.Model != "sonnet" || got.Revision != 1 {
 		t.Fatalf("Claude's independent default migrated to Chat: %+v", got)
 	}
-	if got := aliasRecord(t, st, modelRecordKey("plugin.voice")); got.Binding != (ModelBinding{Model: "sonnet"}) || got.Revision != 1 {
+	if got := aliasRecord(t, st, models.ModelRecordKey("plugin.voice")); got.Binding != (ModelBinding{Model: "sonnet"}) || got.Revision != 1 {
 		t.Fatalf("plugin binding changed: %+v", got)
 	}
 }
@@ -437,26 +429,26 @@ func TestChatSaveMigratesBlankProviderRootsWithoutFixingTheirProvider(t *testing
 func TestChatSaveMigratesAliasesInheritedFromCandidateFallback(t *testing.T) {
 	s, _, st := chatAliasFixture(t)
 	ctx := context.Background()
-	launchers := s.storedLaunchers(ctx)
+	launchers := s.models().StoredLaunchers(ctx)
 	launchers[0].KeySealed = ""
 	putLaunchers(t, s, launchers...)
-	if got := fallbackAPIProviderFrom(launchers, nil); got != "" {
+	if got := models.FallbackAPIProviderFrom(launchers, nil); got != "" {
 		t.Fatalf("pre-save fallback = %q, want none", got)
 	}
-	putAliasRecord(t, st, modelRecordKey("kb"), 4, ModelBinding{Model: "sonnet"})
-	profiles := modelProfiles{Revision: 7, Profiles: []ModelProfile{{ID: "one", Name: "One", Purposes: map[string]ModelBinding{
+	putAliasRecord(t, st, models.ModelRecordKey("kb"), 4, ModelBinding{Model: "sonnet"})
+	profiles := models.ModelProfiles{Revision: 7, Profiles: []models.ModelProfile{{ID: "one", Name: "One", Purposes: map[string]ModelBinding{
 		"kb": {Model: "sonnet"}, purposeMeetingMinutes: {Model: "haiku"},
 	}}}}
-	state := modelProfileState{Active: "one", Previous: &modelProfileImage{Profile: "before", Purposes: map[string]ModelBinding{
+	state := models.ModelProfileState{Active: "one", Previous: &models.ModelProfileImage{Profile: "before", Purposes: map[string]ModelBinding{
 		"kb": {Model: "haiku"},
 	}}}
-	if err := st.PutSettings(ctx, map[string]any{modelProfilesKey: profiles, modelProfileStateKey: state}); err != nil {
+	if err := st.PutSettings(ctx, map[string]any{models.ModelProfilesKey: profiles, models.ModelProfileStateKey: state}); err != nil {
 		t.Fatal(err)
 	}
 	st.mu.Lock()
-	st.reads[launchersManagedKey] = 0
+	st.reads[models.LaunchersManagedKey] = 0
 	st.onRead = func(st *settingsFaultStore, key string, n int) {
-		if key == launchersManagedKey && n > 2 {
+		if key == models.LaunchersManagedKey && n > 2 {
 			st.setFailRead(key)
 		}
 	}
@@ -465,7 +457,7 @@ func TestChatSaveMigratesAliasesInheritedFromCandidateFallback(t *testing.T) {
 	if code, response := launcherCall(t, s, "PUT", "/api/v1/launchers/chat", body); code != 200 {
 		t.Fatalf("save: %d %s", code, response)
 	}
-	if got := st.readCount(launchersManagedKey); got != 2 {
+	if got := st.readCount(models.LaunchersManagedKey); got != 2 {
 		t.Fatalf("managed provider reads = %d, want the route and save reads only", got)
 	}
 	st.mu.Lock()
@@ -476,14 +468,14 @@ func TestChatSaveMigratesAliasesInheritedFromCandidateFallback(t *testing.T) {
 	if prefixReads != 1 {
 		t.Fatalf("prefix reads = %d, want 1", prefixReads)
 	}
-	if got := s.fallbackAPIProvider(ctx); got != "chat" {
+	if got := s.models().FallbackAPIProvider(ctx); got != "chat" {
 		t.Fatalf("post-save fallback = %q, want chat", got)
 	}
-	if got := aliasRecord(t, st, modelRecordKey("kb")); got.Binding != (ModelBinding{Model: "gw/sonnet"}) || got.Revision != 5 {
+	if got := aliasRecord(t, st, models.ModelRecordKey("kb")); got.Binding != (ModelBinding{Model: "gw/sonnet"}) || got.Revision != 5 {
 		t.Fatalf("current inherited binding = %+v", got)
 	}
-	var gotProfiles modelProfiles
-	if _, err := st.Setting(ctx, modelProfilesKey, &gotProfiles); err != nil {
+	var gotProfiles models.ModelProfiles
+	if _, err := st.Setting(ctx, models.ModelProfilesKey, &gotProfiles); err != nil {
 		t.Fatal(err)
 	}
 	if gotProfiles.Revision != 8 {
@@ -494,7 +486,7 @@ func TestChatSaveMigratesAliasesInheritedFromCandidateFallback(t *testing.T) {
 		profile.Purposes[purposeMeetingMinutes] != (ModelBinding{Model: "gw/fast"}) {
 		t.Fatalf("saved profile = %+v", profile.Purposes)
 	}
-	gotState, err := s.readModelProfileState(ctx)
+	gotState, err := s.models().ReadModelProfileState(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,18 +497,18 @@ func TestChatSaveMigratesAliasesInheritedFromCandidateFallback(t *testing.T) {
 
 func TestChatSaveTierAliasProfileEventOutsideModelLock(t *testing.T) {
 	s, f, st := chatAliasFixture(t)
-	profiles := modelProfiles{Profiles: []ModelProfile{{
-		ID: "one", Launchers: map[string]LauncherModels{"chat": {Model: profileValue("sonnet")}},
+	profiles := models.ModelProfiles{Profiles: []models.ModelProfile{{
+		ID: "one", Launchers: map[string]models.LauncherModels{"chat": {Model: models.ProfileValue("sonnet")}},
 	}}}
-	if err := st.PutSetting(context.Background(), modelProfilesKey, profiles); err != nil {
+	if err := st.PutSetting(context.Background(), models.ModelProfilesKey, profiles); err != nil {
 		t.Fatal(err)
 	}
 	f.onBroadcast = func() {
-		if !s.models.mu.TryLock() {
+		if !s.models().ModelsConfigState().Mu.TryLock() {
 			t.Error("model_profile broadcast holds models.mu")
 			return
 		}
-		s.models.mu.Unlock()
+		s.models().UnlockModels()
 	}
 	if code, body := clearChatAliasTiers(t, s); code != 200 {
 		t.Fatalf("save: %d %s", code, body)
@@ -533,29 +525,29 @@ func TestChatSaveTierAliasFailuresWriteNothing(t *testing.T) {
 		bind  ModelBinding
 		setup func(*Service, *settingsFaultStore)
 	}{
-		{name: "prefix", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
+		{name: "prefix", key: models.ModelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
 			st.setFailPrefix(errors.New("prefix unavailable"))
 		}},
-		{name: "hidden launchers", key: modelRecordKey("kb"), bind: ModelBinding{Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
-			st.FailKey(launchersHiddenKey, errors.New("hidden unavailable"))
+		{name: "hidden launchers", key: models.ModelRecordKey("kb"), bind: ModelBinding{Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
+			st.FailKey(models.LaunchersHiddenKey, errors.New("hidden unavailable"))
 		}},
-		{name: "assistant settings", key: modelRecordKey("task.t1"), bind: ModelBinding{Model: "sonnet"}, setup: func(s *Service, st *settingsFaultStore) {
+		{name: "assistant settings", key: models.ModelRecordKey("task.t1"), bind: ModelBinding{Model: "sonnet"}, setup: func(s *Service, st *settingsFaultStore) {
 			st.FailKey(settingsKey, errors.New("settings unavailable"))
 			s.prefs.mu.Lock()
 			s.prefs.cached = nil
 			s.prefs.mu.Unlock()
 		}},
-		{name: "profiles", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
-			st.FailKey(modelProfilesKey, errors.New("profiles unavailable"))
+		{name: "profiles", key: models.ModelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
+			st.FailKey(models.ModelProfilesKey, errors.New("profiles unavailable"))
 		}},
-		{name: "rollback", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
-			st.FailKey(modelProfileStateKey, errors.New("state unavailable"))
+		{name: "rollback", key: models.ModelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
+			st.FailKey(models.ModelProfileStateKey, errors.New("state unavailable"))
 		}},
-		{name: "raw JSON", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
-			st.memStore.SetRaw(modelKey("broken"), []byte("{"))
+		{name: "raw JSON", key: models.ModelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
+			st.memStore.SetRaw(models.ModelKey("broken"), []byte("{"))
 		}},
-		{name: "unknown inherited purpose", key: modelKey("unknown.inherited"), bind: ModelBinding{Model: "sonnet"}},
-		{name: "batch", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
+		{name: "unknown inherited purpose", key: models.ModelKey("unknown.inherited"), bind: ModelBinding{Model: "sonnet"}},
+		{name: "batch", key: models.ModelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
 			st.setFailSecondPut(true)
 		}},
 	} {
@@ -579,19 +571,19 @@ func TestChatSaveTierAliasFailuresWriteNothing(t *testing.T) {
 
 func TestChatSaveTierAliasUsesOneManagedSnapshot(t *testing.T) {
 	s, _, st := chatAliasFixture(t)
-	putAliasRecord(t, st, modelRecordKey("kb"), 1, ModelBinding{Model: "sonnet"})
+	putAliasRecord(t, st, models.ModelRecordKey("kb"), 1, ModelBinding{Model: "sonnet"})
 	st.setOnRead(func(st *settingsFaultStore, key string, n int) {
-		if key == launchersManagedKey && n > 2 {
+		if key == models.LaunchersManagedKey && n > 2 {
 			st.setFailRead(key)
 		}
 	})
 	if code, body := clearChatAliasTiers(t, s); code != 200 {
 		t.Fatalf("save: %d %s", code, body)
 	}
-	if got := st.readCount(launchersManagedKey); got != 2 {
+	if got := st.readCount(models.LaunchersManagedKey); got != 2 {
 		t.Fatalf("managed provider reads = %d, want the route and save reads only", got)
 	}
-	if got := aliasRecord(t, st, modelRecordKey("kb")); got.Binding != (ModelBinding{Model: "gw/sonnet"}) || got.Revision != 2 {
+	if got := aliasRecord(t, st, models.ModelRecordKey("kb")); got.Binding != (ModelBinding{Model: "gw/sonnet"}) || got.Revision != 2 {
 		t.Fatalf("inherited binding = %+v", got)
 	}
 	st.mu.Lock()
@@ -615,9 +607,9 @@ func TestChatSaveTierAliasRequiresCompleteRecordEnumeration(t *testing.T) {
 	f.ownModels = true
 	mem := newSettingsFaultStore()
 	s := newServiceOn(t, f, batchWithoutPrefix{Store: mem})
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "chat", Kind: "api", API: "chat",
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "chat", Kind: "api", API: "chat",
 		BaseURL: "https://chat.example.com", Model: "gw/default", SonnetModel: "gw/sonnet"}})
-	putAliasRecord(t, mem, modelRecordKey("kb"), 1, ModelBinding{Provider: "launcher.chat", Model: "sonnet"})
+	putAliasRecord(t, mem, models.ModelRecordKey("kb"), 1, ModelBinding{Provider: "launcher.chat", Model: "sonnet"})
 	before, puts := profileStoreSnapshot(mem.memStore)
 	if code, body := clearChatAliasTiers(t, s); code == 200 {
 		t.Fatalf("save succeeded: %s", body)
@@ -627,7 +619,7 @@ func TestChatSaveTierAliasRequiresCompleteRecordEnumeration(t *testing.T) {
 
 func TestAPIConfigLeavesTierAliasForCLIRun(t *testing.T) {
 	s, _, _ := modelService(t)
-	c, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.claude", Model: "sonnet"})
+	c, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.claude", Model: "sonnet"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,28 +631,28 @@ func TestAPIConfigLeavesTierAliasForCLIRun(t *testing.T) {
 func TestChatSaveMigratesTierAliasesAcrossMultiPointRollbacks(t *testing.T) {
 	s, _, st := chatAliasFixture(t)
 	ctx := context.Background()
-	profiles := modelProfiles{Revision: 4, Profiles: []ModelProfile{{ID: "one", Name: "One"}}}
-	older := modelProfileImage{
+	profiles := models.ModelProfiles{Revision: 4, Profiles: []models.ModelProfile{{ID: "one", Name: "One"}}}
+	older := models.ModelProfileImage{
 		ID:        "1",
 		Profile:   "perf",
 		Purposes:  map[string]ModelBinding{"kb": {Provider: "launcher.chat", Model: "sonnet"}},
-		Launchers: map[string]LauncherModels{"chat": {Model: profileValue("haiku")}},
+		Launchers: map[string]models.LauncherModels{"chat": {Model: models.ProfileValue("haiku")}},
 	}
-	newer := modelProfileImage{
+	newer := models.ModelProfileImage{
 		ID:        "2",
 		Profile:   "econ",
 		Purposes:  map[string]ModelBinding{"kb": {Provider: "launcher.chat", Model: "haiku"}},
-		Launchers: map[string]LauncherModels{"chat": {Model: profileValue("sonnet")}},
+		Launchers: map[string]models.LauncherModels{"chat": {Model: models.ProfileValue("sonnet")}},
 	}
-	state := modelProfileState{Active: "one", NextRollbackID: 2}
-	state.setRollbacks([]modelProfileImage{older, newer})
-	if err := st.PutSettings(ctx, map[string]any{modelProfilesKey: profiles, modelProfileStateKey: state}); err != nil {
+	state := models.ModelProfileState{Active: "one", NextRollbackID: 2}
+	state.SetRollbacks([]models.ModelProfileImage{older, newer})
+	if err := st.PutSettings(ctx, map[string]any{models.ModelProfilesKey: profiles, models.ModelProfileStateKey: state}); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := clearChatAliasTiers(t, s); code != 200 {
 		t.Fatalf("save: %d %s", code, body)
 	}
-	gotState, err := s.readModelProfileState(ctx)
+	gotState, err := s.models().ReadModelProfileState(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

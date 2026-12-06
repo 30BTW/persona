@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -486,7 +487,7 @@ func (b *relayBook) a2aTurnsLocked(from, to string, now time.Time) int {
 // a2aAssistantWakeModel applies the assistant conversation's saved model pick, background model,
 // or main-chat model when waking an idle-released assistant conversation (matching sendRelay).
 func (s *Service) a2aAssistantWakeModel(ctx context.Context, machine, sid string, params map[string]any) error {
-	pick, kept, err := s.readModelPick(ctx, machine, sid)
+	pick, kept, err := s.models().ReadModelPick(ctx, machine, sid)
 	if err != nil {
 		return err
 	}
@@ -494,12 +495,12 @@ func (s *Service) a2aAssistantWakeModel(ctx context.Context, machine, sid string
 		return i18n.Err("external-adapter.scope_required")
 	}
 	if kept {
-		return s.relayOnPick(ctx, machine, sid, params, pick)
+		return s.models().RelayOnPick(ctx, machine, sid, params, pick)
 	}
 	if s.isBackground(ctx, sid) {
 		s.backgroundModel(ctx, params)
-	} else if s.conversationModelPurpose(ctx, machine, sid) == purposeMain {
-		s.relayMainModel(ctx, machine, sid, params)
+	} else if s.conversationModelPurpose(ctx, machine, sid) == models.PurposeMain {
+		s.models().RelayMainModel(ctx, machine, sid, params)
 	}
 	return nil
 }

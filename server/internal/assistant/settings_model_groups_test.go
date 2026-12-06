@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -46,9 +47,9 @@ func putModelGroupProviders(t *testing.T, s *Service, baseURL string) string {
 	t.Helper()
 	key := sealedKey(t, s, "fake-model-group-credential")
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "old-provider", Kind: "api", API: "messages", BaseURL: baseURL, Model: "old-default"}, KeySealed: key},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "new-provider", Kind: "api", API: "messages", BaseURL: baseURL, Model: "new-default"}, KeySealed: key},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "incompatible", Kind: "launcher", Agent: "unsupported", API: "responses"}, KeySealed: key},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "old-provider", Kind: "api", API: "messages", BaseURL: baseURL, Model: "old-default"}, KeySealed: key},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "new-provider", Kind: "api", API: "messages", BaseURL: baseURL, Model: "new-default"}, KeySealed: key},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "incompatible", Kind: "launcher", Agent: "unsupported", API: "responses"}, KeySealed: key},
 	)
 	return key
 }
@@ -75,9 +76,9 @@ func TestModelGroupSettingsListAndGet(t *testing.T) {
 	}
 	text := modelGroupResultText(got)
 	var out struct {
-		Key       string          `json:"key"`
-		Purpose   ModelPurpose    `json:"purpose"`
-		Providers []ModelProvider `json:"providers"`
+		Key       string                 `json:"key"`
+		Purpose   models.ModelPurpose    `json:"purpose"`
+		Providers []models.ModelProvider `json:"providers"`
 	}
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
 		t.Fatalf("get is not a model-group view: %v; %s", err, text)
@@ -342,7 +343,7 @@ func TestModelGroupConnectionTestPassesModelRunPurpose(t *testing.T) {
 	if out.Check.OK || !strings.Contains(out.Check.Error, "executable not found under isolated HOME") || !strings.Contains(out.Check.Error, "$0") {
 		t.Fatalf("expected isolated-HOME wrapper failure in check result, got %+v", out.Check)
 	}
-	if rec, ok := s.launcherHealth(context.Background(), "server", "agy"); ok && rec.State == healthOK {
+	if rec, ok := s.models().LauncherHealth(context.Background(), "server", "agy"); ok && rec.State == models.HealthOK {
 		t.Fatalf("failed isolated-HOME check recorded as healthy: %+v", rec)
 	}
 

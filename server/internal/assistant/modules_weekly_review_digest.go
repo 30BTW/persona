@@ -202,7 +202,7 @@ func weeklyReviewKBErr(err error) error {
 
 // Summarize is one call of the information-processing model (purpose kb, as memory dreaming's).
 func (p weeklyReviewPort) Summarize(ctx context.Context, system, user string, maxTokens int) (string, error) {
-	return p.s.purposeModel("kb").Complete(ctx, system, user, maxTokens)
+	return p.s.models().PurposeModel("kb").Complete(ctx, system, user, maxTokens)
 }
 
 // weeklyReviewKBHealth recognizes what in the knowledge base is marked as health, so a review never reads it: an

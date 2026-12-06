@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -19,8 +20,6 @@ import (
 // when it finishes a turn. Otherwise a Claude Code terminal can supply its native hint, or an opted-in
 // small model can propose one for a watched chat. All three go through the same risk check. The fill and
 // send actions belong to the owner (docs/assistant/assistant.md "Next-message suggestions").
-
-const purposeSuggestNext = "suggest.next"
 
 const (
 	suggestMaxMessages = 8
@@ -202,7 +201,7 @@ func (s *Service) makeSuggestion(ctx context.Context, machine, sid string, model
 		return suggestedReply{}
 	}
 	system := prompts.RenderNextMessage(prompts.NextMessage{Language: answerLanguage(s.hello(ctx).Locale)})
-	r, err := s.purposeModel(purposeSuggestNext).Chat(ctx, ai.Request{System: system,
+	r, err := s.models().PurposeModel(models.PurposeSuggestNext).Chat(ctx, ai.Request{System: system,
 		Messages: []ai.Message{{Role: ai.RoleUser, Content: prompts.RenderNextMessageInput(turns)}}, MaxTokens: suggestMaxTokens})
 	if err != nil {
 		if ctx.Err() == nil && !ai.IsPaused(err) {

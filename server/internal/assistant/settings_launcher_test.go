@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -27,8 +28,8 @@ func assistantLauncherFixture(t *testing.T) *Service {
 		"server": {{Launcher: proto.Launcher{Name: "configured-only"}, AgentType: "claude"}},
 	}
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct-messages", Kind: "api", API: "messages", BaseURL: "https://api.example.com", Model: "direct-default"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct-responses", Kind: "api", API: "responses", BaseURL: "https://api.example.com", Model: "responses-default"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct-messages", Kind: "api", API: "messages", BaseURL: "https://api.example.com", Model: "direct-default"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct-responses", Kind: "api", API: "responses", BaseURL: "https://api.example.com", Model: "responses-default"}},
 	)
 	return s
 }
@@ -126,7 +127,7 @@ func TestAssistantLauncherSwitchUsesDefault(t *testing.T) {
 	for _, tc := range []struct{ name, model string }{{"fast", "fast-default"}, {"configured-only", ""}, {"direct-messages", "direct-default"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := assistantLauncherFixture(t)
-			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "old-model", Effort: "high", ConfigDir: assistantConfigDirLegacy})
+			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "old-model", Effort: "high", ConfigDir: models.AssistantConfigDirLegacy})
 			raw, _ := json.Marshal(tc.name)
 			change, err := s.setLauncher(context.Background(), raw)
 			if err != nil {
@@ -138,17 +139,17 @@ func TestAssistantLauncherSwitchUsesDefault(t *testing.T) {
 			if _, err := change.apply(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			want := ModelBinding{Provider: "launcher." + tc.name, ConfigDir: assistantConfigDirLegacy}
+			want := ModelBinding{Provider: "launcher." + tc.name, ConfigDir: models.AssistantConfigDirLegacy}
 			if got := modelRecordOf(t, s, "assistant").Binding; got != want {
 				t.Errorf("launcher switch retained the old model or effort: got=%+v want=%+v", got, want)
 			}
 			p := purposeOf(t, s, "assistant")
-			if p.Effective.Provider != "launcher."+tc.name || p.Effective.Model != tc.model || p.Effective.Effort != "" || p.Effective.ConfigDir != assistantConfigDirLegacy {
+			if p.Effective.Provider != "launcher."+tc.name || p.Effective.Model != tc.model || p.Effective.Effort != "" || p.Effective.ConfigDir != models.AssistantConfigDirLegacy {
 				t.Fatalf("purpose after launcher switch: %+v", p)
 			}
 			t.Logf("GET model-config/purposes/assistant: override=%+v effective=%+v", p.Override, p.Effective)
 			params := map[string]any{}
-			if err := s.applyModel(context.Background(), "assistant", params); err != nil {
+			if err := s.models().ApplyModel(context.Background(), "assistant", params); err != nil {
 				t.Fatal(err)
 			}
 			if params["launcher"] != tc.name || params["model"] != nil || params["effort"] != nil || params["runtime"] != nil {
@@ -201,9 +202,9 @@ func TestAssistantLauncherMessagesProviderScope(t *testing.T) {
 	s, f, _ := modelService(t)
 	f.sessions["other"] = nil
 	f.launcherList = []proto.Launcher{{Name: "claude", Source: "zshrc"}}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 		Name: "restricted-messages", Kind: "api", API: "messages", BaseURL: "https://api.example.com", Model: "restricted-default",
-	}, Share: shareSelected, ScopeMachines: []string{"other"}})
+	}, Share: models.ShareSelected, ScopeMachines: []string{"other"}})
 	if p := purposeOf(t, s, "assistant"); slices.Contains(p.ProviderIDs, "launcher.restricted-messages") {
 		t.Fatal("assistant purpose accepted a provider outside its machine scope")
 	}
@@ -233,7 +234,7 @@ func TestAssistantLauncherMessagesProviderScope(t *testing.T) {
 func TestAssistantPickerDefaultSaysWhenItFollowsTheLauncher(t *testing.T) {
 	s, f, _ := modelService(t)
 	f.launcherList = []proto.Launcher{{Name: "claude", Source: "zshrc"}}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gate", BaseURL: "https://gate.example.com", Model: "claude-opus-5-5"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gate", BaseURL: "https://gate.example.com", Model: "claude-opus-5-5"}})
 	read := func() map[string]any {
 		r := request(s, http.MethodGet, "/api/v1/machines/server/launchers?purpose=assistant", "")
 		if r.Code != http.StatusOK {

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -99,11 +100,11 @@ func TestMachineResourcesSummaryFieldsAndPrivacy(t *testing.T) {
 
 	s := newTestService(t, f)
 	s.devs = d
-	s.health.loaded = true
-	s.health.recs = map[string]*LauncherHealth{
-		"worker-a/codex":  {Machine: "worker-a", Launcher: "codex", State: healthFailing, Error: "secret oauth error token", CheckedAt: time.Now()},
-		"worker-a/claude": {Machine: "worker-a", Launcher: "claude", State: healthFailing, Error: "rate limited", CheckedAt: time.Now()},
-		"worker-a/old":    {Machine: "worker-a", Launcher: "old", State: healthFailing, CheckedAt: time.Now().Add(-24 * time.Hour)},
+	s.models().HealthState().Loaded = true
+	s.models().HealthState().Recs = map[string]*models.LauncherHealth{
+		"worker-a/codex":  {Machine: "worker-a", Launcher: "codex", State: models.HealthFailing, Error: "secret oauth error token", CheckedAt: time.Now()},
+		"worker-a/claude": {Machine: "worker-a", Launcher: "claude", State: models.HealthFailing, Error: "rate limited", CheckedAt: time.Now()},
+		"worker-a/old":    {Machine: "worker-a", Launcher: "old", State: models.HealthFailing, CheckedAt: time.Now().Add(-24 * time.Hour)},
 	}
 
 	get := func(role string) (string, map[string]any) {

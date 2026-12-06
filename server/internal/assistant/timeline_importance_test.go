@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -41,34 +40,6 @@ func (m *stubTimelineChatModel) callCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.requests)
-}
-
-func TestTimelineImportancePurposeRegistration(t *testing.T) {
-	var found *ModelPurpose
-	for i := range modelPurposes {
-		if modelPurposes[i].ID == purposeTimelineImportance {
-			found = &modelPurposes[i]
-			break
-		}
-	}
-	if found == nil {
-		t.Fatalf("purpose %q not registered in modelPurposes", purposeTimelineImportance)
-	}
-	if found.Parent != "inbox.triage" || found.Kind != "api" || found.Group != "group_triage" {
-		t.Fatalf("unexpected purpose definition: %+v", *found)
-	}
-	if ownModelRecord(purposeTimelineImportance) {
-		t.Fatalf("purpose %q must stay read-only (not in ownModelRecord)", purposeTimelineImportance)
-	}
-	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		loc := found.localized(lang)
-		if loc.Name == "" || strings.Contains(loc.Name, "name_timeline_importance") {
-			t.Fatalf("missing localized name for %s: %q", lang, loc.Name)
-		}
-		if loc.Description == "" || strings.Contains(loc.Description, "desc_timeline_importance") {
-			t.Fatalf("missing localized description for %s: %q", lang, loc.Description)
-		}
-	}
 }
 
 func TestTimelineImportanceTurnSettledGatingCachingAndEvent(t *testing.T) {

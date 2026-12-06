@@ -651,7 +651,7 @@ func (s *Service) makeTitle(ctx context.Context, started time.Time, input prompt
 	max, room := titleTopicMax(locale), titleMaxTokens
 	input.SessionTitle = prompts.SessionTitle{Language: answerLanguage(locale), TopicMax: max}
 	system := prompts.RenderSessionTitle(input.SessionTitle)
-	model := s.purposeModel("assistant.title")
+	model := s.models().PurposeModel("assistant.title")
 	var failed, cut, misformed bool // each once
 	for {
 		cctx, cancel := context.WithTimeout(ctx, titleCallTimeout)

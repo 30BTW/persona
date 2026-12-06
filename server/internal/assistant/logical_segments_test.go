@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1383,7 +1384,7 @@ func TestLogicalPublicationLeavesOrdinaryCardLifetimeUnchanged(t *testing.T) {
 func TestLogicalProviderScopeUsesTheActualExecutionMachine(t *testing.T) {
 	s, f, d, _ := logicalPair(t, "codex")
 	ctx := t.Context()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "target-only", Agent: "codex", BaseURL: "https://provider.example/v1"}, Share: shareSelected, ScopeMachines: []string{"server"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "target-only", Agent: "codex", BaseURL: "https://provider.example/v1"}, Share: models.ShareSelected, ScopeMachines: []string{"server"}})
 	if err := d.AdoptConversation(ctx, "former-machine", "stable-chat", "scoped-source", "claude", "h"); err != nil {
 		t.Fatal(err)
 	}
@@ -1401,7 +1402,7 @@ func TestLogicalProviderScopeUsesTheActualExecutionMachine(t *testing.T) {
 	if err := s.call(ctx, "former-machine", DeviceSessionSend, map[string]any{"session_id": "stable-chat", "launcher": "target-only", "text": "continue", "client_msg_id": "scope-message"}, nil); err != nil {
 		t.Fatalf("checked scope on retired machine: %v", err)
 	}
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "target-only", Agent: "codex", BaseURL: "https://provider.example/v1"}, Share: shareNone})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "target-only", Agent: "codex", BaseURL: "https://provider.example/v1"}, Share: models.ShareNone})
 	f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
 		t.Fatal("out-of-scope target reached node")
 		return nil, nil

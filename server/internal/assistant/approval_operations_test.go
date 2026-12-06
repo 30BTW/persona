@@ -10,6 +10,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -56,7 +57,7 @@ func TestClarifiedApprovalRejectsStaleSetting(t *testing.T) {
 func TestClarifiedModelTierApprovalKeepsOriginalRevisionGuard(t *testing.T) {
 	ft := newFleetTest(t)
 	preparedTestConversation(ft)
-	putTierProfiles(t, ft.s, "economy", map[string]ModelTier{"review": {Launcher: "claude"}}, nil)
+	putTierProfiles(t, ft.s, "economy", map[string]models.ModelTier{"review": {Launcher: "claude"}}, nil)
 	toolDone := make(chan proto.ToolResult, 1)
 	go func() {
 		toolDone <- ft.s.Tool(context.Background(), ToolCall{Name: "persona_settings", MachineID: "mac", SessionID: "s1",
@@ -80,7 +81,7 @@ func TestClarifiedModelTierApprovalKeepsOriginalRevisionGuard(t *testing.T) {
 	// This profile edit does not change the visible tier before/after text, but
 	// it advances the revision. Rebuilding from current state must not rebase
 	// the old card and remove a tier from a profile the owner never approved.
-	if _, err := ft.s.saveModelProfile(context.Background(), nil, "economy", ProfileActor{Kind: "hub"}, func(p *ModelProfile, _ bool) error {
+	if _, err := ft.s.models().SaveModelProfile(context.Background(), nil, "economy", models.ProfileActor{Kind: "hub"}, func(p *models.ModelProfile, _ bool) error {
 		p.Description = "edited while the owner asked"
 		return nil
 	}); err != nil {

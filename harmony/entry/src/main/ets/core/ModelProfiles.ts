@@ -1,7 +1,7 @@
 /**
  * Pure TypeScript Model Profiles logic aligned with
  * `apple/Shared/ModelProfiles.swift`, `apple/Persona/Views/Settings/ModelProfilesModel.swift`,
- * and `server/internal/assistant/model_profiles.go`.
+ * and `server/internal/assistant/models/model_profiles.go`.
  * Zero ArkUI dependencies and zero `any`/`unknown` types so host Node tests and ArkTS both compile cleanly.
  */
 

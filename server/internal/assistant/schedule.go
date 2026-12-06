@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
@@ -2402,11 +2403,11 @@ func (s *Service) Run(ctx context.Context) {
 	go s.placementFallbackLoop(ctx)        // plan tasks waiting for automatic machine placement (placement_queue.go)
 	// The leaders' tasks that got stuck (leader_reports.go).
 	go s.leaderReportsLoop(ctx)
-	go s.healthLoop(ctx)         // each machine's launchers (launcher_health.go)
-	go s.repoMirrorSyncLoop(ctx) // opt-in low-frequency managed bare repository mirrors (repo_mirrors.go)
-	go s.instructionsLoop(ctx)   // the CLAUDE.md on the assistant's machine (start.go)
-	go s.searchLoop(ctx)         // the chat search index (search_index.go)
-	go s.historyLoop(ctx)        // durable assistant history, on by default
+	go s.models().HealthLoop(ctx) // each machine's launchers (launcher_health.go)
+	go s.repoMirrorSyncLoop(ctx)  // opt-in low-frequency managed bare repository mirrors (repo_mirrors.go)
+	go s.instructionsLoop(ctx)    // the CLAUDE.md on the assistant's machine (start.go)
+	go s.searchLoop(ctx)          // the chat search index (search_index.go)
+	go s.historyLoop(ctx)         // durable assistant history, on by default
 	go s.machineHandoffsLoop(ctx)
 	go s.interactiveTurnsLoop(ctx) // accepted app starts and Inbox handoffs
 	go s.undeliveredLoop(ctx)      // the owner's messages that could not go in (undelivered.go)
@@ -3101,7 +3102,7 @@ func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried boo
 		ex.Cwd = s.resolvedTaskCwd(ctx, here, ex.Cwd)
 	}
 	run.Execution = &ex
-	if clean && s.launcherAgent(ctx, here, launcher) != "claude" {
+	if clean && s.models().LauncherAgent(ctx, here, launcher) != "claude" {
 		clean = false // only Claude Code starts a conversation under the id the hub picks: another keeps its own
 	}
 	if t.RunSessionID != "" {
@@ -3132,7 +3133,7 @@ func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried boo
 			resumed.LegacyCompatible = ex.LegacyCompatible && (t.RunExecution == nil || t.RunExecution.LegacyCompatible) &&
 				s.taskOwnOrigin(ctx, t) && !s.mayBeMain(ctx, t.RunSessionID)
 			params := taskResumeParams(t, taskPrompt(t, due, now, loc, manual, kb, true), resumed)
-			err := s.finishModel(ctx, "task."+t.ID, params, ModelBinding{Provider: launcherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort})
+			err := s.models().FinishModel(ctx, "task."+t.ID, params, ModelBinding{Provider: models.LauncherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort})
 			preparationFailed := err != nil // no task text has been sent while building the model parameters
 			if err == nil {
 				s.noteRound(m.ID, t.RunSessionID, t.ID, t.runGrantBasis, time.Now())
@@ -4220,7 +4221,7 @@ func (s *Service) taskViews(ctx context.Context) []TaskView {
 func (s *Service) tasksView(ctx context.Context, keep func(Task) bool) []Task {
 	sc := s.loadSchedule(ctx)
 	ctx = withTaskViewMemo(ctx)
-	loc, lang := s.location(ctx), s.requestCtxLang(ctx)
+	loc, lang := s.location(ctx), s.models().RequestCtxLang(ctx)
 	machine := s.settings(ctx).MachineID
 	now := time.Now()
 	_, supportsSkip := s.store().(scheduleSkipStore)
@@ -4254,7 +4255,7 @@ func (s *Service) tasksView(ctx context.Context, keep func(Task) bool) []Task {
 			t.MachineID = machine
 		}
 		t.Launcher, t.Model, t.Effort = "", "", ""
-		if record, err := s.modelRecord(ctx, "task."+t.ID); err == nil {
+		if record, err := s.models().ModelRecord(ctx, "task."+t.ID); err == nil {
 			t.Launcher = strings.TrimPrefix(record.Binding.Provider, "launcher.")
 			t.Model, t.Effort, t.ModelRevision = record.Binding.Model, record.Binding.Effort, record.Revision
 		} else {

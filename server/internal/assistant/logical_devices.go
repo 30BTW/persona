@@ -846,3 +846,17 @@ func (s *Service) isZeroTurnPlaceholderConversation(ctx context.Context, machine
 	a, ok := c.Active()
 	return ok && s.isZeroTurnPreparedSegment(ctx, c, a)
 }
+
+// logicalLiveTarget is the machine a logical machine id's live segment runs on now (liveTarget), with its canonical id;
+// false when the assistant's devices are not the logical layer or machine is not redirected.
+func (s *Service) logicalLiveTarget(machine string) (target, canonical string, ok bool) {
+	ld, logical := s.devs.(*logicalDevices)
+	if !logical {
+		return "", "", false
+	}
+	target, redirected := ld.liveTarget(machine)
+	if !redirected {
+		return "", "", false
+	}
+	return target, ld.Devices.Canonical(target), true
+}

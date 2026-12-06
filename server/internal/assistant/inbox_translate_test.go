@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -56,9 +57,9 @@ func (h *inboxHub) passOver() {
 func (h *inboxHub) translateModelAs(t *testing.T, name string) string {
 	t.Helper()
 	h.in.mu.Lock()
-	c := h.in.models[purposeTranslate].Config()
+	c := h.in.models[models.PurposeTranslate].Config()
 	c.Model = name
-	h.in.models[purposeTranslate] = ai.New(c)
+	h.in.models[models.PurposeTranslate] = ai.New(c)
 	h.in.mu.Unlock()
 	fp, err := h.translateFingerprint(context.Background())
 	if err != nil {
@@ -136,9 +137,9 @@ func TestTranslateTextsKeepsOrderAndCaches(t *testing.T) {
 	set := func(answer, name string) {
 		reply.Store(answer)
 		h.in.mu.Lock()
-		h.in.models[purposeTranslate] = nil
+		h.in.models[models.PurposeTranslate] = nil
 		if name != "" {
-			h.in.models[purposeTranslate] = ai.New(ai.Config{BaseURL: srv.URL, APIKey: "k", Model: name})
+			h.in.models[models.PurposeTranslate] = ai.New(ai.Config{BaseURL: srv.URL, APIKey: "k", Model: name})
 		}
 		h.in.mu.Unlock()
 	}
@@ -179,7 +180,7 @@ func TestTranslateRoutes(t *testing.T) {
 		t.Fatalf("no texts: %d", code)
 	}
 	h.in.mu.Lock()
-	h.in.models[purposeTranslate] = fakeModel(t, `{"texts":["你好"]}`)
+	h.in.models[models.PurposeTranslate] = fakeModel(t, `{"texts":["你好"]}`)
 	h.in.mu.Unlock()
 	if code, out := inboxCall(t, h.routes(), "POST", "/api/v1/translate", `{"texts":["Hello"],"target":"zh-Hans"}`); code != http.StatusOK ||
 		fmt.Sprint(out["texts"]) != "[你好]" {
@@ -189,7 +190,7 @@ func TestTranslateRoutes(t *testing.T) {
 		t.Fatalf("a mail without its account: %d", code)
 	}
 	h.in.mu.Lock()
-	h.in.models[purposeTranslate] = fakeModel(t, `{"subject":"设计评审能改期吗？","text":"你好"}`)
+	h.in.models[models.PurposeTranslate] = fakeModel(t, `{"subject":"设计评审能改期吗？","text":"你好"}`)
 	h.in.mu.Unlock()
 	if code, out := inboxCall(t, h.routes(), "POST", "/api/v1/translate/mail", `{"account_id":"a","uid":7,"target":"zh-Hans"}`); code != http.StatusOK ||
 		out["subject"] != "设计评审能改期吗？" || out["model_fingerprint"] != mustFingerprint(t, h) {
@@ -218,7 +219,7 @@ func TestGoldenTranslateTexts(t *testing.T) {
 	h := newInboxHub(t)
 	model, calls := captureModel(t, `{"texts":["你好","明天见"]}`)
 	h.in.mu.Lock()
-	h.in.models[purposeTranslate] = model
+	h.in.models[models.PurposeTranslate] = model
 	h.in.mu.Unlock()
 	if _, err := h.translateTexts(context.Background(), []string{"Hello", "", "See you tomorrow"}, "zh-Hans"); err != nil {
 		t.Fatal(err)
@@ -230,7 +231,7 @@ func TestGoldenTranslateMail(t *testing.T) {
 	h := newInboxHub(t)
 	model, calls := captureModel(t, `{"subject":"季度汇报","text":"请在周五前提交。"}`)
 	h.in.mu.Lock()
-	h.in.models[purposeTranslate] = model
+	h.in.models[models.PurposeTranslate] = model
 	h.in.mail = &fakeMail{bodies: map[uint32]assistantwire.InboxMailMessage{7: {Subject: "Quarterly report", Text: "  Please submit it by Friday.  "}}}
 	h.in.mu.Unlock()
 	if _, err := h.translateMail(context.Background(), assistantwire.InboxMailRef{AccountID: "acc1", UID: 7, Mailbox: "INBOX"}, "zh-Hans"); err != nil {
@@ -316,7 +317,7 @@ func TestGoldenTranslationLanguage(t *testing.T) {
 			h.f.hello.Locale = locale
 			model, calls := captureModel(t, `{"texts":["Bonjour"],"subject":"Avis","text":"Le 5 juin."}`)
 			h.in.mu.Lock()
-			h.in.models[purposeTranslate] = model
+			h.in.models[models.PurposeTranslate] = model
 			h.in.mail = &fakeMail{bodies: map[uint32]assistantwire.InboxMailMessage{7: {Subject: "Notice <X>", Text: "June 5."}}}
 			h.in.mu.Unlock()
 			ctx := context.Background()
@@ -478,7 +479,7 @@ func (m *streamModel) serve(t *testing.T, h *inboxHub) {
 		c.ReasoningEffort = m.effort
 		model = ai.New(c)
 	}
-	h.in.models[purposeTranslate] = model
+	h.in.models[models.PurposeTranslate] = model
 	h.in.mu.Unlock()
 }
 
@@ -819,7 +820,7 @@ func TestStreamTranslationRefused(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	h.in.mu.Lock()
-	h.in.models[purposeTranslate] = modelAt(t, srv.URL)
+	h.in.models[models.PurposeTranslate] = modelAt(t, srv.URL)
 	h.in.mu.Unlock()
 	tr := translateAll(t, h.Service, "Hello there, my friend.", "zh-Hans")
 	if tr.last != "error" || tr.err.Code != assistantwire.CodeModelRefused || tr.err.Error != i18n.T(i18n.En, "inbox-errors.translation_refused") {
@@ -938,7 +939,7 @@ func TestStreamTranslationInput(t *testing.T) {
 	}
 	answer, _ := json.Marshal(map[string][]string{"texts": {"你好"}})
 	h.in.mu.Lock()
-	h.in.models[purposeTranslate] = fakeModel(t, string(answer))
+	h.in.models[models.PurposeTranslate] = fakeModel(t, string(answer))
 	h.in.mu.Unlock()
 	status, _, plain := translatePost(t, h.Service, "en", "", map[string]any{"text": "Hello there.", "target": "zh-Hans", "stream": false})
 	if status != http.StatusOK || plain["text"] != "你好" || len(plain) != 1 {

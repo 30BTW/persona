@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -90,7 +91,7 @@ func TestCatalogLookupInheritsAGeneration(t *testing.T) {
 	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Fatalf("%+v, want %+v", got, want)
 	}
-	if !reflect.DeepEqual(got[0], enrichModel(proto.ProviderModel{ID: "glm-5.4"})) {
+	if !reflect.DeepEqual(got[0], models.EnrichModel(proto.ProviderModel{ID: "glm-5.4"})) {
 		t.Fatalf("not discovery's lookup: %+v", got[0])
 	}
 	_, raw := launcherCall(t, mux, "POST", catalogPath, catalogIDs("glm-5.4"))
@@ -130,14 +131,14 @@ func TestCatalogLookupEmptyIsAList(t *testing.T) {
 // message in the request's language.
 func TestCatalogLookupRejects(t *testing.T) {
 	s, mux := launcherTestService(t)
-	many := make([]string, catalogLookupMaxIDs)
+	many := make([]string, models.CatalogLookupMaxIDs)
 	for i := range many {
 		many[i] = "claude-opus-5-5"
 	}
 	if got := catalogModels(t, mux, catalogIDs(many...)); len(got) != 1 {
 		t.Fatalf("%d ids: %+v", len(many), got)
 	}
-	long := strings.Repeat("a", catalogLookupMaxIDLen)
+	long := strings.Repeat("a", models.CatalogLookupMaxIDLen)
 	if got := catalogModels(t, mux, catalogIDs("  "+long+"  ")); len(got) != 0 {
 		t.Fatalf("a %d-byte id: %+v", len(long), got)
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -148,7 +149,7 @@ func TestTaskExecutionOriginClearsHistoricalOverrides(t *testing.T) {
 		t.Fatalf("clear historical overrides: %d %s", r.Code, r.Body.String())
 	}
 	task, _ := taskByID(s, "job")
-	record, err := s.modelRecord(context.Background(), "task.job")
+	record, err := s.models().ModelRecord(context.Background(), "task.job")
 	if err != nil || task.SessionID != "origin" || task.Cwd != "" || task.ExecutionMachineID != "" || record.Binding != (ModelBinding{}) {
 		t.Fatalf("did not restore inheritance: %+v %+v %v", task, record, err)
 	}
@@ -273,7 +274,7 @@ func TestTaskSourceModelPreparationFallsBackBeforeSending(t *testing.T) {
 	// Recurring runs are isolated from the main chat; a one-off can still continue it with its model pick.
 	setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatOnce, Enabled: true, MachineID: "server", SessionID: "main"})
 	// This fixture supplies an authoritative launcher list: "gone" is refused before assistant.send.
-	if err := s.setModelPick(context.Background(), "main", &modelPick{MachineID: "server", Launcher: "gone", Model: "m"}); err != nil {
+	if err := s.models().SetModelPick(context.Background(), "main", &models.ModelPick{MachineID: "server", Launcher: "gone", Model: "m"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := runNow(t, s, "job")

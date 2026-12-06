@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -134,7 +135,7 @@ func newTierService(t *testing.T, l proto.ManagedLauncher) (*Service, *fakeRuleE
 	t.Helper()
 	s, ev := newRuleService(t)
 	s.noBackground = false
-	if err := s.putSetting(context.Background(), launchersManagedKey, []storedLauncher{{ManagedLauncher: l}}); err != nil {
+	if err := s.models().PutSetting(context.Background(), models.LaunchersManagedKey, []models.StoredLauncher{{ManagedLauncher: l}}); err != nil {
 		t.Fatal(err)
 	}
 	setSettings(t, s, func(v *Settings) {
@@ -169,7 +170,7 @@ func TestSetupBlockSuggestsALowerTierWhenTheReviewsHeld(t *testing.T) {
 		t.Fatalf("the reviews held: %v", got)
 	}
 	sg := b.Suggestions[0]
-	if sg.Count != setupTierMin || sg.Setting != purposeSupervise || sg.Link != testWeb+"/settings?tab=models&purpose=assistant.supervise" {
+	if sg.Count != setupTierMin || sg.Setting != models.PurposeSupervise || sg.Link != testWeb+"/settings?tab=models&purpose=assistant.supervise" {
 		t.Fatalf("suggestion: %+v", sg)
 	}
 	for _, want := range []string{"20 acceptances", "reopened among them: 1", "big-model", "mid-model", "Cost and risk:", "Model settings"} {
@@ -183,7 +184,7 @@ func TestSetupBlockSuggestsALowerTierWhenTheReviewsHeld(t *testing.T) {
 
 	// The supervisor's own binding, once it has one, is what is judged: on the middle tier the tier below is the
 	// smallest, and nothing is suggested whatever its reviews.
-	if r := modelRequest(s, "PATCH", purposeSupervise, `{"revision":0,"model":"mid-model"}`); r.Code != 200 {
+	if r := modelRequest(s, "PATCH", models.PurposeSupervise, `{"revision":0,"model":"mid-model"}`); r.Code != 200 {
 		t.Fatalf("saving the binding: %d %s", r.Code, r.Body.String())
 	}
 	tierHeld(ev, now.Add(-time.Minute), "mid-model", 2*setupTierMin, 0)
@@ -265,7 +266,7 @@ func TestSetupTierOnceAMonthAndNothingSwitched(t *testing.T) {
 		return out
 	}
 	before, puts := snapshot(), store.Puts()
-	bound, err := s.resolveModel(ctx, purposeSupervise)
+	bound, err := s.models().ResolveModel(ctx, models.PurposeSupervise)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +291,7 @@ func TestSetupTierOnceAMonthAndNothingSwitched(t *testing.T) {
 			t.Fatalf("setting %s changed: %s → %s", k, v, after[k])
 		}
 	}
-	if now, err := s.resolveModel(ctx, purposeSupervise); err != nil || now != bound {
+	if now, err := s.models().ResolveModel(ctx, models.PurposeSupervise); err != nil || now != bound {
 		t.Fatalf("the supervisor's binding changed: %+v → %+v (%v)", bound, now, err)
 	}
 	if book := setupBookOf(t, s); !book.Shown[setupSupervisorTier].Equal(monday.UTC()) {
@@ -323,7 +324,7 @@ func TestSetupTierLineIsLocalized(t *testing.T) {
 				t.Errorf("%s: no %q in %q", l, want, sg.Text)
 			}
 		}
-		if strings.Contains(sg.Text, "{") || strings.Contains(sg.Text, purposeSupervise) {
+		if strings.Contains(sg.Text, "{") || strings.Contains(sg.Text, models.PurposeSupervise) {
 			t.Errorf("%s: %q", l, sg.Text)
 		}
 	}

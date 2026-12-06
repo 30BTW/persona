@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/runtimebusy"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -94,36 +95,22 @@ type AdmissionSettings struct {
 	Machines map[string]MachineAdmission `json:"machines,omitempty"`
 	// LauncherGroups caps tasks across launchers that draw on one shared resource (one subscription account pool behind
 	// several launchers, say). Empty, the default: no launcher line at all.
-	LauncherGroups []LauncherGroup `json:"launcher_groups,omitempty"`
+	LauncherGroups []models.LauncherGroup `json:"launcher_groups,omitempty"`
 	// RuntimeBusyMaxWaitMinutes bounds how long a task whose start a busy runtime refused (agy_pool_full and its kind)
 	// waits in the queue before its start fails (runtime_busy_queue.go); nil means one hour.
 	RuntimeBusyMaxWaitMinutes *int `json:"runtime_busy_max_wait_minutes,omitempty"`
 }
 
-// LauncherGroup is a set of launchers, by name, that share one budget, and the most tasks that may run on them at once
-// across every computer. Names are matched exactly, because a launcher's agent kind cannot tell a launcher that draws on
-// the pool from a compatible one that does not. A launcher belongs to at most one group.
-type LauncherGroup struct {
-	Name      string            `json:"name"`
-	Launchers []string          `json:"launchers"`
-	Cap       int               `json:"cap"`
-	QuotaPool *GatewayQuotaPool `json:"quota_pool,omitempty"`
+// launcherGroup is the group launcher belongs to; false when no group names it.
+func (cfg AdmissionSettings) launcherGroup(launcher string) (models.LauncherGroup, bool) {
+	return models.LauncherGroupOf(cfg.LauncherGroups, launcher)
 }
 
-// launcherGroup is the group launcher belongs to; false when no group names it.
-func (cfg AdmissionSettings) launcherGroup(launcher string) (LauncherGroup, bool) {
-	launcher = strings.TrimSpace(launcher)
-	if launcher == "" {
-		return LauncherGroup{}, false
-	}
-	for _, g := range cfg.LauncherGroups {
-		for _, name := range g.Launchers {
-			if strings.TrimSpace(name) == launcher {
-				return g, true
-			}
-		}
-	}
-	return LauncherGroup{}, false
+// admissionLauncherGroups are the admission setting's launcher groups, and whether the admission gate is on: the
+// models read the gateways' quota pools from them.
+func (s *Service) admissionLauncherGroups(ctx context.Context) ([]models.LauncherGroup, bool) {
+	cfg := s.admissionSettings(ctx)
+	return cfg.LauncherGroups, cfg.Enabled == nil || *cfg.Enabled
 }
 
 // MachineAdmission is one machine's line overrides.
@@ -142,7 +129,7 @@ type admissionLimits struct {
 	maxSwap      float64 // percent
 	directionCap int
 	// group is the launcher group of the start's launcher; grouped is false when none names it (no launcher line).
-	group   LauncherGroup
+	group   models.LauncherGroup
 	grouped bool
 	// launcher is the start's launcher, for the runtime-pool line; "" when the decision is not about one start.
 	launcher string
@@ -599,7 +586,7 @@ func (s *Service) reroutePlanTask(ctx context.Context, t *PlanTask, from, alt De
 	if t.scratchWorkspace() {
 		t.Machine, t.Cwd, t.WorkspaceResolved = alt.ID, "", nil
 	} else {
-		t.Machine, t.Cwd = alt.ID, rehome(t.Cwd, from, alt)
+		t.Machine, t.Cwd = alt.ID, models.Rehome(t.Cwd, from, alt)
 	}
 	t.noteWhy(note)
 }
@@ -840,7 +827,7 @@ func (s *Service) directionCountLocked(direction string) int {
 // session snapshot. A task counts once however many agents it links, and the tasks directionIdle leaves out of a
 // direction leave the group too, so "a running task" means the same in both lines. Like directionCountLocked it takes
 // only the todo read lock, then reads the fleet snapshot after releasing it.
-func (s *Service) groupCountLocked(g LauncherGroup) int {
+func (s *Service) groupCountLocked(g models.LauncherGroup) int {
 	members := make(map[string]bool, len(g.Launchers))
 	for _, name := range g.Launchers {
 		if name = strings.TrimSpace(name); name != "" {
@@ -882,7 +869,7 @@ func (s *Service) groupCountLocked(g LauncherGroup) int {
 }
 
 // groupInFlight counts a launcher group's running tasks plus starts admitted but not linked yet (tests, diagnostics).
-func (s *Service) groupInFlight(g LauncherGroup) int {
+func (s *Service) groupInFlight(g models.LauncherGroup) int {
 	s.admission.mu.Lock()
 	defer s.admission.mu.Unlock()
 	return s.groupCountLocked(g) + s.admission.groupClaims[g.Name]
@@ -953,7 +940,7 @@ func (s *Service) setAdmission(ctx context.Context, v json.RawMessage) (*ownChan
 		proposalDigest: settingProposalDigest(admissionSettingsKey, "set", string(before), string(after)),
 		cardText:       func(l i18n.Lang) string { return admissionChangeCard(l, was, in, hubMachine) },
 		apply: func(ctx context.Context) (string, error) {
-			if err := s.putSetting(ctx, admissionSettingsKey, &in); err != nil {
+			if err := s.models().PutSetting(ctx, admissionSettingsKey, &in); err != nil {
 				return "", err
 			}
 			// Drop the cache so the next gate decision reads the new lines (the 5-second freshness window cannot hold
@@ -1011,7 +998,7 @@ func (cfg AdmissionSettings) validate() error {
 			return fmt.Errorf("launcher_groups: the name %q is used twice", name)
 		}
 		names[name] = true
-		if g.QuotaPool != nil && !g.QuotaPool.valid() {
+		if g.QuotaPool != nil && !g.QuotaPool.Valid() {
 			return fmt.Errorf("launcher_groups: quota_pool needs a usage source ID and provider claude or codex")
 		}
 		for _, l := range g.Launchers {

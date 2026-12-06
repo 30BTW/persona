@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -47,12 +48,12 @@ func TestScheduledTaskRecoversInheritedDefaultLauncher(t *testing.T) {
 			binding := ModelBinding{Provider: "launcher.primary-shell", Model: "primary-model", Effort: "low", PermissionMode: "plan"}
 			setModel(t, s, "assistant", binding)
 			// Keep the main conversation ready independently of the launcher's temporary absence for the task.
-			setModel(t, s, purposeMain, ModelBinding{Provider: "launcher.claude"})
+			setModel(t, s, models.PurposeMain, ModelBinding{Provider: "launcher.claude"})
 			f.setHello(func(h *Hello) {
 				h.Models.LauncherRecovery = map[string]LauncherRecovery{"server": {WaitSeconds: 1, Fallbacks: map[string][]string{"primary-shell": tc.fallbacks}}}
 			})
 			// An earlier discovery identified the alias as a Claude Code launcher, so a substitute's kind can be checked.
-			s.zshrcLaunchers(t.Context(), true, "server")
+			s.models().ZshrcLaunchers(t.Context(), true, "server")
 			var refreshed atomic.Bool // the fake hub holds its own lock while it answers
 			f.answerNode(DeviceLaunchersList, func(machine string, raw json.RawMessage) (any, error) {
 				var args struct{ Refresh bool }
@@ -71,7 +72,7 @@ func TestScheduledTaskRecoversInheritedDefaultLauncher(t *testing.T) {
 				}
 				return map[string]any{"launchers": launchers}, nil
 			})
-			s.invalidateLauncherListCache("server")
+			s.models().InvalidateLauncherListCache("server")
 
 			now := time.Now()
 			got, err := s.runTask(task, now, now, false, false)

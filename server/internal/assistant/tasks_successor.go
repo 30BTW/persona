@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -52,7 +53,7 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	sctx = context.WithValue(sctx, placementTaskKey{}, t.ID)
 	agent := last.Agent
 	if agent == "" {
-		agent = s.launcherAgent(sctx, last.MachineID, last.Launcher)
+		agent = s.models().LauncherAgent(sctx, last.MachineID, last.Launcher)
 	}
 	successor := prompts.TaskSuccessor{Previous: agentLabel(last), PreviousID: last.SessionID,
 		LastReply: clip(last.LastText, 2000), Files: prompts.RenderTaskFiles(answerLanguage(s.hello(ctx).Locale))}
@@ -78,7 +79,7 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 		d := prev.DefaultsInput()
 		prevDefs = &d
 	}
-	resolved, _, err := s.resolveLaunch(sctx, launchResolveReq{
+	resolved, _, err := s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
 		Draft: assistantwire.LaunchDraftInput{
 			Machine: m.ID, Workdir: last.Cwd, Launcher: last.Launcher,
 			LegacyPermissionMode: last.PermissionMode, Todo: t.ID,
@@ -93,7 +94,7 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	if last.PermissionMode != "" {
 		params["permission_mode"] = last.PermissionMode
 	} else {
-		s.applyResolvedToParams(sctx, resolved, params)
+		s.models().ApplyResolvedToParams(sctx, resolved, params)
 		delete(params, "permission_mode")
 		dispatchAllowAll(sctx, s, m, cmp.Or(resolved.LegacyLauncher, last.Launcher), params)
 	}

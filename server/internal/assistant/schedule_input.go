@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -109,7 +110,7 @@ type taskInputTarget struct {
 	strict           bool
 }
 
-func (s *Service) taskInputExecution(ctx context.Context, t Task, record *modelRecord) (taskInputTarget, error) {
+func (s *Service) taskInputExecution(ctx context.Context, t Task, record *models.ModelRecord) (taskInputTarget, error) {
 	t = s.taskInputDestination(ctx, t)
 	if t.continuesSource() {
 		c, ok := s.session(ctx, t.MachineID, t.SessionID)
@@ -132,7 +133,7 @@ func (s *Service) taskInputExecution(ctx context.Context, t Task, record *modelR
 			}
 			sourceCwd = canonical.Cwd
 		}
-		params, err := s.taskSourceParams(ctx, t, "", sourceCwd, s.requestCtxLang(ctx))
+		params, err := s.taskSourceParams(ctx, t, "", sourceCwd, s.models().RequestCtxLang(ctx))
 		if err != nil {
 			return taskInputTarget{}, err
 		}
@@ -142,7 +143,7 @@ func (s *Service) taskInputExecution(ctx context.Context, t Task, record *modelR
 			profile: profile, strict: params["task_execution"] == true}, nil
 	}
 	if record == nil {
-		stored, err := s.modelRecord(ctx, "task."+t.ID)
+		stored, err := s.models().ModelRecord(ctx, "task."+t.ID)
 		if err != nil {
 			return taskInputTarget{}, err
 		}
@@ -157,7 +158,7 @@ func (s *Service) taskInputExecution(ctx context.Context, t Task, record *modelR
 	} else {
 		var base ModelBinding
 		if base, err = s.taskModelBaseline(ctx, s.taskMachine(ctx, t)); err == nil {
-			b = mergeModel(base, record.Binding)
+			b = models.MergeModel(base, record.Binding)
 		}
 	}
 	if err != nil {
@@ -229,7 +230,7 @@ func (target taskInputTarget) environmentParams() map[string]any {
 	return params
 }
 
-func (s *Service) validateTaskInput(ctx context.Context, t Task, record *modelRecord) error {
+func (s *Service) validateTaskInput(ctx context.Context, t Task, record *models.ModelRecord) error {
 	if !t.PromptSelections {
 		return nil
 	}

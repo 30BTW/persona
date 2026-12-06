@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
@@ -90,14 +91,14 @@ func unset(v any) bool {
 }
 
 // saveTier makes a model profile with tier name in use.
-func saveTier(t *testing.T, s *Service, name string, tier ModelTier) {
+func saveTier(t *testing.T, s *Service, name string, tier models.ModelTier) {
 	t.Helper()
 	ctx := context.Background()
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{{ID: "p", Name: "P", Tiers: map[string]ModelTier{name: tier}}}}
-	if err := s.store().PutSetting(ctx, modelProfilesKey, ps); err != nil {
+	ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{{ID: "p", Name: "P", Tiers: map[string]models.ModelTier{name: tier}}}}
+	if err := s.store().PutSetting(ctx, models.ModelProfilesKey, ps); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store().PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "p"}); err != nil {
+	if err := s.store().PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "p"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -129,9 +130,9 @@ func launcherHealthHub(t *testing.T) (*Service, *fakeHub) {
 // with no database the model settings stay as it is, so tasks name the launcher).
 func launcherHealthHubOn(t *testing.T, mk func(*testing.T, *fakeHub) *Service) (*Service, *fakeHub) {
 	t.Helper()
-	wasStagger := healthStagger
-	healthStagger = 40 * time.Millisecond // the real one would add half a minute to every round here
-	t.Cleanup(func() { healthStagger = wasStagger })
+	wasStagger := models.HealthStagger
+	models.HealthStagger = 40 * time.Millisecond // the real one would add half a minute to every round here
+	t.Cleanup(func() { models.HealthStagger = wasStagger })
 	f := newFakeHub().withMachine()
 	f.sessions["l4"], f.sessions["box"] = nil, nil
 	f.devices = []Device{
@@ -151,8 +152,8 @@ func launcherHealthHubOn(t *testing.T, mk func(*testing.T, *fakeHub) *Service) (
 	return s, f
 }
 
-func healthState(s *Service, machine, launcher string) LauncherHealth {
-	r, _ := s.launcherHealth(context.Background(), machine, launcher)
+func healthState(s *Service, machine, launcher string) models.LauncherHealth {
+	r, _ := s.models().LauncherHealth(context.Background(), machine, launcher)
 	return r
 }
 
@@ -160,7 +161,7 @@ func healthState(s *Service, machine, launcher string) LauncherHealth {
 func launcherNamesAt(t *testing.T, s *Service, path string) []string {
 	t.Helper()
 	var body struct {
-		Launchers []launcherWithHealth `json:"launchers"`
+		Launchers []models.LauncherWithHealth `json:"launchers"`
 	}
 	raw := getJSON(t, s, path)
 	if err := json.Unmarshal(raw, &body); err != nil {
@@ -197,7 +198,7 @@ func countLauncherListRPCs(f *fakeHub, machine string) int {
 func launcherListTestClock(s *Service) func(time.Duration) {
 	var mu sync.Mutex
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
-	s.models.launcherLists.UseClock(func() time.Time {
+	s.models().ModelsConfigState().LauncherLists.UseClock(func() time.Time {
 		mu.Lock()
 		defer mu.Unlock()
 		return now
@@ -223,8 +224,8 @@ func mainChatFixture(t *testing.T) (*Service, *fakeHub) {
 	}
 	s := newTestService(t, f)
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex-gw", Agent: "codex", BaseURL: "https://gw.example/v1", Model: "gpt"}})
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex-gw", Agent: "codex", BaseURL: "https://gw.example/v1", Model: "gpt"}})
 	return s, f
 }
 
@@ -249,9 +250,9 @@ func pickerNames(t *testing.T, s *Service, purpose string) []string {
 
 func fastLauncherRecovery(t *testing.T) {
 	t.Helper()
-	old := launcherRecoveryPoll
-	launcherRecoveryPoll = 2 * time.Millisecond
-	t.Cleanup(func() { launcherRecoveryPoll = old })
+	old := *launcherRecoveryPoll
+	*launcherRecoveryPoll = 2 * time.Millisecond
+	t.Cleanup(func() { *launcherRecoveryPoll = old })
 }
 
 func setLauncherRecovery(f *fakeHub, waitSeconds int, fallbacks map[string][]string) {

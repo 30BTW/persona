@@ -10,13 +10,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
 func newPlacementLifecycleEnv(t *testing.T) *placementTestEnv {
 	t.Helper()
 	e := newPlacementTestEnv(t)
-	e.s.health.loaded = true
-	e.s.health.recs = map[string]*LauncherHealth{}
+	e.s.models().HealthState().Loaded = true
+	e.s.models().HealthState().Recs = map[string]*models.LauncherHealth{}
 	return e
 }
 
@@ -364,8 +366,8 @@ func TestPlacementLifecycleRetryAndReroute(t *testing.T) {
 		e.f.mu.Lock()
 		e.f.failStart = nil
 		e.f.mu.Unlock()
-		e.s.recordHealth(ctx, "linux-heavy", "codex", healthResult{
-			err: "launcher missing in terminal", source: healthSourceStart, kind: errKindNotInTerminal,
+		e.s.models().RecordHealth(ctx, "linux-heavy", "codex", models.HealthResult{
+			Err: "launcher missing in terminal", Source: models.HealthSourceStart, Kind: models.ErrKindNotInTerminal,
 		})
 
 		retryArgs, _ := json.Marshal(map[string]string{"todo_id": todoID, "reason": "switch to healthy machine"})
@@ -405,8 +407,8 @@ func TestPlacementLifecycleRetryAndReroute(t *testing.T) {
 	t.Run("flexible task health detour confirms fallback machine only", func(t *testing.T) {
 		e := newPlacementLifecycleEnv(t)
 		ctx := context.Background()
-		e.s.recordHealth(ctx, "linux-heavy", "codex", healthResult{
-			err: "launcher missing in terminal", source: healthSourceStart, kind: errKindNotInTerminal,
+		e.s.models().RecordHealth(ctx, "linux-heavy", "codex", models.HealthResult{
+			Err: "launcher missing in terminal", Source: models.HealthSourceStart, Kind: models.ErrKindNotInTerminal,
 		})
 
 		res, err := e.s.toolTaskPlan(ctx, "conv_pub", json.RawMessage(`{

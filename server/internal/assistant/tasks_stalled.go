@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -294,7 +295,7 @@ func (s *Service) continueTimedOut(ctx context.Context, task Todo) (json.RawMess
 			d := prev.DefaultsInput()
 			prevDefs = &d
 		}
-		resolved, _, err := s.resolveLaunch(sctx, launchResolveReq{
+		resolved, _, err := s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
 			Draft:         assistantwire.LaunchDraftInput{Machine: a.MachineID, Todo: task.ID},
 			DraftFn:       launchadapt.DraftFromTimeoutContinue,
 			SpaceDefaults: prevDefs,

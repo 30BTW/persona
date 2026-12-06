@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -34,8 +35,8 @@ func TestAssistantLauncherModelsAreScopedAndCachedSeparately(t *testing.T) {
 		if r.Code != 200 || !strings.Contains(r.Body.String(), want) {
 			t.Fatalf("%s: %d %s", purpose, r.Code, r.Body.String())
 		}
-		ctx := withLauncherPurpose(context.Background(), purpose)
-		set := s.launcherModelSet(ctx, "server", "claude")
+		ctx := models.WithLauncherPurpose(context.Background(), purpose)
+		set := s.models().LauncherModelSet(ctx, "server", "claude")
 		if !set[want] || len(set) != 1 {
 			t.Fatalf("%s cached models: %v", purpose, set)
 		}
@@ -109,7 +110,7 @@ func TestAssistantFollowupKeepsModelFromAssistantCatalog(t *testing.T) {
 		return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: model}}}, nil
 	})
 	// Visiting New Agent first must not poison a conversation's carried model on its next ordinary message.
-	if !s.launcherModelSet(ctx, "server", "shared")["engine-model"] {
+	if !s.models().LauncherModelSet(ctx, "server", "shared")["engine-model"] {
 		t.Fatal("Agent catalog was not primed")
 	}
 	p, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "Continue"}})
@@ -163,9 +164,9 @@ func TestAssistantLauncherResolutionUsesScopedCatalog(t *testing.T) {
 				return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: "default", Resolved: model, Default: true}}}, nil
 			})
 			if primeAgent {
-				s.launcherModelSet(context.Background(), "server", "shared")
+				s.models().LauncherModelSet(context.Background(), "server", "shared")
 			}
-			aliases, model := s.launcherModelResolution(withLauncherPurpose(context.Background(), "assistant"), "server", "shared")
+			aliases, model := s.models().LauncherModelResolution(models.WithLauncherPurpose(context.Background(), "assistant"), "server", "shared")
 			if model != "shell-model" || aliases["default"] != "shell-model" {
 				t.Fatalf("assistant resolution reused another purpose: aliases=%v default=%q", aliases, model)
 			}
@@ -204,7 +205,7 @@ func TestAssistantReadinessReplyUsesAssistantAliases(t *testing.T) {
 		return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: "default", Resolved: model, Default: true}}}, nil
 	})
 	ctx := context.Background()
-	s.launcherModelSet(ctx, "server", "shared")
+	s.models().LauncherModelSet(ctx, "server", "shared")
 	sess := proto.Session{Launcher: "shared", Model: "shell-model", Status: proto.StatusDone, State: proto.StateIdle, LastText: "Completed", UpdatedAt: time.Now()}
 	binding := ModelBinding{Provider: "launcher.shared", Model: "default"}
 	if !s.readinessReplySucceeded(ctx, "server", "shared", sess, binding, "binding", nil) {

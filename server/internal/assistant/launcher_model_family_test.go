@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -92,7 +93,7 @@ func TestAgentStartKeepsRefusalsAndUnknownModels(t *testing.T) {
 		t.Fatalf("gpt on agy was not refused: %+v", res)
 	}
 	s, f = familyModelFixture(t, agyFamilyList)
-	s.launcherModelSet(context.Background(), "server", "agy") // a list read a moment ago, as fitStartModel checks IDs against
+	s.models().LauncherModelSet(context.Background(), "server", "agy") // a list read a moment ago, as fitStartModel checks IDs against
 	if res, _ := agentStartOnce(t, s, f, `"launcher":"agy","model":"gpt-test-9"`); !res.IsError {
 		t.Fatalf("a GPT model on agy was not refused: %+v", res)
 	}
@@ -107,15 +108,15 @@ func TestAgentStartKeepsRefusalsAndUnknownModels(t *testing.T) {
 func TestAgentStartTierWithAFamilyName(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		tier ModelTier
+		tier models.ModelTier
 	}{
-		{name: "one candidate", tier: ModelTier{Launcher: "agy", Model: "gemini"}},
-		{name: "candidates", tier: ModelTier{Launcher: "agy", Model: "gemini", Candidates: []TierCandidate{
+		{name: "one candidate", tier: models.ModelTier{Launcher: "agy", Model: "gemini"}},
+		{name: "candidates", tier: models.ModelTier{Launcher: "agy", Model: "gemini", Candidates: []models.TierCandidate{
 			{Launcher: "agy", Model: "gemini"}, {Launcher: "codex", Model: "gpt"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := familyModelFixture(t, agyFamilyList)
-			putTierProfiles(t, s, "economy", map[string]ModelTier{"dev": tc.tier}, nil)
+			putTierProfiles(t, s, "economy", map[string]models.ModelTier{"dev": tc.tier}, nil)
 			res, st := agentStartOnce(t, s, f, `"tier":"dev"`)
 			if res.IsError {
 				t.Fatalf("agent_start: %+v", res)
@@ -146,7 +147,7 @@ func TestResolveCandidateModelFamilies(t *testing.T) {
 		{launcher: "unread", model: "gemini", want: "gemini", offered: true},
 		{launcher: "agy", model: "gemini-test-pro", want: "gemini-test-pro", offered: true},
 	} {
-		got, offered := s.resolveCandidateModel(ctx, "server", tc.launcher, tc.model)
+		got, offered := s.models().ResolveCandidateModel(ctx, "server", tc.launcher, tc.model)
 		if offered != tc.offered || offered && got != tc.want {
 			t.Errorf("resolveCandidateModel(%s, %s) = %q, %v; want %q, %v", tc.launcher, tc.model, got, offered, tc.want, tc.offered)
 		}
@@ -158,12 +159,12 @@ func TestResolveCandidateModelFamilies(t *testing.T) {
 // first of the family the channel lists (effort-suffixed wire ids included), never the bare name.
 func TestFitStartModelOnAChannelAlias(t *testing.T) {
 	s, f := familyModelFixture(t, nil)
-	ch := storedChannel{Name: "chan", BaseURL: "https://gateway.example", Models: []proto.ChannelModel{
+	ch := models.StoredChannel{Name: "chan", BaseURL: "https://gateway.example", Models: []proto.ChannelModel{
 		{Canonical: "claude-test-x"},
 		{Canonical: "gemini-test-neon", Efforts: []string{"low", "xhigh"}, EffortWire: &proto.EffortWire{Via: proto.EffortModelSuffix}},
 	}}
-	plain := ch.alias(channelRun{channelAliasName: channelAliasName{Runtime: "agy", Name: "agy-chan"}, baseURL: ch.BaseURL})
-	pinned := ch.alias(channelRun{channelAliasName: channelAliasName{Runtime: "agy", Name: "agy-chan-pinned", Model: "gemini-test-neon-xhigh"}, baseURL: ch.BaseURL})
+	plain := ch.Alias(models.ChannelRun{ChannelAliasName: models.ChannelAliasName{Runtime: "agy", Name: "agy-chan"}, BaseURL: ch.BaseURL})
+	pinned := ch.Alias(models.ChannelRun{ChannelAliasName: models.ChannelAliasName{Runtime: "agy", Name: "agy-chan-pinned", Model: "gemini-test-neon-xhigh"}, BaseURL: ch.BaseURL})
 	putLaunchers(t, s, plain, pinned)
 	f.agentModels["agy-chan"], f.agentModels["agy-chan-pinned"] = nil, nil
 	ctx := context.Background()
@@ -176,7 +177,7 @@ func TestFitStartModelOnAChannelAlias(t *testing.T) {
 		r, _, err := s.testResolve(ctx, assistantwire.LaunchDraftInput{Machine: m.ID, Launcher: tc.launcher, Model: tc.model}, false)
 		params := map[string]any{}
 		if err == nil {
-			s.applyResolvedToParams(ctx, r, params)
+			s.models().ApplyResolvedToParams(ctx, r, params)
 		}
 		if err != nil || r.Model != tc.want || params["explicit_model"] != r.WireModel {
 			t.Errorf("%s %s: resolved = %+v, params = %v, err = %v; want %q", tc.launcher, tc.model, r, params, err, tc.want)
@@ -228,12 +229,12 @@ func TestTaskStartSendsTheFittedModel(t *testing.T) {
 // a2a_send's new Agent on a tier: the stored run carries the concrete model, so the start that goes out later does.
 func TestAgentStartTierFitsAFamilyNameForA2A(t *testing.T) {
 	s, _ := familyModelFixture(t, agyFamilyList)
-	putTierProfiles(t, s, "economy", map[string]ModelTier{"dev": {Launcher: "agy", Model: "gemini"}}, nil)
+	putTierProfiles(t, s, "economy", map[string]models.ModelTier{"dev": {Launcher: "agy", Model: "gemini"}}, nil)
 	m, ok := s.device(context.Background(), "server")
 	if !ok {
 		t.Fatal("no server device")
 	}
-	resolved, _, err := s.resolveLaunch(context.Background(), launchResolveReq{
+	resolved, _, err := s.models().ResolveLaunch(context.Background(), models.LaunchResolveReq{
 		Draft:   assistantwire.LaunchDraftInput{Machine: m.ID, Preset: "dev"},
 		DraftFn: launchadapt.DraftFromA2ASend,
 		Caller:  assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed", PromptReadonly: true},
@@ -242,7 +243,7 @@ func TestAgentStartTierFitsAFamilyNameForA2A(t *testing.T) {
 		t.Fatalf("resolveLaunch = %+v, %v; want agy with gemini-test-neon-xhigh", resolved, err)
 	}
 	request := map[string]any{}
-	s.applyResolvedToParams(context.Background(), resolved, request)
+	s.models().ApplyResolvedToParams(context.Background(), resolved, request)
 	if request["model"] != "gemini-test-neon-xhigh" || request["explicit_model"] != "gemini-test-neon-xhigh" {
 		t.Fatalf("applied request = %v", request)
 	}

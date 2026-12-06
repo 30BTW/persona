@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -97,7 +98,7 @@ func TestTaskRetryLauncherOverrideRefusesUnknownOrUnusable(t *testing.T) {
 	f.mu.Lock()
 	f.checks["box/work2"] = proto.LauncherCheck{Agent: "claude", Error: "API Error: 401 invalid x-api-key"}
 	f.mu.Unlock()
-	s.recordHealth(ctx, "box", "work2", healthResult{err: "API Error: 401 invalid x-api-key", source: healthSourceCheck})
+	s.models().RecordHealth(ctx, "box", "work2", models.HealthResult{Err: "API Error: 401 invalid x-api-key", Source: models.HealthSourceCheck})
 	for _, c := range []struct {
 		name   string
 		body   string
@@ -128,7 +129,7 @@ func TestTaskRetryLauncherOverrideRefusesUnknownOrUnusable(t *testing.T) {
 // on one is refused, and none is suggested; the computer's own launchers are still taken.
 func TestTaskRetrySuggestsNoManagedLauncherWhenPersonadMissing(t *testing.T) {
 	s, f := launcherRetryHub(t)
-	ctx := withManagedSnapshot(context.Background(), []storedLauncher{
+	ctx := models.WithManagedSnapshot(context.Background(), []models.StoredLauncher{
 		{ManagedLauncher: proto.ManagedLauncher{Name: "gw-a", Kind: "api", BaseURL: "https://gateway.example.com", Model: "m"}},
 		{ManagedLauncher: proto.ManagedLauncher{Name: "gw-b", Kind: "api", BaseURL: "https://gateway.example.com", Model: "m"}},
 	})

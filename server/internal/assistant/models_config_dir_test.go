@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -18,7 +19,7 @@ func TestModelConfigDirIsOfferedAndPatchedOnlyForTheAssistant(t *testing.T) {
 	ctx := context.Background()
 	r := modelRequest(s, "GET", "", "")
 	var list struct {
-		Purposes []ModelPurpose `json:"purposes"`
+		Purposes []models.ModelPurpose `json:"purposes"`
 	}
 	if err := json.Unmarshal(r.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
@@ -45,21 +46,21 @@ func TestModelConfigDirIsOfferedAndPatchedOnlyForTheAssistant(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"assistant", "schedule"} {
-		if b, err := s.resolveModel(ctx, id); err != nil || b.ConfigDir != assistantConfigDirLegacy {
+		if b, err := s.models().ResolveModel(ctx, id); err != nil || b.ConfigDir != models.AssistantConfigDirLegacy {
 			t.Fatalf("%s: %+v %v", id, b, err)
 		}
 	}
-	if b, _ := s.resolveModel(ctx, "agent.new"); b.ConfigDir != "" {
+	if b, _ := s.models().ResolveModel(ctx, "agent.new"); b.ConfigDir != "" {
 		t.Fatalf("Agents took the main chat's profile: %+v", b)
 	}
 	// A use of the main chat given a provider of its own (a scheduled task's) keeps the inherited profile.
-	if b := mergeModel(ModelBinding{Provider: "launcher.claude", ConfigDir: assistantConfigDirLegacy}, ModelBinding{Provider: "launcher.gw"}); b.ConfigDir != assistantConfigDirLegacy {
+	if b := models.MergeModel(ModelBinding{Provider: "launcher.claude", ConfigDir: models.AssistantConfigDirLegacy}, ModelBinding{Provider: "launcher.gw"}); b.ConfigDir != models.AssistantConfigDirLegacy {
 		t.Fatalf("a provider change dropped the profile: %+v", b)
 	}
 	if r := modelRequest(s, "PATCH", "assistant", `{"revision":2,"config_dir":"private"}`); r.Code != 200 {
 		t.Fatal(r.Body.String())
 	}
-	if rec, _ := s.modelRecord(ctx, "assistant"); rec.Binding.ConfigDir != "" {
+	if rec, _ := s.models().ModelRecord(ctx, "assistant"); rec.Binding.ConfigDir != "" {
 		t.Fatalf("private is stored as none: %+v", rec.Binding)
 	}
 	if r := modelRequest(s, "PATCH", "assistant", `{"revision":3,"config_dir":"legacy"}`); r.Code != 200 {
@@ -68,7 +69,7 @@ func TestModelConfigDirIsOfferedAndPatchedOnlyForTheAssistant(t *testing.T) {
 	if r := modelRequest(s, "PATCH", "assistant", `{"revision":4,"config_dir":null}`); r.Code != 200 {
 		t.Fatal(r.Body.String())
 	}
-	if b, _ := s.resolveModel(ctx, "assistant"); b.ConfigDir != "" {
+	if b, _ := s.models().ResolveModel(ctx, "assistant"); b.ConfigDir != "" {
 		t.Fatalf("config_dir not cleared: %+v", b)
 	}
 }
@@ -80,13 +81,13 @@ func TestModelConfigDirIsNotSentWithMessagesNorFingerprinted(t *testing.T) {
 	apply := func() map[string]any {
 		t.Helper()
 		p := map[string]any{}
-		if err := s.applyModel(ctx, "assistant", p); err != nil {
+		if err := s.models().ApplyModel(ctx, "assistant", p); err != nil {
 			t.Fatal(err)
 		}
 		return p
 	}
 	before := apply()
-	setModel(t, s, "assistant", ModelBinding{ConfigDir: assistantConfigDirLegacy})
+	setModel(t, s, "assistant", ModelBinding{ConfigDir: models.AssistantConfigDirLegacy})
 	after := apply()
 	if _, set := after["config_dir"]; set {
 		t.Fatalf("a message carried the profile: %+v", after)
@@ -94,12 +95,12 @@ func TestModelConfigDirIsNotSentWithMessagesNorFingerprinted(t *testing.T) {
 	if after["model_fingerprint"] != before["model_fingerprint"] {
 		t.Fatal("choosing a profile changed the fingerprint")
 	}
-	fp, err := s.modelFingerprint(ctx, "assistant")
+	fp, err := s.models().ModelFingerprint(ctx, "assistant")
 	if err != nil {
 		t.Fatal(err)
 	}
 	setModel(t, s, "assistant", ModelBinding{})
-	if again, _ := s.modelFingerprint(ctx, "assistant"); again != fp {
+	if again, _ := s.models().ModelFingerprint(ctx, "assistant"); again != fp {
 		t.Fatal("the binding fingerprint follows the profile")
 	}
 }
@@ -113,23 +114,23 @@ func TestNewConversationStartsInTheMainChatsProfile(t *testing.T) {
 		older bool
 		want  any // nil: not sent
 	}{
-		{"chosen", StartParams{Text: "hello", Untitled: true}, false, assistantConfigDirLegacy},
+		{"chosen", StartParams{Text: "hello", Untitled: true}, false, models.AssistantConfigDirLegacy},
 		{"own", StartParams{Text: "hello", Untitled: true, ConfigDir: "~/.config/claude-assistant"}, false, "~/.config/claude-assistant"},
 		{"guest", StartParams{Text: "hello", Untitled: true, GuestTools: []string{}}, false, nil},
 		{"codex", StartParams{Text: "hello", Untitled: true, Launcher: "codex"}, false, nil},
 		{"older node", StartParams{Text: "hello", Untitled: true}, true, nil},
 		// A purpose that inherits from Agents, not the main chat, starts there too: an extension's /agent (#10859).
-		{"lark.agent", StartParams{Text: "hello", Untitled: true, Purpose: "lark.agent"}, false, assistantConfigDirLegacy},
+		{"lark.agent", StartParams{Text: "hello", Untitled: true, Purpose: "lark.agent"}, false, models.AssistantConfigDirLegacy},
 		{"lark.agent guest", StartParams{Text: "hello", Untitled: true, Purpose: "lark.agent", GuestTools: []string{}}, false, nil},
 		// The Inbox AI twin acts on what strangers sent: it stays in Persona's own profile, away from the user's setup.
-		{"inbox.agent", StartParams{Text: "hello", Untitled: true, Purpose: purposeAgent, Origin: OriginInbox}, false, nil},
+		{"inbox.agent", StartParams{Text: "hello", Untitled: true, Purpose: models.PurposeAgent, Origin: OriginInbox}, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeHub().withMachine()
 			f.settings = &Settings{MachineID: "server"}
 			f.refuseConfigDir = tc.older
 			s := newTestService(t, f)
-			setModel(t, s, "assistant", ModelBinding{ConfigDir: assistantConfigDirLegacy})
+			setModel(t, s, "assistant", ModelBinding{ConfigDir: models.AssistantConfigDirLegacy})
 			if _, err := s.Start(context.Background(), tc.p); err != nil {
 				t.Fatal(err)
 			}
@@ -151,13 +152,13 @@ func TestNewConversationStartsInTheMainChatsProfile(t *testing.T) {
 		var asked []any // config_dir of every assistant.send, refused or not (written under f.mu)
 		f.onAssistantSend = func(_ *fakeHub, p map[string]any) { asked = append(asked, p["config_dir"]) }
 		s := newTestService(t, f)
-		setModel(t, s, "assistant", ModelBinding{ConfigDir: assistantConfigDirLegacy})
+		setModel(t, s, "assistant", ModelBinding{ConfigDir: models.AssistantConfigDirLegacy})
 		if _, err := s.Start(context.Background(), StartParams{Text: "hello", Untitled: true, Launcher: "codex-work"}); err != nil {
 			t.Fatal(err)
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if want := []any{assistantConfigDirLegacy, nil}; !slices.Equal(asked, want) || len(f.sends) != 1 || f.sends[0]["launcher"] != "codex-work" {
+		if want := []any{models.AssistantConfigDirLegacy, nil}; !slices.Equal(asked, want) || len(f.sends) != 1 || f.sends[0]["launcher"] != "codex-work" {
 			t.Fatalf("asked the node in %v, started as %v", asked, f.sends)
 		}
 	})
@@ -182,7 +183,7 @@ func TestWarmSpareStartsInTheMainChatsProfile(t *testing.T) {
 		f.settings = &Settings{MachineID: "server"}
 		f.refuseConfigDir = older
 		s := newTestService(t, f)
-		setModel(t, s, "assistant", ModelBinding{ConfigDir: assistantConfigDirLegacy})
+		setModel(t, s, "assistant", ModelBinding{ConfigDir: models.AssistantConfigDirLegacy})
 		s.warm("")
 		var warms []map[string]any
 		f.mu.Lock()
@@ -198,7 +199,7 @@ func TestWarmSpareStartsInTheMainChatsProfile(t *testing.T) {
 			t.Fatalf("older=%v: not warmed", older)
 		}
 		last := warms[len(warms)-1]
-		if want := any(assistantConfigDirLegacy); older && last["config_dir"] != nil || !older && last["config_dir"] != want {
+		if want := any(models.AssistantConfigDirLegacy); older && last["config_dir"] != nil || !older && last["config_dir"] != want {
 			t.Fatalf("older=%v: warmed %v", older, warms)
 		}
 	}
@@ -211,7 +212,7 @@ func TestWarmSpareOnALauncherTheHubCannotTell(t *testing.T) {
 	f.settings = &Settings{MachineID: "server", Launcher: "codex-work"}
 	f.launcherList = nil
 	s := newTestService(t, f)
-	setModel(t, s, "assistant", ModelBinding{ConfigDir: assistantConfigDirLegacy})
+	setModel(t, s, "assistant", ModelBinding{ConfigDir: models.AssistantConfigDirLegacy})
 	s.warm("")
 	var warms []any // config_dir of every assistant.warm, refused or not
 	f.mu.Lock()
@@ -223,7 +224,7 @@ func TestWarmSpareOnALauncherTheHubCannotTell(t *testing.T) {
 		}
 	}
 	f.mu.Unlock()
-	if want := []any{assistantConfigDirLegacy, nil}; !slices.Equal(warms, want) {
+	if want := []any{models.AssistantConfigDirLegacy, nil}; !slices.Equal(warms, want) {
 		t.Fatalf("warmed in %v, want %v", warms, want)
 	}
 }
@@ -238,14 +239,14 @@ func TestWarmSpareForACarriedPickStartsInTheMainChatsProfile(t *testing.T) {
 		older bool
 		want  any // nil: not sent
 	}{
-		{`{"launcher":"claude","model":"opus"}`, false, assistantConfigDirLegacy},
+		{`{"launcher":"claude","model":"opus"}`, false, models.AssistantConfigDirLegacy},
 		{`{"launcher":"claude","model":"opus"}`, true, nil},
 		{`{"launcher":"cx","model":"gpt-5"}`, false, nil},
 	} {
 		ctx := context.Background()
 		s, f := pickFixture(t)
 		f.refuseConfigDir = tc.older
-		setModel(t, s, "assistant", ModelBinding{Provider: "launcher.gw", ConfigDir: assistantConfigDirLegacy})
+		setModel(t, s, "assistant", ModelBinding{Provider: "launcher.gw", ConfigDir: models.AssistantConfigDirLegacy})
 		if r := putPick(t, s, "main", tc.pick); r.Code != 200 {
 			t.Fatal(r.Body.String())
 		}
@@ -285,27 +286,27 @@ func TestWarmSpareForACarriedPickStartsInTheMainChatsProfile(t *testing.T) {
 func TestModelProfileSwitchKeepsTheMainChatsConfigDir(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
 	setSettings(t, s, func(p *Settings) { p.Launcher = "gw" })
-	original := ModelBinding{Provider: "launcher.gw", Model: "test-chat", ConfigDir: assistantConfigDirLegacy}
+	original := ModelBinding{Provider: "launcher.gw", Model: "test-chat", ConfigDir: models.AssistantConfigDirLegacy}
 	setModel(t, s, "assistant", original)
-	storeProfiles(t, st, ModelProfile{ID: "economy", Name: "Economy", Purposes: map[string]ModelBinding{"assistant": {Model: "test-selected"}}})
-	by := ProfileActor{Kind: "device", Name: "Test device"}
-	if _, err := s.applyModelProfile(ctx, "economy", by); err != nil {
+	storeProfiles(t, st, models.ModelProfile{ID: "economy", Name: "Economy", Purposes: map[string]ModelBinding{"assistant": {Model: "test-selected"}}})
+	by := models.ProfileActor{Kind: "device", Name: "Test device"}
+	if _, err := s.models().ApplyModelProfile(ctx, "economy", by); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := s.modelRecord(ctx, "assistant"); r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-selected", ConfigDir: assistantConfigDirLegacy}) {
+	if r, _ := s.models().ModelRecord(ctx, "assistant"); r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-selected", ConfigDir: models.AssistantConfigDirLegacy}) {
 		t.Fatalf("switch lost the profile choice: %+v", r.Binding)
 	}
 	setModel(t, s, "assistant", ModelBinding{Model: "test-selected"}) // back to Persona's own profile since the switch
-	if _, err := s.rollbackModelProfile(ctx, by); err != nil {
+	if _, err := s.models().RollbackModelProfile(ctx, by); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := s.modelRecord(ctx, "assistant"); r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-chat"}) {
+	if r, _ := s.models().ModelRecord(ctx, "assistant"); r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-chat"}) {
 		t.Fatalf("rollback did not keep the choice made since the switch: %+v", r.Binding)
 	}
-	p := ModelProfile{ID: "own", Name: "Own", Purposes: map[string]ModelBinding{"assistant": {ConfigDir: assistantConfigDirLegacy}}}
-	if err := checkModelProfile(&p, nil); err == nil {
+	p := models.ModelProfile{ID: "own", Name: "Own", Purposes: map[string]ModelBinding{"assistant": {ConfigDir: models.AssistantConfigDirLegacy}}}
+	if err := models.CheckModelProfile(&p, nil); err == nil {
 		t.Fatal("a model profile set the main chat's profile")
 	}
 }
@@ -316,12 +317,12 @@ func TestModelProfileSwitchKeepsTheMainChatsConfigDir(t *testing.T) {
 func TestStoredModelProfileConfigDirIsNotTheProfiles(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
 	setSettings(t, s, func(p *Settings) { p.Launcher = "gw" })
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.gw", Model: "test-chat"}) // Persona's own profile
 	storeProfiles(t, st,
-		ModelProfile{ID: "economy", Name: "Economy", Purposes: map[string]ModelBinding{"assistant": {Model: "test-selected", ConfigDir: assistantConfigDirLegacy}}},
-		ModelProfile{ID: "same", Name: "Same", Purposes: map[string]ModelBinding{"assistant": {Provider: "launcher.gw", Model: "test-chat", ConfigDir: assistantConfigDirLegacy}}})
+		models.ModelProfile{ID: "economy", Name: "Economy", Purposes: map[string]ModelBinding{"assistant": {Model: "test-selected", ConfigDir: models.AssistantConfigDirLegacy}}},
+		models.ModelProfile{ID: "same", Name: "Same", Purposes: map[string]ModelBinding{"assistant": {Provider: "launcher.gw", Model: "test-chat", ConfigDir: models.AssistantConfigDirLegacy}}})
 	for _, p := range profilesOf(t, s).Profiles {
 		if p.Purposes["assistant"].ConfigDir != "" {
 			t.Fatalf("%s is shown with the main chat's profile: %+v", p.ID, p.Purposes)
@@ -330,34 +331,34 @@ func TestStoredModelProfileConfigDirIsNotTheProfiles(t *testing.T) {
 			t.Fatalf("a profile differing in config_dir alone shows changes: %v", p.Changes)
 		}
 	}
-	by := ProfileActor{Kind: "device", Name: "Test device"}
-	if _, err := s.applyModelProfile(ctx, "economy", by); err != nil {
+	by := models.ProfileActor{Kind: "device", Name: "Test device"}
+	if _, err := s.models().ApplyModelProfile(ctx, "economy", by); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := s.modelRecord(ctx, "assistant"); r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-selected"}) {
+	if r, _ := s.models().ModelRecord(ctx, "assistant"); r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-selected"}) {
 		t.Fatalf("switch took the stored profile's config_dir: %+v", r.Binding)
 	}
-	setModel(t, s, "assistant", ModelBinding{Model: "test-selected", ConfigDir: assistantConfigDirLegacy}) // chosen since the switch
-	if _, err := s.rollbackModelProfile(ctx, by); err != nil {
+	setModel(t, s, "assistant", ModelBinding{Model: "test-selected", ConfigDir: models.AssistantConfigDirLegacy}) // chosen since the switch
+	if _, err := s.models().RollbackModelProfile(ctx, by); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := s.modelRecord(ctx, "assistant"); r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-chat", ConfigDir: assistantConfigDirLegacy}) {
+	if r, _ := s.models().ModelRecord(ctx, "assistant"); r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-chat", ConfigDir: models.AssistantConfigDirLegacy}) {
 		t.Fatalf("rollback did not keep the choice made since the switch: %+v", r.Binding)
 	}
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.gw", Model: "test-chat"}) // and back to Persona's own
-	if sw, err := s.applyModelProfile(ctx, "same", by); err != nil {
+	if sw, err := s.models().ApplyModelProfile(ctx, "same", by); err != nil {
 		t.Fatal(err)
 	} else if slices.Contains(sw.Changed, "assistant") {
 		t.Fatalf("switching to a profile differing in config_dir alone changed the main chat: %v", sw.Changed)
 	}
-	if r, _ := s.modelRecord(ctx, "assistant"); r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-chat"}) {
+	if r, _ := s.models().ModelRecord(ctx, "assistant"); r.Binding != (ModelBinding{Provider: "launcher.gw", Model: "test-chat"}) {
 		t.Fatalf("switch took the stored profile's config_dir: %+v", r.Binding)
 	}
-	if _, err := s.saveModelProfile(ctx, nil, "economy", by, func(p *ModelProfile, _ bool) error { p.Name = "Cheap"; return nil }); err != nil {
+	if _, err := s.models().SaveModelProfile(ctx, nil, "economy", by, func(p *models.ModelProfile, _ bool) error { p.Name = "Cheap"; return nil }); err != nil {
 		t.Fatalf("a stored profile holding a config_dir cannot be edited: %v", err)
 	}
-	var stored modelProfiles
-	if _, err := st.Setting(ctx, modelProfilesKey, &stored); err != nil {
+	var stored models.ModelProfiles
+	if _, err := st.Setting(ctx, models.ModelProfilesKey, &stored); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range stored.Profiles {

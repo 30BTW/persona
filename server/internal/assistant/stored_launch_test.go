@@ -3,6 +3,8 @@ package assistant
 import (
 	"reflect"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
 // What the plan keeps of a start (storedLaunch): the task's own launcher, model, effort, speed and tier, never what the
@@ -16,55 +18,55 @@ func TestStoredLaunchIsTheTasksOwn(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		task   PlanTask // what the try left on the task (resolved, fitted, run)
-		own    startPick
+		own    models.StartPick
 		caller *string
-		filled startFill
-		named  startNamed
-		want   startPick
+		filled models.StartFill
+		named  models.StartNamed
+		want   models.StartPick
 	}{
-		{"read back before any try", PlanTask{Launcher: "first", Model: "model-one", Tier: "deep"}, startPick{}, nil, startFill{}, startNamed{},
-			startPick{launcher: "first", model: "model-one", tier: "deep"}},
+		{"read back before any try", PlanTask{Launcher: "first", Model: "model-one", Tier: "deep"}, models.StartPick{}, nil, models.StartFill{}, models.StartNamed{},
+			models.StartPick{Launcher: "first", Model: "model-one", Tier: "deep"}},
 		{"a tier or the default resolved it",
 			PlanTask{Launcher: "first", Model: "model-one", Effort: "high", Speed: "fast", Tier: "deep", Permission: "bypassPermissions"},
-			startPick{tier: "deep", permission: "default"}, nil, startFill{}, startNamed{},
-			startPick{tier: "deep", permission: "bypassPermissions"}},
+			models.StartPick{Tier: "deep", Permission: "default"}, nil, models.StartFill{}, models.StartNamed{},
+			models.StartPick{Tier: "deep", Permission: "bypassPermissions"}},
 		{"generated permission stays settled with empty caller provenance", PlanTask{Permission: "bypassPermissions"},
-			startPick{}, &emptyPermission, startFill{}, startNamed{}, startPick{permission: "bypassPermissions"}},
+			models.StartPick{}, &emptyPermission, models.StartFill{}, models.StartNamed{}, models.StartPick{Permission: "bypassPermissions"}},
 		{"explicit caller provenance does not replace the settled mode", PlanTask{Permission: "bypassPermissions"},
-			startPick{permission: "acceptEdits"}, &explicitPermission, startFill{}, startNamed{},
-			startPick{permission: "bypassPermissions"}},
+			models.StartPick{Permission: "acceptEdits"}, &explicitPermission, models.StartFill{}, models.StartNamed{},
+			models.StartPick{Permission: "bypassPermissions"}},
 		{"policy preset keeps the current settled permission", PlanTask{Permission: "acceptEdits"},
-			startPick{}, &emptyPermission, startFill{preset: true}, startNamed{},
-			startPick{permission: "acceptEdits"}},
+			models.StartPick{}, &emptyPermission, models.StartFill{Preset: true}, models.StartNamed{},
+			models.StartPick{Permission: "acceptEdits"}},
 		{"policy preset keeps an explicit caller's own permission", PlanTask{Permission: "bypassPermissions"},
-			startPick{permission: "acceptEdits"}, &explicitPermission, startFill{preset: true}, startNamed{},
-			startPick{permission: "acceptEdits"}},
+			models.StartPick{Permission: "acceptEdits"}, &explicitPermission, models.StartFill{Preset: true}, models.StartNamed{},
+			models.StartPick{Permission: "acceptEdits"}},
 		{"the computer lacked the default", PlanTask{Launcher: "claude", Effort: "low"},
-			startPick{model: "model-three", effort: "low"}, nil, startFill{}, startNamed{launcher: true, noModel: true},
-			startPick{launcher: "claude", effort: "low"}},
+			models.StartPick{Model: "model-three", Effort: "low"}, nil, models.StartFill{}, models.StartNamed{Launcher: true, NoModel: true},
+			models.StartPick{Launcher: "claude", Effort: "low"}},
 		{"an engine stood in with the model it offers", PlanTask{Launcher: "second", Model: "model-one", Effort: "high"},
-			startPick{tier: "deep"}, nil, startFill{}, startNamed{launcher: true},
-			startPick{launcher: "second"}},
+			models.StartPick{Tier: "deep"}, nil, models.StartFill{}, models.StartNamed{Launcher: true},
+			models.StartPick{Launcher: "second"}},
 		{"an engine ran its own default model", PlanTask{Launcher: "first", Effort: "high"},
-			startPick{model: "model-three"}, nil, startFill{}, startNamed{noModel: true},
-			startPick{}},
+			models.StartPick{Model: "model-three"}, nil, models.StartFill{}, models.StartNamed{NoModel: true},
+			models.StartPick{}},
 		{"an engine ran another effort", PlanTask{Launcher: "first", Model: "model-one", Effort: "low"},
-			startPick{effort: "high"}, nil, startFill{}, startNamed{effort: true},
-			startPick{effort: "low"}},
+			models.StartPick{Effort: "high"}, nil, models.StartFill{}, models.StartNamed{Effort: true},
+			models.StartPick{Effort: "low"}},
 		{"an engine lowered the policy's effort", PlanTask{Launcher: "first", Effort: "low"},
-			startPick{}, nil, startFill{effort: true}, startNamed{effort: true},
-			startPick{}},
+			models.StartPick{}, nil, models.StartFill{Effort: true}, models.StartNamed{Effort: true},
+			models.StartPick{}},
 		{"an engine replaced a policy preset's launcher", PlanTask{Launcher: "second", Model: "model-four", Tier: "", Permission: "bypassPermissions"},
-			startPick{permission: "acceptEdits"}, nil, startFill{preset: true}, startNamed{launcher: true},
-			startPick{permission: "acceptEdits"}},
-		{"a policy's ultracode", PlanTask{Launcher: "first", Ultracode: &on}, startPick{}, nil, startFill{ultracode: true}, startNamed{},
-			startPick{}},
-		{"a policy's agy_mode", PlanTask{Launcher: "agy", AgyMode: &boost}, startPick{}, nil, startFill{agyMode: true}, startNamed{},
-			startPick{}},
-		{"a caller's explicit agy_mode opt-out", PlanTask{Launcher: "agy", AgyMode: &none}, startPick{agyMode: &none}, nil, startFill{}, startNamed{},
-			startPick{agyMode: &none}},
-		{"a caller's own agy_mode", PlanTask{Launcher: "agy", AgyMode: &boost}, startPick{agyMode: &boost}, nil, startFill{}, startNamed{},
-			startPick{agyMode: &boost}},
+			models.StartPick{Permission: "acceptEdits"}, nil, models.StartFill{Preset: true}, models.StartNamed{Launcher: true},
+			models.StartPick{Permission: "acceptEdits"}},
+		{"a policy's ultracode", PlanTask{Launcher: "first", Ultracode: &on}, models.StartPick{}, nil, models.StartFill{Ultracode: true}, models.StartNamed{},
+			models.StartPick{}},
+		{"a policy's agy_mode", PlanTask{Launcher: "agy", AgyMode: &boost}, models.StartPick{}, nil, models.StartFill{AgyMode: true}, models.StartNamed{},
+			models.StartPick{}},
+		{"a caller's explicit agy_mode opt-out", PlanTask{Launcher: "agy", AgyMode: &none}, models.StartPick{AgyMode: &none}, nil, models.StartFill{}, models.StartNamed{},
+			models.StartPick{AgyMode: &none}},
+		{"a caller's own agy_mode", PlanTask{Launcher: "agy", AgyMode: &boost}, models.StartPick{AgyMode: &boost}, nil, models.StartFill{}, models.StartNamed{},
+			models.StartPick{AgyMode: &boost}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			task := c.task

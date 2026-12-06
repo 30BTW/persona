@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/testhome"
 )
@@ -28,18 +29,21 @@ func TestMain(m *testing.M) {
 	inboxMemoVerify = true
 	taskDoneRetryAfter, phoneToolRetry = time.Millisecond, time.Millisecond
 	screenCardCodexWait, screenCardHookWait = 100*time.Millisecond, 100*time.Millisecond
-	launcherRecoverySecond, launcherRecoveryPoll = 250*time.Millisecond, 250*time.Millisecond
+	*launcherRecoverySecond, *launcherRecoveryPoll = 250*time.Millisecond, 250*time.Millisecond
 	supervisionConfirmDelays = []time.Duration{15 * time.Millisecond, 35 * time.Millisecond, 50 * time.Millisecond}
 	os.Exit(testhome.Main(func() int { return staleListedCheck(dbtest.Main(m)) }))
 }
 
+// launcherRecoveryPoll and launcherRecoverySecond are the models' rediscovery waits for a missing launcher.
+var launcherRecoveryPoll, launcherRecoverySecond = models.LauncherRecoveryWaits()
+
 // productionWaits are the waits TestMain shortens, as the product has them: package variables are set before TestMain
 // runs.
 var productionWaits = map[*time.Duration]time.Duration{
-	&screenCardCodexWait:    screenCardCodexWait,
-	&screenCardHookWait:     screenCardHookWait,
-	&launcherRecoverySecond: launcherRecoverySecond,
-	&launcherRecoveryPoll:   launcherRecoveryPoll,
+	&screenCardCodexWait:   screenCardCodexWait,
+	&screenCardHookWait:    screenCardHookWait,
+	launcherRecoverySecond: *launcherRecoverySecond,
+	launcherRecoveryPoll:   *launcherRecoveryPoll,
 }
 
 // productionWait gives a test about one of the waits TestMain shortens the product's value, and the shortened one back

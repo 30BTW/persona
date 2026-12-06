@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -42,7 +43,7 @@ const (
 func tierBelow(l proto.ManagedLauncher, current string) (string, bool) {
 	slots := []string{cmp.Or(l.HaikuModel, l.SmallModel), l.SonnetModel, l.OpusModel, l.FableModel}
 	for i := range slots {
-		slots[i], _ = strip1M(slots[i])
+		slots[i], _ = models.Strip1M(slots[i])
 	}
 	if current == "" {
 		return "", false
@@ -73,7 +74,7 @@ func tierBelow(l proto.ManagedLauncher, current string) (string, bool) {
 // the model picker of Model Settings lists it under), else the id itself.
 func tierModelName(l proto.ManagedLauncher, id string) string {
 	for _, m := range l.Models {
-		if got, _ := strip1M(m.ID); got == id && m.Name != "" {
+		if got, _ := models.Strip1M(m.ID); got == id && m.Name != "" {
 			return m.Name
 		}
 	}
@@ -96,12 +97,12 @@ func (s *Service) setupTierOf(ctx context.Context) (supervisorTier, bool) {
 	if !s.backgroundOn(cfg) || cfg.BackgroundSupervisor == "" || cfg.BackgroundSupervisor == cfg.Main {
 		return supervisorTier{}, false
 	}
-	b, err := s.resolveModel(ctx, purposeSupervise)
+	b, err := s.models().ResolveModel(ctx, models.PurposeSupervise)
 	if err != nil {
 		return supervisorTier{}, false
 	}
 	name, managed := strings.CutPrefix(b.Provider, "launcher.")
-	list, known := s.storedLaunchersKnown(ctx)
+	list, known := s.models().StoredLaunchersKnown(ctx)
 	if !managed || !known {
 		return supervisorTier{}, false
 	}
@@ -109,7 +110,7 @@ func (s *Service) setupTierOf(ctx context.Context) (supervisorTier, bool) {
 		if l.Name != name || l.Kind == "api" {
 			continue
 		}
-		current, _ := strip1M(cmp.Or(b.Model, l.Model))
+		current, _ := models.Strip1M(cmp.Or(b.Model, l.Model))
 		lower, ok := tierBelow(l.ManagedLauncher, current)
 		return supervisorTier{model: current, lower: lower,
 			modelName: tierModelName(l.ManagedLauncher, current), lowerName: tierModelName(l.ManagedLauncher, lower)}, ok
@@ -130,7 +131,7 @@ func setupTierCount(events []db.WorkEvent, model string, since, now time.Time) s
 		if e.Kind == taskReviewedEvent {
 			role, _ := e.Detail["role"].(string)
 			ran, _ := e.Detail["model"].(string)
-			if ran, _ = strip1M(ran); role != supervisorBackground || ran != model {
+			if ran, _ = models.Strip1M(ran); role != supervisorBackground || ran != model {
 				continue
 			}
 		}

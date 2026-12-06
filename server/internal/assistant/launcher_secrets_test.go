@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -84,32 +85,32 @@ func TestLauncherKeyReferences(t *testing.T) {
 	}
 
 	// Kept sealed as the reference, never the value.
-	stored, err := s.readStoredLaunchers(context.Background())
+	stored, err := s.models().ReadStoredLaunchers(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, _ := s.readMachineKeys(context.Background())
+	keys, _ := s.models().ReadMachineKeys(context.Background())
 	raw, _ := json.Marshal(map[string]any{"stored": stored, "keys": keys})
 	if strings.Contains(string(raw), "sk-test-from-vault") || strings.Contains(string(raw), "exv://") {
 		t.Fatalf("stored in the clear: %s", raw)
 	}
-	i := slices.IndexFunc(stored, func(l storedLauncher) bool { return l.Name == "gw" })
-	if ref, ok := s.keyReference(stored[i].KeySealed); !ok || ref != "exv://Example/item/ok" {
+	i := slices.IndexFunc(stored, func(l models.StoredLauncher) bool { return l.Name == "gw" })
+	if ref, ok := s.models().KeyReference(stored[i].KeySealed); !ok || ref != "exv://Example/item/ok" {
 		t.Fatalf("sealed reference: %q %v", ref, ok)
 	}
-	if m, err := s.openStoredLauncher(stored[i]); err != nil || m.APIKey != "" {
+	if m, err := s.models().OpenStoredLauncher(stored[i]); err != nil || m.APIKey != "" {
 		t.Fatalf("the stored provider opens without the reference in place of a key: %q %v", m.APIKey, err)
 	}
 
 	// A node from before the catalog is not handed it; one that pulls is.
-	catalog, legacy, _ := s.nodeLaunchersFor(context.Background(), stored, keys, "mac")
+	catalog, legacy, _ := s.models().NodeLaunchersFor(context.Background(), stored, keys, "mac")
 	if !slices.ContainsFunc(catalog, func(l proto.ManagedLauncher) bool { return l.Name == "gw" }) ||
 		slices.ContainsFunc(legacy, func(l proto.ManagedLauncher) bool { return l.Name == "gw" }) {
 		t.Fatalf("catalog %v legacy %v", catalog, legacy)
 	}
 
 	// The provider extension's details list both.
-	refs := s.launcherReferences(context.Background())
+	refs := s.models().LauncherReferences(context.Background())
 	if len(refs) != 2 || refs[0] != (extmgr.LauncherReference{Launcher: "gw", LauncherName: "gw", Reference: "exv://Example/item/ok"}) ||
 		refs[1] != (extmgr.LauncherReference{Launcher: "gw", LauncherName: "gw", Machine: "mac", Reference: "exv://Example/item/mac"}) {
 		t.Fatalf("launcher references: %+v", refs)
@@ -148,7 +149,7 @@ func TestLauncherKeyReferences(t *testing.T) {
 	if kept := vault.keptNames(); len(kept) != 0 {
 		t.Fatalf("removed, still kept: %v", kept)
 	}
-	if refs := s.launcherReferences(context.Background()); len(refs) != 0 {
+	if refs := s.models().LauncherReferences(context.Background()); len(refs) != 0 {
 		t.Fatalf("a removed provider's references: %+v", refs)
 	}
 }
@@ -159,7 +160,7 @@ func TestLauncherKeyReferenceForTheManager(t *testing.T) {
 	vault := &fakeLauncherSecrets{values: map[string]string{"exv://Example/item/ok": refMainValue}}
 	s.refs = vault
 	addProvider(t, s, `{"kind":"api","api":"messages","name":"direct","base_url":"https://gw.example.com","model":"m1","api_key_reference":"exv://Example/item/ok"}`)
-	c, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.direct", Model: "m1"})
+	c, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.direct", Model: "m1"})
 	if err != nil || c.APIKey != refMainValue {
 		t.Fatalf("the manager's call: %q %v", c.APIKey, err)
 	}
@@ -167,7 +168,7 @@ func TestLauncherKeyReferenceForTheManager(t *testing.T) {
 		t.Fatalf("resolved for the manager: %v", resolved)
 	}
 	s.refs = nil // no extensions in this process: the reference does not open as a key
-	if _, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.direct", Model: "m1"}); err == nil || !strings.Contains(err.Error(), "exv://") {
+	if _, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.direct", Model: "m1"}); err == nil || !strings.Contains(err.Error(), "exv://") {
 		t.Fatalf("no provider: %v", err)
 	}
 }

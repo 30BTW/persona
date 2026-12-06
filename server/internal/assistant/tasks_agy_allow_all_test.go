@@ -60,9 +60,9 @@ func TestAgyAllowsAllWhenLauncherDiscoveryUnavailable(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s, f := readonlyTaskService(t)
 			f.launcherList = nil // live launchersHere fails
-			s.models.zshrcMu.Lock()
-			s.models.zshrc = map[string][]proto.Launcher{"box": {{Name: "claude", Agent: "claude", Source: "path"}}}
-			s.models.zshrcMu.Unlock()
+			s.models().ModelsConfigState().ZshrcMu.Lock()
+			s.models().ModelsConfigState().Zshrc = map[string][]proto.Launcher{"box": {{Name: "claude", Agent: "claude", Source: "path"}}}
+			s.models().ModelsConfigState().ZshrcMu.Unlock()
 			task := PlanTask{Title: "Fix auth", Prompt: "Fix auth handling.", Machine: "box", Cwd: "/code/app", Launcher: "agy"}
 			if _, err := s.toolTaskPlan(context.Background(), "agy-slow-plan", readonlyTaskArgs(t, task)); err != nil {
 				t.Fatal(err)

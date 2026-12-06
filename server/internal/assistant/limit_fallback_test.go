@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -106,17 +107,17 @@ func limitFallbackState(t *testing.T, s *Service) conversationSwitchState {
 // setLimitHealth records that launcher on "server" stopped on a usage limit resetting at reset, as launcher health
 // would after a check.
 func setLimitHealth(s *Service, launcher string, reset time.Time) {
-	s.health.mu.Lock()
-	defer s.health.mu.Unlock()
-	s.healthLoadLocked(context.Background())
-	s.health.recs[healthKey("server", launcher)] = &LauncherHealth{Machine: "server", Launcher: launcher, State: healthFailing,
-		Kind: errKindUsageLimit, ResetsAt: &reset, CheckedAt: time.Now()}
+	s.models().HealthState().Mu.Lock()
+	defer s.models().HealthState().Mu.Unlock()
+	s.models().HealthLoadLocked(context.Background())
+	s.models().HealthState().Recs[models.HealthKey("server", launcher)] = &models.LauncherHealth{Machine: "server", Launcher: launcher, State: models.HealthFailing,
+		Kind: models.ErrKindUsageLimit, ResetsAt: &reset, CheckedAt: time.Now()}
 }
 
 func clearLimitHealth(s *Service, launcher string) {
-	s.health.mu.Lock()
-	defer s.health.mu.Unlock()
-	delete(s.health.recs, healthKey("server", launcher))
+	s.models().HealthState().Mu.Lock()
+	defer s.models().HealthState().Mu.Unlock()
+	delete(s.models().HealthState().Recs, models.HealthKey("server", launcher))
 }
 
 // forceLimitRestoreDue moves fallback batch id's restore time into the past, as the reset passing would.
@@ -390,7 +391,7 @@ func (s limitFallbackAcceptedStore) ConversationSwitch(context.Context, string, 
 func TestLimitFallbackReturnCooldown(t *testing.T) {
 	ctx := context.Background()
 	accepted := time.Date(2026, time.January, 1, 10, 0, 0, 0, time.UTC)
-	current := conversationExecution{Machine: "server", Launcher: "sub"}
+	current := models.ConversationExecution{Machine: "server", Launcher: "sub"}
 	restored := conversationSwitchItem{
 		Machine: "server", ConversationID: "main-chat", ExpectedEpoch: 5,
 		Target: current, OperationID: "return-operation", Outcome: conversationSwitchSwitched,
@@ -835,7 +836,7 @@ func TestLimitFallbackBookkeeping(t *testing.T) {
 		}
 	})
 	t.Run("clean", func(t *testing.T) {
-		if got := cleanLimitFallbacks([]string{" opus ", "", "kimi", "opus"}); strings.Join(got, ",") != "opus,kimi" {
+		if got := models.CleanLimitFallbacks([]string{" opus ", "", "kimi", "opus"}); strings.Join(got, ",") != "opus,kimi" {
 			t.Fatalf("clean: %v", got)
 		}
 	})

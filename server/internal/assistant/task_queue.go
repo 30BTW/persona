@@ -403,7 +403,7 @@ func (s *Service) admissionLineClear(ctx context.Context, pt PlanTask, q *TaskQu
 		if err != nil {
 			return false
 		}
-		launcher = s.startLauncher(ctx, launcher)
+		launcher = s.models().StartLauncher(ctx, launcher)
 		lim := s.withPoolLimit(ctx,
 			s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, launcher),
 			pt.Pool, launcher)
@@ -416,7 +416,7 @@ func (s *Service) admissionLineClear(ctx context.Context, pt PlanTask, q *TaskQu
 		if err != nil {
 			return false
 		}
-		lim := s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, s.startLauncher(ctx, launcher))
+		lim := s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, s.models().StartLauncher(ctx, launcher))
 		return s.machineViolation(ctx, pt.Machine, lim) == nil
 	case "assistant-tasks.admission_direction_full":
 		if gateOff || direction == "" {

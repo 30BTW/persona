@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -70,10 +71,10 @@ func (s *Service) supervisorRuns(ctx context.Context, id, role string) (model, e
 	case supervisorMain:
 		purpose = "assistant"
 	case supervisorBackground:
-		purpose = purposeSupervise
+		purpose = models.PurposeSupervise
 	}
 	if purpose != "" {
-		if b, err := s.resolveModel(ctx, purpose); err == nil {
+		if b, err := s.models().ResolveModel(ctx, purpose); err == nil {
 			model, effort = cmp.Or(model, b.Model), cmp.Or(effort, b.Effort)
 		}
 	}

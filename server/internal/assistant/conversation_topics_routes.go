@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/conversationtopicsadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/deeplink"
@@ -56,13 +57,13 @@ func (s *Service) ensureConversationTopicsLogical(ctx context.Context, st conver
 	}
 	row, known := s.historySession(ctx, machine, id)
 	var sourceEngine string
-	if known && assistantKind(sessionEngineAgent(row)) != "" {
+	if known && models.AssistantKind(sessionEngineAgent(row)) != "" {
 		sourceEngine = proto.AssistantExecutionIdentity(sessionEngineAgent(row), row.SourceKind, row.SourceInstanceID, row.Launcher)
 	}
 	if sourceEngine == "" {
 		cfg := s.settings(ctx)
-		agent := s.launcherAgent(ctx, machine, cfg.Launcher)
-		if assistantKind(agent) == "" {
+		agent := s.models().LauncherAgent(ctx, machine, cfg.Launcher)
+		if models.AssistantKind(agent) == "" {
 			agent = "claude"
 		}
 		sourceEngine = proto.AssistantExecutionIdentity(agent, "", "", cfg.Launcher)

@@ -3,11 +3,11 @@ import { api, ApiError, enc } from "./api";
 import type { OrchestratorConfig } from "./launcher-models";
 import type { ModelBinding, ResolvedBinding } from "./model-config";
 
-/** The six model categories a profile can bind (server/internal/assistant/models.go modelCategoryIDs). */
+/** The six model categories a profile can bind (server/internal/assistant/models/models.go ModelCategoryIDs). */
 export const PROFILE_CATEGORY_IDS = ["assistant", "agent.new", "kb", "inbox.triage", "agent.delegate", "translate"] as const;
 export type ProfileCategoryId = (typeof PROFILE_CATEGORY_IDS)[number];
 
-/** The model fields of a managed launcher a profile can set (server/internal/assistant/model_profiles.go LauncherModels). */
+/** The model fields of a managed launcher a profile can set (server/internal/assistant/models/model_profiles.go LauncherModels). */
 export const LAUNCHER_MODEL_FIELDS = [
   "model",
   "small_model",

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -571,14 +572,14 @@ func turnErrorCode(text string) string {
 		// Explicit upstream account-pool exhaustion (#13372): ahead of model_route in case the message also names the model.
 		return proto.TurnErrorUpstreamUnavailable
 	}
-	switch classifyLauncherError(t) { // the launcher health checks' classes (launcher_health.go)
-	case errKindUsageLimit:
+	switch models.ClassifyLauncherError(t) { // the launcher health checks' classes (launcher_health.go)
+	case models.ErrKindUsageLimit:
 		return proto.TurnErrorRateLimited
-	case errKindUpstream:
+	case models.ErrKindUpstream:
 		return proto.TurnErrorUpstreamUnavailable
-	case errKindAuth:
+	case models.ErrKindAuth:
 		return proto.TurnErrorAuthFailed
-	case errKindModelRoute:
+	case models.ErrKindModelRoute:
 		return proto.TurnErrorModelRoute
 	}
 	if rateLimited.MatchString(t) {

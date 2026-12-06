@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -27,8 +28,8 @@ func TestAgentStartSpeedResolution11141(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := newSpeedAgentService11141(t)
-			putTierProfiles(t, s, "economy", map[string]ModelTier{"standard": speedTier11141(t,
-				ModelTier{Launcher: "codex", Model: "gpt-tier", Effort: "high"}, tc.tierSpeed)}, nil)
+			putTierProfiles(t, s, "economy", map[string]models.ModelTier{"standard": speedTier11141(t,
+				models.ModelTier{Launcher: "codex", Model: "gpt-tier", Effort: "high"}, tc.tierSpeed)}, nil)
 			out := runSpeedTool11141(t, s, f, ToolCall{MachineID: "server", SessionID: "sleep-000-0000", Name: "agent_start",
 				Arguments: json.RawMessage(`{` + base + `,` + tc.args + `}`)}, true)
 			if out.result.IsError {
@@ -66,8 +67,8 @@ func TestAgentStartExplicitTierModelEffortAndSpeed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := newSpeedAgentService11141(t)
 			f.agentModels = map[string][]proto.AgentModel{"codex": {{ID: "gpt-tier"}, {ID: "gpt-own"}}, "claude": {{ID: "other"}}}
-			putTierProfiles(t, s, "economy", map[string]ModelTier{"standard": speedTier11141(t,
-				ModelTier{Launcher: "codex", Model: "gpt-tier", Effort: "high", Candidates: []TierCandidate{
+			putTierProfiles(t, s, "economy", map[string]models.ModelTier{"standard": speedTier11141(t,
+				models.ModelTier{Launcher: "codex", Model: "gpt-tier", Effort: "high", Candidates: []models.TierCandidate{
 					{Launcher: "codex", Model: "gpt-tier", Effort: "high", Speed: "fast"},
 					{Launcher: "claude", Model: "other", Effort: "low"},
 				}}, "fast")}, nil)
@@ -104,8 +105,8 @@ func TestAgentStartSingleCandidateTierAliasEffortAndSpeed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := newSpeedAgentService11141(t)
 			f.agentModels = map[string][]proto.AgentModel{"codex": {{ID: "gpt-tier"}, {ID: "gpt-own"}}}
-			putTierProfiles(t, s, "economy", map[string]ModelTier{"standard": speedTier11141(t,
-				ModelTier{Launcher: "codex", Model: "gpt-tier", Effort: "high"}, "fast")}, nil)
+			putTierProfiles(t, s, "economy", map[string]models.ModelTier{"standard": speedTier11141(t,
+				models.ModelTier{Launcher: "codex", Model: "gpt-tier", Effort: "high"}, "fast")}, nil)
 			out := runSpeedTool11141(t, s, f, ToolCall{MachineID: "server", SessionID: "sleep-000-0000", Name: "agent_start",
 				Arguments: json.RawMessage(`{"machine":"server","cwd":"/home/me/src/app","prompt":"check the build","tier":"standard","model":"` + tc.model + `"}`)}, true)
 			if out.result.IsError {

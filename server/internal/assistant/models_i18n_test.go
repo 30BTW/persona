@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -41,7 +42,7 @@ func TestModelConfigSpeaksTheRequestLanguage(t *testing.T) {
 			t.Fatalf("%q: %d %s", c.lang, res.Status, res.Body)
 		}
 		var out struct {
-			Purposes []ModelPurpose `json:"purposes"`
+			Purposes []models.ModelPurpose `json:"purposes"`
 		}
 		if err := json.Unmarshal(res.Body, &out); err != nil {
 			t.Fatal(err)
@@ -51,7 +52,7 @@ func TestModelConfigSpeaksTheRequestLanguage(t *testing.T) {
 			t.Fatalf("%q: %+v", c.lang, p)
 		}
 		var detail struct {
-			Purpose ModelPurpose `json:"purpose"`
+			Purpose models.ModelPurpose `json:"purpose"`
 		}
 		if err := json.Unmarshal(get("/api/v1/model-config/purposes/translate", c.lang).Body, &detail); err != nil {
 			t.Fatal(err)
@@ -71,11 +72,11 @@ func TestModelConfigSpeaksTheRequestLanguage(t *testing.T) {
 		}
 	}
 
-	err := launcherInput{Name: "x", Kind: "nope"}.check()
+	err := models.LauncherInput{Name: "x", Kind: "nope"}.Check()
 	if err.Error() != "接入类型不支持" || i18n.Localize(err, i18n.En) != "Unsupported connection type" || i18n.Localize(err, i18n.Ja) != "対応していない接続の種類です" {
 		t.Errorf("launcher check: %q / %q", err, i18n.Localize(err, i18n.En))
 	}
-	err = launcherInput{Name: "ok", BaseURL: "https://example.com", Model: "m", Args: []string{"x"}}.check()
+	err = models.LauncherInput{Name: "ok", BaseURL: "https://example.com", Model: "m", Args: []string{"x"}}.Check()
 	if err.Error() != `额外参数 "x" 要以 - 开头` || i18n.Localize(err, i18n.En) != `Extra argument "x" must start with -` {
 		t.Errorf("launcher args: %q / %q", err, i18n.Localize(err, i18n.En))
 	}
@@ -105,39 +106,6 @@ func TestProviderTestSpeaksTheRequestLanguage(t *testing.T) {
 		if !strings.HasPrefix(msg, want) || !strings.Contains(msg, "invalid key ***") || strings.Contains(msg, fakeKey) {
 			t.Fatalf("%q: %q", lang, msg)
 		}
-	}
-}
-
-// A launcher's field errors read in each language and keep the values they name.
-func TestLauncherProviderErrorsInEachLanguage(t *testing.T) {
-	neg, effort := -1, "turbo"
-	models := []proto.ProviderModel{{ID: "m1", Efforts: []string{"high"}, DefaultEffort: "max"}}
-	for _, c := range []struct {
-		in       launcherInput
-		zh, en   string
-		contains string
-	}{
-		{launcherInput{TimeoutMS: &neg}, "超时不能是负数", "Timeout can’t be negative", ""},
-		{launcherInput{Effort: &effort}, "默认的思考档位 \"turbo\" 不支持", "Default thinking effort \"turbo\" isn’t supported", "low"},
-		{launcherInput{Models: &models}, "模型 m1 的默认思考档位不在它支持的档位里", "The default thinking effort of model m1 isn’t one it supports", ""},
-	} {
-		err := c.in.checkProvider()
-		if err == nil {
-			t.Fatalf("%+v: no error", c.in)
-		}
-		zh, en := err.Error(), i18n.Localize(err, i18n.En)
-		if !strings.HasPrefix(zh, c.zh) || !strings.HasPrefix(en, c.en) || !strings.Contains(en, c.contains) {
-			t.Fatalf("zh %q / en %q", zh, en)
-		}
-	}
-	if err := checkHeaders("X-Ok: 1\nbroken"); i18n.Localize(err, i18n.En) != "Header line 2 must be “Name: value”" {
-		t.Fatalf("headers: %v", err)
-	}
-	if err := checkEnv("A=1\nbroken"); i18n.Localize(err, i18n.En) != "Environment line 2 must be NAME=value, NAME made of letters, digits and _" {
-		t.Fatalf("env: %v", err)
-	}
-	if err := checkEnv(strings.Repeat("A=1\n", 51)); i18n.Localize(err, i18n.En) != "At most 50 environment variables" {
-		t.Fatalf("env count: %v", err)
 	}
 }
 
@@ -176,7 +144,7 @@ func TestAntigravityLauncherRolesSpeakTheRequestLanguage(t *testing.T) {
 				t.Fatalf("discovered=%v locale=%q: %d %s %v", discovered, tc.locale, res.Status, res.Body, err)
 			}
 			var out struct {
-				Launcher LauncherView `json:"launcher"`
+				Launcher models.LauncherView `json:"launcher"`
 			}
 			if err := json.Unmarshal(res.Body, &out); err != nil {
 				t.Fatal(err)

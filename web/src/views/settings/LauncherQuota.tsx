@@ -20,7 +20,7 @@ export function LauncherQuota({ name }: { name: string }) {
   useEffect(() => {
     let dead = false;
     setLoading(true);
-    // the hub asks the gateway for up to 45 s (assistant/models_quota.go)
+    // the hub asks the gateway for up to 45 s (assistant/models/models_quota.go)
     api<LauncherQuotaAnswer>(`/launchers/${enc(name)}/quota${tick ? "?refresh=1" : ""}`, { timeout: pastHub(45_000) })
       .then((a) => !dead && (setAnswer(a), setFailed("")))
       .catch((e) => !dead && setFailed(errorText(e)))

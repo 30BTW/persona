@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -30,7 +31,7 @@ func testInboxAssociationOutboundChat(t *testing.T, recalled bool) {
 	}
 	turnInboxTodoForwardOn(t, s)
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
-		v.ChatReplyRelay = boolPtr(true)
+		v.ChatReplyRelay = models.BoolPtr(true)
 		return nil
 	}); err != nil {
 		t.Fatal(err)

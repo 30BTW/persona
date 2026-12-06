@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -45,7 +46,7 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 	if !m.Reachable {
 		return ownerTodoHandoffPlan{}, http.StatusConflict, "machine_offline", machineOffline(m.Name)
 	}
-	if err := s.launcherScopeErr(ctx, m.ID, req.Launcher); err != nil {
+	if err := s.models().LauncherScopeErr(ctx, m.ID, req.Launcher); err != nil {
 		return ownerTodoHandoffPlan{}, http.StatusConflict, "launcher_out_of_scope", err
 	}
 
@@ -83,7 +84,7 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 		d := prev.DefaultsInput()
 		prevDefs = &d
 	}
-	resolved, _, err := s.resolveLaunch(ctx, launchResolveReq{
+	resolved, _, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
 		Draft: assistantwire.LaunchDraftInput{
 			Machine: m.ID, Workdir: targetCwd, Launcher: req.Launcher,
 			Model: req.Model, Effort: req.Effort,
@@ -105,11 +106,11 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 		return ownerTodoHandoffPlan{}, http.StatusConflict, "launcher_unavailable", err
 	}
 	req.Model = resolved.EffectiveModel()
-	targetAgent := cmp.Or(resolved.Runtime, s.launcherAgent(ctx, m.ID, req.Launcher))
-	if err := startModesRefused(req.Launcher, targetAgent, req.Permission, req.Effort); err != nil {
+	targetAgent := cmp.Or(resolved.Runtime, s.models().LauncherAgent(ctx, m.ID, req.Launcher))
+	if err := models.StartModesRefused(req.Launcher, targetAgent, req.Permission, req.Effort); err != nil {
 		return ownerTodoHandoffPlan{}, http.StatusBadRequest, "unsupported_launch_modes", err
 	}
-	if r, bad := s.launcherUnusableNow(ctx, m.ID, req.Launcher); bad {
+	if r, bad := s.models().LauncherUnusableNow(ctx, m.ID, req.Launcher); bad {
 		return ownerTodoHandoffPlan{}, http.StatusConflict, "launcher_unhealthy", i18n.Err("assistant-tasks.fixed_launcher_unhealthy", i18n.Args{
 			"machine": m.ID, "launcher": req.Launcher, "reason": r.Error,
 		})
@@ -318,12 +319,12 @@ func (s *Service) prepareContinuationHandoff(ctx context.Context, task *PlanTask
 	}
 	launcher := strings.TrimSpace(task.Launcher)
 	if launcher == "" && task.Tier != "" {
-		if pick, err := s.pickTierCandidate(ctx, task.Tier, tierFacts{Machine: task.Machine, Model: task.Model}); err == nil && !pick.Bypass {
+		if pick, err := s.models().PickTierCandidate(ctx, task.Tier, models.TierFacts{Machine: task.Machine, Model: task.Model}); err == nil && !pick.Bypass {
 			launcher = pick.Tier.Launcher
 		}
 	}
-	launcher = s.startLauncher(ctx, launcher)
-	agent := s.launcherAgent(ctx, task.Machine, launcher)
+	launcher = s.models().StartLauncher(ctx, launcher)
+	agent := s.models().LauncherAgent(ctx, task.Machine, launcher)
 	if task.HandoffOperationID == "" {
 		if !pred.switchTo(task.Machine, launcher, agent).any() {
 			return nil, nil

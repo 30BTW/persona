@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -112,7 +113,7 @@ func (s *Service) logicalDeliveryRoutes() {
 			apierr.Call(w, err)
 			return
 		}
-		if c == nil || c.Deleted || c.MachineID != machine || c.SessionID != session || !s.keepsPickOn(r.Context(), session, machine) {
+		if c == nil || c.Deleted || c.MachineID != machine || c.SessionID != session || !s.models().KeepsPickOn(r.Context(), session, machine) {
 			apierr.Call(w, logicalRefusal(r.Context(), "unavailable"))
 			return
 		}
@@ -123,7 +124,7 @@ func (s *Service) logicalDeliveryRoutes() {
 			apierr.Write(w, 400, err)
 			return
 		}
-		actor, _ := json.Marshal(profileActor(r))
+		actor, _ := json.Marshal(models.RequestActor(r))
 		if err := delivery.ResolveConversationInputManually(r.Context(), machine, session, string(actor), p); err != nil {
 			if err == db.ErrConversationEpoch || err == db.ErrConversationSwitchBusy {
 				apierr.Write(w, 409, err)

@@ -288,7 +288,7 @@ func (s *Service) approvalExplanationInput(ctx context.Context, id string, creat
 func (s *Service) approvalExplanationRoute() {
 	s.handle(assistantwire.RouteApprovalExplanation, approvalexplain.Handler(fullRole, s.approvalExplanationInput,
 		func(ctx context.Context, req ai.Request, out any) error {
-			client, _, err := s.resolveDirectPurposeClientFailFast(ctx, "inbox.triage", "approval_explanation")
+			client, _, err := s.models().ResolveDirectPurposeClientFailFast(ctx, "inbox.triage", "approval_explanation")
 			if err != nil {
 				return err
 			}

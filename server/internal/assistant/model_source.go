@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 )
 
@@ -26,7 +27,7 @@ func (s *Service) startModelSource(ctx context.Context, p StartParams, main bool
 		if task, ok := s.scheduledTask(ctx, p.OriginRef); ok {
 			source.Todo = task.TodoID
 		}
-	case p.Origin == OriginInbox || p.Purpose == purposeSupervise || p.Origin == OriginTask:
+	case p.Origin == OriginInbox || p.Purpose == models.PurposeSupervise || p.Origin == OriginTask:
 		source.Role = "background"
 	}
 	return source.Safe()

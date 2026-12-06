@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -1048,8 +1049,8 @@ func TestTodoContextHandoffPlanContinuationOrderingGuards(t *testing.T) {
 		}
 		e.sessions("box2")
 		reset := time.Now().Add(2 * time.Hour)
-		e.s.recordHealth(ctx, "box", "claude", healthResult{
-			err: "You've hit your usage limit", kind: errKindUsageLimit, resetsAt: &reset, source: healthSourceSession,
+		e.s.models().RecordHealth(ctx, "box", "claude", models.HealthResult{
+			Err: "You've hit your usage limit", Kind: models.ErrKindUsageLimit, ResetsAt: &reset, Source: models.HealthSourceSession,
 		})
 		e.s.mainPlansWait = false
 
@@ -1130,8 +1131,8 @@ func TestTodoContextHandoffOwnerValidationBeforeStoppingPredecessor(t *testing.T
 			State:     proto.StateWorking,
 		})
 		reset := time.Now().Add(2 * time.Hour)
-		e.s.recordHealth(context.Background(), "box", "codex", healthResult{
-			err: "You've hit your usage limit", kind: errKindUsageLimit, resetsAt: &reset, source: healthSourceSession,
+		e.s.models().RecordHealth(context.Background(), "box", "codex", models.HealthResult{
+			Err: "You've hit your usage limit", Kind: models.ErrKindUsageLimit, ResetsAt: &reset, Source: models.HealthSourceSession,
 		})
 		w := todoHandoffHTTPReq(t, e.s, "POST", "/api/v1/todos/"+todo.ID+"/handoff",
 			`{"operation_id":"op_unhealthy","launcher":"codex"}`, "")

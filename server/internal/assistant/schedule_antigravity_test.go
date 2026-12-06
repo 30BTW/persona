@@ -28,7 +28,7 @@ func TestTaskAntigravityCompanionUnavailable(t *testing.T) {
 		t.Fatal("unavailable companion dispatched")
 	}
 	f.launcherList = []proto.Launcher{{Name: "agy", Agent: "agy", Source: "agy", Assistant: true}}
-	s.invalidateLauncherListCache("server")
+	s.models().InvalidateLauncherListCache("server")
 	known, err = s.checkTaskLauncher(context.Background(), "server", "agy", &TaskExecution{MachineID: "server", Launcher: "agy", Agent: "agy"})
 	if !known || err != nil {
 		t.Fatalf("restored companion refused: %v %v", known, err)
@@ -43,7 +43,7 @@ func TestTaskOtherIncompatibleLauncherKeepsRefusal(t *testing.T) {
 	if !known || err == nil {
 		t.Fatalf("unsupported launcher admitted: %v %v", known, err)
 	}
-	if got, want := err.Error(), s.mainChatRefusal(context.Background(), "server", "other", "").Error(); got != want {
+	if got, want := err.Error(), s.models().MainChatRefusal(context.Background(), "server", "other", "").Error(); got != want {
 		t.Fatalf("refusal changed: %s != %s", got, want)
 	}
 }
@@ -60,10 +60,10 @@ func TestTaskAntigravityReconnectResumesConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := taskByID(s, "job")
-	binding, _ := s.resolveModel(context.Background(), "task.job")
+	binding, _ := s.models().ResolveModel(context.Background(), "task.job")
 	sends := f.sent()
 	f.launcherList = []proto.Launcher{{Name: "agy", Agent: "agy", Source: "zshrc"}}
-	s.invalidateLauncherListCache("server")
+	s.models().InvalidateLauncherListCache("server")
 	if _, err := runNow(t, s, "job"); err == nil {
 		t.Fatal("disconnected run admitted")
 	}
@@ -71,11 +71,11 @@ func TestTaskAntigravityReconnectResumesConversation(t *testing.T) {
 	if after.RunSessionID != before.RunSessionID || after.RunLauncher != before.RunLauncher || !reflect.DeepEqual(after.RunExecution, before.RunExecution) || f.sent() != sends {
 		t.Fatal("refusal changed execution or dispatched")
 	}
-	if got, _ := s.resolveModel(context.Background(), "task.job"); got != binding {
+	if got, _ := s.models().ResolveModel(context.Background(), "task.job"); got != binding {
 		t.Fatal("refusal changed binding")
 	}
 	f.launcherList = connected
-	s.invalidateLauncherListCache("server")
+	s.models().InvalidateLauncherListCache("server")
 	resumed, err := runNow(t, s, "job")
 	if err != nil || resumed.SessionID != first.SessionID {
 		t.Fatalf("did not resume: %+v %v", resumed, err)
@@ -90,7 +90,7 @@ func TestTaskUnboundAntigravityKeepsRefusal(t *testing.T) {
 	if !known || err == nil {
 		t.Fatalf("unsupported launcher admitted: %v %v", known, err)
 	}
-	if got, want := err.Error(), s.mainChatRefusal(context.Background(), "server", "agy", "").Error(); got != want {
+	if got, want := err.Error(), s.models().MainChatRefusal(context.Background(), "server", "agy", "").Error(); got != want {
 		t.Fatalf("unbound refusal changed: %s != %s", got, want)
 	}
 }

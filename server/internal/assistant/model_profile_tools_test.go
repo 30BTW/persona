@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -137,16 +138,16 @@ func TestTaskPlanDispatchRejectsUnknownTier(t *testing.T) {
 func TestModelProfileMCPDispatch(t *testing.T) {
 	s, _, st := modelService(t)
 	profileToolsDevices(s)
-	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "test-original"}})
-	storeProfiles(t, st, ModelProfile{ID: "economy", Name: "Economy", Launchers: map[string]LauncherModels{"gw": {Model: profileValue("test-economy")}},
-		Tiers: map[string]ModelTier{"standard": {Launcher: "gw", Model: "test-economy", Effort: "low"}}})
-	var v ModelProfilesView
+	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Model: "test-original"}})
+	storeProfiles(t, st, models.ModelProfile{ID: "economy", Name: "Economy", Launchers: map[string]models.LauncherModels{"gw": {Model: models.ProfileValue("test-economy")}},
+		Tiers: map[string]models.ModelTier{"standard": {Launcher: "gw", Model: "test-economy", Effort: "low"}}})
+	var v models.ModelProfilesView
 	before, puts := profileStoreSnapshot(st.memStore)
 	requireProfileMCP(t, s, "model_profiles_list", map[string]any{}, &v)
 	if v.Active != "" || len(v.Profiles) != 1 || v.Profiles[0].ID != "economy" || !slices.Contains(v.Profiles[0].Changes, "gw.model") {
 		t.Fatalf("list: %+v", v)
 	}
-	var p ModelProfileView
+	var p models.ModelProfileView
 	requireProfileMCP(t, s, "model_profile_get", map[string]any{"id": "economy"}, &p)
 	// The seeded strength name reads back under its kind-of-work name, the old one kept as an alias (#14700).
 	if p.ID != "economy" || p.Active || p.Tiers["dev"].Model != "test-economy" || !slices.Equal(p.Tiers["dev"].Aliases, []string{"standard"}) {
@@ -167,10 +168,10 @@ func TestModelProfileMCPDispatch(t *testing.T) {
 	}
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
 	requireProfileMCP(t, s, "model_profile_switch", map[string]any{"id": "economy"}, &v)
-	if v.Active != "economy" || v.By == nil || *v.By != (ProfileActor{Kind: "assistant"}) || v.Rollback == nil || len(v.Events) != 1 || v.Events[0].Action != "switch" {
+	if v.Active != "economy" || v.By == nil || *v.By != (models.ProfileActor{Kind: "assistant"}) || v.Rollback == nil || len(v.Events) != 1 || v.Events[0].Action != "switch" {
 		t.Fatalf("switch: %+v", v)
 	}
-	if got := s.storedLaunchers(context.Background())[0].Model; got != "test-economy" {
+	if got := s.models().StoredLaunchers(context.Background())[0].Model; got != "test-economy" {
 		t.Fatalf("switch launcher model=%q", got)
 	}
 	requireProfileMCP(t, s, "model_profile_get", map[string]any{"id": "economy"}, &p)
@@ -178,17 +179,17 @@ func TestModelProfileMCPDispatch(t *testing.T) {
 		t.Fatalf("get after switch: %+v", p)
 	}
 	// Decode into a fresh view so omitted JSON fields cannot retain the previous result.
-	v = ModelProfilesView{}
+	v = models.ModelProfilesView{}
 	requireProfileMCP(t, s, "model_profile_rollback", map[string]any{}, &v)
-	if v.Active != "" || v.Rollback == nil || v.Rollback.To != "economy" || len(v.Events) != 2 || v.Events[0].Action != "rollback" || v.Events[0].By != (ProfileActor{Kind: "assistant"}) {
+	if v.Active != "" || v.Rollback == nil || v.Rollback.To != "economy" || len(v.Events) != 2 || v.Events[0].Action != "rollback" || v.Events[0].By != (models.ProfileActor{Kind: "assistant"}) {
 		t.Fatalf("rollback: %+v", v)
 	}
-	if got := s.storedLaunchers(context.Background())[0].Model; got != "test-original" {
+	if got := s.models().StoredLaunchers(context.Background())[0].Model; got != "test-original" {
 		t.Fatalf("rollback launcher model=%q", got)
 	}
-	v = ModelProfilesView{}
+	v = models.ModelProfilesView{}
 	requireProfileMCP(t, s, "model_profile_rollback", map[string]any{}, &v)
-	if v.Active != "economy" || len(v.Events) != 3 || v.Events[0].Action != "rollback" || s.storedLaunchers(context.Background())[0].Model != "test-economy" {
+	if v.Active != "economy" || len(v.Events) != 3 || v.Events[0].Action != "rollback" || s.models().StoredLaunchers(context.Background())[0].Model != "test-economy" {
 		t.Fatalf("redo: %+v", v)
 	}
 }
@@ -196,7 +197,7 @@ func TestModelProfileMCPDispatch(t *testing.T) {
 func TestModelProfileMCPSharedRestrictions(t *testing.T) {
 	s, _, st := modelService(t)
 	profileToolsDevices(s)
-	storeProfiles(t, st, ModelProfile{ID: "economy", Name: "Economy"})
+	storeProfiles(t, st, models.ModelProfile{ID: "economy", Name: "Economy"})
 	requireProfileMCP(t, s, "model_profile_switch", map[string]any{"id": "economy"}, nil)
 	if err := s.guestSet(context.Background(), "server", "guest", []string{"connector_reply"}); err != nil {
 		t.Fatal(err)
@@ -246,11 +247,11 @@ func TestModelProfileMCPSharedRestrictions(t *testing.T) {
 func TestStartTierOverrideAndUnknown(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{{ID: "economy", Name: "Economy", Tiers: map[string]ModelTier{"standard": {Launcher: "codex", Model: "test-standard", Effort: "high"}}}}}
-	if err := st.PutSetting(ctx, modelProfilesKey, ps); err != nil {
+	ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{{ID: "economy", Name: "Economy", Tiers: map[string]models.ModelTier{"standard": {Launcher: "codex", Model: "test-standard", Effort: "high"}}}}}
+	if err := st.PutSetting(ctx, models.ModelProfilesKey, ps); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "economy"}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "economy"}); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -270,7 +271,7 @@ func TestStartTierOverrideAndUnknown(t *testing.T) {
 				t.Fatal(err)
 			}
 			params := map[string]any{}
-			s.applyResolvedToParams(ctx, r, params)
+			s.models().ApplyResolvedToParams(ctx, r, params)
 			for key, want := range map[string]string{"launcher": tt.launcher, "model": tt.model, "effort": tt.effort} {
 				got, _ := params[key].(string)
 				if got != want {
@@ -292,15 +293,15 @@ func TestStartTierOverrideAndUnknown(t *testing.T) {
 func TestStartTierModelIsExplicit(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{{ID: "economy", Name: "Economy", Tiers: map[string]ModelTier{
+	ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{{ID: "economy", Name: "Economy", Tiers: map[string]models.ModelTier{
 		"dev":    {Launcher: "claude", Model: "claude-opus-5-5"},
 		"plain":  {Launcher: "claude"},
 		"native": {Launcher: "codex", Model: "test-standard"},
 	}}}}
-	if err := st.PutSetting(ctx, modelProfilesKey, ps); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfilesKey, ps); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "economy"}); err != nil {
+	if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "economy"}); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -321,7 +322,7 @@ func TestStartTierModelIsExplicit(t *testing.T) {
 				t.Fatal(err)
 			}
 			params := map[string]any{}
-			s.applyResolvedToParams(ctx, r, params)
+			s.models().ApplyResolvedToParams(ctx, r, params)
 			got, _ := params["explicit_model"].(string)
 			if got != tt.explicit {
 				t.Fatalf("explicit_model=%q want %q (params %v)", got, tt.explicit, params)
@@ -336,14 +337,14 @@ func TestStartTierModelIsExplicit(t *testing.T) {
 func TestProfileSnapshotFreshOutsideCache(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{{ID: "economy", Name: "Economy"}, {ID: "performance", Name: "Performance"}}}
-	if err := st.PutSetting(ctx, modelProfilesKey, ps); err != nil {
+	ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{{ID: "economy", Name: "Economy"}, {ID: "performance", Name: "Performance"}}}
+	if err := st.PutSetting(ctx, models.ModelProfilesKey, ps); err != nil {
 		t.Fatal(err)
 	}
 	s.live.snap = &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}
 	s.live.at = time.Now()
 	for _, id := range []string{"economy", "performance", ""} {
-		if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: id}); err != nil {
+		if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: id}); err != nil {
 			t.Fatal(err)
 		}
 		got := s.contextSnapshot(ctx, "", false, nil)

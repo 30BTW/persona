@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -63,7 +64,7 @@ func (s *Service) startDefaultsPreviewRoutes() {
 		}
 		m, ok := s.machineByName(ctx, in.Task.Machine)
 		if !ok {
-			apierr.Write(w, http.StatusNotFound, errUnknownMachine)
+			apierr.Write(w, http.StatusNotFound, models.ErrUnknownMachine)
 			return
 		}
 		if in.Task.Role != "" && !slices.Contains(startDefaultsRoles, in.Task.Role) {
@@ -244,18 +245,18 @@ func (s *Service) previewStartDefaults(ctx context.Context, policy *StartDefault
 		}
 	}
 	if _, ok := s.machineByName(ctx, facts.Machine); !ok {
-		return nil, http.StatusNotFound, errUnknownMachine
+		return nil, http.StatusNotFound, models.ErrUnknownMachine
 	}
 	resolved, _, fit, params, err := s.resolvePlanTask(ctx, &previewTask, launchadapt.DraftFromTaskPlan, nil)
 	if err != nil {
 		return nil, startDefaultsPreviewErrorStatus(err), err
 	}
 	if facts.Permission == "" && !facts.Readonly {
-		if resolved.EffectiveLegacyMode() == "plan" && fit.supportsPermissionMode("plan") {
+		if resolved.EffectiveLegacyMode() == "plan" && fit.SupportsPermissionMode("plan") {
 			facts.Permission = "plan"
 		}
 	}
-	agent := fit.agent
+	agent := fit.Agent
 	if vocab := previewEffortVocab(agent); rawEffort != "" && !slices.Contains(vocab, rawEffort) {
 		return nil, http.StatusBadRequest, i18n.ErrEnglish("assistant-start_defaults_preview.field_one_of", i18n.Args{
 			"field": i18n.Verbatim("caller.effort"), "values": i18n.Verbatim(strings.Join(vocab, ", ")),
@@ -300,7 +301,7 @@ func (s *Service) previewStartDefaults(ctx context.Context, policy *StartDefault
 	callerWins := []string{}
 	tierEffort := false
 	if strings.TrimSpace(tier) != "" {
-		if pick, err := s.pickTierCandidate(ctx, tier, tierFacts{Machine: facts.Machine}); err == nil && pick.Tier.Effort != "" {
+		if pick, err := s.models().PickTierCandidate(ctx, tier, models.TierFacts{Machine: facts.Machine}); err == nil && pick.Tier.Effort != "" {
 			tierEffort = true
 		}
 	}
@@ -377,7 +378,7 @@ func (s *Service) previewStartDefaults(ctx context.Context, policy *StartDefault
 // and the node makes the final capability check, so the preview accepts any level some task agent takes.
 func previewEffortVocab(agent string) []string {
 	if agent != "" {
-		return providerEffortVocab("", agent)
+		return models.ProviderEffortVocab("", agent)
 	}
 	return slices.DeleteFunc(slices.Clone(proto.EffortWords), func(e string) bool {
 		return !slices.Contains(proto.EffortLevels, e) && !slices.Contains(proto.CodexEffortLevels, e)

@@ -44,7 +44,7 @@ func TestOrdinaryModelPickCannotCrossRuntimeConnectionsOfTheSameKind(t *testing.
 			if r.Code != tc.want {
 				t.Fatalf("pick: %d %s", r.Code, r.Body.String())
 			}
-			_, kept := s.modelPickOf(t.Context(), "server", "main")
+			_, kept := s.models().ModelPickOf(t.Context(), "server", "main")
 			if kept != (tc.want == http.StatusOK) {
 				t.Fatalf("rejected pick changed persisted choice: %s", r.Body.String())
 			}

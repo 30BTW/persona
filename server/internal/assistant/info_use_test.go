@@ -108,7 +108,7 @@ func TestExitUseSkipsCLIInMainSpace(t *testing.T) {
 	devs := &runDevs{text: `{"categories":["finance"]}`}
 	s.devs = devs
 
-	if err := s.saveModelRecord(ctx, "inbox.triage", 0, ModelBinding{Provider: "launcher.claude", Model: "m-cli"}); err != nil {
+	if err := s.models().SaveModelRecord(ctx, "inbox.triage", 0, ModelBinding{Provider: "launcher.claude", Model: "m-cli"}); err != nil {
 		t.Fatal(err)
 	}
 	if !s.infoTagConfigured(ctx) {

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -34,10 +35,10 @@ func TestModelBindingPermissionModeEditInheritAndValidate(t *testing.T) {
 		},
 	}
 	f.mu.Unlock()
-	putLaunchers(t, s, apiProvider(t, s, "direct", "messages"), storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cc-alt", Model: "alt-model"}})
+	putLaunchers(t, s, apiProvider(t, s, "direct", "messages"), models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cc-alt", Model: "alt-model"}})
 
 	// Launcher purposes (except restricted-guest meeting.room) expose permission_mode; direct API purposes do not.
-	for _, id := range []string{"assistant", "agent.new", purposeSupervise, purposeAgent, purposeLarkAgent} {
+	for _, id := range []string{"assistant", "agent.new", models.PurposeSupervise, models.PurposeAgent, models.PurposeLarkAgent} {
 		p := purposeOf(t, s, id)
 		if !slices.Contains(p.Fields, "permission_mode") {
 			t.Fatalf("launcher purpose %s missing permission_mode in fields: %v", id, p.Fields)
@@ -63,38 +64,38 @@ func TestModelBindingPermissionModeEditInheritAndValidate(t *testing.T) {
 	}
 
 	// Setting permission_mode on assistant is inherited by assistant.supervise and does not alter fingerprint.
-	fpBefore, err := s.modelFingerprint(ctx, "assistant")
+	fpBefore, err := s.models().ModelFingerprint(ctx, "assistant")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if w := modelRequest(s, http.MethodPatch, "assistant", `{"revision":0,"permission_mode":"acceptEdits"}`); w.Code != http.StatusOK {
 		t.Fatalf("save assistant permission_mode: %d %s", w.Code, w.Body.String())
 	}
-	fpAfter, err := s.modelFingerprint(ctx, "assistant")
+	fpAfter, err := s.models().ModelFingerprint(ctx, "assistant")
 	if err != nil || fpAfter != fpBefore {
 		t.Fatalf("permission_mode changed fingerprint: before=%q after=%q err=%v", fpBefore, fpAfter, err)
 	}
-	if p := purposeOf(t, s, purposeSupervise); p.Effective.PermissionMode != "acceptEdits" || p.Override.PermissionMode != "" {
+	if p := purposeOf(t, s, models.PurposeSupervise); p.Effective.PermissionMode != "acceptEdits" || p.Override.PermissionMode != "" {
 		t.Fatalf("supervisor did not inherit assistant permission_mode: %+v", p)
 	}
 
 	// Child override wins over parent; changing provider resets permission_mode; null restores inheritance.
-	if w := modelRequest(s, http.MethodPatch, purposeSupervise, `{"revision":0,"permission_mode":"plan"}`); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeSupervise, `{"revision":0,"permission_mode":"plan"}`); w.Code != http.StatusOK {
 		t.Fatalf("save supervisor permission_mode: %d %s", w.Code, w.Body.String())
 	}
-	if p := purposeOf(t, s, purposeSupervise); p.Effective.PermissionMode != "plan" || p.Override.PermissionMode != "plan" {
+	if p := purposeOf(t, s, models.PurposeSupervise); p.Effective.PermissionMode != "plan" || p.Override.PermissionMode != "plan" {
 		t.Fatalf("supervisor override: %+v", p)
 	}
-	if w := modelRequest(s, http.MethodPatch, purposeSupervise, `{"revision":1,"provider":"launcher.cc-alt"}`); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeSupervise, `{"revision":1,"provider":"launcher.cc-alt"}`); w.Code != http.StatusOK {
 		t.Fatalf("change supervisor provider: %d %s", w.Code, w.Body.String())
 	}
-	if p := purposeOf(t, s, purposeSupervise); p.Effective.PermissionMode != "" || p.Override.PermissionMode != "" {
+	if p := purposeOf(t, s, models.PurposeSupervise); p.Effective.PermissionMode != "" || p.Override.PermissionMode != "" {
 		t.Fatalf("changing provider did not reset permission_mode: %+v", p)
 	}
-	if w := modelRequest(s, http.MethodPatch, purposeSupervise, `{"revision":2,"provider":null,"permission_mode":null}`); w.Code != http.StatusOK {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeSupervise, `{"revision":2,"provider":null,"permission_mode":null}`); w.Code != http.StatusOK {
 		t.Fatalf("reset supervisor: %d %s", w.Code, w.Body.String())
 	}
-	if p := purposeOf(t, s, purposeSupervise); p.Effective.PermissionMode != "acceptEdits" {
+	if p := purposeOf(t, s, models.PurposeSupervise); p.Effective.PermissionMode != "acceptEdits" {
 		t.Fatalf("reset supervisor did not re-inherit permission_mode: %+v", p)
 	}
 
@@ -102,7 +103,7 @@ func TestModelBindingPermissionModeEditInheritAndValidate(t *testing.T) {
 	if w := modelRequest(s, http.MethodPatch, "agent.new", `{"revision":0,"permission_mode":"yolo"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid permission_mode accepted: %d %s", w.Code, w.Body.String())
 	}
-	if w := modelRequest(s, http.MethodPatch, purposeAgent, `{"revision":0,"permission_mode":"plan"}`); w.Code != http.StatusBadRequest {
+	if w := modelRequest(s, http.MethodPatch, models.PurposeAgent, `{"revision":0,"permission_mode":"plan"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("Inbox accepted Plan, which rejects its required Persona MCP calls: %d %s", w.Code, w.Body.String())
 	}
 	if w := modelRequest(s, http.MethodPatch, "agent.new", `{"revision":0,"provider":"launcher.omp","permission_mode":"acceptEdits"}`); w.Code != http.StatusBadRequest {
@@ -137,38 +138,38 @@ func TestModelProfileAndTierPermissionMode(t *testing.T) {
 	putLaunchers(t, s, apiProvider(t, s, "direct", "messages"))
 
 	// Reject permission_mode on API purpose in profile and on omp tier.
-	badAPI := ModelProfile{ID: "bad-api", Name: "Bad API", Purposes: map[string]ModelBinding{
+	badAPI := models.ModelProfile{ID: "bad-api", Name: "Bad API", Purposes: map[string]ModelBinding{
 		"kb": {Provider: "launcher.direct", PermissionMode: "acceptEdits"},
 	}}
-	if err := checkModelProfile(&badAPI, s.storedLaunchers(ctx)); err == nil {
+	if err := models.CheckModelProfile(&badAPI, s.models().StoredLaunchers(ctx)); err == nil {
 		t.Fatal("API purpose in profile accepted permission_mode")
 	}
-	badOmp := ModelProfile{ID: "bad-omp", Name: "Bad OMP", Tiers: map[string]ModelTier{
+	badOmp := models.ModelProfile{ID: "bad-omp", Name: "Bad OMP", Tiers: map[string]models.ModelTier{
 		"fast": {Launcher: "omp", PermissionMode: "acceptEdits"},
 	}}
-	if err := checkModelProfile(&badOmp, s.storedLaunchers(ctx)); err == nil {
+	if err := models.CheckModelProfile(&badOmp, s.models().StoredLaunchers(ctx)); err == nil {
 		t.Fatal("omp tier accepted permission_mode")
 	}
 
 	// Save, switch, and rollback a profile carrying permission_mode on purposes and tiers.
-	storeProfiles(t, st, ModelProfile{
+	storeProfiles(t, st, models.ModelProfile{
 		ID:   "safe",
 		Name: "Safe",
 		Purposes: map[string]ModelBinding{
 			"assistant": {Provider: "launcher.claude", PermissionMode: "acceptEdits"},
 			"agent.new": {Provider: "launcher.codex", PermissionMode: "plan"},
 		},
-		Tiers: map[string]ModelTier{
+		Tiers: map[string]models.ModelTier{
 			"review": {Launcher: "claude", Model: "sonnet", PermissionMode: "plan", Description: "Read and review"},
 		},
 	})
-	if _, err := s.applyModelProfile(ctx, "safe", ProfileActor{Kind: "hub"}); err != nil {
+	if _, err := s.models().ApplyModelProfile(ctx, "safe", models.ProfileActor{Kind: "hub"}); err != nil {
 		t.Fatalf("apply safe profile: %v", err)
 	}
-	if b, err := s.resolveModel(ctx, "assistant"); err != nil || b.PermissionMode != "acceptEdits" {
+	if b, err := s.models().ResolveModel(ctx, "assistant"); err != nil || b.PermissionMode != "acceptEdits" {
 		t.Fatalf("assistant binding after switch: %+v %v", b, err)
 	}
-	if b, err := s.resolveModel(ctx, "agent.new"); err != nil || b.PermissionMode != "plan" {
+	if b, err := s.models().ResolveModel(ctx, "agent.new"); err != nil || b.PermissionMode != "plan" {
 		t.Fatalf("agent.new binding after switch: %+v %v", b, err)
 	}
 	snap := s.modelProfileContext(ctx)
@@ -181,10 +182,10 @@ func TestModelProfileAndTierPermissionMode(t *testing.T) {
 	}
 
 	// Rollback restores prior empty permission_mode.
-	if _, err := s.rollbackModelProfile(ctx, ProfileActor{Kind: "hub"}); err != nil {
+	if _, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{Kind: "hub"}); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
-	if b, err := s.resolveModel(ctx, "assistant"); err != nil || b.PermissionMode != "" {
+	if b, err := s.models().ResolveModel(ctx, "assistant"); err != nil || b.PermissionMode != "" {
 		t.Fatalf("assistant binding after rollback: %+v %v", b, err)
 	}
 
@@ -203,7 +204,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 			{Name: "omp", Agent: "omp"},
 		}
 		setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"})
-		putTierProfiles(t, s, "performance", nil, map[string]ModelTier{
+		putTierProfiles(t, s, "performance", nil, map[string]models.ModelTier{
 			"guarded":  {Launcher: "claude", PermissionMode: "plan"},
 			"agy-auto": {Launcher: "agy", PermissionMode: "auto"},
 		})
@@ -238,7 +239,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 
 	// 2. agent_start: explicit > tier > agent.new > allowAll
 	t.Run("agent_start precedence across Claude, Codex and AGY", func(t *testing.T) {
-		runStart := func(t *testing.T, binding ModelBinding, tiers map[string]ModelTier, input map[string]any) map[string]any {
+		runStart := func(t *testing.T, binding ModelBinding, tiers map[string]models.ModelTier, input map[string]any) map[string]any {
 			t.Helper()
 			s, f := newQuietServiceOn(t, &memStore{})
 			f.launcherList = []proto.Launcher{
@@ -284,7 +285,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 		// Tier overrides agent.new
 		if start := runStart(t,
 			ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"},
-			map[string]ModelTier{"careful": {Launcher: "claude", PermissionMode: "plan"}},
+			map[string]models.ModelTier{"careful": {Launcher: "claude", PermissionMode: "plan"}},
 			map[string]any{"tier": "careful"},
 		); start["permission_mode"] != "plan" {
 			t.Fatalf("tier override: %v", start)
@@ -292,7 +293,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 		// Explicit overrides tier
 		if start := runStart(t,
 			ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"},
-			map[string]ModelTier{"careful": {Launcher: "claude", PermissionMode: "plan"}},
+			map[string]models.ModelTier{"careful": {Launcher: "claude", PermissionMode: "plan"}},
 			map[string]any{"tier": "careful", "permission_mode": "default"},
 		); start["permission_mode"] != "default" {
 			t.Fatalf("explicit override: %v", start)
@@ -308,7 +309,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 			{Name: "agy", Agent: "agy"},
 		}
 		setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"})
-		putTierProfiles(t, s, "performance", nil, map[string]ModelTier{
+		putTierProfiles(t, s, "performance", nil, map[string]models.ModelTier{
 			"codex-bypass": {Launcher: "codex", PermissionMode: "bypassPermissions"},
 			"agy-auto":     {Launcher: "agy", PermissionMode: "auto"},
 		})
@@ -349,7 +350,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 		s, f, _ := modelService(t)
 		setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"})
 		setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.claude", PermissionMode: "auto"})
-		setModel(t, s, purposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: "bypassPermissions"})
+		setModel(t, s, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: "bypassPermissions"})
 
 		// Main chat inherits assistant permission_mode
 		sess, err := s.startOn(ctx, "server", StartParams{Text: "hi"}, true)
@@ -361,7 +362,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 		}
 
 		// Background supervisor inherits assistant permission_mode
-		sess, err = s.startOn(ctx, "server", StartParams{Text: "review", Purpose: purposeSupervise}, false)
+		sess, err = s.startOn(ctx, "server", StartParams{Text: "review", Purpose: models.PurposeSupervise}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -379,7 +380,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 		}
 
 		// Lark /agent inherits agent.new permission_mode
-		sess, err = s.startOn(ctx, "server", StartParams{Text: "slash", Purpose: purposeLarkAgent}, false)
+		sess, err = s.startOn(ctx, "server", StartParams{Text: "slash", Purpose: models.PurposeLarkAgent}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -388,7 +389,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 		}
 
 		// OriginInbox uses only the AI twin's own saved override, never an inherited Agents mode.
-		sess, err = s.startOn(ctx, "server", StartParams{Text: "triage", Purpose: purposeAgent, Origin: OriginInbox}, false)
+		sess, err = s.startOn(ctx, "server", StartParams{Text: "triage", Purpose: models.PurposeAgent, Origin: OriginInbox}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -423,7 +424,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 		}
 
 		// sendOnPick with empty pick.Model must NOT inject assistant purpose's permission_mode into an existing conversation.
-		if err := s.setModelPick(ctx, "conv-pick", &modelPick{MachineID: "server", Launcher: "claude"}); err != nil {
+		if err := s.models().SetModelPick(ctx, "conv-pick", &models.ModelPick{MachineID: "server", Launcher: "claude"}); err != nil {
 			t.Fatal(err)
 		}
 		pickParams := map[string]any{"session_id": "conv-pick", "text": "follow up"}
@@ -461,24 +462,24 @@ func TestPermissionModePerMachineResolution(t *testing.T) {
 	}
 	f.mu.Unlock()
 
-	unionGrok := &ModelProvider{
+	unionGrok := &models.ModelProvider{
 		ID:              "launcher.grok",
 		Kind:            "launcher",
 		Agent:           "paseo",
 		PermissionModes: proto.PermissionModeSetOf("default", "bypassPermissions", "plan"),
 	}
-	if modes := s.permissionModesForLauncher(ctx, "server", "grok", unionGrok); slices.Contains(modes, "plan") || !slices.Contains(modes, "bypassPermissions") {
+	if modes := s.models().PermissionModesForLauncher(ctx, "server", "grok", unionGrok); slices.Contains(modes, "plan") || !slices.Contains(modes, "bypassPermissions") {
 		t.Fatalf("server grok modes = %v, want only server's [default bypassPermissions]", modes)
 	}
-	if modes := s.permissionModesForLauncher(ctx, "mac", "grok", unionGrok); slices.Contains(modes, "bypassPermissions") || !slices.Contains(modes, "plan") {
+	if modes := s.models().PermissionModesForLauncher(ctx, "mac", "grok", unionGrok); slices.Contains(modes, "bypassPermissions") || !slices.Contains(modes, "plan") {
 		t.Fatalf("mac grok modes = %v, want only mac's [default plan]", modes)
 	}
 
-	unionCustom := &ModelProvider{ID: "launcher.custom-cli", Kind: "launcher", Agent: "claude"}
-	if modes := s.permissionModesForLauncher(ctx, "server", "custom-cli", unionCustom); len(modes) != 0 {
+	unionCustom := &models.ModelProvider{ID: "launcher.custom-cli", Kind: "launcher", Agent: "claude"}
+	if modes := s.models().PermissionModesForLauncher(ctx, "server", "custom-cli", unionCustom); len(modes) != 0 {
 		t.Fatalf("server custom-cli (omp) modes = %v, want empty", modes)
 	}
-	if modes := s.permissionModesForLauncher(ctx, "mac", "custom-cli", unionCustom); !slices.Contains(modes, "acceptEdits") {
+	if modes := s.models().PermissionModesForLauncher(ctx, "mac", "custom-cli", unionCustom); !slices.Contains(modes, "acceptEdits") {
 		t.Fatalf("mac custom-cli (claude) modes = %v, want standard modes", modes)
 	}
 
@@ -526,40 +527,40 @@ func TestPermissionModeManagedShadowingAndHubOverride(t *testing.T) {
 	f.mu.Unlock()
 
 	putLaunchers(t, s,
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "shadow-omp", Agent: "omp", BaseURL: "https://omp.example"}, Share: "all"},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "shadow-claude", Agent: "claude", BaseURL: "https://claude.example"}, Share: "all"},
-		storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "scoped-omp", Agent: "omp", BaseURL: "https://scoped.example"}, Share: "selected", ScopeMachines: []string{"mac"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "shadow-omp", Agent: "omp", BaseURL: "https://omp.example"}, Share: "all"},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "shadow-claude", Agent: "claude", BaseURL: "https://claude.example"}, Share: "all"},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "scoped-omp", Agent: "omp", BaseURL: "https://scoped.example"}, Share: "selected", ScopeMachines: []string{"mac"}},
 		apiProvider(t, s, "shadow-api", "messages"),
 	)
 
 	// In-scope managed omp provider shadows local Claude launcher AND preserves omp across partial hub.json override.
-	if modes := s.permissionModesForLauncher(ctx, "server", "shadow-omp", &ModelProvider{ID: "launcher.shadow-omp", Kind: "launcher", Agent: "omp"}); len(modes) != 0 {
+	if modes := s.models().PermissionModesForLauncher(ctx, "server", "shadow-omp", &models.ModelProvider{ID: "launcher.shadow-omp", Kind: "launcher", Agent: "omp"}); len(modes) != 0 {
 		t.Fatalf("managed shadow-omp with local claude + partial hub.json override modes = %v, want empty", modes)
 	}
 	// Reverse collision: in-scope managed Claude provider shadows local omp launcher.
-	if modes := s.permissionModesForLauncher(ctx, "server", "shadow-claude", &ModelProvider{ID: "launcher.shadow-claude", Kind: "launcher", Agent: "claude"}); !slices.Contains(modes, "acceptEdits") {
+	if modes := s.models().PermissionModesForLauncher(ctx, "server", "shadow-claude", &models.ModelProvider{ID: "launcher.shadow-claude", Kind: "launcher", Agent: "claude"}); !slices.Contains(modes, "acceptEdits") {
 		t.Fatalf("managed shadow-claude shadowing local omp modes = %v, want standard Claude modes", modes)
 	}
 	if w := modelRequest(s, http.MethodPatch, "assistant", `{"revision":0,"provider":"launcher.shadow-claude","permission_mode":"acceptEdits"}`); w.Code != http.StatusOK {
 		t.Fatalf("assistant rejected valid Claude mode on managed shadow-claude: %d %s", w.Code, w.Body.String())
 	}
 	// Out-of-scope managed omp provider does not shadow server's local Claude launcher, but does shadow mac's.
-	if modes := s.permissionModesForLauncher(ctx, "server", "scoped-omp", &ModelProvider{ID: "launcher.scoped-omp", Kind: "launcher", Agent: "omp"}); !slices.Contains(modes, "acceptEdits") {
+	if modes := s.models().PermissionModesForLauncher(ctx, "server", "scoped-omp", &models.ModelProvider{ID: "launcher.scoped-omp", Kind: "launcher", Agent: "omp"}); !slices.Contains(modes, "acceptEdits") {
 		t.Fatalf("server out-of-scope scoped-omp modes = %v, want local Claude modes", modes)
 	}
-	if modes := s.permissionModesForLauncher(ctx, "mac", "scoped-omp", &ModelProvider{ID: "launcher.scoped-omp", Kind: "launcher", Agent: "omp"}); len(modes) != 0 {
+	if modes := s.models().PermissionModesForLauncher(ctx, "mac", "scoped-omp", &models.ModelProvider{ID: "launcher.scoped-omp", Kind: "launcher", Agent: "omp"}); len(modes) != 0 {
 		t.Fatalf("mac in-scope scoped-omp modes = %v, want empty", modes)
 	}
 	// Partial hub.json override (AgentType and Agent unset) preserves discovered omp agent.
-	if modes := s.permissionModesForLauncher(ctx, "server", "override-zshrc-omp", nil); len(modes) != 0 {
+	if modes := s.models().PermissionModesForLauncher(ctx, "server", "override-zshrc-omp", nil); len(modes) != 0 {
 		t.Fatalf("override-zshrc-omp modes = %v, want empty", modes)
 	}
 	// Managed Messages API provider shadows local omp launcher and survives partial hub.json override.
-	if modes := s.permissionModesForLauncher(ctx, "server", "shadow-api", nil); !slices.Contains(modes, "acceptEdits") {
+	if modes := s.models().PermissionModesForLauncher(ctx, "server", "shadow-api", nil); !slices.Contains(modes, "acceptEdits") {
 		t.Fatalf("shadow-api modes = %v, want standard Claude modes", modes)
 	}
 	// Explicit hub.json AgentType override to omp clears inherited runtime permission modes.
-	if modes := s.permissionModesForLauncher(ctx, "server", "override-to-omp", nil); len(modes) != 0 {
+	if modes := s.models().PermissionModesForLauncher(ctx, "server", "override-to-omp", nil); len(modes) != 0 {
 		t.Fatalf("override-to-omp modes = %v, want empty", modes)
 	}
 }
@@ -581,7 +582,7 @@ func TestPermissionModeStaleCacheFallsBackToLiveTargetDiscovery(t *testing.T) {
 	f.mu.Unlock()
 
 	// Populate the hub's cached zshrc snapshot for both machines while "server" lacks the newly added launchers.
-	_ = s.zshrcLaunchers(ctx, false)
+	_ = s.models().ZshrcLaunchers(ctx, false)
 
 	// Now the live "server" node advertises both launchers with different capabilities than "mac", plus a partial
 	// hub.json override on "newly-added" (AgentType/Agent unset) that must still preserve live omp.
@@ -598,18 +599,18 @@ func TestPermissionModeStaleCacheFallsBackToLiveTargetDiscovery(t *testing.T) {
 	}
 	f.mu.Unlock()
 
-	unionNewlyAdded := &ModelProvider{ID: "launcher.newly-added", Kind: "launcher", Agent: "claude"}
-	if modes := s.permissionModesForLauncher(ctx, "server", "newly-added", unionNewlyAdded); len(modes) != 0 {
+	unionNewlyAdded := &models.ModelProvider{ID: "launcher.newly-added", Kind: "launcher", Agent: "claude"}
+	if modes := s.models().PermissionModesForLauncher(ctx, "server", "newly-added", unionNewlyAdded); len(modes) != 0 {
 		t.Fatalf("stale cache missed live server omp for newly-added: got %v, want empty", modes)
 	}
 
-	unionFreshGrok := &ModelProvider{
+	unionFreshGrok := &models.ModelProvider{
 		ID:              "launcher.fresh-grok",
 		Kind:            "launcher",
 		Agent:           "paseo",
 		PermissionModes: proto.PermissionModeSetOf("default", "plan", "bypassPermissions"),
 	}
-	if modes := s.permissionModesForLauncher(ctx, "server", "fresh-grok", unionFreshGrok); slices.Contains(modes, "plan") || !slices.Contains(modes, "bypassPermissions") {
+	if modes := s.models().PermissionModesForLauncher(ctx, "server", "fresh-grok", unionFreshGrok); slices.Contains(modes, "plan") || !slices.Contains(modes, "bypassPermissions") {
 		t.Fatalf("stale cache fell back to cross-machine union for fresh-grok: got %v, want [default bypassPermissions]", modes)
 	}
 
@@ -671,7 +672,7 @@ func TestModelProfilePermissionModeValidationAndCapture(t *testing.T) {
 	// Capture preserves purpose permission_mode and leaves the generated presets' permission modes empty.
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", PermissionMode: "bypassPermissions"})
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"})
-	purposes, _, tiers, err := s.captureModels(ctx)
+	purposes, _, tiers, err := s.models().CaptureModels(ctx)
 	if err != nil {
 		t.Fatalf("captureModels: %v", err)
 	}
@@ -708,7 +709,7 @@ func TestHeadlessStartDropsUnsupportedPerMachinePermissionMode(t *testing.T) {
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.grok", PermissionMode: "plan"})
 
 	// Headless start on server (where grok only supports default + bypassPermissions) must drop inherited "plan".
-	if _, err := s.startOn(ctx, "server", StartParams{Text: "handle lark", Purpose: purposeLarkAgent}, false); err != nil {
+	if _, err := s.startOn(ctx, "server", StartParams{Text: "handle lark", Purpose: models.PurposeLarkAgent}, false); err != nil {
 		t.Fatalf("lark.agent startOn server: %v", err)
 	}
 	last := f.sends[len(f.sends)-1]
@@ -718,7 +719,7 @@ func TestHeadlessStartDropsUnsupportedPerMachinePermissionMode(t *testing.T) {
 
 	// Supported inherited mode on server is preserved.
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.grok", PermissionMode: "bypassPermissions"})
-	if _, err := s.startOn(ctx, "server", StartParams{Text: "handle lark 2", Purpose: purposeLarkAgent}, false); err != nil {
+	if _, err := s.startOn(ctx, "server", StartParams{Text: "handle lark 2", Purpose: models.PurposeLarkAgent}, false); err != nil {
 		t.Fatalf("lark.agent supported startOn server: %v", err)
 	}
 	if got := f.sends[len(f.sends)-1]["permission_mode"]; got != "bypassPermissions" {
@@ -726,7 +727,7 @@ func TestHeadlessStartDropsUnsupportedPerMachinePermissionMode(t *testing.T) {
 	}
 
 	// Explicit caller override is preserved.
-	if _, err := s.startOn(ctx, "server", StartParams{Text: "explicit", Purpose: purposeLarkAgent, PermissionMode: "plan"}, false); err != nil {
+	if _, err := s.startOn(ctx, "server", StartParams{Text: "explicit", Purpose: models.PurposeLarkAgent, PermissionMode: "plan"}, false); err != nil {
 		t.Fatalf("lark.agent explicit startOn server: %v", err)
 	}
 	if got := f.sends[len(f.sends)-1]["permission_mode"]; got != "plan" {
@@ -734,24 +735,24 @@ func TestHeadlessStartDropsUnsupportedPerMachinePermissionMode(t *testing.T) {
 	}
 
 	// Non-inbox Paseo runtime is refused fail-fast for origin:inbox with CodeLauncherIncompatible.
-	setModel(t, s, purposeAgent, ModelBinding{Provider: "launcher.grok", PermissionMode: "bypassPermissions"})
+	setModel(t, s, models.PurposeAgent, ModelBinding{Provider: "launcher.grok", PermissionMode: "bypassPermissions"})
 	before := len(f.sends)
-	_, err := s.startOn(ctx, "server", StartParams{Text: "inbox paseo refused", Purpose: purposeAgent, Origin: OriginInbox}, false)
+	_, err := s.startOn(ctx, "server", StartParams{Text: "inbox paseo refused", Purpose: models.PurposeAgent, Origin: OriginInbox}, false)
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible || len(f.sends) != before {
 		t.Fatalf("inbox.agent paseo startOn server: err=%v sends=%d->%d, want CodeLauncherIncompatible with 0 sends", err, before, len(f.sends))
 	}
 
 	// Inbox uses its own saved mode only when the resolved inbox-capable runtime supports it; otherwise it returns to safe default.
-	setModel(t, s, purposeAgent, ModelBinding{Provider: "launcher.agy", PermissionMode: "acceptEdits"})
-	if _, err := s.startOn(ctx, "server", StartParams{Text: "inbox unsupported", Purpose: purposeAgent, Origin: OriginInbox}, false); err != nil {
+	setModel(t, s, models.PurposeAgent, ModelBinding{Provider: "launcher.agy", PermissionMode: "acceptEdits"})
+	if _, err := s.startOn(ctx, "server", StartParams{Text: "inbox unsupported", Purpose: models.PurposeAgent, Origin: OriginInbox}, false); err != nil {
 		t.Fatalf("inbox.agent unsupported startOn server: %v", err)
 	}
 	if got := f.sends[len(f.sends)-1]["permission_mode"]; got != proto.ModeDefault {
 		t.Fatalf("inbox.agent forwarded unsupported saved mode: got %v, want default", got)
 	}
-	setModel(t, s, purposeAgent, ModelBinding{Provider: "launcher.agy", PermissionMode: "bypassPermissions"})
-	if _, err := s.startOn(ctx, "server", StartParams{Text: "inbox supported", Purpose: purposeAgent, Origin: OriginInbox}, false); err != nil {
+	setModel(t, s, models.PurposeAgent, ModelBinding{Provider: "launcher.agy", PermissionMode: "bypassPermissions"})
+	if _, err := s.startOn(ctx, "server", StartParams{Text: "inbox supported", Purpose: models.PurposeAgent, Origin: OriginInbox}, false); err != nil {
 		t.Fatalf("inbox.agent supported startOn server: %v", err)
 	}
 	if got := f.sends[len(f.sends)-1]["permission_mode"]; got != "bypassPermissions" {
@@ -768,25 +769,25 @@ func TestLauncherViewsMergeUnrestrictedPermissionModes(t *testing.T) {
 	// regardless of machine order.
 	for _, tc := range []struct {
 		name  string
-		zshrc []zshrcLaunchers
+		zshrc []models.ZshrcLaunchers
 	}{
 		{
 			name: "unrestricted first then restricted",
-			zshrc: []zshrcLaunchers{
+			zshrc: []models.ZshrcLaunchers{
 				{MachineID: "old-node", Launchers: []proto.Launcher{{Name: "grok", Agent: "paseo", Source: "zshrc"}}},
 				{MachineID: "new-node", Launchers: []proto.Launcher{{Name: "grok", Agent: "paseo", Source: "zshrc", PermissionModes: restricted}}},
 			},
 		},
 		{
 			name: "restricted first then unrestricted",
-			zshrc: []zshrcLaunchers{
+			zshrc: []models.ZshrcLaunchers{
 				{MachineID: "new-node", Launchers: []proto.Launcher{{Name: "grok", Agent: "paseo", Source: "zshrc", PermissionModes: restricted}}},
 				{MachineID: "old-node", Launchers: []proto.Launcher{{Name: "grok", Agent: "paseo", Source: "zshrc"}}},
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			views := s.launcherViewsFrom(ctx, tc.zshrc, nil)
+			views := s.models().LauncherViewsFrom(ctx, tc.zshrc, nil)
 			if len(views) != 1 || views[0].Name != "grok" {
 				t.Fatalf("views = %+v", views)
 			}
@@ -809,7 +810,7 @@ func TestLauncherViewsMergeUnrestrictedPermissionModes(t *testing.T) {
 	}
 
 	// When every machine declares an explicit set, the merged view carries their union.
-	unionViews := s.launcherViewsFrom(ctx, []zshrcLaunchers{
+	unionViews := s.models().LauncherViewsFrom(ctx, []models.ZshrcLaunchers{
 		{MachineID: "mac", Launchers: []proto.Launcher{{Name: "grok", Agent: "paseo", Source: "zshrc", PermissionModes: proto.PermissionModeSetOf("default", "plan")}}},
 		{MachineID: "server", Launchers: []proto.Launcher{{Name: "grok", Agent: "paseo", Source: "zshrc", PermissionModes: proto.PermissionModeSetOf("default", "bypassPermissions")}}},
 	}, nil)
@@ -898,12 +899,12 @@ func TestModelPurposeEffectivePermissionResolution(t *testing.T) {
 	}
 	f.mu.Unlock()
 
-	catalogPerm := func(wantGlobal string) map[string]ModelPurpose {
+	catalogPerm := func(wantGlobal string) map[string]models.ModelPurpose {
 		t.Helper()
 		r := modelRequest(s, http.MethodGet, "", "")
 		var out struct {
-			Purposes              []ModelPurpose `json:"purposes"`
-			DefaultPermissionMode string         `json:"default_permission_mode"`
+			Purposes              []models.ModelPurpose `json:"purposes"`
+			DefaultPermissionMode string                `json:"default_permission_mode"`
 		}
 		if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &out) != nil {
 			t.Fatalf("catalog: %d %s", r.Code, r.Body.String())
@@ -911,7 +912,7 @@ func TestModelPurposeEffectivePermissionResolution(t *testing.T) {
 		if out.DefaultPermissionMode != wantGlobal {
 			t.Fatalf("catalog default_permission_mode = %q, want %q", out.DefaultPermissionMode, wantGlobal)
 		}
-		m := make(map[string]ModelPurpose, len(out.Purposes))
+		m := make(map[string]models.ModelPurpose, len(out.Purposes))
 		for _, p := range out.Purposes {
 			m[p.ID] = p
 		}
@@ -923,7 +924,7 @@ func TestModelPurposeEffectivePermissionResolution(t *testing.T) {
 	if ep := byID["assistant"].EffectivePermission; ep == nil || ep.Mode != proto.ModeBypass || ep.SourceKind != "implicit_fallback" || !ep.ImplicitBypass {
 		t.Fatalf("assistant effective_permission = %+v", ep)
 	}
-	if ep := byID[purposeMain].EffectivePermission; ep == nil || ep.Mode != proto.ModeBypass || ep.SourceKind != "implicit_fallback" || !ep.ImplicitBypass {
+	if ep := byID[models.PurposeMain].EffectivePermission; ep == nil || ep.Mode != proto.ModeBypass || ep.SourceKind != "implicit_fallback" || !ep.ImplicitBypass {
 		t.Fatalf("assistant.main effective_permission = %+v", ep)
 	}
 	if ep := byID["agent.new"].EffectivePermission; ep == nil || ep.Mode != "" || ep.SourceKind != "launcher_default" {
@@ -931,7 +932,7 @@ func TestModelPurposeEffectivePermissionResolution(t *testing.T) {
 	}
 
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
-	if ep := purposeOf(t, s, purposeAgent).EffectivePermission; ep == nil || ep.Mode != proto.ModeDefault || ep.SourceKind != "safety_boundary" {
+	if ep := purposeOf(t, s, models.PurposeAgent).EffectivePermission; ep == nil || ep.Mode != proto.ModeDefault || ep.SourceKind != "safety_boundary" {
 		t.Fatalf("inbox.agent with bypass parent = %+v", ep)
 	}
 
@@ -942,7 +943,7 @@ func TestModelPurposeEffectivePermissionResolution(t *testing.T) {
 	if ep := byID["assistant"].EffectivePermission; ep == nil || ep.Mode != "acceptEdits" || ep.SourceKind != "global_default" || ep.ImplicitBypass {
 		t.Fatalf("assistant with global default = %+v", ep)
 	}
-	if ep := byID[purposeLarkAgent].EffectivePermission; ep == nil || ep.Mode != "acceptEdits" || ep.SourceKind != "global_default" {
+	if ep := byID[models.PurposeLarkAgent].EffectivePermission; ep == nil || ep.Mode != "acceptEdits" || ep.SourceKind != "global_default" {
 		t.Fatalf("lark.agent with global default = %+v", ep)
 	}
 	if ep := byID["agent.new"].EffectivePermission; ep == nil || ep.Mode != "" || ep.SourceKind != "launcher_default" {
@@ -960,24 +961,24 @@ func TestModelPurposeEffectivePermissionResolution(t *testing.T) {
 	// 4. Parent explicit permission inherited on same provider, broken when child overrides provider (even with child's own override).
 	setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "acceptEdits" })
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModePlan})
-	if ep := purposeOf(t, s, purposeMain).EffectivePermission; ep == nil || ep.Mode != proto.ModePlan || ep.SourceKind != "parent" || ep.SourcePurposeID != "assistant" || ep.ParentBroken {
+	if ep := purposeOf(t, s, models.PurposeMain).EffectivePermission; ep == nil || ep.Mode != proto.ModePlan || ep.SourceKind != "parent" || ep.SourcePurposeID != "assistant" || ep.ParentBroken {
 		t.Fatalf("assistant.main inheriting parent = %+v", ep)
 	}
-	setModel(t, s, purposeMain, ModelBinding{Provider: "launcher.codex"})
-	if ep := purposeOf(t, s, purposeMain).EffectivePermission; ep == nil || ep.Mode != "acceptEdits" || ep.SourceKind != "global_default" || !ep.ParentBroken || ep.BrokenParentID != "assistant" {
+	setModel(t, s, models.PurposeMain, ModelBinding{Provider: "launcher.codex"})
+	if ep := purposeOf(t, s, models.PurposeMain).EffectivePermission; ep == nil || ep.Mode != "acceptEdits" || ep.SourceKind != "global_default" || !ep.ParentBroken || ep.BrokenParentID != "assistant" {
 		t.Fatalf("assistant.main cross-provider parent_broken = %+v", ep)
 	}
 	setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "" })
-	setModel(t, s, purposeMain, ModelBinding{Provider: "launcher.codex", PermissionMode: proto.ModeDefault})
-	if ep := purposeOf(t, s, purposeMain).EffectivePermission; ep == nil || ep.SourceKind != "explicit" || ep.Mode != proto.ModeDefault ||
+	setModel(t, s, models.PurposeMain, ModelBinding{Provider: "launcher.codex", PermissionMode: proto.ModeDefault})
+	if ep := purposeOf(t, s, models.PurposeMain).EffectivePermission; ep == nil || ep.SourceKind != "explicit" || ep.Mode != proto.ModeDefault ||
 		!ep.ParentBroken || ep.BrokenParentID != "assistant" ||
 		ep.FallbackMode != proto.ModeBypass || ep.FallbackSourceKind != "implicit_fallback" || !ep.FallbackImplicitBypass {
 		t.Fatalf("assistant.main cross-provider explicit fallback = %+v", ep)
 	}
 
 	// 5. Unsupported modes degrade to safety boundary (inbox.agent) or launcher_default.
-	setModel(t, s, purposeAgent, ModelBinding{Provider: "launcher.agy-strict", PermissionMode: "acceptEdits"})
-	if ep := purposeOf(t, s, purposeAgent).EffectivePermission; ep == nil || ep.Mode != proto.ModeDefault || ep.SourceKind != "safety_boundary" {
+	setModel(t, s, models.PurposeAgent, ModelBinding{Provider: "launcher.agy-strict", PermissionMode: "acceptEdits"})
+	if ep := purposeOf(t, s, models.PurposeAgent).EffectivePermission; ep == nil || ep.Mode != proto.ModeDefault || ep.SourceKind != "safety_boundary" {
 		t.Fatalf("inbox.agent unsupported saved mode = %+v", ep)
 	}
 	setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "auto" })
@@ -994,10 +995,10 @@ func TestModelPurposeEffectivePermissionResolution(t *testing.T) {
 
 func TestTraexHeadlessProfilePermission(t *testing.T) {
 	s, _ := routineTierFixture(t)
-	p := ModelProfile{ID: "sample", Name: "Sample", Purposes: map[string]ModelBinding{
+	p := models.ModelProfile{ID: "sample", Name: "Sample", Purposes: map[string]ModelBinding{
 		"assistant": {Provider: "launcher.traex", PermissionMode: "plan"},
 	}}
-	if err := s.checkModelProfileForSave(t.Context(), &p, nil); err != nil {
+	if err := s.models().CheckModelProfileForSave(t.Context(), &p, nil); err != nil {
 		t.Fatal(err)
 	}
 }

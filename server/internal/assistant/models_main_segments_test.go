@@ -10,6 +10,8 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
 func TestMainOverrideDoesNotRebindAnExplicitLogicalSegment(t *testing.T) {
@@ -21,7 +23,7 @@ func TestMainOverrideDoesNotRebindAnExplicitLogicalSegment(t *testing.T) {
 	})
 	shared := ModelBinding{Provider: "launcher.claude", Model: "shared-default", Effort: "low"}
 	setModel(t, s, "assistant", shared)
-	setModel(t, s, purposeMain, ModelBinding{Provider: "launcher.claude", Model: "main-default", Effort: "high"})
+	setModel(t, s, models.PurposeMain, ModelBinding{Provider: "launcher.claude", Model: "main-default", Effort: "high"})
 	c := activatePair(t, d)
 	params := map[string]any{}
 	if err := s.sendModel(t.Context(), "server", "side-chat", params, s.lang(t.Context())); err != nil {
@@ -37,7 +39,7 @@ func TestMainOverrideDoesNotRebindAnExplicitLogicalSegment(t *testing.T) {
 	if cfg := s.settings(t.Context()); cfg.Main != "side-chat" || len(cfg.Leaders) != 1 || cfg.Leaders[0] != "side-chat" {
 		t.Fatalf("main settings changed role: %+v", cfg)
 	}
-	if got, err := s.resolveModel(t.Context(), "assistant"); err != nil || got != shared {
+	if got, err := s.models().ResolveModel(t.Context(), "assistant"); err != nil || got != shared {
 		t.Fatalf("main settings changed side defaults: %+v %v", got, err)
 	}
 }
@@ -58,14 +60,14 @@ func TestMainDefaultWaitsForExplicitSwitchBeforeCrossingExecutionPaths(t *testin
 			f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
 				return segmentTarget{Registered: true, Prepare: true, Engine: "claude|runtime:runtime-other"}, nil
 			})
-			setModel(t, s, purposeMain, ModelBinding{Provider: "launcher." + tc.launcher, Model: tc.model})
+			setModel(t, s, models.PurposeMain, ModelBinding{Provider: "launcher." + tc.launcher, Model: tc.model})
 			p := map[string]any{}
 			err := s.sendModel(t.Context(), "server", "main", p, s.lang(t.Context()))
 			var refusal *rpc.Error
 			if !errors.As(err, &refusal) || refusal.Code == assistantwire.CodeLauncherOtherKind || !strings.Contains(string(refusal.Data), `"delivered":"none"`) {
 				t.Fatalf("default implicitly changed execution: %v %v", p, err)
 			}
-			if _, kept := s.modelPickOf(t.Context(), "server", "main"); kept || s.settings(t.Context()).Main != "main" {
+			if _, kept := s.models().ModelPickOf(t.Context(), "server", "main"); kept || s.settings(t.Context()).Main != "main" {
 				t.Fatal("a default save changed conversation ownership or its explicit choice")
 			}
 		})
@@ -99,7 +101,7 @@ func TestRuntimeMainAppliesOwnBindingWithoutChangingOtherRuntimeChats(t *testing
 				return segmentTarget{Registered: true, Prepare: true, Engine: identity}, nil
 			})
 			if tc.own {
-				setModel(t, s, purposeMain, ModelBinding{Provider: "launcher." + tc.target, Model: "main-model", Effort: "high"})
+				setModel(t, s, models.PurposeMain, ModelBinding{Provider: "launcher." + tc.target, Model: "main-model", Effort: "high"})
 			}
 			p := map[string]any{}
 			err := s.sendModel(t.Context(), "server", tc.session, p, s.lang(t.Context()))

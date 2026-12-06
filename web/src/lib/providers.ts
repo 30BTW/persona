@@ -35,7 +35,7 @@ export interface ProviderModel extends ReportedMeta {
  *  its own words when some fall outside `efforts`, that it takes none, and whether it takes images and tools. Carried
  *  through the form and saved as it came, `no_effort` always named so the hub clears what is left out (an app that
  *  names none of these keeps what is stored, #8796); the hub keeps `all_efforts` and `no_effort` only while they agree
- *  with the levels saved (assistant/models_discover_meta.go settleSavedEfforts), so levels changed by hand need
+ *  with the levels saved (assistant/models/models_discover_meta.go SettleSavedEfforts), so levels changed by hand need
  *  nothing here. */
 export interface ReportedMeta {
   max_output_tokens?: number;

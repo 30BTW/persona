@@ -9,6 +9,14 @@ import (
 
 // Wording of an interaction and how it was answered, shared by the cards, the briefing and the asks (moved out of feishu_cards.go, #13404).
 
+// cmpOr is s, or fallback when s is blank. The models component keeps its own (#23574).
+func cmpOr(s, fallback string) string {
+	if strings.TrimSpace(s) == "" {
+		return fallback
+	}
+	return s
+}
+
 // interactionText is what a card of ix says, for tagging it on its way out: what it asks first, its titles and the
 // terminal last.
 func interactionText(ix proto.Interaction) string {
