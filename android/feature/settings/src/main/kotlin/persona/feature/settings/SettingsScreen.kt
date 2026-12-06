@@ -629,6 +629,7 @@ private fun SettingsPageContent(
                 assistant = assistant,
                 assistantRepository = services.assistant,
                 onNavigate = onNavigate,
+                extensions = mine.extensions.takeUnless { services.demo },
             )
             ReadinessScreen(services.sessions, services.diagnostics,
                 backgroundOnly = true, titleOverride = stringResource(R.string.settings_notification_background_title),

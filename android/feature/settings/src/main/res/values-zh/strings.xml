@@ -23,4 +23,21 @@
     <string name="settings_agent_icon_backdrop_circle">圆形底托</string>
     <string name="settings_agent_engine_badge">托管引擎角标</string>
     <string name="settings_agent_engine_badge_hint">在 Agent 图标右下角显示所属运行环境角标（如 Orca、herdr、Paseo、T3 Code）。</string>
+    <!-- #13402 Extension alerts in Settings › Notifications and Automatic runs on an extension's page. -->
+    <string name="settings_extension_alerts_title">扩展提醒</string>
+    <string name="settings_extension_alerts_footer">关闭后，你的所有设备都不再收到这类提醒。</string>
+    <string name="settings_extension_alerts_toggle_failed">无法更改这类提醒：%1$s</string>
+    <!-- Secondary line of an Extension alerts row: the extension name followed by the plain reason the switch is unavailable. -->
+    <string name="settings_extension_alerts_row_subtitle">%1$s · %2$s</string>
+    <!-- can_disable=false means the extension is read-only (configured in the assistant's hub.json/manager.json, or an identity problem); the alert is not a required category. -->
+    <string name="settings_extension_alerts_reason_read_only">在这个助手的配置文件中设置，请到那里修改</string>
+    <string name="settings_extension_alerts_reason_owner_only">只有所有者可以更改这类提醒</string>
+    <string name="settings_ext_schedules_title">自动运行</string>
+    <string name="settings_ext_schedules_footer">这些会在 hub 所在的机器上自动运行。要停止某一项，在上方列表中把它关掉。</string>
+    <string name="settings_ext_schedule_next">下次：%1$s</string>
+    <string name="settings_ext_schedule_last">上次：%1$s</string>
+    <string name="settings_ext_schedule_off">已关闭</string>
+    <string name="settings_ext_schedule_held">等扩展可以运行时再开始</string>
+    <string name="settings_ext_point_schedules">自动运行</string>
+    <string name="settings_ext_point_notification_categories">提醒</string>
 </resources>

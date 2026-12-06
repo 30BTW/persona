@@ -6,14 +6,18 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import persona.core.contracts.api.AgentTriage
+import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.ChannelManagement
 import persona.core.contracts.api.ConnectorsManagement
+import persona.core.contracts.api.ExtensionManagement
 import persona.core.contracts.api.GitHubInboxOptions
 import persona.core.contracts.api.FeishuBotSettings
 import persona.core.contracts.api.HubSent
 import persona.core.contracts.api.LarkSyncSettings
+import persona.core.contracts.api.ManagerPins
 import persona.core.contracts.api.RequestManager
 import persona.core.contracts.api.forManager
+import persona.core.contracts.api.pinned
 import java.lang.reflect.Proxy
 
 /**
@@ -66,5 +70,38 @@ class ManagerScopedApisTest {
         val _ = runCatching { scoped.finishOAuth("s", "c") }
         val _ = runCatching { scoped.oauthRedirectUri() }
         assertEquals(listOf("getSync" to null, "view" to "m-2", "runBinding" to "m-2", "finishOAuth" to "m-2", "oauthRedirectUri" to "m-2"), seen)
+    }
+
+    @Test fun pinnedExtensionManagementPinsNotificationCategoriesAndContributionWrites() = runBlocking {
+        AssistantManagerChoice.choose("hub", "m-2", "assistant")
+        try {
+            val seen = mutableListOf<Pair<String, String?>>()
+            val source = Proxy.newProxyInstance(
+                ExtensionManagement::class.java.classLoader,
+                arrayOf(ExtensionManagement::class.java),
+            ) { _, method, args ->
+                val pins = (args?.lastOrNull() as? kotlin.coroutines.Continuation<*>)?.context?.get(ManagerPins)
+                when (method.name) {
+                    "notificationCategories" -> {
+                        seen += "list" to pins?.manager(listOf("extensions", "-", "notification-categories"), "hub")
+                        null
+                    }
+                    "setContribution" -> {
+                        seen += "put" to pins?.manager(
+                            listOf("extensions", "health-reminders", "-", "contributions", "notification_categories", "hydration"),
+                            "hub",
+                        )
+                        throw UnsupportedOperationException("recorded")
+                    }
+                    else -> null
+                }
+            } as ExtensionManagement
+            val pinned = source.pinned(ManagerPins.of(listOf(listOf("extensions"), listOf("plugins")), "m-2", "hub"))
+            assertEquals(null, pinned.notificationCategories())
+            val _ = runCatching { pinned.setContribution("health-reminders", "notification_categories", "hydration", false) }
+            assertEquals(listOf("list" to "m-2", "put" to "m-2"), seen)
+        } finally {
+            AssistantManagerChoice.reset()
+        }
     }
 }

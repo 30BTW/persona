@@ -25,4 +25,21 @@
     <string name="settings_agent_icon_backdrop_circle">Circle</string>
     <string name="settings_agent_engine_badge">Hosting engine corner badge</string>
     <string name="settings_agent_engine_badge_hint">Show the hosting runtime icon (Orca, herdr, Paseo, T3 Code) in the bottom corner of Agent icons.</string>
+    <!-- #13402 Extension alerts in Settings › Notifications and Automatic runs on an extension's page; exact words from design section 14. -->
+    <string name="settings_extension_alerts_title">Extension alerts</string>
+    <string name="settings_extension_alerts_footer">Turning an alert off stops it on all your devices.</string>
+    <string name="settings_extension_alerts_toggle_failed">Couldn\'t change this alert: %1$s</string>
+    <!-- Secondary line of an Extension alerts row: the extension name followed by the plain reason the switch is unavailable. -->
+    <string name="settings_extension_alerts_row_subtitle">%1$s · %2$s</string>
+    <!-- can_disable=false means the extension is read-only (configured in the assistant's hub.json/manager.json, or an identity problem); the alert is not a required category. -->
+    <string name="settings_extension_alerts_reason_read_only">Set in this assistant\'s configuration file; change it there</string>
+    <string name="settings_extension_alerts_reason_owner_only">Only the owner can change this alert</string>
+    <string name="settings_ext_schedules_title">Automatic runs</string>
+    <string name="settings_ext_schedules_footer">These run on their own on the hub machine. To stop one, switch it off in the list above.</string>
+    <string name="settings_ext_schedule_next">Next: %1$s</string>
+    <string name="settings_ext_schedule_last">Last: %1$s</string>
+    <string name="settings_ext_schedule_off">Off</string>
+    <string name="settings_ext_schedule_held">Waiting until the extension can run</string>
+    <string name="settings_ext_point_schedules">Automatic run</string>
+    <string name="settings_ext_point_notification_categories">Alert</string>
 </resources>

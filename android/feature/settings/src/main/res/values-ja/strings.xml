@@ -23,4 +23,21 @@
     <string name="settings_agent_icon_backdrop_circle">円形背景</string>
     <string name="settings_agent_engine_badge">ホストエンジンのバッジ</string>
     <string name="settings_agent_engine_badge_hint">エージェントアイコンの右下にホスト環境（Orca・herdr・Paseo・T3 Code）のバッジを表示します。</string>
+    <!-- #13402 Extension alerts in Settings › Notifications and Automatic runs on an extension's page. -->
+    <string name="settings_extension_alerts_title">拡張機能の通知</string>
+    <string name="settings_extension_alerts_footer">オフにすると、すべてのデバイスでこの通知が届かなくなります。</string>
+    <string name="settings_extension_alerts_toggle_failed">この通知を変更できませんでした：%1$s</string>
+    <!-- Secondary line of an Extension alerts row: the extension name followed by the plain reason the switch is unavailable. -->
+    <string name="settings_extension_alerts_row_subtitle">%1$s・%2$s</string>
+    <!-- can_disable=false means the extension is read-only (configured in the assistant's hub.json/manager.json, or an identity problem); the alert is not a required category. -->
+    <string name="settings_extension_alerts_reason_read_only">このアシスタントの設定ファイルで設定されているため、そこで変更してください</string>
+    <string name="settings_extension_alerts_reason_owner_only">この通知を変更できるのはオーナーだけです</string>
+    <string name="settings_ext_schedules_title">自動実行</string>
+    <string name="settings_ext_schedules_footer">これらはハブのマシンで自動的に実行されます。止めるには、上の一覧でオフにします。</string>
+    <string name="settings_ext_schedule_next">次回：%1$s</string>
+    <string name="settings_ext_schedule_last">前回：%1$s</string>
+    <string name="settings_ext_schedule_off">オフ</string>
+    <string name="settings_ext_schedule_held">拡張機能が実行できるまで待機中</string>
+    <string name="settings_ext_point_schedules">自動実行</string>
+    <string name="settings_ext_point_notification_categories">通知</string>
 </resources>

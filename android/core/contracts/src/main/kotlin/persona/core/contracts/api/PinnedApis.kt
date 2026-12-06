@@ -23,6 +23,7 @@ private class PinnedExtensionManagement(val source: ExtensionManagement, private
     ExtensionManagement by source {
     override suspend fun extensions() = withContext(pins) { source.extensions() }
     override suspend fun subscriptionSummary() = withContext(pins) { source.subscriptionSummary() }
+    override suspend fun notificationCategories() = withContext(pins) { source.notificationCategories() }
     override suspend fun listing() = withContext(pins) { source.listing() }
     override suspend fun extension(id: String) = withContext(pins) { source.extension(id) }
     override suspend fun setEnabled(id: String, enabled: Boolean, cascade: Boolean) = withContext(pins) { source.setEnabled(id, enabled, cascade) }

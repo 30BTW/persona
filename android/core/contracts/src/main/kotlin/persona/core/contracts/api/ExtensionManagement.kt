@@ -2,6 +2,7 @@ package persona.core.contracts.api
 
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.generated.ExtensionAlertCategories
+import persona.core.contracts.generated.ExtensionScheduleView
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -339,6 +340,12 @@ data class ExtensionDetail(
     val secretUsers: List<ExtensionSecretUser> = emptyList(),
     /** A secret provider's remembered hand-off rules, including on read-only providers. */
     val handoffRules: List<HandoffRule> = emptyList(),
+    /**
+     * The extension's scheduled jobs as owner-facing views (#13402, generated `ExtensionScheduleView`), one per item
+     * of the full manifest including switched-off jobs, after the contributions list on the extension page. Null when
+     * the hub/manager omits the field (an older hub or manager): the Automatic runs section renders nothing.
+     */
+    val schedules: List<ExtensionScheduleView>? = null,
 ) {
     /** Installed from an extension market (`market:<market>/<extension>`): a phone may upgrade and remove it. */
     val fromMarket: Boolean get() = origin?.startsWith("market:") == true
@@ -364,6 +371,7 @@ data class ExtensionDetail(
         @SerialName("pack_off") val packOff: List<String> = emptyList(),
         @SerialName("secret_users") val secretUsers: List<ExtensionSecretUser> = emptyList(),
         @SerialName("handoff_rules") val handoffRules: List<HandoffRule> = emptyList(),
+        val schedules: List<ExtensionScheduleView>? = null,
     )
 
     @Serializable
@@ -380,7 +388,7 @@ data class ExtensionDetail(
                 extra.ui.filter { it.placement.isEmpty() || it.placement == "extension_page" || it.placement == "plugin_page" || it.placement == "nav_page" },
                 extra.contributions, extra.nodeMachines?.takeIf { it.isNotBlank() },
                 extra.depends, extra.extensionPack, extra.packMembersFollow, extra.packOn, extra.packOff,
-                extra.secretUsers, extra.handoffRules,
+                extra.secretUsers, extra.handoffRules, extra.schedules,
             )
         }
     }

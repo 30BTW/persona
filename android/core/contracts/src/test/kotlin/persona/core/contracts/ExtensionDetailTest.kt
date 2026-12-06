@@ -6,6 +6,9 @@ import persona.core.contracts.api.ExtensionDependent
 import persona.core.contracts.api.ExtensionDetail
 import persona.core.contracts.api.ExtensionPackMember
 import persona.core.contracts.api.supportsExtensionSecretReferences
+import persona.core.contracts.generated.ExtensionScheduleRuleKind
+import persona.core.contracts.generated.ExtensionScheduleRunStatus
+import persona.core.contracts.generated.ExtensionScheduleState
 
 class ExtensionDetailTest {
     @Test fun integerStepDecodesFromTheFormAndIsOptional() {
@@ -145,5 +148,37 @@ class ExtensionDetailTest {
         assertEquals("One", detail.secrets[1].entryTitle)
         assertEquals("1234", detail.secrets[1].hint)
         assertEquals("One", detail.secretUsers.single().entryTitle)
+    }
+
+    @Test fun schedulesDecodeIncludingNextTextAndOmitToNullOnOlderHubs() {
+        val detail = ExtensionDetail.decode(JsonCodec.parseToJsonElement("""{
+            "id":"health-reminders",
+            "schedules":[
+                {
+                    "id":"water",
+                    "title":"Water reminders",
+                    "rule":{"kind":"interval","every_minutes":30},
+                    "rule_text":"Every 30 minutes",
+                    "state":"on",
+                    "next_run":"2026-12-07T07:00:00Z",
+                    "next_text":"Next: Mon, Dec 7, 15:00 GMT+8",
+                    "last_run":{"run":"20261207T063000Z-a1b2c3","due":"2026-12-07T06:30:00Z","status":"ok","status_text":"Done","attempt":1}
+                }
+            ]
+        }"""))
+        val schedule = detail.schedules!!.single()
+        assertEquals("water", schedule.id.raw)
+        assertEquals("Water reminders", schedule.title)
+        assertEquals(ExtensionScheduleRuleKind.Interval, schedule.rule.kind)
+        assertEquals(30, schedule.rule.everyMinutes)
+        assertEquals("Every 30 minutes", schedule.ruleText)
+        assertEquals(ExtensionScheduleState.On, schedule.state)
+        assertEquals("2026-12-07T07:00:00Z", schedule.nextRun)
+        assertEquals("Next: Mon, Dec 7, 15:00 GMT+8", schedule.nextText)
+        assertEquals(ExtensionScheduleRunStatus.Ok, schedule.lastRun?.status)
+        assertEquals("Done", schedule.lastRun?.statusText)
+
+        val older = ExtensionDetail.decode(JsonCodec.parseToJsonElement("""{"id":"legacy"}"""))
+        assertNull(older.schedules)
     }
 }

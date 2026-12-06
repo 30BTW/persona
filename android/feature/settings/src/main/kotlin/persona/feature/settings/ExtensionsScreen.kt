@@ -352,6 +352,7 @@ fun ExtensionPage(
                 secretProviderDetails(detail, machineList, res, busy = state.busy || state.saving || state.loadFailed,
                     onRemove = { removingRule = it })
                 contributions(detail, state.busy || state.saving || state.loadFailed, res) { item, on -> scope.launch { model.setContribution(item, on) } }
+                schedules(detail, res)
                 sandbox(detail.extension.sandbox, detail.extension.name.ifBlank { extensionId },
                     onAllow = api.adminNetworkUrl(extensionId)?.let { url -> { uri.openUri(url) } })
                 permissions(detail)
@@ -893,6 +894,26 @@ private fun LazyListScope.contributions(
     itemsIndexed(points, key = { _, it -> "point-${it.first}" }) { index, (point, ids) ->
         JGroupItem(GroupPosition.of(index, points.size)) { JRow(ExtensionText.point(res, point), value = ids.joinToString(res.getString(R.string.settings_ext_list_separator))) }
     }
+}
+
+/**
+ * Automatic runs (#13402, design section 8): one read-only row per `schedules[]` view of the details answer, right
+ * after the Contributions list whose per-job switches are the `schedules/<id>` contribution toggles above. Each row
+ * shows the server-translated job title and the composed second line ([ExtensionScheduleText]): the server's rule
+ * words, the server-worded `next_text` (or the old-hub device-zone fallback with an explicit zone label), the Off/Held
+ * words and the newest run's localized status. The section is omitted entirely when the details answer has no
+ * `schedules` field or an empty list (an older hub/manager).
+ */
+private fun LazyListScope.schedules(detail: ExtensionDetail, res: Resources) {
+    val schedules = detail.schedules?.takeIf { it.isNotEmpty() } ?: return
+    item("schedules-title") { JSectionHeader(stringResource(R.string.settings_ext_schedules_title)) }
+    itemsIndexed(schedules, key = { _, schedule -> "schedule-${schedule.id.raw}" }) { index, schedule ->
+        JGroupItem(GroupPosition.of(index, schedules.size)) {
+            val subtitle = ExtensionScheduleText.secondaryLine(res, schedule, locale = currentLocale)
+            JRow(schedule.title.ifBlank { schedule.id.raw }, subtitle = subtitle, subtitleLines = Int.MAX_VALUE, chevron = false)
+        }
+    }
+    item("schedules-note") { Note(stringResource(R.string.settings_ext_schedules_footer)) }
 }
 
 private fun LazyListScope.permissions(detail: ExtensionDetail) {

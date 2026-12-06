@@ -2,6 +2,7 @@ package persona.feature.settings
 
 import android.content.res.Resources
 import persona.core.contracts.MachineComputer
+import persona.core.contracts.parseTime
 import persona.core.contracts.pushManager
 import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.ManagerRoster
@@ -21,6 +22,9 @@ import persona.core.contracts.api.ExtensionNodeState
 import persona.core.contracts.api.ExtensionPermission
 import persona.core.contracts.api.ExtensionUpgrade
 import persona.core.contracts.api.ExtensionUpgradeNote
+import persona.core.contracts.generated.ExtensionScheduleState
+import persona.core.contracts.generated.ExtensionScheduleView
+import persona.core.designsystem.LocalizedFormats
 import persona.core.designsystem.Status
 import persona.core.designsystem.failureReasonText
 import kotlinx.coroutines.CancellationException
@@ -37,6 +41,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.time.ZoneId
+import java.util.Locale
 
 // Settings › Extensions (docs/extensions/extensions.md "App: Settings › Extensions"): the words, the draft of an extension's configuration, and the two
 // pages' models. The pages are in ExtensionsScreen.kt.
@@ -178,6 +184,8 @@ internal object ExtensionText {
         "browser" -> res.getString(R.string.settings_ext_point_browser)
         "widgets" -> res.getString(R.string.settings_ext_point_widgets)
         "shortcuts" -> res.getString(R.string.settings_ext_point_shortcuts)
+        "schedules" -> res.getString(R.string.settings_ext_point_schedules)
+        "notification_categories" -> res.getString(R.string.settings_ext_point_notification_categories)
         else -> name
     }
 
@@ -356,6 +364,67 @@ internal object ExtensionText {
             "error" -> error?.let { res.getString(R.string.settings_ext_program_error_detail, it) } ?: res.getString(R.string.settings_ext_program_error)
             else -> listOfNotNull(s.state, error).joinToString(res.getString(R.string.settings_ext_colon))
         }
+    }
+}
+
+/**
+ * The second line of one Automatic runs row on an extension's page (#13402, design sections 8 and 14, and the
+ * 2026-12-05 next-text controller change). The server writes the rule words ([ExtensionScheduleView.ruleText]), the
+ * state ([ExtensionScheduleState]) and the newest run's status words ([ExtensionScheduleRun.statusText]) in the request
+ * language and computes the state; this only composes those server values with the localized Next/Off/Held/Last labels.
+ *
+ * The next-time segment prefers the server-worded [ExtensionScheduleView.nextText]: a complete owner-facing phrase in the
+ * owner's time zone and request language that already carries the "Next:" label and an explicit zone offset (for
+ * example `Next: Mon, Dec 7, 07:00 GMT+8`), so the client never derives the owner's time zone. Only when talking to
+ * an older hub that sends `next_run` without `next_text` does the builder format the RFC 3339 instant in the DEVICE
+ * zone and append an explicit `GMT±h` zone label, so a reader on a device in another zone is never misled. Clients
+ * never format the rule, compute the state or map the status enum; absent optional segments are simply left out.
+ */
+internal object ExtensionScheduleText {
+    /** Joins the row's segments with the app's middle-dot separator. [zone] and [locale] parameterize the old-hub
+     *  fallback formatting for tests; production passes the device zone and the page locale. */
+    fun secondaryLine(
+        res: Resources,
+        schedule: ExtensionScheduleView,
+        zone: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): String = buildList {
+        schedule.ruleText.takeIf { it.isNotBlank() }?.let(::add)
+        when (schedule.state) {
+            ExtensionScheduleState.Off -> add(res.getString(R.string.settings_ext_schedule_off))
+            ExtensionScheduleState.Held -> add(res.getString(R.string.settings_ext_schedule_held))
+            else -> nextSegment(res, schedule, zone, locale)?.let(::add)
+        }
+        schedule.lastRun?.statusText?.takeIf { it.isNotBlank() }?.let { status ->
+            add(res.getString(R.string.settings_ext_schedule_last, status))
+        }
+    }.joinToString(" · ")
+
+    /** The "Next: …" segment, or null when the row has no next run to show (off/held/paused or an unparseable instant). */
+    fun nextSegment(
+        res: Resources,
+        schedule: ExtensionScheduleView,
+        zone: ZoneId,
+        locale: Locale,
+    ): String? {
+        // New hub (T13402-10b): the server phrase already includes the localized Next label and the owner-zone label.
+        schedule.nextText?.takeIf { it.isNotBlank() }?.let { return it.trim() }
+        // Older hub fallback: format the UTC instant in this device's zone and label that zone explicitly.
+        val instant = parseTime(schedule.nextRun) ?: return null
+        val whenText = LocalizedFormats.format(
+            instant, LocalizedFormats.MONTH_DAY_TIME_24, locale, zone,
+        )
+        return res.getString(R.string.settings_ext_schedule_next, "$whenText ${zoneLabel(instant, zone)}")
+    }
+
+    /** The explicit short offset label for the device-zone fallback, in the server's `GMT+8` / `GMT-5:30` style. */
+    fun zoneLabel(instant: java.time.Instant, zone: ZoneId): String {
+        val totalSeconds = zone.rules.getOffset(instant).totalSeconds
+        val sign = if (totalSeconds >= 0) "+" else "-"
+        val absolute = kotlin.math.abs(totalSeconds)
+        val hours = absolute / 3600
+        val minutes = (absolute % 3600) / 60
+        return if (minutes == 0) "GMT$sign$hours" else "GMT$sign$hours:%02d".format(minutes)
     }
 }
 
