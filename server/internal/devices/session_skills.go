@@ -60,11 +60,17 @@ func (d *Devices) prepareSessionSkills(params json.RawMessage) (json.RawMessage,
 		Text  string `json:"text"`
 		Owner string `json:"skill_owner"`
 	}
+	// A text or skill_owner that is not a string is refused here, before the node is asked: nothing was written
+	// (a held message fails as refused and does not hold the next one back).
 	if rawText, ok := jsonFieldFold(p, "text"); ok {
-		_ = json.Unmarshal(rawText, &fields.Text)
+		if err := json.Unmarshal(rawText, &fields.Text); err != nil {
+			return nil, err
+		}
 	}
 	if rawOwner, ok := p["skill_owner"]; ok {
-		_ = json.Unmarshal(rawOwner, &fields.Owner)
+		if err := json.Unmarshal(rawOwner, &fields.Owner); err != nil {
+			return nil, err
+		}
 	}
 	refs, err := assistantskills.References(fields.Text)
 	if err != nil {
