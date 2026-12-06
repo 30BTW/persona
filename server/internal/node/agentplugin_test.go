@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -118,6 +119,22 @@ func TestAssistantAllowsTheOfficeScript(t *testing.T) {
 	}
 }
 
+// A card-free/noninteractive Agent cannot answer a permission prompt. todo_visual must be in the start's own
+// --allowedTools flag under every registered namespace, while remaining caller-attributed to its assigned todo.
+func TestTodoVisualNeedsNoPermissionCardForNonInteractiveAgents(t *testing.T) {
+	n, home := testNode(t)
+	n.dir, n.bin = personaDir(home), "/usr/local/bin/personad"
+	allowed := strings.Split(n.agentAllowedTools(false), ",")
+	for _, name := range compat.MCPAllowedToolNames([]string{"todo_visual"}, false) {
+		if !slices.Contains(allowed, name) {
+			t.Errorf("noninteractive Agent would prompt or refuse %s; allowed tools = %v", name, allowed)
+		}
+	}
+	if !slices.Contains(assistantwire.AgentOwnTools, "todo_visual") || !slices.Contains(callerTools, "todo_visual") {
+		t.Fatal("todo_visual must be both card-free and attributed to the calling Agent session")
+	}
+}
+
 // An Agent Persona starts is allowed exactly its own Persona tools (assistantwire.AgentOwnTools, #4966), under both
 // names the node's mcp.json registers, and nothing else of Persona's: not its whole server, the phone's tools, a
 // connector's, dispatch or the assistant's own, which keep their card. Each is a tool the node names the calling
@@ -127,7 +144,7 @@ func TestAgentAllowsOnlyItsOwnPersonaTools(t *testing.T) {
 	n, home := testNode(t)
 	n.dir, n.bin = personaDir(home), "/usr/local/bin/personad"
 	var want []string
-	for _, tool := range []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "task_plan", "task_review"} {
+	for _, tool := range []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual", "task_plan", "task_review"} {
 		want = append(want, "mcp__persona__"+tool, "mcp__"+compat.MCPServer+"__"+tool)
 	}
 	got := strings.Split(n.agentAllowedTools(false), ",")

@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -360,7 +361,7 @@ func (s *Service) pageCreate(ctx context.Context, st pageStore, callMachine stri
 	var taken *db.AssistantPageTitleTakenError
 	switch {
 	case errors.As(err, &taken):
-		return viewToolJSON(map[string]any{"error": "exists", "id": taken.ID})
+		return assistantwire.ToolJSON(map[string]any{"error": "exists", "id": taken.ID})
 	case errors.Is(err, db.ErrAssistantPagesRate):
 		return "", pageWriteError(err)
 	case err != nil:
@@ -373,7 +374,7 @@ func (s *Service) pageCreate(ctx context.Context, st pageStore, callMachine stri
 		}
 		return "", err
 	}
-	return viewToolJSON(map[string]any{"id": p.ID, "version": p.Version, "status": p.Status})
+	return assistantwire.ToolJSON(map[string]any{"id": p.ID, "version": p.Version, "status": p.Status})
 }
 
 func (s *Service) pageUpdate(ctx context.Context, st pageStore, c pageCaller, in pageToolInput) (string, error) {
@@ -445,7 +446,7 @@ func (s *Service) pageUpdate(ctx context.Context, st pageStore, c pageCaller, in
 	} else {
 		s.pageWritten(row.ID)
 	}
-	return viewToolJSON(map[string]any{"version": row.Version})
+	return assistantwire.ToolJSON(map[string]any{"version": row.Version})
 }
 
 // writablePage is page id when the caller may write it.
@@ -538,7 +539,7 @@ func (s *Service) pageGetResponse(ctx context.Context, st pageStore, p *db.Assis
 	if readOnly {
 		out["read_only"] = true
 	}
-	return viewToolJSON(out)
+	return assistantwire.ToolJSON(out)
 }
 
 // pageEntry is one page as page list gives it.
@@ -570,7 +571,7 @@ func (s *Service) pageList(ctx context.Context, st pageStore, c pageCaller) (str
 	if c.main {
 		out["read_only"] = others // kept by other conversations: the owner may ask what they keep
 	}
-	return viewToolJSON(out)
+	return assistantwire.ToolJSON(out)
 }
 
 func (s *Service) pageOwnerSpaceHidden(ctx context.Context, callerSpace string, p *db.AssistantPageRow) bool {
@@ -601,7 +602,7 @@ func (s *Service) pageRemove(ctx context.Context, st pageStore, c pageCaller, in
 		}
 		s.closePageOffer(ctx, row, "offer_withdrawn")
 		s.pageRoutineDeleted(ctx, row.ID, cmp.Or(row.RoutineID, p.RoutineID))
-		return viewToolJSON(map[string]any{"status": row.Status})
+		return assistantwire.ToolJSON(map[string]any{"status": row.Status})
 	}
 	row, changed, err := st.RemoveAssistantPageWithReason(ctx, p.ID, db.AssistantPageRemovedByAgent, reason, time.Now())
 	if err != nil {
@@ -611,7 +612,7 @@ func (s *Service) pageRemove(ctx context.Context, st pageStore, c pageCaller, in
 		s.pageRoutineRemoved(ctx, row.ID, row.RoutineID)
 	}
 	s.pagesTold(ctx, row.ID, changed)
-	return viewToolJSON(map[string]any{"status": row.Status})
+	return assistantwire.ToolJSON(map[string]any{"status": row.Status})
 }
 
 // ---- the preview card ----

@@ -32,11 +32,11 @@ func TestSceneCoreListsPinned(t *testing.T) {
 			"schedule_followup", "space_state_update", "todo_get", "todo_list",
 		},
 		SceneAgent: {
-			"report_to_supervisor", "todo_bind_thread", "todo_decision_add", "todo_decisions",
+			"report_to_supervisor", "todo_bind_thread", "todo_decision_add", "todo_decisions", "todo_visual",
 		},
 		SceneAgentLeader: {
 			"report_to_supervisor", "task_plan", "task_review", "todo_bind_thread",
-			"todo_decision_add", "todo_decisions",
+			"todo_decision_add", "todo_decisions", "todo_visual",
 		},
 	}
 	for scene, wantNames := range want {
@@ -85,7 +85,7 @@ func TestSceneCoreByteBudgets(t *testing.T) {
 		{SceneLeader, LeaderCoreBudget, 58_000},
 		{SceneOrdinary, OrdinaryCoreBudget, 17_000},
 		{SceneSpace, SpaceCoreBudget, 17_000},
-		{SceneAgent, AgentCoreBudget, 11_500},
+		{SceneAgent, AgentCoreBudget, 12_200},
 		// Measured 25,575 bytes at merge base 5773b594 (see AgentLeaderCoreBudget comment); 27_000 is the
 		// tight growth-review bound above the pinned size, 28 KiB the hard cap.
 		{SceneAgentLeader, AgentLeaderCoreBudget, 27_000},

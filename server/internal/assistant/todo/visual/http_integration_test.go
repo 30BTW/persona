@@ -19,16 +19,23 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
 
-type visualHub struct{ assistant.Hub }
+type visualHub struct {
+	assistant.Hub
+	sessions map[string][]proto.Session
+}
 
 func (visualHub) Hello(context.Context) (assistant.Hello, error) {
 	return assistant.Hello{Assistant: assistant.Placement{MachineID: "visual-machine", Machines: []string{"visual-machine"}}}, nil
 }
-func (visualHub) DeviceCall(context.Context, assistant.DeviceCall) (json.RawMessage, error) {
+func (h visualHub) DeviceCall(_ context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
+	if call.Method == assistantwire.DeviceSessionsList {
+		return json.Marshal(map[string]any{"sessions": h.sessions[call.Device]})
+	}
 	return json.RawMessage(`{}`), nil
 }
 func (visualHub) AppCall(context.Context, assistant.AppCall) (json.RawMessage, error) {

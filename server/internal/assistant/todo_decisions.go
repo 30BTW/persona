@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -334,9 +335,8 @@ func (s *Service) cardDecisions(ctx context.Context, ix proto.Interaction, r pro
 	}
 }
 
-// agentDecisionTool runs todo_decisions / todo_decision_add for agent machine/session (#5279): the decisions of the
-// open todo it works on, read or noted by it. The todo is the agent's own (activeBySession), never one it names:
-// an agent cannot read or write another todo's decisions.
+// agentDecisionTool runs todo_decisions / todo_decision_add / todo_visual for agent machine/session (#5279, #23675).
+// The todo is the agent's own (activeBySession), never one it names: it cannot read or write another todo.
 func (s *Service) agentDecisionTool(ctx context.Context, machine, session, name string, args json.RawMessage, now time.Time) (string, error) {
 	if session == "" { // an older node names no session for these tools
 		return "", errors.New("Persona could not tell which agent session is calling (the node on this machine may be older than the hub)")
@@ -349,6 +349,9 @@ func (s *Service) agentDecisionTool(ctx context.Context, machine, session, name 
 		return "", errTodosUnavailable
 	}
 	t, ok := s.openTodoOfAgent(machine, session)
+	if name == "todo_visual" {
+		return visual.AgentTool(ctx, st, t, ok, machine, session, args, now)
+	}
 	if !ok {
 		return "You are not working on an open todo: there are no decisions to read or note.", nil
 	}

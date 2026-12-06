@@ -79,7 +79,7 @@ func (s *Service) toolView(ctx context.Context, machine, conversation, name stri
 		if err != nil {
 			return "", err
 		}
-		return viewToolJSON(map[string]any{"id": out.ID, "version": out.Version})
+		return assistantwire.ToolJSON(map[string]any{"id": out.ID, "version": out.Version})
 	}
 	if in.ID == "" {
 		return "", errors.New("id is required")
@@ -112,7 +112,7 @@ func (s *Service) toolView(ctx context.Context, machine, conversation, name stri
 				actions = append(actions, wireViewAction(*a))
 			}
 		}
-		return viewToolJSON(struct {
+		return assistantwire.ToolJSON(struct {
 			wire.AssistantView
 			Actions []wire.ViewAction `json:"actions"`
 		}{AssistantView: out, Actions: actions})
@@ -144,12 +144,7 @@ func (s *Service) toolView(ctx context.Context, machine, conversation, name stri
 		return "", err
 	}
 	s.viewChanged(out)
-	return viewToolJSON(map[string]any{"version": out.Version})
-}
-
-func viewToolJSON(v any) (string, error) {
-	raw, err := json.Marshal(v)
-	return string(raw), err
+	return assistantwire.ToolJSON(map[string]any{"version": out.Version})
 }
 
 // Persist first; only notifications are coalesced. A restart loses no card contents or feed positions.

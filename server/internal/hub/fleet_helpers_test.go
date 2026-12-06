@@ -146,7 +146,7 @@ func (h *Hub) mcpTools(assistant bool) []proto.Tool {
 	if !assistant {
 		for _, n := range []string{
 			"resource_status", "resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel",
-			"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread",
+			"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual",
 		} { // the agent tools the manager lists (assistant mcpTools and AgentTools)
 			t := prompts.Tool(n)
 			tools = append(tools, proto.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})

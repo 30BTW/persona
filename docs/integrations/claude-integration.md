@@ -340,7 +340,7 @@ cd server && GATEWAYLIVE=1 go test -tags gatewaylive -run TestGatewayToolSearchL
 
 An Agent Persona starts has Persona's MCP tools (`~/.persona/mcp.json`) and, in Claude Code's default mode, would ask
 before each call. Its own tools run without asking (#4966): `report_to_supervisor`, `todo_decisions`,
-`todo_decision_add`, `todo_bind_thread`, and a task leader's `task_plan` and `task_review`
+`todo_decision_add`, `todo_bind_thread`, `todo_visual` (only its currently assigned todo), and a task leader's `task_plan` and `task_review`
 (`assistantwire.AgentOwnTools`). They act only inside Persona and for the Agent calling them (the node names the session
 of its pane, `callerTools`), the manager bounds them (a report is rate limited; a leader's `task_plan` adds workers only
 below its own task, its `task_review` reaches only its direct workers), and a card for each one would ask the user about

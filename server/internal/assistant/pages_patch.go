@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -121,7 +122,7 @@ func (s *Service) pagePatch(ctx context.Context, st pageStore, p *db.AssistantPa
 	if patchedCount > 0 {
 		out["patched"] = patchedCount
 	}
-	return viewToolJSON(out)
+	return assistantwire.ToolJSON(out)
 }
 
 func hasNonNullJSON(raw json.RawMessage) bool {

@@ -1341,7 +1341,8 @@
         "mcp__jarvis__task_review",
         "mcp__jarvis__todo_bind_thread",
         "mcp__jarvis__todo_decision_add",
-        "mcp__jarvis__todo_decisions"
+        "mcp__jarvis__todo_decisions",
+        "mcp__jarvis__todo_visual"
       ],
       "path_tokens": [],
       "external_refs": []

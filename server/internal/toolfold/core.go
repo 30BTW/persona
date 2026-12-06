@@ -91,11 +91,11 @@ var sceneCores = map[Scene][]string{
 	},
 	SceneAgent: {
 		// assistantwire.AgentOwnTools without the leader's task_plan/task_review.
-		"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread",
+		"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual",
 	},
 	SceneAgentLeader: {
 		// The full card-free AgentOwnTools set.
-		"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread",
+		"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual",
 		"task_plan", "task_review",
 	},
 }

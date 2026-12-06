@@ -30,6 +30,7 @@
   "todo_decisions": "The task's decisions",
   "todo_decision_add": "Note a decision",
   "todo_bind_thread": "Link the task to a thread",
+  "todo_visual": "Refresh the task's smart view",
   "task_review": "Worker review",
   "dispatch_start": "Hand off to another computer",
   "dispatch_read": "Handed-off subtask",

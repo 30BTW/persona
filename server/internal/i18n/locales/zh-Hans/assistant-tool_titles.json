@@ -30,6 +30,7 @@
   "todo_decisions": "查看任务的决定",
   "todo_decision_add": "记下一个决定",
   "todo_bind_thread": "把任务关联到对话",
+  "todo_visual": "刷新任务智能视图",
   "task_review": "验收子任务",
   "dispatch_start": "交给另一台电脑",
   "dispatch_read": "查看交出的子任务",

@@ -67,7 +67,7 @@ func validate(in Input) (wire.View, json.RawMessage, string, error) {
 
 // Put is the internal Agent helper behind PUT /todos/{id}/visual. It validates the native UI v14
 // JSON, classifies sensitivity fail-closed, requires the text fallback, and upserts only todo_visuals.
-func Put(ctx context.Context, store Store, todoID string, in Input, now time.Time) (*assistantwire.TodoAdaptiveVisual, error) {
+func Put(ctx context.Context, store Store, todoID string, in Input, now time.Time, observed ...time.Time) (*assistantwire.TodoAdaptiveVisual, error) {
 	view, raw, summary, err := validate(in)
 	if err != nil {
 		return nil, err
@@ -83,9 +83,13 @@ func Put(ctx context.Context, store Store, todoID string, in Input, now time.Tim
 		return nil, db.ErrTodoNotFound
 	}
 	now = now.UTC()
+	freshness := []*time.Time{&todo.UpdatedAt, todo.LastReviewedAt, externalRunTime(todo)}
+	for i := range observed {
+		freshness = append(freshness, &observed[i])
+	}
 	sourceRev := in.SourceRev.UTC()
 	if sourceRev.IsZero() {
-		sourceRev = latestFreshness(&todo.UpdatedAt, todo.LastReviewedAt, externalRunTime(todo))
+		sourceRev = latestFreshness(freshness...)
 		if sourceRev.IsZero() {
 			sourceRev = now
 		}
@@ -108,7 +112,7 @@ func Put(ctx context.Context, store Store, todoID string, in Input, now time.Tim
 		}
 		return nil, err
 	}
-	return project(row, &view, &todo.UpdatedAt, todo.LastReviewedAt, externalRunTime(todo)), nil
+	return project(row, &view, freshness...), nil
 }
 
 // ReadAuxiliary logs and omits an unavailable or invalid generated visual without failing deterministic journey facts.
@@ -137,12 +141,13 @@ func Read(ctx context.Context, base any, todo assistantwire.TodoJourneyTodo, inc
 	if err != nil {
 		return nil, err
 	}
-	freshness := []*time.Time{&todo.UpdatedAt, &todo.LastReviewedAt, externalRunTimeValue(todo.ExternalRun)}
-	if todo.PRStatus != nil {
-		freshness = append(freshness, &todo.PRStatus.CheckedAt)
+	observed, err := freshnessTimes(ctx, store, todo)
+	if err != nil {
+		return nil, err
 	}
-	for i := range todo.OtherPRs {
-		freshness = append(freshness, &todo.OtherPRs[i].CheckedAt)
+	freshness := []*time.Time{&todo.UpdatedAt, &todo.LastReviewedAt}
+	for i := range observed {
+		freshness = append(freshness, &observed[i])
 	}
 	return project(row, &view, freshness...), nil
 }
@@ -168,14 +173,6 @@ func externalRunTime(todo *db.TodoRow) *time.Time {
 		return nil
 	}
 	at := todo.ExternalRun.UpdatedAt.UTC()
-	return &at
-}
-
-func externalRunTimeValue(run *assistantwire.TodoExternalRun) *time.Time {
-	if run == nil {
-		return nil
-	}
-	at := run.UpdatedAt.UTC()
 	return &at
 }
 

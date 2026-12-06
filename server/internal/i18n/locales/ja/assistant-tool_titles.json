@@ -30,6 +30,7 @@
   "todo_decisions": "タスクの決定事項",
   "todo_decision_add": "決定事項を記録",
   "todo_bind_thread": "タスクをスレッドに関連付け",
+  "todo_visual": "タスクのスマートビューを更新",
   "task_review": "サブタスクの検収",
   "dispatch_start": "別のコンピュータに依頼",
   "dispatch_read": "依頼したサブタスク",

@@ -235,7 +235,7 @@ const WorkCardTool = "persona_triage"
 // command line of the Claude Agents it starts (--allowedTools), the Paseo bridge for the Agents it creates
 // (integrations/paseo/lib/map.js OWN_TOOLS). Not the phone's tools, the connectors' or dispatch_start / dispatch_read:
 // they act outside Persona, or start and read an Agent on another computer, and still ask.
-var AgentOwnTools = []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "task_plan", "task_review"}
+var AgentOwnTools = []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual", "task_plan", "task_review"}
 
 // ExpandEventTool reads a payload delivered to the node-verified Persona session.
 const ExpandEventTool = "expand_event"
@@ -244,7 +244,7 @@ const ExpandEventTool = "expand_event"
 // reporting to the supervisor and the to-do it works on (decisions, thread, repositories and their links). Each acts
 // for the agent calling it, so the node names the session of the caller's pane for every one of them (node
 // callerTools). One list for both sides: a tool added here cannot reach the hub without its caller (#9089).
-var AgentToolNames = []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread",
+var AgentToolNames = []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual",
 	"todo_repositories_get", "todo_repositories_set", "todo_repository_links_set", "todo_repository_links_add"}
 
 const (
