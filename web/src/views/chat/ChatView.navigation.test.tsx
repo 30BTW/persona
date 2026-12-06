@@ -7,7 +7,8 @@ import { t } from "../../i18n";
 import { jumpWhenOpen } from "../../lib/forward";
 import { getFeedState } from "../../lib/feed";
 import { resetRoster, setRoster } from "../../lib/managers";
-import { applyCompleteSessions, reset } from "../../lib/store";
+import { setMainChatReturnPosition } from "../../lib/main-chat-return";
+import { applyCompleteSessions, getState, reset } from "../../lib/store";
 import type { Item, Session } from "../../lib/types";
 import { forgetExpanded } from "./expanded";
 import type { NavRailTick } from "../../lib/nav-rail";
@@ -24,12 +25,19 @@ const rail = vi.hoisted(() => ({
   props: undefined as { ticks: NavRailTick[]; onJump: (id: string) => Promise<void> } | undefined,
   toast: vi.fn(),
 }));
+const firstScreen = vi.hoisted(() => ({ pending: false, ready: Promise.resolve() }));
+vi.mock("../../lib/first-screen-gate", async (original) => ({
+  ...await original<typeof import("../../lib/first-screen-gate")>(),
+  isMainFirstScreenPending: () => firstScreen.pending,
+  afterFirstMessages: () => firstScreen.ready,
+}));
 vi.mock("./NavRail", () => ({ NavRail: (props: NonNullable<typeof rail.props>) => { rail.props = props; return null; } }));
 vi.mock("../../ui/atoms", async (importOriginal) => ({ ...await importOriginal<typeof import("../../ui/atoms")>(), toast: rail.toast }));
 const transcript = vi.hoisted(() => ({
   items: [] as Item[], loading: false, hasMore: false, streaming: "", error: "",
   firstRead: true, loadingEarlier: false,
   history: "" as string, replaceEpoch: 0,
+  earlierPage: undefined as symbol | undefined,
   loadEarlier: vi.fn<() => Promise<symbol | undefined>>(),
   reload: vi.fn(),
   expandFold: vi.fn<() => Promise<boolean>>(),
@@ -61,13 +69,14 @@ beforeEach(() => {
   rail.props = undefined;
   rail.toast.mockReset();
   pointer.fine = false;
+  history.replaceState(null, "");
   vi.stubGlobal("CSS", { escape: (s: string) => s });
   vi.stubGlobal("fetch", vi.fn(async (input) => Response.json(String(input).includes("from_seq=") ? { items: [hidden] } : {})));
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(5000);
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrolled });
   applyCompleteSessions(["one", "two"].map((sid) => ({ machine_id: "m", session_id: sid, title: sid, state: "idle", status: "idle" }) as Session));
-  Object.assign(transcript, { items: [question, fold, latest], loading: false, hasMore: false, firstRead: true, loadingEarlier: false, history: "", replaceEpoch: 0 });
+  Object.assign(transcript, { items: [question, fold, latest], loading: false, hasMore: false, firstRead: true, loadingEarlier: false, history: "", replaceEpoch: 0, earlierPage: undefined });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
@@ -85,33 +94,82 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("fills the feed when scrolling prepends an older assistant transcript page", async () => {
-  const sid = "paged-assistant-feed";
+function feedWindow(sid: string, { main = true, needsHistory = true } = {}) {
+  const mainId = "other-conversation";
+  if (!main) getState().assistant = { machine_id: "m", main: mainId, conversations: [] };
+  let open!: () => void;
+  firstScreen.pending = true;
+  firstScreen.ready = new Promise<void>((resolve) => {
+    open = () => { firstScreen.pending = false; resolve(); };
+  });
+  const tailQuery = main ? "?tail=40" : "?tail=200";
   const at = (minute: string) => `2026-11-10T08:${minute}:00Z`;
   const recent = { ...latest, ts: at("50") };
   const older = { ...question, ts: at("25") };
-  transcript.items = [recent];
-  transcript.hasMore = true;
+  transcript.items = needsHistory ? [older, recent] : [recent];
+  applyCompleteSessions([{ machine_id: "m", session_id: sid, title: sid, assistant: true, state: "idle", status: "idle" } as Session]);
   setRoster({ default: "assistant", managers: [{ id: "assistant", name: "Assistant", online: true, feed_tail: true }] });
   const queries: string[] = [];
   const card = (id: string, minute: string) => ({ id, at: at(minute), conversation: sid, kind: "notice" });
   vi.stubGlobal("fetch", vi.fn(async (input) => {
     const url = new URL(String(input), "http://localhost");
+    if (url.searchParams.has("from_seq")) return Response.json({ items: [hidden] });
     if (!url.pathname.endsWith("/feed")) return Response.json({});
-    queries.push(url.search);
-    if (url.searchParams.has("tail")) return Response.json({ items: [card("tail", "40")], watermark: at("55"), older_cursor: "one" });
-    if (url.searchParams.get("older_cursor") === "one") return Response.json({ items: [card("middle", "30")], older_cursor: "two" });
+    const tail = url.searchParams.get("tail");
+    const older = url.searchParams.get("older_cursor");
+    queries.push(tail ? `?tail=${tail}` : older ? `?older_cursor=${older}` : url.search);
+    if (tail) return Response.json({ items: [card("tail", "40")], watermark: at("55"), older_cursor: "one" });
+    if (older === "one") return Response.json({ items: [card("middle", "30")], older_cursor: "two" });
     return Response.json({ items: [card("older", "20")], older_cursor: "unused" });
   }));
-  const paint = () => root.render(<ChatView mid="m" sid={sid} assistant inPage />);
+  const paint = () => root.render(<ChatView mid="m" sid={sid} assistant inPage mainCache={main ? { scope: "test" } : undefined} />);
+  return { open, tailQuery, paint, queries, older, recent };
+}
+
+it.each([true, false])("defers automatic backfill only on the main conversation (main=%s)", async (main) => {
+  const { open, tailQuery, paint, queries } = feedWindow(`automatic-feed-${main}`, { main });
+  Object.assign(transcript, { loading: true, firstRead: false });
+  await act(async () => paint());
+  await imports();
+  expect(queries).toEqual([tailQuery]);
+
+  Object.assign(transcript, { loading: false, firstRead: true });
+  await act(async () => paint());
+  await imports();
+  if (main) {
+    expect(queries).toEqual([tailQuery]);
+    await act(async () => open());
+    await imports();
+  }
+  expect(queries).toEqual([tailQuery, "?older_cursor=one", "?older_cursor=two"]);
+  if (!main) {
+    expect(firstScreen.pending).toBe(true);
+    await act(async () => open());
+  }
+});
+
+it("starts main backfill outside cold startup without waiting on the first-message promise", async () => {
+  const { open, tailQuery, paint, queries } = feedWindow("warm-main-feed");
+  firstScreen.pending = false;
+  await act(async () => paint());
+  await imports();
+  expect(queries).toEqual([tailQuery, "?older_cursor=one", "?older_cursor=two"]);
+  await act(async () => open());
+});
+
+it("fills the feed immediately when scrolling prepends an older main transcript page", async () => {
+  const sid = "paged-assistant-feed";
+  const { open, tailQuery, paint, queries, older, recent } = feedWindow(sid, { needsHistory: false });
+  transcript.hasMore = true;
   transcript.loadEarlier.mockImplementationOnce(async () => {
     transcript.items = [older, recent];
     transcript.hasMore = false;
+    transcript.earlierPage = Symbol();
     paint();
-    return Symbol();
+    return transcript.earlierPage;
   });
   await act(async () => paint());
-  expect(queries).toEqual(["?tail=200&plans=ref"]);
+  expect(queries).toEqual([tailQuery]);
   await act(async () => {
     const el = scroller();
     el.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
@@ -122,7 +180,120 @@ it("fills the feed when scrolling prepends an older assistant transcript page", 
   await act(async () => {
     await vi.waitFor(() => expect(getFeedState().feeds[sid].map((item) => item.id)).toEqual(["older", "middle", "tail"]));
   });
-  expect(queries).toEqual(["?tail=200&plans=ref", "?older_cursor=one&plans=ref", "?older_cursor=two&plans=ref"]);
+  expect(queries).toEqual([tailQuery, "?older_cursor=one", "?older_cursor=two"]);
+  expect(firstScreen.pending).toBe(true);
+  await act(async () => open());
+});
+
+it("starts queued backfill on an upward scroll within the first two turns", async () => {
+  const { open, tailQuery, paint, queries } = feedWindow("scroll-in-first-window");
+  await act(async () => paint());
+  await imports();
+  expect(queries).toEqual([tailQuery]);
+  await act(async () => {
+    const el = scroller();
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+    el.scrollTop -= 100;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await imports();
+  expect(transcript.loadEarlier).not.toHaveBeenCalled();
+  expect(queries).toEqual([tailQuery, "?older_cursor=one", "?older_cursor=two"]);
+  expect(firstScreen.pending).toBe(true);
+  await act(async () => open());
+});
+
+async function openMainSearch() {
+  act(() => host.querySelector<HTMLButtonElement>("[data-assistant-name-menu]")!.click());
+  const search = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes(t("chat-chatview.search_menu")))!;
+  await act(async () => search.click());
+  await imports();
+}
+
+it("fills a main transcript page prepended by search while the gate is closed", async () => {
+  const { open, tailQuery, paint, queries, older, recent } = feedWindow("prepend-feed", { needsHistory: false });
+  transcript.hasMore = true;
+  transcript.loadEarlier.mockImplementationOnce(async () => {
+    Object.assign(transcript, { items: [older, recent], hasMore: false, earlierPage: Symbol() });
+    paint();
+    return transcript.earlierPage;
+  });
+  await act(async () => paint());
+  await openMainSearch();
+  expect(queries).toEqual([tailQuery]);
+  const loadEarlier = [...document.querySelectorAll<HTMLButtonElement>("[data-chat-search] button, [role=dialog] button")]
+    .find((button) => button.textContent === t("chat-chatsearch.load_earlier"))!;
+  await act(async () => loadEarlier.click());
+  await imports();
+  expect(transcript.loadEarlier).toHaveBeenCalledOnce();
+  expect(queries).toEqual([tailQuery, "?older_cursor=one", "?older_cursor=two"]);
+  expect(firstScreen.pending).toBe(true);
+  await act(async () => open());
+});
+
+it("starts feed backfill as soon as the reader picks a search hit", async () => {
+  const { open, tailQuery, paint, queries, older, recent } = feedWindow("search-feed");
+  transcript.items = [older, fold, recent];
+  await act(async () => paint());
+  await imports();
+  expect(queries).toEqual([tailQuery]);
+
+  await openMainSearch();
+  const input = document.querySelector<HTMLInputElement>("[data-chat-search] input")!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, hidden.text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await advance(250);
+  expect(queries).toEqual([tailQuery]);
+  let release!: (ok: boolean) => void;
+  transcript.expandFold.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-search-result]")!.click());
+  await imports();
+  expect(transcript.expandFold).toHaveBeenCalledExactlyOnceWith(fold);
+  try {
+    expect(queries).toEqual([tailQuery, "?older_cursor=one", "?older_cursor=two"]);
+    expect(firstScreen.pending).toBe(true);
+  } finally {
+    await act(async () => { open(); release(true); });
+  }
+});
+
+it("starts feed backfill when returning to a saved reading position", async () => {
+  const { open, tailQuery, paint, queries } = feedWindow("restore-feed");
+  history.replaceState({ chatPlace: { end: false, line: "older-row", offset: -20 } }, "");
+  await act(async () => paint());
+  await imports();
+  expect(queries).toEqual([tailQuery]);
+  const restore = [...host.querySelectorAll("button")].find((button) =>
+    button.textContent === t("chat-chatview.return_to_reading_position"))!;
+  await act(async () => restore.click());
+  await imports();
+  expect(queries).toEqual([tailQuery, "?older_cursor=one", "?older_cursor=two"]);
+  expect(firstScreen.pending).toBe(true);
+  await act(async () => open());
+});
+
+it("fills the feed immediately when the main conversation opens at a saved position", async () => {
+  const { open, tailQuery, paint, queries } = feedWindow("reopen-feed");
+  setMainChatReturnPosition("restore");
+  history.replaceState({ chatPlace: { end: false, line: "older-row", offset: -20 } }, "");
+  await act(async () => paint());
+  await imports();
+  expect(queries).toEqual([tailQuery, "?older_cursor=one", "?older_cursor=two"]);
+  expect(firstScreen.pending).toBe(true);
+  await act(async () => open());
+});
+
+it("drops deferred backfill when the reader leaves the conversation before the gate opens", async () => {
+  const { open, tailQuery, paint, queries } = feedWindow("left-before-feed");
+  await act(async () => paint());
+  await imports();
+  expect(queries).toEqual([tailQuery]);
+  await act(async () => root.render(null));
+  await act(async () => open());
+  await imports();
+  expect(queries).toEqual([tailQuery]);
 });
 
 async function pickFoldedHit() {

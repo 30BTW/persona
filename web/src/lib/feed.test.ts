@@ -194,6 +194,68 @@ describe("negotiated feed windows", () => {
     }
   });
 
+  it("keeps known plan decisions and the first watermark when an older page arrives", async () => {
+    const conversation = "tail-history-decisions";
+    const started: TaskPlan = { id: "already-started", conversation, tasks: [], state: "started" };
+    const dismissed: TaskPlan = { ...started, id: "already-dismissed", state: "dismissed" };
+    const pending: TaskPlan = { ...started, id: "still-pending", state: "open" };
+    const recovered: TaskPlan = { ...dismissed, id: "recovered-from-history" };
+    const planItem = (plan: TaskPlan): FeedItem => ({
+      ...item(conversation, plan.id, "20"), kind: "plan", ref: plan.id, body: { plan },
+    });
+    const queries = setup(conversation, (query) => {
+      if (query.has("tail")) return Response.json({
+        items: [item(conversation, "recent", "30")], watermark: at("31"), older_cursor: "history",
+        plans: { [started.id]: started, [dismissed.id]: dismissed, [pending.id]: pending },
+      });
+      if (query.has("older_cursor")) return Response.json({
+        items: [planItem({ ...pending, state: "dismissed" }), planItem(recovered)],
+        plans: { [started.id]: { ...started, state: "open" }, [dismissed.id]: { ...dismissed, state: "started" } },
+        pending_plan_ids: [], watermark: at("59"),
+      });
+      return Response.json({ items: [] });
+    });
+    await loadFeed(conversation, { main: true });
+    await loadEarlierFeed(conversation, Date.parse(at("25")));
+    expect(getFeedState().plans[started.id]?.state).toBe("started");
+    expect(getFeedState().plans[dismissed.id]?.state).toBe("dismissed");
+    expect(getFeedState().plans[pending.id]?.state).toBe("open");
+    expect(getFeedState().plans[recovered.id]?.state).toBe("dismissed");
+    await loadFeed(conversation);
+    const [first, history, delta] = queries.map((query) => new URLSearchParams(query));
+    expect(first.get("tail")).toBe("40");
+    expect(history.get("older_cursor")).toBe("history");
+    expect(delta.get("since")).toBe(at("31"));
+  });
+
+  it("uses only the first answer's watermark and prunes after draining pending pages", async () => {
+    const conversation = "tail-pending-boundary";
+    const kept: TaskPlan = { id: "pending-on-last-page", conversation, tasks: [], state: "open" };
+    const obsolete = { ...kept, id: "missing-from-pending-snapshot" };
+    let release!: (response: Response) => void;
+    const queries = setup(conversation, (query) => {
+      if (query.has("tail")) return Response.json({ items: [], watermark: at("31"), pending_plan_ids: [], pending_cursor: "one" });
+      if (query.get("pending_cursor") === "one") return Response.json({ items: [], pending_plan_ids: [], pending_cursor: "two" });
+      if (query.get("pending_cursor") === "two") return new Promise((resolve) => { release = resolve; });
+      return Response.json({ items: [] });
+    });
+    recordPlanDecision(kept, manager.id);
+    recordPlanDecision(obsolete, manager.id);
+    const opening = loadFeed(conversation, { main: true });
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    try {
+      expect(getFeedState().plans[kept.id]?.state).toBe("open");
+      expect(getFeedState().plans[obsolete.id]?.state).toBe("open");
+    } finally {
+      release(Response.json({ items: [], pending_plan_ids: [kept.id], watermark: at("59") }));
+      await opening;
+    }
+    expect(getFeedState().plans[kept.id]?.state).toBe("open");
+    expect(getFeedState().plans[obsolete.id]).toBeUndefined();
+    await loadFeed(conversation);
+    expect(new URLSearchParams(queries.at(-1)).get("since")).toBe(at("31"));
+  });
+
   it("uses the legacy cursor and timestamp paths for a manager without feed_tail", async () => {
     const conversation = "legacy-feed-requests";
     const later = item(conversation, "legacy-new", "11");
@@ -214,6 +276,7 @@ describe("negotiated feed windows", () => {
     const floor = at("35");
     const before = item(conversation, "old-tail", "30");
     const after = item(conversation, "new-tail", "40");
+    const beforePlan: TaskPlan = { id: "old-plan", conversation, tasks: [], state: "open" };
     let release!: (response: Response) => void;
     let cleared = false;
     const queries = setup(conversation, (query) => {
@@ -232,12 +295,13 @@ describe("negotiated feed windows", () => {
       expect(loadEarlierFeed(conversation, Date.parse(at("38")))).toBeUndefined();
       await loadFeed(conversation);
     } finally {
-      release(Response.json({ items: [before], older_cursor: "stale" }));
+      release(Response.json({ items: [before], older_cursor: "stale", plans: { [beforePlan.id]: beforePlan } }));
       await earlier;
     }
     await loadFeed(conversation);
     expect(queries).toEqual(["?tail=200&plans=ref", "?older_cursor=invalidated&plans=ref", "?tail=200&plans=ref", `?paginate=1&since=${encodeURIComponent(at("41"))}`]);
     expect(getFeedState().feeds[conversation]).toEqual([after]);
+    expect(getFeedState().plans[beforePlan.id]).toBeUndefined();
   });
 
   it("restarts the tail after a clear learned from an incremental response, then drops it on deletion", async () => {

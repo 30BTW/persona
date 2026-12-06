@@ -9,6 +9,7 @@ import { parseAPIError } from "./api-errors";
 import { getState, onHubEvent, refreshTodos, todosPushed } from "./store";
 import { applySnapshot, clearConversationCardSnapshot } from "./assistant-views";
 import type { AssistantView, ViewAction } from "./extension-wire";
+import { afterFirstMessages, isMainFirstScreenPending } from "./first-screen-gate";
 import { isResumed } from "./reconnect";
 import type { TaskBrief } from "./brief";
 import type { RuleSuggestion } from "./rule-suggestion";
@@ -603,6 +604,8 @@ const FEED_PAGE = 500;
 const FEED_PAGES = 40;
 // Leave room for a busy opening transcript window while bounding the first timeline read below a legacy page of 500.
 const FEED_TAIL = 200;
+// The main transcript opens with two turns. The server carries this limit into its older cursor.
+const MAIN_FEED_TAIL = 40;
 
 export interface FeedPage {
   items: FeedItem[];
@@ -625,7 +628,7 @@ const canApplyFeed = (conversation: string, scope: number) => scope === conversa
 
 /** A conversation's feed: its initial window or the changes since it was last read. A read asked for while one is out runs once more
  *  after it (a reconnect's hello during the first read on open was dropped, and what was pushed meanwhile stayed missing). */
-export async function loadFeed(conversation: string) {
+export async function loadFeed(conversation: string, { main = false } = {}) {
   if (deletedConversationID(conversation)) return;
   if (loading.has(conversation)) {
     again.add(conversation);
@@ -637,7 +640,7 @@ export async function loadFeed(conversation: string) {
       again.delete(conversation);
       const floor = feedClearFloor(conversation);
       try {
-        await readFeedPages(conversation);
+        await readFeedPages(conversation, { main });
       } catch {
         // A clear can invalidate an in-flight cursor. Only a newer boundary needs the queued refresh.
         if (floor === feedClearFloor(conversation)) break;
@@ -651,10 +654,12 @@ export async function loadFeed(conversation: string) {
 
 /** One bounded feed traversal. New hubs return a snapshot cursor; older hubs retain the timestamp fallback. */
 export async function loadBeforeClearFeed(conversation: string, signal: AbortSignal) {
-  await readFeedPages(conversation, true, signal);
+  await readFeedPages(conversation, { beforeClear: true, signal });
 }
 
-async function readFeedPages(conversation: string, beforeClear = false, signal?: AbortSignal) {
+async function readFeedPages(conversation: string, { beforeClear = false, signal, main = false }: {
+  beforeClear?: boolean; signal?: AbortSignal; main?: boolean;
+} = {}) {
   const scope = conversationDeletionScope();
   let floor = feedClearFloor(conversation);
   if (!beforeClear && !feedReads.has(conversation)) {
@@ -675,7 +680,8 @@ async function readFeedPages(conversation: string, beforeClear = false, signal?:
     const onAssistantPage = assistant?.main === conversation || assistant?.conversations?.some((c) => c.session_id === conversation);
     const manager = owner ?? (onAssistantPage ? assistant?.manager ?? roster?.default : undefined)
       ?? (roster?.managers.length === 1 ? roster.managers[0].id : undefined);
-    if (manager && managerOf(roster, manager)?.feed_tail === true && await readFeedTail(conversation, manager)) return;
+    const tailSize = main || assistant?.main === conversation ? MAIN_FEED_TAIL : FEED_TAIL;
+    if (manager && managerOf(roster, manager)?.feed_tail === true && await readFeedTail(conversation, manager, tailSize)) return;
   }
   const headers = tail ? stampedHeaders(tail.manager) : itemHeaders(owner);
   let last = beforeClear ? undefined : tail?.watermark ?? st.feeds[conversation]?.at(-1)?.at;
@@ -691,7 +697,7 @@ async function readFeedPages(conversation: string, beforeClear = false, signal?:
     if (currentFloor !== undefined && timeNs(res.clear_floor_at) !== currentFloor) return;
     if (cursor && floor !== currentFloor) return;
     if (tail && floor !== currentFloor) {
-      await readFeedPages(conversation);
+      await readFeedPages(conversation, { main });
       return;
     }
     floor = currentFloor;
@@ -744,12 +750,12 @@ function applyFeedPage(conversation: string, res: FeedPage, readingAt: number, o
   if (res.views || res.view_actions || res.view_blocks) applySnapshot(conversation, res);
 }
 
-async function readFeedTail(conversation: string, manager: string): Promise<boolean> {
+async function readFeedTail(conversation: string, manager: string, tailSize: number): Promise<boolean> {
   const scope = conversationDeletionScope();
   const readingAt = feedRevision;
   const endpoint = feedEndpoint(conversation);
   const headers = stampedHeaders(manager);
-  const first = await api<FeedPage>(`${endpoint}?tail=${FEED_TAIL}&plans=ref`, { headers });
+  const first = await api<FeedPage>(`${endpoint}?tail=${tailSize}&plans=ref`, { headers });
   if (!canApplyFeed(conversation, scope)) return true;
   if (!first.watermark) return false; // the manager may have rolled back since the roster was read
   if (first.clear_floor_at) setFeedClearFloor(conversation, first.clear_floor_at);
@@ -810,11 +816,20 @@ export function loadEarlierFeed(conversation: string, through: number): Promise<
   return earlier.done;
 }
 
-export function useEarlierFeed(conversation: string | undefined, oldest: number | undefined) {
+export function useEarlierFeed(conversation: string | undefined, oldest: number | undefined, deferOnMainStartup = false) {
   const tail = useFeed(() => conversation ? feedReads.get(conversation) : undefined);
   useEffect(() => {
-    if (tail && conversation && oldest !== undefined) void loadEarlierFeed(conversation, oldest);
-  }, [tail, conversation, oldest]);
+    if (!tail?.older || !conversation || oldest === undefined) return;
+    if (deferOnMainStartup && isMainFirstScreenPending()) {
+      // Wait before claiming the shared cursor so a reader can still start it right away.
+      let cancelled = false;
+      void afterFirstMessages().then(() => {
+        if (!cancelled && feedReads.get(conversation) === tail) void loadEarlierFeed(conversation, oldest);
+      });
+      return () => { cancelled = true; };
+    }
+    void loadEarlierFeed(conversation, oldest);
+  }, [tail, conversation, oldest, deferOnMainStartup]);
 }
 
 /** The main conversation's "Today" card, once a day (the hub makes it on the first ask). */

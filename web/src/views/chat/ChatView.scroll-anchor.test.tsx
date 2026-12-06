@@ -22,6 +22,7 @@ const transcript = vi.hoisted(() => ({
   replaceEpoch: 0,
   replacing: false,
   loading: false,
+  firstRead: false,
   error: "",
   hasMore: true,
   loadingEarlier: false,
@@ -37,7 +38,9 @@ vi.mock("./NavRail", async (importOriginal) => ({
 vi.mock("../../lib/panel", async (importOriginal) => ({ ...await importOriginal<typeof import("../../lib/panel")>(), usePanel: () => null }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 
-import { applyCompleteSessions, reset } from "../../lib/store";
+import { openFirstScreenGate, openFirstScreenGateForRoute } from "../../lib/first-screen-gate";
+import { resetRoster, setRoster } from "../../lib/managers";
+import { applyCompleteSessions, getState, reset } from "../../lib/store";
 const { ChatView } = await import("./ChatView");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -50,6 +53,7 @@ let top = 0;
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
+  transcript.firstRead = false;
   vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("{}", { status: 200 }))));
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => size.scrollHeight);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => size.clientHeight);
@@ -67,6 +71,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   reset();
+  resetRoster();
   vi.restoreAllMocks();
   vi.clearAllTimers();
   vi.useRealTimers();
@@ -86,6 +91,66 @@ const olderItems: Item[] = [
 ];
 
 describe("ChatView scroll anchor and loadEarlierNearTop guards", () => {
+  it("inserts a backfilled card between the first two turns without moving the reading row", async () => {
+    const sid = "feed-anchor";
+    openFirstScreenGateForRoute({ name: "persona" });
+    getState().assistant = { machine_id: "mac", main: sid, conversations: [] };
+    applyCompleteSessions([{ ...row, session_id: sid, assistant: true }]);
+    setRoster({ default: "assistant", managers: [{ id: "assistant", name: "Assistant", online: true, feed_tail: true }] });
+    Object.assign(transcript, { items: [...olderItems, ...currentItems], firstRead: true, hasMore: true, history: "h1" });
+    const notice = { id: "delayed-card", conversation: sid, kind: "notice", at: "2026-11-21T08:01:30Z", body: { text: "An earlier feed card" } };
+    let release!: (response: Response) => void;
+    const queries: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (!url.pathname.endsWith("/feed")) return Response.json({});
+      const tail = url.searchParams.get("tail");
+      const older = url.searchParams.get("older_cursor");
+      queries.push(tail ? `?tail=${tail}` : older ? `?older_cursor=${older}` : url.search);
+      if (tail) return Response.json({
+        items: [{ ...notice, id: "tail", at: "2026-11-21T08:02:20Z", body: {} }],
+        watermark: "2026-11-21T08:02:30Z", older_cursor: "history",
+      });
+      return new Promise<Response>((resolve) => { release = resolve; });
+    }));
+    size = { scrollHeight: 2000, clientHeight: 800 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const sc = this.closest("[data-chat-scroll]");
+      if (this === sc) return new DOMRect(0, 0, 800, size.clientHeight);
+      const rows = [...(sc?.querySelectorAll('[data-line], [data-testid="feed-notice"]') ?? [])]
+        .map((line) => line.matches("[data-line]") ? line.firstElementChild : line);
+      const index = rows.indexOf(this);
+      return index < 0 ? new DOMRect() : new DOMRect(0, 400 + index * 600 - top, 800, 600);
+    });
+    await act(async () => root.render(<ChatView mid="mac" sid={sid} assistant inPage />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(queries).toEqual(["?tail=40"]);
+    const sc = host.querySelector<HTMLElement>("[data-chat-scroll]")!;
+    expect(sc.textContent).toContain("older turn");
+    expect(sc.textContent).toContain("current turn");
+    expect(sc.textContent).not.toContain(notice.body.text);
+    await act(async () => {
+      openFirstScreenGate();
+      await vi.dynamicImportSettled();
+    });
+    expect(queries).toEqual(["?tail=40", "?older_cursor=history"]);
+
+    const offset = () => [...sc.querySelectorAll("[data-line]")]
+      .find((line) => line.textContent?.includes("current turn"))!.firstElementChild!.getBoundingClientRect().top;
+    act(() => {
+      sc.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
+      sc.scrollTop = 1100;
+      sc.dispatchEvent(new Event("scroll"));
+    });
+    const before = offset();
+    expect(before).toBe(-100);
+    size.scrollHeight += 600;
+    await act(async () => release(Response.json({ items: [notice] })));
+    expect(sc.querySelector('[data-testid="feed-notice"]')?.textContent).toBe(notice.body.text);
+    expect(offset()).toBe(before);
+    expect(sc.scrollTop).toBe(1700);
+  });
+
   it("keeps the visible turn through consecutive inserts above it with the same history front", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const scroller = this.closest("[data-chat-scroll]");
