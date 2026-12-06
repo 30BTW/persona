@@ -330,7 +330,7 @@ func TestCoreTaskReadPhasesAndLegacyRollups(t *testing.T) {
 					t.Errorf("%s list phase = %q, wait = %+v, want %q with no wait", row.Title, row.Phase, row.Wait, want)
 				}
 				detail := decodeTaskReply[taskDetails](t, e.must(http.MethodGet, "/api/v1/tasks/"+row.ID.String(), ""))
-				if detail.Task.TaskSummary != row {
+				if !bytes.Equal(mustJSON(detail.Task.TaskSummary), mustJSON(row)) { // by value: Idle is a pointer (#24352)
 					t.Errorf("%s detail summary = %+v, list summary = %+v", row.Title, detail.Task.TaskSummary, row)
 				}
 			}
