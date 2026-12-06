@@ -71,6 +71,35 @@ describe("history version switching", () => {
     expect(historical.banner).toEqual({ version_index: 1, total: 3, return_version_index: 3 });
   });
 
+  it("still says an earlier, read-only version when an older hub sends no count (#24309)", () => {
+    const tail: BranchPayload = {
+      branch_id: "tail",
+      group_id: "bg_tail",
+      anchor_item_id: anchor.id,
+      replaced_item_id: "rewound#0",
+      version_index: 1,
+      kind: "rewind",
+      read_only: true,
+      items: [{ id: "rewound#0", seq: 3, role: "user", kind: "text", text: "Rewound question" }],
+    };
+    const view = (branch: BranchPayload) => projectBranchView({
+      ...input,
+      active_items: [prior, anchor],
+      branch_payloads: { tail: branch },
+      selected_branch: { group_id: "bg_tail", branch_id: "tail" },
+    });
+    const older = view(tail);
+    expect(older.viewing_history).toBe(true);
+    expect(older.banner).toBeNull();
+    const html = renderToStaticMarkup(<HistoryBranchBanner banner={older.banner} onReturn={() => {}} />);
+    expect(html).toContain("正在查看历史版本 · 只读");
+    expect(html).toContain("返回当前版本");
+    expect(html).not.toMatch(/\d\/\d/);
+    expect(renderToStaticMarkup(
+      <HistoryBranchBanner banner={view({ ...tail, total: 2, return_version_index: 2 }).banner} onReturn={() => {}} />,
+    )).toContain("正在查看历史版本（1/2）· 只读");
+  });
+
   it("preserves the captured prefix when a newer page drops its anchor", () => {
     const prefix = slicePrefix(input.active_items, group.anchor_item_id);
     const historical = projectBranchView({
