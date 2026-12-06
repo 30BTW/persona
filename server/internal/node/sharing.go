@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
@@ -114,6 +117,64 @@ func (n *Node) isAssistantShareSession(sessionID, runtimeTranscript, path string
 	return path != "" && compat.IsAssistantTranscript(path)
 }
 
+func (n *Node) agyDesktopDataRoots() []string {
+	if dir := strings.TrimSpace(os.Getenv("ANTIGRAVITY_APP_DATA_DIR")); dir != "" {
+		return []string{dir}
+	}
+	if n.home == "" {
+		return nil
+	}
+	return []string{
+		filepath.Join(n.home, ".gemini", "antigravity"),
+		filepath.Join(n.home, ".gemini", "antigravity-ide"),
+	}
+}
+
+func (n *Node) agyDesktopRootFor(conversation string) string {
+	roots := n.agyDesktopDataRoots()
+	if len(roots) == 0 {
+		return ""
+	}
+	if !uuidRe.MatchString(conversation) {
+		return roots[0]
+	}
+	for _, root := range roots {
+		if agyHasConversation(root, conversation) {
+			return root
+		}
+	}
+	return roots[0]
+}
+
+// agyShareSource maps an agy CLI (agy-<uuid> or live herdr pane) or Antigravity
+// Desktop (desktop-agy-<uuid>) session ID to its data root and conversation UUID.
+// Scoped nodes refuse unscoped agy data roots.
+func (n *Node) agyShareSource(sessionID string) (dir, conversation string, supported bool) {
+	if conv, ok := agyConversationID(sessionID); ok {
+		if n.sessionScope != nil {
+			return "", "", false
+		}
+		return n.agyRootFor(conv), conv, true
+	}
+	if conv, ok := agyDesktopConversation(sessionID); ok {
+		if n.sessionScope != nil {
+			return "", "", false
+		}
+		return n.agyDesktopRootFor(conv), conv, true
+	}
+	if a, ok := n.agent(sessionID); ok && a.Agent == agyAgent && a.PaneID != "" && sessionID == otherSession(a) {
+		if n.sessionScope != nil {
+			return "", "", false
+		}
+		conv := n.agyConversation(sessionID, a.PaneID)
+		if conv == "" {
+			return "", "", true
+		}
+		return n.agyRootFor(conv), conv, true
+	}
+	return "", "", false
+}
+
 func (n *Node) shareProjection(ctx context.Context, params json.RawMessage) (devicewire.ShareProjection, error) {
 	var p devicewire.ShareProjectionRequest
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -128,7 +189,8 @@ func (n *Node) shareProjection(ctx context.Context, params json.RawMessage) (dev
 		return deny("source_unsupported")
 	}
 	_, codex := n.codexSource(sessionID)
-	if p.Incarnation == "" || (!validID(sessionID) && !codex && runtimeTranscript == "") {
+	agyDir, agyConv, agySupported := n.agyShareSource(sessionID)
+	if p.Incarnation == "" || (!validID(sessionID) && !codex && runtimeTranscript == "" && !agySupported) {
 		return deny("source_unsupported")
 	}
 	if state, ok := n.state.get(sessionID); ok && state.Incarnation != "" {
@@ -137,6 +199,21 @@ func (n *Node) shareProjection(ctx context.Context, params json.RawMessage) (dev
 		} else if state.Incarnation != p.Incarnation {
 			return deny("source_changed")
 		}
+	}
+	if agySupported {
+		if agyDir == "" || agyConv == "" {
+			return deny("source_incomplete")
+		}
+		brain, err := agyBrain(agyDir, agyConv)
+		if err != nil {
+			return deny("source_incomplete")
+		}
+		defer brain.Close()
+		fullPath := filepath.Join(agyDir, "brain", agyConv, filepath.FromSlash(agyFullTranscriptPath))
+		if n.isAssistantShareSession(sessionID, runtimeTranscript, fullPath) {
+			return deny("source_unsupported")
+		}
+		return transcript.CaptureAgyShareProjectionInRoot(ctx, brain, agyFullTranscriptPath, fullPath, p.Incarnation, p.Previous)
 	}
 	// Runtime-native Claude transcripts use the same complete schema-backed
 	// source. Runtime Item streams alone have no complete checkpoint contract.

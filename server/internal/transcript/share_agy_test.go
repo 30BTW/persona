@@ -1,0 +1,380 @@
+package transcript
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nwverse/persona/server/internal/devicewire"
+)
+
+func shareSyntheticAgyHistory() []byte {
+	return []byte(strings.Join([]string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"<USER_REQUEST>\nSynthetic direct CLI prompt\n</USER_REQUEST>"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","model":"synthetic-model","thinking":"Synthetic private reasoning","content":"Synthetic intermediate narration","tool_calls":[{"name":"read_file","args":{"Path":"/workspace/a.txt","password":"synthetic-arg-secret"}},{"name":"run_command","args":{"CommandLine":"echo ok"}}]}`,
+		// Out-of-order parallel tool completion: slot 1 (step_index 3) arrives before slot 0 (step_index 2).
+		`{"step_index":3,"source":"MODEL","type":"GENERIC","status":"ERROR","created_at":"2026-02-01T00:00:02Z","content":"Created At: 2026-02-01T00:00:02Z\nCompleted At: 2026-02-01T00:00:02Z\nOutput:\nignored","error":"Synthetic tool error Authorization: Bearer synthetic-err-token"}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:02Z","content":"Created At: 2026-02-01T00:00:01Z\nCompleted At: 2026-02-01T00:00:02Z\nOutput:\nSynthetic file output token=synthetic-out-secret","media":[{"mime_type":"image/png","uri":"file:///workspace/private.png"}]}`,
+		`{"step_index":4,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-02-01T00:00:03Z","content":"<SYSTEM_MESSAGE>Synthetic internal notification</SYSTEM_MESSAGE>"}`,
+		`{"step_index":5,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"2026-02-01T00:00:04Z","content":"Synthetic compaction summary"}`,
+		`{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:05Z","model":"synthetic-model","thinking":"More private reasoning","content":"Synthetic final answer"}`,
+	}, "\n") + "\n")
+}
+
+func TestShareAgyProjectionCompleteTurnsAndProvenance(t *testing.T) {
+	data := append(append([]byte(nil), shareSyntheticAgyHistory()...),
+		[]byte(`{"step_index":7,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:01:00Z","content":"<USER_REQUEST>\nSecond synthetic prompt\n</USER_REQUEST>"}`+"\n"+
+			`{"step_index":8,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:01:01Z","content":"Pending narration","tool_calls":[{"name":"read_file","args":{"Path":"/workspace/b.txt"}}]}`+"\n")...)
+
+	out, err := ProjectShareBytes(context.Background(), data, "synthetic-agy-source", "synthetic-incarnation", nil)
+	if err != nil || !out.Complete {
+		t.Fatalf("agy projection failed: %+v %v", out, err)
+	}
+	if out.Frontier.Adapter != "agy-jsonl.v1" {
+		t.Fatalf("adapter = %q, want agy-jsonl.v1", out.Frontier.Adapter)
+	}
+	if len(out.Messages) != 1 {
+		t.Fatalf("messages = %d, want 1 completed assistant turn: %+v", len(out.Messages), out.Messages)
+	}
+	// Two USER_INPUT rows (unknown_provenance) + one trailing unfinished turn.
+	if out.Omitted != 3 {
+		t.Fatalf("omitted = %d, want 3 (%v)", out.Omitted, out.Omissions)
+	}
+	wantOmissions := map[string]bool{"unknown_provenance": true, "unfinished_turn": true}
+	for _, reason := range out.Omissions {
+		delete(wantOmissions, reason)
+	}
+	if len(wantOmissions) != 0 {
+		t.Fatalf("missing expected omission reasons %v in %v", wantOmissions, out.Omissions)
+	}
+
+	msg := out.Messages[0]
+	if msg.Message.Role != devicewire.PublicShareRoleAssistant || msg.Message.Text != "Synthetic final answer" {
+		t.Fatalf("unexpected assistant message: %+v", msg.Message)
+	}
+	if msg.Timestamp.IsZero() {
+		t.Fatal("expected non-zero RFC3339 timestamp for receipt interleaving")
+	}
+	// Execution must have both tools (paired in tool_calls order despite out-of-order GENERIC steps) plus intermediate narration.
+	if len(msg.Message.Execution) != 3 {
+		t.Fatalf("execution len = %d, want 3: %+v", len(msg.Message.Execution), msg.Message.Execution)
+	}
+	tool0 := msg.Message.Execution[0]
+	tool1 := msg.Message.Execution[1]
+	narration := msg.Message.Execution[2]
+	if tool0.Kind != devicewire.ShareExecutionKindTool || tool0.Name != "read_file" || len(tool0.Results) != 1 || !strings.Contains(tool0.Results[0].Text, "Synthetic file output") {
+		t.Fatalf("tool0 pairing mismatch: %+v", tool0)
+	}
+	if strings.Contains(tool0.Results[0].Text, "Created At:") {
+		t.Fatalf("timestamp header was not stripped from tool output: %q", tool0.Results[0].Text)
+	}
+	if tool1.Kind != devicewire.ShareExecutionKindTool || tool1.Name != "run_command" || len(tool1.Results) != 1 || !strings.Contains(tool1.Results[0].Text, "Synthetic tool error") {
+		t.Fatalf("tool1 pairing mismatch: %+v", tool1)
+	}
+	if narration.Kind != devicewire.ShareExecutionKindText || narration.Text != "Synthetic intermediate narration" {
+		t.Fatalf("narration mismatch: %+v", narration)
+	}
+
+	raw, err := json.Marshal(out.Messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := string(raw)
+	for _, forbidden := range []string{
+		"Synthetic direct CLI prompt",
+		"Second synthetic prompt",
+		"Synthetic private reasoning",
+		"More private reasoning",
+		"Synthetic internal notification",
+		"Synthetic compaction summary",
+		"private.png",
+		"synthetic-arg-secret",
+		"synthetic-out-secret",
+		"synthetic-err-token",
+		"Pending narration",
+	} {
+		if strings.Contains(encoded, forbidden) {
+			t.Fatalf("forbidden/private text %q leaked into projection: %s", forbidden, encoded)
+		}
+	}
+}
+
+func TestShareAgyGapsSpilledOutputsRunningAndBackgroundWakeTurns(t *testing.T) {
+	// Covers:
+	// - Gap from a canceled parallel tool step (step_index 2 missing between slot 0=idx 1 and slot 2=idx 3).
+	// - Spilled external tool output (.system_generated/steps/<n>/output.txt) omitted as component_incomplete without reading side file.
+	// - Background GENERIC staying status=RUNNING in a completed turn.
+	// - Background SYSTEM_MESSAGE waking the model after a final answer without USER_INPUT (separate assistant turn, never merged).
+	data := []byte(strings.Join([]string{
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","tool_calls":[{"name":"read_file","args":{"Path":"/workspace/small.txt"}},{"name":"grep_search","args":{"Query":"canceled"}},{"name":"run_command","args":{"CommandLine":"huge-log"}},{"name":"run_command","args":{"CommandLine":"bg-task"}}]}`,
+		// Slot 0 (idx=1): normal complete inline output.
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:02Z","content":"Small inline output"}`,
+		// Slot 1 (idx=2): GAP (canceled step omitted from JSONL) - must not be guessed or filled with slot 2's output!
+		// Slot 2 (idx=3): spilled to external output.txt side file - execution entry must be omitted as component_incomplete.
+		`{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:03Z","content":"Created At: 2026-02-01T00:00:02Z\nCompleted At: 2026-02-01T00:00:03Z\nOutput:\nThe tool's output was truncated due to being too long. You can find the full output in a file at file:///workspace/.system_generated/steps/3/output.txt.\n\nPreview snippet"}`,
+		// Slot 3 (idx=4): stays RUNNING (backgrounded command).
+		`{"step_index":4,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-02-01T00:00:04Z","content":"Tool is running as a background task"}`,
+		// Gap at step_index 5 (canceled planner retry), final answer at step_index 6.
+		`{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:05Z","content":"First turn complete"}`,
+		// Background event wakes the model without any USER_INPUT.
+		`{"step_index":7,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-02-01T00:01:00Z","content":"<SYSTEM_MESSAGE>Background task finished</SYSTEM_MESSAGE>"}`,
+		`{"step_index":8,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:01:01Z","content":"Autonomous follow-up turn"}`,
+	}, "\n") + "\n")
+
+	out, err := ProjectShareBytes(context.Background(), data, "synthetic-agy-gaps", "inc-1", nil)
+	if err != nil || !out.Complete || out.Frontier.Adapter != "agy-jsonl.v1" {
+		t.Fatalf("projection: %+v %v", out, err)
+	}
+	if len(out.Messages) != 2 {
+		t.Fatalf("expected 2 separate assistant turns (not merged across background wake), got %d: %+v", len(out.Messages), out.Messages)
+	}
+	if out.Messages[0].Message.Text != "First turn complete" || out.Messages[1].Message.Text != "Autonomous follow-up turn" {
+		t.Fatalf("unexpected turn texts: %q, %q", out.Messages[0].Message.Text, out.Messages[1].Message.Text)
+	}
+	if out.Omitted != 1 || len(out.Omissions) != 1 || out.Omissions[0] != "component_incomplete" {
+		t.Fatalf("expected 1 component_incomplete omission for spilled output, got omitted=%d omissions=%v", out.Omitted, out.Omissions)
+	}
+	// Execution of turn 0 should retain slot 0 (inline), slot 1 (empty results, not guessed), slot 3 (RUNNING), and omit slot 2 (spilled).
+	exec := out.Messages[0].Message.Execution
+	if len(exec) != 3 {
+		t.Fatalf("expected 3 execution entries after omitting spilled tool, got %d: %+v", len(exec), exec)
+	}
+	if exec[0].Name != "read_file" || len(exec[0].Results) != 1 || exec[0].Results[0].Text != "Small inline output" {
+		t.Fatalf("slot 0 mismatch: %+v", exec[0])
+	}
+	if exec[1].Name != "grep_search" || len(exec[1].Results) != 0 {
+		t.Fatalf("canceled gap slot 1 was filled or shifted: %+v", exec[1])
+	}
+	if exec[2].Name != "run_command" || len(exec[2].Results) != 1 || exec[2].Results[0].Text != "Tool is running as a background task" {
+		t.Fatalf("running background slot 3 mismatch: %+v", exec[2])
+	}
+	raw, _ := json.Marshal(out.Messages)
+	for _, leaked := range []string{"huge-log", "output.txt", "Preview snippet", "Background task finished"} {
+		if strings.Contains(string(raw), leaked) {
+			t.Fatalf("spilled or internal content %q leaked: %s", leaked, raw)
+		}
+	}
+}
+
+func TestShareAgyRejectsTruncatedAndMalformedRecords(t *testing.T) {
+	cases := []struct {
+		name   string
+		data   string
+		reason string
+	}{
+		{
+			name:   "compact truncated_fields",
+			data:   `{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"Clipped","truncated_fields":["content"]}` + "\n",
+			reason: "source_incomplete",
+		},
+		{
+			name:   "missing step_index",
+			data:   `{"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"No index"}` + "\n",
+			reason: "source_incomplete",
+		},
+		{
+			name:   "malformed json after agy header",
+			data:   `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"hi"}` + "\n{broken\n",
+			reason: "source_incomplete",
+		},
+		{
+			name:   "unknown step type mid-file",
+			data:   `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"hi"}` + "\n" + `{"step_index":1,"source":"MODEL","type":"FUTURE_UNKNOWN_STEP","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"x"}` + "\n",
+			reason: "source_unsupported",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := ProjectShareBytes(context.Background(), []byte(tc.data), "synthetic-source", "synthetic-incarnation", nil)
+			if err != nil || out.Complete || out.Reason != tc.reason || len(out.Messages) != 0 {
+				t.Fatalf("got (%+v, %v), want incomplete reason=%q", out, err, tc.reason)
+			}
+		})
+	}
+}
+
+func TestShareAgyEOFRewritePruneAndRewindFrontiers(t *testing.T) {
+	ctx := context.Background()
+	base := shareSyntheticAgyHistory()
+	// Start a pending turn AND a partial trailing JSON line before frontier capture.
+	pendingTurn := `{"step_index":7,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:01:00Z","tool_calls":[{"name":"read_file","args":{"Path":"/workspace/c.txt"}}]}` + "\n"
+	partialLine := `{"step_index":8,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:01:01Z","content":"Partial`
+	observed := append(append(append([]byte(nil), base...), []byte(pendingTurn)...), []byte(partialLine)...)
+
+	first, err := ProjectShareBytes(ctx, observed, "source-1", "inc-1", nil)
+	if err != nil || !first.Complete || len(first.Messages) != 1 {
+		t.Fatalf("first projection: %+v %v", first, err)
+	}
+
+	// Finish the partial line + close the pending turn, AND append a brand-new completed future turn.
+	rest := ` tool output"}` + "\n" +
+		`{"step_index":9,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:01:02Z","content":"Pending turn finished"}` + "\n" +
+		`{"step_index":10,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:02:00Z","content":"Brand new future turn"}` + "\n"
+	appended := append(append([]byte(nil), observed...), []byte(rest)...)
+	next, err := ProjectShareBytes(ctx, appended, "source-1", "inc-1", &first.Frontier)
+	if err != nil || !next.Complete || len(next.Messages) != 3 {
+		t.Fatalf("next projection: %+v %v", next, err)
+	}
+	// Pending turn began before first.Frontier.EOF so its FirstSeen must stay < first.Frontier.EOF.
+	if next.Messages[1].Message.Text != "Pending turn finished" || next.Messages[1].FirstSeen >= first.Frontier.EOF {
+		t.Fatalf("pending turn became future content: firstSeen=%d eof=%d", next.Messages[1].FirstSeen, first.Frontier.EOF)
+	}
+	// Brand new turn began at/after first.Frontier.EOF so it is future-eligible.
+	if next.Messages[2].Message.Text != "Brand new future turn" || next.Messages[2].FirstSeen < first.Frontier.EOF {
+		t.Fatalf("future turn lost eligibility: firstSeen=%d eof=%d", next.Messages[2].FirstSeen, first.Frontier.EOF)
+	}
+
+	// Same-length byte rewrite (WriteFullTranscript) in accepted prefix must fail closed.
+	rewritten := append([]byte(nil), appended...)
+	rewritten[20] = 'X'
+	bad, err := ProjectShareBytes(ctx, rewritten, "source-1", "inc-1", &next.Frontier)
+	if err != nil || bad.Complete || bad.Reason != "source_changed" {
+		t.Fatalf("same-length rewrite accepted: %+v %v", bad, err)
+	}
+
+	// Pruned/truncated file (pruneTranscriptFile) must fail closed with source_changed.
+	pruned := base
+	prunedRes, err := ProjectShareBytes(ctx, pruned, "source-1", "inc-1", &next.Frontier)
+	if err != nil || prunedRes.Complete || prunedRes.Reason != "source_changed" {
+		t.Fatalf("pruned transcript accepted: %+v %v", prunedRes, err)
+	}
+
+	// Source identity replacement must fail closed.
+	replaced, err := ProjectShareBytes(ctx, appended, "source-other", "inc-1", &next.Frontier)
+	if err != nil || replaced.Complete || replaced.Reason != "source_changed" {
+		t.Fatalf("source replacement accepted: %+v %v", replaced, err)
+	}
+
+	// Post-frontier append-only rewind (earlier step_index) must fail closed with branch_changed.
+	rewound := append(append([]byte(nil), appended...),
+		[]byte(`{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:03:00Z","content":"Rewound replacement answer"}`+"\n")...)
+	branchBad, err := ProjectShareBytes(ctx, rewound, "source-1", "inc-1", &next.Frontier)
+	if err != nil || branchBad.Complete || branchBad.Reason != "branch_changed" {
+		t.Fatalf("post-frontier rewind accepted: %+v %v", branchBad, err)
+	}
+
+	// Post-frontier late GENERIC attempting to insert into an already-finalized earlier turn must fail closed.
+	lateMutate := append(append([]byte(nil), appended...),
+		[]byte(`{"step_index":4,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:03:05Z","content":"Late injection"}`+"\n")...)
+	lateBad, err := ProjectShareBytes(ctx, lateMutate, "source-1", "inc-1", &next.Frontier)
+	if err != nil || lateBad.Complete || lateBad.Reason != "branch_changed" {
+		t.Fatalf("retroactive late GENERIC accepted: %+v %v", lateBad, err)
+	}
+
+	// Pre-snapshot rewind: snapshot taken AFTER rewind hides abandoned branch and continues cleanly on active branch.
+	preRewind := []byte(strings.Join([]string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"Old prompt"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"Abandoned answer"}`,
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:10Z","content":"Active prompt"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:11Z","content":"Active answer"}`,
+	}, "\n") + "\n")
+	snap, err := ProjectShareBytes(ctx, preRewind, "source-rewind", "inc-1", nil)
+	if err != nil || !snap.Complete || len(snap.Messages) != 1 || snap.Messages[0].Message.Text != "Active answer" {
+		t.Fatalf("pre-snapshot rewind: %+v %v", snap, err)
+	}
+	continued := append(append([]byte(nil), preRewind...),
+		[]byte(`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:20Z","content":"Follow-up answer"}`+"\n")...)
+	snap2, err := ProjectShareBytes(ctx, continued, "source-rewind", "inc-1", &snap.Frontier)
+	if err != nil || !snap2.Complete || len(snap2.Messages) != 2 || snap2.Messages[1].Message.Text != "Follow-up answer" {
+		t.Fatalf("post-rewind continuation: %+v %v", snap2, err)
+	}
+
+	// Late parallel GENERIC arriving across a frontier while the turn is still pending stays on the
+	// same branch and preserves the pending turn's original FirstSeen (< frontier.EOF).
+	parallelPending := []byte(strings.Join([]string{
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","tool_calls":[{"name":"read_file","args":{"Path":"/workspace/x.txt"}},{"name":"read_file","args":{"Path":"/workspace/y.txt"}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:02Z","content":"Second slot finished first"}`,
+	}, "\n") + "\n")
+	pFirst, err := ProjectShareBytes(ctx, parallelPending, "source-parallel", "inc-1", nil)
+	if err != nil || !pFirst.Complete || len(pFirst.Messages) != 0 {
+		t.Fatalf("parallel pending frontier: %+v %v", pFirst, err)
+	}
+	parallelFinished := append(append([]byte(nil), parallelPending...),
+		[]byte(`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:03Z","content":"First slot arrived late"}`+"\n"+
+			`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:04Z","content":"Both parallel slots paired"}`+"\n")...)
+	pSecond, err := ProjectShareBytes(ctx, parallelFinished, "source-parallel", "inc-1", &pFirst.Frontier)
+	if err != nil || !pSecond.Complete || len(pSecond.Messages) != 1 {
+		t.Fatalf("parallel late arrival across frontier: %+v %v", pSecond, err)
+	}
+	if pSecond.Messages[0].FirstSeen >= pFirst.Frontier.EOF {
+		t.Fatalf("pending parallel turn became future content: firstSeen=%d eof=%d", pSecond.Messages[0].FirstSeen, pFirst.Frontier.EOF)
+	}
+	if len(pSecond.Messages[0].Message.Execution) != 2 ||
+		pSecond.Messages[0].Message.Execution[0].Results[0].Text != "First slot arrived late" ||
+		pSecond.Messages[0].Message.Execution[1].Results[0].Text != "Second slot finished first" {
+		t.Fatalf("parallel late arrival slot pairing mismatch: %+v", pSecond.Messages[0].Message.Execution)
+	}
+	// An out-of-range late GENERIC after the parallel batch triggers branch_changed rather than insertion.
+	outOfRangePending := append(append([]byte(nil), parallelPending...),
+		[]byte(`{"step_index":9,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:03Z","content":"Orphan"}`+"\n")...)
+	pOrphan, err := ProjectShareBytes(ctx, outOfRangePending, "source-orphan", "inc-1", nil)
+	if err != nil || !pOrphan.Complete {
+		t.Fatalf("orphan baseline: %+v %v", pOrphan, err)
+	}
+	outOfRangeLate := append(append([]byte(nil), outOfRangePending...),
+		[]byte(`{"step_index":5,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:04Z","content":"Out of range late"}`+"\n")...)
+	pOrphanLate, err := ProjectShareBytes(ctx, outOfRangeLate, "source-orphan", "inc-1", &pOrphan.Frontier)
+	if err != nil || pOrphanLate.Complete || pOrphanLate.Reason != "branch_changed" {
+		t.Fatalf("out-of-range late GENERIC accepted: %+v %v", pOrphanLate, err)
+	}
+}
+
+func TestCaptureAgyShareProjectionInRoot(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	logsDir := filepath.Join(dir, ".system_generated", "logs")
+	if err := os.MkdirAll(logsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rel := ".system_generated/logs/transcript_full.jsonl"
+	fullPath := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.WriteFile(fullPath, shareSyntheticAgyHistory(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	got, err := CaptureAgyShareProjectionInRoot(ctx, root, rel, fullPath, "inc-root", nil)
+	if err != nil || !got.Complete || got.Frontier.Adapter != "agy-jsonl.v1" || len(got.Messages) != 1 {
+		t.Fatalf("capture regular file: %+v %v", got, err)
+	}
+	// Missing file -> source_incomplete.
+	missing, err := CaptureAgyShareProjectionInRoot(ctx, root, ".system_generated/logs/missing.jsonl", fullPath, "inc-root", nil)
+	if err != nil || missing.Complete || missing.Reason != "source_incomplete" {
+		t.Fatalf("missing file: %+v %v", missing, err)
+	}
+	// Symlink -> source_unsupported.
+	symRel := ".system_generated/logs/symlink_full.jsonl"
+	if err := os.Symlink(fullPath, filepath.Join(dir, filepath.FromSlash(symRel))); err != nil {
+		t.Fatal(err)
+	}
+	sym, err := CaptureAgyShareProjectionInRoot(ctx, root, symRel, fullPath, "inc-root", nil)
+	if err != nil || sym.Complete || sym.Reason != "source_unsupported" {
+		t.Fatalf("symlink file: %+v %v", sym, err)
+	}
+}
+
+func TestShareAgyPrivateKeyAcrossAssistantSegments(t *testing.T) {
+	data := []byte(strings.Join([]string{
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"-----BEGIN RSA PRIVATE KEY-----","tool_calls":[{"name":"read_file","args":{"Path":"/workspace/a.txt"}}]}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:02Z","content":"ok"}`,
+		`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:03Z","content":"SyntheticSecretSuffix"}`,
+	}, "\n") + "\n")
+	out, err := ProjectShareBytes(context.Background(), data, "synthetic-source", "synthetic-incarnation", nil)
+	if err != nil || !out.Complete || out.Frontier.Adapter != "agy-jsonl.v1" {
+		t.Fatalf("projection: %+v %v", out, err)
+	}
+	if out.Omitted != 1 || len(out.Messages) != 0 {
+		t.Fatalf("expected omitted component_limit, got: %+v", out)
+	}
+	raw, _ := json.Marshal(out.Messages)
+	if strings.Contains(string(raw), "SyntheticSecretSuffix") {
+		t.Fatalf("cross-segment private-key suffix published: %s", raw)
+	}
+}

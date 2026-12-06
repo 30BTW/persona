@@ -400,6 +400,9 @@ func (d *Devices) newSnapshot(ctx context.Context, machine, session string) (sha
 	if err != nil {
 		return shareSnapshot{}, err
 	}
+	if len(p.Messages) == 0 {
+		return shareSnapshot{}, shareFail("source_incomplete")
+	}
 	for i := range p.Messages {
 		p.Messages[i].Message.ID = devicewire.PublicShareMessageID(rand.Text())
 	}
@@ -413,7 +416,7 @@ func selectShare(messages []devicewire.ShareProjectionMessage, selection devicew
 	}
 	switch selection.Mode {
 	case "all":
-		if selection.FromMessageID != "" || len(selection.MessageIDs) != 0 {
+		if selection.FromMessageID != "" || len(selection.MessageIDs) != 0 || len(messages) == 0 {
 			return nil, shareFault{400, "invalid_selection"}
 		}
 		return append([]devicewire.ShareProjectionMessage(nil), messages...), nil
@@ -427,7 +430,7 @@ func selectShare(messages []devicewire.ShareProjectionMessage, selection devicew
 			}
 		}
 	case "individual":
-		if selection.FromMessageID != "" {
+		if selection.FromMessageID != "" || len(selection.MessageIDs) == 0 {
 			return nil, shareFault{400, "invalid_selection"}
 		}
 		ids := map[devicewire.ShareMessageID]bool{}

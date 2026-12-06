@@ -102,14 +102,30 @@ func shareHuman(e entry) bool {
 // ProjectShareBytes bypasses the ordinary Item cache and all parser clipping.
 // Unknown provenance is omitted, never authorized from role=user or text matching.
 func ProjectShareBytes(ctx context.Context, data []byte, source, incarnation string, previous *devicewire.ShareFrontier) (devicewire.ShareProjection, error) {
-	first := data
-	if end := bytes.IndexByte(data, '\n'); end >= 0 {
-		first = data[:end]
-	}
+	first := firstNonEmptyLine(data)
 	if isCodexLine(first) {
 		return projectCodexShare(ctx, data, source, incarnation, previous)
 	}
+	if isAgyShareLine(first) {
+		return ProjectAgyShareBytes(ctx, data, source, incarnation, previous)
+	}
 	return projectShareBytes(ctx, data, source, incarnation, previous)
+}
+
+func firstNonEmptyLine(data []byte) []byte {
+	for len(data) > 0 {
+		line := data
+		if end := bytes.IndexByte(data, '\n'); end >= 0 {
+			line = data[:end]
+			data = data[end+1:]
+		} else {
+			data = nil
+		}
+		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+			return trimmed
+		}
+	}
+	return nil
 }
 func projectShareBytes(ctx context.Context, data []byte, source, incarnation string, previous *devicewire.ShareFrontier) (devicewire.ShareProjection, error) {
 	out := devicewire.ShareProjection{Messages: []devicewire.ShareProjectionMessage{}, Omissions: []string{}}
@@ -152,7 +168,7 @@ func projectShareBytes(ctx context.Context, data []byte, source, incarnation str
 		if json.Unmarshal(raw, &e) != nil {
 			return deny("source_incomplete")
 		}
-		if e.Type == "session_meta" || e.Type == "response_item" || e.Type == "event_msg" || e.Type == "history_mutation" {
+		if e.Type == "session_meta" || e.Type == "response_item" || e.Type == "event_msg" || e.Type == "history_mutation" || isAgyStepType(e.Type) {
 			return deny("source_unsupported")
 		}
 		id := e.UUID

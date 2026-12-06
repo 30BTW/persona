@@ -244,6 +244,47 @@ Supported complete sources:
 - Codex append-only `event_msg`/`item_completed` rollout records with explicit
   task-start/task-complete boundaries. Duplicate `response_item` model context
   is never published.
+- Antigravity CLI (`agy-<uuid>` and live panes resolved to a conversation UUID)
+  and Antigravity Desktop (`desktop-agy-<uuid>`) untruncated JSONL logs
+  (`agy-jsonl.v1`) at `<root>/brain/<uuid>/.system_generated/logs/transcript_full.jsonl`:
+  - Root resolution stays isolated by session kind so both can coexist on one
+    computer: `agy` CLI uses `$ANTIGRAVITY_CLI_CONFIG_DIR` or
+    `~/.gemini/antigravity-cli` (plus multi-account roots discovered from live
+    `agy` processes); Antigravity Desktop uses `$ANTIGRAVITY_APP_DATA_DIR`,
+    `~/.gemini/antigravity`, or `~/.gemini/antigravity-ide`. Files are opened
+    confined inside `brain/<uuid>` and must be regular files (no symlinks).
+  - Completeness: `transcript_full.jsonl` retains full, untruncated steps across
+    `CHECKPOINT` compaction. The clipped `transcript.jsonl` export (and any row
+    carrying `truncated_fields`) is refused as `source_incomplete`; the mutable
+    `conversations/<uuid>.db` database clears early steps in place on compaction
+    and is never read. Very long tool outputs spilled to external
+    `.system_generated/steps/<n>/output.txt` side files are outside the
+    prefix-hashed JSONL and are omitted as `component_incomplete` (never read
+    from side files or exposed as clipped notices, even with `show_tools` on).
+  - Turn boundaries and tamper detection: a `PLANNER_RESPONSE` with
+    `status:"DONE"`, non-empty content, and empty `tool_calls` closes an
+    assistant turn. Parallel `GENERIC` results pair by
+    `step_index - planner_step_index - 1` (out-of-order late arrivals are
+    accepted only within the active, unclosed tool batch; gaps from canceled
+    steps are never guessed; background wakes after a final answer open a
+    separate assistant turn rather than merging into the prior turn). `thinking`,
+    media, `CHECKPOINT`, and `SYSTEM_MESSAGE` rows are structurally excluded.
+    Because the host binaries can rewrite or prune the log in place or append
+    rewind branches with earlier `step_index` values, every refresh verifies
+    source identity, size, prefix/partial hashes, and active branch digest;
+    rewrites or prunes fail closed as `source_changed` and post-frontier rewinds
+    fail closed as `branch_changed`, pausing `include_future` while preserving
+    sealed history.
+  - Provenance: native `USER_INPUT` (`source:"USER_EXPLICIT"`) cannot
+    distinguish direct local typing from external RPC (`SendUserCascadeMessage`),
+    peer/A2A delivery, assistant prompts, or `/compact`, so it is omitted as
+    `unknown_provenance` (the same rule as Codex `UserMessage`). Human messages
+    come exclusively from verified, delivered `share_submission_receipts`. As a
+    result, for conversations typed directly in `agy` CLI or Antigravity Desktop
+    outside Persona, a share includes the assistant's completed turns (and tool
+    execution when `show_tools` is enabled) but not the locally typed prompts.
+    Both `share-catalog` and `share-preview` show the exact messages and
+    omission counts before link creation so there are no silent gaps.
 
 Runtime Item-only streams without a complete native source/checkpoint are denied
 as `source_unsupported`; this includes runtimes whose current bridge exports only
@@ -271,7 +312,10 @@ successfully delivered app-submission receipts are eligible. A receipt is not
 proof of model consumption or an assistant-parent association. An asynchronous
 initial-prompt registration alone leaves its submission delivery unknown; it is
 omitted unless authoritative native provenance resolves it. No echo/timestamp
-heuristic authorizes an ambiguous source row.
+heuristic authorizes an ambiguous source row. Sessions whose selectable content
+ends up empty after omissions are refused as `source_incomplete`, and empty
+selections are rejected (`400 invalid_selection`) rather than creating an empty
+share link.
 
 Attribution seals a complete bounded source, binds administrator/source/
 incarnation/assignment, and reopens and verifies the exact checkpoint before an
