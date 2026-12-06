@@ -17,6 +17,7 @@
   "seconds_other": "{count}秒",
   "not_back": "インストールしましたが、{wait}以内にハブに再接続できませんでした",
   "not_back_why": "インストールしましたが、{wait}以内にハブに再接続できませんでした：{why}",
+  "put_back_prev": "インストールしましたが、{wait}以内にハブに再接続できなかったため、以前のバージョンに戻しました",
   "still_old": "インストールしましたが、このコンピューターはまだ{version}で動作しています。personadを再起動してください",
   "not_restarted": "インストールしましたが、このコンピューターで動作中の node プロセスは置き換わりませんでした（{version} のまま）。personad を再起動してください",
   "save_progress_failed": "更新の進捗を保存できませんでした：{err}",

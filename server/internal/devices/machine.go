@@ -139,6 +139,7 @@ type Machine struct {
 	deploySource         string
 	deployVersion        string
 	deployRun            *deployRun
+	deployIdleHeld       bool // an automatic update found the node busy and waits: the fleet update goes on to the others
 	deployWatch          *nodeDeployWatch
 	switching            switchingQueue // bounded session.send queue during switching handover window (deploy_rpc.go)
 	updateHandoff        bool           // grace expired while waiting for idle: no new headless turns until the update settles
