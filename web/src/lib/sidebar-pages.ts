@@ -107,12 +107,14 @@ export function inList(pages: readonly SidebarPageLike[], prefs: SidebarPrefs): 
   return out;
 }
 
-/** The pages split as the sidebar draws them: the list, then what waits under More, both in the user's order. */
-export function arrangePages<T extends { k: string; group?: { id: string; title: string } }>(pages: readonly T[], prefs: SidebarPrefs): { shown: T[]; more: T[] } {
+/** The pages split as the sidebar draws them: the list, then what waits under More, both in the user's order; `keys`:
+ *  every page's key in that order (what a move hands to `placePage`). */
+export function arrangePages<T extends { k: string; group?: { id: string; title: string } }>(pages: readonly T[], prefs: SidebarPrefs): { shown: T[]; more: T[]; keys: string[] } {
   const byKey = new Map(pages.map((p) => [p.k, p]));
-  const all = ordered(pages.map((p) => p.k), prefs.order).map((k) => byKey.get(k)!);
+  const keys = ordered(pages.map((p) => p.k), prefs.order);
+  const all = keys.map((k) => byKey.get(k)!);
   const listed = inList(all, prefs);
-  return { shown: all.filter((p) => listed.has(p.k)), more: all.filter((p) => !listed.has(p.k)) };
+  return { shown: all.filter((p) => listed.has(p.k)), more: all.filter((p) => !listed.has(p.k)), keys };
 }
 
 /** One group of the sidebar's pages as drawn: its id, its title (none: Pages, which the app names) and its pages. */
@@ -132,15 +134,15 @@ export function pageGroups(pages: readonly { group?: { id: string; title: string
 }
 
 /** The pages split into their groups, in order, and what waits under More (drawn at the end of Pages). */
-export function arrangeSections<T extends { k: string; group?: { id: string; title: string } }>(pages: readonly T[], prefs: SidebarPrefs): { sections: PageSection<T>[]; more: T[] } {
-  const { shown, more } = arrangePages(pages, prefs);
+export function arrangeSections<T extends { k: string; group?: { id: string; title: string } }>(pages: readonly T[], prefs: SidebarPrefs): { sections: PageSection<T>[]; more: T[]; keys: string[] } {
+  const { shown, more, keys } = arrangePages(pages, prefs);
   const groups = pageGroups(pages, prefs);
   const ids = new Set(groups.map((g) => g.id));
   const groupOf = (p: T) => {
     const moved = prefs.assign?.[p.k];
     return moved !== undefined && ids.has(moved) ? moved : p.group && ids.has(p.group.id) ? p.group.id : "";
   };
-  return { sections: groups.map((g) => ({ ...g, pages: shown.filter((p) => groupOf(p) === g.id) })), more };
+  return { sections: groups.map((g) => ({ ...g, pages: shown.filter((p) => groupOf(p) === g.id) })), more, keys };
 }
 
 // ── the stored choices ───────────────────────────────────
@@ -203,9 +205,60 @@ export function showTurnedOnPage(k: string) {
   setPageShown(k, true);
 }
 
-/** The whole order, as the settings list now has it. */
+/** The most keys the hub takes in a list (server/internal/assistant/navigation.go sidebarPagesMost). */
+const MOST_KEYS = 256;
+
+/** `next`, the new order of the pages there are now, laid over the saved `order`: a page saved there that is not there now
+ *  (its module or its Labs switch off, its extension disabled) keeps its place, so it comes back where the user put it.
+ *  The pages there are take the saved places of pages there are, in their new order; the ones the saved order did not
+ *  have go after them. The iPhone's editor keeps places the same way (NavigationArrangement.applying(.reorder)). Past the
+ *  hub's limit, the last of the pages not there now give way. */
+export function keepAbsent(order: readonly string[], next: readonly string[]): string[] {
+  const now = [...new Set(next)];
+  const present = new Set(now);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  let i = 0;
+  for (const k of order) {
+    if (seen.has(k)) continue;
+    seen.add(k);
+    if (!present.has(k)) out.push(k);
+    else if (i < now.length) out.push(now[i++]);
+  }
+  out.push(...now.slice(i));
+  let spare = MOST_KEYS - now.length;
+  return out.length <= MOST_KEYS ? out : out.filter((k) => present.has(k) || spare-- > 0);
+}
+
+/** The whole order, as the list now has it (`keys`: every page there is now); a page not there now keeps its place. */
 export function setPageOrder(keys: readonly string[]) {
-  save({ ...getSidebarPrefs(), order: [...keys] });
+  const p = getSidebarPrefs();
+  save({ ...p, order: keepAbsent(p.order, keys) });
+}
+
+/** Where `placePage` puts a page: next to page `near` (before it, or `after` it), and in group `group` ("" the list's
+ *  top, a group's id, null under More; left out: the group it is in). */
+export type PagePlace = { near?: string; after?: boolean; group?: string | null };
+
+/** Moves page `k` among `keys` (every page there is now, in the user's order) and to another group in one change, so a
+ *  drag or a menu's move is one write to the hub. Moved under More it leaves any group it was moved to, so switched
+ *  back on later it returns to where it would be by default; moved to a group it is in the list there. */
+export function placePage(keys: readonly string[], k: string, place: PagePlace) {
+  const p = getSidebarPrefs();
+  let next = p;
+  if (place.near !== undefined && place.near !== k && keys.includes(place.near)) {
+    const rest = keys.filter((x) => x !== k);
+    rest.splice(rest.indexOf(place.near) + (place.after ? 1 : 0), 0, k);
+    if (rest.some((x, i) => x !== keys[i])) next = { ...next, order: keepAbsent(p.order, rest) };
+  }
+  if (place.group === null) {
+    const { [k]: _left, ...assign } = p.assign ?? {};
+    next = { ...next, shown: p.shown.filter((x) => x !== k), hidden: [...p.hidden.filter((x) => x !== k), k], assign };
+    if (!Object.keys(assign).length) delete next.assign;
+  } else if (place.group !== undefined) {
+    next = { ...next, hidden: p.hidden.filter((x) => x !== k), shown: p.shown.includes(k) ? p.shown : [...p.shown, k], assign: { ...p.assign, [k]: place.group } };
+  }
+  if (next !== p) save(next);
 }
 
 /** Moves `k` one place up (-1) or down (+1) among `keys` (the order shown). */
@@ -221,9 +274,20 @@ export function movePage(keys: readonly string[], k: string, by: -1 | 1) {
 /** Puts back choices as they were (a removed group's Undo). */
 export const restoreSidebarPrefs = (p: SidebarPrefs) => save(p);
 
-/** Back to the defaults: order, list, More and groups as if nothing had been chosen. */
-export function resetSidebarPrefs() {
+/** Back to the defaults: order, list, More and groups as if nothing had been chosen. Returns the choices it replaced,
+ *  for an Undo (`undoSidebarReset`). */
+export function resetSidebarPrefs(): SidebarPrefs {
+  const before = getSidebarPrefs();
   save(NONE);
+  return before;
+}
+
+/** A Reset's Undo: puts `before` back unless a newer arrangement (this device's or another's, through the hub) has
+ *  taken the defaults' place meanwhile; false then, and nothing changes. */
+export function undoSidebarReset(before: SidebarPrefs): boolean {
+  if (chosen(getSidebarPrefs())) return false;
+  save(before);
+  return true;
 }
 
 // ── groups (#9071) ───────────────────────────────────────

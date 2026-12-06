@@ -186,13 +186,13 @@ export function useNavPages() {
 
   // as arranged in Settings › General › Sidebar pages: the list, and the pages that wait under More (docs/web/web.md "The sidebar's pages")
   // and in their groups (#9071): `pages` is every group's in order, for the rail, the drawer and ⌘K
-  const { sections, more } = arrangeSections(all, useSidebarPrefs());
+  const { sections, more, keys: order } = arrangeSections(all, useSidebarPrefs());
   const pages = sections.flatMap((s) => s.pages);
   // the start page this load opened on, if it is not there after all, gives way to the main chat (lib/start-page.ts)
   const starredKnown = stars !== undefined;
   useStartPageCheck((k) => all.some((p) => p.k === k), board !== null, starredKnown, slotManager);
 
-  return { phase, online, total, main, pages, sections, more, all, starredKnown };
+  return { phase, online, total, main, pages, sections, more, order, all, starredKnown };
 }
 
 /** The pages under "More" as menu rows (the phone's grid, the rail): a choice opens the page, then `onNavigate`

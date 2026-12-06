@@ -414,7 +414,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     [assistant?.conversations, liveChats, manager],
   );
   const unarchived = allConversations.length;
-  const { phase, online, total, main: mainConversation, sections, more } = useNavPages();
+  const { phase, online, total, main: mainConversation, sections, more, order } = useNavPages();
   // every page is in the list again, the ones used now and then (Scheduled tasks, Knowledge, Machines, Settings) under
   // More with the others (the owner, 2026-12-01: as before, folded away)
   const gridPages = useMemo(() => sections.find((g) => !g.id)?.pages ?? [], [sections]);
@@ -423,7 +423,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const builtInPages = useMemo(() => gridPages.filter((p) => !p.k.startsWith("p:")), [gridPages]);
   const extensionPages = useMemo(() => gridPages.filter((p) => p.k.startsWith("p:")), [gridPages]);
   // a wide screen lists the pages in groups, as Lark does (SidebarPageList); a phone's drawer keeps the icons
-  const pageList = useMemo(() => arrangePageList(sections, gridMore), [sections, gridMore]);
+  const pageList = useMemo(() => arrangePageList(sections, gridMore, order), [sections, gridMore, order]);
   const pageNotice = useMemo(() => (active ? <HubNoticeLine /> : null), [active]);
   const mainWaiting = useMainWaiting(active ? mainConversation : undefined);
   // a phone's drawer has the pages as two rows of icons, so its first screen reaches the Agents (#1996)

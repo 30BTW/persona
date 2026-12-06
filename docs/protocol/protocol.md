@@ -7815,7 +7815,9 @@ every device of theirs follows it.
   own while there was no record (a hub or manager without the route, a new default manager) PUTs it when the answer has none.
 - `pages` is the sidebar's arrangement (#9071 groups, #13798 More), as the web keeps it (`web/src/lib/sidebar-pages.ts`):
   `{"order": [<page>], "shown": [<page>], "hidden": [<page>], "more"?: boolean, "groups"?: [{"id", "title"?}], "assign"?: {<page>: <group id>}, "removed"?: [<group id>]}`.
-  `order` is the user's order; `shown` / `hidden` the pages switched into the sidebar or put under More; `more` is a
+  `order` is the user's order, which keeps the pages not there now (a module or Labs page switched off, an extension
+  disabled) in their places so they come back there (#24252: the web and iOS write the new order of the pages there are
+  into the saved places of the pages there are; older web, Android and Harmony clients may drop them); `shown` / `hidden` the pages switched into the sidebar or put under More; `more` is a
   legacy field from older Web clients that could hide the More entry itself. Current Web accepts and ignores it, showing
   More whenever it holds a page; `groups` the groups in
   their order, where `""` is the built-in **Pages**, `u:<id>` a group the user made (a title is required) and any other id an
