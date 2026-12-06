@@ -228,7 +228,10 @@ func TestDistBudget(t *testing.T) {
 	// Excluding guest workers from refreshUsageWindows in Antigravity runtime.js (#23919) adds 5 B (413,787 B -> 413,792 B).
 	// Merged worker-pool admission control (#23614) adds 926 B (413,792 B -> 414,718 B), and guarding prompt-order.js
 	// against Inbox and Guest workers (#23944) adds 15 B (414,718 B -> 414,733 B).
-	const budget = 414_733
+	// Merged MCP tool folding in antigravity mcp-proxy.mjs (#23885) adds 1,311 B (414,733 B -> 416,044 B).
+	// Mapping Antigravity fork rewind cuts to dense native steps, reconciling odd/stale cuts before fork, and rejecting
+	// interrupt/close/modes while rewinding or forking (#23966) add 1,706 B (416,044 B -> 417,750 B).
+	const budget = 417_750
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
