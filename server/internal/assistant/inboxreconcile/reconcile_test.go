@@ -18,6 +18,7 @@ import (
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -208,11 +209,17 @@ type testHub struct {
 }
 
 func (testHub) Hello(context.Context) (assistant.Hello, error) {
-	return assistant.Hello{Locale: "en"}, nil
+	return assistant.Hello{
+		Locale:    "en",
+		Assistant: w.Placement{MachineID: "server", Machines: []string{"server"}},
+	}, nil
 }
 func (testHub) AppCall(_ context.Context, call assistant.AppCall) (json.RawMessage, error) {
-	if call.Method == w.InboxConfigMethod {
+	switch call.Method {
+	case w.InboxConfigMethod:
 		return json.RawMessage(`{}`), nil
+	case w.PhoneTools:
+		return json.RawMessage(`{"tools":[]}`), nil
 	}
 	return nil, fmt.Errorf("unexpected app call %s", call.Method)
 }
@@ -478,15 +485,34 @@ func TestServiceInboxReconcileEndToEndAndConcurrentRace(t *testing.T) {
 }
 
 type failingReconcileStore struct {
-	mu      sync.RWMutex
-	items   map[string][]byte
-	failPut error
+	mu       sync.RWMutex
+	items    map[string][]byte
+	settings map[string][]byte
+	failPut  error
 }
 
-func (s *failingReconcileStore) Setting(context.Context, string, any) (bool, error) {
-	return false, nil
+func (s *failingReconcileStore) Setting(_ context.Context, key string, out any) (bool, error) {
+	s.mu.RLock()
+	raw, ok := s.settings[key]
+	s.mu.RUnlock()
+	if !ok {
+		return false, nil
+	}
+	return true, json.Unmarshal(raw, out)
 }
-func (s *failingReconcileStore) PutSetting(context.Context, string, any) error { return nil }
+func (s *failingReconcileStore) PutSetting(_ context.Context, key string, val any) error {
+	raw, err := json.Marshal(val)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.settings == nil {
+		s.settings = map[string][]byte{}
+	}
+	s.settings[key] = raw
+	s.mu.Unlock()
+	return nil
+}
 func (s *failingReconcileStore) PutPlacement(context.Context, db.PlacementRow) error {
 	return nil
 }
@@ -668,5 +694,291 @@ func TestInboxReconcileFailedSaveRestoresFollow(t *testing.T) {
 	afterOK := getDetail()
 	if afterOK.DoneAt == nil || afterOK.Follow == nil || afterOK.Follow.CheckAt != nil || afterOK.Follow.Due {
 		t.Fatalf("reconcile after recovery did not settle cleanly: done=%v follow=%+v", afterOK.DoneAt, afterOK.Follow)
+	}
+}
+
+type mcpTestDevices struct {
+	assistant.Devices
+	machine string
+}
+
+func (d mcpTestDevices) Has(id string) bool         { return id == d.machine }
+func (d mcpTestDevices) Canonical(id string) string { return id }
+func (d mcpTestDevices) List() []devices.Summary    { return []devices.Summary{{ID: d.machine}} }
+func (d mcpTestDevices) ConnectedNodeIDs() []string { return []string{d.machine} }
+func (d mcpTestDevices) Summary(id string) (devices.Summary, bool) {
+	return devices.Summary{ID: id}, id == d.machine
+}
+func (d mcpTestDevices) Session(string, string) (proto.Session, bool) { return proto.Session{}, false }
+func (d mcpTestDevices) Sessions(string) ([]proto.Session, bool)      { return nil, true }
+
+func TestInboxReconcileMCPCallDispatchAndAuthorizationRace(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	updatedAt := now.Add(-5 * time.Minute)
+	const machine = "server"
+
+	seeded := assistant.InboxItem{
+		ID:        "gh:mcp:24643",
+		Source:    "github",
+		Kind:      assistant.KindBot,
+		Title:     "PR #24643 merged",
+		Tier:      assistant.TierFYI,
+		TriagedAt: "1",
+		Last:      "1",
+		StartedAt: updatedAt,
+		UpdatedAt: updatedAt,
+	}
+	itemRaw, err := json.Marshal(seeded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestRaw, err := json.Marshal(map[string]any{
+		"guest-conv": map[string]any{
+			"machine_id": machine,
+			"tools":      []string{inboxreconcile.ToolName},
+			"at":         now.Format(time.RFC3339),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasksRaw, err := json.Marshal([]map[string]any{{
+		"id":             "rt-page-1",
+		"page_id":        "page-1",
+		"run_machine_id": machine,
+		"run_session_id": "page-routine-1",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st := &failingReconcileStore{
+		items: map[string][]byte{seeded.ID: itemRaw},
+		settings: map[string][]byte{
+			"assistant":        []byte(`{"machine_id":"server"}`),
+			"assistant.guests": guestRaw,
+			"assistant.tasks":  tasksRaw,
+		},
+	}
+	svc := assistant.New(assistant.Options{
+		Hub:     &testHub{},
+		Store:   func() assistant.Store { return st },
+		Devices: mcpTestDevices{machine: machine},
+		Modules: []modapi.Module{},
+	})
+
+	getDetail := func() assistant.InboxItem {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/inbox/"+seeded.ID, nil)
+		req.Header.Set(assistant.RoleHeader, "full")
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET item: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var out assistant.InboxItem
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode item: %v", err)
+		}
+		return out
+	}
+
+	mcpTools := func(session string, isAssistant, guest bool) []proto.Tool {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"session_id": session,
+			"assistant":  isAssistant,
+			"guest":      guest,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, handled, err := svc.NodeRequest(ctx, machine, "mcp.tools", raw)
+		if err != nil || !handled {
+			t.Fatalf("mcp.tools(%s): handled=%v err=%v", session, handled, err)
+		}
+		tools, ok := out.(map[string]any)["tools"].([]proto.Tool)
+		if !ok {
+			t.Fatalf("mcp.tools(%s): unexpected payload %T", session, out)
+		}
+		return tools
+	}
+
+	mcpCall := func(payload map[string]any) (proto.ToolResult, error) {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return proto.ToolResult{}, err
+		}
+		out, handled, err := svc.NodeRequest(ctx, machine, "mcp.call", raw)
+		if err != nil {
+			return proto.ToolResult{}, err
+		}
+		if !handled {
+			return proto.ToolResult{}, errors.New("mcp.call was not handled")
+		}
+		res, ok := out.(proto.ToolResult)
+		if !ok {
+			return proto.ToolResult{}, fmt.Errorf("unexpected mcp.call output type %T", out)
+		}
+		return res, nil
+	}
+
+	// Discovery via mcp.tools: owner assistant conversation sees inbox_reconcile; unauthorized callers do not.
+	if !slices.ContainsFunc(mcpTools("conv-owner", true, false), func(tl proto.Tool) bool { return tl.Name == inboxreconcile.ToolName }) {
+		t.Fatal("owner assistant conversation did not discover inbox_reconcile via mcp.tools")
+	}
+	if slices.ContainsFunc(mcpTools("page-routine-1", true, false), func(tl proto.Tool) bool { return tl.Name == inboxreconcile.ToolName }) {
+		t.Fatal("page routine conversation should not discover inbox_reconcile via mcp.tools")
+	}
+	if slices.ContainsFunc(mcpTools("agent-1", false, false), func(tl proto.Tool) bool { return tl.Name == inboxreconcile.ToolName }) {
+		t.Fatal("non-assistant coding agent should not discover inbox_reconcile via mcp.tools")
+	}
+
+	before := getDetail()
+	doneArgs, err := json.Marshal(w.InboxReconcileRequest{
+		Action:      w.InboxReconcileDone,
+		ItemID:      w.ExternalInboxItemID(before.ID),
+		Version:     before.Version,
+		Reason:      "Pull request merged",
+		EvidenceURL: "https://github.com/org/repo/pull/24643",
+		ResolvedAt:  now.Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Unauthorized callers via real mcp.call (mcpCallWithOrigin) must all be refused without mutating the item.
+	denied := []struct {
+		name    string
+		payload map[string]any
+		wantSub string
+	}{
+		{
+			name: "non-assistant agent",
+			payload: map[string]any{
+				"session_id": "agent-1", "assistant": false,
+				"name": inboxreconcile.ToolName, "args": json.RawMessage(doneArgs),
+			},
+			wantSub: "unknown tool",
+		},
+		{
+			name: "registered guest conversation",
+			payload: map[string]any{
+				"session_id": "guest-conv", "assistant": true,
+				"name": inboxreconcile.ToolName, "args": json.RawMessage(doneArgs),
+			},
+			wantSub: "unknown tool",
+		},
+		{
+			name: "guest hint conversation",
+			payload: map[string]any{
+				"session_id": "guest-hint", "assistant": true, "guest": true,
+				"name": inboxreconcile.ToolName, "args": json.RawMessage(doneArgs),
+			},
+			wantSub: "unknown tool",
+		},
+		{
+			name: "page routine conversation",
+			payload: map[string]any{
+				"session_id": "page-routine-1", "assistant": true,
+				"name": inboxreconcile.ToolName, "args": json.RawMessage(doneArgs),
+			},
+			wantSub: "owner's own assistant conversations",
+		},
+		{
+			name: "inbox model call",
+			payload: map[string]any{
+				"session_id": "inbox-model-1", "assistant": true, "origin": assistant.OriginInbox,
+				"name": inboxreconcile.ToolName, "args": json.RawMessage(doneArgs),
+			},
+		},
+		{
+			name: "empty session",
+			payload: map[string]any{
+				"session_id": "", "assistant": true,
+				"name": inboxreconcile.ToolName, "args": json.RawMessage(doneArgs),
+			},
+			wantSub: "owner's own assistant conversations",
+		},
+	}
+	for _, tc := range denied {
+		res, callErr := mcpCall(tc.payload)
+		if callErr != nil {
+			t.Fatalf("%s: NodeRequest err=%v", tc.name, callErr)
+		}
+		if !res.IsError {
+			t.Fatalf("%s: expected error refusal, got success: %+v", tc.name, res)
+		}
+		if tc.wantSub != "" && (len(res.Content) == 0 || !strings.Contains(res.Content[0].Text, tc.wantSub)) {
+			t.Fatalf("%s: got %+v, want text containing %q", tc.name, res.Content, tc.wantSub)
+		}
+	}
+	if cur := getDetail(); cur.DoneAt != nil {
+		t.Fatalf("unauthorized mcp.call mutated inbox item: done_at=%v", cur.DoneAt)
+	}
+
+	// Eligible owner assistant conversation invoking mcp.call executes inbox_reconcile end-to-end (done -> undo),
+	// racing alongside unauthorized callers under -race.
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, callErr := mcpCall(map[string]any{
+				"session_id": "agent-race", "assistant": false,
+				"name": inboxreconcile.ToolName, "args": json.RawMessage(doneArgs),
+			})
+			if callErr != nil || !res.IsError {
+				t.Errorf("concurrent non-assistant call should fail: err=%v res=%+v", callErr, res)
+			}
+		}()
+	}
+
+	doneRes, err := mcpCall(map[string]any{
+		"session_id": "conv-owner", "assistant": true,
+		"name": inboxreconcile.ToolName, "args": json.RawMessage(doneArgs),
+	})
+	wg.Wait()
+	if err != nil {
+		t.Fatalf("owner mcp.call done err=%v", err)
+	}
+	if doneRes.IsError {
+		t.Fatalf("owner mcp.call done failed: %+v", doneRes.Content)
+	}
+	var doneOut w.InboxReconcileResult
+	if err := json.Unmarshal([]byte(doneRes.Content[0].Text), &doneOut); err != nil {
+		t.Fatalf("decode done result: %v (%s)", err, doneRes.Content[0].Text)
+	}
+	if !doneOut.Changed || doneOut.Action != w.InboxReconcileDone || doneOut.ReconcileID == "" || doneOut.Undo == nil {
+		t.Fatalf("unexpected done result: %+v", doneOut)
+	}
+	if cur := getDetail(); cur.DoneAt == nil {
+		t.Fatal("item not marked done after owner mcp.call")
+	}
+
+	// Undo via real mcp.call restores the item to open.
+	undoArgs, err := json.Marshal(w.InboxReconcileRequest{
+		Action:      w.InboxReconcileUndo,
+		ItemID:      w.ExternalInboxItemID(before.ID),
+		Version:     doneOut.Version,
+		ReconcileID: doneOut.ReconcileID,
+		Reason:      "Reopen after follow-up",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	undoRes, err := mcpCall(map[string]any{
+		"session_id": "conv-owner", "assistant": true,
+		"name": inboxreconcile.ToolName, "args": json.RawMessage(undoArgs),
+	})
+	if err != nil {
+		t.Fatalf("owner mcp.call undo err=%v", err)
+	}
+	if undoRes.IsError {
+		t.Fatalf("owner mcp.call undo failed: %+v", undoRes.Content)
+	}
+	if cur := getDetail(); cur.DoneAt != nil {
+		t.Fatalf("item still done after owner mcp.call undo: %+v", cur.DoneAt)
 	}
 }
