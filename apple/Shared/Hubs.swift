@@ -98,7 +98,7 @@ nonisolated struct PairedHub: Codable, Hashable, Sendable, Identifiable {
     /// SHA-256 (hex) of the pairing token `deviceID`'s token was traded for: the same pairing link handled again (scanned
     /// twice, opened from the camera too) keeps the device's token instead of going back to one the hub drops (#2766).
     var tradedPairing: String?
-    /// Other addresses of the same hub the user added (Settings › hub › Addresses, docs/operations/network.md
+    /// Other addresses of the same hub from pairing or Settings › hub › Addresses (docs/operations/network.md
     /// "Client-added candidates"), in the order to try after the paired one. nil in pairings saved before them.
     var addresses: [HubAddress]?
 
@@ -132,14 +132,34 @@ nonisolated struct PairedHub: Codable, Hashable, Sendable, Identifiable {
     /// Every address of the hub in the order to try: the paired one, then the added ones, each with this device's
     /// credential and only its own Cloudflare Access token.
     var configs: [ServerConfig] {
-        [config] + (addresses ?? []).map { ServerConfig(url: $0.url, token: config.token, access: $0.access) }
+        [config] + (addresses ?? []).map {
+            ServerConfig(url: $0.url, token: config.token, access: $0.access, spkiPin: $0.spkiPin)
+        }
+    }
+
+    /// Keep the saved order and access settings when a pairing link advertises an address already on the device.
+    mutating func mergePairingAddresses(_ direct: [ServerConfig]) {
+        var seen = Set([HubAddressInput.key(config.url)])
+        var merged: [HubAddress] = []
+        for var address in addresses ?? [] where seen.insert(HubAddressInput.key(address.url)).inserted {
+            if let candidate = direct.first(where: { HubAddressInput.key($0.url) == HubAddressInput.key(address.url) }) {
+                address.access = address.access ?? candidate.access
+                address.spkiPin = candidate.spkiPin ?? address.spkiPin
+            }
+            merged.append(address)
+        }
+        for candidate in direct where seen.insert(HubAddressInput.key(candidate.url)).inserted {
+            merged.append(HubAddress(url: HubAddressInput.normalized(candidate.url), access: candidate.access, spkiPin: candidate.spkiPin))
+        }
+        addresses = merged.isEmpty ? nil : merged
     }
 }
 
-/// An address the user added for a paired hub, with the Cloudflare Access service token for that address, if any.
+/// An additional address, with credentials or a TLS pin scoped to that address.
 nonisolated struct HubAddress: Codable, Hashable, Sendable {
     var url: URL
     var access: HubAccess?
+    var spkiPin: HubTLSPin? = nil
 }
 
 /// What Settings › hub › Addresses makes of the text typed (docs/operations/network.md "Client-added candidates"). Text
@@ -165,9 +185,31 @@ nonisolated enum HubAddressInput: Equatable, Sendable {
         if full.hasSuffix("/") { full.removeLast() }
         guard let parts = URLComponents(string: full), let scheme = parts.scheme?.lowercased() else { self = .invalid; return }
         guard scheme == "http" || scheme == "https" else { self = .unsupportedScheme; return }
-        guard parts.host?.isEmpty == false, parts.port.map({ (1...65535).contains($0) }) ?? true,
-              let url = URL(string: full), let key = Self.key(url) else { self = .invalid; return }
+        guard let url = Self.validURL(full),
+              HubAddressScope.allowsAddedAddress(url),
+              let key = Self.key(url) else { self = .invalid; return }
         self = existing.contains { Self.key($0) == key } ? .duplicate(url) : .ready(url)
+    }
+
+    static func validURL(_ text: String) -> URL? {
+        guard text.utf8.count <= 2048,
+              !text.contains(where: \.isWhitespace),
+              let parts = URLComponents(string: text),
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              let host = parts.host, !host.isEmpty, !host.utf8.contains(where: { $0 <= 32 || $0 == 127 }),
+              parts.port.map({ (1...65535).contains($0) }) ?? true
+        else { return nil }
+        return parts.url
+    }
+
+    static func normalized(_ url: URL) -> URL {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.scheme = parts.scheme?.lowercased()
+        parts.percentEncodedHost = parts.percentEncodedHost?.lowercased()
+        var path = parts.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        parts.percentEncodedPath = path
+        return parts.url ?? url
     }
 
     /// The same address however it is written: scheme and host in any case, the default port written or not, a
@@ -211,6 +253,7 @@ nonisolated struct HubRegistry: Codable, Hashable, Sendable {
             // The hub's Cloudflare Access token as it is now (set or cleared since the watch's token was issued), for the
             // same hub's address only.
             w.access = CloudflareAccess.sameOrigin(w.url, hub.config.url) ? hub.config.access : nil
+            if CloudflareAccess.sameOrigin(w.url, hub.config.url) { w.spkiPin = hub.config.spkiPin }
             configs[g] = w
         }
         return (configs, missing)
@@ -307,7 +350,7 @@ nonisolated enum HubGrouping {
 }
 
 /// A parsed `persona://pair?…` link, keeping its target `hub` id and candidate addresses (`alt`, `via`) alongside
-/// `ServerConfig` (#19592). Links without both `hub` and `via` stay on the existing pairing path (`usesViaPairing == false`).
+/// `ServerConfig` (#19592).
 nonisolated struct PairingLink: Hashable, Sendable {
     static let maxAltCandidates = 8
     static let maxViaCandidates = 8
@@ -325,13 +368,16 @@ nonisolated struct PairingLink: Hashable, Sendable {
     var alt: [URL] = []
     /// Member hub relay addresses (`via=`), validated (`https` only; loopback `http` in DEBUG), deduplicated, and capped.
     var via: [URL] = []
+    private var fingerprint: HubTLSPin?
+    private var tlsPort: Int?
 
     /// True only when the link carries both a target `hub` id and at least one accepted `via` member address.
-    /// Legacy links (no `via`, or no `hub`) stay on the existing pairing path unchanged.
     var usesViaPairing: Bool {
         guard let hubID, !hubID.isEmpty else { return false }
         return !via.isEmpty
     }
+
+    var usesMultiAddressPairing: Bool { !alt.isEmpty || usesViaPairing }
 
     init(config: ServerConfig, hubID: String? = nil, alt: [URL] = [], via: [URL] = []) {
         let trimmed = hubID?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -355,44 +401,54 @@ nonisolated struct PairingLink: Hashable, Sendable {
 
         var alt: [URL] = []
         for item in items where item.name == "alt" {
-            guard alt.count < Self.maxAltCandidates,
-                  let raw = item.value,
-                  let candidate = Self.validatedCandidate(raw, allowHTTP: true, allowDebugLoopbackHTTP: allowDebugLoopbackHTTP),
+            if alt.count >= Self.maxAltCandidates { break }
+            guard let raw = item.value,
+                  let candidate = HubAddressInput.validURL(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  Self.allowsCandidate(candidate, allowLANHTTP: true, allowDebugLoopbackHTTP: allowDebugLoopbackHTTP),
                   let key = Self.dedupeKey(candidate),
                   seen.insert(key).inserted
             else { continue }
-            alt.append(candidate)
+            alt.append(HubAddressInput.normalized(candidate))
         }
 
         var via: [URL] = []
         for item in items where item.name == "via" {
-            guard via.count < Self.maxViaCandidates,
-                  let raw = item.value,
-                  let candidate = Self.validatedCandidate(raw, allowHTTP: false, allowDebugLoopbackHTTP: allowDebugLoopbackHTTP),
+            if via.count >= Self.maxViaCandidates { break }
+            guard let raw = item.value,
+                  let candidate = HubAddressInput.validURL(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  Self.allowsCandidate(candidate, allowLANHTTP: false, allowDebugLoopbackHTTP: allowDebugLoopbackHTTP),
                   let key = Self.dedupeKey(candidate),
                   seen.insert(key).inserted
             else { continue }
-            via.append(candidate)
+            via.append(HubAddressInput.normalized(candidate))
         }
 
         self.config = config
         self.hubID = hubID
         self.alt = alt
         self.via = via
+        fingerprint = items.first(where: { $0.name == "fp" })?.value.flatMap(HubTLSPin.init)
+        tlsPort = items.first(where: { $0.name == "tls" })?.value.flatMap(Int.init).flatMap { (1...65535).contains($0) ? $0 : nil }
     }
 
-    /// Candidates probed concurrently during `via` pairing: primary `url` first (rank 0, 0), `alt` next (rank 0, 1+),
-    /// then `via` members (rank 1, 0). Every candidate checks `hub_id == hub` or `center.hub_id == hub`.
+    private var pairingPrimary: ServerConfig {
+        var primary = config
+        primary.spkiPin = pin(for: primary.url) ?? primary.spkiPin
+        return primary
+    }
+
+    /// Direct addresses check `hub_id`. With a relay list the probe may also accept `center.hub_id` (#19592).
+    /// The primary is preferred, followed by other direct addresses and then the relays.
     func pairingCandidates() -> [HubRoute.Candidate] {
         var out: [HubRoute.Candidate] = [
-            HubRoute.Candidate(config: config, hub: nil, center: true, address: 0, hubID: hubID, allowCenter: true)
+            HubRoute.Candidate(config: pairingPrimary, hub: nil, center: true, address: 0, hubID: hubID, allowCenter: usesViaPairing)
         ]
         for (i, u) in alt.enumerated() {
             let access = CloudflareAccess.sameOrigin(u, config.url) ? config.access : nil
-            out.append(HubRoute.Candidate(config: ServerConfig(url: u, token: config.token, access: access),
-                                          hub: nil, center: true, address: i + 1, hubID: hubID, allowCenter: true))
+            out.append(HubRoute.Candidate(config: ServerConfig(url: u, token: config.token, access: access, spkiPin: pin(for: u)),
+                                          hub: nil, center: true, address: i + 1, hubID: hubID, allowCenter: usesViaPairing))
         }
-        for u in via {
+        for u in usesViaPairing ? via : [] {
             let access = CloudflareAccess.sameOrigin(u, config.url) ? config.access : nil
             out.append(HubRoute.Candidate(config: ServerConfig(url: u, token: config.token, access: access),
                                           hub: nil, center: false, address: 0, hubID: hubID, allowCenter: true))
@@ -404,24 +460,17 @@ nonisolated struct PairingLink: Hashable, Sendable {
         HubAddressInput.key(url) ?? HubRoute.key(url)
     }
 
-    private static func validatedCandidate(_ raw: String, allowHTTP: Bool, allowDebugLoopbackHTTP: Bool) -> URL? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace),
-              let comps = URLComponents(string: trimmed),
-              let scheme = comps.scheme?.lowercased(),
-              comps.user == nil, comps.password == nil, comps.query == nil, comps.fragment == nil,
-              let host = comps.host, !host.isEmpty,
-              comps.port.map({ (1...65535).contains($0) }) ?? true,
-              let url = comps.url
-        else { return nil }
-        switch scheme {
-        case "https":
-            return url
-        case "http":
-            return (allowHTTP || (allowDebugLoopbackHTTP && HubAddressScope.isLoopback(url))) ? url : nil
-        default:
-            return nil
-        }
+    private static func allowsCandidate(_ url: URL, allowLANHTTP: Bool, allowDebugLoopbackHTTP: Bool) -> Bool {
+        let scheme = url.scheme?.lowercased()
+        if HubAddressScope.isLoopback(url) { return scheme == "http" && allowDebugLoopbackHTTP }
+        return (scheme == "https" || allowLANHTTP) && HubAddressScope.allowsAddedAddress(url)
+    }
+
+    /// The hub's own listener uses `fp`. Reverse proxies and members with their own TLS use system trust.
+    private func pin(for url: URL) -> HubTLSPin? {
+        guard url.scheme?.lowercased() == "https",
+              HubAddressScope.isIPLiteral(url) || (url.port ?? 443) == tlsPort else { return nil }
+        return fingerprint
     }
 }
 
@@ -646,14 +695,20 @@ nonisolated enum HubRoute {
     static func healthInspect(_ candidate: Candidate, direct: Bool = true, session: URLSession = .shared)
         async -> (outcome: HubOutcome, identity: HealthIdentity?) {
         let config = candidate.config
-        var req = URLRequest(url: APIClient(config: config).url("/api/v1/health", direct: direct), timeoutInterval: 3)
+        var req = URLRequest(url: APIClient(config: config).url("/api/v1/health", direct: direct),
+                             cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
         req.httpMethod = "GET"
         RequestClientMetadata.current.apply(to: &req)
         CloudflareAccess.apply(config.access, to: &req, hub: config.url) // Access in front would answer with its login
         let data: Data, resp: URLResponse
         do {
-            (data, resp) = try await session.data(for: req, delegate: HubRedirects.shared)
+            (data, resp) = try await config.session(for: req, otherwise: session).data(for: req, delegate: HubOriginRedirects.strict)
         } catch {
+            // URLSession reports a rejected trust challenge as cancelled, independently of probe cancellation.
+            if config.spkiPin != nil, CloudflareAccess.sameOrigin(req.url, config.url),
+               !Task.isCancelled, (error as? URLError)?.code == .cancelled {
+                return (.untrusted, nil)
+            }
             return (HubOutcome(failure: error), nil)
         }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0

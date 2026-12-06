@@ -819,7 +819,7 @@ final class LiveConnection {
         let config = credential?(given) ?? given
         if config != given { self.config = config }
         var comps = URLComponents(url: config.url.appending(path: "/api/v1/ws"), resolvingAgainstBaseURL: false)!
-        comps.scheme = config.url.scheme == "https" ? "wss" : "ws"
+        comps.scheme = config.url.scheme?.lowercased() == "https" ? "wss" : "ws"
         comps.queryItems = Self.queryItems(cursor, sessionList: usesSessionList, extensionStream: usesExtensionUIStream, sessionLive: true,
                                            todoReceipts: Self.asksTodoReceipts(RequestClientMetadata.current), countsView: usesCountsView)
         var req = URLRequest(url: HubTransport.resolve(comps.url!, hub: config.url))
@@ -828,8 +828,8 @@ final class LiveConnection {
         RequestClientMetadata.current.apply(to: &req)
         req.timeoutInterval = 15
         resumed = false // until this socket's hello says so
-        let t = session.webSocketTask(with: req)
-        t.delegate = HubRedirects.shared
+        let t = config.session(for: req, otherwise: session).webSocketTask(with: req)
+        t.delegate = config.spkiPin == nil ? HubRedirects.shared : HubOriginRedirects.strict
         t.maximumMessageSize = 64 << 20
         task = t
         state = .connecting
@@ -841,7 +841,7 @@ final class LiveConnection {
     }
 
     /// Opens a short-lived authenticated WebSocket to read the first `hello` frame and closes it right away.
-    /// Used during pairing with `hub` + `via` (#19592) to verify the center's `hub_id` before saving the pairing.
+    /// Used during pairing to verify the target's `hub_id` before saving the pairing.
     nonisolated static func fetchHello(_ config: ServerConfig, timeout: Duration = .seconds(15)) async throws -> HubHello {
         var comps = URLComponents(url: config.url, resolvingAgainstBaseURL: false)!
         var base = comps.percentEncodedPath
@@ -854,8 +854,8 @@ final class LiveConnection {
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         RequestClientMetadata.current.apply(to: &req)
         req.timeoutInterval = 15
-        let task = URLSession.shared.webSocketTask(with: req)
-        task.delegate = HubRedirects.shared
+        let task = config.session(for: req, otherwise: .shared).webSocketTask(with: req)
+        task.delegate = HubOriginRedirects.strict
         task.maximumMessageSize = 64 << 20
         let timedOut = OSAllocatedUnfairLock(initialState: false)
         let timer = Task {

@@ -197,7 +197,7 @@ nonisolated enum DeviceCredentialTrade {
               r.hubs[i].config == expected.config, r.hubs[i].watch == expected.watch,
               r.hubs[i].watchDeviceID == expected.watchDeviceID else { return nil }
         var out = r
-        out.hubs[i].watch = ServerConfig(url: expected.config.url, token: token.token)
+        out.hubs[i].watch = ServerConfig(url: expected.config.url, token: token.token, spkiPin: expected.config.spkiPin)
         out.hubs[i].watchDeviceID = token.id
         return out
     }

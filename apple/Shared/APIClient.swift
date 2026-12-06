@@ -7,6 +7,7 @@ nonisolated struct ServerConfig: Codable, Hashable, Sendable {
     /// The hub's Cloudflare Access service token, when it sits behind Access (docs/operations/network.md "Behind
     /// Cloudflare Access"); nil: none.
     var access: HubAccess?
+    var spkiPin: HubTLSPin?
 
     /// Parses `persona://pair?url=…&token=…`. Not a computer's `…://link?…`
     /// (`isComputerLink`, for Persona Link on that computer): its one-time code would pair this device in its place.
@@ -34,10 +35,17 @@ nonisolated struct ServerConfig: Codable, Hashable, Sendable {
         HubNaming.accepts(scheme: url.scheme) && url.host()?.lowercased() == "link"
     }
 
-    init(url: URL, token: String, access: HubAccess? = nil) {
+    init(url: URL, token: String, access: HubAccess? = nil, spkiPin: HubTLSPin? = nil) {
         self.url = url
         self.token = token
         self.access = access
+        self.spkiPin = spkiPin
+    }
+
+    /// An explicit tunnel replaces the TLS origin with its loopback transport.
+    func session(for request: URLRequest, otherwise fallback: URLSession) -> URLSession {
+        guard let spkiPin, CloudflareAccess.sameOrigin(request.url, url) else { return fallback }
+        return spkiPin.session
     }
 
     /// What every request to the hub carries: this device's credential and, to the hub's own address only, its
@@ -202,6 +210,9 @@ nonisolated struct APIClient: Sendable {
 
     var config: ServerConfig
     var session: URLSession = .shared
+    var pairing = false
+    private var sameOriginOnly: Bool { pairing || config.spkiPin != nil }
+    private var redirects: HubRedirects { sameOriginOnly ? HubOriginRedirects.strict : .shared }
     /// Answers every request in place of the network: unit tests' `FakeHub`. The demo config uses `local`.
     var transport: Transport?
     /// A live hub link's route attempt, when one is in progress. Standalone clients and the direct health probes
@@ -444,7 +455,7 @@ nonisolated struct APIClient: Sendable {
             req.httpBody = try JSON.encoder.encode(AnyEncodable(body))
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, resp) = try await session.data(for: req, delegate: HubRedirects.shared)
+        let (data, resp) = try await config.session(for: req, otherwise: session).data(for: req, delegate: redirects)
         let ok = try checked(data, resp, requestID: requestID, path: path)
         if opID != nil { try Self.checkReceipt(ok, status: (resp as? HTTPURLResponse)?.statusCode ?? 0) }
         return ok
@@ -519,7 +530,7 @@ nonisolated struct APIClient: Sendable {
         for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
         req.httpBody = payload
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let (data, resp) = try await session.data(for: req, delegate: HubRedirects.shared)
+        let (data, resp) = try await config.session(for: req, otherwise: session).data(for: req, delegate: redirects)
         try CloudflareAccessError.check(resp, body: data, access: config.access)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if (200..<300).contains(status), opID != nil {
@@ -569,7 +580,7 @@ nonisolated struct APIClient: Sendable {
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         if let etag { req.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
-        let (data, resp) = try await Self.uncachedSession.data(for: req) // our own cache: URLSession's would hide the 304
+        let (data, resp) = try await config.session(for: req, otherwise: Self.uncachedSession).data(for: req, delegate: redirects) // our own cache: URLSession's would hide the 304
         let http = resp as? HTTPURLResponse
         let extra = header.flatMap { http?.value(forHTTPHeaderField: $0) }
         if http?.statusCode == 304 { return (nil, etag, extra) }
@@ -599,7 +610,7 @@ nonisolated struct APIClient: Sendable {
             req.httpBody = try JSON.encoder.encode(AnyEncodable(body))
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (bytes, resp) = try await session.bytes(for: req, delegate: HubRedirects.shared)
+        let (bytes, resp) = try await config.session(for: req, otherwise: session).bytes(for: req, delegate: redirects)
         guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if !(200..<300).contains(http.statusCode) {
             var data = Data()
@@ -644,7 +655,7 @@ nonisolated struct APIClient: Sendable {
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
-        let (body, response) = try await session.upload(for: req, from: data, delegate: HubRedirects.shared)
+        let (body, response) = try await config.session(for: req, otherwise: session).upload(for: req, from: data, delegate: redirects)
         return try checked(body, response, requestID: requestID, path: path)
     }
 
@@ -670,7 +681,7 @@ nonisolated struct APIClient: Sendable {
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
-        let (data, response) = try await session.upload(for: req, fromFile: file, delegate: HubRedirects.shared)
+        let (data, response) = try await config.session(for: req, otherwise: session).upload(for: req, fromFile: file, delegate: redirects)
         return try checked(data, response, requestID: requestID, path: path)
     }
 
@@ -707,7 +718,8 @@ nonisolated struct APIClient: Sendable {
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let (data, resp) = try await Self.uncachedSession.upload(for: req, fromFile: file, delegate: UploadProgress(progress))
+        let (data, resp) = try await config.session(for: req, otherwise: Self.uncachedSession)
+            .upload(for: req, fromFile: file, delegate: UploadProgress(progress, sameOriginOnly: sameOriginOnly))
         return try JSON.decoder.decode(UploadedFile.self, from: try checked(data, resp, requestID: requestID))
     }
 
@@ -733,7 +745,8 @@ nonisolated struct APIClient: Sendable {
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
-        let (temp, response) = try await Self.uncachedSession.download(for: req, delegate: DownloadProgress(progress))
+        let (temp, response) = try await config.session(for: req, otherwise: Self.uncachedSession)
+            .download(for: req, delegate: DownloadProgress(progress, sameOriginOnly: sameOriginOnly))
         defer { try? FileManager.default.removeItem(at: temp) }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if !(200..<300).contains(status) {
@@ -1357,7 +1370,7 @@ nonisolated struct APIClient: Sendable {
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         clientMetadata.apply(to: &req)
-        let (data, resp) = try await Self.uncachedSession.data(for: req) // ChatImageLoader keeps it on disk
+        let (data, resp) = try await config.session(for: req, otherwise: Self.uncachedSession).data(for: req, delegate: redirects) // ChatImageLoader keeps it on disk
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw APIError(status: status, message: APIError.message(in: data) ?? HTTPURLResponse.localizedString(forStatusCode: status),
@@ -1381,7 +1394,7 @@ nonisolated struct APIClient: Sendable {
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         clientMetadata.apply(to: &req)
-        let (data, resp) = try await Self.uncachedSession.data(for: req)
+        let (data, resp) = try await config.session(for: req, otherwise: Self.uncachedSession).data(for: req, delegate: redirects)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw APIError(status: status, message: APIError.message(in: data) ?? HTTPURLResponse.localizedString(forStatusCode: status),
@@ -3226,9 +3239,12 @@ extension Date {
     nonisolated var realDate: Date? { timeIntervalSince1970 > 946_684_800 ? self : nil }
 }
 
-private nonisolated final class DownloadProgress: HubRedirects, URLSessionDownloadDelegate, @unchecked Sendable {
+private nonisolated final class DownloadProgress: HubOriginRedirects, URLSessionDownloadDelegate, @unchecked Sendable {
     let report: @Sendable (Int64, Int64) -> Void
-    init(_ report: @escaping @Sendable (Int64, Int64) -> Void) { self.report = report }
+    init(_ report: @escaping @Sendable (Int64, Int64) -> Void, sameOriginOnly: Bool) {
+        self.report = report
+        super.init(sameOriginOnly: sameOriginOnly)
+    }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
@@ -3236,9 +3252,12 @@ private nonisolated final class DownloadProgress: HubRedirects, URLSessionDownlo
     }
 }
 
-private nonisolated final class UploadProgress: HubRedirects, @unchecked Sendable {
+private nonisolated final class UploadProgress: HubOriginRedirects, @unchecked Sendable {
     let report: @Sendable (Int64) -> Void
-    init(_ report: @escaping @Sendable (Int64) -> Void) { self.report = report }
+    init(_ report: @escaping @Sendable (Int64) -> Void, sameOriginOnly: Bool) {
+        self.report = report
+        super.init(sameOriginOnly: sameOriginOnly)
+    }
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
                     totalBytesExpectedToSend: Int64) {
         report(totalBytesSent)

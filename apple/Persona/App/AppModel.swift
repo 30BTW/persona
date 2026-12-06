@@ -1291,11 +1291,11 @@ final class AppModel {
         Task { await upgradeCredentials() }
     }
 
-    private func pairingClient(for config: ServerConfig) -> APIClient {
+    private func pairingClient(for config: ServerConfig, sameOriginOnly: Bool = false) -> APIClient {
         #if DEBUG
         if let make = pairingClientForTests { return make(config) }
         #endif
-        return APIClient(config: config)
+        return APIClient(config: config, pairing: sameOriginOnly)
     }
 
     /// Adds a hub (scanned / pasted pairing link). Another group's hub, or a hub already paired again, joins what is
@@ -1307,16 +1307,14 @@ final class AppModel {
         try await pairLegacy(new, ssh: ssh, deviceID: deviceID)
     }
 
-    /// Pairs from a parsed `PairingLink`. Links without both `hub` and `via` stay on the legacy pairing path
-    /// unchanged; links carrying both probe `url`, `alt`, and `via` concurrently, accept only `hub_id == hub` or
-    /// `center.hub_id == hub`, exchange the temporary token through the winning address, and require the first
-    /// authenticated `hello` to confirm `hub_id == hub` before saving (#19592).
+    /// Probes links with alternates or relays before using the pairing token. A supplied hub id must match
+    /// both the route's health identity and the authenticated hello.
     func pair(_ link: PairingLink, ssh: SSHRoute? = nil, deviceID: String? = nil) async throws {
-        guard link.usesViaPairing else {
+        guard link.usesMultiAddressPairing else {
             try await pairLegacy(link.config, ssh: ssh, deviceID: deviceID)
             return
         }
-        try await pairVia(link, ssh: ssh, deviceID: deviceID)
+        try await pairAcrossAddresses(link, ssh: ssh, deviceID: deviceID)
     }
 
     private func pairLegacy(_ new: ServerConfig, ssh: SSHRoute? = nil, deviceID: String? = nil) async throws {
@@ -1329,7 +1327,9 @@ final class AppModel {
         let ssh = ssh ?? registry.hubs.first { $0.config.url == new.url }?.ssh
         // And its Cloudflare Access token, unless the pairing page set one (a link opened from the camera has none).
         var new = new
-        if new.access == nil { new.access = registry.hubs.first { $0.config.url == new.url }?.config.access }
+        let previous = registry.hubs.lazy.flatMap(\.configs).first { HubAddressInput.key($0.url) == HubAddressInput.key(new.url) }
+        new.access = new.access ?? previous?.access
+        new.spkiPin = new.spkiPin ?? previous?.spkiPin
         if let ssh, ssh.isUsable {
             let direct = ssh.always ? false : await HubRoute.healthProbe(.init(config: new))
             if !direct { try await tunnels.open(SSHTunnels.pairingID, route: ssh, hub: new.url) }
@@ -1354,14 +1354,17 @@ final class AppModel {
         let group: String
         let same = r.hubs.firstIndex { h in
             if let id = identity?.hubID, !id.isEmpty, let had = h.hubID { return had == id }
-            return h.config.url == new.url // a hub that does not say who it is: the same address
+            return h.configs.contains { HubAddressInput.key($0.url) == HubAddressInput.key(new.url) }
         }
         var replacedPrevious: (device: String?, watch: String?, hubID: String?, url: URL)?
         if let i = same, DeviceCredentialTrade.keepsDevice(r.hubs[i], pairing: new, traded: tradedTokens) {
             // The same pairing link again (scanned twice, opened from the camera as well): it was traded for this
             // device's own token already. Writing it back would leave the app on a token the hub drops in minutes.
             if let ssh { r.hubs[i].ssh = ssh }
-            r.hubs[i].config.access = new.access
+            if HubAddressInput.key(r.hubs[i].config.url) == HubAddressInput.key(new.url) {
+                r.hubs[i].config.access = new.access
+                r.hubs[i].config.spkiPin = new.spkiPin
+            }
             group = r.hubs[i].group
             tunnels.adopt(SSHTunnels.pairingID, as: r.hubs[i].id)
         } else if let i = same {
@@ -1369,6 +1372,7 @@ final class AppModel {
             // sends them in `replaces`, even for pairings created before PreviousDeviceCredentials existed.
             replacedPrevious = (r.hubs[i].deviceID, r.hubs[i].watchDeviceID, r.hubs[i].hubID ?? identity?.hubID, r.hubs[i].config.url)
             r.hubs[i].config = new
+            if r.hubs[i].addresses != nil { r.hubs[i].mergePairingAddresses([]) }
             r.hubs[i].deviceID = deviceID
             r.hubs[i].tradedPairing = nil
             r.hubs[i].watch = nil
@@ -1422,28 +1426,30 @@ final class AppModel {
         }
     }
 
-    private func pairVia(_ link: PairingLink, ssh: SSHRoute? = nil, deviceID: String? = nil) async throws {
-        guard let expectedHubID = link.hubID, !expectedHubID.isEmpty else {
-            try await pairLegacy(link.config, ssh: ssh, deviceID: deviceID)
-            return
-        }
+    private func pairAcrossAddresses(_ link: PairingLink, ssh: SSHRoute?, deviceID: String?) async throws {
         try refusePairingWhileSigningOut()
         retryRegistry()
         guard !registryUnreadable else { throw APIError(status: 0, message: String(localized: "Can't read your saved pairings right now. Unlock your phone and try again.")) }
         let tunnels = SSHTunnels.shared
-        let existingIndex = registry.hubs.firstIndex { h in
-            if let had = h.hubID, !had.isEmpty { return had == expectedHubID }
-            return h.config.url == link.config.url
+        func existingIndex(in registry: HubRegistry, hubID: String?, urls: [URL]) -> Int? {
+            if let hubID, let match = registry.hubs.firstIndex(where: { $0.hubID == hubID }) { return match }
+            let keys = Set(urls.compactMap(HubAddressInput.key))
+            return registry.hubs.firstIndex { hub in
+                if hubID != nil, hub.hubID?.isEmpty == false { return false }
+                return hub.configs.contains { HubAddressInput.key($0.url).map(keys.contains) == true }
+            }
         }
-        let existingHub = existingIndex.map { registry.hubs[$0] }
-        let ssh = ssh ?? existingHub?.ssh
-        var primaryConfig = link.config
-        if primaryConfig.access == nil { primaryConfig.access = existingHub?.config.access }
-        var effectiveLink = link
-        effectiveLink.config = primaryConfig
-        let keepsExistingDevice = existingHub.map {
-            DeviceCredentialTrade.keepsDevice($0, pairing: primaryConfig, traded: tradedTokens)
-        } ?? false
+        let knownHub = existingIndex(in: registry, hubID: link.hubID, urls: [link.config.url]).map { registry.hubs[$0] }
+        let ssh = ssh ?? knownHub?.ssh
+        let knownConfigs = knownHub?.configs ?? []
+        let candidates = link.pairingCandidates().map { candidate in
+            var candidate = candidate
+            let saved = knownConfigs.first { HubAddressInput.key($0.url) == HubAddressInput.key(candidate.url) }
+            candidate.config.access = candidate.config.access ?? saved?.access
+            candidate.config.spkiPin = candidate.config.spkiPin ?? saved?.spkiPin
+            return candidate
+        }
+        let primaryConfig = candidates[0].config
 
         let inspectOverride: HubRoute.Inspect?
         let fetchHello: @Sendable (ServerConfig) async throws -> HubHello
@@ -1460,7 +1466,6 @@ final class AppModel {
         let inspectDirect: HubRoute.Inspect = inspectOverride ?? { await HubRoute.healthInspect($0, direct: true) }
         let inspectTunneled: HubRoute.Inspect = inspectOverride ?? { await HubRoute.healthInspect($0, direct: false) }
 
-        let candidates = effectiveLink.pairingCandidates()
         var winner: HubRoute.Candidate?
         var winnerIdentity: HubRoute.HealthIdentity?
         var tried: [HubRoute.Tried] = []
@@ -1495,7 +1500,15 @@ final class AppModel {
             throw PairProbeError(outcome: worst == .unknown ? .unreachable : worst)
         }
 
-        let viaMember = winnerIdentity.map { $0.hubID != expectedHubID && $0.centerHubID == expectedHubID } ?? !winner.center
+        let expectedHubID = link.hubID ?? winnerIdentity?.hubID
+        let viaMember = link.usesViaPairing && (winnerIdentity.map {
+            $0.hubID != expectedHubID && $0.centerHubID == expectedHubID
+        } ?? !winner.center)
+        let directURLs = viaMember ? [primaryConfig.url] : [primaryConfig.url, winner.url]
+        let existingHub = existingIndex(in: registry, hubID: expectedHubID, urls: directURLs).map { registry.hubs[$0] }
+        let keepsExistingDevice = existingHub.map {
+            DeviceCredentialTrade.keepsDevice($0, pairing: primaryConfig, traded: tradedTokens)
+        } ?? false
 
         var activeToken: String
         var resolvedDeviceID = deviceID
@@ -1515,7 +1528,7 @@ final class AppModel {
             }.value
             let replaces = priorFromRegistry ?? priorStored
             do {
-                let t = try await pairingClient(for: winner.config).createToken(
+                let t = try await pairingClient(for: winner.config, sameOriginOnly: true).createToken(
                     name: UIDevice.current.name,
                     kind: Self.credentialKind,
                     replaces: replaces
@@ -1536,7 +1549,8 @@ final class AppModel {
             }
         }
 
-        let activeConfig = ServerConfig(url: winner.config.url, token: activeToken, access: winner.config.access)
+        var activeConfig = winner.config
+        activeConfig.token = activeToken
         let hello: HubHello
         do {
             hello = try await fetchHello(activeConfig)
@@ -1544,14 +1558,14 @@ final class AppModel {
             tunnels.close(SSHTunnels.pairingID)
             throw error
         }
-        guard hello.hubID == expectedHubID else {
+        if let expectedHubID, hello.hubID != expectedHubID {
             tunnels.close(SSHTunnels.pairingID)
             throw PairProbeError(outcome: .notYourHub)
         }
 
         let pairedMachines: [Machine]
         do {
-            pairedMachines = try await pairingClient(for: activeConfig).machines()
+            pairedMachines = try await pairingClient(for: activeConfig, sameOriginOnly: true).machines()
         } catch {
             tunnels.close(SSHTunnels.pairingID)
             throw error
@@ -1564,13 +1578,14 @@ final class AppModel {
         }
 
         if isDemo { leaveDemo() }
-        let savedURL = viaMember ? primaryConfig.url : winner.config.url
-        let savedAccess = CloudflareAccess.sameOrigin(savedURL, primaryConfig.url) ? primaryConfig.access : winner.config.access
-        let savedConfig = ServerConfig(url: savedURL, token: activeToken, access: savedAccess)
+        let savedHubID = expectedHubID ?? hello.hubID
+        var savedConfig = viaMember ? primaryConfig : activeConfig
+        savedConfig.token = activeToken
+        let savedURL = savedConfig.url
         let trimmedHelloName = hello.hubName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedHubName = (trimmedHelloName?.isEmpty == false ? trimmedHelloName : nil)
             ?? (!viaMember ? winnerIdentity?.hubName : nil)
-        let savedMesh: [MeshHub]? = if viaMember {
+        let savedMesh: [MeshHub]? = if viaMember, let expectedHubID {
             HubRoute.meshWithMember(
                 hello.mesh,
                 centerID: expectedHubID,
@@ -1588,22 +1603,28 @@ final class AppModel {
 
         var r = registry
         let group: String
-        let same = r.hubs.firstIndex { h in
-            if let had = h.hubID, !had.isEmpty { return had == expectedHubID }
-            return h.config.url == savedURL || h.config.url == primaryConfig.url
-        }
+        let same = existingIndex(in: r, hubID: savedHubID, urls: directURLs)
+        let pairedIndex: Int
         var replacedPrevious: (device: String?, watch: String?, hubID: String?, url: URL)?
         if let i = same, keepsExistingDevice {
+            pairedIndex = i
             if let ssh { r.hubs[i].ssh = ssh }
-            r.hubs[i].config.access = savedAccess
+            if let direct = candidates.first(where: {
+                $0.center && HubAddressInput.key($0.url) == HubAddressInput.key(r.hubs[i].config.url)
+            }) {
+                r.hubs[i].config.access = direct.config.access ?? r.hubs[i].config.access
+                r.hubs[i].config.spkiPin = direct.config.spkiPin ?? r.hubs[i].config.spkiPin
+            }
+            r.hubs[i].hubID = savedHubID
             if let savedHubName { r.hubs[i].hubName = savedHubName }
             if let savedMesh { r.hubs[i].mesh = savedMesh }
             group = r.hubs[i].group
             tunnels.adopt(SSHTunnels.pairingID, as: r.hubs[i].id)
         } else if let i = same {
-            replacedPrevious = (didTradeToken ? nil : r.hubs[i].deviceID, r.hubs[i].watchDeviceID, r.hubs[i].hubID ?? expectedHubID, r.hubs[i].config.url)
+            pairedIndex = i
+            replacedPrevious = (didTradeToken ? nil : r.hubs[i].deviceID, r.hubs[i].watchDeviceID, r.hubs[i].hubID ?? savedHubID, r.hubs[i].config.url)
             r.hubs[i].config = savedConfig
-            r.hubs[i].hubID = expectedHubID
+            r.hubs[i].hubID = savedHubID
             if let savedHubName { r.hubs[i].hubName = savedHubName }
             r.hubs[i].deviceID = resolvedDeviceID
             r.hubs[i].tradedPairing = tradedPairingHash
@@ -1614,16 +1635,18 @@ final class AppModel {
             group = r.hubs[i].group
             tunnels.adopt(SSHTunnels.pairingID, as: r.hubs[i].id)
         } else {
-            var hub = PairedHub(config: savedConfig, hubID: expectedHubID, hubName: savedHubName,
+            pairedIndex = r.hubs.count
+            var hub = PairedHub(config: savedConfig, hubID: savedHubID, hubName: savedHubName,
                                 deviceID: resolvedDeviceID, mesh: savedMesh)
             hub.tradedPairing = tradedPairingHash
             hub.ssh = ssh
             tunnels.adopt(SSHTunnels.pairingID, as: hub.id)
-            hub.group = r.group(hubID: expectedHubID) ?? r.newGroupID()
+            hub.group = savedHubID.flatMap { r.group(hubID: $0) } ?? r.newGroupID()
             r.hubs.append(hub)
             group = hub.group
         }
 
+        r.hubs[pairedIndex].mergePairingAddresses(candidates.filter(\.center).map(\.config))
         let fresh = self.link(group) == nil
         registry = r
         saveRegistry(r)
@@ -1650,7 +1673,7 @@ final class AppModel {
             Task {
                 if let recordedDeviceID {
                     await Task.detached {
-                        PreviousDeviceCredentials.record(recordedDeviceID, slot: .device, hubID: expectedHubID, url: savedURL)
+                        PreviousDeviceCredentials.record(recordedDeviceID, slot: .device, hubID: savedHubID, url: savedURL)
                     }.value
                 }
                 if let prev = replacedPrevious {
