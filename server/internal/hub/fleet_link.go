@@ -1077,6 +1077,9 @@ func (h *Hub) fleetRoutesRelayed(api *http.ServeMux) {
 		if !ok {
 			return
 		}
+		if h.artifactInteractionGate(w, r, r.PathValue("id"), res) {
+			return
+		}
 		if answerOnly(r) && (!answerMayResolve(res) || h.picksFreeText(r.PathValue("id"), res)) {
 			writeErr(w, http.StatusForbidden, errors.New("this device can only answer with a card's own choices"))
 			return

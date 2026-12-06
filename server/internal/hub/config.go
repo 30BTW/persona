@@ -177,11 +177,12 @@ type Config struct {
 	// language the hub does not know, is zh-Hans as before.
 	InitialLocale i18n.Lang `json:"initial_locale,omitempty"`
 	// ShutdownTimeoutSeconds bounds the entire shutdown, including pool closure (default 8; policy, not a latency measurement).
-	ShutdownTimeoutSeconds int            `json:"shutdown_timeout_seconds,omitempty"`
-	Listen                 string         `json:"listen"`
-	Token                  string         `json:"token"`
-	PublicURL              string         `json:"public_url"`
-	Sharing                *SharingConfig `json:"sharing,omitempty"`
+	ShutdownTimeoutSeconds int              `json:"shutdown_timeout_seconds,omitempty"`
+	Listen                 string           `json:"listen"`
+	Token                  string           `json:"token"`
+	PublicURL              string           `json:"public_url"`
+	Sharing                *SharingConfig   `json:"sharing,omitempty"`
+	Artifacts              *ArtifactsConfig `json:"artifacts,omitempty"`
 	// DatabaseURL points at the Postgres container (scripts/deploy/deploy.sh creates it and fills this in).
 	DatabaseURL string `json:"database_url"`
 	// The manager's own sections (managerconf.Moved: the connectors, extensions, bots, mail sign-ins, Lark, usage

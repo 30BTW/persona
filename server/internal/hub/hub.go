@@ -198,15 +198,16 @@ type Hub struct {
 
 	deletedConversationContent map[[2]string]bool // Manager/conversation transport tombstones; guarded by mu.
 
-	secret          secretState        // secretkey.go
-	devtok          devTokens          // device token lookups (devicetokens.go)
-	readonlyMu      sync.Mutex         // serializes active-cap checks on read-only session issuance (readonly_sessions.go)
-	viewLinks       viewLinkStore      // short-lived read-only view link tokens (view_links.go)
-	shareIngress    shareIngress       // anonymous admission limits; no sharing business state
-	shareTurnProofs turnStartProofBook // short-lived one-time start proofs for delegated sharing claims
-	public          publicState        // TLS identity, listener and advertised addresses (public.go)
-	sends           sendLog            // messages being / just sent, by client_msg_id (send.go)
-	fresh           freshStarts        // agents started for a todo without a prompt, until their first message (assistant_todos.go)
+	secret          secretState           // secretkey.go
+	devtok          devTokens             // device token lookups (devicetokens.go)
+	readonlyMu      sync.Mutex            // serializes active-cap checks on read-only session issuance (readonly_sessions.go)
+	viewLinks       viewLinkStore         // short-lived read-only view link tokens (view_links.go)
+	shareIngress    shareIngress          // anonymous admission limits; no sharing business state
+	artifacts       artifactsRuntimeState // published static pages runtime state (artifacts_*.go)
+	shareTurnProofs turnStartProofBook    // short-lived one-time start proofs for delegated sharing claims
+	public          publicState           // TLS identity, listener and advertised addresses (public.go)
+	sends           sendLog               // messages being / just sent, by client_msg_id (send.go)
+	fresh           freshStarts           // agents started for a todo without a prompt, until their first message (assistant_todos.go)
 	// ext is what the hub keeps of the extensions, connectors and bots, the manager's (extensions_link.go).
 	ext   extLink
 	admin adminState // the admin UI (admin.go, docs/operations/admin.md)
@@ -345,6 +346,9 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	if err := cfg.checkPrivateNetworkOnly(); err != nil {
 		return err // before anything starts that could reach past the private network
 	}
+	if err := cfg.checkArtifacts(); err != nil {
+		return err
+	}
 	h.upd = newUpdater(h)
 	h.upd.controlledBoot = controlled
 	h.upd.requestCutoverStop = requestStop
@@ -417,6 +421,8 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	h.push.onZeroAccepted = h.pushZeroAccepted                    // zero-acceptance alert push report to originating manager
 	go h.projectReviewOwnerLoop(ctx)
 	go h.push.maintenanceLoop(ctx)
+	h.loadArtifactPause(ctx)
+	go h.artifactsMaintenanceLoop(ctx)
 	// The machines are the manager's to connect (devices_link.go); until it reports them they show as before a
 	// restart (what it handed over), before the assistant's process starts and takes that hand-over.
 	h.loadMachineTrust(ctx) // before the manager connects them and the assistant asks (machine_trust.go)

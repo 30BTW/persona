@@ -95,6 +95,7 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec("plugin-skills/", "state", True, True, "extension_skills", "Deployed extension skills used by the Assistant at this version."),
     RuntimePathSpec("data/", "state", True, True, "knowledge_base", "The default knowledge base, including history and attachments referenced by the Manager."),
     RuntimePathSpec("uploads/", "state", True, True, "uploads", "Persisted conversation and task files referenced by Hub or Manager state."),
+    RuntimePathSpec("artifacts/", "excluded", False, False, "published_artifacts", "Content-addressed static site blobs for published web pages survive Hub upgrades in place."),
     RuntimePathSpec("extensions/cache/", "excluded", False, False, "extension_cache", "Downloaded extension packages can be fetched again."),
     RuntimePathSpec("extensions/run/", "excluded", False, False, "extension_run", "Extension sockets and work directories are recreated on launch."),
     RuntimePathSpec("plugins/cache/", "excluded", False, False, "legacy_extension_cache", "Download cache at the former extension location."),

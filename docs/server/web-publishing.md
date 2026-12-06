@@ -1,0 +1,135 @@
+# Web Publishing
+
+Web publishing lets an owner or the assistant publish static HTML pages and multi-file static sites (including bundled single-page applications) to a dedicated, configurable public origin (`artifacts.public_origin`). Published pages are served directly by the center Hub from content-addressed local storage, independent of any computer or Manager staying online.
+
+When `artifacts.public_origin` is unset, web publishing is completely disabled.
+
+## Configuration (`hub.json`)
+
+All publishing settings live under the optional `artifacts` object in `hub.json` (never hard-coded in the server or clients):
+
+```json
+{
+  "artifacts": {
+    "public_origin": "https://pages.example.com",
+    "alias_origins": [],
+    "mode": "path",
+    "default_network": "standard",
+    "standard_cdn_hosts": [
+      "https://cdnjs.cloudflare.com",
+      "https://cdn.jsdelivr.net",
+      "https://unpkg.com",
+      "https://cdn.tailwindcss.com",
+      "https://code.jquery.com"
+    ],
+    "default_allow_downloads": false,
+    "banner": false,
+    "secret_scan": true,
+    "allow_indexing": false,
+    "limits": {
+      "max_site_bytes": 52428800,
+      "max_file_bytes": 10485760,
+      "max_files_per_site": 1000,
+      "max_total_hub_bytes": 5368709120,
+      "max_active_per_owner": 100,
+      "max_pending_drafts_per_owner": 20,
+      "max_versions_per_site": 20,
+      "rate_limit_ip_per_min": 120,
+      "rate_limit_token_per_min": 240
+    }
+  }
+}
+```
+
+### Keys and defaults
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `artifacts.public_origin` | `""` (disabled) | Canonical `https://host[:port]` origin (`http://` allowed only for loopback hosts such as `http://pages.localhost:18660` in local development). No path, query, fragment, or userinfo. |
+| `artifacts.alias_origins` | `[]` | Optional extra origins that also dispatch to published sites; each must pass the same host isolation check. |
+| `artifacts.mode` | `"path"` | URL layout. Phase 1 supports `"path"` (`https://<origin>/s/<token>/`). Subdomain mode is reserved for a later phase. |
+| `artifacts.default_network` | `"standard"` | Default network policy for new drafts (`"offline"`, `"standard"`, or `"open"`). |
+| `artifacts.standard_cdn_hosts` | Five common HTTPS CDNs | HTTPS origins permitted for scripts, styles, and fonts at network level `"standard"`. |
+| `artifacts.default_allow_downloads` | `false` | Whether `allow-downloads` is enabled by default on new publishes. |
+| `artifacts.banner` | `false` | Injects a small static attribution footer into served entry HTML when enabled. |
+| `artifacts.secret_scan` | `true` | Scans text files for secret-looking patterns (warn-only on first publish; forces confirmation fallback on auto-update). |
+| `artifacts.allow_indexing` | `false` | When `false`, serves `X-Robots-Tag: noindex, noarchive, nofollow` and `robots.txt` `Disallow: /`. |
+| `artifacts.cert_file` / `artifacts.key_file` | `""` | Optional TLS certificate and private key for `artifacts.public_origin`, served by `public.tls_listen` via SNI and reloaded automatically. Requires `public.tls_listen`. |
+| `artifacts.limits.*` | See example above | Per-site, per-file, file-count, hub-wide deduplicated storage, per-owner active/draft quotas, version retention, and HTML page-open rate limits. |
+
+### Startup origin isolation check
+
+At Hub startup (`checkArtifacts()` and `checkPrivateNetworkOnly()`):
+
+- `artifacts.public_origin` is refused whenever `security.private_network_only` is enabled.
+- `artifacts.public_origin` and every `artifacts.alias_origins` entry are compared against `public_url`, `public.advertise`, `public.link_advertise`, `sharing.public_origin`, `preview.domain`, `preview.allowed_ancestors`, and `sandbox_origin`.
+- Comparison normalizes hostnames by lowercasing, removing brackets and ports, and stripping trailing dots.
+- **Refused**: the same host, a parent domain, or a child domain of any protected Hub origin (for example, `example.com` or `sub.app.example.com` when `public_url` is `https://app.example.com`).
+- **Allowed**: sibling subdomains (for example, `pages.example.com` alongside `app.example.com`, `share.example.com`, and `preview.example.com`), independent domains, and `pages.localhost` alongside bare `localhost` (RFC 6761 single-label loopback TLD) for local development.
+
+## Storage Layout
+
+- Immutable file blobs are stored on the center Hub under `<hub_dir>/artifacts/blobs/<sha256[0:2]>/<sha256>` (`0700` directories, `0600` files), staged via atomic rename from `<hub_dir>/artifacts/tmp/`.
+- Identical files across versions and sites share a single blob; Postgres (`published_artifact_blobs`, `published_artifacts`, `published_artifact_versions`, `published_artifact_drafts`, `published_artifact_previews`, `published_artifact_audit`) stores manifests and metadata only.
+- Unreferenced blobs older than one hour are swept by a background garbage collector after expired previews and drafts are cleaned up.
+- Capability links are 256-bit random tokens (`43`-character unpadded base64url). Postgres stores:
+  - `token_hash`: SHA-256 hex digest used for O(1) public serving lookups.
+  - `token_sealed`: AES-256-GCM ciphertext encrypted with a dedicated 32-byte key derived from the Hub's `secret.key` via HKDF-SHA256 with purpose label `persona/artifacts/link-seal/v1` (never the raw `secret.key`).
+- If `secret.key` is missing or replaced, published pages continue serving normally via `token_hash`; only re-copying the saved link fails cleanly (`409 link_key_unavailable`) without silently recreating a missing key file. Hub administrators never see links, hashes, or sealed tokens.
+
+## Public Serving, Previews, and Exact CSP Headers
+
+- Published pages are served at `https://<public_origin>/s/<token>/` and pre-publish previews are served on the **same publishing origin** under `https://<public_origin>/p/<preview_token>/`.
+- Untrusted site or preview content is **never** served on the App, share, preview, or admin origins. Requests to `/api/public/artifacts/site/*` or `/api/public/artifacts/preview/*` on any non-artifact host always return uniform `404`.
+- Requests to `/s/<token>` (no trailing slash) return `307 Temporary Redirect` to `/s/<token>/` with `Cache-Control: no-store` before any database lookup so relative URLs resolve without leaking token existence.
+- Member hubs forward matched publishing-origin requests over the authenticated mesh tunnel to the center Hub with zero member-hub caching.
+- Every response (HTML and every static asset) includes:
+  - `Cache-Control: no-store` (revocation, expiration, and global pause take effect immediately)
+  - `X-Content-Type-Options: nosniff`
+  - `Referrer-Policy: no-referrer`
+  - `Cross-Origin-Opener-Policy: same-origin`
+  - `Access-Control-Allow-Origin: *` (never `Access-Control-Allow-Credentials`, never `Set-Cookie`) and `Cross-Origin-Resource-Policy: cross-origin` so ES modules, stylesheets, fonts, and `fetch('./data.json')` work inside an opaque-origin CSP sandbox
+  - `X-Frame-Options: DENY` on `/s/` responses (omitted on `/p/` previews, which are governed by exact `frame-ancestors`)
+  - `X-Robots-Tag: noindex, noarchive, nofollow` unless `allow_indexing` is `true` (always set on `/p/` previews)
+- Non-existent tokens, malformed tokens, expired sites, owner-revoked sites, admin-revoked sites, missing files, and a globally paused Hub all return an identical uniform `404 Not Found`.
+
+### Exact `Content-Security-Policy` headers by network level
+
+Let `<sitePrefix>` be `https://<public_origin>/s/<token>/` (for example `https://pages.example.com/s/<token>/`). All levels enforce `sandbox` **without** `allow-same-origin` and **without** `allow-top-navigation`. When downloads are explicitly enabled on a published page, ` allow-downloads` is appended to the `sandbox` directive.
+
+#### `offline`
+
+```text
+default-src 'none'; script-src <sitePrefix> 'unsafe-inline'; style-src <sitePrefix> 'unsafe-inline'; img-src <sitePrefix> data: blob:; font-src <sitePrefix> data:; media-src <sitePrefix> data: blob:; connect-src <sitePrefix>; form-action <sitePrefix>; frame-src 'none'; object-src 'none'; base-uri <sitePrefix>; frame-ancestors 'none'; sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals
+```
+
+#### `standard` (default)
+
+With the default `standard_cdn_hosts` (`https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com https://code.jquery.com`), `connect-src` and `form-action` stay strictly inside `<sitePrefix>`:
+
+```text
+default-src 'none'; script-src <sitePrefix> 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com https://code.jquery.com; style-src <sitePrefix> 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com https://code.jquery.com; img-src <sitePrefix> data: blob: https:; font-src <sitePrefix> data: https://fonts.gstatic.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com https://code.jquery.com; media-src <sitePrefix> data: blob: https:; connect-src <sitePrefix>; form-action <sitePrefix>; frame-src 'none'; object-src 'none'; base-uri <sitePrefix>; frame-ancestors 'none'; sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals
+```
+
+#### `open`
+
+```text
+default-src <sitePrefix> https: data: blob:; script-src <sitePrefix> 'unsafe-inline' 'unsafe-eval' https: data: blob:; style-src <sitePrefix> 'unsafe-inline' https: data:; img-src <sitePrefix> https: data: blob:; font-src <sitePrefix> https: data:; media-src <sitePrefix> https: data: blob:; connect-src <sitePrefix> https: wss:; form-action <sitePrefix> https:; frame-src https:; object-src 'none'; base-uri <sitePrefix>; frame-ancestors 'none'; sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals
+```
+
+#### Pre-publish previews (`/p/<preview_token>/`)
+
+Previews use `<previewPrefix> = https://<public_origin>/p/<preview_token>/`, replace `frame-ancestors 'none'` with `frame-ancestors <exact configured App origins>` (derived from `public_url` and `public.advertise`), and restrict the sandbox directive to `sandbox allow-scripts allow-forms allow-modals` (no `allow-popups`, no `allow-downloads`, no `allow-same-origin`).
+
+## Threat Model and Security Boundaries
+
+| Threat | Mitigation |
+| --- | --- |
+| Same-origin credential theft (`localStorage`, cookies, Hub APIs) | Published sites and pre-publish previews are served exclusively on `artifacts.public_origin`, checked at startup to reject same-host and parent/child overlaps with all protected Hub origins. Admin and web-shell cookies use `__Host-` host-only semantics. |
+| Cross-page interference in path mode | Every site response enforces `CSP: sandbox` without `allow-same-origin`, assigning each page an opaque `null` origin and scoping all CSP fetch/script/connect/form directives to `<public_origin>/s/<token>/`. |
+| Unattended or prompt-injected publication / privilege escalation | Publishing a draft, restoring a version, republishing, turning auto-update on, widening the network level, and enabling downloads are strictly **human-only**: accepted only from a live interactive owner device credential (verified in Postgres, rejecting node/link, manager, assistant, master, extension, watch, scoped, read-only, and pair credentials on both single-user and registered hubs) or direct owner answer to a Hub-tracked confirmation card. No bus RPC exists for any of these actions. |
+| TOCTOU tampering between preview and confirmation | Confirmation binds `expected_revision` and `content_sha256` (covering sorted manifest, `network_level`, and `allow_downloads`). Any change fails closed with `409 draft_changed` and invalidates old preview tokens. |
+| Unintended auto-update escalation or secret leaks | Auto-update commits only when enabled by the owner, active and unexpired, invoked interactively from the exact originating `(manager, machine, conversation)`, without widening `network_level` or enabling `allow_downloads`, and with zero secret-scan findings. Any violation falls back to owner confirmation; every auto-update records a version, and rollback disables auto-update. |
+| Cross-owner access & admin link exposure | Single-user hubs (no `owner_subjects`) require no owner enrollment while still rejecting machine/manager credentials; registered hubs isolate sites and drafts per `owner_subject` and bind assistant drafts via `manager_owner_bindings`. Hub Admin sees only tokenless inventory and has global pause and audited force-offline controls. |
+| Stale cache, existence oracle, and token logging | Uniform `404` across unknown, malformed, expired, revoked, and globally paused states; `Cache-Control: no-store` on all responses; 256-bit tokens masked as `<capability>` in request logs and panic recovery. |
+| Archive traversal, zip bombs, and quota exhaustion | Strict relative-path validation, symlink/special-file rejection, extension-to-MIME allowlist, credential filename filtering, bounded streaming zip extraction, per-owner/hub quotas, and IPv6 `/64` + token rate limiting on HTML opens (excluding subresources from the page-open bucket). |

@@ -60,6 +60,7 @@ extensions.call:{id} /api/v1/extensions/{id}/
 -                    DELETE /api/v1/admin/usage-sources/{id}
 -                    DELETE /api/v1/agent-shares/{share_id}
 -                    DELETE /api/v1/agents/sessions/{id}/messages/{clientId}
+-                    DELETE /api/v1/artifacts/{id}
 -                    DELETE /api/v1/assistant-shares/{share_id}
 -                    DELETE /api/v1/assistant/conversations/{id}
 -                    DELETE /api/v1/assistant/conversations/{id}/always/{hash}
@@ -154,6 +155,7 @@ todos.write          DELETE /api/v1/todos/{id}/spaces/{mid}/{space...}
 -                    DELETE {base}/markets/{mid}
 -                    DELETE {base}/markets/{mid}/keys/{kid}
 -                    GET /api/v1/a2a/{mid}/{sid}/.well-known/agent-card.json
+-                    GET /api/v1/admin/artifacts
 -                    GET /api/v1/admin/devices
 -                    GET /api/v1/admin/devices/{credential_id}/owner
 -                    GET /api/v1/admin/extensions
@@ -195,6 +197,13 @@ agents.read          GET /api/v1/agents/triage
 -                    GET /api/v1/agents/work/stats
 -                    GET /api/v1/app/android/apk
 -                    GET /api/v1/app/android/latest
+-                    GET /api/v1/artifact-drafts
+-                    GET /api/v1/artifact-drafts/{draft_id}
+-                    GET /api/v1/artifacts
+-                    GET /api/v1/artifacts/config
+-                    GET /api/v1/artifacts/{id}
+-                    GET /api/v1/artifacts/{id}/link
+-                    GET /api/v1/artifacts/{id}/versions
 assistant.ask        GET /api/v1/assistant
 -                    GET /api/v1/assistant-shares
 -                    GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-catalog
@@ -629,6 +638,7 @@ agents.read          GET /api/v1/workspaces
 -                    GET {link.StreamPath}
 -                    GET {peerPath}
 -                    PATCH /api/v1/agent-shares/{share_id}
+-                    PATCH /api/v1/artifacts/{id}
 -                    PATCH /api/v1/assistant
 -                    PATCH /api/v1/assistant-shares/{share_id}
 -                    PATCH /api/v1/assistant/conversations/{id}/topics/items/{item_id}
@@ -648,6 +658,7 @@ todos.write          PATCH /api/v1/tasks/{id}
 todos.write          PATCH /api/v1/todos/{id}
 -                    PATCH /api/v1/todos/{id}/decisions/{did}
 -                    POST /api/v1/a2a/{mid}/{sid}/rpc
+-                    POST /api/v1/admin/artifacts/{id}/revoke
 -                    POST /api/v1/admin/devices/pair
 -                    POST /api/v1/admin/doctor
 -                    POST /api/v1/admin/extensions/install
@@ -683,6 +694,12 @@ todos.write          PATCH /api/v1/todos/{id}
 agents.control       POST /api/v1/agents/sessions/{id}/messages
 agents.control       POST /api/v1/agents/sessions/{id}/read
 -                    POST /api/v1/agents/sessions/{id}/unhide
+-                    POST /api/v1/artifact-drafts
+-                    POST /api/v1/artifact-drafts/{draft_id}/decline
+-                    POST /api/v1/artifact-drafts/{draft_id}/publish
+-                    POST /api/v1/artifacts/{id}/preview-token
+-                    POST /api/v1/artifacts/{id}/republish
+-                    POST /api/v1/artifacts/{id}/restore
 -                    POST /api/v1/assistant-shares
 -                    POST /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview
 -                    POST /api/v1/assistant/agents/{mid}/{sid}/supervisor
@@ -1111,6 +1128,7 @@ todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 -                    POST {base}/oauth
 -                    POST {bus.JoinPath}
 -                    POST {peerPairPath}
+-                    PUT /api/v1/admin/artifacts/pause
 -                    PUT /api/v1/admin/devices/{credential_id}/owner
 -                    PUT /api/v1/admin/extensions/{id}/enabled
 -                    PUT /api/v1/admin/extensions/{id}/sandbox

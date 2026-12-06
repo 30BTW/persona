@@ -55,6 +55,9 @@ func (c *Config) checkPrivateNetworkOnly() error {
 	if c.Sharing != nil && strings.TrimSpace(c.Sharing.PublicOrigin) != "" {
 		conflicts = append(conflicts, "sharing.public_origin publishes shared sessions to viewers without credentials: remove it")
 	}
+	if c.Artifacts != nil && (strings.TrimSpace(c.Artifacts.PublicOrigin) != "" || len(c.Artifacts.AliasOrigins) > 0) {
+		conflicts = append(conflicts, "artifacts.public_origin publishes static web pages to viewers without credentials: remove it")
+	}
 	if c.Update.Development != nil {
 		conflicts = append(conflicts, "update.development fetches from github.com: remove it")
 	}
