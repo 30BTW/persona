@@ -1306,3 +1306,25 @@ test('pi history works for the in-process extension host (not only the listDisk 
   const page = await n.peer.call('sessions.history', { since: new Date(now - 60 * 864e5).toISOString(), until: new Date(now).toISOString() })
   assert.deepEqual(page.rows.map((r) => r.session_id), ['ext-1', 'ext-2'])
 })
+
+test('pi history reports complete=false when on-disk enumeration fails (P3 review)', async (t) => {
+  const n = await startFakeNode(t)
+  const now = Date.parse('2026-12-06T12:00:00Z')
+  const host = createPiHost({
+    SessionManager: {
+      listAll: async () => { throw new Error('disk unavailable') },
+      open: () => sessionManager('x', '/', []),
+    },
+    pid: 4242,
+    log: () => {},
+  }, { socketPath: n.path, retryMs: 20, pushDelayMs: 5, instance: 'pi-history-fail' })
+  t.after(() => host.stop())
+  host.start()
+  await n.ready
+  const page = await n.peer.call('sessions.history', {
+    since: new Date(now - 30 * 864e5).toISOString(),
+    until: new Date(now).toISOString(),
+  })
+  assert.equal(page.complete, false, 'a failed listAll must not claim the window is fully listed')
+  assert.ok(Array.isArray(page.rows))
+})

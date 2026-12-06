@@ -245,11 +245,17 @@ export function createPiHost(deps, options = {}) {
    */
   async function listHistory(params) {
     let all = []
+    // #24040 review P3: a failed on-disk enumeration must not be reported as a complete window. The catch
+    // falls back to disk.rows, which is only populated by the listDisk companion's refreshDisk; in the
+    // in-process extension host it stays empty, so the response would otherwise claim complete:true while
+    // older disk sessions are missing. Live process sessions are still merged below.
+    let diskComplete = true
     try {
       all = await deps.SessionManager.listAll()
     } catch (err) {
       log(`persona: list pi history sessions: ${err.message}`)
       all = disk.rows
+      diskComplete = false
     }
     const liveIds = new Set(live.keys())
     const rows = all.filter((d) => d?.id && !liveIds.has(d.id)).map((d) => {
@@ -269,8 +275,9 @@ export function createPiHost(deps, options = {}) {
     for (const s of live.values()) {
       if (s.ctx) rows.push(liveRow(s))
     }
-    // listAll is the complete on-disk catalog (the SDK pages it); complete stays true even across cursors.
-    return rt.history(rows, params, { complete: true })
+    // listAll is the complete on-disk catalog on the success path (the SDK pages it); on the fallback path
+    // diskComplete is false so the node/hub treat the window as incomplete and can retry across sources.
+    return rt.history(rows, params, { complete: diskComplete })
   }
 
   function splitItemID(itemID) {
