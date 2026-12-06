@@ -60,6 +60,12 @@ nonisolated struct ContextRef: Identifiable, Hashable, Sendable, Codable {
     /// assistant_interject_test.go): model instructions in a context block, never a quote the owner picked (#6595).
     static let interjectTitle = "插话" // i18n-ignore: canonical hub prompt title
 
+    /// The hub's side-conversation wrapping (server/internal/prompts/assistant/side_conversation.md, #24294): a separate
+    /// request to an Agent that holds another conversation's task. Its note for the Agent is no ref, and its standalone
+    /// marker is never drawn, wherever it is in the text; `sideRequest` reads them for the bubble's line.
+    static let sideRequestKind = "side-conversation"
+    private static let sideMarker = try! NSRegularExpression(pattern: #"<persona-side-conversation\s*/>[^\S\n]*\n?"#)
+
     /// The contexts in a message and the message without them.
     private static let memo = TextMemo<(refs: [ContextRef], rest: String)>()
 
@@ -72,7 +78,7 @@ nonisolated struct ContextRef: Identifiable, Hashable, Sendable, Codable {
 
     private static func scan(_ text: String) -> (refs: [ContextRef], rest: String) {
         let blocks = HubNaming.findContextBlocks(text)
-        guard !blocks.isEmpty else { return ([], text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard !blocks.isEmpty else { return ([], withoutSideMarker(text).trimmingCharacters(in: .whitespacesAndNewlines)) }
         var refs: [ContextRef] = []
         for block in blocks {
             let attrs = block.attributes as NSString
@@ -84,14 +90,43 @@ nonisolated struct ContextRef: Identifiable, Hashable, Sendable, Codable {
             guard a["kind"] != "message-source" else { continue }
             // The hub's interject note is instructions for the model, not an owner-bubble quote (#6595).
             guard (a["kind"] ?? "context") != "context" || a["title"] != interjectTitle else { continue }
+            // The hub's side-conversation note is for the Agent: the bubble's line says what it means (#24294).
+            guard a["kind"] != sideRequestKind else { continue }
             let extra = a.filter { !Self.ownAttributes.contains($0.key) }
             let decodedBody = ContextText.fromBlock(block.body).trimmingCharacters(in: .whitespacesAndNewlines)
             refs.append(ContextRef(kind: a["kind"] ?? "context", title: a["title"] ?? "", url: a["url"] ?? "",
                                    text: decodedBody, msg: a["msg"] ?? "", part: a["part"],
                                    extra: extra.isEmpty ? nil : extra))
         }
-        let rest = HubNaming.stripContextBlocks(text, replacement: "", trimTrailingWhitespace: true)
+        let rest = withoutSideMarker(HubNaming.stripContextBlocks(text, replacement: "", trimTrailingWhitespace: true))
         return (refs, rest.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func withoutSideMarker(_ text: String) -> String {
+        guard text.contains("<persona-side-conversation") else { return text }
+        return sideMarker.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
+    }
+
+    private static let sideMemo = TextMemo<String?>()
+
+    /// A side conversation's note for the Agent ("" when the text carries only the marker, which the hub reads as one
+    /// too: `IsSideConversation`), or nil for any other message (#24294).
+    static func sideRequest(_ text: String) -> String? { sideMemo(text, scanSide) }
+
+    private static func scanSide(_ text: String) -> String? {
+        var note: String?
+        for block in HubNaming.findContextBlocks(text) {
+            let attrs = block.attributes as NSString
+            for am in attrRe.matches(in: block.attributes, range: NSRange(location: 0, length: attrs.length))
+            where attrs.substring(with: am.range(at: 1)) == "kind" && unescape(attrs.substring(with: am.range(at: 2))) == sideRequestKind {
+                note = note ?? ContextText.fromBlock(block.body).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        if note == nil, text.contains("<persona-side-conversation"),
+           sideMarker.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil {
+            note = ""
+        }
+        return note
     }
 
     /// What the row of a message's contexts says, folded: the one context's title, or how many.
@@ -1466,6 +1501,73 @@ struct ContextGroup: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
+        .chatPinned(pinKey)
+    }
+}
+
+/// The line under a side conversation's bubble (#24294): a message Persona passed to an Agent that holds another
+/// conversation's task (`ContextRef.sideRequest`). The bubble holds only the message; the line says it is a separate
+/// request, where "From a card" goes. A tap opens, under it, a sentence in plain words, then the note as the Agent got
+/// it (left out when the message carried only the marker). It opens and closes in place as a context group does.
+struct SideRequestLine: View {
+    var note: String
+    /// The message's row key: the row stays put in the chat when the line opens or closes (`ChatPin`).
+    var key: String
+    @Environment(\.chatPin) private var pin
+    @State private var open = ContextGroup.shownOpen
+    @State private var unfold = Unfolding()
+    private var pinKey: String { "side-request-\(key)" }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+            Button {
+                Haptics.tap()
+                toggleInPlace(pin, pinKey, animation: Theme.Motion.state, unfold: $unfold, closing: open) { open.toggle() }
+            } label: {
+                HStack(spacing: Theme.Space.xs) {
+                    ThemedIcon(Theme.Icon.messages)
+                    Text("Separate request").lineLimit(1)
+                    DisclosureChevron(open: open)
+                }
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+                .frame(minHeight: Theme.Size.tapTarget)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? String(localized: "Expanded") : String(localized: "Collapsed [Readiness Card ee6046]"))
+            .accessibilityIdentifier("side-request")
+
+            if open {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Text("Persona passed this on separately. It isn't part of the Agent's current task: the Agent answers it first, then goes back to the task.")
+                        .font(Theme.Font.secondary)
+                        .foregroundStyle(.primary)
+                    if !note.isEmpty {
+                        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                            HStack(spacing: Theme.Space.xs) {
+                                ThemedIcon(Theme.Icon.info)
+                                Text("Sent to the Agent")
+                            }
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                            Text(note)
+                                .font(Theme.Font.caption)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.Space.l)
+                .padding(.vertical, Theme.Space.m)
+                .scaledFrame(maxWidth: Theme.Size.box380, alignment: .leading)
+                .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
+                .unfolding(unfold)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("side-request-detail")
+            }
+        }
         .chatPinned(pinKey)
     }
 }

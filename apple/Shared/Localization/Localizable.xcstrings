@@ -91944,6 +91944,78 @@
       },
       "extractionState": "manual"
     },
+    "Separate request": {
+      "comment": "The line under a side conversation's bubble in an Agent chat (#24294): a message Persona passed to an Agent that holds another task.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separate request"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一件事"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Persona passed this on separately. It isn't part of the Agent's current task: the Agent answers it first, then goes back to the task.": {
+      "comment": "What a side conversation's line opens to (#24294), before the note the Agent got.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona passed this on separately. It isn't part of the Agent's current task: the Agent answers it first, then goes back to the task."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona が別に伝えた依頼です。Agent の今のタスクには含まれません。Agent はこれに先に答えてから、元のタスクに戻ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 另外转来的事，不算在 Agent 手上的任务里。Agent 会先单独回答它，再继续原来的任务。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Sent to the Agent": {
+      "comment": "Heading over the note the hub gave the Agent with a side conversation (#24294), as written.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent to the Agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent に送った原文"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发给 Agent 的原文"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "From an extension": {
       "comment": "Under the message an extension opened an assistant conversation with, and its row's VoiceOver label (#3758).",
       "localizations": {

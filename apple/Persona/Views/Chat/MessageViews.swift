@@ -362,6 +362,7 @@ struct UserBubble: View, Equatable {
                 Text("From a card").font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
                     .accessibilityIdentifier("assistant-card-source")
             }
+            if let note = d.side { SideRequestLine(note: note, key: RowMemo.key(memoScope, item.id)) }
             if let branchSwitcher, let onBranchPrev, let onBranchNext {
                 BranchSwitcherPill(state: branchSwitcher, onPrevious: onBranchPrev, onNext: onBranchNext)
             }
@@ -1750,9 +1751,12 @@ nonisolated struct UserRowText {
     /// The chips under the bubble: the files it names that are not linked in it, and its pictures, videos and sounds.
     let chips: [String]
     let asked: [String]
+    /// A side conversation's note for the Agent ("" with only the marker), or nil: the line under the bubble (#24294).
+    let side: String?
     init(_ raw: String) {
         let source = AssistantActionSource.parse(raw)
         cardSource = source
+        side = ContextRef.sideRequest(source?.text ?? raw)
         let parsed = ContextRef.parse(source?.text ?? raw)
         #if canImport(PersonaAgentSwitch)
         refs = EngineHandoffExtract.split(parsed.refs).ordinary
