@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -485,7 +486,7 @@ func TestAdmissionQueueTimesOutAfterLookbackDowntime(t *testing.T) {
 		return todoNow(s, p.Tasks[0].TodoID).StartError != ""
 	})
 	wantError := i18n.T(s.lang(context.Background()), "assistant-tasks.admission_queue_timeout", i18n.Args{
-		"limit": queueWaitWords(s.lang(context.Background()), admissionQueueMaxWait), "reason": p.Tasks[0].Queue.Reason})
+		"limit": startfailure.WaitWords(s.lang(context.Background()), admissionQueueMaxWait), "reason": p.Tasks[0].Queue.Reason})
 	todo := todoNow(s, p.Tasks[0].TodoID)
 	if todo.DoneAt == nil || todo.StartError != wantError {
 		t.Fatalf("the durable queue must end with its ordinary timeout: %+v, want %q", todo, wantError)

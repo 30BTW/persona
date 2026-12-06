@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -532,7 +533,7 @@ func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt Pl
 		limit = s.runtimeBusyMaxWait(ctx)
 	}
 	reason := i18n.T(s.lang(ctx), "assistant-tasks.admission_queue_timeout", i18n.Args{
-		"limit": queueWaitWords(s.lang(ctx), limit), "reason": q.Reason})
+		"limit": startfailure.WaitWords(s.lang(ctx), limit), "reason": q.Reason})
 	if q.Key == reconnectStartQueue {
 		reason = i18n.T(s.lang(ctx), "assistant-tasks.start_reconnect_expired")
 		if q.Claimed && time.Now().Before(q.NextAt) {

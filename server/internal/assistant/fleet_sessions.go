@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -722,7 +723,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		logicalrow.ApplySeenFallback(&list[i])
 		localizeSession(lang, &list[i]) // the node's Chinese activity line… (fleet_text.go)
 		if list[i].StartErrorCode != "" {
-			list[i].StartError = startErrorText(lang, cmp.Or(m.Name, machine), list[i])
+			list[i].StartError = startfailure.Text(lang, cmp.Or(m.Name, machine), list[i])
 		}
 		list[i].State, list[i].BackgroundWorking = stateWithBackground(agentState(list[i], list[i].SeenAt), list[i])
 		list[i].State = logicalDeliveryState(list[i]) // never idle while its input has not gone in (logical_undelivered.go)

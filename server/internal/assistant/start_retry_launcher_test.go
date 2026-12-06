@@ -43,6 +43,13 @@ func TestFailedPlanTaskCarriesRetryWith(t *testing.T) {
 	if got := p.Tasks[0].RetryWith; len(got) != 0 {
 		t.Fatalf("a failure that is not the launcher's suggests %v", got)
 	}
+	// a missing directory is coded and said by the hub, with no Retry (#24265)
+	s, f = launcherRetryHub(t)
+	todo, p := failOnWork(t, s, f, errors.New("directory /code/app does not exist"))
+	got, _ := s.taskStartFailureOf(t.Context(), todo)
+	if raw, _ := json.Marshal(got); p.Tasks[0].ErrorCode != "directory_missing" || strings.HasPrefix(todo.StartError, "directory ") || !strings.Contains(string(raw), `"machine":"box","retry":false`) {
+		t.Fatalf("missing directory: %q %s", todo.StartError, raw)
+	}
 }
 
 func TestReadOnlyStartRefusalOffersRetryToSupervisor(t *testing.T) {

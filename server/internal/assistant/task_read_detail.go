@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -42,7 +43,7 @@ type taskDetailRow struct {
 	ReopenedAt      *time.Time                     `json:"reopened_at,omitempty"`
 	SeenAt          *time.Time                     `json:"seen_at,omitempty"`
 	StartError      string                         `json:"start_error,omitempty"`
-	StartFailure    *taskStartFailure              `json:"start_failure,omitempty"`
+	StartFailure    *startfailure.Failure          `json:"start_failure,omitempty"`
 	RetryWith       []string                       `json:"retry_with,omitempty"`
 	Quiet           bool                           `json:"quiet"`
 	Agents          []TodoAgent                    `json:"agents"`
@@ -59,6 +60,19 @@ type taskDetailRow struct {
 	RuntimePhase    assistantwire.TaskPhase        `json:"runtime_phase,omitempty"`
 	WaitState       *assistantwire.TaskWaitState   `json:"wait_state,omitempty"`
 	ExternalRun     *assistantwire.TaskExternalRun `json:"external_run,omitempty"`
+}
+
+// taskStartFailureOf is why t's Agent did not start, for the task page (startfailure.Of, #24265), and the launchers
+// its plan task suggests instead; nil with no start_error.
+func (s *Service) taskStartFailureOf(ctx context.Context, t Todo) (*startfailure.Failure, []string) {
+	if t.StartError == "" {
+		return nil, nil
+	}
+	var pt PlanTask
+	if p, i, err := s.currentPlanAssignment(ctx, t); err == nil && p != nil && i >= 0 && i < len(p.Tasks) {
+		pt = p.Tasks[i]
+	}
+	return startfailure.Of(t.StartError, pt.ErrorCode, pt.ErrorArgs, s.machineName(pt.Machine), pt.RetryWith, t.failedStart(), t.Origin != "")
 }
 
 func writeTaskNotFound(w http.ResponseWriter) {

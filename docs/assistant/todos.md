@@ -711,7 +711,7 @@ Since #10365 (`assistant/start_retry_launcher.go`):
   help (a failed start, not cancelled, from a conversation, whose code is not a missing directory, a signed-out launcher,
   or a launcher or Claude Code that is not there). The computer, launcher and folder are under **Details**, the hub's
   words under its **Original**. An older hub sends no `start_failure`, and the card keeps Retry as before.
-- **Words the hub codes itself** (`assistant/task_start_failure.go`): two node failures still come as fixed English
+- **Words the hub codes itself** (`assistant/startfailure`): two node failures still come as fixed English
   words. A start directory that is not on the computer becomes `directory_missing` (`args.directory`), and Claude
   Code's sign-in screen becomes `claude_not_logged_in`. The hub's sentence then says what to do, and no screen the node
   captured reaches the to-do, the feed or a notification. A to-do written before this reads the same code from its text.

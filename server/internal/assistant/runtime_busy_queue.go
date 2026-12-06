@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/runtimebusy"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -75,7 +76,7 @@ func (s *Service) runtimeBusyReason(ctx context.Context, machine, code string) s
 	}
 	return i18n.T(l, runtimeBusyQueueKey, i18n.Args{
 		"why":   i18n.T(l, why, i18n.Args{"machine": machine}),
-		"limit": queueWaitWords(l, s.runtimeBusyMaxWait(ctx)), // "1 hour", never Go's "1h0m0s" (#24265)
+		"limit": startfailure.WaitWords(l, s.runtimeBusyMaxWait(ctx)), // "1 hour", never "1h0m0s" (#24265)
 	})
 }
 
