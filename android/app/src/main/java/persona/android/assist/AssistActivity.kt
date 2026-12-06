@@ -65,7 +65,12 @@ class AssistActivity : ComponentActivity() {
                     finish()
                 }
             }
-            AssistOverlayEnvironment(onOpenExternalUri = ::openExternalUri) {
+            AssistOverlayEnvironment(
+                onOpenExternalUri = ::openExternalUri,
+                cardsHost = ui.cardsHost,
+                visualSettings = ui.visualSettings,
+                onOpenInApp = controller::openInPersona,
+            ) {
                 AssistOverlaySheet(
                     ui = ui,
                     onDraftChange = controller::updateDraftText,

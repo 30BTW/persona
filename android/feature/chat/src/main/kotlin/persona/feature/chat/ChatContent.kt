@@ -100,7 +100,11 @@ internal fun ChatMarkdown(text: String, id: String = text,
     else ChatMarkdownBody(text, id, bodyStyle, color, viewKeys, streaming)
 }
 
-/** Public streaming Markdown renderer shared with overlays (e.g. Digital Assistant quick sheet). */
+/**
+ * Public streaming Markdown renderer shared with overlays (e.g. Digital Assistant quick sheet). [viewKeys] maps a
+ * ```persona-view block's number in [text] to its card key (`<item id>/<n>`), as the chat passes it, so a card the hub
+ * registered answers; the blocks draw as cards only where [persona.core.designsystem.LocalViewBlocks] is provided.
+ */
 @Composable
 fun StreamingReplyMarkdown(
     text: String,
@@ -109,12 +113,14 @@ fun StreamingReplyMarkdown(
     bodyStyle: TextStyle = PersonaTheme.type.body,
     color: Color = PersonaTheme.palette.ink,
     selectable: Boolean = false,
+    viewKeys: ((Int) -> String)? = null,
 ) = ChatMarkdown(
     text = text,
     id = id,
     bodyStyle = bodyStyle,
     color = color,
     selectable = selectable,
+    viewKeys = viewKeys,
     streaming = streaming,
 )
 

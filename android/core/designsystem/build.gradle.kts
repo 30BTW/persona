@@ -24,6 +24,8 @@ dependencies {
     api(project(":core:domain"))
     implementation(project(":core:hub"))
     implementation(libs.androidx.core)
+    // BackHandler: system back closes an in-window dialog or sheet (InWindowLayers.kt) as it closes a platform one.
+    implementation(libs.androidx.activity)
     // MathImages plugs inline formulas into the Markdown renderer's images.
     api(libs.markdown)
     api(libs.compose.material3)

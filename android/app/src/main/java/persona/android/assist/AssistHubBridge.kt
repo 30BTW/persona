@@ -34,6 +34,8 @@ import persona.core.contracts.api.DigitalAssistantModelCatalog
 import persona.core.contracts.api.DigitalAssistantModelChoice
 import persona.core.contracts.api.OutboxMessage
 import java.time.Instant
+import persona.core.contracts.FeedItem
+import persona.core.designsystem.AssistantVisualSettings
 import persona.core.domain.ComposerMessage
 import persona.core.hub.HubFailure
 import persona.feature.chat.ChatAppBindings
@@ -162,7 +164,10 @@ internal class AssistHubBridge(
                     session.assistant.assistant.map { it.mainSession }.distinctUntilChanged(),
                     targetSessionOverride,
                 ) { mainKey, overrideKey -> overrideKey ?: mainKey }.distinctUntilChanged()
-                val chatFlow = observedKeyFlow.flatMapLatest { key ->
+                // The pairing's assistant cards (live cards, answers, registered reply blocks) live in its TasksStore, as
+                // the chat's: the overlay reads the same store so its cards answer through the hub like the chat's.
+                val tasks = activeBinding?.tasks
+                val transcriptFlow = observedKeyFlow.flatMapLatest { key ->
                     if (key == null) {
                         flowOf(ObservedChat(key = null, snapshot = null))
                     } else {
@@ -171,6 +176,18 @@ internal class AssistHubBridge(
                             .onStart { emit(ObservedChat(key = key, snapshot = null)) }
                     }
                 }
+                val feedViewsFlow = observedKeyFlow.flatMapLatest { key ->
+                    if (key == null || tasks == null) {
+                        flowOf(emptyList())
+                    } else {
+                        tasks.feeds
+                            .map { feeds -> overlayFeedViews(feeds[key.sessionId].orEmpty()) }
+                            .distinctUntilChanged()
+                            // Pull the conversation's feed and its full card snapshot, as the chat page does on open.
+                            .onStart { tasks.load(key.sessionId) }
+                    }
+                }
+                val chatFlow = combine(transcriptFlow, feedViewsFlow) { observed, views -> observed.copy(feedViews = views) }
                 val mainOutboxFlow = activeBinding?.mainSender?.outbox
                 val outboxFlow = if (mainOutboxFlow != null && mainOutboxFlow !== session.sender.outbox) {
                     combine(session.sender.outbox, mainOutboxFlow) { senderItems, mainItems ->
@@ -225,6 +242,12 @@ internal class AssistHubBridge(
                     }
                     AssistHubSnapshot(
                         status = hubStatus,
+                        tasks = tasks,
+                        feedViews = if (chat != null) observedChat.feedViews else emptyList(),
+                        visualSettings = AssistantVisualSettings(
+                            intelligentUiV1 = assistant.intelligentUiV1Enabled,
+                            density = assistant.effectiveVisualAnswersDensity,
+                        ),
                         mainSession = mainKey,
                         mainModelPick = mainRow?.modelPick,
                         mainWorking = mainWorking,
@@ -404,8 +427,13 @@ internal class AssistHubBridge(
     private data class ObservedChat(
         val key: SessionKey?,
         val snapshot: ChatSnapshot?,
+        val feedViews: List<FeedItem> = emptyList(),
     )
 }
+
+/** The live cards (`view` feed items, docs/assistant/assistant-views.md "Live cards") in a conversation's feed, once each. */
+internal fun overlayFeedViews(feed: List<FeedItem>): List<FeedItem> =
+    feed.filter { it.kind == "view" && !it.ref.isNullOrBlank() }.distinctBy { it.ref }
 
 internal const val MAX_OVERLAY_CONVERSATIONS = 5
 internal const val OVERLAY_FALLBACK_RECENT_LIMIT = 2

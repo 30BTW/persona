@@ -28,6 +28,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +50,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -104,6 +107,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -133,12 +139,34 @@ import persona.core.designsystem.SharedMotion
 import persona.core.designsystem.Tokens
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcon
+import persona.core.designsystem.AssistantVisualSettings
+import persona.core.designsystem.InWindowLayerHost
+import persona.core.designsystem.InWindowLayers
+import persona.core.designsystem.LocalInWindowLayers
+import persona.core.designsystem.LocalAssistantCards
+import persona.core.designsystem.LocalAssistantVisualSettings
+import persona.core.designsystem.LocalViewBlocks
+import persona.core.domain.views.AssistantCardsHost
+import persona.core.domain.views.AssistantFences
 import persona.feature.chat.StreamingReplyMarkdown
+import persona.feature.settings.PersonaViewBlocks
 
-/** Wraps the Digital Assistant overlay in Persona's active theme, appearance, feedback, and safe link handler. */
+/** Persona's own link scheme (what a card's in-app targets are written as): a target inside the app, never the browser. */
+internal fun isAssistInAppScheme(scheme: String?): Boolean = scheme == "persona"
+
+/**
+ * Wraps the Digital Assistant overlay in Persona's active theme, appearance, feedback, and safe link handler, and gives
+ * its replies what the app gives the chat (Root.kt, ChatScreen.kt): the extensions' renderer for ```persona-view /
+ * ```persona-card blocks and live cards ([LocalViewBlocks]), the hub's visual answers preferences ([visualSettings]) and
+ * the conversation's cards host ([cardsHost]), through which a card's buttons, fields and replies answer. A card's
+ * in-app link (`persona://…`) opens the conversation in Persona ([onOpenInApp]); web links open outside.
+ */
 @Composable
 internal fun AssistOverlayEnvironment(
     onOpenExternalUri: (String) -> Unit,
+    cardsHost: AssistantCardsHost? = null,
+    visualSettings: AssistantVisualSettings = AssistantVisualSettings(),
+    onOpenInApp: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -147,6 +175,10 @@ internal fun AssistOverlayEnvironment(
     val face = app?.appearance?.face?.collectAsState()?.value
     val pack = app?.personas?.current?.collectAsState()?.value
     val openExternal by rememberUpdatedState(onOpenExternalUri)
+    val openInApp by rememberUpdatedState(onOpenInApp)
+    // The session's window has no activity token: a card's confirmation, choices or date picker draw in it as layers
+    // (a platform Dialog there throws BadTokenException and closes the overlay).
+    val layers = remember { InWindowLayers() }
     val failedMessage = stringResource(R.string.app_error_failed)
     val feedback = remember(context, failedMessage) {
         object : AppFeedback {
@@ -166,6 +198,8 @@ internal fun AssistOverlayEnvironment(
                 val scheme = parsed.scheme?.lowercase()
                 if ((scheme == "https" || scheme == "http") && !parsed.host.isNullOrBlank()) {
                     openExternal(uri)
+                } else if (isAssistInAppScheme(scheme)) {
+                    openInApp?.invoke()
                 }
             }
         }
@@ -181,8 +215,18 @@ internal fun AssistOverlayEnvironment(
             add(LocalPersonaName provides (pack?.manifest?.name ?: "Persona"))
             add(LocalAppFeedback provides feedback)
             add(LocalUriHandler provides uriHandler)
+            // A reply's ```persona-view / ```persona-card and the conversation's live cards, drawn as the chat draws them.
+            add(LocalViewBlocks provides PersonaViewBlocks.blocks)
+            add(LocalAssistantVisualSettings provides visualSettings)
+            add(LocalAssistantCards provides cardsHost)
+            add(LocalInWindowLayers provides layers)
         }
-        CompositionLocalProvider(*providers.toTypedArray(), content = content)
+        CompositionLocalProvider(*providers.toTypedArray()) {
+            Box(Modifier.fillMaxSize()) {
+                content()
+                InWindowLayerHost(layers)
+            }
+        }
     }
 }
 
@@ -2341,25 +2385,55 @@ private fun AssistStreamingTranscript(
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type
     val listState = rememberLazyListState()
+    // Follows the transcript's end (the bottom edge of its last row, not the row's top: a long reply or a tall card
+    // stays readable to its end) until the user scrolls away; scrolling back to the end follows again.
     var followBottom by remember { mutableStateOf(true) }
+    // The user's own scroll: from a drag's start until the fling after it settles. Only it changes [followBottom]; the
+    // transcript's own scrolling and its growth while streaming never do.
+    var dragging by remember { mutableStateOf(false) }
+    var userScroll by remember { mutableStateOf(false) }
+    val tolerancePx = with(LocalDensity.current) { OverlayTranscriptBottomTolerance.roundToPx() }
 
     LaunchedEffect(listState) {
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val total = info.totalItemsCount
-            total == 0 || lastVisible >= total - 2
-        }.collect { nearBottom ->
-            followBottom = nearBottom
+        listState.interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> {
+                    dragging = true
+                    userScroll = true
+                }
+                is DragInteraction.Stop, is DragInteraction.Cancel -> dragging = false
+            }
         }
     }
-
-    val lastTurnTextLen = turns.lastOrNull()?.text?.length ?: 0
-    LaunchedEffect(turns.size, lastTurnTextLen, awaitingReply) {
-        if (followBottom && (turns.isNotEmpty() || awaitingReply)) {
-            val target = (turns.size + if (awaitingReply) 1 else 0) - 1
-            if (target >= 0) {
-                listState.scrollToItem(target)
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            Triple(userScroll, dragging || listState.isScrollInProgress, overlayTranscriptBottomOverflow(listState.layoutInfo))
+        }.collect { (user, scrolling, overflow) ->
+            if (!user) return@collect
+            followBottom = overflow != null && overflow <= tolerancePx
+            if (!scrolling) userScroll = false
+        }
+    }
+    // A message the user sends from here brings the transcript back to its end, as the chat does.
+    val lastUserTurnId = turns.lastOrNull { it.fromUser }?.id
+    LaunchedEffect(lastUserTurnId) {
+        if (lastUserTurnId != null) followBottom = true
+    }
+    // Pinned to the end while following: every layout that leaves the last row's bottom below the viewport (a new row,
+    // a streamed line, a card or Markdown that finished drawing) scrolls by exactly what is hidden, in the same frame,
+    // so nothing jumps and nothing stays cut off.
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            if (followBottom && !userScroll) overlayTranscriptBottomOverflow(listState.layoutInfo) else 0
+        }.collect { overflow ->
+            try {
+                when {
+                    overflow == null -> listState.scrollToItem(listState.layoutInfo.totalItemsCount - 1)
+                    overflow > 0 -> { val _ = listState.scrollBy(overflow.toFloat()) }
+                }
+            } catch (preempted: CancellationException) {
+                // The user's drag took the scroll over; keep following once they let go at the end.
+                currentCoroutineContext().ensureActive()
             }
         }
     }
@@ -2371,7 +2445,18 @@ private fun AssistStreamingTranscript(
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
     ) {
         items(turns, key = { it.id }) { turn ->
-            if (turn.isEventStrip) {
+            val liveCard = turn.viewRef
+            if (liveCard != null) {
+                // A live card the assistant showed (view_show / view_update): the hub's latest version, answering in place.
+                val blocks = LocalViewBlocks.current
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("assist-live-card-$liveCard"),
+                ) {
+                    blocks?.live?.invoke(liveCard)
+                }
+            } else if (turn.isEventStrip) {
                 AssistOverlayEventStrip(turn)
             } else if (turn.fromUser) {
                 Column(
@@ -2438,6 +2523,9 @@ private fun AssistStreamingTranscript(
                         .padding(vertical = Tokens.Space.xxs),
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
                 ) {
+                    // A reply's ```persona-view blocks under the hub's keys (`<item id>/<n>`), so registered cards answer.
+                    val canonicalId = turn.canonicalId
+                    val viewKeys = remember(canonicalId) { { n: Int -> AssistantFences.key(canonicalId, n) } }
                     StreamingReplyMarkdown(
                         text = turn.text,
                         id = turn.id,
@@ -2445,6 +2533,7 @@ private fun AssistStreamingTranscript(
                         bodyStyle = type.body,
                         color = palette.ink,
                         selectable = false,
+                        viewKeys = viewKeys,
                     )
                 }
             }
@@ -2470,6 +2559,38 @@ private fun AssistStreamingTranscript(
             }
         }
     }
+}
+
+/** How close to its end the user may leave the transcript and still have it follow new output. */
+internal val OverlayTranscriptBottomTolerance: Dp get() = Tokens.Space.xl
+
+/**
+ * How far the transcript's last row reaches below the visible end of its viewport, in pixels: 0 when it ends inside
+ * (or the list is empty), null when the last row is not laid out at all (scrolled away, or just added).
+ */
+internal fun overlayTranscriptBottomOverflow(info: LazyListLayoutInfo): Int? {
+    val last = info.visibleItemsInfo.lastOrNull() ?: return if (info.totalItemsCount == 0) 0 else null
+    return overlayTranscriptBottomOverflow(
+        lastVisibleIndex = last.index,
+        totalItems = info.totalItemsCount,
+        lastOffset = last.offset,
+        lastSize = last.size,
+        viewportEndOffset = info.viewportEndOffset,
+        afterContentPadding = info.afterContentPadding,
+    )
+}
+
+internal fun overlayTranscriptBottomOverflow(
+    lastVisibleIndex: Int,
+    totalItems: Int,
+    lastOffset: Int,
+    lastSize: Int,
+    viewportEndOffset: Int,
+    afterContentPadding: Int,
+): Int? {
+    if (totalItems == 0) return 0
+    if (lastVisibleIndex < totalItems - 1) return null
+    return (lastOffset + lastSize - (viewportEndOffset - afterContentPadding)).coerceAtLeast(0)
 }
 
 internal const val OVERLAY_DICTATION_FINISH_TIMEOUT_MS = 2_500L

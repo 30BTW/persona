@@ -27,6 +27,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
@@ -413,6 +414,13 @@ internal fun ScrollEdge(
 @Composable
 fun JFullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val densities = currentTextDensities()
+    // A window without an activity token (the assistant overlay) draws it in place (InWindowLayers.kt).
+    if (inWindowLayer {
+        InWindowBack(onDismiss)
+        Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background).layerSurface().testTag("in-window-full-screen")) {
+            CompositionLocalProvider(LocalSplitDetail provides null) { content() }
+        }
+    }) return
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         RetainedTextDensity(densities) {
             val view = LocalView.current

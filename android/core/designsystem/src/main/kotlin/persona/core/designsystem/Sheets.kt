@@ -94,6 +94,27 @@ fun JSheet(
         PersonaTheme.style == AppStyle.Brief -> palette.background
         else -> palette.surfaceOpaque
     }
+    // A window without an activity token (the assistant overlay) draws it in place (InWindowLayers.kt).
+    if (inWindowLayer {
+        InWindowScrim({ if (canDismiss) onDismiss() else blocked?.invoke() }, Alignment.BottomCenter, tag = "in-window-sheet") { height ->
+            Column(
+                modifier.fillMaxWidth().heightIn(max = height * 0.9f).clip(PersonaTheme.shapes.sheetShape).background(container)
+                    .layerSurface()
+                    .then(if (scrollable) Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier)
+                    .padding(horizontal = contentPadding ?: pagePadding).padding(top = Tokens.Space.l, bottom = bottomPadding ?: Tokens.Space.l),
+            ) {
+                InterfaceContent {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalReadingInset provides Tokens.Space.flush, LocalGlassSource provides null) {
+                        title?.let {
+                            Text(it, style = PersonaTheme.type.title, color = palette.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(Tokens.Space.m))
+                        }
+                        content()
+                    }
+                }
+            }
+        }
+    }) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded, confirmValueChange = {
         (it != SheetValue.Hidden || canDismiss).also { ok -> if (!ok) blocked?.invoke() }
     })
@@ -293,6 +314,30 @@ fun JDialog(
     val shortcutHelpOwner = androidx.compose.runtime.remember { Any() }
     val densities = currentTextDensities()
     val dismissRequest: () -> Unit = if (!dismissEnabled) ({}) else onDismiss
+    // A window without an activity token (the assistant overlay) draws it in place (InWindowLayers.kt).
+    if (inWindowLayer {
+        InWindowScrim(dismissRequest, Alignment.Center, tag = "in-window-dialog") {
+            Column(
+                Modifier.padding(horizontal = Tokens.Space.l).widthIn(max = Tokens.Size.readable).fillMaxWidth()
+                    .clip(PersonaTheme.shapes.panelShape).background(palette.surfaceOpaque).layerSurface()
+                    .padding(Tokens.Space.l),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+            ) {
+                InterfaceContent {
+                    Text(title, style = PersonaTheme.type.title, color = palette.ink)
+                    text?.let { Text(it, style = PersonaTheme.type.callout, color = palette.ink2) }
+                    content?.invoke(this)
+                    Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+                        dismiss?.let { (label, action) -> JButton(label, action, kind = JButtonKind.Quiet, size = JButtonSize.Medium, enabled = dismissEnabled) }
+                        confirm?.let { (label, action) ->
+                            JButton(label, action, kind = if (destructive) JButtonKind.Destructive else JButtonKind.Primary,
+                                size = JButtonSize.Medium, enabled = confirmEnabled, loading = confirmLoading)
+                        }
+                    }
+                }
+            }
+        }
+    }) return
     androidx.compose.runtime.CompositionLocalProvider(
         LocalReadingInset provides 0.dp,
         LocalHardwareShortcutHelpOwner provides shortcutHelpOwner,

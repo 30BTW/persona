@@ -111,7 +111,12 @@ class PersonaVoiceInteractionSession(context: Context) : VoiceInteractionSession
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 val ui by controller.state.collectAsState()
-                AssistOverlayEnvironment(onOpenExternalUri = ::openExternalUri) {
+                AssistOverlayEnvironment(
+                    onOpenExternalUri = ::openExternalUri,
+                    cardsHost = ui.cardsHost,
+                    visualSettings = ui.visualSettings,
+                    onOpenInApp = controller::openInPersona,
+                ) {
                     AssistOverlaySheet(
                         ui = ui,
                         onDraftChange = controller::updateDraftText,
