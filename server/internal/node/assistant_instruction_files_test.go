@@ -130,32 +130,51 @@ func TestAssistantPrepareBoundsEntryAndPreservesNativeRuleContent(t *testing.T) 
 	}
 }
 
+// The manager's real rendered instructions must come back byte for byte from the entry file plus the native rules.
+// "as rendered" is the full golden as it is today: one entry file while it fits a chunk, split parts once it grows.
+// "split" is two copies back to back, so real Markdown, CJK and code spans always land on both sides of a cut even
+// while the rendered text stays under one chunk (#24637 condensed it to 19,278 bytes, below the 19 KiB limit).
 func TestAssistantPrepareRealInstructionGolden(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "assistant", "testdata", "prompts", "assistant_claude_md.full.golden"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) <= assistantInstructionChunkBytes {
-		t.Fatalf("real instruction fixture is only %d bytes (chunk limit %d); it no longer exercises splitting", len(raw), assistantInstructionChunkBytes)
+	split := strings.Repeat(string(raw), 2)
+	if len(split) <= assistantInstructionChunkBytes {
+		t.Fatalf("two copies of the real instruction fixture are only %d bytes (chunk limit %d); they no longer exercise splitting", len(split), assistantInstructionChunkBytes)
 	}
-	n := newInstructionNode(t)
-	cwd := prepareInstructionText(t, n, ".persona/assistant", string(raw))
-	entry, err := os.ReadFile(filepath.Join(cwd, "AGENTS.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entry) >= 20000 {
-		t.Errorf("real AGENTS.md is %d bytes, want below 20000", len(entry))
-	}
-	for _, runtime := range []string{".agents", ".claude"} {
-		parts := readInstructionParts(t, cwd, runtime)
-		if len(parts) == 0 {
-			t.Errorf("%s has no native rule parts for the real instruction fixture", runtime)
-			continue
-		}
-		if got := string(entry) + strings.Join(parts, ""); got != string(raw) {
-			t.Errorf("%s changed the real instruction fixture: got %d bytes, want %d", runtime, len(got), len(raw))
-		}
+	for _, tc := range []struct {
+		name      string
+		text      string
+		wantParts bool
+	}{
+		{"as rendered", string(raw), len(raw) > assistantInstructionChunkBytes},
+		{"split", split, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := newInstructionNode(t)
+			cwd := prepareInstructionText(t, n, ".persona/assistant", tc.text)
+			entry, err := os.ReadFile(filepath.Join(cwd, "AGENTS.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entry) >= 20000 {
+				t.Errorf("real AGENTS.md is %d bytes, want below 20000", len(entry))
+			}
+			for _, runtime := range []string{".agents", ".claude"} {
+				parts := readInstructionParts(t, cwd, runtime)
+				if tc.wantParts && len(parts) == 0 {
+					t.Errorf("%s has no native rule parts for %d bytes of real instructions", runtime, len(tc.text))
+					continue
+				}
+				if !tc.wantParts && len(parts) != 0 {
+					t.Errorf("%s has %d native rule parts for %d bytes that fit one entry file", runtime, len(parts), len(tc.text))
+				}
+				if got := string(entry) + strings.Join(parts, ""); got != tc.text {
+					t.Errorf("%s changed the real instructions: got %d bytes, want %d", runtime, len(got), len(tc.text))
+				}
+			}
+		})
 	}
 }
 
