@@ -60,11 +60,8 @@ func TestTaskReviewLateOwnerActivityCommitsNothing(t *testing.T) {
 					if reviewer == "no ledger" && boundary == "ledger" {
 						continue
 					}
-					if reviewer != "leader" && verdict == reviewCancelled && activity == "view" {
-						// An open page alone does not hold a cancellation by the conversation that reviews the task
-						// (TestMainConversationCancelIgnoresAnOpenPage). That goes for a to-do without a ledger too: its
-						// first check always made the exemption, and its write boundary carries it since #18538
-						// (TestMainConversationCancelOfALedgerlessTodoIgnoresAnOpenPage).
+					if reviewer != "leader" && activity == "view" {
+						// The supervising conversation can close the task with a page open, even without a ledger.
 						continue
 					}
 					t.Run(strings.Join([]string{reviewer, verdict, activity, boundary}, "/"), func(t *testing.T) {
@@ -196,49 +193,35 @@ func TestTaskReviewLateOwnerActivityCommitsNothing(t *testing.T) {
 	}
 }
 
-func TestTaskReviewActivityDuringDatabaseWriteRollsBack(t *testing.T) {
+func TestTaskReviewAllowsViewerDuringDatabaseWrite(t *testing.T) {
 	for _, verdict := range []string{reviewAccepted, reviewCancelled} {
-		t.Run(verdict+"/view", func(t *testing.T) {
+		t.Run(verdict, func(t *testing.T) {
 			ctx := context.Background()
 			st := &reviewActivityStore{DB: todoTestDB(t)}
 			s, _, todo := newSupervisedServiceOn(t, st)
-			before := todoNow(s, todo.ID)
-			feedBefore := feedKinds(s, todo.Origin)
+			agent := todo.Agents[0]
+			reachedCommit := false
 			st.beforeCommit = func() {
-				// Messages use the concurrent BusHub test; a view changes only the final guard's cached input.
-				setTaskViewer(t, s, "box", "s1", true)
-			}
-			checks := []ReviewCheck{}
-			for _, criterion := range todo.Supervision.DoneWhen {
-				checks = append(checks, ReviewCheck{Criterion: criterion, Met: true, Evidence: "Verified"})
+				reachedCommit = true
+				setTaskViewer(t, s, agent.MachineID, agent.SessionID, true)
 			}
 			_, err := runJSON(t, s, "conv1", "task_review", map[string]any{
-				"todo_id": todo.ID, "verdict": verdict, "checks": checks,
+				"todo_id": todo.ID, "verdict": verdict, "checks": completeReviewChecks(todo),
 			})
-			if verdict == reviewCancelled {
-				// The commit-time recheck applies the same exemption as the first check: an open page alone does not
-				// hold a cancellation from the supervising conversation (taskCloseExempt.viewers).
-				if err != nil || todoNow(s, todo.ID).DoneAt == nil {
-					t.Fatalf("a page opened during the write held the cancellation: %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), "cannot be closed") {
-				t.Fatalf("activity during the transaction did not refuse the review: %v", err)
+			if err != nil || !reachedCommit {
+				t.Fatalf("review did not finish with a viewer at the commit guard: %v", err)
 			}
 			after := todoNow(s, todo.ID)
-			if after.DoneAt != nil || !reflect.DeepEqual(after.Supervision, before.Supervision) ||
-				feedKinds(s, todo.Origin) != feedBefore || s.resultOfTodo(after.ID) != nil {
-				t.Fatal("a rolled-back review escaped into memory, the feed, or the brief")
+			if after.DoneAt == nil || after.Supervision.State != verdict {
+				t.Fatalf("review did not close the task: %+v", after)
 			}
 			stored, err := st.GetTodo(ctx, todo.ID)
-			if err != nil || stored.DoneAt != nil {
-				t.Fatalf("the closure was not rolled back: %+v %v", stored, err)
+			if err != nil || stored.DoneAt == nil {
+				t.Fatalf("review did not persist the closure: %+v %v", stored, err)
 			}
 			rows, err := st.ListTodoSupervision(ctx)
-			if err != nil || len(rows) != 1 || rows[0].State != before.Supervision.State ||
-				string(rows[0].Reviews) != "[]" {
-				t.Fatalf("the review ledger was not rolled back: %+v %v", rows, err)
+			if err != nil || len(rows) != 1 || rows[0].State != verdict {
+				t.Fatalf("review did not persist the verdict: %+v %v", rows, err)
 			}
 		})
 	}

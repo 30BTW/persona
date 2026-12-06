@@ -212,11 +212,12 @@ func TestSupervisorWithdrawalRespectsOwnerActivity(t *testing.T) {
 	}
 	agent := before.Agents[0]
 	setTaskViewer(t, s, agent.MachineID, agent.SessionID, true)
+	s.rememberSessionActivity(t.Context(), agent.MachineID, agent.SessionID)
 	args := withdrawArgs()
 	args["todo_id"] = todo.ID
 	args["checks"] = completeReviewChecks(before)
 	if _, err := runJSON(t, s, "conv1", "task_review", args); err == nil || !strings.Contains(err.Error(), "cannot be closed") {
-		t.Fatalf("withdrawal with an active viewer: %v", err)
+		t.Fatalf("withdrawal after a recent owner message: %v", err)
 	}
 	after := todoNow(s, todo.ID)
 	if after.DoneAt != nil || after.Supervision.Waits == nil || len(after.Supervision.Reviews) != len(before.Supervision.Reviews) ||

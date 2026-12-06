@@ -18,15 +18,13 @@ import (
 
 func TestTaskReviewRefusesOwnerActivityWithoutSideEffects(t *testing.T) {
 	for _, verdict := range []string{reviewAccepted, reviewCancelled} {
-		for _, activity := range []string{"message", "message bus", "view"} {
-			if verdict == reviewCancelled && activity == "view" {
-				continue // an open page alone does not hold a cancellation: TestMainConversationCancelIgnoresAnOpenPage
-			}
+		for _, activity := range []string{"message", "message bus"} {
 			t.Run(verdict+"/"+activity, func(t *testing.T) {
 				s, f := newTaskService(t)
 				setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 				todo := startedTask(t, s, f)
 				ctx := context.Background()
+				setTaskViewer(t, s, "box", "s1", true)
 				switch activity {
 				case "message":
 					s.UserSpoke(ctx, SessionRef{MachineID: "box", SessionID: "s1"})
@@ -41,13 +39,11 @@ func TestTaskReviewRefusesOwnerActivityWithoutSideEffects(t *testing.T) {
 					if err := (&BusHub{svc: s}).event(ctx, busEvent{name: assistantwire.EventUserSpoke, params: raw}); err != nil {
 						t.Fatal(err)
 					}
-				case "view":
-					setTaskViewer(t, s, "box", "s1", true)
 				}
 				before, feed := todoNow(s, todo.ID), feedKinds(s, "conv1")
 				_, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": verdict})
 				if err == nil || !strings.Contains(err.Error(), "cannot be closed") ||
-					!strings.Contains(err.Error(), "user") || !strings.Contains(err.Error(), "retry") {
+					!strings.Contains(err.Error(), "within the last 10 minutes") || !strings.Contains(err.Error(), "retry") {
 					t.Fatalf("missing actionable refusal: %v", err)
 				}
 				after := todoNow(s, todo.ID)

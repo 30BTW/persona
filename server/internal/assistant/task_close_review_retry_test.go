@@ -27,8 +27,8 @@ func testReviewActivityRetry(t *testing.T, worker bool) {
 	for _, verdict := range []string{reviewAccepted, reviewCancelled} {
 		for _, activity := range []string{"message", "view"} {
 			for _, boundary := range []string{"guard", "ledger", "closure"} {
-				if !worker && verdict == reviewCancelled && activity == "view" {
-					continue // an open page alone does not hold this cancellation (TestMainConversationCancelIgnoresAnOpenPage)
+				if !worker && activity == "view" {
+					continue // the supervising conversation can close the task with a page open
 				}
 				t.Run(verdict+"/"+activity+"/"+boundary, func(t *testing.T) {
 					shortTurnRetries(t, time.Nanosecond)

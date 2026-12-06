@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,36 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestMainConversationAcceptsWithAnIdleViewer(t *testing.T) {
+	s, f, todo := newSupervisedService(t)
+	quietDigest(s)
+	ctx := t.Context()
+	agent := todo.Agents[0]
+	clock := &fakeClock{now: time.Now().Add(-taskUserIdle - time.Minute)}
+	s.taskActivity.now = clock.Now
+	waitsForReview(t, s, f, todo.ID, "The result is ready.")
+	s.rememberSessionActivity(ctx, agent.MachineID, agent.SessionID)
+	clock.advance(taskUserIdle + time.Minute)
+	setTaskViewer(t, s, agent.MachineID, agent.SessionID, true)
+
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewAccepted})
+	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
+
+	after := todoNow(s, todo.ID)
+	if after.DoneAt == nil || after.DoneBy != db.DoneByReview || after.Supervision.State != reviewAccepted {
+		t.Fatalf("acceptance did not close the task: %+v", after)
+	}
+	if after.Supervision.CardlessToldAt != nil || slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait) {
+		t.Fatal("acceptance left a cardless_wait signal")
+	}
+	if a := askOf(s, todo.ID); a != nil && (!a.Conclusion || a.AcceptedAt.IsZero()) {
+		t.Fatalf("acceptance left the owner a verification request: %+v", a)
+	}
+	if len(s.pendingQuestions()) != 0 || len(f.retires()) != 0 {
+		t.Fatal("acceptance opened a question or retired the Agent")
+	}
+}
 
 // workedTask is a started task whose Agent already answered, so the untouched-dispatch exemption
 // (task_cancel_untouched.go) does not apply.
@@ -100,8 +131,7 @@ func TestMainConversationCancelOnlyHoldsForRecentOwnerInput(t *testing.T) {
 	}
 }
 
-// The exemption drops only the open page; every other close (acceptance, automatic closes, the background
-// supervisor) still waits for it (TestTaskReviewRefusesOwnerActivityWithoutSideEffects, accepted/view).
+// Automatic closes and reviews by the background supervisor still wait for an open page.
 func TestTaskCloseExemptionDropsOnlyTheOpenPage(t *testing.T) {
 	s, _, todo := workedTask(t)
 	setTaskViewer(t, s, "box", "s1", true)

@@ -174,10 +174,9 @@ func (s *Service) taskCloseActivityError(ctx context.Context, t Todo, now time.T
 type taskCloseExempt struct {
 	// untouched is a first dispatch the user has only looked at (task_cancel_untouched.go).
 	untouched SessionRef
-	// viewers drops the hold for an app or web page that has an Agent open. A cancellation by the conversation that
-	// supervises the task (the main conversation or a side conversation, not the background supervisor) uses it: closing the to-do does not stop its Agents (they stop only once idle and the user has
-	// been inactive for 10 minutes), and an open page alone, which may sit in a background tab or on another device
-	// for hours, kept such to-dos open indefinitely. Viewing or messaging the Agent in the last 10 minutes still holds.
+	// viewers lets the main or side conversation supervising a task close it with an Agent page still open.
+	// The page still protects the Agent from retirement. Unfinished work and messages in the last ten minutes
+	// still hold the task open.
 	viewers bool
 }
 

@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -149,6 +150,24 @@ func TestTaskCloseWorkSignals(t *testing.T) {
 	ft.d.setSessions("mac", []proto.Session{row})
 	if got := ft.s.taskCloseWorkSnapshot(todo, now); got != nil {
 		t.Fatalf("offline session blocked closure: %+v", got)
+	}
+}
+
+func TestMainConversationAcceptRefusesUnfinishedBackgroundWork(t *testing.T) {
+	ft, todo, row := closeTestTodo(t)
+	row.Background = []proto.BackgroundTask{{Kind: "shell"}}
+	ft.d.setSessions("mac", []proto.Session{row})
+	setTaskViewer(t, ft.s, "mac", row.SessionID, true)
+
+	_, err := runJSON(t, ft.s, "conv1", "task_review", map[string]any{
+		"todo_id": todo.ID, "verdict": reviewAccepted, "checks": completeReviewChecks(todo),
+	})
+	var hold *taskCloseHoldError
+	if !errors.As(err, &hold) || hold.work == nil || hold.work.items != "background work" {
+		t.Fatalf("acceptance did not report unfinished background work: %v", err)
+	}
+	if after := todoNow(ft.s, todo.ID); after.DoneAt != nil || after.Supervision.state(after) != todo.Supervision.state(todo) {
+		t.Fatalf("refused acceptance changed the task: %+v", after)
 	}
 }
 
