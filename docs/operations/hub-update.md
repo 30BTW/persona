@@ -319,8 +319,9 @@ than discard recovery evidence. The API retains the last snapshot/rotation recei
 lists available program versions. Before building, preflight checks the inventory, connection
 settings, folder, lock and coordination marker. The snapshot repeats these checks under its
 publication lock. Settings shows the failed step and a localized reason when available. Private
-phase logs are `update/development/<operation>.log`. Starting a snapshot moves its non-empty
-previous log to `update/development/backup.prev.log`.
+phase logs are `update/development/<operation>.log`. Starting a snapshot or build moves its non-empty
+current log to `update/development/backup.prev.log` or `update/development/build.prev.log`, respectively,
+replacing the previous copy. A missing or empty current log leaves that copy in place.
 
 The data archive intentionally captures the existing standalone `web/` override before it is
 set aside in the same update transaction so the new embedded UI actually serves. Failed adoption

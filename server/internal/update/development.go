@@ -352,11 +352,10 @@ func DevelopmentRequest(ctx context.Context, config *DevelopmentConfig, dir, ope
 	logPath := filepath.Join(dir, operation+".log")
 	if inspection {
 		logPath = filepath.Join(work, "inspection.log")
-	}
-	if operation == "backup" {
+	} else if operation == "backup" || operation == "build" {
 		info, err := os.Lstat(logPath)
 		if err == nil && info.Size() > 0 {
-			if err := os.Rename(logPath, filepath.Join(dir, "backup.prev.log")); err != nil {
+			if err := os.Rename(logPath, filepath.Join(dir, operation+".prev.log")); err != nil {
 				return err
 			}
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
