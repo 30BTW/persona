@@ -459,6 +459,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"Applies to new decisions as soon as the owner approves the change",
 			Value: "true or false",
 		},
+		"assistant.prompt_context_dedup": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_prompt_context_dedup"),
+			About: "off by default. On groups follow-up signals for the same task and skips repeating About Me notes when recovering after compaction",
+			Value: "true or false",
+		},
 		"assistant.auto_supervision_messages": {
 			Title: "Automatic supervision messages",
 			About: "older on/off form of assistant.auto_supervision_mode: reads true unless the mode is off; true sets the mode " +

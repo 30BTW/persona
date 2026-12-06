@@ -2,6 +2,7 @@ package prompts
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -801,6 +802,8 @@ func RenderAskLater(a AskLater) string { return render("assistant/ask_later", a)
 type Supervise struct {
 	Level   string
 	Entries []SuperviseEntry
+	// PromptContextDedup groups signals that share a to-do in the same rendered wakeup.
+	PromptContextDedup bool
 	// Leader: it goes to a leader conversation, for a manual Agent explicitly assigned to it (#5732); Escalated: an
 	// entry is a leader's needs_user, told the main conversation.
 	Leader, Escalated bool
@@ -858,6 +861,8 @@ type SuperviseEntry struct {
 	Session         string              // its agent's session id (short)
 	AgentID         string              // full id for durable deduplication; not rendered
 	Last            string              // what its agent said last
+	LastAt          time.Time           // when the session supplying Last or Closeout was last updated
+	LastFromTurn    bool                // Last or Closeout came from the full turn answer rather than the session preview
 	Closeout        *SuperviseCloseout  // the closeout its agent ended the turn with (#3612), nil when it wrote none
 	Link            string              // the task's page ("" when the hub has no public_url)
 	// Origin conversation that dispatched the task, preserved across hand-overs (#13657).
@@ -1008,7 +1013,83 @@ type SuperviseAsk struct {
 	Reminded bool
 }
 
-func RenderSupervise(s Supervise) string { return render("assistant/supervise", s) }
+func RenderSupervise(s Supervise) string {
+	return render("assistant/supervise", struct {
+		Supervise
+		Tasks [][]SuperviseEntry
+	}{s, superviseTasks(s.Entries, s.PromptContextDedup)})
+}
+
+// superviseTasks keeps the first occurrence's position in the priority-sorted digest.
+// A signal without a to-do ID always gets its own entry.
+func superviseTasks(entries []SuperviseEntry, dedup bool) [][]SuperviseEntry {
+	tasks := make([][]SuperviseEntry, 0, len(entries))
+	byID := make(map[string]int)
+	for i, e := range entries {
+		if dedup && e.ID != "" {
+			if at, ok := byID[e.ID]; ok {
+				tasks[at] = append(tasks[at], e)
+				continue
+			}
+			byID[e.ID] = len(tasks)
+		}
+		tasks = append(tasks, entries[i:i+1:i+1])
+	}
+	for _, task := range tasks {
+		if len(task) > 1 {
+			shareSuperviseContext(task)
+		}
+	}
+	return tasks
+}
+
+// shareSuperviseContext puts the task brief on the first signal and keeps the latest Agent output
+// with its source signal. Signal details and distinct evidence remain attached to their signals.
+func shareSuperviseContext(task []SuperviseEntry) {
+	first := &task[0]
+	latest := -1
+	seenEvidence := make(map[string]bool)
+	for i := range task {
+		e := &task[i]
+		if len(first.DoneWhen) == 0 {
+			first.DoneWhen = e.DoneWhen
+		}
+		if first.Asked == "" {
+			first.Asked, first.AskedAt, first.AskedCut = e.Asked, e.AskedAt, e.AskedCut
+		}
+		if first.Started == "" {
+			first.Started, first.StartedWhy = e.Started, e.StartedWhy
+		}
+		if len(first.Dropped) == 0 {
+			first.Dropped = e.Dropped
+		}
+		if first.LastReview == nil {
+			first.LastReview = e.LastReview
+		}
+		if first.Decisions == "" {
+			first.Decisions = e.Decisions
+		}
+		if len(first.Files) == 0 {
+			first.Files = e.Files
+		}
+		if e.Last != "" || e.Closeout != nil {
+			if latest < 0 || e.LastAt.After(task[latest].LastAt) ||
+				e.LastAt.Equal(task[latest].LastAt) && e.LastFromTurn && !task[latest].LastFromTurn {
+				latest = i
+			}
+		}
+		e.Evidence = slices.DeleteFunc(slices.Clone(e.Evidence), func(line string) bool {
+			seen := seenEvidence[line]
+			seenEvidence[line] = true
+			return seen
+		})
+	}
+	for i := range task {
+		if i != latest {
+			task[i].Last, task[i].Closeout = "", nil
+		}
+	}
+}
 
 type DraftPR struct {
 	Language, URL, Head string

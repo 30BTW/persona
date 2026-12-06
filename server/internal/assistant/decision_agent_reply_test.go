@@ -185,7 +185,7 @@ func TestDecisionAgentReplyDoesNotAffectAnsweredOrNextRound(t *testing.T) {
 	}
 }
 
-func TestGoldenDecisionAgentReply(t *testing.T) {
+func TestGoldenSuperviseDecisionAgentReply(t *testing.T) {
 	for _, language := range []struct{ locale, name string }{
 		{"en", "English"}, {"zh-Hans", ""}, {"ja", "Japanese"},
 	} {

@@ -1587,6 +1587,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		}
 	}
 	if last.SessionID != "" {
+		e.LastAt = last.UpdatedAt
 		e.Session = short(last.SessionID)
 		e.AgentID = last.SessionID
 		if m, ok := s.device(ctx, last.MachineID); ok {
@@ -1598,6 +1599,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		} else if g.Kind == sigReview || g.Kind == sigIdle || g.Kind == sigUnjudged || g.Kind == sigOutageRecovery {
 			if answer := s.lastTurnAnswer(ctx, last.MachineID, last.SessionID); answer != "" {
 				text = answer
+				e.LastFromTurn = true
 			}
 		}
 		// The files it handed over, copied to this conversation's computer (task_files.go, #10511); the receipt path

@@ -26,16 +26,17 @@ const compactRecoveryBytes = 6 * 1024
 // assembly owns budgets and rendering, independent of today's todo, direction and knowledge-base stores.
 type compactRecoveryData struct {
 	State, Rules, Decisions, Pins []prompts.RecoveryEntry
+	About                         string
 }
 
-func assembleCompactRecovery(language, id string, data compactRecoveryData, budget int) string {
+func assembleCompactRecovery(language, id string, data compactRecoveryData, budget int, dedup bool) string {
 	d := prompts.CompactRecovery{Language: language, ID: id}
 	render := func() string { return prompts.RenderCompactRecovery(d) }
 	if len(render()) > budget {
 		return ""
 	}
 	// Reserve space for each category; the complete rendered block, including escaped text and wrappers, is bounded.
-	add := func(entries []prompts.RecoveryEntry, target *[]prompts.RecoveryEntry, capBytes int, truncate bool) {
+	add := func(entries []prompts.RecoveryEntry, target *[]prompts.RecoveryEntry, capBytes int, truncate bool) int {
 		used := 0
 		for _, e := range entries {
 			e.Source = html.EscapeString(e.Source)
@@ -68,11 +69,28 @@ func assembleCompactRecovery(language, id string, data compactRecoveryData, budg
 			}
 			used += cost
 		}
+		return used
 	}
 	available := budget - len(render())
-	add(data.Rules, &d.Rules, available*12/100, false)
-	add(data.State, &d.State, available*25/100, true)
-	add(data.Decisions, &d.Decisions, available*45/100, false)
+	rules := data.Rules
+	if !dedup && data.About != "" {
+		rules = slices.Clip(rules)
+		for _, line := range strings.Split(data.About, "\n") {
+			rules = append(rules, prompts.RecoveryEntry{Source: "assistant/about", Text: line})
+		}
+	}
+	rulesBudget := available * 12 / 100
+	usedRules := add(rules, &d.Rules, rulesBudget, false)
+	stateBudget, decisionsBudget := available*25/100, available*45/100
+	if dedup {
+		// Share the unused Rules allowance using the existing State and Decisions ratio.
+		extra := rulesBudget - usedRules
+		stateShare := extra * 25 / (25 + 45)
+		stateBudget += stateShare
+		decisionsBudget += extra - stateShare
+	}
+	add(data.State, &d.State, stateBudget, true)
+	add(data.Decisions, &d.Decisions, decisionsBudget, false)
 	add(data.Pins, &d.Pins, available*18/100, false)
 	return render()
 }
@@ -148,9 +166,8 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 			slugs = append(slugs, d.Project)
 		}
 	}
-	for _, line := range strings.Split(s.notes(ctx), "\n") {
-		out.Rules = append(out.Rules, prompts.RecoveryEntry{Source: "assistant/about", Text: line})
-	}
+	// Keep the notes whole so a prepared recovery can use the setting in effect when it renders.
+	out.About = s.notes(ctx)
 	var decisions []db.TodoDecisionRow
 	recentStore, bulk := s.todoDB().(interface {
 		TodoDecisionsSince(context.Context, time.Time) ([]db.TodoDecisionRow, error)
@@ -362,7 +379,7 @@ func (s *Service) compactRecoveryContext(ctx context.Context, p ContextParams) C
 			data.State = state
 		}
 	}
-	return ContextResult{RecoveryID: p.RecoveryID, Recovery: assembleCompactRecovery(answerLanguage(s.hello(ctx).Locale), p.RecoveryID, data, budget)}
+	return ContextResult{RecoveryID: p.RecoveryID, Recovery: assembleCompactRecovery(answerLanguage(s.hello(ctx).Locale), p.RecoveryID, data, budget, s.promptContextDedupOn(ctx))}
 }
 
 func (s *Service) compactRecoveryPins(ctx context.Context, p ContextParams) []prompts.RecoveryEntry {

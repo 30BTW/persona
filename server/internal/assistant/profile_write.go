@@ -745,6 +745,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.SupervisionTriage != nil {
 			v.SupervisionTriage = in.SupervisionTriage
 		}
+		if in.PromptContextDedup != nil {
+			v.PromptContextDedup = in.PromptContextDedup
+		}
 		if in.AutoSupervisionMode != "" {
 			// The mode wins over the older switch in the same body, and keeps it in step for older readers.
 			on := in.AutoSupervisionMode != supervisionModeOff

@@ -137,6 +137,8 @@
   "change_auto_supervision_mode": "“Automatic supervision messages”: {before} → {after}",
   "title_approval_plain_explain": "AI explanations for approvals",
   "change_approval_plain_explain": "AI explanations for approvals: {before} → {after}",
+  "title_prompt_context_dedup": "Reduce repeated Assistant context",
+  "change_prompt_context_dedup": "Reduce repeated Assistant context ({before} → {after}). Applies to follow-up messages and recovery after compaction.",
   "title_supervision_triage": "Review routine follow-ups in briefings",
   "change_supervision_triage": "“Review routine follow-ups in briefings”: {before} → {after}",
   "auto_supervision_mode_all": "All",

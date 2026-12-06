@@ -490,7 +490,7 @@ func TestDigestListsATaskParkedForTheOwnersPriorityCall(t *testing.T) {
 
 // The supervision message for a parked task whose time came, and the briefing's line for one parked for the owner's
 // priority call, as they are read.
-func TestGoldenParked(t *testing.T) {
+func TestGoldenSuperviseParked(t *testing.T) {
 	golden(t, "supervise.parked_due", prompts.RenderSupervise(prompts.Supervise{ParkedDue: true, Entries: sortEntries([]prompts.SuperviseEntry{
 		{ID: "todo_1", Title: "Redraw the toolbar icons", Kind: sigParkedDue, DoneWhen: []string{"icons merged"},
 			Parked: &prompts.SuperviseParked{Reason: "The design team has to pick the icon set first", WaitingOn: parkSomeoneElse,

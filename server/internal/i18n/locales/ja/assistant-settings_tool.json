@@ -137,6 +137,8 @@
   "change_auto_supervision_mode": "「自動の監督メッセージ」：{before} → {after}",
   "title_approval_plain_explain": "承認リクエストのAI解説",
   "change_approval_plain_explain": "承認リクエストのAI解説：{before} → {after}",
+  "title_prompt_context_dedup": "アシスタントのコンテキストの重複を減らす",
+  "change_prompt_context_dedup": "アシスタントのコンテキストの重複を減らします（{before} → {after}）。タスクのフォローアップと圧縮後の復元に適用されます。",
   "title_supervision_triage": "定期フォローアップをブリーフィングで確認",
   "change_supervision_triage": "「定期フォローアップをブリーフィングで確認」：{before} → {after}",
   "auto_supervision_mode_all": "すべて",

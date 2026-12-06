@@ -409,6 +409,8 @@ type Settings struct {
 	AutoSupervisionMode string `json:"auto_supervision_mode,omitempty"`
 	// SupervisionTriage is opt-in: eligible routine signals use the Sorting model before waking a supervisor.
 	SupervisionTriage *bool `json:"supervision_triage,omitempty"`
+	// PromptContextDedup enables grouped supervision entries and omits the About Me notes from compaction recovery.
+	PromptContextDedup *bool `json:"prompt_context_dedup,omitempty"`
 	// SupervisionBatchMinutes independently batches routine supervision per final recipient, anchored at its first
 	// routine signal. Nil or 0 preserves the legacy shared gather and spacing. Immediate signals bypass the batch.
 	SupervisionBatchMinutes *int `json:"supervision_batch_minutes,omitempty"`
@@ -603,6 +605,10 @@ func (s *Service) memoryExtensionStandingBytes(ctx context.Context) int {
 func (v Settings) workGuideOn() bool   { return v.WorkGuide == nil || *v.WorkGuide }
 func (v Settings) todosV2On() bool     { return v.TodosV2 == nil || *v.TodosV2 }
 func (v Settings) tasksKernelOn() bool { return v.TasksKernel.enabled() }
+
+func (v Settings) promptContextDedupOn() bool {
+	return v.PromptContextDedup != nil && *v.PromptContextDedup
+}
 
 // SettingsV2Enabled reports the assistant's effective Labs preference.
 func (s *Service) SettingsV2Enabled(ctx context.Context) bool {
@@ -1289,6 +1295,7 @@ type assistantView struct {
 	// AutoSupervisionMode is in effect: all, outcomes or off.
 	AutoSupervisionMode string `json:"auto_supervision_mode"`
 	SupervisionTriage   bool   `json:"supervision_triage"`
+	PromptContextDedup  bool   `json:"prompt_context_dedup"`
 }
 
 // view is GET /api/v1/assistant; withArchived lists archived conversations too (flagged `archived`). It lists the
@@ -1397,6 +1404,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		AutoSupervisionMessages:      autoSupervisionOf(v),
 		AutoSupervisionMode:          supervisionModeOf(v),
 		SupervisionTriage:            v.supervisionTriageOn(),
+		PromptContextDedup:           v.promptContextDedupOn(),
 		NextSuggestions:              v.NextSuggestions != nil && *v.NextSuggestions}
 	if d, ok := s.device(ctx, v.MachineID); ok {
 		out.Cwd = s.spaceCwd(ctx, d, sp)

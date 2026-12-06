@@ -601,7 +601,7 @@ func TestAutoReviewSurvivesRestart(t *testing.T) {
 	}
 }
 
-func TestGoldenAutoReview(t *testing.T) {
+func TestGoldenSuperviseAutoReview(t *testing.T) {
 	golden(t, "agent_review.prompt", prompts.RenderAgentReview(prompts.AgentReview{Title: "修登录崩溃", Ask: "iPad 横屏时登录页崩溃，修好并补测试",
 		DoneWhen: []string{"PR 合并到 master", "浅色 / 深色截图贴进 PR"}, Scope: reviewScopeLine(reviewChangeOf()),
 		Diff: func() string { d, _ := reviewDiff(reviewChangeOf()); return d }(), Omitted: 2}))
