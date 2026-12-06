@@ -1,3 +1,9 @@
+// Package logicalrow puts a logical conversation's identity on its projected session row: which machine and chat
+// the row names, where the conversation runs now, its activity time and its revision, and a placeholder row's time
+// when only its last-seen time is known. Pure functions over the row; the assistant's fleet and logical devices call
+// them (#24323).
+//
+//persona:layer library
 package logicalrow
 
 import (
