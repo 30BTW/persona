@@ -148,6 +148,99 @@ func TestNewPairCodeAddressFamilies(t *testing.T) {
 	}
 }
 
+func TestAppPairCodeLANAlternates(t *testing.T) {
+	const publicURL = "https://hub.example.com"
+	lan4, lan6 := testLocalAddress("lan4"), testLocalAddress("lan6")
+	secondLAN := lan4
+	secondLAN.Addr = lan4.Addr.Next()
+	plain := "http://" + net.JoinHostPort(lan4.Addr.String(), "18660")
+	secure := "https://" + net.JoinHostPort(lan4.Addr.String(), "19443")
+	for _, tc := range []struct {
+		name          string
+		primary       string
+		listen        string
+		tlsListen     string
+		mdnsHost      string
+		loopbackPlain bool
+		container     bool
+		advertise     []string
+		lanDisabled   bool
+		want          []string
+	}{
+		{name: "public HTTPS with HTTP LAN", want: []string{plain}},
+		{name: "mDNS preferred on a wildcard HTTP listener", mdnsHost: "hub-test.local", want: []string{"http://hub-test.local:18660"}},
+		{name: "mDNS primary is deduplicated", primary: "http://hub-test.local.:18660/", mdnsHost: "hub-test.local", want: []string{plain}},
+		{name: "TLS LAN primary is deduplicated", primary: secure + "/", tlsListen: ":19443",
+			want: []string{"https://" + net.JoinHostPort(secondLAN.Addr.String(), "19443")}},
+		{name: "TLS LAN takes precedence", tlsListen: ":19443", want: []string{secure}},
+		{name: "TLS LAN with plaintext disabled", tlsListen: ":19443", loopbackPlain: true, want: []string{secure}},
+		{name: "TLS loopback falls back to HTTP LAN", tlsListen: "127.0.0.1:19443", want: []string{plain}},
+		{name: "plaintext policy disallows HTTP", tlsListen: "[::1]:19443", loopbackPlain: true},
+		{name: "IPv4 loopback binding", listen: "127.0.0.1:18660", advertise: []string{plain}},
+		{name: "IPv6 loopback binding", listen: "[::1]:18660", advertise: []string{plain}},
+		{name: "localhost binding", listen: "localhost:18660", advertise: []string{plain}},
+		{name: "specific IPv4 binding", listen: net.JoinHostPort(secondLAN.Addr.String(), "18660"), mdnsHost: "hub-test.local",
+			want: []string{"http://" + net.JoinHostPort(secondLAN.Addr.String(), "18660")}},
+		{name: "container addresses are skipped", container: true},
+		{name: "LAN discovery disabled", lanDisabled: true, advertise: []string{plain, secure}},
+		{name: "unsafe and duplicate advertisements", tlsListen: ":19443",
+			advertise: []string{publicURL + ":443/", "https://localhost.:19443", "https://127.0.0.1:19443",
+				"https://[::1]:19443", "https://[fe80::1]:19443", "http://public.example.com:18660",
+				"http://" + ip4(169, 254, 2, 3) + ":18660",
+				"https://" + net.JoinHostPort(ip4(10, 0, 0, 0), "19443")},
+			want: []string{secure}},
+		{name: "public alternatives remain bounded with LAN", advertise: []string{
+			"https://a.example.com:443", "https://b.example.com:443", "https://z.example.com:443"},
+			want: []string{"https://a.example.com:443", "https://b.example.com:443", plain}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHub(t)
+			h.store = newPairStore()
+			h.admin.container = func() bool { return tc.container }
+			h.cfg.PublicURL, h.cfg.Listen = publicURL, ":18660"
+			if tc.primary != "" {
+				h.cfg.PublicURL = tc.primary
+			}
+			if tc.listen != "" {
+				h.cfg.Listen = tc.listen
+			}
+			h.cfg.Public.TLSListen, h.cfg.Public.Advertise = tc.tlsListen, tc.advertise
+			h.public.mdnsHost = tc.mdnsHost
+			if tc.tlsListen != "" {
+				h.public.port, h.public.fp = 19443, "test-pin"
+			}
+			h.cfg.Security.PlaintextLoopbackOnly = tc.loopbackPlain
+			if tc.lanDisabled {
+				h.cfg.Public.AdvertiseLAN = new(bool)
+			}
+			h.public.addresses = func() ([]localAddress, error) { return []localAddress{secondLAN, lan6, lan4}, nil }
+			if err := h.refreshEndpoints(time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			p := newPairCode(t, h)
+			u, err := url.Parse(p.PairURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.URL != h.cfg.PublicURL || u.Query().Get("url") != h.cfg.PublicURL {
+				t.Fatalf("JSON and link must retain the primary URL, got %q and %q", p.URL, u.Query().Get("url"))
+			}
+			if !slices.Equal(p.Alt, tc.want) || !slices.Equal(u.Query()["alt"], tc.want) {
+				t.Fatalf("alternate URLs: JSON %v, link %v, want %v", p.Alt, u.Query()["alt"], tc.want)
+			}
+			if tc.name == "public HTTPS with HTTP LAN" {
+				p, err := h.newPairCode(context.Background(), "laptop")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(p.Alt, []string{publicURL + ":443"}) {
+					t.Fatalf("default Link alternatives changed: %v", p.Alt)
+				}
+			}
+		})
+	}
+}
+
 func TestAppPairCodeOnIPv6LAN(t *testing.T) {
 	const defaultURL = "http://hub-test:18660"
 	lan := testLocalAddress("lan6")
@@ -161,6 +254,7 @@ func TestAppPairCodeOnIPv6LAN(t *testing.T) {
 		addresses []localAddress
 		configure func(*Config)
 		want      string
+		wantAlt   []string
 		envURL    string
 		container bool
 		remote    string
@@ -168,7 +262,8 @@ func TestAppPairCodeOnIPv6LAN(t *testing.T) {
 		{name: "IPv6 LAN", addresses: []localAddress{lan}, want: lanURL},
 		{name: "one subnet", addresses: []localAddress{second, lan}, want: lanURL},
 		{name: "separate subnets", addresses: []localAddress{lan, otherSubnet}, want: defaultURL},
-		{name: "dual stack", addresses: []localAddress{lan, testLocalAddress("lan4")}, want: defaultURL},
+		{name: "dual stack", addresses: []localAddress{lan, testLocalAddress("lan4")}, want: defaultURL,
+			wantAlt: []string{"http://" + net.JoinHostPort(endpointTestAddress("lan4").String(), "18660")}},
 		{name: "only global IPv6", addresses: []localAddress{testLocalAddress("ipv6")}, want: defaultURL},
 		{name: "IPv4 listener", addresses: []localAddress{lan}, configure: func(c *Config) { c.Listen = "0.0.0.0:18660" }, want: defaultURL},
 		{name: "different port", addresses: []localAddress{lan}, configure: func(c *Config) { c.Listen = ":19443" }, want: defaultURL},
@@ -217,8 +312,11 @@ func TestAppPairCodeOnIPv6LAN(t *testing.T) {
 			if p.URL != tc.want || u.Query().Get("url") != tc.want {
 				t.Fatalf("app QR URL = %q, response URL = %q, want %q", u.Query().Get("url"), p.URL, tc.want)
 			}
-			if u.Host != "pair" || u.Query().Get("token") != p.Token || !slices.Equal(u.Query()["alt"], h.pairCandidates()) {
+			if u.Host != "pair" || u.Query().Get("token") != p.Token {
 				t.Fatal("unexpected app pairing QR parameters")
+			}
+			if !slices.Equal(p.Alt, tc.wantAlt) || !slices.Equal(u.Query()["alt"], tc.wantAlt) {
+				t.Fatalf("alternate URLs: JSON %v, link %v, want %v", p.Alt, u.Query()["alt"], tc.wantAlt)
 			}
 			if p.WebURL != "http://hub-test:18660/settings#token="+p.Token {
 				t.Fatal("browser sign-in URL changed")

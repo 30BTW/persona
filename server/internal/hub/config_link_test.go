@@ -152,7 +152,7 @@ func TestLinkAdvertiseSeparatesPinnedLinksFromAppDiscovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if app.URL != web || app.TLSPort != 19443 || !slices.Equal(app.Alt, []string{direct, proxy}) {
+			if app.URL != web || app.TLSPort != 19443 || !slices.Equal(app.Alt, []string{direct}) {
 				t.Fatalf("app pairing URL %q, port %d, alternates %v", app.URL, app.TLSPort, app.Alt)
 			}
 			computer, err := h.newPairCode(t.Context(), "laptop")

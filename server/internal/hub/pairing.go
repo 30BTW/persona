@@ -13,6 +13,8 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -186,17 +188,15 @@ func (h *Hub) pairRoutes(api *http.ServeMux) {
 			p = &pairCode{}
 			err = h.meshCall(r.Context(), h.centerID(), "pair.code", map[string]any{}, p)
 		} else {
-			p, err = h.newPairCode(r.Context(), "")
+			primary := h.cfg.PublicURL
+			if source == sourceLoopback {
+				primary = h.appPairURL()
+			}
+			p, err = h.newPairCodeAt(r.Context(), "", primary)
 		}
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
-		}
-		if !member && source == sourceLoopback {
-			if appURL := h.appPairURL(); appURL != p.URL {
-				p.URL = appURL
-				p.PairURL = p.pairURL()
-			}
 		}
 		reply := pairCodeReply{pairCode: p}
 		if reply.QR, err = newQRImage(p.PairURL); err != nil {
@@ -274,6 +274,10 @@ func (h *Hub) appPairURL() string {
 
 // newPairCode makes a one-time pairing code: for an app (machine ""), or for that link machine's persona-link.
 func (h *Hub) newPairCode(ctx context.Context, machine string) (*pairCode, error) {
+	return h.newPairCodeAt(ctx, machine, h.cfg.PublicURL)
+}
+
+func (h *Hub) newPairCodeAt(ctx context.Context, machine, primary string) (*pairCode, error) {
 	if h.store == nil {
 		return nil, errors.New("no database")
 	}
@@ -282,9 +286,13 @@ func (h *Hub) newPairCode(ctx context.Context, machine string) (*pairCode, error
 		return nil, errors.New("could not generate pairing token")
 	}
 	p := pairCode{Token: "jp_" + hex.EncodeToString(secret[:]), ExpiresAt: time.Now().UTC().Add(pairLifetime),
-		URL: h.cfg.PublicURL, HubID: h.hubID(), Alt: []string{}, Machine: machine}
+		URL: primary, HubID: h.hubID(), Alt: []string{}, Machine: machine}
 	p.TLSPort, p.FP = h.tlsPin()
-	if machine != "" && p.FP != "" && len(h.cfg.Public.LinkAdvertise) > 0 {
+	switch {
+	case machine == "":
+		p.Alt = append(p.Alt, h.appPairCandidates(primary)...)
+		p.Via = h.pairViaCandidates()
+	case p.FP != "" && len(h.cfg.Public.LinkAdvertise) > 0:
 		endpoints := h.linkEndpointList()
 		if len(endpoints) == 0 {
 			return nil, errors.New("public.link_advertise has no valid HTTPS endpoints")
@@ -293,17 +301,100 @@ func (h *Hub) newPairCode(ctx context.Context, machine string) (*pairCode, error
 		for _, e := range endpoints[1:min(len(endpoints), 3)] {
 			p.Alt = append(p.Alt, e.URL)
 		}
-	} else {
+	default:
 		p.Alt = append(p.Alt, h.pairCandidates()...)
-	}
-	if machine == "" {
-		p.Via = h.pairViaCandidates()
 	}
 	if err := h.store.CreatePairToken(ctx, hashToken(p.Token), p.ExpiresAt, p.Machine); err != nil {
 		return nil, err
 	}
 	p.PairURL = p.pairURL()
 	return &p, nil
+}
+
+// App codes retain up to two public HTTPS alternatives and add at most one direct LAN alternative.
+func (h *Hub) appPairCandidates(primary string) []string {
+	seen := map[string]bool{appPairAlternateKey(primary): true}
+	endpoints := h.endpointList()
+	eligible := endpoints[:0]
+	for _, e := range endpoints {
+		if e.Scheme != "https" || e.Kind == "lan" {
+			continue
+		}
+		key := appPairAlternateKey(e.URL)
+		if key != "" && !seen[key] {
+			eligible = append(eligible, e)
+			seen[key] = true
+		}
+	}
+	out := pairHTTPSCandidates(eligible)
+	if lan := h.appPairLANCandidate(seen); lan != "" {
+		out = append(out, lan)
+	}
+	return out
+}
+
+func appPairAlternateKey(raw string) string {
+	endpoint, ok := configuredEndpoint(raw, "", 0, time.Time{})
+	if !ok {
+		return ""
+	}
+	u, err := url.Parse(endpoint.URL)
+	if err != nil {
+		return ""
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return ""
+	}
+	u.Host = net.JoinHostPort(host, u.Port())
+	return u.String()
+}
+
+func (h *Hub) appPairLANCandidate(seen map[string]bool) string {
+	h.public.mu.RLock()
+	lan := h.public.pairLAN // each refresh installs a new slice
+	mdnsHost := h.public.mdnsHost
+	h.public.mu.RUnlock()
+	if len(lan) == 0 || h.adminContainer() {
+		return ""
+	}
+	if lan[0].Scheme == "http" && mdnsHost != "" {
+		host, _, _ := net.SplitHostPort(h.cfg.Listen)
+		ip, _ := netip.ParseAddr(host)
+		// mDNS can resolve to more than one interface, so use the name on a wildcard bind.
+		if host == "" || ip.IsUnspecified() {
+			localURL := "http://" + net.JoinHostPort(mdnsHost, strconv.Itoa(lan[0].Port))
+			if key := appPairAlternateKey(localURL); key != "" && !seen[key] {
+				return localURL
+			}
+		}
+	}
+	for _, e := range lan {
+		if seen[e.URL] {
+			continue
+		}
+		u, _ := url.Parse(e.URL)
+		ip, _ := netip.ParseAddr(u.Hostname())
+		if e.Scheme == "https" || ip.Is4() {
+			return e.URL
+		}
+	}
+	return ""
+}
+
+// macOS publishes LocalHostName over Bonjour. A bare OS hostname does not imply an mDNS record.
+func localPairMDNSHost(ctx context.Context) string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--get", "LocalHostName").Output()
+	name := strings.ToLower(strings.TrimSpace(string(out)))
+	if err != nil || !isValidDNSLabel(name) || name == "localhost" {
+		return ""
+	}
+	return name + ".local"
 }
 
 type viaCandidate struct {

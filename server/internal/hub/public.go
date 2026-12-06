@@ -37,6 +37,8 @@ type publicState struct {
 	proxyLog      proxyLog
 	addresses     addressSource
 	endpoints     []Endpoint
+	pairLAN       []Endpoint
+	mdnsHost      string
 }
 
 func (h *Hub) initHubID(ctx context.Context) error {
@@ -149,8 +151,10 @@ func (h *Hub) startPublic(ctx context.Context) error {
 		h.logf("hub TLS listening on port %d, SPKI SHA-256 %s", port, fp)
 	}
 	port, _ := h.tlsPin()
+	mdnsHost := localPairMDNSHost(ctx)
 	h.public.mu.Lock()
 	h.public.endpoints = collectEndpoints(h.cfg, port, nil, time.Now())
+	h.public.pairLAN, h.public.mdnsHost = nil, mdnsHost
 	h.public.mu.Unlock()
 	h.startDDNS(ctx)
 	if err := h.refreshEndpoints(time.Now()); err != nil {
@@ -391,13 +395,17 @@ func (h *Hub) tlsPin() (port int, fp string) {
 	return h.public.port, h.public.fp
 }
 
-// pairCandidates keeps the QR small and never includes plaintext or LAN addresses.
+// pairCandidates is the default Persona Link selection, which excludes plaintext and LAN addresses.
+func (h *Hub) pairCandidates() []string {
+	return pairHTTPSCandidates(h.endpointList())
+}
+
 // Prefer one literal address per family, IPv6 first, when both are available.
 // Names do not guarantee either family; otherwise keep the first two eligible candidates.
-func (h *Hub) pairCandidates() []string {
+func pairHTTPSCandidates(endpoints []Endpoint) []string {
 	var urls []string
 	var ipv6, ipv4 string
-	for _, endpoint := range h.endpointList() {
+	for _, endpoint := range endpoints {
 		if endpoint.Scheme != "https" || endpoint.Kind == "lan" {
 			continue
 		}
