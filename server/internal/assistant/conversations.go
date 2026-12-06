@@ -2311,6 +2311,7 @@ func (s *Service) toolConversationRead(ctx context.Context, self string, args js
 	var a struct {
 		ID    string `json:"id"`
 		Turns int    `json:"turns"`
+		transcriptReadOptions
 	}
 	_ = json.Unmarshal(args, &a)
 	c, err := s.accessibleConversation(ctx, self, a.ID)
@@ -2327,7 +2328,7 @@ func (s *Service) toolConversationRead(ctx context.Context, self string, args js
 		return "", err
 	}
 	head := fmt.Sprintf("「%s」 %s (%s)", conversationName(c, s.settings(ctx).Main), c.SessionID, stateNames[c.State])
-	return transcriptText(head, sessionLink(s.webBase(ctx), c.MachineID, c.SessionID, true), res.Items), nil
+	return readTranscriptText(ctx, head, sessionLink(s.webBase(ctx), c.MachineID, c.SessionID, true), res.Items, a.transcriptReadOptions), nil
 }
 
 func (s *Service) toolConversationRename(ctx context.Context, self string, args json.RawMessage) (string, error) {

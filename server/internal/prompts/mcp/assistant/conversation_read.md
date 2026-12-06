@@ -1,4 +1,4 @@
-Read the recent part of another Persona conversation (an id from conversations_list): the user's messages, what was answered, tool calls in short form, cut like agent_read. `turns` = how many recent exchanges (default 2, max 10).{{template "shared/mcp_language" .}}
+Read recent messages. `id` from conversations_list (8-char prefix OK). `turns` defaults to 2, max 10.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -6,11 +6,20 @@ Read the recent part of another Persona conversation (an id from conversations_l
   "required": ["id"],
   "properties": {
     "id": {
-      "type": "string",
-      "description": "full id or its first 8 characters"
+      "type": "string"
     },
     "turns": {
       "type": "integer"
+    },
+    "include_tools": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show tool-call lines."
+    },
+    "max_bytes": {
+      "type": "integer",
+      "default": 9000,
+      "description": "UTF-8 bytes, max 40000."
     }
   }
 }

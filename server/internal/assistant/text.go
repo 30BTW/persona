@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -30,14 +31,109 @@ var (
 	toolDisplayName = textfmt.ToolDisplayName
 )
 
-// transcriptText is a conversation's recent items for a model to read (agent_read, conversation_read): the
-// messages, tool calls in one line each, failed results, cut to at most the last 40 000 bytes at a rune boundary.
-// link is the conversation's web page ("" for none): each message then carries its own link
-// (<page>?at=<item id>, #2194), which opens the page scrolled to it.
+const (
+	defaultTranscriptBytes = 9000
+	minTranscriptBytes     = 256
+	maxTranscriptBytes     = 40000
+)
+
+type transcriptReadOptions struct {
+	IncludeTools bool `json:"include_tools"`
+	MaxBytes     int  `json:"max_bytes"`
+}
+
+// readTranscriptText keeps session metadata and the newest transcript bytes, including the tail of long replies.
+// The byte budget includes the header and the omission notice.
+func readTranscriptText(ctx context.Context, head, link string, items []proto.Item, opts transcriptReadOptions) string {
+	limit := opts.MaxBytes
+	if limit <= 0 {
+		limit = defaultTranscriptBytes
+	}
+	limit = min(max(limit, minTranscriptBytes), maxTranscriptBytes)
+	body := renderTranscript(link, items, opts.IncludeTools, 0)
+	// A byte cut can drop the label that identifies a private line to the tool-result filter.
+	if isOutwardReader(ctx) {
+		head, body = outwardText(true, head), outwardText(true, body)
+	}
+	if len(head)+2+len(body) <= limit {
+		return head + "\n\n" + body
+	}
+
+	// Reserve most of the budget for the conversation even when the session title is long.
+	var omittedHead int
+	if end := limit / 4; len(head) > end {
+		for !utf8.RuneStart(head[end]) {
+			end--
+		}
+		omittedHead = len(head) - end
+		head = head[:end] + "…"
+	}
+	head += "\n\n"
+	available := limit - len(head)
+	start := transcriptTailStart(body, available)
+	for {
+		marker := fmt.Sprintf("… (omitted %d earlier bytes. Increase max_bytes or use turns=1.)\n", omittedHead+start)
+		if len(marker)+len(body)-start <= available {
+			return head + marker + body[start:]
+		}
+		start = transcriptTailStart(body, available-len(marker))
+	}
+}
+
+// transcriptText keeps per-message clips and detailed tool lines for A2A and dispatch reads.
 func transcriptText(head, link string, items []proto.Item) string {
+	out := head + "\n\n" + renderTranscript(link, items, true, 4000)
+	if len(out) > maxTranscriptBytes {
+		out = "…(earlier part cut)\n" + out[transcriptTailStart(out, maxTranscriptBytes):]
+	}
+	return out
+}
+
+func transcriptTailStart(text string, limit int) int {
+	start := max(0, len(text)-limit)
+	for start < len(text) && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	return start
+}
+
+// renderTranscript formats transcript items in order. A zero messageRunes leaves message text intact.
+// Each message links to its item when link is the conversation's web page.
+func renderTranscript(link string, items []proto.Item, includeTools bool, messageRunes int) string {
 	var b strings.Builder
-	b.WriteString(head + "\n\n")
+	var toolCalls, toolErrors int
+	flushTools := func() {
+		if toolCalls == 0 {
+			return
+		}
+		if toolCalls == 1 {
+			b.WriteString("[1 tool call")
+		} else {
+			fmt.Fprintf(&b, "[%d tool calls", toolCalls)
+		}
+		if toolErrors > 0 {
+			fmt.Fprintf(&b, ", %d failed", toolErrors)
+		}
+		b.WriteString("]\n")
+		toolCalls, toolErrors = 0, 0
+	}
 	for _, it := range items {
+		if !includeTools {
+			switch it.Kind {
+			case proto.KindToolUse:
+				toolCalls++
+				continue
+			case proto.KindToolResult:
+				if !it.IsError {
+					continue
+				}
+				if toolCalls > 0 {
+					toolErrors++
+					continue
+				}
+			}
+			flushTools()
+		}
 		switch it.Kind {
 		case proto.KindText:
 			who := "Agent"
@@ -54,7 +150,10 @@ func transcriptText(head, link string, items []proto.Item) string {
 			if it.Role == "assistant" {
 				text = wire.AssistantCardText(text)
 			}
-			fmt.Fprintf(&b, "%s: %s\n\n", who, clip(text, 4000))
+			if messageRunes > 0 {
+				text = clip(text, messageRunes)
+			}
+			fmt.Fprintf(&b, "%s: %s\n\n", who, text)
 		case proto.KindThinking:
 			if t := strings.TrimSpace(it.Text); t != "" {
 				fmt.Fprintf(&b, "(agent, progress summary) %s\n", clip(oneLine(t), 400))
@@ -73,15 +172,8 @@ func transcriptText(head, link string, items []proto.Item) string {
 			b.WriteString("[image]\n")
 		}
 	}
-	out := b.String()
-	if len(out) > 40000 {
-		start := len(out) - 40000
-		for start < len(out) && !utf8.RuneStart(out[start]) {
-			start++
-		}
-		out = "…(earlier part cut)\n" + out[start:]
-	}
-	return out
+	flushTools()
+	return b.String()
 }
 
 // toolSummary is the one-line gist of a tool call (command, file, url…).
