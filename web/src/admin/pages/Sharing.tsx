@@ -731,7 +731,7 @@ function ClaimTab({
               placeholder={t("admin-pages-sharing.search_placeholder")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-9 w-full rounded-control bg-inset pr-3 pl-8 text-meta text-ink shadow-hairline outline-none placeholder:text-ink-3 focus:shadow-[0_0_0_1px_var(--line-strong),0_0_0_3px_var(--accent-tint)]"
+              className="h-9 w-full rounded-control bg-inset pr-3 pl-8 text-meta text-ink shadow-hairline outline-none placeholder:text-ink-3 focus:ring-2 focus:ring-accent/40"
             />
           </div>
           <Segmented<SessionFilter>
@@ -1074,7 +1074,7 @@ function InspectAndClaimDialog({
                   ) : (
                     <div className="max-h-56 space-y-2 overflow-y-auto rounded-control bg-inset p-3 shadow-hairline">
                       {inspection.preview.map((m) => (
-                        <article key={m.message_id} className="rounded-[8px] bg-surface px-3 py-2 shadow-hairline">
+                        <article key={m.message_id} className="rounded-control bg-surface px-3 py-2 shadow-hairline">
                           <div className="text-submeta font-medium text-ink-3">
                             {m.role === "user"
                               ? t("admin-pages-sharing.inspect_role_user")
