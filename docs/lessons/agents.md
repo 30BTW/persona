@@ -849,6 +849,18 @@ Measured with `claude plugin … --json` in throwaway `CLAUDE_CONFIG_DIR`s while
 - Its Code sessions use `~/.claude` (the node already starts desktop sessions without `CLAUDE_CONFIG_DIR`, `node/claudedesktop_new.go`), and a
   user-scope plugin installed from the CLI loads there; inside the app `/plugin` is not available, only **+ › Plugins**.
 
+## A plugin installed while a session is open asks that session to turn it on (2026-12-06, 2.1.337)
+
+- Claude Code asks "Turn on the plugin …? It was installed while this session was open." in every open session of the
+  config directory a plugin was first installed in after the session started. Only a person can answer it, so an Agent
+  waits there. An update of a plugin the session already loaded does not ask, and an install that lands before the
+  session's first turn is joined silently. No user-scope setting turns the question off.
+- Once the node kept the plugin in every Claude launcher's config directory too (#22142), its next hourly check
+  installed the plugin for the first time in directories with sessions open, and each of them showed the question; the
+  owner saw Agents held by it. The node now installs into a directory only at a check when no Claude Code process runs
+  with it (#24458,
+  `docs/operations/link.md` "Claude Code plugin").
+
 ## A plugin update reaches only sessions that start again; the inbox can lose a message silently (2026-11-22)
 
 - `claude plugin update` answers "Restart to apply changes": a running session keeps the plugin code it loaded, and an

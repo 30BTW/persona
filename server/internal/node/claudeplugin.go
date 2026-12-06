@@ -42,6 +42,7 @@ func ClaudePluginManager(logf func(string, ...any)) *claudeplugin.Manager {
 		Dirs:        claudePluginDirs(home, data, os.Getenv("CLAUDE_CONFIG_DIR")),
 		Logf:        logf,
 		DefaultAuto: claudePluginAuto,
+		InUse:       claudeConfigDirInUse(home, scanClaudeProcesses),
 	}
 	m.FindClaude = func(ctx context.Context) (claudeplugin.Claude, bool) {
 		var extra []string
@@ -56,6 +57,24 @@ func ClaudePluginManager(logf func(string, ...any)) *claudeplugin.Manager {
 		return findClaudeCLI(ctx)
 	}
 	return m
+}
+
+// claudeConfigDirInUse is the plugin manager's InUse: a Claude Code process of this user runs with the directory as
+// its config directory (CLAUDE_CONFIG_DIR, or ~/.claude when it sets none). Only a process seen counts, so a scan that
+// could not read every process holds nothing back.
+func claudeConfigDirInUse(home string, scan func() map[int]procEnv) func(dir string) bool {
+	return func(dir string) bool {
+		for _, pe := range scan() {
+			used := filepath.Join(home, ".claude")
+			if pe.ConfigDir != "" {
+				used = proto.ExpandHome(pe.ConfigDir, home)
+			}
+			if sameDir(used, dir) {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // isTempClaudeDir excludes disposable profiles, including symlinks into temporary roots.

@@ -382,6 +382,60 @@ func TestInstallTurnsAPluginOffInClaudeBackOn(t *testing.T) {
 	}
 }
 
+// A first automatic install waits while a Claude Code session uses the directory: Claude Code would ask that session
+// to turn the new plugin on, and only a person can answer (#24458). The other directory gets it; this one at the first
+// check with no session there. An update of the installed plugin and an install someone asks for are not held back.
+func TestFirstInstallWaitsForOpenSessions(t *testing.T) {
+	fx := newFixture(t, "0.1.0")
+	other := filepath.Join(filepath.Dir(filepath.Dir(fx.dir)), "profile")
+	_ = os.MkdirAll(other, 0o755)
+	fx.m.Dirs = append(fx.m.Dirs, other)
+	open := map[string]bool{fx.dir: true}
+	var mu sync.Mutex
+	fx.m.InUse = func(dir string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return open[dir]
+	}
+	fx.do(t, OpCheck)
+	if fx.f.plugin(fx.dir, id) != nil {
+		t.Fatal("installed in a directory with an open session")
+	}
+	if p := fx.f.plugin(other, id); p == nil || p.version != "0.1.0" {
+		t.Fatalf("the directory with no session: %+v", p)
+	}
+	mu.Lock()
+	open[fx.dir] = false
+	mu.Unlock()
+	fx.do(t, OpCheck)
+	if p := fx.f.plugin(fx.dir, id); p == nil || p.version != "0.1.0" {
+		t.Fatalf("not installed once the session closed: %+v", p)
+	}
+
+	// Sessions open everywhere: the update still goes.
+	mu.Lock()
+	open[fx.dir], open[other] = true, true
+	mu.Unlock()
+	fx.m.Bundle = bundle(t, "0.2.0")
+	fx.f.takeCalls()
+	fx.do(t, OpCheck)
+	if p := fx.f.plugin(fx.dir, id); p == nil || p.version != "0.2.0" {
+		t.Fatalf("update held back by an open session: %+v", p)
+	}
+
+	// Asked for by hand: installed at once.
+	fresh := filepath.Join(filepath.Dir(filepath.Dir(fx.dir)), "fresh")
+	_ = os.MkdirAll(fresh, 0o755)
+	fx.m.Dirs = append(fx.m.Dirs, fresh)
+	mu.Lock()
+	open[fresh] = true
+	mu.Unlock()
+	fx.do(t, OpInstall)
+	if p := fx.f.plugin(fresh, id); p == nil {
+		t.Fatal("an install asked for by hand was held back")
+	}
+}
+
 func TestEveryConfigDirectory(t *testing.T) {
 	fx := newFixture(t, "0.1.0")
 	other := filepath.Join(filepath.Dir(filepath.Dir(fx.dir)), "profile")

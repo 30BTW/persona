@@ -58,3 +58,26 @@ func TestClaudeDesktopCLIs(t *testing.T) {
 		t.Fatalf("linux: %v", got)
 	}
 }
+
+// A config directory is in use when a Claude Code process runs with it: by CLAUDE_CONFIG_DIR, or ~/.claude for one
+// that sets none.
+func TestClaudeConfigDirInUse(t *testing.T) {
+	home := t.TempDir()
+	def, profile, idle := filepath.Join(home, ".claude"), filepath.Join(home, "profiles", "work"), filepath.Join(home, "profiles", "idle")
+	for _, d := range []string{def, profile, idle} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	procs := map[int]procEnv{}
+	inUse := claudeConfigDirInUse(home, func() map[int]procEnv { return procs })
+	if inUse(def) || inUse(profile) {
+		t.Fatal("in use with no Claude Code running")
+	}
+	procs[10] = procEnv{Cmd: true}                                      // the default directory
+	procs[11] = procEnv{Cmd: true, ConfigDir: "~/profiles/work"}        // a profile named from home
+	procs[12] = procEnv{Cmd: true, ConfigDir: filepath.Join(home, "x")} // a directory not managed here
+	if !inUse(def) || !inUse(profile) || inUse(idle) {
+		t.Fatalf("in use: default %v, profile %v, idle %v", inUse(def), inUse(profile), inUse(idle))
+	}
+}
