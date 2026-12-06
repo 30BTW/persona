@@ -1223,7 +1223,9 @@ test('Localization, QuickCommandPalette, Settings search, UI wiring, and wire-sc
   const pageSrc = readEts('components/AssistantNotificationsPage.ets');
   assert.doesNotMatch(pageSrc, /#[0-9A-Fa-f]{6,8}\b/);
   assert.doesNotMatch(pageSrc, /JSON\.stringify/);
-  assert.match(pageSrc, /\.swipeAction\(entry\.canAck \?/);
+  assert.doesNotMatch(pageSrc, /\.swipeAction\(/);
+  assert.match(pageSrc, /\.bindSheet\(\$\$this\.detailsOpen/);
+  assert.match(pageSrc, /history_details_title/);
 
   const prefsSheetSrc = readEts('components/NotificationSettingsSheet.ets');
   assert.doesNotMatch(prefsSheetSrc, /#[0-9A-Fa-f]{6,8}\b/);

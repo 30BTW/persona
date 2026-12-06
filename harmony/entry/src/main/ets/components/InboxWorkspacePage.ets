@@ -446,16 +446,25 @@ export struct InboxWorkspacePage {
     const ids: string[] = [];
     for (const session of this.workspace.waitingAgents) {
       if (session.id) ids.push(session.id);
-      const ixId = Wire.text(session.data(), 'interaction_id');
+      const data = session.readData();
+      const ixId = Wire.text(data, 'interaction_id');
       if (ixId) {
         ids.push(ixId);
         ids.push('ix:' + ixId);
+      }
+      const todoId = Wire.text(data, 'todo_id');
+      if (todoId) {
+        ids.push(todoId);
+        ids.push('todo:' + todoId);
+        ids.push('decision:' + todoId);
       }
     }
     for (const decision of this.model.pendingDecisions) {
       if (decision.id) {
         ids.push(decision.id);
         ids.push('ix:' + decision.id);
+        ids.push('todo:' + decision.id);
+        ids.push('decision:' + decision.id);
       }
     }
     return ids;
@@ -1754,6 +1763,7 @@ export struct InboxWorkspacePage {
         AssistantNotificationsPage({
           model: this.model,
           embedded: true,
+          visible: this.visible && this.activeTab === 'history',
           focusId: this.historyFocusId,
           focusSeq: this.tabRequestSeq,
           externalRefreshSeq: this.refreshRevision,

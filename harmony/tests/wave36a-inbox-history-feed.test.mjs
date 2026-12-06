@@ -109,9 +109,9 @@ test('InboxHistoryTab: Inbox | History switching & reset, All-first filters, hel
   assert.equal(historyTab.shouldShowInboxSearchAndActions('inbox'), true);
   assert.equal(historyTab.shouldShowInboxSearchAndActions('history'), false);
 
-  // Filter ordering: All first, default 'all'
+  // Filter ordering: All first, default 'all' (Wave 37D kind selector replaces Handled/Unhandled)
   assert.equal(historyTab.DEFAULT_HISTORY_FILTER, 'all');
-  assert.deepEqual(historyTab.HISTORY_FILTER_OPTIONS, ['all', 'unhandled', 'handled']);
+  assert.deepEqual(historyTab.HISTORY_FILTER_OPTIONS, ['all', 'notifications', 'decisions', 'cards', 'scheduled']);
 
   const entries = [
     {
@@ -433,8 +433,9 @@ test('4-locale inbox_history_feed.json parity & InboxWorkspacePage/AssistantNoti
   const histSrc = readEts('components/AssistantNotificationsPage.ets');
   assert.match(histSrc, /HISTORY_FILTER_OPTIONS/);
   assert.match(histSrc, /DEFAULT_HISTORY_FILTER/);
-  assert.match(histSrc, /filterHistoryEntries/);
+  assert.match(histSrc, /filterHistoryItems/);
   assert.doesNotMatch(histSrc, /filterCount/);
-  assert.match(histSrc, /notif_mark_handled/);
-  assert.match(histSrc, /notif_mark_unhandled/);
+  assert.doesNotMatch(histSrc, /notif_mark_handled/);
+  assert.doesNotMatch(histSrc, /notif_mark_unhandled/);
+  assert.match(histSrc, /notifications\.filter\.trigger/);
 });

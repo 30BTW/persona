@@ -2,19 +2,27 @@ import type {
   AssistantNotificationEntry,
   AssistantNotificationsFilter,
   HeldPushRecord,
+  InteractionHistoryRecord,
   NotificationAck,
-  NotificationRecord
+  NotificationRecord,
+  UnifiedHistoryItem
 } from '../core/AssistantNotifications';
 import {
   assistantNotificationAckPath,
   assistantNotificationConcernsManager,
   assistantNotificationsPath,
+  assistantRunsPath,
   buildNotificationAckPayload,
+  buildUnifiedHistoryItems,
   filterNotifications,
+  interactionsHistoryPath,
   mergeNotificationsAndIntercepts,
   parseAssistantNotificationsResponse,
-  parseNotificationAckResponse
+  parseInteractionHistoryResponse,
+  parseNotificationAckResponse,
+  runsToFallbackNotifications
 } from '../core/AssistantNotifications';
+import { clientLocale } from '../core/ClientLocale';
 import {
   parseLnModeResponse,
   parsePushInterceptsResponse,
@@ -36,7 +44,9 @@ const LOW_DISTRACTION_POLL_INTERVAL_MS = 30000;
 export class AssistantNotificationsStore {
   @Trace state: AssistantNotificationsLoadState = 'idle';
   @Trace lowDistractionEnabled: boolean = false;
+  @Trace fallbackMode: boolean = false;
   @Trace entries: AssistantNotificationEntry[] = [];
+  @Trace historyItems: UnifiedHistoryItem[] = [];
   @Trace unhandledEntries: AssistantNotificationEntry[] = [];
   @Trace handledEntries: AssistantNotificationEntry[] = [];
   @Trace busyIds: string[] = [];
@@ -45,6 +55,9 @@ export class AssistantNotificationsStore {
 
   private records: NotificationRecord[] = [];
   private intercepts: HeldPushRecord[] = [];
+  private interactionRecords: InteractionHistoryRecord[] = [];
+  private waitingCardIdsKey: string = '';
+  private waitingCardIds: Set<string> = new Set();
   private boundModel: ClientModel | undefined = undefined;
   private boundScope: string = '';
   private boundHub: string = '';
@@ -57,6 +70,7 @@ export class AssistantNotificationsStore {
   private inFlightTask: Promise<void> | undefined = undefined;
   private pendingReload: boolean = false;
   private visible: boolean = false;
+  private foreground: boolean = true;
   private pollTimer: number = -1;
   private stopObservingEvents: (() => void) | undefined = undefined;
   private ackVersions: Map<string, number> = new Map();
@@ -98,6 +112,8 @@ export class AssistantNotificationsStore {
       this.pendingReload = false;
       this.records = [];
       this.intercepts = [];
+      this.interactionRecords = [];
+      this.fallbackMode = false;
       this.lowDistractionEnabled = model.pushGradingEnabled === true;
       this.busyIds = [];
       this.ackVersions.clear();
@@ -144,6 +160,8 @@ export class AssistantNotificationsStore {
     this.pendingReload = false;
     this.records = [];
     this.intercepts = [];
+    this.interactionRecords = [];
+    this.fallbackMode = false;
     this.lowDistractionEnabled = false;
     this.busyIds = [];
     this.ackVersions.clear();
@@ -152,20 +170,32 @@ export class AssistantNotificationsStore {
     this.errorMessage = '';
     this.state = 'idle';
     this.entries = [];
+    this.historyItems = [];
     this.unhandledEntries = [];
     this.handledEntries = [];
   }
 
   setVisible(visible: boolean): void {
+    const changed = this.visible !== visible;
     this.visible = visible;
     this.syncPollTimer();
-    if (visible && this.boundModel && (this.boundModel.connected || this.boundModel.demo) && !this.inFlight) {
+    if (changed && this.visible && this.foreground && this.boundModel && (this.boundModel.connected || this.boundModel.demo) && !this.inFlight) {
+      void this.load(this.boundModel);
+    }
+  }
+
+  setForeground(foreground: boolean): void {
+    const changed = this.foreground !== foreground;
+    this.foreground = foreground;
+    this.syncPollTimer();
+    if (changed && this.visible && this.foreground && this.boundModel && (this.boundModel.connected || this.boundModel.demo) && !this.inFlight) {
       void this.load(this.boundModel);
     }
   }
 
   dispose(): void {
     this.visible = false;
+    this.foreground = true;
     this.resetState(undefined);
   }
 
@@ -177,10 +207,31 @@ export class AssistantNotificationsStore {
     return this.busyIds.includes(id);
   }
 
+  setWaitingCardIds(ids: ReadonlySet<string>): void {
+    const nextKey = Array.from(ids).sort().join('\u001e');
+    if (nextKey === this.waitingCardIdsKey) return;
+    this.waitingCardIdsKey = nextKey;
+    this.waitingCardIds = new Set(ids);
+    if (this.boundModel) {
+      this.applyRecords(this.boundModel);
+    }
+  }
+
+  syncSnapshot(model?: ClientModel): void {
+    const active = model || this.boundModel;
+    if (!active) return;
+    this.applyRecords(active);
+  }
+
   refreshDestinations(model?: ClientModel): void {
     const active = model || this.boundModel;
     if (!active) return;
-    if (this.records.length === 0 && (!this.lowDistractionEnabled || this.intercepts.length === 0)) {
+    if (
+      this.records.length === 0 &&
+      this.interactionRecords.length === 0 &&
+      (!active.todos || active.todos.length === 0) &&
+      (!this.lowDistractionEnabled || this.intercepts.length === 0)
+    ) {
       return;
     }
     this.applyRecords(active);
@@ -285,18 +336,26 @@ export class AssistantNotificationsStore {
           const repo = model.repo();
           const settled = await Promise.allSettled([
             repo.call(assistantNotificationsPath(limit), 'GET', {}, '', admit),
-            repo.call(pushLnModePath(), 'GET', {}, '', admit)
+            repo.call(pushLnModePath(), 'GET', {}, '', admit),
+            repo.call(interactionsHistoryPath(100), 'GET', {}, '', admit)
           ]);
           if (!current()) return;
 
           const notifRes = settled[0];
           const lnRes = settled[1];
+          const interactionsRes = settled[2];
 
           let nextLnEnabled = this.lowDistractionEnabled;
           if (lnRes.status === 'fulfilled') {
             nextLnEnabled = parseLnModeResponse(lnRes.value);
           } else if (this.isUnsupportedError(lnRes.reason)) {
             nextLnEnabled = false;
+          }
+
+          if (interactionsRes.status === 'fulfilled') {
+            this.interactionRecords = parseInteractionHistoryResponse(interactionsRes.value);
+          } else if (this.isUnsupportedError(interactionsRes.reason)) {
+            this.interactionRecords = [];
           }
 
           let nextIntercepts: HeldPushRecord[] = nextLnEnabled ? this.intercepts : [];
@@ -319,6 +378,7 @@ export class AssistantNotificationsStore {
           this.intercepts = nextIntercepts;
 
           if (notifRes.status === 'fulfilled') {
+            this.fallbackMode = false;
             const rawRecords = parseAssistantNotificationsResponse(notifRes.value);
             this.records = rawRecords.map((rec: NotificationRecord) => {
               const curVer = this.ackVersions.get(rec.id) || 0;
@@ -340,11 +400,29 @@ export class AssistantNotificationsStore {
           } else {
             const err = notifRes.reason as Object;
             if (this.isUnsupportedError(err)) {
-              this.records = [];
+              let recoveredRuns = false;
+              try {
+                const runsRaw = await repo.call(assistantRunsPath(60), 'GET', {}, '', admit);
+                if (!current()) return;
+                if (Array.isArray(runsRaw['runs'])) {
+                  this.records = runsToFallbackNotifications(runsRaw);
+                  this.fallbackMode = true;
+                  recoveredRuns = true;
+                }
+              } catch {
+                if (!current()) return;
+              }
+              if (!recoveredRuns) {
+                this.records = [];
+                this.fallbackMode = false;
+              }
               this.applyRecords(model);
               this.errorMessage = '';
-              this.state = nextLnEnabled ? 'ready' : 'unsupported';
+              this.state = (recoveredRuns || nextLnEnabled || this.interactionRecords.length > 0 || this.historyItems.length > 0)
+                ? 'ready'
+                : 'unsupported';
             } else {
+              this.fallbackMode = false;
               this.applyRecords(model);
               this.errorMessage = this.formatFailure(err);
               if (this.state !== 'ready') {
@@ -468,12 +546,27 @@ export class AssistantNotificationsStore {
     if (type === 'push_grading') {
       const data = Wire.parse(payload);
       this.handlePushGradingChanged(model, Wire.bool(data, 'enabled'));
+      return;
+    }
+    if (
+      type === 'interaction_resolved' ||
+      type === 'interaction_reanswered' ||
+      type === 'assistant_schedule'
+    ) {
+      if (model.connected || model.demo) {
+        this.invalidate(model);
+      }
+      return;
+    }
+    if (type === 'todo') {
+      this.applyRecords(model);
     }
   }
 
   private applyRecords(model: ClientModel): void {
     const defaultMachine = model.mainMachineId || (model.machines[0]?.id ?? '');
-    const knownTodoIds = model.todos.map((row: ResourceRow) => row.id);
+    const todosList = model.todos || [];
+    const knownTodoIds = todosList.map((row: ResourceRow) => row.id);
     const merged = mergeNotificationsAndIntercepts({
       notifications: this.records,
       intercepts: this.intercepts,
@@ -489,6 +582,45 @@ export class AssistantNotificationsStore {
     this.entries = merged;
     this.unhandledEntries = unhandled;
     this.handledEntries = handled;
+
+    const sessionTitleById = new Map<string, string>();
+    const collectSessionTitles = (rows: ResourceRow[] | undefined): void => {
+      if (!rows) return;
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        if (row.id && row.title) {
+          sessionTitleById.set(row.id, row.title);
+        }
+      }
+    };
+    collectSessionTitles(model.conversations);
+    collectSessionTitles(model.sessions);
+    collectSessionTitles(model.directorySessions);
+
+    const rawTodos: Record<string, Object>[] = [];
+    for (let i = 0; i < todosList.length; i += 1) {
+      const row = todosList[i] as ResourceRow;
+      if (typeof row.readData === 'function') {
+        rawTodos.push(row.readData());
+      } else if (typeof row.data === 'function') {
+        rawTodos.push(row.data());
+      }
+    }
+
+    const langTag = model.language && model.language !== 'default' ? model.language : '';
+    const unified = buildUnifiedHistoryItems({
+      entries: merged,
+      interactions: this.interactionRecords,
+      todos: rawTodos,
+      pendingIds: this.waitingCardIds,
+      defaultMachineId: defaultMachine,
+      mainSessionId: model.mainId || '',
+      mainMachineId: model.mainMachineId || defaultMachine,
+      sessionTitleById,
+      locale: clientLocale(langTag),
+      translate: tr
+    });
+    this.historyItems = unified;
   }
 
   private configureIfNeeded(model: ClientModel): void {
@@ -530,6 +662,7 @@ export class AssistantNotificationsStore {
 
   private syncPollTimer(): void {
     const active = this.visible &&
+      this.foreground &&
       this.lowDistractionEnabled &&
       !!this.boundModel &&
       (this.boundModel.connected || this.boundModel.demo) &&
@@ -540,7 +673,7 @@ export class AssistantNotificationsStore {
     }
     if (this.pollTimer !== -1) return;
     this.pollTimer = setInterval(() => {
-      if (this.boundModel && this.visible && this.lowDistractionEnabled &&
+      if (this.boundModel && this.visible && this.foreground && this.lowDistractionEnabled &&
         (this.boundModel.connected || this.boundModel.demo) && !this.inFlight) {
         void this.load(this.boundModel);
       }

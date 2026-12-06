@@ -6,16 +6,27 @@
 
 import type {
   AssistantNotificationEntry,
-  AssistantNotificationsFilter
-} from './AssistantNotifications.ts';
+  AssistantNotificationsFilter,
+  UnifiedHistoryItem
+} from './AssistantNotifications';
+import type { InteractionAnsweredVia } from './SupervisionFleet';
+import { localCalendarDayKey } from './TimeRule';
 
 export type InboxWorkspaceTab = 'inbox' | 'history';
 
-export type HistoryStatusFilter = AssistantNotificationsFilter;
+export type HistoryKindFilter = 'all' | 'notifications' | 'decisions' | 'cards' | 'scheduled';
 
-export const DEFAULT_HISTORY_FILTER: HistoryStatusFilter = 'all';
+export type HistoryStatusFilter = HistoryKindFilter;
 
-export const HISTORY_FILTER_OPTIONS: readonly HistoryStatusFilter[] = ['all', 'unhandled', 'handled'];
+export const DEFAULT_HISTORY_FILTER: HistoryKindFilter = 'all';
+
+export const HISTORY_FILTER_OPTIONS: readonly HistoryKindFilter[] = [
+  'all',
+  'notifications',
+  'decisions',
+  'cards',
+  'scheduled'
+];
 
 export interface InboxHistoryRequest {
   readonly tab: InboxWorkspaceTab;
@@ -215,16 +226,30 @@ export function excludeWaitingNeedsYouEntries(
 }
 
 /**
- * Filters History rows for `All | Unhandled | Handled`:
- * - Unresolved Needs-You cards are excluded from all views so nothing appears twice.
- * - Held pushes (`intercept` / `!canAck`) appear ONLY under `'all'`, never `'unhandled'` or `'handled'`.
+ * Filters legacy notification entries by Wave 37D kind or legacy status while excluding
+ * still-waiting Needs-You cards.
  */
 export function filterHistoryEntries(
   entries: readonly AssistantNotificationEntry[],
-  filter: HistoryStatusFilter,
+  filter: HistoryKindFilter | AssistantNotificationsFilter,
   waitingIds?: ReadonlySet<string>
 ): AssistantNotificationEntry[] {
   const visible = excludeWaitingNeedsYouEntries(entries, waitingIds);
+  if (filter === 'scheduled') {
+    return visible.filter((entry: AssistantNotificationEntry) => entry.isRoutine);
+  }
+  if (filter === 'notifications') {
+    return visible.filter((entry: AssistantNotificationEntry) => {
+      const k = trimmed(entry.record?.kind).toLowerCase();
+      return !entry.isRoutine && k !== 'needs_user' && k !== 'interaction';
+    });
+  }
+  if (filter === 'decisions') {
+    return visible.filter((entry: AssistantNotificationEntry) => trimmed(entry.record?.kind).toLowerCase() === 'needs_user');
+  }
+  if (filter === 'cards') {
+    return visible.filter((entry: AssistantNotificationEntry) => trimmed(entry.record?.kind).toLowerCase() === 'interaction');
+  }
   if (filter === 'unhandled') {
     return visible.filter((entry: AssistantNotificationEntry) => !entry.isHandled && !entry.intercept && entry.canAck);
   }
@@ -232,6 +257,377 @@ export function filterHistoryEntries(
     return visible.filter((entry: AssistantNotificationEntry) => entry.isHandled);
   }
   return visible;
+}
+
+export type HistorySemanticTone = 'ok' | 'failed' | 'notice' | 'neutral';
+
+export interface HistorySingleRow {
+  readonly kind: 'single';
+  readonly id: string;
+  readonly item: UnifiedHistoryItem;
+  readonly timestampMs: number;
+}
+
+export interface HistoryRoutineRunRow {
+  readonly kind: 'run';
+  readonly id: string;
+  readonly taskTitle: string;
+  readonly items: readonly UnifiedHistoryItem[];
+  readonly at: string;
+  readonly timestampMs: number;
+  readonly taskId?: string;
+}
+
+export type HistoryDisplayRow = HistorySingleRow | HistoryRoutineRunRow;
+
+export interface HistoryDayGroup {
+  readonly dayKey: string;
+  readonly at: string;
+  readonly timestampMs: number;
+  readonly isToday: boolean;
+  readonly rows: readonly HistoryDisplayRow[];
+}
+
+export function historyKindLabelKey(kind: HistoryKindFilter): string {
+  switch (kind) {
+    case 'notifications':
+      return 'history_kind_notifications';
+    case 'decisions':
+      return 'history_kind_decisions';
+    case 'cards':
+      return 'history_kind_cards';
+    case 'scheduled':
+      return 'history_kind_scheduled';
+    default:
+      return 'history_kind_all';
+  }
+}
+
+export function historyRowTypeLabelKey(item: UnifiedHistoryItem): string {
+  switch (item.kind) {
+    case 'needs_user':
+      return 'history_row_type_decision';
+    case 'interaction':
+      return 'history_row_type_card';
+    case 'routine_push':
+      return 'history_row_type_scheduled';
+    default:
+      return 'history_row_type_notification';
+  }
+}
+
+export function matchesHistoryKind(item: UnifiedHistoryItem, filter: HistoryKindFilter): boolean {
+  switch (filter) {
+    case 'notifications':
+      return item.kind === 'notify_user';
+    case 'decisions':
+      return item.kind === 'needs_user';
+    case 'cards':
+      return item.kind === 'interaction';
+    case 'scheduled':
+      return item.kind === 'routine_push';
+    default:
+      return true;
+  }
+}
+
+export function matchesHistorySearch(
+  item: UnifiedHistoryItem,
+  query: string,
+  translate?: (key: string) => string
+): boolean {
+  const q = trimmed(query).toLowerCase();
+  if (!q) return true;
+
+  const fallbackTitle = translate ? translate(item.untitledFallbackKey) : '';
+  const mainChatLabel = item.sourceIsMainChat && translate ? translate('history_details_main_chat') : '';
+  const haystacks: string[] = [
+    item.title,
+    fallbackTitle,
+    item.summary,
+    item.sourceLabel,
+    mainChatLabel,
+    item.outcomeInline ?? '',
+    item.raw ?? ''
+  ];
+
+  if (item.outcomeKind && translate) {
+    haystacks.push(translate(`history_outcome_${item.outcomeKind}`));
+  }
+  if (item.answers) {
+    for (let i = 0; i < item.answers.length; i += 1) {
+      haystacks.push(item.answers[i].label);
+      if (item.answers[i].answer) haystacks.push(item.answers[i].answer ?? '');
+    }
+  }
+  for (let i = 0; i < item.extraLines.length; i += 1) {
+    haystacks.push(item.extraLines[i]);
+  }
+
+  for (let i = 0; i < haystacks.length; i += 1) {
+    if (haystacks[i] && haystacks[i].toLowerCase().indexOf(q) >= 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function filterHistoryItems(
+  items: readonly UnifiedHistoryItem[],
+  filter: HistoryKindFilter,
+  query: string = '',
+  translate?: (key: string) => string
+): UnifiedHistoryItem[] {
+  const cleanQuery = trimmed(query);
+  if (filter === 'all' && !cleanQuery) {
+    return items.slice();
+  }
+  return items.filter((item: UnifiedHistoryItem) =>
+    matchesHistoryKind(item, filter) && matchesHistorySearch(item, cleanQuery, translate)
+  );
+}
+
+export function historyItemTone(item: UnifiedHistoryItem): HistorySemanticTone {
+  if (
+    item.deliveryBadge?.tone === 'danger' ||
+    item.fallbackBadge?.tone === 'danger' ||
+    (item.kind === 'routine_push' && item.runStatus === 'failed')
+  ) {
+    return 'failed';
+  }
+  if (item.kind === 'routine_push') {
+    return item.runStatus === 'ok' && !item.held ? 'ok' : 'neutral';
+  }
+  if (item.kind === 'notify_user') {
+    return item.held ? 'neutral' : 'notice';
+  }
+  if (
+    item.outcomeKind === 'allowed' ||
+    item.outcomeKind === 'accepted' ||
+    item.outcomeKind === 'done' ||
+    item.outcomeKind === 'resolved' ||
+    (!item.outcomeKind && (item.stateKind === 'answered' || item.stateKind === 'answered_by_assistant'))
+  ) {
+    return 'ok';
+  }
+  return 'neutral';
+}
+
+function isFoldableRoutineRun(item: UnifiedHistoryItem): boolean {
+  return item.kind === 'routine_push' && item.runStatus === 'ok' && !item.held;
+}
+
+function routineRunTaskKey(item: UnifiedHistoryItem): string {
+  const taskId = trimmed(item.taskId);
+  if (taskId) return 'id:' + taskId;
+  const label = trimmed(item.sourceLabel) || trimmed(item.title);
+  return label ? 'name:' + label : '';
+}
+
+/**
+ * Collapses >= 2 consecutive successful non-held scheduled task runs from the same task
+ * inside the same local calendar day into a single expandable group row.
+ */
+export function mergeRoutineRuns(
+  items: readonly UnifiedHistoryItem[],
+  timeZone?: string
+): HistoryDisplayRow[] {
+  const out: HistoryDisplayRow[] = [];
+  let streak: UnifiedHistoryItem[] = [];
+  let streakTaskKey = '';
+  let streakDayKey = '';
+
+  const flush = (): void => {
+    if (streak.length === 0) return;
+    if (streak.length >= 2) {
+      const first = streak[0];
+      out.push({
+        kind: 'run',
+        id: 'run:' + first.id,
+        taskTitle: trimmed(first.sourceLabel) || trimmed(first.title),
+        items: streak.slice(),
+        at: first.at,
+        timestampMs: first.timestampMs,
+        taskId: first.taskId
+      });
+    } else {
+      const only = streak[0];
+      out.push({
+        kind: 'single',
+        id: only.id,
+        item: only,
+        timestampMs: only.timestampMs
+      });
+    }
+    streak = [];
+    streakTaskKey = '';
+    streakDayKey = '';
+  };
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (!isFoldableRoutineRun(item)) {
+      flush();
+      out.push({
+        kind: 'single',
+        id: item.id,
+        item,
+        timestampMs: item.timestampMs
+      });
+      continue;
+    }
+
+    const taskKey = routineRunTaskKey(item);
+    const dayKey = localCalendarDayKey(item.timestampMs, timeZone);
+    if (
+      streak.length > 0 &&
+      taskKey &&
+      taskKey === streakTaskKey &&
+      dayKey &&
+      dayKey === streakDayKey
+    ) {
+      streak.push(item);
+    } else {
+      flush();
+      streak = [item];
+      streakTaskKey = taskKey;
+      streakDayKey = dayKey;
+    }
+  }
+  flush();
+  return out;
+}
+
+/** Groups merged History rows by local calendar day (preserving newest-first order). */
+export function groupHistoryByDay(
+  items: readonly UnifiedHistoryItem[],
+  nowMs: number = Date.now(),
+  timeZone?: string
+): HistoryDayGroup[] {
+  const rows = mergeRoutineRuns(items, timeZone);
+  const todayKey = localCalendarDayKey(nowMs, timeZone);
+  const groups: HistoryDayGroup[] = [];
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const prev = groups.length > 0 ? groups[groups.length - 1] : null;
+    const dayKey = localCalendarDayKey(row.timestampMs, timeZone) || (prev ? prev.dayKey : (todayKey || 'unknown'));
+    const rowAt = row.kind === 'run' ? row.at : row.item.at;
+    if (prev && prev.dayKey === dayKey) {
+      (prev.rows as HistoryDisplayRow[]).push(row);
+    } else {
+      groups.push({
+        dayKey,
+        at: rowAt,
+        timestampMs: row.timestampMs,
+        isToday: Boolean(todayKey && dayKey === todayKey),
+        rows: [row]
+      });
+    }
+  }
+  return groups;
+}
+
+export function resolveFocusedHistoryItemId(
+  items: readonly UnifiedHistoryItem[],
+  focus: string | undefined | null
+): string {
+  const target = trimmed(focus);
+  if (!target) return '';
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (
+      item.id === target ||
+      item.id === `ix:${target}` ||
+      item.id === `todo:${target}` ||
+      item.id === `decision:${target}` ||
+      item.notificationId === target ||
+      item.todoId === target ||
+      item.runId === target
+    ) {
+      return item.id;
+    }
+  }
+  return '';
+}
+
+export function findRunHoldingItemId(
+  days: readonly HistoryDayGroup[],
+  itemId: string
+): string {
+  const target = trimmed(itemId);
+  if (!target) return '';
+  for (let d = 0; d < days.length; d += 1) {
+    const rows = days[d].rows;
+    for (let r = 0; r < rows.length; r += 1) {
+      const row = rows[r];
+      if (row.kind !== 'run') continue;
+      for (let i = 0; i < row.items.length; i += 1) {
+        if (row.items[i].id === target) {
+          return row.id;
+        }
+      }
+    }
+  }
+  return '';
+}
+
+export function formatAnsweredViaText(
+  via: InteractionAnsweredVia | undefined,
+  translate: (key: string) => string
+): string {
+  if (!via) return '';
+  if (via.kind === 'device') {
+    const device = trimmed(via.device);
+    if (device) {
+      return translate('history_answered_on_device').replace('{device}', device);
+    }
+    return translate('history_answered_on_unnamed_device');
+  }
+  if (via.kind === 'extension') {
+    const ext = trimmed(via.extension);
+    return ext ? translate('history_answered_by_extension').replace('{extension}', ext) : '';
+  }
+  if (via.kind === 'channel') {
+    const raw = trimmed(via.channel);
+    const lower = raw.toLowerCase();
+    const label = (lower === 'lark' || lower === 'feishu')
+      ? translate('history_channel_lark')
+      : raw;
+    return label ? translate('history_answered_in_channel').replace('{channel}', label) : '';
+  }
+  if (via.kind === 'token') {
+    return translate('history_answered_without_device');
+  }
+  return '';
+}
+
+export function formatOutcomeText(
+  outcomeKind: string | undefined,
+  outcomeInline: string | undefined,
+  answers: readonly { readonly label: string; readonly answer?: string }[] | undefined,
+  translate: (key: string) => string
+): string {
+  if (answers && answers.length > 1) {
+    const pairs: string[] = [];
+    for (let i = 0; i < answers.length; i += 1) {
+      const a = answers[i];
+      if (a.answer) {
+        pairs.push(
+          translate('history_answer_pair')
+            .replace('{question}', a.label)
+            .replace('{answer}', a.answer)
+        );
+      } else {
+        pairs.push(a.label);
+      }
+    }
+    if (pairs.length > 0) return pairs.join(' · ');
+  }
+  const inline = trimmed(outcomeInline);
+  if (inline) return inline;
+  if (!outcomeKind) return '';
+  return translate(`history_outcome_${outcomeKind}`);
 }
 
 export function resolveFocusedHistoryEntryId(
