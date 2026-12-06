@@ -80,13 +80,15 @@ it("distinguishes empty running output from an ended empty read without claiming
 });
 
 it("polls only when visible and keeps at most one read in flight", async () => {
+  // The store re-reads the to-do list when the tab comes back (#24205); count only the output reads.
+  const reads = () => fetcher.mock.calls.filter(([url]) => String(url) !== "/api/v1/todos?closed_limit=50&fields=list").length;
   let resolve!: (r: Response) => void;
   fetcher.mockImplementationOnce(() => new Promise<Response>(r => { resolve = r; })); draw(); await tick(6000);
-  expect(fetcher).toHaveBeenCalledTimes(1); resolve(response("first")); await flush();
+  expect(reads()).toBe(1); resolve(response("first")); await flush();
   Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
-  act(() => document.dispatchEvent(new Event("visibilitychange"))); await tick(6000); expect(fetcher).toHaveBeenCalledTimes(1);
+  act(() => document.dispatchEvent(new Event("visibilitychange"))); await tick(6000); expect(reads()).toBe(1);
   Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
-  act(() => document.dispatchEvent(new Event("visibilitychange"))); await flush(); expect(fetcher).toHaveBeenCalledTimes(2);
+  act(() => document.dispatchEvent(new Event("visibilitychange"))); await flush(); expect(reads()).toBe(2);
 });
 
 it("aborts the running read and performs the final read even when it was pending", async () => {

@@ -494,7 +494,10 @@ describe("密码卡片（secret_run）", () => {
     const seenReqs: { url: string; method?: string; auth: string | null }[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
-      seenReqs.push({ url: String(input), method: init?.method, auth: headers.get("Authorization") });
+      // The store re-reads the to-do list when the tab comes back (#24205); that read is not the card's.
+      if (String(input) !== "/api/v1/todos?closed_limit=50&fields=list") {
+        seenReqs.push({ url: String(input), method: init?.method, auth: headers.get("Authorization") });
+      }
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
     }));
     try {

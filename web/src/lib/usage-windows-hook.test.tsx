@@ -12,11 +12,13 @@ interface Deferred {
   reject: (e: unknown) => void;
 }
 const calls: Deferred[] = [];
+// The store re-reads the to-do list whenever the tab comes back (#24205): that read is the store's, not usage's, so it
+// stays out of `calls` and these tests count only usage's own requests.
 vi.mock("./api", async (original) => ({
   ...(await original<typeof import("./api")>()),
   api: (path: string) =>
     new Promise((resolve, reject) => {
-      calls.push({ path, resolve, reject });
+      if (path !== "/todos") calls.push({ path, resolve, reject });
     }),
 }));
 vi.mock("../views/UsageUnconnectedLoader", () => ({ UsageUnconnectedLoader: () => null }));

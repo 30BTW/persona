@@ -32,6 +32,9 @@ let autoHandler: ((path: string, signal?: AbortSignal) => Promise<ItemsPage>) | 
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   api: vi.fn((path: string, init?: { signal?: AbortSignal }) => {
+    // The store re-reads the to-do list whenever the tab comes back (#24205); that read is not the transcript's, so it
+    // never reaches the handlers that count the transcript's attempts.
+    if (path === "/todos") return new Promise<never>(() => {});
     if (autoHandler) return autoHandler(path, init?.signal);
     return new Promise<ItemsPage>((resolve, reject) => {
       const entry: PendingCall = { path, signal: init?.signal, resolve, reject };

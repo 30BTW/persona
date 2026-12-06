@@ -61,6 +61,7 @@ import { SidebarRowHoverHost } from "./SidebarRowHover";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const at = "2026-11-10T10:00:00Z";
+const TODOS_ETAG = 'W/"todos-1"';
 const machines: Machine[] = [
   { id: "laptop", name: "Laptop", online: true, last_seen: at, hub_id: "home", hub_name: "Home" },
   { id: "desktop", name: "Desktop", online: true, last_seen: at, hub_id: "office", hub_name: "Office" },
@@ -128,15 +129,22 @@ beforeEach(() => {
   usage = [account(85)];
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   vi.stubGlobal("WebSocket", FakeSocket);
-  vi.stubGlobal("fetch", vi.fn((url: string) => {
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     const path = new URL(url, "http://hub.example.com").pathname;
+    // Like the hub, the to-do list carries a validator and an unchanged list answers its re-read with 304: the store
+    // re-reads it each time the tab comes back (#24205), and an unchanged answer must leave the rows as they are.
+    const todos = path === "/api/v1/todos";
+    if (todos && new Headers(init?.headers).get("If-None-Match") === TODOS_ETAG) {
+      return Promise.resolve(new Response(null, { status: 304, headers: { ETag: TODOS_ETAG } }));
+    }
     const answers: Record<string, unknown> = {
       "/api/v1/sessions": { sessions: [agent] },
       "/api/v1/machines": { machines },
       "/api/v1/todos": { todos: [todo] },
       "/api/v1/usage/windows": { accounts: usage },
     };
-    return Promise.resolve(new Response(JSON.stringify(answers[path] ?? {}), { headers: { "Content-Type": "application/json" } }));
+    const headers: Record<string, string> = { "Content-Type": "application/json", ...(todos && { ETag: TODOS_ETAG }) };
+    return Promise.resolve(new Response(JSON.stringify(answers[path] ?? {}), { headers }));
   }));
   history.replaceState(null, "", "/overview");
   host = document.createElement("div");
