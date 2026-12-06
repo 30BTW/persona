@@ -61,7 +61,7 @@ test('lists the recent sessions in the store as offline DSH rows, titled from DS
   await n.ready
   assert.equal(n.hello.runtime, 'dsh-files')
   assert.equal(n.hello.agent, 'dsh')
-  assert.deepEqual(n.hello.caps, { start: false, send: true, interrupt: false, queue_edit: false, queue_send_now: false, rename: false, close: false, assistant: false })
+  assert.deepEqual(n.hello.caps, { start: false, send: true, history: true, interrupt: false, queue_edit: false, queue_send_now: false, rename: false, close: false, assistant: false })
   await until('listed', () => n.last('runtime.sessions'))
   const rows = n.last('runtime.sessions').sessions
   assert.deepEqual(rows.map((r) => r.session_id).sort(), ['session-a', 'session-b'])
@@ -177,4 +177,58 @@ test('offline listing guards non-array archivedSessionIds and out-of-range times
   assert.ok(row, 'session with valid createdAt should still be listed when mtime is out of range')
   assert.ok(Number.isFinite(Date.parse(row.updated_at)))
   assert.ok(Number.isSafeInteger(row.rev))
+})
+
+// ---- #24036: uncapped DSH on-disk history (driver.listHistory -> caps.history) ----
+
+test('dsh-files returns windowed history over the full disk catalog, excluding subagents and archived', async (t) => {
+  const now = Date.parse('2026-12-06T12:00:00Z')
+  const day = 86_400_000
+  const { n, st, rt } = await setup(t, {
+    json: {
+      [`${HOME}/storages/workspace.json`]: { global: { archivedSessionIds: ['session-archived'] } },
+      // The store fixture headers default createdAt to 1000; the cache identity must match for cached titles.
+      [`${HOME}/storages/session_projcache/sessions/session-new.json`]: { record: { identity: { createdAt: 1000, cwd: '/w/app' }, rows: { title: { val: 'New DSH work' } } } },
+      [`${HOME}/storages/session_projcache/sessions/session-old.json`]: { record: { identity: { createdAt: 1000, cwd: '/w/other' }, rows: { title: { val: 'Old DSH work' } } } },
+    },
+  })
+  st.add('session-new', {}, [], now - 2 * day)
+  st.add('session-week', {}, [], now - 6 * day)
+  st.add('session-old', { cwd: '/w/other' }, [], now - 40 * day)
+  st.add('session-sub', { origin: 'subagent', parentSession: 'session-new' }, [], now - 1 * day)
+  st.add('session-archived', {}, [], now - 3 * day)
+  rt.start()
+  await n.ready
+  assert.equal(n.hello.caps?.history, true)
+
+  const page = await n.peer.call('sessions.history', {
+    since: new Date(now - 60 * day).toISOString(),
+    until: new Date(now + day).toISOString(),
+    limit: 200,
+  })
+  const ids = page.rows.map((r) => r.session_id)
+  assert.deepEqual(ids, ['session-new', 'session-week', 'session-old'],
+    'full disk catalog windowed newest-first; subagent and archived excluded')
+  assert.equal(page.complete, true)
+  const byId = Object.fromEntries(page.rows.map((r) => [r.session_id, r]))
+  // Real on-disk mtimes preserved; cache title/cwd projected.
+  assert.equal(byId['session-new'].updated_at, new Date(now - 2 * day).toISOString())
+  assert.equal(byId['session-new'].title, 'New DSH work')
+  assert.equal(byId['session-old'].cwd, '/w/other')
+  assert.equal(byId['session-old'].title, 'Old DSH work')
+})
+
+test('dsh-files history pages with a cursor and clamps the limit through the shared helper', async (t) => {
+  const now = Date.parse('2026-12-06T12:00:00Z')
+  const day = 86_400_000
+  const { n, st, rt } = await setup(t)
+  // s-0 is newest (1d ago), s-4 oldest (5d ago); mtime drives the history ordering.
+  for (let i = 0; i < 5; i++) st.add(`s-${i}`, {}, [], now - (i + 1) * day)
+  rt.start()
+  await n.ready
+  const first = await n.peer.call('sessions.history', { since: new Date(now - 30 * day).toISOString(), until: new Date(now).toISOString(), limit: 2 })
+  assert.deepEqual(first.rows.map((r) => r.session_id), ['s-0', 's-1'])
+  assert.ok(first.next_cursor, 'a cursor is returned when more rows exist')
+  const second = await n.peer.call('sessions.history', { since: new Date(now - 30 * day).toISOString(), until: new Date(now).toISOString(), limit: 2, cursor: first.next_cursor })
+  assert.deepEqual(second.rows.map((r) => r.session_id), ['s-2', 's-3'])
 })

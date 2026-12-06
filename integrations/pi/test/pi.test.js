@@ -1258,3 +1258,51 @@ test('refreshBrowsers cancels non-OK debug response bodies', async (t) => {
   await a.fire('tool_call', { toolName: 'bash', toolCallId: 'c-dbg', input: { command: 'ls' } })
   assert.equal(bodyCancelled, true, 'non-OK /api/agent/debug response body must be cancelled')
 })
+
+// ---- #24036: uncapped on-disk session history (driver.listHistory -> caps.history) ----
+
+test('pi declares caps.history and returns every on-disk session in the window, beyond the live 7d/80 list', async (t) => {
+  const now = Date.parse('2026-12-06T12:00:00Z')
+  const iso = (ms) => new Date(ms).toISOString()
+  // Rows span 100 days; the live list's rt.recent default window is 7 days / 80 sessions.
+  const disk = [
+    { id: 'h-new', path: '/s/h-new.jsonl', cwd: '/w/app', name: 'New work', firstMessage: 'new task', modified: new Date(now - 2 * 864e5) },
+    { id: 'h-week', path: '/s/h-week.jsonl', cwd: '/w/app', name: 'Week old', firstMessage: 'week task', modified: new Date(now - 6 * 864e5) },
+    { id: 'h-month', path: '/s/h-month.jsonl', cwd: '/w/other', name: 'Month old', firstMessage: 'month task', modified: new Date(now - 30 * 864e5) },
+    { id: 'h-old', path: '/s/h-old.jsonl', cwd: '/w/other', name: 'Hundred days', firstMessage: 'old task', modified: new Date(now - 100 * 864e5) },
+    { id: 'h-future', path: '/s/h-future.jsonl', cwd: '/w/app', name: 'Future', firstMessage: 'future', modified: new Date(now + 10 * 864e5) },
+  ]
+  const { n, host } = await setup(t, { web: true, listDisk: true, disk })
+  host.start()
+  await n.ready
+  assert.equal(n.hello.caps?.history, true, 'the hello must advertise caps.history once listHistory exists')
+
+  const page = await n.peer.call('sessions.history', {
+    since: iso(now - 120 * 864e5),
+    until: iso(now + 1 * 864e5),
+    limit: 200,
+  })
+  const ids = page.rows.map((r) => r.session_id)
+  assert.deepEqual(ids, ['h-new', 'h-week', 'h-month', 'h-old'], 'windowed newest-first; future row excluded')
+  assert.equal(page.complete, true)
+  const byId = Object.fromEntries(page.rows.map((r) => [r.session_id, r]))
+  // Real on-disk mtimes must survive (not replay time), and rows carry the history contract fields.
+  assert.equal(byId['h-month'].updated_at, iso(now - 30 * 864e5))
+  assert.equal(byId['h-month'].cwd, '/w/other')
+  assert.equal(byId['h-month'].title, 'Month old')
+  assert.equal(byId['h-old'].updated_at, iso(now - 100 * 864e5))
+})
+
+test('pi history works for the in-process extension host (not only the listDisk companion)', async (t) => {
+  const now = Date.parse('2026-12-06T12:00:00Z')
+  const disk = [
+    { id: 'ext-1', path: '/s/ext-1.jsonl', cwd: '/w/app', modified: new Date(now - 3 * 864e5) },
+    { id: 'ext-2', path: '/s/ext-2.jsonl', cwd: '/w/app', modified: new Date(now - 40 * 864e5) },
+  ]
+  const { n, host } = await setup(t, { disk }) // no listDisk: the terminal/RPC extension host
+  host.start()
+  await n.ready
+  assert.equal(n.hello.caps?.history, true)
+  const page = await n.peer.call('sessions.history', { since: new Date(now - 60 * 864e5).toISOString(), until: new Date(now).toISOString() })
+  assert.deepEqual(page.rows.map((r) => r.session_id), ['ext-1', 'ext-2'])
+})

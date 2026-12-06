@@ -84,6 +84,7 @@ export function createPiHost(deps, options = {}) {
 
   const rt = createRuntime({
     listSessions,
+    listHistory,
     items,
     cursor: async (id) => view(id).then((v) => ({ to_seq: v.toSeq, history: v.history })),
     image,
@@ -233,6 +234,43 @@ export function createPiHost(deps, options = {}) {
   async function items(params) {
     const v = await view(params.session_id)
     return page(branchItems(v.entries, v.branch), params, { history: v.history, toSeq: v.toSeq })
+  }
+
+  /**
+   * #24036: windowed history over pi's full on-disk catalog. Unlike listSessions this is not bounded by
+   * rt.recent's 7-day / 80-session live window: SessionManager.listAll enumerates every session file, and the
+   * shared rt.history helper applies the request window, ordering and cursor. Real on-disk mtimes are preserved
+   * as updated_at rather than replayed as now(). The current process's live sessions are merged (and their disk
+   * rows excluded by id) so a session not yet reflected in listAll is still history-visible.
+   */
+  async function listHistory(params) {
+    let all = []
+    try {
+      all = await deps.SessionManager.listAll()
+    } catch (err) {
+      log(`persona: list pi history sessions: ${err.message}`)
+      all = disk.rows
+    }
+    const liveIds = new Set(live.keys())
+    const rows = all.filter((d) => d?.id && !liveIds.has(d.id)).map((d) => {
+      const mod = modifiedMs(d.modified)
+      const cwd = d.cwd ?? ''
+      return {
+        session_id: d.id,
+        title: d.name || snippet(d.firstMessage ?? '') || basename(cwd || ''),
+        cwd,
+        status: 'offline',
+        updated_at: new Date(mod || Date.now()).toISOString(),
+        rev: mod,
+        space_id: cwd,
+        space_name: basename(cwd || ''),
+      }
+    })
+    for (const s of live.values()) {
+      if (s.ctx) rows.push(liveRow(s))
+    }
+    // listAll is the complete on-disk catalog (the SDK pages it); complete stays true even across cursors.
+    return rt.history(rows, params, { complete: true })
   }
 
   function splitItemID(itemID) {
