@@ -467,7 +467,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				if p.A2AWakeOnSend {
 					input["a2a_wake_on_send"] = true
 				}
-				if p.Steer && h.agent() == agyAgent {
+				if p.Steer && (h.agent() == agyAgent || caps.Steer) {
 					input["steer"] = true
 				}
 				if h.agent() == agyAgent && p.SessionID != "" && !n.isAssistantSession(p.SessionID) {

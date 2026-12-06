@@ -84,8 +84,10 @@ type runtimeHello struct {
 		Hash string `json:"hash"`
 	} `json:"package,omitempty"`
 	Caps struct {
-		Start        bool `json:"start"`
-		Send         bool `json:"send"`
+		Start bool `json:"start"`
+		Send  bool `json:"send"`
+		// Steer: session.send accepts steer: true to steer a running turn mid-turn instead of queueing.
+		Steer        bool `json:"steer"`
 		Interrupt    bool `json:"interrupt"`
 		Rename       bool `json:"rename"`
 		Close        bool `json:"close"`

@@ -87,6 +87,8 @@ func errT3CodePictures(message string) error {
 }
 
 // sendPictures sends text with pics to the thread threadID (text may be empty); T3 Code's answer goes into out.
+// T3 Code's t3_thread_send_attachments accepts no mode parameter and hardcodes mode "auto" server-side, so T3 Code
+// itself decides whether a busy thread steers or queues picture messages.
 func (b *t3codeBridge) sendPictures(ctx context.Context, threadID, text string, pics []t3codePicture, out any) error {
 	return b.withPictures(ctx, pics, func(m *t3codeMCP, attachments []map[string]any) error {
 		args := map[string]any{"threadId": threadID, "attachments": attachments}
@@ -131,8 +133,8 @@ func t3codeLaunchTitle(text string) string {
 	return strings.TrimSpace(string([]rune(line)[:79])) + "…"
 }
 
-// withFullAccess signs in at full access for what (its session's name says it: "pictures", "start", "answer", "stop")
-// and hands the session to do; the session is revoked however it ends. A sign-in that fails is a *t3codeSignInError.
+// withFullAccess signs in at full access for what (its session's name says it: "pictures", "start", "answer", "stop",
+// "steer") and hands the session to do; the session is revoked however it ends. A sign-in that fails is a *t3codeSignInError.
 func (b *t3codeBridge) withFullAccess(ctx context.Context, what string, do func(m *t3codeMCP) error) error {
 	fa, err := b.signInFullAccess(ctx, what)
 	if err != nil {
@@ -188,7 +190,7 @@ func (b *t3codeBridge) withPictures(ctx context.Context, pics []t3codePicture,
 }
 
 // t3codeFullAccess is a full-access MCP session signed in for one thing: a message's pictures, a start, an answer, a
-// stop.
+// stop or a steer.
 type t3codeFullAccess struct {
 	mcp    *t3codeMCP
 	origin *url.URL // the server's origin, as the bridge checked it (t3codeMCPEndpoint)

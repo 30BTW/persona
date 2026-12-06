@@ -37,7 +37,10 @@ import (
 //   - It starts threads and sends messages with `t3 thread start` and `t3 thread send`, the command line T3 Code
 //     documents for scripts on the host. These run with the machine owner's authority, as T3 Code's own clients do, so
 //     a thread in any mode takes them. A session issued with `t3 auth session issue` carries T3 Code's narrowest mode
-//     ceiling (approval-required), which would refuse sends to threads in the default full-access mode.
+//     ceiling (approval-required), which would refuse sends to threads in the default full-access mode. A mid-turn
+//     interjection (`steer: true` on a busy thread, text only) instead calls MCP `t3_thread_send` with `mode: "steer"`
+//     through actOnThread (signing in a temporary full-access session above approval-required and revoking it after),
+//     falling back to `t3 thread send` only on explicit pre-dispatch refusals.
 //   - A start with no first message opens a session that waits for one: that message starts the thread, which goes on
 //     under the same session id (t3codebridge_waiting.go).
 //   - A new thread runs with the provider and model the bridge picks from the start's launcher and model and what T3
@@ -468,7 +471,7 @@ func (b *t3codeBridge) run(ctx context.Context, version string) error {
 		"agent":    "codex",
 		"version":  version,
 		"instance": newUUID(),
-		"caps":     map[string]any{"send": true, "interrupt": true, "start": true, "close": true},
+		"caps":     map[string]any{"send": true, "steer": true, "interrupt": true, "start": true, "close": true},
 	}
 	if err := b.peer.Call(ctx, "runtime.hello", hello, nil); err != nil {
 		return fmt.Errorf("hello: %w", err)

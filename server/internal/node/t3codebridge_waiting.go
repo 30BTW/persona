@@ -58,7 +58,7 @@ func (b *t3codeBridge) openWaiting(ctx context.Context, cwd string, asked t3code
 
 // waitingRequest answers a request to a waiting session whose thread has not started: it has nothing to read or stop,
 // its first message (text, pictures or both) starts the thread, and closing it forgets it.
-func (b *t3codeBridge) waitingRequest(ctx context.Context, method, sid, text string, pics []t3codePicture) (any, error) {
+func (b *t3codeBridge) waitingRequest(ctx context.Context, method, sid, text string, pics []t3codePicture, steer bool) (any, error) {
 	ok := map[string]any{"ok": true}
 	switch method {
 	case "session.items":
@@ -67,8 +67,12 @@ func (b *t3codeBridge) waitingRequest(ctx context.Context, method, sid, text str
 		if strings.TrimSpace(text) == "" && len(pics) == 0 {
 			return ok, nil
 		}
-		if err := b.firstMessage(ctx, sid, text, pics); err != nil {
+		queued, err := b.firstMessage(ctx, sid, text, pics, steer)
+		if err != nil {
 			return nil, err
+		}
+		if queued {
+			return map[string]any{"ok": true, "queued": true}, nil
 		}
 		return ok, nil
 	case "session.interrupt":
@@ -84,8 +88,8 @@ func (b *t3codeBridge) waitingRequest(ctx context.Context, method, sid, text str
 }
 
 // firstMessage starts the waiting session sid's thread with text and pics. One at a time: a message sent while the
-// first one starts the thread waits for it, then goes to that thread as an ordinary message.
-func (b *t3codeBridge) firstMessage(ctx context.Context, sid, text string, pics []t3codePicture) error {
+// first one starts the thread waits for it, then goes to that thread as an ordinary (or steered) message.
+func (b *t3codeBridge) firstMessage(ctx context.Context, sid, text string, pics []t3codePicture, steer bool) (bool, error) {
 	b.firstMu.Lock()
 	defer b.firstMu.Unlock()
 	b.mu.Lock()
@@ -99,14 +103,13 @@ func (b *t3codeBridge) firstMessage(ctx context.Context, sid, text string, pics 
 	b.mu.Unlock()
 	switch {
 	case w == nil:
-		return &rpc.Error{Code: "session_gone", Message: "这个会话已经不在 T3 Code 里了"}
+		return false, &rpc.Error{Code: "session_gone", Message: "这个会话已经不在 T3 Code 里了"}
 	case threadID != "":
-		_, err := b.send(ctx, threadID, text, pics)
-		return err
+		return b.send(ctx, threadID, text, pics, steer)
 	}
 	th, err := b.launch(ctx, project, text, pics, asked)
 	if err != nil {
-		return err
+		return false, err
 	}
 	b.mu.Lock()
 	if cur := b.waiting[sid]; cur == w { // not closed meanwhile; if it was, the thread is listed as any other
@@ -117,7 +120,7 @@ func (b *t3codeBridge) firstMessage(ctx context.Context, sid, text string, pics 
 	b.rememberEffortLocked(th)
 	b.mu.Unlock()
 	b.wakeSoon()
-	return nil
+	return false, nil
 }
 
 // openedLocked is the waiting session each started thread goes on under, by T3 thread id. b.mu held.

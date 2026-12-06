@@ -588,11 +588,20 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   - A message typed instead of answering does not answer the question: T3 Code queues it behind the turn that waits on it (a busy thread
     gets a message as its next turn), and `t3 thread send` says so (`delivery: queued`), which the bridge passes on as `queued: true`
     ([runtimes.md](runtimes.md), `send`), as it does for any message to a busy thread.
-- **Writing**: a message is `t3 thread send` and a new thread `t3 thread start` (the message on standard input; pictures below), which run with the machine
-  owner's authority as T3 Code's own clients do. A session the bridge issues has T3 Code's narrowest mode ceiling (approval-required), which
-  would refuse sending to threads in T3 Code's default full-access mode. A message to a busy thread waits for its running turn to end;
-  the send answers `queued: true` then. A new thread goes to the T3 project whose folder is the deepest one holding
-  the chosen directory, in the permission mode picked (below), else that project's default mode; a directory outside every T3 project is refused.
+- **Writing**: an ordinary message is `t3 thread send` (which sends with `mode: "queue"` on T3 Code) and a new thread `t3 thread start`
+  (the message on standard input; pictures below), which run with the machine owner's authority as T3 Code's own clients do. A session
+  the bridge issues has T3 Code's narrowest mode ceiling (approval-required), which would refuse sending to threads in T3 Code's default
+  full-access mode. An ordinary message (without `steer`) to a busy thread waits for its running turn to end and answers `queued: true`.
+  A mid-turn interjection (`session.send` with `steer: true`, forwarded via `caps.steer`, such as `agent_send`) to a busy thread without
+  pictures instead calls MCP `t3_thread_send` with `mode: "steer"` (`node/t3codebridge_calls.go`, #24726): with the bridge's own session
+  at approval-required, or above it with a full-access session signed in for that steer (`Persona steer <id>`) and revoked right after
+  (`actOnThread`). When T3 Code answers `delivery: "steered"` (or `"started"` / `"restarted"`), the send omits `queued`; when T3 Code
+  answers `delivery: "queued"`, it answers `queued: true`. Explicit pre-dispatch refusals (an older T3 Code rejecting `mode`, no
+  steerable turn because the turn just ended or is still starting, mode/access denial, or a failed full-access sign-in) fall back to
+  `t3 thread send` and report `queued` from its answer. Ambiguous failures (transport errors, HTTP 5xx, `orchestration_error`, or a
+  missing receipt) return `delivered: "unknown"` without falling back so the message is never delivered twice. A new thread goes to the
+  T3 project whose folder is the deepest one holding the chosen directory, in the permission mode picked (below), else that project's
+  default mode; a directory outside every T3 project is refused.
 - **Provider and model of a new thread** (`node/t3codebridge_models.go`): T3 Code starts a thread with the model its caller passes, else
   its default model for the project, options and all: the project's own, else the default for all projects (Settings › Threads › New
   threads › Model); it refuses a start when there is neither ("Pass modelSelection: the project has no default model"). That default may be
@@ -659,15 +668,18 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   message is sent (`t3 auth session revoke`, found by its name in `t3 auth session list`). Uploads a refused send leaves are discarded. T3
   Code takes PNG, JPEG, GIF and WebP pictures, at most 10 MB each and 8 in a message; a message with any other is refused whole
   (`image_input_unsupported`), never sent without them. A start through the node still carries its pictures as saved files named in its
-  prompt, as for every runtime but Antigravity's. T3 Code's MCP timeline leaves a message's attachments out, so a thread read through it
-  (one whose row names no Claude transcript, above) shows the message's text in Persona and its pictures in T3 Code.
+  prompt, as for every runtime but Antigravity's. Messages with pictures (including `steer: true` interjections) always stay on
+  `t3_thread_send_attachments`, which takes no `mode` argument and hardcodes `mode: "auto"` in T3 Code: T3 Code itself decides whether
+  a busy thread steers or queues them, and Persona reports `queued: true` only when its returned `status` is `"queued"`. T3 Code's MCP
+  timeline leaves a message's attachments out, so a thread read through it (one whose row names no Claude transcript, above) shows the
+  message's text in Persona and its pictures in T3 Code.
 - **Interrupting and closing**: Stop is `t3_thread_interrupt`, which the bridge's session's ceiling allows only for threads at approval-required; a
   thread above it is stopped with a full-access session signed in for that stop (`Persona stop <id>`) and revoked after it, as an answer
   is (above); measured on T3 Code 0.1.11, the bridge's own session is refused there (`runtime_mode_escalation_denied`). A stop whose
   sign-in fails is refused with a line saying to stop the thread in T3 Code. Closing archives the thread.
 - **Tokens**: every token stays on this computer, in the node's memory: the bridge's own session, issued with the t3 command line and
   revoked when the bridge stops (the engine is switched away from T3 Code, the node stops), and each full-access session, signed in on
-  the loopback origin for one message with pictures, start, answer or stop and revoked right after it, found by its name in
+  the loopback origin for one message with pictures, start, answer, stop or steer and revoked right after it, found by its name in
   `t3 auth session list`. None is written to disk or sent to the hub. A full-access session a node that died left behind is listed in
   T3 Code's Settings › Sharing & access under its name.
 - **Not supported**: answering approvals (T3 Code's MCP tools cannot; they show as Needs you and are answered in T3 Code), changing a

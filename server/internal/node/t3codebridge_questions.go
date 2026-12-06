@@ -58,8 +58,8 @@ func t3codeLive(status string) bool {
 	return false
 }
 
-// t3codeWithinCeiling reports whether T3 Code takes an answer or a stop in a thread in runtimeMode from the bridge's
-// own session: only at approval-required, that session's ceiling. An unknown mode counts as above it.
+// t3codeWithinCeiling reports whether T3 Code takes an answer, stop or steer in a thread in runtimeMode from the
+// bridge's own session: only at approval-required, that session's ceiling. An unknown mode counts as above it.
 func t3codeWithinCeiling(runtimeMode string) bool { return runtimeMode == "approval-required" }
 
 // t3codeEscalationDenied reports whether err is T3 Code refusing a caller whose mode ceiling is below the thread's.

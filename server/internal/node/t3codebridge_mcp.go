@@ -164,6 +164,17 @@ func t3codeStreamPayloads(r io.Reader) ([][]byte, error) {
 	return out, sc.Err()
 }
 
+// t3codeRPCError is a JSON-RPC protocol error from T3 Code's /mcp endpoint (e.g. -32602 Invalid params).
+type t3codeRPCError struct {
+	Method  string
+	Code    int
+	Message string
+}
+
+func (e *t3codeRPCError) Error() string {
+	return fmt.Sprintf("T3 Code MCP %s: %s", e.Method, e.Message)
+}
+
 // request sends one JSON-RPC request and answers its result.
 func (m *t3codeMCP) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	m.mu.Lock()
@@ -180,7 +191,7 @@ func (m *t3codeMCP) request(ctx context.Context, method string, params any) (jso
 			continue
 		}
 		if e.Error != nil {
-			return nil, fmt.Errorf("T3 Code MCP %s: %s", method, e.Error.Message)
+			return nil, &t3codeRPCError{Method: method, Code: e.Error.Code, Message: e.Error.Message}
 		}
 		return e.Result, nil
 	}
