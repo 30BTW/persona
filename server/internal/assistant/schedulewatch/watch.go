@@ -37,10 +37,16 @@ func ItemShowsTurnEnded(it proto.Item, turnDurationKind string) bool {
 	return it.Role == "assistant" && (it.Kind == "" || it.Kind == proto.KindText)
 }
 
+// IsToolResultMedia reports whether it is an image attached to a tool result rather than a user upload or
+// assistant answer.
+func IsToolResultMedia(it proto.Item) bool {
+	return it.Kind == proto.KindImage && it.ToolUseID != ""
+}
+
 // ItemShowsMidTurnWork reports whether a single newest item unambiguously proves the turn is still mid-execution
-// (an in-flight tool_use, thinking step, or tool_result awaiting the model's follow-up response).
+// (an in-flight tool_use, thinking step, tool_result, or tool-result media attachment awaiting the model's follow-up).
 func ItemShowsMidTurnWork(it proto.Item) bool {
-	if it.Kind == proto.KindToolResult {
+	if it.Kind == proto.KindToolResult || IsToolResultMedia(it) {
 		return true
 	}
 	return it.Role == "assistant" && (it.Kind == proto.KindToolUse || it.Kind == proto.KindThinking)
@@ -121,6 +127,11 @@ func RunPromptAnswered(items []proto.Item, start int, turnDurationKind string) b
 				unkeyedPendingTool = false
 			}
 			// A tool result is user-role input fed back to the model; the model has not answered it yet.
+			trailingWork = true
+		case IsToolResultMedia(it):
+			closedByTurnDuration = false
+			// An image returned by a tool (for example reading a screenshot) is part of the tool output,
+			// not an assistant answer or user message.
 			trailingWork = true
 		case it.Role == "assistant" && it.Kind == proto.KindToolUse:
 			closedByTurnDuration = false

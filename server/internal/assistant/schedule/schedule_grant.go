@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -398,7 +399,7 @@ func RoundTurn(turn []proto.Item, at time.Time, label string) bool {
 		return false
 	}
 	for _, it := range turn[1:] {
-		if it.Role == "user" && it.Kind != proto.KindToolResult {
+		if it.Role == "user" && it.Kind != proto.KindToolResult && !schedulewatch.IsToolResultMedia(it) {
 			return false // a message that came in while it worked, a picture, a notice injected into the turn
 		}
 	}

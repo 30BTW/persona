@@ -650,11 +650,14 @@ func (s *Component) recoverScheduledDispatchWatch(ctx context.Context, w Delayed
 		}
 		return true
 	}
+	openedAt := run.At
+	if openedAt.IsZero() {
+		openedAt = s.scheduleNow()
+	}
+	// Restore the in-memory live round with an empty grant basis so schedule_run_quiet and owner-subscribed
+	// notify_user recognize the surviving turn across a restart while task_plan still asks for approval.
+	s.NoteRound(run.MachineID, run.SessionID, task.ID, "", openedAt)
 	if d.StateRunKey != "" && task.Repeat != RepeatOnce && task.StateNote.Rev() == d.StateRevision {
-		openedAt := run.At
-		if openedAt.IsZero() {
-			openedAt = s.scheduleNow()
-		}
 		s.restoreTaskStateDraft(d.StateRunKey, openedAt)
 		task.StateRunKey = d.StateRunKey
 	}

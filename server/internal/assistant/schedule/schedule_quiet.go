@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -230,13 +231,13 @@ func quietRoundSlice(items []proto.Item, at time.Time, label string) ([]proto.It
 			}
 		}
 		for _, it := range items[turnStart:start] {
-			if it.Role == "user" && it.Kind != proto.KindToolResult && !isAutomatedInput(it) {
+			if it.Role == "user" && it.Kind != proto.KindToolResult && !schedulewatch.IsToolResultMedia(it) && !isAutomatedInput(it) {
 				return nil, -1, false
 			}
 		}
 	}
 	for _, it := range items[start+1:] {
-		if it.Role == "user" && it.Kind != proto.KindToolResult && !isAutomatedInput(it) {
+		if it.Role == "user" && it.Kind != proto.KindToolResult && !schedulewatch.IsToolResultMedia(it) && !isAutomatedInput(it) {
 			return nil, -1, false
 		}
 	}

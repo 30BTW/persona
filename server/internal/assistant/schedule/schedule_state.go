@@ -343,7 +343,7 @@ func (s *Component) waitRunBackground(ctx context.Context, machine, sid, key str
 	if s.turnPoll > 0 {
 		poll = s.turnPoll
 	}
-	quiet, looked, hasLooked, lookedStaged := 0, "", false, false
+	quiet, needsYou, looked, hasLooked, lookedStaged := 0, 0, "", false, false
 	for {
 		select {
 		case <-ctx.Done():
@@ -354,9 +354,17 @@ func (s *Component) waitRunBackground(ctx context.Context, machine, sid, key str
 		if !read {
 			continue
 		}
-		if c.State == proto.StateNeedsYou || schedulewatch.SessionHardStopped(c) {
+		if schedulewatch.SessionHardStopped(c) {
 			return nil, proto.Session{}, false
 		}
+		if c.State == proto.StateNeedsYou {
+			quiet = 0
+			if needsYou++; needsYou >= 2 {
+				return nil, proto.Session{}, false
+			}
+			continue
+		}
+		needsYou = 0
 		if schedulewatch.SessionInProgress(c) {
 			quiet = 0
 			continue

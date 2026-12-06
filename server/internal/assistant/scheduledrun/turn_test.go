@@ -189,3 +189,112 @@ func TestOfflineTransientSessionStillEnds(t *testing.T) {
 		}
 	})
 }
+
+func TestTransientNeedsYouBlipDoesNotEndWatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := &fakeTurnHost{}
+		working := proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true}
+		blocked := proto.Session{SessionID: "s1", Status: proto.StatusBlocked, State: proto.StateNeedsYou, Assistant: true}
+		doneSess := proto.Session{SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle, Assistant: true}
+		host.set(working, false, proto.Item{ID: "p1", Role: "user", Kind: proto.KindText, Text: "Run"})
+
+		watcher := NewTurnWatcher(host, time.Second, false, Baseline{}, "turn_duration")
+		done := make(chan struct{})
+		var ended, ran bool
+		go func() {
+			ended, ran = watcher.Wait(context.Background(), "server", "s1", nil)
+			close(done)
+		}()
+		synctest.Wait()
+		<-time.After(time.Second)
+		synctest.Wait()
+
+		// A single-poll transient StatusBlocked / StateNeedsYou blip must not terminate the watch.
+		host.set(blocked, false, proto.Item{ID: "tr1", Role: "user", Kind: proto.KindToolResult, ToolUseID: "c1", Text: "ok"})
+		<-time.After(time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("single transient StateNeedsYou poll ended the watch early")
+		default:
+		}
+
+		// Session resumes working before a second needs-you poll.
+		host.set(working, false, proto.Item{ID: "tu2", Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "c2"})
+		<-time.After(2 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("watch ended while session resumed working")
+		default:
+		}
+
+		// Final completion ends the watch cleanly.
+		host.set(doneSess, false, proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Finished."})
+		<-time.After(3 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("final answer did not end the watch")
+		}
+		if !ended || !ran {
+			t.Fatalf("Wait = (%v, %v), want (true, true)", ended, ran)
+		}
+	})
+}
+
+func TestSustainedNeedsYouEndsWatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := &fakeTurnHost{}
+		host.set(proto.Session{SessionID: "s1", Status: proto.StatusBlocked, State: proto.StateNeedsYou, Assistant: true}, false,
+			proto.Item{ID: "p1", Role: "user", Kind: proto.KindText, Text: "Run"})
+		ended, ran := waitForTurn(t, host, Baseline{})
+		if !ended || !ran {
+			t.Fatalf("Wait = (%v, %v), want (true, true)", ended, ran)
+		}
+	})
+}
+
+func TestToolResultMediaKeepsWatchOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := &fakeTurnHost{}
+		working := proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true}
+		idle := proto.Session{SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle, Assistant: true}
+		toolImg := proto.Item{ID: "640#media0", Role: "assistant", Kind: proto.KindImage, ToolUseID: "call_635_4"}
+		host.set(working, false, proto.Item{ID: "p1", Role: "user", Kind: proto.KindText, Text: "Run"})
+
+		watcher := NewTurnWatcher(host, time.Second, false, Baseline{}, "turn_duration")
+		done := make(chan struct{})
+		go func() {
+			ended, ran := watcher.Wait(context.Background(), "server", "s1", nil)
+			close(done)
+			if !ended || !ran {
+				t.Errorf("Wait = (%v, %v), want (true, true)", ended, ran)
+			}
+		}()
+		synctest.Wait()
+		<-time.After(time.Second)
+		synctest.Wait()
+
+		// Even if session status dips to done while the newest transcript item is a tool-result image,
+		// the watch must stay open until the model answers.
+		host.set(idle, false, toolImg)
+		<-time.After(3 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("tool-result media ended the watch before the assistant replied")
+		default:
+		}
+
+		host.set(idle, false, toolImg, proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Done."})
+		<-time.After(3 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("final assistant reply did not end the watch")
+		}
+	})
+}

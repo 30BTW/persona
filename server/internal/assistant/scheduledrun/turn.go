@@ -89,7 +89,7 @@ func (w TurnWatcher) Wait(ctx context.Context, machine, sid string, onReady func
 		items, ok := w.host.MidTurnTail(ctx, machine, sid)
 		return ok && schedulewatch.TailShowsMidTurnWork(items, w.turnDurationKind)
 	}
-	idle := 0
+	idle, needsYou := 0, 0
 	preIdleID := ""
 	for {
 		select {
@@ -102,14 +102,21 @@ func (w TurnWatcher) Wait(ctx context.Context, machine, sid string, onReady func
 			continue
 		}
 		if w.host.TransientRetryPending(ctx, machine, sid, c) {
-			ran, idle, preIdleID = true, 0, ""
+			ran, idle, needsYou, preIdleID = true, 0, 0, ""
 			continue
 		}
-		if c.Status == proto.StatusWorking || c.State == proto.StateWorking || c.State == proto.StateNeedsYou {
+		if c.State == proto.StateNeedsYou {
 			ran, idle, preIdleID = true, 0, ""
-			if c.State == proto.StateNeedsYou {
+			// Require two consecutive polls in StateNeedsYou (matching idle >= 2) so a brief transient
+			// StatusBlocked blip mid-turn does not terminate the watch and drop the state draft or round.
+			if needsYou++; needsYou >= 2 {
 				return true, ran
 			}
+			continue
+		}
+		needsYou = 0
+		if c.Status == proto.StatusWorking || c.State == proto.StateWorking {
+			ran, idle, preIdleID = true, 0, ""
 			continue
 		}
 		if schedulewatch.SessionInProgress(c) {
