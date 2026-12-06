@@ -25,6 +25,7 @@ type TerminalEvent struct {
 	legacyInboxItem string
 	eventAt         time.Time
 	eventKind       inboxfollow.TaskEventKind
+	personal        bool
 }
 
 // NewTerminalEvent constructs a TerminalEvent from a task's terminal state.
@@ -88,6 +89,38 @@ func (e TerminalEvent) EventKind() inboxfollow.TaskEventKind { return e.eventKin
 
 // IsDone reports whether the task transitioned to normal completion (not cancelled or failed_start).
 func (e TerminalEvent) IsDone() bool { return e.eventKind.IsDone() }
+
+// WithPersonal returns a copy of e marked as originating from an ItemTypePersonal todo.
+func (e TerminalEvent) WithPersonal(personal bool) TerminalEvent {
+	e.personal = personal
+	return e
+}
+
+// IsPersonal reports whether e originated from an ItemTypePersonal todo.
+func (e TerminalEvent) IsPersonal() bool { return e.personal }
+
+// ForItemType marks e with personal-task semantics and clears e to the zero (invalid)
+// TerminalEvent when the task is not eligible for Inbox terminal reconciliation.
+func (e TerminalEvent) ForItemType(itemType string, doneAt *time.Time, cancelled bool, startError string, isConcern, isAsk bool) TerminalEvent {
+	if !TerminalReconcileEligible(itemType, doneAt, cancelled, startError, isConcern, isAsk) {
+		return TerminalEvent{}
+	}
+	e.personal = itemType == db.ItemTypePersonal
+	return e
+}
+
+// TerminalReconcileEligible reports whether a task's terminal state may trigger Inbox reconciliation.
+// Concerns and ask-todos are always excluded; ItemTypePersonal todos only qualify on normal completion
+// (never cancelled or failed_start) and only reconcile explicitly bound Inbox items.
+func TerminalReconcileEligible(itemType string, doneAt *time.Time, cancelled bool, startError string, isConcern, isAsk bool) bool {
+	if doneAt == nil || isConcern || isAsk {
+		return false
+	}
+	if itemType == db.ItemTypePersonal {
+		return !cancelled && strings.TrimSpace(startError) == ""
+	}
+	return true
+}
 
 // Sanitized returns prompt-safe metadata, chain copy key/detail, and idempotency dedup key.
 func (e TerminalEvent) Sanitized() inboxfollowadapt.Record {
@@ -309,10 +342,14 @@ func ReconcileTaskTerminal(
 	legacyBacklinks map[string][]string,
 	apply func(ev TerminalEvent, sanitized inboxfollowadapt.Record, candidateIDs []string, otherOpen map[string]bool),
 ) {
-	if !ev.Valid() || apply == nil {
+	if !ev.Valid() || apply == nil || (ev.IsPersonal() && !ev.IsDone()) {
 		return
 	}
-	ids, err := CollectConfirmedTerminalTargets(ctx, store, ev.TaskID(), ev.LegacyInboxItem(), extraItemIDs)
+	legacyBacklink := ev.LegacyInboxItem()
+	if ev.IsPersonal() {
+		legacyBacklink = ""
+	}
+	ids, err := CollectConfirmedTerminalTargets(ctx, store, ev.TaskID(), legacyBacklink, extraItemIDs)
 	if err != nil {
 		if logf != nil {
 			logf("inbox: resolve confirmed items for terminal task %s: %v", ev.TaskID(), err)
@@ -348,7 +385,13 @@ func ReconcileAllTerminalTasks(
 	if len(terminalEvents) == 0 || (len(openIDs) == 0 && len(extraPairs) == 0) {
 		return
 	}
-	byTask, err := ConfirmedTasksByInboxItems(ctx, reader, openIDs, func(id string) bool { _, ok := terminalEvents[id]; return ok })
+	byTask, err := confirmedTasksByInboxItems(ctx, reader, openIDs,
+		func(id string) bool {
+			ev, ok := terminalEvents[id]
+			return ok && (!ev.IsPersonal() || ev.IsDone())
+		},
+		func(id string) bool { return !terminalEvents[id].IsPersonal() },
+	)
 	if err != nil {
 		if logf != nil {
 			logf("inbox: read confirmed links for terminal tasks: %v", err)
@@ -359,12 +402,15 @@ func ReconcileAllTerminalTasks(
 		byTask = map[string][]string{}
 	}
 	for _, pair := range extraPairs {
-		if _, ok := terminalEvents[pair[0]]; ok {
+		if ev, ok := terminalEvents[pair[0]]; ok && (!ev.IsPersonal() || ev.IsDone()) {
 			MergeTaskCandidateMap(ctx, store, byTask, pair[0], pair[1])
 		}
 	}
 	for _, taskID := range slices.Sorted(maps.Keys(byTask)) {
 		ev := terminalEvents[taskID]
+		if ev.IsPersonal() && !ev.IsDone() {
+			continue
+		}
 		ids := byTask[taskID]
 		slices.Sort(ids)
 		unresFn, backlinks := unresolved(taskID)

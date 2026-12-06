@@ -2155,7 +2155,7 @@ func (s *Service) setTodoRowLocked(id string, row db.TodoRow, guard func(*Todo) 
 		if becameDone {
 			s.markAgentSendReplyTodoDone(id, time.Now())
 		}
-		if becameTerminal && out.ItemType != db.ItemTypePersonal && !out.isConcern() && !isAskTodo(id) {
+		if becameTerminal {
 			s.notifyInboxTaskTerminal(todoTerminalEvent(out))
 		}
 		if reopened {

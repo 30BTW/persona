@@ -65,13 +65,10 @@ func InboxLinkRef(raw string) (string, string) {
 			return strings.ToLower(u.Host) + "/" + strings.Join(parts[:3], "/") + "/" + strconv.FormatUint(n, 10), kind
 		}
 	}
-	key := u.Scheme + "://" + strings.ToLower(u.Host) + "/" + path
-	if strings.Contains(path, "/merge_requests/") || strings.Contains(path, "/-/issues/") {
-		if _, link, err := repository.ParseTaskLink(key); err == nil {
-			return link.CanonicalURL, link.Kind
-		}
+	if canonical, kind, ok := NormalizeTaskLinkURL(raw); ok {
+		return canonical, kind
 	}
-	return key, ""
+	return u.Scheme + "://" + strings.ToLower(u.Host) + "/" + path, ""
 }
 
 // InboxRefs reads normalized task references from prose.
@@ -198,6 +195,9 @@ func NormalizeTaskLinkURL(raw string) (canonical, kind string, ok bool) {
 	}
 	u.RawQuery, u.ForceQuery = "", false
 	u.Fragment, u.RawFragment = "", ""
+	if strings.EqualFold(u.Hostname(), "www.gitlab.com") && u.Port() == "" {
+		u.Host = "gitlab.com"
+	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	if u.RawPath != "" {
 		u.RawPath = strings.TrimRight(u.RawPath, "/")
@@ -231,6 +231,20 @@ func NormalizeTaskLinkURL(raw string) (canonical, kind string, ok bool) {
 		break
 	}
 	return "", "", false
+}
+
+// NormalizePRURL canonicalizes a pull-request or merge-request URL for triage and status comparisons,
+// delegating supported code-host URLs (including GitLab MR subpaths and legacy gitlab.com routes) to
+// NormalizeTaskLinkURL and falling back to a lowercase query/fragment/slash strip.
+func NormalizePRURL(raw string) string {
+	if canonical, _, ok := NormalizeTaskLinkURL(raw); ok {
+		return strings.ToLower(canonical)
+	}
+	raw = strings.TrimSpace(raw)
+	if i := strings.IndexAny(raw, "#?"); i >= 0 {
+		raw = raw[:i]
+	}
+	return strings.ToLower(strings.TrimRight(raw, "/"))
 }
 
 // ForwardLink canonicalizes an object URL for deterministic forwarding registration and matching.

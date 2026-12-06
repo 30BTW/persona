@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -310,13 +311,7 @@ func triageLastActivity(t listedTodo, look triageLookup, restoredAt time.Time, t
 
 const triagePRStatusFreshFor = 15 * time.Minute
 
-func triageNormalizePRURL(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if i := strings.IndexAny(raw, "#?"); i >= 0 {
-		raw = raw[:i]
-	}
-	return strings.ToLower(strings.TrimRight(raw, "/"))
-}
+func triageNormalizePRURL(raw string) string { return taskapp.NormalizePRURL(raw) }
 
 // triageOpenPRs are t's PRs with a fresh observation saying open and non-draft: its current PR first, then its earlier
 // ones newest first (#7935). Stale, absent or mismatched facts count for nothing.

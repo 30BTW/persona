@@ -187,6 +187,8 @@ type TaskTerminalCheck struct {
 	twinPending        bool
 	settledOf          string
 	lastTaskEventKey   string
+	personalTask       bool
+	itemUpdatedAt      instant.Instant
 }
 
 // Event records the terminal task transition being evaluated.
@@ -238,12 +240,27 @@ func (c *TaskTerminalCheck) Settlement(settledOf, lastTaskEventKey string) {
 	c.lastTaskEventKey = strings.TrimSpace(lastTaskEventKey)
 }
 
+// PersonalTask records whether the terminal task is an explicitly bound ItemTypePersonal todo and
+// the Inbox item's latest activity timestamp so post-completion follow-ups are never archived.
+func (c *TaskTerminalCheck) PersonalTask(personal bool, itemUpdatedAt instant.Instant) {
+	c.personalTask = personal
+	c.itemUpdatedAt = itemUpdatedAt
+}
+
 // Decide evaluates the collected facts via inboxfollow.DecideTaskTerminalOutcome.
 func (c *TaskTerminalCheck) Decide() inboxfollow.TerminalDecision {
 	var zeroKind inboxfollow.TaskEventKind
 	taskID, idFail := outcome.Unpack(inboxfollow.ParseFollowTaskID(c.taskID))
 	if idFail != nil || c.eventKind == zeroKind {
 		return inboxfollow.TerminalDecisionNoop()
+	}
+	if c.personalTask {
+		if !c.eventKind.IsDone() {
+			return inboxfollow.TerminalDecisionNoop()
+		}
+		if c.itemUpdatedAt.Known() && c.eventAt.Before(c.itemUpdatedAt) {
+			return inboxfollow.TerminalDecisionNoop()
+		}
 	}
 
 	eligibility := inboxfollow.ItemEligibilityEligible()
@@ -309,7 +326,11 @@ func (c *TaskTerminalCheck) Decide() inboxfollow.TerminalDecision {
 	if ctxFail != nil {
 		return inboxfollow.TerminalDecisionNoop()
 	}
-	return inboxfollow.DecideTaskTerminalOutcome(ctxVal)
+	dec := inboxfollow.DecideTaskTerminalOutcome(ctxVal)
+	if c.personalTask && !dec.IsArchiveDeterministic() && !dec.IsDefer() {
+		return inboxfollow.TerminalDecisionNoop()
+	}
+	return dec
 }
 
 // parseFollowDelay reads a duration that may count days ("2d", "2d12h"), which time.ParseDuration does not.

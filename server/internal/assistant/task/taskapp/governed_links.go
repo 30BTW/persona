@@ -308,6 +308,16 @@ func ConfirmedTasksByInboxItems(
 	itemIDs []string,
 	keep func(taskID string) bool,
 ) (map[string][]string, error) {
+	return confirmedTasksByInboxItems(ctx, reader, itemIDs, keep, nil)
+}
+
+func confirmedTasksByInboxItems(
+	ctx context.Context,
+	reader func(context.Context, []string) ([]db.InboxTodoLink, error),
+	itemIDs []string,
+	keep func(taskID string) bool,
+	allowBacklink func(taskID string) bool,
+) (map[string][]string, error) {
 	if reader == nil || len(itemIDs) == 0 || keep == nil {
 		return nil, nil
 	}
@@ -332,7 +342,7 @@ func ConfirmedTasksByInboxItems(
 	for _, r := range rows {
 		itemID, taskID := strings.TrimSpace(r.InboxItem), strings.TrimSpace(r.Todo)
 		p := pair{itemID, taskID}
-		if itemID == "" || taskID == "" || blocked[p] || (r.Backlink && hasGoverned[p]) || seen[p] || !keep(taskID) {
+		if itemID == "" || taskID == "" || blocked[p] || (r.Backlink && (hasGoverned[p] || allowBacklink != nil && !allowBacklink(taskID))) || seen[p] || !keep(taskID) {
 			continue
 		}
 		seen[p] = true

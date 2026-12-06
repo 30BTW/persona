@@ -340,7 +340,8 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 }
 
 func todoTerminalEvent(t Todo) taskapp.TerminalEvent {
-	return taskapp.NewTodoTerminalEvent(t.ID, t.Title, t.InboxItem, t.DoneReason, t.CancelledReason, t.StartError, t.Cancelled(), t.DoneAt, t.CancelledAt, t.UpdatedAt)
+	return taskapp.NewTodoTerminalEvent(t.ID, t.Title, t.InboxItem, t.DoneReason, t.CancelledReason, t.StartError, t.Cancelled(), t.DoneAt, t.CancelledAt, t.UpdatedAt).
+		ForItemType(t.ItemType, t.DoneAt, t.Cancelled(), t.StartError, t.isConcern(), isAskTodo(t.ID))
 }
 
 func (s *Service) validateFollowTaskTarget(ctx context.Context, itemID, currentTodoID, taskID string, tl *assistantwire.TwinTaskLinkInput) error {
@@ -437,7 +438,7 @@ func (s *Service) reconcileInboxTaskTerminal(ctx context.Context, ev taskapp.Ter
 		return
 	}
 	t, ok := s.todoNow(ev.TaskID())
-	if !ok || t.DoneAt == nil || t.ItemType == db.ItemTypePersonal || t.isConcern() || isAskTodo(t.ID) {
+	if ev = todoTerminalEvent(t); !ok || !ev.Valid() {
 		return
 	}
 	s.inbox.init()
@@ -459,7 +460,6 @@ func (s *Service) reconcileInboxTaskTerminal(ctx context.Context, ev taskapp.Ter
 	if !hasOpen {
 		return
 	}
-	ev = todoTerminalEvent(t)
 	unresFn, backlinks := s.unresolvedTasksForTerminal(t.ID)
 	taskapp.ReconcileTaskTerminal(ctx, s.store(), s.inboxTodoLinkReader(), s.logf, ev, extra, unresFn, backlinks,
 		func(ev taskapp.TerminalEvent, san inboxfollowadapt.Record, ids []string, otherOpen map[string]bool) {
@@ -491,9 +491,9 @@ func (s *Service) fileTaskDone(ctx context.Context, items []*InboxItem) {
 	terminal, events := map[string]Todo{}, map[string]taskapp.TerminalEvent{}
 	s.todos.mu.RLock()
 	for _, task := range s.todos.todos {
-		if task.DoneAt != nil && task.ItemType != db.ItemTypePersonal && !task.isConcern() && !isAskTodo(task.ID) {
+		if ev := todoTerminalEvent(*task); ev.Valid() {
 			owned := formatOwnedTodo(copyTodoLocked(task))
-			terminal[task.ID], events[task.ID] = owned, todoTerminalEvent(owned)
+			terminal[task.ID], events[task.ID] = owned, ev
 		}
 	}
 	s.todos.mu.RUnlock()
@@ -558,6 +558,7 @@ func (s *Service) applyInboxTaskTerminal(ctx context.Context, ev taskapp.Termina
 		}
 		chk.Twin(hasSession, hasSession && agentCfg.Enabled && modelAllowed[id] && replyAllowed, hasSession && agentCfg.Enabled && modelAllowed[id] && policyPending)
 		chk.Settlement(it.SettledOf, lastKey)
+		chk.PersonalTask(ev.IsPersonal(), instant.At(it.UpdatedAt))
 		dec := chk.Decide()
 		if dec.IsNoop() || dec.IsDefer() {
 			continue
