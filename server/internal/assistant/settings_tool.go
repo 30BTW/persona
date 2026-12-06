@@ -250,7 +250,7 @@ func (s *Service) allOwnSettings() []ownSetting {
 			get: func(ctx context.Context) (string, error) { return orchestrationPolicyOf(s.settings(ctx)), nil },
 			set: s.setOrchestrationPolicy},
 		s.supervisionPromptSetting(leaderAcceptancePromptKey, "Lead acceptance guidance",
-			"how direction leads divide verification work in guided supervision; acceptance and delivery requirements still apply",
+			"how direction leads divide verification work; acceptance and delivery requirements still apply",
 			"assistant-settings_tool.effect_leader_acceptance_prompt", getSet,
 			func(v *Settings) *string { return &v.LeaderAcceptancePrompt }),
 		s.supervisionPromptSetting(autoReviewFocusPromptKey, "Automatic code review focus",

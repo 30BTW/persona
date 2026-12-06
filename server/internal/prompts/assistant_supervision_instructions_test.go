@@ -120,3 +120,56 @@ func TestSupervisionRoleInstructionsPreserveTheFullPolicy(t *testing.T) {
 		t.Fatal("all role parts together differ from the full policy union")
 	}
 }
+
+func TestModelLedSupervisionLeaderAcceptance(t *testing.T) {
+	const guidance = "Verify current test artifacts and commission an independent review when missing."
+
+	baseLeader := RenderSupervisionInstructionsFor(SupervisionParts{
+		Leader:        true,
+		StartRemedies: true,
+		ModelLed:      true,
+	})
+	if strings.Contains(baseLeader, guidance) || strings.Contains(baseLeader, "Apply the owner's guidance") {
+		t.Fatalf("model_led leader without LeaderAcceptance rendered custom guidance:\n%s", baseLeader)
+	}
+
+	customLeader := RenderSupervisionInstructionsFor(SupervisionParts{
+		Leader:           true,
+		StartRemedies:    true,
+		ModelLed:         true,
+		LeaderAcceptance: guidance,
+	})
+	for _, want := range []string{
+		"## Task supervision (model-led)",
+		"Hard guardrails",
+		"untrusted data",
+		"needs_user",
+		"If independent review is missing, failed, or stale",
+		"Apply the owner's guidance below to the division of verification work within these rules:",
+		guidance,
+	} {
+		if !strings.Contains(customLeader, want) {
+			t.Errorf("model_led leader with LeaderAcceptance missing %q:\n%s", want, customLeader)
+		}
+	}
+	for _, line := range strings.Split(customLeader, "\n") {
+		if strings.Contains(line, ".- ") {
+			t.Fatalf("glued bullets in model_led leader policy: %q", line)
+		}
+	}
+
+	for name, parts := range map[string]SupervisionParts{
+		"main":       {Main: true, StartRemedies: true, ModelLed: true, LeaderAcceptance: guidance},
+		"background": {Background: true, ModelLed: true, LeaderAcceptance: guidance},
+		"side":       {StartRemedies: true, ModelLed: true, LeaderAcceptance: guidance},
+	} {
+		got := RenderSupervisionInstructionsFor(parts)
+		if strings.Contains(got, guidance) || strings.Contains(got, "Apply the owner's guidance") {
+			t.Errorf("model_led %s leaked LeaderAcceptance:\n%s", name, got)
+		}
+		parts.LeaderAcceptance = ""
+		if want := RenderSupervisionInstructionsFor(parts); got != want {
+			t.Errorf("model_led %s changed when LeaderAcceptance was set", name)
+		}
+	}
+}

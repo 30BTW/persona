@@ -344,7 +344,7 @@
   "title_leader_acceptance_prompt": "Lead acceptance guidance",
   "title_auto_review_focus_prompt": "Automatic code review focus",
   "change_supervision_prompt": "{title} will change from “{before}” to “{after}”. {effect}",
-  "effect_leader_acceptance_prompt": "Applies to direction leads in guided supervision at the next idle send, after the first input of any prepared segment. Clear the text to use the built-in guidance.",
+  "effect_leader_acceptance_prompt": "Applies to direction leads at the next idle send, after the first input of any prepared segment. Clear the text to use the built-in guidance.",
   "effect_auto_review_focus_prompt": "Applies to subsequent automatic code reviews. Clear the text to use the built-in review prompt.",
   "bad_supervision_prompt": "Enter a plain text string of up to {max} UTF-8 bytes. Use empty text to restore the built-in prompt.",
   "supervision_prompt_unchanged": "The prompt is unchanged.",

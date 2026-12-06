@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -15,13 +15,6 @@ import (
 // directory with its subdirectories (task_trust_scope.go) and read or edit. get lists them; add and remove change one
 // once the user approves on the phone, as every other setting. The plan card's "Start these directly" and a rule
 // suggestion's Always still remember the kind of the plan in front of the user.
-
-// trustSettingValue is add's and remove's value.
-type trustSettingValue struct {
-	Machine   string `json:"machine"`
-	Directory string `json:"directory"`
-	Access    string `json:"access"` // edit (the default) | read
-}
 
 func (s *Service) trustSetting() ownSetting {
 	return ownSetting{Setting: Setting{Key: trustSetting, Title: "Tasks that start without asking", Actions: []string{"get", "add", "remove"},
@@ -39,53 +32,57 @@ func (s *Service) getTrustSetting(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(have) == 0 {
-		return "No kind of task is remembered: every task that changes files waits for Start on its plan card.", nil
-	}
 	homes := s.trustHomes(ctx)
-	keys := make([]string, 0, len(have))
-	for k := range have {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	var b strings.Builder
-	b.WriteString("Tasks that start without asking (machine, directory, access):\n")
-	for _, k := range keys {
-		machine, dir, mode, ok := splitTrustKey(k)
-		if !ok {
-			fmt.Fprintf(&b, "- %q: only a task whose machine|directory|access is exactly this\n", k)
-			continue
-		}
-		scope := "and every directory under it"
-		if d := trustDir(dir, homes[machine]); d == "" || !trustTreeDir(d, homes[machine]) {
-			scope = "only this exact directory"
-		}
-		fmt.Fprintf(&b, "- %s %s (%s), %s\n", machine, dir, scope, mode)
-	}
-	return strings.TrimRight(b.String(), "\n"), nil
+	return settings.FormatTrustList(have, func(machine, dir string) bool {
+		d := trustDir(dir, homes[machine])
+		return d != "" && trustTreeDir(d, homes[machine])
+	}), nil
 }
 
 // changeTrustSetting is add or remove of one kind, waiting for the phone.
 func (s *Service) changeTrustSetting(ctx context.Context, action string, raw json.RawMessage) (*ownChange, error) {
-	var v trustSettingValue
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return nil, errors.New(`value must be {"machine", "directory", "access"}`)
+	machine, rawDir, access, err := settings.ParseTrustSettingValue(raw)
+	if err != nil {
+		return nil, err
 	}
-	switch v.Access = strings.TrimSpace(v.Access); v.Access {
-	case "":
-		v.Access = "edit"
-	case "edit", "read":
-	default:
-		return nil, errors.New(`access must be "edit" or "read"`)
+	var m Device
+	var known bool
+	if machine != "" {
+		m, known = s.machineByName(ctx, machine)
 	}
-	m, ok := s.machineByName(ctx, strings.TrimSpace(v.Machine))
-	if !ok {
-		return nil, fmt.Errorf("unknown machine %q (machines: %s)", v.Machine, s.machineIDs(ctx))
-	}
-	h := trustHome{home: m.Home, real: m.HomeReal}
-	dir := trustDir(v.Directory, h)
-	if dir == "" {
-		return nil, fmt.Errorf("directory %q must be an absolute path or start with ~/", v.Directory)
+	if action == "add" {
+		if !known {
+			return nil, fmt.Errorf("unknown machine %q (machines: %s)", machine, s.machineIDs(ctx))
+		}
+		h := trustHome{home: m.Home, real: m.HomeReal}
+		dir := trustDir(rawDir, h)
+		if dir == "" {
+			return nil, fmt.Errorf("directory %q must be an absolute path or start with ~/", rawDir)
+		}
+		if s.store() == nil {
+			return nil, errors.New("no database on this hub")
+		}
+		have, err := s.trustedKindsErr(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !trustTreeDir(dir, h) {
+			return nil, fmt.Errorf("%s is too broad: name a project's folder, not /, a directory right under it or the home", dir)
+		}
+		name, key := firstNonEmpty(m.Name, m.ID), m.ID+"|"+dir+"|"+access
+		if trustCovers(have, s.trustHomes(ctx), key) {
+			return &ownChange{summary: fmt.Sprintf("Already remembered: %s tasks on %s in %s start without asking.", access, name, dir)}, nil
+		}
+		args := i18n.Args{"machine": name, "directory": dir}
+		return &ownChange{cardText: func(l i18n.Lang) string {
+			return i18n.T(l, "assistant-settings_tool.change_task_trust_add_"+access, args)
+		}, apply: func(ctx context.Context) (string, error) {
+			if err := s.editTrust(ctx, func(have map[string]bool) { have[key] = true }); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("Remembered: tasks that %s files on %s in %s and every directory under it start without asking.",
+				map[string]string{"edit": "change", "read": "read"}[access], name, dir), nil
+		}}, nil
 	}
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
@@ -94,45 +91,17 @@ func (s *Service) changeTrustSetting(ctx context.Context, action string, raw jso
 	if err != nil {
 		return nil, err
 	}
-	name := m.Name
-	if name == "" {
-		name = m.ID
+	h := trustHome{home: m.Home, real: m.HomeReal}
+	name, dir, match, err := settings.ResolveTrustRemove(have, known, m.ID, m.Name, func(d string) string { return trustDir(d, h) }, machine, rawDir, access, s.machineIDs(ctx))
+	if err != nil {
+		return nil, err
 	}
-	key := m.ID + "|" + dir + "|" + v.Access
+	if match == nil {
+		return &ownChange{summary: fmt.Sprintf("Not remembered: no %s entry on %s for %s (get lists them).", access, name, dir)}, nil
+	}
 	args := i18n.Args{"machine": name, "directory": dir}
-	if action == "add" {
-		if !trustTreeDir(dir, h) {
-			return nil, fmt.Errorf("%s is too broad: name a project's folder, not /, a directory right under it or the home", dir)
-		}
-		if trustCovers(have, s.trustHomes(ctx), key) {
-			return &ownChange{summary: fmt.Sprintf("Already remembered: %s tasks on %s in %s start without asking.", v.Access, name, dir)}, nil
-		}
-		return &ownChange{cardText: func(l i18n.Lang) string {
-			return i18n.T(l, "assistant-settings_tool.change_task_trust_add_"+v.Access, args)
-		}, apply: func(ctx context.Context) (string, error) {
-			if err := s.editTrust(ctx, func(have map[string]bool) { have[key] = true }); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("Remembered: tasks that %s files on %s in %s and every directory under it start without asking.",
-				map[string]string{"edit": "change", "read": "read"}[v.Access], name, dir), nil
-		}}, nil
-	}
-	// remove: every way the same directory was remembered on that machine with that access
-	match := func(k string) bool {
-		km, kd, md, ok := splitTrustKey(k)
-		return ok && km == m.ID && md == v.Access && trustDirEqual(trustDir(kd, h), dir)
-	}
-	n := 0
-	for k := range have {
-		if match(k) {
-			n++
-		}
-	}
-	if n == 0 {
-		return &ownChange{summary: fmt.Sprintf("Not remembered: no %s entry on %s for %s (get lists them).", v.Access, name, dir)}, nil
-	}
 	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_task_trust_remove_"+v.Access, args)
+		return i18n.T(l, "assistant-settings_tool.change_task_trust_remove_"+access, args)
 	}, apply: func(ctx context.Context) (string, error) {
 		if err := s.editTrust(ctx, func(have map[string]bool) {
 			for k := range have {
@@ -143,7 +112,7 @@ func (s *Service) changeTrustSetting(ctx context.Context, action string, raw jso
 		}); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Forgotten: %s tasks on %s in %s wait for Start again (unless another entry holds them).", v.Access, name, dir), nil
+		return fmt.Sprintf("Forgotten: %s tasks on %s in %s wait for Start again (unless another entry holds them).", access, name, dir), nil
 	}}, nil
 }
 
