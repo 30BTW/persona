@@ -132,7 +132,9 @@ func Run(ctx context.Context, o Options) error {
 		})
 	}
 	h.child = exec.Command(o.command[0], o.command[1:]...)
-	h.child.SysProcAttr = osproc.GroupAttr()
+	// A runner has no console (osproc.RunnerCommand), so on Windows the child gets a console without a window of
+	// its own: a plain new console would open a Windows Terminal window for every hosted child (#24417).
+	h.child.SysProcAttr = osproc.HiddenGroupAttr()
 	h.child.Env, h.child.Dir = o.environment, o.cwd
 	applyCommandLine(h.child, o.commandLine)
 	h.stdin, err = h.child.StdinPipe()

@@ -18,6 +18,9 @@ func GroupAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: tru
 // reaches its children.
 func SessionGroupAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setsid: true} }
 
+// HiddenGroupAttr is GroupAttr: only Windows opens a window for a console child (proc_windows.go).
+func HiddenGroupAttr() *syscall.SysProcAttr { return GroupAttr() }
+
 // DetachedAttr starts a child in its own session, so it outlives this process.
 func DetachedAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setsid: true} }
 

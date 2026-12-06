@@ -21,6 +21,14 @@ func GroupAttr() *syscall.SysProcAttr {
 // SessionGroupAttr is GroupAttr: Windows has no controlling terminal to keep the child from (the Unix one, #3265).
 func SessionGroupAttr() *syscall.SysProcAttr { return GroupAttr() }
 
+// HiddenGroupAttr is GroupAttr for a child of a process that has no console, such as a runner (RunnerCommand starts
+// it DETACHED_PROCESS). Windows gives a console program started from there a new console, and on Windows 11 the
+// default terminal (Windows Terminal) shows that console as a window (#24417). CREATE_NO_WINDOW gives the child a
+// console without a window instead, which whatever it starts inherits; HideWindow keeps a first window hidden.
+func HiddenGroupAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW, HideWindow: true}
+}
+
 // DetachedAttr starts a child without this process's console, so it outlives this process.
 func DetachedAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS}

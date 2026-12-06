@@ -92,7 +92,7 @@ export function keychainStamp({ program = "/usr/bin/security", timeoutMs = 5e3 }
     execFile(
       program,
       ["find-generic-password", "-s", "gemini", "-a", "antigravity"],
-      { timeout: timeoutMs, maxBuffer: 65536, encoding: "utf8" },
+      { timeout: timeoutMs, maxBuffer: 65536, encoding: "utf8", windowsHide: true },
       (error, stdout) => {
         if (error) {
           resolve(isKeychainItemMissing(error) ? "keychain:none" : null);
@@ -120,7 +120,7 @@ export function keychainIdentity({
     execFile(
       program,
       ["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"],
-      { timeout: timeoutMs, maxBuffer: 65536, encoding: "utf8" },
+      { timeout: timeoutMs, maxBuffer: 65536, encoding: "utf8", windowsHide: true },
       (error, stdout) => {
         if (error) {
           resolve(isKeychainItemMissing(error) ? "keychain:none" : null);

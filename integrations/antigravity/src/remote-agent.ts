@@ -187,7 +187,7 @@ function runHelp(bin: string, args: string[]): Promise<RunHelpResult> {
   return new Promise((resolvePromise, reject) => {
     let child: ChildProcessByStdio<null, Readable, Readable>;
     try {
-      child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     } catch (err) {
       reject(err);
       return;

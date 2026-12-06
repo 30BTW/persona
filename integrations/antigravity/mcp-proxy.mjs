@@ -64,7 +64,7 @@ const ASST_BUDGET = 16e3;
 
 const AGENT_MODE = process.argv[2] === "--agent";
 const [command, ...args] = process.argv.slice(AGENT_MODE ? 3 : 2);
-const child = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"] });
+const child = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
 
 let closing = false;
 let exitCode = 0;
