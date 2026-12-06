@@ -4,6 +4,9 @@ import startup from "./startup-namespaces.json";
 import modelIdMessages from "./locales/en/lib-model-id.json";
 import emptyResponseMessages from "./locales/en/chat-empty-response.json";
 import hubSettingsMessages from "./locales/en/settings-hubsettings.json";
+import overviewMorningEn from "./locales/en/overview-morning.json";
+import overviewMorningJa from "./locales/ja/overview-morning.json";
+import overviewMorningZh from "./locales/zh-Hans/overview-morning.json";
 import notifyMessages from "./locales/en/notify.json";
 import assistantViewMessages from "./locales/en/lib-assistant-view.json";
 import assistantCardMessages from "./locales/en/ui-assistantcard.json";
@@ -86,6 +89,18 @@ describe("startupMatcher", () => {
   it("keeps empty-response copy out of the first-screen catalogs", () => {
     const configured = startupMatcher(startup);
     for (const key of Object.keys(emptyResponseMessages)) expect(configured(`chat-empty-response.${key}`), key).toBe(false);
+  });
+
+  it("keeps the Hub error details out of the startup catalogs in all three languages", () => {
+    const configured = startupMatcher(startup);
+    for (const catalog of [overviewMorningEn, overviewMorningJa, overviewMorningZh]) {
+      expect(catalog.hub_error_title).toMatch(/\S/);
+      for (const [key, value] of Object.entries(catalog)) {
+        if (!key.startsWith("hub_error_")) continue;
+        expect(configured(`overview-morning.${key}`), key).toBe(false);
+        expect(value, key).toMatch(/\S/);
+      }
+    }
   });
 
   it("keeps the Inbox's task and personal to-do copy in the lazy catalog for all three languages", () => {

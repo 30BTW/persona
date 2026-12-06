@@ -58,7 +58,7 @@ func (h *Hub) errorBuild() errreport.Build {
 // teeErrors makes the hub's log also report its error lines, and count them (process_status.go).
 func (h *Hub) teeErrors() {
 	h.logger.SetOutput(&errreport.Tee{W: h.logger.Writer(), Build: h.errorBuild(), On: h.errorReportsOn, Sink: h.reportError,
-		Seen: func() { h.errs.count.add(time.Now()) }})
+		Seen: func(message string) { h.errs.count.add(time.Now(), h.errorBucketOf(message)) }})
 }
 
 // reportError queues one of the hub's reports. Never blocks and never logs: the log's writer calls it.
@@ -119,6 +119,9 @@ func recoverPanics(h *Hub, next http.Handler) http.Handler {
 			}
 			stack := debug.Stack()
 			where := r.Method + " " + routeOf(r)
+			if pattern := h.errorRoute(r.Method, r.URL.EscapedPath()); pattern != "" {
+				where = pattern
+			}
 			// one Write with the marker: the log's tee does not report it again
 			h.logf("%s handler %s: %v\n%s", errreport.Reported, where, v, stack)
 			if h.errorReportsOn() {

@@ -53,8 +53,10 @@ func (b Build) Panic(v any, stack []byte, where string) wire.ErrorReport {
 
 // Line is the report of an error line of a log.
 func (b Build) Line(line string) wire.ErrorReport {
-	return b.report(wire.ErrorKindLog, wire.ErrorLevelError, strings.TrimSpace(logTime.ReplaceAllString(line, "")))
+	return b.report(wire.ErrorKindLog, wire.ErrorLevelError, logMessage(line))
 }
+
+func logMessage(line string) string { return strings.TrimSpace(logTime.ReplaceAllString(line, "")) }
 
 var (
 	goFunc  = lazyre.New(`^(\S+)\(.*\)$`)
@@ -133,11 +135,69 @@ func goFilePath(p string) string {
 // Reported marks a log write whose error was reported already (a recovered panic): the Tee skips it.
 const Reported = "[reported]"
 
-// errorLine says whether a log line is an error worth a report.
-var errorLine = lazyre.New(`(?i)\bpanic\b|\berror\b|\berr\b[:=]|\bfailed\b|\bfailure\b|\bfatal\b| -> 5\d\d \(`)
+var (
+	errorLine     = lazyre.New(`(?i)\bpanic\b|\berror\b|\berr\b[:=]|\bfailed\b|\bfailure\b|\bfatal\b| -> 5\d\d \(`)
+	requestLine   = lazyre.New(`^(?:\[[[:xdigit:]-]+\] )?([A-Z]+) (/\S*) -> ([1-5][0-9]{2}) \(`)
+	gzipWriteLine = lazyre.New(`^\[[[:xdigit:]-]*\] [A-Z]+ /.*: aborted a gzipped response: `)
+)
+
+// RequestLog reads the method, logged path and status of a Hub access log message. Status is zero
+// for other messages. The path is for lookup only and may still contain private values.
+func RequestLog(message string) (method, path string, status int) {
+	m := requestLine.FindStringSubmatch(message)
+	if m == nil {
+		return "", "", 0
+	}
+	status, _ = strconv.Atoi(m[3])
+	return m[1], m[2], status
+}
 
 // IsErrorLine says whether a log line is an error.
-func IsErrorLine(line string) bool { return errorLine.MatchString(line) }
+func IsErrorLine(line string) bool { return isErrorMessage(logMessage(line)) }
+
+func isErrorMessage(message string) bool {
+	if _, _, status := RequestLog(message); status != 0 {
+		// The logger adds error detail only for 5xx. Other statuses, including a caller's 499,
+		// may have words like "error" in a path or client label.
+		return status >= 500
+	}
+	return errorLine.MatchString(message) && !clientDisconnect(message)
+}
+
+// A transport error only describes a routine disconnect when it is from the app-facing
+// connection. The same cause on a bus, relay or internal operation may be the failure.
+func clientDisconnect(message string) bool {
+	s := strings.ToLower(message)
+	socket := strings.HasPrefix(s, "websocket ") || strings.HasPrefix(s, "websocket:")
+	if socket {
+		// Inspect the close status before the peer's reason, which is free text.
+		const statusPrefix = "status = "
+		const closePrefix = "websocket: close "
+		statusAt, closeAt := strings.Index(s, statusPrefix), strings.Index(s, closePrefix)
+		switch {
+		case statusAt >= 0 && (closeAt < 0 || statusAt < closeAt):
+			tail := s[statusAt+len(statusPrefix):]
+			return strings.HasPrefix(tail, "statusnormalclosure and reason = ") ||
+				strings.HasPrefix(tail, "statusgoingaway and reason = ")
+		case closeAt >= 0:
+			code, _, _ := strings.Cut(s[closeAt+len(closePrefix):], " ")
+			return code == "1000" || code == "1001"
+		}
+	}
+	if !socket && !strings.HasPrefix(s, "client ") && !strings.HasPrefix(s, "client:") &&
+		!strings.HasPrefix(s, "caller ") && !strings.HasPrefix(s, "caller:") && !gzipWriteLine.MatchString(message) {
+		return false
+	}
+	for _, cause := range []string{"context canceled", "broken pipe", "connection reset by peer",
+		"use of closed network connection", "io: read/write on closed pipe", "eof"} {
+		if strings.HasSuffix(s, ": "+cause) {
+			return true
+		}
+	}
+	return false
+}
+
+func reportedMessage(message string) bool { return strings.HasPrefix(message, Reported+" ") }
 
 // Tee is a log's writer that also turns its error lines into reports, while On says reports are taken (nothing is
 // built otherwise). Lines go to the writer as they are, first.
@@ -146,9 +206,9 @@ type Tee struct {
 	Build Build
 	On    func() bool
 	Sink  func(wire.ErrorReport)
-	// Seen, when set, is called once for every error line and every write marked Reported, whether or not reports
-	// are taken: a count of the log's errors (the hub's, GET /api/v1/hub/update's process). It must not log.
-	Seen func()
+	// Seen gets the first message of a Reported write or a classified error message, even when no
+	// reports are taken. It must not log.
+	Seen func(message string)
 
 	mu   sync.Mutex
 	part []byte
@@ -165,10 +225,13 @@ func (t *Tee) Write(p []byte) (int, error) {
 		return n, err
 	}
 	if bytes.Contains(p, []byte(Reported)) {
-		if t.Seen != nil {
-			t.Seen()
+		first, _, _ := bytes.Cut(p, []byte("\n"))
+		if message := logMessage(string(first)); reportedMessage(message) {
+			if t.Seen != nil {
+				t.Seen(message)
+			}
+			return n, err
 		}
-		return n, err
 	}
 	t.mu.Lock()
 	t.part = append(t.part, p...)
@@ -186,17 +249,18 @@ func (t *Tee) Write(p []byte) (int, error) {
 	}
 	t.mu.Unlock()
 	for _, l := range lines {
-		if strings.Contains(l, Reported) {
+		message := logMessage(l)
+		if reportedMessage(message) {
 			if t.Seen != nil {
-				t.Seen()
+				t.Seen(message)
 			}
 			break
 		}
-		if !IsErrorLine(l) {
+		if !isErrorMessage(message) {
 			continue
 		}
 		if t.Seen != nil {
-			t.Seen()
+			t.Seen(message)
 		}
 		if report {
 			t.Sink(t.Build.Line(l))

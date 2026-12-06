@@ -294,6 +294,42 @@ func TestGoFrames(t *testing.T) {
 
 func panicHere() { panic("boom") }
 
+func TestIsErrorLineClientDisconnects(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"caller closed", "[abcdef] GET /api/v1/sample-error -> 499 (4ms) client=\"web/1\"", false},
+		{"caller canceled", "client request failed: context canceled", false},
+		{"socket write", "websocket write failed: write tcp peer: write: broken pipe", false},
+		{"socket reset", "websocket read error: read tcp peer: read: connection reset by peer", false},
+		{"closed socket", "websocket keepalive: set tcp peer: failed: use of closed network connection", false},
+		{"socket EOF", "websocket read failed: failed to read frame header: EOF", false},
+		{"normal close", "websocket read failed: received close frame: status = StatusNormalClosure and reason = \"error\"", false},
+		{"going away", "websocket read failed: websocket: close 1001 (going away)", false},
+		{"gzipped response", "[abcdef] GET /api/v1/sample-error: aborted a gzipped response: write tcp peer: write: broken pipe", false},
+		{"server 500", "[abcdef] GET /api/v1/sample -> 500 (4ms) error=\"context canceled\"", true},
+		{"server 502", "[abcdef] GET /api/v1/sample -> 502 (4ms) error=\"broken pipe\"", true},
+		{"server after disconnect", "[abcdef] GET /api/v1/sample -> 503 (4ms) error=\"use of closed network connection\"", true},
+		{"panic", "recovered panic: context canceled", true},
+		{"socket protocol error", "websocket read failed: websocket: close 1011 (internal error)", true},
+		{"socket close reason", "websocket read failed: received close frame: status = StatusInternalError and reason = \"broken pipe; status = StatusGoingAway\"", true},
+		{"socket error with normal text", "websocket read failed: websocket: close 1011 (internal error): status = StatusGoingAway and reason = \"closed\"", true},
+		{"socket timeout", "websocket write failed: context deadline exceeded", true},
+		{"hub", "hub: write failed: use of closed network connection", true},
+		{"bus", "bus: read failed: connection reset by peer", true},
+		{"relay", "relay dial failed: context canceled", true},
+		{"relay embeds status", "relay failed: backend replied -> 499 (4ms)", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsErrorLine("2026/11/06 09:00:00 " + tc.line); got != tc.want {
+				t.Errorf("IsErrorLine(%q) = %t, want %t", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTee(t *testing.T) {
 	var buf bytes.Buffer
 	var mu sync.Mutex
@@ -322,7 +358,7 @@ func TestTeeSeen(t *testing.T) {
 	var buf bytes.Buffer
 	seen, reports := 0, 0
 	on := false
-	tee := &Tee{W: &buf, On: func() bool { return on }, Sink: func(wire.ErrorReport) { reports++ }, Seen: func() { seen++ }}
+	tee := &Tee{W: &buf, On: func() bool { return on }, Sink: func(wire.ErrorReport) { reports++ }, Seen: func(string) { seen++ }}
 	_, _ = tee.Write([]byte("2026/11/06 09:00:00 inbox: round failed: x\n2026/11/06 09:00:00 all good\n"))
 	_, _ = tee.Write([]byte("2026/11/06 09:00:02 mail: sync error: "))
 	_, _ = tee.Write([]byte("refused\n"))
@@ -421,7 +457,7 @@ func TestGatePruneTeePartialAndRuntimePanicFrames(t *testing.T) {
 			Build: Build{Source: "hub", Release: "v1"},
 			On:    func() bool { return true },
 			Sink:  func(r wire.ErrorReport) { got = append(got, r) },
-			Seen:  func() { seen++ },
+			Seen:  func(string) { seen++ },
 		}
 
 		// Start a partial error line, interleave a self-contained Reported write, then complete the partial line.

@@ -1345,6 +1345,7 @@ scenario follows the Hub's rebuilt package index through a standalone Manager's 
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/api/v1/hub/update` | `{version, build, channel, can_update, supports_preview, latest?{version, build, released, notes, bad}, state, progress, busy[]{machine, session, title}, error, auto, auto_update_nodes, auto_notice, last_check, update_url?, update_url_from?, update_proxy?, source_behind?, process}` (`update_url` to `source_behind`: "Update source"; `source_behind` only when true; `process`: "Running since and errors" below) |
+| GET | `/api/v1/hub/errors/summary` | Read-only error totals and redacted groups, with full credentials. See "Running since and errors" below. |
 | POST | `/api/v1/hub/update/check` | Check immediately. An optional `{"preview": true}` refreshes status without automatic installation. |
 | POST | `/api/v1/hub/update` | Start update. On Web development, `{"target": "latest"}` resolves the latest commit under reservation. `{"now": true}` is **Update Now** after the second confirmation, skipping the idle wait |
 | PUT | `/api/v1/hub/update/settings` | `{auto}`; `{auto_notice_seen: true}`; `{auto_update_nodes: true\|false}` |
@@ -1392,16 +1393,27 @@ An event without the marker carries the older Hub's full view.
 
 `process` on `GET /api/v1/hub/update` (and so on `hub_update`) is the hub process itself, for the apps' Overview:
 `{started_at, errors, errors_hours}`, numbers and times only (`hub/process_status.go`). The admin console's
-`GET /api/v1/admin/overview` has `started_at` too, but answers only from the networks the admin console allows; this
-route is the apps' own, with full credentials, and adds no route to the hub.
+`GET /api/v1/admin/overview` also exposes `started_at` to the networks the admin console allows. The app reads the
+update status with full credentials.
 
 - `started_at`: when this personad process started (the admin overview's), so a restart shows as a new time.
 - `errors`: how many errors the process logged in the hour under way and the `errors_hours` − 1 hours before it, on
   the hub's clock by the hour (24 in all; since `started_at` when that is later). An error is what the hub's error
   reports take as one (`hub/error_reports.go`): a line of its log that `errreport.IsErrorLine` calls an error, and a
-  handler panic it recovered (one each, the stack included). They are counted whether or not an extension takes error
-  reports, in memory, so a new process starts at zero. What an error said is never in the answer. The managers' own
-  logs are not counted.
+  handler panic it recovered (one entry for the recovered panic and its stack). HTTP access logs count at 5xx,
+  including responses whose detail mentions a cancellation. A 499, a routine client transport disconnect and a
+  normal client WebSocket close are skipped. Hub, bus and relay failures still count. The count is in memory and
+  covers the Hub's log regardless of whether an extension takes error reports. It starts at zero on restart.
+
+`GET /api/v1/hub/errors/summary` returns `{errors, errors_hours, buckets}` from the same in-memory window.
+Each bucket has a `category` (`http_5xx`, `panic`, `relay`, `bus` or `other`), a `route` (a registered template
+such as `GET /api/v1/sessions/{mid}/{sid}/items`, or empty), an optional HTTP `status`, a `count` and a UTC
+`last_at`. Share and install requests use fixed redacted templates. The response contains structured metadata only,
+with all path values, query data and log text excluded.
+
+The Hub keeps up to 30 active groups and orders the response by count, then recency. Further distinct errors still
+contribute to the total while the slots are occupied. A group whose activity falls outside the window frees its slot.
+Full credentials are required and responses carry `Cache-Control: no-store`.
 
 ### Runtime node update policy
 

@@ -113,29 +113,43 @@ func TestMeshHistory(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("projected machine identities %v, want %v", got, want)
 			}
-			manager := devices.New(devices.Options{})
-			manager.Configure(devicewire.Config{HubID: h.hubID()})
-			manager.Configure(devicewire.Config{HubID: h.hubID(), Mesh: &projection})
-			app := &client{hub: h, out: make(chan []byte, 1)}
-			addTestClient(h, app)
-			received := map[string]bool{}
-			for _, m := range manager.List() {
-				h.broadcast(proto.NewSessionsEvent(wireids.MachineID(m.ID), []proto.Session{{SessionID: m.Name}}))
-				var frame proto.SessionsEvent
-				if err := json.Unmarshal(<-app.out, &frame); err != nil {
-					t.Fatal(err)
+			synctest.Test(t, func(t *testing.T) {
+				manager := devices.New(devices.Options{})
+				manager.Configure(devicewire.Config{HubID: h.hubID()})
+				manager.Configure(devicewire.Config{HubID: h.hubID(), Mesh: &projection})
+				// Run loads saved path identities before publishing the configured fleet.
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_ = manager.Run(ctx)
+				}()
+				defer func() {
+					cancel()
+					<-done
+				}()
+				synctest.Wait()
+				app := &client{hub: h, out: make(chan []byte, 1)}
+				addTestClient(h, app)
+				received := map[string]bool{}
+				for _, m := range manager.List() {
+					h.broadcast(proto.NewSessionsEvent(wireids.MachineID(m.ID), []proto.Session{{SessionID: m.Name}}))
+					var frame proto.SessionsEvent
+					if err := json.Unmarshal(<-app.out, &frame); err != nil {
+						t.Fatal(err)
+					}
+					id := string(frame.MachineID)
+					resolved, ok := manager.Summary(id)
+					if !ok || len(frame.Sessions) != 1 || resolved.Name != frame.Sessions[0].SessionID || received[id] {
+						t.Fatalf("app frame for %s resolved to %+v", m.Name, resolved)
+					}
+					received[id] = true
 				}
-				id := string(frame.MachineID)
-				resolved, ok := manager.Summary(id)
-				if !ok || len(frame.Sessions) != 1 || resolved.Name != frame.Sessions[0].SessionID || received[id] {
-					t.Fatalf("app frame for %s resolved to %+v", m.Name, resolved)
+				removeTestClient(h, app)
+				if len(received) != len(want) {
+					t.Fatalf("received %d distinct machines, want %d", len(received), len(want))
 				}
-				received[id] = true
-			}
-			removeTestClient(h, app)
-			if len(received) != len(want) {
-				t.Fatalf("received %d distinct machines, want %d", len(received), len(want))
-			}
+			})
 		}
 	})
 	t.Run("HUB-MESH-ADVERTISEMENT", func(t *testing.T) { // #6385 0821d1ac; W5

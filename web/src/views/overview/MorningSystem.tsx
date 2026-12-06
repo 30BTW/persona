@@ -20,6 +20,7 @@ import { liveAccounts, remainingTone, tightestRemaining, useUsageWindows } from 
 import type { Machine } from "../../lib/types";
 import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { lazyDialog } from "../LazyOverlay";
 import { clock, loadTone, Quiet, Rule } from "./MorningParts";
 import { FleetCpuChart } from "./charts/FleetCpuChart";
 import { PushGradingChart } from "./charts/PushGradingChart";
@@ -29,6 +30,7 @@ import { tokenWeekBuckets } from "./charts/token-week";
 import { useFleetCpu } from "./charts/use-fleet-cpu";
 
 const pct = (used?: number, total?: number) => (used !== undefined && total ? Math.round((used / total) * 100) : undefined);
+const HubErrorSummary = lazyDialog(() => import("./HubErrorSummaryDialog").then((m) => m.HubErrorSummaryDialog));
 
 /** A day of a computer's CPU as a filled line, `w` wide; nothing until its samples are in. */
 function DayLine({ points, alarm }: { points: number[]; alarm: boolean }) {
@@ -244,6 +246,7 @@ export function Knowledge() {
 export function PersonaRunning({ routines, now }: { routines: Task[] | null; now: Date }) {
   const [extensions, setExtensions] = useState<HubExtension[] | null>(null);
   const [update, setUpdate] = useState<HubUpdateStatus | null>(null);
+  const [showErrorSummary, setShowErrorSummary] = useState(false);
   useEffect(() => {
     let alive = true;
     void listExtensions().then((l) => { if (alive) setExtensions(l); }, () => {});
@@ -253,6 +256,10 @@ export function PersonaRunning({ routines, now }: { routines: Task[] | null; now
   const shown = (routines ?? []).filter((r) => r.enabled || r.facts).sort((a, b) => Number(Boolean(b.facts)) - Number(Boolean(a.facts)) || (b.last_run ?? "").localeCompare(a.last_run ?? "")).slice(0, 5);
   const problems = (extensions ?? []).filter((e) => e.enabled !== false && isProblem(e));
   const fine = (extensions ?? []).filter((e) => e.enabled !== false && !isProblem(e)).length;
+  const process = update?.process;
+  const errors = process?.errors ?? 0;
+  const hours = process?.errors_hours ?? 24;
+  const errorText = errors > 0 ? t("overview-morning.hub_errors", { count: errors, hours }) : "";
   return (
     <section>
       <Rule title={t("overview-morning.persona")} link={{ to: { name: "routines" }, label: t("overview-morning.routines") }} />
@@ -280,11 +287,23 @@ export function PersonaRunning({ routines, now }: { routines: Task[] | null; now
               <span aria-hidden className="size-1.5 rounded-full bg-red" />{t("overview-morning.extension_problem", { name: e.name })}
             </a>
           ))}
-          {update?.process?.started_at && (
-            <span className={cx("inline-flex items-center gap-1.5", (update.process.errors ?? 0) > 0 && "text-orange")}>
-              <span aria-hidden className={cx("size-1.5 rounded-full", (update.process.errors ?? 0) > 0 ? "bg-orange" : "bg-green")} />
-              {t("overview-morning.hub_started", { ago: ago(update.process.started_at) })}
-              {(update.process.errors ?? 0) > 0 && ` · ${t("overview-morning.hub_errors", { count: update.process.errors, hours: update.process.errors_hours ?? 24 })}`}
+          {(process?.started_at || errorText) && (
+            <span className={cx("inline-flex items-center gap-1.5", errorText && "text-orange")}>
+              <span aria-hidden className={cx("size-1.5 rounded-full", errorText ? "bg-orange" : "bg-green")} />
+              {process?.started_at && t("overview-morning.hub_started", { ago: ago(process.started_at) })}
+              {process?.started_at && errorText && <span aria-hidden>·</span>}
+              {errorText && (
+                <button
+                  type="button"
+                  className={cx("touch-hit font-medium underline hover:text-ink", showErrorSummary && "text-ink")}
+                  aria-label={t("overview-morning.hub_error_action", { summary: errorText })}
+                  aria-haspopup="dialog"
+                  aria-expanded={showErrorSummary}
+                  onClick={() => setShowErrorSummary(true)}
+                >
+                  {errorText}
+                </button>
+              )}
             </span>
           )}
           {update?.latest?.newer && (
@@ -294,6 +313,7 @@ export function PersonaRunning({ routines, now }: { routines: Task[] | null; now
           )}
         </div>
       )}
+      <HubErrorSummary open={showErrorSummary} onClose={() => setShowErrorSummary(false)} errors={errors} hours={hours} />
     </section>
   );
 }

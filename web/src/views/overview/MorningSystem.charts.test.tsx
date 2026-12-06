@@ -156,3 +156,39 @@ describe("MorningSystem overview charts", () => {
     expect(host.textContent).toContain(t("overview-morning.by_computer"));
   }, 60_000);
 });
+
+describe("MorningSystem Hub errors", () => {
+  async function renderErrors(errors: number) {
+    apiMock.mockImplementation((path) => {
+      if (path === "/hub/update") {
+        return Promise.resolve({ process: { started_at: "2026-11-30T09:00:00Z", errors, errors_hours: 24 } });
+      }
+      if (path === "/hub/errors/summary") return Promise.resolve({ errors, errors_hours: 24, buckets: [] });
+      return routeApi(path);
+    });
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<PersonaRunning routines={[]} now={new Date()} />));
+  }
+
+  it("keeps the running status informational at zero errors", async () => {
+    await renderErrors(0);
+    expect(apiMock).toHaveBeenCalledWith("/hub/update", undefined);
+    expect(host.querySelector("button[aria-haspopup='dialog']")).toBeNull();
+    expect(apiMock.mock.calls.some(([path]) => path === "/hub/errors/summary")).toBe(false);
+  });
+
+  it("only reads the summary after the named error count button is chosen", async () => {
+    await renderErrors(3);
+    const button = host.querySelector<HTMLButtonElement>("button[aria-haspopup='dialog']")!;
+    expect(button).not.toBeNull();
+    expect(button.getAttribute("aria-label")).toContain(t("overview-morning.hub_errors", { count: 3, hours: 24 }));
+    expect(apiMock.mock.calls.some(([path]) => path === "/hub/errors/summary")).toBe(false);
+    await act(async () => button.click());
+    await act(async () => { await import("./HubErrorSummaryDialog"); });
+    expect(apiMock.mock.calls.filter(([path]) => path === "/hub/errors/summary")).toHaveLength(1);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector("[role='dialog']")).not.toBeNull();
+  });
+});

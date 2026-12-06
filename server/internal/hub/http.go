@@ -65,6 +65,7 @@ func (h *Hub) routes() http.Handler {
 	if h.upd != nil {
 		h.upd.routes(api)
 	}
+	api.HandleFunc("GET /api/v1/hub/errors/summary", h.hubErrorSummary)
 	register := func(groups ...func(*http.ServeMux)) {
 		for _, routes := range groups {
 			routes(api)
@@ -409,7 +410,7 @@ func logRequests(h *Hub, next http.Handler) http.Handler {
 		if !sw.securityFailure && (sw.status >= 400 || (!longLived(r) && time.Since(start) > 2*time.Second)) {
 			path, hideQuery := requestLogPath(r.URL.Path)
 			if !hideQuery {
-				path += loggedQueryShape(r.URL.RawQuery)
+				path = r.URL.EscapedPath() + loggedQueryShape(r.URL.RawQuery)
 			}
 			why := ""
 			if sw.status >= 500 {
@@ -480,7 +481,7 @@ func requestLogPath(p string) (path string, hideQuery bool) {
 		code, tail, _ := strings.Cut(rest, "/")
 		if code != "" {
 			if tail != "" {
-				tail = "/" + tail
+				tail = (&url.URL{Path: "/" + tail}).EscapedPath()
 			}
 			return installScriptPath + "<code>" + tail, true
 		}
