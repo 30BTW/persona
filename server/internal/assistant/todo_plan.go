@@ -503,6 +503,9 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 		s.todoRowSet(ctx, doneKeys)
 		if cur.failedStart() && !out.failedStart() {
 			s.republishTodoPlan(ctx, cur)
+			if row.DoneAt != nil {
+				s.evaluateParentCloseoutForChild(ctx, id)
+			}
 		}
 	}
 	if cur.DoneAt == nil && row.DoneAt != nil {
@@ -526,8 +529,8 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 		s.onTodoWorkspaceReleased(ctx, cur, maySatisfyAfter)
 		if maySatisfyAfter {
 			s.evaluateTodoAfterDependents(ctx, id)
-			s.evaluateParentCloseoutForChild(ctx, id)
 		}
+		s.evaluateParentCloseoutForChild(ctx, id)
 	}
 	if reopening && row.DoneAt == nil && (cur.DoneAt != nil || e.RestartWorkAt != nil ||
 		row.ReopenedAt != nil && (cur.ReopenedAt == nil || !row.ReopenedAt.Equal(*cur.ReopenedAt))) {

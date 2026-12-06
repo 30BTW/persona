@@ -2655,6 +2655,9 @@ func (s *Service) failTodoIf(ctx context.Context, id, reason string, keep func(T
 	s.linksChanged(ctx)
 	s.todosChanged(ctx)
 	s.onTodoWorkspaceReleased(ctx, before, false)
+	if becameFailed {
+		s.evaluateParentCloseoutForChild(ctx, id)
+	}
 	return true, nil
 }
 

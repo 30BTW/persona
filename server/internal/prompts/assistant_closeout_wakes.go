@@ -13,18 +13,47 @@ type PRMergedWake struct {
 	Parked string
 }
 
+// AllChildrenDone reports whether every attached part_of child completed without cancellation or start failure.
+func (w PRMergedWake) AllChildrenDone() bool {
+	for _, c := range w.Children {
+		if !c.IsDone() {
+			return false
+		}
+	}
+	return true
+}
+
 // RenderPRMergedWake renders the localized PR-merge closeout wake text.
 func RenderPRMergedWake(w PRMergedWake) string { return render("assistant/pr_merged_wake", w) }
 
-// ParentCloseoutChild summarizes one completed part_of child to-do for a parent closeout wake.
+const (
+	ParentCloseoutOutcomeDone        = "done"
+	ParentCloseoutOutcomeCancelled   = "cancelled"
+	ParentCloseoutOutcomeStartFailed = "start_failed"
+)
+
+// ParentCloseoutChild summarizes one terminal part_of child to-do for a parent closeout wake.
 type ParentCloseoutChild struct {
-	ID    string
-	Title string
-	PRs   []string
+	ID      string
+	Title   string
+	PRs     []string
+	Outcome string // "", "done", "cancelled", or "start_failed"
+	Summary string // completion conclusion, cancellation reason, or start error summary
 }
 
+// IsCancelled reports whether this child ended in cancellation.
+func (c ParentCloseoutChild) IsCancelled() bool { return c.Outcome == ParentCloseoutOutcomeCancelled }
+
+// IsStartFailed reports whether this child failed to start.
+func (c ParentCloseoutChild) IsStartFailed() bool {
+	return c.Outcome == ParentCloseoutOutcomeStartFailed
+}
+
+// IsDone reports whether this child completed normally.
+func (c ParentCloseoutChild) IsDone() bool { return !c.IsCancelled() && !c.IsStartFailed() }
+
 // ParentCloseoutWake is the localized event-driven closeout guidance emitted when every part_of child
-// of an open parent to-do (with no active Agent) has completed (#13100).
+// of an open parent to-do (with no active Agent) has reached a terminal state (#13100).
 type ParentCloseoutWake struct {
 	Language string
 	Personal bool
@@ -33,6 +62,44 @@ type ParentCloseoutWake struct {
 	Children  []ParentCloseoutChild
 	MergedPRs []string // merged direct delivery PRs of the concern itself
 	Notes     string
+}
+
+// DoneCount returns how many children completed normally.
+func (w ParentCloseoutWake) DoneCount() int {
+	n := 0
+	for _, c := range w.Children {
+		if c.IsDone() {
+			n++
+		}
+	}
+	return n
+}
+
+// CancelledCount returns how many children were cancelled.
+func (w ParentCloseoutWake) CancelledCount() int {
+	n := 0
+	for _, c := range w.Children {
+		if c.IsCancelled() {
+			n++
+		}
+	}
+	return n
+}
+
+// StartFailedCount returns how many children failed to start.
+func (w ParentCloseoutWake) StartFailedCount() int {
+	n := 0
+	for _, c := range w.Children {
+		if c.IsStartFailed() {
+			n++
+		}
+	}
+	return n
+}
+
+// AllDone reports whether every child completed normally (no cancelled or start-failed child).
+func (w ParentCloseoutWake) AllDone() bool {
+	return w.CancelledCount() == 0 && w.StartFailedCount() == 0
 }
 
 // RenderParentCloseoutWake renders the localized parent closeout wake text.
