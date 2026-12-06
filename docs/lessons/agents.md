@@ -2430,3 +2430,11 @@ Mac). When such a start fails, return a coded refusal with the reason: an uncode
   the user's first message (#23005). End such a copy on the reply. Don't hide the line in the transcript reader: the
   same placeholder text is a signal for a supervised turn that ended with only a placeholder (#18675) and for a
   channel asking again.
+
+## Which background command a Claude Code shell runs (#24262)
+
+A background command's shell under `claude` carries no task id on its command line (`zsh -c source …/shell-snapshots/snapshot-… && eval '<command>' < /dev/null && pwd -P >| /tmp/claude-…-cwd`). Its stdout and stderr are the task's own output file, `…/tasks/<task id>.output`, the path the tool result names. That holds for a command started with `run_in_background` and for one the timeout moved there (Claude Code 2.1.337 also runs foreground commands that way). Reading fd 1 is how the node tells the shells apart: `/proc/<pid>/fd/1` on Linux, one `lsof -a -p <pids> -d 1 -Fpn` (about 0.1 s) on macOS, cached per shell. Commands are not matched by their text, which repeats (`sleep 300` twice) and comes quoted differently by each `ps`.
+
+- A Monitor's shell has a pipe on both fd 1 and fd 2: Claude Code reads both streams itself. Nothing on it names its task, so while one runs, no background command in that session is judged by its shell (the node cannot rule out that the pipe shell is one).
+- Grouping hid dead commands: the earlier rule only fired when no shell of the session was left, so one command that died before a restart stayed "running" among those started after it, and the bar timed it from its start.
+- A command started before the session's `claude` process can never be reported: a new process (`claude --resume`, a restart) does not take over the old one's background work. The process start comes from the same `ps` look (`etime`), not from `sessions/<pid>.json`. With two live `claude` claiming one session, nothing says which ran what.
