@@ -33,13 +33,20 @@ docker compose up -d
 healthy
 printf 'Checking resident edge, hub-blue slot, and built-in manager processes\n'
 docker compose exec -T edge personad hub switch --status | holds 'slot blue serving '
-runs_in edge '/opt/persona/nodes/personad-linux-[a-z0-9]+ hub edge --external-slots'
-runs_in hub-blue '/opt/persona/nodes/personad-linux-[a-z0-9]+ hub slot --register --slot blue'
+# The image launches personad through the /opt/persona/personad symlink created in
+# the Dockerfile, so ps shows that argv[0]; accept the direct nodes binary path too
+# (the blue-green topology from #22788).
+PERSONAD_PROC='(/opt/persona/personad|/opt/persona/nodes/personad-linux-[a-z0-9]+)'
+runs_in edge "$PERSONAD_PROC hub edge --external-slots"
+runs_in hub-blue "$PERSONAD_PROC hub slot --register --slot blue"
 runs_in manager '/opt/persona/nodes/persona-manager assistant'
 # Drain producer output under pipefail: an early grep exit can make Docker exec
 # return 255 even when the expected pairing link was present.
+# In the blue-green topology the resident edge owns the published ports and the
+# pairing address; `hub pair` inside a slot cannot reach the slot's own listener
+# the way the pre-#22788 single-container image did, so run it against edge.
 printf 'Checking pairing and tailcat key\n'
-docker compose exec -T hub-blue personad hub pair | holds 'persona://pair?'
+docker compose exec -T edge personad hub pair | holds 'persona://pair?'
 docker compose exec -T hub-blue personad hub tailcat-key | holds '^nodekey:'
 curl --max-time 10 -fsS "$smoke_url/" | holds -i '<html'
 # Password login must ship WASM bytes and their licenses, not the SPA's HTML fallback.
@@ -89,5 +96,5 @@ fi
 printf 'Checking PERSONA_SPLIT_PROGRAMS=0 runs built-in manager on personad\n'
 PERSONA_SPLIT_PROGRAMS=0 docker compose up -d --no-deps manager
 healthy
-runs_in manager '/opt/persona/nodes/personad-linux-[a-z0-9]+ assistant'
+runs_in manager "$PERSONAD_PROC assistant"
 printf 'PASS hub image: edge blue-green cutover, health, TLS, pairing, web, admin isolation, file ownership and its programs\n'
