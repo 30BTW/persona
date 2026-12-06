@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -85,17 +86,7 @@ func TestRelayCASQuotedHeadRetiresAndTenMessageReplay(t *testing.T) {
 		s.queueRelay("conv1", msg)
 	}
 	tries := relayTries(f, "conv1")
-	f.mu.Lock()
-	prev := f.onAssistantSend
-	f.onAssistantSend = func(f *fakeHub, p map[string]any) {
-		if prev != nil {
-			prev(f, p)
-		}
-		text, _ := p["text"].(string)
-		f.items = append(f.items, proto.Item{Seq: len(f.items) + 1, Role: "user", Kind: proto.KindText, Text: text, TS: time.Now()})
-	}
-	f.failAssistant = context.DeadlineExceeded
-	f.mu.Unlock()
+	echoLostReplies(f, 0)
 	for remaining := 9; remaining >= 0; remaining-- {
 		drainRelayTest(t, s, idle)
 		if got := s.queuedFor("conv1"); got != remaining {
@@ -155,6 +146,22 @@ func (st *relayRetireFaultStore) CompareSettingRevision(ctx context.Context, key
 	return st.casTestStore.CompareSettingRevision(ctx, key, rev, v)
 }
 
+// echoLostReplies has every assistant.send land in the chat as the user's item (at seq; 0: the next one) and still
+// fail with context.DeadlineExceeded: the message went in, its reply was lost.
+func echoLostReplies(f *fakeHub, seq int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	prev := f.onAssistantSend
+	f.onAssistantSend = func(f *fakeHub, p map[string]any) {
+		if prev != nil {
+			prev(f, p)
+		}
+		text, _ := p["text"].(string)
+		f.items = append(f.items, proto.Item{Seq: cmp.Or(seq, len(f.items)+1), Role: "user", Kind: proto.KindText, Text: text, TS: time.Now()})
+	}
+	f.failAssistant = context.DeadlineExceeded
+}
+
 func TestRelayCASRetirementSaveFailureRecoversWithoutResend(t *testing.T) {
 	for _, lostReply := range []bool{false, true} {
 		t.Run(fmt.Sprint(lostReply), func(t *testing.T) {
@@ -162,19 +169,20 @@ func TestRelayCASRetirementSaveFailureRecoversWithoutResend(t *testing.T) {
 			s, f := newQuietServiceOn(t, st)
 			t.Cleanup(func() { stopRelayTimer(s, "conv1") })
 			idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
-			s.queueRelay("conv1", relayMsg{From: "source", Tool: "conversation_send", Text: "synthetic report", At: time.Now().UTC(), Quote: &relayRequest{}})
-			tries := relayTries(f, "conv1")
-			f.mu.Lock()
-			prev := f.onAssistantSend
-			f.onAssistantSend = func(f *fakeHub, p map[string]any) {
-				if prev != nil {
-					prev(f, p)
-				}
-				text, _ := p["text"].(string)
-				f.items = append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: text, TS: time.Now()})
+			// Queued as queueRelay does, without its releaseHeldAsks goroutine: run late, that one reloads the cache the
+			// drain below invalidates, and the check after it would read the reload.
+			s.relays.mu.Lock()
+			queued := s.relayLocked(t.Context())
+			if queued {
+				s.relays.st.Queue["conv1"] = []relayMsg{{From: "source", Tool: "conversation_send", Text: "synthetic report", At: time.Now().UTC(), Quote: &relayRequest{}, QueuedAt: time.Now().UTC(), Depth: 1}}
+				queued = s.saveRelayLocked() == nil
 			}
-			f.failAssistant = context.DeadlineExceeded
-			f.mu.Unlock()
+			s.relays.mu.Unlock()
+			if !queued {
+				t.Fatal("could not queue the relay")
+			}
+			tries := relayTries(f, "conv1")
+			echoLostReplies(f, 1)
 			st.failRemoval = true
 			drainRelayTest(t, s, idle)
 			stopRelayTimer(s, "conv1")
@@ -284,17 +292,7 @@ func TestRelayCASConfirmationFailureRetainsHead(t *testing.T) {
 	s.queueRelay("conv1", relayMsg{From: "source", Tool: "conversation_send", Text: "synthetic report", At: time.Now().UTC(), Quote: &relayRequest{}, TodoDeliveryID: "delivery", Signals: encodeDigestSignals([]superviseSignal{g})})
 	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	tries := relayTries(f, "conv1")
-	f.mu.Lock()
-	prev := f.onAssistantSend
-	f.onAssistantSend = func(f *fakeHub, p map[string]any) {
-		if prev != nil {
-			prev(f, p)
-		}
-		text, _ := p["text"].(string)
-		f.items = append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: text, TS: time.Now()})
-	}
-	f.failAssistant = context.DeadlineExceeded
-	f.mu.Unlock()
+	echoLostReplies(f, 1)
 	st.failReceipt = true
 	drainRelayTest(t, s, idle)
 	stopRelayTimer(s, "conv1")
