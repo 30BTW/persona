@@ -5,9 +5,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func reminderIn(locale string) (string, string) { return "asks", "private card in " + locale }
 
 func TestContextViewInputPushFallsBackOnlyOnOlderHubs(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -16,17 +17,17 @@ func TestContextViewInputPushFallsBackOnlyOnOlderHubs(t *testing.T) {
 		ContextView: wire.ContextViewJSON(`{"fallback":"The region has one canary host."}`)}
 	n := Notification{ID: "notice", Kind: NotifyInput, DeviceID: "computer", SessionID: "chat", Level: LevelP0,
 		GateClass: PushGateDecision, Interaction: &card, LinkCovered: true}
-	legacy, send := n.ForContextViewHub(Hello{Locale: "en"}, now, func(id string) (proto.Interaction, bool) { return card, id == card.ID })
+	legacy, send := n.ForContextViewHub(Hello{Locale: "en"}, now, func(id string) (proto.Interaction, bool) { return card, id == card.ID }, reminderIn)
 	if !send || legacy.Kind != NotifyReply || legacy.Interaction != nil || legacy.LinkCovered ||
 		legacy.DeviceID != n.DeviceID || legacy.SessionID != n.SessionID || legacy.ID != n.ID || legacy.Level != n.Level ||
-		legacy.GateClass != n.GateClass || legacy.RelatedKey != "ix:"+card.ID || legacy.Body != i18n.T(i18n.En, "push.private_card") {
+		legacy.GateClass != n.GateClass || legacy.RelatedKey != "ix:"+card.ID || legacy.Title != "asks" || legacy.Body != "private card in en" {
 		t.Fatalf("legacy notice = %+v", legacy)
 	}
-	if modern, send := n.ForContextViewHub(Hello{ContextViewPush: true}, now, nil); !send || modern != n {
+	if modern, send := n.ForContextViewHub(Hello{ContextViewPush: true}, now, nil, reminderIn); !send || modern != n {
 		t.Fatalf("capable hub must receive the original input notice: %+v", modern)
 	}
 	card.ContextView = nil
-	if ordinary, send := n.ForContextViewHub(Hello{}, now, nil); !send || ordinary != n {
+	if ordinary, send := n.ForContextViewHub(Hello{}, now, nil, reminderIn); !send || ordinary != n {
 		t.Fatalf("ordinary question must keep its input notice: %+v", ordinary)
 	}
 }
@@ -48,7 +49,7 @@ func TestLegacyContextViewReminderRequiresLiveOccurrence(t *testing.T) {
 		{"replaced", replaced, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, send := n.ForContextViewHub(Hello{}, now, func(string) (proto.Interaction, bool) { return tc.current, tc.found }); send {
+			if _, send := n.ForContextViewHub(Hello{}, now, func(string) (proto.Interaction, bool) { return tc.current, tc.found }, reminderIn); send {
 				t.Fatal("the old hub would receive a reminder for an inactive question")
 			}
 		})

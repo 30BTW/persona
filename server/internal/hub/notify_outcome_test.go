@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -98,7 +99,7 @@ func TestNotifyContextViewQuestionHasNoOneTapOptionsAcrossHubVersions(t *testing
 			n, send := (assistantwire.Notification{
 				ID: "ntf_context_question", Kind: assistantwire.NotifyInput, Interaction: &ix,
 				DeviceID: ix.MachineID, SessionID: ix.SessionID, Level: assistantwire.LevelP0,
-			}).ForContextViewHub(hello, time.Now(), func(id string) (proto.Interaction, bool) { return ix, id == ix.ID })
+			}).ForContextViewHub(hello, time.Now(), func(id string) (proto.Interaction, bool) { return ix, id == ix.ID }, i18n.PrivateCardReminder)
 			if !send || n.Kind != wantKind {
 				t.Fatalf("notification kind = %q, send = %v, want %q", n.Kind, send, wantKind)
 			}

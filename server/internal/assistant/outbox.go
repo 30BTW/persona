@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -173,11 +174,10 @@ func (b *BusHub) sendPush(ctx context.Context, p NotifyRequest) (NotifyResult, e
 	var res NotifyResult
 	err := bus.ErrOffline
 	if peer := b.client.Peer(); peer != nil {
-		n, send := p.Notification.ForContextViewHub(b.helloNow(), time.Now(), b.service().pendingIx)
-		if !send {
+		var send bool // p is this call's copy: a refused notice is dropped with it
+		if p.Notification, send = p.Notification.ForContextViewHub(b.helloNow(), time.Now(), b.service().pendingIx, i18n.PrivateCardReminder); !send {
 			return NotifyResult{}, errNotPending
 		}
-		p.Notification = n
 		res, err = buswire.Call(ctx, peer, assistantwire.NotifyMethod, p)
 	}
 	err = busError(err)
@@ -315,7 +315,7 @@ func (b *BusHub) handOver(ctx context.Context) error {
 						continue
 					}
 				}
-				n, deliver := n.ForContextViewHub(b.helloNow(), now, b.service().pendingIx)
+				n, deliver := n.ForContextViewHub(b.helloNow(), now, b.service().pendingIx, i18n.PrivateCardReminder)
 				if !deliver {
 					stale = append(stale, it.ID)
 					continue
