@@ -35,12 +35,62 @@ data class ConversationCards(
     val surfaces: Map<String, StreamingSurface> = emptyMap(),
 )
 
-class AssistantViewStore {
+private const val MAX_CONVERSATIONS = 24
+private const val MAX_VIEWS_PER_CONVERSATION = 200
+private const val MAX_ANSWERS_PER_CONVERSATION = 200
+private const val MAX_BLOCKS_PER_CONVERSATION = 500
+private const val MAX_SURFACES_PER_CONVERSATION = 8
+
+class AssistantViewStore(
+    private val maxConversations: Int = MAX_CONVERSATIONS,
+    private val maxViewsPerConversation: Int = MAX_VIEWS_PER_CONVERSATION,
+    private val maxAnswersPerConversation: Int = MAX_ANSWERS_PER_CONVERSATION,
+    private val maxBlocksPerConversation: Int = MAX_BLOCKS_PER_CONVERSATION,
+    private val maxSurfacesPerConversation: Int = MAX_SURFACES_PER_CONVERSATION,
+) {
     private val _state = MutableStateFlow<Map<String, ConversationCards>>(emptyMap())
     val state: StateFlow<Map<String, ConversationCards>> = _state.asStateFlow()
     private val reducers = HashMap<Pair<String, String>, SurfaceStreamReducer>()
+    private val mounted = mutableMapOf<String, Int>()
+    private val fullSnapshotNeeded = linkedSetOf<String>()
+
+    init {
+        require(maxConversations > 0 && maxViewsPerConversation > 0 && maxAnswersPerConversation > 0 &&
+            maxBlocksPerConversation > 0 && maxSurfacesPerConversation > 0)
+    }
 
     fun of(conversation: String): ConversationCards = _state.value[conversation] ?: ConversationCards()
+
+    @Synchronized
+    fun retainConversation(conversation: String) {
+        mounted[conversation] = (mounted[conversation] ?: 0) + 1
+    }
+
+    @Synchronized
+    fun releaseConversation(conversation: String) {
+        val count = mounted[conversation] ?: 0
+        if (count <= 0) return
+        if (count > 1) {
+            mounted[conversation] = count - 1
+            return
+        }
+        mounted.remove(conversation)
+        val all = LinkedHashMap(_state.value)
+        val current = all[conversation] ?: return
+        val next = bounded(conversation, current)
+        for (surfaceId in current.surfaces.keys - next.surfaces.keys) reducers.remove(conversation to surfaceId)
+        all[conversation] = next
+        evictOldConversations(all)
+        _state.value = all
+    }
+
+    @Synchronized
+    fun needsFullSnapshot(conversation: String): Boolean = conversation in fullSnapshotNeeded
+
+    @Synchronized
+    fun clearFullSnapshotNeeded(conversation: String) {
+        fullSnapshotNeeded.remove(conversation)
+    }
 
     /**
      * The feed's full snapshot of [conversation]. A card or answer the snapshot has older than what an event already
@@ -98,13 +148,53 @@ class AssistantViewStore {
         }
     }
 
+    @Synchronized
     private fun change(conversation: String, f: (ConversationCards) -> ConversationCards) {
         if (conversation.isEmpty()) return
-        _state.update { all ->
-            val old = all[conversation] ?: ConversationCards()
-            val new = f(old)
-            if (new == old) all else all + (conversation to new)
+        val all = LinkedHashMap(_state.value)
+        val old = all[conversation] ?: ConversationCards()
+        val changed = f(old)
+        if (changed == old) return
+        val next = bounded(conversation, changed)
+        for (surfaceId in old.surfaces.keys - next.surfaces.keys) reducers.remove(conversation to surfaceId)
+        // Reinsert the touched conversation so the eldest entry is the least recently changed one.
+        all.remove(conversation)
+        all[conversation] = next
+        evictOldConversations(all)
+        _state.value = all
+    }
+
+    private fun bounded(conversation: String, cards: ConversationCards): ConversationCards {
+        if ((mounted[conversation] ?: 0) > 0) return cards
+        val capped = cards.copy(
+            views = capMap(cards.views, maxViewsPerConversation),
+            answers = capMap(cards.answers, maxAnswersPerConversation),
+            blocks = capSet(cards.blocks, maxBlocksPerConversation),
+            surfaces = capMap(cards.surfaces, maxSurfacesPerConversation),
+        )
+        if (capped.views.size < cards.views.size || capped.answers.size < cards.answers.size ||
+            capped.blocks.size < cards.blocks.size || capped.surfaces.size < cards.surfaces.size
+        ) fullSnapshotNeeded.add(conversation)
+        return capped
+    }
+
+    private fun evictOldConversations(all: LinkedHashMap<String, ConversationCards>) {
+        while (all.size > maxConversations) {
+            val evicted = all.keys.firstOrNull { (mounted[it] ?: 0) == 0 } ?: break
+            all.remove(evicted)
+            reducers.keys.removeAll { it.first == evicted }
+            fullSnapshotNeeded.add(evicted)
         }
+    }
+
+    private fun <T> capMap(values: Map<String, T>, limit: Int): Map<String, T> {
+        if (values.size <= limit) return values
+        return values.entries.drop(values.size - limit).associate { it.key to it.value }
+    }
+
+    private fun capSet(values: Set<String>, limit: Int): Set<String> {
+        if (values.size <= limit) return values
+        return values.toList().takeLast(limit).toSet()
     }
 
     companion object {

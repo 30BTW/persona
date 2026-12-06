@@ -37,7 +37,7 @@ class HubInteractionCenter(
     private val lock = Mutex()
     private val refreshing = Mutex()
     private var revision = 0L
-    private val changes = mutableMapOf<String, Pair<Long, Interaction?>>()
+    private val changes = InteractionChangeLog()
     /** Delivery revisions of open cards. A late HTTP receipt must yield to newer pushes and lists (#18270). */
     private data class DeliveryRevision(val at: Long, val receipt: Boolean, val previous: String?)
     private val deliveryRevisions = mutableMapOf<String, DeliveryRevision>()
@@ -112,34 +112,38 @@ class HubInteractionCenter(
     override suspend fun refresh() = refreshing.withLock {
         restored.await()
         val before = lock.withLock { revision }
-        val fetched = transport.interactions()
-        lock.withLock {
-            val merged = fetched.filterNot { endedOccurrence(it, ended) || it.id in discarded }.associateBy { it.id }.toMutableMap()
-            mutablePending.value.forEach { current ->
-                val snapshot = merged[current.id]
-                if (snapshot != null && laterTime(current.createdAt, snapshot.createdAt)) merged[current.id] = current
-            }
-            changes.filterValues { it.first > before }.forEach { (id, change) ->
-                if (change.second == null) merged.remove(id) else merged[id] = change.second!!
-            }
-            val previous = mutablePending.value.associateBy { it.id }
-            merged.replaceAll { id, snapshot ->
-                val current = previous[id]
-                val update = deliveryRevisions[id]
-                if (current != null && current.createdAt == snapshot.createdAt &&
-                    update?.receipt == true && update.at > before && snapshot.answerDelivery == update.previous
-                ) {
-                    // A list already on its way can still carry the pre-answer value. It owns membership and any
-                    // other delivery state it reports; only that older value yields to the receipt.
-                    snapshot.copy(answerDelivery = current.answerDelivery)
-                } else {
-                    noteDelivery(current, snapshot)
-                    snapshot
+        try {
+            val fetched = transport.interactions()
+            lock.withLock {
+                val merged = fetched.filterNot { endedOccurrence(it, ended) || it.id in discarded }.associateBy { it.id }.toMutableMap()
+                mutablePending.value.forEach { current ->
+                    val snapshot = merged[current.id]
+                    if (snapshot != null && laterTime(current.createdAt, snapshot.createdAt)) merged[current.id] = current
                 }
+                changes.after(before).forEach { (id, change) ->
+                    if (change.second == null) merged.remove(id) else merged[id] = change.second!!
+                }
+                val previous = mutablePending.value.associateBy { it.id }
+                merged.replaceAll { id, snapshot ->
+                    val current = previous[id]
+                    val update = deliveryRevisions[id]
+                    if (current != null && current.createdAt == snapshot.createdAt &&
+                        update?.receipt == true && update.at > before && snapshot.answerDelivery == update.previous
+                    ) {
+                        // A list already on its way can still carry the pre-answer value. It owns membership and any
+                        // other delivery state it reports; only that older value yields to the receipt.
+                        snapshot.copy(answerDelivery = current.answerDelivery)
+                    } else {
+                        noteDelivery(current, snapshot)
+                        snapshot
+                    }
+                }
+                deliveryRevisions.keys.retainAll(merged.keys)
+                mutablePending.value = merged.values.toList()
+                snapshots.save("interactions", mutablePending.value)
             }
-            deliveryRevisions.keys.retainAll(merged.keys)
-            mutablePending.value = merged.values.toList()
-            snapshots.save("interactions", mutablePending.value)
+        } finally {
+            lock.withLock { changes.clear() }
         }
     }
 
@@ -333,7 +337,9 @@ class HubInteractionCenter(
     private suspend fun change(id: String, interaction: Interaction?) {
         if (interaction == null) deliveryRevisions.remove(id)
         else noteDelivery(mutablePending.value.firstOrNull { it.id == id }, interaction)
-        changes[id] = ++revision to interaction
+        val changeRevision = ++revision
+        // Only an in-flight snapshot read needs this journal; ordinary pending updates already hold the object.
+        if (refreshing.isLocked) changes.record(id, changeRevision, interaction)
         mutablePending.update { list -> list.filterNot { it.id == id } + listOfNotNull(interaction) }
         snapshots.save("interactions", mutablePending.value)
     }
@@ -342,6 +348,24 @@ class HubInteractionCenter(
         if (previous == null || previous.createdAt != current.createdAt || previous.answerDelivery != current.answerDelivery) {
             deliveryRevisions[current.id] = DeliveryRevision(++revision, receipt, previous?.answerDelivery)
         }
+    }
+
+    internal class InteractionChangeLog {
+        private val entries = LinkedHashMap<String, Pair<Long, Interaction?>>()
+
+        fun record(id: String, revision: Long, interaction: Interaction?) {
+            entries.remove(id)
+            entries[id] = revision to interaction
+        }
+
+        fun after(revision: Long): Map<String, Pair<Long, Interaction?>> =
+            entries.filterValues { it.first > revision }
+
+        fun clear() {
+            entries.clear()
+        }
+
+        internal val size: Int get() = entries.size
     }
 
     internal companion object {

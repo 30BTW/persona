@@ -362,6 +362,10 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
                 persona.core.domain.tasks.AssistantTaskCards.backgroundFeed(feed, inlineRecords)))
         } else persona.core.domain.tasks.AssistantConversation(projection.lines, emptyList())
     }
+    DisposableEffect(key.sessionId, tasks) {
+        tasks?.retainConversation(key.sessionId)
+        onDispose { tasks?.releaseConversation(key.sessionId) }
+    }
     LaunchedEffect(key, tasks) { tasks?.load(key.sessionId); tasks?.loadTodayIfMain(key.sessionId) }
     // Glass draws the subagents a subagent launched as task cards of their own among the steps, by when they started
     // (#5045, DESIGN_SYSTEM.md 4.7 "Task cards"); Brief and Board do not.

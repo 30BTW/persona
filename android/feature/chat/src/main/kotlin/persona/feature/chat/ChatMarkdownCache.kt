@@ -38,6 +38,8 @@ internal class ChatMarkdownCache(
     /** Parses Markdown whole: mikepenz's parseMarkdown with Persona's GFM flavour, or one that counts in tests. */
     private val parseWhole: (String) -> MarkdownResult = { parseMarkdown(it, flavour = PersonaGfmFlavourDescriptor()) },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val maxEntryTextChars: Int = MAX_ENTRY_TEXT_CHARS,
+    private val maxCachedTextChars: Long = MAX_CACHED_TEXT_CHARS,
 ) {
     /** [result] parsed from [text]; [whole]: by [parseWhole], not from a stream's tail. */
     private class Entry(val text: String, val render: ChatMarkdownRenderState) {
@@ -48,11 +50,16 @@ internal class ChatMarkdownCache(
 
     /** Least recently used first. */
     private val entries = LinkedHashMap<String, Entry>(128, 0.75f, true)
+    private var cachedChars = 0L
     private var kept: Set<String> = emptySet()
     private val running = HashMap<Parse, Deferred<ChatMarkdownRenderState>>()
     private val streams = ChatMarkdownStream(parseWhole)
     private val preprocessors = object : LinkedHashMap<String, ChatMarkdownPreprocessor>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ChatMarkdownPreprocessor>) = size > 8
+    }
+
+    init {
+        require(maxEntryTextChars > 0 && maxCachedTextChars > 0)
     }
 
     @Synchronized fun cached(id: String, text: String) = entries[id]?.takeIf { it.text == text }?.result
@@ -66,12 +73,20 @@ internal class ChatMarkdownCache(
 
     private fun trim() {
         var others = entries.keys.count { it !in kept }
-        val ids = entries.keys.iterator()
+        val ids = entries.entries.iterator()
         while (others > OTHERS && ids.hasNext()) {
-            if (ids.next() !in kept) {
+            val entry = ids.next()
+            if (entry.key !in kept) {
+                cachedChars -= entry.value.text.length
                 ids.remove()
                 others--
             }
+        }
+        // Prewarm membership protects entries from the count-based other-text eviction, not from the memory budget.
+        while (cachedChars > maxCachedTextChars && entries.isNotEmpty()) {
+            val victim = entries.entries.firstOrNull { it.key !in kept } ?: entries.entries.first()
+            cachedChars -= victim.value.text.length
+            entries.remove(victim.key)
         }
     }
 
@@ -148,8 +163,14 @@ internal class ChatMarkdownCache(
             // A delta's tail parse that ends after the stream's whole parse of the same text keeps the whole one, which
             // the next caller would otherwise parse again.
             val entry = entries[parse.id]
-            if (render.whole || entry == null || !entry.whole || entry.text != parse.text)
-                entries[parse.id] = Entry(parse.text, render)
+            if (render.whole || entry == null || !entry.whole || entry.text != parse.text) {
+                if (parse.text.length > maxEntryTextChars) {
+                    entries.remove(parse.id)?.let { cachedChars -= it.text.length }
+                } else {
+                    entries.put(parse.id, Entry(parse.text, render))?.let { cachedChars -= it.text.length }
+                    cachedChars += parse.text.length
+                }
+            }
             trim()
         }
         return render
@@ -160,6 +181,12 @@ internal class ChatMarkdownCache(
 
         /** The longest text [firstRenderStateNow] parses on the caller's thread (well under a millisecond's parse). */
         const val FIRST_PARSE_INLINE_MAX = 2_000
+
+        /** A larger reply is parsed for its caller but not retained: one 64 KiB parse can retain about 1.15 MiB. */
+        const val MAX_ENTRY_TEXT_CHARS = 65_536
+
+        /** Bounds source characters; the AST/AnnotatedString amplification is still proportional to them. */
+        const val MAX_CACHED_TEXT_CHARS = 1_000_000L
     }
 }
 

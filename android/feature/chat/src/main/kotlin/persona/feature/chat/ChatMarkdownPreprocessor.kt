@@ -15,9 +15,12 @@ internal class ChatMarkdownPreprocessor(
     private val stream = AssistantAncillaryStream { _, _ -> }
     private val analyses = IdentityHashMap<AssistantRenderedBlock, Analysis>()
     private var previous: String? = null
+    private var previousFallback: String? = null
 
     @Synchronized fun rewrite(text: String): String {
-        val append = previous?.let(text::startsWith) == true
+        val previousText = previous
+        val append = previousText?.let(text::startsWith) == true
+        val suffix = if (append) text.substring(previousText!!.length) else null
         val snapshot = stream.update(text, linkable = emptySet())
         val blocks = snapshot.blocks
         analyses.keys.retainAll(blocks)
@@ -31,10 +34,31 @@ internal class ChatMarkdownPreprocessor(
         val safe = current.all(Analysis::safe)
         previous = text
         if (!safe) {
+            val reused = if (append) previousFallback else null
+            // A newline finalizes the preceding lines. Ending after a URL/entity/space is not enough: appending to the
+            // same line can extend a token or reclassify a whole-line display formula, changing the earlier rewrite.
+            val lineBoundary = append && previousText?.endsWith('\n') == true
+            if (reused != null && lineBoundary && suffix != null && !canChangeWholeTextRewrite(suffix)) {
+                previousFallback = reused + suffix
+                onScan(text, text.length)
+                return previousFallback!!
+            }
+            val rewritten = chatMarkdown(text)
+            previousFallback = rewritten
             onScan(text, 0)
-            return chatMarkdown(text)
+            return rewritten
         }
+        previousFallback = null
         onScan(text, if (append) blocks.lastOrNull()?.start ?: 0 else 0)
         return blocks.joinToString("\n\n") { block -> analyses.getValue(block).rewritten }
+    }
+
+    /**
+     * Whether appended characters can alter link protection, code fences or math rewriting. Plain word and line
+     * suffixes cannot reach those scanners, so the already transformed prefix can be reused exactly.
+     */
+    private fun canChangeWholeTextRewrite(suffix: String): Boolean {
+        if (suffix.contains("http", ignoreCase = true)) return true
+        return suffix.any { it in "\$\\`~[]()<>" }
     }
 }

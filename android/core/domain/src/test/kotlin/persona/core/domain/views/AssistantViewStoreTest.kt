@@ -70,6 +70,39 @@ class AssistantViewStoreTest {
         assertEquals(setOf("view_1"), store.of("c1").views.keys)
     }
 
+    @Test fun viewAndConversationCountsAreBounded() {
+        val store = AssistantViewStore(maxConversations = 2, maxViewsPerConversation = 2)
+        store.view("c1", view("v1", 1, "一"))
+        store.view("c1", view("v2", 1, "二"))
+        store.view("c1", view("v3", 1, "三"))
+        assertNull(store.of("c1").views["v1"])
+        assertEquals(setOf("v2", "v3"), store.of("c1").views.keys)
+
+        store.view("c2", view("v4", 1, "四"))
+        store.view("c3", view("v5", 1, "五"))
+        assertTrue(store.of("c1").views.isEmpty())
+        assertEquals(setOf("v4"), store.of("c2").views.keys)
+        assertEquals(setOf("v5"), store.of("c3").views.keys)
+    }
+
+    @Test fun mountedConversationKeepsItsCardsUntilReleaseAndThenMarksThemForARefresh() {
+        val store = AssistantViewStore(maxConversations = 1, maxViewsPerConversation = 1)
+        store.retainConversation("c1")
+        store.view("c1", view("v1", 1, "一"))
+        store.view("c1", view("v2", 1, "二"))
+        assertEquals(setOf("v1", "v2"), store.of("c1").views.keys)
+
+        store.view("c2", view("v3", 1, "三"))
+        assertEquals(setOf("v1", "v2"), store.of("c1").views.keys)
+        assertTrue(store.of("c2").views.isEmpty())
+
+        store.releaseConversation("c1")
+        assertEquals(setOf("v2"), store.of("c1").views.keys)
+        assertTrue(store.needsFullSnapshot("c1"))
+        store.clearFullSnapshotNeeded("c1")
+        assertTrue(!store.needsFullSnapshot("c1"))
+    }
+
     @Test fun answersWithoutRevisionsFollowTime() {
         val a = JsonCodec.decodeFromJsonElement(ExtensionViewAction.serializer(), answer("k", "pending", null, "2026-11-05T10:00:00Z"))
         val b = JsonCodec.decodeFromJsonElement(ExtensionViewAction.serializer(), answer("k", "sent", null, "2026-11-05T10:00:05Z"))
