@@ -454,7 +454,7 @@ function SettingsTocShell({ header, contentStyle, children }: { header?: ReactNo
                           : "border-transparent text-ink-3 hover:border-line-strong hover:text-ink-2",
                       )}
                     >
-                      {chapter.title}
+                      <span data-settings-toc-label="">{chapter.title}</span>
                     </button>
                   </li>
                 );

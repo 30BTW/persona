@@ -76,7 +76,9 @@
   width: 156px;
 }
 
-[data-settings-v2] [data-settings-toc="rail"] button {
+/* Two lines at most, the second one whole: the clamp sits on the label inside the button's padding, so no part of a third
+   line shows in the padding below it. */
+[data-settings-v2] [data-settings-toc="rail"] [data-settings-toc-label] {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
