@@ -2991,7 +2991,7 @@ The web app can be installed on a phone's home screen / a computer's desktop and
   - `/api/` (data, WebSocket, images) and `/admin` never go through it, so data is always live.
   - It only registers in a secure context (https or localhost). Opened over plain http on the intranet it is an ordinary web page; iOS can still "Add to Home Screen", but without the offline shell. Chrome / Edge need https to install (public TLS: see `docs/operations/network.md`).
     It doesn't register in development (`npm run dev`), nor under a reverse proxy subpath (see "Subpath" above).
-  - New versions (#4331): the worker answers a navigation with the new shell, but a page that stays open never navigates, so it kept an old build for days. See "New versions" below.
+  - New versions (#4331): the worker answers a navigation with the new shell, but a page that stays open never navigates, so it kept an old build for days. The worker also answers a `persona.keep-shell` message by fetching the current shell and caching it with its first-screen assets. See "New versions" below.
 - **Settings › General › This browser › Install as app** (`lib/pwa.ts`): when the browser offers an install prompt (Chrome, Edge) it is an "Install" button;
   on iPhone / iPad it points to "Add to Home Screen" in Safari's share menu, Safari on Mac to **File › Add to Dock**, other browsers on http explain that https is needed, and the rest point to the browser menu. Already in a standalone window, it shows "Installed".
 

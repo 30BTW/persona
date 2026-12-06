@@ -2,12 +2,13 @@
 // registered by lib/pwa.ts. It makes the installed app start fast and still open when the hub can't be reached: the
 // shell (index.html) comes from the hub when it answers in time, else from the cache (but anything a layer in front of
 // the hub answers with, a redirect, 0/401/403/407/511, reaches the browser; a sign-in page is never cached); hashed assets from the cache.
+// A persona.keep-shell message fetches and caches the current shell with its first-screen assets.
 // The API is never touched (lib/sw-routes.ts). It also shows what the hub pushes while no page is open (Web Push, #7459,
 // lib/sw-push.ts).
 import { clickNotification, type ClickClients } from "./lib/sw-click";
 import { pushedNotification } from "./lib/sw-push";
 import { ASSET_CACHE, ASSET_LIMIT, assetsIn, SHELL_CACHE, SHELL_TIMEOUT_MS, strategy } from "./lib/sw-routes";
-import { dropShellIfMissingAsset, isCacheableAsset, isShell, keepCompleteShell, shellResponse, trimAssetCache, verifiedCachedShell } from "./lib/sw-shell";
+import { dropShellIfMissingAsset, isCacheableAsset, isShell, keepCompleteShell, onKeepShellMessage, shellKeeper, shellResponse, trimAssetCache, verifiedCachedShell } from "./lib/sw-shell";
 
 // The tsconfig has the DOM's types, not the worker's: the few this file uses.
 interface ExtendableEvent extends Event {
@@ -33,14 +34,22 @@ const worker = self as unknown as {
   addEventListener(type: "install" | "activate", f: (e: ExtendableEvent) => void): void;
   addEventListener(type: "notificationclick", f: (e: NotificationEvent) => void): void;
   addEventListener(type: "fetch", f: (e: FetchEvent) => void): void;
+  addEventListener(type: "message", f: (e: MessageEvent<unknown> & ExtendableEvent) => void): void;
   addEventListener(type: "push", f: (e: PushEvent) => void): void;
 };
 
 // Keeps a fresh shell only after all startup assets it references are cached in ASSET_CACHE.
 async function keepShell(res: Response) {
   const [shells, assets] = await Promise.all([caches.open(SHELL_CACHE), caches.open(ASSET_CACHE)]);
-  await keepCompleteShell(res, shells, assets, (u) => fetch(u), ASSET_LIMIT, assetsIn);
+  return keepCompleteShell(res, shells, assets, (u) => fetch(u), ASSET_LIMIT, assetsIn);
 }
+
+// Give the hub the same response budget as a navigation so a stalled fetch cannot block later messages.
+const keepNow = shellKeeper(
+  () => fetch("/", { cache: "no-cache", signal: AbortSignal.timeout(SHELL_TIMEOUT_MS) }),
+  keepShell,
+);
+worker.addEventListener("message", (e) => onKeepShellMessage(e, keepNow));
 
 // Oldest first: Cache.keys() is in insertion order; never evict assets required by the kept shell.
 async function trim(cache: Cache) {

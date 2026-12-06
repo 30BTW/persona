@@ -4,6 +4,8 @@
 // sign-in in front of the hub sending the browser to its login page), that answer goes to the browser as is: serving the
 // cached shell there would swallow the redirect, and the shell's API calls would then all fail with 401.
 
+export const KEEP_SHELL_MESSAGE = "persona.keep-shell";
+
 /** True when a page load's response is the server sending the browser somewhere else or refusing it. A navigation
  * fetch uses redirect: "manual", so a redirect arrives as an "opaqueredirect" (status 0); `redirected` and a plain 3xx
  * cover a fetch that followed it or a server that answers without one. */
@@ -20,6 +22,29 @@ export function isCustomShell(r: Response): boolean {
 /** Only a fresh, successful, unredirected built-in index.html becomes the cached shell (never a login page or a custom web_shell). */
 export function isShell(r: Response): boolean {
   return r.ok && !r.redirected && !isCustomShell(r) && (r.headers.get("Content-Type") ?? "").startsWith("text/html");
+}
+
+/** Shares one fetch and cache update among tabs asking at the same time. */
+export function shellKeeper(fetchShell: () => Promise<Response>, keep: (r: Response) => Promise<boolean>): () => Promise<boolean> {
+  let pending: Promise<boolean> | undefined;
+  return () => {
+    pending ??= Promise.resolve()
+      .then(fetchShell)
+      .then((r) => (isShell(r) ? keep(r) : false))
+      .catch(() => false)
+      .finally(() => { pending = undefined; });
+    return pending;
+  };
+}
+
+/** Handles a keep-shell message, holding the worker open and replying if a port was supplied. */
+export function onKeepShellMessage(
+  e: { data: unknown; ports: readonly MessagePort[]; waitUntil(p: Promise<unknown>): void },
+  run: () => Promise<boolean>,
+): void {
+  const { data } = e;
+  if (typeof data !== "object" || data === null || !("type" in data) || data.type !== KEEP_SHELL_MESSAGE) return;
+  e.waitUntil(run().then((ok) => e.ports[0]?.postMessage({ ok })));
 }
 
 /** A file worth keeping: a real, unredirected answer that is not a page or a custom web_shell asset. */

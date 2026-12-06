@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assetsIn } from "./sw-routes";
-import { dropShellIfMissingAsset, isShell, keepCompleteShell, mustFollow, shellResponse, trimAssetCache, verifiedCachedShell, type CacheLike, type ShellDeps } from "./sw-shell";
+import { ASSET_LIMIT, assetsIn } from "./sw-routes";
+import { dropShellIfMissingAsset, isShell, keepCompleteShell, mustFollow, onKeepShellMessage, shellKeeper, shellResponse, trimAssetCache, verifiedCachedShell, type CacheLike, type ShellDeps } from "./sw-shell";
 
 const html = (body = "<html>new</html>", status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8" } });
 // What a navigation fetch (redirect: "manual") returns for a redirect: status 0, type "opaqueredirect"; not constructible.
 const opaqueRedirect = () => Object.defineProperty(new Response(null, { status: 200 }), "type", { value: "opaqueredirect" }) as Response;
 const opaque = (r: Response) => Object.defineProperties(r, { ok: { value: false }, status: { value: 0 } }) as Response;
 // A redirect the fetch followed: the login page, 200, `redirected` and its final URL.
-const followed = (url: string) => Object.defineProperties(html("<html>login</html>"), { redirected: { value: true }, url: { value: url } }) as Response;
+const followed = (url: string, body = "<html>login</html>") => Object.defineProperties(html(body), { redirected: { value: true }, url: { value: url } }) as Response;
 
 function run(net: () => Promise<Response>, cached: Response | undefined, timeoutMs = 3500) {
   const kept: Response[] = [];
@@ -258,5 +258,144 @@ describe("service worker atomic shell cache and self-healing", () => {
     expect(shells.store.has("/")).toBe(true);
     expect(await dropShellIfMissingAsset(shells, "/assets/back-close-v1.js", assetsIn)).toBe(true);
     expect(shells.store.has("/")).toBe(false);
+  });
+});
+
+function keepMessage(run: () => Promise<boolean>, data: unknown = { type: "persona.keep-shell" }) {
+  const postMessage = vi.fn();
+  const port = { postMessage } as unknown as MessagePort;
+  const waits: Promise<unknown>[] = [];
+  onKeepShellMessage({ data, ports: [port], waitUntil: (p) => waits.push(p) }, run);
+  return { postMessage, waits, settle: () => Promise.all(waits) };
+}
+
+function shellCacheFixture(
+  fetchShell: () => Promise<Response>,
+  fetchAsset = vi.fn(async (_url: string) => new Response("export {};")),
+) {
+  const old = shellWithDynamicChunks("old");
+  const shells = memoryCache([["/", html(old)]]);
+  const assets = memoryCache();
+  const run = shellKeeper(fetchShell, (r) => keepCompleteShell(r, shells, assets, fetchAsset, ASSET_LIMIT, assetsIn));
+  return { old, shells, assets, fetchAsset, run };
+}
+
+describe("service worker keep-shell messages", () => {
+  it("keeps the new shell with every startup asset and replies true", async () => {
+    const fresh = shellWithDynamicChunks("new");
+    const fetchShell = vi.fn(async () => html(fresh));
+    const { run, shells, assets } = shellCacheFixture(fetchShell);
+    const message = keepMessage(run);
+    await message.settle();
+
+    expect(fetchShell).toHaveBeenCalledTimes(1);
+    expect(message.postMessage).toHaveBeenCalledExactlyOnceWith({ ok: true });
+    expect(await shells.match("/").then((r) => r?.text())).toBe(fresh);
+    expect([...assets.store.keys()].sort()).toEqual([
+      "/assets/App-new.js",
+      "/assets/back-close-new.js",
+      "/assets/client-new.js",
+      "/assets/main-new.js",
+    ]);
+  });
+
+  // Both responses reference cacheable assets, so only the shell check can reject them.
+  it.each([
+    { name: "a followed sign-in redirect", response: () => followed("https://login.example.com/", shellWithDynamicChunks("login")) },
+    { name: "a custom web_shell", response: () => new Response(shellWithDynamicChunks("custom"), {
+      headers: { "Content-Type": "text/html", "X-Persona-Web-Shell": "ext/main" },
+    }) },
+  ])("keeps the old shell and replies false for $name", async ({ response }) => {
+    const { run, old, shells, assets, fetchAsset } = shellCacheFixture(async () => response());
+    const message = keepMessage(run);
+    await message.settle();
+
+    expect(message.postMessage).toHaveBeenCalledExactlyOnceWith({ ok: false });
+    expect(fetchAsset).not.toHaveBeenCalled();
+    expect(assets.store.size).toBe(0);
+    expect(await shells.match("/").then((r) => r?.text())).toBe(old);
+  });
+
+  it("keeps the old shell and replies false when a startup asset returns 500", async () => {
+    const fetchAsset = vi.fn(async (url: string) =>
+      url.includes("back-close") ? new Response(null, { status: 500 }) : new Response("export {};"),
+    );
+    const { run, old, shells } = shellCacheFixture(async () => html(shellWithDynamicChunks("new")), fetchAsset);
+    const message = keepMessage(run);
+    await message.settle();
+
+    expect(message.postMessage).toHaveBeenCalledExactlyOnceWith({ ok: false });
+    expect(await shells.match("/").then((r) => r?.text())).toBe(old);
+  });
+
+  it("replies false when fetching the shell throws", async () => {
+    const { run, fetchAsset } = shellCacheFixture(() => { throw new TypeError("Failed to fetch"); });
+    const message = keepMessage(run);
+    await message.settle();
+
+    expect(message.postMessage).toHaveBeenCalledExactlyOnceWith({ ok: false });
+    expect(fetchAsset).not.toHaveBeenCalled();
+  });
+
+  it("fetches the shell again on the next message after a failed fetch", async () => {
+    const fetchShell = vi.fn(async () => html(shellWithDynamicChunks("new")))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { run } = shellCacheFixture(fetchShell);
+    const first = keepMessage(run);
+    await first.settle();
+    expect(first.postMessage).toHaveBeenCalledExactlyOnceWith({ ok: false });
+
+    const second = keepMessage(run);
+    await second.settle();
+    expect(fetchShell).toHaveBeenCalledTimes(2);
+    expect(second.postMessage).toHaveBeenCalledExactlyOnceWith({ ok: true });
+  });
+
+  it("completes the work without a reply port", async () => {
+    const run = vi.fn(async () => true);
+    const waitUntil = vi.fn<(p: Promise<unknown>) => void>();
+    onKeepShellMessage({ data: { type: "persona.keep-shell" }, ports: [], waitUntil }, run);
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    await expect(waitUntil.mock.calls[0][0]).resolves.toBeUndefined();
+  });
+
+  it("shares one fetch across concurrent messages and fetches again after settling", async () => {
+    const fetchShell = vi.fn(async () => html(shellWithDynamicChunks("new")));
+    const { run } = shellCacheFixture(fetchShell);
+    const first = keepMessage(run);
+    const second = keepMessage(run);
+    await Promise.all([first.settle(), second.settle()]);
+
+    expect(fetchShell).toHaveBeenCalledTimes(1);
+    expect(first.postMessage).toHaveBeenCalledExactlyOnceWith({ ok: true });
+    expect(second.postMessage).toHaveBeenCalledExactlyOnceWith({ ok: true });
+
+    const later = keepMessage(run);
+    await later.settle();
+    expect(fetchShell).toHaveBeenCalledTimes(2);
+    expect(later.postMessage).toHaveBeenCalledExactlyOnceWith({ ok: true });
+  });
+
+  it("ignores messages with an unrelated type", async () => {
+    const fetchShell = vi.fn(async () => html(shellWithDynamicChunks("new")));
+    const { run } = shellCacheFixture(fetchShell);
+    const message = keepMessage(run, { type: "persona.notification" });
+    await message.settle();
+
+    expect(message.waits).toHaveLength(0);
+    expect(fetchShell).not.toHaveBeenCalled();
+    expect(message.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("ignores messages with null or string data", () => {
+    const run = vi.fn(async () => true);
+    for (const data of [null, "persona.keep-shell"]) {
+      const message = keepMessage(run, data);
+      expect(message.waits).toHaveLength(0);
+      expect(message.postMessage).not.toHaveBeenCalled();
+    }
+    expect(run).not.toHaveBeenCalled();
   });
 });
