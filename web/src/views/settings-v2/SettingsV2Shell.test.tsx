@@ -28,6 +28,7 @@ import { MODULE_SWITCH_KEY } from "../../core/module-switch";
 import { initI18n } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { clearBinding, getConfigured, isShortcutsHeld, resetAllBindings } from "../../lib/shortcuts";
+import { readSettingsFocusMode, writeSettingsFocusMode } from "../../lib/settings/focus-mode";
 import { readSettingsScrollMode, writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { SURFACE_STYLE_KEY, TEXT_SIZE_KEY } from "../../ui/look";
 import { categoryLabel, detectModifiedCategories, groupLabel, V2_CATEGORIES, V2_GROUPS } from "./registry";
@@ -83,6 +84,7 @@ beforeEach(async () => {
   mediaState.reduced = false;
   localStorage.clear();
   writeSettingsScrollMode(false);
+  writeSettingsFocusMode(false);
   await initI18n("en");
   installMockObservers(1052);
   vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({}))));
@@ -102,6 +104,7 @@ afterEach(async () => {
   resetAllBindings();
   localStorage.clear();
   writeSettingsScrollMode(false);
+  writeSettingsFocusMode(false);
   history.replaceState(null, "", "/settings");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -129,7 +132,7 @@ describe("Settings v2 information architecture", () => {
 });
 
 describe("Settings v2 shell behavior", () => {
-  it("sets data-settings-focused on [data-app-shell] while mounted and cleans up on unmount", async () => {
+  it("defaults focus mode OFF (no data-settings-focused or Back button), toggles ON with Back button, and cleans up on unmount", async () => {
     history.replaceState(null, "", "/settings?tab=appearance");
     await act(async () => {
       root.render(
@@ -140,17 +143,79 @@ describe("Settings v2 shell behavior", () => {
     });
     await flush();
 
-    expect(appShell.hasAttribute("data-settings-focused")).toBe(true);
+    // Default OFF: outer app sidebar stays visible, no redundant Back to Persona button in Settings sidebar.
+    expect(readSettingsFocusMode()).toBe(false);
+    expect(appShell.hasAttribute("data-settings-focused")).toBe(false);
     expect(host.querySelectorAll("[data-settings-nav-group]")).toHaveLength(4);
     expect(host.querySelectorAll("[data-settings-v2-tab]")).toHaveLength(16);
-    expect(host.querySelector("[data-settings-back-home]")).not.toBeNull();
+    expect(host.querySelector("[data-settings-back-home]")).toBeNull();
     expect(host.querySelector("[data-settings-search-input]")).not.toBeNull();
     expect(host.querySelector("[data-settings-page-title]")?.textContent).toBe("Appearance");
+
+    const focusToggle = host.querySelector<HTMLButtonElement>("[data-settings-focus-mode-toggle]");
+    expect(focusToggle).not.toBeNull();
+    expect(focusToggle!.getAttribute("aria-pressed")).toBe("false");
+
+    // Toggle focus mode ON: sets data-settings-focused and reveals Back to Persona button.
+    await act(async () => focusToggle!.click());
+    await flush();
+    expect(readSettingsFocusMode()).toBe(true);
+    expect(appShell.hasAttribute("data-settings-focused")).toBe(true);
+    expect(focusToggle!.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector("[data-settings-back-home]")).not.toBeNull();
+
+    // Toggle focus mode OFF: removes data-settings-focused and hides Back to Persona again.
+    await act(async () => focusToggle!.click());
+    await flush();
+    expect(readSettingsFocusMode()).toBe(false);
+    expect(appShell.hasAttribute("data-settings-focused")).toBe(false);
+    expect(host.querySelector("[data-settings-back-home]")).toBeNull();
+
+    // Turning ON then unmounting always removes data-settings-focused cleanly.
+    await act(async () => focusToggle!.click());
+    await flush();
+    expect(appShell.hasAttribute("data-settings-focused")).toBe(true);
 
     act(() => root.unmount());
     expect(appShell.hasAttribute("data-settings-focused")).toBe(false);
     // Re-create root so afterEach unmount stays clean.
     root = createRoot(host);
+  });
+
+  it("never sets data-settings-focused on mobile even when focus mode preference is enabled", async () => {
+    mediaState.phone = true;
+    writeSettingsFocusMode(true);
+    history.replaceState(null, "", "/settings?tab=appearance");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    expect(appShell.hasAttribute("data-settings-focused")).toBe(false);
+    expect(host.querySelector("[data-settings-focus-mode-toggle]")).toBeNull();
+  });
+
+  it("shows right-rail TOC on 2-3 group pages (Shortcuts) at non-fullscreen desktop width (840px)", async () => {
+    installMockObservers(840);
+    history.replaceState(null, "", "/settings?tab=shortcuts");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    expect(appShell.hasAttribute("data-settings-focused")).toBe(false);
+    const rail = host.querySelector('[data-settings-toc="rail"]');
+    expect(rail).not.toBeNull();
+    const tocItems = [...rail!.querySelectorAll("button")].map((b) => b.textContent);
+    expect(tocItems.length).toBeGreaterThanOrEqual(2);
   });
 
   it("renders polished Appearance controls, auto-registers SSOT right-rail TOC, and supports ?safe_ui=1", async () => {

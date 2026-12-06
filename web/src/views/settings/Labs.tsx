@@ -6,7 +6,7 @@ import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { moduleOn, useModuleStates } from "../../core/module-host";
 import { t } from "../../i18n";
 import { BASE } from "../../lib/base";
-import type { ConfigurationSource } from "../../lib/configuration/contract";
+import type { ConfigurationDocument, ConfigurationGroup, ConfigurationSource } from "../../lib/configuration/contract";
 import type { ConfigurationGuidance } from "../../lib/configuration/guidance";
 import { ASSISTANT_LABS, TERMINAL_LABS_ID, unseenLabs, visibleLabs, type LabId } from "../../lib/labs-catalog";
 import { labsProfileMatches, useLabsInputs } from "../../lib/labs-seen";
@@ -98,6 +98,12 @@ function TodosV2AfterFields({ manager }: { manager: string }) {
   return <TodosV2AttentionPrefs manager={manager} />;
 }
 
+function labTocTitle(doc: ConfigurationDocument, group: ConfigurationGroup): string | undefined {
+  if (group.title && group.title !== t("settings-labs.trial")) return group.title;
+  if (group.fields.length === 1 && group.fields[0].title) return group.fields[0].title;
+  return group.title || doc.title || undefined;
+}
+
 function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly LabId[] }) {
   const offersSettingsV2 = useStore(({ assistant }) =>
     labsProfileMatches(assistant, manager) && typeof assistant.settings_v2 === "boolean");
@@ -105,6 +111,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
     <div key={source.key} className="mb-6">
       <ConfigurationForm
         source={source}
+        tocTitle={labTocTitle}
         fieldBadge={newIds.includes(id) ? {
           id: id === TERMINAL_LABS_ID ? TERMINAL_LABS_FIELD : id,
           content: <Pill tone="accent">{t("settings-labs.new_badge")}</Pill>,
@@ -126,16 +133,16 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
           {ASSISTANT_LABS.map((id) => id === "settings_v2" && !offersSettingsV2
             ? null : card(id, assistantSources[id](manager)))}
           <div key={`labs:assistant-visual-answers:${manager}`} className="mb-6">
-            <ConfigurationForm source={visualAnswersLabsSource(manager)} />
+            <ConfigurationForm source={visualAnswersLabsSource(manager)} tocTitle={labTocTitle} />
           </div>
         </>
       ) : <Loading />}
       {card(TERMINAL_LABS_ID, terminal)}
-      <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} /></div>
-      <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} /></div>
-      <div key={SIDEBAR_MAIN_TASKS_ID} className="mb-6"><ConfigurationForm source={mainTasks} /></div>
-      <div key={VERIFY_DRAWER_LABS_ID} data-settings-group="verify-drawer-lab" className="mb-6"><ConfigurationForm source={verifyDrawer} /></div>
-      <div key={reviewReport.key} data-settings-group="review-report-lab" className="mb-6"><ConfigurationForm source={reviewReport} /></div>
+      <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} tocTitle={labTocTitle} /></div>
+      <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} tocTitle={labTocTitle} /></div>
+      <div key={SIDEBAR_MAIN_TASKS_ID} className="mb-6"><ConfigurationForm source={mainTasks} tocTitle={labTocTitle} /></div>
+      <div key={VERIFY_DRAWER_LABS_ID} data-settings-group="verify-drawer-lab" className="mb-6"><ConfigurationForm source={verifyDrawer} tocTitle={labTocTitle} /></div>
+      <div key={reviewReport.key} data-settings-group="review-report-lab" className="mb-6"><ConfigurationForm source={reviewReport} tocTitle={labTocTitle} /></div>
     </>
   );
 }
@@ -176,7 +183,7 @@ export function LabsSettings({ modules, trackVisit = true }: { modules?: readonl
       </Group>
       {modules ? modules.map(({ source, guidance }) => (
         <div key={source.key} className="mb-6">
-          <ConfigurationForm source={source} guidance={guidance} />
+          <ConfigurationForm source={source} guidance={guidance} tocTitle={labTocTitle} />
         </div>
       )) : trackVisit ? <LabsVisit key={manager} manager={manager} /> : <LabCards manager={manager} />}
     </>

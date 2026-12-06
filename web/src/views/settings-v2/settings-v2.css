@@ -43,14 +43,16 @@
   line-height: 1.375;
 }
 
-/* Scoped v2 TOC layout: crisp centered 700px form column; expands cleanly when right-rail TOC is shown. */
+/* Scoped v2 TOC layout: crisp centered 700px form column; adapts cleanly to both non-fullscreen (1366-1440px)
+ * and full-screen focus mode so the right-rail TOC stays readable without cramping form controls or causing overflow. */
 [data-settings-v2] [data-settings-toc-header] {
   max-width: 748px;
   padding: 1.5rem 1.5rem 0;
 }
 
 [data-settings-v2] [data-settings-toc-mode="rail"] [data-settings-toc-header] {
-  max-width: 960px;
+  max-width: 920px;
+  padding: 1.5rem 1.25rem 0;
 }
 
 [data-settings-v2] [data-settings-toc-body] {
@@ -59,17 +61,43 @@
 }
 
 [data-settings-v2] [data-settings-toc-mode="rail"] [data-settings-toc-body] {
-  max-width: 960px;
-  gap: 1.75rem;
+  max-width: 920px;
+  padding: 1.25rem 1.25rem 2.5rem;
+  gap: 1.25rem;
 }
 
 [data-settings-v2] [data-settings-toc-main] {
+  min-width: 0;
   max-width: 700px;
   flex: 1 1 0%;
 }
 
 [data-settings-v2] [data-settings-toc="rail"] {
-  width: 168px;
+  width: 156px;
+}
+
+[data-settings-v2] [data-settings-toc="rail"] button {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+@media (width >= 64rem) {
+  [data-app-shell][data-settings-focused] [data-settings-v2] [data-settings-toc-mode="rail"] [data-settings-toc-header] {
+    max-width: 960px;
+    padding-inline: 1.5rem;
+  }
+
+  [data-app-shell][data-settings-focused] [data-settings-v2] [data-settings-toc-mode="rail"] [data-settings-toc-body] {
+    max-width: 960px;
+    padding-inline: 1.5rem;
+    gap: 1.75rem;
+  }
+
+  [data-app-shell][data-settings-focused] [data-settings-v2] [data-settings-toc="rail"] {
+    width: 168px;
+  }
 }
 
 /* Desktop 228px left sidebar (4 balanced groups x 16 categories, 100% visible at 1280x800 without scroll). */
@@ -107,7 +135,6 @@
 }
 
 .sv2-search-box {
-  margin-top: 6px;
   display: flex;
   height: 32px;
   align-items: center;
@@ -116,6 +143,10 @@
   background: var(--surface);
   padding: 0 10px;
   box-shadow: var(--shadow-btn);
+}
+
+.sv2-back-btn + .sv2-search-box {
+  margin-top: 6px;
 }
 
 .sv2-search-box:focus-within {

@@ -15,7 +15,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { formatList, t } from "../../../i18n";
 import { ConfigurationController, draftValue, type FieldState, type FormState, type Problem } from "../../../lib/configuration/controller";
-import { ERROR_CODES, fieldValue, sameValue, scalarLength, type ConfigurationField, type ConfigurationSource, type FieldValue, type KnownField } from "../../../lib/configuration/contract";
+import { ERROR_CODES, fieldValue, sameValue, scalarLength, type ConfigurationDocument, type ConfigurationField, type ConfigurationGroup, type ConfigurationSource, type FieldValue, type KnownField } from "../../../lib/configuration/contract";
 import { invalidConditions, type ConfigurationGuidance, type GuidanceNote } from "../../../lib/configuration/guidance";
 import { Button, Dialog, Loading, Spinner } from "../../../ui/atoms";
 import { CheckMark } from "../../../ui/CheckMark";
@@ -33,8 +33,9 @@ export function problemText(p: Problem): string {
 
 /** The form for `source`. A source with another `key` is another resource: the form starts over for it. */
 type FieldBadge = { id: string; content: ReactNode };
+type TocTitleResolver = (doc: ConfigurationDocument, group: ConfigurationGroup) => string | undefined;
 
-export function ConfigurationForm({ source, guidance, fieldBadge, afterFields }: { source: ConfigurationSource; guidance?: ConfigurationGuidance; fieldBadge?: FieldBadge; afterFields?: ReactNode }) {
+export function ConfigurationForm({ source, guidance, fieldBadge, afterFields, tocTitle }: { source: ConfigurationSource; guidance?: ConfigurationGuidance; fieldBadge?: FieldBadge; afterFields?: ReactNode; tocTitle?: TocTitleResolver }) {
   const [ctl, setCtl] = useState<ConfigurationController | null>(null);
   useEffect(() => {
     const c = new ConfigurationController(source, guidance);
@@ -46,7 +47,7 @@ export function ConfigurationForm({ source, guidance, fieldBadge, afterFields }:
   }, [source.key]);
   useLayoutEffect(() => ctl?.setGuidance(guidance), [ctl, guidance]);
   if (!ctl || ctl.source.key !== source.key) return <FormLoading />;
-  return <ConfigurationFormView ctl={ctl} fieldBadge={fieldBadge} afterFields={afterFields} />;
+  return <ConfigurationFormView ctl={ctl} fieldBadge={fieldBadge} afterFields={afterFields} tocTitle={tocTitle} />;
 }
 
 function FormLoading() {
@@ -64,6 +65,7 @@ export function ConfigurationFormView({
   fieldBadge,
   fieldExtra,
   afterFields,
+  tocTitle,
   embedded = false,
   hideDefaultWhenAtDefault = false,
   onReload = () => ctl.reload(),
@@ -72,6 +74,7 @@ export function ConfigurationFormView({
   fieldBadge?: FieldBadge;
   fieldExtra?: (field: ConfigurationField, ctl: ConfigurationController, s: FormState) => ReactNode;
   afterFields?: ReactNode;
+  tocTitle?: TocTitleResolver;
   embedded?: boolean;
   /** Suppress the redundant "Default <value>" footer line while the field already equals its default. */
   hideDefaultWhenAtDefault?: boolean;
@@ -161,7 +164,7 @@ export function ConfigurationFormView({
       </div>
       {banners}
       {doc.groups.map((g, i) => (
-        <Group key={g.id} title={g.title || undefined} footer={g.description} anchor={`configuration-${doc.id}-${g.id}`}>
+        <Group key={g.id} title={g.title || undefined} tocTitle={tocTitle?.(doc, g)} footer={g.description} anchor={`configuration-${doc.id}-${g.id}`}>
           {g.fields.map((f) => (
             <FieldRow
               key={f.id}

@@ -267,7 +267,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
           <p className="mb-3 text-submeta leading-relaxed text-ink-3">{t("settings-modelconfiguration.advanced_overrides_hint")}</p>
           <div>
             {advancedGroups.map(([group, purposes]) => (
-              <Group key={group} title={group} footer={purposes.some((p) => p.id === "assistant") ? t("settings-modelconfiguration.schedule_default") : undefined}>
+              <Group key={group} title={group} toc={advancedOpen} footer={purposes.some((p) => p.id === "assistant") ? t("settings-modelconfiguration.schedule_default") : undefined}>
                 {purposes.map((p) => (
                   <PurposeRow
                     key={p.id}

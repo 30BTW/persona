@@ -1,9 +1,9 @@
-// Settings v2 Focused Shell (#23352):
-// - Independent focused desktop workspace (hides outer 56px icon rail via data-settings-focused on [data-app-shell])
+// Settings v2 Shell (#23352, #24125):
+// - Default-OFF full-screen focus mode (optional data-settings-focused on [data-app-shell] via lib/settings/focus-mode.ts)
 // - 4 balanced groups x 16 concise categories, 100% visible without scroll at 1280x800
-// - Left 228px sidebar: Back to Persona + Cmd+K / / cross-page search + 4x16 nav
-// - No redundant desktop top bar; clean 20px in-content page header + lazy "Modified only" + view-mode toggle
-// - On-demand <Group title> SSOT right-rail TOC (>= 4 groups & wide enough, hidden on short pages)
+// - Left 228px sidebar: contextual Back to Persona (in focus mode) + Cmd+K / / cross-page search + 4x16 nav
+// - No redundant desktop top bar; clean 20px in-content page header + lazy "Modified only", view-mode, and focus-mode chips
+// - Unified <Group title> SSOT right-rail TOC across all pages (>= 2 groups & >= 780px scroller width)
 // - Optional default-OFF continuous scroll mode wired to lib/settings/scroll-mode.ts
 // - Crisp mobile (390x844) category list -> detail page back stack with zero horizontal overflow
 import "./settings-v2.css";
@@ -30,6 +30,11 @@ import { useScrollMemory } from "../../lib/scroll-memory";
 import { composing } from "../../lib/send-history";
 import { isShortcutsHeld } from "../../lib/shortcuts";
 import { resolveSettingsV2Route } from "../../lib/settings/compat-routes";
+import {
+  readSettingsFocusMode,
+  subscribeSettingsFocusMode,
+  writeSettingsFocusMode,
+} from "../../lib/settings/focus-mode";
 import { isSafeUiMode, preserveSafeUi } from "../../lib/settings/safe-ui";
 import {
   readSettingsScrollMode,
@@ -125,6 +130,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const hasInboxSources = useInboxSourcesShown() === true;
   const hasWebShells = useWebShells().length > 0;
   const scrollMode = useSyncExternalStore(subscribeSettingsScrollMode, readSettingsScrollMode, () => false);
+  const focusMode = useSyncExternalStore(subscribeSettingsFocusMode, readSettingsFocusMode, () => false);
 
   const [loc, setLoc] = useState(readLoc);
   const [query, setQuery] = useState("");
@@ -138,13 +144,17 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const streamApiRef = useRef<ContinuousScrollApi>(null);
   const contentId = useId();
 
-  // Hide outer desktop icon rail / sidebar while Settings v2 is active; restore cleanly on exit.
+  // Toggle outer desktop sidebar visibility only when full-screen focus mode is explicitly enabled on desktop.
   useLayoutEffect(() => {
     const shell = document.querySelector("[data-app-shell]");
     if (!shell) return;
-    shell.setAttribute("data-settings-focused", "");
+    if (!phone && focusMode) {
+      shell.setAttribute("data-settings-focused", "");
+    } else {
+      shell.removeAttribute("data-settings-focused");
+    }
     return () => shell.removeAttribute("data-settings-focused");
-  }, []);
+  }, [phone, focusMode]);
 
   useEffect(() => {
     return subscribeRoute(() => {
@@ -438,6 +448,17 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
           <span>{t(scrollMode ? "settings-v2.view_continuous" : "settings-v2.view_paginated")}</span>
         </button>
       )}
+      <button
+        type="button"
+        data-settings-focus-mode-toggle=""
+        aria-pressed={focusMode}
+        onClick={() => writeSettingsFocusMode(!focusMode)}
+        className="sv2-header-chip"
+        title={t(focusMode ? "settings-v2.focus_mode_exit_hint" : "settings-v2.focus_mode_enter_hint")}
+      >
+        <Icon name={focusMode ? "collapse" : "expand"} size={11} />
+        <span>{t(focusMode ? "settings-v2.focus_mode_exit" : "settings-v2.focus_mode_enter")}</span>
+      </button>
     </>
   ) : null;
 
@@ -557,6 +578,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
           {!phone && (
             <V2Sidebar
               activeId={activeId}
+              focusMode={focusMode}
               query={query}
               onQuery={setQuery}
               modifiedOnly={modifiedOnly}
@@ -608,9 +630,9 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
                 key={pageKey}
                 scrollerRef={scroller}
                 activeAnchor={scrollAnchor}
-                wideMinWidth={960}
-                minChapters={4}
-                autoGroupToc={routeCategory !== "models" && routeCategory !== "labs"}
+                wideMinWidth={780}
+                minChapters={2}
+                autoGroupToc
                 railOnly
                 header={pageHeader}
                 contentStyle={pageAnimation}
@@ -644,6 +666,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
 
 function V2Sidebar({
   activeId,
+  focusMode,
   query,
   onQuery,
   modifiedOnly,
@@ -656,6 +679,7 @@ function V2Sidebar({
   contentId,
 }: {
   activeId: V2CategoryId;
+  focusMode: boolean;
   query: string;
   onQuery: (q: string) => void;
   modifiedOnly: boolean;
@@ -683,15 +707,17 @@ function V2Sidebar({
   return (
     <aside data-settings-v2-sidebar="" className="sv2-sidebar">
       <div className="sv2-sidebar-top">
-        <button
-          type="button"
-          data-settings-back-home=""
-          onClick={() => navigate({ name: "persona" })}
-          className="sv2-back-btn"
-        >
-          <Icon name="chevronLeft" size={13} stroke={2.2} />
-          <span>{t("settings-v2.back_to_persona")}</span>
-        </button>
+        {focusMode && (
+          <button
+            type="button"
+            data-settings-back-home=""
+            onClick={() => navigate({ name: "persona" })}
+            className="sv2-back-btn"
+          >
+            <Icon name="chevronLeft" size={13} stroke={2.2} />
+            <span>{t("settings-v2.back_to_persona")}</span>
+          </button>
+        )}
 
         <label className="sv2-search-box">
           <Icon name="search" size={13} stroke={2} className="shrink-0 text-ink-3" />

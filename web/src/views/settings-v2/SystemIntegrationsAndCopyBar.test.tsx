@@ -30,6 +30,7 @@ import { initI18n } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { resetRoster, setRoster, type Manager } from "../../lib/managers";
+import { writeSettingsFocusMode } from "../../lib/settings/focus-mode";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, patchAssistant, refreshAssistant, reset as resetStore } from "../../lib/store";
 import { AssistantScopeBar, PORTABLE_COPY_KEYS } from "./AssistantScopeBar";
@@ -96,6 +97,7 @@ beforeEach(async () => {
   mediaState.reduced = false;
   localStorage.clear();
   writeSettingsScrollMode(false);
+  writeSettingsFocusMode(false);
   resetRoster();
   resetManagerChoice();
   resetStore();
@@ -132,6 +134,7 @@ afterEach(async () => {
   delete (window as { personaDesktop?: unknown }).personaDesktop;
   localStorage.clear();
   writeSettingsScrollMode(false);
+  writeSettingsFocusMode(false);
   history.replaceState(null, "", "/settings");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -265,6 +268,12 @@ describe("Settings v2 System & Integrations pages", () => {
     expect(host.querySelector('[data-settings-row="module-entry-weekly-review"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="module-entry-task-workspace"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="optional-features"]')).not.toBeNull();
+
+    // Right-rail TOC appears on Modules overview with 2 clear entries once ModuleFeaturesForm loads.
+    const modulesRail = host.querySelector('[data-settings-toc="rail"]');
+    expect(modulesRail).not.toBeNull();
+    const modulesToc = [...modulesRail!.querySelectorAll("button")].map((b) => b.textContent?.trim());
+    expect(modulesToc).toEqual(["Module Settings", "Features in this browser"]);
 
     // Open Voice & Meetings subpage: strictly dedicated 4 cards, NO monolithic AssistantSettings sections.
     await act(async () => {
@@ -459,12 +468,25 @@ describe("Settings v2 System & Integrations pages", () => {
           return json({ manager: "m-default", settings_v2: false, settings_revision: "rev-1" });
         }
         if (url.endsWith("/api/v1/assistant")) {
-          return json({ manager: "m-default", settings_v2: true, settings_revision: "rev-0" });
+          return json({
+            manager: "m-default",
+            settings_v2: true,
+            todos_v2: true,
+            tasks_kernel: false,
+            timeline_highlights: false,
+            agents_highlights: false,
+            visual_answers_density: "auto",
+            intelligent_ui_v1: true,
+            visual_answers_lane2b: false,
+            settings_revision: "rev-0",
+          });
         }
         return json({});
       }),
     );
 
+    installMockObservers(840);
+    act(() => patchAssistant({ machine_id: "mac-1", manager: "m-default", settings_v2: true }));
     history.replaceState(null, "", "/settings?tab=labs");
     await act(async () => {
       root.render(
@@ -473,10 +495,26 @@ describe("Settings v2 System & Integrations pages", () => {
         </Suspense>,
       );
     });
-    await flush();
+    await flush(12);
 
     expect(host.querySelector('[data-settings-v2-page="labs"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="labs"]')).not.toBeNull();
+
+    // Right-rail TOC renders with non-empty, deduplicated titles (no intro card, no duplicate "Trial" items).
+    const labsRail = host.querySelector('[data-settings-toc="rail"]');
+    expect(labsRail).not.toBeNull();
+    const labsToc = [...labsRail!.querySelectorAll("button")].map((b) => b.textContent?.trim() ?? "");
+    expect(labsToc.length).toBeGreaterThanOrEqual(5);
+    expect(labsToc[0]).toBe("Settings v2");
+    expect(labsToc).toContain("New To-dos & Tasks");
+    expect(labsToc).toContain("Task Kernel");
+    expect(labsToc).toContain("Settings preview");
+    expect(labsToc).toContain("Visual answers");
+    expect(labsToc).toContain("Terminal");
+    expect(labsToc).not.toContain("Trial");
+    expect(labsToc.every((label) => label.length > 0)).toBe(true);
+    expect(new Set(labsToc).size).toBe(labsToc.length);
+
     const rollbackBtn = host.querySelector<HTMLButtonElement>('[data-testid="settings-v2-rollback-btn"]');
     expect(rollbackBtn).not.toBeNull();
 

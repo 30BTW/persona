@@ -22,6 +22,7 @@ export const CompactRowHints = createContext(false);
 
 export function Group({
   title,
+  tocTitle,
   footer,
   children,
   right,
@@ -29,6 +30,8 @@ export function Group({
   toc = true,
 }: {
   title?: React.ReactNode;
+  /** Optional override label registered in SettingsToc when autoGroupToc is active (defaults to rendered title text). */
+  tocTitle?: string;
   footer?: React.ReactNode;
   children: React.ReactNode;
   right?: React.ReactNode;
@@ -39,17 +42,19 @@ export function Group({
   const fallbackId = useId();
   const sectionRef = useRef<HTMLElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const hasTocTitle = title != null || Boolean(tocTitle?.trim());
   const { mode, autoGroupToc } = useTocItem(
     anchor ? `group-${anchor}-${fallbackId}` : `group-${fallbackId}`,
     sectionRef,
     titleRef,
-    toc && title != null,
+    toc && hasTocTitle,
     title,
+    tocTitle,
   );
   return (
     <section
       ref={sectionRef}
-      className={cx("mb-6", autoGroupToc && toc && title != null && (mode === "pills" ? "scroll-mt-14" : "scroll-mt-6"))}
+      className={cx("mb-6", autoGroupToc && toc && hasTocTitle && (mode === "pills" ? "scroll-mt-14" : "scroll-mt-6"))}
       data-group=""
       data-settings-group={anchor}
     >
