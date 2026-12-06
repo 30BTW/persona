@@ -208,13 +208,13 @@ type testHub struct {
 	settings map[string]any
 }
 
-func (testHub) Hello(context.Context) (assistant.Hello, error) {
+func (*testHub) Hello(context.Context) (assistant.Hello, error) {
 	return assistant.Hello{
 		Locale:    "en",
 		Assistant: w.Placement{MachineID: "server", Machines: []string{"server"}},
 	}, nil
 }
-func (testHub) AppCall(_ context.Context, call assistant.AppCall) (json.RawMessage, error) {
+func (*testHub) AppCall(_ context.Context, call assistant.AppCall) (json.RawMessage, error) {
 	switch call.Method {
 	case w.InboxConfigMethod:
 		return json.RawMessage(`{}`), nil
@@ -223,17 +223,17 @@ func (testHub) AppCall(_ context.Context, call assistant.AppCall) (json.RawMessa
 	}
 	return nil, fmt.Errorf("unexpected app call %s", call.Method)
 }
-func (testHub) Tell(string, any) error                                  { return nil }
-func (testHub) Broadcast(context.Context, assistant.Broadcast)          {}
-func (testHub) InboxChanged(context.Context, w.InboxChanged)            {}
-func (testHub) CredentialRevoked(context.Context, string) (bool, error) { return false, nil }
-func (testHub) DeviceCall(context.Context, assistant.DeviceCall) (json.RawMessage, error) {
+func (*testHub) Tell(string, any) error                                  { return nil }
+func (*testHub) Broadcast(context.Context, assistant.Broadcast)          {}
+func (*testHub) InboxChanged(context.Context, w.InboxChanged)            {}
+func (*testHub) CredentialRevoked(context.Context, string) (bool, error) { return false, nil }
+func (*testHub) DeviceCall(context.Context, assistant.DeviceCall) (json.RawMessage, error) {
 	return nil, errors.New("no devices")
 }
-func (testHub) NotifyRequest(context.Context, assistant.NotifyRequest) (assistant.NotifyResult, error) {
+func (*testHub) NotifyRequest(context.Context, assistant.NotifyRequest) (assistant.NotifyResult, error) {
 	return assistant.NotifyResult{}, nil
 }
-func (testHub) Snapshot(context.Context, assistant.Snapshot) (assistant.SnapshotResult, error) {
+func (*testHub) Snapshot(context.Context, assistant.Snapshot) (assistant.SnapshotResult, error) {
 	return assistant.SnapshotResult{}, nil
 }
 
