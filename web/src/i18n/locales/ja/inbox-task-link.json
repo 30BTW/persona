@@ -44,5 +44,6 @@
   "field_direction": "方向性（任意）",
   "field_parent": "親タスク（任意）",
   "placement_none": "指定なし",
-  "create_bind_entity": "同時にエンティティを継続フォローする"
+  "create_bind_entity": "同時にエンティティを継続フォローする",
+  "mail_thread_grouping_hint": "同じアカウントとフォルダ内の件名で自動的にまとまります（件名がない場合は送信者別）。"
 }

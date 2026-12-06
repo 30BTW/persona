@@ -2399,13 +2399,14 @@ export function TaskDetailView({
                             <span
                               className="task-detail-source-icon"
                               data-source={item.sourceKind}
+                              data-source-icon={otherSourceIcon(item.sourceKind)}
                               aria-hidden="true"
                             >
                               <Icon name={otherSourceIcon(item.sourceKind)} size={13} />
                             </span>
                             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="task-detail-other-title">{item.title}</span>
+                                <span className="task-detail-other-title" title={item.title}>{item.title}</span>
                                 <span className="task-detail-link-kind">{badgeText}</span>
                                 {!binding && (
                                   <span className="tasks-core-pill" data-tone={linkRoleTone(item.link.role)}>
@@ -2425,7 +2426,13 @@ export function TaskDetailView({
                                 )}
                               </div>
                               {item.secondaryRef && (
-                                <span className="truncate text-submeta text-ink-3">{item.secondaryRef}</span>
+                                <span
+                                  className="truncate text-submeta text-ink-3"
+                                  title={item.secondaryRef}
+                                  data-testid="task-links-other-detail"
+                                >
+                                  {item.secondaryRef}
+                                </span>
                               )}
                             </div>
                             {item.safeUrl && (

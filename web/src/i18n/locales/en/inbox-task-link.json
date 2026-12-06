@@ -48,5 +48,6 @@
   "field_direction": "Direction (optional)",
   "field_parent": "Parent task (optional)",
   "placement_none": "None",
-  "create_bind_entity": "Also follow entity for future updates"
+  "create_bind_entity": "Also follow entity for future updates",
+  "mail_thread_grouping_hint": "Automatically grouped by normalized subject within the same account and folder (by sender if there is no subject)."
 }

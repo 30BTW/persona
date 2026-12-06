@@ -134,6 +134,8 @@ export interface InboxExternalEntity {
   ref: ExternalRef;
   kind: string;
   label: string;
+  name?: string;
+  detail?: string;
   default_bind: boolean;
   delivery_route: "agent_if_live" | "supervisor_first";
 }

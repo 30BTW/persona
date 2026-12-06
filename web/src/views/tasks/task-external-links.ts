@@ -463,6 +463,35 @@ function extractBindingExternalRef(link: TaskLinkRecord): ExternalRef | undefine
   return candidate as ExternalRef;
 }
 
+function extractBindingDetail(link: TaskLinkRecord | undefined): string | undefined {
+  if (!link?.meta || typeof link.meta !== "object" || !("detail" in link.meta)) return undefined;
+  const raw = (link.meta as { detail?: unknown }).detail;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return trimmed || undefined;
+}
+
+function isGenericProviderLabel(rawLabel: string | undefined, provider: string): boolean {
+  const label = rawLabel?.trim().toLowerCase() ?? "";
+  if (!label) return true;
+  const p = provider.trim().toLowerCase();
+  if (label === p) return true;
+  if ((p === "lark" || p === "feishu") && (label === "lark" || label === "feishu")) return true;
+  if ((p === "mail" || p === "email") && (label === "mail" || label === "email")) return true;
+  return false;
+}
+
+function isMailThreadRef(ref: ExternalRef): boolean {
+  const provider = ref.provider.trim().toLowerCase();
+  const itemKind = ref.item?.kind?.trim().toLowerCase() ?? "";
+  return (provider === "mail" || provider === "email") && (itemKind === "thread" || itemKind === "mail_thread");
+}
+
+function formatMailThreadContext(ref: ExternalRef): string | undefined {
+  const parts = [ref.channel?.trim(), ref.container?.id?.trim()].filter(Boolean);
+  return parts.length ? parts.join(" · ") : undefined;
+}
+
 function formatBindingLabel(ref: ExternalRef): { title: string; secondaryRef?: string } {
   const container = ref.container?.id?.trim();
   const item = ref.item?.id?.trim();
@@ -746,6 +775,12 @@ export function partitionExternalSources(
 
   // Attach each external binding to its matching repo/other item, or synthesize a clean source row.
   for (const binding of allBindings) {
+    const backingLink = bindingLinks.get(binding.id);
+    const bindingDetail = extractBindingDetail(backingLink);
+    const rawLabel = backingLink?.label?.trim();
+    const readableLabel =
+      rawLabel && !isGenericProviderLabel(rawLabel, binding.external_ref.provider) ? rawLabel : undefined;
+
     const code = bindingCodeInfo(binding.external_ref);
     if (code) {
       let matched = false;
@@ -756,13 +791,15 @@ export function partitionExternalSources(
         );
         if (found) {
           found.binding = binding;
+          if (!found.link.label?.trim() && readableLabel) {
+            found.title = readableLabel;
+          }
           matched = true;
           break;
         }
       }
       if (!matched) {
         const group = ensureGroup(code.repoKey, code.provider, code.repoAddress, code.repoUrl);
-        const backingLink = bindingLinks.get(binding.id);
         const syntheticLink: TaskLinkRecord = backingLink ?? {
           id: `binding:${binding.id}`,
           kind: code.provider === "gitlab" && code.itemKind === "mr" ? "gitlab_mr" : `${code.provider}_${code.itemKind}`,
@@ -772,13 +809,11 @@ export function partitionExternalSources(
           created_at: "",
           updated_at: "",
         };
-        const rawLabel = backingLink?.label?.trim();
-        const isGenericProviderLabel = rawLabel && rawLabel.toLowerCase() === binding.external_ref.provider.toLowerCase();
         group.items.push({
           link: syntheticLink,
           itemKind: code.itemKind,
           numberTag: code.numberTag,
-          title: rawLabel && !isGenericProviderLabel ? rawLabel : `${code.repoAddress} ${code.numberTag}`,
+          title: readableLabel || `${code.repoAddress} ${code.numberTag}`,
           safeUrl: code.safeUrl,
           stateTone: "muted",
           binding,
@@ -792,13 +827,35 @@ export function partitionExternalSources(
     const matchedOther = otherItems.find((item) => !item.binding && matchesOtherSourceBinding(item, binding));
     if (matchedOther) {
       matchedOther.binding = binding;
+      if (
+        readableLabel &&
+        (matchedOther.title === matchedOther.link.external_ref ||
+          isGenericProviderLabel(matchedOther.title, binding.external_ref.provider))
+      ) {
+        matchedOther.title = readableLabel;
+      }
+      if (
+        bindingDetail &&
+        bindingDetail !== matchedOther.title &&
+        (!matchedOther.secondaryRef || matchedOther.secondaryRef === matchedOther.link.external_ref)
+      ) {
+        matchedOther.secondaryRef = bindingDetail;
+      }
       continue;
     }
 
-    const backingLink = bindingLinks.get(binding.id);
     const formatted = formatBindingLabel(binding.external_ref);
-    const rawLabel = backingLink?.label?.trim();
-    const isGenericProviderLabel = rawLabel && rawLabel.toLowerCase() === binding.external_ref.provider.toLowerCase();
+    const provider = binding.external_ref.provider.trim().toLowerCase();
+    const title = readableLabel || formatted.title;
+    const fallbackSecondary = readableLabel
+      ? isMailThreadRef(binding.external_ref)
+        ? formatMailThreadContext(binding.external_ref)
+        : provider === "lark" || provider === "feishu"
+          ? formatted.secondaryRef
+          : formatted.title
+      : formatted.secondaryRef;
+    const rawSecondary = bindingDetail ?? fallbackSecondary;
+    const secondaryRef = rawSecondary && rawSecondary !== title ? rawSecondary : undefined;
     const syntheticLink: TaskLinkRecord = backingLink ?? {
       id: `binding:${binding.id}`,
       kind: "external_binding",
@@ -810,8 +867,8 @@ export function partitionExternalSources(
     otherItems.push({
       link: syntheticLink,
       sourceKind: bindingSourceKind(binding.external_ref),
-      title: rawLabel && !isGenericProviderLabel ? rawLabel : formatted.title,
-      secondaryRef: rawLabel && !isGenericProviderLabel ? formatted.title : formatted.secondaryRef,
+      title,
+      secondaryRef,
       binding,
       bindingOnly: true,
     });

@@ -202,6 +202,8 @@ export interface TaskFromInboxInput {
 export interface TaskInboxBindingInput {
   external_ref: ExternalRef;
   policy?: ExternalPolicy;
+  label?: string;
+  detail?: string;
 }
 
 export interface TaskInboxUndo {

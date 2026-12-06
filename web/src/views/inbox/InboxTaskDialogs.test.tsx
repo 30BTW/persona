@@ -921,4 +921,185 @@ describe("InboxCreateTaskDialog (#22810 P4-20d)", () => {
     expect(document.querySelector('[data-testid="inbox-link-task-dialog"]')).toBeNull();
     expect(document.querySelector('[data-testid="inbox-create-task-dialog"]')).toBeNull();
   });
+
+  it("displays concrete entity identity, mail icon, grouping hint, and forwards label/detail on bind (#24225 P4-24b)", async () => {
+    publishWorkspaceRoster(true);
+    const mailItem: InboxItem = {
+      id: "mail:work:7f4a2c8e9b10:88",
+      manager: "assistant",
+      source: "mail",
+      kind: "mail",
+      account: "work",
+      account_name: "work@example.com",
+      title: "Re: Q3 Roadmap Review",
+      sender: "Alice Chen",
+      preview: "Please confirm the rollout dates.",
+      summary: "Alice asked to confirm Q3 rollout dates.",
+      count: 1,
+      version: "v-mail-1",
+      tier: "action",
+      mail: { account_id: "work", mailbox: "INBOX", uids: [88], from: { name: "Alice Chen", email: "alice@example.com" }, thread: "7f4a2c8e9b10" },
+      external_entities: [
+        {
+          ref: {
+            provider: "mail",
+            channel: "work@example.com",
+            container: { kind: "mailbox", id: "INBOX" },
+            item: { kind: "thread", id: "7f4a2c8e9b10" },
+          },
+          kind: "thread",
+          label: "邮件会话",
+          name: "Q3 Roadmap Review",
+          detail: "work@example.com · INBOX",
+          default_bind: false,
+          delivery_route: "supervisor_first",
+        },
+      ],
+    };
+    const larkTopicAndChatItem: InboxItem = {
+      id: "lark:oc_release:500",
+      manager: "assistant",
+      source: "lark",
+      kind: "mention",
+      account: "feishu",
+      account_name: "Feishu Work",
+      title: "发布窗口确认",
+      where: "Release Team",
+      sender: "Bob",
+      preview: "是否推迟到周四发布？",
+      summary: "确认本周发布窗口。",
+      count: 3,
+      version: "v-lark-1",
+      tier: "action",
+      lark: { feed_id: "oc_release", is_group: true, is_topic: true },
+      external_entities: [
+        {
+          ref: {
+            provider: "lark",
+            container: { kind: "chat", id: "oc_release" },
+            item: { kind: "thread", id: "omt_500" },
+          },
+          kind: "thread",
+          label: "话题",
+          name: "发布窗口确认",
+          detail: "Release Team",
+          default_bind: false,
+          delivery_route: "supervisor_first",
+        },
+        {
+          ref: {
+            provider: "lark",
+            container: { kind: "chat", id: "oc_release" },
+          },
+          kind: "chat",
+          label: "聊天",
+          name: "Release Team",
+          detail: "Feishu Work",
+          default_bind: false,
+          delivery_route: "supervisor_first",
+        },
+      ],
+    };
+
+    const activeTasks = [
+      { id: taskID("task_target_2"), manager: taskManagerID("assistant"), title: "Ship Q3 roadmap", phase: "working", updated_at: "2026-12-06T00:00:00Z" },
+    ];
+    const calls: RecordedCall[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const path = new URL(input, location.origin).pathname;
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ method: init?.method ?? "GET", path, manager: new Headers(init?.headers).get("X-Persona-Manager"), body });
+        if (path === "/api/v1/tasks") return Response.json({ tasks: activeTasks, counts: { open: 1, closed: 0, needs_you: 0 } });
+        if (path === "/api/v1/tasks/task_target_2/inbox-entity-binding") return Response.json({ binding: { id: "bind_mail_1" }, link: { id: "link_b1" } });
+        if (path === "/api/v1/tasks/task_target_2/inbox-items") return Response.json({ links: [{ id: "link_i1" }] });
+        if (path.startsWith("/api/v1/inbox/")) return Response.json(mailItem);
+        return Response.json({});
+      }),
+    );
+
+    // 1. Mail thread in InboxLinkTaskDialog: source bar, mail icon, concrete subject + type badge + account detail + grouping hint + bind payload
+    act(() => root.render(<InboxLinkTaskDialog open items={[mailItem]} onClose={() => {}} />));
+    await flush();
+
+    const sourceBar = document.querySelector<HTMLElement>('[data-testid="inbox-link-source-bar"]');
+    expect(sourceBar?.getAttribute("data-source-icon")).toBe("mail");
+    expect(sourceBar?.textContent).toContain("Re: Q3 Roadmap Review");
+    expect(sourceBar?.textContent).toContain("Alice Chen · work@example.com");
+
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-mode-entity"]')!.click());
+    await flush();
+
+    const summary = document.querySelector<HTMLElement>('[data-testid="inbox-link-entity-summary"]');
+    expect(summary?.getAttribute("data-entity-icon")).toBe("mail");
+    expect(document.querySelector('[data-testid="inbox-link-entity-name"]')?.textContent).toBe("Q3 Roadmap Review");
+    expect(document.querySelector('[data-testid="inbox-link-entity-type"]')?.textContent).toBe("邮件会话");
+    expect(document.querySelector('[data-testid="inbox-link-entity-detail"]')?.textContent).toBe("work@example.com · INBOX");
+    expect(document.querySelector('[data-testid="inbox-link-mail-grouping-hint"]')?.textContent).toContain("规范化主题自动归组");
+
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"]')!.click());
+    await flush();
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')!.click());
+    await flush();
+
+    const mailBindCall = calls.find((c) => c.method === "POST" && c.path === "/api/v1/tasks/task_target_2/inbox-entity-binding");
+    expect(mailBindCall?.body).toEqual({
+      external_ref: mailItem.external_entities![0]!.ref,
+      label: "Q3 Roadmap Review",
+      detail: "work@example.com · INBOX",
+    });
+
+    // 2. Lark dual granularity (topic + chat) in InboxLinkTaskDialog: localized badges (no raw "thread"/"chat" kind enum), switches payload
+    calls.length = 0;
+    act(() => root.render(<InboxLinkTaskDialog open items={[larkTopicAndChatItem]} onClose={() => {}} />));
+    await flush();
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-mode-entity"]')!.click());
+    await flush();
+
+    const choices = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="inbox-link-entity-choice"]')];
+    expect(choices).toHaveLength(2);
+    expect(choices[0]!.textContent).toContain("发布窗口确认");
+    expect(choices[0]!.textContent).toContain("话题");
+    expect(choices[0]!.textContent).toContain("Release Team");
+    expect(choices[0]!.textContent).not.toContain("thread");
+    expect(choices[1]!.textContent).toContain("Release Team");
+    expect(choices[1]!.textContent).toContain("聊天");
+    expect(choices[1]!.textContent).toContain("Feishu Work");
+    expect(document.querySelector('[data-testid="inbox-link-mail-grouping-hint"]')).toBeNull();
+
+    // Switch to whole chat choice and submit
+    act(() => choices[1]!.click());
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"]')!.click());
+    await flush();
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')!.click());
+    await flush();
+
+    const larkBindCall = calls.find((c) => c.method === "POST" && c.path === "/api/v1/tasks/task_target_2/inbox-entity-binding");
+    expect(larkBindCall?.body).toEqual({
+      external_ref: larkTopicAndChatItem.external_entities![1]!.ref,
+      label: "Release Team",
+      detail: "Feishu Work",
+    });
+
+    // 3. Legacy hub item without name/detail falls back cleanly with no duplicate badge or detail line
+    calls.length = 0;
+    act(() => root.render(<InboxLinkTaskDialog open items={[prItem]} onClose={() => {}} />));
+    await flush();
+    expect(document.querySelector('[data-testid="inbox-link-entity-name"]')?.textContent).toBe("nwverse/persona#22810");
+    expect(document.querySelector('[data-testid="inbox-link-entity-type"]')).toBeNull();
+    expect(document.querySelector('[data-testid="inbox-link-entity-detail"]')).toBeNull();
+
+    // 4. InboxCreateTaskDialog shows matching concrete entity info & mail grouping hint
+    act(() => root.render(<InboxCreateTaskDialog open items={[mailItem]} onClose={() => {}} />));
+    await flush();
+    expect(document.querySelector('[data-testid="inbox-create-source-bar"]')?.textContent).toContain("Alice Chen · work@example.com");
+    act(() => document.querySelector<HTMLInputElement>('[data-testid="inbox-create-bind-entity"]')!.click());
+    await flush();
+    expect(document.querySelector('[data-testid="inbox-create-entity-summary"]')?.getAttribute("data-entity-icon")).toBe("mail");
+    expect(document.querySelector('[data-testid="inbox-create-entity-name"]')?.textContent).toBe("Q3 Roadmap Review");
+    expect(document.querySelector('[data-testid="inbox-create-entity-type"]')?.textContent).toBe("邮件会话");
+    expect(document.querySelector('[data-testid="inbox-create-entity-detail"]')?.textContent).toBe("work@example.com · INBOX");
+    expect(document.querySelector('[data-testid="inbox-create-mail-grouping-hint"]')).not.toBeNull();
+  });
 });

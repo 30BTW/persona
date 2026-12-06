@@ -6,14 +6,15 @@ import { bindInboxEntityToTask, linkInboxItemsToTask, listTasks, rebindInboxItem
 import { parseCoreTaskPhase, type TaskSummary } from "../../features/tasks/types";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
-import { refreshInboxItem, type InboxExternalEntity, type InboxItem, type InboxLinkedTask } from "../../lib/inbox";
+import { refreshInboxItem, type InboxItem, type InboxLinkedTask } from "../../lib/inbox";
 import { useInboxWorkScope } from "../../lib/inbox-work";
 import { Button, cx, Dialog, Loading, Pill, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { InboxDialogSourceBar, InboxEntityBindingDetails } from "./InboxEntityFollowCard";
 import {
+  buildEntityBindingInput,
   defaultEntityFor,
-  entityKindIcon,
-  entityRouteHintKey,
+  entityKey,
   hasOpenInboxItems,
   refreshAfterInboxTaskAction,
   undoInboxTaskFilingAction,
@@ -33,17 +34,6 @@ function taskPhaseDotClass(phase: string): string {
   if (parsed === "pending_review") return "bg-ai";
   if (parsed === "done") return "bg-green";
   return "bg-ink-3";
-}
-
-function entityKey(entity: InboxExternalEntity): string {
-  return JSON.stringify([
-    entity.ref.provider,
-    entity.ref.channel ?? "",
-    entity.ref.container?.kind ?? "",
-    entity.ref.container?.id ?? "",
-    entity.ref.item?.kind ?? "",
-    entity.ref.item?.id ?? "",
-  ]);
 }
 
 export function InboxLinkTaskDialog({
@@ -205,7 +195,7 @@ export function InboxLinkTaskDialog({
       if (effectiveMode === "entity" && activeEntity) {
         await bindInboxEntityToTask(
           selectedTaskId,
-          { external_ref: activeEntity.ref },
+          buildEntityBindingInput(activeEntity),
           manager,
         );
         const linkReply = await linkInboxItemsToTask(
@@ -287,6 +277,10 @@ export function InboxLinkTaskDialog({
       }
     >
       <div className="flex flex-col gap-3.5" data-testid="inbox-link-task-dialog" data-dialog-mode={isRebind ? "rebind" : "link"}>
+        {primary && (
+          <InboxDialogSourceBar items={[primary]} testId="inbox-link-source-bar" />
+        )}
+
         {isRebind && rebindFrom && (
           <div
             className="flex items-center gap-2 rounded-control border border-line bg-inset px-3 py-2 text-label text-ink-2"
@@ -451,50 +445,13 @@ export function InboxLinkTaskDialog({
 
             {effectiveMode === "entity" && activeEntity && (
               <div className="flex flex-col gap-2 rounded-control border border-line bg-inset p-2.5" data-testid="inbox-link-entity-panel">
-                {entities.length > 1 ? (
-                  <div className="flex flex-col gap-1" role="radiogroup" aria-label={t("inbox-task-link.entity_select_label")}>
-                    {entities.map((entity) => {
-                      const k = entityKey(entity);
-                      const on = k === entityKey(activeEntity);
-                      return (
-                        <button
-                          key={k}
-                          type="button"
-                          role="radio"
-                          aria-checked={on}
-                          data-testid="inbox-link-entity-choice"
-                          onClick={() => setSelectedEntityKey(k)}
-                          className={cx(
-                            "flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-label transition-colors",
-                            on ? "bg-surface font-medium text-ink shadow-hairline" : "text-ink-2 hover:bg-hover",
-                          )}
-                        >
-                          <Icon name={entityKindIcon(entity.kind)} size={13} className="shrink-0 text-ink-3" />
-                          <span className="min-w-0 flex-1 truncate">{entity.label}</span>
-                          <span className="shrink-0 rounded-chip bg-field px-1.5 py-0.5 text-submeta text-ink-3">{entity.kind}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 text-label font-medium text-ink">
-                    <Icon name={entityKindIcon(activeEntity.kind)} size={14} className="shrink-0 text-accent-ink" />
-                    <span className="min-w-0 flex-1 truncate">{activeEntity.label}</span>
-                  </div>
-                )}
-
-                <p
-                  className="flex items-start gap-1.5 text-submeta leading-relaxed text-ink-2"
-                  data-testid="inbox-link-route-hint"
-                  data-delivery-route={activeEntity.delivery_route}
-                >
-                  <Icon
-                    name={activeEntity.delivery_route === "agent_if_live" ? "bolt" : "shield"}
-                    size={13}
-                    className="mt-0.5 shrink-0 text-accent-ink"
-                  />
-                  <span>{t(entityRouteHintKey(activeEntity.delivery_route))}</span>
-                </p>
+                <InboxEntityBindingDetails
+                  entities={entities}
+                  activeEntity={activeEntity}
+                  disabled={busy}
+                  testIdPrefix="inbox-link"
+                  onSelectEntity={setSelectedEntityKey}
+                />
               </div>
             )}
           </div>

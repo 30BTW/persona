@@ -6,15 +6,14 @@ import { createTaskFromInbox, listTasks } from "../../features/tasks/api";
 import type { TaskSummary } from "../../features/tasks/types";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
-import type { InboxExternalEntity, InboxItem } from "../../lib/inbox";
+import type { InboxItem } from "../../lib/inbox";
 import { useInboxWorkScope } from "../../lib/inbox-work";
 import { navigate } from "../../lib/router";
-import { Button, cx, Dialog, toast } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { Button, Dialog, toast } from "../../ui/atoms";
+import { InboxDialogSourceBar, InboxEntityBindingDetails } from "./InboxEntityFollowCard";
 import {
   defaultEntityFor,
-  entityKindIcon,
-  entityRouteHintKey,
+  entityKey,
   fetchWorkspaceDirections,
   hasOpenInboxItems,
   prefillNotesFromInbox,
@@ -22,17 +21,6 @@ import {
   undoInboxTaskFilingAction,
   type DirectionChoice,
 } from "./inbox-task-link";
-
-function entityKey(entity: InboxExternalEntity): string {
-  return JSON.stringify([
-    entity.ref.provider,
-    entity.ref.channel ?? "",
-    entity.ref.container?.kind ?? "",
-    entity.ref.container?.id ?? "",
-    entity.ref.item?.kind ?? "",
-    entity.ref.item?.id ?? "",
-  ]);
-}
 
 export function InboxCreateTaskDialog({
   open,
@@ -191,14 +179,7 @@ export function InboxCreateTaskDialog({
           void submit();
         }}
       >
-        <div className="flex items-center gap-2 rounded-control border border-line bg-inset px-2.5 py-1.5 text-submeta text-ink-2">
-          <Icon name="inbox" size={13} className="shrink-0 text-ink-3" />
-          <span className="min-w-0 truncate">
-            {items.length === 1
-              ? t("inbox-task-link.source_single", { title: items[0]!.title })
-              : t("inbox-task-link.source_multiple", { count: items.length })}
-          </span>
-        </div>
+        <InboxDialogSourceBar items={items} testId="inbox-create-source-bar" />
 
         <label className="flex flex-col gap-1">
           <span className="text-label font-medium text-ink-2">{t("inbox-task-link.field_title")}</span>
@@ -281,48 +262,13 @@ export function InboxCreateTaskDialog({
             </label>
 
             {followEntity && (
-              <>
-                {entities.length > 1 ? (
-                  <div className="flex flex-col gap-1">
-                    {entities.map((entity) => {
-                      const k = entityKey(entity);
-                      const on = k === entityKey(activeEntity);
-                      return (
-                        <button
-                          key={k}
-                          type="button"
-                          onClick={() => setSelectedEntityKey(k)}
-                          className={cx(
-                            "flex items-center gap-2 rounded-control px-2 py-1 text-left text-label transition-colors",
-                            on ? "bg-surface font-medium text-ink shadow-hairline" : "text-ink-2 hover:bg-hover",
-                          )}
-                        >
-                          <Icon name={entityKindIcon(entity.kind)} size={13} className="shrink-0 text-ink-3" />
-                          <span className="min-w-0 flex-1 truncate">{entity.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5 pl-5 text-submeta text-ink-2">
-                    <Icon name={entityKindIcon(activeEntity.kind)} size={12} className="shrink-0 text-accent-ink" />
-                    <span className="truncate">{activeEntity.label}</span>
-                  </div>
-                )}
-
-                <p
-                  className="flex items-start gap-1.5 pl-5 text-submeta leading-relaxed text-ink-2"
-                  data-testid="inbox-create-route-hint"
-                  data-delivery-route={activeEntity.delivery_route}
-                >
-                  <Icon
-                    name={activeEntity.delivery_route === "agent_if_live" ? "bolt" : "shield"}
-                    size={12}
-                    className="mt-0.5 shrink-0 text-accent-ink"
-                  />
-                  <span>{t(entityRouteHintKey(activeEntity.delivery_route))}</span>
-                </p>
-              </>
+              <InboxEntityBindingDetails
+                entities={entities}
+                activeEntity={activeEntity}
+                disabled={busy}
+                testIdPrefix="inbox-create"
+                onSelectEntity={setSelectedEntityKey}
+              />
             )}
           </div>
         )}

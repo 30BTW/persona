@@ -44,5 +44,6 @@
   "field_direction": "归属方向（可选）",
   "field_parent": "父任务（可选）",
   "placement_none": "不指定",
-  "create_bind_entity": "同时绑定实体持续跟进"
+  "create_bind_entity": "同时绑定实体持续跟进",
+  "mail_thread_grouping_hint": "按同账号、同文件夹下规范化主题自动归组（无主题按发件人）。"
 }

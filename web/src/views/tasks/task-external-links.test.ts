@@ -112,4 +112,181 @@ describe("task-external-links inbox_item & external bindings (#22810 P4-20d)", (
       ["mail", "bind_mail", "realtime", true],
     ]);
   });
+
+  it("prefers persisted concrete entity label and meta.detail over hashes and raw IDs while preserving legacy fallbacks (#24225 P4-24b)", () => {
+    const mailBinding: ExternalBinding = {
+      id: "bind_mail_rich",
+      target_kind: "todo",
+      target_id: "todo_2",
+      external_ref: {
+        provider: "mail",
+        channel: "work@example.com",
+        container: { kind: "mailbox", id: "INBOX" },
+        item: { kind: "thread", id: "7f4a2c8e9b10" },
+      },
+      policy: { mode: "realtime", action_role: "owner" },
+    };
+    const mailMirror = link({
+      id: "lk_bind_mail_rich",
+      kind: "external_binding",
+      external_ref: "binding:bind_mail_rich",
+      role: "context",
+      label: "Q3 Roadmap Review",
+      meta: {
+        binding_id: "bind_mail_rich",
+        external_ref: mailBinding.external_ref,
+        detail: "work@example.com · INBOX",
+      },
+    });
+
+    const mailNoDetailBinding: ExternalBinding = {
+      id: "bind_mail_nodetail",
+      target_kind: "todo",
+      target_id: "todo_2",
+      external_ref: {
+        provider: "mail",
+        channel: "work@example.com",
+        container: { kind: "mailbox", id: "Archive" },
+        item: { kind: "thread", id: "aa11bb22cc33" },
+      },
+      policy: { mode: "realtime", action_role: "owner" },
+    };
+    const mailNoDetailMirror = link({
+      id: "lk_bind_mail_nodetail",
+      kind: "external_binding",
+      external_ref: "binding:bind_mail_nodetail",
+      role: "context",
+      label: "Vendor Contract",
+      meta: {
+        binding_id: "bind_mail_nodetail",
+        external_ref: mailNoDetailBinding.external_ref,
+      },
+    });
+
+    const larkTopicBinding: ExternalBinding = {
+      id: "bind_lark_topic",
+      target_kind: "todo",
+      target_id: "todo_2",
+      external_ref: {
+        provider: "lark",
+        container: { kind: "chat", id: "oc_release" },
+        item: { kind: "thread", id: "omt_500" },
+      },
+      policy: { mode: "realtime", action_role: "owner" },
+    };
+    const larkTopicMirror = link({
+      id: "lk_bind_lark_topic",
+      kind: "external_binding",
+      external_ref: "binding:bind_lark_topic",
+      role: "context",
+      label: "发布窗口确认",
+      meta: {
+        binding_id: "bind_lark_topic",
+        external_ref: larkTopicBinding.external_ref,
+        detail: "Release Team",
+      },
+    });
+
+    const legacyMailBinding: ExternalBinding = {
+      id: "bind_mail_legacy",
+      target_kind: "todo",
+      target_id: "todo_2",
+      external_ref: {
+        provider: "mail",
+        channel: "legacy@example.com",
+        container: { kind: "mailbox", id: "INBOX" },
+        item: { kind: "thread", id: "deadbeef1234" },
+      },
+      policy: { mode: "realtime", action_role: "owner" },
+    };
+    const legacyMailMirror = link({
+      id: "lk_bind_mail_legacy",
+      kind: "external_binding",
+      external_ref: "binding:bind_mail_legacy",
+      role: "context",
+      label: "mail",
+      meta: {
+        binding_id: "bind_mail_legacy",
+        external_ref: legacyMailBinding.external_ref,
+      },
+    });
+
+    const partitioned = partitionExternalSources(
+      [mailMirror, mailNoDetailMirror, larkTopicMirror, legacyMailMirror],
+      [],
+      [mailBinding, mailNoDetailBinding, larkTopicBinding, legacyMailBinding],
+    );
+
+    expect(partitioned.otherItems.map((it) => ({
+      id: it.binding?.id,
+      sourceKind: it.sourceKind,
+      title: it.title,
+      secondaryRef: it.secondaryRef,
+    }))).toEqual([
+      {
+        id: "bind_mail_rich",
+        sourceKind: "mail",
+        title: "Q3 Roadmap Review",
+        secondaryRef: "work@example.com · INBOX",
+      },
+      {
+        id: "bind_mail_nodetail",
+        sourceKind: "mail",
+        title: "Vendor Contract",
+        secondaryRef: "work@example.com · Archive",
+      },
+      {
+        id: "bind_lark_topic",
+        sourceKind: "lark_chat",
+        title: "发布窗口确认",
+        secondaryRef: "Release Team",
+      },
+      {
+        id: "bind_mail_legacy",
+        sourceKind: "mail",
+        title: "INBOX · deadbeef1234",
+        secondaryRef: "legacy@example.com",
+      },
+    ]);
+  });
+
+  it("enriches a matched non-inbox other link with binding meta.detail when attaching a binding", () => {
+    const existingLarkLink = link({
+      id: "lk_existing_chat",
+      kind: "lark_chat",
+      external_ref: "oc_team_sync",
+      role: "context",
+      label: "lark",
+    });
+    const binding: ExternalBinding = {
+      id: "bind_existing_chat",
+      target_kind: "todo",
+      target_id: "todo_3",
+      external_ref: {
+        provider: "lark",
+        container: { kind: "chat", id: "oc_team_sync" },
+      },
+      policy: { mode: "realtime", action_role: "owner" },
+    };
+    const mirror = link({
+      id: "lk_bind_existing",
+      kind: "external_binding",
+      external_ref: "binding:bind_existing_chat",
+      role: "context",
+      label: "Release Team",
+      meta: {
+        binding_id: "bind_existing_chat",
+        external_ref: binding.external_ref,
+        detail: "Feishu Work",
+      },
+    });
+
+    const partitioned = partitionExternalSources([existingLarkLink, mirror], [], [binding]);
+    expect(partitioned.otherItems).toHaveLength(1);
+    expect(partitioned.otherItems[0]).toMatchObject({
+      sourceKind: "lark_chat",
+      title: "Release Team",
+      secondaryRef: "Feishu Work",
+    });
+  });
 });

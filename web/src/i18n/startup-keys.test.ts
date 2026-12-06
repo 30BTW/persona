@@ -109,6 +109,7 @@ describe("startupMatcher", () => {
     for (const key of [
       "action_short", "menu_link_existing", "menu_create_task", "route_agent_if_live", "route_supervisor_first",
       "rebind_title", "rebind_from_notice", "rebind_current", "submit_rebind", "rebound_toast", "rebind_failed", "no_other_active_tasks",
+      "mail_thread_grouping_hint",
     ] as const) {
       for (const catalog of [inboxTaskLinkEn, inboxTaskLinkJa, inboxTaskLinkZh]) expect(catalog[key], key).toMatch(/\S/);
     }
