@@ -1,0 +1,17 @@
+{
+  "$schema": "../../../../schema/module.schema.json",
+  "id": "second-opinion",
+  "api": 1,
+  "origin": "builtin",
+  "title": "Plan & decision second opinion",
+  "feature": "module.second-opinion",
+  "hub_routes": [
+    "POST /api/v1/modules/second-opinion/review",
+    "GET /api/v1/modules/second-opinion/status",
+    "GET /api/v1/modules/second-opinion/policy",
+    "PUT /api/v1/modules/second-opinion/policy"
+  ],
+  "mcp_tools": [
+    "second_opinion"
+  ]
+}

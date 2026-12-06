@@ -136,6 +136,8 @@ type Host interface {
 	WeeklyReview() WeeklyReviewPort
 	// OwnerUtterances is the queue of the owner's own words and its triage (owner_utterances.go): built-in modules only.
 	OwnerUtterances() OwnerUtterancePort
+	// SecondOpinion serves plan and decision second opinions (second_opinion.go).
+	SecondOpinion() SecondOpinionPort
 }
 
 // FullDeviceRequest reports whether the hub relayed a request with full device credentials. An omitted role is

@@ -28,6 +28,21 @@ func ProviderModelCapabilities(models []proto.ProviderModel, model string) (effo
 	return nil, false
 }
 
+// ProviderModelMaxOutputTokens returns the declared maximum output token limit for model from the provider's catalog.
+// Returns 0 when the model is unlisted or declares no positive limit.
+func ProviderModelMaxOutputTokens(models []proto.ProviderModel, model string) int {
+	for _, candidate := range models {
+		if candidate.ID != model {
+			continue
+		}
+		if candidate.MaxOutputTokens > 0 {
+			return candidate.MaxOutputTokens
+		}
+		return 0
+	}
+	return 0
+}
+
 // MessagesEffortForModel applies the provider's declared model capabilities on the Messages API.
 // Three capability states apply when thinking-off is requested:
 //  1. NoEffort == true: omit thinking and output_config.

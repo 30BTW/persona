@@ -53,6 +53,9 @@ func (s *Component) modelBaselineWith(ctx context.Context, p ModelPurpose, resol
 		}
 		return s.translateBaseline(ctx, b), "inbox.triage", nil
 	}
+	if p.ID == PurposeReviewPlan {
+		return assistantwire.ModelBinding{}, "", nil
+	}
 	if p.Kind == "api" {
 		provider := "legacy.ai"
 		if p.ID == "inbox.triage" {
@@ -420,6 +423,7 @@ func (s *Component) ApiConfig(ctx context.Context, b assistantwire.ModelBinding)
 		return c, i18n.Err("assistant-models.err_api_protocol")
 	}
 	c.ModelEfforts, c.ModelNoEffort = ai.ProviderModelCapabilities(providerModels, c.Model)
+	c.ModelMaxOutputTokens = ai.ProviderModelMaxOutputTokens(providerModels, c.Model)
 	c.ReasoningEffort = apiModelEffort(c.API, providerModels, c.Model, c.ReasoningEffort)
 	return c, nil
 }

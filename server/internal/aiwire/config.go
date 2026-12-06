@@ -26,6 +26,9 @@ type Config struct {
 	ModelEfforts []string `json:"-"`
 	// ModelNoEffort reports that the provider catalog explicitly declared this model takes no thinking level.
 	ModelNoEffort bool `json:"-"`
+	// ModelMaxOutputTokens holds the model's declared maximum output token limit from the provider catalog;
+	// 0 means unknown so callers fall back to their own safe default.
+	ModelMaxOutputTokens int `json:"-"`
 	// Bearer sends the key to the Messages API as Authorization: Bearer instead of x-api-key, for gateways that take
 	// only that (what Claude Code does with ANTHROPIC_AUTH_TOKEN). Responses and Chat Completions always use Bearer.
 	Bearer bool `json:"bearer,omitempty"`

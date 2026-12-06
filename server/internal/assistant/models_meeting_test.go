@@ -70,7 +70,7 @@ func TestMeetingPurposesInTheCatalog(t *testing.T) {
 		rows[p.ID] = p
 	}
 	i := slices.Index(ids, models.PurposeSupervise)
-	if i < 0 || i+6 > len(ids) || !slices.Equal(ids[i:i+6], []string{models.PurposeSupervise, purposeMeetingRoom, purposeMeetingMinutes, models.PurposeMain, models.PurposeReviewCode, "extension.curator"}) {
+	if i < 0 || i+7 > len(ids) || !slices.Equal(ids[i:i+7], []string{models.PurposeSupervise, purposeMeetingRoom, purposeMeetingMinutes, models.PurposeMain, models.PurposeReviewCode, models.PurposeReviewPlan, "extension.curator"}) {
 		t.Fatalf("catalog order: %v", ids)
 	}
 	for _, c := range []struct {

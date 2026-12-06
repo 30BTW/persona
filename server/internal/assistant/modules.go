@@ -436,21 +436,32 @@ func (s *Service) moduleFeatures() []string {
 	return out
 }
 
-// moduleTools are the loaded modules' MCP definitions. Off modules contribute none.
-func (s *Service) moduleTools() []proto.Tool {
+// moduleTools are the loaded modules' MCP definitions. Off modules and unavailable tools contribute none.
+func (s *Service) moduleTools(ctx context.Context) []proto.Tool {
 	var out []proto.Tool
 	for _, tool := range s.modules.MCPTools() {
+		if tool.Available != nil && !tool.Available(ctx) {
+			continue
+		}
 		out = append(out, proto.Tool{Name: tool.Name, Description: tool.Description, InputSchema: json.RawMessage(tool.InputSchema)})
 	}
 	return out
 }
 
-// runModuleTool dispatches a loaded module's tool; ok is false for an off or unknown tool. The caller's bare machine
+func (s *Service) moduleToolIfAvailable(ctx context.Context, name string) (proto.Tool, bool) {
+	tool, ok := s.modules.MCPTool(name)
+	if !ok || (tool.Available != nil && !tool.Available(ctx)) {
+		return proto.Tool{}, false
+	}
+	return proto.Tool{Name: tool.Name, Description: tool.Description, InputSchema: json.RawMessage(tool.InputSchema)}, true
+}
+
+// runModuleTool dispatches a loaded module's tool; ok is false for an off, unavailable, or unknown tool. The caller's bare machine
 // and session strings become the contract's ID types here, once, and the module's result becomes the text every
 // tool returns.
 func (s *Service) runModuleTool(ctx context.Context, machine, self, name string, args json.RawMessage) (out string, err error, ok bool) {
 	tool, ok := s.modules.MCPTool(name)
-	if !ok {
+	if !ok || (tool.Available != nil && !tool.Available(ctx)) {
 		return "", nil, false
 	}
 	res, err := tool.Run(ctx, modapi.ToolCall{Machine: wireids.MachineID(machine), Session: wireids.SessionID(self), Args: modapi.ToolArgs(args)})

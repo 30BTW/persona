@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/isolatedreview"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -22,12 +23,7 @@ import (
 )
 
 // Fleet is the manager's inventory, live node connections and fresh Hub trust list.
-type Fleet interface {
-	Summary(string) (devices.Summary, bool)
-	ConnectedNodeIDs() []string
-	PendingMachineIDs(context.Context) ([]string, error)
-	CallNode(context.Context, string, string, json.RawMessage) (json.RawMessage, error)
-}
+type Fleet = isolatedreview.Fleet
 
 // LocalReviewer builds a one-shot request to the trusted node selected for
 // this launcher. The node still verifies the launcher and its isolation.
@@ -83,24 +79,16 @@ func APIReviewer(ctx context.Context, fleet Fleet, manager string, selection ext
 }
 
 func validModel(model string) bool {
-	return model == "" || proto.ValidModelID(model)
+	return isolatedreview.ValidModel(model)
 }
 
 func validAPIEffort(effort string) bool {
-	return effort == "" || effort == "off" || slices.Contains(proto.EffortWords, effort)
+	return isolatedreview.ValidAPIEffort(effort)
 }
 
 // SupportsAPIEffort checks an explicit review effort against the config resolved for that selection.
 func SupportsAPIEffort(cfg ai.Config, effort string) bool {
-	if !validAPIEffort(effort) || cfg.ModelNoEffort || cfg.ReasoningEffort == "" {
-		return false
-	}
-	// Older provider inventories list only positive efforts, with off
-	// available separately. apiConfig already maps it to their protocol.
-	if len(cfg.ModelEfforts) > 0 && !slices.Contains(cfg.ModelEfforts, effort) && !ai.ChatNoThinking(effort) {
-		return false
-	}
-	return ai.ApplyReasoningEffort(map[string]any{}, cfg.API, cfg.Model, cfg.ReasoningEffort)
+	return isolatedreview.SupportsAPIEffort(cfg, effort)
 }
 
 func boundReview(manager string, machine wireids.MachineID, review Run) Run {
@@ -131,7 +119,7 @@ func reviewViaAPI(ctx context.Context, client *ai.Client, run extwire.WebBundleR
 	reply, err := client.Chat(ctx, ai.Request{
 		System:    prompts.RenderWebBundleReview(prompts.WebBundleReview{Language: string(lang)}),
 		Messages:  []ai.Message{{Role: ai.RoleUser, Content: string(evidence)}},
-		MaxTokens: 8192, BoundOutput: true, SessionID: string(run.Job.Binding.SessionID),
+		MaxTokens: isolatedreview.DynamicMaxTokens(client.Config(), 8192, 16384), BoundOutput: true, SessionID: string(run.Job.Binding.SessionID),
 	})
 	switch {
 	case reply.Truncated || ai.IsContextTooLong(err) || errors.Is(err, ai.ErrRefused):
@@ -163,20 +151,11 @@ func dispatch(ctx context.Context, fleet Fleet, machine string, request extwire.
 
 // TrustedMachine finds an online computer that the Hub confirms is trusted.
 func TrustedMachine(ctx context.Context, fleet Fleet, machine string) (devices.Summary, bool) {
-	if fleet == nil || machine == "" {
-		return devices.Summary{}, false
-	}
-	s, ok := fleet.Summary(machine)
-	if !ok || !slices.Contains(fleet.ConnectedNodeIDs(), s.ID) {
-		return devices.Summary{}, false
-	}
-	pending, err := fleet.PendingMachineIDs(ctx)
-	return s, err == nil && !slices.Contains(pending, s.ID)
+	return isolatedreview.TrustedMachine(ctx, fleet, machine)
 }
 
 func trusted(ctx context.Context, fleet Fleet, machine string) bool {
-	s, ok := TrustedMachine(ctx, fleet, machine)
-	return ok && s.ID == machine
+	return isolatedreview.Trusted(ctx, fleet, machine)
 }
 
 // CheckSessions keeps a review's session identities out of ordinary conversation operations.

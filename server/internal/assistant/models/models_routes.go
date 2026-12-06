@@ -46,7 +46,7 @@ func (c *Component) ModelPurpose(ctx context.Context, id string, providers []Mod
 	if isExtensionPurpose(p.ID) && !readOnly {
 		p.Candidates = c.purposeCandidates(ctx, p.ID, r.Candidates, p.Effective)
 	}
-	if p.Kind == "api" {
+	if p.Kind == "api" && p.ID != PurposeReviewPlan {
 		p.MachineID = c.host.Settings(ctx).machineID // where a launcher picked for it runs (models_run.go)
 	}
 	stored := c.StoredLaunchers(ctx)
@@ -102,7 +102,7 @@ func (c *Component) ModelPurpose(ctx context.Context, id string, providers []Mod
 		p.Status = room // it follows a main chat on Codex, say: no room starts until a Claude Code launcher is picked here
 	} else if scope := c.purposeScopeStatus(ctx, l, p.Effective.Provider, p.MachineID); p.Kind == "launcher" && scope != "" {
 		p.Status = scope // the provider is out of the main chat's computer's scope: why it does not run there
-	} else if p.ID == PurposeReviewCode && p.Effective.Provider == "" {
+	} else if (p.ID == PurposeReviewCode || p.ID == PurposeReviewPlan) && p.Effective.Provider == "" {
 		p.Status = ModelUnverified
 	} else if !slices.Contains(p.ProviderIDs, p.Effective.Provider) && !c.purposeMachineOffers(ctx, p) {
 		// The provider list leaves out a runtime's launchers: one the machine's picker offers for this headless purpose
@@ -487,6 +487,9 @@ func (c *Component) ModelConfigRoutes() {
 			}
 			apierr.Write(w, status, err)
 			return
+		}
+		if id == PurposeReviewPlan {
+			c.host.ProfileChanged(ctx)
 		}
 		// Read the saved settings with a memo created after the write.
 		detail(WithSettingsMemo(ctx), w, r)

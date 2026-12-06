@@ -92,4 +92,26 @@ func TestSessionReviewEmptySummarySafeFallback(t *testing.T) {
 			t.Fatalf("cardOf.Text = %q, want Independent review without body", vc.Text)
 		}
 	})
+
+	t.Run("plan and decision second opinion keep concise single-sentence summary", func(t *testing.T) {
+		for _, kind := range []proto.ReviewKind{proto.ReviewKindPlan, proto.ReviewKindDecision} {
+			ix := proto.Interaction{
+				ID:                "so_v_" + string(kind),
+				Kind:              proto.IxQuestion,
+				ToolName:          sessionReviewTool,
+				ReviewKind:        kind,
+				ReviewContentHash: "sha256:" + strings.Repeat("b", 64),
+				Summary:           "No blocking issues found; check uncovered scope.",
+				ReviewReport:      "### Uncovered Scope\n- LONG_MARKDOWN_SECOND_OPINION_BODY",
+				Questions: []proto.Question{{
+					Question: "Second opinion\n\n### Findings\nLONG_MARKDOWN_SECOND_OPINION_BODY",
+					Header:   "Second opinion",
+				}},
+			}
+			vc := cardOf(ix)
+			if vc.Text != ix.Summary || strings.Contains(vc.Text, "LONG_MARKDOWN_SECOND_OPINION_BODY") {
+				t.Fatalf("%s: cardOf.Text = %q, want concise summary %q", kind, vc.Text, ix.Summary)
+			}
+		}
+	})
 }

@@ -89,4 +89,18 @@ describe("Persona's plan card", () => {
     expect(startPlan).toHaveBeenCalledTimes(1);
     expect(dismissPlan).not.toHaveBeenCalled();
   });
+
+  it("shows the lazy Second Opinion entry point only when module.second-opinion is enabled", async () => {
+    await show(plan(task("Tidy the notes", "box")));
+    expect(host.querySelector("[data-plan-second-opinion]")).toBeNull();
+
+    Object.assign(getState(), { features: ["module.second-opinion"] });
+    await show(plan(task("Tidy the notes", "box")));
+    expect(host.querySelector("[data-plan-second-opinion]")).not.toBeNull();
+    expect(footer().map((b) => b.textContent)).toEqual([
+      t("assistant-tasks.plan_dismiss"),
+      t("assistant-tasks.plan_edit"),
+      t("assistant-tasks.plan_start"),
+    ]);
+  });
 });

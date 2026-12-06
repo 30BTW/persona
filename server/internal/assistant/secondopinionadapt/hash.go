@@ -1,0 +1,281 @@
+package secondopinionadapt
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/modapi"
+)
+
+type canonicalPlanTask struct {
+	Title      string `json:"title"`
+	Prompt     string `json:"prompt"`
+	Machine    string `json:"machine"`
+	Cwd        string `json:"cwd"`
+	Launcher   string `json:"launcher"`
+	Model      string `json:"model"`
+	Effort     string `json:"effort"`
+	Permission string `json:"permission"`
+	Readonly   bool   `json:"readonly"`
+}
+
+type canonicalPlanHashPayload struct {
+	Kind   string              `json:"kind"`
+	PlanID string              `json:"plan_id"`
+	Tasks  []canonicalPlanTask `json:"tasks"`
+}
+
+type canonicalDecisionOption struct {
+	Label   string `json:"label"`
+	LeadsTo string `json:"leads_to"`
+}
+
+type canonicalDecisionHashPayload struct {
+	Kind          string                    `json:"kind"`
+	TodoID        string                    `json:"todo_id"`
+	AskedAt       string                    `json:"asked_at"`
+	Title         string                    `json:"title"`
+	Question      string                    `json:"question"`
+	Headline      string                    `json:"headline"`
+	Detail        string                    `json:"detail"`
+	Recommend     string                    `json:"recommend"`
+	WhyOwner      string                    `json:"why_owner"`
+	CostOfWaiting string                    `json:"cost_of_waiting"`
+	Options       []canonicalDecisionOption `json:"options"`
+}
+
+func marshalCanonicalJSON(v any) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+}
+
+func sha256Prefixed(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// PlanContentHash returns the deterministic sha256:<64hex> content hash matching Web's planContentHash.
+func PlanContentHash(plan assistantwire.SecondOpinionPlanInput) string {
+	tasks := make([]canonicalPlanTask, len(plan.Tasks))
+	for i, t := range plan.Tasks {
+		perm := strings.TrimSpace(t.Permission)
+		if perm == "default" {
+			perm = ""
+		}
+		tasks[i] = canonicalPlanTask{
+			Title:      strings.TrimSpace(t.Title),
+			Prompt:     strings.TrimSpace(t.Prompt),
+			Machine:    strings.TrimSpace(t.Machine),
+			Cwd:        strings.TrimSpace(t.Cwd),
+			Launcher:   strings.TrimSpace(t.Launcher),
+			Model:      strings.TrimSpace(t.Model),
+			Effort:     strings.TrimSpace(t.Effort),
+			Permission: perm,
+			Readonly:   t.Readonly,
+		}
+	}
+	return sha256Prefixed(marshalCanonicalJSON(canonicalPlanHashPayload{
+		Kind:   string(modapi.SecondOpinionKindPlan),
+		PlanID: string(plan.PlanID),
+		Tasks:  tasks,
+	}))
+}
+
+// DecisionContentHash returns the deterministic sha256:<64hex> content hash matching Web's decisionContentHash.
+func DecisionContentHash(dec assistantwire.SecondOpinionDecisionInput) string {
+	askedAt := ""
+	if !dec.AskedAt.IsZero() {
+		askedAt = dec.AskedAt.UTC().Truncate(time.Second).Format(time.RFC3339)
+	}
+	opts := make([]canonicalDecisionOption, len(dec.Options))
+	for i, o := range dec.Options {
+		opts[i] = canonicalDecisionOption{
+			Label:   strings.TrimSpace(o.Label),
+			LeadsTo: strings.TrimSpace(o.LeadsTo),
+		}
+	}
+	return sha256Prefixed(marshalCanonicalJSON(canonicalDecisionHashPayload{
+		Kind:          string(modapi.SecondOpinionKindDecision),
+		TodoID:        string(dec.TodoID),
+		AskedAt:       askedAt,
+		Title:         strings.TrimSpace(dec.Title),
+		Question:      strings.TrimSpace(dec.Question),
+		Headline:      strings.TrimSpace(dec.Headline),
+		Detail:        strings.TrimSpace(dec.Detail),
+		Recommend:     strings.TrimSpace(dec.Recommend),
+		WhyOwner:      strings.TrimSpace(dec.WhyOwner),
+		CostOfWaiting: strings.TrimSpace(dec.CostOfWaiting),
+		Options:       opts,
+	}))
+}
+
+func mergeDraftTasks(plan assistantwire.SecondOpinionPlanInput, drafts []modapi.SecondOpinionDraftTask) (assistantwire.SecondOpinionPlanInput, error) {
+	if len(drafts) == 0 {
+		return plan, nil
+	}
+	if len(drafts) != len(plan.Tasks) {
+		return assistantwire.SecondOpinionPlanInput{}, fmt.Errorf("draft_tasks length %d does not match plan tasks length %d", len(drafts), len(plan.Tasks))
+	}
+	merged := plan
+	merged.Tasks = make([]assistantwire.SecondOpinionPlanTaskInput, len(plan.Tasks))
+	for i, orig := range plan.Tasks {
+		d := drafts[i]
+		orig.Title = d.Title
+		orig.Prompt = d.Prompt
+		orig.Machine = d.Machine
+		orig.Cwd = d.Cwd
+		orig.Launcher = d.Launcher
+		orig.Model = d.Model
+		orig.Effort = d.Effort
+		orig.Permission = d.Permission
+		orig.Readonly = d.Readonly
+		merged.Tasks[i] = orig
+	}
+	return merged, nil
+}
+
+func assemblePlanDocument(plan assistantwire.SecondOpinionPlanInput, focus string) string {
+	var b strings.Builder
+	b.WriteString("# Authoritative Task Plan\n")
+	fmt.Fprintf(&b, "Plan ID: %s\n", plan.PlanID)
+	if plan.DirectionID != "" || plan.DirectionName != "" {
+		fmt.Fprintf(&b, "Direction: %s (%s)\n", strings.TrimSpace(plan.DirectionName), strings.TrimSpace(string(plan.DirectionID)))
+	}
+	if g := strings.TrimSpace(plan.DirectionGoal); g != "" {
+		fmt.Fprintf(&b, "Direction Goal: %s\n", g)
+	}
+	if g := strings.TrimSpace(plan.UserGoal); g != "" {
+		fmt.Fprintf(&b, "User Goal: %s\n", g)
+	}
+	for i, t := range plan.Tasks {
+		fmt.Fprintf(&b, "\n## Task %d: %s\n", i+1, strings.TrimSpace(t.Title))
+		fmt.Fprintf(&b, "- Machine: %s\n- Cwd: %s\n", strings.TrimSpace(t.Machine), strings.TrimSpace(t.Cwd))
+		if t.Repo != "" {
+			fmt.Fprintf(&b, "- Repo: %s\n", strings.TrimSpace(t.Repo))
+		}
+		if t.Launcher != "" || t.Model != "" || t.Effort != "" {
+			fmt.Fprintf(&b, "- Execution: launcher=%s model=%s effort=%s\n", strings.TrimSpace(t.Launcher), strings.TrimSpace(t.Model), strings.TrimSpace(t.Effort))
+		}
+		fmt.Fprintf(&b, "- Permission: %s (readonly=%t)\n", strings.TrimSpace(t.Permission), t.Readonly)
+		if t.Supervisor != "" {
+			fmt.Fprintf(&b, "- Supervisor: %s\n", strings.TrimSpace(t.Supervisor))
+		}
+		if t.Goal != "" {
+			fmt.Fprintf(&b, "- Goal: %s\n", strings.TrimSpace(t.Goal))
+		}
+		if t.DoneWhen != "" {
+			fmt.Fprintf(&b, "- Done When: %s\n", strings.TrimSpace(t.DoneWhen))
+		}
+		if len(t.WritePrefixes) > 0 {
+			fmt.Fprintf(&b, "- Write Prefixes: %s\n", strings.Join(t.WritePrefixes, ", "))
+		}
+		if len(t.ChangedFiles) > 0 {
+			fmt.Fprintf(&b, "- Changed Files: %s\n", strings.Join(t.ChangedFiles, ", "))
+		}
+		if t.WorkspaceHint != "" {
+			fmt.Fprintf(&b, "- Workspace: %s\n", strings.TrimSpace(t.WorkspaceHint))
+		}
+		if t.Context != "" {
+			fmt.Fprintf(&b, "- Context:\n%s\n", strings.TrimSpace(t.Context))
+		}
+		fmt.Fprintf(&b, "- Prompt:\n%s\n", strings.TrimSpace(t.Prompt))
+	}
+	if f := strings.TrimSpace(focus); f != "" {
+		fmt.Fprintf(&b, "\n## Requested Focus\n%s\n", f)
+	}
+	return b.String()
+}
+
+func assembleDecisionDocument(dec assistantwire.SecondOpinionDecisionInput, focus string) string {
+	var b strings.Builder
+	b.WriteString("# Authoritative Owner Decision\n")
+	fmt.Fprintf(&b, "Todo ID: %s\nTitle: %s\n", dec.TodoID, strings.TrimSpace(dec.Title))
+	if dec.DirectionID != "" || dec.DirectionName != "" {
+		fmt.Fprintf(&b, "Direction: %s (%s)\n", strings.TrimSpace(dec.DirectionName), strings.TrimSpace(string(dec.DirectionID)))
+	}
+	if g := strings.TrimSpace(dec.DirectionGoal); g != "" {
+		fmt.Fprintf(&b, "Direction Goal: %s\n", g)
+	}
+	if n := strings.TrimSpace(dec.Notes); n != "" {
+		fmt.Fprintf(&b, "Task Notes: %s\n", n)
+	}
+	if !dec.AskedAt.IsZero() {
+		fmt.Fprintf(&b, "Asked At: %s\n", dec.AskedAt.UTC().Format(time.RFC3339))
+	}
+	if dec.Headline != "" {
+		fmt.Fprintf(&b, "Headline: %s\n", strings.TrimSpace(dec.Headline))
+	}
+	if dec.Question != "" {
+		fmt.Fprintf(&b, "Question: %s\n", strings.TrimSpace(dec.Question))
+	}
+	if dec.Detail != "" {
+		fmt.Fprintf(&b, "Detail:\n%s\n", strings.TrimSpace(dec.Detail))
+	}
+	if dec.Verdict != "" {
+		fmt.Fprintf(&b, "Verdict: %s\n", strings.TrimSpace(dec.Verdict))
+	}
+	if dec.Summary != "" {
+		fmt.Fprintf(&b, "Summary: %s\n", strings.TrimSpace(dec.Summary))
+	}
+	if dec.Recommend != "" {
+		fmt.Fprintf(&b, "Recommended Option: %s\n", strings.TrimSpace(dec.Recommend))
+	}
+	if dec.WhyOwner != "" {
+		fmt.Fprintf(&b, "Why Owner Must Decide: %s\n", strings.TrimSpace(dec.WhyOwner))
+	}
+	if dec.CostOfWaiting != "" {
+		fmt.Fprintf(&b, "Cost Of Waiting: %s\n", strings.TrimSpace(dec.CostOfWaiting))
+	}
+	if dec.Risk != "" {
+		fmt.Fprintf(&b, "Risk: %s\n", strings.TrimSpace(dec.Risk))
+	}
+	if dec.Stands != "" {
+		fmt.Fprintf(&b, "Current Standing: %s\n", strings.TrimSpace(dec.Stands))
+	}
+	if dec.Background != "" {
+		fmt.Fprintf(&b, "Background: %s\n", strings.TrimSpace(dec.Background))
+	}
+	if dec.FollowUpPreview != "" {
+		fmt.Fprintf(&b, "Follow-up Preview: %s\n", strings.TrimSpace(dec.FollowUpPreview))
+	}
+	if len(dec.Options) > 0 {
+		b.WriteString("\n## Options\n")
+		for i, o := range dec.Options {
+			fmt.Fprintf(&b, "%d. %s", i+1, strings.TrimSpace(o.Label))
+			if lt := strings.TrimSpace(o.LeadsTo); lt != "" {
+				fmt.Fprintf(&b, " -> %s", lt)
+			}
+			b.WriteByte('\n')
+		}
+	}
+	if len(dec.Reviews) > 0 {
+		b.WriteString("\n## Recent Supervision Reviews\n")
+		start := 0
+		if len(dec.Reviews) > 5 {
+			start = len(dec.Reviews) - 5
+		}
+		for _, r := range dec.Reviews[start:] {
+			fmt.Fprintf(&b, "- [%s] verdict=%s", r.At.UTC().Format(time.RFC3339), strings.TrimSpace(r.Verdict))
+			if r.Reason != "" {
+				fmt.Fprintf(&b, " reason=%s", strings.TrimSpace(r.Reason))
+			}
+			if r.Note != "" {
+				fmt.Fprintf(&b, " note=%s", strings.TrimSpace(r.Note))
+			}
+			b.WriteByte('\n')
+		}
+	}
+	if f := strings.TrimSpace(focus); f != "" {
+		fmt.Fprintf(&b, "\n## Requested Focus\n%s\n", f)
+	}
+	return b.String()
+}

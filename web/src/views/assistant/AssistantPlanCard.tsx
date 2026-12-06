@@ -37,6 +37,7 @@ import { TaskWorkspaceEditor, TaskWorkspaceLine } from "./TaskWorkspace";
 // The plan's brief and editor remain separate intent-loaded chunks inside this on-demand card implementation.
 const PlanBrief = lazy(() => import("./TaskBrief").then((m) => ({ default: m.PlanBrief })));
 const PlanEditDialog = lazyPage(() => import("./PlanEdit").then((m) => m.PlanEditDialog));
+const SecondOpinionPanel = lazy(() => import("./SecondOpinionPanel"));
 
 const PERMISSION: Record<string, string> = { acceptEdits: t("assistant-tasks.perm_accept_edits"), plan: t("assistant-tasks.perm_plan"), auto: t("assistant-tasks.perm_auto"), bypassPermissions: t("assistant-tasks.perm_bypass"), default: t("assistant-tasks.perm_default") };
 
@@ -154,6 +155,11 @@ type PlanCardViewProps = {
 export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoice, workspaceChoice, setRemember, setScheduleGrant, setEditing, setUltraChoice, setWorkspaceChoice, numberClass, rememberClass, rule }: PlanCardViewProps) {
   const busy = useFeed((s) => s.busy[plan.id]);
   const machines = useStore((s) => s.machines);
+  const secondOpinionOn = useStore((s) => hubHas(s.features, "module.second-opinion"));
+  const chatManager = useLinkManager();
+  const chosen = useChosenManager();
+  const [secondOpinionPlanId, setSecondOpinionPlanId] = useState<string | null>(null);
+  const secondOpinionOpen = secondOpinionPlanId === plan.id;
   const grantId = useId();
   const blocked = usePlanUltracodeBlocked(plan);
   const [legacyOverlap, setLegacyOverlap] = useState<{ planId: string; message: string; todoId: string; todoUrl: string }>({ planId: "", message: "", todoId: "", todoUrl: "" });
@@ -467,6 +473,27 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
               {t("assistant-tasks.plan_dismiss")}
             </button>
           </div>
+        </div>
+      )}
+      {secondOpinionOn && (
+        <div data-plan-second-opinion className="flex flex-col gap-2">
+          {!secondOpinionOpen ? (
+            <div className="flex items-center">
+              <Button tone="quiet" disabled={busy} onClick={() => setSecondOpinionPlanId(plan.id)} className="whitespace-nowrap">
+                {t("assistant-second-opinion.trigger")}
+              </Button>
+            </div>
+          ) : (
+            <Suspense fallback={<Loading />}>
+              <SecondOpinionPanel
+                key={plan.id}
+                kind="plan"
+                plan={editedPlan}
+                manager={chatManager ?? chosen ?? undefined}
+                onClose={() => setSecondOpinionPlanId(null)}
+              />
+            </Suspense>
+          )}
         </div>
       )}
       {/* Start stays in reach (#3822): a card taller than the tray it scrolls in (several tasks, an opened brief) keeps

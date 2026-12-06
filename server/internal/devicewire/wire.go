@@ -166,6 +166,7 @@ var readCallMethodList = []string{
 	"git.diff",
 	"git.log",
 	"worktree.status",
+	"worktree.read_tracked",
 	"node.info",
 	"node.doctor",
 	"proc.list",

@@ -44,7 +44,13 @@ export function SessionReviewCard({ ix }: { ix: Interaction }) {
   const model = ix.reviewer_model?.trim() ?? "";
   const reviewer = launcher && model && model !== launcher ? `${launcher} (${model})` : launcher || model;
   if (reviewer) parts.push(reviewer);
-  const kicker = ix.summary?.trim() || (parts.length > 0 ? parts.join(" · ") : q.header || t("chat-interactions.question"));
+  const kindLabel = ix.review_kind === "plan"
+    ? t("assistant-second-opinion.kind_plan")
+    : ix.review_kind === "decision"
+      ? t("assistant-second-opinion.kind_decision")
+      : "";
+  const baseKicker = ix.summary?.trim() || (parts.length > 0 ? parts.join(" · ") : q.header || t("chat-interactions.question"));
+  const kicker = kindLabel ? `${kindLabel} · ${baseKicker}` : baseKicker;
   const title = q.question.split(/\r?\n/, 1)[0].trim() || q.header || t("chat-interactions.question");
   return (
     <Card
@@ -65,7 +71,12 @@ export function SessionReviewCard({ ix }: { ix: Interaction }) {
     >
       {/* the report's first lines in the card, the whole of it in Details beside the chat (#24195) */}
       <CardText id={`${ix.id}:report`} title={title} text={ix.review_report ?? ""} look="markdown" lines={6}
-        className="rounded-control bg-inset px-3 py-2.5 shadow-hairline" data-review-report="" />
+        className="rounded-control bg-inset px-3 py-2.5 shadow-hairline" data-review-report="" data-review-kind={ix.review_kind || "code"} />
+      {kindLabel && (
+        <p data-review-advisory className="text-submeta text-ink-3">
+          {t("assistant-second-opinion.advisory_only")}
+        </p>
+      )}
     </Card>
   );
 }

@@ -226,3 +226,52 @@ func TestSessionReviewCardEdgeCasesSafeCardAndCodeFenceClip(t *testing.T) {
 		}
 	})
 }
+
+func TestSessionReviewCardPlanAndDecisionPrefixAndNesting(t *testing.T) {
+	v := assistantwire.AskView{
+		Agent:      "Deploy rollout",
+		Machine:    "Mac",
+		OpenLabel:  "Open",
+		OpenURL:    "https://hub.example/s/mac/src-1",
+		OpenInline: true,
+	}
+	for _, tc := range []struct {
+		kind   proto.ReviewKind
+		lang   i18n.Lang
+		prefix string
+	}{
+		{proto.ReviewKindPlan, i18n.En, "Plan second opinion"},
+		{proto.ReviewKindPlan, i18n.ZhHans, "方案二审"},
+		{proto.ReviewKindDecision, i18n.En, "Decision second opinion"},
+		{proto.ReviewKindDecision, i18n.Ja, "判断のセカンドオピニオン"},
+	} {
+		ix := proto.Interaction{
+			ID:                "so_card_1",
+			MachineID:         "mac",
+			SessionID:         "src-1",
+			Kind:              proto.IxQuestion,
+			ToolName:          sessionReviewTool,
+			Format:            "markdown",
+			Summary:           "1 blocking risk found",
+			ReviewKind:        tc.kind,
+			ReviewContentHash: "sha256:" + strings.Repeat("a", 64),
+			ReviewReport:      "### Findings\n1. **[blocking] Missing rollback**",
+			Questions: []proto.Question{{
+				Question: "Plan review",
+				Options:  []proto.QuestionOption{{Label: "Revise"}, {Label: "Dismiss", Action: proto.QuestionOptionDefer}},
+			}},
+		}
+		raw := interactionCard(tc.lang, ix, v).JSON()
+		if err := botcard.ValidateCardNesting(raw); err != nil {
+			t.Fatalf("%s/%s ValidateCardNesting: %v\n%s", tc.kind, tc.lang, err, raw)
+		}
+		if !strings.Contains(raw, tc.prefix+" · 1 blocking risk found") {
+			t.Errorf("%s/%s missing title prefix %q:\n%s", tc.kind, tc.lang, tc.prefix, raw)
+		}
+		for _, forbid := range []string{`"tag":"form"`, `"tag":"table"`, `"tag":"collapsible_panel"`} {
+			if strings.Contains(raw, forbid) {
+				t.Errorf("%s/%s contains forbidden nested tag %s:\n%s", tc.kind, tc.lang, forbid, raw)
+			}
+		}
+	}
+}

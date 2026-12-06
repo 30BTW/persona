@@ -1110,7 +1110,7 @@ func TestBackgroundSupervisorModelPurpose(t *testing.T) {
 		t.Fatalf("catalog: %d %s", r.Code, r.Body.String())
 	}
 	listed := slices.DeleteFunc(slices.Clone(catalog.Purposes), func(p models.ModelPurpose) bool { return p.ID != models.PurposeSupervise })
-	if len(listed) != 1 || catalog.Purposes[len(catalog.Purposes)-5].ID != models.PurposeSupervise || catalog.Purposes[len(catalog.Purposes)-4].ID != purposeMeetingRoom {
+	if len(listed) != 1 || catalog.Purposes[len(catalog.Purposes)-6].ID != models.PurposeSupervise || catalog.Purposes[len(catalog.Purposes)-5].ID != purposeMeetingRoom {
 		t.Fatalf("the catalog's rows for it: %+v", listed)
 	}
 	if own := purposeOf(t, s, models.PurposeSupervise); !reflect.DeepEqual(listed[0], own) || own.Description == "" || own.Launch != "headless" {

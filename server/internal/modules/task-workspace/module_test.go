@@ -91,6 +91,7 @@ func (testPrompts) ToolPrompt(name string) (string, modapi.ToolSchema) {
 }
 
 func (h *testHost) OwnerUtterances() modapi.OwnerUtterancePort { return h.words }
+func (h *testHost) SecondOpinion() modapi.SecondOpinionPort    { return nil }
 
 func (h *testHost) AddBackgroundJob(name string, run func(context.Context) error) error {
 	if h.jobs == nil {

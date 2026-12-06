@@ -333,6 +333,7 @@ func (h scheduleHost) SessionsMuted(ctx context.Context, machine string) ([]prot
 func (h scheduleHost) SettingsMachineID(ctx context.Context) string {
 	return h.s.settingsMachineID(ctx)
 }
+func (h scheduleHost) SettingsMain(ctx context.Context) string { return h.s.settings(ctx).Main }
 
 func (h scheduleHost) SignalScheduledTodoSaveFailed(task schedule.Task, run schedule.ScheduleRun, detail string) {
 	h.s.signalScheduledTodoSaveFailed(task, run, detail)

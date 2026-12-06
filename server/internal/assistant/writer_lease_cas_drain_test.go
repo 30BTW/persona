@@ -423,8 +423,8 @@ func TestConcurrentScheduleSameTaskFieldMergeAndFallbackReceiptIdempotency(t *te
 	}
 
 	// Fallback receipt claim must remain idempotent across stale concurrent managers.
-	p1 := briefSchedulePort{s: s1}
-	p2 := briefSchedulePort{s: s2}
+	p1 := s1.schedule()
+	p2 := s2.schedule()
 	if !p1.ClaimFallbackReceipt(t.Context(), "morning:2026-12-04") {
 		t.Fatal("first fallback receipt claim should succeed")
 	}

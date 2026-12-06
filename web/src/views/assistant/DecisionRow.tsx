@@ -8,7 +8,7 @@
 // written answer uses the decision's ask or routed answer on an older hub (DecisionReply).
 import { cardOffer } from "../../lib/card-actions";
 import { openTask } from "../../lib/handoff";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
 import { EvidenceLinks } from "./EvidenceLink";
@@ -20,13 +20,15 @@ import { hubHas, refreshTodos, useStore } from "../../lib/store";
 import { askOptions, type AskResponse, type Todo, type TodoAsk } from "../../lib/todos";
 import { parseTodoDecisionOutsideKind } from "../../lib/todo-board-wire";
 import type { TodoDecisionOption } from "../../lib/todo-board-wire";
-import { Button, cx, IconButton, Menu, Spinner, toast, useMenu } from "../../ui/atoms";
+import { Button, cx, IconButton, Loading, Menu, Spinner, toast, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { DisclosureButton } from "../../ui/Disclosure";
 import { useClamped } from "../../ui/use-clamped";
 import type { MenuItem } from "../../ui/menu-model";
 import { RecommendedTag } from "../../ui/RecommendedTag";
 import { BriefingMark } from "./BriefingMark";
+
+const SecondOpinionPanel = lazy(() => import("./SecondOpinionPanel"));
 
 /** Where answering the round stands: not yet, being sent, or answered (with what the row then says). */
 type Answering = { state: "idle" } | { state: "busy"; key: string } | { state: "done"; text: string };
@@ -111,6 +113,10 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
   const [blocker, setBlocker] = useState<Blocker>();
   const replyId = useId();
   const todoAsks = useStore((s) => hubHas(s.features, "todo_asks"));
+  const secondOpinionOn = useStore((s) => hubHas(s.features, "module.second-opinion"));
+  const secondOpinionTarget = `${todo.id}:${ask.asked_at}`;
+  const [secondOpinionOpenKey, setSecondOpinionOpenKey] = useState<string | null>(null);
+  const secondOpinionOpen = secondOpinionOpenKey === secondOpinionTarget;
   // an answer of one's own where the hub offers it (`card.actions`, #24222); a hub before #24104 offers it wherever it can go
   const replyTarget = cardOffer(ask.card, "write_other", true).offered ? decisionReplyTarget(todo, ask, todoAsks) : undefined;
   // Admit one answer synchronously, before React disables the other buttons.
@@ -282,6 +288,27 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
             <Button tone="secondary" onClick={() => navigate({ name: "session", mid: blocker.mid!, sid: blocker.sid!, view: "term" })} className="shrink-0">
               {t("assistant-decisionrow.open_terminal")}
             </Button>
+          )}
+        </div>
+      )}
+      {secondOpinionOn && answering.state !== "done" && !replyDone && (
+        <div data-decision-second-opinion className="flex min-w-0 flex-col gap-1.5">
+          {!secondOpinionOpen ? (
+            <div className="flex items-center">
+              <Button tone="quiet" disabled={disabled} onClick={() => setSecondOpinionOpenKey(secondOpinionTarget)} className="whitespace-nowrap">
+                {t("assistant-second-opinion.trigger")}
+              </Button>
+            </div>
+          ) : (
+            <Suspense fallback={<Loading />}>
+              <SecondOpinionPanel
+                key={secondOpinionTarget}
+                kind="decision"
+                decision={{ todo, ask }}
+                manager={todo.manager}
+                onClose={() => setSecondOpinionOpenKey(null)}
+              />
+            </Suspense>
           )}
         </div>
       )}

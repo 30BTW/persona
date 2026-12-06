@@ -138,7 +138,7 @@ var ModelCategoryIDs = []string{"assistant", "agent.new", "kb", "inbox.triage", 
 // in the order of Agents' uses, then the background supervisor's (#5806), then the In-meeting conversation's and
 // Meeting minutes' (#7980), then Main chat and Code review (review.code), last so the rows the apps drew before each
 // was listed keep their order; category-default assignment and model profiles must not write them.
-var ModelConfigIDs = append(slices.Clone(ModelCategoryIDs), PurposeAgent, PurposeLarkAgent, PurposeSupervise, kb.PurposeMeetingRoom, kb.PurposeMeetingMinutes, PurposeMain, PurposeReviewCode)
+var ModelConfigIDs = append(slices.Clone(ModelCategoryIDs), PurposeAgent, PurposeLarkAgent, PurposeSupervise, kb.PurposeMeetingRoom, kb.PurposeMeetingMinutes, PurposeMain, PurposeReviewCode, PurposeReviewPlan)
 
 // AgentsOverride: a use of Agents the user may set apart, the AI twin (#4232) or Lark /agent. With nothing saved it
 // follows Agents; every other use follows its category only.
@@ -197,6 +197,8 @@ const (
 	PurposeTimelineImportance = "timeline.importance"
 	// PurposeReviewCode is the opt-in model purpose for independent code reviews.
 	PurposeReviewCode = "review.code"
+	// PurposeReviewPlan is the opt-in direct-API model purpose for second opinions on plans and decisions.
+	PurposeReviewPlan = "review.plan"
 )
 
 // ModelPurposes are the uses; Name, Group and Uses hold catalog names (assistant-models), read in a language by
@@ -264,6 +266,8 @@ var ModelPurposes = []ModelPurpose{
 	{ID: kb.PurposeMeetingRoom, Group: "group_assistant", Kind: "launcher", Parent: "assistant"},
 	// Independent code reviews: opt-in launcher purpose, cross-machine and read-only compatible only.
 	{ID: PurposeReviewCode, Group: "group_agents", Kind: "launcher", Uses: []modelUse{{Name: "use_review_code"}}},
+	// Plan & decision second opinion: opt-in direct-API purpose, empty means disabled (never falls back to legacy.ai).
+	{ID: PurposeReviewPlan, Group: "group_agents", Kind: "api", Uses: []modelUse{{Name: "use_review_plan"}}},
 }
 
 // OwnModelRecord: a use under a category that keeps a record of its own, so it can be set apart from the category:

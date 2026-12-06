@@ -1,21 +1,26 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"maps"
-	"slices"
+	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/isolatedreview"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -26,14 +31,15 @@ func (s *Service) modulePorts() modapi.Ports {
 		Todos:    briefTodoPort{s: s},
 		Inbox:    briefInboxPort{s: s},
 		Later:    briefLaterPort{s: s},
-		Schedule: briefSchedulePort{s: s},
+		Schedule: s.schedule(),
 		Feed:     briefFeedPort{s: s},
 		Delivery: briefDeliveryPort{s: s},
-		DayRecap: briefDayRecapPort{s: s},
+		DayRecap: s.knowledge,
 		Prompts:  briefPromptPort{},
 
 		WeeklyReview:    weeklyReviewPort{s: s},
 		OwnerUtterances: ownerwords.NewPort(ownerWordsHost{s, s}), // with its triage, which the Task Workspace runs
+		SecondOpinion:   secondopinionadapt.NewPort(secondOpinionHost{s: s}),
 	}
 }
 
@@ -196,13 +202,8 @@ func toBriefSetup(b *setupBlock) *modapi.BriefSetup {
 		return nil
 	}
 	out := &modapi.BriefSetup{Week: b.Week}
-	if len(b.Suggestions) > 0 {
-		out.Suggestions = make([]modapi.BriefSetupSuggestion, len(b.Suggestions))
-		for i, sg := range b.Suggestions {
-			out.Suggestions[i] = modapi.BriefSetupSuggestion{
-				ID: sg.ID, Setting: sg.Setting, Count: sg.Count, Minutes: sg.Minutes, Text: sg.Text, Link: sg.Link,
-			}
-		}
+	for _, sg := range b.Suggestions {
+		out.Suggestions = append(out.Suggestions, modapi.BriefSetupSuggestion{ID: sg.ID, Setting: sg.Setting, Count: sg.Count, Minutes: sg.Minutes, Text: sg.Text, Link: sg.Link})
 	}
 	return out
 }
@@ -212,13 +213,8 @@ func fromBriefSetup(b *modapi.BriefSetup) *setupBlock {
 		return nil
 	}
 	out := &setupBlock{Week: b.Week}
-	if len(b.Suggestions) > 0 {
-		out.Suggestions = make([]setupSuggestion, len(b.Suggestions))
-		for i, sg := range b.Suggestions {
-			out.Suggestions[i] = setupSuggestion{
-				ID: sg.ID, Setting: sg.Setting, Count: sg.Count, Minutes: sg.Minutes, Text: sg.Text, Link: sg.Link,
-			}
-		}
+	for _, sg := range b.Suggestions {
+		out.Suggestions = append(out.Suggestions, setupSuggestion{ID: sg.ID, Setting: sg.Setting, Count: sg.Count, Minutes: sg.Minutes, Text: sg.Text, Link: sg.Link})
 	}
 	return out
 }
@@ -364,195 +360,170 @@ func (p briefLaterPort) Rows(ctx context.Context, lang, web string, now time.Tim
 	return toBriefBoardRows(rows), total
 }
 
-// ---- DayRecapPort ----
+// ---- SecondOpinionPort ----
 
-type briefDayRecapPort struct{ s *Service }
+type secondOpinionHost struct{ s *Service }
 
-func (p briefDayRecapPort) TodaysRecordings(ctx context.Context, now time.Time, loc *time.Location) []modapi.BriefDayRecording {
-	e, err := p.s.knowledge.Get(ctx)
-	if err != nil {
+func (h secondOpinionHost) Setting(ctx context.Context, key string, dst any) (bool, error) {
+	if st := h.s.store(); st != nil {
+		return st.Setting(ctx, key, dst)
+	}
+	return false, nil
+}
+func (h secondOpinionHost) PutSetting(ctx context.Context, key string, value any) error {
+	if st := h.s.store(); st != nil {
+		return st.PutSetting(ctx, key, value)
+	}
+	return nil
+}
+func (h secondOpinionHost) ResolveReviewPlan(ctx context.Context) (assistantwire.ModelBinding, ai.Config, string, error) {
+	b, err := h.s.models().ResolveModel(ctx, models.PurposeReviewPlan)
+	if err != nil || b.Provider == "" {
+		return b, ai.Config{}, "", err
+	}
+	cfg, err := h.s.models().ApiConfig(ctx, b)
+	return b, cfg, h.s.models().ModelBindingFingerprint(ctx, b), err
+}
+func (h secondOpinionHost) AIClient(cfg ai.Config) *ai.Client { return h.s.models().AiClient(cfg) }
+
+type secondOpinionFleet struct {
+	Devices
+	trust MachineTrust
+}
+
+func (f secondOpinionFleet) PendingMachineIDs(ctx context.Context) ([]string, error) {
+	if f.trust != nil {
+		return f.trust.PendingMachineIDs(ctx)
+	}
+	if mt, ok := f.Devices.(MachineTrust); ok {
+		return mt.PendingMachineIDs(ctx)
+	}
+	return nil, isolatedreview.ErrUnavailable
+}
+
+func (h secondOpinionHost) Fleet() isolatedreview.Fleet {
+	if h.s.devs == nil {
 		return nil
 	}
-	recs := e.TodaysDayRecordings(now, loc)
-	if len(recs) == 0 {
-		return nil
-	}
-	out := make([]modapi.BriefDayRecording, len(recs))
-	for i := range recs {
-		rec := &recs[i]
-		start, end := e.DaySpan(rec, now)
-		row := modapi.BriefDayRecording{
-			ID: string(rec.ID), Part: rec.Part, StartedAt: rec.StartedAt, Duration: rec.Duration,
-			Chars: rec.Chars, RecapState: string(rec.RecapState), SpanStart: start, SpanEnd: end,
-		}
-		if rec.Coverage != nil {
-			row.HasCoverage = true
-			row.CoverageTo = rec.Coverage.To
-			row.Gaps = make([]modapi.BriefDayCoverageGap, len(rec.Coverage.Gaps))
-			for j, g := range rec.Coverage.Gaps {
-				row.Gaps[j] = modapi.BriefDayCoverageGap{From: g.From, To: g.To, Reason: g.Reason}
-			}
-		}
-		if rc, err := e.ReadDayRecap(string(rec.ID)); err == nil {
-			dr := &modapi.BriefDayRecap{
-				GeneratedAt: rc.GeneratedAt, CoversTo: rc.Covers.To,
-				Final: rc.Final, Partial: rc.Partial, Summary: rc.Summary,
-				Timeline: make([]modapi.BriefDayTimelineEntry, len(rc.Timeline)),
-				Actions:  make([]modapi.BriefDayRecapAction, len(rc.Actions)),
-			}
-			for j, en := range rc.Timeline {
-				dr.Timeline[j] = modapi.BriefDayTimelineEntry{
-					From: en.From, To: en.To, Meeting: en.Kind == kb.RecapMeeting, Title: en.Title,
-				}
-			}
-			for j, a := range rc.Actions {
-				dr.Actions[j] = modapi.BriefDayRecapAction{
-					At: a.At, Who: a.Who, What: a.What, TodoID: a.TodoID,
-				}
-			}
-			row.Recap = dr
-		}
-		out[i] = row
-	}
-	return out
+	return secondOpinionFleet{Devices: h.s.devs, trust: h.s.trustSrc}
 }
-
-// ---- SchedulePort ----
-
-type briefSchedulePort struct{ s *Service }
-
-func (p briefSchedulePort) MorningFactsDue(ctx context.Context, weekday int) bool {
-	sc, err := p.s.schedule().LockedSchedule(ctx)
+func (h secondOpinionHost) Location(ctx context.Context) *time.Location { return h.s.location(ctx) }
+func (h secondOpinionHost) Lang(ctx context.Context) i18n.Lang          { return h.s.lang(ctx) }
+func (h secondOpinionHost) Now() time.Time                              { return time.Now() }
+func (h secondOpinionHost) RecordWorkEvent(ctx context.Context, e db.WorkEvent) {
+	h.s.rememberWorkEvent(e)
+	if st, ok := h.s.store().(workStore); ok {
+		h.s.writeWorkEvent(ctx, st, e)
+	}
+}
+func (h secondOpinionHost) LoadPlan(ctx context.Context, id assistantwire.PlanID) (assistantwire.SecondOpinionPlanInput, bool, error) {
+	p, err := h.s.loadPlan(ctx, string(id))
 	if err != nil {
-		return false
+		return assistantwire.SecondOpinionPlanInput{}, false, nil
 	}
-	defer sc.Mu.Unlock()
-	for _, t := range sc.Tasks {
-		if t.ID == "morning" && t.Enabled && t.Repeat == schedule.RepeatDaily && t.Facts && schedule.Hhmm.MatchString(t.Time) &&
-			(len(t.Weekdays) == 0 || slices.Contains(t.Weekdays, weekday)) {
-			return true
-		}
-	}
-	return false
+	return h.s.secondOpinionPlanInput(p), true, nil
 }
-
-// ClaimFallbackReceipt persists the receipt before any channel is asked to send. A receipt write that fails fails
-// closed: no unremembered card goes out, and the next attempt can try the durable claim again. The map is separate from
-// the 200-entry display history, so ordinary run trimming cannot forget it.
-func (p briefSchedulePort) ClaimFallbackReceipt(ctx context.Context, key string) bool {
-	s := p.s
-	sc, err := s.schedule().LockedSchedule(ctx)
-	if err != nil {
-		return false
+func (h secondOpinionHost) LoadDecision(ctx context.Context, id wireids.TodoID) (assistantwire.SecondOpinionDecisionInput, bool, error) {
+	_ = h.s.ensureTodosLoaded(ctx)
+	t, ok := h.s.todoNow(string(id))
+	if !ok {
+		return assistantwire.SecondOpinionDecisionInput{}, false, nil
 	}
-	defer sc.Mu.Unlock()
-	if _, ok := sc.BriefFallbacks[key]; ok {
-		return false
+	return h.s.secondOpinionDecisionInput(ctx, t), true, nil
+}
+func (h secondOpinionHost) SessionWorktree(ctx context.Context, machine wireids.MachineID, session wireids.SessionID) (assistantwire.SecondOpinionSessionWorktree, bool) {
+	canon := h.s.canonical(string(machine))
+	if canon == "" || session == "" {
+		return assistantwire.SecondOpinionSessionWorktree{}, false
 	}
-	now := time.Now().UTC()
-	next := maps.Clone(sc.BriefFallbacks)
-	if next == nil {
-		next = map[string]time.Time{}
+	if c, ok := h.s.session(ctx, canon, string(session)); ok && c.Cwd != "" {
+		return assistantwire.SecondOpinionSessionWorktree{MachineID: wireids.MachineID(canon), Cwd: c.Cwd}, true
 	}
-	next[key] = now
-	if st := s.store(); st != nil {
-		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if cas, ok := st.(settingRevisionCAS); ok {
-			cur := next
-			for range maxSettingCASAttempts {
-				newRev, saved, err := cas.CompareSettingRevision(wctx, schedule.BriefFallbacksKey, sc.FallbacksRev, cur)
-				if err != nil {
-					s.observeStoreWriteErr(err)
-					s.logf("briefing fallback receipt %s: %v", key, err)
-					return false
-				}
-				if saved {
-					sc.FallbacksRev = newRev
-					sc.BriefFallbacks = cur
-					return true
-				}
-				var fresh map[string]time.Time
-				freshRev, _, err := cas.SettingWithRevision(wctx, schedule.BriefFallbacksKey, &fresh)
-				if err != nil {
-					s.logf("reload briefing fallback receipts after conflict: %v", err)
-					return false
-				}
-				if fresh == nil {
-					fresh = map[string]time.Time{}
-				}
-				sc.FallbacksRev = freshRev
-				if _, exists := fresh[key]; exists {
-					sc.BriefFallbacks = fresh
-					return false
-				}
-				cur = maps.Clone(fresh)
-				cur[key] = now
+	if t, ok := h.s.taskOfAny(ctx, canon, string(session)); ok {
+		for _, a := range t.Agents {
+			if a.SessionID == string(session) && a.Cwd != "" && (a.MachineID == "" || h.s.canonical(a.MachineID) == canon) {
+				return assistantwire.SecondOpinionSessionWorktree{MachineID: wireids.MachineID(canon), Cwd: a.Cwd}, true
 			}
-			s.logf("briefing fallback receipt %s: %v", key, schedule.ErrScheduleCASConflict)
-			return false
-		}
-		if err := st.PutSetting(wctx, schedule.BriefFallbacksKey, next); err != nil {
-			s.observeStoreWriteErr(err)
-			s.logf("briefing fallback receipt %s: %v", key, err)
-			return false
 		}
 	}
-	sc.BriefFallbacks = next
-	return true
+	return assistantwire.SecondOpinionSessionWorktree{}, false
 }
-
-func (p briefSchedulePort) ResolveFallbackTarget(ctx context.Context, task modapi.BriefTaskInfo, run modapi.BriefScheduleRun) (sessionID, machineID, machineName string, ok bool) {
-	s := p.s
-	sessionID = run.SessionID
-	if sessionID == "" {
-		sessionID = task.SessionID
-	}
-	if sessionID == "" {
-		sessionID = task.RunSessionID
-	}
-	cfg := s.settings(ctx)
-	if sessionID == "" {
-		sessionID = cfg.Main
-	}
-	machine := run.MachineID
-	if machine == "" {
-		machine = task.MachineID
-	}
-	if machine == "" {
-		machine = cfg.MachineID
-	}
-	m, found := s.device(ctx, machine)
-	if !found {
-		return "", "", "", false
-	}
-	return sessionID, m.ID, m.Name, true
+func (h secondOpinionHost) GitIdentity(ctx context.Context, machine wireids.MachineID, cwd string) (proto.RepositoryIdentity, error) {
+	var out proto.RepositoryIdentity
+	err := h.s.call(ctx, string(machine), proto.MethodGitStatus, proto.GitIdentityParams{Cwd: cwd, IdentityOnly: true}, &out)
+	return out, err
 }
-
-func (p briefSchedulePort) RetryNotStarted(taskID string, failed modapi.BriefScheduleRun) {
-	s := p.s
-	delay := schedule.RunRetryDelay
-	if s.runRetry > 0 {
-		delay = s.runRetry
-	}
-	run := schedule.ScheduleRun{
-		ID: failed.ID, RefID: failed.RefID, SessionID: failed.SessionID, MachineID: failed.MachineID,
-		Due: failed.Due, Retried: failed.Retried, Manual: failed.Manual,
-	}
-	go func() {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		<-timer.C
-		rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		cur, ok := s.schedule().RetryStillDue(rctx, taskID, run)
-		cancel()
-		if !ok {
-			return
+func (h secondOpinionHost) ReadTrackedFiles(ctx context.Context, machine wireids.MachineID, params proto.WorktreeReadTrackedParams) (proto.WorktreeReadTrackedResult, error) {
+	var out proto.WorktreeReadTrackedResult
+	err := h.s.call(ctx, string(machine), proto.MethodWorktreeReadTracked, params, &out)
+	return out, err
+}
+func (s *Service) secondOpinionPlanInput(p *TaskPlan) assistantwire.SecondOpinionPlanInput {
+	in := assistantwire.SecondOpinionPlanInput{PlanID: assistantwire.PlanID(p.ID), Tasks: make([]assistantwire.SecondOpinionPlanTaskInput, len(p.Tasks))}
+	for i, t := range p.Tasks {
+		if in.DirectionID == "" {
+			in.DirectionID = assistantwire.SecondOpinionDirectionID(cmp.Or(t.DirectionID, t.Supervisor))
 		}
-		if _, err := s.schedule().RunTask(cur, failed.Due, time.Now(), false, true); err != nil {
-			s.logf("task %s briefing retry: %v", taskID, err)
+		if in.UserGoal == "" && t.Brief != nil && t.Brief.Request != nil {
+			in.UserGoal = t.Brief.Request.Text
 		}
-	}()
+		item := assistantwire.SecondOpinionPlanTaskInput{
+			Title: t.Title, Prompt: t.Prompt, Context: t.Context, Machine: t.Machine, Cwd: t.Cwd, Repo: t.Repo,
+			Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, Permission: t.Permission, Readonly: t.Readonly,
+			Goal: t.Goal, DoneWhen: strings.Join(t.DoneWhen, "; "), Supervisor: t.Supervisor,
+		}
+		if t.WriteScope != nil {
+			item.WritePrefixes, item.ChangedFiles = t.WriteScope.WritePrefixes, t.WriteScope.ChangedFiles
+		}
+		if t.Workspace != nil {
+			item.WorkspaceHint = cmp.Or(t.Workspace.Branch, t.Workspace.Mode)
+		}
+		in.Tasks[i] = item
+	}
+	if d := s.directionOf(string(in.DirectionID)); d != nil {
+		in.DirectionName, in.DirectionGoal = d.Name, d.Notes
+	}
+	return in
+}
+func (s *Service) secondOpinionDecisionInput(ctx context.Context, t Todo) assistantwire.SecondOpinionDecisionInput {
+	in := assistantwire.SecondOpinionDecisionInput{TodoID: wireids.TodoID(t.ID), Title: t.Title, Notes: t.Notes}
+	if dirID, d, ok := s.directionForTodo(ctx, t); ok {
+		in.DirectionID = assistantwire.SecondOpinionDirectionID(dirID)
+		if d != nil {
+			in.DirectionName, in.DirectionGoal = d.Name, d.Notes
+		}
+	}
+	if a, ok := s.todoAsksInZone(ctx, s.location(ctx), map[string]bool{t.ID: true})[t.ID]; ok {
+		in.AskedAt, in.Question, in.Headline, in.Detail = a.AskedAt, a.Question, a.Headline, a.Detail
+		in.Verdict, in.Summary, in.Recommend, in.WhyOwner = a.Verdict, a.Summary, a.Recommend, a.WhyOwner
+		in.CostOfWaiting, in.Risk, in.Stands, in.Background, in.FollowUpPreview = a.CostOfWaiting, a.Risk, a.Stands, a.Background, a.FollowUpPreview
+		for _, o := range a.Options {
+			in.Options = append(in.Options, assistantwire.SecondOpinionDecisionOptionInput{Label: o.Label, LeadsTo: o.LeadsTo})
+		}
+	}
+	if t.Supervision != nil {
+		for _, r := range t.Supervision.Reviews {
+			in.Reviews = append(in.Reviews, assistantwire.SecondOpinionDecisionReviewInput{Verdict: r.Verdict, Note: r.Note, At: r.At})
+		}
+	}
+	return in
+}
+func (s *Service) recordSecondOpinionPlanOutcome(ctx context.Context, p *TaskPlan, action modapi.SecondOpinionAction) {
+	if port, ok := s.modules.SecondOpinion().(*secondopinionadapt.Port); ok && p != nil {
+		port.RecordPlanOutcome(ctx, assistantwire.PlanID(p.ID), action, secondopinionadapt.PlanContentHash(s.secondOpinionPlanInput(p)))
+	}
+}
+func (s *Service) secondOpinionDecisionSnapshot(ctx context.Context, todoID string) (string, string) {
+	if t, found := s.todoNow(todoID); found {
+		in := s.secondOpinionDecisionInput(ctx, t)
+		return secondopinionadapt.DecisionContentHash(in), in.Recommend
+	}
+	return "", ""
+}
+func (s *Service) recordSecondOpinionDecisionOutcome(ctx context.Context, todoID string, action modapi.SecondOpinionAction, preHash string) {
+	if port, ok := s.modules.SecondOpinion().(*secondopinionadapt.Port); ok && todoID != "" {
+		port.RecordDecisionOutcome(ctx, wireids.TodoID(todoID), action, preHash)
+	}
 }
 
 // ---- FeedPort ----
@@ -602,7 +573,7 @@ func (p briefDeliveryPort) SendFallback(ctx context.Context, req modapi.BriefFal
 
 	// deliver preserves this stable notification ID (push/pushResult would replace it with a random one).
 	s.noteAsked(req.Run.SessionID)
-	space, spaceKnown := s.scheduledTaskSpace(ctx, req.Run.RefID)
+	space, spaceKnown := s.schedule().TaskSpace(ctx, req.Run.RefID)
 	entry := notificationEntry{
 		id:         "ntf_brief_fallback_" + req.ID,
 		kind:       assistantwire.NotificationKindRoutinePush,
@@ -678,17 +649,4 @@ func (briefPromptPort) Translate(lang, key string, args map[string]any) string {
 		return i18n.T(i18n.Lang(lang), key)
 	}
 	return i18n.T(i18n.Lang(lang), key, i18n.Args(args))
-}
-
-// scheduledTaskSpace is the space of scheduled task id ("" the main one) and whether the task is known.
-func (s *Service) scheduledTaskSpace(ctx context.Context, id string) (string, bool) {
-	sc, err := s.schedule().LockedSchedule(ctx)
-	if err != nil {
-		return "", false
-	}
-	defer sc.Mu.Unlock()
-	if i := sc.IndexLocked(id); i >= 0 {
-		return sc.Tasks[i].Space, true
-	}
-	return "", false
 }

@@ -191,6 +191,27 @@ func reviewCodeProviderCompatible(p ModelPurpose, v ModelProvider) bool {
 	}
 }
 
+// reviewPlanProviderCompatible reports whether provider v can serve review.plan over direct HTTP API:
+// either an API-kind provider (excluding unconfigured legacy.* connections lacking credentials) or a
+// Persona-managed Messages launcher with both BaseURL and credentials configured. Pure CLI launchers
+// and desktop apps are rejected.
+func reviewPlanProviderCompatible(v ModelProvider, stored []StoredLauncher) bool {
+	if v.Kind == "api" {
+		if strings.HasPrefix(v.ID, "legacy.") {
+			return v.HasKey
+		}
+		return true
+	}
+	if v.Kind == "launcher" {
+		for _, l := range stored {
+			if v.ID == "launcher."+l.Name {
+				return MessagesAPI(l.API) && l.LaunchBaseURL() != "" && (v.HasKey || l.KeySealed != "")
+			}
+		}
+	}
+	return false
+}
+
 // ModelProviderCompatible is the shared purpose and machine scope used by model settings and launcher pickers.
 func (c *Component) ModelProviderCompatible(p ModelPurpose, v ModelProvider, stored []StoredLauncher) bool {
 	if ExternalProvider(v.ID) {
@@ -198,6 +219,9 @@ func (c *Component) ModelProviderCompatible(p ModelPurpose, v ModelProvider, sto
 	}
 	if src := compat.Source(v.Source); src == proto.SourceClaudeDesktop || src == proto.SourceCodexApp {
 		return p.ID == "agent.new" // desktop apps only open interactive new sessions, never headless or model.run
+	}
+	if p.ID == PurposeReviewPlan {
+		return reviewPlanProviderCompatible(v, stored)
 	}
 	compatible := v.Kind == p.Kind
 	if p.Kind == "launcher" && v.Kind == "api" { // a direct Messages API provider starts Claude on its gateway (#2455)
@@ -544,6 +568,9 @@ func (c *Component) purposeProviderTypeCompatible(p ModelPurpose, v ModelProvide
 	if src := compat.Source(v.Source); src == proto.SourceClaudeDesktop || src == proto.SourceCodexApp {
 		return p.ID == "agent.new"
 	}
+	if p.ID == PurposeReviewPlan {
+		return reviewPlanProviderCompatible(v, stored)
+	}
 	if p.Kind == "launcher" && v.Kind == "api" {
 		return strings.HasPrefix(v.ID, "launcher.") && MessagesAPI(v.API)
 	}
@@ -819,6 +846,9 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 	if p.Kind == "api" {
 		c, err := s.ApiConfig(ctx, b)
 		if err == nil && c.RunLauncher != "" {
+			if p.ID == PurposeReviewPlan {
+				return purposeUnsupportedError(p.ID)
+			}
 			return CheckModelID(b.Model) // passed to the CLI as --model
 		}
 		return err

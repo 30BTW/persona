@@ -28,6 +28,8 @@ type Ports struct {
 	WeeklyReview WeeklyReviewPort
 	// OwnerUtterances is the queue of the owner's own words and its triage (owner_utterances.go).
 	OwnerUtterances OwnerUtterancePort
+	// SecondOpinion is the second-opinion module's port (second_opinion.go).
+	SecondOpinion SecondOpinionPort
 }
 
 // TaskPort reads task/board/direction/metric state and weekly setup suggestions from the core.

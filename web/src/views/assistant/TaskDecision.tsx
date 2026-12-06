@@ -2,18 +2,18 @@ import { CriterionSummary } from "./CriterionSummary";
 // Task-review decisions use the existing row and draft actions, including legacy reviews without an acceptance ask.
 // Dismissal is round-bound and persisted by the manager; Later only defers this browser session, as on reply drafts.
 import { openTask } from "../../lib/handoff";
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, credentialOwner, enc, errorText } from "../../lib/api";
 import { decisionLaterKey, decisionRound } from "../../lib/assistant-entries";
 import { askRow } from "../../lib/brief-rows";
 import { later } from "../../lib/feed";
 import { defaultManager, MANAGER_HEADER, shownManager } from "../../lib/manager-choice";
-import { getState, putTodo, refreshTodos } from "../../lib/store";
+import { getState, hubHas, putTodo, refreshTodos, useStore } from "../../lib/store";
 import { latestReview, reviewState } from "../../lib/supervision";
 import { askOptions, openAsk, personalVerificationAsk, type Todo, type TodoAsk, type TodoStatus } from "../../lib/todos";
 import { StatusMark } from "../../ui/StatusMark";
-import { Button, toast } from "../../ui/atoms";
+import { Button, Loading, toast } from "../../ui/atoms";
 import { AcceptRow } from "./Brief";
 import { BriefingMark } from "./BriefingMark";
 import { DecisionRow } from "./DecisionRow";
@@ -29,6 +29,8 @@ import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
 
 type Review = NonNullable<Todo["decision_review"]>;
 
+const SecondOpinionPanel = lazy(() => import("./SecondOpinionPanel"));
+
 export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock = false, aside = false }: { todo: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; /** Over an Agent's composer (#23243). */ dock?: boolean; /** Drawn in the Needs you tray, the one place that offers Later and Don't handle (#24222, as on iOS). */ aside?: boolean }) {
   const ask = openAsk(todo);
   const detail = useTodoDetail(ask ? undefined : todo.id, todo.manager);
@@ -37,6 +39,10 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
   const admission = useRef(false);
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
+  const secondOpinionTarget = `${todo.id}:${round}`;
+  const [secondOpinionOpenKey, setSecondOpinionOpenKey] = useState<string | null>(null);
+  const secondOpinionOpen = secondOpinionOpenKey === secondOpinionTarget;
+  const secondOpinionOn = useStore((s) => hubHas(s.features, "module.second-opinion"));
   const owner = credentialOwner();
   const manager = todo.manager || defaultManager();
   const selection = shownManager();
@@ -130,6 +136,27 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
       {review?.recommend && <p className="text-xs text-ink-2">{t("assistant-brief.recommend", { option: review.recommend })}</p>}
       {review?.options?.length ? <ul className="text-xs text-ink-2">{review.options.map((option) => <li key={option.label}>{option.label}{option.leads_to ? t("assistant-decisionrow.leads_to", { leads: option.leads_to }) : ""}</li>)}</ul> : null}
       <p className="text-xs text-ink-2">{t("assistant-decisionrow.missing_options")}</p>
+      {secondOpinionOn && (
+        <div data-decision-second-opinion className="flex min-w-0 flex-col gap-1.5">
+          {!secondOpinionOpen ? (
+            <div className="flex items-center">
+              <Button tone="quiet" disabled={busy} onClick={() => setSecondOpinionOpenKey(secondOpinionTarget)} className="whitespace-nowrap">
+                {t("assistant-second-opinion.trigger")}
+              </Button>
+            </div>
+          ) : (
+            <Suspense fallback={<Loading />}>
+              <SecondOpinionPanel
+                key={secondOpinionTarget}
+                kind="decision"
+                decision={{ todo }}
+                manager={manager}
+                onClose={() => setSecondOpinionOpenKey(null)}
+              />
+            </Suspense>
+          )}
+        </div>
+      )}
       <div><Button disabled={busy} onClick={open}>{t("assistant-decisionrow.another")}</Button></div>
     </>}
     {!ask && buttons && controls}

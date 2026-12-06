@@ -1215,6 +1215,8 @@ export interface Interaction {
   reviewer_session_id?: string;
   reviewer_launcher?: string;
   reviewer_model?: string;
+  review_kind?: "code" | "plan" | "decision";
+  review_content_hash?: string;
   screen?: string;
   secret?: boolean;
   dialog?: ScreenDialog;

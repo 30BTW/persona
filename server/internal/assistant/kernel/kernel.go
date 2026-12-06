@@ -365,6 +365,14 @@ func (k *Kernel) MCPTool(name string) (modapi.MCPTool, bool) {
 	return tool, ok
 }
 
+// SecondOpinion returns the wired SecondOpinionPort when available.
+func (k *Kernel) SecondOpinion() modapi.SecondOpinionPort {
+	if k == nil {
+		return nil
+	}
+	return k.ports.SecondOpinion
+}
+
 // BackgroundJobs are the loaded modules' loops in registration order.
 func (k *Kernel) BackgroundJobs() []modapi.BackgroundJob {
 	if k == nil {
@@ -406,6 +414,7 @@ func (h *host) WeeklyReview() modapi.WeeklyReviewPort {
 	return h.ports.WeeklyReview
 }
 func (h *host) OwnerUtterances() modapi.OwnerUtterancePort { return h.ports.OwnerUtterances }
+func (h *host) SecondOpinion() modapi.SecondOpinionPort    { return h.ports.SecondOpinion }
 
 func (h *host) AddSetting(s modapi.Setting) error {
 	switch {

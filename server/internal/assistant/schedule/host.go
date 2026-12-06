@@ -210,6 +210,8 @@ type Host interface {
 	SessionsMuted(ctx context.Context, machine string) ([]proto.Session, map[string]bool, error)
 	// SettingsMachineID is Service.settingsMachineID (6 uses).
 	SettingsMachineID(ctx context.Context) string
+	// SettingsMain is Service.settings(ctx).Main with settingsLastGood fallback (1 use).
+	SettingsMain(ctx context.Context) string
 	// SignalScheduledTodoSaveFailed is Service.signalScheduledTodoSaveFailed (1 uses).
 	SignalScheduledTodoSaveFailed(task Task, run ScheduleRun, detail string)
 	// SkillCatalogFor is Service.skillCatalogFor (1 uses).

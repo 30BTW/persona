@@ -104,6 +104,15 @@ const (
 	AnswerUnconfirmed = "unconfirmed"
 )
 
+// ReviewKind distinguishes independent code review cards from plan and decision second-opinion cards.
+type ReviewKind string
+
+const (
+	ReviewKindCode     ReviewKind = "code"
+	ReviewKindPlan     ReviewKind = "plan"
+	ReviewKindDecision ReviewKind = "decision"
+)
+
 // GatedCommandRisk is the node's static assessment for display on a permission card.
 type GatedCommandRisk string
 
@@ -172,6 +181,8 @@ type Interaction struct {
 	ReviewerSessionID   string          `json:"reviewer_session_id,omitempty"`
 	ReviewerLauncher    string          `json:"reviewer_launcher,omitempty"`
 	ReviewerModel       string          `json:"reviewer_model,omitempty"`
+	ReviewKind          ReviewKind      `json:"review_kind,omitempty"`
+	ReviewContentHash   string          `json:"review_content_hash,omitempty"`
 	ToolInput           json.RawMessage `json:"tool_input,omitempty"`
 	// GatedCommand is set by the node gate from the submitted command. Runtime-supplied values are discarded.
 	GatedCommand *GatedCommandSummary `json:"gated_command,omitempty"`

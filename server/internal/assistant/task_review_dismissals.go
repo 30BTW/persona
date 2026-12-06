@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 const taskReviewDismissalsKey = "assistant.task_review_dismissals"
@@ -241,6 +242,10 @@ func (s *Service) taskReviewDismissalRoutes() {
 				apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("assistant-tasks.decision_review_fields"))
 				return
 			}
+			var preHash string
+			if !undo {
+				preHash, _ = s.secondOpinionDecisionSnapshot(r.Context(), r.PathValue("id"))
+			}
 			state, err := s.changeDecisionDismissal(r.Context(), r.PathValue("id"), at, in.DismissalID, undo)
 			if err != nil {
 				status := http.StatusConflict
@@ -249,6 +254,9 @@ func (s *Service) taskReviewDismissalRoutes() {
 				}
 				apierr.Write(w, status, err)
 				return
+			}
+			if !undo {
+				s.recordSecondOpinionDecisionOutcome(r.Context(), r.PathValue("id"), modapi.SecondOpinionActionRejected, preHash)
 			}
 			s.askChanged(r.Context())
 			apierr.WriteJSON(w, state)

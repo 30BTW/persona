@@ -270,4 +270,24 @@ describe("a finished independent session review", () => {
     expect(text).toContain("Server summary · 2 findings · 1 blocking · codex (gpt-5)");
     expect(text).not.toContain("claude (opus)");
   });
+
+  it("supports plan and decision review_kind cards with summary priority and no green approve styling", () => {
+    for (const kind of ["plan", "decision"] as const) {
+      const card: Interaction = {
+        ...review,
+        review_kind: kind,
+        review_content_hash: "sha256:" + "a".repeat(64),
+        review_count: undefined,
+        blocking_count: undefined,
+        summary: "No blocking issues found; check uncovered scope.",
+      };
+      Object.assign(getState(), { interactions: [card], answered: {} });
+      act(() => root.render(<Dock />));
+      expect(host.querySelector(`[data-review-kind='${kind}']`)).not.toBeNull();
+      expect(host.querySelector("[data-review-advisory]")).not.toBeNull();
+      expect(host.textContent).toContain("No blocking issues found; check uncovered scope.");
+      expect(host.innerHTML).not.toContain("bg-green");
+      expect(host.innerHTML).not.toContain("text-green");
+    }
+  });
 });
