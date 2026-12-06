@@ -31,6 +31,7 @@ const SESSION = '11111111-2222-3333-4444-555555555555'
 
 type Answer = { status: number; body: unknown } | { fail: true }
 type PermResponder = (body: Record<string, unknown>, call: number) => Answer | Promise<Answer>
+type PollResponder = (e: { url: string; init?: { body?: unknown; socketPath?: string } }) => Answer | Promise<Answer>
 type CompactResponder = (body: Record<string, unknown>, call: number) => SessionCompactResult | Promise<SessionCompactResult>
 type StepToolUse = { tool_use_id: string; tool: string; input: Record<string, unknown> }
 
@@ -48,6 +49,7 @@ function world(
     onCompact?: CompactResponder
     compactionUnavailable?: boolean
     unavailableSockets?: string[]
+    onPoll?: PollResponder
   } = {},
 ) {
   const requests: { url: string; socketPath?: string; body: Record<string, unknown> }[] = []
@@ -82,6 +84,7 @@ function world(
     aborted.push(e.turnId)
     return { value: undefined }
   })
+  on('session.end', () => ({ sessionId }))
   on('tool.call', () => ({ result: 'ok' }) as never)
   on('classic.PostToolUse', () => ({}))
   on('classic.PermissionDenied', () => ({}))
@@ -134,6 +137,11 @@ function world(
     }
     if (e.url.endsWith('/elicitation')) {
       const next = await opts.onElicitation?.(parsed, ++elicitationCalls) ?? { fail: true as const }
+      if ('fail' in next) throw new Error('connection refused')
+      return { value: { status: next.status, ok: next.status === 200, headers: {}, text: JSON.stringify(next.body) } }
+    }
+    if (opts.onPoll !== undefined && e.url.endsWith('/poll')) {
+      const next = await opts.onPoll(e as unknown as Parameters<PollResponder>[0])
       if ('fail' in next) throw new Error('connection refused')
       return { value: { status: next.status, ok: next.status === 200, headers: {}, text: JSON.stringify(next.body) } }
     }
@@ -384,6 +392,118 @@ describe('persona plugin', () => {
     })
     expect(ack?.url).toBe('http://persona/claude-plugin/v1/ack')
     expect(ack?.body).toEqual({ session_id: SESSION, id: 'm1', submitted: true })
+  })
+
+  test('stops the poll loop and releases the held long poll on session.end (#24253)', async ($, on) => {
+    // The one-shot `claude -p` exit hang: the 25 s held /poll must be released when the session
+    // ends instead of keeping the process alive until POLL_WAIT_MS expires. The plugin's existing
+    // wake path issues a fast wait_ms:1 poll; the node's same-session single-flight closes the
+    // older held poll (server ccPluginRegistry.polled). Here the mock node releases call 1 when
+    // the wake poll (call 2) arrives.
+    let releaseFirst: (() => void) | undefined
+    let firstEntered: (() => void) | undefined
+    const firstEnter = new Promise<void>(resolve => {
+      firstEntered = resolve
+    })
+    let wakeArrived: (() => void) | undefined
+    const wakeSeen = new Promise<void>(resolve => {
+      wakeArrived = resolve
+    })
+    const pollCalls: { waitMs: number }[] = []
+    const w = world(on, [], undefined, {
+      onPoll: async e => {
+        const rawBody = typeof e.init?.body === 'string' ? e.init.body : '{}'
+        const body = JSON.parse(rawBody) as Record<string, unknown>
+        const waitMs = Number(body.wait_ms ?? 0)
+        pollCalls.push({ waitMs })
+        if (pollCalls.length === 1) {
+          firstEntered?.()
+          await new Promise<void>(resolve => {
+            releaseFirst = resolve
+          })
+          return { status: 200, body: { messages: [] } }
+        }
+        // The session.end wake poll arrives with wait_ms=1 and, like the node, releases the old hold.
+        wakeArrived?.()
+        releaseFirst?.()
+        return { status: 200, body: { messages: [] } }
+      },
+    })
+
+    await $.session.start(start)
+    await firstEnter
+    expect(pollCalls[0]?.waitMs).toBe(25_000)
+
+    const sessionEnd = ($.session as unknown as { end?: (e: Record<string, unknown>) => Promise<unknown> }).end
+    expect(typeof sessionEnd).toBe('function')
+    // The engine fires session.end with reason 'other' for a finished `claude -p` run.
+    await sessionEnd?.call($.session, { reason: 'other', sessionId: SESSION, resume: { id: SESSION } })
+
+    // The wake poll must be issued immediately with wait_ms=1 and release the held 25 s poll.
+    await wakeSeen
+    expect(pollCalls.some(c => c.waitMs === 1)).toBe(true)
+    await w.clock.settle()
+
+    // After session.end the generation is stopped: no further regular 25 s poll may start.
+    expect(pollCalls.filter(c => c.waitMs === 25_000)).toHaveLength(1)
+    expect(w.requests.filter(r => r.url.endsWith('/poll'))).toHaveLength(pollCalls.length)
+  })
+
+  test('keeps the poll loop alive across a /clear session.end (#24299 P1)', async ($, on) => {
+    // The loop is deliberately designed to survive /clear: session.end reason 'clear' fires without
+    // a matching session.start, and each poll re-reads the current session id and re-anchors on
+    // change (register.ts header comment). Stopping the generation here would leave the session
+    // unpolled (and permission/question bridging lost) until the plugin is reloaded.
+    let releaseFirst: (() => void) | undefined
+    let firstEntered: (() => void) | undefined
+    const firstEnter = new Promise<void>(resolve => {
+      firstEntered = resolve
+    })
+    let secondLongEntered: (() => void) | undefined
+    const secondLongEnter = new Promise<void>(resolve => {
+      secondLongEntered = resolve
+    })
+    let releaseSecond: (() => void) | undefined
+    const waitMsCalls: number[] = []
+    const w = world(on, [], undefined, {
+      onPoll: async e => {
+        const rawBody = typeof e.init?.body === 'string' ? e.init.body : '{}'
+        const waitMs = Number((JSON.parse(rawBody) as Record<string, unknown>).wait_ms ?? 0)
+        waitMsCalls.push(waitMs)
+        if (waitMsCalls.length === 1) {
+          firstEntered?.()
+          await new Promise<void>(resolve => {
+            releaseFirst = resolve
+          })
+          return { status: 200, body: { messages: [] } }
+        }
+        if (waitMs === 25_000) {
+          secondLongEntered?.()
+          await new Promise<void>(resolve => {
+            releaseSecond = resolve
+          })
+        }
+        return { status: 200, body: { messages: [] } }
+      },
+    })
+
+    await $.session.start(start)
+    await firstEnter
+
+    const sessionEnd = ($.session as unknown as { end?: (e: Record<string, unknown>) => Promise<unknown> }).end
+    // /clear: the handler must NOT bump the generation or issue the wait_ms:1 release wake.
+    await sessionEnd?.call($.session, { reason: 'clear', sessionId: SESSION })
+
+    // Let the held first poll settle; the surviving loop must issue another regular 25 s poll.
+    releaseFirst?.()
+    await secondLongEnter
+    expect(waitMsCalls).toEqual([25_000, 25_000])
+    expect(waitMsCalls.some(waitMs => waitMs === 1)).toBe(false)
+
+    // Tear the test's loop down through the real terminal path so the runner exits cleanly.
+    await sessionEnd?.call($.session, { reason: 'other', sessionId: SESSION, resume: { id: SESSION } })
+    releaseSecond?.()
+    await w.clock.settle()
   })
 
   test('queues a busy message without blocking the poll loop and aborts the active main-loop turn on interrupt', async ($, on) => {

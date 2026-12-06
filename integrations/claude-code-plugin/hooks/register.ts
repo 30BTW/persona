@@ -431,6 +431,31 @@ export const register: Register = on => {
     )
     return started
   })
+
+  on('session.end', async ($, e, next) => {
+    // session.end fires for several reasons (Claude Code's SessionEndReason: clear, resume,
+    // logout, prompt_input_exit, other). Only the terminal ones mean this generation's poll loop
+    // should stop: a one-shot `claude -p` run finishes with reason 'other' (#24253), and logout /
+    // prompt_input_exit end the session. For 'clear' (/clear) and 'resume' the same loop must keep
+    // polling — /clear does not fire session.start, and the loop re-anchors on the new session id
+    // detected inside poll (see the loop comment above); bumping the generation here would kill
+    // polling and the permission/question bridge until the plugin is reloaded (ARK P1 on #24299).
+    const terminal = e.reason === 'other' || e.reason === 'logout' || e.reason === 'prompt_input_exit'
+    if (terminal) {
+      // The detached poll loop started in session.start is inside a 25 s held /poll and is not
+      // awaited by the session-end chain. Bump the generation so the while-loop guard exits once
+      // the current poll settles, and issue the existing fast wait_ms:1 wake poll. The node's
+      // same-session single-flight (ccPluginRegistry.polled closes the older waiting channel when
+      // a newer poll arrives) answers the old 25 s hold at once with an empty list, so the UDS
+      // request completes and the process can exit instead of waiting out POLL_WAIT_MS. The
+      // engine's http.fetch init has no signal field (it is stripped at the op boundary), so
+      // aborting the request from the plugin is not available; the server-side release is the
+      // deterministic path.
+      loop++
+      void wakePoll?.()
+    }
+    return next(e)
+  })
 }
 
 function handleToolDone(
