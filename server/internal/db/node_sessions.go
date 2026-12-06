@@ -75,9 +75,10 @@ type NodeSession struct {
 	// Guest and GuestKind: a guest conversation's tools and kind (node/assistant_guest.go), kept with the model: every
 	// process it runs in, a resume after the node started again too, has only those, and a meeting's room none of
 	// the owner's Claude Code setup.
-	Guest       []string `json:"guest,omitempty"`
-	GuestKind   string   `json:"guest_kind,omitempty"`
-	GuestRoomID string   `json:"guest_room_id,omitempty"`
+	Guest              []string `json:"guest"`
+	GuestKind          string   `json:"guest_kind,omitempty"`
+	GuestRoomID        string   `json:"guest_room_id,omitempty"`
+	RevokedGuestRoomID string   `json:"revoked_guest_room_id,omitempty"`
 	// PendingSwitch: a switch to another launcher waiting for the next message (node/launcher_switch.go), opaque here
 	// like UltracodeProcess, kept with the model so a node restart neither loses it nor carries it out by itself.
 	PendingSwitch json.RawMessage `json:"pending_switch,omitempty"`
@@ -181,7 +182,9 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 		SELECT 'node_model.' || machine_id || '.' || session_id,
 		jsonb_build_object('model', $8::text, 'model_fingerprint', $9::text, 'model_effort', $10::text,
 			'app_mode', $11::text, 'app_effort', $12::text, 'ultracode_process', $13::jsonb,
-			'started_at_unknown', $14::bool, 'guest', $17::jsonb, 'guest_kind', $18::text, 'config_dir', $19::text,
+			'started_at_unknown', $14::bool, 'guest', $17::jsonb,
+			'guest_kind', CASE WHEN jsonb_typeof($17::jsonb) = 'array' AND jsonb_array_length($17::jsonb) = 0
+				THEN COALESCE(NULLIF($18::text, ''), 'revoked') ELSE $18::text END, 'config_dir', $19::text,
 			'pending_switch', $20::jsonb, 'engine_history', $21::jsonb, 'pending_handoff', $22::jsonb,
 			'model_recovery', $23::jsonb, 'follows_setting', $24::boolean,
 			'stop_cause', $25::text, 'stop_cause_at', $26::bigint,
@@ -193,7 +196,11 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 			'agy_idle_uncompactable', $42::jsonb, 'external_resume', $43::boolean, 'launch_transcript', $44::text,
 			'app_mode_at', $45::bigint, 'agy_idle_compacted', $46::jsonb, 'is_subagent', $47::boolean,
 			'parent_session_id', $48::text, 'parent_machine_id', $49::text, 'subagent_origin', $50::text,
-			'guest_room_id', $51::text, 'segment_operation', $52::text, 'automatic_compacts', $53::jsonb,
+			'guest_room_id', CASE WHEN jsonb_typeof($17::jsonb) = 'array' AND jsonb_array_length($17::jsonb) = 0
+				THEN '' ELSE $51::text END,
+			'revoked_guest_room_id', CASE WHEN jsonb_typeof($17::jsonb) = 'array' AND jsonb_array_length($17::jsonb) = 0
+				THEN COALESCE(NULLIF($57::text, ''), NULLIF($51::text, ''), '') ELSE $57::text END,
+			'segment_operation', $52::text, 'automatic_compacts', $53::jsonb,
 			'fresh_fork', $54::boolean, 'inherited_title', $55::text, 'todo_creation_id', $56::text), now() FROM saved
 		ON CONFLICT (key) DO UPDATE SET value = (CASE
 			WHEN COALESCE((settings.value->>'stop_cause_at')::bigint, 0) > $26
@@ -207,6 +214,29 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 			|| jsonb_build_object('ran_at', GREATEST(COALESCE((settings.value->>'ran_at')::bigint, 0), $36::bigint),
 				'started_at_unknown', CASE WHEN $6::timestamptz IS NULL
 					THEN COALESCE(settings.value->'started_at_unknown', 'false'::jsonb) ELSE 'false'::jsonb END,
+				'guest', CASE
+					WHEN jsonb_typeof(settings.value->'guest') = 'array' AND jsonb_array_length(settings.value->'guest') = 0
+						THEN '[]'::jsonb
+					WHEN jsonb_typeof($17::jsonb) = 'array'
+						THEN $17::jsonb
+					WHEN jsonb_typeof(settings.value->'guest') = 'array'
+						THEN settings.value->'guest'
+					ELSE $17::jsonb END,
+				'guest_kind', CASE
+					WHEN (jsonb_typeof(settings.value->'guest') = 'array' AND jsonb_array_length(settings.value->'guest') = 0)
+						OR (jsonb_typeof($17::jsonb) = 'array' AND jsonb_array_length($17::jsonb) = 0)
+						THEN COALESCE(NULLIF(NULLIF(settings.value->>'guest_kind', ''), 'revoked'), NULLIF(NULLIF($18::text, ''), 'revoked'), 'revoked')
+					ELSE COALESCE(NULLIF(NULLIF(settings.value->>'guest_kind', ''), 'revoked'), NULLIF($18::text, ''), settings.value->>'guest_kind', '') END,
+				'guest_room_id', CASE
+					WHEN (jsonb_typeof(settings.value->'guest') = 'array' AND jsonb_array_length(settings.value->'guest') = 0)
+						OR (jsonb_typeof($17::jsonb) = 'array' AND jsonb_array_length($17::jsonb) = 0)
+						THEN ''
+					ELSE COALESCE(NULLIF(settings.value->>'guest_room_id', ''), $51::text, '') END,
+				'revoked_guest_room_id', CASE
+					WHEN (jsonb_typeof(settings.value->'guest') = 'array' AND jsonb_array_length(settings.value->'guest') = 0)
+						OR (jsonb_typeof($17::jsonb) = 'array' AND jsonb_array_length($17::jsonb) = 0)
+						THEN COALESCE(NULLIF(settings.value->>'revoked_guest_room_id', ''), NULLIF(settings.value->>'guest_room_id', ''), NULLIF($57::text, ''), NULLIF($51::text, ''), '')
+					ELSE COALESCE(NULLIF(settings.value->>'revoked_guest_room_id', ''), $57::text, '') END,
 				'remote_agent', COALESCE((settings.value->>'remote_agent')::boolean, false) OR $38::boolean,
 				'runtime_assistant', COALESCE((settings.value->>'runtime_assistant')::boolean, false) OR $41::boolean,
 				'external_resume', COALESCE((settings.value->>'external_resume')::boolean, $43::boolean),
@@ -254,7 +284,7 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 		s.EngineRuntime, jsonOrNil(s.ModelSource), s.DesktopPendingModel, s.DesktopPendingEffort, s.AppModeExplicit, s.RanAt, s.StartOpID, s.RemoteAgent,
 		jsonOrNil(segmentInputs), jsonOrNil(s.OrcaTerminal), s.RuntimeAssistant, jsonOrNil(s.AgyIdleUncompactable), s.ExternalResume, s.LaunchTranscript, s.AppModeAt,
 		jsonOrNil(s.AgyIdleCompacted), s.IsSubagent, s.ParentSessionID, s.ParentMachineID, s.SubagentOrigin, s.GuestRoomID, s.SegmentOperation, s.AutomaticCompacts,
-		s.FreshFork, s.InheritedTitle, s.TodoCreationID)
+		s.FreshFork, s.InheritedTitle, s.TodoCreationID, s.RevokedGuestRoomID)
 	return err
 }
 
@@ -294,6 +324,7 @@ type nodeModel struct {
 	Guest                []string        `json:"guest"`
 	GuestKind            string          `json:"guest_kind"`
 	GuestRoomID          string          `json:"guest_room_id"`
+	RevokedGuestRoomID   string          `json:"revoked_guest_room_id"`
 	PendingSwitch        json.RawMessage `json:"pending_switch"`
 	EngineHistory        json.RawMessage `json:"engine_history"`
 	PendingHandoff       json.RawMessage `json:"pending_handoff"`
@@ -359,7 +390,7 @@ func (d *DB) NodeSessions(ctx context.Context, machine string) (map[string]NodeS
 		s.ExternalResume = m.ExternalResume
 		s.LaunchTranscript = m.LaunchTranscript
 		s.ModelSource = jsonOrNil(m.ModelSource)
-		s.Guest, s.GuestKind, s.GuestRoomID = m.Guest, m.GuestKind, m.GuestRoomID
+		s.Guest, s.GuestKind, s.GuestRoomID, s.RevokedGuestRoomID = m.Guest, m.GuestKind, m.GuestRoomID, m.RevokedGuestRoomID
 		s.ConfigDir = m.ConfigDir
 		s.UltracodeProcess, s.PendingSwitch, s.EngineHistory = jsonOrNil(m.UltracodeProcess), jsonOrNil(m.PendingSwitch), jsonOrNil(m.EngineHistory)
 		s.PendingHandoff = jsonOrNil(m.PendingHandoff)

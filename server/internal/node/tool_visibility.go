@@ -262,7 +262,7 @@ func (n *Node) prewarmMCPDiscovery(session string, assistant bool) {
 	if assistant {
 		session = n.canonicalAssistantSession(session)
 	}
-	if session == "" || n.guestOf(session) != nil {
+	if isGuest, _, _, _, _ := n.guestSessionInfoFast(session, ""); session == "" || isGuest {
 		return
 	}
 	params := n.normalizeMCPQuery(assistantwire.MCPToolsQuery{

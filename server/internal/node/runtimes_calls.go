@@ -383,6 +383,16 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		_, err := call("session.unwatch", map[string]any{"session_id": p.SessionID})
 		return okResult(err), err, true
 	case "session.send", proto.MethodSessionSendUnseen:
+		if err := n.awaitStateLoaded(ctx); err != nil {
+			return nil, err, true
+		}
+		if isGuest, _, _, _, _ := n.guestSessionInfo(p.SessionID, ""); isGuest {
+			return nil, refusal(
+				proto.CodeLauncherIncompatible,
+				errGuestAgent.Error(),
+				map[string]any{"retryable": false, "reason": "guest_direct_runtime_send_forbidden"},
+			), true
+		}
 		if n.assistantOrigin(p.SessionID) == originInbox {
 			return nil, refusal(
 				proto.CodeLauncherIncompatible,
@@ -644,17 +654,44 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if err := validModes(p.PermissionMode, p.Effort); err != nil {
 			return nil, err, true
 		}
-		isInbox := n.assistantOrigin(p.SessionID) == originInbox && n.guestOf(p.SessionID) == nil
+		if err := n.awaitStateLoaded(ctx); err != nil {
+			return nil, err, true
+		}
+		isGuest, isRoom, guestKind, guestTools, guestCwd := n.guestSessionInfo(p.SessionID, "")
+		if isGuest {
+			if p.Model != "" {
+				return nil, fmt.Errorf("guest sessions cannot switch models"), true
+			}
+			if !p.Orchestrator.Empty() {
+				return nil, fmt.Errorf("guest sessions do not support orchestrator settings"), true
+			}
+			if p.PermissionMode != "" && p.PermissionMode != proto.ModeDefault {
+				return nil, fmt.Errorf("guest sessions only support default permission mode"), true
+			}
+		}
+		isInbox := n.assistantOrigin(p.SessionID) == originInbox && !isGuest
 		if isInbox && (p.PermissionMode == "auto" || p.PermissionMode == proto.ModePlan) {
 			return nil, fmt.Errorf("Antigravity Inbox does not support %s mode", p.PermissionMode), true
 		}
-		modeParams := map[string]any{"session_id": p.SessionID, "permission_mode": p.PermissionMode, "effort": p.Effort, "model": p.Model}
+		sendMode := p.PermissionMode
+		if isGuest {
+			sendMode = proto.ModeDefault
+		}
+		modeParams := map[string]any{"session_id": p.SessionID, "permission_mode": sendMode, "effort": p.Effort, "model": p.Model}
 		if orch := p.Orchestrator.Normalized(); orch != nil {
 			modeParams["orchestrator"] = orch
 		}
 		var st sessionState
 		if n.state != nil {
 			st, _ = n.state.get(p.SessionID)
+		}
+		if isGuest {
+			if !n.runtimeSupportsGuest(h) {
+				return nil, errGuestAgent, true
+			}
+			if err := n.validateGuestRuntimePolicy(isRoom, guestKind, guestTools, guestCwd); err != nil {
+				return nil, err, true
+			}
 		}
 		if isInbox && !n.runtimeSupportsInbox(h) {
 			return nil, refusal(
@@ -675,21 +712,44 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if isInbox {
 			cwd := n.runtimeAssistantCwd(p.SessionID, "", st)
 			modeToken := randHex(16)
-			n.runtimes.beginOriginStart(h, modeToken, originInbox, st.Launcher, cwd, p.SessionID)
-			defer n.runtimes.endOriginStart(modeToken)
+			pendingOrigin := n.runtimes.beginOriginStart(h, modeToken, originInbox, st.Launcher, cwd, p.SessionID)
+			defer n.runtimes.abortOriginStart(pendingOrigin)
 			modeParams["assistant"] = true
 			modeParams["origin"] = originInbox
 			modeParams["origin_token"] = modeToken
 			modeParams["inbox_policy"] = n.inboxRuntimePolicy(cwd)
 		}
+		var pendingGuest *pendingGuestStart
+		if isGuest {
+			modeGuestToken := randHex(16)
+			pendingGuest = n.runtimes.beginGuestStart(h, modeGuestToken, guestKind, guestTools, st.Launcher, guestCwd, st.GuestRoomID, p.SessionID)
+			defer n.runtimes.abortGuestStart(pendingGuest)
+			modeParams["assistant"] = true
+			if env := n.guestEnvForRuntime(h); env != nil {
+				modeParams["env"] = env
+			}
+			modeParams["guest_policy"] = guestRuntimePolicy{
+				Kind:              guestKind,
+				Tools:             slices.Clone(guestTools),
+				Cwd:               guestCwd,
+				StripBuiltinTools: true,
+				IsolateOwnerSetup: true,
+			}
+			modeParams["guest_token"] = modeGuestToken
+		}
 		out, err := call("session.modes", modeParams)
+		if isGuest && err != nil {
+			if attestedID, ok := n.runtimes.abortGuestStartIfUnattested(pendingGuest); ok && attestedID != "" {
+				n.closeUnattestedRuntimeSession(ctx, h, attestedID)
+			}
+		}
 		var res struct {
 			PermissionMode string `json:"permission_mode"`
 		}
 		if err == nil && len(out) > 0 {
 			_ = json.Unmarshal(out, &res)
 		}
-		if err != nil && !isInbox && h.agent() == agyAgent && p.PermissionMode == "auto" && isAgyAutoModeUnavailableErr(err) {
+		if err != nil && !isInbox && !isGuest && h.agent() == agyAgent && p.PermissionMode == "auto" && isAgyAutoModeUnavailableErr(err) {
 			fallbackParams := maps.Clone(modeParams)
 			fallbackParams["permission_mode"] = proto.ModeBypass
 			out, err = call("session.modes", fallbackParams)
@@ -697,15 +757,21 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				res.PermissionMode = proto.ModeBypass
 			}
 		}
+		if err == nil && isGuest && res.PermissionMode != "" && res.PermissionMode != proto.ModeDefault {
+			n.state.revokeGuest(p.SessionID, guestKind)
+			n.closeUnattestedRuntimeSession(ctx, h, p.SessionID)
+			return nil, errors.New("guest runtime session escalated permission mode"), true
+		}
 		if err == nil && h.agent() == agyAgent && p.PermissionMode != "" {
 			h.clearPendingPlanMode(p.SessionID)
 			effectiveMode := p.PermissionMode
 			if res.PermissionMode != "" && slices.Contains(permissionModes, res.PermissionMode) {
-				if !isInbox || (res.PermissionMode != "auto" && res.PermissionMode != proto.ModePlan && (p.PermissionMode == proto.ModeBypass || res.PermissionMode != proto.ModeBypass)) {
+				if (!isInbox && !isGuest) || (isGuest && res.PermissionMode == proto.ModeDefault) ||
+					(isInbox && res.PermissionMode != "auto" && res.PermissionMode != proto.ModePlan && (p.PermissionMode == proto.ModeBypass || res.PermissionMode != proto.ModeBypass)) {
 					effectiveMode = res.PermissionMode
 				}
 			}
-			degraded := !isInbox && p.PermissionMode == "auto" && effectiveMode == proto.ModeBypass
+			degraded := !isInbox && !isGuest && p.PermissionMode == "auto" && effectiveMode == proto.ModeBypass
 			n.setAutoDegraded(p.SessionID, degraded)
 			if n.state != nil {
 				n.state.update(p.SessionID, func(st *sessionState) bool {

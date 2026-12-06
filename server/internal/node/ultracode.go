@@ -453,8 +453,11 @@ func (n *Node) setUltracode(ctx context.Context, id string, on *bool, dismiss bo
 	// After a node restart, not before the stored observation is read in: one taken before would give way to it
 	// (ultracodeLocked), and a dismissal or a verdict answered as done would be undone by the record it was meant to
 	// change. Not in line for the input yet, so the messages behind do not wait for the load.
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.awaitStateLoaded(ctx); err != nil {
 		return fmt.Errorf("这台电脑上的 node 刚启动，会话状态还没载入，稍后再试: %w", err)
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		return ultracodeUnsupported("guest conversations do not support ultracode")
 	}
 	if on == nil {
 		n.mu.Lock()

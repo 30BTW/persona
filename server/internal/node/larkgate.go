@@ -87,11 +87,16 @@ func (n *Node) larkGate(ctx context.Context, in hookInput, ix proto.Interaction)
 	if json.Unmarshal(in.ToolInput, &a) != nil || a.Command == "" {
 		return nil, nil
 	}
-	decision, reason, err := n.larkCheck(ctx, in.SessionID, in.Cwd, a.Command, ix)
-	if err != nil || decision == "" {
+	out, err := n.larkCheckOutcome(ctx, in.SessionID, in.Cwd, a.Command, ix)
+	if err != nil || out.decision == "" {
 		return nil, err
 	}
-	return preToolDecision(decision, reason), nil
+	if out.decision == "allow" && out.card.Kind != proto.LarkThroughCard {
+		if guest, _, _, _, _ := n.guestSessionInfo(in.SessionID, in.Cwd); guest {
+			return nil, nil
+		}
+	}
+	return preToolDecision(out.decision, out.reason), nil
 }
 
 // larkCheckOutcome carries the full decision details from larkCheckOutcome for callers that apply edited text or
@@ -131,9 +136,9 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	}
 	inSpace := n.gates().spaceSession(session) || identity.InSpace(cwd)
 	remote := n.isRemoteRuntimeSession(session)
-	confirmWrites := inSpace || remote
+	guest, _, _, _, _ := n.guestSessionInfo(session, cwd)
+	confirmWrites := inSpace || remote || guest
 	mode, _ := n.modesOf(session)
-	guest := n.guestOf(session) != nil
 	bypass := !confirmWrites && mode == proto.ModeBypass && n.isAssistantSession(session) && !guest
 	origin, launchCwd := n.assistantOriginCwd(session)
 	effectivePolicy := cfg.Policy

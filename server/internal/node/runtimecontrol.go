@@ -364,6 +364,15 @@ func (n *Node) watchTakenOver(h *runtimeConn, id string) {
 // runtime takes the session over, and the message goes to it there (the caller keeps the echo, as for any send); to the
 // runtime's own session that runs it, when the runtime continues it under that one's id (takeOverInRuntime).
 func (n *Node) continueInRuntime(ctx context.Context, id, text string, images []proto.Image, clientMsgID string) error {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return err
+	}
+	if isGuest, isRoom, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		if isRoom {
+			return errRoomRecord
+		}
+		return errGuestAgent
+	}
 	h := n.engineRuntime(ctx)
 	if h == nil {
 		return n.engineRuntimeAway(ctx)

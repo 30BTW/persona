@@ -35,7 +35,7 @@ func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assist
 	if in.Owner == "" || in.Cwd == "" || !filepath.IsAbs(in.Cwd) {
 		return out, errors.New("skill catalog requires an assistant execution environment")
 	}
-	if n.guestOf(in.SessionID) != nil {
+	if isGuest, _, _, _, _ := n.guestSessionInfo(in.SessionID, in.Cwd); isGuest {
 		return out, errors.New("skill selection is unavailable for this runtime")
 	}
 	var (

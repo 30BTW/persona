@@ -20,7 +20,10 @@ import (
 
 // codexAssistantRewindSupported reports whether a Codex assistant session row can advertise capabilities.rewind=true.
 func (n *Node) codexAssistantRewindSupported(id string, st sessionState) bool {
-	return n.guestOf(id) == nil && st.Guest == nil && st.GuestKind == "" && !n.roomState(st) && !st.SegmentRetired
+	if isGuest, _, _, _, _ := n.guestSessionInfoFast(id, st.Cwd); isGuest {
+		return false
+	}
+	return st.Guest == nil && st.GuestKind == "" && !n.roomState(st) && !st.SegmentRetired
 }
 
 func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts) (map[string]any, error) {

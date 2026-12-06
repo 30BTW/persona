@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -77,39 +77,20 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return nil, err
+	}
 	var st sessionState
 	if n.state != nil {
 		st, _ = n.state.get(id)
 	}
-	resolvedCwd := st.Cwd
-	if resolvedCwd == "" && id != "" {
-		if row, _, ok := n.runtimes.rowOf(id); ok && row.Cwd != "" {
-			resolvedCwd = row.Cwd
-		}
-	}
-	stGuestKind := strings.TrimSpace(st.GuestKind)
-	isRoom := n.roomState(st) || (stGuestKind == "" && n.roomCwd(resolvedCwd))
-	guestKind := stGuestKind
-	if isRoom && guestKind == "" {
-		guestKind = guestMeeting
-	}
-	guestTools := canonicalGuestTools(st.Guest)
-	isGuest := st.Guest != nil || guestKind != "" || isRoom
+	isGuest, isRoom, guestKind, guestTools, resolvedCwd := n.guestSessionInfo(id, "")
 	if isGuest {
 		if host != nil && !n.runtimeSupportsGuest(host) {
 			return nil, errGuestAgent
 		}
-		if checkGuestTools(guestTools) != nil || (isRoom && guestKind != guestMeeting) || (guestKind != "" && !guestToolName.MatchString(guestKind)) {
-			if isRoom {
-				return nil, errRoomRecord
-			}
-			return nil, errGuestAgent
-		}
-		if resolvedCwd == "" || (isRoom && identity.IsAssistantDir(resolvedCwd)) {
-			if isRoom {
-				return nil, errRoomRecord
-			}
-			return nil, errGuestAgent
+		if err := n.validateGuestRuntimePolicy(isRoom, guestKind, guestTools, resolvedCwd); err != nil {
+			return nil, err
 		}
 	}
 	var cwd string
@@ -149,6 +130,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 	params := map[string]any{"session_id": id, "text": "/compact"}
 	if isGuest {
 		params["assistant"] = true
+		params["mode"] = proto.ModeDefault
 		if env := n.guestEnvForRuntime(host); env != nil {
 			params["env"] = env
 		}
@@ -161,26 +143,26 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 	if agyChannel != nil {
 		params["channel"] = agyChannel
 	}
-	var compactToken string
+	var compactPendingOrigin *pendingOriginStart
 	if isInbox {
-		compactToken = randHex(16)
-		n.runtimes.beginOriginStart(host, compactToken, originInbox, st.Launcher, cwd, id)
+		compactToken := randHex(16)
+		compactPendingOrigin = n.runtimes.beginOriginStart(host, compactToken, originInbox, st.Launcher, cwd, id)
 		defer func() {
-			if compactToken != "" {
-				n.runtimes.endOriginStart(compactToken)
+			if compactPendingOrigin != nil {
+				n.runtimes.abortOriginStart(compactPendingOrigin)
 			}
 		}()
 		params["origin"] = originInbox
 		params["origin_token"] = compactToken
 		params["inbox_policy"] = n.inboxRuntimePolicy(cwd)
 	}
-	var compactGuestToken string
+	var compactPendingGuest *pendingGuestStart
 	if isGuest {
-		compactGuestToken = randHex(16)
-		n.runtimes.beginGuestStart(host, compactGuestToken, guestKind, guestTools, st.Launcher, cwd, st.GuestRoomID, id)
+		compactGuestToken := randHex(16)
+		compactPendingGuest = n.runtimes.beginGuestStart(host, compactGuestToken, guestKind, guestTools, st.Launcher, cwd, st.GuestRoomID, id)
 		defer func() {
-			if compactGuestToken != "" {
-				n.runtimes.endGuestStart(compactGuestToken)
+			if compactPendingGuest != nil {
+				n.runtimes.abortGuestStart(compactPendingGuest)
 			}
 		}()
 		params["guest_policy"] = guestRuntimePolicy{
@@ -193,21 +175,37 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		params["guest_token"] = compactGuestToken
 	}
 	var reply struct {
-		Queued bool `json:"queued"`
+		Queued         bool   `json:"queued"`
+		PermissionMode string `json:"permission_mode"`
 	}
 	sentAt := time.Now()
 	finishAgy := n.runtimes.agyWorkBegin(host, "session.send", id)
 	err = host.peer.Call(callCtx, "session.send", params, &reply)
-	finishAgy(err, false)
-	if compactToken != "" {
-		n.runtimes.releaseOriginStartForCall(compactToken, reply.Queued, err)
-		compactToken = ""
+	guestEscalated := err == nil && isGuest && reply.PermissionMode != "" && reply.PermissionMode != proto.ModeDefault
+	if guestEscalated {
+		err = errors.New("guest runtime compaction escalated permission mode")
 	}
-	if compactGuestToken != "" {
-		n.runtimes.releaseGuestStartForCall(compactGuestToken, reply.Queued, err)
-		compactGuestToken = ""
+	finishAgy(err, false)
+	if compactPendingOrigin != nil {
+		n.runtimes.releaseOriginStartRecForCall(compactPendingOrigin, reply.Queued, err)
+		compactPendingOrigin = nil
+	}
+	if compactPendingGuest != nil && (err == nil || (errors.Is(err, context.DeadlineExceeded) && !guestEscalated)) {
+		n.runtimes.releaseGuestStartRecForCall(compactPendingGuest, reply.Queued, err)
+		compactPendingGuest = nil
 	}
 	if err != nil {
+		if isGuest {
+			if attestedID, ok := n.runtimes.abortGuestStartIfUnattested(compactPendingGuest); ok && attestedID != "" {
+				if guestEscalated {
+					n.state.revokeGuest(attestedID, guestKind)
+				}
+				n.closeUnattestedRuntimeSession(ctx, host, attestedID)
+			} else if guestEscalated {
+				n.state.revokeGuest(id, guestKind)
+				n.closeUnattestedRuntimeSession(ctx, host, id)
+			}
+		}
 		n.logRuntimeSendErr(host, "session.send", id, err)
 		n.finishRuntimeCompaction(id, compaction, err.Error())
 		return nil, err

@@ -35,6 +35,11 @@ func (n *Node) larkGateWithEdit(ctx context.Context, in hookInput, ix proto.Inte
 	if err != nil || out.decision == "" {
 		return nil, err
 	}
+	if out.decision == "allow" && out.card.Kind != proto.LarkThroughCard {
+		if guest, _, _, _, _ := n.guestSessionInfo(in.SessionID, in.Cwd); guest {
+			return nil, nil
+		}
+	}
 	if out.editedText == "" || out.editedText == original || out.decision != "allow" {
 		return preToolDecision(out.decision, out.reason), nil
 	}

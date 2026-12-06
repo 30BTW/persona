@@ -106,6 +106,25 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	if execution.SecretTicket != "" && resume != "" { // a hand-off goes only to a new start (secretenv.go)
 		return nil, refusal(secretEnvAgentCode, secretEnvAgentText, nil)
 	}
+	if resume != "" || newID != "" {
+		if err := n.awaitStateLoaded(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if isGuest, isRoom, _, _, _ := n.guestSessionInfo(resume, cwd); isGuest {
+		if isRoom {
+			return nil, errRoomRecord
+		}
+		return nil, errGuestAgent
+	}
+	if newID != "" {
+		if isGuest, isRoom, _, _, _ := n.guestSessionInfo(newID, cwd); isGuest {
+			if isRoom {
+				return nil, errRoomRecord
+			}
+			return nil, errGuestAgent
+		}
+	}
 	if resume != "" && validID(resume) && n.codexPath(resume) != "" && !n.isAssistantSession(resume) {
 		if _, live := n.agent(resume); !live { // a Codex thread nothing runs (codex_resume.go)
 			return n.resumeCodexSession(ctx, resume, launcher, prompt, mode)

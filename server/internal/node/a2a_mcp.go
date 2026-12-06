@@ -25,6 +25,15 @@ func (rh *RuntimeHost) a2aMCPToken(h *runtimeConn, params json.RawMessage) (any,
 	if h.isDaemon() || h.id() == "" || json.Unmarshal(params, &p) != nil || !runtimeIDRe.MatchString(p.SessionID) {
 		return nil, errors.New("A2A MCP requires a local runtime and a session ID")
 	}
+	rh.mu.Lock()
+	n := rh.node
+	rh.mu.Unlock()
+	if n == nil || (n.state != nil && !n.recordsLoaded()) {
+		return nil, errors.New("A2A MCP is temporarily unavailable")
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(p.SessionID, ""); isGuest {
+		return nil, errors.New("A2A MCP is not available in guest sessions")
+	}
 	token, err := a2aMCPDigest(h.id(), p.SessionID)
 	if err != nil {
 		return nil, errors.New("A2A MCP authorization is unavailable")
@@ -68,7 +77,15 @@ func (n *Node) scopedA2AMCP(ctx context.Context, req sockRequest) any {
 	if h == nil || n.peer == nil || h.isDaemon() || owner != h && (known || !list) {
 		return unavailable()
 	}
-	guest := req.Guest || n.guestOf(req.SessionID) != nil
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return unavailable()
+	}
+	isGuest, _, _, _, _ := n.guestSessionInfo(req.SessionID, "")
+	guest := req.Guest || isGuest
+	if guest {
+		// Guest sessions never expose owner A2A MCP tools or call owner A2A endpoints.
+		return unavailable()
+	}
 	if list {
 		// During startup, the Manager can list declarations from machine enrollment.
 		session := req.SessionID

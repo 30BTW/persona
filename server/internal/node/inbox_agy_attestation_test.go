@@ -2124,15 +2124,44 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 	})
 
 	t.Run("P1-2: guest session cannot mint inbox origin_token in modes or attest inbox origin", func(t *testing.T) {
+		// Runtime without caps.guest_isolation must fail closed on guest modes (never leaking origin_token).
+		nNoCap, hubNoCap := runtimeNode(t)
+		nNoCap.dir = filepath.Join(nNoCap.home, ".persona")
+		assistantHub(hubNoCap)
+		frNoCap, connNoCap := dialBuiltinAgyForInbox(t, nNoCap, "builtin-inst-p1-2-guest-nocap", nil)
+		cwdNoCap := nNoCap.assistantDirOf(".persona/guest")
+		if err := os.MkdirAll(cwdNoCap, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		const guestNoCapSID = "agy-guest-defense-nocap"
+		nNoCap.state.put(guestNoCapSID, sessionState{
+			Launcher:         agyAgent,
+			Cwd:              cwdNoCap,
+			AppMode:          proto.ModeDefault,
+			Origin:           originInbox,
+			OriginKnown:      true,
+			RuntimeAssistant: true,
+			Guest:            []string{"meeting_say"},
+			GuestKind:        "meeting_room",
+		})
+		nNoCap.runtimes.setSessions(connNoCap, []proto.Session{{SessionID: guestNoCapSID, Agent: agyAgent, Cwd: cwdNoCap, Status: proto.StatusIdle}})
+		if err := nNoCap.updateModes(context.Background(), guestNoCapSID, proto.ModeDefault, "", nil, nil, nil); !errors.Is(err, errGuestAgent) {
+			t.Fatalf("updateModes(guest without guest_isolation) err = %v, want errGuestAgent", err)
+		}
+		if len(frNoCap.got("session.modes")) != 0 {
+			t.Fatalf("updateModes(guest without guest_isolation) unexpectedly forwarded session.modes")
+		}
+
+		// Runtime with caps.guest_isolation carries guest_token/guest_policy and never inbox origin_token.
 		n, hub := runtimeNode(t)
 		n.dir = filepath.Join(n.home, ".persona")
 		assistantHub(hub)
-		fr, conn := dialBuiltinAgyForInbox(t, n, "builtin-inst-p1-2-guest", nil)
-		workerPID := spawnTestWorkerChild(t)
-		cwd := filepath.Join(n.home, ".persona", "assistant")
+		cwd := n.assistantDirOf(".persona/guest")
 		if err := os.MkdirAll(cwd, 0o700); err != nil {
 			t.Fatal(err)
 		}
+		fr, conn := dialBuiltinAgyForInbox(t, n, "builtin-inst-p1-2-guest", map[string]any{"guest_isolation": true})
+		workerPID := spawnTestWorkerChild(t)
 		const guestSID = "agy-guest-defense-1"
 		// Even if corrupted state has Origin=originInbox alongside Guest tools, guest boundaries take precedence.
 		n.state.put(guestSID, sessionState{
@@ -2171,6 +2200,9 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		if gotModes["origin_token"] != nil || gotModes["origin"] == originInbox {
 			t.Fatalf("updateModes(guest) leaked inbox attestation params: %+v", gotModes)
 		}
+		if gotModes["guest_token"] == nil || gotModes["guest_policy"] == nil {
+			t.Fatalf("updateModes(guest) omitted guest attestation params: %+v", gotModes)
+		}
 
 		// 2. runtimeHandle("session.modes") must NOT treat guest session as inbox or mint an origin_token.
 		rawModes, _ := json.Marshal(map[string]any{"session_id": guestSID, "permission_mode": proto.ModeDefault})
@@ -2182,6 +2214,9 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		mu.Unlock()
 		if gotHandleModes["origin_token"] != nil || gotHandleModes["origin"] == originInbox {
 			t.Fatalf("runtimeHandle(session.modes, guest) leaked inbox attestation params: %+v", gotHandleModes)
+		}
+		if gotHandleModes["guest_token"] == nil || gotHandleModes["guest_policy"] == nil {
+			t.Fatalf("runtimeHandle(session.modes, guest) omitted guest attestation params: %+v", gotHandleModes)
 		}
 
 		// 3. session.attest_origin MUST reject a guest session for both normal and transition tokens.

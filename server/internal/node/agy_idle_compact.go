@@ -456,6 +456,10 @@ func agySessionRowSafeIdle(row proto.Session) bool {
 }
 
 func (n *Node) agySessionSafeIdle(h *runtimeConn, row proto.Session) bool {
+	return n.agySessionSafeIdleCheck(h, row, true)
+}
+
+func (n *Node) agySessionSafeIdleCheck(h *runtimeConn, row proto.Session, checkGuestCwd bool) bool {
 	if h == nil || h.peer == nil || runtimeConnClosed(h) || h.agent() != agyAgent {
 		return false
 	}
@@ -479,7 +483,21 @@ func (n *Node) agySessionSafeIdle(h *runtimeConn, row proto.Session) bool {
 		return false
 	}
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok && (st.SegmentRetired || len(st.Tasks) > 0 || st.IsSubagent) {
+		if !n.recordsLoaded() {
+			return false
+		}
+		if _, revoked := n.state.revokedGuestKind(id); revoked {
+			return false
+		}
+		if _, ok := n.state.hasGuestRoomID(id); ok {
+			return false
+		}
+		if st, ok := n.state.get(id); ok && (st.SegmentRetired || len(st.Tasks) > 0 || st.IsSubagent || st.Guest != nil || strings.TrimSpace(st.GuestKind) != "" || st.GuestRoomID != "" || st.RevokedGuestRoomID != "") {
+			return false
+		}
+	}
+	if checkGuestCwd {
+		if isGuest, _, _, _, _ := n.guestSessionInfoFast(id, row.Cwd); isGuest {
 			return false
 		}
 	}
@@ -525,7 +543,7 @@ func (n *Node) observeAgySessions(h *runtimeConn, list []proto.Session) {
 		}
 		seen[row.SessionID] = true
 		thresholds := n.agyIdleLimits(policy, row.SessionID, false)
-		safe := n.agySessionSafeIdle(h, row)
+		safe := n.agySessionSafeIdleCheck(h, row, false)
 		// Re-check ownership after agySessionSafeIdle (which performs agyOpenIn disk I/O) so an older
 		// companion returning late cannot overwrite a newer owner's st.host or reset its latch/cooldown.
 		if runtimeConnClosed(h) {
@@ -1032,6 +1050,14 @@ func (n *Node) agyIdleCompactBeforeInput(ctx context.Context, h *runtimeConn, id
 			return ctx.Err()
 		}
 	}
+	if n.state != nil {
+		if rk, revoked := n.state.revokedGuestKind(id); revoked {
+			if rk == guestMeeting {
+				return errRoomRecord
+			}
+			return errGuestAgent
+		}
+	}
 	if !lockHeld {
 		unlock := n.typing.lock(id)
 		defer unlock()
@@ -1045,6 +1071,17 @@ func (n *Node) agyIdleCompactBeforeInput(ctx context.Context, h *runtimeConn, id
 				return ctx.Err()
 			}
 		}
+		if n.state != nil {
+			if rk, revoked := n.state.revokedGuestKind(id); revoked {
+				if rk == guestMeeting {
+					return errRoomRecord
+				}
+				return errGuestAgent
+			}
+		}
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfoFast(id, ""); isGuest {
+		return nil
 	}
 	if runtimeConnClosed(h) || (n.runtimes != nil && n.runtimes.ownerOf(id) != h) {
 		return nil
@@ -1076,6 +1113,11 @@ func (n *Node) agyIdleCompactBeforeInput(ctx context.Context, h *runtimeConn, id
 	rowUpdatedAt := row.UpdatedAt
 	compaction, err := n.startRuntimeCompactionLocked(ctx, h, id, limits.assistant, true, false)
 	if err != nil {
+		if n.state != nil {
+			if _, revoked := n.state.revokedGuestKind(id); revoked {
+				return err
+			}
+		}
 		permanent := isAgyIdleUnreadableError(err)
 		n.recordAgyIdleFailureWithCause(h, id, n.agyNow(), attempt, permanent, rowUpdatedAt)
 		if permanent {

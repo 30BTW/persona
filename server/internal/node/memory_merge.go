@@ -181,7 +181,8 @@ func (n *Node) mergedMemoryDir(cwd string) string {
 // Claude Code's own or disables auto memory: a guest or a meeting's room, an Inbox AI twin (auto memory is off there),
 // and any directory but the assistant's own.
 func (n *Node) conversationMemoryDir(id, cwd string) string {
-	if !oneMemory(cwd) || n.guestOf(id) != nil || n.guestKindOf(id) != "" || n.assistantOrigin(id) == originInbox {
+	isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd)
+	if !oneMemory(cwd) || isGuest || n.assistantOrigin(id) == originInbox {
 		return ""
 	}
 	return n.memoryForUse(cwd)

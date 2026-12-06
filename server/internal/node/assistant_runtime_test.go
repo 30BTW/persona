@@ -1000,7 +1000,12 @@ func TestAssistantOnAgyBlocksWorkflowPromotionForInboxAndGuest(t *testing.T) {
 			host, conn := dialBuiltinAgyForInbox(t, n, "agy-sec-inst", map[string]any{"guest_isolation": true})
 			const id = "agy-sec-1"
 			cwd := identity.AssistantDir(n.home)
-			n.state.put(id, tc.state(cwd))
+			st := tc.state(cwd)
+			if len(st.Guest) > 0 {
+				cwd = filepath.Join(n.home, ".persona", "guest")
+				st.Cwd = cwd
+			}
+			n.state.put(id, st)
 			n.runtimes.setSessions(conn, []proto.Session{{SessionID: id, Cwd: cwd, Launcher: agyAgent, Status: proto.StatusIdle}})
 			host.mu.Lock()
 			host.answer = func(method string, _ json.RawMessage) (any, error) {

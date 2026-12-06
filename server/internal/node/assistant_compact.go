@@ -76,8 +76,24 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		if n.transcriptPath(id) == "" {
 			return refusal("gone", "这个对话的记录已经不在了", nil)
 		}
+		if err := n.awaitStateLoaded(ctx); err != nil {
+			return err
+		}
 		st, _ := n.state.get(id)
+		isGuest, isRoom, _, guestTools, infoCwd := n.guestSessionInfo(id, st.Cwd)
+		if isGuest && checkGuestTools(guestTools) != nil {
+			if isRoom {
+				return errRoomRecord
+			}
+			return errGuestAgent
+		}
 		launcher, cwd := st.Launcher, st.Cwd
+		if isGuest {
+			cwd = cmp.Or(strings.TrimSpace(cwd), strings.TrimSpace(infoCwd))
+			if err := n.checkGuestCwd(isRoom, cwd); err != nil {
+				return err
+			}
+		}
 		if launcher == "" {
 			launcher = cmp.Or(n.conversationAgent(id), "claude")
 		}
@@ -102,7 +118,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		if current.OriginKnown {
 			execution.Origin, execution.OriginKnown = current.Origin, true
 		}
-		if st.Guest == nil && !execution.OriginKnown {
+		if !isGuest && !execution.OriginKnown {
 			// Cold compaction spawns directly rather than passing through assistantSend. Apply the same fail-closed
 			// boundary: a successful empty model answer and an older hub are not ordinary-origin attestations.
 			return errAssistantOriginUnknown
@@ -127,12 +143,16 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 			if held := n.takeAssistant(id); held != nil {
 				stopAndWait([]*assistantProc{held})
 			}
-		} else if agentKind == "claude" && st.Guest == nil && current.MainCompactWindow > 0 {
+		} else if agentKind == "claude" && !isGuest && current.MainCompactWindow > 0 {
 			// An older or unavailable hub leaves the saved window in effect.
 			execution.MainCompactWindow = n.mainWindowOn(launcher, current.MainCompactWindow)
 		}
 		if agentKind == "codex" {
 			if cwd, err = n.codexAssistantResumeDir(id, st); err != nil {
+				return err
+			}
+		} else if isGuest {
+			if err := n.checkGuestCwd(isRoom, cwd); err != nil {
 				return err
 			}
 		} else if cwd == "" {

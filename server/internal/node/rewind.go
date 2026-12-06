@@ -171,6 +171,12 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 	}
 	// Typing into the pane: one thing at a time (a message sent meanwhile would land in the panel).
 	defer n.typing.lock(id)()
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return nil, err
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		return nil, rewindError(rewindUnsupported, "Guest conversations cannot be rewound.")
+	}
 	if n.isAssistantSession(id) {
 		return n.rewindAssistant(ctx, id, o)
 	}

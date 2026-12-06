@@ -17,7 +17,8 @@ func (n *Node) compactRecoveryStart(parent context.Context, req sockRequest, in 
 		return nil
 	}
 	st, ok := n.state.get(in.SessionID)
-	if !ok || st.Guest != nil || st.GuestKind != "" {
+	isGuest, _, _, _, _ := n.guestSessionInfo(in.SessionID, in.Cwd)
+	if !ok || isGuest {
 		return nil
 	}
 	if st.RecoveryPending == "" && st.RecoveryHookPending {

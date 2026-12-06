@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -137,7 +138,12 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			host, conn := dialBuiltinAgyForInbox(t, n, "agy-interject-inst", map[string]any{"guest_isolation": true})
 			const id = "agy-interject-1"
 			cwd := identity.AssistantDir(n.home)
-			n.state.put(id, tc.state(cwd))
+			st := tc.state(cwd)
+			if len(st.Guest) > 0 {
+				cwd = filepath.Join(n.home, ".persona", "guest")
+				st.Cwd = cwd
+			}
+			n.state.put(id, st)
 			n.runtimes.setSessions(conn, []proto.Session{{SessionID: id, Cwd: cwd, Launcher: agyAgent, Status: tc.status}})
 			host.mu.Lock()
 			host.answer = func(method string, _ json.RawMessage) (any, error) {

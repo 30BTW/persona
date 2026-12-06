@@ -59,6 +59,9 @@ type assistantAsideResult struct {
 }
 
 func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (assistantAsideResult, error) {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return assistantAsideResult{}, err
+	}
 	parent, ok := n.sideParent(ctx, p.SessionID)
 	if !ok {
 		return assistantAsideResult{}, refusal("aside_unsupported", "This conversation is not on this computer's list", nil)
@@ -84,10 +87,11 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 // asideRefusal is the agent of assistant conversation s, or why it cannot have a side chat.
 func (n *Node) asideRefusal(s proto.Session) (agent, reason string) {
 	id := s.SessionID
+	isGuest, _, _, _, _ := n.guestSessionInfo(id, s.Cwd)
 	switch {
 	case !s.Assistant && !n.isAssistantSession(id):
 		return "", "Side chats of this kind are for assistant conversations"
-	case n.guestOf(id) != nil:
+	case isGuest:
 		return "", "A guest conversation cannot have a side chat"
 	case s.Archived:
 		return "", "This conversation is archived"

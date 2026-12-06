@@ -215,11 +215,23 @@ func (n *Node) spawnAssistantWith(id, cwd, launcher string, resume, spare bool, 
 	}
 	defer done()
 	agent := n.agentOf(launcher)
-	if agent != "claude" && id != "" && (n.guestOf(id) != nil || n.guestKindOf(id) == guestMeeting) {
-		// A guest (a meeting's room too) runs on Claude Code only, whatever starts its process: on a launcher that runs
-		// another agent by now it would get that agent's tools and the owner's setup. assistant.send refuses it before
-		// this; a compaction (assistant_compact.go) resumes a process that is not running through here alone.
-		return nil, errGuestAgent
+	if isGuest, isRoom, _, guestTools, _ := n.guestSessionInfo(id, cwd); isGuest {
+		if checkGuestTools(guestTools) != nil {
+			if isRoom {
+				return nil, errRoomRecord
+			}
+			return nil, errGuestAgent
+		}
+		if err := n.checkGuestCwd(isRoom, cwd); err != nil {
+			return nil, err
+		}
+		if agent != "claude" {
+			// A guest (a meeting's room too) runs on Claude Code only, whatever starts its process: on a launcher
+			// that runs another agent by now it would get that agent's tools and the owner's setup. assistant.send
+			// refuses it before this; a compaction (assistant_compact.go) resumes a process that is not running
+			// through here alone.
+			return nil, errGuestAgent
+		}
 	}
 	if rt, ok := runnerRuntimes[agent].(codexRunner); ok {
 		// Codex and the TRAE CLI run their app-server through their runtime adapter, hosted in a runner with runner
@@ -241,8 +253,8 @@ func (n *Node) claudeAssistantMCPAndTools(id, cwd string, legacyMCP bool) []stri
 // own): a supervision round (roundToolSet) mounts only Persona's server, which asks the manager for the round's tools,
 // with no extension or other MCP server (--strict-mcp-config) and only the built-ins roundBuiltinTools.
 func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, toolSet string) []string {
-	if guest := n.guestOf(id); guest != nil { // assistant_guest.go: nothing else of the below
-		return n.guestMCPAndTools(id, guest, legacyMCP)
+	if isGuest, _, _, guestTools, _ := n.guestSessionInfo(id, cwd); isGuest { // assistant_guest.go: nothing else of the below
+		return n.guestMCPAndTools(id, guestTools, legacyMCP)
 	}
 	// Per-process MCP config: the assistant-only tools (ask_user, agents_*, lark_*…) and the conversation they act for.
 	env := assistantMCPEnv(id, n.dir)
@@ -326,8 +338,11 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume, spare bool, options
 }
 
 func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, round spawnRound, options ...modelExecution) (*assistantProc, error) {
-	if round.anchor != "" && (!resume || spare || n.guestOf(id) != nil) {
-		return nil, errors.New("a supervision round resumes a Claude conversation")
+	if round.anchor != "" {
+		isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd)
+		if !resume || spare || isGuest {
+			return nil, errors.New("a supervision round resumes a Claude conversation")
+		}
 	}
 	execution := executionOption(options)
 	startCtx := context.Background()
@@ -347,17 +362,29 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	if err := n.checkExternalAssistant(startCtx, id, launcher, execution, spare); err != nil {
 		return nil, err
 	}
+	isGuest, isRoom, _, guestTools, _ := n.guestSessionInfo(id, cwd)
+	if isGuest {
+		if checkGuestTools(guestTools) != nil {
+			if isRoom {
+				return nil, errRoomRecord // a meeting's room never runs with the assistant's tools
+			}
+			return nil, errGuestAgent
+		}
+		if err := n.checkGuestCwd(isRoom, cwd); err != nil {
+			return nil, err
+		}
+	}
 	if err := n.prepareAssistantCwd(cwd, execution.Strict); err != nil {
 		return nil, err
 	}
-	guest := n.guestOf(id) != nil // a guest, a meeting's room too (assistant_guest.go)
+	guest := isGuest // a guest, a meeting's room too (assistant_guest.go)
 	execution.ConfigDir, err = n.assistantProfileSelection(context.Background(), id, launcher, execution.ConfigDir, resume)
 	if err != nil {
 		return nil, err
 	}
 	configDir := n.assistantConfigDir(launcher, execution.ConfigDir)
 	configPath := n.assistantConfigPath(execution.ConfigDir)
-	if n.guestOf(id) != nil {
+	if guest {
 		// Guests never load owner source settings; only create their private profile.
 		if err := os.MkdirAll(configPath, 0o700); err != nil {
 			return nil, err
@@ -431,7 +458,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		if settings, settingsErr = n.guestSettingsFile(id, cwd, configPath, settings, hooks == ""); settingsErr != nil {
 			return nil, settingsErr
 		}
-		settings, settingsErr = n.sourceClaudeSettings(startCtx, launcher, cwd, settings, configPath, sourceSession(assistantModelSource(execution), id))
+		settings, settingsErr = n.sourceClaudeSettingsFor(startCtx, launcher, cwd, settings, configPath, sourceSession(assistantModelSource(execution), id), true)
 		if settingsErr != nil {
 			return nil, settingsErr
 		}
@@ -467,7 +494,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	}
 	// bypassPermissions only takes as a flag at start; the other modes are set with a control request (syncAssistantModes).
 	var startMode, wantMode string
-	if !spare {
+	if !spare && !guest {
 		if wantMode, _ = n.modesOf(id); wantMode == proto.ModeBypass {
 			startMode = wantMode
 			args = append(args, "--permission-mode", wantMode)
@@ -508,10 +535,10 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 			"no_proxy="+compaction.cacheProxyNoProxyLower,
 		)
 	}
-	gateEnv, releaseGates := n.assistantLarkEnv(cwd, id) // its addresses at the gate proxy go with the process
-	if guest {
-		releaseGates()
-		gateEnv, releaseGates = nil, func() {} // no commands to gate: it has no Bash
+	var gateEnv []string
+	releaseGates := func() {}
+	if !guest {
+		gateEnv, releaseGates = n.assistantLarkEnv(cwd, id) // its addresses at the gate proxy go with the process
 	}
 	categories := categoriesFromEnv(gateEnv)
 	cleanupMCP := func() {}

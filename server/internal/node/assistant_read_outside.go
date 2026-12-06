@@ -143,7 +143,8 @@ func readOutsideAllowed(tool, path, cwd, home string, stateDirs []string) bool {
 // keeps its confirmations).
 func (n *Node) readOutsideCall(in hookInput) bool {
 	path := workspaceToolPath(in.ToolName, in.ToolInput)
-	if path == "" || n.guestOf(in.SessionID) != nil {
+	isGuest, _, _, _, _ := n.guestSessionInfo(in.SessionID, in.Cwd)
+	if path == "" || isGuest {
 		return false
 	}
 	origin, cwd := n.assistantOriginCwd(in.SessionID)

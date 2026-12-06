@@ -37,6 +37,42 @@ func MergeNodeSession(newer *NodeSession, older NodeSession) {
 	newer.RemoteAgent = newer.RemoteAgent || older.RemoteAgent
 	newer.RuntimeAssistant = newer.RuntimeAssistant || older.RuntimeAssistant
 	newer.IsSubagent = newer.IsSubagent || older.IsSubagent
+	// guest, guest_kind, guest_room_id and revoked_guest_room_id latch in lockstep with PutNodeSession: once revoked ([]),
+	// stay revoked permanently, clear guest_room_id, and preserve the earliest room tombstone in revoked_guest_room_id;
+	// an incoming nil cannot strip an existing guest allowlist; specific guest_kind (excluding fallback "revoked") and
+	// guest_room_id remain sticky across coalescing.
+	specificGuestKind := func(olderKind, newerKind string) string {
+		if olderKind != "" && olderKind != "revoked" {
+			return olderKind
+		}
+		if newerKind != "" && newerKind != "revoked" {
+			return newerKind
+		}
+		return ""
+	}
+	if (older.Guest != nil && len(older.Guest) == 0) || (newer.Guest != nil && len(newer.Guest) == 0) {
+		newer.Guest = []string{}
+		newer.GuestKind = specificGuestKind(older.GuestKind, newer.GuestKind)
+		if newer.GuestKind == "" {
+			newer.GuestKind = "revoked"
+		}
+		newer.RevokedGuestRoomID = firstNonEmpty(
+			firstNonEmpty(newer.GuestRoomID, newer.RevokedGuestRoomID),
+			firstNonEmpty(older.GuestRoomID, older.RevokedGuestRoomID),
+		)
+		newer.GuestRoomID = ""
+	} else {
+		if newer.Guest == nil && older.Guest != nil {
+			newer.Guest = slices.Clone(older.Guest)
+		}
+		if k := specificGuestKind(older.GuestKind, newer.GuestKind); k != "" {
+			newer.GuestKind = k
+		} else {
+			newer.GuestKind = firstNonEmpty(newer.GuestKind, older.GuestKind)
+		}
+		newer.GuestRoomID = firstNonEmpty(newer.GuestRoomID, older.GuestRoomID)
+		newer.RevokedGuestRoomID = firstNonEmpty(newer.RevokedGuestRoomID, older.RevokedGuestRoomID)
+	}
 	// external_resume is written on every put, so the SQL COALESCE over an existing boolean keeps the first put's
 	// value; false is a real value, not an omission.
 	newer.ExternalResume = older.ExternalResume

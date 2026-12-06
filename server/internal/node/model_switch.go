@@ -240,11 +240,19 @@ func (n *Node) noteModel(id, model, from string) {
 
 // setModel switches a running Claude Code session to model.
 func (n *Node) setModel(ctx context.Context, id, model string) error {
-	if st, ok := n.state.get(id); ok && strings.TrimSpace(model) != "" {
-		// A tier alias on a gateway provider is its model for that tier (#10365); one it names none for is left out as a
-		// start leaves out its --model: `/model default` puts the session back on the provider's default, and no alias
-		// reaches the gateway as a model's name.
-		model = cmp.Or(n.claudeModelArg(st.Launcher, strings.TrimSpace(model)), "default")
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return err
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		return fmt.Errorf("guest sessions cannot switch models")
+	}
+	if n.state != nil {
+		if st, ok := n.state.get(id); ok && strings.TrimSpace(model) != "" {
+			// A tier alias on a gateway provider is its model for that tier (#10365); one it names none for is left out as a
+			// start leaves out its --model: `/model default` puts the session back on the provider's default, and no alias
+			// reaches the gateway as a model's name.
+			model = cmp.Or(n.claudeModelArg(st.Launcher, strings.TrimSpace(model)), "default")
+		}
 	}
 	cmd, err := modelCommand(model)
 	if err != nil {
@@ -343,7 +351,14 @@ func (n *Node) setModel(ctx context.Context, id, model string) error {
 // setModelAndModes applies a request of session.modes: the model first (the efforts a model takes depend on it),
 // then the mode and effort.
 func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort string, queueEffort bool) (pending, changed bool, applied string, err error) {
-	if !n.isAssistantSession(id) {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return false, false, "", err
+	}
+	isGuest, _, _, _, _ := n.guestSessionInfo(id, "")
+	if isGuest && strings.TrimSpace(model) != "" {
+		return false, false, "", fmt.Errorf("guest sessions cannot switch models")
+	}
+	if !n.isAssistantSession(id) && !isGuest {
 		if c, t, ok := n.codexEffortThread(id); ok {
 			if err := n.switchingRefusal(id); err != nil {
 				return false, false, "", err
@@ -385,8 +400,10 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 		if mode == "" && (model != "" || effort != "") {
 			m := strings.TrimSpace(model)
 			if m != "" {
-				if st, ok := n.state.get(id); ok {
-					m = cmp.Or(n.claudeModelArg(st.Launcher, m), "default")
+				if n.state != nil {
+					if st, ok := n.state.get(id); ok {
+						m = cmp.Or(n.claudeModelArg(st.Launcher, m), "default")
+					}
 				}
 				if _, err := modelCommand(m); err != nil {
 					return false, false, "", err

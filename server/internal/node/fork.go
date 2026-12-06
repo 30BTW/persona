@@ -34,11 +34,19 @@ func (n *Node) forkable(s proto.Session) bool {
 	if !forkTarget(s) {
 		return false
 	}
+	if isGuest, _, _, _, _ := n.guestSessionInfoFast(s.SessionID, s.Cwd); isGuest {
+		return false
+	}
 	if s.SourceKind == proto.SourceRuntime {
 		if s.Capabilities != nil && s.Capabilities.Fork {
 			return true
 		}
 		t := n.runtimes.transcriptOf(s.SessionID)
+		if t != "" {
+			if isGuest, _, _, _, _ := n.guestSessionInfoFast(t, s.Cwd); isGuest {
+				return false
+			}
+		}
 		return t != "" && (s.Agent == "" || s.Agent == "claude") &&
 			!n.runtimeAssistant(s.SessionID) && n.claudeTranscript(t, false) != ""
 	}
@@ -93,6 +101,12 @@ type forkOptions struct {
 
 // forkWith is fork with options. midTurn: the copy ends at the last finished turn because one was still running.
 func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newID string, midTurn bool, err error) {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return "", false, err
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		return "", false, refusal("fork_unsupported", "Guest sessions cannot be forked", nil)
+	}
 	if h, _, _ := n.runtimes.belongs(id); h != nil {
 		if o.asideOf != "" {
 			return "", false, refusal("fork_unsupported", "A side chat of a runtime's conversation is not supported yet", nil)
@@ -110,7 +124,11 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 		return "", false, fmt.Errorf("invalid session id %q", id)
 	}
 	a, live := n.agent(id)
-	st, recorded := n.state.get(id)
+	var st sessionState
+	var recorded bool
+	if n.state != nil {
+		st, recorded = n.state.get(id)
+	}
 	src := n.claudeTranscript(id, true)
 	if src == "" || !n.forkable(proto.Session{SessionID: id, Agent: a.Agent, IsSubagent: st.IsSubagent}) {
 		return "", false, refusal("fork_unsupported", "这个会话不能分支：只支持 Claude Code 的会话", nil)
@@ -134,6 +152,9 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 		desktopCwd = readClaudeDesktopIndex(n.home).about[id].cwd
 	}
 	cwd := claudeTranscriptCwd(src, st.Cwd, outside.Cwd, m.start, m.cwd, desktopCwd)
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd); isGuest || n.isGuestTranscriptPath(src) {
+		return "", false, refusal("fork_unsupported", "Guest sessions cannot be forked", nil)
+	}
 	knownProject := outside.pid != 0 || desktop
 	if !n.sessionScopeAllows(cwd) || n.listBlocked(id, firstNonEmpty(cwd, st.Cwd, m.cwd)) ||
 		knownProject && (profile == "" || cwd == "") {
@@ -171,9 +192,11 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 	if o.asideOf != "" {
 		// A side chat runs on what its conversation runs on (launcher, model, profile) but is none of its roles: no
 		// supervision policy, no main chat's settings, and its own read-only origin (assistant_aside.go).
-		n.state.put(newID, sessionState{Launcher: st.Launcher, Cwd: st.Cwd, Model: st.Model, ModelFingerprint: st.ModelFingerprint,
-			ModelEffort: st.ModelEffort, ConfigDir: st.ConfigDir, Origin: originAside, OriginKnown: true, SideOf: o.asideOf,
-			StartedAt: time.Now().UTC()})
+		if n.state != nil {
+			n.state.put(newID, sessionState{Launcher: st.Launcher, Cwd: st.Cwd, Model: st.Model, ModelFingerprint: st.ModelFingerprint,
+				ModelEffort: st.ModelEffort, ConfigDir: st.ConfigDir, Origin: originAside, OriginKnown: true, SideOf: o.asideOf,
+				StartedAt: time.Now().UTC()})
+		}
 		n.forkMade(newID, dst)
 		return newID, midTurn, nil
 	}
@@ -197,7 +220,9 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 	} else if !recorded {
 		next.StartedAt = time.Now().UTC()
 	}
-	n.state.put(newID, next)
+	if n.state != nil {
+		n.state.put(newID, next)
+	}
 	n.forkMade(newID, dst)
 	return newID, false, nil
 }
@@ -268,6 +293,12 @@ func (n *Node) forkTerminal(ctx context.Context, id string) (context.Context, er
 // (claude_oneshot.go). The launcher is the one the session ran on (Paseo: its provider), which the takeover asks for:
 // without it Paseo went on with whichever Claude provider ran last, maybe another account's (#8130).
 func (n *Node) forkRuntime(ctx context.Context, s proto.Session, at string) (string, error) {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return "", err
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(s.SessionID, s.Cwd); isGuest {
+		return "", refusal("fork_unsupported", "Guest sessions cannot be forked", nil)
+	}
 	if h, _, _ := n.runtimes.belongs(s.SessionID); h != nil {
 		h.mu.Lock()
 		caps := h.hello.Caps
@@ -283,6 +314,9 @@ func (n *Node) forkRuntime(ctx context.Context, s proto.Session, at string) (str
 	src := ""
 	if t != "" {
 		src = n.claudeTranscript(t, true)
+		if isGuest, _, _, _, _ := n.guestSessionInfo(t, s.Cwd); isGuest || n.isGuestTranscriptPath(src) {
+			return "", refusal("fork_unsupported", "Guest sessions cannot be forked", nil)
+		}
 	}
 	if src == "" || !n.forkable(s) {
 		return "", refusal("fork_unsupported", "这个会话不能分支：只支持 Claude Code 的会话", nil)
@@ -303,12 +337,20 @@ func (n *Node) forkRuntime(ctx context.Context, s proto.Session, at string) (str
 		_ = os.Remove(dst)
 		return "", refusal("fork_turn_running", "这一轮还没做完，等它停下再分支", nil)
 	}
-	n.state.put(newID, sessionState{Launcher: s.Launcher, Cwd: s.Cwd, Model: s.Model})
+	if n.state != nil {
+		n.state.put(newID, sessionState{Launcher: s.Launcher, Cwd: s.Cwd, Model: s.Model})
+	}
 	n.forkMade(newID, dst)
 	return newID, nil
 }
 
 func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.Session, at string) (string, error) {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return "", err
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(source.SessionID, source.Cwd); isGuest {
+		return "", refusal("fork_unsupported", "Guest sessions cannot be forked", nil)
+	}
 	if n.assistantOrigin(source.SessionID) == originInbox {
 		return "", refusal("fork_unsupported", "Inbox sessions cannot be forked", nil)
 	}
@@ -408,7 +450,7 @@ func (n *Node) forkMade(newID, dst string) {
 	n.mu.Unlock()
 	// and so after a node restart too: the mark goes with the branch's state (#23004). An assistant conversation's
 	// branch is its manager's to resume and is never taken for a stopped Agent: no mark to keep there.
-	if !n.isAssistantSession(newID) {
+	if !n.isAssistantSession(newID) && n.state != nil {
 		n.state.update(newID, func(v *sessionState) bool {
 			v.FreshFork = true
 			return true

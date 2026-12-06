@@ -52,9 +52,15 @@ func (n *Node) side(ctx context.Context, parentID, text, lang, clientMsgID strin
 	if utf8.RuneCountInString(text) > sideTextCap {
 		return sideResult{}, refusal("side_text_too_long", "The question is too long for a side chat", nil)
 	}
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return sideResult{}, err
+	}
 	parent, ok := n.sideParent(ctx, parentID)
 	if !ok {
 		return sideResult{}, refusal("side_unsupported", "This session is not on this computer's list", nil)
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(parent.SessionID, parent.Cwd); isGuest {
+		return sideResult{}, refusal("side_unsupported", "A guest conversation cannot have a side chat", nil)
 	}
 	if reason := sideRefusal(parent, n.isAssistantSession(parent.SessionID)); reason != "" {
 		return sideResult{}, refusal("side_unsupported", reason, nil)

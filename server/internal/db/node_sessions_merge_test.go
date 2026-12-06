@@ -159,6 +159,143 @@ func TestMergeNodeSession(t *testing.T) {
 			newer: func() NodeSession { s := base(); s.RanAt = 10; return s }(),
 			want:  func() NodeSession { s := base(); s.RanAt = 10; return s }(),
 		},
+		{
+			name: "revoked guest latches empty tools and clears guest_room_id",
+			older: func() NodeSession {
+				s := base()
+				s.Guest = []string{}
+				s.GuestKind = "meeting"
+				return s
+			}(),
+			newer: func() NodeSession {
+				s := base()
+				s.Guest = []string{"meeting_say"}
+				s.GuestKind = "meeting"
+				s.GuestRoomID = "room-stale"
+				return s
+			}(),
+			want: func() NodeSession {
+				s := base()
+				s.Guest = []string{}
+				s.GuestKind = "meeting"
+				s.GuestRoomID = ""
+				s.RevokedGuestRoomID = "room-stale"
+				return s
+			}(),
+		},
+		{
+			name: "incoming guest revocation clears guest_room_id and defaults guest_kind",
+			older: func() NodeSession {
+				s := base()
+				s.Guest = []string{"agent_read"}
+				s.GuestRoomID = "room-old"
+				return s
+			}(),
+			newer: func() NodeSession {
+				s := base()
+				s.Guest = []string{}
+				s.GuestRoomID = "room-new"
+				return s
+			}(),
+			want: func() NodeSession {
+				s := base()
+				s.Guest = []string{}
+				s.GuestKind = "revoked"
+				s.GuestRoomID = ""
+				s.RevokedGuestRoomID = "room-old"
+				return s
+			}(),
+		},
+		{
+			name: "active guest preserves allowlist and guest_room_id when omitted",
+			older: func() NodeSession {
+				s := base()
+				s.Guest = []string{"meeting_say"}
+				s.GuestKind = "meeting"
+				s.GuestRoomID = "room-keep"
+				return s
+			}(),
+			newer: base(),
+			want: func() NodeSession {
+				s := base()
+				s.Guest = []string{"meeting_say"}
+				s.GuestKind = "meeting"
+				s.GuestRoomID = "room-keep"
+				return s
+			}(),
+		},
+		{
+			name: "revoked guest preserves older GuestRoomID over newer RevokedGuestRoomID",
+			older: func() NodeSession {
+				s := base()
+				s.Guest = []string{}
+				s.GuestRoomID = "room-old"
+				return s
+			}(),
+			newer: func() NodeSession {
+				s := base()
+				s.Guest = []string{}
+				s.RevokedGuestRoomID = "room-new"
+				return s
+			}(),
+			want: func() NodeSession {
+				s := base()
+				s.Guest = []string{}
+				s.GuestKind = "revoked"
+				s.GuestRoomID = ""
+				s.RevokedGuestRoomID = "room-old"
+				return s
+			}(),
+		},
+		{
+			name: "revoked sentinel does not clobber specific GuestKind",
+			older: func() NodeSession {
+				s := base()
+				s.Guest = []string{"meeting_say"}
+				s.GuestKind = "meeting"
+				s.GuestRoomID = "room-real"
+				return s
+			}(),
+			newer: func() NodeSession {
+				s := base()
+				s.Guest = []string{}
+				s.GuestKind = "revoked"
+				s.RevokedGuestRoomID = "room-stale"
+				return s
+			}(),
+			want: func() NodeSession {
+				s := base()
+				s.Guest = []string{}
+				s.GuestKind = "meeting"
+				s.GuestRoomID = ""
+				s.RevokedGuestRoomID = "room-real"
+				return s
+			}(),
+		},
+		{
+			name: "active guest keeps first GuestRoomID and specific GuestKind sticky",
+			older: func() NodeSession {
+				s := base()
+				s.Guest = []string{"meeting_say"}
+				s.GuestKind = "meeting"
+				s.GuestRoomID = "room-first"
+				return s
+			}(),
+			newer: func() NodeSession {
+				s := base()
+				s.Guest = []string{"meeting_say"}
+				s.GuestKind = "revoked"
+				s.GuestRoomID = "room-second"
+				return s
+			}(),
+			want: func() NodeSession {
+				s := base()
+				s.Guest = []string{"meeting_say"}
+				s.GuestKind = "meeting"
+				s.GuestRoomID = "room-first"
+				return s
+			}(),
+		},
 	}
 
 	for _, tc := range cases {
@@ -570,6 +707,24 @@ func TestNodeSessionMergeProjectionParityThreePuts(t *testing.T) {
 			first:  NodeSession{Launcher: "launcher", Cwd: "/cwd"},
 			second: NodeSession{Launcher: "launcher", Cwd: "/cwd", UltracodeProcess: json.RawMessage(`{}`)},
 			third:  NodeSession{Launcher: "launcher", Cwd: "/cwd"},
+		},
+		{
+			name:   "existing active meeting room keeps room tombstone and meeting kind over coalesced revoke plus stale active update",
+			first:  NodeSession{Launcher: "launcher", Cwd: "/cwd", Guest: []string{"meeting_say"}, GuestKind: "meeting", GuestRoomID: "room-real"},
+			second: NodeSession{Launcher: "launcher", Cwd: "/cwd", Guest: []string{}},
+			third:  NodeSession{Launcher: "launcher", Cwd: "/cwd", Guest: []string{"meeting_say"}, GuestRoomID: "room-stale"},
+		},
+		{
+			name:   "empty db revoke with older room id beats newer revoked room id",
+			first:  NodeSession{Launcher: "launcher", Cwd: "/cwd", Guest: []string{}, GuestRoomID: "room-old"},
+			second: NodeSession{Launcher: "launcher", Cwd: "/cwd", Guest: []string{}, RevokedGuestRoomID: "room-new"},
+			third:  NodeSession{Launcher: "launcher", Cwd: "/cwd", RanAt: 10},
+		},
+		{
+			name:   "existing meeting kind is not clobbered by coalesced empty-kind revoke",
+			first:  NodeSession{Launcher: "launcher", Cwd: "/cwd", Guest: []string{"meeting_say"}, GuestKind: "meeting", GuestRoomID: "room-real"},
+			second: NodeSession{Launcher: "launcher", Cwd: "/cwd", Guest: []string{}, GuestKind: ""},
+			third:  NodeSession{Launcher: "launcher", Cwd: "/cwd", RanAt: 10},
 		},
 	}
 	for _, tc := range cases {

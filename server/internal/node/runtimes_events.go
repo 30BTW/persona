@@ -425,6 +425,9 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	if !n.runtimes.owns(h, ix.SessionID) {
 		return nil, fmt.Errorf("session %s is not listed by this runtime", ix.SessionID)
 	}
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return proto.Resolution{Dismiss: true}, nil
+	}
 	assistantSid := ix.SessionID
 	s, hasRow := h.row(ix.SessionID)
 	isAsstSession := false
@@ -608,6 +611,12 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	if ix.ContinueApprovalID != "" {
 		return proto.Resolution{Dismiss: true}, nil
 	}
+	if ix.Kind == proto.IxPlan {
+		if planGuest, _, _, _, _ := n.guestSessionInfo(ix.SessionID, cmp.Or(sessionCwd, ix.Cwd)); planGuest {
+			h.clearPendingPlanMode(ix.SessionID)
+			return proto.Resolution{Dismiss: true}, nil
+		}
+	}
 	res, ok, err := n.ask(ctx, ix)
 	if errors.Is(err, errNodeGone) {
 		return nil, &rpc.Error{Message: "node going away", Code: "node_gone"}
@@ -622,12 +631,27 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 		return proto.Resolution{Dismiss: true}, nil
 	}
 	if ix.Kind == proto.IxPlan && h.agent() == agyAgent && !h.isDaemon() && !strings.Contains(ix.SessionID, subagentSep) {
+		if isGuest, _, _, _, _ := n.guestSessionInfo(ix.SessionID, cmp.Or(sessionCwd, ix.Cwd)); isGuest {
+			h.clearPendingPlanMode(ix.SessionID)
+			return proto.Resolution{Dismiss: true}, nil
+		}
 		approved := ctx.Err() == nil && !res.Dismiss && ((res.Approve != nil && *res.Approve) || (res.Allow != nil && *res.Allow))
 		if approved && n.agyPlanModeAllowed(ix.SessionID, res.Mode) {
 			h.notePendingPlanMode(ix.SessionID, res.Mode, res.ModeActor)
 		} else {
 			h.clearPendingPlanMode(ix.SessionID)
+			if res.Mode != "" && !n.agyPlanModeAllowed(ix.SessionID, res.Mode) {
+				res.Mode = ""
+			}
 		}
+	}
+	isGuestCard, _, _, _, _ := n.guestSessionInfo(ix.SessionID, cmp.Or(sessionCwd, ix.Cwd))
+	if !isGuestCard && assistantSid != "" && assistantSid != ix.SessionID {
+		isGuestCard, _, _, _, _ = n.guestSessionInfo(assistantSid, cmp.Or(sessionCwd, ix.Cwd))
+	}
+	if isGuestCard {
+		res.Always = false
+		res.Mode = ""
 	}
 	return res, nil
 }
@@ -638,10 +662,10 @@ func (n *Node) agyPlanModeAllowed(id, mode string) bool {
 	if id == "" || mode == "" || mode == proto.ModePlan || !slices.Contains(permissionModes, mode) {
 		return false
 	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		return false
+	}
 	if n.state != nil {
-		if n.guestOf(id) != nil {
-			return false
-		}
 		if n.assistantOrigin(id) == originInbox && (mode == "auto" || mode == proto.ModePlan) {
 			return false
 		}
@@ -663,7 +687,10 @@ func (n *Node) applyAgyPlanApprovedMode(h *runtimeConn, id string, pending pendi
 	switch {
 	case applied == pending.requested:
 	case pending.requested == "auto" && applied == proto.ModeBypass:
-		if n.state != nil && (n.guestOf(id) != nil || n.assistantOrigin(id) == originInbox) {
+		if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+			return false
+		}
+		if n.state != nil && n.assistantOrigin(id) == originInbox {
 			return false
 		}
 		degraded = true
@@ -734,7 +761,8 @@ func (n *Node) runtimeAssistantCommandGate(ctx context.Context, ix proto.Interac
 	if err != nil {
 		return nil, true, err
 	}
-	nonGuest := n.guestOf(session) == nil
+	isGuest, _, _, _, _ := n.guestSessionInfo(session, sessionCwd)
+	nonGuest := !isGuest
 	switch out.decision {
 	case "allow":
 		if ix.ContinueApprovalID != "" && out.approvalID != string(ix.ContinueApprovalID) {
@@ -794,11 +822,24 @@ func (n *Node) runtimeAlwaysKeys(h *runtimeConn, rt string, ix *proto.Interactio
 	keepAlways := h.hello.Caps.KeepAlways
 	remoteCap := h.hello.Caps.RemoteAgent
 	h.mu.Unlock()
-	if !keepAlways || ix.Kind != proto.IxPermission {
+	if ix.Kind != proto.IxPermission {
 		return nil
 	}
-	// Remote-agent runtimes and sessions with latched RemoteAgent confirm-writes posture never get hub AlwaysKeys,
-	// even if caps.keep_always and always_label are present.
+	// Remote-agent runtimes, guest sessions, and sessions with latched RemoteAgent confirm-writes posture never get
+	// hub AlwaysKeys, even if caps.keep_always and always_label are present.
+	if isGuest, _, _, _, _ := n.guestSessionInfo(assistantSid, ix.Cwd); isGuest {
+		ix.AlwaysLabel = ""
+		return nil
+	}
+	if ix.SessionID != assistantSid {
+		if isGuest, _, _, _, _ := n.guestSessionInfo(ix.SessionID, ix.Cwd); isGuest {
+			ix.AlwaysLabel = ""
+			return nil
+		}
+	}
+	if !keepAlways {
+		return nil
+	}
 	if remoteCap || h.remoteAgent() || n.isRemoteSession(assistantSid) || (ix.SessionID != assistantSid && n.isRemoteSession(ix.SessionID)) {
 		if isAsstSession {
 			ix.AlwaysLabel = ""

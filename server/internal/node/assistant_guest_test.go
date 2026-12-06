@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -224,21 +225,56 @@ func TestGuestRelayTellsTheHub(t *testing.T) {
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
 	n.state.put("guest-1", sessionState{Launcher: "claude", Guest: []string{"lark_agent_reply"}})
+	n.mu.Lock()
+	n.procs["guest-1"] = &assistantProc{id: "guest-1", cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}, exited: make(chan struct{})}
+	n.mu.Unlock()
+	sockDir, err := os.MkdirTemp("/tmp", "pgrelay-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "n.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvDone := make(chan struct{})
+	defer func() {
+		_ = ln.Close()
+		<-srvDone
+	}()
+	go func() {
+		defer close(srvDone)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go n.serveSock(context.Background(), conn)
+		}
+	}()
 	relay := func(req map[string]any) {
 		t.Helper()
-		a, b := net.Pipe()
-		go n.serveSock(context.Background(), a)
+		b, err := net.Dial("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
 		line, _ := json.Marshal(req)
 		if _, err := b.Write(append(line, '\n')); err != nil {
+			_ = b.Close()
 			t.Fatal(err)
 		}
 		if _, err := bufio.NewReader(b).ReadBytes('\n'); err != nil {
+			_ = b.Close()
 			t.Fatal(err)
 		}
 		_ = b.Close()
 	}
 	relay(map[string]any{"kind": "mcp.tools", "assistant": true, "session_id": "guest-1"})
 	relay(map[string]any{"kind": "mcp.call", "assistant": true, "session_id": "guest-1", "name": "lark_agent_reply"})
+	n.mu.Lock()
+	delete(n.procs, "guest-1")
+	n.mu.Unlock()
 	relay(map[string]any{"kind": "mcp.tools", "assistant": true, "session_id": "other", "guest": true})
 	relay(map[string]any{"kind": "mcp.call", "assistant": true, "session_id": "ordinary", "name": "kb_search"})
 	fh.mu.Lock()

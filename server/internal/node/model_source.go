@@ -39,6 +39,10 @@ func assistantModelSource(e modelExecution) modelhttp.Source {
 // sourceClaudeSettings writes only Persona's generated settings. The effective launcher's
 // header value (settings before process environment) is merged instead of overwritten.
 func (n *Node) sourceClaudeSettings(ctx context.Context, launcher, cwd, settings, profile string, source modelhttp.Source) (string, error) {
+	return n.sourceClaudeSettingsFor(ctx, launcher, cwd, settings, profile, source, false)
+}
+
+func (n *Node) sourceClaudeSettingsFor(ctx context.Context, launcher, cwd, settings, profile string, source modelhttp.Source, guest bool) (string, error) {
 	if os.Getenv(modelhttp.SourceHostsEnv) == "" {
 		return settings, nil
 	}
@@ -77,12 +81,27 @@ func (n *Node) sourceClaudeSettings(ctx context.Context, launcher, cwd, settings
 			return "", errors.New("cannot read generated model-source settings")
 		}
 	}
-	merged := mergeClaudeSettings(own, mine)
+	var merged map[string]any
 	env := map[string]any{}
-	for _, settings := range []map[string]any{own, mine} {
-		if vars, ok := settings["env"].(map[string]any); ok {
+	if guest {
+		// Never re-inject unfiltered owner launcher settings (hooks, permissions, plugins, outputStyle, statusLine)
+		// into a guest settings file; keep only Persona's sanitized guest settings and update the source env keys.
+		merged = make(map[string]any, len(mine)+1)
+		for k, v := range mine {
+			merged[k] = v
+		}
+		if vars, ok := mine["env"].(map[string]any); ok {
 			for key, value := range vars {
 				env[key] = value
+			}
+		}
+	} else {
+		merged = mergeClaudeSettings(own, mine)
+		for _, settings := range []map[string]any{own, mine} {
+			if vars, ok := settings["env"].(map[string]any); ok {
+				for key, value := range vars {
+					env[key] = value
+				}
 			}
 		}
 	}

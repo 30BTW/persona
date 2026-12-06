@@ -388,7 +388,25 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 	if mode == "" && effort == "" {
 		return nil
 	}
-	if !n.isAssistantSession(id) {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return err
+	}
+	isGuest, isRoom, guestKind, guestTools, guestCwd := n.guestSessionInfo(id, "")
+	if isGuest {
+		if strings.Contains(id, subagentSep) {
+			return fmt.Errorf("guest subagent sessions do not support mode changes")
+		}
+		if checkGuestTools(guestTools) != nil {
+			if isRoom {
+				return errRoomRecord
+			}
+			return errGuestAgent
+		}
+		if mode != "" && mode != proto.ModeDefault {
+			return fmt.Errorf("guest sessions only support default permission mode")
+		}
+	}
+	if !n.isAssistantSession(id) && !isGuest {
 		if err := n.switchingRefusal(id); err != nil { // a launcher switch, maybe on the last connection's Node
 			return err
 		}
@@ -410,8 +428,8 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 	if err := validModes(mode, effort); err != nil {
 		return err
 	}
-	if n.isAssistantSession(id) {
-		isInbox := n.assistantOrigin(id) == originInbox && n.guestOf(id) == nil
+	if n.isAssistantSession(id) || isGuest {
+		isInbox := n.assistantOrigin(id) == originInbox && !isGuest
 		if isInbox && mode == proto.ModePlan && n.conversationAgent(id) == traexAgent {
 			return refusal(proto.CodeModesUnsupported, "TRAE CLI Inbox does not support plan mode", map[string]any{"delivered": "none"})
 		}
@@ -474,16 +492,22 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 		}
 		requestedMode := mode
 		autoDegraded := false
-		if n.runtimeAssistant(id) {
+		if n.runtimeAssistant(id) || (isGuest && (runtimeSessionID(id) || (n.runtimes != nil && n.runtimes.ownerOf(id) != nil))) {
 			h, label, _ := n.runtimes.belongs(id)
-			if isInbox && h == nil {
-				st, _ := n.state.get(id)
+			if (isInbox || isGuest) && h == nil {
+				var st sessionState
+				if n.state != nil {
+					st, _ = n.state.get(id)
+				}
 				if label == "" {
 					label = st.Launcher
 				}
 				return errRuntimeAway(label)
 			}
 			if h != nil {
+				if isGuest && !n.runtimeSupportsGuest(h) {
+					return errGuestAgent
+				}
 				if isInbox && !n.runtimeSupportsInbox(h) {
 					return refusal(
 						proto.CodeLauncherIncompatible,
@@ -495,9 +519,25 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 				if n.state != nil {
 					st, _ = n.state.get(id)
 				}
-				cwd := n.runtimeAssistantCwd(id, "", st)
-				params := map[string]any{"session_id": id, "permission_mode": mode, "effort": effort, "assistant": true}
-				if env := n.assistantEnvForRuntime(h, cwd, id); env != nil {
+				if isGuest {
+					if err := n.validateGuestRuntimePolicy(isRoom, guestKind, guestTools, guestCwd); err != nil {
+						return err
+					}
+				}
+				cwd := guestCwd
+				if !isGuest {
+					cwd = n.runtimeAssistantCwd(id, "", st)
+				}
+				sendMode := mode
+				if isGuest {
+					sendMode = proto.ModeDefault
+				}
+				params := map[string]any{"session_id": id, "permission_mode": sendMode, "effort": effort, "assistant": true}
+				if isGuest {
+					if env := n.guestEnvForRuntime(h); env != nil {
+						params["env"] = env
+					}
+				} else if env := n.assistantEnvForRuntime(h, cwd, id); env != nil {
 					params["env"] = env
 				}
 				if h.agent() == agyAgent && st.Launcher != "" {
@@ -511,11 +551,25 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 				}
 				if isInbox {
 					modeToken := randHex(16)
-					n.runtimes.beginOriginStart(h, modeToken, originInbox, st.Launcher, cwd, id)
-					defer n.runtimes.endOriginStart(modeToken)
+					pendingOrigin := n.runtimes.beginOriginStart(h, modeToken, originInbox, st.Launcher, cwd, id)
+					defer n.runtimes.abortOriginStart(pendingOrigin)
 					params["origin"] = originInbox
 					params["origin_token"] = modeToken
 					params["inbox_policy"] = n.inboxRuntimePolicy(cwd)
+				}
+				var pendingGuest *pendingGuestStart
+				if isGuest {
+					modeGuestToken := randHex(16)
+					pendingGuest = n.runtimes.beginGuestStart(h, modeGuestToken, guestKind, guestTools, st.Launcher, cwd, st.GuestRoomID, id)
+					defer n.runtimes.abortGuestStart(pendingGuest)
+					params["guest_policy"] = guestRuntimePolicy{
+						Kind:              guestKind,
+						Tools:             slices.Clone(guestTools),
+						Cwd:               cwd,
+						StripBuiltinTools: true,
+						IsolateOwnerSetup: true,
+					}
+					params["guest_token"] = modeGuestToken
 				}
 				var res struct {
 					PermissionMode string `json:"permission_mode"`
@@ -523,7 +577,7 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 				cctx, cancel := context.WithTimeout(ctx, runtimeSendCallTimeout(h))
 				err := h.peer.Call(cctx, "session.modes", params, &res)
 				cancel()
-				if err != nil && !isInbox && mode == "auto" && h.agent() == agyAgent && isAgyAutoModeUnavailableErr(err) {
+				if err != nil && !isInbox && !isGuest && mode == "auto" && h.agent() == agyAgent && isAgyAutoModeUnavailableErr(err) {
 					params["permission_mode"] = proto.ModeBypass
 					rctx, rcancel := context.WithTimeout(ctx, runtimeSendCallTimeout(h))
 					err = h.peer.Call(rctx, "session.modes", params, &res)
@@ -532,8 +586,19 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 					}
 					rcancel()
 				}
+				if isGuest && err != nil {
+					if attestedID, ok := n.runtimes.abortGuestStartIfUnattested(pendingGuest); ok && attestedID != "" {
+						n.closeUnattestedRuntimeSession(ctx, h, attestedID)
+					}
+					return err
+				}
 				if isInbox && err != nil {
 					return err
+				}
+				if err == nil && isGuest && res.PermissionMode != "" && res.PermissionMode != proto.ModeDefault {
+					n.state.revokeGuest(id, guestKind)
+					n.closeUnattestedRuntimeSession(ctx, h, id)
+					return errors.New("guest runtime session escalated permission mode")
 				}
 				if err == nil && res.PermissionMode != "" && res.PermissionMode != mode && slices.Contains(permissionModes, res.PermissionMode) {
 					if isInbox && (res.PermissionMode == "auto" || res.PermissionMode == proto.ModePlan || (requestedMode != proto.ModeBypass && res.PermissionMode == proto.ModeBypass)) {
@@ -541,7 +606,7 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 					}
 				}
 				if err == nil && res.PermissionMode != "" && res.PermissionMode != mode && slices.Contains(permissionModes, res.PermissionMode) {
-					if !isInbox && requestedMode == "auto" && res.PermissionMode == proto.ModeBypass {
+					if !isInbox && !isGuest && requestedMode == "auto" && res.PermissionMode == proto.ModeBypass {
 						autoDegraded = true
 					}
 					mode = res.PermissionMode
@@ -563,10 +628,12 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 				p.mu.Lock()
 				p.model.Effort = effort
 				p.mu.Unlock()
-				n.state.update(id, func(st *sessionState) bool {
-					st.ModelEffort = effort
-					return true
-				})
+				if n.state != nil {
+					n.state.update(id, func(st *sessionState) bool {
+						st.ModelEffort = effort
+						return true
+					})
+				}
 			}
 		} // else: applied when the next message starts the process
 		n.notifySessions()
@@ -706,6 +773,9 @@ func (n *Node) saveStoppedClaudeMode(ctx context.Context, id, mode string) (save
 	if !validID(id) || mode == "" || n.isAssistantSession(id) || n.runtimeAssistant(id) {
 		return false, false, nil
 	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		return false, false, nil
+	}
 	if _, outside := n.outsideClaude(id); outside {
 		return false, false, nil
 	}
@@ -718,8 +788,14 @@ func (n *Node) saveStoppedClaudeMode(ctx context.Context, id, mode string) (save
 	if n.state == nil {
 		return false, false, nil
 	}
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.awaitStateLoaded(ctx); err != nil {
 		return false, false, err
+	}
+	if n.isAssistantSession(id) || n.runtimeAssistant(id) {
+		return false, false, nil
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		return false, false, nil
 	}
 	st, had := n.state.get(id)
 	if !had || st.Launcher == "" || launcherAgentType(st.Launcher) != "claude" {
@@ -1217,6 +1293,16 @@ func (n *Node) syncAssistantModes(ctx context.Context, p *assistantProc) error {
 	defer p.settingsMu.Unlock()
 	n = p.ownerOr(n)
 	mode, effort := n.modesOf(p.id)
+	if isGuest, _, _, _, _ := n.guestSessionInfo(p.id, p.cwd); isGuest {
+		p.mu.Lock()
+		curMode := p.mode
+		p.mu.Unlock()
+		if curMode != "" && curMode != proto.ModeDefault {
+			mode = proto.ModeDefault
+		} else {
+			mode = ""
+		}
+	}
 	n.mu.Lock()
 	if n.modes[p.id].Effort == effortAuto {
 		// The concrete level in the transcript is what auto resolved to, not a new choice.
@@ -1242,6 +1328,9 @@ func (n *Node) applyAssistantModes(ctx context.Context, p *assistantProc, mode, 
 // It pushes no list: the message it runs for (syncAssistantModes) has one pushed once its line is written, and
 // building one here held every send up for as long as a list takes on a busy computer.
 func (n *Node) setAssistantModes(ctx context.Context, p *assistantProc, mode, effort string, explicit ...bool) error {
+	if isGuest, _, _, _, _ := n.guestSessionInfo(p.id, p.cwd); isGuest && mode != "" && mode != proto.ModeDefault {
+		return errGuestAgent
+	}
 	for _, field := range []string{"mode", "effort"} {
 		p.mu.Lock()
 		want, previous := mode, p.mode

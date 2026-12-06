@@ -769,6 +769,14 @@ func (n *Node) agyOpenCall(method, id string) (pane string, a host.Agent, held b
 // message or an interrupt goes to the pane running it, or to an agy in a terminal no engine runs that was started with
 // a token the node can read (agyoutside.go); nothing else may drive it from the companion, so the rest is refused.
 func (n *Node) agyHeldCall(ctx context.Context, method, id, pane string, a host.Agent, params json.RawMessage, msg paneMessage) (any, error) {
+	if method == "session.send" {
+		if isGuest, isRoom, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+			if isRoom {
+				return nil, errRoomRecord
+			}
+			return nil, errGuestAgent
+		}
+	}
 	if pane != "" && (method == "session.send" || method == "session.interrupt") {
 		if res, err, handled := n.workAgentCalls(ctx, method, pane, a, params, msg); handled {
 			return res, err

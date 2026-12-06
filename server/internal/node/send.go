@@ -121,6 +121,15 @@ func (n *Node) send(ctx context.Context, id, text string, images []proto.Image, 
 
 // sendLocked sends to the agent with its input lock held.
 func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.Image, opts sendOpts) error {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return err
+	}
+	if isGuest, isRoom, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		if isRoom {
+			return errRoomRecord
+		}
+		return errGuestAgent
+	}
 	if err := n.a2aSendReady(ctx, id); err != nil {
 		return err
 	}

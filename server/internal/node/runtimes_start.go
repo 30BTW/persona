@@ -88,6 +88,25 @@ func runtimeStartTimeoutMS(ctx context.Context) int64 {
 // none of them still starts its own way. Its answer is the session and what it was asked for and does not run with
 // (instead: a runtime that runs only its own launchers says it), nil when it runs as asked.
 func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStartParams) (*proto.Session, *proto.StartInstead, error) {
+	if p.Resume != "" || p.SessionID != "" {
+		if err := n.awaitStateLoaded(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
+	if isGuest, isRoom, _, _, _ := n.guestSessionInfo(p.Resume, p.Cwd); isGuest {
+		if isRoom {
+			return nil, nil, errRoomRecord
+		}
+		return nil, nil, errGuestAgent
+	}
+	if p.SessionID != "" {
+		if isGuest, isRoom, _, _, _ := n.guestSessionInfo(p.SessionID, p.Cwd); isGuest {
+			if isRoom {
+				return nil, nil, errRoomRecord
+			}
+			return nil, nil, errGuestAgent
+		}
+	}
 	if p.PermissionMode == "plan" {
 		// Only a runtime that promises read-only starts (caps.readonly) gets one: without that promise its provider
 		// may ignore the mode, or fall back to a writable one.

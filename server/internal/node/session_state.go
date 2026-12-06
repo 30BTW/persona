@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,10 +30,17 @@ type stateFile struct {
 	olderStarts           map[string]bool
 	startAliases          map[string]string
 	provisionalGuestRooms map[string]string
+	revokedGuests         map[string]revokedGuest
+	revokedGuestRooms     map[string]revokedGuest
 	persist               func(id string, v sessionState)
 	// loading: the hub's copy has yet to come (Serve opens it before loadState runs, which closes it). Until then a
 	// session missing from Sessions may still be Persona's. Nil once loaded.
 	loading chan struct{}
+}
+
+type revokedGuest struct {
+	kind string
+	cwd  string
 }
 
 type sessionState struct {
@@ -146,14 +154,17 @@ type sessionState struct {
 	// restarts do not immediately re-compact stale sessions whose reported context_tokens stay above threshold.
 	AgyIdleCompacted *agyIdleCompactedState `json:"agy_idle_compacted,omitempty"`
 	// Guest: a guest conversation's tools (assistant_guest.go): every process it runs in has no built-in tools and
-	// only these of Persona's. Nil is an ordinary conversation.
-	Guest []string `json:"guest,omitempty"`
+	// only these of Persona's. Nil is an ordinary conversation; non-nil empty []string{} is a revoked/fail-closed guest.
+	Guest []string `json:"guest"`
 	// GuestKind is a guest conversation's kind: "" for an extension's, guestMeeting for a meeting's room
 	// (assistant_guest.go), whose every process loads none of the owner's setup either.
 	GuestKind string `json:"guest_kind,omitempty"`
 	// GuestRoomID records the deterministic new_session_id pre-registered by the manager for a meeting room running
 	// on a guest-isolated runtime under a runtime-owned session ID, so MCP calls resolve the room from turn 1.
 	GuestRoomID string `json:"guest_room_id,omitempty"`
+	// RevokedGuestRoomID is a restart-persistent tombstone for a revoked/deleted/aborted guest meeting room's
+	// pre-registered GuestRoomID (while GuestRoomID itself is cleared to "" so byGuestRoom stays clear).
+	RevokedGuestRoomID string `json:"revoked_guest_room_id,omitempty"`
 	// Ultracode: what was last seen of ultracode in the process Persona runs this session in (ultracode.go). Written
 	// by setUltracode only, which never makes a record for a session that has none.
 	Ultracode *ultracodeRecord `json:"ultracode_process,omitempty"`
@@ -240,9 +251,51 @@ func (s *stateFile) merge(m map[string]sessionState) {
 		if observationOnly(v) {
 			continue // not Persona's, and what it says of the user's session is not kept either (observationOnly)
 		}
+		if rev, revoked := s.revokedGuests[id]; revoked {
+			changed := false
+			if rev.cwd == "" && strings.TrimSpace(v.Cwd) != "" {
+				rev.cwd = strings.TrimSpace(v.Cwd)
+				changed = true
+			}
+			if sk := specificGuestKind(rev.kind, v.GuestKind); sk != "" && rev.kind != sk {
+				rev.kind = sk
+				changed = true
+			}
+			if changed {
+				s.revokedGuests[id] = rev
+			}
+			if rid := cmp.Or(strings.TrimSpace(v.RevokedGuestRoomID), strings.TrimSpace(v.GuestRoomID)); rid != "" {
+				if s.revokedGuestRooms == nil {
+					s.revokedGuestRooms = map[string]revokedGuest{}
+				}
+				prevRoom := s.revokedGuestRooms[rid]
+				effKind := cmp.Or(specificGuestKind(prevRoom.kind, rev.kind, v.GuestKind), guestMeeting)
+				s.revokedGuestRooms[rid] = revokedGuest{kind: effKind, cwd: cmp.Or(prevRoom.cwd, rev.cwd, strings.TrimSpace(v.Cwd))}
+			}
+			continue
+		}
 		if cur, ok := s.Sessions[id]; !ok {
 			if len(v.SegmentInputs) > 0 {
 				v.SegmentInputs = mergeSegmentInputs(nil, v.SegmentInputs)
+			}
+			if v.Guest != nil && len(v.Guest) == 0 {
+				revRoomID := cmp.Or(strings.TrimSpace(v.RevokedGuestRoomID), strings.TrimSpace(v.GuestRoomID))
+				effKind := specificGuestKind(v.GuestKind)
+				v.Guest = []string{}
+				v.GuestKind = cmp.Or(effKind, "revoked")
+				v.GuestRoomID = ""
+				v.RevokedGuestRoomID = revRoomID
+				if s.revokedGuests == nil {
+					s.revokedGuests = map[string]revokedGuest{}
+				}
+				s.revokedGuests[id] = revokedGuest{kind: v.GuestKind, cwd: strings.TrimSpace(v.Cwd)}
+				if revRoomID != "" {
+					if s.revokedGuestRooms == nil {
+						s.revokedGuestRooms = map[string]revokedGuest{}
+					}
+					prevRoom := s.revokedGuestRooms[revRoomID]
+					s.revokedGuestRooms[revRoomID] = revokedGuest{kind: cmp.Or(specificGuestKind(prevRoom.kind, effKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, strings.TrimSpace(v.Cwd))}
+				}
 			}
 			s.Sessions[id] = v
 		} else {
@@ -260,6 +313,34 @@ func (s *stateFile) merge(m map[string]sessionState) {
 			if v.RuntimeAssistant && cur.Pane == "" {
 				cur.RuntimeAssistant = true
 			}
+			if v.Guest != nil && len(v.Guest) == 0 {
+				revRoomID := cmp.Or(strings.TrimSpace(cur.RevokedGuestRoomID), strings.TrimSpace(v.RevokedGuestRoomID), strings.TrimSpace(cur.GuestRoomID), strings.TrimSpace(v.GuestRoomID))
+				effKind := specificGuestKind(cur.GuestKind, v.GuestKind)
+				cur.Guest = []string{}
+				cur.GuestKind = cmp.Or(effKind, "revoked")
+				cur.GuestRoomID = ""
+				cur.RevokedGuestRoomID = revRoomID
+				if s.revokedGuests == nil {
+					s.revokedGuests = map[string]revokedGuest{}
+				}
+				effCwd := cmp.Or(strings.TrimSpace(cur.Cwd), strings.TrimSpace(v.Cwd))
+				s.revokedGuests[id] = revokedGuest{kind: cur.GuestKind, cwd: effCwd}
+				if revRoomID != "" {
+					if s.revokedGuestRooms == nil {
+						s.revokedGuestRooms = map[string]revokedGuest{}
+					}
+					prevRoom := s.revokedGuestRooms[revRoomID]
+					s.revokedGuestRooms[revRoomID] = revokedGuest{kind: cmp.Or(specificGuestKind(prevRoom.kind, effKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effCwd)}
+				}
+			} else {
+				if cur.Guest == nil && v.Guest != nil {
+					cur.Guest = slices.Clone(v.Guest)
+				}
+				cur.GuestKind = cmp.Or(specificGuestKind(cur.GuestKind, v.GuestKind), cur.GuestKind, v.GuestKind)
+				cur.GuestRoomID = cmp.Or(cur.GuestRoomID, v.GuestRoomID)
+				cur.RevokedGuestRoomID = cmp.Or(cur.RevokedGuestRoomID, v.RevokedGuestRoomID)
+			}
+			cur.RemoteAgent = cur.RemoteAgent || v.RemoteAgent
 			s.Sessions[id] = cur
 		}
 		s.indexStartAlias(id, s.Sessions[id].LaunchTranscript)
@@ -305,6 +386,9 @@ func (s *stateFile) endLoad() {
 }
 
 func (s *stateFile) isLoading() bool {
+	if s == nil {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.loading != nil
@@ -418,6 +502,10 @@ func (s *stateFile) adoptSwitch(id string, v sessionState) {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
+	if _, revoked := s.revokedGuests[id]; revoked {
+		s.mu.Unlock()
+		return
+	}
 	if cur, ok := s.Sessions[id]; ok {
 		v.keepLaunchMetadata(cur)
 		cur.ModelSource = v.ModelSource
@@ -471,6 +559,9 @@ func (s *stateFile) updateRecordPersistLocked(id string, initial *sessionState, 
 func (s *stateFile) updateRecordLocked(id string, initial *sessionState, change func(v *sessionState) bool) (sessionState, func(string, sessionState), bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, revoked := s.revokedGuests[id]; revoked {
+		return sessionState{}, nil, false
+	}
 	v, ok := s.Sessions[id]
 	if !ok {
 		if initial == nil {
@@ -616,6 +707,47 @@ func (s *stateFile) byStartOp(opID string) (string, sessionState, bool) {
 	return foundID, found, foundID != ""
 }
 
+// hasGuestRoomID reports whether any session (including one with empty Guest tools or a provisional in-flight
+// runtime room start) is bound to deterministic roomID.
+func (s *stateFile) hasGuestRoomID(roomID string) (sessionState, bool) {
+	if s == nil || roomID == "" {
+		return sessionState{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, v := range s.Sessions {
+		if v.GuestRoomID == roomID {
+			return v, true
+		}
+	}
+	for _, rid := range s.provisionalGuestRooms {
+		if rid == roomID {
+			return sessionState{GuestKind: guestMeeting, GuestRoomID: roomID}, true
+		}
+	}
+	if rev, ok := s.revokedGuestRooms[roomID]; ok {
+		return sessionState{Guest: []string{}, GuestKind: cmp.Or(rev.kind, guestMeeting), Cwd: rev.cwd, GuestRoomID: roomID}, true
+	}
+	return sessionState{}, false
+}
+
+// revokedGuestKind reports whether id was revoked/aborted/deleted as a guest session in this node process.
+func (s *stateFile) revokedGuestKind(id string) (string, bool) {
+	kind, _, ok := s.revokedGuestInfo(id)
+	return kind, ok
+}
+
+// revokedGuestInfo reports whether id was revoked/aborted/deleted as a guest session along with its kind and cwd.
+func (s *stateFile) revokedGuestInfo(id string) (string, string, bool) {
+	if s == nil || id == "" {
+		return "", "", false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rev, ok := s.revokedGuests[id]
+	return rev.kind, rev.cwd, ok
+}
+
 // byGuestRoom finds a runtime guest room session previously created for the deterministic manager roomID (#20011).
 func (s *stateFile) byGuestRoom(roomID string) (string, sessionState, bool) {
 	if s == nil || roomID == "" {
@@ -688,6 +820,10 @@ func (s *stateFile) put(id string, v sessionState) bool {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
+	if _, revoked := s.revokedGuests[id]; revoked {
+		s.mu.Unlock()
+		return false
+	}
 	if old, ok := s.Sessions[id]; ok {
 		v.keepLaunchMetadata(old)
 		v.ExternalResume = old.ExternalResume
@@ -745,10 +881,19 @@ func (s *stateFile) put(id string, v sessionState) bool {
 		if old.RuntimeAssistant && v.Pane == "" {
 			v.RuntimeAssistant = true // latch-only runtime assistant identity unless replaced by a terminal pane
 		}
-		if len(old.Guest) > 0 {
-			v.Guest = slices.Clone(old.Guest) // latch-only security posture: never cleared by later writes
-			v.GuestKind = cmp.Or(v.GuestKind, old.GuestKind)
-			v.GuestRoomID = cmp.Or(v.GuestRoomID, old.GuestRoomID)
+		if old.Guest != nil {
+			v.Guest = slices.Clone(old.Guest) // latch-only security posture: never cleared or altered by later writes
+		}
+		if k := specificGuestKind(old.GuestKind, v.GuestKind); k != "" {
+			v.GuestKind = k
+		} else if old.GuestKind != "" {
+			v.GuestKind = old.GuestKind
+		}
+		if old.GuestRoomID != "" {
+			v.GuestRoomID = old.GuestRoomID
+		}
+		if old.RevokedGuestRoomID != "" {
+			v.RevokedGuestRoomID = old.RevokedGuestRoomID
 		}
 	} else if len(v.SegmentInputs) > 0 {
 		v.SegmentInputs = mergeSegmentInputs(nil, v.SegmentInputs)
@@ -776,6 +921,9 @@ func (s *stateFile) setProvisionalGuestRoom(id, roomID string) {
 		delete(s.provisionalGuestRooms, id)
 		return
 	}
+	if _, revoked := s.revokedGuests[id]; revoked {
+		return
+	}
 	if s.provisionalGuestRooms == nil {
 		s.provisionalGuestRooms = map[string]string{}
 	}
@@ -791,9 +939,58 @@ func (s *stateFile) provisionalGuestRoom(id string) string {
 	return s.provisionalGuestRooms[id]
 }
 
+// revokeGuest permanently revokes guest session id in memory and persists a fail-closed empty-tools record
+// when persisted guest state existed, preventing aborted/escalated/deleted guest sessions from losing isolation.
+func (s *stateFile) revokeGuest(id, kind string) {
+	s.revokeGuestWithCwd(id, kind, "")
+}
+
+func (s *stateFile) revokeGuestWithCwd(id, kind, cwd string) {
+	if s == nil || id == "" {
+		return
+	}
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	s.mu.Lock()
+	old := s.Sessions[id]
+	prevRev := s.revokedGuests[id]
+	roomID := cmp.Or(strings.TrimSpace(old.GuestRoomID), strings.TrimSpace(s.provisionalGuestRooms[id]))
+	delete(s.Sessions, id)
+	delete(s.provisionalGuestRooms, id)
+	effectiveKind := specificGuestKind(kind, old.GuestKind, prevRev.kind)
+	tombstoneKind := cmp.Or(effectiveKind, "revoked")
+	effectiveCwd := cmp.Or(strings.TrimSpace(cwd), strings.TrimSpace(old.Cwd), strings.TrimSpace(prevRev.cwd))
+	if s.revokedGuests == nil {
+		s.revokedGuests = map[string]revokedGuest{}
+	}
+	s.revokedGuests[id] = revokedGuest{kind: tombstoneKind, cwd: effectiveCwd}
+	if roomID != "" {
+		if s.revokedGuestRooms == nil {
+			s.revokedGuestRooms = map[string]revokedGuest{}
+		}
+		prevRoom := s.revokedGuestRooms[roomID]
+		s.revokedGuestRooms[roomID] = revokedGuest{kind: cmp.Or(specificGuestKind(prevRoom.kind, effectiveKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effectiveCwd)}
+	}
+	persist := s.persist
+	s.mu.Unlock()
+	if persist != nil {
+		old.Guest = []string{}
+		old.GuestKind = tombstoneKind
+		old.GuestRoomID = ""
+		old.RevokedGuestRoomID = cmp.Or(roomID, strings.TrimSpace(old.RevokedGuestRoomID))
+		if old.Cwd == "" && effectiveCwd != "" {
+			old.Cwd = effectiveCwd
+		}
+		if old.StartedAt.IsZero() {
+			old.StartedAt = time.Now().UTC()
+		}
+		persist(id, old)
+	}
+}
+
 // delete removes session id from in-memory state (used when permanently deleting or aborting a guest meeting room).
-// When the session already had a persisted GuestRoomID, a cleared state.put is persisted so a subsequent state.load
-// cannot resurrect the deleted/aborted room mapping across node restarts.
+// When the session carried any guest state (Guest, GuestKind, or GuestRoomID), it is recorded as revoked in memory
+// and persisted with empty tools and a non-empty tombstone kind so subsequent RPCs and restarts stay fail-closed.
 func (s *stateFile) delete(id string) {
 	if s == nil || id == "" {
 		return
@@ -802,12 +999,48 @@ func (s *stateFile) delete(id string) {
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
 	old, had := s.Sessions[id]
+	prevRev := s.revokedGuests[id]
+	roomID := cmp.Or(strings.TrimSpace(old.GuestRoomID), strings.TrimSpace(s.provisionalGuestRooms[id]))
 	delete(s.Sessions, id)
 	delete(s.provisionalGuestRooms, id)
+	wasGuest := (had && (old.Guest != nil || old.GuestKind != "" || old.GuestRoomID != "")) || roomID != ""
+	effKind := specificGuestKind(old.GuestKind, prevRev.kind)
+	tombstoneKind := cmp.Or(effKind, "revoked")
+	effectiveCwd := cmp.Or(strings.TrimSpace(old.Cwd), strings.TrimSpace(prevRev.cwd))
+	if wasGuest {
+		if s.revokedGuests == nil {
+			s.revokedGuests = map[string]revokedGuest{}
+		}
+		s.revokedGuests[id] = revokedGuest{kind: tombstoneKind, cwd: effectiveCwd}
+		if roomID != "" {
+			if s.revokedGuestRooms == nil {
+				s.revokedGuestRooms = map[string]revokedGuest{}
+			}
+			prevRoom := s.revokedGuestRooms[roomID]
+			s.revokedGuestRooms[roomID] = revokedGuest{kind: cmp.Or(specificGuestKind(prevRoom.kind, effKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effectiveCwd)}
+		}
+	}
 	persist := s.persist
 	s.mu.Unlock()
-	if had && old.GuestRoomID != "" && persist != nil {
+	if wasGuest && persist != nil {
+		old.Guest = []string{}
+		old.GuestKind = tombstoneKind
 		old.GuestRoomID = ""
+		old.RevokedGuestRoomID = cmp.Or(roomID, strings.TrimSpace(old.RevokedGuestRoomID))
+		if old.Cwd == "" && effectiveCwd != "" {
+			old.Cwd = effectiveCwd
+		}
 		persist(id, old)
 	}
+}
+
+// specificGuestKind returns the first trimmed non-empty guest kind that is not the generic "revoked" fallback.
+func specificGuestKind(kinds ...string) string {
+	for _, k := range kinds {
+		k = strings.TrimSpace(k)
+		if k != "" && k != "revoked" {
+			return k
+		}
+	}
+	return ""
 }
