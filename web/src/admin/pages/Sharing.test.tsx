@@ -685,4 +685,76 @@ describe("Sharing Admin page", () => {
       }
     },
   );
+
+  it("displays pending-claim candidate status in Claim sessions and pre-selects the candidate in inspection", async () => {
+    const subA = "00000000-0000-4000-8000-000000000001";
+    const subB = "00000000-0000-4000-8000-000000000002";
+    const now = new Date().toISOString();
+    const exp = new Date(Date.now() + 5 * 60_000).toISOString();
+
+    const resp = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    setTransport(async (url) => {
+      if (url === "/api/v1/admin/owner-subjects/overview") {
+        return resp({
+          subjects: [
+            { owner_subject: subA, label: "Alice", revision: 1, devices: [], sessions: [], shares: [] },
+            { owner_subject: subB, label: "Bob", revision: 1, devices: [], sessions: [], shares: [] },
+          ],
+          managers: [],
+        });
+      }
+      if (url === "/api/v1/admin/machines") {
+        return resp({ machines: [{ id: "m1", name: "Workstation", kind: "local", online: true, state: "active" }], tls: false, restart: { required: false, reasons: [] } });
+      }
+      if (url.startsWith("/api/v1/admin/sessions?")) {
+        return resp({
+          machine: { id: "m1", name: "Workstation", online: true },
+          sessions: [
+            {
+              machine_id: "m1", session_id: "sess-pending", title: "Delegated schema check",
+              agent: "claude", status: "idle", cwd: "~/work/db", updated_at: now,
+              owner_subject: null, owner_revision: 0,
+              claim_candidate_subject: subB, claim_candidate_label: "Bob", claim_recorded_at: now,
+            },
+            {
+              machine_id: "m1", session_id: "sess-plain", title: "Legacy terminal session",
+              agent: "codex", status: "idle", cwd: "~/work/legacy", updated_at: now,
+              owner_subject: null, owner_revision: 0,
+            },
+          ],
+          total: 2,
+        });
+      }
+      if (url === "/api/v1/admin/sessions/m1/sess-pending/ownership-inspection") {
+        return resp({
+          verification_id: "v-p", verification_version: "vv-p", incarnation: "inc-p",
+          owner_subject: null, owner_revision: 0, source_kind: "claude", complete: true,
+          message_count: 2, preview: [{ message_id: "m1", role: "user", text: "Check schema" }],
+          expires_at: exp,
+        });
+      }
+      return resp({});
+    });
+
+    await act(async () => root.render(<Sharing />));
+    await flush();
+
+    await act(async () => findButton(host, "认领会话")!.click());
+    await flush();
+
+    // Pending-claim row shows the candidate's name distinctly alongside unbound status.
+    expect(host.textContent).toContain("待本人确认：Bob");
+    expect(host.textContent).toContain("未归属");
+
+    // Clicking Review & claim on the pending session pre-selects candidate Bob and shows the candidate notice.
+    const reviewButtons = [...host.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent?.trim() === "查看并认领");
+    expect(reviewButtons.length).toBe(2);
+    await act(async () => reviewButtons[0].click());
+    await flush();
+
+    const dlg = dialog()!;
+    expect(dlg.textContent).toContain("Bob");
+    const bobRadio = dlg.querySelector<HTMLInputElement>(`input[type="radio"][value="${subB}"]`)!;
+    expect(bobRadio?.checked).toBe(true);
+  });
 });

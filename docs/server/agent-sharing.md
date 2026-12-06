@@ -122,7 +122,7 @@ session, access scope, JSON write checks and `X-Persona-CSRF` protection.
 | `GET /api/v1/admin/devices/{credential_id}/owner` | `{credential_id,owner_subject:null or UUID,binding_revision,revoked}` |
 | `PUT /api/v1/admin/devices/{credential_id}/owner` | `{owner_subject,expected_revision,reason}` → binding |
 | `DELETE /api/v1/admin/devices/{credential_id}/owner` | `{expected_revision,reason}` → retired binding; credential revoked atomically |
-| `GET /api/v1/admin/sessions?machine_id={mid}&q={query}&limit={n}` | `{machine?,sessions:[{machine_id,machine_name,session_id,title,agent?,status?,cwd?,updated_at?,owner_subject,owner_label?,owner_revision,attributed_at?}],total,inventory_partial?}`; single batch ownership lookup per manager |
+| `GET /api/v1/admin/sessions?machine_id={mid}&q={query}&limit={n}` | `{machine?,sessions:[{machine_id,machine_name,session_id,title,agent?,status?,cwd?,updated_at?,owner_subject,owner_label?,owner_revision,attributed_at?,claim_candidate_subject?,claim_candidate_label?,claim_recorded_at?}],total,inventory_partial?}`; single batch ownership and pending-claim candidate lookup per manager |
 | `GET /api/v1/admin/sessions/{mid}/{sid}/ownership-inspection` | `{verification_id,verification_version,incarnation,owner_subject,owner_revision,source_kind,complete,message_count,preview,expires_at}` |
 | `POST /api/v1/admin/sessions/{mid}/{sid}/owner` | `{verification_id,verification_version,owner_subject,expected_owner_revision:0,confirmed:true,reason}` → `{owner_subject,owner_revision,incarnation,audit_id}` |
 
@@ -167,9 +167,11 @@ hub):
     extend shares).
   - **Claim sessions**: lets administrators browse and search sessions by
     computer without hand-typing IDs, displays each session's title, recent
-    activity, and current owner status, requires loading `ownership-inspection`
+    activity, current owner status, and any Step 1 pending-claim candidate
+    (`Pending confirmation: <owner>`), requires loading `ownership-inspection`
     (source type, completeness, message count, sanitized preview, and expiry
-    countdown), and requires choosing an owner plus confirming in a dedicated
+    countdown; pre-selecting any recorded candidate without bypassing review),
+    and requires choosing an owner plus confirming in a dedicated
     confirmation dialog before calling `POST /api/v1/admin/sessions/{mid}/{sid}/owner`
     with an automatically populated audit `reason`. Failure responses (`409`
     for `inspection_changed`, `source_incomplete`, `source_unsupported`,
@@ -191,8 +193,118 @@ committed revocation wins; already delivered content cannot be recalled.
 The authenticated hub captures the original human submission **before** adding
 project or to-do context. Its trusted `Caller` and `Submission` travel in the
 existing `devicewire.NodeCall` or `assistantwire.HTTPRequest` envelope; client
-headers and arbitrary node parameters cannot install them. Background/delegated
+headers and arbitrary node parameters cannot install them. Ordinary background
 manager calls are system calls and borrow no human owner.
+
+## Delegated session attribution
+
+Sessions delegated by an assistant (`agent_start` and `task_plan`) follow a
+separate, fail-closed two-step trust model that covers both local manager calls
+(`CallNode`, Path A) and hub-relayed calls (`device.call`, Path B). In every
+delegated path, the first prompt is assistant-synthesized and is never written
+to `share_submission_receipts` (`Submission` is always omitted).
+
+### To-do linking separation and un-upgraded node compatibility
+
+Upgraded nodes advertise optional capability `todo_creation_id.v1` alongside
+`creation_receipt.v1`. On upgraded nodes, manager-assigned `todo_creation_id`
+carries to-do auto-linking separately from opaque sharing `creation_id` and
+`incarnation`, and untrusted callers cannot supply or forge `todo_creation_id`,
+`creation_id`, `incarnation`, `share_mode`, or `share_delegation`.
+
+Un-upgraded nodes that do not advertise `todo_creation_id.v1` retain legacy
+to-do auto-linking (`creation_id=todo_*` and `incarnation=start_*`) on both
+Path A and Path B, skip delegated sharing verification, record no pending-claim
+candidate, and receive no direct ownership.
+
+### Step 1: Pending-claim candidates and owner self-confirmation
+
+A newly created delegated session (`resume_session_id == ""`, excluding resumed,
+imported, forked, or discovered sessions) on a `todo_creation_id.v1`-capable
+node receives a **pending-claim candidate** (`session_share_claim_candidates`,
+never direct `session_share_ownership`) only when all of the following hold:
+
+- The center hub live-admitted (`AdmitOwner`) an enrolled full-role device on
+  the current human message (`POST /api/v1/sessions/{mid}/{sid}/messages`) or
+  conversation start (`POST /api/v1/assistant/conversations` via a one-time
+  `ShareTurnStartProof` consumed by `sharing.bind_conversation_turn`), minting
+  a 30-minute bounded-use `share_delegation_turns` token bound to
+  `(manager_id, conversation_machine_id, conversation_session_id, client_msg_id)`.
+  Any non-delivered message revokes its token immediately.
+- Live turn verification (`server/internal/assistant/sharedelegation/turn.go`)
+  confirms the conversation is user-opened, is not unattended (checked before
+  and after fetching the latest turn), and every non-tool-result user item in
+  the turn is a hub-vouched submission from the same enrolled owner with no
+  external, relayed, injected, task, or wake items.
+- The center hub re-verifies the token live at dispatch time
+  (`sharing.verify_delegation`), checking TTL, use limit, `device_tokens FOR
+  SHARE` non-revocation, and active `owner_bindings`.
+
+The following delegated starts **never** record a pending-claim candidate and
+remain `ownership_unbound` (administrator attribution only):
+
+- Relayed turns delivered via `conversation_send` (for example, a main
+  conversation relaying work to a supervisor conversation); turn tokens are not
+  forwarded across relay chains.
+- Unattended turns: scheduled tasks, patrols, supervision rounds, `StartGrant`
+  automatic starts, automatic retries, and continuations.
+- Sticky "last human device" state (`OriginDeviceID` or prior turns).
+- Turns containing external, injected, task, wake, or mixed-owner items.
+- Resumed (`resume_session_id != ""`), forked, imported, or discovered sessions.
+- Calls from unenrolled devices, on member hubs, or targeting un-upgraded nodes
+  without `todo_creation_id.v1`.
+
+Tool results inside a verified human turn (a prompt-injection surface) can at
+most produce a Step 1 **candidate**, never direct ownership.
+
+Only the matching enrolled candidate on the primary hub sees `"can_claim": true`
+in `GET /api/v1/sessions/{mid}/{sid}/share-catalog`. Confirming ownership
+requires loading a sealed preview checkpoint (`GET /api/v1/sessions/{mid}/{sid}/ownership-claim`,
+which enforces `Inspect: false` strict incarnation matching) and explicitly
+submitting `POST /api/v1/sessions/{mid}/{sid}/ownership-claim`. Confirmation
+enforces the same write boundary as `POST /api/v1/agent-shares` (CSRF/Origin,
+bearer scope, single `X-Persona-Manager`, and `409 member_hub` refusal on
+member hubs), live re-verifies `issuer`, `owner_subject`,
+`assignment_generation`, device non-revocation, and unchanged session
+incarnation, promotes the candidate atomically to immutable
+`session_share_ownership`, and records an audit entry with
+`actor_kind = 'candidate_device'`. Non-candidates receive `404`, and existing
+ownership can never be overwritten.
+
+### Step 2: Owner-started task plan cards (direct ownership)
+
+When an enrolled owner personally taps **Start** on a task plan card
+(`POST /api/v1/task-plans/{id}/start`) on the primary hub:
+
+- The center hub performs live `AdmitOwner` and attaches a request-scoped,
+  one-time, plan-bound `SharePlanStartProof` (domain-separated from turn-start
+  proofs).
+- After persisting task to-do IDs for eligible new-session items, the manager
+  checks `task_plan_share_origins` (failing closed on storage errors) and calls
+  `sharing.issue_plan_grants` on the center hub.
+- **Cross-owner protection**: if `task_plan_share_origins` recorded owner A and
+  a different enrolled owner B taps Start, the plan still starts normally (`200`
+  without a new `403`), receives no Step 2 grant and no Step 1 candidate, and
+  remains `ownership_unbound` (administrator attribution only).
+- **Unattended plan cards**: if no row exists in `task_plan_share_origins` (for
+  example, a plan drafted during a patrol or supervision round), an enrolled
+  owner personally tapping Start still receives Step 2 direct ownership grants.
+- Each eligible item receives a one-time, 5-minute grant in
+  `share_plan_start_grants` (`UNIQUE (manager_id, plan_id, task_index, todo_id)`)
+  held strictly in manager memory. On first dispatch to a
+  `todo_creation_id.v1`-capable node, Path A and Path B verify and atomically
+  consume the grant on the center hub with live `device_tokens FOR SHARE` and
+  `owner_bindings` checks, then write a direct ownership intent via
+  `BeginSessionCreation` (`Submission = nil`).
+- **Degradation without fallback**: if a Step 2 grant cannot be used—because it
+  expired after 5 minutes (including items waiting behind a prerequisite,
+  admission, or workspace gate), was lost when the manager restarted, was
+  dropped after a first dispatch failure or retry, failed live revocation
+  verification, or targeted an un-upgraded node—the session starts normally as
+  `ownership_unbound` (administrator attribution only) and **never falls back
+  to a Step 1 pending-claim candidate**.
+- Direct `agent_start` dispatches, automatic plan starts, and `StartGrant`
+  starts never use Step 2.
 
 Sharing-authority handover follows the hub's trusted roster: its staged entries
 and machines recorded as kept by their manager. Removing a kept machine from
@@ -400,8 +512,10 @@ routes also require that the named manager currently owns the machine.
 
 | Request | Response |
 | --- | --- |
-| `GET /api/v1/sessions/{mid}/{sid}/share-catalog?limit=100` | `{can_share,reason,can_include_future,snapshot_id,snapshot_version,expires_at,complete,total_messages,omitted_messages,omissions,messages:[{message_id,role,text,selectable}],next_cursor}` |
+| `GET /api/v1/sessions/{mid}/{sid}/share-catalog?limit=100` | `{can_share,reason,can_include_future,can_claim?,snapshot_id,snapshot_version,expires_at,complete,total_messages,omitted_messages,omissions,messages:[{message_id,role,text,selectable}],next_cursor}` |
 | Catalog continuation with `snapshot_id`, `cursor`, `limit` | Same sealed complete catalog; all/from resolve against the complete catalog, not loaded pages |
+| `GET /api/v1/sessions/{mid}/{sid}/ownership-claim?limit=100` | Candidate-only sealed preview checkpoint (`Inspect: false` strict incarnation match) → `{verification_id,verification_version,incarnation,source_kind,complete,message_count,preview,next_cursor,expires_at}` |
+| `POST /api/v1/sessions/{mid}/{sid}/ownership-claim` | `{verification_id,verification_version,confirmed:true}` → `{owner_subject,owner_revision,incarnation,audit_id}`; primary hub only (`409 member_hub` on members), live re-checks device binding/revocation and session incarnation |
 | `POST /api/v1/sessions/{mid}/{sid}/share-preview` | Exact proposed policy below → `{preview_id,expires_at,policy_version:1,selected_count,omitted_count,messages,next_cursor,requires_insecure_transport_ack,transport_warning}` |
 | `GET /api/v1/sessions/{mid}/{sid}/share-preview/{preview_id}?cursor=&limit=100` | Same bound preview |
 | `POST /api/v1/agent-shares` | Creation below → 201 `{share:ShareMetadata,public_url}`; raw link returned once |
@@ -412,9 +526,11 @@ routes also require that the named manager currently owns the machine.
 | `DELETE /api/v1/agent-shares/{share_id}` | `{expected_revision}` → `{share_id,revision,status:"revoked"}` |
 
 A denied catalog contains only `{can_share:false,reason,can_include_future:false,
-messages:[]}`, no content or handles. Capability reasons and sharing failure
-codes distinguish why sharing is blocked so clients can show plain-language
-guidance without collapsing every failure into "unavailable":
+can_claim?:true,messages:[]}`, no content or handles (`can_claim:true` is
+returned only when `reason:"ownership_unbound"` and the calling enrolled device
+matches the pending candidate on the primary hub). Capability reasons and sharing
+failure codes distinguish why sharing is blocked so clients can show
+plain-language guidance without collapsing every failure into "unavailable":
 
 | Code | Typical HTTP status | Meaning |
 | --- | --- | --- |
@@ -422,6 +538,7 @@ guidance without collapsing every failure into "unavailable":
 | `source_incomplete` | 409 (or denied catalog `reason`) | Source history is incomplete, malformed, or lacks a complete checkpoint; presented in the same "can't be shared" class as `source_unsupported`. |
 | `source_limit` | 409 (or denied catalog `reason`) | Source exceeds the sharing size or message budget. |
 | `source_changed` | 409 | Source history changed while preparing inspection or projection. |
+| `inspection_changed`, `ownership_conflict`, `member_hub` | 409 | Candidate confirmation or admin attribution failed because the sealed preview expired/changed, the session already has an immutable owner, or the request targeted a member hub. |
 | `node_outdated` | 409 (or denied catalog `reason`) | Persona on the target computer is too old to implement `session.share_projection` (missing `share_projection.v1`, legacy protocol, or RPC unknown-method error). |
 | `machine_offline` | 503 (or denied catalog `reason`) | The target computer is offline, disconnected, restarting, or timed out while projecting the session. |
 | `mesh_machine_unsupported` | 409 (or denied catalog `reason`) | The target computer is carried by a mesh member hub (derived machine), where sharing authority is not issued; re-pair it directly with the primary hub over the member link tunnel to enable sharing. |
@@ -566,6 +683,18 @@ fixture, never the production database.
 - API10/unsafe upstream consumption: coherent complete source capture, rehash on
   same-length rewrite, partial EOF/first-seen frontiers, response-body bounds and
   positive relay-header policy. No arbitrary manager error text reaches public JSON.
+- Delegated attribution threats: prompt injection through tool results or
+  external items never grants direct ownership; unattended, relayed, retried,
+  continued, `StartGrant`, resumed/forked, and sticky-cache turns receive
+  neither candidate nor direct ownership; cross-owner candidate inspection and
+  confirmation return `404` and cross-owner plan-card Start grants no ownership;
+  turn tokens and plan-start grants enforce replay limits, TTL, domain
+  separation, and live revocation; reserved parameters (`creation_id`,
+  `incarnation`, `todo_creation_id`, `share_mode`, `share_delegation`) cannot be
+  forged by clients or nodes; delegated first prompts never enter
+  `share_submission_receipts`; member hubs refuse candidate confirmation and
+  delegation grants; un-upgraded nodes keep legacy to-do auto-linking without
+  claiming ownership.
 
 Synthetic local tests are not evidence of a deployed commit, an installed client,
 an anonymous production browser, or a delivered runtime prompt. Those checks

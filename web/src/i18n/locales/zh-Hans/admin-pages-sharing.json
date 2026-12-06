@@ -127,5 +127,10 @@
   "revoke_reason_placeholder": "请填写撤销该链接的原因",
   "revoke_reason_hint": "该原因会记入管理员审计日志，并随通知发送给链接主人。",
   "revoke_confirm_submit": "撤销链接",
-  "share_revoked_toast": "已撤销「{title}」的分享链接"
+  "share_revoked_toast": "已撤销「{title}」的分享链接",
+  "owner_status_pending_candidate": "待本人确认：{owner}",
+  "owner_status_pending_unknown": "待本人确认",
+  "session_candidate_recorded_at": "候选记录于 {time}",
+  "inspect_candidate_notice_title": "等待「{owner}」本人确认",
+  "inspect_candidate_notice_body": "此委派会话已记录候选人「{owner}」，对方可直接用已登记设备在网页分享框中预览并一键确认；管理员也可以在此核对完整预览后直接完成归属。"
 }

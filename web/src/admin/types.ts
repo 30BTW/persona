@@ -274,6 +274,9 @@ export interface AdminSessionRow {
   owner_label?: string;
   owner_revision: number;
   attributed_at?: string;
+  claim_candidate_subject?: string;
+  claim_candidate_label?: string;
+  claim_recorded_at?: string;
 }
 
 export interface AdminSessionsResponse {

@@ -105,17 +105,19 @@ type adminOwnerOverviewResponse struct {
 }
 
 type managerInventorySession struct {
-	MachineID     string     `json:"machine_id"`
-	SessionID     string     `json:"session_id"`
-	Title         string     `json:"title"`
-	Agent         string     `json:"agent,omitempty"`
-	AgentLabel    string     `json:"agent_label,omitempty"`
-	Status        string     `json:"status,omitempty"`
-	Cwd           string     `json:"cwd,omitempty"`
-	UpdatedAt     *time.Time `json:"updated_at,omitempty"`
-	OwnerSubject  *string    `json:"owner_subject"`
-	OwnerRevision int64      `json:"owner_revision"`
-	AttributedAt  *time.Time `json:"attributed_at,omitempty"`
+	MachineID             string     `json:"machine_id"`
+	SessionID             string     `json:"session_id"`
+	Title                 string     `json:"title"`
+	Agent                 string     `json:"agent,omitempty"`
+	AgentLabel            string     `json:"agent_label,omitempty"`
+	Status                string     `json:"status,omitempty"`
+	Cwd                   string     `json:"cwd,omitempty"`
+	UpdatedAt             *time.Time `json:"updated_at,omitempty"`
+	OwnerSubject          *string    `json:"owner_subject"`
+	OwnerRevision         int64      `json:"owner_revision"`
+	AttributedAt          *time.Time `json:"attributed_at,omitempty"`
+	ClaimCandidateSubject string     `json:"claim_candidate_subject,omitempty"`
+	ClaimRecordedAt       string     `json:"claim_recorded_at,omitempty"`
 }
 
 type managerInventoryShare struct {
@@ -138,6 +140,7 @@ type managerInventoryShare struct {
 
 type managerInventoryResponse struct {
 	Ownerships []managerInventorySession `json:"ownerships"`
+	Candidates []managerInventorySession `json:"candidates,omitempty"`
 	Sessions   []managerInventorySession `json:"sessions,omitempty"`
 	Shares     []managerInventoryShare   `json:"shares,omitempty"`
 }

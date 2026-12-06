@@ -120,5 +120,20 @@
   "conversation_archived": "对话已归档，后续分享已暂停。",
   "paused_cleared": "对话已通过 /clear 清空，后续分享已暂停。已封存的历史消息会继续保留；如需重新开启后续分享，请先核对最新预览。",
   "paused_archived": "对话已归档，后续分享已暂停。已封存的历史消息会继续保留。",
-  "paused_source_changed": "对话已被编辑、回退或变更，后续分享已暂停。已封存的历史消息会继续保留；如需重新开启后续分享，请先核对最新预览。"
+  "paused_source_changed": "对话已被编辑、回退或变更，后续分享已暂停。已封存的历史消息会继续保留；如需重新开启后续分享，请先核对最新预览。",
+  "claim_title": "分享前请确认会话归属",
+  "claim_intro": "此会话由助手代你开启，尚未正式归属。请先预览脱敏内容并确认归属到你的名下，然后再创建分享链接。",
+  "claim_review": "预览并确认归属",
+  "claim_refresh": "重新加载预览",
+  "claim_preview_title": "归属确认预览",
+  "claim_meta": "来源：{source} · 共 {count} 条消息 · 有效期至 {expires}",
+  "claim_empty": "此预览中没有可展示的消息。",
+  "claim_incomplete": "此会话的来源记录不完整，在核验完整前无法确认归属。",
+  "claim_expired": "此预览已过期，请重新加载预览后再确认归属。",
+  "claim_ack": "我已核对预览内容，确认此会话归属到我的名下（归属后不可更改）。",
+  "claim_confirm": "确认归属",
+  "source_changed": "确认归属期间会话已发生变化，请重新加载预览后再试。",
+  "inspection_changed": "归属确认预览已过期或发生变化，请重新加载预览后再确认。",
+  "ownership_conflict": "此会话已有已核验的所有者，请刷新后继续。",
+  "member_hub": "仅中心 hub 支持确认会话归属，请前往中心 hub 确认后再分享。"
 }

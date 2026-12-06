@@ -103,6 +103,44 @@ func (d *DB) SessionShareClaimCandidate(ctx context.Context, machine, session st
 	return &c, nil
 }
 
+// AdminSessionClaimCandidates returns bounded pending-claim candidate rows for
+// one authority (optionally narrowed to a single machine) in a single query,
+// excluding sessions that already have immutable ownership.
+func (d *DB) AdminSessionClaimCandidates(ctx context.Context, issuer, machine string) ([]SessionShareClaimCandidate, error) {
+	if issuer == "" {
+		return []SessionShareClaimCandidate{}, nil
+	}
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if machine != "" {
+		rows, err = d.pool.Query(ctx,
+			`SELECT c.machine_id,c.session_id,c.issuer,c.candidate_subject::text,c.incarnation,c.assignment_generation,c.creation_id,c.recorded_at
+			 FROM session_share_claim_candidates c
+			 WHERE c.issuer=$1 AND c.machine_id=$2
+			   AND NOT EXISTS (SELECT 1 FROM session_share_ownership o WHERE o.machine_id=c.machine_id AND o.session_id=c.session_id)
+			 ORDER BY c.recorded_at DESC, c.session_id
+			 LIMIT 5000`, issuer, machine)
+	} else {
+		rows, err = d.pool.Query(ctx,
+			`SELECT c.machine_id,c.session_id,c.issuer,c.candidate_subject::text,c.incarnation,c.assignment_generation,c.creation_id,c.recorded_at
+			 FROM session_share_claim_candidates c
+			 WHERE c.issuer=$1
+			   AND NOT EXISTS (SELECT 1 FROM session_share_ownership o WHERE o.machine_id=c.machine_id AND o.session_id=c.session_id)
+			 ORDER BY c.recorded_at DESC, c.machine_id, c.session_id
+			 LIMIT 5000`, issuer)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (SessionShareClaimCandidate, error) {
+		var c SessionShareClaimCandidate
+		err := r.Scan(&c.Machine, &c.SessionID, &c.Issuer, &c.CandidateSubject, &c.Incarnation, &c.Generation, &c.CreationID, &c.RecordedAt)
+		return c, err
+	})
+}
+
 // ConfirmSessionClaim atomically promotes a pending-claim candidate to immutable
 // session_share_ownership with a candidate_device audit row, serialized against
 // AttributeSession via the same session advisory lock.

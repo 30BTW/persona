@@ -1108,6 +1108,7 @@ function ClaimTab({
       return (
         s.title.toLowerCase().includes(q) ||
         (s.owner_label ?? "").toLowerCase().includes(q) ||
+        (s.claim_candidate_label ?? "").toLowerCase().includes(q) ||
         (s.agent ?? "").toLowerCase().includes(q) ||
         (s.agent_label ?? "").toLowerCase().includes(q) ||
         (s.cwd ?? "").toLowerCase().includes(q)
@@ -1226,7 +1227,15 @@ function ClaimTab({
               ...cur,
               sessions: cur.sessions.map((s) =>
                 s.machine_id === claimedSession.machine_id && s.session_id === claimedSession.session_id
-                  ? { ...s, owner_subject: owner.owner_subject, owner_label: owner.label, owner_revision: 1 }
+                  ? {
+                      ...s,
+                      owner_subject: owner.owner_subject,
+                      owner_label: owner.label,
+                      owner_revision: 1,
+                      claim_candidate_subject: undefined,
+                      claim_candidate_label: undefined,
+                      claim_recorded_at: undefined,
+                    }
                   : s,
               ),
             };
@@ -1245,6 +1254,7 @@ function ClaimTab({
 
 function ClaimSessionRow({ row, onInspect }: { row: AdminSessionRow; onInspect: () => void }) {
   const owned = Boolean(row.owner_subject);
+  const pendingCandidate = !owned && Boolean(row.claim_candidate_subject);
   const agentName = row.agent_label || row.agent;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
@@ -1258,6 +1268,12 @@ function ClaimSessionRow({ row, onInspect }: { row: AdminSessionRow; onInspect: 
                 ? t("admin-pages-sharing.owner_status_owned", { owner: row.owner_label })
                 : t("admin-pages-sharing.owner_status_owned_unknown")}
             </Tag>
+          ) : pendingCandidate ? (
+            <Tag tone="accent">
+              {row.claim_candidate_label
+                ? t("admin-pages-sharing.owner_status_pending_candidate", { owner: row.claim_candidate_label })
+                : t("admin-pages-sharing.owner_status_pending_unknown")}
+            </Tag>
           ) : (
             <Tag tone="orange">{t("admin-pages-sharing.owner_status_unbound")}</Tag>
           )}
@@ -1266,9 +1282,17 @@ function ClaimSessionRow({ row, onInspect }: { row: AdminSessionRow; onInspect: 
           {row.updated_at && (
             <span title={dateTime(row.updated_at)}>{t("admin-pages-sharing.session_active_ago", { ago: ago(row.updated_at) })}</span>
           )}
-          {row.cwd && (
+          {pendingCandidate && row.claim_recorded_at && (
             <>
               {row.updated_at && <span>·</span>}
+              <span title={dateTime(row.claim_recorded_at)}>
+                {t("admin-pages-sharing.session_candidate_recorded_at", { time: dateTime(row.claim_recorded_at) })}
+              </span>
+            </>
+          )}
+          {row.cwd && (
+            <>
+              {(row.updated_at || (pendingCandidate && row.claim_recorded_at)) && <span>·</span>}
               <span className="truncate font-mono">{row.cwd}</span>
             </>
           )}
@@ -1335,7 +1359,11 @@ function InspectAndClaimDialog({
       setDevConfirmOpened(false);
       return;
     }
-    setSelection(subjects.length > 0 ? subjects[0].owner_subject : NEW_SUBJECT_OPTION);
+    const matchedCandidate =
+      session.claim_candidate_subject && subjects.some((s) => s.owner_subject === session.claim_candidate_subject)
+        ? session.claim_candidate_subject
+        : "";
+    setSelection(matchedCandidate || (subjects.length > 0 ? subjects[0].owner_subject : NEW_SUBJECT_OPTION));
     setNewLabel(t("admin-pages-sharing.default_owner_name"));
     void runInspection(session);
     // Re-initialize only when inspecting a different session; preserve freshly created owner across retries.
@@ -1456,6 +1484,26 @@ function InspectAndClaimDialog({
               <div className="text-meta font-medium text-ink">{sessionDisplayTitle(session.title)}</div>
               <div className="mt-0.5 text-submeta text-ink-3">{session.machine_name}</div>
             </div>
+
+            {!session.owner_subject && session.claim_candidate_subject && (
+              <Notice
+                tone="accent"
+                icon="info"
+                title={t("admin-pages-sharing.inspect_candidate_notice_title", {
+                  owner:
+                    session.claim_candidate_label ||
+                    subjects.find((s) => s.owner_subject === session.claim_candidate_subject)?.label ||
+                    t("admin-pages-sharing.owner_status_pending_unknown"),
+                })}
+              >
+                {t("admin-pages-sharing.inspect_candidate_notice_body", {
+                  owner:
+                    session.claim_candidate_label ||
+                    subjects.find((s) => s.owner_subject === session.claim_candidate_subject)?.label ||
+                    t("admin-pages-sharing.owner_status_pending_unknown"),
+                })}
+              </Notice>
+            )}
 
             {loading && <Loader label={t("admin-pages-sharing.inspect_loading")} />}
 

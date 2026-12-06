@@ -128,5 +128,10 @@
   "revoke_reason_placeholder": "Explain why this link is being revoked",
   "revoke_reason_hint": "Recorded in the administrator audit log and included in the notification sent to the link's owner.",
   "revoke_confirm_submit": "Revoke link",
-  "share_revoked_toast": "Revoked sharing link for \"{title}\""
+  "share_revoked_toast": "Revoked sharing link for \"{title}\"",
+  "owner_status_pending_candidate": "Pending confirmation: {owner}",
+  "owner_status_pending_unknown": "Pending owner confirmation",
+  "session_candidate_recorded_at": "Candidate recorded {time}",
+  "inspect_candidate_notice_title": "Pending confirmation by {owner}",
+  "inspect_candidate_notice_body": "This delegated session is already eligible for {owner} to confirm from their enrolled device in the Share dialog. As an administrator, you can still inspect the preview and attribute it directly here."
 }

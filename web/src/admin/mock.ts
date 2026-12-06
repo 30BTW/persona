@@ -202,6 +202,7 @@ export function installMock(scenario: string) {
       machine_id: "server", machine_name: local.name, session_id: "sess_delegated_2",
       title: "Nightly benchmark triage", agent: "codex", status: "idle", cwd: "~/workspace/bench",
       updated_at: iso(45), owner_subject: null, owner_revision: 0,
+      claim_candidate_subject: subPrimary, claim_candidate_label: ownerSubjects[0]?.label, claim_recorded_at: iso(45),
     },
     {
       machine_id: "server", machine_name: local.name, session_id: "sess_owned_3",
@@ -848,7 +849,16 @@ export function installMock(scenario: string) {
       }
       mockAdminSessions = mockAdminSessions.map((s) =>
         s.machine_id === mid && s.session_id === sid
-          ? { ...s, owner_subject: sub.owner_subject, owner_label: sub.label, owner_revision: 1, attributed_at: new Date().toISOString() }
+          ? {
+              ...s,
+              owner_subject: sub.owner_subject,
+              owner_label: sub.label,
+              owner_revision: 1,
+              attributed_at: new Date().toISOString(),
+              claim_candidate_subject: undefined,
+              claim_candidate_label: undefined,
+              claim_recorded_at: undefined,
+            }
           : s,
       );
       return json({ owner_subject: sub.owner_subject, owner_revision: 1, incarnation: last.incarnation, audit_id: "aud_mock_1" });

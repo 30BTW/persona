@@ -688,19 +688,22 @@ type adminSessionMachine struct {
 }
 
 type adminSessionRow struct {
-	MachineID     string     `json:"machine_id"`
-	MachineName   string     `json:"machine_name"`
-	SessionID     string     `json:"session_id"`
-	Title         string     `json:"title"`
-	Agent         string     `json:"agent,omitempty"`
-	AgentLabel    string     `json:"agent_label,omitempty"`
-	Status        string     `json:"status,omitempty"`
-	Cwd           string     `json:"cwd,omitempty"`
-	UpdatedAt     *time.Time `json:"updated_at,omitempty"`
-	OwnerSubject  *string    `json:"owner_subject"`
-	OwnerLabel    string     `json:"owner_label,omitempty"`
-	OwnerRevision int64      `json:"owner_revision"`
-	AttributedAt  *time.Time `json:"attributed_at,omitempty"`
+	MachineID             string     `json:"machine_id"`
+	MachineName           string     `json:"machine_name"`
+	SessionID             string     `json:"session_id"`
+	Title                 string     `json:"title"`
+	Agent                 string     `json:"agent,omitempty"`
+	AgentLabel            string     `json:"agent_label,omitempty"`
+	Status                string     `json:"status,omitempty"`
+	Cwd                   string     `json:"cwd,omitempty"`
+	UpdatedAt             *time.Time `json:"updated_at,omitempty"`
+	OwnerSubject          *string    `json:"owner_subject"`
+	OwnerLabel            string     `json:"owner_label,omitempty"`
+	OwnerRevision         int64      `json:"owner_revision"`
+	AttributedAt          *time.Time `json:"attributed_at,omitempty"`
+	ClaimCandidateSubject string     `json:"claim_candidate_subject,omitempty"`
+	ClaimCandidateLabel   string     `json:"claim_candidate_label,omitempty"`
+	ClaimRecordedAt       string     `json:"claim_recorded_at,omitempty"`
 }
 
 type adminSessionsResponse struct {
@@ -778,6 +781,7 @@ func (h *Hub) adminShareRoutes(mux *http.ServeMux) {
 			byManager[ownerMgr] = append(byManager[ownerMgr], m.cfg.ID)
 		}
 		ownershipByKey := map[string]managerInventorySession{}
+		candidateByKey := map[string]managerInventorySession{}
 		extraSessions := map[string]managerInventorySession{}
 		partial := false
 		for mgrID, mids := range byManager {
@@ -793,8 +797,17 @@ func (h *Hub) adminShareRoutes(mux *http.ServeMux) {
 			for _, o := range inv.Ownerships {
 				ownershipByKey[o.MachineID+"\x00"+o.SessionID] = o
 			}
+			for _, cand := range inv.Candidates {
+				candidateByKey[cand.MachineID+"\x00"+cand.SessionID] = cand
+			}
 			for _, s := range inv.Sessions {
-				extraSessions[s.MachineID+"\x00"+s.SessionID] = s
+				key := s.MachineID + "\x00" + s.SessionID
+				extraSessions[key] = s
+				if s.ClaimCandidateSubject != "" {
+					if _, exists := candidateByKey[key]; !exists {
+						candidateByKey[key] = s
+					}
+				}
 			}
 		}
 
@@ -831,6 +844,10 @@ func (h *Hub) adminShareRoutes(mux *http.ServeMux) {
 					row.OwnerLabel = labelBySub[sub]
 					row.OwnerRevision = o.OwnerRevision
 					row.AttributedAt = o.AttributedAt
+				} else if cand, ok := candidateByKey[key]; ok && cand.ClaimCandidateSubject != "" {
+					row.ClaimCandidateSubject = cand.ClaimCandidateSubject
+					row.ClaimCandidateLabel = labelBySub[cand.ClaimCandidateSubject]
+					row.ClaimRecordedAt = cand.ClaimRecordedAt
 				}
 				rows = append(rows, row)
 			}
@@ -862,6 +879,10 @@ func (h *Hub) adminShareRoutes(mux *http.ServeMux) {
 			}
 			if row.OwnerSubject != nil {
 				row.OwnerLabel = labelBySub[*row.OwnerSubject]
+			} else if cand, ok := candidateByKey[key]; ok && cand.ClaimCandidateSubject != "" {
+				row.ClaimCandidateSubject = cand.ClaimCandidateSubject
+				row.ClaimCandidateLabel = labelBySub[cand.ClaimCandidateSubject]
+				row.ClaimRecordedAt = cand.ClaimRecordedAt
 			}
 			rows = append(rows, row)
 		}
@@ -874,6 +895,7 @@ func (h *Hub) adminShareRoutes(mux *http.ServeMux) {
 					strings.Contains(strings.ToLower(r.Agent), q) ||
 					strings.Contains(strings.ToLower(r.AgentLabel), q) ||
 					strings.Contains(strings.ToLower(r.OwnerLabel), q) ||
+					strings.Contains(strings.ToLower(r.ClaimCandidateLabel), q) ||
 					strings.Contains(strings.ToLower(r.MachineName), q) ||
 					strings.Contains(strings.ToLower(r.SessionID), q) {
 					filtered = append(filtered, r)

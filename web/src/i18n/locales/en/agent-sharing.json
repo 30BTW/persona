@@ -120,5 +120,20 @@
   "conversation_archived": "Future sharing paused because the conversation was archived.",
   "paused_cleared": "Future sharing paused because the conversation was cleared with /clear. Sealed history is kept; review a fresh preview to enable future sharing again.",
   "paused_archived": "Future sharing paused because the conversation was archived. Sealed history is kept.",
-  "paused_source_changed": "Future sharing paused because the conversation was edited, rewound, or changed. Sealed history is kept; review a fresh preview to enable future sharing again."
+  "paused_source_changed": "Future sharing paused because the conversation was edited, rewound, or changed. Sealed history is kept; review a fresh preview to enable future sharing again.",
+  "claim_title": "Confirm ownership before sharing",
+  "claim_intro": "This conversation was started on your behalf by an assistant. Review its sanitized preview and confirm it belongs to you before creating a sharing link.",
+  "claim_review": "Review & confirm ownership",
+  "claim_refresh": "Refresh preview",
+  "claim_preview_title": "Ownership confirmation preview",
+  "claim_meta": "Source: {source} · {count} messages · Valid until {expires}",
+  "claim_empty": "No displayable messages were found in this preview.",
+  "claim_incomplete": "This source is incomplete and cannot be confirmed until its complete transcript can be verified.",
+  "claim_expired": "This preview expired. Refresh the preview before confirming ownership.",
+  "claim_ack": "I've reviewed this preview and confirm this conversation belongs to me.",
+  "claim_confirm": "Confirm ownership",
+  "source_changed": "The conversation changed while confirming ownership. Reload the preview and try again.",
+  "inspection_changed": "The confirmation preview expired or changed. Reload the preview before confirming.",
+  "ownership_conflict": "This conversation already has a verified owner. Refresh to continue.",
+  "member_hub": "Ownership confirmation is only available on the primary hub. Open this conversation on the primary hub to confirm ownership."
 }

@@ -70,6 +70,7 @@ func TestAdminSharingOwnersSessionsAndSecurityBoundaries(t *testing.T) {
 		cfg: MachineConfig{ID: mid, Name: "Workstation", Kind: "local"},
 		sessions: []proto.Session{
 			{MachineID: mid, SessionID: "sess-owned", Title: "Release notes review", Agent: "claude", Status: "idle", UpdatedAt: now.Add(-5 * time.Minute)},
+			{MachineID: mid, SessionID: "sess-pending", Title: "Delegated audit run", Agent: "claude", Status: "idle", UpdatedAt: now.Add(-3 * time.Minute)},
 			{MachineID: mid, SessionID: "sess-legacy", Title: "Legacy migration plan", Agent: "codex", Status: "idle", UpdatedAt: now.Add(-1 * time.Minute)},
 			{MachineID: mid, SessionID: "sess-assistant", Title: "Main Assistant", Assistant: true, UpdatedAt: now},
 		},
@@ -100,6 +101,9 @@ func TestAdminSharingOwnersSessionsAndSecurityBoundaries(t *testing.T) {
 			payload := map[string]any{
 				"ownerships": []map[string]any{
 					{"machine_id": mid, "session_id": "sess-owned", "title": "Release notes review", "owner_subject": subA, "owner_revision": 1, "attributed_at": now.Add(-time.Hour)},
+				},
+				"candidates": []map[string]any{
+					{"machine_id": mid, "session_id": "sess-pending", "claim_candidate_subject": subA, "claim_recorded_at": now.Add(-3 * time.Minute).UTC().Format(time.RFC3339)},
 				},
 				"shares": []map[string]any{
 					{
@@ -267,25 +271,32 @@ func TestAdminSharingOwnersSessionsAndSecurityBoundaries(t *testing.T) {
 	}
 	var sessResp struct {
 		Sessions []struct {
-			SessionID    string  `json:"session_id"`
-			Title        string  `json:"title"`
-			OwnerSubject *string `json:"owner_subject"`
-			OwnerLabel   string  `json:"owner_label"`
+			SessionID             string  `json:"session_id"`
+			Title                 string  `json:"title"`
+			OwnerSubject          *string `json:"owner_subject"`
+			OwnerLabel            string  `json:"owner_label"`
+			ClaimCandidateSubject string  `json:"claim_candidate_subject"`
+			ClaimCandidateLabel   string  `json:"claim_candidate_label"`
+			ClaimRecordedAt       string  `json:"claim_recorded_at"`
 		} `json:"sessions"`
 		Total int `json:"total"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &sessResp); err != nil {
 		t.Fatalf("decode admin/sessions: %v", err)
 	}
-	if sessResp.Total != 2 || len(sessResp.Sessions) != 2 {
-		t.Fatalf("expected 2 non-assistant sessions, got %+v", sessResp)
+	if sessResp.Total != 3 || len(sessResp.Sessions) != 3 {
+		t.Fatalf("expected 3 non-assistant sessions, got %+v", sessResp)
 	}
-	// Sorted by updated_at descending: sess-legacy (-1m) first, sess-owned (-5m) second.
-	if sessResp.Sessions[0].SessionID != "sess-legacy" || sessResp.Sessions[0].OwnerSubject != nil {
-		t.Fatalf("expected unbound sess-legacy first, got %+v", sessResp.Sessions[0])
+	// Sorted by updated_at descending: sess-legacy (-1m), sess-pending (-3m), sess-owned (-5m).
+	if sessResp.Sessions[0].SessionID != "sess-legacy" || sessResp.Sessions[0].OwnerSubject != nil || sessResp.Sessions[0].ClaimCandidateSubject != "" {
+		t.Fatalf("expected plain unbound sess-legacy first, got %+v", sessResp.Sessions[0])
 	}
-	if sessResp.Sessions[1].SessionID != "sess-owned" || sessResp.Sessions[1].OwnerLabel != "Alice" {
-		t.Fatalf("expected owned sess-owned with label Alice second, got %+v", sessResp.Sessions[1])
+	if sessResp.Sessions[1].SessionID != "sess-pending" || sessResp.Sessions[1].OwnerSubject != nil ||
+		sessResp.Sessions[1].ClaimCandidateSubject != subA || sessResp.Sessions[1].ClaimCandidateLabel != "Alice" || sessResp.Sessions[1].ClaimRecordedAt == "" {
+		t.Fatalf("expected pending-claim sess-pending with candidate label Alice second, got %+v", sessResp.Sessions[1])
+	}
+	if sessResp.Sessions[2].SessionID != "sess-owned" || sessResp.Sessions[2].OwnerLabel != "Alice" || sessResp.Sessions[2].ClaimCandidateSubject != "" {
+		t.Fatalf("expected owned sess-owned with label Alice third, got %+v", sessResp.Sessions[2])
 	}
 
 	// Search filter (?q=legacy) narrows results.

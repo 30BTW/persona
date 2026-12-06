@@ -13,11 +13,20 @@ export interface ShareMetadata {
 }
 export interface Catalog {
   can_share: boolean; reason: string | null; can_include_future: boolean;
+  can_claim?: boolean;
   snapshot_id?: string; snapshot_version?: string; expires_at?: string; complete?: boolean;
   total_messages?: number; omitted_messages?: number; omissions?: string[];
   omission_counts?: Record<string, number>;
   automated_summary_warning?: boolean;
   messages: (PublicMessage & { selectable: boolean })[]; next_cursor?: string | null;
+}
+export interface OwnershipClaimPreview {
+  verification_id: string; verification_version: string; incarnation: string;
+  source_kind: string; complete: boolean; message_count: number;
+  preview: PublicMessage[]; next_cursor: string | null; expires_at: string;
+}
+export interface OwnershipClaimResult {
+  owner_subject: string; owner_revision: number; incarnation: string; audit_id: string;
 }
 export interface CreatePolicy {
   snapshot_id: string; snapshot_version: string; selection: Selection;

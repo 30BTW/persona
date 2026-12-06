@@ -127,5 +127,10 @@
   "revoke_reason_placeholder": "このリンクを失効する理由を入力してください",
   "revoke_reason_hint": "管理者監査ログに記録され、リンク所有者への通知にも含まれます。",
   "revoke_confirm_submit": "リンクを失効",
-  "share_revoked_toast": "「{title}」の共有リンクを失効しました"
+  "share_revoked_toast": "「{title}」の共有リンクを失効しました",
+  "owner_status_pending_candidate": "本人確認待ち：{owner}",
+  "owner_status_pending_unknown": "本人確認待ち",
+  "session_candidate_recorded_at": "候補記録：{time}",
+  "inspect_candidate_notice_title": "「{owner}」の本人確認待ち",
+  "inspect_candidate_notice_body": "この代理セッションは「{owner}」が登録済みデバイスの共有画面からプレビュー後に自分で確定できます。管理者としてここで完全なプレビューを確認し、直接帰属することもできます。"
 }

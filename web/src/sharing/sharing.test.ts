@@ -338,4 +338,130 @@ describe("sharing uses the frozen HTTP contract", () => {
       await initI18n("zh-Hans");
     }
   });
+
+  it("supports candidate ownership preview, explicit confirmation, and error recovery", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await initI18n("en");
+    const sess = { machine_id: "computer-synthetic", session_id: "session-delegated", manager: "assistant-synthetic" } as Session;
+    let claimed = false;
+    let postError: string | null = null;
+    const calls: { method: string; url: string; body?: unknown }[] = [];
+
+    const mockFetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      calls.push({ method, url, body });
+      if (url.includes("/share-catalog")) {
+        if (!claimed) {
+          return response({ can_share: false, reason: "ownership_unbound", can_claim: true, can_include_future: false, messages: [] });
+        }
+        return response({
+          can_share: true, reason: null, can_include_future: true,
+          snapshot_id: "snap-claimed", snapshot_version: "sv-1", expires_at: now(), complete: true,
+          total_messages: 2, omitted_messages: 0, omissions: [],
+          messages: [
+            { message_id: "m1", role: "user", text: "Fix login bug", selectable: true },
+            { message_id: "m2", role: "assistant", text: "Patched login handler.", selectable: true },
+          ],
+          next_cursor: null,
+        });
+      }
+      if (url.includes("/ownership-claim") && method === "GET") {
+        return response({
+          verification_id: "ver-claim-1",
+          verification_version: "vv-claim-1",
+          incarnation: "inc-1",
+          source_kind: "claude",
+          complete: true,
+          message_count: 2,
+          preview: [
+            { message_id: "p1", role: "user", text: "Fix login bug" },
+            { message_id: "p2", role: "assistant", text: "Patched login handler." },
+          ],
+          next_cursor: null,
+          expires_at: now(),
+        });
+      }
+      if (url.includes("/ownership-claim") && method === "POST") {
+        if (postError) {
+          return response({ code: postError }, 409);
+        }
+        claimed = true;
+        return response({ owner_subject: "sub-a", owner_revision: 1, incarnation: "inc-1", audit_id: "aud-1" });
+      }
+      return response({ shares: [] });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
+    const findBtn = (labelText: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === labelText);
+
+    try {
+      await act(async () => root.render(createElement(SharingDialog, { session: sess, onClose: () => {} })));
+      await flush();
+
+      // Open New link -> share-catalog returns ownership_unbound + can_claim: true.
+      await act(async () => findBtn("New link")!.click());
+      await flush();
+
+      const claimPanel = document.querySelector("[data-sharing-claim]");
+      expect(claimPanel).toBeTruthy();
+      expect(document.querySelector('[data-sharing-guidance="ownership_unbound"]')).toBeNull();
+      expect(findBtn("Create link")).toBeUndefined();
+      expect(document.querySelectorAll('[role="switch"]').length).toBe(0);
+
+      // Step 1: Load sealed preview via GET /ownership-claim.
+      const reviewBtn = findBtn("Review & confirm ownership")!;
+      expect(reviewBtn).toBeTruthy();
+      await act(async () => reviewBtn.click());
+      await flush();
+
+      expect(claimPanel?.textContent).toContain("Fix login bug");
+      expect(claimPanel?.textContent).toContain("Patched login handler.");
+      const confirmBtn = findBtn("Confirm ownership")!;
+      expect(confirmBtn).toBeTruthy();
+      expect(confirmBtn.disabled).toBe(true);
+
+      // Tick explicit confirmation checkbox -> enables Confirm ownership.
+      const checkbox = claimPanel!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(checkbox).toBeTruthy();
+      await act(async () => { checkbox.click(); });
+      await flush();
+      expect(confirmBtn.disabled).toBe(false);
+
+      // Verify conflict recovery (source_changed clears stale preview and surfaces localized error).
+      postError = "source_changed";
+      await act(async () => confirmBtn.click());
+      await flush();
+      expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/changed/i);
+
+      // Reload preview and confirm successfully -> transitions into shareable catalog!
+      postError = null;
+      await act(async () => findBtn("Review & confirm ownership")!.click());
+      await flush();
+      const checkbox2 = document.querySelector<HTMLInputElement>('[data-sharing-claim] input[type="checkbox"]')!;
+      await act(async () => { checkbox2.click(); });
+      await flush();
+      await act(async () => findBtn("Confirm ownership")!.click());
+      await flush();
+
+      const postCall = calls.find((c) => c.method === "POST" && c.url.includes("/ownership-claim"));
+      expect(postCall?.body).toEqual({
+        verification_id: "ver-claim-1",
+        verification_version: "vv-claim-1",
+        confirmed: true,
+      });
+      // Now share catalog is loaded and ready to share!
+      expect(document.querySelector("[data-sharing-claim]")).toBeNull();
+      expect(document.querySelector("[data-sharing-selected]")?.textContent).toContain("2");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      await initI18n("zh-Hans");
+    }
+  });
 });

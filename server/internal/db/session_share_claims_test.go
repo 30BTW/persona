@@ -399,3 +399,50 @@ func TestSharePlanStartGrantOneTimeExpiryAndRevocation(t *testing.T) {
 		t.Fatalf("grant accepted after device revocation: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestAdminSessionClaimCandidatesBatch(t *testing.T) {
+	store := openClaimsTestDB(t)
+	ctx := context.Background()
+	issuer := "issuer-batch-" + rand.Text()
+	otherIssuer := "issuer-other-" + rand.Text()
+	subA := "10000000-0000-4000-8000-000000000101"
+	subB := "10000000-0000-4000-8000-000000000102"
+	m1 := "m-batch-1-" + rand.Text()
+	m2 := "m-batch-2-" + rand.Text()
+	gen := "gen-1"
+
+	recordCand := func(iss, machine, sid, subj string) {
+		t.Helper()
+		caller := devicewire.Caller{Kind: devicewire.CallerKindDevice, Issuer: iss, CredentialID: "c1", OwnerSubject: subj, BindingRevision: 1, AdmissionID: "a1"}
+		auth := devicewire.ShareAuthority{Issuer: iss, Machine: machine, Generation: gen}
+		intent, err := store.BeginSessionCreationCandidate(ctx, machine, caller, auth)
+		if err != nil {
+			t.Fatalf("BeginSessionCreationCandidate: %v", err)
+		}
+		if err := store.PutNodeSession(ctx, machine, sid, NodeSession{CreationID: intent.CreationID, Incarnation: intent.Incarnation}); err != nil {
+			t.Fatalf("PutNodeSession: %v", err)
+		}
+	}
+	recordCand(issuer, m1, "s-cand-1", subA)
+	recordCand(issuer, m2, "s-cand-2", subB)
+	recordCand(otherIssuer, m1, "s-other-iss", subA)
+
+	all, err := store.AdminSessionClaimCandidates(ctx, issuer, "")
+	if err != nil || len(all) != 2 {
+		t.Fatalf("AdminSessionClaimCandidates(all) = %+v, err=%v; want 2", all, err)
+	}
+	onlyM1, err := store.AdminSessionClaimCandidates(ctx, issuer, m1)
+	if err != nil || len(onlyM1) != 1 || onlyM1[0].SessionID != "s-cand-1" || onlyM1[0].CandidateSubject != subA {
+		t.Fatalf("AdminSessionClaimCandidates(m1) = %+v, err=%v", onlyM1, err)
+	}
+	// Once confirmed, session must no longer appear in AdminSessionClaimCandidates.
+	callerA := devicewire.Caller{Kind: devicewire.CallerKindDevice, Issuer: issuer, CredentialID: "c1", OwnerSubject: subA, BindingRevision: 1, AdmissionID: "a1"}
+	auth1 := devicewire.ShareAuthority{Issuer: issuer, Machine: m1, Generation: gen}
+	if _, err := store.ConfirmSessionClaim(ctx, m1, "s-cand-1", callerA, auth1, onlyM1[0].Incarnation, "ckpt-1"); err != nil {
+		t.Fatalf("ConfirmSessionClaim: %v", err)
+	}
+	afterM1, err := store.AdminSessionClaimCandidates(ctx, issuer, m1)
+	if err != nil || len(afterM1) != 0 {
+		t.Fatalf("confirmed session still returned as candidate: %+v, err=%v", afterM1, err)
+	}
+}
