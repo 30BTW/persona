@@ -6191,12 +6191,16 @@ rechecks the live credential and enrollment mode while applying the decision in 
 Duplicate authorization returns the active grant. Revocation invalidates the grant and advances the revision so a
 delayed authorization click needs a fresh owner decision.
 
-The review uses the owner's configured Assistant launcher on its confirmed computer. The first supported launcher
-is local Claude Code with API credentials and structured output. The node launches one ephemeral session with only
-the structured-result tool. It supplies the files, scan, permissions, and diff as JSON evidence, in a message separate
-from the review instructions. Unsupported launchers, absent credentials, incomplete evidence, output truncation and
-timeouts leave the page gated. The runner requires complete evidence within a 256 KiB encoded limit. Only a structured
-completion correlated to the selected machine, session and run can issue a receipt.
+Review follows the owner's Assistant model when it supports isolated review, then falls back to a configured direct API
+or an eligible local launcher. The status lists the available choices in `review_options` with their launcher or API
+identity and known models and reasoning efforts. For a local launcher, `machine_id` identifies the confirmed computer
+that can supply its live catalog. In `POST /review`, `reviewer` can specify `provider` and optional `model` and `effort`.
+Omit `reviewer` to use the current default. A model-only switch uses the new model's default effort.
+
+The isolated reviewer receives the files, scan, permissions, and diff as JSON evidence, in a message separate from the
+review instructions. Unsupported launchers, absent credentials, incomplete evidence, output truncation and timeouts
+leave the page gated. The runner requires complete evidence within a 256 KiB encoded limit. Only a structured
+completion correlated to the selected execution, session and run can issue a receipt.
 
 On an owner request, the manager supplies the current `PageSnapshot` directly from its package verifier. It keeps the
 package stable until the Hub binds the verified digest to the admitted owner and applies the command. The publisher

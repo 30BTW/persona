@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -52,8 +53,13 @@ func webBundleManager(t *testing.T, h *Hub, srv *httptest.Server, id string, rev
 		},
 		WebBundleReviewOptions: func(context.Context) []extwire.WebBundleReviewOption {
 			return []extwire.WebBundleReviewOption{
-				{WebBundleReviewerSelection: extwire.WebBundleReviewerSelection{Provider: "launcher.codex"}, Label: "Codex", Default: true},
-				{WebBundleReviewerSelection: fixtureWebBundleAPIReviewer, Label: "Fixture API"},
+				{WebBundleReviewerSelection: extwire.WebBundleReviewerSelection{Provider: "launcher.codex"},
+					Label: "Codex", Default: true, Agent: "codex", MachineID: "fixture-computer"},
+				{WebBundleReviewerSelection: extwire.WebBundleReviewerSelection{Provider: fixtureWebBundleAPIReviewer.Provider, Model: "fixture-default", Effort: "low"},
+					Label: "Fixture API", Agent: "claude", Direct: true, Models: []extwire.WebBundleReviewModel{
+						{ID: "fixture-default", Efforts: []string{"low"}, DefaultEffort: "low", Default: true},
+						{ID: extwire.WebBundleReviewModelID(fixtureWebBundleAPIReviewer.Model), Name: "Fixture model", Efforts: []string{fixtureWebBundleAPIReviewer.Effort}},
+					}},
 			}
 		},
 		WebBundleReviewer: func(_ context.Context, wanted *extwire.WebBundleReviewerSelection) (wireids.MachineID, func(context.Context, extwire.WebBundleReviewRun) extwire.WebBundleReviewResult, error) {
@@ -257,7 +263,10 @@ func TestWebBundleOwnerAPIRequiresAuthenticDeviceAndReview(t *testing.T) {
 		t.Fatalf("page status: %d %s", code, body)
 	}
 	if opts := initial.ReviewOptions; len(opts) != 2 || !opts[0].Default || opts[0].Provider != "launcher.codex" ||
-		opts[1].Default || opts[1].WebBundleReviewerSelection != fixtureWebBundleAPIReviewer {
+		opts[0].Direct || opts[0].MachineID != "fixture-computer" || opts[0].Agent != "codex" ||
+		opts[1].Default || !opts[1].Direct || opts[1].MachineID != "" || opts[1].Agent != "claude" ||
+		len(opts[1].Models) != 2 || !opts[1].Models[0].Default || opts[1].Models[0].DefaultEffort != "low" ||
+		opts[1].Models[1].ID != extwire.WebBundleReviewModelID(fixtureWebBundleAPIReviewer.Model) || !slices.Contains(opts[1].Models[1].Efforts, fixtureWebBundleAPIReviewer.Effort) {
 		t.Fatalf("typed review options: %+v", opts)
 	}
 	intent, _ := json.Marshal(initial.WebBundleIntent)
@@ -296,6 +305,7 @@ func TestWebBundleOwnerAPIRequiresAuthenticDeviceAndReview(t *testing.T) {
 	for _, invalid := range []string{
 		`{"reviewer":{"provider":"launcher.fixture-api","machine_id":"another-computer"}}`,
 		`{"reviewer":{"provider":"launcher.fixture-api","provider":"launcher.codex"}}`,
+		`{"reviewer":{"provider":"launcher.fixture-api","model":"fixture-model","effort":"max"}}`,
 		`{"page_revision":"invalid","reviewer":{"provider":"launcher.fixture-api"}}`,
 		`{"reviewer":{"provider":"launcher.unconfigured"}}`,
 	} {

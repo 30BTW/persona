@@ -70,6 +70,28 @@ func TestWebBundleActionContractWireCompatibility(t *testing.T) {
 	}
 }
 
+func TestWebBundleReviewOptionWireCompatibility(t *testing.T) {
+	const old = `{"provider":"launcher.codex","model":"gpt-5.4","effort":"high","label":"Codex","default":true}`
+	var option WebBundleReviewOption
+	if err := json.Unmarshal([]byte(old), &option); err != nil {
+		t.Fatal(err)
+	}
+	if encoded, err := json.Marshal(option); err != nil || string(encoded) != old {
+		t.Fatalf("legacy option encoded as %s, %v", encoded, err)
+	}
+	option.Agent, option.MachineID = "codex", "fixture-computer"
+	option.Models = []WebBundleReviewModel{
+		{ID: "gpt-5.4", Name: "GPT 5.4", Efforts: []string{"low", "high"}, DefaultEffort: "low", Default: true},
+		{ID: "fixture-small", NoEffort: true},
+	}
+	want := old[:len(old)-1] + `,"agent":"codex","machine_id":"fixture-computer","models":[` +
+		`{"id":"gpt-5.4","name":"GPT 5.4","efforts":["low","high"],"default_effort":"low","default":true},` +
+		`{"id":"fixture-small","no_effort":true}]}`
+	if encoded, err := json.Marshal(option); err != nil || string(encoded) != want {
+		t.Fatalf("catalog option encoded as %s, %v; want %s", encoded, err, want)
+	}
+}
+
 func TestWebBundleStatusReviewExpiryWireCompatibility(t *testing.T) {
 	expiry := time.Date(2026, 12, 4, 12, 3, 0, 0, time.UTC)
 	for _, tc := range []struct {

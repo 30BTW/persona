@@ -53,8 +53,8 @@ func imessageCutoverHub(t *testing.T, managerMachine string) (*Manager, string) 
 	if managerMachine != "" {
 		h.cfg.IMessage = &imessagewire.Config{Machine: managerMachine}
 	}
-	startTestExtensions(t, h)
 	_, _ = imessageNode(t, h, imessageConnectorAnswer)
+	startTestExtensions(t, h)
 	return h, deviceToken("dev_phone", roleFull)
 }
 
@@ -738,17 +738,15 @@ func TestIMessageLocalUploadOverOrphanRefused(t *testing.T) {
 // running extension, no module flag and the /api/v1/imessage routes answer 404 not_configured; the stored row is
 // untouched. Switching the module back on and restarting restores the row and the imessage flag unchanged.
 func TestIMessageModulesOffHoldsInstalledProvider(t *testing.T) {
-	h, _, _ := marketHub(t)
+	h, phone, _ := marketHub(t)
 	ctx := context.Background()
-	key := newMarketKey(t)
-	useOfficialMarket(t, "github:example/plugins", key.text)
 	dir := imessagePackageDir(t, imessageTestVersion)
+	mid := stageOfficialIMessageMarket(t, h, phone, dir)
 	placeIMessagePackage(t, h, dir, imessageTestVersion)
-	row := officialIMessageRow(imessageTestMarket, true, `{"machines":["mac"]}`)
+	row := officialIMessageRow(mid, true, `{"machines":["mac"]}`)
 	if err := h.store.(extension.Store).PutExtension(ctx, row); err != nil {
 		t.Fatal(err)
 	}
-	seedIMessageOfficialMarket(h)
 	before := storedIMessageRow(t, h)
 
 	savedModules := h.opts.Modules
@@ -774,8 +772,6 @@ func TestIMessageModulesOffHoldsInstalledProvider(t *testing.T) {
 
 	h.opts.Modules = savedModules
 	reg = restartExtensions(h)
-	reloadMarkets(h)
-	seedIMessageOfficialMarket(h)
 	h.applyIMessage()
 	p := reg.SnapshotExact(imessageExtensionID)
 	if p == nil || p.Record.Source != extension.SourceInstalled || !p.Record.Enabled ||

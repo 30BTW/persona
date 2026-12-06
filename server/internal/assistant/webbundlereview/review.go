@@ -59,7 +59,7 @@ func APIReviewer(ctx context.Context, fleet Fleet, manager string, selection ext
 	if err != nil || cfg.RunLauncher != "" || !cfg.Configured() {
 		return "", nil, unavailableReviewer()
 	}
-	if selection.Effort != "" && !supportedAPIEffort(cfg, selection.Effort) {
+	if selection.Effort != "" && !SupportsAPIEffort(cfg, selection.Effort) {
 		return "", nil, invalidReviewer()
 	}
 	if cfg.ViaMachine != "" {
@@ -90,16 +90,17 @@ func validAPIEffort(effort string) bool {
 	return effort == "" || effort == "off" || slices.Contains(proto.EffortWords, effort)
 }
 
-func supportedAPIEffort(cfg ai.Config, effort string) bool {
-	if cfg.ModelNoEffort || cfg.ReasoningEffort == "" {
+// SupportsAPIEffort checks an explicit review effort against the config resolved for that selection.
+func SupportsAPIEffort(cfg ai.Config, effort string) bool {
+	if !validAPIEffort(effort) || cfg.ModelNoEffort || cfg.ReasoningEffort == "" {
 		return false
-	}
-	if len(cfg.ModelEfforts) == 0 || slices.Contains(cfg.ModelEfforts, effort) {
-		return true
 	}
 	// Older provider inventories list only positive efforts, with off
 	// available separately. apiConfig already maps it to their protocol.
-	return ai.ChatNoThinking(effort)
+	if len(cfg.ModelEfforts) > 0 && !slices.Contains(cfg.ModelEfforts, effort) && !ai.ChatNoThinking(effort) {
+		return false
+	}
+	return ai.ApplyReasoningEffort(map[string]any{}, cfg.API, cfg.Model, cfg.ReasoningEffort)
 }
 
 func boundReview(manager string, machine wireids.MachineID, review Run) Run {

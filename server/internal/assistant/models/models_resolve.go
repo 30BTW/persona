@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 
@@ -398,9 +399,7 @@ func (s *Component) ApiConfig(ctx context.Context, b assistantwire.ModelBinding)
 	if b.Model != "" {
 		c.Model = b.Model
 	}
-	if proto.IsOrchestratorModelID(c.Model) {
-		c.ReasoningEffort = ""
-	} else if b.Effort != "" {
+	if b.Effort != "" {
 		c.ReasoningEffort = b.Effort
 	}
 	if c.RunLauncher != "" && !(&b.Orchestrator).Empty() {
@@ -411,12 +410,21 @@ func (s *Component) ApiConfig(ctx context.Context, b assistantwire.ModelBinding)
 		return c, i18n.Err("assistant-models.err_api_protocol")
 	}
 	c.ModelEfforts, c.ModelNoEffort = ai.ProviderModelCapabilities(providerModels, c.Model)
-	if c.API == "chat" {
-		c.ReasoningEffort = ai.ChatEffortForModel(providerModels, c.Model, c.ReasoningEffort)
-	} else if MessagesAPI(c.API) {
-		c.ReasoningEffort = ai.MessagesEffortForModel(providerModels, c.Model, c.ReasoningEffort)
-	}
+	c.ReasoningEffort = apiModelEffort(c.API, providerModels, c.Model, c.ReasoningEffort)
 	return c, nil
+}
+
+func apiModelEffort(api string, models []proto.ProviderModel, model, effort string) string {
+	switch {
+	case proto.IsOrchestratorModelID(model):
+		return ""
+	case api == "chat":
+		return ai.ChatEffortForModel(models, model, effort)
+	case MessagesAPI(api):
+		return ai.MessagesEffortForModel(models, model, effort)
+	default:
+		return effort
+	}
 }
 
 func (c *Component) WebBundleReviewCatalog(ctx context.Context, fleet webbundlereview.Fleet) webbundlereview.Catalog {
@@ -436,6 +444,7 @@ func (c *Component) WebBundleReviewCatalog(ctx context.Context, fleet webbundler
 			local, launchers = list[i], list[i:i+1]
 		}
 	}
+	ctx = WithManagedSnapshot(ctx, c.StoredLaunchers(ctx))
 	providers, hidden := c.connectionProviders(ctx, launchers), c.HiddenLaunchers(ctx)
 	claude := local.webBundleClaudeLauncher()
 	for _, p := range providers {
@@ -446,15 +455,29 @@ func (c *Component) WebBundleReviewCatalog(ctx context.Context, fleet webbundler
 		option := extwire.WebBundleReviewOption{Label: p.Name,
 			WebBundleReviewerSelection: extwire.WebBundleReviewerSelection{Provider: p.ID, Model: p.Model, Effort: p.Effort}}
 		direct := p.Kind == "api"
-		if directAllowed && p.Source == "persona" && p.HasKey && MessagesAPI(p.API) {
-			l, ok := c.ManagedNamed(ctx, name)
-			direct = direct || ok && l.BaseURL != "" && (l.Model != "" || binding.Provider == p.ID && binding.Model != "")
+		var managed *StoredLauncher
+		if directAllowed && p.Source == "persona" && (direct || p.HasKey && MessagesAPI(p.API)) {
+			if launcher, ok := c.ManagedNamed(ctx, name); ok {
+				managed = &launcher
+				direct = direct || managed.BaseURL != "" && (managed.Model != "" || binding.Provider == p.ID && binding.Model != "")
+			}
 		}
 		switch {
 		case directAllowed && direct:
-			catalog.Offer(option, true, func(b extwire.WebBundleReviewerSelection) (wireids.MachineID, webbundlereview.Run, error) {
+			model := option.Model
+			if binding.Provider == p.ID {
+				model = cmp.Or(model, binding.Model)
+			}
+			option.Agent, option.Direct = p.webBundleAPIAgent(model), true
+			option.Models = p.webBundleReviewModels(option.Agent, option.Direct, managed)
+			catalog.Offer(option, func(b extwire.WebBundleReviewerSelection) (wireids.MachineID, webbundlereview.Run, error) {
 				return webbundlereview.APIReviewer(ctx, fleet, c.host.AssistantID(), b, lang, func(ctx context.Context) (ai.Config, error) {
-					return c.ApiConfig(ctx, assistantwire.ModelBinding{Provider: b.Provider, Model: b.Model, Effort: b.Effort})
+					cfg, err := c.ApiConfig(ctx, assistantwire.ModelBinding{Provider: b.Provider, Model: b.Model, Effort: b.Effort})
+					if b.Model != "" && b.Model != p.Model && b.Effort == "" {
+						// ApiConfig inherits the connection's effort. A model-only review pick uses the model's own default.
+						cfg.ReasoningEffort = ""
+					}
+					return cfg, err
 				}, c.AiClient)
 			})
 		case trusted && p.Kind == "launcher":
@@ -464,13 +487,76 @@ func (c *Component) WebBundleReviewCatalog(ctx context.Context, fleet webbundler
 				agent == "claude" && p.Source == "persona" && (claude || local.ClaudeVersion != "") && c.LauncherScopeErr(ctx, machine.ID, name) == nil,
 				machine.WebBundleReviewModels && (name == "codex" || name == "agy") && agent == name &&
 					slices.Contains(p.modelRunMachines, machine.ID):
-				catalog.Offer(option, false, func(b extwire.WebBundleReviewerSelection) (wireids.MachineID, webbundlereview.Run, error) {
+				option.Agent, option.MachineID = agent, wireids.MachineID(machine.ID)
+				option.Models = p.webBundleReviewModels(agent, option.Direct, nil)
+				catalog.Offer(option, func(b extwire.WebBundleReviewerSelection) (wireids.MachineID, webbundlereview.Run, error) {
 					return webbundlereview.LocalReviewer(fleet, c.host.AssistantID(), machine.ID, agent, p.Models, b, lang)
 				})
 			}
 		}
 	}
 	return catalog
+}
+
+func (p ModelProvider) webBundleAPIAgent(model string) string {
+	if p.Agent != "" {
+		return p.Agent
+	}
+	switch proto.ModelFamily(proto.ChannelModel{}, path.Base(model)) {
+	case "claude":
+		return "claude"
+	case "gpt":
+		return "codex"
+	case "gemini":
+		return "gemini"
+	}
+	switch {
+	case MessagesAPI(p.API):
+		return "claude"
+	case p.API == "responses":
+		return "codex"
+	default:
+		return "api"
+	}
+}
+
+func (p ModelProvider) webBundleReviewModels(agent string, direct bool, managedAPI *StoredLauncher) []extwire.WebBundleReviewModel {
+	var models []extwire.WebBundleReviewModel
+	for _, m := range p.Models {
+		if !proto.ValidModelID(m.ID) || !direct && agent == "agy" && proto.IsOrchestratorModelID(m.ID) {
+			continue
+		}
+		model, declared := m.ID, []proto.ProviderModel{m}
+		if managedAPI != nil {
+			resolved, err := resolveAPITierAlias(*managedAPI, model)
+			if err != nil {
+				continue
+			}
+			if resolved != model {
+				model, declared = resolved, p.Models
+			}
+		}
+		efforts, noEffort := ai.ProviderModelCapabilities(declared, model)
+		row := extwire.WebBundleReviewModel{ID: extwire.WebBundleReviewModelID(m.ID), Name: m.Name, NoEffort: noEffort}
+		accepts := func(effort string) bool {
+			if !direct {
+				return proto.ValidModelRunEffort(agent, effort)
+			}
+			return webbundlereview.SupportsAPIEffort(ai.Config{API: p.API, Model: model,
+				ModelNoEffort: noEffort, ModelEfforts: efforts,
+				ReasoningEffort: apiModelEffort(p.API, declared, model, effort)}, effort)
+		}
+		for _, effort := range efforts {
+			if accepts(effort) {
+				row.Efforts = append(row.Efforts, effort)
+			}
+		}
+		if !noEffort && m.DefaultEffort != "" && (slices.Contains(row.Efforts, m.DefaultEffort) || len(efforts) == 0 && accepts(m.DefaultEffort)) {
+			row.DefaultEffort = m.DefaultEffort
+		}
+		models = append(models, row)
+	}
+	return models
 }
 
 // A runtime can offer a launcher named claude even when the computer has the

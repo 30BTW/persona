@@ -1,5 +1,13 @@
 # Lessons: extension settings lifecycle
 
+- A model-only Web bundle review pick must clear inherited effort through the API call (#24146). The catalog clears
+  the previous model's selection, but the connection resolver can restore its configured effort. Assert the model
+  and effort in the outgoing provider request. A provider catalog can also report a level its review protocol cannot encode.
+
+- Set up fake computers before connector startup, since the first connection check reads the computer map. For
+  extension restart tests that need an official market, persist a signed fixture catalog through the market API.
+  An in-memory market entry disappears on restart and can trigger a background fetch during test cleanup.
+
 - Extension UI discovery and the hub's kept answers must use the same normalized platform (#22675). The desktop
   shell uses Web even when its render body says `desktop`. Keep that old render context for undeclared pages.
   Separate the platform-specific lists from the unfiltered list and use the same fallback resolution on a direct open.

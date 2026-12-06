@@ -138,18 +138,21 @@ func TestWebBundleReviewStartsOnlyIsolatedLocalCommands(t *testing.T) {
 			var stream, instrument string
 			var flags []string
 			if agent == "codex" {
+				req.Model, req.Effort = "gpt-5.4", "high"
 				stream = codexReviewStream(verdict, "")
 				flags = []string{"--ephemeral", "--ignore-user-config", "--ignore-rules", "--json", "read-only",
 					"shell_tool", "hooks", "plugins", "multi_agent", "mcp_servers={}", `approval_policy="never"`,
-					"tools.experimental_request_user_input.enabled=false", "tools.update_plan.enabled=false"}
+					"tools.experimental_request_user_input.enabled=false", "tools.update_plan.enabled=false",
+					"-m", req.Model, `model_reasoning_effort="high"`}
 				instrument = `if [ "$*" = "debug models --bundled" ]; then
-  printf '%s\n' '{"models":[{"slug":"fixture-model","apply_patch_tool_type":"freeform","experimental_supported_tools":["clock"],"multi_agent_version":"v2"}]}'
+  printf '%s\n' '{"models":[{"slug":"gpt-5.4","apply_patch_tool_type":"freeform","experimental_supported_tools":["clock"],"multi_agent_version":"v2"}]}'
   exit 0
 fi
 cp models.json ` + settings
 			} else {
+				req.Model, req.Effort = "gemini-4-neon-high", ""
 				stream = agyReviewStream(verdict, "")
-				flags = []string{"--agent", agyModelRunAgentName, "--disable-slash-commands", "--settings", "stream-json"}
+				flags = []string{"--agent", agyModelRunAgentName, "--disable-slash-commands", "--settings", "stream-json", "--model", req.Model}
 				instrument = `test "$AGY_CLI_DISABLE_AUTO_UPDATE" = true
 cp settings.json ` + settings + `
 cat .agents/agents/persona-model-run/agent.md >> ` + settings + `
@@ -182,6 +185,9 @@ printf '%s' "$HOME" > ` + home
 				t.Fatalf("review directory still exists: %v", err)
 			}
 			if agent == "agy" {
+				if hasArg(args, "--effort") {
+					t.Fatalf("the Antigravity model ID already specifies its effort: %q", args)
+				}
 				for _, setting := range []string{"tools: []", "mcpServers: []", "commandExecutionPolicy: off", "plugins: []",
 					"inheritMcp: false", "inheritCustomizations: false", `"deny"`, `"command(*)"`, `"mcp(*)"`} {
 					if !strings.Contains(read("settings"), setting) {
@@ -193,7 +199,7 @@ printf '%s' "$HOME" > ` + home
 				}
 			} else if catalog := read("settings"); !strings.Contains(catalog, `"experimental_supported_tools":[]`) ||
 				!strings.Contains(catalog, `"apply_patch_tool_type":null`) || !strings.Contains(catalog, `"multi_agent_version":"disabled"`) ||
-				!strings.Contains(catalog, `"slug":"fixture-model"`) {
+				!strings.Contains(catalog, `"slug":"gpt-5.4"`) {
 				t.Fatalf("Codex model catalog still allows tools or lost the model: %s", catalog)
 			}
 
