@@ -428,6 +428,20 @@ nonisolated struct FeedItem: Codable, Hashable, Identifiable, Sendable {
     /// A per-card decision; it does not file the Inbox item or stop the task's Agent.
     var dismissedAt: Date? { string("dismissed_at").flatMap(JSON.parseDate) }
     var dismissalID: String? { string("dismissal_id") }
+    /// `message`, `inbox_suggestion`: the card's class and its secondary actions as the hub declares them (#24198,
+    /// `CardActions`); nil from a hub before it, and for one in a shape this build cannot read.
+    /// Read off the body as it is (no decoder in a card's `body`, docs/apple/performance.md P4), as `PendingCard` decodes
+    /// it: a value of another shape is left out.
+    var pendingCard: PendingCard? {
+        guard case .object(let o)? = body, let card = o["card"]?.object else { return nil }
+        let actions = card["actions"]?.array.map { list in
+            list.map { v in
+                PendingCardAction(key: v.object?["key"]?.string.map(PendingCardActionKey.init(rawValue:)) ?? .unknown(""),
+                                  disabled: v.object?["disabled"]?.bool)
+            }
+        }
+        return PendingCard(cardClass: card["card_class"]?.string.map(PendingCardClass.init(rawValue:)), actions: actions)
+    }
 
     /// `review`: the supervisor's verdict (accepted / rework / needs_user / cancelled), the rework round, its note.
     var verdict: String? { string("verdict") }

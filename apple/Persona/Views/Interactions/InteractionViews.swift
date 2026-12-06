@@ -410,13 +410,25 @@ struct InteractionPanel: View {
     @Environment(\.cardSources) private var sources
     /// Its container lets the user size it (#12306): the grabber on its top edge.
     @Environment(\.cardResize) private var resize
-    /// The question's Skip, drawn in the title row (#12306).
+    /// The question's Skip, in the title row's ⋯ (#12306, #24224).
     @State private var headerSkip: HeaderSkip?
     /// The card is the assistant's pager's (#12831): its fold and View in Chat collapse the pager.
     @Environment(\.cardDock) private var dock
+    /// Hand back under the card's body, while it is drawn: what of the card the form may not have.
+    @State private var handBackHeight: CGFloat = 0
+    /// Hand back was pressed and its request is out.
+    @State private var handingBack = false
 
     private var delivery: AnswerDelivery? { interaction.answerDeliveryState }
     private var answerLocked: Bool { delivery?.blocksAnswer == true }
+    /// What the hub declares beside the card's answer, else the app's own rules (`CardActions`).
+    private var actions: CardActions.AgentCard { CardActions.agentCard(interaction, localOnly: localOnly) }
+    /// Hand back where it is drawn under the body: every card but a question (whose header has it) and a form this app
+    /// cannot fill (which has it in Submit's place).
+    private var handBackUnderBody: CardActions.Drawn? {
+        guard interaction.kind != .question, !ElicitationForm.handsBackInPlace(interaction) else { return nil }
+        return actions.handBack
+    }
 
     /// The form's cap while the keyboard is up (`cardFits`): the area less the card's header and margins; at least a tap
     /// target, so a sliver of a form never shows (a small iPhone with the shell's composer leaves the cards little more).
@@ -424,9 +436,10 @@ struct InteractionPanel: View {
         guard available > 0, headerHeight > 0 else { return .infinity }
         let row = headerAway ? 0 : headerHeight + Theme.Space.m // the row and the gap under it
         let line = suggestionHeight > 0 ? suggestionHeight + Theme.Space.m : 0 // a suggested rule's line and its gap
+        let back = handBackUnderBody != nil && handBackHeight > 0 ? handBackHeight + Theme.Space.m : 0 // hand back and its gap
         let deliveryLine = delivery != nil ? deliveryHeight + Theme.Space.m : 0
         let top = grabber == nil ? Theme.Space.m : Theme.Space.l // the top margin, or the grabber's strip in its place
-        return max(available - row - line - deliveryLine - top - Theme.Space.l, Theme.Size.tapTarget) // and the margins
+        return max(available - row - line - back - deliveryLine - top - Theme.Space.l, Theme.Size.tapTarget) // and the margins
     }
 
     private var fitsCap: CGFloat { cap(for: fits) }
@@ -497,6 +510,12 @@ struct InteractionPanel: View {
                     .frame(height: room > 0 ? min(formHeight == 0 ? room : formHeight, formCap) : nil)
                     .transition(.opacity)
                 }
+                // Hand back to the computer under the body (#24224; a question has it in its header).
+                if let back = handBackUnderBody {
+                    HandBackButton(sending: handingBack) { handBack() }
+                        .disabled(back.disabled || answerLocked || handingBack)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { handBackHeight = $0 }
+                }
                 if let delivery {
                     AnswerDeliveryRow(delivery: delivery)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { deliveryHeight = $0 }
@@ -565,13 +584,11 @@ struct InteractionPanel: View {
                     .foregroundStyle(Theme.accent)
                     .accessibilityIdentifier("interaction-source")
                 }
-                // Skip, a word beside View in Chat (#12306): it had a row of its own under the options.
-                if !collapsed, let skip = headerSkip {
-                    // In flight it stays, disabled, beside the sending mark, as it did under the options.
-                    if skip.skipping { SendingMark() }
-                    QuestionSkipButton(inHeader: true) { skip.action() }
-                        .fixedSize()
-                        .disabled(skip.sending || answerLocked)
+                // Hand back, a word beside View in Chat on a question (#24224): it was in the ⋯. The other cards have it
+                // under their body.
+                if !collapsed, interaction.kind == .question, let back = actions.handBack {
+                    HandBackButton(inHeader: true, sending: handingBack) { handBack() }
+                        .disabled(back.disabled || answerLocked || handingBack)
                 }
                 if interaction.kind == .plan && !collapsed {
                     Button { showFullPlan = true } label: {
@@ -584,11 +601,13 @@ struct InteractionPanel: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("View plan full screen")
                 }
-                if interaction.toolName != "ask_user" && interaction.noHandBack != true {
+                // Skip, in the ⋯ (#24224): it was a word beside View in Chat (#12306), and before that a row under the
+                // options. In flight the sending mark is beside the ⋯, and Skip in it is disabled.
+                if !collapsed, let skip = headerSkip {
+                    if skip.skipping { SendingMark() }
                     Menu {
-                        Button { Task { await model.resolve(interaction, .dismissed) } } label: {
-                            Label("Handle in Terminal on Computer", systemImage: Theme.Icon.machine)
-                        }
+                        Button { skip.action() } label: { Text(String(localized: "Skip [Question Card]")) }
+                            .disabled(skip.sending || answerLocked)
                     } label: {
                         ThemedIcon(Theme.Icon.more)
                             .font(Theme.Font.captionStrong)
@@ -597,7 +616,7 @@ struct InteractionPanel: View {
                             .contentShape(.rect)
                     }
                     .labelOnlyMenu() // just the ⋯, next to the fold ⌄
-                    .disabled(answerLocked)
+                    .accessibilityLabel(Text("More"))
                     .accessibilityIdentifier("interaction-menu")
                 }
                 // The fold, a button of its own (the whole row folds the card too): in a circle, so it reads as one.
@@ -633,6 +652,17 @@ struct InteractionPanel: View {
         .contentShape(.rect)
         .onTapGesture(perform: toggleFold)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+    }
+
+    /// Hand back: the card is answered on the computer instead (`.dismissed`).
+    private func handBack() {
+        guard !handingBack else { return }
+        Haptics.tap()
+        handingBack = true
+        Task {
+            await model.resolve(interaction, .dismissed)
+            handingBack = false
+        }
     }
 
     private func toggleFold() {
@@ -708,10 +738,9 @@ struct InteractionPanel: View {
 }
 
 /// Close a supported question without answering. A text action with a finger-sized target, not the card's fold mark.
-/// `inHeader`: in the card's title row (#12306), beside View in Chat, ⋯ and the fold: the target stays a finger's size
-/// and reaches over the row's margins, so the row is no taller than its fold.
+/// Where the card's title row shows, Skip is in its ⋯ instead (#24224); this is the one under the options while the
+/// keyboard moves that row aside, and the review's.
 struct QuestionSkipButton: View {
-    var inHeader = false
     var action: () -> Void
 
     var body: some View {
@@ -727,7 +756,33 @@ struct QuestionSkipButton: View {
         .font(Theme.Font.captionMedium)
         .foregroundStyle(Theme.accent)
         .accessibilityIdentifier("question-skip")
-        .padding(.vertical, inHeader ? -(Theme.Size.tapTarget - Theme.Size.wellXS) / 2 : Theme.Space.flush)
+    }
+}
+
+/// Hand back to the computer (#24224): the card is answered there instead, and goes from here. A word in the accent: in
+/// a question card's title row beside View in Chat (`inHeader`), else under the card's body. Its target is a finger's
+/// size and reaches over the row's margins, so neither row grows for it.
+struct HandBackButton: View {
+    var inHeader = false
+    /// Its request is out: the sending mark beside it.
+    var sending = false
+    var action: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.Space.xs) {
+            Button(action: action) {
+                Text("Hand Back to Computer").lineLimit(1).minimumScaleFactor(0.8)
+                    .contentShape(.rect.inset(by: -Theme.Space.s))
+            }
+            .buttonStyle(.plain)
+            .font(Theme.Font.captionMedium)
+            .foregroundStyle(Theme.accent)
+            .fixedSize(horizontal: inHeader, vertical: false)
+            .tapTargetOutset()
+            .accessibilityIdentifier("interaction-handback")
+            if sending { SendingMark() }
+        }
+        .frame(maxWidth: inHeader ? nil : .infinity, alignment: .leading)
     }
 }
 
@@ -783,10 +838,13 @@ struct QuestionForm: View {
     private var isSending: Bool { !answerLocked && (sending || model.answerProgress(interaction.uid) == .sending) }
     private var answerLocked: Bool { interaction.answerDeliveryState?.blocksAnswer == true }
     private var failure: String? { answerLocked ? nil : model.answerFailure(interaction.uid) }
-    /// Skip cancels the question: nothing a stopped Agent's work card sends (`cardLocalOnly`).
-    private var canSkip: Bool { interaction.canCancel == true && !localOnly }
+    /// Skip and the answer of one's own, as the hub declares them (`CardActions`): neither on a stopped Agent's work card
+    /// (`cardLocalOnly`), which sends nothing to the Agent.
+    private var actions: CardActions.AgentCard { CardActions.agentCard(interaction, localOnly: localOnly) }
+    /// Skip cancels the question.
+    private var canSkip: Bool { actions.skip != nil }
     @Environment(\.cardHeaderTakesSkip) private var headerTakesSkip
-    /// Skip is drawn in the card's title row (#12306), not under the options.
+    /// Skip is in the card's title row's ⋯ (#12306, #24224), not under the options.
     private var skipInHeader: Bool { canSkip && headerTakesSkip }
 
     var body: some View {
@@ -898,7 +956,9 @@ struct QuestionForm: View {
                 if i > 0 { Divider().padding(.leading, 50) }
                 option(q, opt, number: i + 1)
             }
-            if !localOnly { // a typed answer would go to the stopped Agent
+            // Not on a stopped Agent's card (a typed answer would go to it), nor where the question takes none (the
+            // tool-loop check).
+            if actions.writeOther != nil {
                 Divider().padding(.leading, 50)
                 otherRow(q)
             }
@@ -2276,8 +2336,11 @@ struct BUIQuestionForm: View {
         options.keepsQuestions = interaction.canQueueAnswer == true || interaction.answerDeliveryState != nil
         return options
     }
-    /// Skip cancels the question: nothing a stopped Agent's work card sends (`cardLocalOnly`).
-    private var canSkip: Bool { interaction.canCancel == true && !localOnly }
+    /// Skip and the answer of one's own, as the hub declares them (`CardActions`): neither on a stopped Agent's work card
+    /// (`cardLocalOnly`), which sends nothing to the Agent.
+    private var actions: CardActions.AgentCard { CardActions.agentCard(interaction, localOnly: localOnly) }
+    /// Skip cancels the question.
+    private var canSkip: Bool { actions.skip != nil }
     private var skipCard: ((ApprovalAnswers) -> Void)? {
         guard canSkip else { return nil }
         return { answers in skip(answers) }
@@ -2350,7 +2413,8 @@ struct BUIQuestionForm: View {
                 }
             }
             if interaction.format == "markdown" {
-                ApprovalCard(questions: zip(questions, picks).map { Self.card($0, picks: $1, localOnly: localOnly ? interaction : nil, markdown: true) },
+                ApprovalCard(questions: zip(questions, picks).map { Self.card($0, picks: $1, localOnly: localOnly ? interaction : nil, markdown: true,
+                                                                              custom: actions.writeOther != nil) },
                              startAt: startAt, answers: kept,
                              skipLabel: nil,
                              continueLabel: String(localized: "Next [Interaction Views f82c68]"), sendLabel: isSending ? String(localized: "Sending…") : String(localized: "Submit"),
@@ -2364,7 +2428,8 @@ struct BUIQuestionForm: View {
                 }
                 .id(round)
             } else {
-                ApprovalCard(questions: zip(questions, picks).map { Self.card($0, picks: $1, localOnly: localOnly ? interaction : nil) },
+                ApprovalCard(questions: zip(questions, picks).map { Self.card($0, picks: $1, localOnly: localOnly ? interaction : nil,
+                                                                              custom: actions.writeOther != nil) },
                              startAt: startAt, answers: kept,
                              skipLabel: canSkip ? String(localized: "Skip [Question Card]") : nil,
                              continueLabel: String(localized: "Next [Interaction Views f82c68]"), sendLabel: isSending ? String(localized: "Sending…") : String(localized: "Submit"),
@@ -2424,7 +2489,8 @@ struct BUIQuestionForm: View {
 
     /// `picks`: the options the assistant recommends (#544). `localOnly`: the card takes only the choices that send its
     /// Agent nothing (`cardLocalOnly`, #6839); the rest and the typed answer are off.
-    static func card(_ q: Question, picks: [String] = [], localOnly: Interaction? = nil, markdown: Bool = false) -> ApprovalQuestion {
+    /// `custom`: the card takes an answer of one's own (`CardActions.AgentCard.writeOther`).
+    static func card(_ q: Question, picks: [String] = [], localOnly: Interaction? = nil, markdown: Bool = false, custom: Bool = true) -> ApprovalQuestion {
         ApprovalQuestion(
             id: q.question, markdown ? "" : q.question, kind: q.multiSelect ? .multiple : .single,
             choices: q.options.map { o in
@@ -2434,7 +2500,7 @@ struct BUIQuestionForm: View {
                                                isEnabled: localOnly.map { $0.isLocalChoice(o, in: q) } ?? true)
             },
             eyebrow: eyebrow(q),
-            allowsCustom: localOnly == nil
+            allowsCustom: localOnly == nil && custom
         )
     }
 

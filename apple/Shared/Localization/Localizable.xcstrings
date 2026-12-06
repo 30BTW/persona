@@ -299,6 +299,30 @@
       },
       "extractionState": "manual"
     },
+    "Answer Another Way": {
+      "comment": "A group title in a task decision's ⋯ menu: Ask in Main Chat, the fixed answers and the options with no button",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer Another Way"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の方法で答える"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换个方式回答"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Answered [History]": {
       "comment": "Inbox History: answered cards and decisions (#23025)",
       "localizations": {
@@ -344,6 +368,30 @@
           }
         }
       }
+    },
+    "Ask in Main Chat": {
+      "comment": "A task decision's ⋯ menu item: the decision goes over the main chat's composer to talk it over",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask in Main Chat"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メインチャットで聞く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在主对话中询问"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Assistant answered [History]": {
       "comment": "Inbox History: answered cards and decisions (#23025)",
@@ -2043,6 +2091,30 @@
         }
       }
     },
+    "Put It Aside": {
+      "comment": "A group title in a task decision's ⋯ menu: Later and Don't handle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put It Aside"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "後回しにする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先放一放"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Quit %@ (or restart the computer) to free its ended processes. If it keeps happening, update %@ or raise the limit for that user or service.": {
       "extractionState": "manual",
       "localizations": {
@@ -2847,6 +2919,30 @@
         }
       }
     },
+    "Talk it over with Persona in the main chat first": {
+      "comment": "What Ask in Main Chat does, under it in a task decision's ⋯ menu",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Talk it over with Persona in the main chat first"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まずメインチャットで Persona と相談します"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先去主对话里和 Persona 聊聊"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "The hub hasn't been updated yet, so it can't end this from here. End it on the device that's recording.": {
       "localizations": {
         "en": {
@@ -2888,6 +2984,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "hub 版本太旧，还不能保存对话顺序：更新 hub 后再试"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "The owner is asking about this pending decision. Explain the background or consequences and leave it open until the owner explicitly decides in a separate message or on the card.": {
+      "comment": "Sent to Persona with a task decision quoted by Ask in Main Chat: how to treat the question",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The owner is asking about this pending decision. Explain the background or consequences and leave it open until the owner explicitly decides in a separate message or on the card."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ユーザーは保留中の判断について質問しています。背景や影響を説明し、別のメッセージやカードで明確な回答があるまで判断を保留してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户正在询问这项待定决策。请说明背景或影响，并保持该决策处于待定状态，直到用户在后续消息或卡片中明确作出决定。"
           }
         }
       },

@@ -214,8 +214,9 @@ import PersonaWire
         #expect(try body(hub, at: 2) == ["asked_at": asked, "option": "取消发布"])
     }
 
-    /// Complete Directly in the ⋯ menu (#3038) holds the whole row while its request is out, as `BriefAcceptRow` does:
-    /// no option, Other… or ⋯ can be tapped meanwhile. Done, the row goes.
+    /// A Complete Directly of the round under way (#3038; the row's ⋯ no longer offers it, #24224, but the round's
+    /// request may be out from before) holds the whole row, as `BriefAcceptRow` does: no option, Other… or ⋯ can be
+    /// tapped meanwhile. Done, the row goes.
     @Test func completeDirectlyHoldsTheWholeRow() async throws {
         let hub = FakeHub()
         let item = try todo(decision()), ask = try #require(item.openAsk), model = answers(hub)

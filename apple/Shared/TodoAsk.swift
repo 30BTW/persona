@@ -68,9 +68,12 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
     /// A standing rule the hub suggests on this decision (#4929, #5802): the owner gave this go-ahead for this
     /// directory three times. A hub from before sends none.
     var suggestion: TodoDecisionRuleSuggestion?
+    /// The card's class and its secondary actions as the hub declares them (#24198, `CardActions`); absent from a hub
+    /// before it, and from one in a shape this build cannot read.
+    var card: PendingCard?
 
     enum CodingKeys: String, CodingKey {
-        case outcome, verdict, recommend, question, options, background, deadline, responses, response, suggestion, link, links
+        case outcome, verdict, recommend, question, options, background, deadline, responses, response, suggestion, link, links, card
         case askedAt = "asked_at", whyOwner = "why_owner", costOfWaiting = "cost_of_waiting", defaultAction = "default"
         case forBriefing = "for_briefing"
     }
@@ -79,7 +82,7 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
          question: String? = nil, whyOwner: String? = nil, options: [Option]? = nil, costOfWaiting: String? = nil,
          background: String? = nil, deadline: String? = nil, defaultAction: String? = nil, responses: [String]? = nil,
          response: String? = nil, forBriefing: Bool? = nil, suggestion: TodoDecisionRuleSuggestion? = nil,
-         link: String? = nil, links: [TodoCardLink]? = nil) {
+         link: String? = nil, links: [TodoCardLink]? = nil, card: PendingCard? = nil) {
         self.link = link
         self.links = links
         self.outcome = outcome
@@ -97,6 +100,7 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
         self.response = response
         self.forBriefing = forBriefing
         self.suggestion = suggestion
+        self.card = card
     }
 
     init(from decoder: Decoder) throws {
@@ -119,6 +123,7 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
         response = try? c.decodeIfPresent(String.self, forKey: .response)
         forBriefing = (try? c.decodeIfPresent(Bool.self, forKey: .forBriefing)) ?? nil
         suggestion = (try? c.decodeIfPresent(TodoDecisionRuleSuggestion.self, forKey: .suggestion)) ?? nil
+        card = (try? c.decodeIfPresent(PendingCard.self, forKey: .card)) ?? nil
     }
 
     /// Held for the next briefing and not pushed.

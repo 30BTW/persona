@@ -1,3 +1,4 @@
+import PersonaWire
 import SwiftUI
 
 // A morning or evening routine's facts in its conversation (the `brief` item, #2320; docs/extensions/bots.md "Morning and
@@ -322,16 +323,19 @@ private struct BriefChatRow: View {
 }
 
 /// A to-do to verify: its title, verdict, what changed and the recommendation, then Open and its button (Accept, Got It or
-/// Take Recommendation), which turns into what happened. A decision the owner can put off also has Later and Don't
-/// handle. Where the buttons do not fit in one row, the secondary ones wrap in their own row and the main one has the
-/// line below them to itself (docs/design/task-cards.md §3.4); there is no menu to hide them in.
+/// Take Recommendation), which turns into what happened. In the Needs You tray it also has Later and Don't handle, as the
+/// hub declares them (`CardActions`; else for a decision, or a review that needs the owner). Where the buttons do not
+/// fit in one row, the secondary ones wrap in their own row and the main one has the line below them to itself
+/// (docs/design/task-cards.md §3.4); there is no menu to hide them in.
 struct BriefAcceptRow: View {
     var row: BriefBody.Row
     var group: String
     var open: (() -> Void)? = nil
-    /// The to-do the row is about, where Later and Don't handle belong on it (the tray and the board); nil in a brief card,
-    /// which has no such buttons.
+    /// The to-do the row is about, where Later and Don't handle belong on it (the Needs You tray); nil in a brief card and
+    /// on the board, which have no such buttons.
     var decision: TodoItem? = nil
+    /// The ask's card as the hub declares it (`TodoAsk.card`).
+    var card: PendingCard? = nil
     /// False where a line right above already says the title (a Needs You row opened in place).
     var showsTitle = true
     private var actions: BriefActions { .shared }
@@ -368,11 +372,14 @@ struct BriefAcceptRow: View {
         }
     }
 
-    /// Later and Don't handle are for a decision still waiting on the owner (the web's `TaskDecision`, not a plain verify row).
-    private var deferrable: TodoItem? {
-        guard let decision, row.isDecision || decision.supervision?.state == "needs_user" else { return nil }
+    /// Later and Don't handle, while the ask still waits on the owner: as the hub declares them, else for a decision or a
+    /// review that needs the owner (the web's `TaskDecision`, not a plain verify row).
+    private var deferrable: (todo: TodoItem, actions: CardActions.Decision)? {
+        guard let decision else { return nil }
         let outcome = actions.outcome(accepting: row, group: group)
-        return outcome == nil || outcome == .busy ? decision : nil
+        guard outcome == nil || outcome == .busy else { return nil }
+        let offered = row.isDecision || decision.supervision?.state == "needs_user"
+        return (decision, CardActions.decision(card, todo: decision, tray: true, offeredBefore: offered, options: false))
     }
 
     @ViewBuilder private var secondaryActions: some View {
@@ -392,28 +399,34 @@ struct BriefAcceptRow: View {
             .accessibilityLabel(String(localized: "Complete directly: \(row.title)"))
             .accessibilityIdentifier("brief.complete.\(row.id)")
         }
-        if let todo = deferrable {
+        if let deferrable {
+            let todo = deferrable.todo, aside = deferrable.actions
             let busy = TasksStore.shared.busyDecisions.contains(todo.id)
-            Button {
-                withAnimation(Theme.Motion.state) { TasksStore.shared.laterDecision(todo) }
-            } label: {
-                Text("Later [Task Views 9d2ca2]").lineLimit(1).buttonLabelHeight()
+            // Later only puts the row aside on this device: usable whenever nothing else is under way.
+            if aside.later != nil {
+                Button {
+                    withAnimation(Theme.Motion.state) { TasksStore.shared.laterDecision(todo) }
+                } label: {
+                    Text("Later [Task Views 9d2ca2]").lineLimit(1).buttonLabelHeight()
+                }
+                .font(Theme.Font.captionStrong)
+                .themedButton()
+                .disabled(busy)
+                .accessibilityLabel(String(localized: "Later: \(row.title)"))
+                .accessibilityIdentifier("decision.later.\(row.id)")
             }
-            .font(Theme.Font.captionStrong)
-            .themedButton()
-            .disabled(busy || TasksStore.decisionKey(todo) == nil)
-            .accessibilityLabel(String(localized: "Later: \(row.title)"))
-            .accessibilityIdentifier("decision.later.\(row.id)")
-            Button {
-                Task { await TasksStore.shared.dismissDecision(todo) }
-            } label: {
-                Text("Do not handle [Task Draft]").lineLimit(1).buttonLabelHeight()
+            if let dismiss = aside.dismiss {
+                Button {
+                    Task { await TasksStore.shared.dismissDecision(todo) }
+                } label: {
+                    Text("Do not handle [Task Draft]").lineLimit(1).buttonLabelHeight()
+                }
+                .font(Theme.Font.captionStrong)
+                .themedButton()
+                .disabled(busy || dismiss.disabled)
+                .accessibilityLabel(String(localized: "Don't handle: \(row.title)"))
+                .accessibilityIdentifier("decision.dismiss.\(row.id)")
             }
-            .font(Theme.Font.captionStrong)
-            .themedButton()
-            .disabled(busy || todo.decisionReview == nil)
-            .accessibilityLabel(String(localized: "Don't handle: \(row.title)"))
-            .accessibilityIdentifier("decision.dismiss.\(row.id)")
         }
     }
 

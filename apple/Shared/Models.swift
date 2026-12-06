@@ -3452,6 +3452,9 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
     var defaultSender: String? = nil
     /// Editable outbound message body offered on editable permission cards.
     var editableText: String? = nil
+    /// The card's class and its secondary actions as the hub declares them (#24198, `CardActions`); absent from a hub
+    /// before it, and from one in a shape this build cannot read: the app's own rules then.
+    var card: PendingCard? = nil
     /// True when the card offers explicit outbound sender identities to pick from.
     var hasSenderOptions: Bool { !(senderOptions ?? []).isEmpty }
     /// True when the card carries an editable outbound message body.
@@ -3623,7 +3626,7 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
              foldedSideText = "folded_side", approvalBatchID = "approval_batch_id", approvalItemID = "approval_item_id",
              ownerProposal = "owner_proposal", noExpiry = "no_expiry", ownerApprovalPhrases = "owner_approval_phrases",
              noHandBack = "no_hand_back", senderOptions = "sender_options", defaultSender = "default_sender",
-             editableText = "editable_text"
+             editableText = "editable_text", card
     }
 }
 
@@ -3691,6 +3694,8 @@ nonisolated extension Interaction {
         senderOptions = try c.decodeIfPresent([SenderOption].self, forKey: .senderOptions)
         defaultSender = try c.decodeIfPresent(String.self, forKey: .defaultSender)
         editableText = try c.decodeIfPresent(String.self, forKey: .editableText)
+        // One in a shape this build does not know never takes the card with it.
+        card = (try? c.decodeIfPresent(PendingCard.self, forKey: .card)) ?? nil
     }
 
     // Explicit rather than synthesized so created_at uses the occurrence box's exact RFC3339 text.
@@ -3752,6 +3757,7 @@ nonisolated extension Interaction {
         try c.encodeIfPresent(senderOptions, forKey: .senderOptions)
         try c.encodeIfPresent(defaultSender, forKey: .defaultSender)
         try c.encodeIfPresent(editableText, forKey: .editableText)
+        try c.encodeIfPresent(card, forKey: .card)
     }
 }
 

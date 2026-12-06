@@ -206,7 +206,7 @@ final class QuestionCardFoldTests: XCTestCase {
             settle(2)
             shot("main-open-\(look)")
             assertInPage(cards, "main, open (\(look))")
-            assertSkipInTitleRow(cards, "main, open (\(look))")
+            assertSkipMenuInTitleRow(cards, "main, open (\(look))")
             assertConversationScrolls(above: cards, "main, open (\(look))")
 
             foldControl(cards).tap()
@@ -364,15 +364,15 @@ final class QuestionCardFoldTests: XCTestCase {
         return last.exists && task.frame.contains(last.frame)
     }
 
-    /// Skip is a word in the card's title row, beside its fold (#12306), still a finger's size, and nothing is left under
-    /// the options but the card's margin: Skip had a row of its own there, about 60 pt for one word.
-    @MainActor private func assertSkipInTitleRow(_ card: XCUIElement, _ step: String, file: StaticString = #filePath, line: UInt = #line) {
-        let skip = card.buttons["question-skip"].firstMatch
+    /// Skip is in the ⋯ of the card's title row, beside its fold (#12306, #24224), and nothing is left under the options
+    /// but the card's margin: Skip had a row of its own there, about 60 pt for one word.
+    @MainActor private func assertSkipMenuInTitleRow(_ card: XCUIElement, _ step: String, file: StaticString = #filePath, line: UInt = #line) {
+        let menu = card.buttons["interaction-menu"].firstMatch
         let fold = foldControl(card)
-        XCTAssertTrue(skip.exists && skip.isHittable, "\(step): no Skip", file: file, line: line)
-        XCTAssertEqual(skip.frame.midY, fold.frame.midY, accuracy: 4, "\(step): Skip (\(skip.frame)) is not in the title row (\(fold.frame))",
+        XCTAssertTrue(menu.exists && menu.isHittable, "\(step): no ⋯ with Skip", file: file, line: line)
+        XCTAssertFalse(card.buttons["question-skip"].exists, "\(step): Skip is drawn beside the ⋯ too", file: file, line: line)
+        XCTAssertEqual(menu.frame.midY, fold.frame.midY, accuracy: 4, "\(step): the ⋯ (\(menu.frame)) is not in the title row (\(fold.frame))",
                        file: file, line: line)
-        XCTAssertGreaterThanOrEqual(skip.frame.height, 44, "\(step): Skip is \(skip.frame.height) pt tall to a finger", file: file, line: line)
         let other = card.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "其他回答")).firstMatch
         XCTAssertTrue(other.exists, "\(step): no Other row", file: file, line: line)
         XCTAssertLessThan(card.frame.maxY - other.frame.maxY, 44,

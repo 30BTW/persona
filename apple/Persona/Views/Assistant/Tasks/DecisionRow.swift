@@ -309,12 +309,16 @@ struct TodoAskRow: View {
     var deferrable = false
     /// False where a line right above already says the title (a Needs You row opened in place).
     var showsTitle = true
+    /// After Ask in Main Chat opened the main chat: the tray or the board steps aside for it.
+    var openedChat: (() -> Void)? = nil
 
     var body: some View {
         if ask.decisionOptions.isEmpty {
-            BriefAcceptRow(row: ask.row(for: todo), group: group, open: open, decision: deferrable ? todo : nil, showsTitle: showsTitle)
+            BriefAcceptRow(row: ask.row(for: todo), group: group, open: open, decision: deferrable ? todo : nil, card: ask.card,
+                           showsTitle: showsTitle)
         } else {
-            DecisionRow(todo: todo, ask: ask, group: group, open: open, showsTitle: showsTitle, deferrable: deferrable)
+            DecisionRow(todo: todo, ask: ask, group: group, open: open, showsTitle: showsTitle, deferrable: deferrable,
+                        openedChat: openedChat)
         }
     }
 }
@@ -322,8 +326,11 @@ struct TodoAskRow: View {
 /// A decision that can be answered on its row (#3804; the web's views/assistant/DecisionRow.tsx): what is to be decided,
 /// where the task came from and where it stands, what each option leads to (the recommended one first and marked),
 /// what happens when nobody answers, then the options as buttons (the recommended one the only solid one), as many as
-/// fit, and "Other…", which opens the task to answer in words. The options that do not fit and the answers that are no
-/// option ("You Decide", "This Isn't What I Asked For", "Tell Me the Background First") are in its ⋯ menu.
+/// fit, and "Other…", which opens the task to answer in words. Its ⋯ menu (#24224, as the web's) has, in the Needs You
+/// tray, **Put It Aside** (Later, Don't handle) and **Answer Another Way**: Ask in Main Chat, the answers that are no
+/// option ("You Decide", "This Isn't What I Asked For", "Tell Me the Background First") and the options that do not fit;
+/// elsewhere only the second group, without its title. Which of Later, Don't handle, Ask in Main Chat and Other… it has
+/// is the hub's (`CardActions`). A decision with options is answered by one of them: no Complete Directly.
 struct DecisionRow: View {
     var todo: TodoItem
     var ask: TodoAsk
@@ -331,13 +338,19 @@ struct DecisionRow: View {
     var open: (() -> Void)? = nil
     /// False where a line right above already says the title (a Needs You row opened in place).
     var showsTitle = true
-    /// Later and Don't handle under the options (the Needs You tray), as `BriefAcceptRow` has them for a decision.
+    /// Later and Don't handle in the ⋯ (the Needs You tray), as `BriefAcceptRow` has them for a decision.
     var deferrable = false
+    /// After Ask in Main Chat opened the main chat: the tray or the board steps aside for it.
+    var openedChat: (() -> Void)? = nil
     var answers: DecisionAnswers = .shared
-    /// Complete Directly (#3038) goes through the briefing's actions, as `BriefAcceptRow`'s button does.
+    /// A Complete Directly the row's round had under way (#3038, as `BriefAcceptRow`'s button): the row waits for it.
     var actions: BriefActions = .shared
 
     private var options: [TodoAsk.Option] { ask.decisionOptions }
+    /// Later, Don't handle, Ask in Main Chat and Other…, as the hub declares them (`CardActions`).
+    private var secondary: CardActions.Decision {
+        CardActions.decision(ask.card, todo: todo, tray: deferrable, options: true)
+    }
     private var state: DecisionAnswers.State? { answers.state(todo: todo.id, ask: ask, group: group) }
     private var armed: Int? { answers.armedOption(todo: todo.id, ask: ask, group: group) }
     /// Complete Directly's request for this round, or what it came to.
@@ -371,9 +384,6 @@ struct DecisionRow: View {
                 // Held for the briefing (#5803): nothing was pushed for it, which is why it did not ring.
                 if ask.isForBriefing, state?.ended != true { BriefHeldMark(id: todo.id) }
                 footer.padding(.top, Theme.Space.xs)
-                if deferrable, state?.ended != true, completion == nil || completion == .busy {
-                    DecisionDeferButtons(todo: todo, busy: busy)
-                }
                 // A go-ahead the owner gave three times carries a suggested rule (#5802), under the row as on
                 // `BriefAcceptRow`.
                 RuleSuggestionLine(suggestion: ask.suggestion, card: .todo(todo.id, round: ask.askedAt), group: group)
@@ -449,25 +459,40 @@ struct DecisionRow: View {
     }
 
     /// The options as buttons (`buttonIndices`), "Other…", and the menu with the rest; each a finger's height
-    /// (`buttonLabelHeight`), as `BriefAcceptRow`'s buttons and Later / Don't handle under them are.
+    /// (`buttonLabelHeight`), as `BriefAcceptRow`'s buttons and Later / Don't handle beside them are.
     @ViewBuilder private func controls(shown: Int) -> some View {
         let indices = buttonIndices(shown: shown)
+        let secondary = secondary
         ForEach(indices, id: \.self) { index in
             optionButton(options[index], index: index)
         }
-        Button {
-            if let open { open() } else { TasksStore.shared.detailTask = todo.id }
-        } label: {
-            Text("Other…").lineLimit(1).buttonLabelHeight()
+        if secondary.writeOther != nil {
+            Button {
+                if let open { open() } else { TasksStore.shared.detailTask = todo.id }
+            } label: {
+                Text("Other…").lineLimit(1).buttonLabelHeight()
+            }
+            .font(Theme.Font.captionStrong)
+            .themedButton()
+            .fixedSize()
+            .disabled(busy)
+            .accessibilityLabel(String(localized: "Open \(todo.title) to answer another way"))
+            .accessibilityIdentifier("decision.other.\(todo.id)")
         }
-        .font(Theme.Font.captionStrong)
-        .themedButton()
-        .fixedSize()
-        .disabled(busy)
-        .accessibilityLabel(String(localized: "Open \(todo.title) to answer another way"))
-        .accessibilityIdentifier("decision.other.\(todo.id)")
+        if Self.hasMenu(secondary, options: options.count, shown: indices.count, responses: !ask.fixedResponses.isEmpty)
+            || completion == .busy {
+            more(secondary, without: indices)
+        }
+    }
+
+    /// Whether the ⋯ has anything in it: something put aside, another way to answer, or an option with no button.
+    static func hasMenu(_ secondary: CardActions.Decision, options: Int, shown: Int, responses: Bool) -> Bool {
+        secondary.later != nil || secondary.dismiss != nil || secondary.askInMain != nil || responses || shown < options
+    }
+
+    private func more(_ secondary: CardActions.Decision, without indices: [Int]) -> some View {
         Menu {
-            menuItems(without: indices)
+            menuItems(secondary, without: indices)
         } label: {
             // An icon-only themed button takes its glyph's size (docs/lessons/ios.md): a line of the buttons' own
             // text gives it their height, and the icon token its width. While Complete Directly is out it spins.
@@ -509,9 +534,55 @@ struct DecisionRow: View {
         .accessibilityIdentifier(armed == index ? "decision.option.\(index).armed" : "decision.option.\(index)")
     }
 
-    /// The options that have no button, each with what it leads to; the fixed answers, each with what it does; and
-    /// Complete Directly (#3038), which ends the task without sending anything to its agent.
-    @ViewBuilder private func menuItems(without shown: [Int]) -> some View {
+    /// **Put It Aside** where the row has Later or Don't handle (the Needs You tray), then **Answer Another Way** (titled
+    /// only after the first): Ask in Main Chat, the fixed answers, each with what it does, and the options that have no
+    /// button, each with what it leads to (the web's order, #23314).
+    @ViewBuilder private func menuItems(_ secondary: CardActions.Decision, without shown: [Int]) -> some View {
+        let aside = secondary.later != nil || secondary.dismiss != nil
+        if aside {
+            Section(String(localized: "Put It Aside")) {
+                if secondary.later != nil {
+                    Button {
+                        withAnimation(Theme.Motion.state) { TasksStore.shared.laterDecision(todo) }
+                    } label: {
+                        Text("Later [Task Views 9d2ca2]")
+                    }
+                    .disabled(TasksStore.shared.busyDecisions.contains(todo.id))
+                }
+                if let dismiss = secondary.dismiss {
+                    Button {
+                        Task { await TasksStore.shared.dismissDecision(todo) }
+                    } label: {
+                        Text("Do not handle [Task Draft]")
+                    }
+                    .disabled(dismiss.disabled || TasksStore.shared.busyDecisions.contains(todo.id))
+                }
+            }
+        }
+        if aside {
+            Section(String(localized: "Answer Another Way")) { anotherWay(secondary, without: shown) }
+        } else {
+            anotherWay(secondary, without: shown)
+        }
+    }
+
+    @ViewBuilder private func anotherWay(_ secondary: CardActions.Decision, without shown: [Int]) -> some View {
+        if secondary.askInMain != nil {
+            Button {
+                if AskAboutDecision.open(todo, ask: ask) { openedChat?() }
+            } label: {
+                Text("Ask in Main Chat")
+                Text("Talk it over with Persona in the main chat first")
+            }
+        }
+        ForEach(ask.fixedResponses, id: \.self) { response in
+            Button {
+                Task { await answers.respond(response, to: ask, todo: todo.id, group: group) }
+            } label: {
+                Text(Self.title(response))
+                Text(Self.detail(response))
+            }
+        }
         ForEach(options.indices.filter { !shown.contains($0) }, id: \.self) { index in
             let option = options[index]
             Button {
@@ -519,26 +590,6 @@ struct DecisionRow: View {
             } label: {
                 Text(label(option, index: index))
                 if let leadsTo = option.leadsTo, !leadsTo.isEmpty { Text(leadsTo) }
-            }
-        }
-        let responses = ask.fixedResponses
-        if !responses.isEmpty {
-            Section {
-                ForEach(responses, id: \.self) { response in
-                    Button {
-                        Task { await answers.respond(response, to: ask, todo: todo.id, group: group) }
-                    } label: {
-                        Text(Self.title(response))
-                        Text(Self.detail(response))
-                    }
-                }
-            }
-        }
-        Section {
-            Button {
-                Task { await actions.completeDirectly(ask.row(for: todo), group: group) }
-            } label: {
-                Text("Complete Directly")
             }
         }
     }
@@ -560,38 +611,38 @@ struct DecisionRow: View {
     }
 }
 
-/// Later (this app session) and Don't handle (kept by the hub, undoable) under a decision's options in the Needs You
-/// tray (docs/design/task-cards.md D9): the same two buttons `BriefAcceptRow` has for a decision without options.
-private struct DecisionDeferButtons: View {
-    var todo: TodoItem
-    /// An answer of the row is out.
-    var busy: Bool
-    private var store: TasksStore { .shared }
-
-    var body: some View {
-        let waiting = busy || store.busyDecisions.contains(todo.id)
-        FlowLayoutRow(spacing: Theme.Space.s) {
-            Button {
-                withAnimation(Theme.Motion.state) { store.laterDecision(todo) }
-            } label: {
-                Text("Later [Task Views 9d2ca2]").lineLimit(1).buttonLabelHeight()
-            }
-            .font(Theme.Font.captionStrong)
-            .themedButton()
-            .disabled(waiting || TasksStore.decisionKey(todo) == nil)
-            .accessibilityLabel(String(localized: "Later: \(todo.title)"))
-            .accessibilityIdentifier("decision.later.\(todo.id)")
-            Button {
-                Task { await store.dismissDecision(todo) }
-            } label: {
-                Text("Do not handle [Task Draft]").lineLimit(1).buttonLabelHeight()
-            }
-            .font(Theme.Font.captionStrong)
-            .themedButton()
-            .disabled(waiting || todo.decisionReview == nil)
-            .accessibilityLabel(String(localized: "Don't handle: \(todo.title)"))
-            .accessibilityIdentifier("decision.dismiss.\(todo.id)")
+/// Ask in Main Chat on a task decision (#24224; the web's `useAskAboutDecision`, #14880): the decision as context in
+/// the main chat's composer (its question, its options with what each leads to, the recommendation, and a word to
+/// Persona to talk it over and leave the decision open), then the main chat with its keyboard up. Nothing is sent.
+@MainActor enum AskAboutDecision {
+    /// False when there is no main chat to open (the hub has not set one up yet), said in a toast.
+    @discardableResult
+    static func open(_ todo: TodoItem, ask: TodoAsk, model: AppModel = .shared) -> Bool {
+        guard let main = model.assistantMain else {
+            model.toast = Toast(String(localized: "Persona's main chat isn't set up yet"), style: .error)
+            return false
         }
+        let ref = context(todo, ask: ask)
+        var refs = model.composerContexts[main] ?? []
+        // Asked twice, the decision is over the box once.
+        if !refs.contains(where: { $0.url == ref.url && $0.text == ref.text }) { refs.append(ref) }
+        model.composerContexts[main] = refs
+        Haptics.tap()
+        model.openAssistantConversation(main)
+        model.composerFocus = main
+        return true
+    }
+
+    /// The decision as the composer's context block: it opens the to-do (`persona://task/`), as the @ menu's to-do does.
+    nonisolated static func context(_ todo: TodoItem, ask: TodoAsk) -> ContextRef {
+        let options = ask.decisionOptions
+        let lines = options.map { o in o.leadsTo.map { $0.isEmpty ? "- \(o.label)" : "- \(o.label): \($0)" } ?? "- \(o.label)" }
+        let recommended = [ask.recommend, options.first?.label].compactMap { $0 }.first { !$0.isEmpty }
+        let text = ([ask.questionLine, ""] + lines
+            + (recommended.map { ["", String(localized: "Recommended: \($0)")] } ?? [])
+            + ["", String(localized: "The owner is asking about this pending decision. Explain the background or consequences and leave it open until the owner explicitly decides in a separate message or on the card.")])
+            .joined(separator: "\n")
+        return ContextRef(kind: "context", title: String(localized: "To-do · \(todo.title)"), url: "persona://task/\(todo.id)", text: text)
     }
 }
 

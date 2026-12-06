@@ -248,7 +248,7 @@ struct TaskBoardSheet: View {
                         TodoAskRow(todo: row.todo, ask: ask, group: AppModel.shared.hub?.group ?? "", open: {
                             store.openAfterBoard = row.todo.id
                             store.showBoard = false
-                        })
+                        }, openedChat: { store.showBoard = false })
                     } else {
                         Button {
                             store.openAfterBoard = row.todo.id // opened once the board is down (one sheet at a time)

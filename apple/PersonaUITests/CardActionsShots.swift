@@ -1,0 +1,137 @@
+import XCTest
+
+/// Review shots of the cards whose secondary actions moved (#24224): a task decision and a reply draft in the Needs You
+/// tray, the write-back card, and an Agent's cards (a question, the tool-loop check, a card its supervisor holds, a
+/// permission), each closed and with its ⋯ open where it has one. The same file runs against the build before the
+/// change, so it finds every control by an identifier both builds have and shoots what is there.
+///
+///   MOCK_AGENTS=1 MOCK_TASKS=1 MOCK_TASK_DECISION=1 MOCK_DECISIONS=1 MOCK_TODO_ASKS=1 MOCK_HANDOFF_CARD=1
+///   MOCK_QUESTION_CANCEL=1 MOCK_CARD_ACTIONS=1 PORT=… python3 scripts/mock/mock_hub.py
+///   TEST_RUNNER_PERSONA_CARD_SHOTS_HUB=http://127.0.0.1:… TEST_RUNNER_PERSONA_SHOTS=<dir>
+///   TEST_RUNNER_PERSONA_SHOTS_APPEARANCE=light|dark xcodebuild test-without-building … -only-testing:PersonaUITests/CardActionsShots
+///
+/// The appearance is the simulator's (`simctl ui <udid> appearance`); the app follows the system.
+final class CardActionsShots: XCTestCase {
+    private var app: XCUIApplication!
+    private static let main = "server/b2e4d6f8-0000-4000-8000-000000000001"
+    private static let agent = "macbook/a1f3c2d4-0000-4000-8000-000000000002"
+
+    override func setUpWithError() throws {
+        continueAfterFailure = true
+        guard ProcessInfo.processInfo.environment["PERSONA_CARD_SHOTS_HUB"] != nil,
+              ProcessInfo.processInfo.environment["PERSONA_SHOTS"] != nil else {
+            throw XCTSkip("needs PERSONA_CARD_SHOTS_HUB and PERSONA_SHOTS (see the class comment)")
+        }
+    }
+
+    private var hub: String { ProcessInfo.processInfo.environment["PERSONA_CARD_SHOTS_HUB"]! }
+
+    @MainActor private func launch(_ args: [String]) {
+        _ = try? Data(contentsOf: URL(string: hub + "/mock/reset")!)
+        app = XCUIApplication()
+        let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
+        app.launchArguments = ["-pairURL", pair, "-ui.scheme", "system", "-openChatsFresh", "YES", "-ui.questionCardHeight", ""] + args
+        app.launchPinned()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "允许"])).firstMatch
+        if allow.waitForExistence(timeout: 3) { allow.tap() }
+        let ok = springboard.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["OK", "好"])).firstMatch
+        if ok.waitForExistence(timeout: 1) { ok.tap() }
+    }
+
+    @MainActor private func settle(_ seconds: TimeInterval = 1.2) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+
+    @MainActor private func shot(_ name: String) {
+        let env = ProcessInfo.processInfo.environment
+        let look = env["PERSONA_SHOTS_APPEARANCE"] ?? "unknown"
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: env["PERSONA_SHOTS"]!).appending(path: "\(name)-\(look).png"))
+    }
+
+    /// Opens the ⋯ `id` when the build has it, shoots it, and closes it again.
+    @MainActor private func menuShot(_ menu: XCUIElement, _ name: String) {
+        guard menu.exists, menu.isHittable else { return }
+        menu.tap()
+        settle()
+        shot(name)
+        // Away from the menu: its dimmed backdrop takes the tap.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        settle(0.6)
+    }
+
+    /// Scrolls `area` until `element` can be pressed: down the list first, then back up.
+    @MainActor private func reveal(_ element: XCUIElement, in area: XCUIElement) {
+        for _ in 0..<8 where !element.isHittable { area.swipeUp(velocity: .slow); settle(0.4) }
+        for _ in 0..<12 where !element.isHittable { area.swipeDown(velocity: .slow); settle(0.4) }
+    }
+
+    @MainActor private func openTray() -> XCUIElement {
+        launch(["-app.tab", "assistant", "-tab", "assistant", "-dev.openChat", "", "-openAssistant", Self.main])
+        let needs = app.buttons["action-bar.needs-you"]
+        XCTAssertTrue(needs.waitForExistence(timeout: 30), app.debugDescription)
+        needs.tap()
+        let tray = app.otherElements["action-tray.needs-you"].firstMatch
+        XCTAssertTrue(tray.waitForExistence(timeout: 5), app.debugDescription)
+        app.expandTrayRows()
+        return tray
+    }
+
+    /// A task decision in the Needs You tray: Later and Don't handle beside it before, in its ⋯ after.
+    @MainActor func testDecisionInTheTray() {
+        let tray = openTray()
+        let more = tray.buttons["decision.more.todo_task_tests"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 15), app.debugDescription)
+        reveal(more, in: tray)
+        XCTAssertTrue(more.isHittable, "the decision's ⋯ is out of reach:\n\(app.debugDescription)")
+        settle()
+        shot("decision")
+        menuShot(more, "decision-menu")
+    }
+
+    /// A reply draft in the Needs You tray.
+    @MainActor func testReplyDraftInTheTray() {
+        let tray = openTray()
+        let send = tray.buttons["messageCard.send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 15), app.debugDescription)
+        reveal(send, in: tray)
+        for _ in 0..<2 { tray.swipeUp(velocity: .slow) } // the card's end, under Send
+        settle()
+        shot("draft")
+        menuShot(tray.buttons["messageCard.more"].firstMatch, "draft-menu")
+    }
+
+    /// The write-back card in the main chat.
+    @MainActor func testWriteBack() {
+        launch(["-app.tab", "assistant", "-tab", "assistant", "-dev.openChat", "", "-openAssistant", Self.main])
+        let confirm = app.buttons["handoffCard.confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 30), app.debugDescription)
+        let collapse = app.buttons["question-dock.collapse"].firstMatch
+        if collapse.exists { collapse.tap(); settle() } // the pager steps aside for the chat
+        settle()
+        shot("writeback")
+        menuShot(app.buttons["handoffCard.more"].firstMatch, "writeback-menu")
+    }
+
+    /// The network tests' Agent: its question (hand back, Skip), the tool-loop check, the card its supervisor holds and a
+    /// build approval, as its chat stacks them.
+    @MainActor func testAgentCards() {
+        launch(["-app.tab", "chats", "-dev.openChat", Self.agent, "-tab", "dev", "-openAgentsFresh", "YES"])
+        let question = app.staticTexts["网络层的测试用哪个框架？"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 30), app.debugDescription)
+        settle(2)
+        shot("agent-question")
+        let cards = app.scrollViews["pending-cards"].firstMatch
+        for n in 1...4 where cards.exists {
+            // Dragged from the stack's upper part, a little at a time: a swipe over a card's own form scrolls that form.
+            let from = cards.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -150)))
+            settle()
+            shot("agent-cards-\(n)")
+        }
+        let menus = app.buttons.matching(identifier: "interaction-menu").allElementsBoundByIndex
+        if let menu = menus.first(where: { $0.isHittable }) { menuShot(menu, "agent-question-menu") }
+    }
+}

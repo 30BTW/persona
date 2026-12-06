@@ -139,11 +139,10 @@ struct HandoffCardView: View {
             .draftDecisionButton()
             .accessibilityIdentifier("handoffCard.edit")
         }
-        Button { withAnimation(Theme.Motion.state) { tasks.later(item.id) } } label: {
-            Text("Later [Task Views 9d2ca2]").lineLimit(1).fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity)
+        // Later in the ⋯ (#24224, as the web's): every write-back the hub offers can be put aside (`offers.actions`).
+        CardMoreMenu(id: "handoffCard.more") {
+            Button { withAnimation(Theme.Motion.state) { tasks.later(item.id) } } label: { Text("Later [Task Views 9d2ca2]") }
         }
-        .draftDecisionButton()
-        .accessibilityIdentifier("handoffCard.later")
     }
 
     /// Later: one line until it is opened again; the item waits in the Inbox meanwhile.

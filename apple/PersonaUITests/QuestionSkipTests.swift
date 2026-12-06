@@ -53,6 +53,27 @@ final class QuestionSkipTests: XCTestCase {
     }
 
     private var skip: XCUIElement { app.buttons["question-skip"].firstMatch }
+    /// The card's ⋯, which holds Skip (#24224).
+    private var menu: XCUIElement { app.buttons["interaction-menu"].firstMatch }
+
+    /// Skip, in the card's ⋯ (#24224): the ⋯ opened, then its item by its words. SwiftUI carries no identifier onto a
+    /// menu's items on iOS 26, and only the open menu's items can be hit while it is open, so nothing else is pressed.
+    private func tapSkip(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "no ⋯ with Skip:\n\(app.debugDescription)", file: file, line: line)
+        menu.tap()
+        let items = app.buttons.matching(NSPredicate(format: "label == %@", "跳过"))
+        let deadline = Date().addingTimeInterval(3)
+        var item = items.allElementsBoundByIndex.first(where: { $0.isHittable })
+        while item == nil && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            item = items.allElementsBoundByIndex.first(where: { $0.isHittable })
+        }
+        guard let item else { return XCTFail("the ⋯ has no Skip:\n\(app.debugDescription)", file: file, line: line) }
+        // Hittable while the menu still opens, a tap then only closes it: let it settle first.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertNotEqual(item.identifier, "question-skip", "pressed the Skip under the options, not the ⋯'s", file: file, line: line)
+        item.tap()
+    }
 
     private func dismissIconAlert() {
         let ok = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons
@@ -77,32 +98,28 @@ final class QuestionSkipTests: XCTestCase {
 
     func testMainSkipResolvesExactlyAndShowsReceipt() {
         launchMain()
-        XCTAssertTrue(skip.waitForExistence(timeout: 5))
-        XCTAssertTrue(skip.isHittable)
-        XCTAssertGreaterThanOrEqual(skip.frame.height, 44)
-        XCTAssertFalse(app.buttons["interaction-menu"].exists, "Persona's own ask_user has no terminal to hand back to")
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertFalse(skip.exists, "Skip is in the ⋯, not beside it")
+        XCTAssertFalse(app.buttons["interaction-handback"].exists, "Persona's own ask_user has no terminal to hand back to")
 
-        skip.tap()
+        tapSkip()
+        // The receipt is a toast of a moment: looked for first, before the checks that take their time.
+        XCTAssertTrue(app.staticTexts["已关闭提问，未回复"].firstMatch.waitForExistence(timeout: 10), "no closed-question receipt")
         XCTAssertTrue(app.staticTexts["这周先处理哪件事？"].waitForNonExistence(timeout: 10), "the card stayed after Skip:\n\(app.debugDescription)")
         waitForResolution("ix_ask_long", count: 1)
         let resolution = resolved("ix_ask_long").first?["resolution"] as? [String: Any]
         XCTAssertEqual(resolution as? NSDictionary, ["cancel": true])
-        XCTAssertTrue(app.staticTexts["已关闭提问，未回复"].firstMatch.waitForExistence(timeout: 3), "no closed-question receipt")
     }
 
     func testAgentSkipWorksAndKeepsTerminalHandoff() {
         launchAgent()
-        let menu = app.buttons["interaction-menu"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 5), "an Agent question keeps its card menu")
-        menu.tap()
-        XCTAssertTrue(app.buttons["交给电脑上的终端处理"].waitForExistence(timeout: 2))
-        // BeautifulUI presents this menu as a separate layer; tapping its original ⋯ again has no hit point.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.35)).tap()
-        XCTAssertTrue(skip.waitForExistence(timeout: 5))
-        skip.tap()
+        // An Agent's question is handed back to the computer from its header (#24224).
+        let handBack = app.buttons["interaction-handback"].firstMatch
+        XCTAssertTrue(handBack.waitForExistence(timeout: 5), "an Agent question lost its hand back:\n\(app.debugDescription)")
+        XCTAssertEqual(handBack.label, "交回电脑")
+        tapSkip()
         let sending = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["正在发送…", "Sending…"])).firstMatch
         XCTAssertTrue(sending.waitForExistence(timeout: 2), "no immediate Sending feedback")
-        XCTAssertFalse(skip.isEnabled, "a second Skip is available while one is in flight")
         XCTAssertTrue(app.staticTexts["网络层的测试用哪个框架？"].waitForNonExistence(timeout: 15))
         waitForResolution("ix_tests", count: 1)
         let resolution = resolved("ix_tests").first?["resolution"] as? [String: Any]
@@ -125,7 +142,7 @@ final class QuestionSkipTests: XCTestCase {
         let selection = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: picked, object: first)], timeout: 5)
         XCTAssertTrue(selection == .completed && (first.isSelected || first.label.contains("已选")),
                       "the deliberate pick did not stay selected")
-        skip.tap()
+        tapSkip()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label IN %@", ["重试", "Retry"])).firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["这周先处理哪件事？"].exists, "a failed Skip removed the card")
         XCTAssertTrue(first.isSelected || first.label.contains("已选"), "a failed Skip lost the pick")

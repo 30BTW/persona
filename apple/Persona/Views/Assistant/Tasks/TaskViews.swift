@@ -766,14 +766,15 @@ struct MessageCard: View {
                 }
             }
             if state == .open {
-                VStack(spacing: Theme.Space.s) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: Theme.Space.s) { sendButton(card, eligibleSenders: eligibleSenders); editButton(card) }
-                        VStack(spacing: Theme.Space.s) { sendButton(card, eligibleSenders: eligibleSenders); editButton(card) }
+                // Send, Edit and the ⋯ with Later and Don't handle (#24224, as the web's), on one row while they fit.
+                let aside = CardActions.replyDraft(card.pendingCard)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Theme.Space.s) {
+                        sendButton(card, eligibleSenders: eligibleSenders); editButton(card); more(card, aside)
                     }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: Theme.Space.s) { laterButton(card); dismissButton(card) }
-                        VStack(spacing: Theme.Space.s) { laterButton(card); dismissButton(card) }
+                    VStack(spacing: Theme.Space.s) {
+                        sendButton(card, eligibleSenders: eligibleSenders)
+                        HStack(spacing: Theme.Space.s) { editButton(card); more(card, aside) }
                     }
                 }
                 .disabled(store.busyMessages.contains(card.id))
@@ -833,20 +834,19 @@ struct MessageCard: View {
         .accessibilityIdentifier("messageCard.edit")
     }
 
-    private func laterButton(_ card: FeedItem) -> some View {
-        Button { withAnimation(Theme.Motion.state) { store.later(card.id) } } label: {
-            Text("Later [Task Views 9d2ca2]").lineLimit(1).fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity)
+    /// Later and Don't handle, as the hub declares them (`CardActions.replyDraft`), in the card's ⋯.
+    @ViewBuilder private func more(_ card: FeedItem, _ aside: CardActions.ReplyDraft) -> some View {
+        if aside.later != nil || aside.dismiss != nil {
+            CardMoreMenu(id: "messageCard.more") {
+                if aside.later != nil {
+                    Button { withAnimation(Theme.Motion.state) { store.later(card.id) } } label: { Text("Later [Task Views 9d2ca2]") }
+                }
+                if let dismiss = aside.dismiss {
+                    Button { Task { await store.dismissMessage(card) } } label: { Text("Do not handle [Task Draft]") }
+                        .disabled(dismiss.disabled)
+                }
+            }
         }
-        .draftDecisionButton()
-        .accessibilityIdentifier("messageCard.later")
-    }
-
-    private func dismissButton(_ card: FeedItem) -> some View {
-        Button { Task { await store.dismissMessage(card) } } label: {
-            Text("Do not handle [Task Draft]").lineLimit(1).fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity)
-        }
-        .draftDecisionButton()
-        .accessibilityIdentifier("messageCard.dismiss")
     }
 
     private func heading(_ state: TasksStore.MessageState) -> String {
@@ -1021,5 +1021,28 @@ struct TaskMentionList: View {
         guard !rest.contains(where: \.isWhitespace) else { return nil }
         if at > draft.startIndex, !draft[draft.index(before: at)].isWhitespace { return nil } // an address, not a mention
         return at..<draft.endIndex
+    }
+}
+
+/// A card's ⋯ beside its buttons (#24224): what it offers besides its answer (a reply draft's and a write-back's Later
+/// and Don't handle), at the draft buttons' own height.
+struct CardMoreMenu<Items: View>: View {
+    var id: String
+    @ViewBuilder var items: Items
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            // An icon-only themed button takes its glyph's size (docs/lessons/ios.md): a line of text gives it the other
+            // buttons' height, and the icon token its width.
+            Text(verbatim: " ").lineLimit(1)
+                .scaledFrame(width: Theme.Size.icon)
+                .overlay { ThemedIcon(Theme.Icon.more) }
+        }
+        .draftDecisionButton()
+        .fixedSize()
+        .accessibilityLabel(Text("More"))
+        .accessibilityIdentifier(id)
     }
 }
