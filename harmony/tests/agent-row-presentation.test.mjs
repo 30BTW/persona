@@ -147,6 +147,26 @@ test('identity changes refresh selection without decoding an unchanged payload',
   assert.equal(page.isRowSelected(binding), false);
   assert.equal(context.parseCount, 2, 'changing only the fallback id does not decode again');
 });
+test('row binding resolves each displayed group once and derives place labels from the rows on screen', () => {
+  const { page } = fixture();
+  const first = row({}, { id: 'one', machine: 'first' });
+  const peer = row({}, { id: 'two', machine: 'second' });
+  const group = { id: 'state/working', rows: [] };
+  let shown = [first, peer], calls = 0;
+  page.workspace = { ...family, groups: [group], groupingMode: 'state', isMuted: () => false,
+    displayRows: () => { calls++; return shown; } };
+  Object.assign(page, { groupBindings: [], groupBindingSequence: 0 });
+  Object.assign(page.model, { profile: { id: 'hub', manager: 'work' }, scope: () => 'hub/work' });
+  page.syncRowBindings();
+  assert.deepEqual([calls, page.mixedMachines, page.mixedHubs], [1, true, false]);
+  shown = [first, row({}, { id: 'three', group: 'another', machine: 'first' })];
+  page.syncRowBindings();
+  assert.deepEqual([calls, page.mixedMachines, page.mixedHubs], [2, true, true]);
+  shown = [];
+  page.syncRowBindings();
+  assert.deepEqual([calls, page.mixedMachines, page.mixedHubs], [3, false, false]);
+});
+
 test('same-key session changes move the native highlight through iOS group reconciliation',()=>{
  for(const groupingMode of ['state','machine','space']){
   const context=fixture(),{page}=context;

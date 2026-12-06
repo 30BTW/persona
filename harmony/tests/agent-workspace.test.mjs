@@ -201,6 +201,41 @@ test('unprioritized heartbeat cannot reorder working spaces or siblings inside a
   }
 });
 
+test('warm list refresh reuses native sorting while previews, state changes and timed searches stay current', async (t) => {
+  const now = Date.parse('2026-12-05T08:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const make = (last_text, state = 'working') => agent('same', { state, status: state, last_text,
+    updated_at: new Date(now - 30 * 60_000).toISOString(), view: {phase: state, reason: {kind:state === 'needs_you' ? 'terminal_dialog' : 'turn'}, rank:state === 'needs_you' ? 10 : 30} });
+  const { workspace, client } = await opened({sessions: [make('initial preview')]});
+  const calls = [], original = globalThis.agentWorkspaceCoreSort;
+  t.after(() => { globalThis.agentWorkspaceCoreSort = original; });
+  globalThis.agentWorkspaceCoreSort = (wire) => { calls.push(JSON.parse(wire)); return original(wire); };
+  t.mock.timers.tick(2000);
+  workspace.update(client, false);
+  assert.equal(calls.length, 0, 'a clock tick alone does not invalidate an ordinary roster');
+  assert.ok(workspace.adapter.cacheStats().hits > 0, 'warm clock tick hits the native sort cache');
+  const prevHits = workspace.adapter.cacheStats().hits;
+  client.sessions = [make('new unique preview')];
+  workspace.update(client, false);
+  assert.equal(calls.length, 0, 'an unfiltered preview-only change can use the existing projection');
+  assert.ok(workspace.adapter.cacheStats().hits > prevHits, 'preview-only change still hits sort cache');
+  assert.equal(workspace.visibleRows()[0].readData().last_text, 'new unique preview');
+  workspace.setSearch('unique');
+  assert.ok(calls.some(input => input.sessions.some(row => row.last_text === 'new unique preview') && typeof input.settings.now === 'string'));
+  assert.deepEqual(workspace.visibleRows().map(row => row.id), ['same']);
+  workspace.setSearch('since:24h');
+  assert.deepEqual(workspace.visibleRows().map(row => row.id), ['same']);
+  t.mock.timers.tick(24 * 60 * 60_000);
+  workspace.update(client, false);
+  assert.deepEqual(workspace.visibleRows(), [], 'the core reevaluates the expiry with the current clock');
+  workspace.setSearch('');
+  client.sessions = [make('third preview', 'needs_you')];
+  workspace.update(client, false);
+  assert.deepEqual(workspace.groups.find(group => group.id === 'state/needs').rows.map(row => row.id), ['same']);
+  assert.ok(calls.at(-1).sessions.every(row => !('last_text' in row)) && !('now' in calls.at(-1).settings),
+    'unfiltered sort input omits volatile now and last_text');
+});
+
 test('the Agents list reads the manager\'s view over the frozen state and cards', async () => {
   const view = (phase, reason, rank, counted) => ({ phase, reason, rank, ...(counted ? { counted } : {}) });
   const sessions = [

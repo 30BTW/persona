@@ -1,5 +1,5 @@
 import { onlyPlanUpdates } from '../entry/src/main/ets/core/ConversationPlan.ts';
-import { groupUserImages } from '../entry/src/main/ets/core/MessageImageGallery.ts';
+import { groupUserImages, transcriptItemImageVersion, transcriptItemSourceMachine } from '../entry/src/main/ets/core/MessageImageGallery.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -35,14 +35,19 @@ function method(name, input = source) {
 }
 
 class ChatMessage {
-  constructor(id, role, text = '') { Object.assign(this, { id, role, text, recaps: [], running:false, toolCount:0, thoughtCount:0, terminalRecap:false }); }
+  constructor(id, role, text = '') {
+    Object.assign(this, {
+      id, role, text, recaps: [], running:false, toolCount:0, thoughtCount:0, terminalRecap:false,
+      sourceMachine:'', imageVersion:'', imageMeta:{}
+    });
+  }
 }
 
 const ProjectionHarness = new Function(
-  'turnChangesFromWork', 'groupUserImages', 'projectTranscriptRows', 'isAgentInput', 'recordedDuration', 'transcriptRecord', 'parseBranchGroup', 'ChatMessage', 'messageDisplay', 'parseMessageContent', 'parseReplyTokenUsage',
+  'turnChangesFromWork', 'groupUserImages', 'transcriptItemSourceMachine', 'transcriptItemImageVersion', 'projectTranscriptRows', 'isAgentInput', 'recordedDuration', 'transcriptRecord', 'parseBranchGroup', 'ChatMessage', 'messageDisplay', 'parseMessageContent', 'parseReplyTokenUsage',
   'Wire', 'return ' + stripTypeScriptTypes('class ProjectionHarness {' + method('projectMessages') + method('expandWork') + '}'),
 )(
-  turnChangesFromWork, groupUserImages, projectTranscriptRows, isAgentInput, recordedDuration, transcriptRecord, parseBranchGroup,
+  turnChangesFromWork, groupUserImages, transcriptItemSourceMachine, transcriptItemImageVersion, projectTranscriptRows, isAgentInput, recordedDuration, transcriptRecord, parseBranchGroup,
   ChatMessage,
   text => ({ text, sources: [] }),
   text => ({ text, images: [], files: [] }),
@@ -68,16 +73,105 @@ const transcripts = JSON.parse(execFileSync(
   'python3', ['-c', python, fixturePath, JSON.stringify(configs)], { encoding: 'utf8' },
 ));
 
-function project(items, running = false, agent = '') {
-  const model = Object.assign(new ProjectionHarness(), {
+function projectionModel(agent = '') {
+  return Object.assign(new ProjectionHarness(), {
     target: () => 'fixture-reading-target',
     sessionRow: () => ({data:() => ({agent})}),
     expandedAttachments:new Map(),
     itemTime: item => Date.parse(item.ts) || 0,
     workText: step => step.item?.text ?? '',
   });
-  return model.projectMessages(items, running);
 }
+
+function project(items, running = false, agent = '') {
+  return projectionModel(agent).projectMessages(items, running);
+}
+
+test('completed exchanges keep identity across live updates and refresh correctly after late receipts, edits, prune or history replacement', () => {
+  const model = projectionModel('claude');
+  const items = Array.from({length: 4}, (_, index) => [
+    {id:'q' + index + '#0', seq:4*index+1, kind:'text', role:'user', text:'Question ' + index},
+    {id:'call' + index, seq:4*index+2, kind:'tool_use', role:'assistant', tool_name:'Read', tool_use_id:'tool' + index},
+    {id:'answer' + index, seq:4*index+3, kind:'text', role:'assistant', text:'Answer ' + index},
+    {id:'duration' + index, seq:4*index+4, kind:'turn_duration', role:'system', turn_duration:{duration_ms:200}},
+  ]).flat();
+  const initial = model.projectMessages(items, false);
+  const at = (rows, item) => rows.find(row => row.itemId === item);
+  let live = [...items, {id:'new#0', seq:17, kind:'text', role:'user', text:'Current'}];
+  let next = model.projectMessages(live,true);
+  assert.equal(at(initial,'q1#0'), at(next,'q1#0'));
+  assert.equal(at(initial,'answer1'), at(next,'answer1'));
+  assert.deepEqual(next,project(live,true,'claude'));
+
+  // A late receipt is appended on the wire but belongs to an earlier command.
+  live.push({id:'late', seq:18, kind:'tool_result', role:'user', tool_use_id:'tool1', text:'Read complete'});
+  next = model.projectMessages(live,true);
+  assert.deepEqual(next,project(live,true,'claude'));
+  assert.equal(at(initial,'answer0'),at(next,'answer0'));
+  assert.notEqual(at(initial,'answer1'),at(next,'answer1'));
+
+  const edited = live.map(item => item.id === 'answer2' ? {...item,text:'Corrected',source_fingerprint:'new-fingerprint'} : item);
+  next = model.projectMessages(edited,false);
+  assert.deepEqual(next,project(edited,false,'claude'));
+  assert.equal(at(next,'answer2').sourceFingerprint,'new-fingerprint');
+
+  const older = edited.slice(4);
+  assert.deepEqual(model.projectMessages(older,false),project(older,false,'claude'));
+  assert.ok(!model.exchangeProjection.exchanges.has('q0#0'));
+  const reloaded = model.projectMessages(edited,false);
+  assert.deepEqual(reloaded,project(edited,false,'claude'));
+  const immutable = at(reloaded,'answer1');
+  const historical = model.projectMessages(edited,false,true);
+  assert.ok(historical.every(message=>message.historical));
+  assert.equal(immutable.historical,false);
+  model.revisionHistory='replacement';
+  assert.notEqual(at(model.projectMessages(edited,false),'answer1'),immutable);
+});
+
+test('cached exchanges preserve user image grouping, clipped attachment changes, and Wave 38D image sourceMachine/imageVersion', () => {
+  const model=projectionModel();
+  const prevQ={id:'q0',seq:1,role:'user',kind:'text',text:'Earlier'};
+  const prevA={id:'a0',seq:2,role:'assistant',kind:'text',text:'Earlier answer'};
+  const user={id:'multi#0',seq:3,role:'user',kind:'text',text:'Picture',full_size:50};
+  const image={id:'multi#1',seq:4,role:'user',kind:'image',source_machine:'mac-a',image:{version:'v1'}};
+  const standalone={id:'solo-img',seq:5,role:'assistant',kind:'image',source_machine:'mac-b',image:{version:'v2'}};
+  const reply={id:'answer',seq:6,role:'assistant',kind:'text',text:'Answer'};
+  const next={id:'next',seq:7,role:'user',kind:'text',text:'Next'};
+  const before=model.projectMessages([prevQ,prevA,user,image,standalone,reply,next],false);
+  const groupedBefore=before.find(m=>m.itemId==='multi#0');
+  const soloBefore=before.find(m=>m.itemId==='solo-img');
+  assert.deepEqual(groupedBefore.imageIds,['multi#1']);
+  assert.deepEqual(groupedBefore.imageMeta['multi#1'],{sourceMachine:'mac-a',imageVersion:'v1'});
+  assert.equal(soloBefore.sourceMachine,'mac-b');
+  assert.equal(soloBefore.imageVersion,'v2');
+  assert.deepEqual(soloBefore.imageMeta['solo-img'],{sourceMachine:'mac-b',imageVersion:'v2'});
+
+  // Appending a new turn reuses the completed turn's reply while still refreshing image grouping & metadata.
+  const appended=model.projectMessages([prevQ,prevA,user,image,standalone,reply,next,{id:'next-a',seq:8,role:'assistant',kind:'text',text:'Next answer'}],false);
+  assert.equal(appended.find(m=>m.itemId==='answer'),before.find(m=>m.itemId==='answer'),'unchanged completed reply keeps identity');
+  assert.notEqual(appended.find(m=>m.itemId==='multi#0'),groupedBefore,'grouped anchor is rebuilt cleanly');
+  assert.deepEqual(appended.find(m=>m.itemId==='multi#0').imageMeta['multi#1'],{sourceMachine:'mac-a',imageVersion:'v1'});
+
+  // Updating source_machine / image.version in an exchange refreshes both grouped and standalone image metadata while earlier turns keep identity.
+  const updatedImage={...image,source_machine:'mac-d',image:{version:'v4'}};
+  const updatedStandalone={...standalone,source_machine:'mac-c',image:{version:'v3'}};
+  const withUpdatedMeta=model.projectMessages([prevQ,prevA,user,updatedImage,updatedStandalone,reply,next],false);
+  assert.equal(withUpdatedMeta.find(m=>m.itemId==='a0'),before.find(m=>m.itemId==='a0'),'earlier completed turn keeps identity');
+  assert.deepEqual(withUpdatedMeta.find(m=>m.itemId==='multi#0').imageMeta['multi#1'],{sourceMachine:'mac-d',imageVersion:'v4'});
+  const soloAfter=withUpdatedMeta.find(m=>m.itemId==='solo-img');
+  assert.equal(soloAfter.sourceMachine,'mac-c');
+  assert.equal(soloAfter.imageVersion,'v3');
+  assert.deepEqual(soloAfter.imageMeta['solo-img'],{sourceMachine:'mac-c',imageVersion:'v3'});
+
+  const after=model.projectMessages([user,reply,next],false);
+  assert.deepEqual(after,project([user,reply,next]));
+  assert.deepEqual(groupedBefore.imageIds,['multi#1']);
+  model.expandedAttachments.set(user.id,{history:'',seq:3,at:0,preview:'Picture',images:['new-image'],files:['new-file']});
+  model.revisionHistory='';
+  const expanded=model.projectMessages([user,reply,next],false);
+  assert.deepEqual(expanded[0].imagePaths,['new-image']);
+  assert.deepEqual(expanded[0].filePaths,['new-file']);
+});
 
 test('a live turn has a readable work row before its first tool, and a finished text-only turn has none', () => {
   const user = { id: 'input', seq: 1, role: 'user', kind: 'text', text: 'Check the tests' };

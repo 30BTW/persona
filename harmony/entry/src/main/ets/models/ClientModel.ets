@@ -125,7 +125,7 @@ import { ConversationPlanReplay } from '../core/ConversationPlan';
 import type { ConversationPlan } from '../core/ConversationPlan';
 import { isAgentInput, recordedDuration } from '../core/AgentEvents';
 import { scopeKey, sessionCapabilities, projectToolTurn, TranscriptReducer, projectTranscriptRows, transcriptRecord, displayQuestionReply } from '../core/Domain';
-import type { SessionCapabilityInput, EffectiveSessionCapabilities, TranscriptItem, TranscriptSnapshot, JsonObject, ToolTurnProjection, WorkInspectionStep } from '../core/Domain';
+import type { TranscriptProjectionMemory, TranscriptDisplayRow, SessionCapabilityInput, EffectiveSessionCapabilities, TranscriptItem, TranscriptSnapshot, JsonObject, ToolTurnProjection, WorkInspectionStep } from '../core/Domain';
 import { extractPublishedModules, isRecordingModuleAllowed, parseStoredHubModules, serializeStoredHubModules } from '../core/XiaoYiActions';
 import { LARK_MODULE_FEATURE, MAIL_MODULE_FEATURE, hasRegisteredPushRoute, isHubModuleAllowed, parseHiddenHubPages } from '../core/HubModules';
 import { buildNextSuggestionsPayload, parseAssistantNextSuggestions, resolveAuthoritativeNextSuggestions } from '../core/NextSuggestions';
@@ -1248,6 +1248,9 @@ export class ClientModel {
   private transcriptKey: string = '';
   private revisionItems: TranscriptItem[] = [];
   private publishedSource?: readonly TranscriptItem[];
+  private messageProjectionScope: string = '';
+  private exchangeProjection?: TranscriptProjectionMemory;
+  private projectedMessages?: WeakMap<TranscriptDisplayRow, ChatMessage>;
   private publishedRunning: boolean = false;
   private revisionItemsVersion: number = 0;
   get transcriptVersion(): number { return this.revisionItemsVersion; }
@@ -2893,6 +2896,38 @@ export class ClientModel {
     this.hideAgentIntroducedUnreadSupported = supported; this.hideAgentIntroducedUnread = enabled;
     for (const v of this.views.values()) if (v.profile.id === profileId && !v.retired) { v.hideAgentIntroducedUnreadSupported = supported; v.hideAgentIntroducedUnread = enabled; }
   }
+  private syncViewsBotmuxDisplayMode(profileId: string, mode: BotmuxDisplayMode): void {
+    for (const view of this.views.values()) {
+      if (view.profile.id === profileId && !view.retired) {
+        view.botmuxDisplayModeRevision++;
+        view.botmuxDisplayMode = mode;
+      }
+    }
+  }
+  private syncViewsShowBotmux(profileId: string, supported: boolean, showBotmux: boolean, ownerUnionId?: string): void {
+    for (const view of this.views.values()) {
+      if (view.profile.id === profileId && !view.retired) {
+        view.showBotmuxSupported = supported;
+        view.showBotmux = showBotmux;
+        view.botmuxOwnerUnionId = ownerUnionId;
+      }
+    }
+  }
+  private syncViewsTurnChanges(profileId: string): void {
+    for (const view of this.views.values()) {
+      if (view.profile.id === profileId && !view.retired) {
+        const prev = view.turnChangesShown;
+        view.turnChangesShown = this.turnChangesShown;
+        view.turnChangesConfigured = this.turnChangesConfigured;
+        view.turnChangesCanWrite = this.turnChangesCanWrite;
+        view.turnChangesUnsupported = this.turnChangesUnsupported;
+        view.turnChangesError = this.turnChangesError;
+        if (prev !== view.turnChangesShown && view.renderedMessages.length > 0) {
+          view.publishMessages();
+        }
+      }
+    }
+  }
   private persistAgentsDisplayCache(profileId: string): Promise<void> {
     if (this.demo) return Promise.resolve();
     const k: string[] = [], v: Object[] = [];
@@ -3010,6 +3045,7 @@ export class ClientModel {
       this.showBotmuxSupported = parsedDisplay.showBotmuxSupported;
       this.showBotmux = parsedDisplay.showBotmux;
       this.botmuxOwnerUnionId = parsedDisplay.botmuxOwnerUnionId;
+      this.syncViewsShowBotmux(this.profile.id, this.showBotmuxSupported, this.showBotmux, this.botmuxOwnerUnionId);
       const hasHide = typeof result['hide_agent_introduced_unread'] === 'boolean';
       this.applyHideAgentIntroduced(this.profile.id, hasHide, hasHide && result['hide_agent_introduced_unread'] === true);
       if (this.showBotmuxSupported) this.publishDirectory();
@@ -3024,6 +3060,7 @@ export class ClientModel {
         this.showBotmux = true;
         this.botmuxOwnerUnionId = undefined;
         this.syncViewsAgentsDisplay(this.profile.id, false, false, false, false);
+        this.syncViewsShowBotmux(this.profile.id, false, true, undefined);
         this.applyHideAgentIntroduced(this.profile.id, false, false);
         this.publishDirectory();
       }
@@ -3165,6 +3202,7 @@ export class ClientModel {
     const next = normalizeBotmuxDisplayMode(mode);
     this.botmuxDisplayModeRevision++;
     this.botmuxDisplayMode = next;
+    this.syncViewsBotmuxDisplayMode(this.profile.id, next);
     await this.local.put(BOTMUX_DISPLAY_MODE_KEY, next).catch(() => {});
   }
   async setShowBotmux(enabled: boolean): Promise<boolean> {
@@ -3174,6 +3212,7 @@ export class ClientModel {
     const rev = ++this.agentsDisplayRevision;
     this.agentsDisplaySaving = true;
     this.showBotmux = enabled;
+    this.syncViewsShowBotmux(profileId, this.showBotmuxSupported, enabled, this.botmuxOwnerUnionId);
     this.publishDirectory();
     try {
       const result = await repo.call('/api/v1/agents/display-settings', 'PUT', Wire.payload(['show_botmux'], [enabled]));
@@ -3182,12 +3221,14 @@ export class ClientModel {
       this.showBotmuxSupported = parsed.showBotmuxSupported || true;
       this.showBotmux = parsed.showBotmuxSupported ? parsed.showBotmux : enabled;
       if (parsed.botmuxOwnerUnionId !== undefined) this.botmuxOwnerUnionId = parsed.botmuxOwnerUnionId;
+      this.syncViewsShowBotmux(profileId, this.showBotmuxSupported, this.showBotmux, this.botmuxOwnerUnionId);
       this.publishDirectory();
       await this.persistAgentsDisplayCache(profileId);
       return true;
     } catch (error) {
       if (this.owns(generation, scope) && this.repository === repo && rev === this.agentsDisplayRevision) {
         this.showBotmux = previous;
+        this.syncViewsShowBotmux(profileId, this.showBotmuxSupported, previous, this.botmuxOwnerUnionId);
         this.publishDirectory();
         this.failure(error as Error);
       }
@@ -3223,6 +3264,7 @@ export class ClientModel {
       this.turnChangesUnsupported = false;
       if (this.turnChangesPendingWrite === undefined) this.turnChangesError = '';
       if (prev !== this.turnChangesShown) this.publishMessages();
+      this.syncViewsTurnChanges(this.profile.id);
       await this.persistAgentsDisplayCache(this.profile.id);
     } catch (error) {
       if (!this.owns(generation, scope) || this.repository !== repo || rev !== this.turnChangesRevision || this.turnChangesSaving) return;
@@ -3235,6 +3277,7 @@ export class ClientModel {
         this.turnChangesPendingWrite = undefined;
         this.turnChangesError = '';
         if (prev !== null) this.publishMessages();
+        this.syncViewsTurnChanges(this.profile.id);
         await this.persistAgentsDisplayCache(this.profile.id);
       }
     }
@@ -3244,6 +3287,7 @@ export class ClientModel {
     if (!this.connected || !this.repository) {
       this.turnChangesPendingWrite = enabled;
       this.turnChangesError = 'offline';
+      this.syncViewsTurnChanges(this.profile.id);
       return false;
     }
     const generation = this.generation, scope = this.scope(), repo = this.repository, profileId = this.profile.id;
@@ -3264,6 +3308,7 @@ export class ClientModel {
       this.turnChangesPendingWrite = undefined;
       this.turnChangesError = '';
       if (previous !== nextShown) this.publishMessages();
+      this.syncViewsTurnChanges(profileId);
       await this.persistAgentsDisplayCache(profileId);
       return true;
     } catch (error) {
@@ -3276,6 +3321,7 @@ export class ClientModel {
         this.turnChangesPendingWrite = undefined;
         this.turnChangesError = '';
         if (previous !== null) this.publishMessages();
+        this.syncViewsTurnChanges(profileId);
         await this.persistAgentsDisplayCache(profileId);
         return false;
       }
@@ -3283,6 +3329,7 @@ export class ClientModel {
       this.turnChangesError = error instanceof HttpFailure
         ? (error.status === 401 || error.status === 403 ? 'permission_denied' : (error.code || 'failed'))
         : 'failed';
+      this.syncViewsTurnChanges(profileId);
       return false;
     } finally {
       if (this.owns(generation, scope) && rev === this.turnChangesRevision) this.turnChangesSaving = false;
@@ -3377,6 +3424,7 @@ export class ClientModel {
       );
       this.syncDisplayedConversationOrder();
       const res = await saveTask;
+      if (res.outcome === 'superseded') return true;
       if (res.outcome === 'saved' && this.owns(generation, scope) && this.conversationOrderScope() === orderScope) {
         this.syncDisplayedConversationOrder();
       }
@@ -4794,15 +4842,35 @@ export class ClientModel {
     const session = this.sessionRow().data();
     const cwd = Wire.text(session, 'cwd') || this.selected?.path || '';
     const delegated = Wire.text(session, 'source_kind') === 'subagent_transcript' || (this.selected?.session || this.selected?.id || '').includes('@');
-    const messages = projectTranscriptRows(items, !historical && (running || !!this.transcript?.liveActive), historical ? undefined : this.transcript?.liveTools, Wire.text(session, 'agent'),
+    const agent = Wire.text(session, 'agent');
+    const scope = JSON.stringify([target, this.revisionHistory, agent, cwd, delegated, this.language]);
+    if (!historical && this.messageProjectionScope !== scope) {
+      this.messageProjectionScope = scope;
+      this.exchangeProjection = { exchanges: new Map() };
+      this.projectedMessages = new WeakMap<TranscriptDisplayRow, ChatMessage>();
+    }
+    const mapped = historical ? undefined : this.projectedMessages;
+    const messages = projectTranscriptRows(items, !historical && (running || !!this.transcript?.liveActive), historical ? undefined : this.transcript?.liveTools, agent,
       (action: string): string => tr('next_step_' + action),
-      (): number => !historical && this.connected ? this.transcript?.turnStartedBefore(items[0]?.seq ?? 0) ?? 0 : 0).map((row): ChatMessage => {
+      (): number => !historical && this.connected ? this.transcript?.turnStartedBefore(items[0]?.seq ?? 0) ?? 0 : 0,
+      historical ? undefined : this.exchangeProjection).map((row, index, rows): ChatMessage => {
+      // Image grouping mutates the anchor, and expanding clipped inputs can supply
+      // attachments without a wire item change. Rebuild those rows even in old turns.
+      let reusable = row.kind !== 'image';
+      if (row.kind === 'input') {
+        const before = rows[index - 1]?.kind, after = rows[index + 1]?.kind;
+        reusable = !row.item.full_size && !row.item.question_replies_cut &&
+          before !== 'image' && before !== 'input' && after !== 'image' && after !== 'input';
+      }
+      const cached = reusable ? mapped?.get(row) : undefined;
+      if (cached) return cached;
       if (row.kind === 'work') {
         const summary = new ChatMessage(row.id, 'work');
         summary.historical = historical;
         summary.work = row.work; summary.turnChanges = turnChangesFromWork(row.work, cwd); summary.ownerTarget = target;
         summary.at = row.work.userMessages.length ? this.itemTime(row.work.userMessages[0]) : 0;
         summary.running = row.work.running; summary.toolCount = row.work.toolCount; summary.thoughtCount = row.work.thoughtCount;
+        mapped?.set(row, summary);
         return summary;
       }
       const item = row.item;
@@ -4902,6 +4970,7 @@ export class ClientModel {
         message.unread = item['unread'] === true;
         message.replyUsage = parseReplyTokenUsage(item['usage'] as Object);
       }
+      if (reusable) mapped?.set(row, message);
       return message;
     });
     const combined: ChatMessage[] = [];
@@ -4954,6 +5023,9 @@ export class ClientModel {
   }
   private closeTranscript(): Promise<void> {
     this.expandedAttachments.clear();
+    this.messageProjectionScope = '';
+    this.exchangeProjection = undefined;
+    this.projectedMessages = undefined;
     this.transcriptHistoryReady = false;
     this.resetTranscriptLoadState();
     const closing = this.transcript ? Promise.resolve(this.transcript.close()).catch(() => {}) : Promise.resolve();

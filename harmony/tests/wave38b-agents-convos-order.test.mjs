@@ -812,3 +812,100 @@ test('6. Wave 38B 4-locale string catalogs stay in strict parity without duplica
     assert.deepEqual(Array.from(maps.get(loc).keys()).sort(), baseKeys, `locale key mismatch for ${loc}`);
   }
 });
+
+test('7. Wave 38B polish: child views sync BotMux/TurnChanges settings & superseded conversation_order returns non-error', async () => {
+  const root = createClient();
+  let hubShowBotmux = true;
+  let hubTurnChanges = false;
+  const repo = makeRepo(async (path, method, body) => {
+    if (path === '/api/v1/agents/display-settings') {
+      if (method === 'PUT' && typeof body.show_botmux === 'boolean') hubShowBotmux = body.show_botmux;
+      return { show_botmux: hubShowBotmux, configured: true, botmux_owner_union_id: 'ou_main' };
+    }
+    if (path === '/api/v1/agents/turn-changes/settings') {
+      if (method === 'PUT') hubTurnChanges = body.shown === true;
+      return { shown: hubTurnChanges, configured: true, can_write: true };
+    }
+    return {};
+  });
+  attachRepo(root, repo, 'hub-1', 'work');
+
+  const sameProfileChild = createClient();
+  attachRepo(sameProfileChild, repo, 'hub-1', 'personal');
+  const childSession = ResourceRow.from({ session_id: 's-child', machine_id: 'm1', manager: 'personal', title: 'Child', state: 'idle' }, 'session');
+  sameProfileChild.sessions = [childSession];
+  sameProfileChild.selected = childSession;
+  const childMsg = new ChatMessage('cm1', 'assistant', 'Updated');
+  childMsg.turnChanges = { files: [{ path: 'x.ts', added: 1, removed: 0 }], totals: { added: 1, removed: 0 } };
+  sameProfileChild.renderedMessages = [childMsg];
+
+  const retiredChild = createClient();
+  attachRepo(retiredChild, repo, 'hub-1', 'retired');
+  retiredChild.retired = true;
+
+  const foreignChild = createClient();
+  attachRepo(foreignChild, repo, 'hub-2', 'work');
+
+  root.views.set('hub-1|personal', sameProfileChild);
+  root.views.set('hub-1|retired', retiredChild);
+  root.views.set('hub-2|work', foreignChild);
+
+  await root.refreshAgentsDisplay(repo, root.connectionGeneration(), root.scope());
+  await root.refreshTurnChangesSettings(repo, root.connectionGeneration(), root.scope());
+  assert.equal(sameProfileChild.showBotmuxSupported, true);
+  assert.equal(sameProfileChild.showBotmux, true);
+  assert.equal(sameProfileChild.botmuxOwnerUnionId, 'ou_main');
+  assert.equal(sameProfileChild.turnChangesShown, false);
+  assert.equal(sameProfileChild.turnChangesCanWrite, true);
+  assert.equal(retiredChild.showBotmuxSupported, false);
+  assert.equal(foreignChild.showBotmuxSupported, false);
+
+  await root.setBotmuxDisplayMode('all');
+  assert.equal(sameProfileChild.botmuxDisplayMode, 'all');
+  assert.equal(retiredChild.botmuxDisplayMode, 'decode');
+  assert.equal(foreignChild.botmuxDisplayMode, 'decode');
+
+  assert.equal(await root.setShowBotmux(false), true);
+  assert.equal(sameProfileChild.showBotmux, false);
+  assert.equal(retiredChild.showBotmux, true);
+  assert.equal(foreignChild.showBotmux, true);
+
+  assert.equal(await root.setTurnChangesShown(true), true);
+  assert.equal(sameProfileChild.turnChangesShown, true);
+  assert.equal(sameProfileChild.messages[0].turnChanges.files[0].path, 'x.ts');
+  assert.equal(retiredChild.turnChangesShown, null);
+  assert.equal(foreignChild.turnChangesShown, null);
+
+  assert.equal(await root.setTurnChangesShown(false), true);
+  assert.equal(sameProfileChild.turnChangesShown, false);
+  assert.equal(sameProfileChild.messages[0].turnChanges, undefined);
+
+  // Superseded conversation_order save returns true without error when replaced by a newer move,
+  // while a non-superseded failure returns false and surfaces model.error.
+  const orderModel = createClient();
+  const putResolvers = [];
+  const orderRepo = makeRepo(async (path, method) => {
+    if (path.split('?')[0] === '/api/v1/assistant' && method === 'PUT') {
+      return new Promise((resolve, reject) => putResolvers.push({ resolve, reject }));
+    }
+    return {};
+  });
+  attachRepo(orderModel, orderRepo, 'hub-1', 'work');
+  const firstMove = orderModel.saveConversationOrder(['c1', 'c2']);
+  const secondMove = orderModel.saveConversationOrder(['c2', 'c1']);
+  while (putResolvers.length < 1) await Promise.resolve();
+  putResolvers[0].reject(new Error('transient_first_failure'));
+  assert.equal(await firstMove, true, 'superseded move must not surface as a failure');
+  assert.equal(orderModel.error, '');
+  assert.deepEqual(orderModel.conversationOrder, ['c2', 'c1']);
+
+  while (putResolvers.length < 2) await Promise.resolve();
+  putResolvers[1].resolve({ conversation_order: ['c2', 'c1'] });
+  assert.equal(await secondMove, true);
+
+  const failingMove = orderModel.saveConversationOrder(['c1', 'c2']);
+  while (putResolvers.length < 3) await Promise.resolve();
+  putResolvers[2].reject(new Error('latest_failure'));
+  assert.equal(await failingMove, false, 'non-superseded move failure still returns false');
+  assert.equal(orderModel.error, 'failed');
+});

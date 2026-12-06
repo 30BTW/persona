@@ -1246,13 +1246,34 @@ function completedWorkSections(steps: WorkInspectionStep[], claude: boolean): Wo
   return batches;
 }
 
+interface ProjectedExchange {
+  readonly agent: string;
+  readonly items: readonly TranscriptItem[];
+  readonly atPageStart: boolean;
+  readonly rows: TranscriptDisplayRow[];
+}
+
+/** Owned by one visible transcript. Only completed exchanges from the last projection survive. */
+export interface TranscriptProjectionMemory {
+  exchanges: Map<string, ProjectedExchange>;
+}
+
 /** Put each public update at its original position and keep receipts, images and reports attached to their call. */
-export function projectTranscriptRows(input: readonly TranscriptItem[], live: boolean, liveTools: readonly LiveToolCall[] = [], agent: string = '', actionLabel?: (action: string) => string, turnBeforePage?: () => number): TranscriptDisplayRow[] {
+export function projectTranscriptRows(input: readonly TranscriptItem[], live: boolean, liveTools: readonly LiveToolCall[] = [], agent: string = '', actionLabel?: (action: string) => string, turnBeforePage?: () => number, memory?: TranscriptProjectionMemory): TranscriptDisplayRow[] {
   const rows: TranscriptDisplayRow[] = [];
+  const previous = memory?.exchanges;
+  if (memory) memory.exchanges = new Map<string, ProjectedExchange>();
   const groups = transcriptExchanges(displayTranscriptItems(withLiveTools(input, liveTools)));
   groups.forEach((items, index) => {
     const start = rows.length;
     const first = items[0], latestExchange = index === groups.length - 1;
+    const cached = !latestExchange ? previous?.get(first.id) : undefined;
+    if (cached && cached.agent === agent && cached.atPageStart === (index === 0) && cached.items.length === items.length &&
+      items.every((item, i) => item === cached.items[i])) {
+      for (const row of cached.rows) rows.push(row);
+      memory!.exchanges.set(first.id, cached);
+      return;
+    }
     const running = live && latestExchange && first.kind !== 'recap' && !items.some(item => item.kind === 'turn_duration');
     const work = projectToolTurn(first.id, items, running);
     const claude = agent === 'claude' || (!agent && items.some(item => typeof item.model === 'string' && item.model.startsWith('claude-')));
@@ -1386,8 +1407,13 @@ export function projectTranscriptRows(input: readonly TranscriptItem[], live: bo
     }
     if (proposal && wrap) rows.push({kind:'next_step',id:'next-step:' + wrap.id,item:wrap.use,proposal});
     if (!sections && running && !items.some(item => item.kind === 'thinking' || item.kind === 'fold')) {
-      const position = reply ? rows.indexOf(reply) : rows.length;
+      const position = reply ? rows.indexOf(reply, start) : rows.length;
       rows.splice(position, 0, {kind:'work', id:work.workKey, work:{...work,latestExchange,inspectionSteps:[]}});
+    }
+    // A wrap-up depends on the following prompt and the localized action label.
+    // The live tail also depends on provider hints and the earlier-page clock.
+    if (memory && !latestExchange && !wrap) {
+      memory.exchanges.set(first.id, { agent, items, atPageStart: index === 0, rows: rows.slice(start) });
     }
   });
   return rows;
