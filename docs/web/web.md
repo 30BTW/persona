@@ -329,6 +329,44 @@ The browser check opens Overview, permission/plan cards, green/orange/AI workflo
   End-to-end check of making an avatar from an image (#2404: the Upload card last in the picker and as big as a look, Delete on the uploaded look on keyboard focus and hover, always on a touch screen, a made-up picture cropped by drag, slider and wheel, a hub refusal shown as it is, the upload's body (a square PNG of at most 1024 px, the trimmed name, `choose`), the new look chosen, Delete asking first and bringing the default back, no Upload card without `look_uploads`; 1280 / 390 × light / dark): start the mock hub with `MOCK_LOOK_UPLOADS=demo` and `npx vite` against it,
   run `python3 scripts/test/web_avatar_upload_e2e.py <web URL> [--shots <dir>] [--lang en|zh-Hans|ja]` (Playwright for Python and the installed Chrome).
 
+## Type-check and build memory
+
+`npm run typecheck`, `npm run build` and `npm run build:development` run each `tsc` and `vite` step through
+`web/scripts/heap.mjs`, which raises Node's old-space heap cap to 8192 MB unless `NODE_OPTIONS` already sets a cap; then
+that one wins, so a machine with less memory or a job that needs more sets its own. The release workflows pass the same
+8192 MB (#24594). It is a launcher rather than `export NODE_OPTIONS=…` in `package.json` because npm runs scripts
+through cmd.exe on Windows, where the desktop release builds the bundle.
+
+Why: `tsc -b` checks all of `src/`, tests included, as one program, and that program has outgrown Node's default cap of
+about 4 GB (4,144 MB under Node 22 and 4,288 MB under Node 24 on the Linux test machine; GitHub-hosted runners die at
+the same ceiling). On 2026-12-06 the release builds failed in `tsc -b` with exit 134, "JavaScript heap out of memory"
+(#24594), and on 2026-12-07 so did the repository checks on the test machine (#24661).
+
+The growth is the code's, not one type's. Measured on 2026-12-07 on Linux with Node 24.23 and TypeScript 5.9.3: a clean
+`tsc -b --extendedDiagnostics` (no `node_modules/.cache/tsc`) under a 16 GB cap, so the peak is not cut off. Peak RSS is
+`process.resourceUsage().maxRSS` from a `--require` preload, heap at exit is tsc's own "Memory used" (run with
+`--expose-gc`), types is tsc's count, and TS source is the bytes of `.ts` and `.tsx` files under `src/` and
+`public-share/`, tests included.
+
+| `main` on | Peak RSS | Heap at exit | Types | TS source |
+| --- | --- | --- | --- | --- |
+| 2026-11-06 | 1,318 MB | 964 MB | 318,345 | 8.0 MiB |
+| 2026-11-16 | 2,532 MB | 2,029 MB | 703,896 | 20.4 MiB |
+| 2026-11-26 | 3,523 MB | 2,948 MB | 1,025,695 | 31.2 MiB |
+| 2026-12-07 | 4,652 MB | 4,181 MB | 1,472,531 | 47.3 MiB |
+
+Seventeen samples two days apart rose steadily, about 105 MB a day, with no step out of line with the code added, and
+peak RSS per MiB of source fell from about 165 MB to 98 MB. `--generateTrace` read by `@typescript/analyze-trace` found
+no hot spot (the costliest file, `src/views/chat/ChatView.tsx`, took 1.7 s of a 91 s check) and no duplicate packages:
+no runaway union, recursive type or JSON imported as a literal type, only a bigger program.
+
+`vite build` needs about as much: on 2026-12-07 its main bundle peaked at 4,326 MB RSS beside 4,488 MB for `tsc -b` in
+the same checkout, so every `tsc` and `vite` step of the builds runs through the launcher.
+
+At about 105 MB a day the heap at exit reaches 8192 MB around mid-January 2027. Before raising the cap again (hosted runners have
+14 to 16 GB), measure the same way, and consider checking the tests in a `tsc` process of their own: they are half of the
+source.
+
 ## Subpaths (#2563)
 
 The hub often does not get its own port but sits under a subpath of an existing site: a reverse proxy strips the prefix from `https://<domain>/<prefix>/` and forwards to the hub's plaintext port,

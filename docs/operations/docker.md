@@ -459,13 +459,13 @@ which the toolchains treat as unset, so a plain `docker build` is unchanged:
 | `GOFLAGS` | Go (`go-toolchain`, `build`) | Flags for every `go` command, e.g. `-p=2` for fewer parallel compile jobs |
 | `GOMAXPROCS` | Go (`go-toolchain`, `build`) | How many CPUs each Go process uses |
 | `GOMEMLIMIT` | Go (`go-toolchain`, `build`) | Soft memory limit for each Go process, e.g. `2GiB` |
-| `NODE_OPTIONS` | `web` | Node options, e.g. `--max-old-space-size=2048` |
+| `NODE_OPTIONS` | `web` | Node options. A `--max-old-space-size` here replaces the web steps' 8192 MB heap cap; the web type check needs more than 4 GB of heap since December 2026, so a lower cap fails the build (`docs/web/web.md`, "Type-check and build memory") |
 | `UV_THREADPOOL_SIZE` | `web` | Size of Node's worker thread pool (file system, compression, DNS) |
 
 ```sh
 docker build --build-arg VERSION=dev-local \
   --build-arg GOFLAGS=-p=2 --build-arg GOMAXPROCS=2 --build-arg GOMEMLIMIT=2GiB \
-  --build-arg NODE_OPTIONS=--max-old-space-size=2048 --build-arg UV_THREADPOOL_SIZE=2 \
+  --build-arg UV_THREADPOOL_SIZE=2 \
   -t persona-hub .
 ```
 

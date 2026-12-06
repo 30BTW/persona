@@ -30,8 +30,9 @@ FROM --platform=$BUILDPLATFORM node:24-alpine AS web
 # The browser's OPAQUE implementation is built from the same Go sources as the hub.
 COPY --from=go-toolchain /usr/local/go/ /usr/local/go/
 ENV PATH="/usr/local/go/bin:${PATH}"
-# Optional, empty by default (Node treats an empty value as unset), e.g. --build-arg NODE_OPTIONS=--max-old-space-size=2048
-# --build-arg UV_THREADPOOL_SIZE=2.
+# Optional, empty by default (Node treats an empty value as unset), e.g. --build-arg UV_THREADPOOL_SIZE=2. A
+# --max-old-space-size in NODE_OPTIONS replaces the web steps' 8192 MB cap (web/scripts/heap.mjs); the web type check
+# needs more than 4 GB of heap since December 2026 (docs/web/web.md, "Type-check and build memory").
 ARG NODE_OPTIONS=
 ARG UV_THREADPOOL_SIZE=
 ENV NODE_OPTIONS=${NODE_OPTIONS} \
