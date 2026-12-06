@@ -297,6 +297,15 @@ describe("the settings search's index", () => {
     }));
   });
 
+  it.each(languages)("finds both the to-do detail and verification drawer trials in $lang", ({ t, searchSettings }) => {
+    expect(searchSettings(t("settings-labs.todo_detail_title")).groups).toContainEqual(expect.objectContaining({
+      tab: "labs", anchor: "todo-detail-layout-lab",
+    }));
+    expect(searchSettings(t("settings-labs.verify_drawer_title")).groups).toContainEqual(expect.objectContaining({
+      tab: "labs", anchor: "verify-drawer-lab",
+    }));
+  });
+
   it.each(languages)("finds each internal automation control at its own disclosed row in $lang", ({ t, searchSettings }) => {
     for (const [key, anchor] of [
       ["main_supervises", "main-supervises"], ["auto_supervision_mode", "auto-supervision-mode"],

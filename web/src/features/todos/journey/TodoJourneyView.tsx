@@ -10,7 +10,14 @@ import { VisualCanvas } from "./VisualCanvas";
 type State = { data: TodoJourney | null; loading: boolean; error: string; unsupported: boolean };
 
 /** One lazy fetch feeds the authority-area strip, factual timeline and relationship graph. */
-export function TodoJourneyView({ todoId, manager, updatedAt, personal }: { todoId: string; manager?: string; updatedAt?: string; personal: boolean }) {
+export function TodoJourneyView({ todoId, manager, updatedAt, personal, compact = false, hasAgentList = false }: {
+  todoId: string;
+  manager?: string;
+  updatedAt?: string;
+  personal: boolean;
+  compact?: boolean;
+  hasAgentList?: boolean;
+}) {
   const [state, setState] = useState<State>({ data: null, loading: true, error: "", unsupported: false });
   const [retry, setRetry] = useState(0);
   const sequence = useRef(0);
@@ -48,11 +55,19 @@ export function TodoJourneyView({ todoId, manager, updatedAt, personal }: { todo
       </div>
     );
   }
+  const journey = state.data;
+  // Creation, reading the to-do and starting its own Agent are already shown in the detail.
+  const compactEmpty = compact && !journey.adaptive_visual && !journey.freshness_signals?.length &&
+    !journey.graph.nodes.some((node) => node.kind === "pr") &&
+    !journey.events.some((event) => event.url || !["created", "seen", "run_started"].includes(event.code));
+  const action = journey.next_action;
+  const needsAction = action.target && action.target !== "plan" && action.action !== "closed";
+  const listShowsAction = hasAgentList && action.action === "monitor_running";
   return (
     <>
-      <TodoJourneySummary journey={state.data} />
-      <VisualCanvas journey={state.data} personal={personal}>
-        <TodoTraceFlowSection graph={state.data.graph} todoId={state.data.todo_id} manager={manager} />
+      {!listShowsAction && (!compactEmpty || needsAction) && <TodoJourneySummary journey={journey} />}
+      <VisualCanvas journey={journey} personal={personal} compactEmpty={compact ? compactEmpty : undefined}>
+        <TodoTraceFlowSection graph={state.data.graph} todoId={journey.todo_id} manager={manager} />
       </VisualCanvas>
       {state.error && <p role="status" className="mt-1 text-submeta text-ink-3">{t("todo-journey.refresh_failed", { error: state.error })}</p>}
     </>

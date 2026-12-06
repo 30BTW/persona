@@ -2479,6 +2479,10 @@ expand to its open tasks and their Agents, like a pinned direction. Turning it o
 Turning it on immediately gives the main chat's To verify drawer more room, puts the selected task's summary and
 deliverables first, and keeps the review actions in reach. Turning it off restores the original drawer.
 
+**New to-do details** (#24096, `web/src/lib/labs-todo-detail-layout.ts`) is a browser-local experiment, off by default.
+It changes the layout of open and newly opened to-dos immediately. Turning it off restores the previous layout while
+preserving the same saved to-do data. The trial can use the existing task view or the classic to-do list.
+
 **Clearer task reviews** (#24097, `web/src/lib/labs-review-report.ts`) is off by default and applies only in the current
 browser. Once saved, it explains who handles reviews, shows the existing check count in the Assistant tray and opens task
 conversations with a short preview of the latest report. The tray describes a current reply only for tasks assigned to

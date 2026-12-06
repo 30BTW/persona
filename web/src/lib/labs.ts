@@ -218,3 +218,40 @@ export function subscribeReviewReportLab(l: () => void): () => void {
     window.removeEventListener("storage", storage);
   };
 }
+
+export const TODO_DETAIL_LAYOUT_KEY = "persona.labs.todo_detail_layout";
+
+const todoDetailLayoutListeners = new Set<() => void>();
+
+export function todoDetailLayout(): boolean {
+  try {
+    return localStorage.getItem(TODO_DETAIL_LAYOUT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeTodoDetailLayout(on: boolean): boolean {
+  const raw = on ? "1" : null;
+  try {
+    if (raw === null) localStorage.removeItem(TODO_DETAIL_LAYOUT_KEY);
+    else localStorage.setItem(TODO_DETAIL_LAYOUT_KEY, raw);
+    if (localStorage.getItem(TODO_DETAIL_LAYOUT_KEY) !== raw) return false;
+  } catch {
+    return false;
+  }
+  todoDetailLayoutListeners.forEach((listener) => listener());
+  return true;
+}
+
+export function subscribeTodoDetailLayout(listener: () => void): () => void {
+  todoDetailLayoutListeners.add(listener);
+  const storage = (event: StorageEvent) => {
+    if (event.key === null || event.key === TODO_DETAIL_LAYOUT_KEY) listener();
+  };
+  window.addEventListener("storage", storage);
+  return () => {
+    todoDetailLayoutListeners.delete(listener);
+    window.removeEventListener("storage", storage);
+  };
+}

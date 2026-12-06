@@ -1,4 +1,6 @@
 {
+  "detail_notes": "メモ",
+  "detail_instructions": "作業の指示",
   "deliverables_title": "成果物",
   "reopened": "ToDoを再開しました",
   "completed": "ToDoを完了しました",

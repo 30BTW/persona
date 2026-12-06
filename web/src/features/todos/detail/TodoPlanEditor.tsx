@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FocusEvent, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { formatDate, t } from "../../../i18n";
 import { credentialOwner, errorText } from "../../../lib/api";
+import { clock } from "../../../lib/format";
 import { sameManager } from "../../../lib/manager-choice";
 import { getState, putTodo, refreshTodos } from "../../../lib/store";
 import { timeMs } from "../../../lib/times";
 import { dayKey } from "../../../lib/todo-calendar";
 import { projectChoices, useTodoProjects } from "../../../lib/todo-projects";
 import { isOverdue, todoDueBy, todoDueDay, todoDueText, updateTodo, type Todo, type TodoPatch } from "../../../lib/todos";
-import { cx, toast } from "../../../ui/atoms";
+import { cx, Dialog, toast } from "../../../ui/atoms";
 import { Icon, type IconName } from "../../../ui/icons";
 import { dueChoices, duePatch, MORNING_HOUR, remindChoices } from "../../../views/todo-row-menu";
 
@@ -70,7 +71,13 @@ type PlanPatch = Pick<TodoPatch, "due_at" | "due_date" | "remind_at" | "priority
 const planWrites = new Map<string, Promise<void>>();
 
 /** A pick saves immediately. A date or time saves when entered (PlanField), keeping focus while it saves. */
-export function TodoPlanEditor({ todo: confirmed, todosV2, owner }: { todo: Todo; todosV2?: boolean; owner: string }) {
+export function TodoPlanEditor({ todo: confirmed, todosV2, owner, propertyStrip }: {
+  todo: Todo;
+  todosV2?: boolean;
+  owner: string;
+  propertyStrip?: { projectOpen: boolean; closeProject: () => void };
+}) {
+  const [editing, setEditing] = useState<"due" | "remind" | "priority">();
   const [pending, setPending] = useState<{ revision: number; fields: PlanPatch }[]>([]);
   const revision = useRef(0);
   const todo: Todo = Object.assign({}, confirmed, ...pending.map(({ fields }) => fields));
@@ -131,7 +138,7 @@ export function TodoPlanEditor({ todo: confirmed, todosV2, owner }: { todo: Todo
     if (!iso) return;
     return save({ remind_at: iso });
   };
-  if (!todosV2) {
+  if (!todosV2 && !propertyStrip) {
     return (
       <PlanRows
         todo={todo}
@@ -162,152 +169,217 @@ export function TodoPlanEditor({ todo: confirmed, todosV2, owner }: { todo: Todo
         ? "bg-field font-medium text-ink shadow-hairline"
         : "text-ink-3 hover:bg-hover hover:text-ink-2",
     );
+  const dueEditor = (
+    <span className={cx("inline-flex flex-wrap items-center gap-1.5", !due.day && "text-ink-3")}>
+      <Icon name="calendar" size={13} stroke={2} />
+      <span className="whitespace-nowrap">{t("todos.due_label")}</span>
+      <PlanField
+        type="date"
+        aria-label={t("todos.due_label")}
+        value={due.day}
+        onCommit={commitDue}
+        data-testid="todo-plan-due"
+      />
+      {due.day && (
+        <PlanField
+          type="time"
+          aria-label={t("todos.due_time")}
+          value={due.time}
+          onCommit={commitDueTime}
+          data-testid="todo-plan-due-time"
+        />
+      )}
+      <span className="inline-flex items-center gap-0.5" data-testid="todo-plan-due-presets">
+        <button
+          type="button"
+          data-testid="todo-plan-due-today"
+          onClick={() => void save(duePatch(todo, duePreset.today))}
+          className={presetBtnClass(due.day === dayKey(duePreset.today))}
+        >
+          {t("todos-menu.due_today")}
+        </button>
+        <button
+          type="button"
+          data-testid="todo-plan-due-tomorrow"
+          onClick={() => void save(duePatch(todo, duePreset.tomorrow))}
+          className={presetBtnClass(due.day === dayKey(duePreset.tomorrow))}
+        >
+          {t("todos-menu.due_tomorrow")}
+        </button>
+        <button
+          type="button"
+          data-testid="todo-plan-due-next-week"
+          onClick={() => void save(duePatch(todo, duePreset.nextWeek))}
+          className={presetBtnClass(due.day === dayKey(duePreset.nextWeek))}
+        >
+          {t("todos-menu.due_next_week")}
+        </button>
+        {due.day && (
+          <button
+            type="button"
+            data-testid="todo-plan-due-clear"
+            aria-label={t("todos.due_clear")}
+            title={t("todos.due_clear")}
+            onClick={() => void save({ due_at: null })}
+            className="touch-hit inline-flex h-6 w-6 items-center justify-center rounded-chip text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <Icon name="x" size={11} stroke={2} />
+          </button>
+        )}
+      </span>
+    </span>
+  );
+  const remindEditor = (
+    <span className={cx("inline-flex flex-wrap items-center gap-1.5", !remind && "text-ink-3")}>
+      <Icon name="bell" size={13} stroke={2} />
+      <span className="whitespace-nowrap">{t("todos.remind_label")}</span>
+      <PlanField
+        type="datetime-local"
+        aria-label={t("todos.remind_label")}
+        value={remind}
+        onCommit={commitRemind}
+        data-testid="todo-plan-remind"
+      />
+      <span className="inline-flex items-center gap-0.5" data-testid="todo-plan-remind-presets">
+        <button
+          type="button"
+          data-testid="todo-plan-remind-today"
+          onClick={() => void save({ remind_at: new Date(remindPreset.inHour).toISOString() })}
+          className={presetBtnClass(Boolean(remindParts?.day && remindParts.day === dayKey(duePreset.today)))}
+        >
+          {t("todos-menu.due_today")}
+        </button>
+        <button
+          type="button"
+          data-testid="todo-plan-remind-tomorrow"
+          onClick={() => void save({ remind_at: new Date(remindPreset.tomorrow).toISOString() })}
+          className={presetBtnClass(Boolean(remindParts?.day && remindParts.day === dayKey(duePreset.tomorrow)))}
+        >
+          {t("todos-menu.due_tomorrow")}
+        </button>
+        <button
+          type="button"
+          data-testid="todo-plan-remind-next-week"
+          onClick={() => void save({ remind_at: new Date(remindNextWeekMs).toISOString() })}
+          className={presetBtnClass(Boolean(remindParts?.day && remindParts.day === dayKey(duePreset.nextWeek)))}
+        >
+          {t("todos-menu.due_next_week")}
+        </button>
+        {remind && (
+          <button
+            type="button"
+            data-testid="todo-plan-remind-clear"
+            aria-label={t("todos.remind_clear")}
+            title={t("todos.remind_clear")}
+            onClick={() => void save({ remind_at: null })}
+            className="touch-hit inline-flex h-6 w-6 items-center justify-center rounded-chip text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <Icon name="x" size={11} stroke={2} />
+          </button>
+        )}
+      </span>
+    </span>
+  );
+  const priorityEditor = (
+    <span className="inline-flex items-center gap-1.5 text-ink-3">
+      <Icon name="flag" size={13} stroke={2} />
+      <span className="whitespace-nowrap">{t("todos.priority_label")}</span>
+      <select
+        aria-label={t("todos.priority_label")}
+        value={todo.priority ?? ""}
+        onChange={(e) => void save({ priority: e.target.value })}
+        className={cx(PLAN_FIELD, "text-ink-3")}
+        data-testid="todo-plan-priority"
+      >
+        <option value="high">{t("todos.priority_option_high")}</option>
+        <option value="">{t("todos.priority_normal")}</option>
+        <option value="low">{t("todos.priority_low")}</option>
+      </select>
+    </span>
+  );
+  const projectEditor = (
+    <span className={cx("inline-flex min-w-0 max-w-full items-center gap-1.5", !todo.project && "text-ink-3")}>
+      <Icon name="folder" size={13} stroke={2} className="shrink-0" />
+      <span className="whitespace-nowrap">{t("todos.project_label")}</span>
+      <select
+        aria-label={t("todos.project_label")}
+        value={todo.project ?? ""}
+        onChange={(e) => void save({ project: e.target.value })}
+        className={cx(PLAN_FIELD, "min-w-0 truncate", propertyStrip ? "max-w-full" : "max-w-md", !todo.project && "text-ink-3")}
+        data-testid="todo-plan-project"
+      >
+        <option value="">{t("todos.project_none")}</option>
+        {projects.map((p, index) => (
+          <option key={p.slug || `project-${index}`} value={p.slug ?? ""}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+  if (propertyStrip) {
+    const priorityLabel = todo.priority === "high" ? t("todos.priority_option_high")
+      : todo.priority === "low" ? t("todos.priority_low") : t("todos.priority_normal");
+    const projectLabel = projects.find((project) => project.slug === todo.project)?.name ?? todo.project;
+    const controls = {
+      due: { icon: "calendar", label: t("todos.due_label"), value: todoDueText(todo), editor: dueEditor },
+      remind: { icon: "bell", label: t("todos.remind_label"), value: remind ? planMoment(remindAt) : undefined, editor: remindEditor },
+      priority: { icon: "flag", label: t("todos.priority_label"), value: priorityLabel, editor: priorityEditor },
+    } as const;
+    const selected = editing ? controls[editing] : undefined;
+    return (
+      <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-ink-2" data-testid="todo-plan" aria-busy={pending.length > 0}>
+        {(Object.keys(controls) as (keyof typeof controls)[]).map((field) => {
+          const { icon, label, value } = controls[field];
+          return (
+            <button
+              key={field}
+              type="button"
+              data-testid={`todo-property-${field}`}
+              aria-label={value ? `${label}: ${value}` : label}
+              title={value}
+              aria-haspopup="dialog"
+              onClick={() => setEditing(field)}
+              className={cx(
+                "inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 rounded-control border border-line bg-canvas px-2.5 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-h-11",
+                field === "due" && isOverdue(todo) && "text-red",
+              )}
+            >
+              <Icon name={icon} size={14} className="shrink-0" />
+              <span className="truncate">{value ?? label}</span>
+              <Icon name="chevron" size={12} className="shrink-0 text-ink-3" />
+            </button>
+          );
+        })}
+        {todo.project && (
+          <span data-testid="todo-property-project" title={projectLabel} className="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 rounded-control bg-field px-2.5">
+            <Icon name="folder" size={14} className="shrink-0" />
+            <span className="truncate">{projectLabel}</span>
+          </span>
+        )}
+        <span data-testid="todo-property-created" className="inline-flex items-center gap-1.5 px-1.5 py-1 text-ink-3">
+          <Icon name="clock" size={14} className="shrink-0" />
+          {t("todos.created_at", { time: clock(todo.created_at) })}
+        </span>
+        <Dialog open={Boolean(selected)} onClose={() => setEditing(undefined)} title={selected?.label}>
+          {selected?.editor}
+        </Dialog>
+        <Dialog open={propertyStrip.projectOpen} onClose={propertyStrip.closeProject} title={t("todos.project_label")}>
+          {projectEditor}
+        </Dialog>
+      </div>
+    );
+  }
   return (
     <div
       className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-meta text-ink-2"
       data-testid="todo-plan"
       aria-busy={pending.length > 0}
     >
-      <span className={cx("inline-flex flex-wrap items-center gap-1.5", !due.day && "text-ink-3")}>
-        <Icon name="calendar" size={13} stroke={2} />
-        <span className="whitespace-nowrap">{t("todos.due_label")}</span>
-        <PlanField
-          type="date"
-          aria-label={t("todos.due_label")}
-          value={due.day}
-          onCommit={commitDue}
-          data-testid="todo-plan-due"
-        />
-        {due.day && (
-          <PlanField
-            type="time"
-            aria-label={t("todos.due_time")}
-            value={due.time}
-            onCommit={commitDueTime}
-            data-testid="todo-plan-due-time"
-          />
-        )}
-        <span className="inline-flex items-center gap-0.5" data-testid="todo-plan-due-presets">
-          <button
-            type="button"
-            data-testid="todo-plan-due-today"
-            onClick={() => void save(duePatch(todo, duePreset.today))}
-            className={presetBtnClass(due.day === dayKey(duePreset.today))}
-          >
-            {t("todos-menu.due_today")}
-          </button>
-          <button
-            type="button"
-            data-testid="todo-plan-due-tomorrow"
-            onClick={() => void save(duePatch(todo, duePreset.tomorrow))}
-            className={presetBtnClass(due.day === dayKey(duePreset.tomorrow))}
-          >
-            {t("todos-menu.due_tomorrow")}
-          </button>
-          <button
-            type="button"
-            data-testid="todo-plan-due-next-week"
-            onClick={() => void save(duePatch(todo, duePreset.nextWeek))}
-            className={presetBtnClass(due.day === dayKey(duePreset.nextWeek))}
-          >
-            {t("todos-menu.due_next_week")}
-          </button>
-          {due.day && (
-            <button
-              type="button"
-              data-testid="todo-plan-due-clear"
-              aria-label={t("todos.due_clear")}
-              title={t("todos.due_clear")}
-              onClick={() => void save({ due_at: null })}
-              className="touch-hit inline-flex h-6 w-6 items-center justify-center rounded-chip text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <Icon name="x" size={11} stroke={2} />
-            </button>
-          )}
-        </span>
-      </span>
-      <span className={cx("inline-flex flex-wrap items-center gap-1.5", !remind && "text-ink-3")}>
-        <Icon name="bell" size={13} stroke={2} />
-        <span className="whitespace-nowrap">{t("todos.remind_label")}</span>
-        <PlanField
-          type="datetime-local"
-          aria-label={t("todos.remind_label")}
-          value={remind}
-          onCommit={commitRemind}
-          data-testid="todo-plan-remind"
-        />
-        <span className="inline-flex items-center gap-0.5" data-testid="todo-plan-remind-presets">
-          <button
-            type="button"
-            data-testid="todo-plan-remind-today"
-            onClick={() => void save({ remind_at: new Date(remindPreset.inHour).toISOString() })}
-            className={presetBtnClass(Boolean(remindParts?.day && remindParts.day === dayKey(duePreset.today)))}
-          >
-            {t("todos-menu.due_today")}
-          </button>
-          <button
-            type="button"
-            data-testid="todo-plan-remind-tomorrow"
-            onClick={() => void save({ remind_at: new Date(remindPreset.tomorrow).toISOString() })}
-            className={presetBtnClass(Boolean(remindParts?.day && remindParts.day === dayKey(duePreset.tomorrow)))}
-          >
-            {t("todos-menu.due_tomorrow")}
-          </button>
-          <button
-            type="button"
-            data-testid="todo-plan-remind-next-week"
-            onClick={() => void save({ remind_at: new Date(remindNextWeekMs).toISOString() })}
-            className={presetBtnClass(Boolean(remindParts?.day && remindParts.day === dayKey(duePreset.nextWeek)))}
-          >
-            {t("todos-menu.due_next_week")}
-          </button>
-          {remind && (
-            <button
-              type="button"
-              data-testid="todo-plan-remind-clear"
-              aria-label={t("todos.remind_clear")}
-              title={t("todos.remind_clear")}
-              onClick={() => void save({ remind_at: null })}
-              className="touch-hit inline-flex h-6 w-6 items-center justify-center rounded-chip text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <Icon name="x" size={11} stroke={2} />
-            </button>
-          )}
-        </span>
-      </span>
-      <span className="inline-flex items-center gap-1.5 text-ink-3">
-        <Icon name="flag" size={13} stroke={2} />
-        <span className="whitespace-nowrap">{t("todos.priority_label")}</span>
-        <select
-          aria-label={t("todos.priority_label")}
-          value={todo.priority ?? ""}
-          onChange={(e) => void save({ priority: e.target.value })}
-          className={cx(PLAN_FIELD, "text-ink-3")}
-          data-testid="todo-plan-priority"
-        >
-          <option value="high">{t("todos.priority_option_high")}</option>
-          <option value="">{t("todos.priority_normal")}</option>
-          <option value="low">{t("todos.priority_low")}</option>
-        </select>
-      </span>
-      <span className={cx("inline-flex min-w-0 max-w-full items-center gap-1.5", !todo.project && "text-ink-3")}>
-        <Icon name="folder" size={13} stroke={2} className="shrink-0" />
-        <span className="whitespace-nowrap">{t("todos.project_label")}</span>
-        <select
-          aria-label={t("todos.project_label")}
-          value={todo.project ?? ""}
-          onChange={(e) => void save({ project: e.target.value })}
-          className={cx(PLAN_FIELD, "min-w-0 max-w-md truncate", !todo.project && "text-ink-3")}
-          data-testid="todo-plan-project"
-        >
-          <option value="">{t("todos.project_none")}</option>
-          {projects.map((p, index) => (
-            <option key={p.slug || `project-${index}`} value={p.slug ?? ""}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </span>
+      {dueEditor}
+      {remindEditor}
+      {priorityEditor}
+      {projectEditor}
     </div>
   );
 }

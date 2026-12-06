@@ -1,4 +1,9 @@
 {
+  "todo_detail_area": "To-dos",
+  "todo_detail_title": "New to-do details",
+  "todo_detail_hint": "See dates and priority at the top, with quick access to Agents and task instructions.",
+  "todo_detail_activation": "Immediately, including a to-do that is already open.",
+  "todo_detail_rollback": "Turn this off to use the previous layout. Your to-dos and edits are kept.",
   "new_badge": "New",
   "impact": "Impact",
   "intro": "Try features that are still being finished, or switch between the stable way of doing something and a new one. If something doesn't work well, come back here and choose the default.",

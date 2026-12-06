@@ -1,4 +1,9 @@
 {
+  "todo_detail_area": "待办",
+  "todo_detail_title": "新版待办详情",
+  "todo_detail_hint": "在顶部查看日期和优先级，快速打开 Agent 对话和任务指令。",
+  "todo_detail_activation": "立即生效，已打开的待办也会更新。",
+  "todo_detail_rollback": "关闭后恢复原来的布局。待办和已保存的编辑都会保留。",
   "new_badge": "新",
   "impact": "影响",
   "intro": "体验仍在完善中的新功能，或在稳定版与新版体验之间自由切换。若使用不习惯，随时回到此处切回默认选项即可。",

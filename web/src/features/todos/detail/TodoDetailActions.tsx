@@ -20,6 +20,7 @@ export function TodoDetailActions({
   completeLabel,
   menu,
   v2MenuItems,
+  agentsInDetail,
 }: {
   overviewItems: ReactNode[];
   instead?: string;
@@ -34,6 +35,7 @@ export function TodoDetailActions({
   completeLabel: string;
   menu: ReturnType<typeof useMenu>;
   v2MenuItems: MenuItem[];
+  agentsInDetail?: boolean;
 }) {
   return (
     <header
@@ -82,7 +84,7 @@ export function TodoDetailActions({
         {isWorkGoalV2 ? (
           <>
             {open && workGoalActions?.primaryAction === "open_agent" && workGoalActions.activeAgent ? (
-              <Button
+              agentsInDetail ? null : <Button
                 tone={instead || canRetry ? "secondary" : "accent"}
                 size="sm"
                 icon="terminal"

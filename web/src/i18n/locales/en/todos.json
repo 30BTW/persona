@@ -1,4 +1,6 @@
 {
+  "detail_notes": "Notes",
+  "detail_instructions": "Task instructions",
   "deliverables_title": "Deliverables",
   "reopened": "To-do reopened",
   "completed": "To-do completed",

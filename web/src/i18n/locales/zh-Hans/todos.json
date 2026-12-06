@@ -1,4 +1,6 @@
 {
+  "detail_notes": "备注",
+  "detail_instructions": "任务指令",
   "deliverables_title": "交付产物",
   "reopened": "已重新打开待办",
   "completed": "已完成待办",

@@ -3309,6 +3309,16 @@ open even if the hub recorded a completion time. Searching opens matching groups
 a manual fold during search is temporary. Do not echo a direction's Needs you count as an identical bare total. On
 compact personal rows, direction and project labels share a width limit so they yield space to the title.
 
+### To-do detail layout trial (web, #24096)
+
+For people organizing their own work or checking work they handed to Persona, the browser-local Labs trial puts Due,
+Reminder, Priority and Created directly below the title. The properties reuse the plan's fields in a Dialog, and
+Project lives in the action menu with a chip when assigned. Linked Agents share one disclosure with live status,
+latest progress and elapsed time. Agents that need a reply are visible while folded, and each conversation opens
+through the existing drill-down. Task instructions and personal notes use the shared full-text disclosure after four
+lines and expand on focus for editing. The Progress canvas starts folded when it has only routine activity. The brief
+and criteria follow the instructions. Both layouts read and write the same to-do.
+
 ### Smart Categories on Web To-dos
 
 Smart Categories (#21001) serve people organizing to-dos that span several areas of their life. An empty category list

@@ -35,12 +35,14 @@ export function ReviewChecklist({
   compact = false,
   hideWaitInfo = false,
   verificationDetails = false,
+  wrapHeader = false,
 }: {
   todo: Todo;
   lookup?: SessionLookup;
   compact?: boolean;
   hideWaitInfo?: boolean;
   verificationDetails?: boolean;
+  wrapHeader?: boolean;
 }) {
   const cachedDirectionNames = useCachedDirectionNames();
   const assistant = useStore((s) => s.assistant);
@@ -98,11 +100,15 @@ export function ReviewChecklist({
   );
   return (
     <section data-testid="review-checklist" className="mt-4 rounded-control bg-surface p-3 shadow-hairline">
-      <div className="flex items-center gap-2">
-        <span className="text-[12.5px] font-semibold text-ink-2">{t("assistant-tasks.review_title")}</span>
+      <div className={cx("flex items-center gap-2", wrapHeader && "flex-wrap gap-y-1")}>
+        <span className={cx("text-[12.5px] font-semibold text-ink-2", wrapHeader && "whitespace-nowrap")}>{t("assistant-tasks.review_title")}</span>
         <ReviewBadge todo={todo} />
-        <span className="flex-1" />
-        {sup.expect_minutes ? <span className="text-[12px] text-ink-3">{t("assistant-tasks.review_expect", { minutes: sup.expect_minutes })}</span> : null}
+        {!wrapHeader && <span className="flex-1" />}
+        {sup.expect_minutes ? (
+          <span className={cx("text-[12px] text-ink-3", wrapHeader && "ml-auto whitespace-nowrap")}>
+            {t("assistant-tasks.review_expect", { minutes: sup.expect_minutes })}
+          </span>
+        ) : null}
       </div>
       {list.length === 0 ? (
         <p className="mt-2 text-[12.5px] text-ink-3">{t("assistant-tasks.review_none")}</p>

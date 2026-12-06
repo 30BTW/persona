@@ -4,6 +4,7 @@ import type { UIView } from "../../../lib/extension-ui";
 import { useStore } from "../../../lib/store";
 import { resolvePageBindings } from "../../../lib/view-expr";
 import { Dialog, IconButton, cx } from "../../../ui/atoms";
+import { DisclosureHeader } from "../../../ui/DisclosureSection";
 import { Icon } from "../../../ui/icons";
 import { When } from "../../../ui/When";
 import { INERT, ViewSections } from "../../../views/extensions/view-sections-lazy";
@@ -28,23 +29,26 @@ export function VisualCanvas({
   journey,
   personal,
   mode,
+  compactEmpty,
   children,
 }: {
   journey: TodoJourney;
   personal: boolean;
   mode?: VisualCanvasMode;
+  compactEmpty?: boolean;
   children?: ReactNode;
 }) {
   const density = useStore((state) => state.assistant?.visual_answers_density ?? "auto");
   const fallback = journey.adaptive_visual;
   const adaptive = density === "text_only" ? undefined : fallback;
   const defaultMode = mode ?? (adaptive && !adaptive.stale ? "adaptive" : "facts");
-  const [collapsed, setCollapsed] = useState(false);
+  const [chosenCollapsed, setCollapsed] = useState<boolean>();
+  const collapsed = chosenCollapsed ?? (compactEmpty === true);
   const [zoomed, setZoomed] = useState(false);
   const [chosenMode, setChosenMode] = useState<VisualCanvasMode>(defaultMode);
   const [model, setModel] = useState<Record<string, unknown>>(fallback?.view.model ?? {});
   useEffect(() => {
-    setCollapsed(false);
+    setCollapsed(undefined);
     setZoomed(false);
     setChosenMode(defaultMode);
     setModel(journey.adaptive_visual?.view.model ?? {});
@@ -73,7 +77,7 @@ export function VisualCanvas({
       </> : <span>{t("todo-journey.freshness_empty")}</span>}
     </div>
   );
-  if (isMinimalJourney(journey, personal, Boolean(fallback)) || activeMode !== "facts" && !children && !adaptive) return null;
+  if ((compactEmpty === undefined && isMinimalJourney(journey, personal, Boolean(fallback))) || activeMode !== "facts" && !children && !adaptive) return null;
   const facts = (full = false) => <>{fallback && <p data-testid="todo-adaptive-summary" className="border-b border-line/60 px-3 py-2 text-meta leading-relaxed text-ink-2">{fallback.summary}</p>}<TodoJourneyTimeline events={journey.events} full={full} /></>;
   const generated = adaptive && resolvedAdaptive && (
     <div data-testid="todo-adaptive-visual" className="min-w-0">
@@ -97,19 +101,30 @@ export function VisualCanvas({
   return (
     <>
       <section data-testid="todo-visual-canvas" data-mode={activeMode} aria-label={t("todo-journey.canvas_title")} className="mt-3 overflow-hidden rounded-control border border-line bg-canvas">
-        <div className="flex min-h-8 flex-wrap items-center gap-1 border-b border-line/60 px-2 py-1">
-          <button
+        <div className={compactEmpty
+          ? cx("flex flex-wrap items-center", !collapsed && "gap-x-1 border-b border-line pr-2")
+          : "flex min-h-8 flex-wrap items-center gap-1 border-b border-line/60 px-2 py-1"}>
+          {compactEmpty ? (
+            <DisclosureHeader
+              open={!collapsed}
+              onToggle={() => setCollapsed(!collapsed)}
+              testId="todo-visual-canvas-toggle"
+              className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-control px-3 py-1.5 text-meta font-medium text-ink-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-h-11"
+            >
+              {t("todo-journey.canvas_title")}
+            </DisclosureHeader>
+          ) : <button
             type="button"
             data-testid="todo-visual-canvas-toggle"
             aria-expanded={!collapsed}
-            onClick={() => setCollapsed((value) => !value)}
+            onClick={() => setCollapsed(!collapsed)}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-submeta font-medium text-ink-2 focus-visible:outline-2 focus-visible:outline-accent"
           >
             <Icon name="chevron" size={11} className={cx("shrink-0 text-ink-3 transition-transform", collapsed && "-rotate-90")} />
             <span className="truncate">{t("todo-journey.canvas_title")}</span>
             <span className="shrink-0 font-normal text-ink-3">· {modeLabel}</span>
-          </button>
-          {(adaptive || children) && (
+          </button>}
+          {(!compactEmpty || !collapsed) && (adaptive || children) && (
             <div role="group" aria-label={t("todo-journey.canvas_mode_label")} className="flex shrink-0 gap-0.5">
               {adaptive && <button
                 type="button"
@@ -134,8 +149,8 @@ export function VisualCanvas({
               >{t("todo-journey.canvas_relationships")}</button>}
             </div>
           )}
-          <IconButton icon="expand" label={t("todo-journey.canvas_expand")} onClick={() => setZoomed(true)} size={24} iconSize={12} />
-          <IconButton icon="collapse" label={t("todo-journey.canvas_collapse")} onClick={() => setCollapsed(true)} size={24} iconSize={12} />
+          {(!compactEmpty || !collapsed) && <IconButton icon="expand" label={t("todo-journey.canvas_expand")} onClick={() => setZoomed(true)} size={24} iconSize={12} />}
+          {!compactEmpty && <IconButton icon="collapse" label={t("todo-journey.canvas_collapse")} onClick={() => setCollapsed(true)} size={24} iconSize={12} />}
         </div>
         {fallback && <div data-testid="todo-adaptive-chrome" className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line/60 px-3 py-1 text-submeta text-ink-3">
           <span className="shrink-0">{t("todo-journey.canvas_ai_generated")}</span>
