@@ -1425,14 +1425,17 @@ legacy 404 intact. `python3 -I scripts/mock/test_direction_tree_mock.py` checks 
 `OutsideDirectionsUITests` uses it through `PERSONA_OUTSIDE_DIRECTIONS_HUB` for the mixed sidebar's interactions and for
 sidebar / To-dos / Agents captures in light and dark, at default and AX5 text (`PERSONA_SHOTS` saves them).
 
-`MOCK_DASHBOARDS=1|off|empty|removed|pinned` (`scripts/mock/dashboards_mock.py`, #15017) plays the default manager's
+`MOCK_DASHBOARDS=1|off|empty|removed|pinned|watch` (`scripts/mock/dashboards_mock.py`, #15017, #13020, #24378) plays the default manager's
 Dashboards for the clients: the `assistant_pages` feature, the `dashboards` switch in `GET`/`PUT /api/v1/assistant`, the
 `-pages` places appended to `GET /api/v1/extensions/-/ui` (the index while a page is kept or one waits in Recently
-removed, then up to three pinned pages) and their pages over `POST /api/v1/extensions/-pages/-/ui/{index|pg_…}`. A tap on
+removed, then up to three pinned pages, plus `g_…` Overview cards with `?pages_overview=1`) and their pages over
+`POST /api/v1/extensions/-pages/-/ui/{index|pg_…|g_…}`. A tap on
 the running page's Done today answers the toast and a footer line "Received"; `GET /mock/dashboards?advance=1` moves it
 on to delivered, working and the page's update. Pinning, removing and the switch push `assistant_pages` and
 `extension_ui {invalidate}`. `off` keeps the pages with the switch off and `empty` has the switch on with nothing kept:
-both list nothing, for before / after captures; `removed` lists the index alone; `pinned` three pinned pages. Without
+both list nothing, for before / after captures; `removed` lists the index alone; `pinned` three pinned pages; `watch`
+the four fixture watch pages plus Morning run. **Show on Overview** works for watch and non-watch pages; non-watch
+cards exercise the bounded read-only root projection, fallback and timestamp. Without
 `MOCK_EXTENSIONS=1` it also announces UI slots and lists only its own places. `python3 scripts/mock/test_dashboards_mock.py`
 checks it.
 

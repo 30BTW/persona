@@ -288,12 +288,22 @@ line is; only the push waits for the switch.
 before the first), the trend's spark, and for a status light its icon and color; a tripped watch's row has icon
 `warning` in `amber`. Never a badge or a count.
 
-**Overview (web).** A kept watch page the owner put on Overview has an `overview_card` place: id `g_` + the page id's
-16 hex digits, opening the page; it draws the watch section alone (a table's first 5 rows) with the page's title.
+**Overview (web).** A kept page the owner put on Overview has an `overview_card` place: id `g_` + the page id's
+16 hex digits, opening the page. A watch page draws the watch section alone (a table's first 5 rows) with the page's
+title, unchanged. A kept non-watch page (#24378) instead draws its validated stored root View, at UI version 10 or
+below: at most 2 sections and 12 items including the hub's localized **Updated …** caption from the server-recorded
+content time. The projection uses the existing read-only section filtering, drops detail pages, refresh timers and all
+model-owned actions, and retains the root's mandatory plain-text `fallback`. A root that no longer validates uses the
+existing broken-page fallback; a valid rich projection that does not fit the requesting client's UI version degrades
+to its text fallback and timestamp. A failed refresh leaves the web's last good snapshot in place.
+
 These places are listed only to a request that asks with `?pages_overview=1` on `GET /api/v1/extensions/-/ui`, which
 the web sends and the iPhone and Android apps do not, so they never show up in the apps' Settings, where those apps
-draw extensions' Overview cards. The web Overview arranges and hides them as any card; the page footer has a **Show on
-Overview** switch, drawn only for a request whose `context.platform` is the web or the desktop app.
+draw extensions' Overview cards. The web Overview arranges and hides them as any card; every kept page's footer has a
+**Show on Overview** switch, drawn only for a request whose `context.platform` is the web or the desktop app. Content
+writes, patches, renames, removal (including conversation deletion), restoration and version restoration invalidate
+an enabled card through the existing coalesced `extension_ui` path. No refresh timer, model call or per-card digest
+read is added.
 
 ### The footer
 

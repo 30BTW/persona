@@ -22,12 +22,26 @@ func conversationDeletionKey(machine, session string) string {
 // never an instance's cached whole map. The row lock also orders search commits
 // from overlapping manager processes before deletion and index cleanup.
 func (d *DB) PutConversationDeletion(ctx context.Context, machine, session string, row json.RawMessage) error {
-	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+	_, err := d.PutConversationDeletionPages(ctx, machine, session, row)
+	return err
+}
+
+// PutConversationDeletionPages is PutConversationDeletion with the kept page IDs its transaction actually moved to
+// Recently removed. Callers invalidating Dashboard places use these committed IDs rather than a pre-transaction snapshot.
+func (d *DB) PutConversationDeletionPages(ctx context.Context, machine, session string, row json.RawMessage) ([]string, error) {
+	var removed []string
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		// The pages it kept for the owner go to Recently removed, and its drafts go, in the same transaction
 		// (Dashboards, #15017). First: the pages' lock comes before any setting row's (assistant_pages.go).
 		if machine != "" && session != "" {
-			if _, err := RemoveConversationAssistantPagesTx(ctx, tx, machine, session, time.Now()); err != nil {
+			pages, err := RemoveConversationAssistantPagesTx(ctx, tx, machine, session, time.Now())
+			if err != nil {
 				return err
+			}
+			for _, p := range pages {
+				if p.KeptAt != nil {
+					removed = append(removed, p.ID)
+				}
 			}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO settings (key,value,updated_at) VALUES ($1,'{}',now()) ON CONFLICT (key) DO NOTHING`, ConversationDeletionsKey); err != nil {
@@ -82,6 +96,7 @@ func (d *DB) PutConversationDeletion(ctx context.Context, machine, session strin
 		}
 		return dropConversationHistoryTx(ctx, tx, machine, session)
 	})
+	return removed, err
 }
 
 // ConversationDeletion is an authoritative read, including when this process

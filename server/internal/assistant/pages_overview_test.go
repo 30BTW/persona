@@ -36,9 +36,6 @@ func TestWatchOverviewPlacesGatingAndDrawing(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := keptPage(t, database, "Morning run", "main", now.Add(-time.Hour), false)
-	if _, _, err := database.SetAssistantPageOverview(ctx, plain.ID, true, now); err != nil {
-		t.Fatal(err)
-	}
 
 	// Add an 8-row table reading to onOv.
 	eightRows := [][]string{
@@ -118,7 +115,7 @@ func TestWatchOverviewPlacesGatingAndDrawing(t *testing.T) {
 		t.Fatalf("full page table rows = %d, want 8", gotRows)
 	}
 
-	// 3. Refusals: actions on Overview card 400; off-overview, removed, non-watch, unknown 404.
+	// 3. Refusals: actions on Overview card 400; off-overview, removed, non-watch off-overview, unknown 404.
 	if _, err := pagesUI(t, s, wantGID, wire.UIRequest{Action: "persona.refresh"}); !pagesRefused(err, http.StatusBadRequest) {
 		t.Fatalf("action on overview card should 400: %v", err)
 	}

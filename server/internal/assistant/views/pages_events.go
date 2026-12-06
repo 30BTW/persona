@@ -131,10 +131,33 @@ type pageEvents struct {
 	refresh pageRefreshState
 }
 
-// pageWritten: what page id draws changed (an Agent wrote it), and so the time the index shows for it.
-func (c *Component) pageWritten(id string) {
-	c.PageChanged(id, PageContent)
+// pageWritten: what page p draws changed (an Agent wrote it), and so the time the index shows for it and any enabled
+// Overview snapshot.
+func (c *Component) pageWritten(p *db.AssistantPageRow) {
+	if p == nil {
+		return
+	}
+	c.PageChanged(p.ID, PageContent)
 	c.PageChanged(PagesIndex, indexTime)
+	c.pageOverviewChanged(p)
+}
+
+// pageOverviewChanged invalidates the enabled card through the same coalesced queue for watch and stored-root pages.
+func (c *Component) pageOverviewChanged(p *db.AssistantPageRow) {
+	if p != nil && p.OnOverview {
+		c.PageChanged(OverviewCardID(p.ID), PageContent)
+	}
+}
+
+// PageConversationRemoved invalidates a page moved to Recently removed with its conversation, including its enabled
+// Overview snapshot. Keeping the row lookup here leaves the root deletion adapter to name only the page id.
+func (c *Component) PageConversationRemoved(ctx context.Context, id string) {
+	c.PageChanged(id, PageContent)
+	if st, ok := c.PageStore(); ok {
+		if p, err := st.AssistantPage(ctx, id); err == nil {
+			c.pageOverviewChanged(p)
+		}
+	}
 }
 
 // pageReadingChanged: a watch reading landed on page p; invalidate the page, the index glance and its Overview card.
@@ -144,9 +167,7 @@ func (c *Component) pageReadingChanged(p *db.AssistantPageRow) {
 	}
 	c.PageChanged(p.ID, PageContent)
 	c.PageChanged(PagesIndex, PageContent)
-	if len(p.Watch) > 0 && p.OnOverview {
-		c.PageChanged(OverviewCardID(p.ID), PageContent)
-	}
+	c.pageOverviewChanged(p)
 }
 
 // PageChanged: ui of the pages changed as c says; the apps are told when its turn comes.

@@ -1527,13 +1527,15 @@ so the sidebar entry, the full page (`/extension/-pages/<id>`), the deep link, t
   three), after the extensions' places; `assistant_pages` (a page kept, pinned, unpinned, renamed, removed or restored, or
   the switch turned) asks for the list again (`lib/extension-slots.ts`). A page's content change is the ordinary
   `extension_ui {extension: "-pages", id, invalidate: true}`.
-- **Phase 2 watch pages and Overview cards (#13020)**: `uiPlaces` adds `?pages_overview=1` when asking for all slots or
-  `overview_card` (`lib/extension-ui.ts`), so kept watch pages marked **Show on Overview** are listed as ordinary
-  `overview_card` places (`id: g_<16 hex>`, `opens: pg_<16 hex>`). They render, arrange, resize and hide on Overview like
+- **Watch pages and stored-root Overview cards (#13020, #24378)**: `uiPlaces` adds `?pages_overview=1` when asking for all slots or
+  `overview_card` (`lib/extension-ui.ts`), so kept Dashboard pages marked **Show on Overview** are listed as ordinary
+  `overview_card` places (`id: g_<16 hex>`, `opens: pg_<16 hex>`). Watch pages keep their existing watch-only card;
+  a non-watch page supplies a validated read-only root projection bounded to 2 sections / 12 items, with its text
+  fallback and the server-recorded content timestamp, and no model-owned action. They render, arrange, resize and hide on Overview like
   any other Overview card, reload on `assistant_pages` (places list) and `extension_ui {extension: "-pages", id: "g_…",
   invalidate: true}` (card content), open `/extension/-pages/<pg id>` when tapped, and never appear in the sidebar or
   Settings › Extensions. `uiContext` reports `context.platform` as `desktop` inside the Electron desktop app
-  (`window.personaDesktop`) and `web` in a browser so the watch page footer includes **Show on Overview**. In
+  (`window.personaDesktop`) and `web` in a browser so every kept page's footer includes **Show on Overview**. In
   `views/extensions/ViewBody.tsx`, a lone `metric` allows long watch questions and details to wrap instead of truncating,
   a `row`'s `value` caps at `max-w-[45%]` so long status texts truncate instead of squeezing out the row's title, and
   `views/settings/ExtensionView.tsx` reconciles view-returning row switch actions (`persona.alert`, `persona.overview`)
@@ -1554,12 +1556,12 @@ so the sidebar entry, the full page (`/extension/-pages/<id>`), the deep link, t
 
 To see it: the mock hub with `MOCK_DASHBOARDS=1` (`scripts/mock/dashboards_mock.py`; `off`, `empty`, `removed`, `pinned`
 and `watch` for the other states) and `npx vite`. `node web/e2e/dashboards.mjs` (its header says how to start both) checks
-phase 1 in light and dark at 1280 and 390 wide in each language, compares the sidebar with the switch off and on with
+phase 1 plus the D3a non-watch owner switch and read-only Overview card in light and dark at 1280 and 390 wide in each language (`--d3a-only` runs just that focused acceptance path), compares the sidebar with the switch off and on with
 nothing kept against a build of `origin/main` pixel by pixel (`--before`), and, with `--extensions`, that Dashboards stays
 in the list beside three extension nav pages. `node web/e2e/dashboards-watch.mjs` checks phase 2 against
 `MOCK_DASHBOARDS=watch`: the four displays (empty, normal, alert), index rows, footer states, Overview watch cards,
 `zh-Hans` / `ja`, desktop platform context, and pixel-identical sidebar and Overview against `origin/main` in `off` and
-phase-1 (`1`) modes.
+phase-1 (`1`) modes. `--layout-only` runs only the default / no-pin pixel and places-request-count comparison.
 
 ### External sources (#15518)
 

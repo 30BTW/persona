@@ -131,7 +131,7 @@ func (r *pageRequest) tap(ctx context.Context, p *db.AssistantPageRow) (extensio
 
 // tapAnswer is the page with tap a's state in its footer, and Received.
 func (r *pageRequest) tapAnswer(ctx context.Context, p *db.AssistantPageRow, sub string, a *db.AssistantPageActionRow) (extension.ActionResult, error) {
-	v := drawPage(p, sub, a, r.l, r.loc, r.now, r.s.host.WebBase(ctx))
+	v := drawPageWith(p, sub, a, pageDrawExtra{platform: r.platform}, r.l, r.loc, r.now, r.s.host.WebBase(ctx))
 	if err := r.fit(&v); err != nil {
 		return extension.ActionResult{Toast: pageWord(r.l, "received")}, nil
 	}

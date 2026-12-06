@@ -416,7 +416,7 @@ func (s *Component) pageUpdate(ctx context.Context, st PageStore, c PageCaller, 
 	if row.Status == db.AssistantPageDraft {
 		s.RedrawPageOffer(ctx, row, v)
 	} else {
-		s.pageWritten(row.ID)
+		s.pageWritten(row)
 	}
 	return assistantwire.ToolJSON(map[string]any{"version": row.Version})
 }
@@ -582,6 +582,7 @@ func (s *Component) pageRemove(ctx context.Context, st PageStore, c PageCaller, 
 	}
 	if changed {
 		s.host.PageRoutineRemoved(ctx, row.ID, row.RoutineID)
+		s.pageOverviewChanged(row)
 	}
 	s.pagesTold(ctx, row.ID, changed)
 	return assistantwire.ToolJSON(map[string]any{"status": row.Status})
@@ -701,12 +702,12 @@ func readOnlySection(sec wire.Section) (wire.Section, bool) {
 		if slices.Contains(readOnlyRefused, e.Type) {
 			continue
 		}
-		e.Action, e.Button, e.Actions, e.Buttons = nil, nil, nil, nil
+		e.Action, e.Button, e.Actions, e.Buttons, e.Control = nil, nil, nil, nil, nil
 		e.Expand, e.Load, e.Comment, e.Reply, e.Context, e.MarkViewed, e.Draft, e.Navigate = nil, nil, nil, nil, nil, nil, nil, nil
 		e.Crumbs, e.Threads = nil, nil
 		e.Tiles = slices.Clone(e.Tiles)
 		for i := range e.Tiles {
-			e.Tiles[i].Action, e.Tiles[i].Actions = nil, nil
+			e.Tiles[i].Action, e.Tiles[i].Actions, e.Tiles[i].Control = nil, nil, nil
 		}
 		e.Nodes = slices.Clone(e.Nodes)
 		for i := range e.Nodes {
@@ -928,6 +929,23 @@ func (c *Component) pageOffer(ctx context.Context, id string) bool {
 	}
 	_, err := ps.AssistantPageByOffer(ctx, id)
 	return err == nil
+}
+
+// conversationDeletionWriter is the legacy store's conversation-deletion operation.
+type conversationDeletionWriter interface {
+	PutConversationDeletion(context.Context, string, string, json.RawMessage) error
+}
+
+// DeleteConversationPages commits a conversation deletion and returns the kept page IDs to invalidate. New stores
+// return the transaction's actual IDs; the snapshot remains only as the compatibility path for older store adapters.
+func (c *Component) DeleteConversationPages(ctx context.Context, store conversationDeletionWriter, machine, id string, raw json.RawMessage) ([]string, error) {
+	if pages, ok := store.(interface {
+		PutConversationDeletionPages(context.Context, string, string, json.RawMessage) ([]string, error)
+	}); ok {
+		return pages.PutConversationDeletionPages(ctx, machine, id, raw)
+	}
+	kept := c.ConversationKeptPages(ctx, machine, id)
+	return kept, store.PutConversationDeletion(ctx, machine, id, raw)
 }
 
 // ConversationKeptPages are the ids of the pages conversation id on machine keeps, which go to Recently removed when

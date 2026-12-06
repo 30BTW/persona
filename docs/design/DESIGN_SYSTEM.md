@@ -4064,8 +4064,8 @@ a page's title is "Ownership line (#15017)" below. What the iPhone and iPad do o
   icon tile in its color (an empty watch keeps the page's own icon). The footer is the hub's too: caption lines
   (Checked … · next check, Checking now…, Updates paused), one-line buttons (Refresh now, Pause / Resume updates) and the
   Alert me row with a system switch, which shows a change at once and puts the old value back when the hub refuses it.
-- **No watch cards in Settings.** Settings home and Settings › Extensions draw extensions' `overview_card` places; one
-  whose extension id starts with "-" (Dashboards' watch cards, `g_…`, which the hub lists only to the web's Overview) is
+- **No Dashboard cards in Settings.** Settings home and Settings › Extensions draw extensions' `overview_card` places; one
+  whose extension id starts with "-" (Dashboards' watch or stored-root cards, `g_…`, which the hub lists only to the web's Overview) is
   never asked for or drawn there.
 
 ## A card pinned to the top of a conversation (#23000)

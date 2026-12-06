@@ -1183,7 +1183,6 @@ func waitCardAction(t *testing.T, database *db.DB, conversation, card string) *d
 	return a
 }
 
-// A deleted conversation's pages go to Recently removed with it, and come back as the main conversation's.
 func TestPagesOfADeletedConversation(t *testing.T) {
 	s, hub, database := pagesToolService(t)
 	ctx := context.Background()
@@ -1191,6 +1190,10 @@ func TestPagesOfADeletedConversation(t *testing.T) {
 	if code, _ := postCardAction(t, s, "conv-1", card, views.PageOfferKeep); code != http.StatusOK {
 		t.Fatalf("keep: %d", code)
 	}
+	if _, _, err := database.SetAssistantPageOverview(ctx, id, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	gid := views.OverviewCardID(id)
 	draft, _ := createPage(t, s, database, "conv-1", "Weekly watch")
 	lists := len(hub.sent("assistant_pages"))
 	if err := s.deleteConversation(ctx, "server", "conv-1"); err != nil {
@@ -1203,9 +1206,7 @@ func TestPagesOfADeletedConversation(t *testing.T) {
 	if d, _ := database.AssistantPage(ctx, draft); d.Status != db.AssistantPageRemoved || d.Listed() {
 		t.Fatalf("its draft goes, unlisted: %+v", d)
 	}
-	if len(hub.sent("assistant_pages")) <= lists {
-		t.Fatal("the places are told")
-	}
+	waitFor(t, "Overview removal", func() bool { return len(hub.sent("assistant_pages")) > lists && len(pageInvalidations(hub, gid)) > 0 })
 	index := mustPage(t, s, views.PagesIndex, wire.UIRequest{}).View
 	if row := pageItem(index, "removed:"+id); row.Title != "Reading list" {
 		t.Fatalf("listed in Recently removed: %+v", index.Sections)

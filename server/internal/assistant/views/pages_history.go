@@ -229,9 +229,7 @@ func (r *pageRequest) restoreVersion(ctx context.Context, p *db.AssistantPageRow
 	}
 	r.s.cancelPageRefresh(p.ID)
 	r.s.pagesTold(ctx, p.ID, true)
-	if len(restored.Watch) > 0 && restored.OnOverview {
-		r.s.PageChanged(OverviewCardID(p.ID), PageContent)
-	}
+	r.s.pageOverviewChanged(restored)
 	toast := pageWord(r.l, "version_restored")
 	if r.version >= 3 {
 		return extension.ActionResult{Pop: true, Toast: toast}, nil

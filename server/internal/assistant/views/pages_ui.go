@@ -159,8 +159,8 @@ func (c *Component) PagePlaces(ctx context.Context, l i18n.Lang) []extmgr.UIPlac
 	return c.pagePlacesFor(ctx, l, "", false)
 }
 
-// pagePlacesFor returns the -pages places for placement, including overview_card entries (`g_<hex>`) for kept watch
-// pages with on_overview only when overview is true (`?pages_overview=1`) and placement is empty or `overview_card`.
+// pagePlacesFor returns the -pages places for placement, including overview_card entries (`g_<hex>`) for kept pages
+// with on_overview only when overview is true (`?pages_overview=1`) and placement is empty or `overview_card`.
 func (c *Component) pagePlacesFor(ctx context.Context, l i18n.Lang, placement string, overview bool) []extmgr.UIPlace {
 	st, ok := c.PageStore()
 	if !ok || !c.DashboardsOn(ctx) {
@@ -196,7 +196,7 @@ func (c *Component) pagePlacesFor(ctx context.Context, l i18n.Lang, placement st
 	}
 	if wantOverview {
 		for _, p := range kept {
-			if len(p.Watch) > 0 && p.OnOverview {
+			if p.OnOverview {
 				out = append(out, pageOverviewPlace(p))
 			}
 		}
@@ -482,8 +482,8 @@ func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) 
 		}
 		if err == nil {
 			r.s.pagesTold(ctx, id, changed)
-			if changed && len(p.Watch) > 0 && p.OnOverview {
-				r.s.PageChanged(OverviewCardID(id), PageContent)
+			if changed {
+				r.s.pageOverviewChanged(p)
 			}
 			if r.version >= 3 {
 				return extension.ActionResult{Pop: true, Toast: toast("renamed")}, nil
@@ -498,9 +498,7 @@ func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) 
 				r.s.cancelPageRefresh(id)
 				_, _, _ = r.st.ClearAssistantPageRefresh(ctx, id, r.now)
 				r.s.host.PageRoutineRemoved(ctx, id, p.RoutineID)
-				if len(p.Watch) > 0 && p.OnOverview {
-					r.s.PageChanged(OverviewCardID(id), PageContent)
-				}
+				r.s.pageOverviewChanged(p)
 			}
 			r.s.pagesTold(ctx, id, changed)
 			return r.indexResult(ctx, p, toast("removed_toast"))
@@ -515,9 +513,7 @@ func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) 
 		case err == nil:
 			if changed {
 				r.s.host.PageRoutineRestored(ctx, id, p.RoutineID)
-				if len(p.Watch) > 0 && p.OnOverview {
-					r.s.PageChanged(OverviewCardID(id), PageContent)
-				}
+				r.s.pageOverviewChanged(p)
 			}
 			r.s.pagesTold(ctx, id, changed)
 			return again(toast("restored"))
@@ -731,7 +727,21 @@ func drawPageWith(p *db.AssistantPageRow, sub string, last *db.AssistantPageActi
 		v.Sections = append([]wire.Section{sec}, v.Sections...)
 	}
 	v.Sections = append(v.Sections, pageFooterWith(p, watch, last, extra, l, loc, now, web))
+	if countPageComponents(v.Sections) > wire.ItemsMost {
+		footer := &v.Sections[len(v.Sections)-1]
+		footer.Items = slices.DeleteFunc(footer.Items, func(item wire.Component) bool { return item.Key == "persona.overview" })
+	}
 	return v
+}
+
+func countPageComponents(sections []wire.Section) int {
+	n := 0
+	for _, sec := range sections {
+		for _, item := range sec.Items {
+			n += max(1, len(item.Tiles)+len(item.Nodes)+len(item.Pins)+len(item.Markers))
+		}
+	}
+	return n
 }
 
 // pageActionForExtension makes a card's action one an extension page has: a reply is the action's id alone (its

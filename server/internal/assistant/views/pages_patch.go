@@ -114,7 +114,7 @@ func (c *Component) pagePatch(ctx context.Context, st PageStore, p *db.Assistant
 		}
 		c.PageReadingWritten(ctx, row)
 	}
-	c.pageWritten(row.ID)
+	c.pageWritten(row)
 	out := map[string]any{"id": row.ID, "version": row.Version, "updated_at": row.ContentAt}
 	if hasReading {
 		out["reading"] = true

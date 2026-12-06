@@ -450,7 +450,7 @@ func pageWatchFooterControls(p *db.AssistantPageRow, watch *wire.PageWatch, plat
 			},
 		})
 	}
-	if watch != nil && isOverviewPlatform(platform) {
+	if isOverviewPlatform(platform) {
 		items = append(items, wire.Component{
 			Type:  wire.ComponentRow,
 			Key:   "persona.overview",
@@ -819,9 +819,6 @@ func (r *pageRequest) pageWatchAction(ctx context.Context, p *db.AssistantPageRo
 		}
 		return r.pageResult(ctx, p, r.state.P, watchWord(r.l, key))
 	case "persona.overview":
-		if len(p.Watch) == 0 {
-			return extension.ActionResult{}, pagesRefusal(http.StatusBadRequest, "bad_request", "bad_action")
-		}
 		raw, has := r.in.Values["overview"]
 		if !has {
 			raw = r.in.Values["on"]
