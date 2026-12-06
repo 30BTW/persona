@@ -38,7 +38,6 @@
   "review_cta_rerun": "再レビュー",
   "review_cta_running": "レビュー中…",
   "review_model_label": "レビューモデル",
-  "review_model_option_default": "{label}（デフォルト）",
   "invalid_reviewer_error": "選択したレビューモデルは現在利用できません。利用可能な候補を更新しましたので、別のモデルを選択してもう一度お試しください。",
   "authorize_cta": "承認して有効化",
   "authorizing_cta": "承認中…",

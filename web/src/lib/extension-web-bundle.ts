@@ -89,9 +89,22 @@ export interface WebBundleReviewerSelection {
   effort?: string;
 }
 
+export interface WebBundleReviewModel {
+  id: string;
+  name?: string;
+  efforts?: string[];
+  default_effort?: string;
+  no_effort?: boolean;
+  default?: boolean;
+}
+
 export interface WebBundleReviewOption extends WebBundleReviewerSelection {
   label: string;
   default?: boolean;
+  agent?: string;
+  direct?: boolean;
+  machine_id?: string;
+  models?: WebBundleReviewModel[];
 }
 
 export interface WebBundleReviewJob {
@@ -273,24 +286,47 @@ export function serializeReviewerSelection(
   };
 }
 
+/** Extracts the bare local launcher name from a non-direct option (`launcher.<name>` -> `<name>`). */
+export function reviewOptionLauncher(
+  option?: Pick<WebBundleReviewOption, "provider" | "direct" | "machine_id"> | null,
+): string | undefined {
+  if (!option || option.direct || !option.machine_id?.trim()) return undefined;
+  const provider = option.provider.trim();
+  if (!provider.startsWith("launcher.")) return undefined;
+  const launcher = provider.slice("launcher.".length).trim();
+  return launcher || undefined;
+}
+
 /** Picks the server-marked default review option, falling back to the first option when none is marked default. */
 export function defaultReviewOption(options?: readonly WebBundleReviewOption[]): WebBundleReviewOption | undefined {
   if (!options?.length) return undefined;
   return options.find((opt) => opt.default) ?? options[0];
 }
 
-/** Keeps an existing manual selection while it stays in `options`, otherwise falls back to the current default. */
+/** True when `selection` matches the server's default reviewer option (provider, model, and effort). */
+export function isDefaultReviewerSelection(
+  options?: readonly WebBundleReviewOption[],
+  selection?: WebBundleReviewerSelection | null,
+): boolean {
+  const def = defaultReviewOption(options);
+  if (!def) return true;
+  const clean = serializeReviewerSelection(selection);
+  if (!clean) return true;
+  return reviewOptionKey(clean) === reviewOptionKey(def);
+}
+
+/**
+ * Keeps an explicit `(provider, model, effort)` selection while its provider remains offered in `options`;
+ * otherwise falls back to the server's current default reviewer selection.
+ */
 export function reconcileReviewerSelection(
   options?: readonly WebBundleReviewOption[],
   current?: WebBundleReviewerSelection | null,
-): WebBundleReviewOption | undefined {
+): WebBundleReviewerSelection | undefined {
   if (!options?.length) return undefined;
-  if (current) {
-    const key = reviewOptionKey(current);
-    const match = options.find((opt) => reviewOptionKey(opt) === key);
-    if (match) return match;
-  }
-  return defaultReviewOption(options);
+  const clean = serializeReviewerSelection(current);
+  if (clean && options.some((opt) => opt.provider === clean.provider)) return clean;
+  return serializeReviewerSelection(defaultReviewOption(options));
 }
 
 // ── Mockable Hub API Client Adapter ──
@@ -361,13 +397,42 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
 
+function parseReviewModels(value: unknown): WebBundleReviewModel[] | undefined {
+  const seenIds = new Set<string>();
+  const models = list(value).map(fields).flatMap((item): WebBundleReviewModel[] => {
+    const id = text(item.id)?.trim();
+    if (!id || seenIds.has(id)) return [];
+    seenIds.add(id);
+    const name = text(item.name)?.trim() || undefined;
+    const rawEfforts = list(item.efforts)
+      .filter((entry): entry is string => typeof entry === "string")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    const efforts = rawEfforts.length > 0 ? Array.from(new Set(rawEfforts)) : undefined;
+    const defaultEffort = text(item.default_effort)?.trim() || undefined;
+    const noEffort = item.no_effort === true ? true : undefined;
+    const isDefault = item.default === true ? true : undefined;
+    return [{
+      id,
+      ...(name ? { name } : {}),
+      ...(efforts ? { efforts } : {}),
+      ...(defaultEffort ? { default_effort: defaultEffort } : {}),
+      ...(noEffort ? { no_effort: true } : {}),
+      ...(isDefault ? { default: true } : {}),
+    }];
+  });
+  return models.length > 0 ? models : undefined;
+}
+
 function parseReviewOptions(value: unknown): WebBundleReviewOption[] | undefined {
   let seenDefault = false;
-  const seenKeys = new Set<string>();
+  const seenProviders = new Set<string>();
   const options = list(value).map(fields).flatMap((item): WebBundleReviewOption[] => {
     const provider = text(item.provider);
     const label = text(item.label);
     if (!provider || !provider.trim() || !label || !label.trim()) return [];
+    if (seenProviders.has(provider)) return [];
+    seenProviders.add(provider);
     const model = text(item.model)?.trim() ? text(item.model) : undefined;
     const effort = text(item.effort)?.trim() ? text(item.effort) : undefined;
     const selection: WebBundleReviewerSelection = {
@@ -375,15 +440,20 @@ function parseReviewOptions(value: unknown): WebBundleReviewOption[] | undefined
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
     };
-    const key = reviewOptionKey(selection);
-    if (seenKeys.has(key)) return [];
-    seenKeys.add(key);
     const isDefault = item.default === true && !seenDefault;
     if (isDefault) seenDefault = true;
+    const agent = text(item.agent)?.trim() || undefined;
+    const direct = item.direct === true ? true : undefined;
+    const machineId = text(item.machine_id)?.trim() || undefined;
+    const models = parseReviewModels(item.models);
     return [{
       ...selection,
       label,
       ...(isDefault ? { default: true } : {}),
+      ...(agent ? { agent } : {}),
+      ...(direct ? { direct: true } : {}),
+      ...(machineId ? { machine_id: machineId } : {}),
+      ...(models ? { models } : {}),
     }];
   });
   return options.length > 0 ? options : undefined;

@@ -22,7 +22,6 @@ import {
   isInvalidWebBundleReviewerError,
   isWebBundleUseRejected,
   reconcileReviewerSelection,
-  reviewOptionKey,
   serializeReviewerSelection,
   WEB_BUNDLE_GRANT_REVOKED,
   type ExtensionWebBundleClient,
@@ -469,22 +468,18 @@ export function ExtensionWebBundleView({
   }, [extensionId, pageId, manager]);
 
   const pageKey = status ? `${status.extension_id}\0${status.page_id}\0${status.digest}` : "";
-  const activeReviewOption = useMemo(() => {
+  const selectedReviewer = useMemo(() => {
     const manual = pickedReviewer && pickedReviewer.pageKey === pageKey ? pickedReviewer.selection : undefined;
     return reconcileReviewerSelection(status?.review_options, manual);
   }, [status?.review_options, pickedReviewer, pageKey]);
-  const selectedReviewer = useMemo(
-    () => serializeReviewerSelection(activeReviewOption),
-    [activeReviewOption],
-  );
 
-  // Drop stale manual picks when the page/digest changes or the server removes the chosen reviewer.
+  // Drop stale manual picks when the page/digest changes or the server removes the chosen provider.
   useEffect(() => {
     if (!pickedReviewer) return;
     const options = status?.review_options;
     const stillValid =
       pickedReviewer.pageKey === pageKey &&
-      Boolean(options?.some((opt) => reviewOptionKey(opt) === reviewOptionKey(pickedReviewer.selection)));
+      Boolean(options?.some((opt) => opt.provider === pickedReviewer.selection.provider));
     if (!stillValid) setPickedReviewer(null);
   }, [pickedReviewer, pageKey, status?.review_options]);
 
@@ -494,6 +489,10 @@ export function ExtensionWebBundleView({
     if (!selection) return;
     setPickedReviewer({ pageKey, selection });
   }, [pageKey]);
+
+  const handleResetReviewer = useCallback(() => {
+    setPickedReviewer(null);
+  }, []);
 
   const rememberRevocation = useCallback((grantId: string) => {
     setRevoked((seen) => seen.has(grantId) ? seen : new Set(seen).add(grantId));
@@ -739,6 +738,7 @@ export function ExtensionWebBundleView({
         manager={manager}
         selectedReviewer={selectedReviewer}
         onSelectReviewer={handleSelectReviewer}
+        onResetReviewer={handleResetReviewer}
         onStartReview={handleStartReview}
         onAuthorize={handleAuthorize}
         onSwitchToFallback={switchToFallback}

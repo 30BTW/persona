@@ -38,7 +38,6 @@
   "review_cta_rerun": "重新审核",
   "review_cta_running": "审核中…",
   "review_model_label": "审查模型",
-  "review_model_option_default": "{label}（默认）",
   "invalid_reviewer_error": "所选审查模型当前不可用。已刷新可用模型列表，请重新选择后再试。",
   "authorize_cta": "授权并启用",
   "authorizing_cta": "正在授权…",

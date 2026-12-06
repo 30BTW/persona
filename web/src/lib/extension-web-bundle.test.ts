@@ -9,9 +9,11 @@ import {
   formatByteSize,
   hasValidPassReceipt,
   highestFindingSeverity,
+  isDefaultReviewerSelection,
   isInvalidWebBundleReviewerError,
   matchingReceipt,
   reconcileReviewerSelection,
+  reviewOptionLauncher,
   serializeReviewerSelection,
   shortDigest,
   summarizeBundleFiles,
@@ -223,15 +225,39 @@ describe("extension Web bundle Hub control endpoints", () => {
     expect(deriveRiskGateState(await client.getStatus("fixture-web", "example"))).toBe("unreviewed");
   });
 
-  it("parses review_options, reconciles defaults, and serializes strict reviewer payloads without unknown fields", async () => {
+  it("parses review_options metadata, reconciles by provider, and serializes strict reviewer payloads without unknown fields", async () => {
     const request = vi.spyOn(hub, "api")
       .mockResolvedValueOnce({
         ...initial,
         review_options: [
-          { provider: "openai", model: "gpt-5", effort: "", label: "OpenAI · GPT-5" },
-          { provider: "launcher.codex", model: "codex-mini", effort: "high", label: "Codex Local", default: true },
-          { provider: "anthropic", model: "claude-sonnet", label: "Claude API", default: true },
-          { provider: "launcher.codex", model: "codex-mini", effort: "high", label: "Duplicate" },
+          {
+            provider: "launcher.fixture-api",
+            model: "gpt-5",
+            effort: "",
+            label: "OpenAI API",
+            agent: "codex",
+            direct: true,
+            models: [
+              { id: "gpt-5", name: "GPT-5", efforts: ["none", "low", "high", "low"], default_effort: "low", default: true },
+              { id: "gpt-5-fast", name: "GPT-5 Fast", no_effort: true },
+              { id: "gpt-5", name: "Duplicate Model" },
+              { id: "" },
+            ],
+          },
+          {
+            provider: "launcher.codex",
+            model: "codex-mini",
+            effort: "high",
+            label: "Codex Local",
+            agent: "codex",
+            machine_id: "mac-mini-1",
+            default: true,
+            models: [
+              { id: "codex-mini", name: "Codex Mini", efforts: ["low", "high"], default_effort: "high", default: true },
+            ],
+          },
+          { provider: "anthropic", model: "claude-sonnet", label: "Claude API", direct: true, default: true },
+          { provider: "launcher.codex", model: "other-model", label: "Duplicate Provider" },
           { provider: "", label: "Broken" },
           { provider: "missing-label" },
         ],
@@ -243,12 +269,38 @@ describe("extension Web bundle Hub control endpoints", () => {
     const client = createHubWebBundleClient();
     const status = await client.getStatus("fixture-web", "example");
     expect(status.review_options).toEqual([
-      { provider: "openai", model: "gpt-5", label: "OpenAI · GPT-5" },
-      { provider: "launcher.codex", model: "codex-mini", effort: "high", label: "Codex Local", default: true },
-      { provider: "anthropic", model: "claude-sonnet", label: "Claude API" },
+      {
+        provider: "launcher.fixture-api",
+        model: "gpt-5",
+        label: "OpenAI API",
+        agent: "codex",
+        direct: true,
+        models: [
+          { id: "gpt-5", name: "GPT-5", efforts: ["none", "low", "high"], default_effort: "low", default: true },
+          { id: "gpt-5-fast", name: "GPT-5 Fast", no_effort: true },
+        ],
+      },
+      {
+        provider: "launcher.codex",
+        model: "codex-mini",
+        effort: "high",
+        label: "Codex Local",
+        agent: "codex",
+        machine_id: "mac-mini-1",
+        default: true,
+        models: [
+          { id: "codex-mini", name: "Codex Mini", efforts: ["low", "high"], default_effort: "high", default: true },
+        ],
+      },
+      { provider: "anthropic", model: "claude-sonnet", label: "Claude API", direct: true },
     ]);
 
-    // Default resolution and reconciliation across polls
+    // Local launcher extraction strips `launcher.` only for non-direct options with `machine_id`
+    expect(reviewOptionLauncher(status.review_options![0])).toBeUndefined();
+    expect(reviewOptionLauncher(status.review_options![1])).toBe("codex");
+    expect(reviewOptionLauncher(status.review_options![2])).toBeUndefined();
+
+    // Default resolution and provider-level reconciliation across polls
     expect(defaultReviewOption(status.review_options)?.provider).toBe("launcher.codex");
     expect(defaultReviewOption([
       { provider: "openai", label: "OpenAI" },
@@ -257,10 +309,23 @@ describe("extension Web bundle Hub control endpoints", () => {
     expect(defaultReviewOption([])).toBeUndefined();
 
     const chosen: WebBundleReviewOption = status.review_options![0];
-    expect(reconcileReviewerSelection(status.review_options, chosen)).toEqual(chosen);
-    expect(reconcileReviewerSelection(status.review_options?.slice(1), chosen)?.provider).toBe("launcher.codex");
+    expect(reconcileReviewerSelection(status.review_options, chosen)).toEqual({
+      provider: "launcher.fixture-api",
+      model: "gpt-5",
+    });
+    // Explicit model/effort override under an offered provider survives status polls
+    const customUnderCodex = { provider: "launcher.codex", model: "gpt-5.4", effort: "xhigh" };
+    expect(reconcileReviewerSelection(status.review_options, customUnderCodex)).toEqual(customUnderCodex);
+    expect(isDefaultReviewerSelection(status.review_options, customUnderCodex)).toBe(false);
+    expect(isDefaultReviewerSelection(status.review_options, status.review_options![1])).toBe(true);
+    // Removed provider falls back cleanly to server default
+    expect(reconcileReviewerSelection(status.review_options?.slice(1), chosen)).toEqual({
+      provider: "launcher.codex",
+      model: "codex-mini",
+      effort: "high",
+    });
 
-    // Passing a full WebBundleReviewOption strips label/default and omits empty model/effort
+    // Passing a full WebBundleReviewOption strips label/default/agent/direct/machine_id/models
     await client.startReview("fixture-web", "example", {
       digest,
       revision: pageRevision,

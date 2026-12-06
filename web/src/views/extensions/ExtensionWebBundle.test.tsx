@@ -9,7 +9,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { initI18n } from "../../i18n";
 import { ApiError } from "../../lib/api";
 import {
-  reviewOptionKey,
   WEB_BUNDLE_GRANT_REVOKED,
   type ExtensionWebBundleClient,
   type WebBundlePageStatus,
@@ -17,6 +16,20 @@ import {
   type WebBundleReviewOption,
 } from "../../lib/extension-web-bundle";
 import { FRAME_SANDBOX } from "../../lib/html-runtime/sanitize";
+import { loadPages } from "../../lib/lazy-page";
+import * as launcherModelsApi from "../../lib/launcher-models";
+import { resetModelListsForTests } from "../../lib/session-models";
+
+vi.hoisted(() => {
+  const g = globalThis as Record<string, unknown>;
+  g.matchMedia = (q: string) => ({
+    matches: q === "(any-pointer: fine)" || q === "(min-width: 768px)",
+    media: q,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  Element.prototype.scrollIntoView ??= () => {};
+});
 
 // Stub runCard so tests exercise host chrome, digest checks, and worker teardown synchronously in jsdom without WASM.
 vi.mock("../../lib/html-runtime/host", async (orig) => {
@@ -124,27 +137,102 @@ function click(el: HTMLElement) {
   });
 }
 
-function selectValue(el: HTMLSelectElement, value: string) {
-  act(() => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-    setter.call(el, value);
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+async function flushUi(ticks = 6) {
+  await act(async () => {
+    for (let i = 0; i < ticks; i++) await Promise.resolve();
   });
 }
 
+function panelRow(key: string): HTMLElement | undefined {
+  return [...document.body.querySelectorAll<HTMLElement>("[data-panel-row]")].find(
+    (el) => el.dataset.panelRow === key,
+  );
+}
+
+async function clickAsync(el: HTMLElement) {
+  await act(async () => {
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+  });
+}
+
+function modelPillButton(): HTMLButtonElement {
+  const el = container.querySelector<HTMLButtonElement>("[data-review-model-row] [data-model-pill]");
+  expect(el, "missing [data-review-model-row] [data-model-pill]").toBeTruthy();
+  return el!;
+}
+
 const REVIEW_OPTIONS: WebBundleReviewOption[] = [
-  { provider: "openai", model: "gpt-5", label: "OpenAI · GPT-5" },
-  { provider: "launcher.codex", model: "codex-mini", effort: "high", label: "Codex Local", default: true },
-  { provider: "anthropic", label: "Claude Direct" },
+  {
+    provider: "launcher.openai-api",
+    model: "gpt-5",
+    effort: "low",
+    label: "OpenAI API",
+    agent: "codex",
+    direct: true,
+    models: [
+      { id: "gpt-5", name: "GPT-5", efforts: ["none", "low", "high"], default_effort: "low", default: true },
+      { id: "gpt-5-mini", name: "GPT-5 Mini", no_effort: true },
+    ],
+  },
+  {
+    provider: "launcher.codex",
+    model: "gpt-5.4",
+    effort: "medium",
+    label: "Codex Local",
+    agent: "codex",
+    machine_id: "mac-mini-1",
+    default: true,
+    models: [
+      { id: "gpt-5.4", name: "GPT-5.4", efforts: ["low", "medium", "high"], default_effort: "medium", default: true },
+    ],
+  },
+  {
+    provider: "launcher.agy",
+    model: "gemini-4-neon-high",
+    label: "Antigravity",
+    agent: "agy",
+    machine_id: "mac-mini-1",
+    models: [
+      { id: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)", no_effort: true },
+      { id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", no_effort: true, default: true },
+    ],
+  },
 ];
 
 beforeAll(async () => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   await initI18n("en");
+  await loadPages();
 });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
+  resetModelListsForTests();
+  vi.spyOn(launcherModelsApi, "launcherModels").mockImplementation(async (_mid, launcher) => {
+    if (launcher === "codex") {
+      return {
+        agent: "codex",
+        models: [
+          { id: "gpt-5.4", name: "GPT-5.4", default: true, efforts: ["low", "medium", "high", "ultra"], default_effort: "medium" },
+          { id: "gpt-5.3-codex", name: "GPT-5.3 Codex", efforts: ["low", "medium", "high"], default_effort: "high" },
+        ],
+      };
+    }
+    if (launcher === "agy") {
+      return {
+        agent: "agy",
+        models: [
+          { id: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)", default_effort: "low" },
+          { id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)", default_effort: "medium" },
+          { id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", default_effort: "high", default: true },
+          { id: "gemini-orchestrator", name: "Gemini Orchestrator", orchestrator: { default_planner: "gemini-4-neon-high" } },
+        ],
+      };
+    }
+    return null;
+  });
   vi.mocked(runCard).mockImplementation((opts: RunOptions) => {
     const worker = opts.worker?.();
     opts.onState({ kind: "loading" });
@@ -304,7 +392,7 @@ describe("ExtensionWebRiskCard", () => {
     expect(onAuthorize).toHaveBeenCalledTimes(1);
   });
 
-  it("hides the review-model picker when options are empty/omitted and renders a read-only pill for a single option", () => {
+  it("hides the review-model picker when options are empty/omitted and renders interactive ModelPill even for a single provider", async () => {
     const onStartReview = vi.fn();
     mount(<ExtensionWebRiskCard status={baseStatus()} onStartReview={onStartReview} onAuthorize={vi.fn()} />);
     expect(container.querySelector("[data-review-model-row]")).toBeNull();
@@ -319,20 +407,58 @@ describe("ExtensionWebRiskCard", () => {
         onAuthorize={vi.fn()}
       />,
     );
-    expect(container.querySelector('[data-testid="ext-web-review-model-select"]')).toBeNull();
-    const readonly = byTestId("ext-web-review-model-readonly");
-    expect(readonly.textContent).toContain("Review model");
-    expect(readonly.textContent).toContain("Codex Local");
+    expect(container.querySelector("select")).toBeNull();
+    const pill = modelPillButton();
+    expect(pill.disabled).toBe(false);
+    expect(pill.textContent).toContain("Codex Local");
+    expect(pill.textContent).toContain("GPT-5.4");
+    expect(pill.textContent).toContain("Medium");
+
+    // Clicking the single-provider pill opens ModelPanel so concrete model & effort can still be chosen
+    await clickAsync(pill);
+    await flushUi();
+    await vi.waitFor(() => expect(document.body.querySelector("[data-model-panel]")).toBeTruthy());
+    await vi.waitFor(() => expect(panelRow("model:launcher.codex\ngpt-5.3-codex")).toBeTruthy());
+    await clickAsync(panelRow("model:launcher.codex\ngpt-5.3-codex")!);
+    await flushUi();
+    await clickAsync(document.body.querySelector<HTMLButtonElement>('[data-panel-level="high"]')!);
+    await flushUi();
+    expect(modelPillButton().textContent).toContain("GPT-5.3 Codex");
+    expect(modelPillButton().textContent).toContain("High");
+
     click(byTestId("ext-web-review-btn"));
     expect(onStartReview).toHaveBeenCalledWith({
       provider: "launcher.codex",
-      model: "codex-mini",
+      model: "gpt-5.3-codex",
       effort: "high",
     });
   });
 
-  it("defaults to the server-marked default option, switches models cleanly, disables while reviewing, and works for retry/re-run", () => {
+  it("preloads local launcher catalogs on hover/focus without calling launcherModels for direct APIs", async () => {
+    const fetchModelsSpy = vi.mocked(launcherModelsApi.launcherModels);
+    mount(
+      <ExtensionWebRiskCard
+        status={baseStatus({ review_options: REVIEW_OPTIONS })}
+        onStartReview={vi.fn()}
+        onAuthorize={vi.fn()}
+      />,
+    );
+
+    expect(fetchModelsSpy).not.toHaveBeenCalled();
+    await act(async () => {
+      modelPillButton().focus();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      expect(fetchModelsSpy).toHaveBeenCalledWith("mac-mini-1", "codex", expect.objectContaining({ purpose: "assistant" }));
+      expect(fetchModelsSpy).toHaveBeenCalledWith("mac-mini-1", "agy", expect.objectContaining({ purpose: "assistant" }));
+    });
+    expect(fetchModelsSpy).not.toHaveBeenCalledWith(expect.anything(), "openai-api", expect.anything());
+  });
+
+  it("opens 3-column ModelPanel, switches Codex/AGY/direct API models & efforts, filters Orchestrator, supports Follow default, and disables while reviewing", async () => {
     const onStartReview = vi.fn();
+    const fetchModelsSpy = vi.mocked(launcherModelsApi.launcherModels);
     mount(
       <ExtensionWebRiskCard
         status={baseStatus({ review_options: REVIEW_OPTIONS })}
@@ -341,21 +467,72 @@ describe("ExtensionWebRiskCard", () => {
       />,
     );
 
-    const select = byTestId<HTMLSelectElement>("ext-web-review-model-select");
-    expect(select.disabled).toBe(false);
-    expect(select.value).toBe(reviewOptionKey(REVIEW_OPTIONS[1]));
-    expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
-      "OpenAI · GPT-5",
-      "Codex Local (Default)",
-      "Claude Direct",
-    ]);
+    const pill = modelPillButton();
+    expect(pill.disabled).toBe(false);
+    expect(pill.textContent).toContain("Codex Local");
+    expect(pill.textContent).toContain("GPT-5.4");
+    expect(pill.textContent).toContain("Medium");
 
-    // Switch to an option without model/effort and start review
-    selectValue(select, reviewOptionKey(REVIEW_OPTIONS[2]));
+    // Open 3-column ModelPanel
+    await clickAsync(pill);
+    await flushUi();
+    await vi.waitFor(() => expect(document.body.querySelector("[data-model-panel]")).toBeTruthy());
+    expect(document.body.querySelector("[data-panel-launchers]")).toBeTruthy();
+    expect(document.body.querySelector("[data-panel-levels]")).toBeTruthy();
+
+    // Local launchers fetch live assistant model catalogs; direct API never triggers launcherModels RPC
+    await vi.waitFor(() => {
+      expect(fetchModelsSpy).toHaveBeenCalledWith("mac-mini-1", "codex", expect.objectContaining({ purpose: "assistant" }));
+      expect(fetchModelsSpy).toHaveBeenCalledWith("mac-mini-1", "agy", expect.objectContaining({ purpose: "assistant" }));
+    });
+    expect(fetchModelsSpy).not.toHaveBeenCalledWith(expect.anything(), "openai-api", expect.anything());
+
+    // 1. Switch to Antigravity: verify Orchestrator is excluded and effort variants fold cleanly
+    await clickAsync(document.body.querySelector<HTMLButtonElement>('[data-panel-side="launcher.agy"]')!);
+    await flushUi();
+    expect(document.body.querySelector("[data-model-panel]")?.textContent).not.toContain("Orchestrator");
+    const agyRow = panelRow("model:launcher.agy\ngemini-4-neon");
+    expect(agyRow).toBeTruthy();
+    await clickAsync(agyRow!);
+    await flushUi();
+    await clickAsync(document.body.querySelector<HTMLButtonElement>('[data-panel-level="low"]')!);
+    await flushUi();
+    expect(modelPillButton().textContent).toContain("Antigravity");
+    expect(modelPillButton().textContent).toContain("Gemini 4 Neon");
+    expect(modelPillButton().textContent).toContain("Low");
+
     click(byTestId("ext-web-review-btn"));
-    expect(onStartReview).toHaveBeenLastCalledWith({ provider: "anthropic" });
+    // Antigravity effort variant encodes effort in model ID (no separate effort field!)
+    expect(onStartReview).toHaveBeenLastCalledWith({
+      provider: "launcher.agy",
+      model: "gemini-4-neon-low",
+    });
 
-    // Disabled while busyAction === "review" or gateState === "reviewing"
+    // 2. Switch to Direct API provider and pick model + `high` effort
+    await clickAsync(document.body.querySelector<HTMLButtonElement>('[data-panel-side="launcher.openai-api"]')!);
+    await flushUi();
+    await clickAsync(panelRow("model:launcher.openai-api\ngpt-5")!);
+    await flushUi();
+    await clickAsync(document.body.querySelector<HTMLButtonElement>('[data-panel-level="high"]')!);
+    await flushUi();
+    click(byTestId("ext-web-review-btn"));
+    expect(onStartReview).toHaveBeenLastCalledWith({
+      provider: "launcher.openai-api",
+      model: "gpt-5",
+      effort: "high",
+    });
+
+    // 3. Click "Follow default" row to reset back to Codex Local · GPT-5.4 · Medium
+    const followRow = document.body.querySelector<HTMLElement>("[data-follow-row]");
+    expect(followRow).toBeTruthy();
+    expect(followRow?.getAttribute("aria-pressed")).toBe("false");
+    await clickAsync(followRow!);
+    await flushUi();
+    expect(followRow?.getAttribute("aria-pressed")).toBe("true");
+    expect(modelPillButton().textContent).toContain("Codex Local");
+    expect(modelPillButton().textContent).toContain("Medium");
+
+    // 4. Disabled while busyAction === "review" or gateState === "reviewing" (and closes panel)
     mount(
       <ExtensionWebRiskCard
         status={baseStatus({ review_options: REVIEW_OPTIONS })}
@@ -364,7 +541,8 @@ describe("ExtensionWebRiskCard", () => {
         onAuthorize={vi.fn()}
       />,
     );
-    expect(byTestId<HTMLSelectElement>("ext-web-review-model-select").disabled).toBe(true);
+    expect(modelPillButton().disabled).toBe(true);
+    expect(document.body.querySelector("[data-model-panel]")).toBeNull();
 
     mount(
       <ExtensionWebRiskCard
@@ -376,9 +554,9 @@ describe("ExtensionWebRiskCard", () => {
         onAuthorize={vi.fn()}
       />,
     );
-    expect(byTestId<HTMLSelectElement>("ext-web-review-model-select").disabled).toBe(true);
+    expect(modelPillButton().disabled).toBe(true);
 
-    // Re-run after PASS and Retry after INCOMPLETE can both switch models and re-submit
+    // 5. Re-run after PASS / HIGH_RISK and Retry after INCOMPLETE can open picker and re-submit
     for (const verdict of ["INCOMPLETE", "PASS", "HIGH_RISK"] as const) {
       mount(
         <ExtensionWebRiskCard
@@ -398,11 +576,22 @@ describe("ExtensionWebRiskCard", () => {
           onAuthorize={vi.fn()}
         />,
       );
-      const rerunSelect = byTestId<HTMLSelectElement>("ext-web-review-model-select");
-      expect(rerunSelect.disabled).toBe(false);
-      selectValue(rerunSelect, reviewOptionKey(REVIEW_OPTIONS[0]));
+      const rerunPill = modelPillButton();
+      expect(rerunPill.disabled).toBe(false);
+      await clickAsync(rerunPill);
+      await flushUi();
+      await clickAsync(document.body.querySelector<HTMLButtonElement>('[data-panel-side="launcher.openai-api"]')!);
+      await flushUi();
+      await clickAsync(panelRow("model:launcher.openai-api\ngpt-5-mini")!);
+      await flushUi();
       click(byTestId("ext-web-review-btn"));
-      expect(onStartReview).toHaveBeenLastCalledWith({ provider: "openai", model: "gpt-5" });
+      expect(onStartReview).toHaveBeenLastCalledWith({
+        provider: "launcher.openai-api",
+        model: "gpt-5-mini",
+      });
+      // Close panel cleanly before next iteration
+      await clickAsync(rerunPill);
+      await flushUi();
     }
   });
 });
@@ -769,9 +958,9 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
     expect(client.revoke).toHaveBeenCalledTimes(1);
   });
 
-  it("preserves manual reviewer selection across polls and resets when options disappear or digest changes", async () => {
+  it("preserves explicit (provider, model, effort) across polls and resets when provider disappears or digest changes", async () => {
     const optionsV1 = REVIEW_OPTIONS;
-    const optionsWithoutAnthropic = REVIEW_OPTIONS.slice(0, 2);
+    const optionsWithoutAgy = REVIEW_OPTIONS.slice(0, 2);
     let pollStatus = baseStatus({
       review_options: optionsV1,
       review_job: { job_id: "j-poll", status: "running", digest: DIGEST_V1 },
@@ -795,12 +984,20 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       />,
     );
 
-    const select = byTestId<HTMLSelectElement>("ext-web-review-model-select");
-    expect(select.value).toBe(reviewOptionKey(optionsV1[1]));
+    expect(modelPillButton().textContent).toContain("Codex Local");
 
-    // Manually select Claude Direct and start review
-    selectValue(select, reviewOptionKey(optionsV1[2]));
-    expect(select.value).toBe(reviewOptionKey(optionsV1[2]));
+    // Open ModelPanel, pick Antigravity + Gemini 4 Neon (Low), and start review
+    await clickAsync(modelPillButton());
+    await flushUi();
+    await vi.waitFor(() => expect(document.body.querySelector("[data-model-panel]")).toBeTruthy());
+    await clickAsync(document.body.querySelector<HTMLButtonElement>('[data-panel-side="launcher.agy"]')!);
+    await flushUi();
+    await clickAsync(panelRow("model:launcher.agy\ngemini-4-neon")!);
+    await flushUi();
+    await clickAsync(document.body.querySelector<HTMLButtonElement>('[data-panel-level="low"]')!);
+    await flushUi();
+    expect(modelPillButton().textContent).toContain("Antigravity");
+    expect(modelPillButton().textContent).toContain("Low");
 
     vi.useFakeTimers();
     try {
@@ -812,23 +1009,24 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
         digest: DIGEST_V1,
         revision: "fixture-revision-1",
         manager: undefined,
-        reviewer: { provider: "anthropic" },
+        reviewer: { provider: "launcher.agy", model: "gemini-4-neon-low" },
       });
-      // Picker stays visible, disabled, and keeps the user's pick even though POST /review omitted review_options
-      const duringReview = byTestId<HTMLSelectElement>("ext-web-review-model-select");
-      expect(duringReview.disabled).toBe(true);
-      expect(duringReview.value).toBe(reviewOptionKey(optionsV1[2]));
+      // Pill stays visible, disabled, and keeps the user's pick even though POST /review omitted review_options
+      expect(modelPillButton().disabled).toBe(true);
+      expect(modelPillButton().textContent).toContain("Antigravity");
+      expect(modelPillButton().textContent).toContain("Low");
 
-      // First poll still includes Claude Direct -> manual selection preserved
+      // First poll still includes Antigravity -> explicit model selection preserved
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2100);
       });
-      expect(byTestId<HTMLSelectElement>("ext-web-review-model-select").value).toBe(reviewOptionKey(optionsV1[2]));
+      expect(modelPillButton().textContent).toContain("Antigravity");
+      expect(modelPillButton().textContent).toContain("Low");
 
-      // Next poll drops Claude Direct and completes review -> resets cleanly to server default (Codex Local)
+      // Next poll drops Antigravity and completes review -> resets cleanly to server default (Codex Local)
       pollStatus = baseStatus({
         state: "reviewed_pending_owner",
-        review_options: optionsWithoutAnthropic,
+        review_options: optionsWithoutAgy,
         receipt: {
           receipt_id: "r-pass-2",
           digest: DIGEST_V1,
@@ -845,31 +1043,36 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       vi.useRealTimers();
     }
 
-    expect(byTestId<HTMLSelectElement>("ext-web-review-model-select").value).toBe(reviewOptionKey(optionsWithoutAnthropic[1]));
-    expect(byTestId<HTMLSelectElement>("ext-web-review-model-select").disabled).toBe(false);
+    expect(modelPillButton().textContent).toContain("Codex Local");
+    expect(modelPillButton().disabled).toBe(false);
 
-    // Selecting another option then upgrading to a new digest resets cleanly to the default
-    selectValue(byTestId<HTMLSelectElement>("ext-web-review-model-select"), reviewOptionKey(optionsWithoutAnthropic[0]));
-    expect(byTestId<HTMLSelectElement>("ext-web-review-model-select").value).toBe(reviewOptionKey(optionsWithoutAnthropic[0]));
+    // Selecting another model then upgrading to a new digest resets cleanly to the default
+    await clickAsync(modelPillButton());
+    await flushUi();
+    await clickAsync(document.body.querySelector<HTMLButtonElement>('[data-panel-side="launcher.openai-api"]')!);
+    await flushUi();
+    await clickAsync(panelRow("model:launcher.openai-api\ngpt-5-mini")!);
+    await flushUi();
+    expect(modelPillButton().textContent).toContain("OpenAI API");
     mount(
       <ExtensionWebBundleView
         extensionId="steam"
         pageId="mahjong-table"
-        initialStatus={baseStatus({ digest: DIGEST_V2, revision: "fixture-revision-2", review_options: optionsWithoutAnthropic })}
+        initialStatus={baseStatus({ digest: DIGEST_V2, revision: "fixture-revision-2", review_options: optionsWithoutAgy })}
         client={client}
       />,
     );
-    expect(byTestId<HTMLSelectElement>("ext-web-review-model-select").value).toBe(reviewOptionKey(optionsWithoutAnthropic[1]));
+    expect(modelPillButton().textContent).toContain("Codex Local");
   });
 
   it("shows a localized inline error and refreshes stale options on 400 web_bundle_invalid_reviewer", async () => {
     const staleOptions: WebBundleReviewOption[] = [
-      { provider: "launcher.codex", model: "codex-old", label: "Codex Old", default: true },
-      { provider: "openai", model: "gpt-5", label: "OpenAI · GPT-5" },
+      { provider: "launcher.codex", model: "codex-old", label: "Codex Old", agent: "codex", machine_id: "mac-mini-1", default: true },
+      { provider: "launcher.openai-api", model: "gpt-5", label: "OpenAI API", agent: "codex", direct: true },
     ];
     const freshOptions: WebBundleReviewOption[] = [
-      { provider: "openai", model: "gpt-5", label: "OpenAI · GPT-5", default: true },
-      { provider: "anthropic", model: "claude-sonnet", label: "Claude Direct" },
+      { provider: "launcher.openai-api", model: "gpt-5", label: "OpenAI API", agent: "codex", direct: true, default: true },
+      { provider: "anthropic", model: "claude-sonnet", label: "Claude Direct", agent: "claude", direct: true },
     ];
     const client: ExtensionWebBundleClient = {
       getStatus: vi.fn(async () => baseStatus({ review_options: freshOptions })),
@@ -891,8 +1094,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       />,
     );
 
-    const select = byTestId<HTMLSelectElement>("ext-web-review-model-select");
-    expect(select.value).toBe(reviewOptionKey(staleOptions[0]));
+    expect(modelPillButton().textContent).toContain("Codex Old");
 
     await act(async () => {
       byTestId("ext-web-review-btn").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
@@ -904,12 +1106,8 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("no longer available");
     });
     expect(client.getStatus).toHaveBeenCalledTimes(1);
-    const refreshedSelect = byTestId<HTMLSelectElement>("ext-web-review-model-select");
-    expect(Array.from(refreshedSelect.options).map((o) => o.textContent)).toEqual([
-      "OpenAI · GPT-5 (Default)",
-      "Claude Direct",
-    ]);
-    expect(refreshedSelect.value).toBe(reviewOptionKey(freshOptions[0]));
+    expect(modelPillButton().textContent).toContain("OpenAI API");
+    expect(modelPillButton().textContent).toContain("GPT-5");
 
     // User can immediately start review with the refreshed default model
     await act(async () => {
@@ -920,7 +1118,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       digest: DIGEST_V1,
       revision: "fixture-revision-1",
       manager: undefined,
-      reviewer: { provider: "openai", model: "gpt-5" },
+      reviewer: { provider: "launcher.openai-api", model: "gpt-5" },
     });
   });
 });
