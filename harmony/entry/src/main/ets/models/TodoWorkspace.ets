@@ -2169,7 +2169,7 @@ export class TodoWorkspace {
     return hidden.size;
   }
 
-  private toDueBucketMeta(items: readonly TodoWorkspaceItem[]): DueBucketItemMeta[] {
+  private toDueBucketMeta(items: readonly TodoWorkspaceItem[], now: number): DueBucketItemMeta[] {
     return items.map((item: TodoWorkspaceItem): DueBucketItemMeta => {
       const atMs = item.dueAt ? Date.parse(item.dueAt) : Number.NaN;
       const dayMs = item.dueDate ? dayFromKey(item.dueDate) : Number.NaN;
@@ -2178,13 +2178,15 @@ export class TodoWorkspace {
         : (Number.isFinite(dayMs) ? new Date(dayMs).setHours(23, 59, 59, 999) + 1 : Number.NaN);
       const raw = item.data();
       const cancelled = isTodoCancelled(item);
-      const reviewState = Wire.text(item.supervision, 'state');
+      const somedayUntilRaw = Wire.text(raw, 'someday_until').trim();
+      const somedayUntilMs = somedayUntilRaw ? Date.parse(somedayUntilRaw) : Number.NaN;
+      const activeSomedayUntil = Number.isFinite(somedayUntilMs) && somedayUntilMs > now;
       const someday = cancelled ||
         item.hubView?.section === 'someday' ||
+        item.hubView?.phase === 'someday' ||
         item.hubView?.phase === 'done' ||
-        reviewState === 'parked' ||
-        item.wait?.kind === 'parked' ||
-        Wire.bool(raw, 'someday');
+        Wire.bool(raw, 'someday') ||
+        activeSomedayUntil;
       return {
         id: item.id,
         hasDue: !!item.dueAt || !!item.dueDate,
@@ -2206,7 +2208,7 @@ export class TodoWorkspace {
   private projectDueOutcome(visible: readonly TodoWorkspaceItem[], now: number): DueBucketProjectionOutcome {
     const narrowed = !!this.search.trim() || this.scopeFilter !== 'all' || this.statusFilter !== 'all' ||
       this.dueFilter !== 'all' || this.heldDeleteKeys.length > 0;
-    const meta = this.toDueBucketMeta(visible);
+    const meta = this.toDueBucketMeta(visible, now);
     if (this.boardDue) {
       const groups: DueBucketGroupInput[] = (this.boardDue.groups || []).map((group: TodoBoardDueGroup): DueBucketGroupInput => ({
         key: String(group.key || ''),

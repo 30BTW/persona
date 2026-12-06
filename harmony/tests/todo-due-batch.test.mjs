@@ -383,14 +383,17 @@ test('TodoWorkspace loads board.due, supports due group fallback on older hubs, 
     makeTodoRow('t_today', { title: 'Review PR', due_date: '2026-12-06' }),
     makeTodoRow('t_later', { title: 'Plan Q1', due_date: '2026-12-20' }),
     makeTodoRow('t_undated', { title: 'Loose idea' }),
-    makeTodoRow('t_someday', { title: 'Someday idea', hub_view: { section: 'someday', rank: 0, phase: 'open' }, wait: { kind: 'parked' } }),
+    makeTodoRow('t_waiting_parked', { title: 'Waiting undated', wait: { kind: 'parked' }, supervision: { state: 'parked' } }),
+    makeTodoRow('t_waiting_parked_past', { title: 'Waiting past', wait: { kind: 'parked' }, due_date: '2026-12-01' }),
+    makeTodoRow('t_someday', { title: 'Someday idea', view: { section: 'someday', phase: 'someday', rank: 0 } }),
+    makeTodoRow('t_someday_until', { title: 'Someday until far', someday_until: '9999-12-31T00:00:00Z' }),
     makeTodoRow('t_done', { title: 'Finished', done_at: '2026-12-05T10:00:00Z' })
   ];
   const boardDue = {
     groups: [
-      { key: 'overdue', total_count: 3, visible_count: 1, todo_ids: ['t_over'] },
+      { key: 'overdue', total_count: 4, visible_count: 2, todo_ids: ['t_over', 't_waiting_parked_past'] },
       { key: 'due_today', total_count: 1, visible_count: 1, todo_ids: ['t_today'] },
-      { key: 'later', total_count: 2, visible_count: 2, todo_ids: ['t_later', 't_undated'] }
+      { key: 'later', total_count: 3, visible_count: 3, todo_ids: ['t_later', 't_undated', 't_waiting_parked'] }
     ],
     next_boundary: '2026-12-07T00:00:00Z',
     zone: 'Asia/Shanghai'
@@ -406,16 +409,17 @@ test('TodoWorkspace loads board.due, supports due group fallback on older hubs, 
   assert.equal(ws.hasDueBuckets(), true);
   assert.equal(ws.groupBy, 'due');
   assert.equal(ws.effectiveGroup(), 'due');
-  // Must count ONLY board open undated item ('t_undated'), excluding 't_someday' and 't_done'.
-  assert.equal(ws.dueUndatedCount(Date.parse('2026-12-06T10:00:00Z')), 1);
+  const readNow = Date.parse('2026-12-06T10:00:00Z');
+  // Active Waiting (parked) undated items ARE counted in dueUndatedCount; Someday / someday_until / Done are excluded.
+  assert.equal(ws.dueUndatedCount(readNow), 2);
 
-  const secs = ws.sections(Date.parse('2026-12-06T10:00:00Z'));
+  const secs = ws.sections(readNow);
   assert.deepEqual(
     secs.map((s) => [s.key, s.title, s.displayCount, s.rows.map((g) => g.lead.id)]),
     [
-      ['overdue', 'todo_due_group_overdue', 3, ['t_over']],
+      ['overdue', 'todo_due_group_overdue', 4, ['t_over', 't_waiting_parked_past']],
       ['due_today', 'todo_due_group_due_today', 1, ['t_today']],
-      ['later', 'todo_due_group_later', 2, ['t_later', 't_undated']],
+      ['later', 'todo_due_group_later', 3, ['t_later', 't_undated', 't_waiting_parked']],
       ['done', 'phone_todo_section_done', -1, ['t_done']]
     ]
   );
@@ -427,14 +431,16 @@ test('TodoWorkspace loads board.due, supports due group fallback on older hubs, 
   assert.equal(ws.groupBy, 'due');
   assert.equal(ws.effectiveGroup(), 'status');
 
-  // Calling dueSections directly without boardDue still uses clean client fallback bucketing
-  const fallbackSecs = ws.dueSections(ws.items.slice(), new Date(2026, 11, 6, 14, 0, 0, 0).getTime());
+  // Calling dueSections & dueUndatedCount directly without boardDue preserves active parked Waiting rows & excludes Someday
+  const fallbackNow = new Date(2026, 11, 6, 14, 0, 0, 0).getTime();
+  assert.equal(ws.dueUndatedCount(fallbackNow), 2);
+  const fallbackSecs = ws.dueSections(ws.items.slice(), fallbackNow);
   assert.deepEqual(
     fallbackSecs.map((s) => [s.key, s.rows.map((g) => g.lead.id)]),
     [
-      ['overdue', ['t_over']],
+      ['overdue', ['t_over', 't_waiting_parked_past']],
       ['due_today', ['t_today']],
-      ['later', ['t_later', 't_undated']],
+      ['later', ['t_later', 't_undated', 't_waiting_parked']],
       ['done', ['t_done']]
     ]
   );
