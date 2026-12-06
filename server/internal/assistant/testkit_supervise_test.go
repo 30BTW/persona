@@ -2205,3 +2205,8 @@ func wakeRound(s *Service, gs ...superviseSignal) {
 	b.mu.Unlock()
 	s.sendDigest(context.Background())
 }
+
+func ownerAppHeaders(r *http.Request) {
+	r.Header.Set(RoleHeader, roleFull)
+	r.Header.Set(assistantwire.PersonHeader, "1")
+}

@@ -77,20 +77,6 @@ func newBatchDecisionEnv(t *testing.T, n int) (*Service, *fakeHub, []Todo) {
 	return s, f, todos
 }
 
-func releaseDecision() map[string]any {
-	return map[string]any{
-		"verdict":   "needs_user",
-		"why_owner": "priority",
-		"reason":    "When should we ship?",
-		"recommend": "Ship Friday",
-		"options": []map[string]string{
-			{"label": "Ship Friday", "leads_to": "Goes out before the weekend"},
-			{"label": "Wait for Monday", "leads_to": "Safer monitoring window"},
-		},
-		"cost_of_waiting": "Release train slips by three days",
-	}
-}
-
 func TestTodoDecisionsBatchDistinctOptions(t *testing.T) {
 	ctx := context.Background()
 	s, f, todos := newBatchDecisionEnv(t, 2)

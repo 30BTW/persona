@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -91,11 +90,6 @@ func findingDropOptions() []DecisionOption {
 		{Label: "Keep", LeadsTo: "Keep investigating the missing log"},
 		{Label: "Drop", LeadsTo: "Leave this finding as accepted risk"},
 	}
-}
-
-func ownerAppHeaders(r *http.Request) {
-	r.Header.Set(RoleHeader, roleFull)
-	r.Header.Set(assistantwire.PersonHeader, "1")
 }
 
 func postAcceptFindingDrop(s *Service, todo Todo, a *acceptAsk, option string, owner bool) *httptest.ResponseRecorder {

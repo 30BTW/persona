@@ -4229,3 +4229,17 @@ func directionFilingSetSessions(e *todoEventEnv, extra ...proto.Session) {
 	list = append(list, extra...)
 	e.f.setSessions("server", list...)
 }
+
+func releaseDecision() map[string]any {
+	return map[string]any{
+		"verdict":   "needs_user",
+		"why_owner": "priority",
+		"reason":    "When should we ship?",
+		"recommend": "Ship Friday",
+		"options": []map[string]string{
+			{"label": "Ship Friday", "leads_to": "Goes out before the weekend"},
+			{"label": "Wait for Monday", "leads_to": "Safer monitoring window"},
+		},
+		"cost_of_waiting": "Release train slips by three days",
+	}
+}
