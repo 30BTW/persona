@@ -243,7 +243,12 @@ func TestDistBudget(t *testing.T) {
 	// Excluding downstream-archived Antigravity Desktop trajectories via bounded GetConversation checks
 	// (antigravity/lib/desktop.js) and filtering archived OpenCode rows in pinned/createdSessions fallbacks
 	// (opencode/lib/opencode.js; #23113) adds 855 B (420,403 B -> 421,258 B).
-	const budget = 421_258
+	// The runtime-history window wave (#24570: Antigravity lib/history.js plus runtime.js/mcp-proxy.mjs and
+	// dsh/lib/files.js) and the bounded deferred tool-discovery contract (#24574: antigravity/mcp-proxy.mjs)
+	// grow the generated set to 426,173 B. Measured byte-identically by the beta.2 CLI/Web rerun
+	// 47673637513 (macOS runner, releasecheck) and locally at its source cdf1a34b11 with Go 1.27.1;
+	// raise the budget to the measured size rather than weakening the gate (#24619).
+	const budget = 426_173
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
