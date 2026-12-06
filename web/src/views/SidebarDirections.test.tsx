@@ -275,6 +275,14 @@ describe("direction_sessions filed rows and details link (#24314)", () => {
     }
     expect(direction("tasks-only")!.querySelector("[data-task-state]")).not.toBeNull();
     expect(direction("sessions-only")!.querySelector("[data-direction-filed]")?.textContent).toContain("Linked session");
+
+    // Filed rows and the direction details footer share TreeBranch's leading disclosure offset (#24436).
+    for (const filed of filedLinks) {
+      expect(filed.className.split(/\s+/)).toContain("sidebar-branch-start");
+      expect(filed.className.split(/\s+/)).not.toContain("pl-2");
+    }
+    expect(viewAll.className.split(/\s+/)).toEqual(expect.arrayContaining(["sidebar-branch-start", "pr-2"]));
+    expect(viewAll.className.split(/\s+/)).not.toContain("px-2");
   });
 });
 

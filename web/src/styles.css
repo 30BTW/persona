@@ -625,8 +625,10 @@ body {
 /* Sidebar rows (#1647): a minimum height and a fixed line, not the text's own height, so a row is as tall in every
    language and script. 32px is the desktop sidebar row (macOS medium 28 + the web's larger 13px text); fingers get 44
    (touch-hit / min-h-11). */
-:root { --sidebar-row: 32px; --sidebar-row-pad: 4px; --sidebar-indent: 12px; }
+:root { --sidebar-row: 32px; --sidebar-row-pad: 4px; --sidebar-indent: 12px; --sidebar-branch-chevron: 9px; --sidebar-branch-gap: --spacing(1.5); }
 @utility sidebar-indent { padding-inline-start: var(--sidebar-indent); }
+/* Align non-branch rows inside an expanded direction body with TreeBranch's icon (pl-2 + 9px chevron + gap-1.5 = 23px). */
+@utility sidebar-branch-start { padding-inline-start: calc(--spacing(2) + var(--sidebar-branch-chevron) + var(--sidebar-branch-gap)); }
 @utility sidebar-row { min-height: var(--sidebar-row); padding-block: var(--sidebar-row-pad); line-height: 18px; }
 :root { --sidebar-inline-menu-size: --spacing(5); }
 @media (hover: none) { :root { --sidebar-inline-menu-size: --spacing(11); } }

@@ -104,8 +104,11 @@ const TreeProjectSection = memo(function TreeProjectSection({ k, name, state, fo
   );
 });
 
+/** Leading disclosure chevron size shared with `--sidebar-branch-chevron` in styles.css (`sidebar-branch-start`). */
+export const TREE_BRANCH_CHEVRON_SIZE = 9;
+
 /** The chevron that folds a branch, turned as its group's (DESIGN_SYSTEM 3.4). */
-function BranchChevron({ folded, size = 9 }: { folded: boolean; size?: number }) {
+function BranchChevron({ folded, size = TREE_BRANCH_CHEVRON_SIZE }: { folded: boolean; size?: number }) {
   return <Icon name="chevron" size={size} stroke={2.4} className="opacity-60 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />;
 }
 
@@ -137,7 +140,7 @@ export function TreeBranch({ branch, top, folded, onToggle, toggleLabel, icon, t
           <BranchChevron folded={folded} />
         </button>
       ) : (
-        <span aria-hidden className="invisible flex shrink-0 items-center"><Icon name="chevron" size={9} stroke={2.4} /></span>
+        <span aria-hidden className="invisible flex shrink-0 items-center"><Icon name="chevron" size={TREE_BRANCH_CHEVRON_SIZE} stroke={2.4} /></span>
       )}
       {icon && <Icon name={icon} size={11} stroke={2} className="shrink-0 text-ink-3" />}
       {title}

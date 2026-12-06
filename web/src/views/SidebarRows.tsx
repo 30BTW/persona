@@ -198,14 +198,16 @@ type NavRowProps = { onMenu?: (at: MenuAt, el: HTMLElement, button: boolean) => 
  *  row lights itself on hover, the same colour. */
 export const InGroupFill = createContext(false);
 
-export function SidebarFooterLink({ label, children, ...link }: ComponentPropsWithRef<"a"> & { label: string }) {
+export function SidebarFooterLink({ label, align = "default", className, children, ...link }: ComponentPropsWithRef<"a"> & { label: string; align?: "default" | "branch" }) {
   const inFill = useContext(InGroupFill);
   const active = link["aria-current"] === "page";
   return (
     <a {...link} className={cx(
-      "relative z-10 flex sidebar-row items-center gap-1 rounded-[7px] px-2 text-label font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11",
+      "relative z-10 flex sidebar-row items-center gap-1 rounded-[7px] text-label font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11",
+      align === "branch" ? "sidebar-branch-start pr-2" : "px-2",
       active ? cx(CURRENT_ROW, "text-ink") : "text-ink-3 hover:text-ink-2",
       inFill && !active && "hover:bg-hover",
+      className,
     )}>
       <span className="truncate">{label}</span>
       <Icon name="chevronRight" size={11} stroke={2.2} className="shrink-0" />

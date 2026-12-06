@@ -22,6 +22,7 @@ import { resetSidebarPrefs, setPageShown } from "../lib/sidebar-pages";
 import { connect, reset } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
+import { SidebarFooterLink } from "./SidebarRows";
 import { GroupCount } from "./SidebarSection";
 import { MachineSection, SessionTally } from "./SidebarTree";
 
@@ -182,5 +183,21 @@ describe("sidebar alignment (#14892)", () => {
     for (const el of counts) {
       expect(classes(el)).toEqual(expect.arrayContaining(["inline-block", "min-w-4", "text-right", "tabular-nums"]));
     }
+  });
+
+  it("aligns branch-scoped footer links with TreeBranch while keeping Recent's View all chats on px-2 (#24436)", () => {
+    act(() => root.render(
+      <>
+        <SidebarFooterLink href="/history" label={t("sidebar.view_all_chats")} />
+        <SidebarFooterLink href="/todos?direction=lead-a" align="branch" label={t("external-sources.direction_details")} />
+      </>,
+    ));
+
+    const recentFooter = host.querySelector<HTMLAnchorElement>('a[href="/history"]');
+    const directionFooter = host.querySelector<HTMLAnchorElement>('a[href="/todos?direction=lead-a"]');
+    expect(classes(recentFooter)).toContain("px-2");
+    expect(classes(recentFooter)).not.toContain("sidebar-branch-start");
+    expect(classes(directionFooter)).toEqual(expect.arrayContaining(["sidebar-branch-start", "pr-2"]));
+    expect(classes(directionFooter)).not.toContain("px-2");
   });
 });
