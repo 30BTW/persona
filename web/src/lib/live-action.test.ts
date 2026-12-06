@@ -37,7 +37,7 @@ describe("live tool labels", () => {
     ["mcp__persona__mail_send", {}, "正在发邮件"],
     ["mcp__persona__phone_contacts_search", {}, "正在使用手机"],
     ["mcp__playwright__browser_snapshot", {}, "正在读网页"],
-    ["UnknownTool", { description: "Find related work and check the surrounding conversation" }, "正在工作…"],
+    ["UnknownTool", { description: "Find related work and check the surrounding conversation" }, "进行中"],
     ["Agent", { description: "Inspect the issue", prompt: "Review the full internal task description" }, "正在协调任务"],
   ] as const)("%s with %j gets a label grounded in the call", (name, input, expected) => {
     expect(liveToolLabel(call(name, input as Item["tool_input"]))).toBe(expected);
