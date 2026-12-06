@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { addUsageSource, editUsageSource, getUsageSources, removeUsageSource, saveUsageSettings, testUsageSource, addLinkMachine, addServiceMachine, adminApi, AdminError, errorText, handleLoginRequired, getExtensions, getMarkets, installExtension, linkPair, previewExtension, repairConnector, resetExtensionRoot, setCenter, setCsrf, setTransport, uninstallExtension, uploadExtension } from "./api";
+import { addUsageSource, createOwnerSubject, editUsageSource, enrollDeviceOwner, getDeviceOwner, getOwnerSubjects, getUsageSources, removeUsageSource, saveUsageSettings, testUsageSource, addLinkMachine, addServiceMachine, adminApi, AdminError, errorText, handleLoginRequired, getExtensions, getMarkets, installExtension, linkPair, previewExtension, repairConnector, resetExtensionRoot, setCenter, setCsrf, setTransport, uninstallExtension, uploadExtension, withdrawDeviceOwner } from "./api";
 
 type Call = { url: string; init: RequestInit };
 
@@ -197,5 +197,30 @@ describe("usage sources (docs/server/usage-windows.md「Account-pool gateways」
     expect(JSON.parse(String(calls[1].init.body))).toEqual({ enabled: false, poll_minutes: 15 });
     expect(JSON.parse(String(calls[4].init.body))).toEqual({ id: "s1", type: "generic", url: "https://gateway.example.com/u", clear_key: true });
     for (const c of calls.slice(1)) expect((c.init.headers as Record<string, string>)["X-Persona-CSRF"]).toBe("tok");
+  });
+});
+
+describe("trusted sharing ownership (docs/server/agent-sharing.md「Trusted ownership」)", () => {
+  it("lists, creates, reads, enrolls and withdraws with CSRF on every write", async () => {
+    setCsrf("tok");
+    const calls = stub(200, { subjects: [] });
+    await getOwnerSubjects();
+    await createOwnerSubject("Me", "Created from admin");
+    await getDeviceOwner("dev/1");
+    await enrollDeviceOwner("dev/1", "sub-1", 0, "Enrolled");
+    await withdrawDeviceOwner("dev/1", 1, "Withdrawn");
+    expect(calls.map((c) => `${c.init.method} ${c.url.replace("/api/v1/admin", "")}`)).toEqual([
+      "GET /owner-subjects",
+      "POST /owner-subjects",
+      "GET /devices/dev%2F1/owner",
+      "PUT /devices/dev%2F1/owner",
+      "DELETE /devices/dev%2F1/owner",
+    ]);
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({ label: "Me", reason: "Created from admin" });
+    expect(JSON.parse(String(calls[3].init.body))).toEqual({ owner_subject: "sub-1", expected_revision: 0, reason: "Enrolled" });
+    expect(JSON.parse(String(calls[4].init.body))).toEqual({ expected_revision: 1, reason: "Withdrawn" });
+    for (const c of [calls[1], calls[3], calls[4]]) {
+      expect((c.init.headers as Record<string, string>)["X-Persona-CSRF"]).toBe("tok");
+    }
   });
 });

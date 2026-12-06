@@ -61,7 +61,30 @@ func bindingIn(ctx context.Context, q interface {
 func (d *DB) OwnerBinding(ctx context.Context, issuer, id string) (OwnerBinding, error) {
 	return bindingIn(ctx, d.pool, issuer, id)
 }
-func ordinaryOwnerCredential(role, kind string) bool {
+
+// OwnerBindings returns every recorded owner binding row so an administrator listing
+// device credentials can display enrollment state in one query. Bindings created under
+// another enrolling authority omit their subject UUID and revision while keeping Issuer.
+func (d *DB) OwnerBindings(ctx context.Context, issuer string) ([]OwnerBinding, error) {
+	rows, err := d.pool.Query(ctx, `SELECT credential_id,
+		CASE WHEN issuer = $1 THEN subject::text ELSE NULL END,
+		CASE WHEN issuer = $1 THEN revision ELSE 0 END,
+		retired_at IS NOT NULL,
+		issuer
+		FROM owner_bindings`, issuer)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (OwnerBinding, error) {
+		var b OwnerBinding
+		err := r.Scan(&b.CredentialID, &b.Subject, &b.Revision, &b.Revoked, &b.Issuer)
+		return b, err
+	})
+}
+
+// OrdinaryOwnerCredential reports whether a live device credential's role and kind
+// qualify for sharing owner enrollment.
+func OrdinaryOwnerCredential(role, kind string) bool {
 	if role != "full" {
 		return false
 	}
@@ -70,6 +93,10 @@ func ordinaryOwnerCredential(role, kind string) bool {
 		return false
 	}
 	return true
+}
+
+func ordinaryOwnerCredential(role, kind string) bool {
+	return OrdinaryOwnerCredential(role, kind)
 }
 
 func (d *DB) EnrollOwner(ctx context.Context, issuer, id, subject, administrator, reason string, expected int64) (OwnerBinding, error) {

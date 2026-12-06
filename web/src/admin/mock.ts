@@ -14,7 +14,9 @@
 import { setTransport } from "./api";
 import { installMockFollower, mockLogs, mockMetrics, mockOverview } from "./mock-metrics";
 import type { CatalogItem, Market } from "../lib/extension-market";
-import type { UsageSource, UsageSources, AdminMachine, AdminExtension, AdminState, Device, DiscoveredHub, MeshView, MetricsWindow, NetworkView, Overview, Peer, PermissionLine, ExtensionPreview } from "./types";
+import type { UsageSource, UsageSources, AdminMachine, AdminExtension, AdminState, Device, DeviceOwnerBinding, DiscoveredHub, MeshView, MetricsWindow, NetworkView, Overview, OwnerSubject, Peer, PermissionLine, ExtensionPreview } from "./types";
+import { deviceIneligibleReason, isOrdinaryOwnerCredential } from "./logic";
+import { t } from "../i18n";
 
 const SELF = "0d9e8f7a-6b5c-4d3e-8f2a-1b0c9d8e7f6a";
 const OFFICE = "6f1c2a9e-0b7d-4c55-9e3a-2b8f41d07c11";
@@ -170,12 +172,43 @@ export function installMock(scenario: string) {
             ],
           }
         : { role: "center", center: { hub_id: SELF, name: state.hub_name, online: true }, term: 1, hubs: [{ hub_id: SELF, name: state.hub_name, role: "center", online: true, self: true }] };
+  let ownerSubjects: OwnerSubject[] = [{ owner_subject: "00000000-0000-4000-8000-000000000001", label: t("admin-pages-devices.sharing_default_owner_label"), revision: 1 }];
+  const ownerBindings = new Map<string, DeviceOwnerBinding>([
+    ["dev_a1", { credential_id: "dev_a1", owner_subject: ownerSubjects[0].owner_subject, binding_revision: 1, revoked: false }],
+  ]);
   let devices: Device[] = [
     { id: "dev_a1", name: "iPhone", kind: "phone", role: "full", created_at: iso(60 * 24 * 40), last_seen: iso(3) },
     { id: "dev_b2", name: "Apple Watch", kind: "watch", role: "answer", created_at: iso(60 * 24 * 38), last_seen: iso(50) },
-    { id: "dev_c3", name: "Chrome · 网页", kind: "other", role: "full", created_at: iso(60 * 24 * 2), last_seen: iso(60 * 5) },
-    { id: "dev_d4", name: "办公室电脑 的 Persona Link", kind: "link", role: "link", machine_id: "desk", created_at: iso(60 * 24 * 9), last_seen: iso(180) },
+    { id: "dev_c3", name: "Chrome · Web", kind: "other", role: "full", created_at: iso(60 * 24 * 2), last_seen: iso(60 * 5) },
+    { id: "dev_d4", name: "Desktop · Persona Link", kind: "link", role: "link", machine_id: "desk", created_at: iso(60 * 24 * 9), last_seen: iso(180) },
   ];
+  const deviceWithOwner = (d: Device): Device => {
+    const binding = ownerBindings.get(d.id);
+    if (binding) {
+      return {
+        ...d,
+        sharing_owner: {
+          owner_subject: binding.owner_subject,
+          binding_revision: binding.binding_revision,
+          revoked: binding.revoked,
+          enrollable: false,
+          ...(binding.revoked ? { ineligible_reason: "revoked" } : {}),
+        },
+      };
+    }
+    const eligible = isOrdinaryOwnerCredential(d.role, d.kind);
+    return {
+      ...d,
+      sharing_owner: {
+        owner_subject: null,
+        binding_revision: 0,
+        revoked: false,
+        enrollable: eligible,
+        ...(eligible ? {} : { ineligible_reason: deviceIneligibleReason(d) }),
+      },
+    };
+  };
+  let passwordLogin = { enabled: false, configured: false, revision: "1" };
   let peers: Peer[] =
     scenario === "empty"
       ? []
@@ -477,7 +510,30 @@ export function installMock(scenario: string) {
         return scenario === "nopeers" ? fail(501, "not_implemented") : json(mesh);
       case "GET /devices":
         if (mesh.role === "member") return memberHub();
-        return json({ devices });
+        return json({ devices: devices.map(deviceWithOwner) });
+      case "GET /password-login":
+        if (mesh.role === "member") return memberHub();
+        return json(passwordLogin);
+      case "PUT /password-login":
+        if (mesh.role === "member") return memberHub();
+        passwordLogin = { ...passwordLogin, enabled: Boolean(body.enabled), revision: String(Number(passwordLogin.revision) + 1) };
+        return json(passwordLogin);
+      case "GET /owner-subjects":
+        if (mesh.role === "member") return memberHub();
+        return json({ subjects: ownerSubjects });
+      case "POST /owner-subjects": {
+        if (mesh.role === "member") return memberHub();
+        const label = String(body.label ?? "").trim();
+        const reason = String(body.reason ?? "").trim();
+        if (!label || label.length > 120 || !reason) return fail(409, "enrollment_conflict", "invalid owner subject");
+        const created: OwnerSubject = {
+          owner_subject: `00000000-0000-4000-8000-${String(ownerSubjects.length + 1).padStart(12, "0")}`,
+          label,
+          revision: 1,
+        };
+        ownerSubjects = [...ownerSubjects, created];
+        return json(created, 201);
+      }
       case "POST /devices/pair":
         if (mesh.role === "member") return memberHub();
         return json({ pair_url: "persona://pair?url=http%3A%2F%2Fhub.example.com%3A18660&token=jp_mock", url: network.public_url, expires_at: later(10), fp: network.tls?.fp, qr: { size: 29, rows: fakeQr() } });
@@ -622,9 +678,42 @@ export function installMock(scenario: string) {
         return put(np);
       }
     }
+    const devOwner = /^\/devices\/([^/]+)\/owner$/.exec(path);
+    if (devOwner) {
+      if (mesh.role === "member") return memberHub();
+      const id = decodeURIComponent(devOwner[1]);
+      const dev = devices.find((x) => x.id === id);
+      if (!dev) return fail(404, "not_found");
+      const current = ownerBindings.get(id) ?? { credential_id: id, owner_subject: null, binding_revision: 0, revoked: false };
+      if (method === "GET") return json(current);
+      if (method === "PUT") {
+        const sub = String(body.owner_subject ?? "");
+        const expected = Number(body.expected_revision ?? -1);
+        const reason = String(body.reason ?? "").trim();
+        if (!isOrdinaryOwnerCredential(dev.role, dev.kind) || !ownerSubjects.some((s) => s.owner_subject === sub) || current.binding_revision !== expected || current.revoked || !reason) {
+          return fail(409, "enrollment_conflict");
+        }
+        const next: DeviceOwnerBinding = { credential_id: id, owner_subject: sub, binding_revision: current.owner_subject ? current.binding_revision : 1, revoked: false };
+        ownerBindings.set(id, next);
+        return json(next);
+      }
+      if (method === "DELETE") {
+        const expected = Number(body.expected_revision ?? -1);
+        const reason = String(body.reason ?? "").trim();
+        if (!current.owner_subject || current.binding_revision !== expected || current.revoked || !reason) {
+          return fail(409, "enrollment_conflict");
+        }
+        const retired: DeviceOwnerBinding = { ...current, binding_revision: current.binding_revision + 1, revoked: true };
+        ownerBindings.set(id, retired);
+        devices = devices.filter((x) => x.id !== id);
+        return json(retired);
+      }
+    }
     const d = /^\/devices\/([^/]+)$/.exec(path);
     if (d && method === "DELETE") {
-      devices = devices.filter((x) => x.id !== decodeURIComponent(d[1]));
+      const id = decodeURIComponent(d[1]);
+      devices = devices.filter((x) => x.id !== id);
+      ownerBindings.delete(id);
       return json({ ok: true });
     }
     const p = /^\/peers\/([^/]+)$/.exec(path);

@@ -6,7 +6,7 @@ import { HubUnreachableError, isNetworkFailure } from "../lib/network-failure";
 import { currentLanguage, t } from "../i18n";
 import { previewConsent } from "../lib/extension-model";
 import { catalogOf, catalogQuery, marketView, type Catalog, type Market, type ExtensionRemovalResult } from "../lib/extension-market";
-import type { AddedMachine, AdminExtension, AdminExtensions, ConnectorRepair, ExtensionMetrics, ExtensionPreview, LinkPair, LogLine, LogsPage, MeshView, MetricsOverview, MetricsWindow, UsageSource, UsageSourceInput, UsageSources, UsageSourceType, UsageTestResult } from "./types";
+import type { AddedMachine, AdminExtension, AdminExtensions, ConnectorRepair, DeviceOwnerBinding, ExtensionMetrics, ExtensionPreview, LinkPair, LogLine, LogsPage, MeshView, MetricsOverview, MetricsWindow, OwnerSubject, UsageSource, UsageSourceInput, UsageSources, UsageSourceType, UsageTestResult } from "./types";
 
 export class AdminError extends Error {
   status: number;
@@ -322,3 +322,13 @@ export const editUsageSource = (id: string, s: UsageSourceInput) => adminApi<{ s
 export const removeUsageSource = (id: string) => adminApi<{ ok: boolean }>(`/usage-sources/${enc(id)}`, "DELETE");
 // testUsageSource reads once, read-only, and saves nothing. With id the saved key is used at the saved address unless clear_key is set.
 export const testUsageSource = (s: { id?: string; type: UsageSourceType; url: string; key?: string; clear_key?: boolean }) => adminApi<UsageTestResult>("/usage-sources/test", "POST", s);
+
+// ── trusted sharing ownership (docs/server/agent-sharing.md "Trusted ownership") ──
+
+export const getOwnerSubjects = () => adminApi<{ subjects?: OwnerSubject[] }>("/owner-subjects").then((r) => r.subjects ?? []);
+export const createOwnerSubject = (label: string, reason: string) => adminApi<OwnerSubject>("/owner-subjects", "POST", { label, reason });
+export const getDeviceOwner = (credentialId: string) => adminApi<DeviceOwnerBinding>(`/devices/${enc(credentialId)}/owner`);
+export const enrollDeviceOwner = (credentialId: string, ownerSubject: string, expectedRevision: number, reason: string) =>
+  adminApi<DeviceOwnerBinding>(`/devices/${enc(credentialId)}/owner`, "PUT", { owner_subject: ownerSubject, expected_revision: expectedRevision, reason });
+export const withdrawDeviceOwner = (credentialId: string, expectedRevision: number, reason: string) =>
+  adminApi<DeviceOwnerBinding>(`/devices/${enc(credentialId)}/owner`, "DELETE", { expected_revision: expectedRevision, reason });

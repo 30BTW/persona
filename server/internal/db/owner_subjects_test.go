@@ -118,3 +118,83 @@ func TestOwnerWithdrawalAndSameSubjectDevices(t *testing.T) {
 	}
 	release()
 }
+
+func TestOwnerBindingsBatchAndEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		role, kind string
+		want       bool
+	}{
+		{"full", "phone", true},
+		{"full", "ios", true},
+		{"full", "web", true},
+		{"full", "other", true},
+		{"answer", "watch", false},
+		{"link", "link", false},
+		{"readonly", "readonly", false},
+		{"scoped", "web", false},
+		{"full", "link", false},
+		{"full", "peer", false},
+		{"full", "extension", false},
+		{"full", "pair", false},
+		{"full", "master", false},
+		{"full", "manager", false},
+	} {
+		if got := OrdinaryOwnerCredential(tc.role, tc.kind); got != tc.want {
+			t.Errorf("OrdinaryOwnerCredential(%q, %q) = %v, want %v", tc.role, tc.kind, got, tc.want)
+		}
+	}
+
+	d := open(t)
+	ctx := context.Background()
+	subA, err := d.CreateOwnerSubject(ctx, "batch-issuer-a", "Owner A", "synthetic-admin", "Synthetic acceptance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	subB, err := d.CreateOwnerSubject(ctx, "batch-issuer-b", "Owner B", "synthetic-admin", "Synthetic acceptance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tok := range []DeviceToken{
+		{ID: "batch-enrolled", Name: "Phone", Role: "full", Kind: "phone"},
+		{ID: "batch-retired", Name: "Old phone", Role: "full", Kind: "phone"},
+		{ID: "batch-other-issuer", Name: "Foreign phone", Role: "full", Kind: "phone"},
+		{ID: "batch-unbound", Name: "Browser", Role: "full", Kind: "other"},
+	} {
+		if err := d.CreateDeviceToken(ctx, tok, tok.ID+"-hash"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.EnrollOwner(ctx, "batch-issuer-a", "batch-enrolled", subA.Subject, "synthetic-admin", "Enroll", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.EnrollOwner(ctx, "batch-issuer-a", "batch-retired", subA.Subject, "synthetic-admin", "Enroll", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.WithdrawOwner(ctx, "batch-issuer-a", "batch-retired", "synthetic-admin", "Withdraw", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.EnrollOwner(ctx, "batch-issuer-b", "batch-other-issuer", subB.Subject, "synthetic-admin", "Enroll other", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := d.OwnerBindings(ctx, "batch-issuer-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]OwnerBinding{}
+	for _, r := range rows {
+		byID[r.CredentialID] = r
+	}
+	if b, ok := byID["batch-enrolled"]; !ok || b.Subject == nil || *b.Subject != subA.Subject || b.Revision != 1 || b.Revoked || b.Issuer != "batch-issuer-a" {
+		t.Fatalf("enrolled binding mismatch: %+v", b)
+	}
+	if b, ok := byID["batch-retired"]; !ok || b.Subject == nil || *b.Subject != subA.Subject || b.Revision != 2 || !b.Revoked || b.Issuer != "batch-issuer-a" {
+		t.Fatalf("retired binding mismatch: %+v", b)
+	}
+	if b, ok := byID["batch-other-issuer"]; !ok || b.Subject != nil || b.Revision != 0 || b.Issuer != "batch-issuer-b" {
+		t.Fatalf("foreign-authority binding should hide foreign subject and keep issuer: %+v", b)
+	}
+	if _, ok := byID["batch-unbound"]; ok {
+		t.Fatalf("unbound credential unexpectedly returned in OwnerBindings")
+	}
+}

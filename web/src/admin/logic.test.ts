@@ -12,9 +12,12 @@ import {
   canRemove,
   centerName,
   countdown,
+  deviceIneligibleReason,
+  deviceSharingState,
   groupDoctor,
   hubLabel,
   isLegacy,
+  isOrdinaryOwnerCredential,
   lines,
   linuxInstallCommand,
   machineStatus,
@@ -441,5 +444,43 @@ describe("setup code from the installer's admin URL", () => {
     expect(setupCodeFromHash("#setup=<script>")).toBe("");
     expect(withoutSetupCode("#setup=ABCD-EFGH")).toBe("");
     expect(withoutSetupCode("#x=1&setup=ABCD-EFGH")).toBe("#x=1");
+  });
+});
+
+describe("device sharing enrollment state", () => {
+  it("matches ordinary full-access credential rules", () => {
+    expect(isOrdinaryOwnerCredential("full", "phone")).toBe(true);
+    expect(isOrdinaryOwnerCredential("full", "web")).toBe(true);
+    expect(isOrdinaryOwnerCredential("full", "other")).toBe(true);
+    expect(isOrdinaryOwnerCredential("answer", "watch")).toBe(false);
+    expect(isOrdinaryOwnerCredential("link", "link")).toBe(false);
+    expect(isOrdinaryOwnerCredential("readonly", "readonly")).toBe(false);
+    for (const kind of ["link", "peer", "extension", "pair", "master", "manager"]) {
+      expect(isOrdinaryOwnerCredential("full", kind), kind).toBe(false);
+    }
+  });
+
+  it("derives enrolled, enrollable and ineligible states with server-first priority", () => {
+    const subjects = [{ owner_subject: "sub-1", label: "我", revision: 1 }];
+    expect(
+      deviceSharingState(
+        { id: "a", name: "Phone", kind: "phone", role: "full", sharing_owner: { owner_subject: "sub-1", binding_revision: 1, revoked: false, enrollable: false } },
+        subjects,
+      ),
+    ).toEqual({ kind: "enrolled", ownerSubject: "sub-1", ownerLabel: "我", revision: 1 });
+    expect(
+      deviceSharingState(
+        { id: "b", name: "Web", kind: "other", role: "full", sharing_owner: { owner_subject: null, binding_revision: 0, revoked: false, enrollable: true } },
+        subjects,
+      ),
+    ).toEqual({ kind: "enrollable", revision: 0 });
+    const otherAuthority = deviceSharingState(
+      { id: "c", name: "Old Phone", kind: "phone", role: "full", sharing_owner: { owner_subject: null, binding_revision: 0, revoked: false, enrollable: false, ineligible_reason: "other_authority" } },
+      subjects,
+    );
+    expect(otherAuthority.kind).toBe("ineligible");
+    if (otherAuthority.kind === "ineligible") expect(otherAuthority.reason).toBe("other_authority");
+    expect(deviceIneligibleReason({ role: "answer", kind: "watch" })).toBe("answer_only_credential");
+    expect(deviceIneligibleReason({ role: "link", kind: "link" })).toBe("link_credential");
   });
 });
