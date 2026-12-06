@@ -9,10 +9,13 @@ import (
 
 type shareRoutingStore interface {
 	ShareRouting(context.Context, string, string, string) (db.ShareRoute, error)
-	EnsureManagerShareHandle(context.Context, string) ([]byte, error)
 	RetireShareMachine(context.Context, string, string) error
 	ShareManagerByHandle(context.Context, []byte) (string, error)
 	VerifyShareAuthority(context.Context, string, devicewire.ShareAuthority) error
+}
+
+type managerShareHandleStore interface {
+	EnsureManagerShareHandle(context.Context, string) ([]byte, error)
 }
 
 type managerOwnerStore interface {
@@ -25,6 +28,10 @@ type managerOwnerStore interface {
 }
 
 func (h *Hub) shareRoutingStore() shareRoutingStore { s, _ := h.store.(shareRoutingStore); return s }
+func (h *Hub) managerShareHandleStore() managerShareHandleStore {
+	s, _ := h.store.(managerShareHandleStore)
+	return s
+}
 func (h *Hub) managerOwnerStore() managerOwnerStore { s, _ := h.store.(managerOwnerStore); return s }
 func (h *Hub) retireShareMachine(ctx context.Context, id string) error {
 	if s := h.shareRoutingStore(); s != nil {

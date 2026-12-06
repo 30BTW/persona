@@ -328,6 +328,49 @@ func TestHubAssistantSharingBindingIsolationAndAdminRevoke(t *testing.T) {
 	}
 }
 
+type routingOnlyShareStore struct {
+	*memStore
+	route db.ShareRoute
+}
+
+func (s *routingOnlyShareStore) ShareRouting(_ context.Context, issuer, machine, manager string) (db.ShareRoute, error) {
+	if s.route.Authority.Issuer == issuer && s.route.Authority.Machine == machine && s.route.Manager == manager {
+		return s.route, nil
+	}
+	return db.ShareRoute{}, errors.New("no route")
+}
+func (s *routingOnlyShareStore) RetireShareMachine(context.Context, string, string) error { return nil }
+func (s *routingOnlyShareStore) ShareManagerByHandle(context.Context, []byte) (string, error) {
+	return "", errors.New("not found")
+}
+func (s *routingOnlyShareStore) VerifyShareAuthority(context.Context, string, devicewire.ShareAuthority) error {
+	return nil
+}
+
+func TestHubDevicesConfigForWithoutManagerShareHandleStore(t *testing.T) {
+	h := newTestHub(t)
+	h.public.id = "00000000-0000-4000-8000-000000000049"
+	auth := devicewire.ShareAuthority{Issuer: h.public.id, Machine: "box-direct", Generation: "gen-direct"}
+	h.store = &routingOnlyShareStore{
+		memStore: newMemStore(),
+		route: db.ShareRoute{
+			Manager:   devicesOwner,
+			Authority: auth,
+			// Intentionally empty Handle to trigger the zero-handle fallback path.
+		},
+	}
+	h.cfg.Machines = []MachineConfig{{ID: "box-direct", Name: "Direct Box", Kind: "local"}}
+
+	cfg := h.devicesConfigFor(devicesOwner)
+	got, ok := cfg.ShareAuthorities["box-direct"]
+	if !ok || got != auth {
+		t.Fatalf("ShareAuthorities[box-direct] = (%+v, %v), want (%+v, true)", got, ok, auth)
+	}
+	if len(cfg.ShareRoutingHandle) != 0 {
+		t.Fatalf("expected empty ShareRoutingHandle when store omits managerShareHandleStore, got %x", cfg.ShareRoutingHandle)
+	}
+}
+
 func encodeRawURLBase64(b []byte) string {
 	const enc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 	out := make([]byte, 0, (len(b)*4+2)/3)

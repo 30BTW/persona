@@ -40,7 +40,7 @@ func (h *Hub) devicesConfigFor(id string) devicewire.Config {
 		}
 	}
 	if len(out.ShareRoutingHandle) == 0 {
-		if store := h.shareRoutingStore(); store != nil {
+		if store := h.managerShareHandleStore(); store != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			handle, err := store.EnsureManagerShareHandle(ctx, id)
 			cancel()
