@@ -135,6 +135,7 @@ type notification struct {
 	Repository struct {
 		FullName string `json:"full_name"`
 		HTMLURL  string `json:"html_url"`
+		Owner    person `json:"owner"` // an organisation or a person: the row's picture when no one else moved (rowAvatar)
 	} `json:"repository"`
 }
 
@@ -506,6 +507,7 @@ type move struct {
 	at              time.Time
 	bot             bool
 	state           string // a review's: APPROVED, CHANGES_REQUESTED, COMMENTED
+	by              user   // who made it, for the row's picture (rowAvatar)
 }
 
 // isBot: an app's account (dependabot[bot], a CI bot).
@@ -519,6 +521,7 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 	if m == nil { // a CI run: there is nothing to read or answer, only the failure to look at
 		t.Sender, t.Preview, t.URL = "GitHub Actions", n.Subject.Title, n.Repository.HTMLURL+"/actions"
 		t.Context = fmt.Sprintf("仓库 %s 的 CI（GitHub Actions）：%s", n.Repository.FullName, n.Subject.Title)
+		t.Avatar = c.ownerAvatar(n)
 		return t, nil
 	}
 	repo, number := m[1], m[2]
@@ -561,7 +564,7 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 		return t, err
 	}
 	for _, cm := range cs {
-		message := move{id: fmt.Sprintf("comment:%d", cm.ID), who: who(cm.User), text: strings.TrimSpace(cm.Body), at: cm.CreatedAt, bot: isBot(cm.User)}
+		message := move{id: fmt.Sprintf("comment:%d", cm.ID), who: who(cm.User), text: strings.TrimSpace(cm.Body), at: cm.CreatedAt, bot: isBot(cm.User), by: cm.User}
 		moves = append(moves, message)
 		messages = append(messages, message)
 	}
@@ -589,7 +592,7 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 			if verb == "" || r.SubmittedAt.IsZero() {
 				continue
 			}
-			message := move{id: fmt.Sprintf("review:%d", r.ID), who: who(r.User), verb: verb, text: strings.TrimSpace(r.Body), at: r.SubmittedAt, bot: isBot(r.User), state: r.State}
+			message := move{id: fmt.Sprintf("review:%d", r.ID), who: who(r.User), verb: verb, text: strings.TrimSpace(r.Body), at: r.SubmittedAt, bot: isBot(r.User), state: r.State, by: r.User}
 			messages = append(messages, message)
 			if r.State == "COMMENTED" && strings.TrimSpace(r.Body) == "" {
 				continue
@@ -608,13 +611,14 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 			}
 			for _, cm := range lines {
 				if text := strings.TrimSpace(cm.Body); text != "" && !cm.CreatedAt.IsZero() {
-					message := move{id: fmt.Sprintf("review-comment:%d", cm.ID), who: who(cm.User), text: text, at: cm.CreatedAt, bot: isBot(cm.User)}
+					message := move{id: fmt.Sprintf("review-comment:%d", cm.ID), who: who(cm.User), text: text, at: cm.CreatedAt, bot: isBot(cm.User), by: cm.User}
 					moves, messages = append(moves, message), append(messages, message)
 				}
 			}
 		}
 	}
 	sort.SliceStable(moves, func(i, j int) bool { return moves[i].at.Before(moves[j].at) })
+	t.Avatar = c.rowAvatar(moves, it.User, n, me)
 
 	what := "issue"
 	if pr {

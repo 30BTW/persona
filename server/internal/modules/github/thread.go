@@ -655,18 +655,7 @@ func (c *Connector) threadPerson(p person) *connectorwire.ThreadPerson {
 		tp.Name = "(deleted user)"
 		return tp
 	}
-	if p.AvatarURL != "" {
-		u, err := url.Parse(p.AvatarURL)
-		if err == nil {
-			tp.Avatar = "avatar:" + p.Login + ":" + cmp.Or(u.Query().Get("v"), "1")
-			c.etags.mu.Lock()
-			if c.etags.avatars == nil {
-				c.etags.avatars = map[string]string{}
-			}
-			c.etags.avatars[p.Login] = p.AvatarURL
-			c.etags.mu.Unlock()
-		}
-	}
+	tp.Avatar = c.avatarRef(p.Login, p.AvatarURL)
 	return tp
 }
 
