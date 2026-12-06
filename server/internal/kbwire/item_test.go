@@ -56,13 +56,21 @@ func TestSignalsAreDistinct(t *testing.T) {
 // A chat's flags cross the wire and are left out when false.
 func TestSourceChatFlagsOnTheWire(t *testing.T) {
 	at := time.Date(2026, 11, 4, 8, 0, 0, 0, time.UTC)
-	c := SourceChat{ID: "c1", Name: "Example team", Kind: "group", Muted: true, Collapsed: true, Done: true, UpdatedAt: at}
+	c := SourceChat{ID: "c1", Name: "Example team", Kind: "group", Bot: true, Muted: true, Collapsed: true, Done: true, UpdatedAt: at}
 	raw, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"id":"c1","name":"Example team","kind":"group","muted":true,"collapsed":true,"done":true,"updated_at":"2026-11-04T08:00:00Z"}`; string(raw) != want {
+	if want := `{"id":"c1","name":"Example team","kind":"group","bot":true,"muted":true,"collapsed":true,"done":true,"updated_at":"2026-11-04T08:00:00Z"}`; string(raw) != want {
 		t.Fatalf("got %s\nwant %s", raw, want)
+	}
+	// The bot flag decodes back (daily batches carry it exactly as history chats do).
+	var back SourceChat
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !back.Bot || back.Kind != "group" {
+		t.Fatalf("round trip lost bot/kind: %+v", back)
 	}
 	raw, _ = json.Marshal(SourceChat{ID: "c2", Name: "Example A", Kind: "official", UpdatedAt: at})
 	if want := `{"id":"c2","name":"Example A","kind":"official","updated_at":"2026-11-04T08:00:00Z"}`; string(raw) != want {

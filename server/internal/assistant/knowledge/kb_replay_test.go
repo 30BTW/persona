@@ -41,7 +41,7 @@ func TestArchiveConnectorCheckpointRetry(t *testing.T) {
 				Messages: []kb.SourceMessage{{ID: "body", Position: "position", SenderName: "Example",
 					Text: "Synthetic replay message", At: time.Now().Add(-time.Hour)}},
 			}}}
-			if n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, "example", a); n != 1 || err == nil {
+			if n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, "example", a, false); n != 1 || err == nil {
 				t.Fatalf("checkpoint failure: added %d, error %v", n, err)
 			}
 			if err := os.Remove(checkpoint); err != nil {
@@ -53,7 +53,7 @@ func TestArchiveConnectorCheckpointRetry(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, "example", a)
+			n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, "example", a, false)
 			c, ok := st.Chat(kb.ChatID("example", "thread"))
 			if !ok {
 				t.Fatal("missing archived chat")
@@ -86,7 +86,7 @@ func TestArchiveConnectorRetriesEarlierBatchAfterLaterFailure(t *testing.T) {
 	if err := os.MkdirAll(blocked, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, "example", a); n != 1 || err == nil {
+	if n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, "example", a, false); n != 1 || err == nil {
 		t.Fatalf("later batch failure: added %d, error %v", n, err)
 	}
 	if _, err := os.Stat(filepath.Join(st.Dir, "cursors", "example.json")); !os.IsNotExist(err) {
@@ -99,7 +99,7 @@ func TestArchiveConnectorRetriesEarlierBatchAfterLaterFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, "example", a); n != 1 || err != nil {
+	if n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, "example", a, false); n != 1 || err != nil {
 		t.Fatalf("retry page: added %d, error %v", n, err)
 	}
 	for _, id := range []string{"first", "second"} {
@@ -134,13 +134,13 @@ func TestArchiveConnectorFailedAtomicCheckpointPreservesPrevious(t *testing.T) {
 		Chat:     kb.SourceChat{ID: "thread", Name: "Example"},
 		Messages: []kb.SourceMessage{{ID: "body", At: time.Now().Add(-time.Hour), Text: "Synthetic checkpoint control"}},
 	}}}
-	if n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, id, a); n != 1 || err == nil {
+	if n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, id, a, false); n != 1 || err == nil {
 		t.Fatalf("atomic replacement failure: added %d, error %v", n, err)
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != string(previous) {
 		t.Fatalf("previous checkpoint lost: %q, %v", raw, err)
 	}
-	if n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, id, a); n != 0 || err == nil {
+	if n, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, id, a, false); n != 0 || err == nil {
 		t.Fatalf("retry with failed checkpoint: added %d, error %v", n, err)
 	}
 	if len(a.cursors) != 2 || a.cursors[0] != "previous" || a.cursors[1] != "previous" {

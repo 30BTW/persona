@@ -229,18 +229,27 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 	// Whether the chat can be written at all, before anything is downloaded into its directory.
 	source := c.Source
 	facts := ChatFacts{ID: c.SourceID, Kind: c.Kind}
-	outside := false // a chat already filed with a kind the selection does not decide about, as daily ingestion has it
+	// storedOutside: a chat already filed with a kind the selection does not decide about (mail, an issue…) keeps
+	// what daily ingestion wrote for text_days, as the stored kind is the durable contract.
+	storedOutside := false
 	if stored, ok := e.Store.Chat(id); ok {
 		source = stored.Source
 		facts.ID, facts.Kind = stored.SourceID, stored.Kind
-		outside = stored.Kind != "" && !facts.Selected()
+		storedOutside = stored.Kind != "" && !ChatFacts{Kind: stored.Kind}.Selected()
 	} else if source == "" {
 		return 0, fmt.Errorf("history: %s is a new chat without its source", id)
 	}
 	probe := &Chat{ID: id, Source: source}
 	sel, ret := e.selection(), e.Retention()
 	facts.Source = source
-	if opt.Chat != nil && !outside {
+	switch {
+	case opt.Chat != nil && opt.Chat.ChatDomain:
+		// The history driver's facts are the unified chat-domain view (unknown/empty kinds normalized to group by
+		// ChatFacts.EffectiveKind). They govern even when the chat record was first filed under a raw kind the daily
+		// path did not normalize; the driver only lists chat-history sources.
+		facts = *opt.Chat
+		facts.Source = source
+	case opt.Chat != nil && !storedOutside:
 		facts = *opt.Chat
 		facts.Source = source
 	}

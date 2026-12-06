@@ -361,7 +361,7 @@ func (d *historyDriver) stepBackwards(ctx context.Context, e *kb.Engine, w histo
 		return done, err
 	}
 	sel, _ := Selection(e)
-	out, near := d.pick(w, sel.MineContext(), st, historyFrom(msgs, cut), reached)
+	out, near := d.pick(w, sel.MineContext(w.chat.FiledAs), st, historyFrom(msgs, cut), reached)
 	added, err := d.write(ctx, e, w, out, near)
 	if err != nil {
 		return false, err

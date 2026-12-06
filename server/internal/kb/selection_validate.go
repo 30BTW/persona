@@ -6,10 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // ErrSelection is what Validate and ParseSelection refuse a document with (wrapped).
 var ErrSelection = errors.New("selection")
+
+// messageSourceKeyPattern is the legal namespace of a per-source override key: the same rule connector ids and
+// manifest archive_sources use (server/internal/connector/registry.go validID).
+const messageSourceKeyPattern = `^[a-z][a-z0-9]*$`
+
+var messageSourceKey = lazyre.New(messageSourceKeyPattern)
 
 func selErr(f string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrSelection, fmt.Sprintf(f, a...))
@@ -34,8 +42,9 @@ func ParseSelection(raw []byte) (Selection, error) {
 
 // Validate checks a whole document: the version; every rule there, by known names only; the order's levels holding
 // every rule exactly once; days and attachment days 1…SelectionMostDays or null; include_all only on mentions and
-// context (0…SelectionMostContext) only on mine; items with a source, a kind and an id, each once, never stored
-// without being read; history by source with back_days 1…SelectionMostDays or null.
+// context (0…SelectionMostContext) only on mine; per-source overrides keyed by legal source ids, naming known rules
+// with the same field bounds (the global order stays the only order); items with a source, a kind and an id, each
+// once, never stored without being read; history by source with back_days 1…SelectionMostDays or null.
 func (s Selection) Validate() error {
 	if s.Version != SelectionVersion {
 		return selErr("version %d (want %d)", s.Version, SelectionVersion)
@@ -47,21 +56,23 @@ func (s Selection) Validate() error {
 		return err
 	}
 	for name, r := range s.Messages.Rules {
-		if err := checkDays("messages."+name+".days", r.Days); err != nil {
+		if err := checkMessageRule("messages."+name, name, r); err != nil {
 			return err
 		}
-		if err := checkDays("messages."+name+".attachment_days", r.AttachmentDays); err != nil {
-			return err
+	}
+	for src, rules := range s.Messages.Sources {
+		if !messageSourceKey.MatchString(src) {
+			return selErr("messages.sources: source key %q must match %s", src, messageSourceKeyPattern)
 		}
-		if r.IncludeAll != nil && name != RuleMentions {
-			return selErr("messages.%s: include_all is only for mentions", name)
+		if len(rules) == 0 {
+			return selErr("messages.sources.%s: at least one rule is required (remove the source override instead)", src)
 		}
-		if r.Context != nil {
-			if name != RuleMine {
-				return selErr("messages.%s: context is only for mine", name)
+		for name, r := range rules {
+			if !slices.Contains(MessageRuleNames, name) {
+				return selErr("messages.sources.%s: unknown rule %q", src, name)
 			}
-			if *r.Context < 0 || *r.Context > SelectionMostContext {
-				return selErr("messages.mine.context %d (0 to %d)", *r.Context, SelectionMostContext)
+			if err := checkMessageRule("messages.sources."+src+"."+name, name, r); err != nil {
+				return err
 			}
 		}
 	}
@@ -156,6 +167,29 @@ func checkRuleNames(what string, have, names []string) error {
 func checkDays(what string, d *int) error {
 	if d != nil && (*d < 1 || *d > SelectionMostDays) {
 		return selErr("%s %d (1 to %d, or null)", what, *d, SelectionMostDays)
+	}
+	return nil
+}
+
+// checkMessageRule validates one message rule's field bounds at the document path where it appears (a global
+// `messages.<name>` rule or a `messages.sources.<src>.rules.<name>` override).
+func checkMessageRule(where, name string, r MessageRule) error {
+	if err := checkDays(where+".days", r.Days); err != nil {
+		return err
+	}
+	if err := checkDays(where+".attachment_days", r.AttachmentDays); err != nil {
+		return err
+	}
+	if r.IncludeAll != nil && name != RuleMentions {
+		return selErr("%s: include_all is only for mentions", where)
+	}
+	if r.Context != nil {
+		if name != RuleMine {
+			return selErr("%s: context is only for mine", where)
+		}
+		if *r.Context < 0 || *r.Context > SelectionMostContext {
+			return selErr("%s.context %d (0 to %d)", where, *r.Context, SelectionMostContext)
+		}
 	}
 	return nil
 }

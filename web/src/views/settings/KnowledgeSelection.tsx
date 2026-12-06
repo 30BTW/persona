@@ -4,7 +4,7 @@ import { t } from "../../i18n";
 import { api, credentialOwner, enc, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
 import type { HubConnector } from "../../lib/connectors";
 import type { KBDetailResponse, KBList } from "../../lib/kb";
-import { groupSelectionRule, moveSelectionLevel, selectionItemKey, selectChatSources, isSelectionSources, validSelection, type KBSelection, type SelectionCandidates, type SelectionSources, type SelectionItem, type SelectionRules } from "../../lib/kb-selection";
+import { groupSelectionRule, moveSelectionLevel, selectionItemKey, selectChatSources, isSelectionSources, validSelection, effectiveMessageRule, MESSAGE_RULES, type KBSelection, type SelectionCandidates, type SelectionSources, type SelectionItem, type SelectionRules, type SelectionRule } from "../../lib/kb-selection";
 import { defaultManager, MANAGER_HEADER, messageManager } from "../../lib/manager-choice";
 import { onHubEvent, useStore } from "../../lib/store";
 import { Button, Loading } from "../../ui/atoms";
@@ -148,6 +148,7 @@ export function KnowledgeSelectionEditor({ manager, owner }: { manager: string; 
           {picker && <ItemPicker key={picker} kind={picker} request={request} current={current} items={selection.items ?? []} onAdd={add} manager={manager} />}
         </Group>
         {(["messages", "docs"] as const).map((kind) => <RuleEditor key={kind} kind={kind} value={selection[kind]} onChange={(value) => edit((s) => { s[kind] = value; })} />)}
+        <SourceRuleOverrides selection={selection} edit={edit} request={request} current={current} manager={manager} />
       </fieldset>
       {!validSelection(selection) && <p role="alert" className="mb-3 text-[12.5px] text-red">{text("invalid_fields")}</p>}
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -193,6 +194,105 @@ function RuleEditor({ kind, value, onChange }: { kind: "messages" | "docs"; valu
         </div>
       </div>)}
     </div>)}
+  </Group>;
+}
+
+function SourceRuleOverrides({ selection, edit, request, current, manager }: {
+  selection: KBSelection;
+  edit: (change: (draft: KBSelection) => void) => void;
+  request: <T>(path: string, method?: string, json?: unknown) => Promise<T>;
+  current: () => boolean;
+  manager: string;
+}) {
+  // The same source roster/advertisement as the Add-chat picker; the section also lists source keys the document
+  // already overrides even when the advertisement is unavailable (older hub, transient failure).
+  const [sources, setSources] = useState<HubConnector[]>([]);
+  const [advertised, setAdvertised] = useState<SelectionSources | null>(null);
+  const [source, setSource] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    const connectorsRead = request<{ connectors: HubConnector[] }>("/connectors");
+    const sourcesRead = request<unknown>("/kb/selection/sources").catch(() => null);
+    void Promise.all([connectorsRead, sourcesRead]).then(([data, sourcesData]) => {
+      if (!live || !current()) return;
+      setSources(data.connectors ?? []);
+      setAdvertised(isSelectionSources(sourcesData) ? sourcesData : null);
+    }).catch((e) => { if (live && current()) setError(errorText(e)); });
+    return () => { live = false; };
+    // Request ownership is immutable for the lifetime of this section.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const listedIds = selectChatSources(sources, manager, defaultManager(), advertised).map((s) => s.id);
+  const configuredIds = Object.keys(selection.messages.sources ?? {});
+  const options = [...new Set([...listedIds, ...configuredIds])].sort();
+  const connectorName = (id: string) => sources.find((s) => s.id === id)?.name ?? id;
+  const overrideRules = source ? selection.messages.sources?.[source] : undefined;
+  const hasOverride = (name: string) => Boolean(overrideRules?.[name]);
+  // Writing a field seeds the override rule from the effective value (global or existing override), so the stored
+  // override stays a complete MessageRule and the controls stay WYSIWYG.
+  const setField = (name: string, field: keyof SelectionRule, next: boolean | number | null) => {
+    if (!source) return;
+    edit((s) => {
+      s.messages.sources ??= {};
+      const rules: Record<string, SelectionRule> = s.messages.sources[source] ?? {};
+      const rule: SelectionRule = { ...effectiveMessageRule(s.messages, source, name), ...rules[name] };
+      (rule as unknown as Record<string, unknown>)[field] = next;
+      rules[name] = rule;
+      s.messages.sources[source] = rules;
+    });
+    setError("");
+  };
+  const resetRule = (name: string) => {
+    if (!source) return;
+    edit((s) => {
+      const rules = s.messages.sources?.[source];
+      if (!rules || !(name in rules)) return;
+      delete rules[name];
+      if (Object.keys(rules).length === 0) delete s.messages.sources![source];
+      if (s.messages.sources && Object.keys(s.messages.sources).length === 0) s.messages.sources = null;
+    });
+  };
+  const removeSource = () => {
+    if (!source) return;
+    edit((s) => {
+      if (!s.messages.sources) return;
+      delete s.messages.sources[source];
+      if (Object.keys(s.messages.sources).length === 0) s.messages.sources = null;
+    });
+  };
+  return <Group title={text("source_overrides")} anchor="knowledge-source-overrides" footer={text("source_overrides_hint")}>
+    <div className="px-4 py-3">
+      <label className="mb-3 block text-[12px] text-ink-2">{text("override_source")}
+        <select aria-label={text("override_source")} value={source} onChange={(e) => setSource(e.target.value)} className={`${settingsInputClass} mt-1`} data-source-override-select>
+          <option value="">{text("choose_override_source")}</option>
+          {options.map((id) => <option key={id} value={id}>{connectorName(id)} · {id}</option>)}
+        </select>
+      </label>
+      {error && <p role="alert" className="mb-2 text-[12px] text-red">{error}</p>}
+      {!source && <p className="text-[12px] leading-relaxed text-ink-3">{text("source_overrides_empty")}</p>}
+      {source && options.length === 0 && <p className="text-[12px] text-ink-3">{text("no_sources")}</p>}
+      {source && <>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 break-words text-[12px] text-ink-3">{text("source_overrides_for", { source })}</span>
+          {configuredIds.includes(source) && <Button tone="quiet" onClick={removeSource} data-source-remove-all>{text("remove_source_overrides")}</Button>}
+        </div>
+        {MESSAGE_RULES.map((name) => {
+          const effective = effectiveMessageRule(selection.messages, source, name);
+          const customized = hasOverride(name);
+          return <div key={name} className="mb-3 rounded-lg border border-line p-3 last:mb-0" data-source-override-rule={`${source}/${name}`}>
+            <div className="flex flex-wrap items-center gap-3">
+              <Toggle label={text(`rule_messages_${name}`)} on={effective.on} onChange={(on) => setField(name, "on", on)} />
+              <Days label={text("days")} value={effective.days} onChange={(n) => setField(name, "days", n)} />
+              <Days label={text("attachments")} value={effective.attachment_days ?? null} onChange={(n) => setField(name, "attachment_days", n)} />
+              {customized && <Button tone="quiet" onClick={() => resetRule(name)} data-source-rule-reset={name}>{text("reset_rule")}</Button>}
+            </div>
+            {name === "mentions" && <Row label={text("include_all")}><Switch label={text("include_all")} on={effective.include_all ?? true} onChange={(on) => setField(name, "include_all", on)} /></Row>}
+            {name === "mine" && <div className="mt-2"><Days context label={text("context")} value={effective.context} onChange={(n) => setField(name, "context", n)} /></div>}
+          </div>;
+        })}
+      </>}
+    </div>
   </Group>;
 }
 

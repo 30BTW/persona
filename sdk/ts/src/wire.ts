@@ -6450,9 +6450,16 @@ export interface ConnectorArchiveChat {
   name: string;
   /**
    * The selection's kind rules match dm, group, bot, official (an official or service account) and system (the
-   * service's own notices); a source may report other kinds (mail, issue, pr…), which match no kind rule.
+   * service's own notices). A chat source should report one of these five; an empty or unrecognized kind from a chat
+   * source is treated as group by the hub (fail closed). A non-chat source may report other kinds (mail, issue, pr,
+   * subscription…), which match no kind rule and keep the pre-selection full archive.
    */
   kind: string;
+  /**
+   * The other side is a bot, an app or an AI agent (a dm with a bot, or a group that is only bots), whatever kind
+   * says. The daily-batch counterpart of ConnectorHistoryChat.bot; a source that cannot tell leaves it out.
+   */
+  bot?: boolean;
   topic?: boolean;
   /** The owner muted it (a source's automatic muting of large groups included). */
   muted?: boolean;

@@ -44,7 +44,7 @@ func TestArchiveConnectorIngestsAndKeepsTheCursor(t *testing.T) {
 	}
 	e := &kb.Engine{Store: st}
 	f := &archiveFake{}
-	n, err := archiveConnector(context.Background(), e, "example", f)
+	n, err := archiveConnector(context.Background(), e, "example", f, false)
 	if err != nil || n != 2 {
 		t.Fatalf("%d lines, %v", n, err)
 	}
@@ -60,7 +60,7 @@ func TestArchiveConnectorIngestsAndKeepsTheCursor(t *testing.T) {
 	if string(raw) != `{"cursor":"2"}` {
 		t.Fatalf("cursor file %s", raw)
 	}
-	if _, err := archiveConnector(context.Background(), e, "example", f); err != nil {
+	if _, err := archiveConnector(context.Background(), e, "example", f, false); err != nil {
 		t.Fatal(err)
 	}
 	if last := f.cursors[len(f.cursors)-1]; last != "2" {
@@ -78,7 +78,7 @@ func TestMailCursorGoesOnFromTheOldFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &archiveFake{}
-	if _, err := archiveConnector(context.Background(), e, "mail", f); err != nil {
+	if _, err := archiveConnector(context.Background(), e, "mail", f, false); err != nil {
 		t.Fatal(err)
 	}
 	if f.cursors[0] != old {
@@ -92,7 +92,7 @@ func TestMailCursorGoesOnFromTheOldFile(t *testing.T) {
 	}
 	// Another connector never reads mail's old file.
 	g := &archiveFake{}
-	if _, err := archiveConnector(context.Background(), e, "example", g); err != nil || g.cursors[0] != "" {
+	if _, err := archiveConnector(context.Background(), e, "example", g, false); err != nil || g.cursors[0] != "" {
 		t.Fatalf("example started from %q, %v", g.cursors[0], err)
 	}
 }
@@ -125,7 +125,7 @@ func TestArchiveConnectorKeepsAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &mediaArchive{}
-	if _, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, "example", a); err != nil {
+	if _, err := archiveConnector(context.Background(), &kb.Engine{Store: st}, "example", a, false); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := st.Chat(kb.ChatID("example", "g1"))
@@ -166,7 +166,7 @@ func (sourcedArchive) Changes(_ context.Context, cursor string, _ int) ([]connec
 func TestArchiveConnectorFilesUnderItsSources(t *testing.T) {
 	st, _ := kb.NewStore(t.TempDir())
 	e := &kb.Engine{Store: st}
-	if _, err := archiveConnector(context.Background(), e, "feed", sourcedArchive{}, "posts"); err != nil {
+	if _, err := archiveConnector(context.Background(), e, "feed", sourcedArchive{}, false, "posts"); err != nil {
 		t.Fatal(err)
 	}
 	if c, ok := st.Chat(kb.ChatID("posts", "p9")); !ok || c.Source != "posts" || c.Connector != "feed" || c.Kind != "moment" {
@@ -404,10 +404,10 @@ func TestSourceSyncKBCommitsPartialProgress(t *testing.T) {
 	s := newKBService(t, f)
 	e := kbEng(t, s)
 	src := BusArchive{s: s, id: "mail", dir: e.Store.Dir}
-	if n, err := archiveConnector(ctx, e, "mail", src); n != 1 || err == nil || !strings.Contains(err.Error(), "timeout") {
+	if n, err := archiveConnector(ctx, e, "mail", src, false); n != 1 || err == nil || !strings.Contains(err.Error(), "timeout") {
 		t.Fatalf("partial archive progress=%d error=%v", n, err)
 	}
-	if n, err := archiveConnector(ctx, e, "mail", src); n != 1 || err != nil || !slices.Equal(a.cursors, []string{"", "1"}) {
+	if n, err := archiveConnector(ctx, e, "mail", src, false); n != 1 || err != nil || !slices.Equal(a.cursors, []string{"", "1"}) {
 		t.Fatalf("archive did not resume at the saved cursor: %d %v, cursors %v", n, err, a.cursors)
 	}
 }

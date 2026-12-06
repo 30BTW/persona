@@ -436,7 +436,7 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 		return d.stepFallback(ctx, e, w, st)
 	}
 	sel, _ := Selection(e)
-	span := sel.MineContext()
+	span := sel.MineContext(w.chat.FiledAs)
 	windows := historyWindows(ps.Anchors, span)
 	var a, b int64
 	found := false
@@ -762,7 +762,7 @@ func (d *historyDriver) stepFallback(ctx context.Context, e *kb.Engine, w histor
 	}
 	sel, _ := Selection(e)
 	yearDone := older || atStart
-	out, near := d.pick(w, sel.MineContext(), st, in, yearDone)
+	out, near := d.pick(w, sel.MineContext(w.chat.FiledAs), st, in, yearDone)
 	switch {
 	case yearDone: // the year is read; the next one starts from this page again (or nothing is older)
 		ps.Year, st.Filter = 0, nil

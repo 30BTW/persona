@@ -46,6 +46,12 @@ func (e *Engine) Ingest(ctx context.Context, src Source, sc SourceChat, msgs []S
 		return 0, err
 	}
 	sel, ret, facts := e.selection(), e.Retention(), ChatFactsOf(src.Name(), sc)
+	// A chat-domain source (a connector declaring chat history, or a built-in chat module) gets the unified
+	// unknown-kind rule: an empty/unknown kind normalizes to group instead of bypassing the selection. Non-chat
+	// sources (mail, issues, subscriptions) do not implement ChatDomainSource and keep their domain kinds outside.
+	if cd, ok := src.(ChatDomainSource); ok && cd.ChatDomain() {
+		facts.ChatDomain = true
+	}
 	selecting := sel != nil && facts.Selected()
 	unchanged := func() (int, error) {
 		if exists {
@@ -63,7 +69,7 @@ func (e *Engine) Ingest(ctx context.Context, src Source, sc SourceChat, msgs []S
 		if !sel.ReadChat(ret, facts).Read {
 			return unchanged()
 		}
-		if span = sel.MineContext(); span > 0 {
+		if span = sel.MineContext(facts.Source); span > 0 {
 			if win, err = e.Store.mineWindow(c.ID, src.Name(), sc.ID); err != nil {
 				return 0, err
 			}

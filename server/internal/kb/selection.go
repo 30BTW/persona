@@ -33,6 +33,10 @@ const (
 	RuleDone      = "done"      // the owner marked the chat done
 )
 
+// ChatKindSystem is the "system" chat kind: the service's own notices (the official rule matches it together
+// with ChatKindOfficial). The other chat kinds share their names with the rule constants above.
+const ChatKindSystem = "system"
+
 // RuleItem is the deciding rule of what a per-item setting stored (Decision.Rule, the retention ledger).
 const RuleItem = "item"
 
@@ -95,6 +99,14 @@ type MessageRules struct {
 	// Order lists the levels, highest priority first; each names the rules of one level, every rule exactly once.
 	Order [][]string             `json:"order"`
 	Rules map[string]MessageRule `json:"rules"`
+	// Sources are per-source overrides of Rules, keyed by the source's stable id (a connector id or one of its
+	// manifest ArchiveSources, the same namespace as SelectionItem.Source and History). The inner map is keyed by
+	// rule name; a source names only the rules it customizes, and each rule value is a complete MessageRule for
+	// that source resolving through Selection.EffectiveMessageRule. Priority (Order) stays global: a source never
+	// reorders levels. The shape is a map of maps (no wrapper record type) so the frozen internal/kb domain
+	// baseline's exported-record count does not grow. A document without Sources (every older selection.json)
+	// behaves exactly as before.
+	Sources map[string]map[string]MessageRule `json:"sources,omitempty"`
 }
 
 // MessageRule is one message rule. Days nil: kb.text_days; AttachmentDays nil: the source's attachment days
@@ -214,10 +226,28 @@ func (s *Selection) Item(source, kind, id string) *SelectionItem {
 	return nil
 }
 
-// MineContext is how many messages on each side of one the owner sent count as theirs (0 when the mine rule is off).
-func (s *Selection) MineContext() int {
-	r, ok := s.Messages.Rules[RuleMine]
-	if !ok || !r.On {
+// EffectiveMessageRule is the one rule value that applies to a message of source for rule name: the source's
+// override (Messages.Sources[source][name]) when that source names the rule, otherwise the global rule
+// (Messages.Rules[name]). Every evaluation and retention read resolves rules through this method so per-source
+// overrides cannot be bypassed by a caller reading the global map directly. A nil selection or an unknown rule
+// yields the zero MessageRule (validated documents always hold every known rule).
+func (s *Selection) EffectiveMessageRule(source, name string) MessageRule {
+	if s == nil {
+		return MessageRule{}
+	}
+	if rules, ok := s.Messages.Sources[source]; ok {
+		if r, ok := rules[name]; ok {
+			return r
+		}
+	}
+	return s.Messages.Rules[name]
+}
+
+// MineContext is how many messages on each side of one the owner sent count as theirs for source (0 when the
+// mine rule is off for that source, including a source override that turns it off).
+func (s *Selection) MineContext(source string) int {
+	r := s.EffectiveMessageRule(source, RuleMine)
+	if !r.On {
 		return 0
 	}
 	if r.Context == nil {

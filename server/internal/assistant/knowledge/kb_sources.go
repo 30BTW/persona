@@ -86,7 +86,7 @@ func (c *Component) Connectors(ctx context.Context, e *kb.Engine) {
 		if src.Media {
 			a = busArchiveMedia{base}
 		}
-		if _, err := archiveConnector(ctx, e, src.ID, a, src.Sources...); err != nil {
+		if _, err := archiveConnector(ctx, e, src.ID, a, src.History, src.Sources...); err != nil {
 			c.host.Logf("kb: %s: %v", src.ID, err)
 		}
 	}
@@ -329,9 +329,10 @@ func (b BusItems) DocTitle(ctx context.Context, url string) string {
 // ConnectorSource names a connector's chats for Ingest; their attachments come from the connector when it can hand
 // them over (connector.ArchiveMedia), else the line keeps the attachment placeholder.
 type ConnectorSource struct {
-	id        string
-	connector string                 // original connector, even when id is one of its archive sources
-	media     connector.ArchiveMedia // nil: no attachments
+	id         string
+	connector  string                 // original connector, even when id is one of its archive sources
+	media      connector.ArchiveMedia // nil: no attachments
+	chatDomain bool                   // the connector declares chat history: its batches are IM chats (G2)
 }
 
 func (s ConnectorSource) ConnectorID() string {
@@ -340,6 +341,10 @@ func (s ConnectorSource) ConnectorID() string {
 	}
 	return s.id
 }
+
+// ChatDomain marks the source as an IM/conversation chat source for the selection's unknown-kind rule
+// (kb.ChatDomainSource): an empty or unknown kind normalizes to group instead of staying outside the selection.
+func (s ConnectorSource) ChatDomain() bool { return s.chatDomain }
 
 func (s ConnectorSource) Name() string                                      { return s.id }
 func (ConnectorSource) Chats(context.Context, int) ([]kb.SourceChat, error) { return nil, nil }
@@ -374,16 +379,18 @@ type connectorCursor struct {
 }
 
 // archiveConnector reads a connector's changes from its cursor, ingests them and moves the cursor on (only past
-// what was ingested: a failure reads the same again next time).
+// what was ingested: a failure reads the same again next time). chatDomain says the connector is a chat source
+// (it declares the history capability), so the selection applies the unified unknown-kind normalization to its
+// batches.
 //
 // A batch filed under another name (ChatBatch.Source) goes there only when it is one of sources (the connector's
 // manifest's ArchiveSources, minus any another connector has as its id): else it is dropped and logged.
-func archiveConnector(ctx context.Context, e *kb.Engine, id string, a connector.Archive, sources ...string) (int, error) {
+func archiveConnector(ctx context.Context, e *kb.Engine, id string, a connector.Archive, chatDomain bool, sources ...string) (int, error) {
 	if e.Store.ReadOnly() {
 		return 0, kb.ErrReadOnly
 	}
 	media, _ := a.(connector.ArchiveMedia)
-	src := ConnectorSource{id: id, connector: id, media: media}
+	src := ConnectorSource{id: id, connector: id, media: media, chatDomain: chatDomain}
 	file := filepath.Join(e.Store.Dir, "cursors", id+".json")
 	var cur connectorCursor
 	if raw, err := os.ReadFile(file); err == nil {

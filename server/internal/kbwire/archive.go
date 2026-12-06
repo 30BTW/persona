@@ -13,6 +13,11 @@ type SourceChat struct {
 	// Kind: the selection's kind rules match dm, group, bot, official and system; a source may report others (mail,
 	// issue, pr…), which match no kind rule.
 	Kind string `json:"kind"`
+	// Bot: the other side is a bot, an app or an AI agent (a dm with a bot, or a group that is only bots), whatever
+	// Kind says. It is the daily-batch counterpart of connectorwire.HistoryChat.Bot so daily ingestion and the
+	// history import judge bot chats by the same rule; a source that does not report it leaves it false and a dm
+	// with a bot is judged as a person dm unless the source reports kind "bot".
+	Bot bool `json:"bot,omitempty"`
 	// Topic: a topic (thread-first) group.
 	Topic bool `json:"topic,omitempty"`
 	// Muted: the owner muted it (a source's automatic muting of large groups included).

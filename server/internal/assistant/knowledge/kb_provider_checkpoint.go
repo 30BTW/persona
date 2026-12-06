@@ -9,7 +9,6 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kb/historyconsent"
@@ -191,22 +190,16 @@ func consentSelection(e *kb.Engine) (*kb.Selection, kb.Retention) {
 	return &d, e.Retention()
 }
 
-// consentHistoryKind normalizes a kind the source made up to the group kind, as the plan's facts did.
-func consentHistoryKind(kind string) string {
-	for _, k := range connectorwire.HistoryKinds {
-		if k == kind {
-			return kind
-		}
-	}
-	return connectorwire.HistoryKindGroup
-}
-
+// consentChatFacts builds the selection facts for a plan/checkpoint chat. These chats all come from the
+// chat-history protocol, so the facts are chat-domain: an empty or source-made-up kind is normalized to group by
+// kb.ChatFacts.EffectiveKind, the same single rule the daily path uses for chat-domain sources (G2).
 func consentChatFacts(connector, id, kind string, bot, muted, collapsed, done bool, filed string) kb.ChatFacts {
 	source := filed
 	if source == "" {
 		source = connector
 	}
-	return kb.ChatFacts{Source: source, ID: id, Kind: consentHistoryKind(kind), Bot: bot, Muted: muted, Collapsed: collapsed, Done: done}
+	return kb.ChatFacts{Source: source, ID: id, Kind: kind, ChatDomain: true, Bot: bot,
+		Muted: muted, Collapsed: collapsed, Done: done}
 }
 
 // consentNeed is the selection's read plan for a plan chat, with the source's back_days cap.

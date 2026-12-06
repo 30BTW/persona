@@ -130,13 +130,22 @@ func (s *Component) kbSelectionNow() *kb.Selection {
 	return sel
 }
 
-// kbSelectionTidy gives a document the empty lists and maps a client expects instead of null.
+// kbSelectionTidy gives a document the empty lists and maps a client expects instead of null, and drops empty
+// per-source override entries so a draft that removed every rule of a source serializes without an empty sources map.
 func kbSelectionTidy(sel *kb.Selection) {
 	if sel.Items == nil {
 		sel.Items = []kb.SelectionItem{}
 	}
 	if sel.History == nil {
 		sel.History = map[string]kb.HistorySelection{}
+	}
+	for src, rules := range sel.Messages.Sources {
+		if len(rules) == 0 {
+			delete(sel.Messages.Sources, src)
+		}
+	}
+	if len(sel.Messages.Sources) == 0 {
+		sel.Messages.Sources = nil
 	}
 }
 
