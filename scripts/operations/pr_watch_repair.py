@@ -10,7 +10,7 @@ import tempfile
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from pr_watch_common import RepairAttemptError, WatchError, SHA, bounded, checked, gh_json, github_time, pr_snapshot, run, temporary_verification_env, test_or_fix
+from pr_watch_common import CLAUDE_NON_VERBOSE_SETTINGS, RepairAttemptError, WatchError, SHA, bounded, checked, gh_json, github_time, parse_json_object, pr_snapshot, run, temporary_verification_env, test_or_fix
 from pr_watch_merge import linked_issue
 from pr_watch_review import argv_with_prefix
 from pr_watch_verify import verify
@@ -350,6 +350,7 @@ def repair_merge_conflict(repo, pr, worktree, base, config):
                                       "--tools", "Read,Edit,Write", "--disallowedTools", "Bash",
                                       "--output-format", "json", "--no-session-persistence",
                                       "--safe-mode", "--setting-sources", "",
+                                      "--settings", CLAUDE_NON_VERBOSE_SETTINGS,
                                       "--strict-mcp-config", "--disable-slash-commands"]), isolated, home=home,
                                   writable_paths=paths, edit_root=edit_root)
         result = run(argv, cwd=isolated, timeout=int(config.get("repair_timeout_seconds", 1800)), input_text=prompt,
@@ -360,10 +361,10 @@ def repair_merge_conflict(repo, pr, worktree, base, config):
         if result.returncode:
             raise WatchError("automatic conflict repair worker failed: " + bounded(result.stderr, 1200))
         try:
-            envelope = json.loads(result.stdout)
-        except json.JSONDecodeError as error:
-            raise WatchError("conflict worker did not return its JSON envelope: %s" % error)
-        if not isinstance(envelope, dict) or envelope.get("is_error") or envelope.get("permission_denials"):
+            envelope = parse_json_object(result.stdout, "conflict worker")
+        except WatchError:
+            raise
+        if envelope.get("is_error") or envelope.get("permission_denials"):
             raise WatchError("conflict worker failed or attempted a tool outside its edit-only boundary")
         if checked(["git", "rev-parse", "HEAD"], cwd=isolated).strip() != pr["headRefOid"]:
             raise WatchError("conflict worker changed the PR commit")
@@ -634,6 +635,7 @@ def repair_with_model(repo, pr, worktree, failure, config):
     with repair_repository_copy(worktree) as isolated, tempfile.TemporaryDirectory(prefix="pr-watch-repair-home-") as home:
         argv = repair_worker_argv(repair_command(config, ["-p", "--output-format", "json", "--no-session-persistence",
                                       "--safe-mode", "--setting-sources", "",
+                                      "--settings", CLAUDE_NON_VERBOSE_SETTINGS,
                                       "--strict-mcp-config", "--disable-slash-commands"]), isolated, home=home)
         result = run(argv, cwd=isolated, timeout=int(config.get("repair_timeout_seconds", 1800)), input_text=prompt,
                      environ={key: value for key, value in os.environ.items()

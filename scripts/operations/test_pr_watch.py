@@ -4048,6 +4048,53 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(pr_watch_common.WatchError):
             pr_watch_review.parse_result("not json", {"a.py": {2}})
 
+    def test_parse_result_accepts_verbose_event_array(self):
+        # With Claude Code's global verbose=true, `claude -p --output-format json` prints one
+        # JSON array of every event instead of the single result object (#24079/#24374). The
+        # final array element is the result envelope the parser understands.
+        envelope = {"subtype": "success", "is_error": False, "permission_denials": [],
+                    "structured_output": {"findings": [{"path": "a.py", "line": 2, "severity": "P1",
+                                                        "summary": "wrong", "suggestion": "fix"}]}}
+        verbose_array = json.dumps([
+            {"type": "system", "message": {"role": "system"}},
+            {"type": "assistant", "message": {"role": "assistant", "content": []}},
+            envelope,
+        ])
+        self.assertEqual(len(pr_watch_review.parse_result(verbose_array, {"a.py": {2}})), 1)
+        # An array without a usable final envelope still fails closed.
+        with self.assertRaises(pr_watch_common.WatchError):
+            pr_watch_review.parse_result(json.dumps([{"type": "system"}]), {"a.py": {2}})
+
+    def test_claude_argv_disables_global_verbose(self):
+        # The --settings override must accompany every -p json invocation so a user's
+        # ~/.claude.json verbose=true cannot switch the output to an event array (#24374).
+        import unittest.mock as mock
+
+        envelope = {"subtype": "success", "is_error": False, "permission_denials": [],
+                    "structured_output": {"findings": []}}
+        completed = subprocess.CompletedProcess(args=[], returncode=0, stdout=json.dumps(envelope), stderr="")
+        captured = []
+
+        def fake_run(argv, **kwargs):
+            captured.append(argv)
+            return completed
+
+        diff = "@@ -1 +1 @@\n-old\n+new\n"
+        with mock.patch.object(pr_watch_review, "checked", side_effect=lambda *a, **k: diff if "diff" in a[0] else "x"), \
+                mock.patch.object(pr_watch_review, "changed_lines", return_value={"a.py": {2}}), \
+                mock.patch.object(pr_watch_review, "split_diff", return_value=["chunk"]), \
+                mock.patch.object(pr_watch_review, "run", side_effect=fake_run):
+            pr_watch_review.review("o/r", pr(), "/tmp/wt", {"command": "claude"})
+        self.assertTrue(captured)
+        for argv in captured:
+            self.assertIn("--settings", argv)
+            self.assertEqual(argv[argv.index("--settings") + 1], '{"verbose":false}')
+            self.assertIn("--output-format", argv)
+        # The repair worker builds the same override in both its command paths.
+        repair_src = (Path(pr_watch_repair.__file__).read_text())
+        self.assertIn('"--settings", CLAUDE_NON_VERBOSE_SETTINGS', repair_src)
+        self.assertEqual(pr_watch_common.CLAUDE_NON_VERBOSE_SETTINGS, '{"verbose":false}')
+
     def test_diff_anchors_include_only_added_lines(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

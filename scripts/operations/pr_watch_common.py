@@ -25,6 +25,34 @@ PR_FIELDS = (
 STALE_LABEL = "stale"
 STALE_SECONDS = 7 * 86400
 
+# `--settings` override that forces Claude Code's verbose output off. A user's global
+# ~/.claude.json can carry "verbose": true; with it on, `claude -p --output-format json`
+# prints one JSON array of every event instead of the single result object (#24079).
+# `--setting-sources ""` excludes settings.json but not ~/.claude.json, so the explicit
+# --settings (which wins over the global config) is required by every -p json worker (#24374).
+CLAUDE_NON_VERBOSE_SETTINGS = '{"verbose":false}'
+
+
+def parse_json_object(text, what):
+    """Parse a worker's JSON stdout into the result envelope dict.
+
+    With Claude Code's verbose mode the stdout is a JSON array of events whose last element is
+    the result envelope; accept that form and take the final object. Anything else (bad JSON,
+    an empty/non-object payload) raises WatchError naming the worker, never a raw traceback.
+    """
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise WatchError("%s did not return its JSON envelope: %s" % (what, exc))
+    if isinstance(payload, list):
+        for element in reversed(payload):
+            if isinstance(element, dict):
+                return element
+        raise WatchError("%s returned a JSON event array without a result object" % what)
+    if not isinstance(payload, dict):
+        raise WatchError("%s did not return a JSON result object" % what)
+    return payload
+
 
 def github_time(value):
     """Parse only GitHub's explicit UTC timestamps; missing dates fail closed."""
