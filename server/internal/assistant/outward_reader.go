@@ -52,10 +52,7 @@ func (s *Service) assistantStarting(machine string) bool {
 	if s.devs != nil {
 		machine = s.devs.Canonical(machine)
 	}
-	b := &s.startingAssistants
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.machines[machine] > 0
+	return s.startingAssistants.Active(machine)
 }
 
 // outwardReaderKey marks the context of a tool call from a conversation that writes to other people (Tool).

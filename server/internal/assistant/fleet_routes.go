@@ -326,7 +326,7 @@ func (s *Service) fleetSessionRow(ctx context.Context, m fleetMachine, id string
 		return proto.Session{}, false
 	}
 	if !sess.LogicalPlaceholder {
-		sess.Assistant = m.isAssistant(sess)
+		sess.Assistant = m.isAssistant(sess) || s.isStartedAssistant(ctx, m.ID, m, &sess)
 	}
 	if sess.Assistant && sess.Space == "" {
 		if sess.LogicalPlaceholder {

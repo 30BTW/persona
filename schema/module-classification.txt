@@ -197,6 +197,7 @@ go server/internal/assistant/schedulewatch core
 go server/internal/assistant/screencard core
 go server/internal/assistant/secondopinionadapt core
 go server/internal/assistant/segmentrotate core
+go server/internal/assistant/sessionauth core
 go server/internal/assistant/settingcard core
 go server/internal/assistant/settings core
 go server/internal/assistant/sharedelegation core

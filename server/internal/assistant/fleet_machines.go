@@ -3,9 +3,9 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/devicewire"
-	"path/filepath"
 
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -99,15 +99,15 @@ func (s *Service) assistantCwdConversation(machine, session string) bool {
 		return false
 	}
 	c, ok := s.nodeSession(machine, session)
-	return ok && m.isAssistant(c)
+	return ok && (m.isAssistant(c) || s.isStartedAssistant(context.Background(), machine, m, &c))
 }
 
 // listedAssistant says whether machine's node lists session as one of this manager's assistant conversations: a node
-// never marks its rows, the manager tells them by their directory (isAssistant).
+// never marks its rows, the manager tells them by their directory (isAssistant) or persisted start origin.
 func (s *Service) listedAssistant(machine, session string) bool {
 	row, listed := s.nodeSession(machine, session)
 	m, ok := s.fleetMachine(machine)
-	return listed && (row.Assistant || ok && m.isAssistant(row))
+	return listed && (row.Assistant || ok && m.isAssistant(row) || s.isStartedAssistant(context.Background(), machine, m, &row))
 }
 
 // nodeSessions are a machine's sessions as its node listed them: a copy of the whole list, the caller's own. A caller
@@ -144,8 +144,9 @@ func (s *Service) assistantSessions(ctx context.Context, m fleetMachine) []proto
 	}
 	dir := m.assistantCwd()
 	bgMatch := s.backgroundMatcher(ctx, m.ID)
+	startedMatch := s.startedAssistantMatcher(ctx, m)
 	list, _ := s.devs.SessionsWhere(m.ID, func(sess *proto.Session) bool {
-		return (sess.LogicalPlaceholder && sess.Assistant) || isAssistantSession(sess, dir, m.manager) || bgMatch.matches(sess)
+		return (sess.LogicalPlaceholder && sess.Assistant) || isAssistantSession(sess, dir, m.manager) || bgMatch.matches(sess) || startedMatch.Matches(sess)
 	})
 	out := list[:0]
 	for i := range list {
@@ -180,34 +181,55 @@ func (s *Service) placeCard(ix *proto.Interaction) {
 	}
 }
 
-// isMeetingRoomCwd checks whether cwd is a meeting room conversation's working directory (<state dir>/guest-meeting/<id>).
-func isMeetingRoomCwd(cwd string) bool {
-	if cwd == "" {
-		return false
+// startedAssistantMatcher precomputes a lock-free matcher for headless non-guest custom-cwd conversations
+// started by this manager on m (originByStart), safe to evaluate inside SessionsWhere and decorateInventory.
+func (s *Service) startedAssistantMatcher(ctx context.Context, m fleetMachine) sessionauth.StartedMatcher {
+	if m.ID == "" {
+		return sessionauth.StartedMatcher{}
 	}
-	clean := filepath.Clean(filepath.ToSlash(identity.NodePath(cwd))) // a Windows node's too, on any hub (#6419)
-	parent := filepath.Base(filepath.Dir(clean))
-	if parent != "guest-meeting" {
-		return false
+	s.origins.mu.Lock()
+	var ids map[string]struct{}
+	if s.originsLocked(ctx) {
+		for id, o := range s.origins.m {
+			if o != nil && o.By == originByStart && s.sameMachine(m.ID, o.MachineID) {
+				if ids == nil {
+					ids = map[string]struct{}{}
+				}
+				ids[id] = struct{}{}
+			}
+		}
 	}
-	name := filepath.Base(clean)
-	return name != "" && name != "." && name != "/"
+	s.origins.mu.Unlock()
+	if len(ids) == 0 {
+		return sessionauth.StartedMatcher{}
+	}
+	s.guests.mu.Lock()
+	if err := s.guestsLocked(ctx); err != nil {
+		s.guests.mu.Unlock()
+		return sessionauth.StartedMatcher{}
+	}
+	for id := range ids {
+		if s.guests.m[id] != nil {
+			delete(ids, id)
+		}
+	}
+	s.guests.mu.Unlock()
+	return sessionauth.NewStartedMatcher(ids, s.id, m.Home, m.DataDir)
 }
 
-// isAssistantSession identifies manager's headless conversations in its directory dir, its health space's,
-// or a meeting room guest conversation (guest-meeting/<id>, #6048). A host pane is stronger evidence than
-// a shared working directory. Another manager's directory, left on a machine moved away from it, is not
-// this one's (docs/assistant/managers.md "Directories on a computer").
+func (s *Service) isStartedAssistant(ctx context.Context, machine string, m fleetMachine, sess *proto.Session) bool {
+	if sess == nil || sess.SessionID == "" || sess.PaneID != "" || sess.Cwd == "" {
+		return false
+	}
+	if !s.startedAssistantOn(ctx, machine, sess.SessionID) {
+		return false
+	}
+	_, guest, err := s.guestOf(ctx, machine, sess.SessionID)
+	return err == nil && sessionauth.IsStartedAssistantSession(sess, s.id, m.Home, m.DataDir, true, guest)
+}
+
+func isMeetingRoomCwd(cwd string) bool { return sessionauth.IsMeetingRoomCwd(cwd) }
+
 func isAssistantSession(sess *proto.Session, dir, manager string) bool {
-	if sess.PaneID != "" || sess.Cwd == "" {
-		return false
-	}
-	if isMeetingRoomCwd(sess.Cwd) || sess.Origin == OriginMeeting {
-		return true
-	}
-	if dir == "" {
-		return false
-	}
-	// The working directory may go through a symlinked home; runtimes and offline assistants have no host pane.
-	return sess.Cwd == dir || identity.IsAssistantDirOf(sess.Cwd, manager)
+	return sessionauth.IsAssistantSession(sess, dir, manager)
 }

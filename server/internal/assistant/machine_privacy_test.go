@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -329,5 +330,93 @@ func TestWorkMachineNotifyStillReachesHub(t *testing.T) {
 		if value, handled, err := handler(context.Background(), "mac", "notify", params); handled || err != nil || value != nil {
 			t.Fatalf("the manager intercepted a work notification: value=%v handled=%v error=%v", value, handled, err)
 		}
+	}
+}
+
+func TestCustomCwdHubStartedAssistantAuthorization(t *testing.T) {
+	s, d, f, ext := privacyService(t)
+	st, ctx, customCwd := &memStore{}, context.Background(), "/tmp/custom-workdir"
+	extReview := string(extwire.WebBundleReviewSessionID([10]byte{1}))
+	s.setStore(func() Store { return st })
+	d.machines["twin"].home = "" // remote machine before home directory is reported
+	for _, r := range [][3]string{
+		{"server", "local-custom", OriginTask}, {"other", "remote-custom", OriginTask}, {"twin", "remote-nohome", OriginTask},
+		{"server", "pane-custom", OriginTask}, {"server", "guest-custom", OriginExtension},
+		{"server", "guest-pane", OriginExtension}, {"server", "guest-expired", OriginExtension},
+	} {
+		s.originSet(ctx, r[0], r[1], r[2], "", "")
+	}
+	for _, g := range []string{"guest-custom", "guest-pane"} {
+		if err := s.guestSet(ctx, "server", g, []string{"lark_chats"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.origins.mu.Lock()
+	s.origins.m["backfilled-custom"] = &convOrigin{MachineID: "server", Origin: OriginTask, By: originByBackfill}
+	s.origins.mu.Unlock()
+	d.setSessions("server", []proto.Session{
+		{SessionID: "local-custom", Cwd: customCwd}, {SessionID: "pane-custom", Cwd: customCwd, PaneID: "pane-1"},
+		{SessionID: "ordinary-custom", Cwd: customCwd}, {SessionID: "backfilled-custom", Cwd: customCwd},
+		{SessionID: "remote-custom", Cwd: customCwd}, {SessionID: "guest-custom", Cwd: customCwd},
+		{SessionID: "guest-pane", Cwd: customCwd, PaneID: "pane-g"}, {SessionID: "guest-expired", Cwd: "/home/u/.persona/guest"},
+		{SessionID: extReview, Cwd: customCwd},
+	})
+	d.setSessions("other", []proto.Session{{SessionID: "remote-custom", Cwd: customCwd}, {SessionID: "local-custom", Cwd: customCwd}})
+	d.setSessions("twin", []proto.Session{{SessionID: "remote-nohome", Cwd: customCwd}})
+	checkAuth := func(svc *Service, machine, sid string, want bool) {
+		t.Helper()
+		fm, _ := svc.fleetMachine(machine)
+		row, found := svc.fleetSessionRow(ctx, fm, sid)
+		if svc.assistantCaller(ctx, machine, sid) != want || svc.assistantDiscovery(ctx, machine, sid) != want ||
+			slices.Contains(privacyTools(t, svc, machine, sid, true), "kb_search") != want ||
+			privacyCall(t, svc, machine, sid, "lark_chats", true).IsError == want ||
+			svc.listedAssistant(machine, sid) != want || !found || row.Assistant != want {
+			t.Fatalf("%s/%s: mismatch for want=%v (caller=%v disc=%v listed=%v row=%v)",
+				machine, sid, want, svc.assistantCaller(ctx, machine, sid), svc.assistantDiscovery(ctx, machine, sid), svc.listedAssistant(machine, sid), row.Assistant)
+		}
+	}
+	for _, tc := range []struct {
+		m, sid string
+		want   bool
+	}{
+		{"server", "local-custom", true}, {"other", "remote-custom", true}, {"twin", "remote-nohome", true},
+		{"server", "pane-custom", false}, {"server", "ordinary-custom", false}, {"server", "backfilled-custom", false},
+		{"server", "remote-custom", false}, {"other", "local-custom", false}, {"server", "guest-pane", false}, {"server", "guest-expired", false},
+	} {
+		checkAuth(s, tc.m, tc.sid, tc.want)
+	}
+	for machine, wantID := range map[string]string{"server": "local-custom", "other": "remote-custom"} {
+		fm, _ := s.fleetMachine(machine)
+		if got := s.assistantSessions(ctx, fm); len(got) != 1 || got[0].SessionID != wantID {
+			t.Fatalf("assistantSessions(%s)=%+v, want [%s]", machine, got, wantID)
+		}
+		for _, row := range s.decorateInventory(machine, d.machines[machine].sessions, true) {
+			if row.Assistant != (row.SessionID == wantID) {
+				t.Fatalf("decorateInventory(%s) %s: Assistant=%v", machine, row.SessionID, row.Assistant)
+			}
+		}
+	}
+	// Registered guest, unregistered guest hint, and external review sessions never receive owner tools or context.
+	if names := privacyTools(t, s, "server", "guest-custom", true); !slices.Equal(names, []string{"lark_chats"}) {
+		t.Fatalf("registered guest tools=%v, want [lark_chats]", names)
+	}
+	if res := privacyCall(t, s, "server", "guest-custom", "computer_run", true); !res.IsError {
+		t.Fatalf("registered guest called owner tool: %+v", res)
+	}
+	if out, _, err := s.NodeAnswer(ctx, "server", "assistant.context", json.RawMessage(`{"session_id":"guest-custom"}`)); err != nil || len(out.(map[string]any)) != 0 {
+		t.Fatalf("registered guest assistant.context=%+v err=%v", out, err)
+	}
+	if out := privacyRequest(t, s, "server", "mcp.tools", map[string]any{"session_id": "local-custom", "assistant": true, "guest": true}); len(out.(map[string]any)["tools"].([]proto.Tool)) != 0 ||
+		!privacyRequest(t, s, "server", "mcp.call", map[string]any{"session_id": "local-custom", "name": "lark_chats", "assistant": true, "guest": true, "args": map[string]any{}}).(proto.ToolResult).IsError ||
+		len(s.sessionMCPTools(ctx, "server", extReview, true, false)) != 0 {
+		t.Fatal("guest hint or external review session received unauthorized access")
+	}
+	restarted := New(Options{Hub: f, Devices: d, Store: func() Store { return st }, Logf: t.Logf})
+	restarted.SetExtensions(ext)
+	for _, tc := range []struct {
+		m, sid string
+		want   bool
+	}{{"server", "local-custom", true}, {"other", "remote-custom", true}, {"twin", "remote-nohome", true}, {"server", "pane-custom", false}, {"server", "guest-expired", false}} {
+		checkAuth(restarted, tc.m, tc.sid, tc.want)
 	}
 }
