@@ -159,8 +159,12 @@ export interface TasksKernelAskInfo {
   readonly verdict: string;
   readonly summary: string;
   readonly question: string;
+  readonly headline?: string;
+  readonly detail?: string;
   readonly outcome: string;
   readonly recommend: string;
+  readonly why_owner?: string;
+  readonly cost_of_waiting?: string;
   readonly asked_at: string;
   readonly options: TasksKernelAskOption[];
   readonly links?: CardDeliverableLink[];
@@ -691,8 +695,12 @@ export function parseCoreTaskDetailResponse(
         verdict: asStr(askObj, 'verdict').trim(),
         summary: asStr(askObj, 'summary').trim(),
         question: asStr(askObj, 'question').trim(),
+        headline: asStr(askObj, 'headline').trim() || undefined,
+        detail: asStr(askObj, 'detail').trim() || undefined,
         outcome: asStr(askObj, 'outcome').trim(),
         recommend: asStr(askObj, 'recommend').trim(),
+        why_owner: asStr(askObj, 'why_owner').trim() || undefined,
+        cost_of_waiting: asStr(askObj, 'cost_of_waiting').trim() || undefined,
         asked_at: asStr(askObj, 'asked_at').trim(),
         options: askOptions,
         links: askLinks

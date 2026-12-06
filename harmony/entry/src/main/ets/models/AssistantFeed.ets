@@ -153,6 +153,9 @@ export class PlanEditTask {
   @Trace prompt: string = '';
   @Trace machine: string = '';
   @Trace cwd: string = '';
+  @Trace launcher: string = '';
+  @Trace model: string = '';
+  @Trace effort: string = '';
   @Trace permission: string = '';
   @Trace readonly: boolean = false;
 
@@ -161,6 +164,9 @@ export class PlanEditTask {
     this.prompt = Wire.text(source, 'prompt');
     this.machine = Wire.text(source, 'machine');
     this.cwd = Wire.text(source, 'cwd');
+    this.launcher = Wire.text(source, 'launcher');
+    this.model = Wire.text(source, 'model');
+    this.effort = Wire.text(source, 'effort');
     this.permission = Wire.text(source, 'permission', 'default');
     this.readonly = Wire.bool(source, 'readonly');
     if (this.readonly) this.permission = 'plan';
@@ -171,6 +177,9 @@ export class PlanEditTask {
     if (key === 'prompt') return this.prompt;
     if (key === 'machine') return this.machine;
     if (key === 'cwd') return this.cwd;
+    if (key === 'launcher') return this.launcher;
+    if (key === 'model') return this.model;
+    if (key === 'effort') return this.effort;
     if (key === 'permission') return this.permission;
     return '';
   }

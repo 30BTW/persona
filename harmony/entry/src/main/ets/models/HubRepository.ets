@@ -18,6 +18,7 @@ import { MutationStore, MutationRecord } from './MutationStore';
 
 const REPO_FEED_FULL_FEATURE: string = 'feed_full';
 const HUB_SWITCH_SEND_WAIT_MS: number = 510000;
+const SECOND_OPINION_TIMEOUT_MS: number = 120000;
 
 export function segment(value: string): string { return encodeURIComponent(value); }
 
@@ -387,6 +388,101 @@ export class HubRepository {
       if (clean) query.push('path=' + segment(clean));
     }
     return this.call('/api/v1/machines/' + segment(machine) + '/git/review?' + query.join('&'), 'GET', {}, '', admit);
+  }
+
+  // Mirrors core/CrossModelReview.secondOpinionManagerHeaders (without adding a .ts runtime import to HubRepository.ets).
+  private secondOpinionHeaders(manager: string = ''): Record<string, string> | undefined {
+    const clean = (manager || '').trim();
+    if (!clean) {
+      return undefined;
+    }
+    const defaultMgr = (this.defaultOwner || '').trim();
+    const headers: Record<string, string> = {};
+    if (defaultMgr && clean === defaultMgr) {
+      headers['X-Persona-Manager'] = '';
+      return headers;
+    }
+    headers['X-Persona-Manager'] = clean;
+    return headers;
+  }
+
+  async getSessionReviewState(machine: string, session: string, admit?: () => boolean): Promise<Record<string, Object>> {
+    const path = '/api/v1/sessions/' + segment(machine) + '/' + segment(session) + '/review';
+    return this.call(path, 'GET', {}, '', admit);
+  }
+
+  async startSessionReview(
+    machine: string,
+    session: string,
+    req: Record<string, Object> = {},
+    admit?: () => boolean
+  ): Promise<Record<string, Object>> {
+    if (admit && !admit()) throw new HttpFailure(0, 'request_updated', false);
+    const body: Record<string, Object> = {};
+    for (const key of ['provider', 'launcher', 'model', 'effort']) {
+      const value = Wire.text(req, key).trim();
+      if (value) body[key] = value;
+    }
+    const path = '/api/v1/sessions/' + segment(machine) + '/' + segment(session) + '/review';
+    try {
+      return await this.requestDirect(path, 'POST', body, SECOND_OPINION_TIMEOUT_MS);
+    } catch (error) {
+      if (error instanceof HttpFailure && error.status === 409) {
+        const parsed = error.rawBody ? Wire.parse(error.rawBody) : Wire.payload([], []);
+        const parsedCode = Wire.text(parsed, 'code').trim();
+        const parsedMsg = error.userMessage || Wire.text(parsed, 'user_message') || Wire.text(parsed, 'error') || Wire.text(parsed, 'message');
+        if (parsedCode === 'read_only_unsupported' || error.code === 'read_only_unsupported') {
+          throw new HttpFailure(
+            409,
+            'read_only_unsupported',
+            error.resultUnknown,
+            error.resultPending,
+            parsedMsg,
+            error.requestId,
+            error.todoId,
+            error.todoTitle,
+            error.todoUrl,
+            error.rawBody
+          );
+        }
+      }
+      if (error instanceof HttpFailure && error.status !== 409) throw error;
+      const normalized = this.propagateCallFailure(error as Object);
+      if (normalized instanceof HttpFailure && normalized.code === 'result_unknown' && !(error instanceof HttpFailure)) {
+        throw error as Error;
+      }
+      throw normalized;
+    }
+  }
+
+  async getSecondOpinionStatus(manager: string = '', admit?: () => boolean): Promise<Record<string, Object>> {
+    return this.call(
+      '/api/v1/modules/second-opinion/status',
+      'GET',
+      {},
+      '',
+      admit,
+      false,
+      undefined,
+      false,
+      undefined,
+      this.secondOpinionHeaders(manager)
+    );
+  }
+
+  async requestSecondOpinion(
+    req: Record<string, Object>,
+    manager: string = '',
+    admit?: () => boolean
+  ): Promise<Record<string, Object>> {
+    if (admit && !admit()) throw new HttpFailure(0, 'request_updated', false);
+    return this.requestDirect(
+      '/api/v1/modules/second-opinion/review',
+      'POST',
+      req,
+      SECOND_OPINION_TIMEOUT_MS,
+      this.secondOpinionHeaders(manager)
+    );
   }
 
   async stop(row: ResourceRow, admit?: () => boolean): Promise<void> { await this.call('/api/v1/sessions/' + segment(row.machine) + '/' + segment(row.session || row.id) + '/interrupt', 'POST', {}, '', admit); }

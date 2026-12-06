@@ -57,6 +57,8 @@ import { detailLines, rowSummary, TodoWaitDetailModel, TodoWaitInput, TodoWaitLa
 import { TodoStageBar, TodoStagePill } from './TodoStageBar';
 import { TodoDecisionsSection } from './TodoDecisionsSection';
 import { RuleSuggestionBar } from './RuleSuggestionBar';
+import { SecondOpinionPanel } from './SecondOpinionPanel';
+import { decisionContentHash, decisionInputFromRawAsk, supportsSecondOpinion } from '../core/CrossModelReview';
 import { isChineseLunarLocale, lunarDayCellLabel, lunarFullDateLine, lunarYearHeading, type LunarCellLabel } from '../core/TodoCalendarLunar';
 import { CALENDAR_BACK_EDGE_VP, TODO_CALENDAR_MODES, clampCalendarPinchScale, evaluateCalendarPagerSwipe,
   evaluateCalendarPinchStep, todoCalendarShiftAnchor, todoCalendarUpMode } from '../core/TodoCalendarMath';
@@ -3626,6 +3628,91 @@ export struct TodoWorkspacePage {
       .onAreaChange((_before: Area, _after: Area): void => this.measureFooter()).id('todo.detail.footer')
   }
 
+  private ownerDecisionHash(todo: TodoWorkspaceItem): string {
+    return decisionContentHash(decisionInputFromRawAsk(todo.id, todo.title, todo.ask, todo.askAskedAt()));
+  }
+
+  @Builder ownerDecisionSection(todo: TodoWorkspaceItem) {
+    Column({ space: Tokens.spaceS }) {
+      Text(tr('second_opinion_owner_decision_section'))
+        .fontSize(Tokens.typeSize('sectionHeader', this.detailCompact()))
+        .minFontScale(Tokens.typeMinScale('sectionHeader'))
+        .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
+        .fontWeight(600)
+        .fontColor(Colors.needs)
+        .width('100%')
+
+      if (todo.askHeadline() || todo.askQuestion()) {
+        Text(todo.askHeadline() || todo.askQuestion())
+          .fontSize(Tokens.typeSize('cardTitle', this.detailCompact()))
+          .minFontScale(Tokens.typeMinScale('cardTitle'))
+          .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Colors.ink)
+          .width('100%')
+      }
+
+      if (todo.askQuestion() && todo.askHeadline() && todo.askQuestion() !== todo.askHeadline()) {
+        Text(todo.askQuestion())
+          .fontSize(Tokens.typeSize('secondary', this.detailCompact()))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.ink)
+          .width('100%')
+      }
+
+      if (todo.askDetail()) {
+        Text(todo.askDetail())
+          .fontSize(Tokens.typeSize('secondary', this.detailCompact()))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      }
+
+      if (todo.askWhyOwner()) {
+        Text(tr('second_opinion_why_owner_label').replace('{text}', todo.askWhyOwner()))
+          .fontSize(Tokens.typeSize('caption', this.detailCompact()))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      }
+
+      if (todo.askCostOfWaiting()) {
+        Text(tr('second_opinion_cost_of_waiting_label').replace('{text}', todo.askCostOfWaiting()))
+          .fontSize(Tokens.typeSize('caption', this.detailCompact()))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      }
+
+      if (supportsSecondOpinion(this.model.features)) {
+        SecondOpinionPanel({
+          model: this.model,
+          kind: 'decision',
+          todoId: todo.id,
+          decisionTitle: todo.title,
+          decisionAsk: todo.ask,
+          askedAt: todo.askAskedAt(),
+          currentHash: this.ownerDecisionHash(todo),
+          manager: todo.manager,
+          readOnly: !this.workspace.detailEditable(),
+          idPrefix: 'todo.detail.second_opinion.' + todo.id
+        })
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+    .padding(Tokens.spaceL)
+    .backgroundColor(Colors.surface)
+    .borderRadius(PhoneStyle.cardRadius)
+    .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(nativeEnvironment.dark), radius: PhoneStyle.cardRadius })
+    .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark))
+    .id('todo.detail.owner_decision')
+  }
+
   @Builder detailContent() {
     Stack({alignContent:Alignment.Bottom}) {
       Scroll() {
@@ -3640,6 +3727,9 @@ export struct TodoWorkspacePage {
             done: this.workspace.selected.isDone()
           })
           this.todoWaitSection(this.workspace.selected)
+          if (this.workspace.selected.hasOpenOwnerDecision()) {
+            this.ownerDecisionSection(this.workspace.selected)
+          }
           if (Object.keys(Wire.object(this.workspace.selected.ask, 'suggestion')).length > 0) {
             RuleSuggestionBar({
               model: this.model,

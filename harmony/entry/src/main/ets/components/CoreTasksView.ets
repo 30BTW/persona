@@ -27,6 +27,7 @@ import {
 } from '../core/TasksKernel';
 import type {
   CoreTasksTabFilter,
+  TasksKernelAskOption,
   TasksKernelCapability,
   TasksKernelCounts,
   TasksKernelDecisionItem,
@@ -53,6 +54,9 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 import { PersonaEmptyState } from './PersonaEmptyState';
 import { PersonaSkeleton } from './PersonaSkeleton';
 import { CardLinksView } from './CardLinksView';
+import { SecondOpinionPanel } from './SecondOpinionPanel';
+import { decisionContentHash, supportsSecondOpinion } from '../core/CrossModelReview';
+import type { SecondOpinionDecisionInput, SecondOpinionDecisionOption } from '../core/CrossModelReview';
 import type { CardDeliverableInput, CardDeliverableLink } from '../core/CardLinks';
 import { normalizeCardDeliverableLinks } from '../core/CardLinks';
 
@@ -65,6 +69,48 @@ export struct CoreTasksView {
   @Param createRevision: number = 0;
   @Event onLink: (address: string) => void = (_address: string) => {};
   @Event onScopedLink?: (address: string, manager: string) => void;
+
+  private coreTaskAskHash(d: TasksKernelDetailResponse): string {
+    const ask = d.task.ask;
+    if (!ask) return '';
+    const options: SecondOpinionDecisionOption[] = ask.options.map((opt: TasksKernelAskOption): SecondOpinionDecisionOption => {
+      const mapped: SecondOpinionDecisionOption = {
+        label: opt.label,
+        leads_to: opt.leads_to
+      };
+      return mapped;
+    });
+    const input: SecondOpinionDecisionInput = {
+      todo_id: d.task.id,
+      asked_at: ask.asked_at,
+      title: d.task.title,
+      question: ask.question,
+      headline: ask.headline || '',
+      detail: ask.detail || '',
+      recommend: ask.recommend,
+      why_owner: ask.why_owner || '',
+      cost_of_waiting: ask.cost_of_waiting || '',
+      options
+    };
+    return decisionContentHash(input);
+  }
+
+  private coreTaskAskRecord(d: TasksKernelDetailResponse): Record<string, Object> {
+    const ask = d.task.ask;
+    const rec: Record<string, Object> = {};
+    if (!ask) return rec;
+    rec['asked_at'] = ask.asked_at;
+    rec['question'] = ask.question;
+    rec['headline'] = ask.headline || '';
+    rec['detail'] = ask.detail || '';
+    rec['recommend'] = ask.recommend;
+    rec['why_owner'] = ask.why_owner || '';
+    rec['cost_of_waiting'] = ask.cost_of_waiting || '';
+    rec['options'] = ask.options.map((opt: TasksKernelAskOption): Record<string, Object> =>
+      Wire.payload(['label', 'leads_to'], [opt.label, opt.leads_to])
+    );
+    return rec;
+  }
 
   private openTaskLink(address: string, manager: string): void {
     if (this.onScopedLink) {
@@ -946,6 +992,19 @@ export struct CoreTasksView {
                   .id('core_tasks.detail.done_check')
               }
               .width('100%')
+              if (!isTerminalCoreTaskPhase(d.task.phase) && supportsSecondOpinion(this.model.features)) {
+                SecondOpinionPanel({
+                  model: this.model,
+                  kind: 'decision',
+                  todoId: d.task.id,
+                  decisionTitle: d.task.title,
+                  decisionAsk: this.coreTaskAskRecord(d),
+                  askedAt: d.task.ask.asked_at,
+                  currentHash: this.coreTaskAskHash(d),
+                  manager: d.task.manager,
+                  idPrefix: 'core_tasks.second_opinion.' + d.task.id
+                })
+              }
             }
           }
           .width('100%')

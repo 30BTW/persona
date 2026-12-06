@@ -207,6 +207,8 @@ import { documentScanBridge, NativeVisionTools } from '../platform/NativeVisionT
 import { ConversationTopicsHeaderBadge, ConversationTopicsSection } from '../components/ConversationTopicsSection';
 import { conversationTopicsStore } from '../models/ConversationTopicsStore';
 import { toastCenter } from '../models/ToastCenter';
+import { SessionReviewMenuState } from '../models/SessionReviewMenuState';
+import { CHAT_MENU_GROUPS, ChatActionEntry, ChatMenuGroup, chatMenuGroupTitle, chatMenuItemsForGroup, SessionReviewerSubmenu } from '../components/SessionReviewMenu';
 import { isHubStateKey } from '../core/StorageOwnership';
 import { isHubPageHidden, parseHiddenHubPages } from '../core/HubModules';
 import { arrangeHarmonyNavigationPages, DEFAULT_HARMONY_SIDEBAR_KEYS, harmonySpaceForPageKey, isCanonicalPageHidden } from '../core/SidebarNavigation';
@@ -238,14 +240,6 @@ import { formatSharedDraftText, parseXiaoYiUri } from '../core/XiaoYiRoutes';
 import { assistantCardResource } from '../models/AssistantCardLinks';
 import { MarkdownRenderHost } from '../components/MarkdownRenderHost';
 
-type ChatMenuGroup = 'workspace' | 'controls' | 'chat';
-
-interface ChatActionEntry extends SheetInfo {
-  identity?: string;
-  group?: ChatMenuGroup;
-  symbol?: Resource;
-}
-
 const forwardRestingDetent = '56.875%';
 
 @Entry
@@ -253,6 +247,7 @@ const forwardRestingDetent = '56.875%';
 struct Index {
   @Local model: ClientModel = client;
   @Local look: DeviceLook = deviceLook;
+  @Local private sessionReviewMenu: SessionReviewMenuState = new SessionReviewMenuState();
   @Local private settingsV2Store: SettingsV2StateStore = settingsV2StateStore;
   @Local detailModel: ClientModel = client;
   @Local chatReady: boolean = true;
@@ -2762,7 +2757,7 @@ struct Index {
     };
     documentScanBridge.registerInteractiveScanner(this.docScanHandler, () => this.cancelActiveDocScan());
   }
-  aboutToDisappear(): void { this.cancelActiveDocScan(); documentScanBridge.clearInteractiveScanner(this.docScanHandler); this.docScanHandler = undefined; this.finishComputerFullscreen(); this.clearPairTransport(); phonePasswordLogin.cancel(); if (this.assistantStatusTimer !== -1) clearInterval(this.assistantStatusTimer); this.agentWorkspace.hide(); this.applications.dispose(); this.notificationsStore.dispose(); this.activeRecordings.dispose(); this.dismissChatActions(); }
+  aboutToDisappear(): void { this.cancelActiveDocScan(); documentScanBridge.clearInteractiveScanner(this.docScanHandler); this.docScanHandler = undefined; this.finishComputerFullscreen(); this.clearPairTransport(); phonePasswordLogin.cancel(); if (this.assistantStatusTimer !== -1) clearInterval(this.assistantStatusTimer); this.agentWorkspace.hide(); this.applications.dispose(); this.notificationsStore.dispose(); this.activeRecordings.dispose(); this.sessionReviewMenu.dispose(); this.dismissChatActions(); }
   @Monitor('model.profile', 'model.connected', 'model.features') applicationOwnerChanged(): void {
     this.applications.bind(this.model); this.applications.connectionChanged();
     this.notificationsStore.configure(this.model);
@@ -4436,43 +4431,34 @@ struct Index {
   private chatMenuOptions(revision: number): MenuOptions {
     return { onDisappear: () => this.closeChatActions(revision) };
   }
-  private readonly chatMenuGroups: ChatMenuGroup[] = ['workspace', 'controls', 'chat'];
-  private chatMenuItemsForGroup(group: ChatMenuGroup): ChatActionEntry[] {
-    return this.chatMenuActions.filter((item: ChatActionEntry) => (item.group || 'chat') === group);
-  }
-  private chatMenuGroupTitle(group: ChatMenuGroup): string {
-    if (group === 'workspace') return tr('chat_menu_group_workspace');
-    if (group === 'controls') return tr('chat_menu_group_controls');
-    return tr('chat_menu_group_chat');
-  }
   @Builder chatMenuGroupHeader(group: ChatMenuGroup) {
-    Text(this.chatMenuGroupTitle(group))
-      .fontSize(Tokens.typeSize('sectionHeader', this.environment.isCompactSlab))
-      .minFontScale(Tokens.typeMinScale('sectionHeader'))
-      .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
-      .lineHeight(Tokens.typeLineHeightVp('sectionHeader', this.environment.fontScale, this.environment.isCompactSlab))
-      .fontWeight(600)
-      .fontColor(Colors.secondary)
-      .padding({ left: 16, right: 16, top: 8, bottom: 4 })
-      .width('100%')
+    Text(chatMenuGroupTitle(group))
+      .fontSize(Tokens.typeSize('sectionHeader', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('sectionHeader')).maxFontScale(Tokens.typeMaxScale('sectionHeader'))
+      .lineHeight(Tokens.typeLineHeightVp('sectionHeader', this.environment.fontScale, this.environment.isCompactSlab)).fontWeight(600).fontColor(Colors.secondary).padding({ left: 16, right: 16, top: 8, bottom: 4 }).width('100%')
   }
+  @Builder sessionReviewSubmenu() { SessionReviewerSubmenu({ model: this.detailModel, reviewMenu: this.sessionReviewMenu }) }
   @Builder chatActionsMenu() {
     Menu() {
-      ForEach(this.chatMenuGroups, (group: ChatMenuGroup) => {
-        if (this.chatMenuItemsForGroup(group).length > 0) {
+      ForEach(CHAT_MENU_GROUPS, (group: ChatMenuGroup) => {
+        if (chatMenuItemsForGroup(this.chatMenuActions, group).length > 0) {
           MenuItemGroup({ header: (): void => this.chatMenuGroupHeader(group) }) {
-            ForEach(this.chatMenuItemsForGroup(group), (item: ChatActionEntry) => {
-              MenuItem({
-                content: item.title,
-                symbolStartIcon: item.symbol ? new SymbolGlyphModifier(item.symbol) : undefined
-              })
-                .constraintSize({ minHeight: Tokens.touch })
-                .onClick(() => item.action())
-                .id(item.identity || '')
+            ForEach(chatMenuItemsForGroup(this.chatMenuActions, group), (item: ChatActionEntry) => {
+              MenuItem({ content: item.title, symbolStartIcon: item.symbol ? new SymbolGlyphModifier(item.symbol) : undefined })
+                .constraintSize({ minHeight: Tokens.touch }).onClick(() => item.action()).id(item.identity || '')
             }, (item: ChatActionEntry, index: number) => String(this.chatMenuRevision) + ':' + group + ':' + String(index) + ':' + (item.identity || ''))
           }
         }
       }, (group: ChatMenuGroup) => String(this.chatMenuRevision) + ':' + group)
+      if (this.sessionReviewMenu.eligible(this.detailModel)) {
+        MenuItemGroup() {
+          MenuItem({ content: tr('session_review_this_work'), labelInfo: this.sessionReviewMenu.disabledReason(this.detailModel), symbolStartIcon: new SymbolGlyphModifier(Symbols.document) })
+            .constraintSize({ minHeight: Tokens.touch }).enabled(this.sessionReviewMenu.canTrigger(this.detailModel)).onClick(() => { void this.sessionReviewMenu.startReview(this.detailModel); }).id('chat.actions.session_review')
+          if (this.sessionReviewMenu.showPicker(this.detailModel)) {
+            MenuItem({ content: tr('session_review_with'), symbolStartIcon: new SymbolGlyphModifier(Symbols.agents), builder: (): void => this.sessionReviewSubmenu() })
+              .constraintSize({ minHeight: Tokens.touch }).enabled(this.sessionReviewMenu.canTrigger(this.detailModel)).id('chat.actions.session_review_with')
+          }
+        }
+      }
     }
   }
   private closeChatActions(revision: number): void {
@@ -4481,6 +4467,7 @@ struct Index {
   }
   private dismissChatActions(): void {
     this.chatMenuRevision++; this.chatTitleMenuVisible = false; this.chatBodyMenuVisible = false; this.chatMenuActions = [];
+    this.sessionReviewMenu?.syncTarget(this.detailModel);
   }
   private async triggerDetailAutoRename(owner: ClientModel): Promise<void> {
     const target = owner.selected;
@@ -4592,6 +4579,8 @@ struct Index {
     const identity = JSON.stringify([owner.scope(), owner.connectionGeneration(), owner.target()]);
     if (owner.canStop() && this.inlineStopIdentity !== identity) sheets.push({ title: tr('stop'), group:'chat', symbol:$r('sys.symbol.stop_circle'), action: () => { if (valid()) owner.stop(valid); } });
     this.chatMenuRevision++; this.chatMenuActions = sheets;
+    this.sessionReviewMenu?.syncTarget(owner);
+    if (this.sessionReviewMenu?.eligible(owner)) { void this.sessionReviewMenu.refresh(owner); }
     const body = this.mainDestination(name, param) || this.hideChatTitle(name, param);
     this.chatTitleMenuVisible = !body; this.chatBodyMenuVisible = body;
   }
@@ -6629,7 +6618,7 @@ struct Index {
           const child = this.childKey(name, param);
           if (floating && this.activeChild === child && this.targetReady(name, param)) this.longDraftIdentity = child;
           else if (!floating && this.longDraftIdentity === child) this.longDraftIdentity = '';
-        }, onPrimaryStop: (shown: boolean) => { if (this.activeChild === this.childKey(name, param) && this.targetReady(name, param)) this.inlineStopIdentity = shown ? JSON.stringify([this.detailModel.scope(), this.detailModel.connectionGeneration(), this.detailModel.target()]) : ''; }, onShowActions: () => this.showChatActions(name, param), actionItems: this.chatMenuActions, actionsVisible: this.chatBodyMenuVisible && this.activeChild === this.childKey(name, param), actionsRequest: this.chatMenuRevision, askSideRequest: this.askSideRequest, assistantModelRequest: this.assistantModelRequest, importantTurnsRequest: this.importantTurnsRequest, onHideActions: (request: number) => this.closeChatActions(request) })
+        }, onPrimaryStop: (shown: boolean) => { if (this.activeChild === this.childKey(name, param) && this.targetReady(name, param)) this.inlineStopIdentity = shown ? JSON.stringify([this.detailModel.scope(), this.detailModel.connectionGeneration(), this.detailModel.target()]) : ''; }, onShowActions: () => this.showChatActions(name, param), actionItems: this.chatMenuActions, actionsVisible: this.chatBodyMenuVisible && this.activeChild === this.childKey(name, param), actionsRequest: this.chatMenuRevision, sessionReviewMenu: this.sessionReviewMenu, askSideRequest: this.askSideRequest, assistantModelRequest: this.assistantModelRequest, importantTurnsRequest: this.importantTurnsRequest, onHideActions: (request: number) => this.closeChatActions(request) })
         else this.targetLoading(name, param)
       } else if (name === 'history') {
         if (this.targetReady(name, param)) InteractionHistoryPage({ model: this.detailModel, active: this.activeChild === this.childKey(name, param), onLink: (address: string) => this.openReader(address), onScopedLink: (address: string, manager: string) => this.openReader(address, manager) })

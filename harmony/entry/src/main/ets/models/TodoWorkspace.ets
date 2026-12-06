@@ -30,6 +30,7 @@ import {
   todoMatchesScope
 } from '../core/TodoScopeFilter';
 import type { TodoScopeChoice, TodoScopeClassifiable } from '../core/TodoScopeFilter';
+import type { AutoReviewSummary, SecondOpinionDecisionOption } from '../core/CrossModelReview';
 
 export interface TodoDirectionNode {
   readonly id: string;
@@ -169,6 +170,43 @@ interface ParsedTodoWait {
   unknownKind: string;
 }
 
+function optionalAutoReviewInt(obj: Record<string, Object>, key: string): number | undefined {
+  const value = obj[key];
+  return typeof value === 'number' && Number.isFinite(value as number) ? Math.trunc(value as number) : undefined;
+}
+
+function parseTodoAutoReview(raw: Record<string, Object>): AutoReviewSummary | undefined {
+  if (!Object.keys(raw).length) return undefined;
+  const id = Wire.text(raw, 'id').trim();
+  const state = Wire.text(raw, 'state').trim();
+  const outcome = Wire.text(raw, 'outcome').trim() || undefined;
+  const findingsRaw = Wire.text(raw, 'findings');
+  const findings = findingsRaw.length > 0 ? findingsRaw : undefined;
+  const errorRaw = Wire.text(raw, 'error');
+  const error = errorRaw.length > 0 ? errorRaw : undefined;
+  if (!id && !state && !outcome && !findings && !error) return undefined;
+  const dedupRaw = raw['dedup_joined'];
+  return {
+    id,
+    state,
+    count: optionalAutoReviewInt(raw, 'count'),
+    blocking: optionalAutoReviewInt(raw, 'blocking'),
+    findings,
+    started_at: Wire.text(raw, 'started_at').trim() || undefined,
+    deadline_at: Wire.text(raw, 'deadline_at').trim() || undefined,
+    ended_at: Wire.text(raw, 'ended_at').trim() || undefined,
+    launcher: Wire.text(raw, 'launcher').trim() || undefined,
+    model: Wire.text(raw, 'model').trim() || undefined,
+    effort: Wire.text(raw, 'effort').trim() || undefined,
+    outcome,
+    rework_round: optionalAutoReviewInt(raw, 'rework_round'),
+    turns: optionalAutoReviewInt(raw, 'turns'),
+    tool_calls: optionalAutoReviewInt(raw, 'tool_calls'),
+    dedup_joined: typeof dedupRaw === 'boolean' ? (dedupRaw as boolean) : undefined,
+    error
+  };
+}
+
 function parseTodoWait(raw: Record<string, Object>): ParsedTodoWait | undefined {
   const kindRaw = Wire.text(raw, 'kind').trim();
   if (!kindRaw) return undefined;
@@ -256,6 +294,8 @@ export class TodoWorkspaceItem {
   hasBrief: boolean = false;
   hasSupervision: boolean = false;
   hasExternalRun: boolean = false;
+  autoReviewRunning: boolean = false;
+  autoReview: AutoReviewSummary | undefined = undefined;
   agents: TodoWorkspaceAgent[] = [];
   spaces: TodoWorkspaceSpace[] = [];
   ask: Record<string, Object> = {};
@@ -318,6 +358,8 @@ export class TodoWorkspaceItem {
     this.spaces = Wire.rows(data, 'spaces').map((item: Record<string, Object>) => new TodoWorkspaceSpace(item));
     this.ask = Wire.object(data, 'ask');
     this.supervision = Wire.object(data, 'supervision');
+    this.autoReviewRunning = Wire.bool(this.supervision, 'auto_review_running');
+    this.autoReview = parseTodoAutoReview(Wire.object(this.supervision, 'auto_review'));
     this.delivery = Wire.object(data, 'delivery');
     this.check = Wire.object(data, 'check');
     this.thread = Wire.object(data, 'thread');
@@ -331,6 +373,31 @@ export class TodoWorkspaceItem {
   askVerdict(): string { return Wire.text(this.ask, 'verdict').trim(); }
   askSummary(): string { return Wire.text(this.ask, 'summary').trim(); }
   askRecommend(): string { return Wire.text(this.ask, 'recommend').trim(); }
+  askQuestion(): string { return Wire.text(this.ask, 'question').trim(); }
+  askHeadline(): string { return Wire.text(this.ask, 'headline').trim(); }
+  askDetail(): string { return Wire.text(this.ask, 'detail').trim(); }
+  askWhyOwner(): string { return Wire.text(this.ask, 'why_owner').trim(); }
+  askCostOfWaiting(): string { return Wire.text(this.ask, 'cost_of_waiting').trim(); }
+  askAskedAt(): string { return Wire.text(this.ask, 'asked_at').trim(); }
+  askOptions(): SecondOpinionDecisionOption[] {
+    return Wire.rows(this.ask, 'options').map((row: Record<string, Object>): SecondOpinionDecisionOption => ({
+      label: Wire.text(row, 'label'),
+      leads_to: Wire.text(row, 'leads_to')
+    }));
+  }
+  hasAutoReview(): boolean { return this.autoReview !== undefined; }
+  isAutoReviewRunning(): boolean {
+    return this.autoReviewRunning || (!!this.autoReview && this.autoReview.state === 'running');
+  }
+  hasOpenOwnerDecision(): boolean {
+    if (this.isDone()) return false;
+    const supState = Wire.text(this.supervision, 'state').trim();
+    const askOutcome = Wire.text(this.ask, 'outcome').trim();
+    const openAsk = !!this.askVerdict() && !!this.askAskedAt();
+    return supState === 'needs_user' ||
+      supState === 'user_check' ||
+      (openAsk && (!askOutcome || askOutcome === 'decide' || askOutcome === 'cannot'));
+  }
   hasActiveStepView(): boolean {
     if (this.isDone()) return false;
     if (this.childSummaryWorking > 0) return true;
