@@ -99,6 +99,10 @@
     "space": {
       "status": "web"
     },
+    "split": {
+      "status": "web",
+      "note": "Split Stage: several live sessions side by side."
+    },
     "starred": {
       "status": "native",
       "screen": "starred"
