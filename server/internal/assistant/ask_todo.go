@@ -273,7 +273,16 @@ func (s *Service) claimAskTodoChecked(ctx context.Context, id string, answered, 
 	if answered {
 		var err error
 		if run, err = s.readTodoRun(ctx, id); err != nil {
-			return askTodo{}, false, err
+			// The todo row can be removed by an interleaving terminal action (the drop that wins the
+			// inline-answer race is issued as DELETE /todos/{id} in the review test). The claim book is
+			// still authoritative for the terminal outcome: continue with no run identity and let the
+			// locked guards below (DroppedAt/AnsweredAt/held, or the missing book entry) report "not
+			// claimed" so the route answers 409 already-handled instead of wrapping this as a store
+			// outage (503) for a request that can never succeed (#24072).
+			if !errors.Is(err, db.ErrTodoNotFound) {
+				return askTodo{}, false, err
+			}
+			run = nil
 		}
 	}
 	b := &s.askTodos
