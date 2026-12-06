@@ -1,4 +1,4 @@
-package conversationhistory_test
+package conversationhistory
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhistory"
 )
@@ -28,19 +27,19 @@ func TestNeedsScan(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	recent := now.Add(-2 * 24 * time.Hour)
 	old := now.Add(-30 * 24 * time.Hour)
-	if conversationhistory.NeedsScan(recent, false, now) {
+	if NeedsScan(recent, false, now) {
 		t.Fatal("a recent non-archived request must stay on the live list path")
 	}
-	if !conversationhistory.NeedsScan(old, false, now) {
+	if !NeedsScan(old, false, now) {
 		t.Fatal("a since older than the 7-day live window must scan history")
 	}
-	if !conversationhistory.NeedsScan(recent, true, now) {
+	if !NeedsScan(recent, true, now) {
 		t.Fatal("include_archived must scan history even for a recent window (Codex archived_sessions)")
 	}
 }
 
-func pageOptions(since, until time.Time, limit, offset int) conversationhistory.Options {
-	return conversationhistory.Options{Since: since, Until: until, Limit: limit, Offset: offset}
+func pageOptions(since, until time.Time, limit, offset int) Options {
+	return Options{since: since, until: until, limit: limit, offset: offset}
 }
 
 func TestPageMapsFiltersSortsAndPages(t *testing.T) {
@@ -53,21 +52,21 @@ func TestPageMapsFiltersSortsAndPages(t *testing.T) {
 		{SessionID: "no-title", Cwd: "/w/assistant", UpdatedAt: now.Add(-2 * time.Hour)},
 	}
 	opts := pageOptions(now.Add(-45*24*time.Hour), now, 2, 0)
-	opts.Main = "new"
-	opts.Origins = func(id string) (string, bool) {
+	opts.main = "new"
+	opts.origins = func(id string) (string, bool) {
 		if id == "old" {
 			return "spawned", true
 		}
 		return "", false
 	}
-	opts.StartedAt = func(id string) (time.Time, bool) {
+	opts.startedAt = func(id string) (time.Time, bool) {
 		if id == "old" {
 			return started, true
 		}
 		return time.Time{}, false
 	}
 
-	first := conversationhistory.Page(opts, list)
+	first := Page(opts, list)
 	if first.Total != 3 { // new, no-title, old; before-since filtered
 		t.Fatalf("total = %d, want 3", first.Total)
 	}
@@ -85,8 +84,8 @@ func TestPageMapsFiltersSortsAndPages(t *testing.T) {
 	}
 
 	fullOpts := opts
-	fullOpts.Limit, fullOpts.Offset = 50, 0
-	full := conversationhistory.Page(fullOpts, list)
+	fullOpts.limit, fullOpts.offset = 50, 0
+	full := Page(fullOpts, list)
 	var oldArchived *bool
 	for _, it := range full.Items {
 		if it.ID == "old" {
@@ -106,7 +105,7 @@ func TestPageMapsFiltersSortsAndPages(t *testing.T) {
 			t.Errorf("a title equal to the directory base is hidden: %q", it.Title)
 		}
 		if it.Origin == "" {
-			t.Errorf("origin must default to %q for %s", conversationhistory.DefaultOrigin, it.ID)
+			t.Errorf("origin must default to %q for %s", DefaultOrigin, it.ID)
 		}
 	}
 	if oldArchived == nil {
@@ -116,7 +115,7 @@ func TestPageMapsFiltersSortsAndPages(t *testing.T) {
 		t.Fatalf("a full page must not report next offset: %d", *full.NextOffset)
 	}
 
-	page2 := conversationhistory.Page(pageOptions(now.Add(-45*24*time.Hour), now, 2, 2), list)
+	page2 := Page(pageOptions(now.Add(-45*24*time.Hour), now, 2, 2), list)
 	if len(page2.Items) != 1 || page2.Items[0].ID != "old" {
 		t.Fatalf("offset page = %+v, want [old]", page2.Items)
 	}
@@ -132,9 +131,9 @@ func TestPageUntilFiltersByStarted(t *testing.T) {
 		{SessionID: "started-after", UpdatedAt: now.Add(-1 * time.Hour)},
 		{SessionID: "started-unknown", UpdatedAt: now.Add(-1 * time.Hour)},
 	}
-	res := conversationhistory.Page(conversationhistory.Options{
-		Since: now.Add(-30 * 24 * time.Hour), Until: now.Add(-10 * 24 * time.Hour), Limit: 50,
-		StartedAt: func(id string) (time.Time, bool) {
+	res := Page(Options{
+		since: now.Add(-30 * 24 * time.Hour), until: now.Add(-10 * 24 * time.Hour), limit: 50,
+		startedAt: func(id string) (time.Time, bool) {
 			switch id {
 			case "started-before":
 				return now.Add(-20 * 24 * time.Hour), true
@@ -186,12 +185,12 @@ func TestRunMergesHistoryDedupAndVisibility(t *testing.T) {
 		ans.Complete = true
 		return nil
 	}
-	res := conversationhistory.Run(context.Background(), conversationhistory.Options{
-		Since: since, Limit: 50, Machines: []string{"m1"}, Canonical: func(m string) string { return m },
-		IncludeArchived: true,
-		Call:            call, Now: func() time.Time { return now },
-		IsGuest: func(ctx context.Context, machine, id string) bool { return id == "guest" },
-		Hidden:  func(ctx context.Context, c proto.Session) bool { return c.SessionID == "hidden" },
+	res := Run(context.Background(), Options{
+		since: since, limit: 50, machines: []string{"m1"}, canonical: func(m string) string { return m },
+		includeArchived: true,
+		call:            call, now: func() time.Time { return now },
+		isGuest: func(ctx context.Context, machine, id string) bool { return id == "guest" },
+		hidden:  func(ctx context.Context, c proto.Session) bool { return c.SessionID == "hidden" },
 	}, live)
 	var got []string
 	var dupTitle string
@@ -225,13 +224,13 @@ func TestRunMergesHistoryDedupAndVisibility(t *testing.T) {
 func TestRunSkipsHistoryForRecentNonArchived(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	called := false
-	res := conversationhistory.Run(context.Background(), conversationhistory.Options{
-		Since: now.Add(-1 * 24 * time.Hour), Limit: 50, Machines: []string{"m1"},
-		Call: func(ctx context.Context, machine, method string, params, out any) error {
+	res := Run(context.Background(), Options{
+		since: now.Add(-1 * 24 * time.Hour), limit: 50, machines: []string{"m1"},
+		call: func(ctx context.Context, machine, method string, params, out any) error {
 			called = true
 			return nil
 		},
-		Now: func() time.Time { return now },
+		now: func() time.Time { return now },
 	}, []proto.Session{{SessionID: "live", UpdatedAt: now.Add(-time.Hour)}})
 	if called {
 		t.Fatal("recent window without archived must not call the node history")
@@ -257,14 +256,14 @@ func TestRunArchiveContractAndManagerMarks(t *testing.T) {
 		ans.Rows = historyRows
 		return nil
 	}
-	opts := conversationhistory.Options{
-		Since: since, Limit: 50, Machines: []string{"m1"}, Canonical: func(m string) string { return m },
-		Call: call, Now: func() time.Time { return now },
-		IsArchived: func(id string) bool { return id == "manager-archived" },
+	opts := Options{
+		since: since, limit: 50, machines: []string{"m1"}, canonical: func(m string) string { return m },
+		call: call, now: func() time.Time { return now },
+		isArchived: func(id string) bool { return id == "manager-archived" },
 	}
 
 	// include_archived=false with an old since must not leak any archived history row.
-	hidden := conversationhistory.Run(context.Background(), opts, nil)
+	hidden := Run(context.Background(), opts, nil)
 	var hiddenIDs []string
 	for _, it := range hidden.Items {
 		hiddenIDs = append(hiddenIDs, it.ID)
@@ -277,8 +276,8 @@ func TestRunArchiveContractAndManagerMarks(t *testing.T) {
 	}
 
 	// include_archived=true keeps both and inherits the manager archive mark on the wire.
-	opts.IncludeArchived = true
-	shown := conversationhistory.Run(context.Background(), opts, nil)
+	opts.includeArchived = true
+	shown := Run(context.Background(), opts, nil)
 	byID := map[string]bool{}
 	for _, it := range shown.Items {
 		byID[it.ID] = it.Archived
@@ -295,22 +294,22 @@ func TestFindFromLiveAndHistoryWithVisibility(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	live := []proto.Session{{SessionID: "live-one", MachineID: "m1", Title: "Live", UpdatedAt: now.Add(-time.Hour)}}
-	opts := conversationhistory.Options{
-		IncludeArchived: true, Machines: []string{"m1"}, Canonical: func(m string) string { return m },
-		Now: func() time.Time { return now },
+	opts := Options{
+		includeArchived: true, machines: []string{"m1"}, canonical: func(m string) string { return m },
+		now: func() time.Time { return now },
 	}
 	// Live hit: no node call needed.
-	opts.Call = func(ctx context.Context, machine, method string, params, out any) error {
+	opts.call = func(ctx context.Context, machine, method string, params, out any) error {
 		t.Fatal("Find must not page history when the id is in the live list")
 		return nil
 	}
-	c, err := conversationhistory.Find(ctx, opts, live, "live-one")
+	c, err := Find(ctx, opts, live, "live-one")
 	if err != nil || c == nil || c.MachineID != "m1" {
 		t.Fatalf("live Find = %v, %v", c, err)
 	}
 
 	// History hit for an old archived Codex conversation.
-	opts.Call = func(ctx context.Context, machine, method string, params, out any) error {
+	opts.call = func(ctx context.Context, machine, method string, params, out any) error {
 		ans := out.(*sessionhistory.Answer)
 		ans.Rows = []sessionhistory.Row{
 			testRow("old-codex-arch", now.Add(-30*24*time.Hour), func(r *sessionhistory.Row) {
@@ -321,7 +320,7 @@ func TestFindFromLiveAndHistoryWithVisibility(t *testing.T) {
 		}
 		return nil
 	}
-	c, err = conversationhistory.Find(ctx, opts, live, "old-codex-arch")
+	c, err = Find(ctx, opts, live, "old-codex-arch")
 	if err != nil || c == nil {
 		t.Fatalf("history Find = %v, %v", c, err)
 	}
@@ -330,31 +329,31 @@ func TestFindFromLiveAndHistoryWithVisibility(t *testing.T) {
 	}
 
 	// Missing id → ErrNotFound.
-	_, err = conversationhistory.Find(ctx, opts, live, "does-not-exist")
-	if !errors.Is(err, conversationhistory.ErrNotFound) {
+	_, err = Find(ctx, opts, live, "does-not-exist")
+	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing Find error = %v, want ErrNotFound", err)
 	}
 
 	// Guest row is refused even when history returns it.
-	opts.IsGuest = func(ctx context.Context, machine, id string) bool { return id == "guest-x" }
-	opts.Call = func(ctx context.Context, machine, method string, params, out any) error {
+	opts.isGuest = func(ctx context.Context, machine, id string) bool { return id == "guest-x" }
+	opts.call = func(ctx context.Context, machine, method string, params, out any) error {
 		ans := out.(*sessionhistory.Answer)
 		ans.Rows = []sessionhistory.Row{testRow("guest-x", now.Add(-30*24*time.Hour), nil)}
 		return nil
 	}
-	if _, err := conversationhistory.Find(ctx, opts, nil, "guest-x"); !errors.Is(err, conversationhistory.ErrNotFound) {
+	if _, err := Find(ctx, opts, nil, "guest-x"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("guest Find error = %v, want ErrNotFound", err)
 	}
 
 	// Manager deletion ledger refuses the row.
-	opts.IsGuest = nil
-	opts.IsDeleted = func(ctx context.Context, machine, id string) bool { return id == "deleted-x" }
-	opts.Call = func(ctx context.Context, machine, method string, params, out any) error {
+	opts.isGuest = nil
+	opts.isDeleted = func(ctx context.Context, machine, id string) bool { return id == "deleted-x" }
+	opts.call = func(ctx context.Context, machine, method string, params, out any) error {
 		ans := out.(*sessionhistory.Answer)
 		ans.Rows = []sessionhistory.Row{testRow("deleted-x", now.Add(-30*24*time.Hour), nil)}
 		return nil
 	}
-	if _, err := conversationhistory.Find(ctx, opts, nil, "deleted-x"); !errors.Is(err, conversationhistory.ErrNotFound) {
+	if _, err := Find(ctx, opts, nil, "deleted-x"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted Find error = %v, want ErrNotFound", err)
 	}
 }
@@ -388,7 +387,7 @@ func TestFetchMachinePagesWithCursorAndToleratesFailure(t *testing.T) {
 		}
 		return nil
 	}
-	rows, err := conversationhistory.FetchMachine(ctx, call, "m1", now.Add(-30*24*time.Hour), now)
+	rows, err := FetchMachine(ctx, call, "m1", now.Add(-30*24*time.Hour), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +399,7 @@ func TestFetchMachinePagesWithCursorAndToleratesFailure(t *testing.T) {
 	}
 
 	wantErr := errors.New("node offline")
-	if _, err := conversationhistory.FetchMachine(ctx, func(context.Context, string, string, any, any) error {
+	if _, err := FetchMachine(ctx, func(context.Context, string, string, any, any) error {
 		return wantErr
 	}, "m1", now, now); !errors.Is(err, wantErr) {
 		t.Fatalf("fetch error = %v, want %v", err, wantErr)

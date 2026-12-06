@@ -196,13 +196,7 @@ func (s *Service) extensionConversations(ctx context.Context, p assistantwire.As
 	// The live inventory is bounded by the node's 7-day / 100-conversation offline caps and skips Codex's
 	// archived_sessions; conversationhistory adds the node's assistant history window for older or archived
 	// requests and owns the wire mapping, sort and offset paging (the assistant root ratchet stays closed).
-	opts := s.conversationHistoryOptions(ctx, p.IncludeArchived)
-	opts.Since, opts.Until, opts.Limit, opts.Offset, opts.Main = since, until, p.Limit, p.Offset, main
-	res := conversationhistory.Run(ctx, opts, list)
-	out.Total = res.Total
-	out.NextOffset = res.NextOffset
-	out.Items = res.Items
-	return out, nil
+	return conversationhistory.Run(ctx, s.conversationHistoryOptions(ctx, p.IncludeArchived).Read(since, until, p.Limit, p.Offset, main), list), nil
 }
 
 // conversationHistoryOptions builds the injected callbacks the conversationhistory package needs from the
@@ -217,19 +211,18 @@ func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchive
 		}
 	}
 	origins, _ := s.conversationOrigins()
-	return conversationhistory.Options{
-		IncludeArchived: includeArchived, Main: here.Main, Machines: machines,
-		Canonical: s.canonical, Call: s.call, Now: time.Now,
-		IsGuest:    func(ctx context.Context, machine, id string) bool { return s.isGuest(ctx, machine, id) },
-		Hidden:     func(ctx context.Context, c proto.Session) bool { return s.extensionHidesConversation(ctx, c) },
-		IsArchived: s.isArchived,
-		IsDeleted: func(ctx context.Context, machine, id string) bool {
+	return conversationhistory.NewOptions(includeArchived, machines, s.canonical, s.call, time.Now).Ledgers(
+		func(ctx context.Context, machine, id string) bool { return s.isGuest(ctx, machine, id) },
+		func(ctx context.Context, c proto.Session) bool { return s.extensionHidesConversation(ctx, c) },
+		s.isArchived,
+		func(ctx context.Context, machine, id string) bool {
 			_, ok, err := s.deletedConversation(ctx, machine, id)
 			return err == nil && ok
 		},
-		Origins:   func(id string) (string, bool) { o, ok := origins[id]; return o.origin, ok },
-		StartedAt: func(id string) (time.Time, bool) { _, t := s.titleOf(id); return t, !t.IsZero() },
-	}
+	).Book(
+		func(id string) (string, bool) { o, ok := origins[id]; return o.origin, ok },
+		func(id string) (time.Time, bool) { _, t := s.titleOf(id); return t, !t.IsZero() },
+	).Read(time.Time{}, time.Time{}, 0, 0, here.Main)
 }
 
 // ownTitle is the conversation's title, "" while it has none (the node then gives the directory's name or Claude

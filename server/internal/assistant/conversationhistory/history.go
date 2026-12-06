@@ -12,7 +12,7 @@
 // The package is pure orchestration over injected callbacks so the root package's line ratchet stays closed: no
 // new state or Service field lives here.
 //
-//persona:layer library
+//persona:layer application
 package conversationhistory
 
 import (
@@ -47,41 +47,58 @@ var ErrNotFound = errors.New("conversationhistory: conversation not found")
 // the root package.
 type CallFunc func(ctx context.Context, machine, method string, params, out any) error
 
-// Options are the request window, the machines to scan and the root-provided evidence callbacks.
+// Options are one read's request window and paging, the machines to scan and the root's evidence callbacks. NewOptions
+// starts them; Ledgers, Book and Read return a copy with more set. The zero Options scans nothing (no call).
 type Options struct {
-	Since           time.Time
-	Until           time.Time
-	IncludeArchived bool
-	Limit           int
-	Offset          int
-	Main            string
-	// Machines are the assistant's own machine and its assistant machines, as ownConversations iterates them.
-	Machines []string
-	// Canonical maps a machine id to its canonical form for dedup keys (Service.canonical).
-	Canonical func(machine string) string
-	Call      CallFunc
-	Now       func() time.Time
+	since, until    time.Time
+	includeArchived bool
+	limit, offset   int
+	main            string
+	// machines are the assistant's own machine and its assistant machines, as ownConversations iterates them.
+	machines []string
+	// canonical maps a machine id to its canonical form for dedup keys (Service.canonical).
+	canonical func(machine string) string
+	call      CallFunc
+	now       func() time.Time
 
-	// IsGuest reports a guest conversation on the machine (Service.isGuest).
-	IsGuest func(ctx context.Context, machine, sessionID string) bool
-	// Hidden reports a conversation the reading extension may not see (Service.extensionHidesConversation).
-	Hidden func(ctx context.Context, c proto.Session) bool
-	// IsArchived reports the manager's archive ledger (Service.isArchived), which can mark a conversation the
+	// isGuest reports a guest conversation on the machine (Service.isGuest).
+	isGuest func(ctx context.Context, machine, sessionID string) bool
+	// hidden reports a conversation the reading extension may not see (Service.extensionHidesConversation).
+	hidden func(ctx context.Context, c proto.Session) bool
+	// isArchived reports the manager's archive ledger (Service.isArchived), which can mark a conversation the
 	// node row does not carry as archived.
-	IsArchived func(sessionID string) bool
-	// IsDeleted reports the manager's logical-deletion ledger (Service.deletedConversation).
-	IsDeleted func(ctx context.Context, machine, sessionID string) bool
-	// Origins overlays the manager's rich origin book (Service.conversationOrigins).
-	Origins func(sessionID string) (origin string, ok bool)
-	// StartedAt returns when the manager knows the conversation began (Service.titleOf's started time).
-	StartedAt func(sessionID string) (time.Time, bool)
+	isArchived func(sessionID string) bool
+	// isDeleted reports the manager's logical-deletion ledger (Service.deletedConversation).
+	isDeleted func(ctx context.Context, machine, sessionID string) bool
+	// origins overlays the manager's rich origin book (Service.conversationOrigins).
+	origins func(sessionID string) (origin string, ok bool)
+	// startedAt returns when the manager knows the conversation began (Service.titleOf's started time).
+	startedAt func(sessionID string) (time.Time, bool)
 }
 
-// Result is the paged assistant.conversations answer.
-type Result struct {
-	Items      []assistantwire.AssistantConversation
-	Total      int
-	NextOffset *int
+// NewOptions are a read of machines (canonical gives their dedup ids) through call, with archived conversations or
+// without; now is the clock (nil: time.Now).
+func NewOptions(includeArchived bool, machines []string, canonical func(string) string, call CallFunc, now func() time.Time) Options {
+	return Options{includeArchived: includeArchived, machines: machines, canonical: canonical, call: call, now: now}
+}
+
+// Ledgers are o with the manager's guest, visibility, archive and deletion checks.
+func (o Options) Ledgers(isGuest func(ctx context.Context, machine, sessionID string) bool, hidden func(ctx context.Context, c proto.Session) bool,
+	isArchived func(sessionID string) bool, isDeleted func(ctx context.Context, machine, sessionID string) bool) Options {
+	o.isGuest, o.hidden, o.isArchived, o.isDeleted = isGuest, hidden, isArchived, isDeleted
+	return o
+}
+
+// Book is o with the manager's origin book and started times.
+func (o Options) Book(origins func(sessionID string) (string, bool), startedAt func(sessionID string) (time.Time, bool)) Options {
+	o.origins, o.startedAt = origins, startedAt
+	return o
+}
+
+// Read is o for one request: its window, page and the main conversation's id.
+func (o Options) Read(since, until time.Time, limit, offset int, main string) Options {
+	o.since, o.until, o.limit, o.offset, o.main = since, until, limit, offset, main
+	return o
 }
 
 // NeedsScan reports whether the request can reach beyond the live inventory's guarantees.
@@ -106,7 +123,7 @@ func canonicalKey(canon func(string) string, machine, id string) string {
 // overlayManagerState applies the manager's archive ledger to a node/live row. A node row already carrying
 // archived wins; the ledger only adds the mark.
 func overlayManagerState(o Options, c proto.Session) proto.Session {
-	if !c.Archived && o.IsArchived != nil && o.IsArchived(c.SessionID) {
+	if !c.Archived && o.isArchived != nil && o.isArchived(c.SessionID) {
 		c.Archived = true
 	}
 	return c
@@ -118,17 +135,17 @@ func historyRowAllowed(ctx context.Context, o Options, machine string, c proto.S
 	if c.IsDeleted() {
 		return c, false
 	}
-	if o.IsDeleted != nil && o.IsDeleted(ctx, machine, c.SessionID) {
+	if o.isDeleted != nil && o.isDeleted(ctx, machine, c.SessionID) {
 		return c, false
 	}
-	if o.IsGuest != nil && o.IsGuest(ctx, machine, c.SessionID) {
+	if o.isGuest != nil && o.isGuest(ctx, machine, c.SessionID) {
 		return c, false
 	}
-	if o.Hidden != nil && o.Hidden(ctx, c) {
+	if o.hidden != nil && o.hidden(ctx, c) {
 		return c, false
 	}
 	c = overlayManagerState(o, c)
-	if c.Archived && !o.IncludeArchived {
+	if c.Archived && !o.includeArchived {
 		return c, false
 	}
 	return c, true
@@ -136,16 +153,16 @@ func historyRowAllowed(ctx context.Context, o Options, machine string, c proto.S
 
 // Run merges the live list with the node history window when needed and returns the paged wire result. The live
 // slice is never modified; live rows already passed ownConversations' deletion/guest/hidden/archive filters.
-func Run(ctx context.Context, o Options, live []proto.Session) Result {
+func Run(ctx context.Context, o Options, live []proto.Session) assistantwire.AssistantConversationsResult {
 	merged := make([]proto.Session, 0, len(live))
 	merged = append(merged, live...)
 	seen := make(map[string]bool, len(merged))
 	for _, c := range merged {
-		seen[canonicalKey(o.Canonical, c.MachineID, c.SessionID)] = true
+		seen[canonicalKey(o.canonical, c.MachineID, c.SessionID)] = true
 	}
-	if o.Call != nil && NeedsScan(o.Since, o.IncludeArchived, nowOr(o.Now)) {
-		for _, machine := range o.Machines {
-			rows, err := FetchMachine(ctx, o.Call, machine, o.Since, o.Until)
+	if o.call != nil && NeedsScan(o.since, o.includeArchived, nowOr(o.now)) {
+		for _, machine := range o.machines {
+			rows, err := FetchMachine(ctx, o.call, machine, o.since, o.until)
 			if err != nil {
 				// A machine's history failure must not fail the whole conversations read: the decorated live
 				// list still answers, and the node marks its sources incomplete for callers that query history
@@ -159,7 +176,7 @@ func Run(ctx context.Context, o Options, live []proto.Session) Result {
 				if !ok {
 					continue
 				}
-				key := canonicalKey(o.Canonical, machine, c.SessionID)
+				key := canonicalKey(o.canonical, machine, c.SessionID)
 				if seen[key] {
 					continue // the decorated live row wins (titles, archive and origin marks)
 				}
@@ -183,11 +200,11 @@ func Find(ctx context.Context, o Options, live []proto.Session, id string) (*pro
 			return &c, nil
 		}
 	}
-	if o.Call == nil {
+	if o.call == nil {
 		return nil, ErrNotFound
 	}
-	for _, machine := range o.Machines {
-		rows, err := FetchMachine(ctx, o.Call, machine, time.Time{}, time.Time{})
+	for _, machine := range o.machines {
+		rows, err := FetchMachine(ctx, o.call, machine, time.Time{}, time.Time{})
 		if err != nil {
 			continue
 		}
@@ -239,30 +256,30 @@ func FetchMachine(ctx context.Context, call CallFunc, machine string, since, unt
 
 // Page applies the conversation window filters, maps sessions to the extension wire shape, sorts newest first
 // and applies offset/limit exactly as the root RPC did before the logic moved here.
-func Page(o Options, list []proto.Session) Result {
+func Page(o Options, list []proto.Session) assistantwire.AssistantConversationsResult {
 	var hits []assistantwire.AssistantConversation
 	for _, c := range list {
-		if c.UpdatedAt.Before(o.Since) {
+		if c.UpdatedAt.Before(o.since) {
 			continue
 		}
 		var started time.Time
 		hasStarted := false
-		if o.StartedAt != nil {
-			started, hasStarted = o.StartedAt(c.SessionID)
+		if o.startedAt != nil {
+			started, hasStarted = o.startedAt(c.SessionID)
 		}
-		if !o.Until.IsZero() && hasStarted && !started.IsZero() && !started.Before(o.Until) {
+		if !o.until.IsZero() && hasStarted && !started.IsZero() && !started.Before(o.until) {
 			continue
 		}
 		e := assistantwire.AssistantConversation{
 			ID:       c.SessionID,
 			Title:    OwnTitle(c),
-			Main:     c.SessionID == o.Main,
+			Main:     c.SessionID == o.main,
 			Archived: c.Archived,
 			Origin:   c.Origin,
 			Updated:  c.UpdatedAt,
 		}
-		if o.Origins != nil {
-			if origin, ok := o.Origins(c.SessionID); ok && e.Origin == "" {
+		if o.origins != nil {
+			if origin, ok := o.origins(c.SessionID); ok && e.Origin == "" {
 				e.Origin = origin
 			}
 		}
@@ -278,10 +295,10 @@ func Page(o Options, list []proto.Session) Result {
 	slices.SortStableFunc(hits, func(a, b assistantwire.AssistantConversation) int {
 		return b.Updated.Compare(a.Updated)
 	})
-	res := Result{Items: []assistantwire.AssistantConversation{}, Total: len(hits)}
-	if o.Offset < len(hits) {
-		end := min(o.Offset+o.Limit, len(hits))
-		res.Items = hits[o.Offset:end]
+	res := assistantwire.AssistantConversationsResult{Items: []assistantwire.AssistantConversation{}, Total: len(hits)}
+	if o.offset < len(hits) {
+		end := min(o.offset+o.limit, len(hits))
+		res.Items = hits[o.offset:end]
 		if end < len(hits) {
 			next := end
 			res.NextOffset = &next
