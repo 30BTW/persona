@@ -398,6 +398,7 @@ function TodosWorkspace({
         todosV2={todosV2}
         section={serverBoard ? sectionOf.get(todo.id) : undefined}
         allTodos={todosV2 ? todos : undefined}
+        sectionOf={todosV2 ? sectionOf : undefined}
         parentTodo={todosV2 && todo.part_of ? todosById.get(todo.part_of) : undefined}
         childTodos={todosV2 ? todos.filter((td) => td.part_of === todo.id) : undefined}
         effectiveDirection={todosV2 ? resolveDirection?.(todo) : undefined}

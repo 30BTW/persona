@@ -2527,6 +2527,12 @@ DELETE waits out `Theme.Motion.todoUndo` on the device, so Undo sends nothing; a
 Today's iOS To-dos list holds a bulk Delete like this (#23288): Delete on the selection bar confirms with the count, then
 the picked rows leave with "N to-dos deleted · Undo" and their DELETEs wait until the toast is gone and the window is over.
 
+On Web To-dos, a partially successful batch shows the completed count and Undo alongside the failed count and its
+recovery actions in the same bar. Failure does not hide Undo or shorten its five-second in-bar window. The two results
+can wrap in a narrow pane, but both stay visible. Reasons open on request, and Retry only repeats temporary failures;
+for a concern, direct the user to open it and report it instead. Section Select all and Cmd/Ctrl+A share the same scope:
+rows shown in the section or list, respectively, never children hidden by a fold.
+
 In Android Agent Files (#11733), **Move…** uses a folder picker sheet with an explicit **Move Here** action. The conflict
 dialog opens for a name the hub reports as taken and offers **Keep Both**, destructive **Replace**, and **Cancel**.
 Keep Both gives the moved item a numbered name. Replace puts the existing file in the computer's Trash.
@@ -3263,6 +3269,14 @@ Claude Code's AskUserQuestion, the assistant's ask_user and Codex's questions.
   **Leave to computer** sits at the trailing edge of the question label row. Its tooltip and accessible description
   explain where to answer after the card closes.
 - **The plan pill folds** while a card asks something, so it never sits over the card's buttons.
+
+### Parent and child state on Web To-dos
+
+A child has one completion state in the list and parent detail: read the list's triage section through `checksAsOpen`
+for the checkbox, the open/completed groups and progress. A child whose start failed and still needs its owner stays
+open even if the hub recorded a completion time. Searching opens matching groups without changing their saved folds;
+a manual fold during search is temporary. Do not echo a direction's Needs you count as an identical bare total. On
+compact personal rows, direction and project labels share a width limit so they yield space to the title.
 
 ### Smart Categories on Web To-dos
 

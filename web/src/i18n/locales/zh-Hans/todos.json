@@ -622,6 +622,7 @@
   "bulk_selected_other": "已选 {count} 项",
   "bulk_progress": "正在处理 {done}/{total}…",
   "bulk_failed_other": "{count} 项失败",
+  "bulk_reasons": "查看原因",
   "bulk_complete": "完成",
   "bulk_due": "改日期",
   "bulk_exit": "取消",

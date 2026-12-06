@@ -23,7 +23,7 @@ import { eligibleParentTargets, type ReorganizeDirectionOption, type TodoReorgan
 import { repoCountOf } from "../../../lib/todo-slim-row";
 import { stepsWords } from "../../../lib/todo-steps";
 import { boundThread, todoThreadsOn } from "../../../lib/todo-thread";
-import { openMergePRs, triage, type TriageSection } from "../../../lib/todo-triage";
+import { checksAsOpen, openMergePRs, triage, type TriageSection } from "../../../lib/todo-triage";
 import { todoLook, waitOf } from "../../../lib/todo-wait-reason";
 import {
   isAutoDone,
@@ -114,6 +114,7 @@ export function TodoDetail({
   todosV2,
   section,
   allTodos = [],
+  sectionOf,
   parentTodo,
   childTodos = [],
   effectiveDirection,
@@ -150,6 +151,7 @@ export function TodoDetail({
   todosV2?: boolean;
   section?: TriageSection;
   allTodos?: readonly Todo[];
+  sectionOf?: ReadonlyMap<string, TriageSection>;
   parentTodo?: Todo;
   childTodos?: readonly Todo[];
   effectiveDirection?: EffectiveDirection;
@@ -367,11 +369,11 @@ export function TodoDetail({
     const openList: Todo[] = [];
     const doneList: Todo[] = [];
     for (const child of childTodos) {
-      if (child.done_at) doneList.push(child);
-      else openList.push(child);
+      if (checksAsOpen(child, sectionOf?.get(child.id))) openList.push(child);
+      else doneList.push(child);
     }
     return { openChildren: openList, doneChildren: doneList };
-  }, [childTodos]);
+  }, [childTodos, sectionOf]);
   const doneChildCount = doneChildren.length;
   const workGoalActions = useMemo(
     () => (isWorkGoalV2 ? resolveWorkGoalActions(todo, lookup, childTodos) : undefined),

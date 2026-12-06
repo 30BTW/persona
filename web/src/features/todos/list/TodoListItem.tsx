@@ -282,21 +282,18 @@ export const TodoListItem = memo(function TodoListItem({
             >
               {todo.title}
             </span>
-            {showDirectionBadge && view.directionLabel && (
-              <span
-                data-testid="todo-direction-tag"
-                className="max-w-28 shrink-0 truncate rounded-chip bg-field px-1.5 py-0.5 text-submeta text-ink-2"
-              >
-                {view.directionLabel}
-              </span>
-            )}
-            {showProjectBadge && view.projectLabel && (
-              <span
-                data-testid="todo-project-tag"
-                title={view.projectLabel}
-                className="max-w-24 shrink-0 truncate rounded-chip bg-field px-1.5 py-0.5 text-submeta text-ink-3"
-              >
-                {view.projectLabel}
+            {(showDirectionBadge || showProjectBadge) && (
+              <span className="flex min-w-0 max-w-[42%] shrink-0 items-center gap-1 overflow-hidden">
+                {showDirectionBadge && (
+                  <span data-testid="todo-direction-tag" title={view.directionLabel} className="max-w-28 truncate rounded-chip bg-field px-1.5 py-0.5 text-submeta text-ink-2">
+                    {view.directionLabel}
+                  </span>
+                )}
+                {showProjectBadge && (
+                  <span data-testid="todo-project-tag" title={view.projectLabel} className="max-w-24 truncate rounded-chip bg-field px-1.5 py-0.5 text-submeta text-ink-3">
+                    {view.projectLabel}
+                  </span>
+                )}
               </span>
             )}
           </span>

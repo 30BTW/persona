@@ -641,6 +641,7 @@
   "bulk_progress": "Working {done}/{total}…",
   "bulk_failed_one": "1 failed",
   "bulk_failed_other": "{count} failed",
+  "bulk_reasons": "See why",
   "bulk_complete": "Complete",
   "bulk_due": "Due date",
   "bulk_exit": "Done",

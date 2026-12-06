@@ -1,17 +1,19 @@
 // Selecting several to-dos in the list and acting on them at once (2026-12-01): which rows are picked, which of them
 // failed their last call and why, and how far a batch is. Kept outside React state so a row re-renders only when its
 // own mark changes (each row reads one short string), not every row on every click.
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MenuAt } from "../../../ui/menu-model";
 
 /** What a batch did, so Retry can do it again for the ones that failed. `day`: a local midnight, or null to clear. */
 export type BulkAction = { kind: "complete" } | { kind: "due"; day: number | null } | { kind: "delete" };
 
+export type BulkFailure = { title: string; reason: string; retryable: boolean };
+
 export type BulkState = {
   on: boolean;
   selected: ReadonlySet<string>;
   /** Why each to-do's last call failed; a failed one stays selected until it is retried or deselected. */
-  failed: ReadonlyMap<string, string>;
+  failed: ReadonlyMap<string, BulkFailure>;
   /** The last row clicked without Shift: where a Shift+click's range starts. */
   anchor?: string;
   /** A batch under way: how many of how many are through. */
@@ -19,10 +21,10 @@ export type BulkState = {
   /** What the last batch did (Retry repeats it). */
   last?: BulkAction;
   /** A batch of completes just went through: the bar says so with Undo for a few seconds (no toast over the bar). */
-  undo?: { count: number; run: () => void } | null;
+  undo: readonly { count: number; run: () => void }[];
 };
 
-const OFF: BulkState = { on: false, selected: new Set(), failed: new Map(), progress: null };
+const OFF: BulkState = { on: false, selected: new Set(), failed: new Map(), progress: null, undo: [] };
 
 export class TodoBulkStore {
   private state: BulkState = OFF;
@@ -120,7 +122,7 @@ const offSnapshot = () => undefined;
  *  "1" picked, "!" + why for a picked one whose last call failed. */
 function rowSnapshot(s: BulkState, id: string): string | undefined {
   if (!s.on) return undefined;
-  const error = s.failed.get(id);
+  const error = s.failed.get(id)?.reason;
   if (error !== undefined) return `!${error}`;
   return s.selected.has(id) ? "1" : "0";
 }
@@ -140,16 +142,37 @@ export function useBulkRow(id: string): BulkRowMark | undefined {
   return { selected: snap === "1" };
 }
 
-/** A section's state while selecting: none, some or all of `ids` picked; undefined otherwise. */
-export function useBulkSection(ids: readonly string[]): "none" | "some" | "all" | undefined {
+/** The mounted rows in a list or section, in display order and without duplicate IDs. */
+export function orderedRowIds(box: HTMLElement | null): string[] {
+  return box ? [...new Set(Array.from(box.querySelectorAll<HTMLElement>("[data-todo]"), (row) => row.dataset.todo!))] : [];
+}
+
+/** Section selection and keyboard selection both use the mounted rows, not children hidden by a fold. */
+export function useBulkSection<T extends HTMLElement = HTMLDivElement>(folded: boolean) {
   const store = useContext(TodoBulkContext);
-  const read = () => {
+  const on = useBulkOn(store) && !folded;
+  const ref = useRef<T>(null);
+  const [ids, setIds] = useState<string[]>([]);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!on || !box) return;
+    const readRows = () => {
+      const next = orderedRowIds(box);
+      setIds((prev) => prev.length === next.length && prev.every((id, i) => id === next[i]) ? prev : next);
+    };
+    readRows();
+    const observer = new MutationObserver(readRows);
+    observer.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-todo"] });
+    return () => observer.disconnect();
+  }, [on]);
+  const read = (): "none" | "some" | "all" | undefined => {
     const s = store?.get();
-    if (!s?.on || ids.length === 0) return undefined;
+    if (!on || !s || ids.length === 0) return undefined;
     const n = ids.reduce((k, id) => k + (s.selected.has(id) ? 1 : 0), 0);
     return n === 0 ? "none" : n === ids.length ? "all" : "some";
   };
-  return useSyncExternalStore(store ? store.subscribe : never, read, read);
+  const state = useSyncExternalStore(store ? store.subscribe : never, read, read);
+  return { ref, ids, state };
 }
 
 /** Whether the list is selecting (for the parts that change with the mode, not with each pick). */

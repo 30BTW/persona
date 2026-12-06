@@ -13,6 +13,7 @@ import { useBulkState } from "./bulk-store";
 import type { TodoBulk } from "./useTodoBulk";
 
 const BTN = "touch-hit inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-2.5 text-label font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-45";
+const RESULT_ACTION = "touch-hit shrink-0 rounded-control font-medium whitespace-nowrap text-accent-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent [@media(pointer:coarse)]:min-h-11";
 const QUIET = "text-ink-2 enabled:hover:bg-hover enabled:hover:text-ink";
 
 /** Pick a date…: the row menu's day picker, starting today; each to-do then keeps its own time (`duePatch`). */
@@ -24,6 +25,7 @@ export function TodoBulkBar({ bulk }: { bulk: TodoBulk }) {
   const dueButton = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [showReasons, setShowReasons] = useState(false);
   // a right click on a row while selecting (the owner, 2026-12-03): the row is picked, and the bar's actions open there
   const [rowAt, setRowAt] = useState<MenuAt | null>(null);
   useEffect(() => {
@@ -34,6 +36,9 @@ export function TodoBulkBar({ bulk }: { bulk: TodoBulk }) {
   const count = s.selected.size;
   const busy = s.progress !== null;
   const none = busy || count === 0;
+  const undoCount = s.undo.reduce((n, entry) => n + entry.count, 0);
+  const failedCount = s.failed.size;
+  const outcome = undoCount > 0 || failedCount > 0;
   const due = dueChoices(Date.now());
   const weekday = (ms: number) => formatDate(ms, { weekday: "short" });
   const dueItems: MenuItem[] = [
@@ -50,31 +55,41 @@ export function TodoBulkBar({ bulk }: { bulk: TodoBulk }) {
       aria-label={t("todos.bulk_bar")}
       data-testid="todos-bulk-bar"
       data-busy={busy || undefined}
-      className="flex shrink-0 items-center gap-1 border-t border-line bg-surface px-2.5 py-2"
+      className={cx("flex shrink-0 flex-wrap items-center gap-1 border-t border-line bg-surface px-2.5 py-2", outcome && "justify-end")}
     >
-      <span role="status" aria-live="polite" data-testid="todos-bulk-status" className="flex min-w-0 flex-1 items-center gap-1 pl-1 text-label text-ink-2 tabular-nums">
-        {busy ? (
-          <span className="truncate">{t("todos.bulk_progress", { done: s.progress!.done, total: s.progress!.total })}</span>
-        ) : s.failed.size > 0 ? (
-          <>
-            <span className="truncate font-medium text-red">{t("todos.bulk_failed", { count: s.failed.size })}</span>
-            <span aria-hidden className="shrink-0 text-ink-3">·</span>
-            <button type="button" data-testid="todos-bulk-retry" onClick={bulk.retry} className="shrink-0 font-medium whitespace-nowrap text-accent-ink hover:underline">
-              {t("todos.retry")}
-            </button>
-          </>
-        ) : s.undo && count === 0 ? (
-          <>
-            <span className="truncate">{t("todos.bulk_completed", { count: s.undo.count })}</span>
-            <span aria-hidden className="shrink-0 text-ink-3">·</span>
-            <button type="button" data-testid="todos-bulk-undo" onClick={s.undo.run} className="shrink-0 font-medium whitespace-nowrap text-accent-ink hover:underline">
+      <div role="status" data-testid="todos-bulk-status" className={cx("flex min-w-0 items-center gap-x-3 gap-y-1 pl-1 text-label text-ink-2 tabular-nums", outcome ? "w-full flex-wrap" : "flex-1")}>
+        {undoCount > 0 && (
+          <span className="inline-flex items-center gap-1">
+            {t("todos.bulk_completed", { count: undoCount })}
+            <span aria-hidden className="text-ink-3">·</span>
+            <button type="button" data-testid="todos-bulk-undo" className={RESULT_ACTION} onClick={() => {
+              const entries = bulk.store.get().undo;
+              bulk.store.set({ undo: [] });
+              for (const entry of entries) entry.run();
+            }}>
               {t("lib-agents.undo")}
             </button>
-          </>
-        ) : (
+          </span>
+        )}
+        {busy ? (
+          <span className="truncate">{t("todos.bulk_progress", { done: s.progress!.done, total: s.progress!.total })}</span>
+        ) : failedCount > 0 ? (
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <span className="font-medium text-red">{t("todos.bulk_failed", { count: failedCount })}</span>
+            <span aria-hidden className="text-ink-3">·</span>
+            <button type="button" data-testid="todos-bulk-reasons" aria-haspopup="dialog" onClick={() => setShowReasons(true)} className={RESULT_ACTION}>
+              {t("todos.bulk_reasons")}
+            </button>
+            {[...s.failed.values()].some((failure) => failure.retryable) && (
+              <button type="button" data-testid="todos-bulk-retry" onClick={bulk.retry} className={RESULT_ACTION}>
+                {t("todos.retry")}
+              </button>
+            )}
+          </span>
+        ) : (count > 0 || !undoCount) && (
           <span className="truncate">{t("todos.bulk_selected", { count })}</span>
         )}
-      </span>
+      </div>
       <button type="button" data-testid="todos-bulk-complete" disabled={none} onClick={bulk.complete} className={cx(BTN, "bg-accent-ink text-surface enabled:hover:brightness-105")}>
         {t("todos.bulk_complete")}
       </button>
@@ -118,6 +133,13 @@ export function TodoBulkBar({ bulk }: { bulk: TodoBulk }) {
           }}
         />
       )}
+      <Dialog open={showReasons && failedCount > 0} onClose={() => setShowReasons(false)} title={t("todos.bulk_failed", { count: failedCount })}>
+        <ul className="flex flex-col gap-2 text-meta text-ink-2">
+          {[...s.failed].map(([id, failure]) => (
+            <li key={id} className="wrap-break-word"><strong>{failure.title}</strong><br />{failure.reason}</li>
+          ))}
+        </ul>
+      </Dialog>
       <Dialog open={confirming} onClose={() => setConfirming(false)} title={t("todos.bulk_delete_title", { count })}>
         <div className="py-2 text-meta text-ink-2">{t("todos.bulk_delete_body", { count })}</div>
         <div className="mt-4 flex justify-end gap-2">

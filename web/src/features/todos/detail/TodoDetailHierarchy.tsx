@@ -161,8 +161,7 @@ export function TodoDetailHierarchy({
     <>
       {/* Subtasks section with isolated sibling completion checkboxes and inline quick-create under todos_v2 (#18345) */}
       {showSubtasksSection && (() => {
-        const renderSubtaskItem = (child: Todo) => {
-          const childDone = Boolean(child.done_at);
+        const renderSubtaskItem = (child: Todo, childDone: boolean) => {
           const childStatus = todoStatus(child, lookup);
           const childShown = shownStatus(child, childStatus);
           const childLook = todoLook(child, childStatus, waitOf(child, childStatus, lookup), undefined, undefined, repoGatePRLook);
@@ -329,7 +328,7 @@ export function TodoDetailHierarchy({
               </form>
             )}
             <div className="flex flex-col gap-1.5">
-              {openChildren.map(renderSubtaskItem)}
+              {openChildren.map((child) => renderSubtaskItem(child, false))}
               {doneChildren.length > 0 && (
                 <div className={cx(openChildren.length > 0 && "pt-1")}>
                   <button
@@ -352,7 +351,7 @@ export function TodoDetailHierarchy({
                   </button>
                   {doneSubtasksOpen && (
                     <div data-testid="todo-detail-subtasks-done-list" className="mt-1.5 flex flex-col gap-1.5">
-                      {doneChildren.map(renderSubtaskItem)}
+                      {doneChildren.map((child) => renderSubtaskItem(child, true))}
                     </div>
                   )}
                 </div>

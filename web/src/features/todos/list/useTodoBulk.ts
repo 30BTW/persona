@@ -3,7 +3,7 @@
 // `duePatch` writes it; delete: DELETE), a few at a time. Nothing is decided here that the hub does not decide for one.
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { t } from "../../../i18n";
-import { credentialOwner, errorText } from "../../../lib/api";
+import { ApiError, credentialOwner, errorText } from "../../../lib/api";
 import { sameManager } from "../../../lib/manager-choice";
 import { getState, putTodo, refreshTodos } from "../../../lib/store";
 import { deleteTodo, updateTodo, type Todo } from "../../../lib/todos";
@@ -11,15 +11,17 @@ import { toast } from "../../../ui/atoms";
 import { duePatch } from "../../../views/todo-row-menu";
 import { hasOpenOverlayModal, isEditableTarget } from "../keyboard";
 import { dropTodo } from "../todo-actions";
-import { TodoBulkStore, useBulkOn, type BulkAction } from "./bulk-store";
+import { orderedRowIds, TodoBulkStore, useBulkOn, type BulkAction, type BulkFailure } from "./bulk-store";
 
 /** How many calls are in flight at once. */
 const POOL = 4;
 /** How long a batch's Undo stays on the bar (or in the toast once the bar is gone). */
 const UNDO_MS = 5000;
 
-/** A to-do the batch leaves alone, with why (a concern is closed by its report, not by a tick). */
-class Skipped extends Error {}
+/** A current request can be repeated after a transport or temporary hub failure, not after a refusal. */
+function canRetry(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429;
+}
 
 /** Runs `fn` over `items`, at most `limit` at a time; `fn` never throws. */
 async function eachLimited<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>) {
@@ -28,12 +30,6 @@ async function eachLimited<T>(items: readonly T[], limit: number, fn: (item: T) 
     while (next < items.length) await fn(items[next++]);
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-}
-
-/** The rows on screen, top to bottom, once each. */
-function orderedRowIds(box: HTMLElement | null): string[] {
-  if (!box) return [];
-  return [...new Set([...box.querySelectorAll<HTMLElement>("[data-todo]")].map((el) => el.dataset.todo ?? "").filter(Boolean))];
 }
 
 /** A confirmed completion or reopening in place, as the row's tick puts it (todo-actions.ts `useTodoCompletion`). */
@@ -90,27 +86,31 @@ export function useTodoBulk({
     return () => removeEventListener("keydown", onKey);
   }, [on, store]);
 
-  const run = useCallback(async (action: BulkAction, ids: readonly string[]) => {
+  const run = useCallback(async (action: BulkAction, ids: readonly string[], retrying = false) => {
     const start = store.get();
     if (!start.on || start.progress || ids.length === 0) return;
     const { owner: who, isOpen: open } = latest.current;
     const byId = new Map(latest.current.todos.map((td) => [td.id, td]));
     const items = ids.flatMap((id) => byId.get(id) ?? []);
-    const failed = new Map<string, string>();
+    const failed = new Map<string, BulkFailure>(retrying ? start.failed : undefined);
+    for (const id of ids) failed.delete(id);
     const succeeded = new Set<string>();
     const completed: { todo: Todo; saved: Todo }[] = [];
     let through = 0;
-    store.set({ progress: { done: 0, total: items.length }, failed: new Map(), last: action, undo: null });
+    store.set({ progress: { done: 0, total: items.length }, failed: new Map(failed), last: action });
     await eachLimited(items, POOL, async (todo) => {
       if (who !== credentialOwner()) return;
       try {
         if (action.kind === "complete") {
           if (open(todo)) {
-            if (todo.kind === "concern") throw new Skipped(t("todos.bulk_concern"));
-            const saved = await updateTodo(todo.id, { done: true }, todo.manager);
-            if (saved && who === credentialOwner()) {
-              putCompletion(saved, todo.manager);
-              completed.push({ todo, saved });
+            if (todo.kind === "concern") {
+              failed.set(todo.id, { title: todo.title, reason: t("todos.bulk_concern"), retryable: false });
+            } else {
+              const saved = await updateTodo(todo.id, { done: true }, todo.manager);
+              if (saved && who === credentialOwner()) {
+                putCompletion(saved, todo.manager);
+                completed.push({ todo, saved });
+              }
             }
           }
         } else if (action.kind === "due") {
@@ -124,9 +124,9 @@ export function useTodoBulk({
           // gone on the hub: out of the list now, not after the refresh, so it cannot be deleted a second time
           if (who === credentialOwner()) dropTodo(todo.id, todo.manager);
         }
-        succeeded.add(todo.id);
+        if (!failed.has(todo.id)) succeeded.add(todo.id);
       } catch (e) {
-        failed.set(todo.id, e instanceof Skipped ? e.message : errorText(e));
+        failed.set(todo.id, { title: todo.title, reason: errorText(e), retryable: canRetry(e) });
       }
       through++;
       if (store.get().progress) store.set({ progress: { done: through, total: items.length } });
@@ -145,6 +145,7 @@ export function useTodoBulk({
       const reopen = () => {
         let error = "";
         void eachLimited(completed, POOL, async ({ todo, saved }) => {
+          if (who !== credentialOwner()) return;
           const now = current(todo);
           if (!now || (now.done_at ?? null) !== (saved.done_at ?? null) || (now.reopened_at ?? null) !== (saved.reopened_at ?? null)) return;
           try {
@@ -160,9 +161,12 @@ export function useTodoBulk({
       };
       if (store.get().on) {
         // on the bar, where the batch was asked for, for a few seconds: a toast there covered the bar's Cancel
-        const undo = { count: completed.length, run: () => { store.set({ undo: null }); reopen(); } };
-        store.set({ undo });
-        setTimeout(() => { if (store.get().undo === undo) store.set({ undo: null }); }, UNDO_MS);
+        const undo = { count: completed.length, run: reopen };
+        store.set({ undo: [...store.get().undo, undo] });
+        setTimeout(() => {
+          const current = store.get().undo;
+          if (current.includes(undo)) store.set({ undo: current.filter((entry) => entry !== undo) });
+        }, UNDO_MS);
       } else {
         toast(t("todos.bulk_completed", { count: completed.length }), "ok", { label: t("lib-agents.undo"), durationMs: UNDO_MS, run: reopen });
       }
@@ -185,7 +189,7 @@ export function useTodoBulk({
   const remove = useCallback(() => void run({ kind: "delete" }, selectedIds()), [run, selectedIds]);
   const retry = useCallback(() => {
     const { last, failed } = store.get();
-    if (last) void run(last, [...failed.keys()]);
+    if (last) void run(last, [...failed].flatMap(([id, failure]) => failure.retryable ? [id] : []), true);
   }, [run, store]);
 
   return useMemo(() => ({ store, on, enter, exit, complete, changeDue, remove, retry }), [store, on, enter, exit, complete, changeDue, remove, retry]);

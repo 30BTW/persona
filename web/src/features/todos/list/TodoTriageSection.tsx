@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { t } from "../../../i18n";
 import { stateName } from "../../../lib/state-labels";
 import type { GoalFoldResult, GoalSummary } from "../../../lib/todo-goal-fold";
@@ -16,6 +16,7 @@ import type { TodoRowView } from "./todo-row-view";
 import { BulkSectionToggle } from "./TodoBulkParts";
 import { TodoListItem } from "./TodoListItem";
 import { ownerCount, OwnerMarkCount } from "./TodoRowMarks";
+import { useTodoSearchFold } from "./useTodoSearchFold";
 
 const SECTION_TONE: Record<TriageSection, string> = {
   waiting: "text-status-needs-ink",
@@ -97,15 +98,13 @@ export const TodoTriageSection = memo(function TodoTriageSection({
       g.members.some((m) => m.id === selectedId) ||
       Boolean(goalFold?.goals.get(g.lead.id)?.children.some((c) => c.todo.id === selectedId)),
   );
-  const [storedFolded, toggle] = useFolded(`todos-section:${section}`, foldedFirst, { follow: true, holds });
-  const folded = forceOpen ? false : storedFolded;
+  const [storedFolded, toggleStoredFold] = useFolded(`todos-section:${section}`, foldedFirst, { follow: true, holds });
+  const [folded, toggle] = useTodoSearchFold(storedFolded, toggleStoredFold, forceOpen);
   const title = sectionTitle(section, groups.flatMap((g) => [...g.triage.values()].map((t) => t.rule)));
-  // selecting several: the header picks or unpicks the to-dos its count counts (open sections only)
-  const memberIds = useMemo(() => groups.flatMap((g) => g.members.map((m) => m.id)), [groups]);
-  const bulk = useBulkSection(memberIds);
-  const bulkShown = bulk !== undefined && !folded;
+  const { ref: sectionRef, ids: memberIds, state: bulk } = useBulkSection<HTMLElement>(folded);
+  const bulkShown = bulk !== undefined;
   return (
-    <section className={cx("mt-1 first:mt-0", bulkShown && "relative")} data-testid="todo-section" data-section={section} data-count={groups.length} data-todos={count}>
+    <section ref={sectionRef} className={cx("mt-1 first:mt-0", bulkShown && "relative")} data-testid="todo-section" data-section={section} data-count={groups.length} data-todos={count}>
       <button type="button" aria-expanded={!folded} onClick={() => {
         if (folded && closedHistory?.hasMore) closedHistory.onLoad();
         toggle();
@@ -220,8 +219,8 @@ function TodoTriageRow({
     setSeenFoldedChildId(selectedFoldedChildId);
     if (selectedFoldedChildId !== undefined && !goalExpandedState) setGoalExpanded(true);
   }
-  const goalExpanded = goalExpandedState || Boolean(forceOpen && goalInfo && goalInfo.children.length > 0);
-  const toggleGoalExpanded = useCallback(() => setGoalExpanded((v) => !v), []);
+  const [goalFolded, toggleGoalExpanded] = useTodoSearchFold(!goalExpandedState, () => setGoalExpanded((v) => !v), forceOpen);
+  const goalExpanded = !goalFolded;
 
   if (opened && pinnedOrder) {
     const nextOrder = mergePinnedOrder(pinnedOrder, group.members);

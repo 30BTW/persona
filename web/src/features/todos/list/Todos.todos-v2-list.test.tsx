@@ -117,6 +117,79 @@ describe("TodosView goal folding and blocker surfacing under todos_v2 (#14661)",
     expect(host.querySelector('[data-testid="todo-goal-children"]')).toBeNull();
   });
 
+  it.each(["status", "folder", "direction"] as const)("selects the same visible rows from the %s header and keyboard", async (grouping) => {
+    const parent: Todo = { id: "parent", title: "Release plan", project: "ops", created_at: iso(3 * HOUR), updated_at: iso(HOUR) };
+    const child: Todo = { ...parent, id: "child", title: "Release notes", part_of: parent.id };
+    const board = testBoard([parent, child]);
+    board.direction_groups = [{
+      direction_id: conversationID("dir-release"), label: "Release", todo_ids: [todoID(parent.id), todoID(child.id)],
+      counts: { needs_you: 0, in_progress: 0, pending_review: 0, waiting: 0, done: 0, total: 2 },
+    }];
+    await render({ todos: [parent, child], grouping, todosV2: true, todoBoard: grouping === "direction" ? board : null });
+    const q = (testId: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!;
+    const click = async (testId: string) => {
+      await act(async () => q(testId).click());
+      await flush();
+    };
+    const selected = () => host.querySelector('[data-testid="todos-bulk-status"]')?.textContent;
+    await click("todos-bulk-toggle");
+    const goal = q("todo-goal-toggle");
+    if (goal.getAttribute("aria-expanded") === "true") await click("todo-goal-toggle");
+    expect(visibleTodoIds()).toEqual([parent.id]);
+    await click("todo-bulk-section");
+    expect(selected()).toBe(t("todos.bulk_selected", { count: 1 }));
+    await click("todo-bulk-section");
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true })));
+    expect(selected()).toBe(t("todos.bulk_selected", { count: 1 }));
+
+    await click("todo-goal-toggle");
+    expect(visibleTodoIds()).toEqual([parent.id, child.id]);
+    expect(q("todo-bulk-section").dataset.state).toBe("some");
+    await click("todo-bulk-section");
+    expect(selected()).toBe(t("todos.bulk_selected", { count: 2 }));
+  });
+
+  it("does not echo a direction's one Needs you item as an unlabeled total", async () => {
+    const todo: Todo = { id: "check", title: "Check the release", created_at: iso(3 * HOUR), updated_at: iso(HOUR) };
+    const board = testBoard([todo]);
+    board.direction_groups = [{
+      direction_id: conversationID("dir-release"), label: "Release", todo_ids: [todoID(todo.id)],
+      counts: { needs_you: 1, in_progress: 0, pending_review: 0, waiting: 0, done: 0, total: 1 },
+    }];
+    await render({ todos: [todo], grouping: "direction", todosV2: true, todoBoard: board });
+    const header = host.querySelector('[data-group="direction:dir-release"] button[aria-expanded]');
+    expect(header?.querySelector("[data-direction-counts]")?.textContent).toContain("1");
+    expect(header?.querySelector("[data-testid=todo-direction-open-count]")).toBeNull();
+  });
+
+  it("lets a user temporarily fold a search-expanded section and restores the saved fold afterward", async () => {
+    const parent: Todo = { id: "parent", title: "Release plan", project: "ops", created_at: iso(3 * HOUR), updated_at: iso(HOUR) };
+    const child: Todo = { ...parent, id: "child", title: "Release notes", part_of: parent.id };
+    await render({ todos: [parent, child], todosV2: true, grouping: "folder" });
+    const header = () => host.querySelector<HTMLButtonElement>('[data-testid=todo-group] button[aria-expanded]')!;
+    const search = host.querySelector<HTMLInputElement>(`input[placeholder="${t("todos.search_placeholder")}"]`)!;
+    const query = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await flush();
+    };
+    expect(visibleTodoIds()).toEqual([parent.id, child.id]);
+    await act(async () => header().click());
+    expect(visibleTodoIds()).toEqual([]);
+    await query("Release");
+    expect(visibleTodoIds()).toEqual([parent.id, child.id]);
+    await act(async () => header().click());
+    expect(visibleTodoIds()).toEqual([]);
+    await act(async () => header().click());
+    expect(visibleTodoIds()).toEqual([parent.id, child.id]);
+    await query("");
+    expect(visibleTodoIds()).toEqual([]);
+    await query("Release");
+    expect(visibleTodoIds()).toEqual([parent.id, child.id]);
+  });
+
   it("interoperates with All / To-dos / Tasks filter and reverts immediately when todos_v2 is switched off", async () => {
     await render({ todos: goalTodos, todosV2: true });
     expect(visibleTodoIds()).toEqual(["child_blocker", "goal_ship", "solo_todo"]);

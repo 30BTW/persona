@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { todoID } from "../../../lib/ids-wire";
 import { todoBlockerID } from "../../../lib/todo-wait-wire";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Todo } from "../../../lib/todos";
-import { api, flush, host, HOUR, iso, kbProjects, patchAssistant, render, remountRoot, root, sampleTodos, seed, t, TodosView, view } from "../testdata/render-todos-v2";
+import { api, flush, host, HOUR, iso, kbProjects, patchAssistant, render, remountRoot, root, sampleTodos, seed, t, testBoard, TodosView, view } from "../testdata/render-todos-v2";
 
 describe("TodosView TodoPlanEditor, ARIA/keyboard a11y, and ja localization polish (#17696)", () => {
   it("renders a non-empty None project option under todos_v2=true with zero React key warnings", async () => {
@@ -775,6 +776,37 @@ describe("TodosView Sub-PR 3 scene-based detail workspace, sticky bar, subtasks/
     await act(async () => host.querySelector<HTMLButtonElement>("[data-testid=todo-plan-remind-clear]")!.click());
     await flush();
     expect(api).toHaveBeenCalledWith("/todos/goal_main", expect.objectContaining({ method: "PATCH", json: { remind_at: null } }));
+  });
+
+  it.each([false, true])("keeps a failed start open in the list, parent progress and subtask checkbox (board: %s)", async (projected) => {
+    const goal: Todo = { id: "goal", title: "Ship the update", item_type: "task", created_at: iso(4 * HOUR), updated_at: iso(4 * HOUR) };
+    const failed: Todo = {
+      id: "failed", title: "Publish the release", part_of: goal.id, origin: "conv-1",
+      created_at: iso(3 * HOUR), updated_at: iso(HOUR), done_at: iso(HOUR), start_error: "Computer offline",
+    };
+    const completed: Todo = { ...failed, id: "completed", title: "Check the build", start_error: undefined };
+    const todos = [goal, failed, completed];
+    const board = testBoard([goal, completed]);
+    board.status_groups = board.status_groups.map((group) => group.key === "needs_you"
+      ? { ...group, total_count: 1, visible_count: 1, entries: [{ todo_id: todoID(failed.id) }] }
+      : group);
+    await render({ todos, todoBoard: projected ? board : null, todosV2: true, selectedId: goal.id });
+
+    const listTick = host.querySelector('[data-todo="failed"] button[aria-label]');
+    expect(listTick?.getAttribute("aria-label")).toBe(t("todos.complete_todo"));
+    expect(host.querySelector("[data-testid=todo-detail-summary-subtasks]")?.textContent).toContain("1/2");
+    const subtasks = host.querySelector("[data-testid=todo-detail-subtasks]")!;
+    expect(subtasks.textContent).toContain(t("todos.detail_subtasks_section", { done: 1, total: 2 }));
+    const tick = subtasks.querySelector<HTMLButtonElement>('[data-testid=todo-detail-subtask-toggle][data-subtask-id="failed"]')!;
+    expect(tick?.getAttribute("aria-label")).toBe(t("todos.complete_todo"));
+    expect(tick.getAttribute("aria-pressed")).toBe("false");
+    expect(subtasks.querySelector('[data-testid=todo-detail-subtask-toggle][data-subtask-id="completed"]')).toBeNull();
+    await act(async () => subtasks.querySelector<HTMLButtonElement>("[data-testid=todo-detail-subtasks-done-toggle]")!.click());
+    expect(subtasks.querySelector('[data-testid=todo-detail-subtasks-done-list] [data-subtask-id="completed"]')).toBeTruthy();
+    expect(subtasks.querySelector('[data-testid=todo-detail-subtasks-done-list] [data-subtask-id="failed"]')).toBeNull();
+
+    await act(async () => tick.click());
+    expect(api).toHaveBeenCalledWith("/todos/failed", expect.objectContaining({ method: "PATCH", json: { done: true } }));
   });
 
   it("keeps the completed subtasks disclosure choice across Labs toggles", async () => {
