@@ -275,6 +275,216 @@ func TestReadTurnIsolatesConversationStartingRequest(t *testing.T) {
 	}
 }
 
+// Manager continuations and wakes (transient error retry, usage-limit continue, external/CI wait wakes, work-card
+// answers, or untagged continuations on a run that records FollowContinuations) belong to the stopped run's span,
+// while genuinely separate requests and supervision turns still bound the span.
+func TestReadTurnFollowsManagerContinuationsAndBoundsNewRequests(t *testing.T) {
+	sup := proto.Item{Role: "user", Kind: proto.KindText, Text: "supervision check", Source: &proto.MessageSource{Kind: proto.SourceSupervision}}
+	autoContinue := proto.Item{
+		Role:        "user",
+		Kind:        proto.KindText,
+		Text:        "Continue",
+		ClientMsgID: "model-retry:s1:100:1",
+		Source:      &proto.MessageSource{Kind: proto.SourceAutoContinue},
+	}
+	limitContinue := proto.Item{
+		Role:        "user",
+		Kind:        proto.KindText,
+		Text:        "<persona-limit-continue />\ncontinue",
+		ClientMsgID: "work-wake:limit_continued:0123456789abcdef01234567",
+		Source:      &proto.MessageSource{Kind: proto.SourceAutoContinue},
+		Injected:    &proto.Injected{Kind: proto.InjectedFollowup, State: "limit_continue"},
+	}
+	workWake := proto.Item{
+		Role:        "user",
+		Kind:        proto.KindText,
+		Text:        "<persona-wake>{\"title\":\"CI\"}</persona-wake>\ncheck CI",
+		ClientMsgID: "work-wake:woke:0123456789abcdef01234567",
+		Injected:    &proto.Injected{Kind: proto.InjectedFollowup, State: "wake", Title: "CI"},
+	}
+	ciWake := userSays("ci-"+strings.Repeat("a", 64), "CI passed.\n\n<persona-wake>{\"title\":\"CI\"}</persona-wake>\ncontinue")
+
+	for _, tc := range []struct {
+		name  string
+		run   Run
+		items []proto.Item
+		want  string
+	}{
+		{
+			name: "transient error with untagged manager continuation",
+			run:  Run{MsgIDs: []string{"voice-1"}, FollowContinuations: true},
+			items: numbered(
+				userSays("voice-1", "run tests"),
+				agentSays("API Error: 529 overloaded"),
+				userSays("", "continue"),
+				agentSays("All tests passed."),
+			),
+			want: "All tests passed.",
+		},
+		{
+			name: "blocked wait with multiple untagged manager wakes",
+			run:  Run{MsgIDs: []string{"voice-1"}, FollowContinuations: true},
+			items: numbered(
+				userSays("voice-1", "deploy"),
+				agentSays("Waiting on CI."),
+				userSays("", "check CI"),
+				agentSays("CI still running."),
+				userSays("", "check CI"),
+				agentSays("CI passed, deployed."),
+			),
+			want: "CI passed, deployed.",
+		},
+		{
+			name: "transient error with production model-retry id and auto-continue source",
+			run:  Run{MsgIDs: []string{"voice-1"}},
+			items: numbered(
+				userSays("voice-1", "run tests"),
+				agentSays("API Error: 529 overloaded"),
+				autoContinue,
+				agentSays("All tests passed."),
+			),
+			want: "All tests passed.",
+		},
+		{
+			name: "transient error with production model-retry id only",
+			run:  Run{MsgIDs: []string{"voice-1"}},
+			items: numbered(
+				userSays("voice-1", "run tests"),
+				agentSays("API Error: 529 overloaded"),
+				userSays("model-retry:s1:100:1", "Continue"),
+				agentSays("All tests passed."),
+			),
+			want: "All tests passed.",
+		},
+		{
+			name: "usage-limit continue with work-wake id and auto-continue source",
+			run:  Run{MsgIDs: []string{"voice-1"}},
+			items: numbered(
+				userSays("voice-1", "run tests"),
+				agentSays("Usage limit reached."),
+				limitContinue,
+				agentSays("All tests passed."),
+			),
+			want: "All tests passed.",
+		},
+		{
+			name: "blocked wait with production work-wake id and injected wake",
+			run:  Run{MsgIDs: []string{"voice-1"}},
+			items: numbered(
+				userSays("voice-1", "deploy"),
+				agentSays("Waiting on CI."),
+				workWake,
+				agentSays("CI passed, deployed."),
+			),
+			want: "CI passed, deployed.",
+		},
+		{
+			name: "blocked wait with production CI wake id",
+			run:  Run{MsgIDs: []string{"voice-1"}},
+			items: numbered(
+				userSays("voice-1", "deploy"),
+				agentSays("Waiting on CI."),
+				ciWake,
+				agentSays("CI passed, deployed."),
+			),
+			want: "CI passed, deployed.",
+		},
+		{
+			name: "work-card answer continues the run",
+			run:  Run{MsgIDs: []string{"voice-1"}},
+			items: numbered(
+				userSays("voice-1", "deploy"),
+				agentSays("Need confirmation."),
+				userSays("work-answer:work_1:abcdef", "Continue"),
+				agentSays("Deployed."),
+			),
+			want: "Deployed.",
+		},
+		{
+			name: "separate tagged request still bounds a continued run",
+			run:  Run{MsgIDs: []string{"voice-1"}, FollowContinuations: true},
+			items: numbered(
+				userSays("voice-1", "deploy"),
+				agentSays("Waiting on CI."),
+				userSays("", "check CI"),
+				agentSays("CI passed, deployed."),
+				userSays("chat-2", "separate question"),
+				agentSays("Separate answer."),
+			),
+			want: "CI passed, deployed.",
+		},
+		{
+			name: "supervision turn still bounds a continued run",
+			run:  Run{MsgIDs: []string{"voice-1"}, FollowContinuations: true},
+			items: numbered(
+				userSays("voice-1", "deploy"),
+				agentSays("Waiting on CI."),
+				userSays("", "check CI"),
+				agentSays("CI passed, deployed."),
+				sup,
+				agentSays("Internal supervision note."),
+			),
+			want: "CI passed, deployed.",
+		},
+		{
+			name: "ordinary ci channel message still bounds a normal run",
+			run:  Run{MsgIDs: []string{"chat-1"}},
+			items: numbered(
+				userSays("chat-1", "first"),
+				agentSays("First answer."),
+				userSays("ci-msg-2", "second"),
+				agentSays("Second answer."),
+			),
+			want: "First answer.",
+		},
+		{
+			name: "untagged independent request still bounds a normal standalone run",
+			run:  Run{MsgIDs: []string{"chat-1"}, Probe: "first"},
+			items: numbered(
+				userSays("chat-1", "first"),
+				agentSays("First answer."),
+				userSays("", "second"),
+				agentSays("Second answer."),
+			),
+			want: "First answer.",
+		},
+		{
+			name: "folded run keeps auto-continue answer in first part",
+			run:  Run{MsgIDs: []string{"wechat-1", "wechat-2"}},
+			items: numbered(
+				userSays("wechat-1", "first"),
+				agentSays("API Error: 529 overloaded"),
+				autoContinue,
+				agentSays("First done."),
+				userSays("wechat-2", "second"),
+				agentSays("Second done."),
+			),
+			want: "First done.\n\nSecond done.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &pagedSource{page: 2, items: tc.items}
+			rd, err := ReadTurn(t.Context(), src, &tc.run)
+			if err != nil || !rd.Found || !rd.Words || rd.Answer != tc.want {
+				t.Fatalf("ReadTurn = %+v, %v; want Found=true, Words=true, Answer=%q", rd, err, tc.want)
+			}
+		})
+	}
+
+	t.Run("wordless first turn duration does not finish pending continuation", func(t *testing.T) {
+		dur := proto.Item{Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{DurationMS: 500}}
+		src := &pagedSource{page: 2, items: numbered(
+			userSays("voice-1", "run tests"),
+			proto.Item{Role: "system", Kind: proto.KindNotice, Text: transcript.APIErrorPrefix + "529 overloaded"},
+			dur,
+			autoContinue,
+		)}
+		if rd, err := ReadTurn(t.Context(), src, &Run{MsgIDs: []string{"voice-1"}}); err != nil || rd.Found {
+			t.Fatalf("pending continuation should keep waiting: %+v, %v", rd, err)
+		}
+	})
+}
+
 // A message sent while an earlier one waited is folded into one run: once both are in, each message's own answer, in
 // the conversation's order, read across pages.
 func TestReadTurnFoldedAcrossPages(t *testing.T) {
@@ -975,15 +1185,15 @@ func TestReadTurnRescanRespectsHeldAndFoldedSemantics(t *testing.T) {
 // HoldIn, AskAgainIn, and Fold keep BaseHistory aligned across renumbers so continuations never stay stuck on an
 // inflated pre-export seq.
 func TestRunHistoryTransitionsOnRenumber(t *testing.T) {
-	r := &Run{ID: "r1", Base: 20, BaseHistory: "h_live", Started: t0, MsgIDs: []string{"m1"}}
+	r := &Run{ID: "r1", Base: 20, BaseHistory: "h_live", Started: t0, MsgIDs: []string{"m1"}, FollowContinuations: true}
 	r.HoldIn(7, "h_export", true, t0.Add(time.Minute))
-	if r.Base != 7 || r.BaseHistory != "h_export" || !r.Held {
+	if r.Base != 7 || r.BaseHistory != "h_export" || !r.Held || r.FollowContinuations {
 		t.Fatalf("HoldIn after renumber: %+v", r)
 	}
 
-	a := &Run{ID: "r2", Base: 20, BaseHistory: "h_live", Started: t0, MsgIDs: []string{"m2"}}
+	a := &Run{ID: "r2", Base: 20, BaseHistory: "h_live", Started: t0, MsgIDs: []string{"m2"}, FollowContinuations: true}
 	a.AskAgainIn(7, "h_export", true, "m2-again", "please answer", t0.Add(time.Minute))
-	if a.Base != 7 || a.BaseHistory != "h_export" || !a.Asked() {
+	if a.Base != 7 || a.BaseHistory != "h_export" || !a.Asked() || a.FollowContinuations {
 		t.Fatalf("AskAgainIn after renumber: %+v", a)
 	}
 

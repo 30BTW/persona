@@ -156,7 +156,11 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 		// this wordless turn does not count, #4895), and not for an API error Claude Code is still retrying (the turn
 		// goes on).
 		why := Stopped(tail)
-		if (bounded || why != "" || hasTurnDuration(tail)) && !retrying(tail) && !tail[0].Queued {
+		lastTurn := tail
+		if start := lastTurnStart(tail); start > 0 {
+			lastTurn = tail[start:]
+		}
+		if (bounded || why != "" || hasTurnDuration(lastTurn)) && !retrying(lastTurn) && !tail[0].Queued {
 			if _, _, all, _ := runAnswerTail(r, notQueued(kept)); all {
 				return Reading{Found: true, Last: after, History: history, Rescanned: rescan, Stopped: why}, firstTo, true, nil
 			}
@@ -237,18 +241,71 @@ func isSupervisionTurnStart(it proto.Item) bool {
 		it.Source != nil && it.Source.Kind == proto.SourceSupervision
 }
 
+// isContinuationTurnStart reports whether it is a hub/manager continuation or wake for the current turn
+// (transient error auto-continue, usage-limit continue, external/CI wake, or work-card answer) rather than
+// a separate user or channel request.
+func isContinuationTurnStart(it proto.Item) bool {
+	if it.Role != "user" || it.Kind != proto.KindText || it.ToolUseID != "" {
+		return false
+	}
+	if it.Source != nil && it.Source.Kind == proto.SourceAutoContinue {
+		return true
+	}
+	if it.Injected != nil && it.Injected.Kind == proto.InjectedFollowup {
+		switch it.Injected.State {
+		case "wake", "limit_continue", "limit_fallback":
+			return true
+		}
+	}
+	if strings.HasPrefix(it.ClientMsgID, "model-retry:") ||
+		strings.HasPrefix(it.ClientMsgID, "work-wake:") ||
+		strings.HasPrefix(it.ClientMsgID, "work-answer:") {
+		return true
+	}
+	return isCIWakeItem(it)
+}
+
+func isCIWakeItem(it proto.Item) bool {
+	if !isCIWakeID(it.ClientMsgID) {
+		return false
+	}
+	return strings.Contains(it.Text, "<persona-wake>") || strings.Contains(it.Text, "⏰（Persona 叫醒你") // i18n-ignore: match legacy wake marker
+}
+
+func isCIWakeID(id string) bool {
+	hexPart, ok := strings.CutPrefix(id, "ci-")
+	if !ok || len(hexPart) != 64 {
+		return false
+	}
+	for i := 0; i < len(hexPart); i++ {
+		c := hexPart[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
 // trimRunPart ends a run's transcript span before the next request. A standalone run can also be separated by an
-// untagged user input. Folded parts retain the legacy handling of untagged inputs within a known part.
+// untagged user input unless the run is following continuation turns. Explicit manager continuations and wakes
+// remain within the current span, while supervision turns and separate requests bound it. Folded parts retain the
+// legacy handling of untagged inputs within a known part.
 func trimRunPart(items []proto.Item, standalone bool) []proto.Item {
 	for i := 1; i < len(items); i++ {
 		it := items[i]
+		if isSupervisionTurnStart(it) {
+			return items[:i]
+		}
+		if isContinuationTurnStart(it) {
+			continue
+		}
 		if it.ClientMsgID != "" {
 			if it.ClientMsgID != items[0].ClientMsgID {
 				return items[:i]
 			}
 			continue // another block of the same input
 		}
-		if isSupervisionTurnStart(it) || standalone && isTurnInput(it) && (it.Seq == 0 || it.Seq != items[0].Seq) {
+		if standalone && isTurnInput(it) && (it.Seq == 0 || it.Seq != items[0].Seq) {
 			return items[:i]
 		}
 	}
@@ -281,7 +338,7 @@ func runAnswerTail(r *Run, items []proto.Item) (answer, tail []proto.Item, all, 
 			}
 		}
 		if r.Head || len(r.MsgIDs) == 1 || r.Probe != "" {
-			tail := trimRunPart(items, true)
+			tail := trimRunPart(items, !r.FollowContinuations)
 			return Answer(tail), tail, true, len(tail) < len(items)
 		}
 		return Answer(items), items, true, false

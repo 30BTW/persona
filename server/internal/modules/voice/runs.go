@@ -353,6 +353,9 @@ func (t *tracker) check(ctx context.Context, r *voiceRun) {
 		}
 	case look.Working:
 		r.waiting, r.owed, r.continued, r.stopAt = false, time.Time{}, r.continued || r.transient, time.Time{}
+		if r.continued {
+			r.FollowContinuations = true
+		}
 		if !r.Held {
 			t.set(r, runWorking)
 			t.heartbeat(r, sess, now)
@@ -373,6 +376,9 @@ func (t *tracker) check(ctx context.Context, r *voiceRun) {
 			// Stopped, or stopped again: a turn may come and go between two looks (woken, gone on from) with its
 			// transcript the only sign.
 			r.continued = r.continued || r.transient && !r.stopAt.IsZero()
+			if r.continued {
+				r.FollowContinuations = true
+			}
 			r.stopAt, r.stopRev = now, sess.Rev
 		}
 		if t.untilTriaged(ctx, r, sess, now) {

@@ -488,6 +488,7 @@ func (t *tracker) afterTold(r *voiceRun, s *proto.Session, now time.Time) {
 // once a wait (voice/progress#waiting), and it goes on being followed: the manager wakes the agent, and its answer is
 // told when it is done.
 func (t *tracker) waitOutside(r *voiceRun, w *proto.WorkState) {
+	r.FollowContinuations = true
 	t.set(r, runBlocked)
 	wait := clipRunes(oneLine(firstNonEmpty(w.Wait, w.Line)), 200)
 	agent := ""

@@ -58,6 +58,10 @@ type Run struct {
 	Again time.Time `json:"again,omitempty"`
 	// Recalled: the owner recalled the one message it answers (#5248); it ends as EndRecalled, with no answer.
 	Recalled bool `json:"recalled,omitempty"`
+	// FollowContinuations: the caller knows this run's turn stopped (for example on a transient model error or an
+	// external wait) and later untagged continuation or wake inputs in the conversation belong to it rather than
+	// starting a separate request.
+	FollowContinuations bool `json:"follow_continuations,omitempty"`
 }
 
 // WaitFrom is when the turn being waited on was asked for: the message, the latest hold, or the ask for an answer.
@@ -81,7 +85,7 @@ func (r *Run) AskAgain(last int, msgID, probe string, now time.Time) {
 // move down when a renumbered transcript ended before the previous Base.
 func (r *Run) AskAgainIn(last int, history string, renumbered bool, msgID, probe string, now time.Time) {
 	r.advanceBase(last, history, renumbered)
-	r.MsgIDs, r.Probe, r.Head, r.Seen, r.Again = []string{msgID}, probe, false, false, now
+	r.MsgIDs, r.Probe, r.Head, r.Seen, r.Again, r.FollowContinuations = []string{msgID}, probe, false, false, now, false
 }
 
 func (r *Run) advanceBase(last int, history string, renumbered bool) {
@@ -424,7 +428,7 @@ func (r *Run) HoldIn(last int, history string, renumbered bool, now time.Time) {
 		r.Started = now
 	}
 	r.HeldAt = now
-	r.MsgIDs, r.Probe, r.Head, r.Seen, r.Held, r.Folded, r.Again = nil, "", false, false, true, nil, time.Time{}
+	r.MsgIDs, r.Probe, r.Head, r.Seen, r.Held, r.Folded, r.Again, r.FollowContinuations = nil, "", false, false, true, nil, time.Time{}, false
 }
 
 // Find is where the run's message is in items: by its client_msg_id, else by its probe (holds says whether a user

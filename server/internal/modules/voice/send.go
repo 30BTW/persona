@@ -426,7 +426,7 @@ func (t *tracker) resend(id, clearDraft string) {
 func (r *voiceRun) restart(now time.Time) {
 	r.Started, r.checked = now, time.Time{}
 	r.Base, r.rev, r.readRev = 0, 0, 0
-	r.Seen, r.ended, r.notFound, r.waiting, r.unsent = false, false, false, false, false
+	r.Seen, r.ended, r.notFound, r.waiting, r.unsent, r.FollowContinuations = false, false, false, false, false, false
 }
 
 // resume follows the runs the app handed back of a call it picked up again (docs/assistant/voice.md "Reconnect and resume"): from their
@@ -460,7 +460,7 @@ func (t *tracker) resume(runs []resumeRun) {
 		case runSending:
 			r.unsent = true
 		case runBlocked: // waiting on something outside: its turns stop on that wait, each waits for its triage
-			r.waitOn = runBlocked
+			r.waitOn, r.FollowContinuations = runBlocked, true
 		}
 		c.logf("run %s: handed back by the app (%s)", r.ID, firstNonEmpty(x.State, "no state"))
 		select {
