@@ -1080,7 +1080,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", fmt.Errorf("host agy (the Antigravity companion) runs only the Antigravity CLI, and runtime %s runs %s; no agent was started", resolved.Runtime, models.KindName(resolved.Runtime))
 		}
 		gated := cmp.Or(resolved.LegacyLauncher, resolved.Runtime)
-		if err := s.checkAgentStartInPool(ctx, am.ID, s.models().StartLauncher(ctx, gated), a.Pool); err != nil {
+		if _, err := s.placeStart(ctx, &PlanTask{Machine: am.ID, Cwd: a.Cwd, Launcher: s.models().StartLauncher(ctx, gated), Pool: a.Pool}, placementPreflight); err != nil {
 			decision.markFailed(am.ID, err.Error())
 			s.savePlacement(ctx, decision)
 			return "", fmt.Errorf("%w; no agent was started", err)
@@ -1247,7 +1247,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		// its admission slot across the session.start call before creating a to-do or feed card, so a pre-admission
 		// refusal never leaves a failed-start card behind (#21809).
 		final, _ := params["launcher"].(string)
-		release, err := s.admitAgentStartInPool(sctx, am.ID, s.models().StartLauncher(ctx, final), a.Pool)
+		finalCwd, _ := params["cwd"].(string)
+		release, err := s.placeStart(sctx, &PlanTask{Machine: am.ID, Cwd: cmp.Or(finalCwd, a.Cwd), Launcher: s.models().StartLauncher(ctx, final), Pool: a.Pool}, placementReserve)
 		if err != nil {
 			decision.markFailed(am.ID, err.Error())
 			s.savePlacement(ctx, decision)

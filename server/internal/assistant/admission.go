@@ -609,11 +609,15 @@ func isAdmissionDenied(err error) bool {
 	return errors.As(err, &denied)
 }
 
-// admissionRefused words a fixed-policy denial, naming the least-loaded alternative when one exists, and records one
-// structured log line so a blocked dispatch is visible in the hub log without reading the todo ledger. The line carries
-// only the machine id, the direction id (empty for an agent_start check), the reason's stable i18n key and its numeric
-// args; the user-facing sentence stays in the returned error.
-func (s *Service) admissionRefused(ctx context.Context, machineID, direction string, reason *i18n.Message) error {
+// admissionRefused words a fixed-policy denial, naming the least-loaded compatible alternative when one exists, and
+// records one structured log line so a blocked dispatch is visible in the hub log without reading the todo ledger. The
+// line carries only the machine id, the direction id (empty for an agent_start check), the reason's stable i18n key and
+// its numeric args; the user-facing sentence stays in the returned error.
+func (s *Service) admissionRefused(ctx context.Context, task *PlanTask, direction, launcher string, reason *i18n.Message) error {
+	machineID := ""
+	if task != nil {
+		machineID = task.Machine
+	}
 	if p := placementOf(ctx); p != nil && reason != nil {
 		p.ReasonKey = reason.Key
 		p.violation(machineID, reason)
@@ -630,9 +634,19 @@ func (s *Service) admissionRefused(ctx context.Context, machineID, direction str
 		machine = firstNonEmpty(d.Name, machineID)
 	}
 	recommend, recommended := "", ""
-	// Another computer frees no slot in a launcher group, so a group refusal names none.
-	if reason == nil || reason.Key != admissionGroupFullKey {
-		if alt, ok := s.recommendMachine(ctx, machineID, nil); ok {
+	// Another computer frees no slot in a shared limit (launcher group or direction cap), so name none.
+	if reason == nil || !sharedAdmissionLimit(reason) {
+		var suitable func(Device) bool
+		if task != nil {
+			from, _ := s.machineByName(ctx, machineID)
+			suitable = func(alt Device) bool {
+				if verdict, ok := s.currentPlacementMachineVerdict(alt.ID, s.placementNow()); ok && verdict.Level == placementMachineVerdictBlocked && task.placementForceReason() == "" {
+					return false
+				}
+				return s.admissionRerouteCompatible(ctx, *task, from, alt, launcher)
+			}
+		}
+		if alt, ok := s.recommendMachine(ctx, machineID, suitable); ok {
 			recommended = alt.ID
 			if p := placementOf(ctx); p != nil {
 				p.Recommendation = alt.ID

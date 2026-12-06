@@ -12,9 +12,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -163,39 +163,15 @@ func (s *Service) normalizePlacementConstraints(ctx context.Context, t *PlanTask
 	if c == nil {
 		return nil
 	}
+	osName, workload, caps, err := admissionline.NormalizePlatformConstraints(c.OS, c.Workload, c.Capabilities, placementMaxCapabilities, placementMaxTagRunes)
+	if err != nil {
+		return err
+	}
 	out := &assistantwire.PlacementConstraints{
-		OS:         strings.ToLower(strings.TrimSpace(c.OS)),
-		RequireHub: c.RequireHub,
-		Workload:   strings.ToLower(strings.TrimSpace(c.Workload)),
-	}
-	switch out.OS {
-	case "", "linux", "darwin", "windows":
-	default:
-		return fmt.Errorf("placement_constraints.os %q must be linux, darwin, or windows", c.OS)
-	}
-	switch out.Workload {
-	case "", "light", "standard", "heavy":
-	default:
-		return fmt.Errorf("placement_constraints.workload %q must be light, standard, or heavy", c.Workload)
-	}
-	if len(c.Capabilities) > placementMaxCapabilities {
-		return fmt.Errorf("placement_constraints.capabilities accepts at most %d items", placementMaxCapabilities)
-	}
-	if len(c.Capabilities) > 0 {
-		seen := make(map[string]bool, len(c.Capabilities))
-		for _, raw := range c.Capabilities {
-			v := strings.ToLower(strings.TrimSpace(raw))
-			if v == "" {
-				continue
-			}
-			if utf8.RuneCountInString(v) > placementMaxTagRunes {
-				return fmt.Errorf("placement_constraints.capabilities entry exceeds %d characters", placementMaxTagRunes)
-			}
-			if !seen[v] {
-				seen[v] = true
-				out.Capabilities = append(out.Capabilities, v)
-			}
-		}
+		OS:           osName,
+		RequireHub:   c.RequireHub,
+		Workload:     workload,
+		Capabilities: caps,
 	}
 	if len(c.CandidateMachines) > placementMaxCandidates {
 		return fmt.Errorf("placement_constraints.candidate_machines accepts at most %d items", placementMaxCandidates)
@@ -259,47 +235,8 @@ func (s *Service) machineMatchesPlacementConstraintsWith(ctx context.Context, t 
 			return "not_candidate", nil, fmt.Errorf("computer %q is not in placement_constraints.candidate_machines", firstNonEmpty(d.Name, d.ID))
 		}
 	}
-	osName := machinePlatformOS(m)
-	arch := machinePlatformArch(m)
-	if c != nil && c.OS != "" && osName != c.OS {
-		return "os_mismatch", i18n.Args{"required": c.OS, "actual": cmp.Or(osName, "unknown")},
-			fmt.Errorf("computer %q does not match required os %q", firstNonEmpty(d.Name, d.ID), c.OS)
-	}
 	if c != nil {
-		for _, capTag := range c.Capabilities {
-			switch capTag {
-			case "darwin", "macos", "xcode":
-				if osName != "darwin" {
-					return "capability_mismatch", i18n.Args{"capability": capTag},
-						fmt.Errorf("computer %q lacks capability %q (requires darwin)", firstNonEmpty(d.Name, d.ID), capTag)
-				}
-			case "linux":
-				if osName != "linux" {
-					return "capability_mismatch", i18n.Args{"capability": capTag},
-						fmt.Errorf("computer %q lacks capability %q (requires linux)", firstNonEmpty(d.Name, d.ID), capTag)
-				}
-			case "windows":
-				if osName != "windows" {
-					return "capability_mismatch", i18n.Args{"capability": capTag},
-						fmt.Errorf("computer %q lacks capability %q (requires windows)", firstNonEmpty(d.Name, d.ID), capTag)
-				}
-			case "arm64", "aarch64":
-				if arch != "arm64" {
-					return "capability_mismatch", i18n.Args{"capability": capTag},
-						fmt.Errorf("computer %q lacks capability %q (requires arm64)", firstNonEmpty(d.Name, d.ID), capTag)
-				}
-			case "amd64", "x86_64":
-				if arch != "amd64" {
-					return "capability_mismatch", i18n.Args{"capability": capTag},
-						fmt.Errorf("computer %q lacks capability %q (requires amd64)", firstNonEmpty(d.Name, d.ID), capTag)
-				}
-			case "hub":
-				if !isHub {
-					return "capability_mismatch", i18n.Args{"capability": capTag},
-						fmt.Errorf("computer %q lacks capability %q", firstNonEmpty(d.Name, d.ID), capTag)
-				}
-			}
-		}
+		return admissionline.CheckPlatformConstraints(firstNonEmpty(d.Name, d.ID), machinePlatformOS(m), machinePlatformArch(m), isHub, c.OS, c.Capabilities)
 	}
 	return "", nil, nil
 }
@@ -1167,7 +1104,7 @@ func (s *Service) assignPendingPlacementWith(
 				return nil, timeout
 			}
 			return nil, &placementHTTPError{status: http.StatusUnprocessableEntity, code: "admission_refused",
-				err: s.admissionRefused(context.WithValue(ctx, placementKey{}, pl), m.ID, direction, violation)}
+				err: s.admissionRefused(context.WithValue(ctx, placementKey{}, pl), &candidate, direction, launcher, violation)}
 		}
 	}
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -474,10 +475,10 @@ func (s *Service) placeStart(ctx context.Context, t *PlanTask, stage placementSt
 	}
 	if stage == placementPreflight {
 		if violation := s.groupViolation(lim); violation != nil {
-			return nil, s.admissionRefused(ctx, t.Machine, direction, violation)
+			return nil, s.admissionRefused(ctx, t, direction, launcher, violation)
 		}
 		if violation := s.machineViolation(ctx, t.Machine, lim); violation != nil {
-			return nil, s.admissionRefused(ctx, t.Machine, direction, violation)
+			return nil, s.admissionRefused(ctx, t, direction, launcher, violation)
 		}
 		return nil, nil
 	}
@@ -511,7 +512,7 @@ func (s *Service) placeStart(ctx context.Context, t *PlanTask, stage placementSt
 					}
 				}
 				if refused != nil && sharedAdmissionLimit(refused) {
-					return nil, s.admissionRefused(ctx, t.Machine, direction, refused)
+					return nil, s.admissionRefused(ctx, t, direction, launcher, refused)
 				}
 			}
 			// Only a block that prevents placement produces a scheduler refusal and audit.
@@ -522,7 +523,7 @@ func (s *Service) placeStart(ctx context.Context, t *PlanTask, stage placementSt
 			}
 		}
 	}
-	return nil, s.admissionRefused(ctx, t.Machine, direction, violation)
+	return nil, s.admissionRefused(ctx, t, direction, launcher, violation)
 }
 
 func sharedAdmissionLimit(violation *i18n.Message) bool {
@@ -534,13 +535,39 @@ func (s *Service) admissionRerouteCompatible(ctx context.Context, task PlanTask,
 	if !s.taskRerouteWorkspace(ctx, task, from, alt) {
 		return false
 	}
-	if !s.models().LauncherOn(ctx, alt.ID, launcher) {
-		p.hit(alt.ID, "launcher_missing", nil)
-		return false
+	if pool := strings.TrimSpace(task.Pool); pool != "" {
+		if s.execPools == nil {
+			p.hit(alt.ID, "pool_unavailable", i18n.Args{"pool": pool})
+			return false
+		}
+		if _, _, _, _, _, _, _, err := s.execPools.ResolveTask(ctx, pool, task.Project, task.Cwd, alt.ID, "", task.Model, task.Effort); err != nil {
+			p.hit(alt.ID, "pool_mismatch", i18n.Args{"pool": pool})
+			return false
+		}
 	}
-	if health, bad := s.models().LauncherUnusableNow(ctx, alt.ID, launcher); bad {
-		p.hit(alt.ID, "launcher_unhealthy", i18n.Args{"launcher": launcher, "kind": health.Kind})
-		return false
+	if task.Launcher == "" && task.Tier != "" {
+		resolved, err := s.fallbackTaskLauncher(ctx, task, alt.ID)
+		if err != nil {
+			p.hit(alt.ID, "tier_unavailable", i18n.Args{"tier": task.Tier})
+			return false
+		}
+		launcher = s.models().StartLauncher(ctx, resolved)
+	}
+	if launcher != "" {
+		if !s.models().LauncherOn(ctx, alt.ID, launcher) {
+			p.hit(alt.ID, "launcher_missing", nil)
+			return false
+		}
+		if health, bad := s.models().LauncherUnusableNow(ctx, alt.ID, launcher); bad {
+			p.hit(alt.ID, "launcher_unhealthy", i18n.Args{"launcher": launcher, "kind": health.Kind})
+			return false
+		}
+		if facts, managed, why := s.machineFacts(alt.ID); managed && why == nil {
+			if msg := runtimePoolViolation(facts.pools, launcher); msg != nil {
+				p.violation(alt.ID, msg)
+				return false
+			}
+		}
 	}
 	return true
 }

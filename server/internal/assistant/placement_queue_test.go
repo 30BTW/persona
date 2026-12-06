@@ -24,19 +24,7 @@ import (
 func TestTaskPlanExplicitMachineKeepsBackwardCompatibility(t *testing.T) {
 	e := newPlacementTestEnv(t)
 	ctx := context.Background()
-	res, err := e.s.toolTaskPlan(ctx, "conv_pub", json.RawMessage(`{
-		"tasks":[{
-			"title":"Run explicit check",
-			"prompt":"Inspect repository files",
-			"machine":"linux-idle",
-			"cwd":"~/repo",
-			"role":"worker",
-			"readonly":true,
-			"goal":"Confirm layout",
-			"user_requested":true,
-			"why":"Explicit target requested"
-		}]
-	}`))
+	res, err := e.s.toolTaskPlan(ctx, "conv_pub", json.RawMessage(`{"tasks":[{"title":"Run explicit check","prompt":"Inspect repository files","machine":"linux-idle","cwd":"~/repo","role":"worker","readonly":true,"goal":"Confirm layout","user_requested":true,"why":"Explicit target requested"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,25 +68,7 @@ func TestTaskPlanOptionalMachineConstraintsValidationAndPersistence(t *testing.T
 	}
 
 	// Valid optional machine with placement_constraints defers ~ expansion and persists pending_placement across reload.
-	res, err := e.s.toolTaskPlan(ctx, "conv_pub", json.RawMessage(`{
-		"tasks":[{
-			"title":"Auto placed task",
-			"prompt":"Secret task prompt never shown to scheduler",
-			"cwd":"~/repo",
-			"launcher":"codex",
-			"role":"worker",
-			"readonly":true,
-			"goal":"Inspect codebase",
-			"user_requested":true,
-			"why":"Any healthy Linux worker",
-			"placement_constraints":{
-				"os":"LINUX",
-				"capabilities":["GPU","linux"],
-				"workload":"HEAVY",
-				"candidate_machines":["linux-idle","linux-heavy"]
-			}
-		}]
-	}`))
+	res, err := e.s.toolTaskPlan(ctx, "conv_pub", json.RawMessage(`{"tasks":[{"title":"Auto placed task","prompt":"Secret task prompt never shown to scheduler","cwd":"~/repo","launcher":"codex","role":"worker","readonly":true,"goal":"Inspect codebase","user_requested":true,"why":"Any healthy Linux worker","placement_constraints":{"os":"LINUX","capabilities":["GPU","linux"],"workload":"HEAVY","candidate_machines":["linux-idle","linux-heavy"]}}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,21 +127,7 @@ func TestPlacementPendingEndpointLeasePrivacyAndEvents(t *testing.T) {
 	_ = e.doReq(http.MethodGet, "/api/v1/assistant/placement/pending", roleExtension, "sched-ext", "")
 
 	// Enqueue one visible task and one hidden privacy-space task.
-	pubRes, err := e.s.toolTaskPlan(ctx, "conv_pub", json.RawMessage(`{
-		"tasks":[{
-			"title":"Public Secret Title",
-			"context":"Private context hint",
-			"prompt":"Ultra secret prompt body",
-			"cwd":"~/repo",
-			"launcher":"codex",
-			"role":"worker",
-			"readonly":true,
-			"goal":"Check repo",
-			"user_requested":true,
-			"why":"Public work",
-			"placement_constraints":{"os":"linux","workload":"standard"}
-		}]
-	}`))
+	pubRes, err := e.s.toolTaskPlan(ctx, "conv_pub", json.RawMessage(`{"tasks":[{"title":"Public Secret Title","context":"Private context hint","prompt":"Ultra secret prompt body","cwd":"~/repo","launcher":"codex","role":"worker","readonly":true,"goal":"Check repo","user_requested":true,"why":"Public work","placement_constraints":{"os":"linux","workload":"standard"}}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,18 +135,7 @@ func TestPlacementPendingEndpointLeasePrivacyAndEvents(t *testing.T) {
 	pubPlan, _ := e.s.loadPlan(ctx, pubPlanID)
 	pubTodoID := pubPlan.Tasks[0].TodoID
 
-	privRes, err := e.s.toolTaskPlan(ctx, "conv_priv", json.RawMessage(`{
-		"tasks":[{
-			"title":"Health private task",
-			"prompt":"Sensitive medical prompt",
-			"cwd":"~/notes",
-			"role":"worker",
-			"readonly":true,
-			"goal":"Check notes",
-			"user_requested":true,
-			"why":"Private work"
-		}]
-	}`))
+	privRes, err := e.s.toolTaskPlan(ctx, "conv_priv", json.RawMessage(`{"tasks":[{"title":"Health private task","prompt":"Sensitive medical prompt","cwd":"~/notes","role":"worker","readonly":true,"goal":"Check notes","user_requested":true,"why":"Private work"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,24 +190,7 @@ func TestPlacementAssignEnforcesHardConstraintsAdmissionAndCAS(t *testing.T) {
 	ctx := context.Background()
 	_ = e.doReq(http.MethodGet, "/api/v1/assistant/placement/pending", roleExtension, "sched-ext", "")
 
-	res, err := e.s.toolTaskPlan(ctx, "conv_pub", json.RawMessage(`{
-		"tasks":[{
-			"title":"Linux worker job",
-			"prompt":"Run tests",
-			"cwd":"~/repo",
-			"launcher":"codex",
-			"role":"worker",
-			"readonly":true,
-			"goal":"Verify suite",
-			"user_requested":true,
-			"why":"Needs Linux worker",
-			"placement_constraints":{
-				"os":"linux",
-				"capabilities":["amd64"],
-				"candidate_machines":["linux-idle","linux-heavy","hub-1","mac-1"]
-			}
-		}]
-	}`))
+	res, err := e.s.toolTaskPlan(ctx, "conv_pub", json.RawMessage(`{"tasks":[{"title":"Linux worker job","prompt":"Run tests","cwd":"~/repo","launcher":"codex","role":"worker","readonly":true,"goal":"Verify suite","user_requested":true,"why":"Needs Linux worker","placement_constraints":{"os":"linux","capabilities":["amd64"],"candidate_machines":["linux-idle","linux-heavy","hub-1","mac-1"]}}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}

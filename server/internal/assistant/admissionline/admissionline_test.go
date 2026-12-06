@@ -82,3 +82,56 @@ func TestAdmissionSwapMemoryLocalized(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckPlatformConstraints(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		osName    string
+		arch      string
+		isHub     bool
+		reqOS     string
+		caps      []string
+		wantKey   string
+		wantMatch bool
+	}{
+		{"xcode on linux rejected", "linux", "amd64", false, "", []string{"xcode"}, "capability_mismatch", false},
+		{"ios on linux rejected", "linux", "amd64", false, "", []string{"ios"}, "capability_mismatch", false},
+		{"simctl on linux rejected", "linux", "amd64", false, "", []string{"simctl"}, "capability_mismatch", false},
+		{"xcodebuild on windows rejected", "windows", "amd64", false, "", []string{"xcodebuild"}, "capability_mismatch", false},
+		{"uppercase Xcode on linux rejected", "linux", "amd64", false, "", []string{"Xcode"}, "capability_mismatch", false},
+		{"xcode on darwin allowed", "darwin", "arm64", false, "", []string{"macos", "xcode", "ios"}, "", true},
+		{"darwin os on linux rejected", "linux", "amd64", false, "darwin", nil, "os_mismatch", false},
+		{"darwin os on unknown rejected", "", "amd64", false, "darwin", nil, "os_mismatch", false},
+		{"linux os on darwin rejected", "darwin", "arm64", false, "linux", nil, "os_mismatch", false},
+		{"arm64 on amd64 rejected", "darwin", "amd64", false, "", []string{"arm64"}, "capability_mismatch", false},
+		{"hub capability on worker rejected", "darwin", "arm64", false, "", []string{"hub"}, "capability_mismatch", false},
+		{"hub capability on hub allowed", "darwin", "arm64", true, "", []string{"hub"}, "", true},
+		{"unknown extension capability passes through", "linux", "amd64", false, "", []string{"gpu"}, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key, _, err := CheckPlatformConstraints("Box", tc.osName, tc.arch, tc.isHub, tc.reqOS, tc.caps)
+			if tc.wantMatch != (err == nil) || key != tc.wantKey {
+				t.Fatalf("got (key=%q, err=%v), want (key=%q, match=%v)", key, err, tc.wantKey, tc.wantMatch)
+			}
+		})
+	}
+}
+
+func TestNormalizePlatformConstraints(t *testing.T) {
+	osName, workload, caps, err := NormalizePlatformConstraints(" Darwin ", " Heavy ", []string{" Xcode ", "macos", "xcode", ""}, 16, 48)
+	if err != nil || osName != "darwin" || workload != "heavy" || len(caps) != 2 || caps[0] != "xcode" || caps[1] != "macos" {
+		t.Fatalf("got (%q, %q, %v, %v)", osName, workload, caps, err)
+	}
+	if _, _, _, err := NormalizePlatformConstraints("freebsd", "", nil, 16, 48); err == nil {
+		t.Fatal("expected error for invalid os")
+	}
+	if _, _, _, err := NormalizePlatformConstraints("linux", "extreme", nil, 16, 48); err == nil {
+		t.Fatal("expected error for invalid workload")
+	}
+	if _, _, _, err := NormalizePlatformConstraints("linux", "", []string{"a", "b"}, 1, 48); err == nil {
+		t.Fatal("expected error for too many capabilities")
+	}
+	if _, _, _, err := NormalizePlatformConstraints("linux", "", []string{"toolong"}, 16, 3); err == nil {
+		t.Fatal("expected error for overly long capability tag")
+	}
+}

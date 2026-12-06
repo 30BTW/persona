@@ -7,9 +7,11 @@
 package admissionline
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -162,4 +164,89 @@ func HumanBytes(n int64) string {
 		}
 	}
 	return fmt.Sprintf("%.1f %s", value, symbol)
+}
+
+// CheckPlatformConstraints verifies kernel-enforced OS and built-in platform/toolchain capability tags for a candidate
+// computer. Unknown capability tags pass through because custom inventory belongs to the extension layer.
+func CheckPlatformConstraints(machineLabel, osName, arch string, isHub bool, requiredOS string, capabilities []string) (string, i18n.Args, error) {
+	osNorm := strings.ToLower(strings.TrimSpace(osName))
+	archNorm := strings.ToLower(strings.TrimSpace(arch))
+	reqOS := strings.ToLower(strings.TrimSpace(requiredOS))
+	if reqOS != "" && osNorm != reqOS {
+		return "os_mismatch", i18n.Args{"required": reqOS, "actual": cmp.Or(osNorm, "unknown")},
+			fmt.Errorf("computer %q does not match required os %q", machineLabel, reqOS)
+	}
+	for _, rawCap := range capabilities {
+		capTag := strings.ToLower(strings.TrimSpace(rawCap))
+		switch capTag {
+		case "darwin", "macos", "xcode", "ios", "xcodebuild", "simctl":
+			if osNorm != "darwin" {
+				return "capability_mismatch", i18n.Args{"capability": capTag},
+					fmt.Errorf("computer %q lacks capability %q (requires darwin)", machineLabel, capTag)
+			}
+		case "linux":
+			if osNorm != "linux" {
+				return "capability_mismatch", i18n.Args{"capability": capTag},
+					fmt.Errorf("computer %q lacks capability %q (requires linux)", machineLabel, capTag)
+			}
+		case "windows":
+			if osNorm != "windows" {
+				return "capability_mismatch", i18n.Args{"capability": capTag},
+					fmt.Errorf("computer %q lacks capability %q (requires windows)", machineLabel, capTag)
+			}
+		case "arm64", "aarch64":
+			if archNorm != "arm64" {
+				return "capability_mismatch", i18n.Args{"capability": capTag},
+					fmt.Errorf("computer %q lacks capability %q (requires arm64)", machineLabel, capTag)
+			}
+		case "amd64", "x86_64":
+			if archNorm != "amd64" {
+				return "capability_mismatch", i18n.Args{"capability": capTag},
+					fmt.Errorf("computer %q lacks capability %q (requires amd64)", machineLabel, capTag)
+			}
+		case "hub":
+			if !isHub {
+				return "capability_mismatch", i18n.Args{"capability": capTag},
+					fmt.Errorf("computer %q lacks capability %q", machineLabel, capTag)
+			}
+		}
+	}
+	return "", nil, nil
+}
+
+// NormalizePlatformConstraints validates and normalizes optional OS, workload, and capability tags.
+func NormalizePlatformConstraints(osName, workload string, capabilities []string, maxCapabilities, maxTagRunes int) (string, string, []string, error) {
+	outOS := strings.ToLower(strings.TrimSpace(osName))
+	outWorkload := strings.ToLower(strings.TrimSpace(workload))
+	switch outOS {
+	case "", "linux", "darwin", "windows":
+	default:
+		return "", "", nil, fmt.Errorf("placement_constraints.os %q must be linux, darwin, or windows", osName)
+	}
+	switch outWorkload {
+	case "", "light", "standard", "heavy":
+	default:
+		return "", "", nil, fmt.Errorf("placement_constraints.workload %q must be light, standard, or heavy", workload)
+	}
+	if len(capabilities) > maxCapabilities {
+		return "", "", nil, fmt.Errorf("placement_constraints.capabilities accepts at most %d items", maxCapabilities)
+	}
+	var outCaps []string
+	if len(capabilities) > 0 {
+		seen := make(map[string]bool, len(capabilities))
+		for _, raw := range capabilities {
+			v := strings.ToLower(strings.TrimSpace(raw))
+			if v == "" {
+				continue
+			}
+			if utf8.RuneCountInString(v) > maxTagRunes {
+				return "", "", nil, fmt.Errorf("placement_constraints.capabilities entry exceeds %d characters", maxTagRunes)
+			}
+			if !seen[v] {
+				seen[v] = true
+				outCaps = append(outCaps, v)
+			}
+		}
+	}
+	return outOS, outWorkload, outCaps, nil
 }

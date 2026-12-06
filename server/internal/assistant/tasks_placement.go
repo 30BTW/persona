@@ -71,7 +71,15 @@ func (s *Service) taskRerouteWorkspace(ctx context.Context, task PlanTask, from,
 		}
 		return alt.ScratchWorkspace
 	}
+	if task.Cwd == "" || task.backendWorkspace() {
+		return true
+	}
 	cwd := models.Rehome(task.Cwd, from, alt)
+	if strings.HasPrefix(cwd, "~") && alt.Home == "" {
+		p.hit(alt.ID, "directory_unknown", nil)
+		return false
+	}
+	cwd = proto.ExpandHome(cwd, alt.Home)
 	if assistantWorkspace(alt, cwd) {
 		p.hit(alt.ID, "assistant_workspace", nil)
 		return false
