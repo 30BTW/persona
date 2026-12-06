@@ -1,3 +1,9 @@
+// Package filetransfer is the file_transfer tool: it resolves the other computer an Agent names among the owner's
+// physical computers, checks the request, and copies files or folders between the two nodes through the
+// manager's devices. It moved out of the assistant root package (#24283); the root resolves the caller and hands
+// in the devices.
+//
+//persona:layer library
 package filetransfer
 
 import (
@@ -18,29 +24,20 @@ import (
 // Wait bounds one transfer call: the largest transfer over a slow link, including folder pack/unpack.
 const Wait = 90 * time.Minute
 
-// Machine describes a physical computer visible to file_transfer.
-type Machine struct {
-	ID      string
-	Name    string
-	SSHHost string
-	Home    string
-	Online  bool
-}
-
 // Physical exposes the manager's physical device table and node-to-node transfer RPC.
 type Physical interface {
 	Has(id string) bool
 	Canonical(id string) string
-	Summary(id string) (Machine, bool)
-	List() []Machine
+	Summary(id string) (devices.Summary, bool)
+	List() []devices.Summary
 	AgentTransfer(ctx context.Context, t devices.AgentTransfer) (devices.AgentTransferResult, error)
 }
 
-// Call carries the resolved caller context and collaborators for one file_transfer invocation.
-type Call struct {
+// call carries the resolved caller context and collaborators for one file_transfer invocation.
+type call struct {
 	Enabled     bool
 	Physical    Physical
-	Catalog     []Machine
+	Catalog     []devices.Summary
 	Here        string
 	Session     string
 	Assistant   bool
@@ -69,7 +66,7 @@ func MachineName(phys Physical, id string) string {
 	return id
 }
 
-func matchMachine(list []Machine, query string) (Machine, bool) {
+func matchMachine(list []devices.Summary, query string) (devices.Summary, bool) {
 	for _, m := range list {
 		if m.ID == query {
 			return m, true
@@ -80,13 +77,13 @@ func matchMachine(list []Machine, query string) (Machine, bool) {
 			return m, true
 		}
 	}
-	return Machine{}, false
+	return devices.Summary{}, false
 }
 
 // Target resolves query (an id, display name, or ssh alias) to a physical computer known to phys,
 // ignoring projected logical roots that share a display name or outlive a removed physical machine.
-func Target(phys Physical, catalog []Machine, query string) (id, name string, ok bool) {
-	physical := make([]Machine, 0, len(catalog))
+func Target(phys Physical, catalog []devices.Summary, query string) (id, name string, ok bool) {
+	physical := make([]devices.Summary, 0, len(catalog))
 	for _, m := range catalog {
 		if phys.Has(m.ID) {
 			physical = append(physical, m)
@@ -109,14 +106,14 @@ func Target(phys Physical, catalog []Machine, query string) (id, name string, ok
 	return "", "", false
 }
 
-// Computer is one reachable target computer as direction "list" presents it.
-type Computer struct {
+// computer is one reachable target computer as direction "list" presents it.
+type computer struct {
 	ID, Name, Home, State string
 }
 
 // Computers lists confirmed physical computers other than here.
-func Computers(ctx context.Context, phys Physical, here string, sameMachine func(a, b string) bool, trustErr func(context.Context, string) error) []Computer {
-	var out []Computer
+func Computers(ctx context.Context, phys Physical, here string, sameMachine func(a, b string) bool, trustErr func(context.Context, string) error) []computer {
+	var out []computer
 	for _, d := range phys.List() {
 		id := phys.Canonical(d.ID)
 		if id == here || (sameMachine != nil && sameMachine(id, here)) || (trustErr != nil && trustErr(ctx, id) != nil) {
@@ -126,9 +123,9 @@ func Computers(ctx context.Context, phys Physical, here string, sameMachine func
 		if d.Online {
 			state = "online"
 		}
-		out = append(out, Computer{ID: id, Name: cmp.Or(d.Name, id), Home: d.Home, State: state})
+		out = append(out, computer{ID: id, Name: cmp.Or(d.Name, id), Home: d.Home, State: state})
 	}
-	slices.SortFunc(out, func(a, b Computer) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(out, func(a, b computer) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }
 
@@ -160,8 +157,15 @@ func FormatNames(ctx context.Context, phys Physical, here string, sameMachine fu
 	return "computers: " + strings.Join(names, ", ")
 }
 
-// Execute validates and runs a single file_transfer call against the physical devices.
-func Execute(ctx context.Context, c Call) (string, error) {
+// Execute validates and runs a single file_transfer call against the physical devices: enabled is the manager's
+// switch, catalog the computers the caller may name, here the caller's machine, args the tool's arguments.
+func Execute(ctx context.Context, enabled bool, phys Physical, catalog []devices.Summary, here, session string, assistant bool,
+	args json.RawMessage, sameMachine func(a, b string) bool, trustErr func(ctx context.Context, id string) error) (string, error) {
+	return execute(ctx, call{Enabled: enabled, Physical: phys, Catalog: catalog, Here: here, Session: session, Assistant: assistant,
+		Args: args, SameMachine: sameMachine, TrustErr: trustErr})
+}
+
+func execute(ctx context.Context, c call) (string, error) {
 	if !c.Enabled {
 		return "", errors.New("moving files between computers is switched off (agents.file_transfer.enabled in manager.json); nothing was copied")
 	}

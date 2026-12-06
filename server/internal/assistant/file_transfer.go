@@ -47,45 +47,16 @@ func (s *Service) fileTransferCallerMachine(ctx context.Context, machine, sessio
 	return machine
 }
 
-type fileTransferPhysical struct{ d Devices }
-
-func (p fileTransferPhysical) Has(id string) bool         { return p.d.Has(id) }
-func (p fileTransferPhysical) Canonical(id string) string { return p.d.Canonical(id) }
-func (p fileTransferPhysical) Summary(id string) (filetransfer.Machine, bool) {
-	m, ok := p.d.Summary(id)
-	return filetransfer.Machine{ID: m.ID, Name: m.Name, Home: m.Home, Online: m.Online}, ok
-}
-func (p fileTransferPhysical) List() []filetransfer.Machine {
-	raw := p.d.List()
-	out := make([]filetransfer.Machine, len(raw))
-	for i, m := range raw {
-		out[i] = filetransfer.Machine{ID: m.ID, Name: m.Name, Home: m.Home, Online: m.Online}
-	}
-	return out
-}
-func (p fileTransferPhysical) AgentTransfer(ctx context.Context, t devices.AgentTransfer) (devices.AgentTransferResult, error) {
-	return p.d.AgentTransfer(ctx, t)
-}
-
 func (s *Service) fileTransfer(ctx context.Context, machine, session string, args json.RawMessage, assistant bool) (string, error) {
 	var phys filetransfer.Physical
 	if d := s.physicalDevices(); d != nil {
-		phys = fileTransferPhysical{d: d}
+		phys = d
 	}
 	raw := s.devices(ctx)
-	catalog := make([]filetransfer.Machine, len(raw))
+	catalog := make([]devices.Summary, len(raw))
 	for i, m := range raw {
-		catalog[i] = filetransfer.Machine{ID: m.ID, Name: m.Name, SSHHost: m.SSHHost, Home: m.Home, Online: m.Online}
+		catalog[i] = devices.Summary{ID: m.ID, Name: m.Name, SSHHost: m.SSHHost, Home: m.Home, Online: m.Online}
 	}
-	return filetransfer.Execute(ctx, filetransfer.Call{
-		Enabled:     s.hello(ctx).Agents.FileTransfer.On(),
-		Physical:    phys,
-		Catalog:     catalog,
-		Here:        s.fileTransferCallerMachine(ctx, machine, session, assistant),
-		Session:     session,
-		Assistant:   assistant,
-		Args:        args,
-		SameMachine: s.sameMachine,
-		TrustErr:    s.machineTrust,
-	})
+	return filetransfer.Execute(ctx, s.hello(ctx).Agents.FileTransfer.On(), phys, catalog,
+		s.fileTransferCallerMachine(ctx, machine, session, assistant), session, assistant, args, s.sameMachine, s.machineTrust)
 }

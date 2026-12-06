@@ -12,7 +12,7 @@ import (
 )
 
 type fakePhysical struct {
-	machines  map[string]Machine
+	machines  map[string]devices.Summary
 	transfers []devices.AgentTransfer
 	onRun     func(devices.AgentTransfer) (devices.AgentTransferResult, error)
 }
@@ -21,12 +21,12 @@ func (f *fakePhysical) Has(id string) bool { _, ok := f.machines[id]; return ok 
 func (f *fakePhysical) Canonical(id string) string {
 	return id
 }
-func (f *fakePhysical) Summary(id string) (Machine, bool) {
+func (f *fakePhysical) Summary(id string) (devices.Summary, bool) {
 	m, ok := f.machines[id]
 	return m, ok
 }
-func (f *fakePhysical) List() []Machine {
-	out := make([]Machine, 0, len(f.machines))
+func (f *fakePhysical) List() []devices.Summary {
+	out := make([]devices.Summary, 0, len(f.machines))
 	for _, m := range f.machines {
 		out = append(out, m)
 	}
@@ -41,7 +41,7 @@ func (f *fakePhysical) AgentTransfer(_ context.Context, t devices.AgentTransfer)
 }
 
 func TestExecuteRefusalsAndList(t *testing.T) {
-	phys := &fakePhysical{machines: map[string]Machine{
+	phys := &fakePhysical{machines: map[string]devices.Summary{
 		"mac":  {ID: "mac", Name: "Mac", Home: "/home/u", Online: true},
 		"box":  {ID: "box", Name: "Box", Home: "/home/u", Online: true},
 		"lab":  {ID: "lab", Name: "Lab", Home: "/home/u", Online: true},
@@ -56,7 +56,7 @@ func TestExecuteRefusalsAndList(t *testing.T) {
 		return nil
 	}
 	run := func(args string) (string, error) {
-		return Execute(context.Background(), Call{
+		return execute(context.Background(), call{
 			Enabled: true, Physical: phys, Catalog: catalog, Here: "mac", Session: "agent-1",
 			Args: json.RawMessage(args), TrustErr: trustErr,
 		})
@@ -102,19 +102,19 @@ func TestExecuteRefusalsAndList(t *testing.T) {
 }
 
 func TestTargetIgnoresVirtualRootsSharingDisplayName(t *testing.T) {
-	phys := &fakePhysical{machines: map[string]Machine{
+	phys := &fakePhysical{machines: map[string]devices.Summary{
 		"new-host": {ID: "new-host", Name: "Workstation", Home: "/home/u", Online: true},
 		"peer":     {ID: "peer", Name: "PeerBox", Home: "/home/u", Online: true},
 	}}
 	// Projected logical root appears before the physical computer sharing the same display name.
-	catalog := []Machine{
+	catalog := []devices.Summary{
 		{ID: "retired-root", Name: "Workstation", Online: true},
 		{ID: "new-host", Name: "Workstation", Home: "/home/u", Online: true},
 		{ID: "peer", Name: "PeerBox", Home: "/home/u", Online: true},
 	}
 
 	// Targeting virtual root by ID is rejected before AgentTransfer.
-	if _, err := Execute(context.Background(), Call{
+	if _, err := execute(context.Background(), call{
 		Enabled: true, Physical: phys, Catalog: catalog, Here: "new-host", Session: "s1", Assistant: true,
 		Args: json.RawMessage(`{"direction":"send","machine":"retired-root","path":"~/a"}`),
 	}); err == nil || !strings.Contains(err.Error(), `there is no computer "retired-root"`) {
@@ -122,7 +122,7 @@ func TestTargetIgnoresVirtualRootsSharingDisplayName(t *testing.T) {
 	}
 
 	// Peer targeting shared display name resolves to physical new-host, not retired-root.
-	if _, err := Execute(context.Background(), Call{
+	if _, err := execute(context.Background(), call{
 		Enabled: true, Physical: phys, Catalog: catalog, Here: "peer", Session: "s2",
 		Args: json.RawMessage(`{"direction":"send","machine":"Workstation","path":"~/report.md"}`),
 	}); err != nil {
@@ -133,7 +133,7 @@ func TestTargetIgnoresVirtualRootsSharingDisplayName(t *testing.T) {
 	}
 
 	// Self-transfer by shared display name is refused as self.
-	if _, err := Execute(context.Background(), Call{
+	if _, err := execute(context.Background(), call{
 		Enabled: true, Physical: phys, Catalog: catalog, Here: "new-host", Session: "s1", Assistant: true,
 		Args: json.RawMessage(`{"direction":"send","machine":"Workstation","path":"~/a"}`),
 	}); err == nil || !strings.Contains(err.Error(), "that is the computer you run on") {
@@ -141,7 +141,7 @@ func TestTargetIgnoresVirtualRootsSharingDisplayName(t *testing.T) {
 	}
 
 	// list excludes virtual roots and names physical host.
-	out, err := Execute(context.Background(), Call{
+	out, err := execute(context.Background(), call{
 		Enabled: true, Physical: phys, Catalog: catalog, Here: "new-host", Session: "s1", Assistant: true,
 		Args: json.RawMessage(`{"direction":"list"}`),
 	})
