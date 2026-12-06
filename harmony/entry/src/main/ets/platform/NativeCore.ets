@@ -13,6 +13,7 @@ import {
   resetCoreProjections
 } from '../core/CoreProjections';
 import type { CoreProjectionHooks } from '../core/CoreProjections';
+import { bindMarkdownCoreHooks } from '../core/Markdown';
 import { bindStreamMarkdownCoreHooks } from '../core/StreamMarkdown';
 import { bindViewedImagesCoreHooks } from '../core/MessageImageGallery';
 import { bindDomainCoreHooks } from '../core/Domain';
@@ -34,6 +35,9 @@ function ensureProjectionTargetsAttached(): void {
       projectStreamChunks: hooks.coreProjectStreamChunks,
       projectStreamRepair: hooks.coreProjectStreamRepair,
       projectPlainOpenFence: hooks.coreProjectPlainOpenFence
+    });
+    bindMarkdownCoreHooks({
+      projectMarkdown: hooks.coreProjectMarkdown
     });
     bindInteractionAnswerCoreHooks({
       projectAnswer: hooks.coreProjectAnswer,
@@ -97,6 +101,9 @@ function buildNativeCoreHooks(): CoreProjectionHooks {
     if (typeof native.coreProjectTurns === 'function') {
       hooks.coreProjectTurns = (input: string): string => native.coreProjectTurns(input);
     }
+    if (typeof native.coreProjectMarkdown === 'function') {
+      hooks.coreProjectMarkdown = (input: string): string => native.coreProjectMarkdown(input);
+    }
   } catch (_) {}
   return hooks;
 }
@@ -140,6 +147,7 @@ export function nativeCoreExportNames(hooks: CoreProjectionHooks = buildNativeCo
   if (hooks.coreProjectRecents) names.push('coreProjectRecents');
   if (hooks.coreProjectTaskIndex) names.push('coreProjectTaskIndex');
   if (hooks.coreProjectTurns) names.push('coreProjectTurns');
+  if (hooks.coreProjectMarkdown) names.push('coreProjectMarkdown');
   return names;
 }
 

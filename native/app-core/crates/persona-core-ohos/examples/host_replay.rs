@@ -428,6 +428,11 @@ fn projection_json(bytes: &[u8]) -> Result<String, String> {
                 .map_err(|error| format!("turns: input does not decode: {error}"))?;
             serde_json::to_string(&persona_core::turns::project(&input)).map_err(|e| e.to_string())
         }
+        "markdown" => {
+            let input: persona_core::markdown::Input = serde_json::from_value(input.clone())
+                .map_err(|error| format!("markdown: input does not decode: {error}"))?;
+            serde_json::to_string(&persona_core::markdown::project(&input)).map_err(|e| e.to_string())
+        }
         _ => Err("projection: unknown projection kind".into()),
     }
 }

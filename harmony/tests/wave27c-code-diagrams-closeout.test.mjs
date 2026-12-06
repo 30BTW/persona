@@ -75,8 +75,11 @@ const {
   RENDER_CSP,
   RENDER_HTML_URL,
   MarkdownRenderMemoryCache,
+  extractMathAlphaFromWhiteMatte,
   extractMermaidSummary,
+  extractRgbaFromWhiteBlackMatte,
   formatMathFallback,
+  hasMatteForegroundPixels,
   isAllowedMarkdownRenderUrl,
   renderCacheKey,
   sha256Hex
@@ -178,13 +181,14 @@ test('2. MathMarkdown rewrite, Markdown.ts inline math parsing, and MarkdownRend
   assert.ok(markdownInlineText(para.inlines).includes('E = mc^2'));
   assert.equal(markdownCodeSelection(para.inlines, 0, markdownInlineText(para.inlines).length, true), undefined);
 
-  assert.equal(RENDER_CACHE_VERSION, '9');
+  assert.equal(RENDER_CACHE_VERSION, '11');
   assert.equal(RENDER_HTML_URL, 'resource://rawfile/render/render.html');
   assert.ok(RENDER_CSP.includes("default-src 'none'"));
   assert.ok(RENDER_CSP.includes("font-src data:"));
 
   assert.equal(isAllowedMarkdownRenderUrl('resource://rawfile/render/render.html'), true);
   assert.equal(isAllowedMarkdownRenderUrl('resource://rawfile/render/katex.min.js'), true);
+  assert.equal(isAllowedMarkdownRenderUrl('resource://rawfile/render/mermaid.min.js'), true);
   assert.equal(isAllowedMarkdownRenderUrl('data:font/woff2;base64,AAA'), true);
   assert.equal(isAllowedMarkdownRenderUrl('about:blank'), true);
   assert.equal(isAllowedMarkdownRenderUrl('resource://rawfile/render/../secret'), false);
@@ -215,6 +219,11 @@ test('2. MathMarkdown rewrite, Markdown.ts inline math parsing, and MarkdownRend
   for (const asset of ['KaTeX-LICENSE.txt', 'katex.min.css', 'katex.min.js', 'mermaid-LICENSE.txt', 'mermaid.min.js', 'render.html', 'render.js']) {
     assert.ok(existsSync(new URL('../entry/src/main/resources/rawfile/render/' + asset, import.meta.url)), `missing rawfile asset: ${asset}`);
   }
+  const renderHtml = readFileSync(new URL('../entry/src/main/resources/rawfile/render/render.html', import.meta.url), 'utf8');
+  const renderJs = readFileSync(new URL('../entry/src/main/resources/rawfile/render/render.js', import.meta.url), 'utf8');
+  assert.equal(/<script[^>]*mermaid/i.test(renderHtml), false, 'mermaid.min.js must not load eagerly in render.html');
+  assert.ok(renderJs.includes('script.src = "mermaid.min.js"'));
+  assert.match(renderJs, /renderMermaid\s*=\s*async\s*[^{]*\{\s*await loadMermaid\(\);/);
   assert.ok(readFileSync(new URL('../../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8').includes('harmony/entry/src/main/resources/rawfile/render'));
 
   const hostSrc = readEts('components/MarkdownRenderHost.ets');
@@ -232,6 +241,36 @@ test('2. MathMarkdown rewrite, Markdown.ts inline math parsing, and MarkdownRend
   assert.ok(diagramSrc.includes('PinchGesture'));
   assert.ok(diagramSrc.includes('PanGesture'));
   assert.ok(readEts('pages/Index.ets').includes('MarkdownRenderHost()'));
+
+  // White-matte math alpha extraction (including BGRA & padded rowStride)
+  const whiteMathBgra = new Uint8Array([
+    255, 255, 255, 255, 0, 0, 0, 255, 99, 99, 99, 255,
+    128, 128, 128, 255, 255, 255, 255, 255, 88, 88, 88, 255
+  ]);
+  const mathOut = extractMathAlphaFromWhiteMatte(whiteMathBgra, 2, 2, 12, true);
+  assert.deepEqual(Array.from(mathOut), [
+    0, 0, 0, 0,
+    0, 0, 0, 255,
+    0, 0, 0, 127,
+    0, 0, 0, 0
+  ]);
+
+  // White/black difference matting for Mermaid (RGBA, padded stride, transparent bg, opaque red, 50% blue)
+  const wbWhite = new Uint8Array([
+    255, 255, 255, 255, 255, 0, 0, 255, 127, 127, 255, 255, 0, 0, 0, 0
+  ]);
+  const wbBlack = new Uint8Array([
+    0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 128, 255, 0, 0, 0, 0
+  ]);
+  const mermaidOut = extractRgbaFromWhiteBlackMatte(wbWhite, wbBlack, 3, 1, 16, false);
+  assert.deepEqual(Array.from(mermaidOut), [
+    0, 0, 0, 0,
+    255, 0, 0, 255,
+    0, 0, 128, 128
+  ]);
+
+  assert.equal(hasMatteForegroundPixels(new Uint8Array([255, 255, 255, 255, 0, 0, 0, 255]), 1, 1, 8, false), false);
+  assert.equal(hasMatteForegroundPixels(new Uint8Array([255, 255, 255, 255, 0, 0, 0, 255, 240, 255, 255, 255, 255, 255, 255, 255]), 1, 2, 8, true), true);
 });
 
 test('3. Closeout parsing, Hub verification contradictions, report stripping, and closeout.markdown.v1 transport header', () => {

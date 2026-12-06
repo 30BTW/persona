@@ -21,6 +21,13 @@ import {
   splitStreamChunks
 } from '../../../main/ets/core/StreamMarkdown';
 import {
+  hasMarkdownCoreHooks,
+  markdownInlineText,
+  parseInlines,
+  parseMarkdown
+} from '../../../main/ets/core/Markdown';
+import type { MarkdownInline } from '../../../main/ets/core/Markdown';
+import {
   displayAnswerOption,
   projectQuestionAnswer,
   recommendedOptionTitle
@@ -162,7 +169,8 @@ export default function wave30FlagshipE2ETests(): void {
         'coreProjectViewedImages',
         'coreProjectRecents',
         'coreProjectTaskIndex',
-        'coreProjectTurns'
+        'coreProjectTurns',
+        'coreProjectMarkdown'
       ];
       for (let i = 0; i < expectedHooks.length; i++) {
         expect(names.includes(expectedHooks[i])).assertTrue();
@@ -171,6 +179,25 @@ export default function wave30FlagshipE2ETests(): void {
       expect(hasCoreProjection('coreProjectStreamChunks')).assertTrue();
       expect(hasCoreProjection('coreProjectRecents')).assertTrue();
       expect(hasCoreProjection('coreProjectTurns')).assertTrue();
+      expect(hasCoreProjection('coreProjectMarkdown')).assertTrue();
+      expect(hasMarkdownCoreHooks()).assertTrue();
+
+      const mdBlocks = parseMarkdown('14~16 ms 与 ~~旧实现~~ 对比\n\n| 列A | 列B |\n|---|---|\n| 1 | `code` |\n\n```mermaid\nflowchart TD\nA-->B\n```');
+      expect(mdBlocks.length).assertEqual(3);
+      expect(mdBlocks[0].kind).assertEqual('paragraph');
+      expect(mdBlocks[0].inlines.some((node: MarkdownInline): boolean =>
+        node.kind === 'strikethrough' && markdownInlineText(node.children) === '旧实现')).assertTrue();
+      expect(markdownInlineText(mdBlocks[0].inlines).includes('14~16 ms')).assertTrue();
+      expect(mdBlocks[1].kind).assertEqual('table');
+      expect(mdBlocks[1].rows.length).assertEqual(2);
+      expect(mdBlocks[1].rows[0].header).assertTrue();
+      expect(mdBlocks[2].kind).assertEqual('code');
+      expect(mdBlocks[2].language).assertEqual('mermaid');
+
+      const mdInlines = parseInlines('~~del~~ and ~14-16');
+      expect(mdInlines.some((node: MarkdownInline): boolean =>
+        node.kind === 'strikethrough' && markdownInlineText(node.children) === 'del')).assertTrue();
+      expect(markdownInlineText(mdInlines).includes('~14-16')).assertTrue();
 
       const okRecents = unwrapCoreRecentsPayload('{"Ok":{"after":["s:m1/a"]}}');
       expect(okRecents !== undefined).assertTrue();

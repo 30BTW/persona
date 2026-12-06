@@ -1,4 +1,5 @@
 import { ColorMetrics, LengthMetrics, promptAction } from '@kit.ArkUI';
+import { drawing } from '@kit.ArkGraphics2D';
 import { image } from '@kit.ImageKit';
 import {
   extractMermaidSummary,
@@ -22,14 +23,12 @@ import {
 import type { MarkdownRenderRequestHandle } from '../platform/MarkdownRenderQueue';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 
-function makeTintFilter(ink: ResourceColor): ColorFilter {
+function makeTintFilter(ink: ResourceColor): DrawingColorFilter {
   const color = ColorMetrics.resourceColor(ink);
-  return new ColorFilter([
-    0, 0, 0, 0, color.red / 255,
-    0, 0, 0, 0, color.green / 255,
-    0, 0, 0, 0, color.blue / 255,
-    0, 0, 0, 1, 0
-  ]);
+  return drawing.ColorFilter.createBlendModeColorFilter(
+    { alpha: 255, red: color.red, green: color.green, blue: color.blue },
+    drawing.BlendMode.SRC_IN
+  );
 }
 
 @ComponentV2

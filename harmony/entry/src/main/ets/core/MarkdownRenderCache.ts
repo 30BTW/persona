@@ -6,7 +6,7 @@
 
 export type MarkdownRenderKind = 'inlineMath' | 'displayMath' | 'mermaid';
 
-export const RENDER_CACHE_VERSION: string = '9';
+export const RENDER_CACHE_VERSION: string = '11';
 export const RENDER_HTML_URL: string = 'resource://rawfile/render/render.html';
 export const RENDER_CSP: string =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src data:; img-src data:";
@@ -378,4 +378,109 @@ export class MarkdownRenderMemoryCache {
   byteSize(): number {
     return this.totalBytes;
   }
+}
+
+/**
+ * Converts a rendered white-matte RGBA/BGRA snapshot of black math glyphs into a premultiplied
+ * RGBA8888 alpha mask (`[0, 0, 0, alpha]`) so dark/light tint filters never draw an opaque box
+ * when WebView snapshots drop the page alpha channel.
+ */
+export function extractMathAlphaFromWhiteMatte(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  rowStride: number,
+  isBgra: boolean
+): Uint8Array {
+  if (width <= 0 || height <= 0) return new Uint8Array(0);
+  const out = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const rowBase = y * rowStride;
+    const dstRow = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      const srcOff = rowBase + x * 4;
+      const dstOff = dstRow + x * 4;
+      const r = isBgra ? pixels[srcOff + 2] : pixels[srcOff];
+      const g = pixels[srcOff + 1];
+      const b = isBgra ? pixels[srcOff] : pixels[srcOff + 2];
+      const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+      const alpha = lum <= 0 ? 255 : (lum >= 255 ? 0 : 255 - lum);
+      out[dstOff] = 0;
+      out[dstOff + 1] = 0;
+      out[dstOff + 2] = 0;
+      out[dstOff + 3] = alpha;
+    }
+  }
+  return out;
+}
+
+/**
+ * Recovers true premultiplied RGBA8888 pixels via white/black difference matting (`W - B = 1 - alpha`,
+ * `B = premultiplied color`) so Mermaid diagrams retain crisp colors and transparent backgrounds.
+ */
+export function extractRgbaFromWhiteBlackMatte(
+  whitePixels: Uint8Array,
+  blackPixels: Uint8Array,
+  width: number,
+  height: number,
+  rowStride: number,
+  isBgra: boolean
+): Uint8Array {
+  if (width <= 0 || height <= 0) return new Uint8Array(0);
+  const out = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const rowBase = y * rowStride;
+    const dstRow = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      const srcOff = rowBase + x * 4;
+      const dstOff = dstRow + x * 4;
+      const wR = isBgra ? whitePixels[srcOff + 2] : whitePixels[srcOff];
+      const wG = whitePixels[srcOff + 1];
+      const wB = isBgra ? whitePixels[srcOff] : whitePixels[srcOff + 2];
+      const bR = isBgra ? blackPixels[srcOff + 2] : blackPixels[srcOff];
+      const bG = blackPixels[srcOff + 1];
+      const bB = isBgra ? blackPixels[srcOff] : blackPixels[srcOff + 2];
+      const delta = Math.round(((wR - bR) + (wG - bG) + (wB - bB)) / 3);
+      const alpha = delta <= 0 ? 255 : (delta >= 255 ? 0 : 255 - delta);
+      if (alpha === 0) {
+        out[dstOff] = 0;
+        out[dstOff + 1] = 0;
+        out[dstOff + 2] = 0;
+        out[dstOff + 3] = 0;
+      } else {
+        out[dstOff] = bR < alpha ? bR : alpha;
+        out[dstOff + 1] = bG < alpha ? bG : alpha;
+        out[dstOff + 2] = bB < alpha ? bB : alpha;
+        out[dstOff + 3] = alpha;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Returns true if the cropped matte buffer contains at least one non-white foreground pixel,
+ * ensuring offscreen snapshots wait until the WebView compositor has committed the painted SVG/formula.
+ */
+export function hasMatteForegroundPixels(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  rowStride: number,
+  isBgra: boolean
+): boolean {
+  if (width <= 0 || height <= 0 || rowStride < width * 4) return false;
+  for (let y = 0; y < height; y++) {
+    const rowBase = y * rowStride;
+    for (let x = 0; x < width; x++) {
+      const off = rowBase + x * 4;
+      const r = isBgra ? pixels[off + 2] : pixels[off];
+      const g = pixels[off + 1];
+      const b = isBgra ? pixels[off] : pixels[off + 2];
+      if (r < 250 || g < 250 || b < 250) {
+        return true;
+      }
+    }
+  }
+  return false;
 }

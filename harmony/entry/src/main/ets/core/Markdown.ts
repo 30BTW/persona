@@ -22,8 +22,25 @@ function extractSlotMarker(value: string): { clean: string; slotId: string } {
   const cleanBefore = before.endsWith(' ') ? before.slice(0, -1) : before;
   return { clean: cleanBefore + after, slotId: id };
 }
-export type MarkdownInlineKind = 'text' | 'bold' | 'italic' | 'code' | 'link' | 'file' | 'image' | 'math';
+export type MarkdownInlineKind = 'text' | 'bold' | 'italic' | 'strikethrough' | 'code' | 'link' | 'file' | 'image' | 'math';
 export type MarkdownBlockKind = 'paragraph' | 'heading' | 'code' | 'rule' | 'quote' | 'list' | 'list-item' | 'table' | 'raw';
+
+export interface MarkdownCoreHooks {
+  projectMarkdown?: (input: string) => string;
+}
+
+let markdownCoreHooks: MarkdownCoreHooks = {};
+
+/** Binds optional native Rust Markdown parser hook (`libpersona_core_ohos.so`). */
+export function bindMarkdownCoreHooks(hooks: MarkdownCoreHooks): void {
+  const next: MarkdownCoreHooks = {};
+  if (hooks.projectMarkdown) next.projectMarkdown = hooks.projectMarkdown;
+  markdownCoreHooks = next;
+}
+
+export function hasMarkdownCoreHooks(): boolean {
+  return markdownCoreHooks.projectMarkdown !== undefined;
+}
 
 // System body, the rounded MarkdownUI 17-point ScaledMetric, and the CJK fallback's measured advance.
 // CoreText switches from PingFang UI Text to its optically narrower Display face at 20 points.
@@ -70,7 +87,7 @@ export function markdownProseRuns(text: string): MarkdownProseRun[] {
 
 export function hasHanProse(nodes: MarkdownInline[]): boolean {
   return nodes.some((node: MarkdownInline) => node.kind === 'text' && /[\u3400-\u9fff]/.test(node.text) ||
-    (node.kind === 'bold' || node.kind === 'italic') && hasHanProse(node.children));
+    (node.kind === 'bold' || node.kind === 'italic' || node.kind === 'strikethrough') && hasHanProse(node.children));
 }
 
 export class MarkdownInline {
@@ -576,7 +593,7 @@ function markCodeGaps(nodes: MarkdownInline[]): MarkdownInline[] {
   const leaves: MarkdownInline[] = [];
   const walk = (parts: MarkdownInline[]): void => {
     for (const node of parts) {
-      if (node.kind === 'bold' || node.kind === 'italic' || node.kind === 'link') walk(node.children);
+      if (node.kind === 'bold' || node.kind === 'italic' || node.kind === 'strikethrough' || node.kind === 'link') walk(node.children);
       else leaves.push(node);
     }
   };
@@ -592,8 +609,116 @@ function markCodeGaps(nodes: MarkdownInline[]): MarkdownInline[] {
   return nodes;
 }
 
+function hydrateInlineKind(raw: Object | undefined): MarkdownInlineKind {
+  const kind = typeof raw === 'string' ? raw : '';
+  if (kind === 'bold' || kind === 'italic' || kind === 'strikethrough' || kind === 'code' ||
+    kind === 'link' || kind === 'file' || kind === 'image' || kind === 'math') {
+    return kind;
+  }
+  return 'text';
+}
+
+function hydrateBlockKind(raw: Object | undefined): MarkdownBlockKind {
+  const kind = typeof raw === 'string' ? raw : '';
+  if (kind === 'heading' || kind === 'code' || kind === 'rule' || kind === 'quote' ||
+    kind === 'list' || kind === 'list-item' || kind === 'table' || kind === 'raw') {
+    return kind;
+  }
+  return 'paragraph';
+}
+
+function hydrateInlines(raw: Object | undefined): MarkdownInline[] {
+  if (!Array.isArray(raw)) return [];
+  const list = raw as Object[];
+  const out: MarkdownInline[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, Object>;
+    const node = new MarkdownInline(
+      hydrateInlineKind(obj['kind']),
+      typeof obj['text'] === 'string' ? obj['text'] as string : '',
+      typeof obj['url'] === 'string' ? obj['url'] as string : '',
+      hydrateInlines(obj['children']),
+      typeof obj['source'] === 'string' ? obj['source'] as string : ''
+    );
+    node.gapBefore = obj['gapBefore'] === true;
+    node.gapAfter = obj['gapAfter'] === true;
+    out.push(node);
+  }
+  return out;
+}
+
+function hydrateTableRow(entry: Object | undefined): MarkdownTableRow {
+  const row = new MarkdownTableRow();
+  if (!entry || typeof entry !== 'object') return row;
+  const obj = entry as Record<string, Object>;
+  row.header = obj['header'] === true;
+  if (Array.isArray(obj['cells'])) {
+    const rawCells = obj['cells'] as Object[];
+    for (let i = 0; i < rawCells.length; i++) {
+      row.cells.push(hydrateInlines(rawCells[i]));
+    }
+  }
+  if (Array.isArray(obj['cellSlotIds'])) {
+    const rawSlots = obj['cellSlotIds'] as Object[];
+    for (let i = 0; i < rawSlots.length; i++) {
+      row.cellSlotIds.push(typeof rawSlots[i] === 'string' ? rawSlots[i] as string : '');
+    }
+  }
+  return row;
+}
+
+function hydrateBlocks(raw: Object | undefined): MarkdownBlock[] {
+  if (!Array.isArray(raw)) return [];
+  const list = raw as Object[];
+  const out: MarkdownBlock[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, Object>;
+    const block = new MarkdownBlock(
+      hydrateBlockKind(obj['kind']),
+      typeof obj['source'] === 'string' ? obj['source'] as string : ''
+    );
+    if (typeof obj['slotId'] === 'string') block.slotId = obj['slotId'] as string;
+    if (typeof obj['text'] === 'string') block.text = obj['text'] as string;
+    if (typeof obj['language'] === 'string') block.language = obj['language'] as string;
+    if (typeof obj['marker'] === 'string') block.marker = obj['marker'] as string;
+    block.ordered = obj['ordered'] === true;
+    if (typeof obj['level'] === 'number') block.level = obj['level'] as number;
+    if (Array.isArray(obj['alignments'])) {
+      const rawAlign = obj['alignments'] as Object[];
+      for (let j = 0; j < rawAlign.length; j++) {
+        block.alignments.push(typeof rawAlign[j] === 'string' ? rawAlign[j] as string : 'start');
+      }
+    }
+    block.children = hydrateBlocks(obj['children']);
+    block.items = hydrateBlocks(obj['items']);
+    if (Array.isArray(obj['rows'])) {
+      const rawRows = obj['rows'] as Object[];
+      for (let j = 0; j < rawRows.length; j++) {
+        block.rows.push(hydrateTableRow(rawRows[j]));
+      }
+    }
+    block.inlines = hydrateInlines(obj['inlines']);
+    out.push(block);
+  }
+  return out;
+}
+
 /** A block's inline nodes, with the room inline code keeps beside CJK letters marked. */
 export function parseInlines(value: string): MarkdownInline[] {
+  if (!value) return [];
+  const hook = markdownCoreHooks.projectMarkdown;
+  if (hook) {
+    try {
+      const parsed = JSON.parse(hook(JSON.stringify({ text: value, inline_only: true }))) as Record<string, Object>;
+      if (parsed && typeof parsed === 'object') {
+        return hydrateInlines(parsed['inlines']);
+      }
+    } catch (_) {}
+  }
   return markCodeGaps(parseInlineMarkdown(value));
 }
 
@@ -863,6 +988,16 @@ function leadingSpaces(value: string): number {
 }
 
 export function parseMarkdown(source: string, extractSlots: boolean = false): MarkdownBlock[] {
+  if (!source) return [];
+  const hook = markdownCoreHooks.projectMarkdown;
+  if (hook) {
+    try {
+      const parsed = JSON.parse(hook(JSON.stringify({ text: source, extract_slots: extractSlots }))) as Record<string, Object>;
+      if (parsed && typeof parsed === 'object') {
+        return hydrateBlocks(parsed['blocks']);
+      }
+    } catch (_) {}
+  }
   return new MarkdownParser(source.replace(/\r\n?/g, '\n'), extractSlots).parse();
 }
 

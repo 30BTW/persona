@@ -18,6 +18,7 @@ export interface CoreProjectionHooks {
   coreProjectRecents?: (input: string) => string;
   coreProjectTaskIndex?: (input: string) => string;
   coreProjectTurns?: (input: string) => string;
+  coreProjectMarkdown?: (input: string) => string;
 }
 
 export type CoreProjectionHookName = keyof CoreProjectionHooks;
@@ -41,6 +42,7 @@ function cloneHooks(source: CoreProjectionHooks): CoreProjectionHooks {
   if (source.coreProjectRecents) next.coreProjectRecents = source.coreProjectRecents;
   if (source.coreProjectTaskIndex) next.coreProjectTaskIndex = source.coreProjectTaskIndex;
   if (source.coreProjectTurns) next.coreProjectTurns = source.coreProjectTurns;
+  if (source.coreProjectMarkdown) next.coreProjectMarkdown = source.coreProjectMarkdown;
   return next;
 }
 
@@ -70,6 +72,7 @@ export function registerCoreProjections(hooks: CoreProjectionHooks): void {
   if (hooks.coreProjectRecents) merged.coreProjectRecents = hooks.coreProjectRecents;
   if (hooks.coreProjectTaskIndex) merged.coreProjectTaskIndex = hooks.coreProjectTaskIndex;
   if (hooks.coreProjectTurns) merged.coreProjectTurns = hooks.coreProjectTurns;
+  if (hooks.coreProjectMarkdown) merged.coreProjectMarkdown = hooks.coreProjectMarkdown;
   activeHooks = merged;
   clearCoreProjectionCaches();
   notifyConsumers();

@@ -2,6 +2,9 @@ import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { image } from '@kit.ImageKit';
 import {
+  extractMathAlphaFromWhiteMatte,
+  extractRgbaFromWhiteBlackMatte,
+  hasMatteForegroundPixels,
   isAllowedMarkdownRenderUrl,
   RENDER_MAX_WIDTH_VP
 } from '../core/MarkdownRenderCache';
@@ -43,6 +46,18 @@ interface RenderDonePayload {
   readonly width: number;
   readonly height: number;
   readonly svgMarkup?: string;
+}
+
+interface SettledMatteSnapshot {
+  readonly pm: image.PixelMap;
+  readonly buf: ArrayBuffer;
+  readonly width: number;
+  readonly height: number;
+  readonly rowStride: number;
+  readonly pixelFormat: image.PixelMapFormat;
+  readonly isRgba: boolean;
+  readonly isBgra: boolean;
+  readonly settled: boolean;
 }
 
 function clampInt(val: number, min: number, max: number): number {
@@ -158,11 +173,42 @@ export struct MarkdownRenderHost {
       let script = '';
       if (spec.kind === 'mermaid') {
         const darkLit = spec.dark ? 'true' : 'false';
-        script = `(async function(){try{var r=await window.renderMermaid(${srcLit},${darkLit},${ptsLit});var el=document.querySelector('#out svg');var svg=el?el.outerHTML:'';window.__personaRender.onDone(JSON.stringify({id:${idLit},rect:r,svg:svg}));}catch(e){window.__personaRender.onError(JSON.stringify({id:${idLit},error:String(e&&e.message||e)}));}})();`;
+        script = `(async function(){try{document.documentElement.style.background='white';document.body.style.background='white';var r=await window.renderMermaid(${srcLit},${darkLit},${ptsLit});var el=document.querySelector('#out svg');var svg=el?el.outerHTML:'';window.__personaRender.onDone(JSON.stringify({id:${idLit},rect:r,svg:svg}));}catch(e){window.__personaRender.onError(JSON.stringify({id:${idLit},error:String(e&&e.message||e)}));}})();`;
       } else {
         const displayLit = spec.kind === 'displayMath' ? 'true' : 'false';
-        script = `(async function(){try{var r=await window.renderMath(${srcLit},${displayLit},${ptsLit});window.__personaRender.onDone(JSON.stringify({id:${idLit},rect:r}));}catch(e){window.__personaRender.onError(JSON.stringify({id:${idLit},error:String(e&&e.message||e)}));}})();`;
+        script = `(async function(){try{document.documentElement.style.background='white';document.body.style.background='white';var r=await window.renderMath(${srcLit},${displayLit},${ptsLit});window.__personaRender.onDone(JSON.stringify({id:${idLit},rect:r}));}catch(e){window.__personaRender.onError(JSON.stringify({id:${idLit},error:String(e&&e.message||e)}));}})();`;
       }
+      try {
+        this.controller.runJavaScript(script, (err) => {
+          if (err && this.activeCall?.id === callId) {
+            this.rejectActiveCall(err.message ? 'js_eval_failed:' + err.message : 'js_eval_failed');
+          }
+        });
+      } catch (_) {
+        this.rejectActiveCall('js_eval_failed');
+      }
+    });
+  }
+
+  private setRenderBackground(bgColor: string, callId: string): Promise<void> {
+    if (!this.pageReady) return Promise.reject(new Error('renderer_not_ready'));
+    return new Promise<void>((resolve: () => void, reject: (err: Error) => void) => {
+      this.rejectActiveCall('superseded');
+      const timer = setTimeout(() => {
+        if (this.activeCall?.id === callId) {
+          this.rejectActiveCall('render_timeout');
+        }
+      }, 4000);
+      this.activeCall = {
+        id: callId,
+        resolve: (_res: RenderDonePayload): void => resolve(),
+        reject,
+        timer
+      };
+
+      const idLit = JSON.stringify(callId);
+      const bgLit = JSON.stringify(bgColor);
+      const script = `(function(){try{document.documentElement.style.background=${bgLit};document.body.style.background=${bgLit};var sent=false;var send=function(){if(sent)return;sent=true;window.__personaRender.onDone(JSON.stringify({id:${idLit},rect:[0,0,1,1]}));};setTimeout(send,200);requestAnimationFrame(function(){requestAnimationFrame(send);});}catch(e){window.__personaRender.onError(JSON.stringify({id:${idLit},error:String(e&&e.message||e)}));}})();`;
       try {
         this.controller.runJavaScript(script, (err) => {
           if (err && this.activeCall?.id === callId) {
@@ -194,6 +240,110 @@ export struct MarkdownRenderHost {
     });
   }
 
+  private delayMs(ms: number): Promise<void> {
+    return new Promise<void>((resolve: () => void) => {
+      setTimeout(resolve, ms);
+    });
+  }
+
+  private readCornerMatches(pm: image.PixelMap, pxW: number, pxH: number, expectedBg: 'white' | 'black'): boolean {
+    if (pxW <= 4 || pxH <= 4) return true;
+    try {
+      const buf = new ArrayBuffer(4);
+      pm.readPixelsSync({
+        pixels: buf,
+        offset: 0,
+        stride: 4,
+        region: { x: 2, y: 2, size: { width: 1, height: 1 } }
+      });
+      const px = new Uint8Array(buf);
+      if (expectedBg === 'white') {
+        return px[0] >= 245 && px[1] >= 245 && px[2] >= 245;
+      }
+      return px[0] <= 12 && px[1] <= 12 && px[2] <= 12;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  private async captureSettledMatteSnapshot(
+    snapshotId: string,
+    snapW: number,
+    snapH: number,
+    done: RenderDonePayload,
+    clampedW: number,
+    clampedH: number,
+    expectedBg: 'white' | 'black',
+    requireForeground: boolean
+  ): Promise<SettledMatteSnapshot> {
+    const maxAttempts = 8;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (!this.pageReady) throw new Error('host_disposed');
+      const pm = await this.captureSnapshot(snapshotId + '-' + String(attempt), snapW, snapH);
+      let transferred = false;
+      try {
+        const rawInfo = await pm.getImageInfo();
+        const pxW = Math.max(1, rawInfo.size.width);
+        const pxH = Math.max(1, rawInfo.size.height);
+        const cornerOk = this.readCornerMatches(pm, pxW, pxH, expectedBg);
+        const scaleX = pxW / snapW;
+        const scaleY = pxH / snapH;
+        const cropX = clampInt(done.x * scaleX, 0, Math.max(0, pxW - 1));
+        const cropY = clampInt(done.y * scaleY, 0, Math.max(0, pxH - 1));
+        const cropW = clampInt(clampedW * scaleX, 1, Math.max(1, pxW - cropX));
+        const cropH = clampInt(clampedH * scaleY, 1, Math.max(1, pxH - cropY));
+        await pm.crop({ x: cropX, y: cropY, size: { width: cropW, height: cropH } });
+
+        const info = await pm.getImageInfo();
+        const width = info.size.width;
+        const height = info.size.height;
+        const rowStride = pm.getBytesNumberPerRow();
+        const totalBytes = pm.getPixelBytesNumber();
+        const isRgba = info.pixelFormat === image.PixelMapFormat.RGBA_8888;
+        const isBgra = info.pixelFormat === image.PixelMapFormat.BGRA_8888;
+        if ((!isRgba && !isBgra) || width <= 0 || height <= 0 || rowStride < width * 4 || totalBytes < rowStride * height) {
+          transferred = true;
+          return {
+            pm,
+            buf: new ArrayBuffer(0),
+            width,
+            height,
+            rowStride,
+            pixelFormat: info.pixelFormat,
+            isRgba,
+            isBgra,
+            settled: false
+          };
+        }
+        const buf = new ArrayBuffer(totalBytes);
+        await pm.readAllPixelsToBuffer(buf);
+        const fgOk = !requireForeground || hasMatteForegroundPixels(new Uint8Array(buf), width, height, rowStride, isBgra);
+        const settled = cornerOk && fgOk;
+        if (settled || attempt === maxAttempts - 1) {
+          transferred = true;
+          return {
+            pm,
+            buf,
+            width,
+            height,
+            rowStride,
+            pixelFormat: info.pixelFormat,
+            isRgba,
+            isBgra,
+            settled
+          };
+        }
+      } finally {
+        if (!transferred) {
+          try { await pm.release(); } catch (_) {}
+        }
+      }
+      if (!this.pageReady) throw new Error('host_disposed');
+      await this.delayMs(120);
+    }
+    throw new Error('snapshot_failed');
+  }
+
   private async executeSpec(spec: MarkdownRenderJobSpec): Promise<MarkdownRenderOutput> {
     const callId = 'job-' + String(++this.jobSeq);
     const done = await this.runRenderScript(spec, callId);
@@ -202,24 +352,64 @@ export struct MarkdownRenderHost {
     const snapW = clampInt(done.x + clampedW + 32, 128, 2400);
     const snapH = clampInt(done.y + clampedH + 32, 64, 4200);
 
-    let pixelMap: image.PixelMap | undefined = undefined;
+    let whiteSnap: SettledMatteSnapshot | undefined = undefined;
+    let blackSnap: SettledMatteSnapshot | undefined = undefined;
+    let outPm: image.PixelMap | undefined = undefined;
     try {
-      pixelMap = await this.captureSnapshot(callId, snapW, snapH);
-      const info = await pixelMap.getImageInfo();
-      const pxW = Math.max(1, info.size.width);
-      const pxH = Math.max(1, info.size.height);
-      const scaleX = pxW / snapW;
-      const scaleY = pxH / snapH;
-      const cropX = clampInt(done.x * scaleX, 0, Math.max(0, pxW - 1));
-      const cropY = clampInt(done.y * scaleY, 0, Math.max(0, pxH - 1));
-      const cropW = clampInt(clampedW * scaleX, 1, Math.max(1, pxW - cropX));
-      const cropH = clampInt(clampedH * scaleY, 1, Math.max(1, pxH - cropY));
-      await pixelMap.crop({ x: cropX, y: cropY, size: { width: cropW, height: cropH } });
+      whiteSnap = await this.captureSettledMatteSnapshot(
+        callId, snapW, snapH, done, clampedW, clampedH, 'white', true
+      );
+      let rgba: Uint8Array | undefined = undefined;
+      if (whiteSnap.isRgba || whiteSnap.isBgra) {
+        if (spec.kind === 'mermaid') {
+          await this.setRenderBackground('black', callId + '-bg');
+          blackSnap = await this.captureSettledMatteSnapshot(
+            callId + '-blk', snapW, snapH, done, clampedW, clampedH, 'black', false
+          );
+          if (
+            whiteSnap.settled &&
+            blackSnap.settled &&
+            blackSnap.width === whiteSnap.width &&
+            blackSnap.height === whiteSnap.height &&
+            blackSnap.pixelFormat === whiteSnap.pixelFormat &&
+            blackSnap.rowStride === whiteSnap.rowStride &&
+            blackSnap.buf.byteLength === whiteSnap.buf.byteLength &&
+            whiteSnap.buf.byteLength > 0
+          ) {
+            rgba = extractRgbaFromWhiteBlackMatte(
+              new Uint8Array(whiteSnap.buf),
+              new Uint8Array(blackSnap.buf),
+              whiteSnap.width,
+              whiteSnap.height,
+              whiteSnap.rowStride,
+              whiteSnap.isBgra
+            );
+          }
+        } else if (whiteSnap.buf.byteLength > 0) {
+          rgba = extractMathAlphaFromWhiteMatte(
+            new Uint8Array(whiteSnap.buf),
+            whiteSnap.width,
+            whiteSnap.height,
+            whiteSnap.rowStride,
+            whiteSnap.isBgra
+          );
+        }
+      }
+      if (rgba && rgba.byteLength > 0) {
+        outPm = await image.createPixelMapFromPixels(rgba.buffer as ArrayBuffer, {
+          size: { width: whiteSnap.width, height: whiteSnap.height },
+          srcPixelFormat: image.PixelMapFormat.RGBA_8888,
+          pixelFormat: image.PixelMapFormat.RGBA_8888,
+          alphaType: image.AlphaType.PREMUL,
+          editable: false
+        });
+      }
 
+      const targetPm = outPm ?? whiteSnap.pm;
       const packer = image.createImagePacker();
       let pngBytes: ArrayBuffer;
       try {
-        pngBytes = await packer.packToData(pixelMap, { format: 'image/png', quality: 100 });
+        pngBytes = await packer.packToData(targetPm, { format: 'image/png', quality: 100 });
       } finally {
         try { await packer.release(); } catch (_) {}
       }
@@ -232,7 +422,9 @@ export struct MarkdownRenderHost {
         svgMarkup: done.svgMarkup
       };
     } finally {
-      try { await pixelMap?.release(); } catch (_) {}
+      try { await outPm?.release(); } catch (_) {}
+      try { await blackSnap?.pm.release(); } catch (_) {}
+      try { await whiteSnap?.pm.release(); } catch (_) {}
       try {
         this.controller.runJavaScript('window.clearOut && window.clearOut();');
       } catch (_) {}
