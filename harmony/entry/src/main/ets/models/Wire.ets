@@ -375,6 +375,9 @@ export class ChatMessage {
   partialProcess: boolean = false;
   imageId: string = '';
   imageIds: string[] = [];
+  sourceMachine: string = '';
+  imageVersion: string = '';
+  imageMeta: Record<string, Record<string, string>> = {};
   itemId: string = '';
   textLang: string = '';
   userTextClipped: boolean = false;
@@ -425,6 +428,9 @@ export class ChatMessage {
     copy.partialProcess = this.partialProcess;
     copy.imageId = this.imageId;
     copy.imageIds = this.imageIds;
+    copy.sourceMachine = this.sourceMachine;
+    copy.imageVersion = this.imageVersion;
+    copy.imageMeta = this.imageMeta;
     copy.itemId = this.itemId;
     copy.textLang = this.textLang;
     copy.userTextClipped = this.userTextClipped;

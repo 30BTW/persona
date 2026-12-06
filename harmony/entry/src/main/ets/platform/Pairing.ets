@@ -8,7 +8,9 @@ import {
   buildMeshRouteCandidates,
   candidateTlsPin,
   canonicalUrlKey,
+  isAllowedAltAddress,
   isPrivateOrLanHost,
+  parseAltCandidates,
   parseViaCandidates,
   rankReachableCandidate,
   resolveHelloHubIdentity,
@@ -139,9 +141,12 @@ export class Pairing {
   }
 
   private static addresses(primary: string, alternates: string[]): string[] {
-    if (alternates.length > 8) throw new Error('invalid_pairing');
-    const values = new Set<string>([normalizeBaseUrl(primary)]);
-    for (const value of alternates) { const address = normalizeBaseUrl(value); if (!address.startsWith('https://')) throw new Error('invalid_pairing'); values.add(address); }
+    const normalizedPrimary = normalizeBaseUrl(primary);
+    const orderedAlts = parseAltCandidates(alternates, [normalizedPrimary]).map((addr: string) => normalizeBaseUrl(addr));
+    const values = new Set<string>([normalizedPrimary]);
+    for (const address of orderedAlts) {
+      values.add(address);
+    }
     return Array.from(values);
   }
 
@@ -154,7 +159,7 @@ export class Pairing {
     deadline: number = 0,
     isVia: boolean = false
   ): Promise<PairingTarget> {
-    const effectivePin = candidateTlsPin(pin, isVia);
+    const effectivePin = candidateTlsPin(pin, isVia, address);
     const anonymous = new HubTransport(new EndpointConfig(address, expectedHubId, '', effectivePin, '', [], proxy, access));
     let timer = -1;
     try {
@@ -223,7 +228,7 @@ export class Pairing {
   ): Promise<ReachableRoute> {
     if (!via.length && !requireCheck) {
       const url = await Pairing.reachable(primary, alternatives, hubId, pin, admit, access, false);
-      return { url: url, isVia: false, pin: pin };
+      return { url: url, isVia: false, pin: candidateTlsPin(pin, false, url) };
     }
     if (!admit()) throw new Error('request_updated');
     const cleanHubId = (hubId || '').trim();
@@ -310,7 +315,7 @@ export class Pairing {
         if (access !== this.access) throw new Error('pairing_target_changed');
         this.selectedUrl = address;
         this.selectedIsVia = false;
-        this.selectedPin = this.pin;
+        this.selectedPin = target.pin;
         this.inspectedKey = this.targetKey(target);
         return target;
       } catch (error) {
@@ -411,9 +416,9 @@ export class Pairing {
           target.baseUrl,
           target.hubId,
           deviceToken,
-          target.pin,
+          this.pin,
           '',
-          this.addresses.filter((address: string) => address !== target.baseUrl && address.startsWith('https://')),
+          this.addresses.filter((address: string) => address !== target.baseUrl && isAllowedAltAddress(address)),
           undefined,
           this.access
         );
@@ -424,7 +429,7 @@ export class Pairing {
       if (!admit() || !this.routeCurrent()) throw new Error('request_updated');
 
       const savedBaseUrl = this.selectedIsVia ? this.baseUrl : target.baseUrl;
-      const savedAlternates = this.addresses.filter((address: string) => address !== savedBaseUrl && address.startsWith('https://'));
+      const savedAlternates = this.addresses.filter((address: string) => address !== savedBaseUrl && isAllowedAltAddress(address));
       const rawSavedVias = this.viaUrls.slice();
       if (this.selectedIsVia && !rawSavedVias.some((u: string) => canonicalUrlKey(u) === canonicalUrlKey(target.baseUrl))) {
         rawSavedVias.push(target.baseUrl);

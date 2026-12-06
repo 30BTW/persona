@@ -45,6 +45,8 @@ export function resolveHubReadinessMachineName(
   return (fallbackName || '').trim();
 }
 
+export type OnboardingChecklistPhase = 'waiting' | 'engaged' | 'closed';
+
 export interface OnboardingReadinessSnapshot {
   readonly connected: boolean;
   readonly demo: boolean;
@@ -58,12 +60,15 @@ export interface OnboardingReadinessSnapshot {
   readonly sessionCount: number;
   readonly hasSentMessage: boolean;
   readonly hubSteps?: readonly HubReadinessStepInput[];
+  readonly hubDismissed?: boolean;
+  readonly hubReady?: boolean;
 }
 
 export interface OnboardingPersistenceState {
   readonly dismissed: boolean;
   readonly completedAt: number;
   readonly acknowledgedNotificationStep: boolean;
+  readonly phase?: OnboardingChecklistPhase;
 }
 
 export interface OnboardingChecklistStep {
@@ -86,6 +91,8 @@ export interface OnboardingReadinessState {
   readonly blockingRemainingCount: number;
   readonly allDone: boolean;
   readonly dismissed: boolean;
+  readonly settledClosed: boolean;
+  readonly phase: OnboardingChecklistPhase;
   readonly showHomeCard: boolean;
   readonly showSettingsRow: boolean;
   readonly primaryNextStep: OnboardingChecklistStep | null;
@@ -120,8 +127,22 @@ export function defaultOnboardingPersistence(): OnboardingPersistenceState {
   return {
     dismissed: false,
     completedAt: 0,
-    acknowledgedNotificationStep: false
+    acknowledgedNotificationStep: false,
+    phase: 'waiting'
   };
+}
+
+function normalizeChecklistPhase(
+  rawPhase: Object | undefined,
+  dismissed: boolean,
+  completedAt: number
+): OnboardingChecklistPhase {
+  if (rawPhase === 'waiting') return 'waiting';
+  if (rawPhase === 'engaged') return 'engaged';
+  if (rawPhase === 'closed') return 'closed';
+  if (completedAt > 0) return 'closed';
+  if (dismissed) return 'engaged';
+  return 'waiting';
 }
 
 export function parseOnboardingPersistence(raw: string): OnboardingPersistenceState {
@@ -137,18 +158,36 @@ export function parseOnboardingPersistence(raw: string): OnboardingPersistenceSt
       ? Math.floor(rawCompleted)
       : 0;
     const acknowledgedNotificationStep = parsed['acknowledgedNotificationStep'] === true;
-    return { dismissed, completedAt, acknowledgedNotificationStep };
+    const phase = normalizeChecklistPhase(parsed['phase'] as Object | undefined, dismissed, completedAt);
+    return { dismissed, completedAt, acknowledgedNotificationStep, phase };
   } catch (_) {
     return defaultOnboardingPersistence();
   }
 }
 
 export function serializeOnboardingPersistence(state: OnboardingPersistenceState): string {
+  const phase = state.phase || (state.completedAt > 0 ? 'closed' : state.dismissed ? 'engaged' : 'waiting');
   return JSON.stringify({
     dismissed: state.dismissed === true,
     completedAt: Number.isFinite(state.completedAt) && state.completedAt > 0 ? Math.floor(state.completedAt) : 0,
-    acknowledgedNotificationStep: state.acknowledgedNotificationStep === true
+    acknowledgedNotificationStep: state.acknowledgedNotificationStep === true,
+    phase
   });
+}
+
+/** Clears checklist phase and persistence back to initial waiting state on Hub unpair. */
+export function resetOnboardingChecklistForUnpair(): OnboardingPersistenceState {
+  return defaultOnboardingPersistence();
+}
+
+function hasCompletedHubReadiness(snapshot: OnboardingReadinessSnapshot): boolean {
+  if (snapshot.hubDismissed === true || snapshot.hubReady === true) return true;
+  const steps = snapshot.hubSteps;
+  if (!steps || steps.length === 0) return false;
+  for (let i = 0; i < steps.length; i++) {
+    if (normalizeHubStepStatus(steps[i].state) !== 'done') return false;
+  }
+  return true;
 }
 
 function findHubStep(
@@ -174,7 +213,11 @@ export function computeOnboardingReadiness(
   persistence: OnboardingPersistenceState = defaultOnboardingPersistence()
 ): OnboardingReadinessState {
   const hubComputer = findHubStep(snapshot.hubSteps, 'computer');
+  const hubNotifications = findHubStep(snapshot.hubSteps, 'notifications');
   const hubFirstMsg = findHubStep(snapshot.hubSteps, 'first_message');
+  const hubCompleted = hasCompletedHubReadiness(snapshot);
+  const currentPhase = persistence.phase || (persistence.completedAt > 0 ? 'closed' : persistence.dismissed ? 'engaged' : 'waiting');
+  const settledClosed = currentPhase === 'closed' || persistence.completedAt > 0 || snapshot.hubDismissed === true;
 
   // 1. Hub connected
   const hubStatus: OnboardingStepStatus = snapshot.connected
@@ -228,7 +271,13 @@ export function computeOnboardingReadiness(
   };
 
   // 3. Notifications / permissions
-  const notifDone = snapshot.alertsEnabled || snapshot.pushRegistered || persistence.acknowledgedNotificationStep;
+  const hubNotificationsDone = hubNotifications !== undefined && normalizeHubStepStatus(hubNotifications.state) === 'done';
+  const notifDone = snapshot.alertsEnabled ||
+    snapshot.pushRegistered ||
+    persistence.acknowledgedNotificationStep ||
+    hubNotificationsDone ||
+    snapshot.hubDismissed === true ||
+    hubCompleted;
   const notificationsStep: OnboardingChecklistStep = {
     id: 'notifications',
     titleKey: 'craft_onboarding_step_notifications_title',
@@ -263,8 +312,8 @@ export function computeOnboardingReadiness(
   const remainingSteps = steps.filter((step: OnboardingChecklistStep) => step.status !== 'done');
   const blockingRemainingCount = remainingSteps.filter((step: OnboardingChecklistStep) => step.blocking).length;
   const allDone = remainingSteps.length === 0;
-  const showHomeCard = !snapshot.demo && !allDone && !persistence.dismissed;
-  const showSettingsRow = !snapshot.demo && !allDone;
+  const showHomeCard = !snapshot.demo && !settledClosed && !allDone && !persistence.dismissed;
+  const showSettingsRow = !snapshot.demo && !settledClosed && !allDone;
   const primaryNextStep = remainingSteps.length > 0 ? remainingSteps[0] : null;
 
   return {
@@ -274,11 +323,64 @@ export function computeOnboardingReadiness(
     remainingCount: remainingSteps.length,
     blockingRemainingCount,
     allDone,
-    dismissed: persistence.dismissed,
+    dismissed: persistence.dismissed || settledClosed,
+    settledClosed,
+    phase: settledClosed ? 'closed' : currentPhase,
     showHomeCard,
     showSettingsRow,
     primaryNextStep
   };
+}
+
+/**
+ * Settles post-pairing onboarding checklist presentation (`waiting` -> `engaged` | `closed`):
+ * - Already-configured or dismissed Hubs settle immediately to `'closed'` so transient
+ *   computer-sleep dips never re-open the checklist.
+ * - Incomplete Hubs transition to `'engaged'` and remain visible until dismissed or completed.
+ */
+export function reconcileOnboardingChecklist(
+  snapshot: OnboardingReadinessSnapshot,
+  persistence: OnboardingPersistenceState,
+  readinessSettled: boolean = true,
+  nowMs: number = Date.now()
+): OnboardingPersistenceState {
+  if (snapshot.demo || !snapshot.profileId) return persistence;
+  const currentPhase = normalizeChecklistPhase(persistence.phase, persistence.dismissed, persistence.completedAt);
+  if (currentPhase === 'closed' || persistence.completedAt > 0) {
+    return persistence.phase === 'closed' ? persistence : {
+      dismissed: true,
+      completedAt: persistence.completedAt || nowMs,
+      acknowledgedNotificationStep: persistence.acknowledgedNotificationStep,
+      phase: 'closed'
+    };
+  }
+  if (snapshot.hubDismissed === true) {
+    return {
+      dismissed: true,
+      completedAt: persistence.completedAt || nowMs,
+      acknowledgedNotificationStep: true,
+      phase: 'closed'
+    };
+  }
+  if (!snapshot.connected || !readinessSettled) return persistence;
+  const live = computeOnboardingReadiness(snapshot, persistence);
+  if (currentPhase === 'waiting') {
+    if (live.allDone) {
+      return {
+        dismissed: true,
+        completedAt: persistence.completedAt || nowMs,
+        acknowledgedNotificationStep: true,
+        phase: 'closed'
+      };
+    }
+    return {
+      dismissed: persistence.dismissed,
+      completedAt: 0,
+      acknowledgedNotificationStep: persistence.acknowledgedNotificationStep,
+      phase: 'engaged'
+    };
+  }
+  return persistence;
 }
 
 /**

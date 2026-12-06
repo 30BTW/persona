@@ -17,6 +17,10 @@ export const LAB_ID_TODOS_V2: string = 'todos_v2';
 export const LAB_ID_TIMELINE_HIGHLIGHTS: string = 'timeline_highlights';
 export const LAB_ID_TASKS_KERNEL: string = 'tasks_kernel';
 export const LAB_ID_INTELLIGENT_UI_V1: string = 'intelligent_ui_v1';
+export const LAB_ID_SETTINGS_V2: string = 'settings_v2';
+export const LAB_ID_OWNER_WORDS_TRIAGE: string = 'owner_words_triage_enabled';
+export const LAB_ID_VERIFY_DRAWER: string = 'verify_drawer';
+export const VERIFY_DRAWER_STORAGE_KEY: string = 'persona.labs.verify_drawer';
 export const TODOS_V2_MANAGER_HEADER: string = 'X-Persona-Manager';
 
 export const TODOS_V2_AUTO_SEEN_OPTIONS: readonly TodosV2AutoSeen[] = ['off', 'subtasks', 'all_autonomous'];
@@ -334,4 +338,77 @@ export function buildLabsSeenPayload(ids: readonly string[]): Record<string, Obj
   const payload: Record<string, Object> = {};
   payload['labs_seen'] = clean;
   return payload;
+}
+
+export function assistantProfilePathForManager(managerId: string): string {
+  const clean = (managerId || '').trim();
+  return '/api/v1/assistant' + (clean ? '?manager=' + encodeURIComponent(clean) : '');
+}
+
+export function isSettingsV2Supported(raw: Record<string, Object> | undefined): boolean {
+  if (!raw) return false;
+  return typeof raw['settings_v2'] === 'boolean';
+}
+
+/** `settings_v2` is strictly opt-in (`false` by default) on Web/Desktop/Settings Copy admission. */
+export function resolveSettingsV2Enabled(raw: Record<string, Object> | undefined, fallback: boolean = false): boolean {
+  if (!raw) return fallback;
+  const flag = raw['settings_v2'];
+  if (typeof flag === 'boolean') return flag;
+  return fallback;
+}
+
+export function buildSettingsV2TogglePayload(value: boolean): Record<string, Object> {
+  const payload: Record<string, Object> = {};
+  payload['settings_v2'] = value;
+  return payload;
+}
+
+export function isOwnerWordsTriageSupported(raw: Record<string, Object> | undefined): boolean {
+  if (!raw) return false;
+  return typeof raw['owner_words_triage_enabled'] === 'boolean';
+}
+
+/** Module-owned `owner_words_triage_enabled` defaults to `false` when omitted or disabled. */
+export function resolveOwnerWordsTriageEnabled(raw: Record<string, Object> | undefined, fallback: boolean = false): boolean {
+  if (!raw) return fallback;
+  const flag = raw['owner_words_triage_enabled'];
+  if (typeof flag === 'boolean') return flag;
+  return fallback;
+}
+
+export function buildOwnerWordsTriageTogglePayload(value: boolean): Record<string, Object> {
+  const payload: Record<string, Object> = {};
+  payload['owner_words_triage_enabled'] = value;
+  return payload;
+}
+
+const verifyDrawerListeners: Set<(enabled: boolean) => void> = new Set();
+
+export function subscribeVerifyDrawerChange(listener: (enabled: boolean) => void): () => void {
+  verifyDrawerListeners.add(listener);
+  return (): void => {
+    verifyDrawerListeners.delete(listener);
+  };
+}
+
+export function notifyVerifyDrawerChange(enabled: boolean): void {
+  verifyDrawerListeners.forEach((listener: (enabled: boolean) => void) => {
+    try {
+      listener(enabled);
+    } catch (_) {}
+  });
+}
+
+export function parseVerifyDrawerEnabled(raw: string): boolean {
+  const clean = (raw || '').trim().toLowerCase();
+  return clean === '1' || clean === 'true';
+}
+
+export function serializeVerifyDrawerEnabled(enabled: boolean): string {
+  return enabled ? '1' : '0';
+}
+
+export function visualAnswersDensityLabelKey(density: VisualAnswersDensity): string {
+  return 'labs_visual_answers_density_' + density;
 }

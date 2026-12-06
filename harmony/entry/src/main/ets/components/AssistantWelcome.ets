@@ -15,6 +15,8 @@ import {
   defaultOnboardingPersistence,
   ONBOARDING_VIEW_STORAGE_KEY,
   parseOnboardingPersistence,
+  reconcileOnboardingChecklist,
+  resetOnboardingChecklistForUnpair,
   shouldDockChecklistSideBySide
 } from '../core/OnboardingReadiness';
 import { CraftDualShadowUnderlay, CraftSpecularTopRim, PhoneStyle } from '../design/PhoneStyle';
@@ -114,18 +116,29 @@ export struct AssistantWelcome {
   @Local private pressedPlace: string = '';
   @Local private onboardingPersistence: OnboardingPersistenceState = defaultOnboardingPersistence();
   @Local private hubReadinessSteps: HubReadinessStepInput[] = [];
+  @Local private hubReadinessDismissed: boolean = false;
+  @Local private hubReadinessLoaded: boolean = false;
   @Local private checklistSheetOpen: boolean = false;
+  private persistenceLoaded: boolean = false;
+  private persistenceRevision: number = 0;
   private revision: number = 0;
   private ownerKey: string = '';
 
   aboutToAppear(): void { this.reload(); this.loadOnboardingPersistence(); }
-  aboutToDisappear(): void { this.revision++; this.ownerKey = ''; this.helpShown = false; this.checklistSheetOpen = false; }
+  aboutToDisappear(): void { this.revision++; this.persistenceRevision++; this.ownerKey = ''; this.helpShown = false; this.checklistSheetOpen = false; }
   @Monitor('model.profile', 'model.selected', 'model.connected', 'model.features')
   contextChanged(): void { this.reload(); this.loadOnboardingPersistence(); }
 
+  @Monitor('hubReadinessLoaded')
+  hubReadinessLoadedChanged(): void {
+    if (this.hubReadinessLoaded) {
+      this.reconcileOnboardingState(this.model, this.revision);
+    }
+  }
+
   @Computed get onboardingState(): OnboardingReadinessState {
     return computeOnboardingReadiness(
-      buildOnboardingSnapshot(this.model, this.hubReadinessSteps),
+      buildOnboardingSnapshot(this.model, this.hubReadinessSteps, this.hubReadinessDismissed),
       this.onboardingPersistence
     );
   }
@@ -143,14 +156,22 @@ export struct AssistantWelcome {
     const revision = ++this.revision, owner = this.model, key = this.targetKey();
     this.ownerKey = key; this.helpShown = false; this.help = undefined; this.suggestions = [];
     this.hubReadinessSteps = [];
+    this.hubReadinessDismissed = false;
+    this.hubReadinessLoaded = false;
     if (!owner.connected) return;
-    if (!owner.features.includes('assistant_readiness')) { this.suggestions = builtInQuestions(); return; }
+    if (!owner.features.includes('assistant_readiness')) {
+      this.suggestions = builtInQuestions();
+      this.hubReadinessLoaded = true;
+      return;
+    }
     try {
       const result = await owner.repo().call('/api/v1/assistant/readiness');
       if (revision === this.revision && this.model === owner && this.targetKey() === key) {
         this.suggestions = readinessQuestions(result);
         const lookup = typeof owner.machineName === 'function' ? (id: string): string => owner.machineName(id) : undefined;
         this.hubReadinessSteps = parseHubReadinessSteps(result, lookup);
+        this.hubReadinessDismissed = Wire.bool(result, 'dismissed');
+        this.hubReadinessLoaded = true;
       }
     } catch (_) {
       if (revision === this.revision && this.model === owner && this.targetKey() === key) this.suggestions = builtInQuestions();
@@ -284,14 +305,40 @@ export struct AssistantWelcome {
   }
   private loadOnboardingPersistence(): void {
     const owner = this.model;
-    const revision = this.revision;
-    this.onboardingPersistence = defaultOnboardingPersistence();
-    if (owner.profile?.id && typeof owner.captureView === 'function') {
-      owner.captureView(ONBOARDING_VIEW_STORAGE_KEY).read().then((raw: string) => {
-        if (revision === this.revision && this.model === owner) {
-          this.onboardingPersistence = parseOnboardingPersistence(raw);
-        }
-      }).catch(() => {});
+    const revision = ++this.persistenceRevision;
+    const reloadRev = this.revision;
+    this.persistenceLoaded = false;
+    this.onboardingPersistence = resetOnboardingChecklistForUnpair();
+    if (!owner.profile?.id || typeof owner.captureView !== 'function') {
+      this.persistenceLoaded = true;
+      return;
+    }
+    owner.captureView(ONBOARDING_VIEW_STORAGE_KEY).read().then((raw: string) => {
+      if (revision === this.persistenceRevision && this.model === owner) {
+        this.onboardingPersistence = parseOnboardingPersistence(raw);
+        this.persistenceLoaded = true;
+        this.reconcileOnboardingState(owner, reloadRev);
+      }
+    }).catch(() => {
+      if (revision === this.persistenceRevision && this.model === owner) {
+        this.persistenceLoaded = true;
+      }
+    });
+  }
+
+  private reconcileOnboardingState(owner: ClientModel, revision: number): void {
+    if (!this.persistenceLoaded || revision !== this.revision || this.model !== owner || !owner.profile?.id) return;
+    const readinessSettled = this.hubReadinessLoaded || (owner.connected && !owner.features.includes('assistant_readiness'));
+    if (!readinessSettled) return;
+    const snapshot = buildOnboardingSnapshot(owner, this.hubReadinessSteps, this.hubReadinessDismissed);
+    const next = reconcileOnboardingChecklist(snapshot, this.onboardingPersistence, true);
+    if (
+      next.phase !== this.onboardingPersistence.phase ||
+      next.dismissed !== this.onboardingPersistence.dismissed ||
+      next.completedAt !== this.onboardingPersistence.completedAt
+    ) {
+      this.onboardingPersistence = next;
+      saveOnboardingPersistence(owner, next).catch(() => {});
     }
   }
 
@@ -327,7 +374,8 @@ export struct AssistantWelcome {
     const next: OnboardingPersistenceState = {
       dismissed: true,
       completedAt: this.onboardingPersistence.completedAt,
-      acknowledgedNotificationStep: this.onboardingPersistence.acknowledgedNotificationStep
+      acknowledgedNotificationStep: this.onboardingPersistence.acknowledgedNotificationStep,
+      phase: 'closed'
     };
     this.onboardingPersistence = next;
     this.checklistSheetOpen = false;
@@ -338,7 +386,8 @@ export struct AssistantWelcome {
     const next: OnboardingPersistenceState = {
       dismissed: true,
       completedAt: Date.now(),
-      acknowledgedNotificationStep: true
+      acknowledgedNotificationStep: true,
+      phase: 'closed'
     };
     this.onboardingPersistence = next;
     this.checklistSheetOpen = false;

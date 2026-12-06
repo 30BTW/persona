@@ -266,14 +266,22 @@ export struct SettingsDirectory {
 
   aboutToAppear(): void { this.mounted=true; this.query=this.initialQuery; this.meeting.open(this.model); this.readHubStatus(); }
   aboutToDisappear():void { this.mounted=false; this.statusRevision++; this.meeting.close(); }
-  @Monitor('model.profile','model.features','model.connected') meetingOwnerChanged():void { this.meeting.open(this.model);this.readHubStatus(); }
+  @Monitor('model.profile','model.features','model.connected') meetingOwnerChanged():void {
+    this.meeting.open(this.model);
+    this.readHubStatus();
+    this.loadOnboardingPersistence();
+  }
   private loadOnboardingPersistence(): void {
     this.onboardingPersistence = defaultOnboardingPersistence();
     if (!this.model.profile?.id || typeof this.model.captureView !== 'function') {
+      this.checklistRefreshRev++;
       return;
     }
     this.model.captureView(ONBOARDING_VIEW_STORAGE_KEY).read().then((raw: string) => {
-      if (this.mounted) this.onboardingPersistence = parseOnboardingPersistence(raw);
+      if (this.mounted) {
+        this.onboardingPersistence = parseOnboardingPersistence(raw);
+        this.checklistRefreshRev++;
+      }
     }).catch(() => {});
   }
   private handleChecklistAction(action: OnboardingStepAction): void {
@@ -411,7 +419,8 @@ export struct SettingsDirectory {
         const next: OnboardingPersistenceState = {
           dismissed: true,
           completedAt: Date.now(),
-          acknowledgedNotificationStep: true
+          acknowledgedNotificationStep: true,
+          phase: 'closed'
         };
         this.onboardingPersistence = next;
         this.checklistOpen = false;

@@ -229,6 +229,23 @@ export interface MessageImageGalleryEntry {
   itemId: string;
   remotePath: string;
   target: string;
+  sourceMachine?: string;
+  imageVersion?: string;
+}
+
+export function transcriptItemSourceMachine(item: JsonObject | undefined): string {
+  if (!item) return '';
+  const raw = item['source_machine'];
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+export function transcriptItemImageVersion(item: JsonObject | undefined): string {
+  if (!item) return '';
+  const img = viewedObject(item['image']);
+  const imgVer = img && typeof img['version'] === 'string' ? (img['version'] as string).trim() : '';
+  if (imgVer) return imgVer;
+  const topVer = item['version'];
+  return typeof topVer === 'string' ? topVer.trim() : '';
 }
 
 /** A loaded image keeps its exact transcript source and authenticated chat target. */
@@ -285,6 +302,9 @@ interface UserImagePart {
   itemId: string;
   imageId: string;
   imageIds: string[];
+  sourceMachine?: string;
+  imageVersion?: string;
+  imageMeta?: Record<string, Record<string, string>>;
 }
 
 /** The provider writes a single prompt as entry#0, entry#1, etc. Keep its pictures above its first text block. */
@@ -305,6 +325,15 @@ export function groupUserImages<T extends UserImagePart>(messages: T[]): T[] {
     if (pictures.length) {
       const anchor = siblings.find(message => !message.imageId) || first;
       anchor.imageIds = pictures.map(message => message.imageId);
+      if (!anchor.imageMeta) anchor.imageMeta = {};
+      for (const pic of pictures) {
+        const meta: Record<string, string> = {};
+        const sm = pic.imageMeta?.[pic.imageId]?.['sourceMachine'] || pic.sourceMachine || '';
+        const ver = pic.imageMeta?.[pic.imageId]?.['imageVersion'] || pic.imageVersion || '';
+        if (sm) meta['sourceMachine'] = sm;
+        if (ver) meta['imageVersion'] = ver;
+        if (sm || ver) anchor.imageMeta[pic.imageId] = meta;
+      }
       for (const message of siblings) if (message === anchor || !message.imageId) result.push(message);
     } else result.push(...siblings);
     i = end;
@@ -319,6 +348,9 @@ export interface ConversationImageMessage {
   imageId: string;
   imageIds?: readonly string[];
   imagePaths: string[];
+  sourceMachine?: string;
+  imageVersion?: string;
+  imageMeta?: Record<string, Record<string, string>>;
 }
 export function conversationImageKey(target: string, messageId: string, kind: string, source: string, index: number = 0): string {
   return JSON.stringify([target, messageId, kind, source, index]);
@@ -332,7 +364,13 @@ export function messageAttachmentImages(message: ConversationImageMessage, targe
     if (path) entries.push({key: conversationImageKey(target, message.id, 'path', path, index), itemId:'', remotePath:path, target});
   }
   for (const itemId of message.imageIds?.length ? message.imageIds : message.imageId ? [message.imageId] : []) {
-    entries.push({key: conversationImageKey(target, message.id, 'item', itemId), itemId, remotePath:'', target});
+    const entry: MessageImageGalleryEntry = {key: conversationImageKey(target, message.id, 'item', itemId), itemId, remotePath:'', target};
+    const meta = message.imageMeta?.[itemId];
+    const sourceMachine = (meta?.['sourceMachine'] || message.sourceMachine || '').trim();
+    const imageVersion = (meta?.['imageVersion'] || message.imageVersion || '').trim();
+    if (sourceMachine) entry.sourceMachine = sourceMachine;
+    if (imageVersion) entry.imageVersion = imageVersion;
+    entries.push(entry);
   }
   return entries;
 }

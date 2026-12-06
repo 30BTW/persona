@@ -68,7 +68,14 @@ import { BeautifulElapsedTimer, BeautifulSendStatusAccessory, PixelLoader } from
 import { ConversationPhotoViewer } from './ConversationPhotoViewer';
 import { ImageAnnotationEditor } from './ImageAnnotationEditor';
 import { buildDemoAnnotationSamplePng } from '../core/ImageAnnotation';
-import { conversationImageEntries, conversationImageKey, attachmentFileName, messageAttachmentImages } from '../core/MessageImageGallery';
+import {
+  conversationImageEntries,
+  conversationImageKey,
+  attachmentFileName,
+  messageAttachmentImages,
+  transcriptItemSourceMachine,
+  transcriptItemImageVersion
+} from '../core/MessageImageGallery';
 import type { MessageImageGalleryEntry, LoadedMessageImage, ConversationPhotoRequest } from '../core/MessageImageGallery';
 import { MarkdownText } from './MarkdownText';
 import { offersReplyTranslation, ttsLocaleForTarget } from '../core/ReplyTranslation';
@@ -3846,7 +3853,12 @@ export struct Conversation {
     ForEach(step.images.slice(), (item: TranscriptItem) => {
       TranscriptImage({ model: this.model, itemId: item.id, active: this.active && message.ownerTarget === this.model.target(),
         sourceKey: this.imageKey(message, 'tool', item.id), galleryEntries: this.imageGallery,
-        galleryIndex: this.imageIndex(message, 'tool', item.id), onPreview:(request: ConversationPhotoRequest) => this.showPhoto(request), onEdit: (image: LoadedMessageImage) => this.editReceivedImage(image),
+        galleryIndex: this.imageIndex(message, 'tool', item.id),
+        maximumThumbnailWidth: Math.max(1, Math.round(Math.min(Tokens.readingMax, this.bubbleMaximum))),
+        maximumThumbnailHeight: Math.max(1, Math.round(Math.min(Tokens.readingMax, this.bubbleMaximum))),
+        sourceMachine: transcriptItemSourceMachine(item),
+        imageVersion: transcriptItemImageVersion(item),
+        onPreview:(request: ConversationPhotoRequest) => this.showPhoto(request), onEdit: (image: LoadedMessageImage) => this.editReceivedImage(image),
         onAskPersonaText:(text: string) => this.insertTextIntoDraft(text), onQuoteText:(text: string) => this.quoteTextFromImage(text),
         onCreateTodoText:(text: string): Promise<void> => this.createTodoFromSelection(text) })
     }, (item: TranscriptItem) => this.imageKey(message, 'tool', item.id))

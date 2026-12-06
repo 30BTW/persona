@@ -11,6 +11,7 @@ import {
   defaultOnboardingPersistence,
   ONBOARDING_VIEW_STORAGE_KEY,
   parseOnboardingPersistence,
+  resetOnboardingChecklistForUnpair,
   serializeOnboardingPersistence
 } from '../core/OnboardingReadiness';
 import { Colors } from '../design/Colors';
@@ -32,7 +33,9 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
  */
 export function buildOnboardingSnapshot(
   model: ClientModel,
-  hubSteps?: readonly HubReadinessStepInput[]
+  hubSteps?: readonly HubReadinessStepInput[],
+  hubDismissed: boolean = false,
+  hubReady: boolean = false
 ): OnboardingReadinessSnapshot {
   const profile = model.profile;
   const roster = model.directoryMachines.filter((r: ResourceRow) =>
@@ -42,6 +45,12 @@ export function buildOnboardingSnapshot(
   const onlineMachines = machines.filter((r: ResourceRow) => machineOnline(r));
   const firstMachineName = machines.length > 0 ? (machines[0].title || machines[0].id) : '';
   const hasSentMessage = model.messages.some((m) => m.role === 'user');
+  const legacyConfiguredHub = !model.demo &&
+    model.connected &&
+    Array.isArray(model.features) &&
+    !model.features.includes('assistant_readiness') &&
+    onlineMachines.length > 0 &&
+    (model.sessions.length > 0 || model.conversations.length > 1 || hasSentMessage);
   return {
     connected: model.connected,
     demo: model.demo,
@@ -54,7 +63,9 @@ export function buildOnboardingSnapshot(
     conversationCount: model.conversations.length,
     sessionCount: model.sessions.length,
     hasSentMessage,
-    hubSteps
+    hubSteps,
+    hubDismissed,
+    hubReady: hubReady || legacyConfiguredHub
   };
 }
 
@@ -382,7 +393,7 @@ export struct ChecklistSettingsRow {
 
   private loadPersistence(): void {
     const rev = ++this.loadRevision;
-    this.persistence = defaultOnboardingPersistence();
+    this.persistence = resetOnboardingChecklistForUnpair();
     if (!this.model.profile?.id || typeof this.model.captureView !== 'function') {
       return;
     }
@@ -497,4 +508,11 @@ export async function saveOnboardingPersistence(
   if (!model.profile.id) return;
   const lease = model.captureView(ONBOARDING_VIEW_STORAGE_KEY);
   await lease.write(serializeOnboardingPersistence(state));
+}
+
+/** Clears local onboarding persistence cleanly when a Hub is unpaired. */
+export async function clearOnboardingPersistence(model: ClientModel): Promise<void> {
+  if (!model.profile?.id || typeof model.captureView !== 'function') return;
+  const lease = model.captureView(ONBOARDING_VIEW_STORAGE_KEY);
+  await lease.write(serializeOnboardingPersistence(resetOnboardingChecklistForUnpair()));
 }

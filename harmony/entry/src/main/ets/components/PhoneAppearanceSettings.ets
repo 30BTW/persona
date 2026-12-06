@@ -18,6 +18,9 @@ import { tr } from '../design/Strings';
 import { Haptics } from '../platform/Haptics';
 import { HAND_PREFERENCE_MODES, HandPreferenceMode } from '../core/HandPreference';
 import { nativeHandPreference, NativeHandPreference } from '../platform/NativeHandPreference';
+import { assistantProfilePathForManager, managerHeader, resolveSettingsV2Enabled } from '../core/LabsSettings';
+import { shouldShowSettingsCopyEntry } from '../core/SettingsCopy';
+import { SettingsCopySheet } from './SettingsCopySheet';
 
 const NAVIGATION: string[] = ['merged','separate'];
 const DISPLAY: string[] = ['avatar','compact','cards','list'];
@@ -38,16 +41,133 @@ export struct PhoneAppearanceSettings {
     this.ownerScope = this.model.scope();
     this.ownerGeneration = this.model.connectionGeneration();
     this.model.loadNextSuggestions().catch(() => undefined);
+    void this.loadSettingsV2State();
   }
   @Monitor('model.profile', 'model.connected')
   nextSuggestionsOwnerChanged(): void {
     this.model.loadNextSuggestions().catch(() => undefined);
+    void this.loadSettingsV2State();
   }
-  aboutToDisappear(): void { this.owner = undefined; }
+  aboutToDisappear(): void { this.owner = undefined; this.settingsV2Seq++; }
   @Local textSize: PhoneTextSizePreference = phoneTextSize;
   @Local environment: NativeEnvironment = nativeEnvironment;
   @Local handPreference: NativeHandPreference = nativeHandPreference;
   @Local private pressedStyleKey: string = '';
+  @Local private settingsV2Enabled: boolean = false;
+  @Local private settingsCopyOpen: boolean = false;
+  private settingsV2Seq: number = 0;
+
+  private activeManagerId(): string {
+    return (this.model.profile.manager || this.model.rosterDefaultId || '').trim();
+  }
+
+  private activeManagerName(): string {
+    const id = this.activeManagerId();
+    const list = this.model.listedManagers();
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === id && list[i].title) return list[i].title;
+    }
+    return id || tr('persona');
+  }
+
+  private async loadSettingsV2State(): Promise<void> {
+    const seq = ++this.settingsV2Seq;
+    const owner = this.model;
+    if (!owner.connected && !owner.demo) {
+      this.settingsV2Enabled = false;
+      return;
+    }
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const manager = this.activeManagerId();
+    try {
+      const assistant = await owner.repo().call(
+        assistantProfilePathForManager(manager),
+        'GET',
+        {},
+        '',
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        managerHeader(manager)
+      );
+      if (seq !== this.settingsV2Seq || this.owner !== this.model || !owner.owns(generation, scope)) return;
+      this.settingsV2Enabled = resolveSettingsV2Enabled(assistant, false);
+    } catch (_) {
+      if (seq === this.settingsV2Seq && this.owner === this.model) {
+        this.settingsV2Enabled = false;
+      }
+    }
+  }
+
+  private canShowSettingsCopy(): boolean {
+    if (!this.model.connected && !this.model.demo) return false;
+    const managerCount = this.model.listedManagers().filter((r: ResourceRow) => !r.isInstallingManager()).length;
+    return shouldShowSettingsCopyEntry(managerCount, this.settingsV2Enabled);
+  }
+
+  @Builder settingsCopyRow() {
+    if (this.canShowSettingsCopy()) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: Tokens.spaceM }) {
+          SymbolGlyph($r('sys.symbol.square_and_pencil'))
+            .fontSize('20vp')
+            .fontColor([Colors.iconAccent])
+            .width(32)
+            .accessibilityLevel('no')
+          Column({ space: Tokens.spaceXxs }) {
+            Text(tr('settings_copy_to_others'))
+              .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('cardTitle'))
+              .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+              .fontColor(Colors.ink)
+            Text(tr('settings_copy_isolation_note'))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.secondary)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          SymbolGlyph(Symbols.expand).fontSize('14vp').fontColor([Colors.secondary]).accessibilityLevel('no')
+        }
+        .width('100%')
+        .constraintSize({ minHeight: Tokens.controlTouch })
+        .padding({ left: 14, right: 16, top: 12, bottom: 12 })
+        .backgroundColor(Colors.card(true))
+        .borderRadius(PhoneStyle.cardRadius)
+        .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: PhoneStyle.cardRadius })
+        .shadow(PhoneStyle.cardElevation(this.environment.dark))
+      }
+      .width('100%')
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .margin({ top: 16 })
+      .accessibilityGroup(true)
+      .accessibilityText(tr('settings_copy_to_others') + ' · ' + tr('settings_copy_isolation_note'))
+      .onClick(() => {
+        if (!this.active) return;
+        Haptics.tap();
+        this.settingsCopyOpen = true;
+      })
+      .id('settings.appearance.settings_copy')
+    }
+  }
+
+  @Builder settingsCopySheetBuilder() {
+    SettingsCopySheet({
+      model: this.model,
+      sourceManagerId: this.activeManagerId(),
+      sourceManagerName: this.activeManagerName(),
+      onClose: () => {
+        this.settingsCopyOpen = false;
+      }
+    })
+  }
 
   private selected(page: string): string {
     if (page === 'phone_look_color') return this.look.accentId;
@@ -745,9 +865,10 @@ export struct PhoneAppearanceSettings {
       .shadow(PhoneStyle.cardElevation(this.environment.dark))
   }
   build() {
-    ForEach([this.route], (page: string) => {
-      Scroll() {
-        Column({space:0}) {
+    Column() {
+      ForEach([this.route], (page: string) => {
+        Scroll() {
+          Column({space:0}) {
           if (page==='appearance') {
             Text(tr('phone_settings_display'))
               .fontSize(Tokens.typeSize('largeTitle', this.environment.isCompactSlab))
@@ -767,6 +888,7 @@ export struct PhoneAppearanceSettings {
             if (this.model.agentsDisplaySupported) this.herdrTabSwitch()
             if (this.model.keepSeenUnreadSupported) this.keepSeenUnreadSwitch()
             if (this.model.hideAgentIntroducedUnreadSupported) this.quietAgentIntroducedSwitch()
+            this.settingsCopyRow()
           }
           else if (page==='phone_look_color') { this.colors(); this.caption('phone_look_color_footer'); }
           else if (page==='phone_look_style') {
@@ -791,8 +913,17 @@ export struct PhoneAppearanceSettings {
             if (page==='phone_look_scheme' || page==='phone_look_navigation') this.caption(page+'_footer')
           }
         }.width('100%').alignItems(HorizontalAlign.Start).padding({left:16,right:16,top:page==='appearance' || page==='phone_look_layout' ? 0 : 35,bottom:40})
-      }.width('100%').height('100%').scrollBar(BarState.Off).align(Alignment.TopStart)
-        .backgroundColor(Colors.sheetBackground).id('settings.appearance.page.'+page)
-    },(page:string)=>page)
+        }.width('100%').height('100%').scrollBar(BarState.Off).align(Alignment.TopStart)
+          .backgroundColor(Colors.sheetBackground).id('settings.appearance.page.'+page)
+      },(page:string)=>page)
+    }
+    .width('100%')
+    .height('100%')
+    .bindSheet($$this.settingsCopyOpen, this.settingsCopySheetBuilder(), {
+      height: SheetSize.LARGE,
+      showClose: false,
+      dragBar: true,
+      backgroundColor: Colors.sheetBackground
+    })
   }
 }

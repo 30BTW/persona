@@ -29,6 +29,12 @@ import {
   summarizeAcceptVerificationCounts,
   VerificationCandidate
 } from '../core/AcceptVerifications';
+import {
+  parseVerifyDrawerEnabled,
+  subscribeVerifyDrawerChange,
+  VERIFY_DRAWER_STORAGE_KEY
+} from '../core/LabsSettings';
+import { VerifyDrawerSheet } from './VerifyDrawerSheet';
 
 const STAGES: string[] = ['plan', 'develop', 'review', 'merge', 'deploy', 'verify'];
 
@@ -44,19 +50,68 @@ export struct AssistantBriefCard {
   @Local stageWidth: number = 0;
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private needsTimeNow: number = Date.now();
+  @Local private verifyDrawerEnabled: boolean = false;
+  @Local private verifyDrawerOpen: boolean = false;
+  @Local private verifyDrawerRow: Record<string, Object> | undefined = undefined;
   private lastItemId: string = '';
   private needsTickTimer: number = -1;
+  private unsubscribeVerifyDrawer: (() => void) | undefined;
 
   aboutToAppear(): void {
     this.lastItemId = Wire.text(this.item, 'id');
     this.needsTimeNow = Date.now();
     this.needsTickTimer = setInterval(() => { this.needsTimeNow = Date.now(); }, 60000);
+    this.unsubscribeVerifyDrawer = subscribeVerifyDrawerChange((enabled: boolean) => {
+      this.verifyDrawerEnabled = enabled;
+    });
+    this.refreshVerifyDrawerPref();
   }
 
   aboutToDisappear(): void {
     if (this.needsTickTimer !== -1) {
       clearInterval(this.needsTickTimer);
       this.needsTickTimer = -1;
+    }
+    if (this.unsubscribeVerifyDrawer) {
+      this.unsubscribeVerifyDrawer();
+      this.unsubscribeVerifyDrawer = undefined;
+    }
+  }
+
+  @Monitor('active', 'model.profile')
+  onVerifyDrawerScopeChanged(): void {
+    this.refreshVerifyDrawerPref();
+  }
+
+  private refreshVerifyDrawerPref(): void {
+    if (!this.model?.profile?.id || typeof this.model.captureView !== 'function') return;
+    this.model.captureView(VERIFY_DRAWER_STORAGE_KEY).read().then((raw: string) => {
+      this.verifyDrawerEnabled = parseVerifyDrawerEnabled(raw);
+    }).catch(() => {});
+  }
+
+  private openVerifyDrawer(row: Record<string, Object>): void {
+    Haptics.selection();
+    this.verifyDrawerRow = row;
+    this.verifyDrawerOpen = true;
+  }
+
+  @Builder verifyDrawerSheetBuilder() {
+    if (this.verifyDrawerRow) {
+      VerifyDrawerSheet({
+        model: this.model,
+        feed: this.feed,
+        item: this.item,
+        row: this.verifyDrawerRow,
+        active: this.owned(),
+        showsOpen: !!this.destination('accept', this.verifyDrawerRow),
+        onOpen: () => {
+          if (this.verifyDrawerRow) this.openRow('accept', this.verifyDrawerRow);
+        },
+        onClose: () => {
+          this.verifyDrawerOpen = false;
+        }
+      })
     }
   }
 
@@ -436,6 +491,20 @@ export struct AssistantBriefCard {
             onOpen: () => this.openRow(section, row)})
         }
       }.width('100%')
+      if (section === 'accept' && this.verifyDrawerEnabled) {
+        Button(tr('verify_drawer_open_action'), { type: ButtonType.Capsule })
+          .constraintSize({ minHeight: 32 })
+          .responseRegion({ x: 0, y: -6, width: '100%', height: Tokens.controlBar })
+          .padding({ left: 12, right: 12 })
+          .backgroundColor(Colors.control)
+          .fontColor(Colors.link)
+          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .accessibilityText(tr('verify_drawer_open_action') + ' ' + Wire.text(row, 'title'))
+          .onClick(() => { this.openVerifyDrawer(row); })
+          .id('assistant.brief.verify_drawer.' + Wire.text(row, 'id'))
+      }
       if (section === 'accept' && Wire.text(row, 'verdict')) {
         Text(Wire.text(row, 'verdict'))
           .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
@@ -576,5 +645,14 @@ export struct AssistantBriefCard {
       if (this.setupRows.length) { Divider().color(Colors.divider); this.setup() }
     }.width('100%').alignItems(HorizontalAlign.Start).padding(PhoneStyle.page).backgroundColor(Colors.surface)
       .border({width: Tokens.divider, color: Colors.divider, radius: Tokens.card}).borderRadius(Tokens.card).id('assistant.brief.card')
+      .bindSheet($$this.verifyDrawerOpen, this.verifyDrawerSheetBuilder(), {
+        height: SheetSize.LARGE,
+        showClose: false,
+        dragBar: true,
+        backgroundColor: Colors.sheetBackground,
+        onDisappear: () => {
+          this.verifyDrawerOpen = false;
+        }
+      })
   }
 }

@@ -89,6 +89,8 @@ export struct MessagePictureBlock {
       galleryIndex: this.galleryIndices.get(source.key) ?? -1,
       maximumThumbnailWidth: Math.max(1, Math.round(tile.width)),
       maximumThumbnailHeight: Math.max(1, Math.round(tile.height)),
+      sourceMachine: source.sourceMachine || '',
+      imageVersion: source.imageVersion || '',
       fillTile: true,
       tileRadius: single ? Tokens.bubble : MESSAGE_PICTURE_INNER_RADIUS,
       moreOverlayCount: moreCount,

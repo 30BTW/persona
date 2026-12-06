@@ -103,7 +103,7 @@ import { LocalStore } from '../platform/LocalStore';
 import { sessionRelations, SessionRelations, unavailableSessionSources } from './SessionRelations';
 import { SessionArchive } from './SessionArchive';
 import { HubRepository, segment } from './HubRepository';
-import { groupUserImages } from '../core/MessageImageGallery';
+import { groupUserImages, transcriptItemImageVersion, transcriptItemSourceMachine } from '../core/MessageImageGallery';
 import { Wire, ResourceRow, ChatMessage, Decision, HubProfile, HeldAgentMessage, ImageLimits } from './Wire';
 import { tr, Strings } from '../design/Strings';
 import { withSourceContext, messageDisplay } from './Compatibility';
@@ -112,7 +112,15 @@ import { TranscriptModel } from './TranscriptModel';
 import type { TranscriptLoadState } from './TranscriptModel';
 import type { ItemsErrorKind } from '../core/ItemsLoadRecovery';
 import { Pairing, PairingTarget } from '../platform/Pairing';
-import { CENTER_GRACE_MS, CENTER_RECHECK_MS, canonicalUrlKey, isPrivateOrLanHost } from '../core/MeshPairing';
+import {
+  CENTER_GRACE_MS,
+  CENTER_RECHECK_MS,
+  canonicalUrlKey,
+  candidateTlsPin,
+  isAllowedAltAddress,
+  isPrivateOrLanHost,
+  normalizeAltCandidateUrl
+} from '../core/MeshPairing';
 import { ConversationPlanReplay } from '../core/ConversationPlan';
 import type { ConversationPlan } from '../core/ConversationPlan';
 import { isAgentInput, recordedDuration } from '../core/AgentEvents';
@@ -2281,7 +2289,7 @@ export class ClientModel {
     let proxy: SshProxyLease | undefined;
     const viaList = (profile.viaAddresses || []).slice();
     let activeAddress = profile.baseUrl;
-    let activePin = profile.pin;
+    let activePin = candidateTlsPin(profile.pin, false, profile.baseUrl);
     let activeIsVia = false;
     try {
       await this.ssh.bind(this, (): boolean => this.foreground && !this.retired && !this.forgettingProfiles.has(profile.id));
@@ -2299,7 +2307,7 @@ export class ClientModel {
         const chosen = await Pairing.reachable(profile.baseUrl, profile.addresses,
           profile.hubId, profile.pin, current, access, required);
         activeAddress = chosen;
-        activePin = profile.pin;
+        activePin = candidateTlsPin(profile.pin, false, chosen);
         activeIsVia = false;
         return chosen;
       };
@@ -2324,7 +2332,7 @@ export class ClientModel {
       }
       if (!this.owns(generation, scope) || !this.foreground) return;
       if (!proxy && (policy === 'always' || policy === 'fallback')) this.ssh.usingDirectAddress();
-      if (!activeIsVia && address !== profile.baseUrl) { profile.addresses = Array.from(new Set<string>([profile.baseUrl].concat(profile.addresses))).filter((value: string) => value !== address && value.startsWith('https://')); profile.baseUrl = address; await this.saveProfiles(); }
+      if (!activeIsVia && address !== profile.baseUrl) { profile.addresses = Array.from(new Set<string>([profile.baseUrl].concat(profile.addresses))).filter((value: string) => value !== address && isAllowedAltAddress(value)); profile.baseUrl = address; await this.saveProfiles(); }
       this.activeUrl = activeAddress;
       this.activeRouteVia = activeIsVia;
     } catch (error) { if (this.owns(generation, scope)) this.connectionFailure(error as Error); return; }
@@ -4855,6 +4863,16 @@ export class ClientModel {
         message.role = 'next_step'; message.nextStep = row.proposal;
       } else if (row.kind === 'image') {
         message.role = item.role === 'user' ? 'user' : 'assistant'; message.imageId = item.id;
+        const itemMachine = transcriptItemSourceMachine(item);
+        const itemVer = transcriptItemImageVersion(item);
+        message.sourceMachine = itemMachine;
+        message.imageVersion = itemVer;
+        if (item.id && (itemMachine || itemVer)) {
+          const meta: Record<string, string> = {};
+          if (itemMachine) meta['sourceMachine'] = itemMachine;
+          if (itemVer) meta['imageVersion'] = itemVer;
+          message.imageMeta[item.id] = meta;
+        }
       } else if (row.kind === 'event' || (row.kind === 'input' && isAgentInput(item))) {
         message.role = 'event'; message.event = item;
       } else if (row.kind === 'input') {
@@ -6533,57 +6551,15 @@ export class ClientModel {
 
   /** Normalizes a candidate Hub alternate URL matching `HubTransport.normalizeBaseUrl()` and `EndpointConfig` (`https://`-only). */
   private normalizeCandidateHubUrl(raw: string): string {
-    const trimmed = (raw || '').trim();
-    if (!trimmed || trimmed.length > 2048 || /[\s\r\n\\\u0000-\u001f\u007f]/.test(trimmed)) return '';
-    const m = /^(https?):\/\/([^/?#]+)(\/[^?#]*)?$/i.exec(trimmed);
-    if (!m || m[1].toLowerCase() !== 'https') return '';
-    const authority = m[2];
-    const rawPath = m[3] || '';
-    if (authority.includes('@')) return '';
-    let host = '';
-    let portText = '';
-    if (authority.startsWith('[')) {
-      const closeIdx = authority.indexOf(']');
-      if (closeIdx <= 1) return '';
-      host = authority.slice(0, closeIdx + 1).toLowerCase();
-      const rest = authority.slice(closeIdx + 1);
-      if (rest.length > 0) {
-        if (!rest.startsWith(':')) return '';
-        portText = rest.slice(1);
-      }
-      if (!/^\[[0-9a-f:.]+\]$/.test(host)) return '';
-    } else {
-      const firstColon = authority.indexOf(':');
-      const lastColon = authority.lastIndexOf(':');
-      if (firstColon !== lastColon) return '';
-      host = (firstColon >= 0 ? authority.slice(0, firstColon) : authority).toLowerCase();
-      portText = firstColon >= 0 ? authority.slice(firstColon + 1) : '';
-      if (!host || host.includes('..') || host.startsWith('.') || host.endsWith('.') ||
-          host.startsWith('-') || host.endsWith('-') || !/^[a-z0-9.-]+$/.test(host)) {
-        return '';
-      }
-      if (!host.includes('.') && host !== 'localhost') return '';
+    try {
+      const normalized = normalizeAltCandidateUrl(raw);
+      return isAllowedAltAddress(normalized) ? normalized : '';
+    } catch (_) {
+      return '';
     }
-    let port = 443;
-    if (portText.length > 0) {
-      if (!/^\d{1,5}$/.test(portText)) return '';
-      port = Number(portText);
-      if (!Number.isInteger(port) || port < 1 || port > 65535) return '';
-    }
-    if (rawPath.length > 0) {
-      for (const part of rawPath.split('/')) {
-        let decoded = '';
-        try { decoded = decodeURIComponent(part); } catch (_) { return ''; }
-        if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) return '';
-      }
-    }
-    const strippedPath = rawPath.replace(/\/+$/, '');
-    const normalizedPath = strippedPath === '' || strippedPath === '/' ? '' : strippedPath;
-    const portSuffix = port !== 443 ? ':' + String(port) : '';
-    return 'https://' + host + portSuffix + normalizedPath + '/';
   }
 
-  /** Updates post-pairing candidate Hub addresses (`https://`-only, max 8) and refreshes active transport. */
+  /** Updates post-pairing candidate Hub addresses (`https://` or direct LAN `http://`, max 8) and refreshes active transport. */
   async updateHubAddresses(hubId: string, addresses: string[]): Promise<boolean> {
     const cleanId = (hubId || this.profile.id || '').trim();
     if (!cleanId) return false;

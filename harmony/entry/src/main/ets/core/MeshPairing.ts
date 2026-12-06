@@ -190,6 +190,120 @@ export function normalizeViaHttpsUrl(raw: string): string {
   return formatNormalizedBaseUrl(parts);
 }
 
+/**
+ * Whether `host` is a non-loopback, non-link-local direct LAN host suitable for `http://` fallback (`#24110`):
+ * `.local` / `.lan` / `.home.arpa` / `.internal`, RFC1918 IPv4, or RFC4193 IPv6 ULA (`fc00::/7`).
+ */
+export function isLanHttpAltHostname(rawHost: string): boolean {
+  let host = (rawHost || '').trim().toLowerCase().replace(/\.+$/, '');
+  if (!host) return false;
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.slice(1, -1);
+    const zoneIdx = host.indexOf('%');
+    if (zoneIdx >= 0) host = host.slice(0, zoneIdx);
+    if (host === '::1' || host === '::' || host.startsWith('fe80:')) return false;
+    if (/^f[cd][0-9a-f]{0,2}(?::|$)/.test(host)) return true;
+    if (host.startsWith('::ffff:')) {
+      const mapped = host.slice(7);
+      if (/^\d+\.\d+\.\d+\.\d+$/.test(mapped)) host = mapped;
+      else return false;
+    } else {
+      return false;
+    }
+  }
+  if (host === 'localhost' || host.endsWith('.localhost')) return false;
+  if (host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.home.arpa') || host.endsWith('.internal')) {
+    return !host.startsWith('.');
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return false;
+  const a = Number(ipv4[1]);
+  const b = Number(ipv4[2]);
+  const c = Number(ipv4[3]);
+  const d = Number(ipv4[4]);
+  if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+  if (a === 127 || a === 0 || (a === 169 && b === 254)) return false;
+  if (a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  return false;
+}
+
+/** Whether a candidate URL targets an eligible direct LAN address for plaintext HTTP pairing/fallback. */
+export function isLanAltUrl(rawUrl: string): boolean {
+  const parts = parseCandidateUrlParts(rawUrl, false);
+  return !!parts && parts.scheme === 'http' && isLanHttpAltHostname(parts.host);
+}
+
+/** Whether a candidate address is permitted as a saved Hub alternate (`https://` or direct LAN `http://`). */
+export function isAllowedAltAddress(rawUrl: string): boolean {
+  const parts = parseCandidateUrlParts(rawUrl, false);
+  if (!parts) return false;
+  return parts.scheme === 'https' || isLanHttpAltHostname(parts.host);
+}
+
+/** Normalize an `alt` candidate: allows any valid `https://` URL OR a direct LAN `http://` URL; rejects public `http://`. */
+export function normalizeAltCandidateUrl(raw: string): string {
+  const parts = parseCandidateUrlParts(raw, false);
+  if (!parts) throw new Error('invalid_pairing');
+  if (parts.scheme === 'https') return formatNormalizedBaseUrl(parts);
+  if (parts.scheme === 'http' && isLanHttpAltHostname(parts.host)) {
+    return formatNormalizedBaseUrl(parts);
+  }
+  throw new Error('invalid_pairing');
+}
+
+/**
+ * Parse, validate (`https://` or LAN `http://`), deduplicate, bound (`MAX_ALT_CANDIDATES`), and order `alt` candidates
+ * with `https://` entries before `http://` LAN fallback entries.
+ */
+export function parseAltCandidates(
+  rawAlt: readonly string[],
+  excludeUrls: readonly string[] = []
+): string[] {
+  if (rawAlt.length > MAX_ALT_CANDIDATES) {
+    throw new Error('invalid_pairing');
+  }
+  const seen = new Set<string>();
+  for (const excluded of excludeUrls) {
+    if (typeof excluded === 'string' && excluded.trim()) {
+      seen.add(canonicalUrlKey(excluded));
+    }
+  }
+  const httpsAlts: string[] = [];
+  const lanHttpAlts: string[] = [];
+  for (const item of rawAlt) {
+    const normalized = normalizeAltCandidateUrl(item);
+    const key = canonicalUrlKey(normalized);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (normalized.startsWith('https://')) httpsAlts.push(normalized);
+    else lanHttpAlts.push(normalized);
+  }
+  return httpsAlts.concat(lanHttpAlts);
+}
+
+/** Parse and validate `alt` array from a `POST /api/v1/auth/pair-codes` JSON payload. */
+export function parsePairCodeAltPayload(
+  payload: Record<string, Object> | null | undefined,
+  excludeUrls: readonly string[] = []
+): string[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const rawAlt = payload['alt'];
+  if (rawAlt === undefined || rawAlt === null) return [];
+  if (!Array.isArray(rawAlt)) {
+    throw new Error('invalid_pairing');
+  }
+  const strings: string[] = [];
+  for (const entry of rawAlt as Object[]) {
+    if (typeof entry !== 'string') {
+      throw new Error('invalid_pairing');
+    }
+    strings.push(entry);
+  }
+  return parseAltCandidates(strings, excludeUrls);
+}
+
 /** Normalize a primary pairing URL (allows `http://` when legacy/pre-`tls` upgrade). */
 export function normalizePairingBaseUrl(raw: string): string {
   const parts = parseCandidateUrlParts(raw, false);
@@ -344,18 +458,7 @@ export function parsePairingLink(input: string): ParsedPairingLink {
   baseUrl = normalizePairingBaseUrl(upgradeBaseUrlWithTlsPort(baseUrl, tlsText));
 
   const rawAlt = byKey.get('alt') || [];
-  if (rawAlt.length > MAX_ALT_CANDIDATES) {
-    throw new Error('invalid_pairing');
-  }
-  const altSeen = new Set<string>([canonicalUrlKey(baseUrl)]);
-  const alt: string[] = [];
-  for (const item of rawAlt) {
-    const normalized = normalizeViaHttpsUrl(item);
-    const key = canonicalUrlKey(normalized);
-    if (altSeen.has(key)) continue;
-    altSeen.add(key);
-    alt.push(normalized);
-  }
+  const alt = parseAltCandidates(rawAlt, [baseUrl]);
 
   const rawVia = byKey.get('via') || [];
   const via = parseViaCandidates(rawVia, [baseUrl].concat(alt));
@@ -490,9 +593,11 @@ export function verifyMemberOrPrimaryHealth(
   };
 }
 
-/** Primary `fp` TLS pin applies ONLY to primary/alt endpoints, NEVER to `via` members. */
-export function candidateTlsPin(primaryPin: string, isViaCandidate: boolean): string {
-  return isViaCandidate ? '' : (primaryPin || '');
+/** Primary `fp` TLS pin applies ONLY to HTTPS primary/alt endpoints, NEVER to `via` members or plaintext LAN `http://`. */
+export function candidateTlsPin(primaryPin: string, isViaCandidate: boolean, candidateUrl: string = ''): string {
+  if (isViaCandidate) return '';
+  if (candidateUrl && candidateUrl.trim().toLowerCase().startsWith('http://')) return '';
+  return primaryPin || '';
 }
 
 /** Whether a candidate URL targets a private/LAN/loopback/link-local host rather than a public address. */
@@ -583,14 +688,17 @@ export function buildMeshRouteCandidates(
       url: normalizedPrimary,
       isVia: false,
       addressIndex: 0,
-      pin: candidateTlsPin(primaryPin, false)
+      pin: candidateTlsPin(primaryPin, false, normalizedPrimary)
     });
   }
 
+  const orderedAlts = parseAltCandidates(
+    altUrls.filter((raw: string) => typeof raw === 'string' && raw.trim().length > 0),
+    Array.from(seen)
+  );
   let altIndex = 1;
-  for (const rawAlt of altUrls) {
-    if (altIndex > MAX_ALT_CANDIDATES || !rawAlt || !rawAlt.trim()) continue;
-    const normalizedAlt = normalizeViaHttpsUrl(rawAlt);
+  for (const normalizedAlt of orderedAlts) {
+    if (altIndex > MAX_ALT_CANDIDATES) break;
     const key = canonicalUrlKey(normalizedAlt);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -598,7 +706,7 @@ export function buildMeshRouteCandidates(
       url: normalizedAlt,
       isVia: false,
       addressIndex: altIndex++,
-      pin: candidateTlsPin(primaryPin, false)
+      pin: candidateTlsPin(primaryPin, false, normalizedAlt)
     });
   }
 
