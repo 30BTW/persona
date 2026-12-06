@@ -1383,3 +1383,373 @@ func TestConversationTopicsContextCompactionRecoveryNoDuplication(t *testing.T) 
 		t.Fatalf("RecoveryOnly DB error must fail open cleanly:\n%s", hookErr.Recovery)
 	}
 }
+
+func TestConversationTopicsSanitizeRecoverableFieldsAndReconcile(t *testing.T) {
+	ctx := context.Background()
+	s := newTestService(t, newFakeHub().withMachine())
+	now := conversationTopicTestAt
+	resolved := conversationTopicResolved{
+		key: db.AssistantConversationTopicKey{
+			MachineID:             "server",
+			Space:                 "",
+			LogicalConversationID: "conversation-a",
+		},
+	}
+	existing := []db.AssistantConversationTopicRow{
+		conversationTopicRow("existing-1", "Original title", "needs_action"),
+	}
+	history := conversationTopicHistory{
+		items: []proto.Item{
+			{ID: "item-1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Topic one"},
+			{ID: "item-2", Seq: 2, Role: "user", Kind: proto.KindText, Text: "Topic two"},
+			{ID: "item-3", Seq: 3, Role: "user", Kind: proto.KindText, Text: "Topic three"},
+		},
+		materials: []conversationTopicMaterial{
+			{ItemID: "item-1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Topic one"},
+			{ItemID: "item-2", Seq: 2, Role: "user", Kind: proto.KindText, Text: "Topic two"},
+			{ItemID: "item-3", Seq: 3, Role: "user", Kind: proto.KindText, Text: "Topic three"},
+		},
+	}
+	sourceIdx := newConversationTopicSourceIndex(existing, history)
+
+	exact160 := strings.Repeat("a", conversationTopicTitleMaxRunes)
+	overTitle := "  Verify\n" + strings.Repeat("议题描述", 50) + "  "
+	overID := "topic_" + strings.Repeat("long_hallucinated_slug_", 5) // > 64 runes
+	overResolution := strings.Repeat("详情", 600)                       // > 1000 runes
+	overRef := strings.Repeat("r", conversationTopicRefMaxRunes+20)
+
+	rawTopics := []conversationTopicModelTopic{
+		{
+			ID:           overID,
+			Title:        overTitle,
+			Status:       "resolved",
+			Resolution:   overResolution,
+			SourceItemID: "m1",
+		},
+		{
+			ID:                   "topic\nwith-newline",
+			Title:                exact160,
+			Status:               "handed_off",
+			TodoID:               overRef,
+			TargetConversationID: overRef,
+			SourceItemID:         "m2",
+		},
+		{
+			ID:           "existing-1",
+			Title:        strings.Repeat("x", conversationTopicTitleMaxRunes+40),
+			Status:       "needs_action",
+			SourceItemID: "m3",
+		},
+	}
+
+	proposed, failCode, err := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, rawTopics, now)
+	if err != nil || failCode != "" {
+		t.Fatalf("sanitizeConversationTopicProposals failed: code=%q err=%v", failCode, err)
+	}
+	if len(proposed) != 3 {
+		t.Fatalf("len(proposed) = %d, want 3", len(proposed))
+	}
+
+	// Over-long and control-char brand-new IDs are replaced with valid deterministic topic_<hash> IDs.
+	for i := range 2 {
+		if !strings.HasPrefix(proposed[i].ID, "topic_") || utf8.RuneCountInString(proposed[i].ID) > conversationTopicIDMaxRunes {
+			t.Fatalf("proposed[%d].ID = %q, want valid deterministic topic id <= 64 runes", i, proposed[i].ID)
+		}
+	}
+	// Existing stored topic keeps its original ID.
+	if proposed[2].ID != "existing-1" {
+		t.Fatalf("existing topic ID changed to %q", proposed[2].ID)
+	}
+
+	// Over-long multibyte title is collapsed to one line and clipped to <= 160 runes with ellipsis.
+	if r := utf8.RuneCountInString(proposed[0].Title); r != conversationTopicTitleMaxRunes || !strings.HasSuffix(proposed[0].Title, "…") || strings.ContainsAny(proposed[0].Title, "\r\n") || !utf8.ValidString(proposed[0].Title) {
+		t.Fatalf("sanitized over-long title invalid: runes=%d title=%q", r, proposed[0].Title)
+	}
+	// Exact 160-rune title stays intact without truncation.
+	if proposed[1].Title != exact160 {
+		t.Fatalf("exact 160-rune title was altered: len=%d", utf8.RuneCountInString(proposed[1].Title))
+	}
+	// Over-long resolution is clipped to <= 1000 runes with ellipsis.
+	if r := utf8.RuneCountInString(proposed[0].Resolution); r != conversationTopicResolutionMaxRunes || !strings.HasSuffix(proposed[0].Resolution, "…") || !utf8.ValidString(proposed[0].Resolution) {
+		t.Fatalf("sanitized over-long resolution invalid: runes=%d", r)
+	}
+	// Over-512-rune refs are cleared.
+	if proposed[1].TodoID != "" || proposed[1].TargetConversationID != "" {
+		t.Fatalf("oversized refs were not cleared: todo=%q target=%q", proposed[1].TodoID, proposed[1].TargetConversationID)
+	}
+
+	// Reconcile succeeds end-to-end without invalid topic id or title length errors.
+	evidence := map[string]string{}
+	for _, row := range proposed {
+		evidence[row.ID] = "none"
+	}
+	reconciled, err := reconcileConversationTopicsWithRemovals(existing, proposed, nil, evidence)
+	if err != nil {
+		t.Fatalf("reconcileConversationTopicsWithRemovals failed after sanitize: %v", err)
+	}
+	if len(reconciled.topics) != 3 {
+		t.Fatalf("reconciled topic count = %d, want 3", len(reconciled.topics))
+	}
+	// Unverified handed_off with cleared oversized refs demotes cleanly to needs_action.
+	byID := map[string]db.AssistantConversationTopicRow{}
+	for _, row := range reconciled.topics {
+		byID[row.ID] = row
+	}
+	if byID[proposed[1].ID].Status != "needs_action" {
+		t.Fatalf("unverified handed_off status = %q, want needs_action", byID[proposed[1].ID].Status)
+	}
+}
+
+func TestConversationTopicsSanitizePartialInvalidItemsVsFailClosed(t *testing.T) {
+	ctx := context.Background()
+	s := newTestService(t, newFakeHub().withMachine())
+	now := conversationTopicTestAt
+	resolved := conversationTopicResolved{
+		key: db.AssistantConversationTopicKey{
+			MachineID:             "server",
+			Space:                 "",
+			LogicalConversationID: "conversation-a",
+		},
+	}
+	ownerRow := conversationTopicRow("owner-1", "Owner pinned", "needs_action")
+	ownerRow.UserOverride = true
+	current := []db.AssistantConversationTopicRow{ownerRow}
+	history := conversationTopicHistory{
+		items: []proto.Item{
+			{ID: "item-1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "First task"},
+			{ID: "item-2", Seq: 2, Role: "user", Kind: proto.KindText, Text: "Second task"},
+		},
+		materials: []conversationTopicMaterial{
+			{ItemID: "item-1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "First task"},
+			{ItemID: "item-2", Seq: 2, Role: "user", Kind: proto.KindText, Text: "Second task"},
+		},
+	}
+	sourceIdx := newConversationTopicSourceIndex(current, history)
+
+	t.Run("partial unknown source_item_id skips bad item and keeps valid topics", func(t *testing.T) {
+		raw := []conversationTopicModelTopic{
+			{ID: "t1", Title: "Valid first", Status: "needs_action", SourceItemID: "m1"},
+			{ID: "t2", Title: "Valid second", Status: "needs_action", SourceItemID: "m2"},
+			{ID: "t-bad", Title: "Hallucinated source", Status: "needs_action", SourceItemID: "m52"},
+		}
+		proposed, failCode, err := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, raw, now)
+		if err != nil || failCode != "" {
+			t.Fatalf("partial invalid_source failed batch: code=%q err=%v", failCode, err)
+		}
+		if len(proposed) != 2 || proposed[0].ID != "t1" || proposed[1].ID != "t2" {
+			t.Fatalf("proposed = %+v, want [t1 t2]", proposed)
+		}
+		if proposed[0].SourceItemID != "item-1" || proposed[1].SourceItemID != "item-2" {
+			t.Fatalf("canonical sources = %q, %q", proposed[0].SourceItemID, proposed[1].SourceItemID)
+		}
+	})
+
+	t.Run("one valid topic plus one bad source_item_id keeps the valid topic", func(t *testing.T) {
+		raw := []conversationTopicModelTopic{
+			{ID: "t1", Title: "Valid only", Status: "needs_action", SourceItemID: "m1"},
+			{ID: "t-bad", Title: "Hallucinated source", Status: "needs_action", SourceItemID: "m52"},
+		}
+		proposed, failCode, err := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, raw, now)
+		if err != nil || failCode != "" || len(proposed) != 1 || proposed[0].ID != "t1" {
+			t.Fatalf("50/50 valid+invalid_source: proposed=%+v code=%q err=%v", proposed, failCode, err)
+		}
+	})
+
+	t.Run("partial malformed items (empty title, invalid status, resolution-less resolved) skip bad items", func(t *testing.T) {
+		raw := []conversationTopicModelTopic{
+			{ID: "t1", Title: "Valid one", Status: "needs_action", SourceItemID: "m1"},
+			{ID: "t2", Title: "Valid two", Status: "needs_action", SourceItemID: "m2"},
+			{ID: "t-empty", Title: "   \n  ", Status: "needs_action", SourceItemID: "m1"},
+			{ID: "t-status", Title: "Bad status", Status: "in_progress", SourceItemID: "m2"},
+		}
+		proposed, failCode, err := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, raw, now)
+		if err != nil || failCode != "" {
+			t.Fatalf("partial malformed items failed batch: code=%q err=%v", failCode, err)
+		}
+		if len(proposed) != 2 || proposed[0].ID != "t1" || proposed[1].ID != "t2" {
+			t.Fatalf("proposed = %+v, want [t1 t2]", proposed)
+		}
+
+		// Resolution-less resolved topic is skipped when accompanied by a valid topic.
+		rawResolved := []conversationTopicModelTopic{
+			{ID: "t1", Title: "Valid one", Status: "needs_action", SourceItemID: "m1"},
+			{ID: "t-no-res", Title: "Resolved without note", Status: "resolved", Resolution: "   ", SourceItemID: "m2"},
+		}
+		proposed2, failCode2, err2 := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, rawResolved, now)
+		if err2 != nil || failCode2 != "" || len(proposed2) != 1 || proposed2[0].ID != "t1" {
+			t.Fatalf("partial resolution-less resolved: proposed=%+v code=%q err=%v", proposed2, failCode2, err2)
+		}
+	})
+
+	t.Run("all-invalid source_item_id fails closed even with owner-override echo", func(t *testing.T) {
+		raw := []conversationTopicModelTopic{
+			{ID: "owner-1", Title: "Owner echo", Status: "needs_action", SourceItemID: "m99"},
+			{ID: "t-bad", Title: "Hallucinated source", Status: "needs_action", SourceItemID: "m52"},
+		}
+		_, failCode, err := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, raw, now)
+		if err == nil || failCode != assistantwire.ConversationTopicInvalidSource {
+			t.Fatalf("all-invalid batch = (code=%q, err=%v), want invalid_source error", failCode, err)
+		}
+	})
+
+	t.Run("majority-corrupted batch fails closed instead of advancing watermark", func(t *testing.T) {
+		raw := []conversationTopicModelTopic{
+			{ID: "t1", Title: "One valid", Status: "needs_action", SourceItemID: "m1"},
+			{ID: "t-bad-1", Title: "Bad source 1", Status: "needs_action", SourceItemID: "m52"},
+			{ID: "t-bad-2", Title: "Bad source 2", Status: "needs_action", SourceItemID: "m53"},
+		}
+		_, failCode, err := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, raw, now)
+		if err == nil || failCode != assistantwire.ConversationTopicInvalidSource {
+			t.Fatalf("majority invalid_source batch = (code=%q, err=%v), want invalid_source error", failCode, err)
+		}
+
+		rawMalformed := []conversationTopicModelTopic{
+			{ID: "t1", Title: "One valid", Status: "needs_action", SourceItemID: "m1"},
+			{ID: "t-empty-1", Title: "", Status: "needs_action", SourceItemID: "m1"},
+			{ID: "t-empty-2", Title: "   ", Status: "needs_action", SourceItemID: "m2"},
+		}
+		_, failCode2, err2 := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, rawMalformed, now)
+		if err2 == nil || failCode2 != assistantwire.ConversationTopicReconcileFailed {
+			t.Fatalf("majority malformed batch = (code=%q, err=%v), want reconcile error", failCode2, err2)
+		}
+	})
+
+	t.Run("duplicate valid topic IDs still fail reconcile", func(t *testing.T) {
+		raw := []conversationTopicModelTopic{
+			{ID: "dup", Title: "First", Status: "needs_action", SourceItemID: "m1"},
+			{ID: "dup", Title: "Second", Status: "needs_action", SourceItemID: "m2"},
+		}
+		proposed, failCode, err := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, raw, now)
+		if err != nil || failCode != "" || len(proposed) != 2 {
+			t.Fatalf("sanitize duplicate IDs = (%+v, %q, %v)", proposed, failCode, err)
+		}
+		if _, err := reconcileConversationTopicsWithRemovals(current, proposed, nil, map[string]string{"dup": "none"}); err == nil {
+			t.Fatal("duplicate valid topic IDs must still fail reconcile")
+		}
+	})
+}
+
+func TestConversationTopicsRecoveryOnlyNonMainSpaceAndIsolation(t *testing.T) {
+	ctx := context.Background()
+	s, _, st := topicContextFixture(t, "English")
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	// Main-space board for backward compatibility check.
+	addLogicalTopicBoard(st, "server", "", "main-chat", "", []db.AssistantConversationTopicRow{
+		{LogicalConversationID: "main-chat", ID: "m1", Title: "Main pending item", Status: "needs_action", UpdatedAt: now},
+	})
+	// Non-main space ("health") conversation with a switched segment alias AND a main-space decoy board.
+	addLogicalTopicBoard(st, "server", SpaceHealth, "health-chat", "health-seg-2", []db.AssistantConversationTopicRow{
+		{LogicalConversationID: "health-chat", ID: "h1", Title: "Review lab results", Status: "needs_action", UpdatedAt: now},
+	})
+	addLogicalTopicBoard(st, "server", "", "health-chat", "health-seg-2", []db.AssistantConversationTopicRow{
+		{LogicalConversationID: "health-chat", ID: "h-decoy", Title: "Main space decoy for health", Status: "needs_action", UpdatedAt: now},
+	})
+	s.noteConversationSpaces(ctx, []db.ConversationSpace{
+		{MachineID: "server", SessionID: "health-chat", Space: SpaceHealth},
+	})
+
+	// Non-main space ("health") todo worker session with compaction recovery budget AND a main-space decoy board.
+	addLogicalTopicBoard(st, "server", SpaceHealth, "health-worker", "", []db.AssistantConversationTopicRow{
+		{LogicalConversationID: "health-worker", ID: "hw1", Title: "Track workout plan", Status: "needs_action", UpdatedAt: now},
+	})
+	addLogicalTopicBoard(st, "server", "", "health-worker", "", []db.AssistantConversationTopicRow{
+		{LogicalConversationID: "health-worker", ID: "hw-decoy", Title: "Main space decoy for worker", Status: "needs_action", UpdatedAt: now},
+	})
+	s.noteConversationSpaces(ctx, []db.ConversationSpace{
+		{MachineID: "server", SessionID: "health-worker", Space: SpaceHealth},
+	})
+	s.todos.mu.Lock()
+	s.todos.loaded = true
+	s.todos.todos["todo-health"] = &Todo{
+		ID:        "todo-health",
+		Title:     "Health routine",
+		Stage:     "develop",
+		UpdatedAt: now,
+		Agents:    []TodoAgent{{MachineID: "server", SessionID: "health-worker"}},
+	}
+	s.todos.activeBySession[[2]string{"server", "health-worker"}] = "todo-health"
+	s.todos.mu.Unlock()
+
+	// Track with context=none must omit topics even on RecoveryOnly hooks.
+	s.trackReg.mu.Lock()
+	s.trackReg.list = append(s.builtinTracks(), trackEntry{
+		Slug:   "quiet",
+		Title:  "Quiet",
+		Config: assistantwire.TrackKindConfig{Context: "none"},
+	})
+	s.trackReg.at = time.Now()
+	s.trackReg.mu.Unlock()
+	addLogicalTopicBoard(st, "server", "quiet", "quiet-chat", "", []db.AssistantConversationTopicRow{
+		{LogicalConversationID: "quiet-chat", ID: "q1", Title: "Quiet topic", Status: "needs_action", UpdatedAt: now},
+	})
+	// Unknown-space and background supervisor sessions must fail closed.
+	addLogicalTopicBoard(st, "server", "", "unknown-space-chat", "", []db.AssistantConversationTopicRow{
+		{LogicalConversationID: "unknown-space-chat", ID: "u1", Title: "Unknown space decoy", Status: "needs_action", UpdatedAt: now},
+	})
+	addLogicalTopicBoard(st, "server", "", "bg-chat", "", []db.AssistantConversationTopicRow{
+		{LogicalConversationID: "bg-chat", ID: "b1", Title: "Background decoy", Status: "needs_action", UpdatedAt: now},
+	})
+
+	// 1. End-to-end RecoveryOnly Context() for a non-main space todo worker injects its health-space board, never the "" decoy.
+	workerHook := s.Context(ctx, ContextParams{
+		MachineID:    "server",
+		SessionID:    "health-worker",
+		RecoveryID:   "chk-health-worker",
+		RecoveryOnly: true,
+	})
+	if workerHook.Text != "" {
+		t.Fatalf("RecoveryOnly must not return live snapshot text, got:\n%s", workerHook.Text)
+	}
+	unescaped := html.UnescapeString(workerHook.Recovery)
+	if !strings.Contains(unescaped, "[state | conversation/health-worker/topics]") ||
+		!strings.Contains(unescaped, "Track workout plan") {
+		t.Fatalf("non-main space RecoveryOnly hook missing health-space topics:\n%s", unescaped)
+	}
+	if strings.Contains(unescaped, "Main space decoy for worker") || strings.Contains(unescaped, "Main pending item") {
+		t.Fatalf("non-main space RecoveryOnly hook leaked main-space board:\n%s", unescaped)
+	}
+
+	// 2. Direct conversationTopicsRecoveryEntry hits non-main space via noted/listed session, Cwd, and switched segment alias.
+	for _, tc := range []struct {
+		name string
+		p    ContextParams
+	}{
+		{"noted/listed session", ContextParams{MachineID: "server", SessionID: "health-chat"}},
+		{"cwd fallback", ContextParams{MachineID: "server", SessionID: "health-seg-2", Cwd: "/home/u/.persona/health"}},
+		{"switched segment via logicalConversationSpace", ContextParams{MachineID: "server", SessionID: "health-seg-2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry, ok := s.conversationTopicsRecoveryEntry(ctx, tc.p)
+			if !ok {
+				t.Fatalf("expected health-space recovery entry for %+v", tc.p)
+			}
+			if entry.Source != "conversation/health-chat/topics" || !strings.Contains(entry.Text, "Review lab results") {
+				t.Fatalf("unexpected recovery entry: %+v", entry)
+			}
+			if strings.Contains(entry.Text, "Main space decoy for health") {
+				t.Fatalf("recovery entry leaked main-space decoy: %+v", entry)
+			}
+		})
+	}
+
+	// 3. Main space stays backward compatible.
+	mainEntry, ok := s.conversationTopicsRecoveryEntry(ctx, ContextParams{MachineID: "server", SessionID: "main-chat"})
+	if !ok || mainEntry.Source != "conversation/main-chat/topics" || !strings.Contains(mainEntry.Text, "Main pending item") {
+		t.Fatalf("main-space recovery entry = (%+v, %v)", mainEntry, ok)
+	}
+
+	// 4. context=none track, unknown space, and background supervisor fail closed.
+	for _, tc := range []struct {
+		name    string
+		session string
+	}{
+		{"context=none track", "quiet-chat"},
+		{"unknown space", "unknown-space-chat"},
+		{"background supervisor", "bg-chat"},
+	} {
+		if entry, ok := s.conversationTopicsRecoveryEntry(ctx, ContextParams{MachineID: "server", SessionID: tc.session}); ok {
+			t.Fatalf("%s must not inject recovery topics, got %+v", tc.name, entry)
+		}
+	}
+}

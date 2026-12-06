@@ -355,7 +355,7 @@ func (s *Service) compactRecoveryContext(ctx context.Context, p ContextParams) C
 		data.Pins = pins
 	}
 	if p.RecoveryOnly {
-		if entry, ok := s.conversationTopicsRecoveryEntry(ctx, p.MachineID, p.SessionID); ok {
+		if entry, ok := s.conversationTopicsRecoveryEntry(ctx, p); ok {
 			state := make([]prompts.RecoveryEntry, 0, len(data.State)+1)
 			state = append(state, entry)
 			state = append(state, data.State...)

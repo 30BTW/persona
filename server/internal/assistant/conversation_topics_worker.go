@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -31,6 +32,10 @@ const (
 	conversationTopicInputRunes          = 24000
 	conversationTopicItemRunes           = 2000
 	conversationTopicSendResultRunes     = 300
+	conversationTopicIDMaxRunes          = 64
+	conversationTopicTitleMaxRunes       = 160
+	conversationTopicResolutionMaxRunes  = 1000
+	conversationTopicRefMaxRunes         = 512
 	conversationTopicMaxTokens           = 4000
 	conversationTopicContinuationPasses  = 8
 	conversationTopicErrorBackoffBase    = 30 * time.Second
@@ -929,6 +934,148 @@ func conversationTopicDeterministicID(conversation, source, title string) string
 	return "topic_" + hex.EncodeToString(digest[:8])
 }
 
+func sanitizeConversationTopicTitle(raw string) string {
+	title := textfmt.OneLine(raw)
+	if utf8.RuneCountInString(title) <= conversationTopicTitleMaxRunes {
+		return title
+	}
+	return strings.TrimSpace(textfmt.Cut(title, conversationTopicTitleMaxRunes-1)) + "…"
+}
+
+func sanitizeConversationTopicResolution(raw string) string {
+	res := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(res) <= conversationTopicResolutionMaxRunes {
+		return res
+	}
+	return strings.TrimSpace(textfmt.Cut(res, conversationTopicResolutionMaxRunes-1)) + "…"
+}
+
+func conversationTopicIDNeedsReplacement(id string, existing map[string]db.AssistantConversationTopicRow) bool {
+	if id == "" {
+		return true
+	}
+	if _, ok := existing[id]; ok {
+		return false
+	}
+	return utf8.RuneCountInString(id) > conversationTopicIDMaxRunes || strings.ContainsAny(id, "\r\n\x00")
+}
+
+// sanitizeConversationTopicProposals normalizes recoverable LLM formatting defects (verbose titles/resolutions,
+// over-long invented brand-new topic IDs, oversized ref fields) and isolates localized unrecoverable items (unknown
+// source_item_id, empty title, invalid status, or resolution-less resolved topics) without ever fabricating sources.
+// Severely corrupted batches where zero valid writable topics survive or strictly more than half of writable topics
+// were dropped fail closed with the dominant error code.
+func (s *Service) sanitizeConversationTopicProposals(
+	ctx context.Context,
+	resolved conversationTopicResolved,
+	sourceIdx conversationTopicSourceIndex,
+	history conversationTopicHistory,
+	rawTopics []conversationTopicModelTopic,
+	now time.Time,
+) ([]db.AssistantConversationTopicRow, assistantwire.ConversationTopicFailure, error) {
+	proposed := make([]db.AssistantConversationTopicRow, 0, len(rawTopics))
+	var (
+		droppedInvalidSource  int
+		firstInvalidSourceErr error
+		droppedInvalidItem    int
+		firstInvalidItemErr   error
+	)
+	for _, candidate := range rawTopics {
+		candidate.ID = strings.TrimSpace(candidate.ID)
+		if sourceIdx.isNonWritableExisting(candidate.ID) {
+			continue
+		}
+		resolvedSource, ok := sourceIdx.resolve(candidate)
+		if !ok {
+			droppedInvalidSource++
+			err := fmt.Errorf("topic %q referenced unknown source_item_id %q", candidate.ID, candidate.SourceItemID)
+			if firstInvalidSourceErr == nil {
+				firstInvalidSourceErr = err
+			}
+			s.logf("conversation topics: skipping topic with unknown source_item_id for %s: %v",
+				short(resolved.key.LogicalConversationID), err)
+			continue
+		}
+		candidate.SourceItemID = resolvedSource
+		candidate.Title = sanitizeConversationTopicTitle(candidate.Title)
+		if candidate.Title == "" {
+			droppedInvalidItem++
+			err := errors.New("topic title must be 1 to 160 characters")
+			if firstInvalidItemErr == nil {
+				firstInvalidItemErr = err
+			}
+			s.logf("conversation topics: skipping topic with empty title for %s: id=%q",
+				short(resolved.key.LogicalConversationID), candidate.ID)
+			continue
+		}
+		candidate.Resolution = sanitizeConversationTopicResolution(candidate.Resolution)
+		if candidate.ID == "" && candidate.SourceItemID != "" {
+			if existingID, exists := sourceIdx.currentTopicBySource[candidate.SourceItemID]; exists {
+				candidate.ID = existingID
+			}
+		}
+		if sourceIdx.isNonWritableExisting(candidate.ID) {
+			continue
+		}
+		if conversationTopicIDNeedsReplacement(candidate.ID, sourceIdx.currentByTopicID) {
+			origID := candidate.ID
+			candidate.ID = conversationTopicDeterministicID(resolved.key.LogicalConversationID, candidate.SourceItemID, candidate.Title)
+			if origID != "" {
+				s.logf("conversation topics: replaced invalid topic id for %s (runes=%d -> %s)",
+					short(resolved.key.LogicalConversationID), utf8.RuneCountInString(origID), candidate.ID)
+			}
+			if sourceIdx.isNonWritableExisting(candidate.ID) {
+				continue
+			}
+		}
+		candidate.Status = strings.ToLower(strings.TrimSpace(candidate.Status))
+		if candidate.Status == "" {
+			candidate.Status = "needs_action"
+		}
+		candidate.TodoID = strings.TrimSpace(candidate.TodoID)
+		if utf8.RuneCountInString(candidate.TodoID) > conversationTopicRefMaxRunes {
+			candidate.TodoID = ""
+		}
+		targetID := s.normalizeConversationTopicTarget(ctx, resolved, candidate.TargetConversationID, candidate.SourceItemID, history.items)
+		if utf8.RuneCountInString(targetID) > conversationTopicRefMaxRunes {
+			targetID = ""
+		}
+		row := db.AssistantConversationTopicRow{
+			LogicalConversationID: resolved.key.LogicalConversationID,
+			ID:                    candidate.ID,
+			Title:                 candidate.Title,
+			Status:                candidate.Status,
+			Resolution:            candidate.Resolution,
+			TodoID:                candidate.TodoID,
+			TargetConversationID:  targetID,
+			SourceItemID:          candidate.SourceItemID,
+			UpdatedAt:             now,
+		}
+		if _, err := conversationtopicsadapt.Automatic(conversationTopicRecord(row), "none"); err != nil {
+			droppedInvalidItem++
+			if firstInvalidItemErr == nil {
+				firstInvalidItemErr = err
+			}
+			s.logf("conversation topics: skipping invalid proposed topic for %s: id=%q err=%v",
+				short(resolved.key.LogicalConversationID), candidate.ID, err)
+			continue
+		}
+		proposed = append(proposed, row)
+	}
+	dropped := droppedInvalidSource + droppedInvalidItem
+	if dropped > 0 {
+		if len(proposed) == 0 || dropped > len(proposed) {
+			if droppedInvalidSource >= droppedInvalidItem && firstInvalidSourceErr != nil {
+				return nil, assistantwire.ConversationTopicInvalidSource, firstInvalidSourceErr
+			}
+			return nil, assistantwire.ConversationTopicReconcileFailed, firstInvalidItemErr
+		}
+		s.logf("conversation topics: kept %d valid topic(s) and skipped %d invalid topic(s) for %s (invalid_source=%d invalid_item=%d)",
+			len(proposed), dropped, short(resolved.key.LogicalConversationID), droppedInvalidSource, droppedInvalidItem)
+	}
+	return proposed, "", nil
+}
+
 func conversationTopicModelFailure(err error) assistantwire.ConversationTopicFailure {
 	if errors.Is(err, ai.ErrTruncated) {
 		return assistantwire.ConversationTopicModelTruncated
@@ -1023,35 +1170,10 @@ func (s *Service) organizeConversationTopicsWithOptions(ctx context.Context, res
 		}
 		removedIDs = result.RemovedTopicIDs
 		now := time.Now().UTC()
-		for _, candidate := range result.Topics {
-			candidate.ID = strings.TrimSpace(candidate.ID)
-			if sourceIdx.isNonWritableExisting(candidate.ID) {
-				continue
-			}
-			resolvedSource, ok := sourceIdx.resolve(candidate)
-			if !ok {
-				return false, s.commitConversationTopicFailure(ctx, resolved, snapshot, assistantwire.ConversationTopicInvalidSource,
-					fmt.Errorf("topic %q referenced unknown source_item_id %q", candidate.ID, candidate.SourceItemID))
-			}
-			candidate.SourceItemID = resolvedSource
-			if candidate.ID == "" && candidate.SourceItemID != "" {
-				if existingID, exists := sourceIdx.currentTopicBySource[candidate.SourceItemID]; exists {
-					candidate.ID = existingID
-				}
-			}
-			if sourceIdx.isNonWritableExisting(candidate.ID) {
-				continue
-			}
-			if candidate.ID == "" {
-				candidate.ID = conversationTopicDeterministicID(resolved.key.LogicalConversationID, candidate.SourceItemID, candidate.Title)
-			}
-			if candidate.Status == "" {
-				candidate.Status = "needs_action"
-			}
-			targetID := s.normalizeConversationTopicTarget(ctx, resolved, candidate.TargetConversationID, candidate.SourceItemID, history.items)
-			proposed = append(proposed, db.AssistantConversationTopicRow{LogicalConversationID: resolved.key.LogicalConversationID,
-				ID: candidate.ID, Title: candidate.Title, Status: candidate.Status, Resolution: candidate.Resolution,
-				TodoID: candidate.TodoID, TargetConversationID: targetID, SourceItemID: candidate.SourceItemID, UpdatedAt: now})
+		var failCode assistantwire.ConversationTopicFailure
+		proposed, failCode, err = s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, result.Topics, now)
+		if err != nil {
+			return false, s.commitConversationTopicFailure(ctx, resolved, snapshot, failCode, err)
 		}
 	}
 	evidence := map[string]string{}
