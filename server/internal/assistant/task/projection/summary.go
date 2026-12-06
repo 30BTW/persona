@@ -4,6 +4,10 @@
 package projection
 
 import (
+	"cmp"
+	"slices"
+	"time"
+
 	todoview "github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -16,10 +20,56 @@ func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view as
 		ID: assistantwire.TaskID(facts.ID), Manager: manager, Title: assistantwire.TaskTitle(facts.Title),
 		UpdatedAt: facts.UpdatedAt.UTC(), Phase: phaseOf(facts, view),
 	}
-	if task.Phase == assistantwire.CoreTaskPhaseWaiting {
+	switch task.Phase {
+	case assistantwire.CoreTaskPhaseWaiting:
 		task.Wait = waitOf(wait, gate)
+	case assistantwire.CoreTaskPhaseIdle:
+		task.Idle = idleOf(facts, view)
 	}
 	return task
+}
+
+// idleOf says why an idle task is idle, so a client does not call work an Agent already did "not started" (#24266):
+// the first that holds of a failed start, a queued start, a computer that is away, Agents gone (the orphan watch),
+// a finished turn nobody closed, Agents that worked and stopped, and no Agent yet. Since is from stored facts only;
+// nil for a to-do put off to Someday, which says so itself.
+func idleOf(f *todoview.Facts, view assistantwire.TodoSummary) *assistantwire.CoreTaskIdle {
+	orphan := func(reason string) bool { return f.OrphanReason == reason }
+	orphanSince := f.OrphanSince
+	idle := func(reason assistantwire.CoreTaskIdleReason, at time.Time) *assistantwire.CoreTaskIdle {
+		if at.IsZero() {
+			return &assistantwire.CoreTaskIdle{Reason: reason}
+		}
+		return &assistantwire.CoreTaskIdle{Reason: reason, Since: at.UTC()}
+	}
+	switch {
+	case view.Phase == assistantwire.TodoPhaseSomeday:
+		return nil
+	case f.StartError != "":
+		// past its 48 hours a failed start files in To do with the Inactive mark (todos-redesign 6.3, row 1)
+		failed := f.UpdatedAt
+		if f.DoneAt != nil {
+			failed = *f.DoneAt
+		}
+		return idle(assistantwire.CoreTaskIdleReasonStartFailed, failed)
+	case view.Reason == assistantwire.TodoReasonQueued || orphan("queued"):
+		return idle(assistantwire.CoreTaskIdleReasonQueued, cmp.Or(orphanSince, f.StartQueuedAt, view.Since))
+	case orphan("offline") || view.Reason == assistantwire.TodoReasonComputerOffline:
+		return idle(assistantwire.CoreTaskIdleReasonComputerOffline, orphanSince)
+	case f.OrphanReason != "":
+		return idle(assistantwire.CoreTaskIdleReasonStopped, orphanSince)
+	case view.Phase == assistantwire.TodoPhaseReady || view.Reason == assistantwire.TodoReasonFinishedSeen:
+		return idle(assistantwire.CoreTaskIdleReasonFinished, view.Since)
+	case slices.ContainsFunc(f.Agents, func(a todoview.Agent) bool { return a.DismissedAt == nil }):
+		var last time.Time
+		for _, c := range f.Sessions {
+			if c.UpdatedAt.After(last) {
+				last = c.UpdatedAt
+			}
+		}
+		return idle(assistantwire.CoreTaskIdleReasonStopped, last)
+	}
+	return idle(assistantwire.CoreTaskIdleReasonNotStarted, time.Time{})
 }
 
 func phaseOf(facts *todoview.Facts, view assistantwire.TodoSummary) assistantwire.CoreTaskPhase {

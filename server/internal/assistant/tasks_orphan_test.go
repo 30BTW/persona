@@ -190,7 +190,7 @@ func TestOrphanedTaskIsFlaggedAndToldOnce(t *testing.T) {
 	f.setSessions("box", failed)
 	s.orphanWatch(ctx, now)
 	o := listedOrphan(t, s, todo.ID)
-	if o == nil || o.Reason != orphanError || o.Since.IsZero() {
+	if o == nil || o.Reason != orphanError || !o.Since.Equal(failed.UpdatedAt.UTC()) { // the Agent's last activity (#24266)
 		t.Fatalf("orphaned = %+v", o)
 	}
 	var line prompts.SnapshotTask

@@ -36,6 +36,7 @@ import {
   subscribeTaskCache,
   taskCompositeKey,
   taskListApiFilter,
+  taskStatusLabel,
   taskPhaseTone,
   taskWaitKey,
   type TaskListFilter,
@@ -74,12 +75,6 @@ function writeTasksViewPref(mode: TasksViewMode): void {
   } catch {
     // ignore storage failures in private browsing
   }
-}
-
-function phaseLabel(phase: string): string {
-  const parsed = parseCoreTaskPhase(phase);
-  if (typeof parsed === "string") return t(`tasks-core.phase_${parsed}`);
-  return t("tasks-core.phase_unknown");
 }
 
 function waitSummary(task: TaskSummary): string {
@@ -752,7 +747,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                         const isNeedsYou = parsedPhase === "needs_you";
                         const isTerminal = isTerminalTaskPhase(task.phase);
                         const statusTone = isTerminal ? "muted" : taskPhaseTone(task.phase);
-                        const statusText = phaseLabel(task.phase);
+                        const statusText = taskStatusLabel(task);
                         const rawWaitText = waitSummary(task);
                         const waitText = rawWaitText && rawWaitText !== statusText ? rawWaitText : "";
                         const cachedDetail = getCachedTaskDetail(task.manager, task.id);

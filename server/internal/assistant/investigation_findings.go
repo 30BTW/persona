@@ -372,7 +372,7 @@ func (s *Service) todoAgentLiveListedAt(ctx context.Context, a TodoAgent, hasOrp
 	if !connected.IsZero() && now.Sub(connected) < orphanReconnectWait {
 		return true
 	}
-	if hasOrphan && !connected.IsZero() && (o.Since.IsZero() || connected.After(o.Since)) {
+	if hasOrphan && !connected.IsZero() && (o.observed.IsZero() || connected.After(o.observed)) {
 		return true
 	}
 	list, err := s.sessions(ctx, a.MachineID)

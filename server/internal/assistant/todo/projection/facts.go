@@ -33,14 +33,18 @@ type Facts struct {
 	CanonicalWaitTodo *BlockerTodo                    `json:"-"`
 	StartWait         *assistantwire.TodoWait         `json:"-"`
 	StartQueuedAt     time.Time                       `json:"-"`
-	ID                string                          `json:"id"`
-	Title             string                          `json:"title"`
-	DoneAt            *time.Time                      `json:"done_at"`
-	CreatedAt         time.Time                       `json:"created_at"`
-	UpdatedAt         time.Time                       `json:"updated_at"`
-	Origin            string                          `json:"origin,omitempty"`
-	PlanID            string                          `json:"plan_id,omitempty"`
-	StartError        string                          `json:"start_error,omitempty"`
+	// OrphanReason and OrphanSince: nobody is working on the open to-do, as the manager's orphan watch found (error,
+	// offline, closed or queued), and since when from stored facts; zero when none says (#24266).
+	OrphanReason string     `json:"-"`
+	OrphanSince  time.Time  `json:"-"`
+	ID           string     `json:"id"`
+	Title        string     `json:"title"`
+	DoneAt       *time.Time `json:"done_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	Origin       string     `json:"origin,omitempty"`
+	PlanID       string     `json:"plan_id,omitempty"`
+	StartError   string     `json:"start_error,omitempty"`
 	// DoneBy as the list sends it: auto, review (also for a cancellation: the ledger's cancelled state tells them
 	// apart), reported, or "" when the owner closed it.
 	DoneBy          string       `json:"done_by,omitempty"`

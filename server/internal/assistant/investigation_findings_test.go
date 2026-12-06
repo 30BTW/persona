@@ -780,7 +780,7 @@ func TestInvestigationFindingsWorkerGoneFailClosedOnUnknownAndReconnect(t *testi
 		devs.setConn(worker.MachineID, now.Add(-30*time.Second))
 		s.orphans.mu.Lock()
 		s.orphans.now = map[string]TodoOrphan{
-			todo.ID: {Reason: orphanClosed, Since: now.Add(-10 * time.Minute), key: "orphaned:" + worker.MachineID + "/" + worker.SessionID + "@2026-11-28T00:00:00Z"},
+			todo.ID: {Reason: orphanClosed, Since: now.Add(-10 * time.Minute), observed: now.Add(-10 * time.Minute), key: "orphaned:" + worker.MachineID + "/" + worker.SessionID + "@2026-11-28T00:00:00Z"},
 		}
 		s.orphans.mu.Unlock()
 
@@ -803,7 +803,7 @@ func TestInvestigationFindingsWorkerGoneFailClosedOnUnknownAndReconnect(t *testi
 		devs.setConn(worker.MachineID, now.Add(-5*time.Minute))
 		s.orphans.mu.Lock()
 		s.orphans.now = map[string]TodoOrphan{
-			todo.ID: {Reason: orphanClosed, Since: now.Add(-10 * time.Minute), key: "orphaned:" + worker.MachineID + "/" + worker.SessionID + "@2026-11-28T00:00:00Z"},
+			todo.ID: {Reason: orphanClosed, Since: now.Add(-10 * time.Minute), observed: now.Add(-10 * time.Minute), key: "orphaned:" + worker.MachineID + "/" + worker.SessionID + "@2026-11-28T00:00:00Z"},
 		}
 		s.orphans.mu.Unlock()
 
@@ -826,7 +826,7 @@ func TestInvestigationFindingsWorkerGoneFailClosedOnUnknownAndReconnect(t *testi
 		f.mu.Unlock()
 		s.orphans.mu.Lock()
 		s.orphans.now = map[string]TodoOrphan{
-			todo.ID: {Reason: orphanClosed, Since: now.Add(-10 * time.Minute), key: "orphaned:" + worker.MachineID + "/" + worker.SessionID + "@2026-11-28T00:00:00Z"},
+			todo.ID: {Reason: orphanClosed, Since: now.Add(-10 * time.Minute), observed: now.Add(-10 * time.Minute), key: "orphaned:" + worker.MachineID + "/" + worker.SessionID + "@2026-11-28T00:00:00Z"},
 		}
 		s.orphans.mu.Unlock()
 

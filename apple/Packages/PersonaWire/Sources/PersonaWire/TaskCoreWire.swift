@@ -163,6 +163,83 @@ public nonisolated enum CoreTaskPhase: Codable, Hashable, Sendable {
     }
 }
 
+/// Why an idle task is idle (#24266). not_started: no Agent has worked on it; queued: its start waits for a computer
+/// or a workspace; start_failed: its Agent did not start, past the 48 hours it waited on the owner; finished: an
+/// Agent finished a turn on it and nobody closed it yet; stopped: its Agents stopped and nothing brings them back
+/// (nobody is working on it); computer_offline: its Agent's computer is not connected.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum CoreTaskIdleReason: Codable, Hashable, Sendable {
+    case notStarted
+    case queued
+    case startFailed
+    case finished
+    case stopped
+    case computerOffline
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [CoreTaskIdleReason] = [.notStarted, .queued, .startFailed, .finished, .stopped, .computerOffline]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "not_started": self = .notStarted
+        case "queued": self = .queued
+        case "start_failed": self = .startFailed
+        case "finished": self = .finished
+        case "stopped": self = .stopped
+        case "computer_offline": self = .computerOffline
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .notStarted: "not_started"
+        case .queued: "queued"
+        case .startFailed: "start_failed"
+        case .finished: "finished"
+        case .stopped: "stopped"
+        case .computerOffline: "computer_offline"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+        if case .unknown = self { TaskCoreWireDefects.unknownEnum?("CoreTaskIdleReason", raw) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// Why an idle task is idle, worked out by the manager.
+public nonisolated struct CoreTaskIdle: Codable, Hashable, Sendable {
+    public var reason: CoreTaskIdleReason
+    /// Since when, from what the manager stores: the failure, the queue's start, the Agents' last recorded activity.
+    /// Absent when nothing stored says.
+    public var since: String?
+
+    public init(reason: CoreTaskIdleReason = .unknown(""), since: String? = nil) {
+        self.reason = reason
+        self.since = since
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case reason
+        case since
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.reason = try c.decode(CoreTaskIdleReason.self, forKey: .reason)
+        self.since = try c.decodeIfPresent(String.self, forKey: .since)
+    }
+}
+
 public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     public var id: TaskID
     public var manager: TaskManagerID
@@ -171,14 +248,18 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     public var updatedAt: String
     /// The manager-selected wait when one is known.
     public var wait: CoreTaskWait?
+    /// Why the task is idle, on an idle task when the manager knows. Absent on other phases and from older managers:
+    /// a client then shows the phase alone.
+    public var idle: CoreTaskIdle?
 
-    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil) {
+    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil) {
         self.id = id
         self.manager = manager
         self.title = title
         self.phase = phase
         self.updatedAt = updatedAt
         self.wait = wait
+        self.idle = idle
     }
 
     enum CodingKeys: String, CodingKey {
@@ -188,6 +269,7 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         case phase
         case updatedAt = "updated_at"
         case wait
+        case idle
     }
 
     public init(from decoder: Decoder) throws {
@@ -198,6 +280,7 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.phase = try c.decode(CoreTaskPhase.self, forKey: .phase)
         self.updatedAt = try c.decode(String.self, forKey: .updatedAt)
         self.wait = try c.decodeIfPresent(CoreTaskWait.self, forKey: .wait)
+        self.idle = try c.decodeIfPresent(CoreTaskIdle.self, forKey: .idle)
     }
 }
 

@@ -43,10 +43,12 @@ var orphanOfflineAfter = 10 * time.Minute
 // that started over (an ssh node whose link dropped) lists its agents again only once it has found them.
 var orphanReconnectWait = 2 * time.Minute
 
-// TodoOrphan says an open to-do has nobody working on it: why, and since when the manager has seen it so.
+// TodoOrphan says an open to-do has nobody working on it: why, and since when as stored (its Agents' last activity, a
+// queue's start; zero and left out when nothing says, #24266); observed is when this manager first saw it (memory).
 type TodoOrphan struct {
-	Reason string    `json:"reason"`
-	Since  time.Time `json:"since"`
+	Reason   string    `json:"reason"`
+	Since    time.Time `json:"since,omitzero"`
+	observed time.Time
 	// What the supervisor's signal needs: the stretch of state it is about (key), the agent it names and its error.
 	key              string
 	machine, session string
@@ -132,6 +134,7 @@ func taskOrphan(t Todo, agents []orphanAgent, now time.Time) (TodoOrphan, bool) 
 	// agent's computer going to sleep), which is not news to the supervisor.
 	slices.Sort(ids)
 	o.key = "orphaned:" + strings.Join(ids, ",") + "@" + moved.UTC().Format(time.RFC3339)
+	o.Since = moved.UTC() // the listed Agents' last activity; zero when none of them is listed
 	return o, true
 }
 
@@ -359,16 +362,10 @@ func (s *Service) orphanWatch(ctx context.Context, now time.Time) {
 			since = now
 		}
 		seen[id] = since
-		prev, was := b.now[id]
-		if o.Reason == orphanOffline && !was && now.Sub(since) < orphanOfflineAfter {
+		if _, was := b.now[id]; o.Reason == orphanOffline && !was && now.Sub(since) < orphanOfflineAfter {
 			continue // its computer may be back in a moment
 		}
-		if o.Since.IsZero() {
-			o.Since = since.UTC()
-			if was && prev.Reason != orphanQueued {
-				o.Since = prev.Since
-			}
-		}
+		o.observed = since.UTC()
 		next[id] = o
 	}
 	changed := len(next) != len(b.now)

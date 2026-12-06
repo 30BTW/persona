@@ -108,6 +108,70 @@ object CoreTaskPhaseSerializer : KSerializer<CoreTaskPhase> {
     }
 }
 
+/**
+ * Why an idle task is idle (#24266). not_started: no Agent has worked on it; queued: its start waits for a computer
+ * or a workspace; start_failed: its Agent did not start, past the 48 hours it waited on the owner; finished: an Agent
+ * finished a turn on it and nobody closed it yet; stopped: its Agents stopped and nothing brings them back (nobody is
+ * working on it); computer_offline: its Agent's computer is not connected. A value this app does not know decodes to
+ * Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = CoreTaskIdleReasonSerializer::class)
+sealed interface CoreTaskIdleReason {
+    val raw: String
+
+    data object NotStarted : CoreTaskIdleReason { override val raw: String = "not_started" }
+    data object Queued : CoreTaskIdleReason { override val raw: String = "queued" }
+    data object StartFailed : CoreTaskIdleReason { override val raw: String = "start_failed" }
+    data object Finished : CoreTaskIdleReason { override val raw: String = "finished" }
+    data object Stopped : CoreTaskIdleReason { override val raw: String = "stopped" }
+    data object ComputerOffline : CoreTaskIdleReason { override val raw: String = "computer_offline" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : CoreTaskIdleReason
+
+    companion object {
+        val ALL: List<CoreTaskIdleReason> = listOf(CoreTaskIdleReason.NotStarted, CoreTaskIdleReason.Queued, CoreTaskIdleReason.StartFailed, CoreTaskIdleReason.Finished, CoreTaskIdleReason.Stopped, CoreTaskIdleReason.ComputerOffline)
+
+        fun of(raw: String): CoreTaskIdleReason = when (raw) {
+            "not_started" -> CoreTaskIdleReason.NotStarted
+            "queued" -> CoreTaskIdleReason.Queued
+            "start_failed" -> CoreTaskIdleReason.StartFailed
+            "finished" -> CoreTaskIdleReason.Finished
+            "stopped" -> CoreTaskIdleReason.Stopped
+            "computer_offline" -> CoreTaskIdleReason.ComputerOffline
+            else -> CoreTaskIdleReason.Unknown(raw)
+        }
+    }
+}
+
+object CoreTaskIdleReasonSerializer : KSerializer<CoreTaskIdleReason> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.CoreTaskIdleReason", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): CoreTaskIdleReason {
+        val raw = decoder.decodeString()
+        val value = CoreTaskIdleReason.of(raw)
+        if (value is CoreTaskIdleReason.Unknown) TaskCoreWireDefects.unknownEnum?.invoke("CoreTaskIdleReason", raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: CoreTaskIdleReason) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * Why an idle task is idle, worked out by the manager.
+ */
+@Serializable
+data class CoreTaskIdle(
+    val reason: CoreTaskIdleReason,
+    /**
+     * Since when, from what the manager stores: the failure, the queue's start, the Agents' last recorded activity.
+     * Absent when nothing stored says.
+     */
+    val since: String? = null,
+)
+
 @Serializable
 data class TaskSummary(
     val id: TaskID,
@@ -119,6 +183,11 @@ data class TaskSummary(
      * The manager-selected wait when one is known.
      */
     val wait: CoreTaskWait? = null,
+    /**
+     * Why the task is idle, on an idle task when the manager knows. Absent on other phases and from older managers: a
+     * client then shows the phase alone.
+     */
+    val idle: CoreTaskIdle? = null,
 )
 
 /**

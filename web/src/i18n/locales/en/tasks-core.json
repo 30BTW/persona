@@ -51,6 +51,8 @@
   "phase_done": "Done",
   "phase_cancelled": "Cancelled",
   "phase_unknown": "Active",
+  "idle_stopped": "Nobody is working on this",
+  "idle_computer_offline": "Computer offline",
   "wait_user": "Waiting on you",
   "wait_external": "Waiting externally",
   "wait_dependency": "Waiting on gate",

@@ -17,6 +17,8 @@ export interface WorkspaceSidebarTask {
   manager?: string;
   updatedAt?: string;
   waitReason: string;
+  /** Why the task is idle when the hub says and the row should show it ("Nobody is working on this"), #24266. */
+  idleCue?: string;
   hasPendingDecision: boolean;
   direction?: { id: string; label: string };
   repos: readonly { id: string; label: string }[];

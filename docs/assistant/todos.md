@@ -295,7 +295,7 @@ Core reads report saved execution gates even when `todos_v2` is disabled.
 | `GET /api/v1/tasks/{id}/timeline` | Retained lifecycle facts in chronological order. An event can carry a `cause_ref` when its source is recorded. |
 | `GET /api/v1/tasks/{id}/images/{image}` | Private image bytes for full and answer devices. |
 
-The list, detail, and revision use each task's own phase and wait. A child
+The list, detail, and revision use each task's own phase and wait. An idle task also carries `idle: {reason, since?}` when the manager knows why it is idle (#24266): `not_started`, `queued`, `start_failed` (a failed start past its 48 hours, which todos-redesign 6.3 keeps open in To do), `finished` (a finished turn nobody closed), `stopped` (its Agents stopped; nobody is working on it) or `computer_offline`; `since` comes from stored facts only and is absent when none says. A client that does not know the field shows the phase alone. A child
 appears on its own row with its own status. Completion (`done_at` set with no
 `start_error`) is terminal even when the owner has yet to open the delivery.
 It reads as `done` or `cancelled`, with no wait. An open task under automatic
@@ -1084,7 +1084,7 @@ Never archived by this pass: a session still in a host (a pane or an engine host
 
 An Agent is gone when its computer is not connected, the computer no longer lists the session, or the session is closed in the sense of "Closed sessions archive themselves" (no pane and no host, not working or starting, whatever its status reads: `offline`, `interrupted`, `idle` or `unknown`). For 2 minutes after its computer's node connects again, none of that computer's Agents is gone: a node that started over (an ssh node whose link dropped) lists its Agents again only once it has found them. It is not gone, whatever its status, when it is an assistant conversation, is starting, has a card waiting or queued input, has a wake or continuation pending or waits on something the manager follows (`work.phase` `blocked`, or `work.wake_at` set), or waits out a subscription usage limit.
 
-`GET /api/v1/todos` then carries `orphaned: {"reason", "since"}` on the to-do, and the apps are told to read the to-dos again (`{"type":"todos"}`) when it appears, changes reason or goes. For a queued task, `since` is the durable time that wait began. For the other reasons, it is when the manager first saw the condition.
+`GET /api/v1/todos` then carries `orphaned: {"reason", "since"}` on the to-do, and the apps are told to read the to-dos again (`{"type":"todos"}`) when it appears, changes reason or goes. `since` comes from stored facts only (#24266): for a queued task the durable time that wait began, for the other reasons the gone Agents' last recorded activity; it is left out when none of them is listed (a computer away, sessions no longer listed), so a restart never resets it. When the manager first saw the condition stays in memory, for the offline grace and investigations.
 
 | `reason` | Meaning |
 | --- | --- |

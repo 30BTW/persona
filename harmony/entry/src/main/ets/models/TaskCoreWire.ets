@@ -67,6 +67,46 @@ export function parseCoreTaskPhase(raw: string): CoreTaskPhase | UnknownCoreTask
   return unknown;
 }
 
+/**
+ * Why an idle task is idle (#24266). not_started: no Agent has worked on it; queued: its start waits for a computer
+ * or a workspace; start_failed: its Agent did not start, past the 48 hours it waited on the owner; finished: an Agent
+ * finished a turn on it and nobody closed it yet; stopped: its Agents stopped and nothing brings them back (nobody is
+ * working on it); computer_offline: its Agent's computer is not connected.
+ */
+export type CoreTaskIdleReason = "not_started" | "queued" | "start_failed" | "finished" | "stopped" | "computer_offline";
+export const CORE_TASK_IDLE_REASONS: readonly CoreTaskIdleReason[] = ["not_started", "queued", "start_failed", "finished", "stopped", "computer_offline"];
+
+/** A CoreTaskIdleReason this app does not know, kept as it came. */
+export interface UnknownCoreTaskIdleReason {
+  unknown: string;
+}
+
+/** A raw CoreTaskIdleReason: one this app knows, or UnknownCoreTaskIdleReason with the raw value. */
+export function parseCoreTaskIdleReason(raw: string): CoreTaskIdleReason | UnknownCoreTaskIdleReason {
+  const known = CORE_TASK_IDLE_REASONS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const hook = TaskCoreWireDefects.unknownEnum;
+  if (hook !== null) {
+    hook("CoreTaskIdleReason", raw);
+  }
+  const unknown: UnknownCoreTaskIdleReason = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Why an idle task is idle, worked out by the manager.
+ */
+export interface CoreTaskIdle {
+  reason: CoreTaskIdleReason;
+  /**
+   * Since when, from what the manager stores: the failure, the queue's start, the Agents' last recorded activity.
+   * Absent when nothing stored says.
+   */
+  since?: string;
+}
+
 export interface TaskSummary {
   id: TaskID;
   manager: TaskManagerID;
@@ -75,6 +115,11 @@ export interface TaskSummary {
   updated_at: string;
   /** The manager-selected wait when one is known. */
   wait?: CoreTaskWait;
+  /**
+   * Why the task is idle, on an idle task when the manager knows. Absent on other phases and from older managers: a
+   * client then shows the phase alone.
+   */
+  idle?: CoreTaskIdle;
 }
 
 /**

@@ -7,7 +7,7 @@
 // automatically scoped to the active direction) or Specific Task Mode (Core TaskDetailView).
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import type { TasksPageSlotProps } from "../../core/module-host";
-import { getCachedTaskDetail, taskCompositeKey, type TaskSummary } from "../../features/tasks";
+import { getCachedTaskDetail, taskCompositeKey, taskIdleCue, type TaskSummary } from "../../features/tasks";
 import { t } from "../../i18n";
 import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { navigate } from "../../lib/router";
@@ -557,6 +557,7 @@ export function TaskWorkspaceBoard({
           manager: summary?.manager || cachedDetail?.manager || hydrated?.manager || manager,
           updatedAt: summary?.updated_at || cachedDetail?.updated_at || hydrated?.updated_at,
           waitReason: summary?.wait?.reason?.trim() || hydrated?.waitReason?.trim() || "",
+          idleCue: closed ? undefined : taskIdleCue(summary),
           hasPendingDecision: pendingDecisionByTask.has(id),
           direction: directionByTask.get(id),
           repos: reposByTask.get(id) ?? [],
@@ -1001,7 +1002,9 @@ export function TaskWorkspaceBoard({
       ? { text: t("task-workspace.pending_decision"), tone: "attention" as const }
       : task.waitReason
         ? { text: task.waitReason, tone: "muted" as const }
-        : null;
+        : task.idleCue
+          ? { text: task.idleCue, tone: "muted" as const }
+          : null;
     const hasLine2 = Boolean(line2Cue || showParentHint || showDirectionTag || showCollapsedNeedsYou);
 
     return (

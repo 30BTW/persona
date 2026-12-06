@@ -43,6 +43,23 @@
       "enum": ["idle", "working", "waiting", "needs_you", "pending_review", "done", "cancelled"],
       "description": "The manager's execution and supervision projection. Idle is open without active work, needs_you requires a user action, and pending_review is awaiting review. Done and cancelled are terminal."
     },
+    "CoreTaskIdleReason": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["not_started", "queued", "start_failed", "finished", "stopped", "computer_offline"],
+      "description": "Why an idle task is idle (#24266). not_started: no Agent has worked on it; queued: its start waits for a computer or a workspace; start_failed: its Agent did not start, past the 48 hours it waited on the owner; finished: an Agent finished a turn on it and nobody closed it yet; stopped: its Agents stopped and nothing brings them back (nobody is working on it); computer_offline: its Agent's computer is not connected."
+    },
+    "CoreTaskIdle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason"],
+      "properties": {
+        "reason": {"$ref": "#/$defs/CoreTaskIdleReason"},
+        "since": {"type": "string", "format": "date-time", "description": "Since when, from what the manager stores: the failure, the queue's start, the Agents' last recorded activity. Absent when nothing stored says."}
+      },
+      "description": "Why an idle task is idle, worked out by the manager."
+    },
     "TaskSummary": {
       "type": "object",
       "additionalProperties": false,
@@ -53,7 +70,8 @@
         "title": {"$ref": "#/$defs/TaskTitle"},
         "phase": {"$ref": "#/$defs/CoreTaskPhase"},
         "updated_at": {"type": "string", "format": "date-time"},
-        "wait": {"$ref": "task-wait.schema.json#/$defs/CoreTaskWait", "description": "The manager-selected wait when one is known."}
+        "wait": {"$ref": "task-wait.schema.json#/$defs/CoreTaskWait", "description": "The manager-selected wait when one is known."},
+        "idle": {"$ref": "#/$defs/CoreTaskIdle", "description": "Why the task is idle, on an idle task when the manager knows. Absent on other phases and from older managers: a client then shows the phase alone."}
       }
     },
     "TaskListCounts": {

@@ -75,6 +75,55 @@ func (v *CoreTaskPhase) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// CoreTaskIdleReason: why an idle task is idle (#24266). not_started: no Agent has worked on it; queued: its start
+// waits for a computer or a workspace; start_failed: its Agent did not start, past the 48 hours it waited on the
+// owner; finished: an Agent finished a turn on it and nobody closed it yet; stopped: its Agents stopped and nothing
+// brings them back (nobody is working on it); computer_offline: its Agent's computer is not connected.
+// A value this side does not know keeps its raw string and is not Valid.
+type CoreTaskIdleReason string
+
+const (
+	CoreTaskIdleReasonNotStarted      CoreTaskIdleReason = "not_started"
+	CoreTaskIdleReasonQueued          CoreTaskIdleReason = "queued"
+	CoreTaskIdleReasonStartFailed     CoreTaskIdleReason = "start_failed"
+	CoreTaskIdleReasonFinished        CoreTaskIdleReason = "finished"
+	CoreTaskIdleReasonStopped         CoreTaskIdleReason = "stopped"
+	CoreTaskIdleReasonComputerOffline CoreTaskIdleReason = "computer_offline"
+)
+
+// CoreTaskIdleReasons are the values of CoreTaskIdleReason, in order.
+var CoreTaskIdleReasons = []CoreTaskIdleReason{CoreTaskIdleReasonNotStarted, CoreTaskIdleReasonQueued, CoreTaskIdleReasonStartFailed, CoreTaskIdleReasonFinished, CoreTaskIdleReasonStopped, CoreTaskIdleReasonComputerOffline}
+
+// Valid reports whether v is one of CoreTaskIdleReasons.
+func (v CoreTaskIdleReason) Valid() bool {
+	switch v {
+	case CoreTaskIdleReasonNotStarted, CoreTaskIdleReasonQueued, CoreTaskIdleReasonStartFailed, CoreTaskIdleReasonFinished, CoreTaskIdleReasonStopped, CoreTaskIdleReasonComputerOffline:
+		return true
+	}
+	return false
+}
+
+// UnmarshalJSON keeps any string; one that is not Valid is reported to TaskCoreWireUnknownEnum.
+func (v *CoreTaskIdleReason) UnmarshalJSON(data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = CoreTaskIdleReason(raw)
+	if !v.Valid() && TaskCoreWireUnknownEnum != nil {
+		TaskCoreWireUnknownEnum("CoreTaskIdleReason", raw)
+	}
+	return nil
+}
+
+// CoreTaskIdle: why an idle task is idle, worked out by the manager.
+type CoreTaskIdle struct {
+	Reason CoreTaskIdleReason `json:"reason"`
+	// Since when, from what the manager stores: the failure, the queue's start, the Agents' last recorded activity.
+	// Absent when nothing stored says.
+	Since time.Time `json:"since,omitzero"`
+}
+
 type TaskSummary struct {
 	ID        TaskID        `json:"id"`
 	Manager   TaskManagerID `json:"manager"`
@@ -83,6 +132,9 @@ type TaskSummary struct {
 	UpdatedAt time.Time     `json:"updated_at"`
 	// The manager-selected wait when one is known.
 	Wait *CoreTaskWait `json:"wait,omitempty"`
+	// Why the task is idle, on an idle task when the manager knows. Absent on other phases and from older managers: a
+	// client then shows the phase alone.
+	Idle *CoreTaskIdle `json:"idle,omitempty"`
 }
 
 // TaskListCounts: server-computed counts over the matching, visible tasks before pagination. Needs you is part of
@@ -102,6 +154,7 @@ type TaskList struct {
 
 // taskCoreDefs makes a value of each definition, for tests that read examples by definition name.
 var taskCoreDefs = map[string]func() any{
+	"CoreTaskIdle":   func() any { return new(CoreTaskIdle) },
 	"TaskSummary":    func() any { return new(TaskSummary) },
 	"TaskListCounts": func() any { return new(TaskListCounts) },
 	"TaskList":       func() any { return new(TaskList) },

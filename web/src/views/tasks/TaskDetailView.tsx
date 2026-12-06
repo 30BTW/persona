@@ -83,6 +83,7 @@ import {
   type TaskGateKind,
   type TaskLinkRole,
   type TaskTimeline,
+  taskStatusLabel,
 } from "../../features/tasks";
 import {
   TaskDetailHeaderContext,
@@ -127,12 +128,6 @@ export interface TaskDetailViewProps {
   railCollapsed?: boolean;
   /** Desktop left task rail collapse/expand handler (omitted on narrow screens and standalone drawers). */
   onToggleRail?: () => void;
-}
-
-function phaseLabel(phase: string): string {
-  const parsed = parseCoreTaskPhase(phase);
-  if (typeof parsed === "string") return t(`tasks-core.phase_${parsed}`);
-  return t("tasks-core.phase_unknown");
 }
 
 function taskDecisionReviewAt(task: TaskDetailRow | undefined): string {
@@ -1802,7 +1797,7 @@ export function TaskDetailView({
                     data-phase={typeof parsedPhase === "string" ? parsedPhase : "unknown"}
                     aria-hidden="true"
                   />
-                  <span>{phaseLabel(task.phase)}</span>
+                  <span>{taskStatusLabel(task)}</span>
                 </span>
 
                 {task.quiet && (
