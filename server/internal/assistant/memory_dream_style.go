@@ -961,7 +961,7 @@ func (s *Service) checkDreamStyleOriginBlocked(
 	if originKind == OriginInbox && originRef != "" && s.ownerStyleInboxItemIDExcluded(ctx, originRef, visCfg) {
 		return true
 	}
-	if s.infoTagWaiting.has(session) {
+	if s.infoTagWaiting.Has(session) {
 		return true
 	}
 
@@ -1128,7 +1128,7 @@ func (s *Service) memoryDreamStyleKBWriteAllowed(ctx context.Context, text, sess
 		}
 	}
 	if session != "" {
-		if s.infoTagWaiting.has(session) {
+		if s.infoTagWaiting.Has(session) {
 			return false
 		}
 		if space, _ := s.selfSpace(ctx, session); space != "" {

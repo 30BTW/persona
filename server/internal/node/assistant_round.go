@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -210,6 +212,30 @@ func (n *Node) superviseRound(ctx context.Context, r *roundResult, id string, p 
 // (assistantSend).
 func (p *assistantProc) workingLocked() bool {
 	return p.busy || len(p.tasks) > 0 || p.compacting || p.manual || slices.ContainsFunc(p.written, p.holdsLocked)
+}
+
+// workWord says, for a log line, what keeps p working (workingLocked): its turn, its background tasks, a compaction or
+// a message Claude Code holds.
+func (p *assistantProc) workWord() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var parts []string
+	if p.busy {
+		parts = append(parts, "a turn")
+	}
+	if len(p.tasks) > 0 {
+		parts = append(parts, strconv.Itoa(len(p.tasks))+" background task(s)")
+	}
+	if p.compacting || p.manual {
+		parts = append(parts, "a compaction")
+	}
+	if slices.ContainsFunc(p.written, p.holdsLocked) {
+		parts = append(parts, "a held message")
+	}
+	if len(parts) == 0 {
+		return "nothing now"
+	}
+	return strings.Join(parts, ", ")
 }
 
 // holdsLocked: Claude Code may hold message w, written to p (p.mu held): it said it queued it, or says what became of

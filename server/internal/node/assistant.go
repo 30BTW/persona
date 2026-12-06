@@ -1408,6 +1408,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			if categoriesStale && n.categoriesStricterFor(p, cwd) {
 				// Do not kill active work, or deliver a turn onto a process whose PERSONA_CATEGORIES
 				// lacks newly accumulated categories or stays known while categories are unknown.
+				// The send_timing trace stops at lifecycle_locked: this line says why (#13246).
+				n.logf("assistant %s: refused a message: its information categories %s while the process works (%s)",
+					short(id), n.categoriesChangeWord(p, cwd), p.workWord())
 				return "", refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "rpc-errors.assistant_categories_busy"), nil)
 			}
 			if execution.Strict && executionChanged {

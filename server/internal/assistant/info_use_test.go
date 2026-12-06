@@ -166,7 +166,7 @@ func TestConversationUse(t *testing.T) {
 	if got := s.conversationUse(ctx, "qa-plain-1"); got.Known {
 		t.Errorf("a turn waiting to be tagged: %+v, want not known", got)
 	}
-	s.infoTagWaiting.set("qa-plain-1", false)
+	s.infoTagWaiting.Set("qa-plain-1", false)
 	if got := s.conversationPolicy(ctx, "qa-plain-1"); got != (TrackPolicy{}) {
 		t.Errorf("tagged since = %+v, want all off", got)
 	}
@@ -320,7 +320,7 @@ func TestTaggingTimeoutUsesSourceSpaceDefaultCategories(t *testing.T) {
 // track floor + tags, and categories_unknown when a turn waits to be tagged or the store cannot be read.
 func TestPutConversationCategories(t *testing.T) {
 	ctx := context.Background()
-	s, _, st := infoUseService(t)
+	s, f, st := infoUseService(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -329,41 +329,42 @@ func TestPutConversationCategories(t *testing.T) {
 	}
 
 	p := map[string]any{}
-	s.putConversationCategories(ctx, "qa-main", p)
+	s.putConversationCategories(ctx, "qa-machine", "qa-main", p)
 	if cats, ok := p["categories"].([]string); !ok || len(cats) != 0 || p["categories_unknown"] != nil {
 		t.Fatalf("general main: %#v", p)
 	}
 
 	must(s.tagConversation(ctx, "qa-main", []string{categoryFinance}, infoTaggedByModel, ""))
-	s.putConversationCategories(ctx, "qa-main", p)
+	s.putConversationCategories(ctx, "qa-machine", "qa-main", p)
 	if cats, ok := p["categories"].([]string); !ok || !slices.Equal(cats, []string{categoryFinance}) || p["categories_unknown"] != nil {
 		t.Fatalf("tagged main: %#v", p)
 	}
 
 	must(s.tagConversation(ctx, "qa-health-1", []string{categoryEmotion}, infoTaggedByModel, ""))
-	s.putConversationCategories(ctx, "qa-health-1", p)
+	s.putConversationCategories(ctx, "qa-machine", "qa-health-1", p)
 	if cats, ok := p["categories"].([]string); !ok || !slices.Equal(cats, []string{categoryEmotion, categoryHealth}) {
 		t.Fatalf("health + emotion: %#v", p)
 	}
 
-	// Waiting turn -> categories_unknown.
+	// A waiting turn the send cannot tag now (a newer turn at work) -> categories_unknown.
+	f.sessions["qa-machine"] = []proto.Session{{SessionID: "qa-main", Assistant: true, Agent: "claude", Status: proto.StatusWorking}}
 	s.infoTagTurnEnded(ctx, "qa-main")
-	s.putConversationCategories(ctx, "qa-main", p)
+	s.putConversationCategories(ctx, "qa-machine", "qa-main", p)
 	if p["categories"] != nil || p["categories_unknown"] != true {
 		t.Fatalf("turn waiting: %#v", p)
 	}
-	s.infoTagWaiting.set("qa-main", false)
+	s.infoTagWaiting.Set("qa-main", false)
 
 	// Unreadable store -> categories_unknown.
 	st.readErr = errors.New("qa: store down")
-	s.putConversationCategories(ctx, "qa-main", p)
+	s.putConversationCategories(ctx, "qa-machine", "qa-main", p)
 	if p["categories"] != nil || p["categories_unknown"] != true {
 		t.Fatalf("store error: %#v", p)
 	}
 	st.readErr = nil
 
 	// Unplaced conversation fails closed with categories_unknown rather than falling back to the directory default.
-	s.putConversationCategories(ctx, "qa-nowhere", p)
+	s.putConversationCategories(ctx, "qa-machine", "qa-nowhere", p)
 	if p["categories"] != nil || p["categories_unknown"] != true {
 		t.Fatalf("unplaced conversation: %#v", p)
 	}
@@ -393,19 +394,16 @@ func TestSendParamsAttestsConversationCategories(t *testing.T) {
 		t.Fatalf("SendParams main categories: %#v", p)
 	}
 
+	// A turn waiting to be tagged is tagged by the send itself, so it carries known categories, never unknown for the delay.
+	f.items, f.infoTag = []proto.Item{{Seq: 1, Role: "user", Kind: proto.KindText, Text: "qa: an invoice"}, {Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "qa: noted"}}, `{"categories":["emotion"]}`
 	s.infoTagTurnEnded(ctx, "qa-main")
-	p, err = s.SendParams(ctx, SendParams{
-		MachineID: "qa-machine",
-		SessionID: "qa-main",
-		Params:    map[string]any{"text": "while waiting", "categories": []string{}},
-	})
-	if err != nil {
-		t.Fatalf("SendParams waiting: %v", err)
+	p, err = s.SendParams(ctx, SendParams{MachineID: "qa-machine", SessionID: "qa-main", Params: map[string]any{"text": "while waiting", "categories": []string{}}})
+	if err != nil || s.infoTagWaiting.Has("qa-main") || len(f.infoTagAsked) == 0 {
+		t.Fatalf("SendParams waiting: %v, still waiting %v, %d tag calls", err, s.infoTagWaiting.Has("qa-main"), len(f.infoTagAsked))
 	}
-	if p["categories"] != nil || p["categories_unknown"] != true {
+	if cats, ok := p["categories"].([]string); !ok || !slices.Equal(cats, []string{categoryEmotion, categoryFinance}) || p["categories_unknown"] != nil {
 		t.Fatalf("SendParams waiting categories: %#v", p)
 	}
-	s.infoTagWaiting.set("qa-main", false)
 
 	p, err = s.SendParams(ctx, SendParams{
 		MachineID: "qa-machine",

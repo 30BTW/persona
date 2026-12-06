@@ -174,7 +174,7 @@ func (s *Service) extensionHidesConversation(ctx context.Context, c proto.Sessio
 		return true
 	}
 	cats, _, ok := s.categoryStateIn(ctx, c.SessionID, space, true)
-	info := infoUse{Categories: cats, Known: ok && !s.infoTagWaiting.has(c.SessionID), SourceTrack: space, Rules: s.trackRules(ctx, space)}
+	info := infoUse{Categories: cats, Known: ok && !s.infoTagWaiting.Has(c.SessionID), SourceTrack: space, Rules: s.trackRules(ctx, space)}
 	return usage(info, sceneExtension, readerGrant(ctx)) == usageDeny
 }
 

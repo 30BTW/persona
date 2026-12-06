@@ -433,7 +433,7 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, t *a2aTask, i int
 			"session_id": to.Session, "text": text, "client_msg_id": id, "message_source": a2aMessageSource(from),
 			"a2a_wake_on_send": true,
 		}
-		s.putConversationCategories(ctx, to.Session, params)
+		s.putConversationCategories(ctx, to.Machine, to.Session, params)
 		if err := s.a2aAssistantWakeModel(ctx, to.Machine, to.Session, params); err != nil {
 			s.a2aWakes.finish(to, senderKey, now, true)
 			if _, setErr := s.a2aSetWaitingReason(ctx, st, t, i, "The receiving assistant conversation's model configuration could not be loaded for wake; waiting for it to become live and idle."); setErr != nil {

@@ -199,11 +199,11 @@ func TestMemoryRecallFollowsTheConversationsCategories(t *testing.T) {
 		t.Errorf("recall with finance = %s (sensitive %v)", got, a.Sensitive)
 	}
 	// While a turn of the conversation waits to be tagged its categories are not known: nothing sensitive is recalled.
-	s.infoTagWaiting.set("qa-main", true)
+	s.infoTagWaiting.Set("qa-main", true)
 	if got := entryIDList(s.recallMemory(ctx, "qa-main", src.entries).Entries); strings.Contains(strings.Join(got, ","), string(entryQAFinance.ID)) {
 		t.Errorf("recall while a turn waits = %s", got)
 	}
-	s.infoTagWaiting.set("qa-main", false)
+	s.infoTagWaiting.Set("qa-main", false)
 	// A general conversation of another track recalls its own track's entries, untagged ones included, and not the
 	// main track's entry, finance by now through its conversation.
 	if got := entryIDList(s.recallMemory(ctx, "qa-plain-1", src.entries).Entries); !slices.Equal(got, []string{"entry-qa-plain", "entry-qa-untagged"}) {

@@ -694,3 +694,31 @@ func TestCategoriesStricterMatrix(t *testing.T) {
 		}
 	}
 }
+
+// The refusal of a message for stricter categories says why in the node log (the send_timing trace stops at
+// lifecycle_locked): whether the categories are only not known yet or grew, and what keeps the process working.
+func TestCategoriesRefusalWords(t *testing.T) {
+	n := &Node{}
+	p := &assistantProc{id: "qa-conv", cwd: "/qa/assistant"}
+	n.setSessionCategories("qa-conv", nil, true)
+	if got := n.categoriesChangeWord(p, ""); got != "are not known yet" {
+		t.Errorf("unknown categories: %q", got)
+	}
+	grown := []string{"emotion"}
+	n.setSessionCategories("qa-conv", &grown, false)
+	if got := n.categoriesChangeWord(p, ""); got != "grew" {
+		t.Errorf("grown categories: %q", got)
+	}
+	if got := p.workWord(); got != "nothing now" {
+		t.Errorf("idle process: %q", got)
+	}
+	p.tasks = []string{"qa: a background agent"}
+	if got := p.workWord(); got != "1 background task(s)" {
+		t.Errorf("background agent only: %q", got)
+	}
+	p.busy, p.compacting = true, true
+	p.written = []assistantInput{{queued: true, at: time.Now()}}
+	if got := p.workWord(); got != "a turn, 1 background task(s), a compaction, a held message" {
+		t.Errorf("everything at once: %q", got)
+	}
+}

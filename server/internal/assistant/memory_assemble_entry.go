@@ -123,7 +123,7 @@ func (s *Service) memoryEntryUses(ctx context.Context, entries []proto.Assistant
 				}
 			}
 			if tagging {
-				known = known && readOK && tagged && !s.infoTagWaiting.has(sid)
+				known = known && readOK && tagged && !s.infoTagWaiting.Has(sid)
 			} else {
 				known = known && (sid == "" || readOK)
 			}

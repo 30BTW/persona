@@ -1420,8 +1420,8 @@ func TestMemoryDreamStyleAdditionalAdversarialCases(t *testing.T) {
 		if err := envWait.e.Store.PutChat(&kb.Chat{ID: chatWait, Source: "lark", SourceID: "f_infotag_wait", Kind: "group", Name: "InfoTag Wait"}); err != nil {
 			t.Fatal(err)
 		}
-		envWait.s.infoTagWaiting.set("main", true)
-		defer envWait.s.infoTagWaiting.set("main", false)
+		envWait.s.infoTagWaiting.Set("main", true)
+		defer envWait.s.infoTagWaiting.Set("main", false)
 		envWait.addEditedCard(10, "lark", "f_infotag_wait", "Formal draft 1", "Casual reply 1")
 		envWait.addEditedCard(20, "lark", "f_infotag_wait", "Formal draft 2", "Casual reply 2")
 		envWait.addEditedCard(30, "lark", "f_infotag_wait", "Formal draft 3", "Casual reply 3")

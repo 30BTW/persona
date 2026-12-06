@@ -1436,3 +1436,14 @@ the owner's turn working otherwise waits for an explicit stop or its safety dead
 the companion's non-steering send once that turn was seen working and its status becomes unknown. The companion
 starts an idle session or queues the input behind its active turn. New owner input and ordinary relays still use
 the owner-turn gate. Once a turn is known idle, failed-start recovery can proceed during the owner's presence window.
+
+## A pending state is not a changed state
+
+A turn's end marked the conversation's information categories as not known until the settle timer tagged the turn a
+minute later, and every send in that minute carried `categories_unknown`. The node takes unknown as stricter than
+what its live process runs with, so a process with only a background Agent running refused the owner's follow-up as a
+category change, and the hub kept it on the generic busy backoff while the conversation showed no turn at work; an
+idle process was stopped and started cold instead. Settle a pending answer when someone needs it (a bounded, shared
+run, `server/internal/assistant/infotagwait`) rather than broadcasting "unknown" for the whole wait, and keep unknown
+for the cases that really are (a failed or late tagging). When a refusal stops a traced send, log why on the side
+that refused: the trace alone only showed the last phase it reached.

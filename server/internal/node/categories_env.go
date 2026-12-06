@@ -159,3 +159,16 @@ func (n *Node) categoriesStaleSpareLocked(p *assistantProc) bool {
 	}
 	return p.categories != n.processCategoriesLocked(p.cwd, "")
 }
+
+// categoriesChangeWord says, for a log line, how the categories processCategories(cwd, p.id) now requires differ from
+// the ones live process p was started with: "are not known yet" (a turn waits to be tagged, the store cannot be read,
+// or the track cannot be placed) or "grew".
+func (n *Node) categoriesChangeWord(p *assistantProc, cwd string) string {
+	n.mu.Lock()
+	want := n.processCategoriesLocked(cmp.Or(cwd, p.cwd), p.id)
+	n.mu.Unlock()
+	if !want.known {
+		return "are not known yet"
+	}
+	return "grew"
+}
