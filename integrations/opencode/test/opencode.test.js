@@ -1179,3 +1179,93 @@ test('plugin assistant shell gates inspect every resource/metadata field, normal
   await askAndExpect('benign_ok', { resources: ['pwd'] }, 'once')
   assert.equal(n.asked.length, 0)
 })
+
+test('OpenCode 2.4+ session_part hydrates derive last_text, items, item, commit, mixed sessions, and live schema upgrades', async (t) => {
+  const d = fakeDb()
+  d.session('ses_v24', { title: 'V24 Session' })
+  // Start on a pre-2.4 schema (no session_part table): legacy inline row + empty aborted assistant row must work cleanly.
+  d.user('ses_v24', 1, 'old question')
+  d.assistant('ses_v24', 2, 'legacy inline reply')
+  d.assistant('ses_v24', 3, '', { finish: 'error', error: { type: 'aborted' } })
+
+  const { n, host } = await setup(t, { db: d })
+  const ctx = fakeCtx()
+  host.register(ctx)
+  await n.ready
+
+  await until('pre-2.4 session listed', () => n.last('runtime.sessions')?.sessions.some((s) => s.session_id === 'ses_v24'))
+  assert.equal(n.last('runtime.sessions').sessions.find((s) => s.session_id === 'ses_v24').last_text, 'legacy inline reply')
+
+  // Simulate an in-place OpenCode 2.4 upgrade adding session_part while the runtime stays connected.
+  d.db.exec(`create table session_part (
+    message_id text not null,
+    session_id text not null,
+    ordinal integer not null,
+    type text not null,
+    call_id text,
+    time_created integer not null,
+    time_updated integer not null,
+    data text not null,
+    primary key (message_id, ordinal)
+  );
+  create index session_part_session_message_idx on session_part (session_id, message_id, ordinal);`)
+  const insertPart = (sessionId, msgSeq, ordinal, part) => {
+    const msgId = `msg_${sessionId}_${msgSeq}`
+    d.db.prepare('insert into session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) values (?,?,?,?,?,?,?,?)')
+      .run(msgId, sessionId, ordinal, part.type, part.id ?? null, T0 + msgSeq, T0 + msgSeq, JSON.stringify(part))
+  }
+
+  // Establish commit baseline at seq 3, then add a 2.4+ turn whose session_message.data.content is [].
+  await host.commit('ses_v24')
+  await n.peer.call('session.watch', { session_id: 'ses_v24', since_seq: 3 })
+
+  d.user('ses_v24', 4, 'new question')
+  d.assistant('ses_v24', 5, '')
+  insertPart('ses_v24', 5, 0, { type: 'reasoning', text: 'checking status' })
+  insertPart('ses_v24', 5, 1, {
+    type: 'tool',
+    id: 'call_v24_1',
+    name: 'shell',
+    state: { status: 'completed', input: { command: 'echo ok' }, content: [{ type: 'text', text: 'ok\n' }] },
+  })
+  insertPart('ses_v24', 5, 2, { type: 'text', text: 'All systems nominal.' })
+
+  // Incremental commit pushes hydrated items for watched sessions.
+  await host.commit('ses_v24')
+  await until('hydrated commit batch pushed', () => n.all('session.items').some((b) => b.to_seq === 5))
+  const pushed = n.all('session.items').find((b) => b.to_seq === 5)
+  assert.deepEqual(
+    pushed.items.map((it) => [it.id, it.kind, it.text ?? it.tool_name]),
+    [
+      ['4#0', 'text', 'new question'],
+      ['5#0', 'thinking', 'checking status'],
+      ['5#2', 'tool_use', 'Bash'],
+      ['5#3', 'tool_result', 'ok\n'],
+      ['5#4', 'text', 'All systems nominal.'],
+    ],
+  )
+
+  // Full page read preserves mixed inline (seq 2) + aborted (seq 3) + session_part (seq 5) messages.
+  const pageRes = await n.peer.call('session.items', { session_id: 'ses_v24', limit: 20 })
+  assert.deepEqual(
+    pageRes.items.map((it) => [it.id, it.kind, it.text ?? it.tool_name]),
+    [
+      ['1#0', 'text', 'old question'],
+      ['2#0', 'text', 'legacy inline reply'],
+      ['3#0', 'notice', '已中断'],
+      ['4#0', 'text', 'new question'],
+      ['5#0', 'thinking', 'checking status'],
+      ['5#2', 'tool_use', 'Bash'],
+      ['5#3', 'tool_result', 'ok\n'],
+      ['5#4', 'text', 'All systems nominal.'],
+    ],
+  )
+
+  // Single-item lookup (`session.item`) resolves parts stored in session_part.
+  const single = await n.peer.call('session.item', { session_id: 'ses_v24', item_id: '5#4' })
+  assert.equal(single.text, 'All systems nominal.')
+
+  // Session list preview (`derive` -> `last_text`) reflects the session_part assistant text.
+  host.runtime.sessionsChanged(0)
+  await until('session_part last_text pushed', () => n.last('runtime.sessions')?.sessions.find((s) => s.session_id === 'ses_v24')?.last_text === 'All systems nominal.')
+})

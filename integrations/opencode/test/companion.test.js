@@ -2010,3 +2010,88 @@ test('companion assistant shell gates inspect dual command/cmd fields, block too
   if (promptErr) throw promptErr
   assert.equal(n.asked.length, 0)
 })
+
+test('companion reads OpenCode 2.4+ session_part rows alongside legacy inline v2 messages', async (t) => {
+  const n = await startFakeNode(t)
+  const v2db = new DatabaseSync(':memory:')
+  v2db.exec(`
+    create table session_v2 (
+      id text primary key,
+      parent_id text,
+      directory text not null,
+      title text,
+      model text,
+      revert text,
+      time_created integer not null,
+      time_updated integer not null,
+      time_archived integer
+    );
+    create table session_message (
+      id text primary key,
+      session_id text not null,
+      seq integer not null,
+      type text not null,
+      data text not null,
+      time_updated integer not null
+    );
+    create table session_part (
+      message_id text not null,
+      session_id text not null,
+      ordinal integer not null,
+      type text not null,
+      call_id text,
+      time_created integer not null,
+      time_updated integer not null,
+      data text not null,
+      primary key (message_id, ordinal)
+    );
+    create index session_part_session_message_idx on session_part (session_id, message_id, ordinal);
+  `)
+  const nowMs = Date.now()
+  v2db.prepare('insert into session_v2 (id, parent_id, directory, title, model, revert, time_created, time_updated, time_archived) values (?,?,?,?,?,?,?,?,?)')
+    .run('ses_v24_mixed', null, '/w/v24', 'Mixed V24', null, null, T0, nowMs, null)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('u1', 'ses_v24_mixed', 1, 'user', JSON.stringify({ text: 'old prompt' }), nowMs)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('a1', 'ses_v24_mixed', 2, 'assistant', JSON.stringify({ content: [{ type: 'text', text: 'inline answer' }], finish: 'stop' }), nowMs)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('u2', 'ses_v24_mixed', 3, 'user', JSON.stringify({ text: 'new prompt' }), nowMs)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('a2', 'ses_v24_mixed', 4, 'assistant', JSON.stringify({ content: [], finish: 'stop', model: { providerID: 'opencode-go', id: 'model-v24' } }), nowMs)
+  v2db.prepare('insert into session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) values (?,?,?,?,?,?,?,?)')
+    .run('a2', 'ses_v24_mixed', 0, 'reasoning', null, T0, nowMs, JSON.stringify({ type: 'reasoning', text: 'step 1' }))
+  v2db.prepare('insert into session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) values (?,?,?,?,?,?,?,?)')
+    .run('a2', 'ses_v24_mixed', 1, 'tool', 'call_comp_1', T0, nowMs, JSON.stringify({ type: 'tool', id: 'call_comp_1', name: 'read', state: { status: 'completed', input: { path: '/tmp/a' }, content: [{ type: 'text', text: 'contents' }] } }))
+  v2db.prepare('insert into session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) values (?,?,?,?,?,?,?,?)')
+    .run('a2', 'ses_v24_mixed', 2, 'text', null, T0, nowMs, JSON.stringify({ type: 'text', text: 'hydrated companion reply' }))
+
+  const acp = new FakeAcpClient()
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    openDb: async () => ({ all: (sql, ...p) => v2db.prepare(sql).all(...p), close() {} }),
+    acp,
+    discoverModels: async () => [],
+  })
+  t.after(() => companion.stop())
+  await companion.start()
+  await n.ready
+
+  const res = await n.peer.call('session.items', { session_id: 'ses_v24_mixed', limit: 20 })
+  assert.deepEqual(
+    res.items.map((it) => [it.id, it.kind, it.text ?? it.tool_name]),
+    [
+      ['1#0', 'text', 'old prompt'],
+      ['2#0', 'text', 'inline answer'],
+      ['3#0', 'text', 'new prompt'],
+      ['4#0', 'thinking', 'step 1'],
+      ['4#2', 'tool_use', 'Read'],
+      ['4#3', 'tool_result', 'contents'],
+      ['4#4', 'text', 'hydrated companion reply'],
+    ],
+  )
+  const item = await n.peer.call('session.item', { session_id: 'ses_v24_mixed', item_id: '4#4' })
+  assert.equal(item.text, 'hydrated companion reply')
+})

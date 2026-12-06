@@ -29,6 +29,7 @@ import {
   acpToolRawName,
   contextTokens,
   fromRow,
+  hydrateSessionParts,
   imageOf,
   lastText,
   loadBlobImage,
@@ -505,6 +506,9 @@ export function createOpencodeCompanion(options = {}) {
 
   // ---- read-only database (supports both 1.x session/message/part and 2.x session_v2/session_message) ----
 
+  let partsFor
+  let partsPresent = false
+
   async function database() {
     if (db) return db
     if (dbFailedAt && now() - dbFailedAt < 60_000) return null
@@ -512,6 +516,8 @@ export function createOpencodeCompanion(options = {}) {
       db = await openDb()
       dbFailedAt = 0
       schemaKind = ''
+      partsFor = undefined
+      partsPresent = false
     } catch (err) {
       dbFailedAt = now()
       log(`persona: opencode db: ${err.message}`)
@@ -529,6 +535,8 @@ export function createOpencodeCompanion(options = {}) {
       if (/not an? (database|open)|closed/i.test(String(err.message))) {
         db = undefined
         schemaKind = ''
+        partsFor = undefined
+        partsPresent = false
       }
       return []
     }
@@ -537,9 +545,26 @@ export function createOpencodeCompanion(options = {}) {
   async function detectSchema() {
     if (schemaKind) return schemaKind
     const tables = new Set((await queryRows("select name from sqlite_master where type = 'table'")).map((r) => r.name))
-    if (tables.has('session_v2') && tables.has('session_message')) schemaKind = 'v2'
-    else if (tables.has('session') && tables.has('message') && tables.has('part')) schemaKind = 'v1'
+    if (tables.has('session_v2') && tables.has('session_message')) {
+      schemaKind = 'v2'
+      if (db && tables.has('session_part')) {
+        partsFor = db
+        partsPresent = true
+      }
+    } else if (tables.has('session') && tables.has('message') && tables.has('part')) {
+      schemaKind = 'v1'
+    }
     return schemaKind
+  }
+
+  async function hasSessionPartTable() {
+    const d = await database()
+    if (!d) return false
+    if (partsFor === d && partsPresent) return true
+    const found = await queryRows("select 1 as ok from sqlite_master where type = 'table' and name = 'session_part'")
+    partsPresent = found.length > 0
+    if (partsPresent) partsFor = d
+    return partsPresent
   }
 
   async function readDbSessionMeta(id) {
@@ -572,11 +597,13 @@ export function createOpencodeCompanion(options = {}) {
     if (!meta) return null
     if (meta._schema === 'v2') {
       const rows = await queryRows('select id, seq, type, data, time_updated from session_message where session_id = ? order by seq', id)
+      const hydrated = await hydrateSessionParts(queryRows, id, rows.map(fromRow), hasSessionPartTable, { wholeSession: true })
       let userOrdinal = 0
       const all = []
       const msgs = []
-      for (const r of rows) {
-        const msg = fromRow(r)
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i]
+        const msg = hydrated[i]
         msgs.push({ ...msg, seq: r.seq })
         if (msg.type === 'user') userOrdinal++
         all.push(...messageItems(msg, r.seq, { clientMsgIdFor, userOrdinal }))

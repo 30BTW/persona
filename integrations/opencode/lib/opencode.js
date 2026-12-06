@@ -22,7 +22,7 @@ import { homedir } from 'node:os'
 import { basename, resolve } from 'node:path'
 import { createRuntime, interactionId, light, page, RpcError, snippet } from '../../runtime-sdk/index.js'
 import { isAssistantDir } from '../../runtime-sdk/lib/identity.js'
-import { contextTokens, fromRow, imageOf, lastText, liveText, loadBlobImage, messageItems, permissionCard, promptWithContext, visibleUserText } from './map.js'
+import { contextTokens, fromRow, hydrateSessionParts, imageOf, lastText, liveText, loadBlobImage, messageItems, permissionCard, promptWithContext, visibleUserText } from './map.js'
 import { createMcpProxy, extractShellGates, matchShellGate } from './mcp.js'
 import { isMemoryWritePath } from './memory-write.js'
 import { buildLauncher, normalizeModels, PERSONA_EFFORTS, resolveModel } from './models.js'
@@ -223,6 +223,22 @@ export function createOpencodeHost(deps, options = {}) {
     return busyCol
   }
 
+  /**
+   * True when opencode.db has the OpenCode 2.4+ `session_part` table. Cached once detected for the opened DB;
+   * re-checked on demand when absent so a live upgrade is picked up without restart.
+   */
+  let partsFor
+  let partsPresent = false
+  async function hasSessionPartTable() {
+    const d = await database()
+    if (!d) return false
+    if (partsFor === d && partsPresent) return true
+    const found = await rows("select 1 as ok from sqlite_master where type = 'table' and name = 'session_part'")
+    partsPresent = found.length > 0
+    if (partsPresent) partsFor = d
+    return partsPresent
+  }
+
   /** Rows of a query; [] when the database is not there or the query failed (logged). */
   async function rows(sql, ...params) {
     const d = await database()
@@ -231,7 +247,11 @@ export function createOpencodeHost(deps, options = {}) {
       return d.all(sql, ...params)
     } catch (err) {
       log(`persona: opencode query: ${err.message}`)
-      if (/not an? (database|open)|closed/i.test(String(err.message))) db = undefined
+      if (/not an? (database|open)|closed/i.test(String(err.message))) {
+        db = undefined
+        partsFor = undefined
+        partsPresent = false
+      }
       return []
     }
   }
@@ -287,8 +307,13 @@ export function createOpencodeHost(deps, options = {}) {
   async function derive(id, rev) {
     const c = derived.get(id)
     if (c && c.rev === rev) return c
-    const recent = await rows("select seq, type, data from session_message where session_id = ? and type in ('assistant', 'user') order by seq desc limit 8", id)
-    const msgs = recent.map((r) => ({ ...fromRow(r), seq: r.seq })).reverse()
+    const recent = await rows("select id, seq, type, data from session_message where session_id = ? and type in ('assistant', 'user') order by seq desc limit 8", id)
+    const msgs = await hydrateSessionParts(
+      rows,
+      id,
+      recent.map((r) => ({ ...fromRow(r), seq: r.seq })).reverse(),
+      hasSessionPartTable,
+    )
     const lastAssistant = [...msgs].reverse().find((m) => m.type === 'assistant')
     const out = {
       rev,
@@ -495,7 +520,8 @@ export function createOpencodeHost(deps, options = {}) {
       list = (await q('and seq < ? order by seq desc limit ?', before, TAIL)).reverse()
       windowFull = list.length === TAIL
     }
-    const all = list.flatMap((r) => messageItems(fromRow(r), r.seq))
+    const msgs = await hydrateSessionParts(rows, id, list.map(fromRow), hasSessionPartTable)
+    const all = list.flatMap((r, i) => messageItems(msgs[i], r.seq))
     const pg = page(all, params, { history: v.history, toSeq: v.toSeq })
     if (windowFull && pg.has_more === false) pg.has_more = true
     if (afterFull && !pg.more_after) {
@@ -515,7 +541,9 @@ export function createOpencodeHost(deps, options = {}) {
 
   async function messageAt(id, seq) {
     const [r] = await rows('select id, seq, type, data from session_message where session_id = ? and seq = ?', id, seq)
-    return r ? fromRow(r) : undefined
+    if (!r) return undefined
+    const [msg] = await hydrateSessionParts(rows, id, [fromRow(r)], hasSessionPartTable)
+    return msg
   }
 
   async function item(params) {
@@ -549,8 +577,13 @@ export function createOpencodeHost(deps, options = {}) {
       if (list.length === 0) return
       const toSeq = list.at(-1).seq
       const [r] = await rows('select revert from session_v2 where id = ?', id)
-      if (sessions.get(id) !== s) return // deleted meanwhile (forget): nothing more of it goes out
-      const fresh = rt.watching(id) ? list.flatMap((m) => messageItems(fromRow(m), m.seq)).map(light) : [] // cut as pages are
+      if (stopped || sessions.get(id) !== s) return // deleted meanwhile (forget): nothing more of it goes out
+      let fresh = []
+      if (rt.watching(id)) {
+        const msgs = await hydrateSessionParts(rows, id, list.map(fromRow), hasSessionPartTable)
+        if (stopped || sessions.get(id) !== s) return
+        fresh = msgs.flatMap((m, i) => messageItems(m, list[i].seq)).map(light) // cut as pages are
+      }
       rt.append(id, { items: fresh, fromSeq: s.lastSeq, toSeq, history: historyOf(id, r?.revert) })
       s.lastSeq = toSeq
       s.updatedAt = now()

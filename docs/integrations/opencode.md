@@ -86,7 +86,7 @@ Panes for which herdr reports no agent (`agent: ""`) and botmux panes are still 
 
 opencode's plugin API provides the session's context (what remains after compaction) and the event stream, **but no session list and no full message read**. opencode's own database `opencode.db` (SQLite, WAL) holds the full history:
 
-- **2.x schema**: `session_v2` and `session_message` (read by both `index.js` and `companion.mjs`).
+- **2.x schema**: `session_v2`, `session_message`, and (in OpenCode 2.4+) `session_part` (read by both `index.js` and `companion.mjs`; assistant messages whose inline `content` is empty hydrate parts from `session_part` in `ordinal` order, supporting pre-2.4 databases and mixed upgraded sessions).
 - **1.x schema**: `session`, `message`, and `part` (auto-detected and read by `companion.mjs` via `v1SessionItems` / `v1ImageOf`).
 - Both runtimes **only read** `opencode.db` (`file:…?mode=ro`, `PRAGMA query_only`, 300 ms busy timeout): `bun:sqlite` inside opencode's process, `node:sqlite` in Node / companion / tests. Location is `$XDG_DATA_HOME/opencode/opencode.db` (default `~/.local/share/opencode`); `PERSONA_OPENCODE_DB` can point elsewhere.
 - Pages for sessions not known to opencode return `not_found`, so node does not misattribute DSH, pi, or Antigravity sessions to opencode.

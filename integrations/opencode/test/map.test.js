@@ -4,6 +4,7 @@ import {
   acpPermissionCard,
   contextTokens,
   fromRow,
+  hydrateSessionParts,
   imageOf,
   lastText,
   liveText,
@@ -165,4 +166,50 @@ test('assistant preview filters standalone botmux lines in both database formats
   const result = v1SessionItems(rows, parts)
   assert.equal(result.lastText, words + ' Details.')
   assert.deepEqual(result.items.map(i => i.text), texts)
+})
+
+test('hydrateSessionParts fills empty assistant content from session_part in ordinal order and preserves legacy inline rows', async () => {
+  const queries = []
+  const queryRows = async (sql, ...params) => {
+    queries.push({ sql, params })
+    return [
+      { message_id: 'm_v24', ordinal: 2, type: 'text', data: JSON.stringify({ text: 'final answer' }) },
+      { message_id: 'm_v24', ordinal: 0, type: 'reasoning', data: JSON.stringify({ type: 'reasoning', text: 'plan' }) },
+      { message_id: 'm_v24', ordinal: 1, type: 'tool', data: JSON.stringify({ type: 'tool', id: 'call_1', name: 'shell', state: { status: 'completed', input: { command: 'ls' }, content: [{ type: 'text', text: 'ok' }] } }) },
+      { message_id: 'm_v24', ordinal: 3, type: 'text', data: '{corrupt' },
+      { message_id: 'm_inline', ordinal: 0, type: 'text', data: JSON.stringify({ type: 'text', text: 'must not overwrite' }) },
+    ]
+  }
+  const input = [
+    { id: 'u1', type: 'user', text: 'hi' },
+    { id: 'm_inline', type: 'assistant', content: [{ type: 'text', text: 'legacy inline' }] },
+    { id: 'm_v24', type: 'assistant', content: [] },
+    { id: 'm_empty', type: 'assistant', content: [] },
+  ]
+  const out = await hydrateSessionParts(queryRows, 'ses_1', input, async () => true)
+  assert.equal(queries.length, 1)
+  assert.deepEqual(queries[0].params, ['ses_1', 'm_v24', 'm_empty'])
+  assert.deepEqual(out[1].content, [{ type: 'text', text: 'legacy inline' }])
+  assert.deepEqual(out[2].content.map((p) => p.type), ['reasoning', 'tool', 'text'])
+  assert.equal(out[2].content[2].text, 'final answer')
+  assert.deepEqual(out[3].content, [])
+
+  // Pre-2.4 DBs without session_part skip the part query completely.
+  let called = 0
+  const skipped = await hydrateSessionParts(async () => { called++; return [] }, 'ses_1', input, async () => false)
+  assert.equal(called, 0)
+  assert.deepEqual(skipped[2].content, [])
+
+  // Chunks large batches when wholeSession is false and uses a single query when wholeSession is true.
+  const many = Array.from({ length: 450 }, (_, i) => ({ id: `m_${i}`, type: 'assistant', content: [] }))
+  const chunkCalls = []
+  await hydrateSessionParts(async (sql, ...params) => { chunkCalls.push({ sql, params }); return [] }, 'ses_big', many, async () => true)
+  assert.equal(chunkCalls.length, 2)
+  assert.equal(chunkCalls[0].params.length, 401)
+  assert.equal(chunkCalls[1].params.length, 51)
+
+  const wholeCalls = []
+  await hydrateSessionParts(async (sql, ...params) => { wholeCalls.push({ sql, params }); return [] }, 'ses_big', many, async () => true, { wholeSession: true })
+  assert.equal(wholeCalls.length, 1)
+  assert.deepEqual(wholeCalls[0].params, ['ses_big'])
 })
