@@ -287,6 +287,18 @@ test('OnboardingReadiness computes real setup steps, persistence round-trip, sid
   assert.equal(triage.overflowUsesNeedsYouCopy, false);
 });
 
+test('Shell Needs You sends hidden Assistant questions to All Chats', () => {
+  const questions = ['one', 'two'].map((id, index) => ({
+    id, kind: 'assistant', title: 'Release planning', summary: 'Proceed?', updatedAtMs: index
+  }));
+  const waitingAgent = { id: 'agent', kind: 'agent', title: 'Review', summary: 'Check needed', updatedAtMs: 10 };
+  assert.equal(selectShellNeedsYouItems([waitingAgent], [], 2, true, questions).overflowTarget, 'agents');
+  const triage = selectShellNeedsYouItems([waitingAgent], [], 1, true, questions);
+  assert.deepEqual(triage.visible.map(item => item.id), ['two']);
+  assert.equal(triage.overflowTarget, 'chats');
+  assert.equal(triage.overflowUsesNeedsYouCopy, true);
+});
+
 test('BeautifulApprovalCard stepper state machine and deliberate-tap guard preserve accuracy', () => {
   const q1 = {
     key: 'env',

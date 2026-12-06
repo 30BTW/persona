@@ -4017,6 +4017,42 @@
       "value": "拡張機能のページが多すぎます"
     },
     {
+      "name": "extension_ui_graph_previous",
+      "value": "前のステップ"
+    },
+    {
+      "name": "extension_ui_graph_next",
+      "value": "次のステップ"
+    },
+    {
+      "name": "extension_ui_graph_reset",
+      "value": "リセット"
+    },
+    {
+      "name": "extension_ui_graph_fold",
+      "value": "分岐を折りたたむ"
+    },
+    {
+      "name": "extension_ui_graph_unfold",
+      "value": "非表示の分岐を表示"
+    },
+    {
+      "name": "extension_ui_graph_empty",
+      "value": "表示できるノードはありません"
+    },
+    {
+      "name": "extension_ui_table_sort_none",
+      "value": "元の順序"
+    },
+    {
+      "name": "extension_ui_table_sort_ascending",
+      "value": "昇順"
+    },
+    {
+      "name": "extension_ui_table_sort_descending",
+      "value": "降順"
+    },
+    {
       "name": "extension_ui_unknown_node",
       "value": "このコンポーネントは未対応です。内容を以下に表示します"
     },

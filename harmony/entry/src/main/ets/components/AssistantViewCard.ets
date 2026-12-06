@@ -141,7 +141,7 @@ export struct AssistantViewCard {
     for (const section of Wire.rows(view, 'sections')) {
       for (const item of Wire.rows(section, 'items')) {
         const t = Wire.text(item, 'type');
-        if (t === 'html' || t === 'diagram' || t === 'matrix_grid' || t === 'cell_strip' || t === 'formula' || t === 'chart') {
+        if (t === 'html' || t === 'diagram' || t === 'matrix_grid' || t === 'cell_strip' || t === 'formula' || t === 'chart' || t === 'graph') {
           return true;
         }
       }

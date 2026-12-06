@@ -8,6 +8,8 @@ import { segment } from './HubRepository';
 import { Wire } from './Wire';
 import { tr } from '../design/Strings';
 import type { ExtensionPresentation } from '../core/ExtensionPresentation';
+import { HARMONY_VIEW_UI_VERSION } from '../core/SurfaceStream';
+import { ViewDataModelStore } from '../core/ViewExpr';
 import {
   actionForStreamEvent, extensionUIActionSlotsForView, extensionUIFieldValues, parseExtensionUIFrame, parseExtensionUIEvent,
   reduceExtensionUIStream, streamRequestText, validStreamInteractionValue
@@ -67,6 +69,8 @@ class ExtensionUIPageState {
   state: string = '';
   title: string = '';
   view: ExtensionViewRecord = { sections: [] };
+  dataModel: ViewDataModelStore = new ViewDataModelStore();
+  dataModelSeed: string = '';
   snapshot: ExtensionUIStreamSnapshot | undefined = undefined;
   retiredEpochs: Set<string> = new Set();
   openRequest: ExtensionViewRecord | undefined = undefined;
@@ -168,6 +172,7 @@ export class ExtensionUIModel implements ExtensionPresentation {
   @Trace uncertainEventId: string = '';
   @Trace streamStackDepth: number = 1;
   @Trace lineResultRevision: number = 0;
+  @Trace dataModelRevision: number = 0;
 
   private client: ClientModel | undefined;
   private extensionId: string = '';
@@ -263,8 +268,8 @@ export class ExtensionUIModel implements ExtensionPresentation {
     return !!client && !this.disposed && client.profile.id === this.profileId && client.profile.manager === this.managerId && client.owns(this.generation, this.scope);
   }
   private pageByKey(key: string): ExtensionUIPageState | undefined { return this.stack.find((page: ExtensionUIPageState) => page.key === key); }
-  static readonly ASSISTANT_CARD_UI_VERSION: number = 14;
-  static readonly STREAM_UI_VERSION: number = 14;
+  static readonly ASSISTANT_CARD_UI_VERSION: number = HARMONY_VIEW_UI_VERSION;
+  static readonly STREAM_UI_VERSION: number = HARMONY_VIEW_UI_VERSION;
   static readonly STREAM_PROTOCOL_V2: number = 2;
   private contextForStream(): ExtensionViewRecord {
     const context = cloneRecord(this.baseContext); context['ui_version'] = ExtensionUIModel.STREAM_UI_VERSION;
@@ -280,7 +285,7 @@ export class ExtensionUIModel implements ExtensionPresentation {
   static assistantCardComponents(): string[] {
     return ['text', 'metric', 'progress', 'row', 'button', 'link', 'field', 'divider', 'chart', 'stat_grid', 'segmented',
       'markdown', 'table', 'empty', 'loading', 'html', 'header', 'breadcrumb', 'code', 'diff', 'image', 'grid', 'carousel',
-      'cell_strip', 'matrix_grid', 'diagram', 'formula', 'control_bar'];
+      'cell_strip', 'matrix_grid', 'diagram', 'formula', 'control_bar', 'graph'];
   }
   static assistantCardCapabilities(): ExtensionViewRecord {
     return {
@@ -292,7 +297,8 @@ export class ExtensionUIModel implements ExtensionPresentation {
   private contextForLegacy(): ExtensionViewRecord {
     const context: ExtensionViewRecord = {};
     for (const key of Object.keys(this.baseContext)) if (key !== 'stream') context[key] = this.baseContext[key];
-    context['ui_version'] = 6;
+    context['ui_version'] = HARMONY_VIEW_UI_VERSION;
+    context['unsupported'] = Array.from(new Set<string>(Wire.strings(context, 'unsupported').concat(['scene', 'map'])));
     return context;
   }
   private apiPath(ui: string): string {
@@ -389,10 +395,16 @@ export class ExtensionUIModel implements ExtensionPresentation {
   private publishPage(page: ExtensionUIPageState, keep: boolean = false): void {
     if (this.currentPage() !== page) return;
     if (!keep) this.drafts.clear();
+    const rawModel = page.view['model'];
+    const seed = JSON.stringify(rawModel) || '';
+    if (seed !== page.dataModelSeed) {
+      if (!page.dataModel.reset(rawModel)) page.dataModel.reset(undefined);
+      page.dataModelSeed = seed;
+    }
     this.view = cloneRecord(page.view);
     for (const key of Array.from(this.secrets.keys())) if (!this.isSecretField(key)) this.secrets.delete(key);
     this.pageTitle = Wire.text(page.view, 'title', page.title || this.extensionId);
-    this.viewVersion = page.snapshot?.version || 0; this.revision++;
+    this.viewVersion = page.snapshot?.version || 0; this.revision++; this.dataModelRevision++;
     if (!page.stream) { const seconds = Wire.number(page.view, 'refresh_after'); page.refreshDeadline = seconds > 0 ? Date.now() + Math.max(30, Math.min(86400, seconds)) * 1000 : 0; this.scheduleLegacyRefresh(page); }
   }
   private async openCurrent(): Promise<void> {
@@ -518,6 +530,7 @@ export class ExtensionUIModel implements ExtensionPresentation {
   }
   private retirePageView(page: ExtensionUIPageState): void {
     page.presentationGeneration++;
+    page.dataModel.reset(undefined); page.dataModelSeed = ''; this.dataModelRevision++;
     if (this.lineResultPageKey === page.key) {
       this.lineResultJSON = ''; this.lineResultKey = ''; this.lineResultPageKey = ''; this.lineResultPath = ''; this.lineResultRevision++;
     }
@@ -1018,6 +1031,16 @@ export class ExtensionUIModel implements ExtensionPresentation {
     for (const slot of slots) if (slot.key === key && slot.event === event && Wire.text(slot.action, 'id') === actionId) return cloneRecord(slot.action);
     return undefined;
   }
+  get dataModel(): Record<string, Object> {
+    const page = this.currentPage();
+    return page && page.hasView && !this.disposed ? page.dataModel.snapshot() : {};
+  }
+  setDataModelValue(key: string, value: Object | null): boolean {
+    const page = this.currentPage();
+    if (!page || page.stream || !page.hasView || !this.active || !this.ownerCurrent() || !page.dataModel.setKey(key, value)) return false;
+    this.dataModelRevision++;
+    return true;
+  }
   private pageActionValues(action: ExtensionViewRecord, ownValues: ExtensionViewRecord, stream: boolean): Record<string, Object> {
     const values: Record<string, Object> = {};
     if (Wire.bool(action, 'submit')) {
@@ -1038,6 +1061,11 @@ export class ExtensionUIModel implements ExtensionPresentation {
     if (!this.ownerCurrent() || !this.active || !this.client?.connected) { this.error = 'request_updated'; return; }
     const page = this.currentPage(), saved = this.actionFor(key, actionId, event);
     if (!page || !saved || Wire.text(saved, 'id') !== actionId) { this.error = 'extension_ui_action_stale'; return; }
+    const localSet = Wire.object(saved, 'set');
+    if (Object.keys(localSet).length > 0) {
+      if (!page.stream && page.dataModel.applySetAction(localSet)) this.dataModelRevision++;
+      return;
+    }
     const role = Wire.text(ownValues, '__role', Wire.text(ownValues, 'role'));
     if (role === 'destructive' && !Wire.text(saved, 'confirm')) { this.error = 'extension_ui_confirmation_required'; return; }
     const values = this.pageActionValues(saved, ownValues, page.stream);

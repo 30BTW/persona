@@ -27,8 +27,8 @@ items:
         status: gap
         note: Generated Kotlin contract is available. Rendering and version advertisement are pending.
       harmony:
-        status: gap
-        note: Renderer support and version advertisement are pending.
+        status: shipped
+        note: Advertises UI v15 and renders bound visibility, styled sortable tables, native graphs, and read-only question context.
     exit_bar: Each renderer supports the optional fields and verifies the fallback with older hubs before advertising UI v15.
     evidence:
       issues: [24593]

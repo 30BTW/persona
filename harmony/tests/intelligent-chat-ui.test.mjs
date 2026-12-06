@@ -372,18 +372,19 @@ test('Phase 1: intelligent_ui_v1 and visual_answers_density settings, optimistic
 // Phase 2 Tests: ADR-7 UI v14 Negotiation, $expr 28 Ops, RFC 4.4, Primitives, Stream Protocol 2
 // ============================================================================
 
-test('Phase 2: ExtensionUI negotiates UI v14 for assistant cards and stream protocol without breaking legacy pages', () => {
-  assert.equal(ExtensionUIModel.ASSISTANT_CARD_UI_VERSION, 14);
-  assert.equal(ExtensionUIModel.STREAM_UI_VERSION, 14);
+test('ExtensionUI advertises UI v15 for assistant cards and keeps the stream protocols', () => {
+  assert.equal(ExtensionUIModel.ASSISTANT_CARD_UI_VERSION, 15);
+  assert.equal(ExtensionUIModel.STREAM_UI_VERSION, 15);
   assert.equal(ExtensionUIModel.STREAM_PROTOCOL_V2, 2);
 
   const caps = ExtensionUIModel.assistantCardCapabilities();
-  assert.equal(caps.ui_version, 14);
+  assert.equal(caps.ui_version, 15);
   assert.equal(caps.stream_protocol, 2);
   for (const prim of ['cell_strip', 'matrix_grid', 'diagram', 'formula', 'control_bar']) {
     assert.ok(caps.components.includes(prim), `assistantCardCapabilities missing ${prim}`);
     assert.ok(ExtensionUIModel.streamComponents().includes(prim), `streamComponents missing ${prim}`);
   }
+  assert.ok(caps.components.includes('graph'));
 });
 
 test('Phase 2: $expr evaluator supports all 28 allowlisted pure ops accurately', () => {

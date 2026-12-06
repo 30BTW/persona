@@ -323,6 +323,7 @@ export function interactionRequiresCardInput(request: Decision): boolean {
   const data = rawInteraction(request);
   const tool = Wire.text(data, 'tool_name');
   if (tool === SECRET_HANDOFF_TOOL || tool === SECRET_RUN_TOOL || Wire.bool(data, 'requires_input')) return true;
+  if (request.kind === 'question' && request.contextView) return true;
   if (request.kind === 'permission' && (interactionHasSenderOptions(request) || interactionHasEditableText(request))) return true;
   return request.kind === 'permission' && request.fields.some((field: DecisionField) => field.required);
 }
@@ -1094,6 +1095,8 @@ export function decodeInteractionDecision(input: Record<string, Object>): Decisi
   decision.status = Wire.text(input, 'status', Wire.text(interaction, 'status', 'open'));
   decision.raw = JSON.stringify(input);
   if (decision.kind === 'question') {
+    const context = Wire.object(interaction, 'context_view');
+    if (Object.keys(context).length > 0) decision.contextView = context;
     decision.fields = Wire.rows(interaction, 'questions').map((question: Record<string, Object>) =>
       decisionField(Wire.text(question, 'question'), Wire.text(question, 'question'), true,
         Wire.bool(question, 'multi_select') ? 'multi_choice' : 'choice', Wire.rows(question, 'options').map((option: Record<string, Object>) => Wire.text(option, 'label'))));

@@ -87,7 +87,8 @@ import {
 import type { DelegatedAnswer, DelegatedQuestion } from '../core/DelegateDecisions';
 import { answeredViaToWire, parseAnsweredVia } from '../core/SupervisionFleet';
 import { ChatAttachments } from './ChatAttachments';
-import { AgentAttentionCard, agentAttentionCards, waitingAgentBadge } from './AgentAttention';
+import { AgentAttentionCard, agentAttentionCards, assistantQuestionEvidenceRows, waitingAgentBadge } from './AgentAttention';
+import type { AssistantQuestionEvidenceRow } from './AgentAttention';
 import type { PreparedAttachmentSend } from './ChatAttachments';
 import { nativeNotifications } from '../platform/NativeNotifications';
 import { nativeLiveView } from '../platform/NativeLiveView';
@@ -1767,6 +1768,12 @@ export class ClientModel {
       (!row.group || row.group === this.profile.id) && row.machine === card.machine && (row.session || row.id) === card.session);
   }
 
+  needsYouQuestionEvidence(): AssistantQuestionEvidenceRow[] {
+    if (!this.connected || this.attentionOwner !== JSON.stringify([this.generation, this.scope()])) return [];
+    return assistantQuestionEvidenceRows(this.attentionCards, this.conversations, this.selected,
+      this.profile.id, this.profile.manager);
+  }
+
   phoneAgentBadge(muted: (row: ResourceRow, space: string) => boolean): number {
     if (!this.connected) return 0;
     const auth = this.countsAuthority();
@@ -2036,7 +2043,7 @@ export class ClientModel {
   isChat(): boolean { return this.selected.kind === 'conversation' || this.selected.kind === 'session'; }
   isAppInForeground(): boolean { return !this.retired && this.foreground; }
   isForegroundChat(): boolean { return !this.retired && this.foreground && this.chatVisible && this.isChat(); }
-  reportError(error: Error): void { this.failure(error); }
+  reportError(error: Error | HttpFailure): void { this.failure(error as Error); }
   operationBlocked(path: string): boolean { return this.unresolvedWrites.some((record: MutationRecord) => record.path === path); }
   private failure(error: Error): void {
     // Reads cancelled by a rejected socket must not replace the reason already shown for this connection.

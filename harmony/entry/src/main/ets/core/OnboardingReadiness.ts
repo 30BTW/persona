@@ -98,7 +98,7 @@ export interface OnboardingReadinessState {
   readonly primaryNextStep: OnboardingChecklistStep | null;
 }
 
-export type ShellNeedsYouKind = 'agent' | 'inbox';
+export type ShellNeedsYouKind = 'assistant' | 'agent' | 'inbox';
 
 export interface ShellNeedsYouInputItem {
   readonly id: string;
@@ -117,7 +117,7 @@ export interface ShellNeedsYouSummary {
   readonly visible: readonly ShellNeedsYouInputItem[];
   readonly totalCount: number;
   readonly hiddenCount: number;
-  readonly overflowTarget: 'agents' | 'inbox';
+  readonly overflowTarget: 'chats' | 'agents' | 'inbox';
   readonly overflowUsesNeedsYouCopy: boolean;
 }
 
@@ -399,13 +399,14 @@ export function shouldDockChecklistSideBySide(
 
 /**
  * Selects up to `maxVisible` (1..3) urgent items for the ShellNeedsYou dock:
- * waiting unmuted agents first, then active Inbox action-tier items newest-first.
+ * questions with evidence first, then waiting unmuted agents and active Inbox action-tier items.
  */
 export function selectShellNeedsYouItems(
   agentItems: readonly ShellNeedsYouInputItem[],
   inboxItems: readonly ShellNeedsYouInputItem[],
   maxVisible: number = 3,
-  hideInbox: boolean = false
+  hideInbox: boolean = false,
+  assistantItems: readonly ShellNeedsYouInputItem[] = []
 ): ShellNeedsYouSummary {
   const cap = Math.max(1, Math.min(3, Math.floor(Number.isFinite(maxVisible) ? maxVisible : 3)));
   const agents = agentItems
@@ -419,17 +420,21 @@ export function selectShellNeedsYouItems(
       .slice()
       .sort((a: ShellNeedsYouInputItem, b: ShellNeedsYouInputItem) => b.updatedAtMs - a.updatedAtMs);
 
-  const combined = agents.concat(inbox);
+  const questions = assistantItems.slice().sort((a: ShellNeedsYouInputItem, b: ShellNeedsYouInputItem) =>
+    b.updatedAtMs - a.updatedAtMs);
+  const combined = questions.concat(agents, inbox);
   const visible = combined.slice(0, cap);
   const hidden = combined.slice(cap);
   const hiddenAgents = hidden.filter((item: ShellNeedsYouInputItem) => item.kind === 'agent').length;
-  const overflowTarget: 'agents' | 'inbox' = hidden.length > 0 && hiddenAgents === hidden.length ? 'agents' : 'inbox';
+  const hiddenQuestions = hidden.some((item: ShellNeedsYouInputItem) => item.kind === 'assistant');
+  const overflowTarget: 'chats' | 'agents' | 'inbox' = hiddenQuestions ? 'chats' :
+    hidden.length > 0 && hiddenAgents === hidden.length ? 'agents' : 'inbox';
 
   return {
     visible,
     totalCount: combined.length,
     hiddenCount: hidden.length,
     overflowTarget,
-    overflowUsesNeedsYouCopy: hiddenAgents > 0
+    overflowUsesNeedsYouCopy: hiddenAgents > 0 || hiddenQuestions
   };
 }

@@ -16,10 +16,12 @@ import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { NeedsYouPulseDot } from './StatusMotionMarks';
+import { QuestionContextCard } from './QuestionContextCard';
 
 interface ResolvedNeedsItem {
   readonly input: ShellNeedsYouInputItem;
   readonly row: ResourceRow;
+  readonly evidence?: Record<string, Object>;
 }
 
 interface ShellNeedsYouBundle {
@@ -39,7 +41,7 @@ function cleanSingleLine(value: string): string {
 
 /**
  * Compact home triage dock matching iOS `ShellNeedsYou`:
- * surfaces waiting agents and urgent Inbox action items above/within AssistantWelcome
+ * surfaces Assistant questions with evidence, waiting agents and urgent Inbox items within AssistantWelcome
  * with 1-tap navigation to the item or overflow list.
  */
 @ComponentV2
@@ -53,6 +55,21 @@ export struct ShellNeedsYou {
 
   private collectEntries(): Map<string, ResolvedNeedsItem> {
     const map = new Map<string, ResolvedNeedsItem>();
+    for (const entry of this.model.needsYouQuestionEvidence()) {
+      const id = 'question:' + entry.card.id;
+      map.set(id, {
+        input: {
+          id: id,
+          kind: 'assistant',
+          title: entry.row.title || tr('assistant'),
+          summary: cleanSingleLine(entry.card.contextQuestion),
+          updatedAtMs: entry.card.contextCreatedAt,
+          requestKind: 'question'
+        },
+        row: entry.row,
+        evidence: entry.card.contextView
+      });
+    }
     for (const session of this.model.sessions) {
       const data = session.data();
       if (Wire.bool(data, 'archived') || Wire.bool(data, 'deleted') || Wire.bool(data, 'assistant')) continue;
@@ -117,16 +134,19 @@ export struct ShellNeedsYou {
   }
 
   private buildSummary(entries: Map<string, ResolvedNeedsItem>): ShellNeedsYouSummary {
+    const questions: ShellNeedsYouInputItem[] = [];
     const agents: ShellNeedsYouInputItem[] = [];
     const inbox: ShellNeedsYouInputItem[] = [];
     entries.forEach((entry: ResolvedNeedsItem) => {
-      if (entry.input.kind === 'agent') agents.push(entry.input);
+      if (entry.input.kind === 'assistant') questions.push(entry.input);
+      else if (entry.input.kind === 'agent') agents.push(entry.input);
       else inbox.push(entry.input);
     });
-    return selectShellNeedsYouItems(agents, inbox, this.maxVisible, !this.model.inboxPageVisible());
+    return selectShellNeedsYouItems(agents, inbox, this.maxVisible, !this.model.inboxPageVisible(), questions);
   }
 
   private itemSymbol(item: ShellNeedsYouInputItem): Resource {
+    if (item.kind === 'assistant') return $r('sys.symbol.questionmark_circle');
     if (item.kind === 'agent') {
       if (item.requestKind === 'plan') return Symbols.document;
       if (item.requestKind === 'question') return $r('sys.symbol.questionmark_circle');
@@ -195,12 +215,23 @@ export struct ShellNeedsYou {
       })
       .accessibilityGroup(true)
       .accessibilityText(item.title + (item.summary ? ' · ' + item.summary : ''))
-      .accessibilityDescription(tr(item.kind === 'agent' ? 'craft_needs_dock_open_agent' : 'craft_needs_dock_open_inbox'))
+      .accessibilityDescription(tr(item.kind === 'assistant' ? 'open' :
+        item.kind === 'agent' ? 'craft_needs_dock_open_agent' : 'craft_needs_dock_open_inbox'))
       .onClick(() => {
         Haptics.tap();
         if (row) this.onOpenRow(row);
       })
       .id('welcome.needs_you.' + item.kind + '.' + item.id)
+
+      if (item.kind === 'assistant') {
+        Column() {
+          QuestionContextCard({
+            evidence: this.bundle.entries.get(item.id)?.evidence,
+            identity: item.id,
+            density: this.model.visualAnswersDensity
+          })
+        }.width('100%').padding({ left: Tokens.spaceM, right: Tokens.spaceM, bottom: Tokens.spaceS })
+      }
 
       if (!last) {
         Divider().color(Colors.divider).strokeWidth(0.5).margin({ left: 54, right: Tokens.spaceM })
@@ -280,7 +311,8 @@ export struct ShellNeedsYou {
             Button({ type: ButtonType.Normal }) {
               Row({ space: Tokens.spaceM }) {
                 Stack({ alignContent: Alignment.Center }) {
-                  SymbolGlyph(this.bundle.summary.overflowTarget === 'agents' ? Symbols.agents : Symbols.inbox)
+                  SymbolGlyph(this.bundle.summary.overflowTarget === 'chats' ? Symbols.persona :
+                    this.bundle.summary.overflowTarget === 'agents' ? Symbols.agents : Symbols.inbox)
                     .fontSize('15vp')
                     .fontColor([Colors.secondary])
                     .accessibilityLevel('no')

@@ -27,6 +27,7 @@ export interface ExtensionPresentation {
   readonly dataModel?: Record<string, Object>;
   readonly dataModelRevision?: number;
   readonly isSurfaceReadOnly?: boolean;
+  readonly isContextEvidence?: boolean;
   setDataModelValue?(key: string, value: Object | null): boolean;
   applyLocalSetAction?(setTarget: Record<string, Object>): boolean;
   canInteract(): boolean;

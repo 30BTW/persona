@@ -248,6 +248,10 @@ export function extensionUIActionSlotsForView(view: ExtensionViewRecord, rootKey
       const item = record(items[ii]), key = text(item, 'key') || itemKeyPrefix + String(si) + ':' + String(ii);
       slotsForNode(key, item, result);
       const type = text(item, 'type');
+      if (type === 'graph') for (const value of array(item['nodes']).slice(0, MAX_NODES)) {
+        const node = record(value), saved = action(node['action']);
+        if (text(node, 'id') && text(node, 'title') && text(saved, 'id')) result.push({ key: key, event: 'press', action: saved });
+      }
       if (type === 'grid' || type === 'carousel') for (let ti = 0; ti < array(item['tiles']).length; ti++) {
         const tile = record(array(item['tiles'])[ti]);
         slotsForNode(text(tile, 'key') || key + ':tile:' + String(ti), tile, result);

@@ -3894,6 +3894,7 @@ struct Index {
     }
     this.spacesShown = false;
     if (kind === 'projects') this.openProjects();
+    else if (kind === 'chats') this.showAllChats(false);
     else if (kind === 'agents') {
       if (this.model.section === 1) { this.stack.clear(); this.savePath(); }
       this.browsePeer(1);

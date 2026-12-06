@@ -408,6 +408,7 @@ export struct MarkdownText {
   @Param extractTranslationSlots: boolean = false;
   @Event onPreview: (request: ConversationPhotoRequest) => void = () => {};
   @Event onOpenFile: (path: string) => void = (_path: string) => {};
+  @Param linksEnabled: boolean = true;
   @Event onLink: (url: string) => void = (_url: string) => {};
   @Event onSelectionChange: (selected: boolean) => void = (_selected: boolean) => {};
   @Local blocks: BoundRow<MarkdownBlock>[] = [];
@@ -1393,11 +1394,11 @@ export struct MarkdownText {
     return this.transcript ? Colors.reference : this.emphasize;
   }
   @Builder webLink(node: MarkdownInline, mark: Resource | undefined, size: number, bold: boolean, italic: boolean, code: boolean, strike: boolean = false) {
-    if (mark) {
+    if (mark && this.linksEnabled) {
       ImageSpan(mark).width((size - 2) + 'fp').height((size - 2) + 'fp').verticalAlign(ImageSpanAlignment.CENTER)
         .margin({right:3}).onClick(() => this.onLink(node.url))
     }
-    ForEach(node.children, (child: MarkdownInline) => this.inlineNode(child, bold, italic, code, node.url, size, strike),
+    ForEach(node.children, (child: MarkdownInline) => this.inlineNode(child, bold, italic, code, this.linksEnabled ? node.url : '', size, strike),
       (child: MarkdownInline, index: number) => String(index) + ':' + inlineNodeContentKey(child))
   }
   @Builder inlineText(nodes: MarkdownInline[], size: number = Tokens.body, bold: boolean = false, alignment: TextAlign = TextAlign.Start, fillCell: boolean = false) {
@@ -1471,14 +1472,14 @@ export struct MarkdownText {
       this.inlineLeaf(node.text, bold, italic, true, url, size, node.gapBefore, node.gapAfter, strike)
     } else if (node.kind === 'image') {
       this.inlineLeaf(markdownInlineText(node.children) || tr('image'), bold, italic, false, '', size, false, false, strike)
-    } else if (node.kind === 'file' && this.hasMediaOwner && chatImagePath(node.url, this.workspaceRoot)) {
+    } else if (node.kind === 'file' && this.linksEnabled && this.hasMediaOwner && chatImagePath(node.url, this.workspaceRoot)) {
       SymbolSpan($r('sys.symbol.picture')).fontSize(size - 2).fontColor([this.linkInk])
         .onClick(() => this.openImage(chatImagePath(node.url, this.workspaceRoot)))
       Span(' ' + (markdownInlineText(node.children) || tr('image'))).fontSize(size).fontColor(this.linkInk).fontWeight(bold ? FontWeight.Bold : FontWeight.Medium)
         .decoration({ type: strike ? TextDecorationType.LineThrough : TextDecorationType.None, color: this.linkInk })
         .onClick(() => this.openImage(chatImagePath(node.url, this.workspaceRoot)))
     } else if (node.kind === 'file') {
-      if (chatFilePath(node.url, this.workspaceRoot)) {
+      if (this.linksEnabled && chatFilePath(node.url, this.workspaceRoot)) {
         Span(this.displayFileLabel(node)).fontSize(size).fontColor(this.linkInk).fontWeight(bold ? FontWeight.Bold : FontWeight.Medium)
           .decoration({ type: strike ? TextDecorationType.LineThrough : (this.transcript ? TextDecorationType.None : TextDecorationType.Underline), color: this.linkInk })
           .onClick(() => this.onOpenFile(chatFilePath(node.url, this.workspaceRoot)))
@@ -1661,7 +1662,8 @@ export struct MarkdownText {
     if (node.kind === 'bold' || node.kind === 'italic' || node.kind === 'strikethrough' || node.kind === 'link') {
       ForEach(node.children, (child: MarkdownInline) => this.systemInlineNode(child,
         node.kind === 'bold' ? (this.chatReply || this.compactHeadings ? 600 : FontWeight.Bold) : weight,
-        italic || node.kind === 'italic', node.kind === 'link' ? node.url : url, quiet, readingBody, strike || node.kind === 'strikethrough'),
+        italic || node.kind === 'italic', node.kind === 'link' && this.linksEnabled ? node.url : url,
+        quiet, readingBody, strike || node.kind === 'strikethrough'),
         (child: MarkdownInline, index: number) => String(index) + ':' + inlineNodeContentKey(child))
     } else if (url) {
       Span(node.text).fontFamily(node.kind === 'code' ? 'monospace' : undefined)
@@ -1699,7 +1701,7 @@ export struct MarkdownText {
         .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
         .decoration({ type: strike ? TextDecorationType.LineThrough : TextDecorationType.None, color: quiet ? this.effectiveSecondary() : this.effectiveInk() })
     } else if (node.kind === 'file') {
-      if (chatFilePath(node.url, this.workspaceRoot)) {
+      if (this.linksEnabled && chatFilePath(node.url, this.workspaceRoot)) {
         Span(this.displayFileLabel(node))
           .fontColor(this.emphasize)
           .fontWeight(weight === FontWeight.Bold || weight === 600 ? weight : FontWeight.Medium)

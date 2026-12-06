@@ -1,6 +1,7 @@
 import { ClientModel } from './ClientModel';
 import { Wire } from './Wire';
 import { segment } from './HubRepository';
+import { HARMONY_VIEW_UI_VERSION } from '../core/SurfaceStream';
 
 export class InboxSourcesFrame {
   serial:number;
@@ -82,7 +83,7 @@ export class InboxSourcesGraph {
     this.loading=true;
     try {
       const manager=model.profile.manager, suffix=manager ? '&manager='+segment(manager) : '';
-      const next=await model.repo().call('/api/v1/subscriptions/-/graph?ui_version=6'+suffix);
+      const next=await model.repo().call('/api/v1/subscriptions/-/graph?ui_version='+String(HARMONY_VIEW_UI_VERSION)+suffix);
       if (!current()) return;
       this.data=next;
       if (this.selected && !this.sources().some((source:Record<string,Object>)=>Wire.text(source,'id')===this.selected)) this.selected='';

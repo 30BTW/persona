@@ -4017,6 +4017,42 @@
       "value": "扩展页面层级过多"
     },
     {
+      "name": "extension_ui_graph_previous",
+      "value": "上一步"
+    },
+    {
+      "name": "extension_ui_graph_next",
+      "value": "下一步"
+    },
+    {
+      "name": "extension_ui_graph_reset",
+      "value": "重置"
+    },
+    {
+      "name": "extension_ui_graph_fold",
+      "value": "折叠分支"
+    },
+    {
+      "name": "extension_ui_graph_unfold",
+      "value": "显示隐藏分支"
+    },
+    {
+      "name": "extension_ui_graph_empty",
+      "value": "没有可显示的节点"
+    },
+    {
+      "name": "extension_ui_table_sort_none",
+      "value": "原始顺序"
+    },
+    {
+      "name": "extension_ui_table_sort_ascending",
+      "value": "升序"
+    },
+    {
+      "name": "extension_ui_table_sort_descending",
+      "value": "降序"
+    },
+    {
       "name": "extension_ui_unknown_node",
       "value": "暂不支持此组件，相关文本如下"
     },

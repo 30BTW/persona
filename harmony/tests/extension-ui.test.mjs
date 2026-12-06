@@ -31,6 +31,7 @@ registerHooks({
 });
 
 const tree = await import('../entry/src/main/ets/core/ExtensionViewTree.ts');
+const { resolveViewVisibility } = await import('../entry/src/main/ets/core/ViewExpr.ts');
 const { ExtensionUIModel } = await import('../entry/src/main/ets/models/ExtensionUI.ets');
 const createExtensionUI = testFixture(ExtensionUIModel, model => model.dispose());
 
@@ -69,6 +70,27 @@ function fixtureClient(options = {}) {
   return { client, state, repository };
 }
 
+test('a legacy view can change bound visibility locally without calling the Hub', async () => {
+  const f = fixtureClient();
+  const model = createExtensionUI();
+  const view = viewWith({ type: 'button', key: 'choose', title: 'Show details', action: { id: 'choose', set: { tab: 'details' } } });
+  view.model = { tab: 'summary' };
+  view.sections[0].visible = { $expr: ['eq', { $expr: ['get', 'tab'] }, 'details'] };
+  model.bind(f.client, 'extension', 'home', {}, view);
+
+  const visible = () => resolveViewVisibility(view.sections[0].visible, model.dataModel);
+  assert.equal(visible(), false);
+  const initialRevision = model.dataModelRevision;
+  await model.performAction('choose', 'choose');
+  assert.equal(visible(), true);
+  assert.equal(model.dataModelRevision, initialRevision + 1);
+  assert.equal(model.setDataModelValue('tab', 'summary'), true);
+  assert.equal(visible(), false);
+  assert.deepEqual(f.state.calls, []);
+  assert.deepEqual(f.state.sent, []);
+  assert.equal(view.model.tab, 'summary');
+});
+
 test('all showcase view fixtures remain readable inputs for the form/action adapters', () => {
   const directory = new URL('../../schema/extension/examples/showcase/', import.meta.url);
   const fixtures = readdirSync(directory).filter((name) => name.endsWith('.json'));
@@ -79,6 +101,18 @@ test('all showcase view fixtures remain readable inputs for the form/action adap
     assert.doesNotThrow(() => tree.extensionUIActionSlotsForView(view, 'root'), name);
     assert.doesNotThrow(() => tree.extensionUIFieldValues(view, new Map()), name);
   }
+});
+
+test('graph action slots expose only node actions on the graph component key', () => {
+  const view = viewWith({
+    type: 'graph', key: 'pipeline', action: { id: 'graph-root' }, nodes: [
+      { id: 'first', title: 'First step', action: { id: 'inspect-first' } },
+      { title: 'Missing identifier', action: { id: 'unaddressable' } }
+    ]
+  });
+  assert.deepEqual(tree.extensionUIActionSlotsForView(view, 'root'),
+    [{ key: 'pipeline', event: 'press', action: { id: 'inspect-first' } }]);
+  assert.deepEqual(tree.extensionUIActionSlots(streamSnapshot(view)), []);
 });
 
 test('action slots use native callback events and hide unknown-node actions', () => {
@@ -608,7 +642,7 @@ test('manager-drawn Inbox Sources keeps its reserved route, owner and presentati
   const model = createExtensionUI();
   model.bind(fixture.client, '-subscriptions', 'pages', { assistant: 'Ada', graph: true }, undefined, true, url => links.push(url), true, '', true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(reads[0], ['/api/v1/subscriptions/-/ui?manager=a%2Fb', 'POST', { context: { assistant: 'Ada', graph: true, ui_version: 6 }, state: '' }]);
+  assert.deepEqual(reads[0], ['/api/v1/subscriptions/-/ui?manager=a%2Fb', 'POST', { context: { assistant: 'Ada', graph: true, ui_version: 15, unsupported: ['scene', 'map'] }, state: '' }]);
   await model.performAction('graph', 'open-graph');
   assert.deepEqual(links, ['persona://sources-graph']);
   assert.equal(fixture.state.calls[0].path, reads[0][0]);
@@ -659,7 +693,7 @@ test('the Health rings open only their reserved HTTP form, even when the Hub adv
     }});
     const pending=()=>new Promise(resolve=>setImmediate(resolve)),model=createExtensionUI();
     model.bind(f.client,'-health-intake','pages',{locale:'en-US'},undefined,false,()=>{},true,JSON.stringify({kind}),false,true);
-    await pending();assert.deepEqual(captured[0],['/api/v1/assistant/health/intake/ui?space=health','POST',{state:JSON.stringify({kind}),context:{locale:'en-US',ui_version:6}}]);assert.equal(model.phase,'ready');
+    await pending();assert.deepEqual(captured[0],['/api/v1/assistant/health/intake/ui?space=health','POST',{state:JSON.stringify({kind}),context:{locale:'en-US',ui_version:15,unsupported:['scene','map']}}]);assert.equal(model.phase,'ready');
     assert.equal(model.isStream(),false);assert.equal(f.state.sent.length,0);model.dispose();
     const plugin=createExtensionUI();plugin.bind(f.client,'-health-intake','pages',{},undefined,true,()=>{},true,'',false,false);
     await pending();assert.equal(captured.at(-1)[0],'/api/v1/extensions/-health-intake/-/ui/pages');plugin.dispose();

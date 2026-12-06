@@ -4,6 +4,7 @@ import { agentReplyBodySize } from '../core/Markdown';
 import { CraftDualShadowUnderlay, CraftSpecularTopRim, PhoneStyle } from '../design/PhoneStyle';
 import type { ApprovalStepperAnswers, ApprovalStepperChoice, ApprovalStepperQuestion } from '../core/VisualCraft';
 import { BeautifulApprovalCard } from './BeautifulUI';
+import { QuestionContextCard } from './QuestionContextCard';
 import { LengthMetrics } from '@kit.ArkUI';
 import { i18n } from '@kit.LocalizationKit';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
@@ -2535,6 +2536,7 @@ export struct InteractionDecisionForm {
       }.width('100%').alignItems(HorizontalAlign.Start)
     }
     else if (this.request.kind==='question' && this.request.fields.length) {
+      this.questionContext()
       if (this.usesBeautifulQuestionStepper()) {
         this.beautifulQuestionStepper(false)
       } else {
@@ -2702,6 +2704,7 @@ export struct InteractionDecisionForm {
 
   @Builder formBody() {
     this.headerContent()
+    this.questionContext()
     if (this.readOnly || this.request.status === 'resolved') {
       if (this.resolvedProvenance()) {
         Text(this.resolvedProvenance())
@@ -2716,6 +2719,16 @@ export struct InteractionDecisionForm {
         .fontSize(Tokens.body).minFontScale(Tokens.typeMinScale('bodyReading')).maxFontScale(Tokens.typeMaxScale('bodyReading'))
         .fontColor(Colors.ink).width('100%').id('interaction.answered.echo')
     } else if (!this.deferred) this.bodyContent()
+  }
+
+  @Builder private questionContext() {
+    if (this.request.kind === 'question' && this.request.contextView) {
+      QuestionContextCard({
+        evidence: this.request.contextView,
+        identity: this.request.id,
+        density: this.model.visualAnswersDensity
+      })
+    }
   }
 
   // The grip moves with the card: a local y coordinate would reset part of each

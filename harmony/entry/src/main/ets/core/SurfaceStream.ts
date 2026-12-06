@@ -1,9 +1,9 @@
 /**
- * Stream Protocol 2 (`assistant_surface_stream`) incremental Surface Patch consumer for UI v14.
+ * Stream Protocol 2 (`assistant_surface_stream`) incremental Surface Patch consumer.
  *
  * Mirrors `sdk/go/wire/surfacestream.go` and `server/internal/hub/surface_stream.go`:
  * - 6 JSONL frame ops: `surface_begin`, `patch_model`, `patch_section`, `patch_item`, `surface_commit`, `surface_abort`
- * - Strictly monotonic `seq` per `surface_id`, protocol === 2, `ui_version === 14` on begin
+ * - Strictly monotonic `seq` per `surface_id`, protocol === 2, uses v14 begin frames
  * - Atomic whole-item replacement (`patch_item`), RFC 7396 merge patch (`patch_model`) with 32 KB / 128 keys / depth 4 guard
  * - Read-only lock invariant: persistent actions (`reply`, `open`) remain locked until `surface_commit` arrives with
  *   authoritative Hub `registered: true` (and `readonly: false` on envelope). Local `Action.set` stays enabled during streaming.
@@ -14,8 +14,10 @@ import {
   mergeDataModelPatch,
   validateDataModel
 } from './ViewExpr.ts';
+import type { ViewVisibility } from './ViewExpr.ts';
 
 export const SURFACE_STREAM_PROTOCOL: number = 2;
+export const HARMONY_VIEW_UI_VERSION: number = 15;
 export const SURFACE_STREAM_UI_VERSION: number = 14;
 export const SURFACE_STREAM_EVENT_TYPE: string = 'assistant_surface_stream';
 export const SURFACE_STREAM_MAX_SECTIONS: number = 64;
@@ -39,7 +41,7 @@ export interface SurfaceStreamApplyResult {
   readonly registered: boolean;
 }
 
-export interface SurfaceStreamSection {
+export interface SurfaceStreamSection extends ViewVisibility {
   key: string;
   title: string;
   footer: string;
@@ -151,7 +153,7 @@ export class SurfaceStreamReducer {
     return cloneJson(this.model);
   }
 
-  /** Materializes the current progressive or committed UI v14 View record. */
+  /** Materializes the current progressive or committed View record. */
   buildView(): Record<string, Object> {
     if (this.state === 'committed' && this.committedView) {
       return cloneJson(this.committedView);

@@ -44,6 +44,16 @@ const VALID_COLORS: Set<string> = new Set<string>(['blue', 'green', 'amber', 're
 export type ExprScalar = string | number | boolean | null;
 export type ExprValue = ExprScalar | Object | undefined;
 
+export interface ExprCall {
+  $expr: Object[];
+}
+
+export type BindableBoolean = boolean | ExprCall;
+
+export interface ViewVisibility {
+  visible?: BindableBoolean;
+}
+
 export interface ExprEvalOptions {
   readonly budgetMs?: number;
   readonly nowMs?: () => number;
@@ -778,6 +788,11 @@ export function resolveBindableBoolean(
   const res = evalExprNode(raw, model, options);
   if (!res.ok || res.value === null || res.value === undefined) return fallback;
   return truthy(res.value);
+}
+
+/** A View section or component is shown by default, including when its binding cannot be resolved. */
+export function resolveViewVisibility(raw: Object | null | undefined, model: Record<string, Object>): boolean {
+  return resolveBindableBoolean(raw, model, true);
 }
 
 export function resolveBindableTone(

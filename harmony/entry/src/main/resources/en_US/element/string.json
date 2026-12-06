@@ -4017,6 +4017,42 @@
       "value": "Too many extension pages"
     },
     {
+      "name": "extension_ui_graph_previous",
+      "value": "Previous step"
+    },
+    {
+      "name": "extension_ui_graph_next",
+      "value": "Next step"
+    },
+    {
+      "name": "extension_ui_graph_reset",
+      "value": "Reset"
+    },
+    {
+      "name": "extension_ui_graph_fold",
+      "value": "Fold branches"
+    },
+    {
+      "name": "extension_ui_graph_unfold",
+      "value": "Show hidden branches"
+    },
+    {
+      "name": "extension_ui_graph_empty",
+      "value": "No nodes to display"
+    },
+    {
+      "name": "extension_ui_table_sort_none",
+      "value": "Original order"
+    },
+    {
+      "name": "extension_ui_table_sort_ascending",
+      "value": "Ascending"
+    },
+    {
+      "name": "extension_ui_table_sort_descending",
+      "value": "Descending"
+    },
+    {
       "name": "extension_ui_unknown_node",
       "value": "This component is not supported; its text is shown below"
     },

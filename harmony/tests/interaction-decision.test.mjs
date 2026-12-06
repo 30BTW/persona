@@ -23,12 +23,27 @@ registerHooks({
 const {
   agentPendingCards, interactionCardAgent, interactionPermissionTool, interactionPermissionSubject, interactionQuestionHeader, interactionSessionAllowance, interactionAllowanceScope,
   decodeInteractionDecision, interactionCanDefer, interactionCanSubmit, interactionElicitationDefaults, interactionElicitationMessage,
-  interactionElicitationMode, interactionElicitationSupported, interactionElicitationUrl, interactionHistoryResolution,
+  interactionElicitationMode, interactionElicitationSupported, interactionElicitationUrl, interactionHistoryResolution, interactionRequiresCardInput,
   interactionPermissionFieldPlaceholder, interactionPlanTitle, interactionQuestionOptions, interactionResolution, interactionScreenOptions,
   validateInteractionElicitation
 } = await import('../entry/src/main/ets/models/InteractionDecision.ets');
 
 function decision(interaction, extra = {}) { return decodeInteractionDecision({ interaction, ...extra }); }
+
+test('flat and wrapped questions retain optional evidence and require the answer form', () => {
+  const context = { fallback: 'Review one region.', sections: [{ items: [{ type: 'text', text: 'One region' }] }] };
+  const question = { id: 'question', kind: 'question', questions: [{ question: 'Proceed?' }], context_view: context };
+  for (const request of [decodeInteractionDecision(question), decision(question)]) {
+    assert.deepEqual(request.contextView, context);
+    assert.equal(interactionRequiresCardInput(request), true);
+    assert.equal(request.fields[0].title, 'Proceed?');
+  }
+  for (const malformed of [undefined, null, [], 'evidence']) {
+    const request = decision({ ...question, context_view: malformed });
+    assert.equal(request.contextView, undefined);
+    assert.equal(interactionRequiresCardInput(request), false);
+  }
+});
 
 test('Agent cards show permissions first, followed by the newest questions and plans without changing Hub order', () => {
   const card = (id, kind, created_at) => decision({ id, kind, created_at });
