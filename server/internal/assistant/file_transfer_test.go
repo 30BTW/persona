@@ -105,8 +105,8 @@ func TestFileTransferLogicalConversationNodeRequest(t *testing.T) {
 	conv := db.LogicalConversation{
 		MachineID: "retired-root", SessionID: "logical-chat", Epoch: 2, History: "logical:1",
 		Segments: []conversationlog.Segment{
-			{ID: "seg-1", Ordinal: 1, MachineID: "retired-root", SessionID: "logical-chat", State: "retired"},
-			{ID: "seg-2", Ordinal: 2, MachineID: "mac", SessionID: "active-seg", State: "active"},
+			placeholderSegment("seg-1", 1, "retired-root", "logical-chat", "", "retired"),
+			placeholderSegment("seg-2", 2, "mac", "active-seg", "", "active"),
 		},
 	}
 	st := &logicalRouteMemStore{fleetMem: ft.st, logical: newLogicalHistoryMemStore(conv), routes: map[string]*logicalRouteRecord{}}
