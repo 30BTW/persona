@@ -720,7 +720,7 @@ func TestNeverNotedChatIsNotToldByAnotherComputersAssistantRow(t *testing.T) {
 // the read waits for release, whatever its caller's deadline, and says when it is waiting (entered) and when it has
 // answered (answered).
 type heldFeedStore struct {
-	*repositorystore.Store
+	Store    *repositorystore.Store
 	held     atomic.Bool
 	entered  chan struct{}
 	release  chan struct{}
@@ -766,7 +766,7 @@ func TestSpaceBackfillReadHoldsUpNoOwnerWrite(t *testing.T) {
 	st.held.Store(true)
 	t.Cleanup(func() { closeOnce(st.release) })
 	f := newFakeHub().withMachine()
-	s := newServiceOn(t, f, st)
+	s := newServiceOn(t, f, overrideRepos(st.Store, st))
 	clock := fakeBackfill(s)
 	e = &todoEnv{t: t, s: s, f: f}
 	answers := func(what string, fn func()) {
@@ -966,8 +966,8 @@ func TestSpaceBackfillWaitsForAComputerThatIsOff(t *testing.T) {
 
 // noteFailingStore is the store with the writes of the conversations' spaces refused while fail is set.
 type noteFailingStore struct {
-	*repositorystore.Store
-	fail atomic.Bool
+	Store *repositorystore.Store
+	fail  atomic.Bool
 }
 
 func (s *noteFailingStore) NoteConversationSpaces(ctx context.Context, rows []db.ConversationSpace) error {
@@ -996,7 +996,7 @@ func TestSpaceBackfillNeverGivesUpAListedChat(t *testing.T) {
 	}
 	st := &noteFailingStore{Store: repositorystore.New(database)}
 	f := newFakeHub().withMachine()
-	s := newServiceOn(t, f, st) // the manager starts again
+	s := newServiceOn(t, f, overrideRepos(st.Store, st)) // the manager starts again
 	clock := fakeBackfill(s)
 	e = &todoEnv{t: t, s: s, f: f}
 	e.sessions("server", main)
@@ -1053,7 +1053,7 @@ func TestSpaceBackfillKeepsAChatOnTheComputerItStartedOn(t *testing.T) {
 		f.hello.KB = &KBSettings{}
 		f.mu.Unlock()
 		st := &noteFailingStore{Store: repositorystore.New(database)}
-		s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), KB: &knowledge.Options{Dir: dir}}))
+		s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return overrideRepos(st.Store, st) }, Logf: testLogf(t), KB: &knowledge.Options{Dir: dir}}))
 		t.Cleanup(s.knowledge.End)
 		clock := fakeBackfill(s)
 		setSettings(t, s, func(v *Settings) { v.Main = "conv1" })

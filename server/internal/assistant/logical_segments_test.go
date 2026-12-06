@@ -974,7 +974,7 @@ func TestLogicalReusedIDDoesNotOverwriteDurableOccurrenceBeforeRejection(t *test
 }
 
 type logicalPublicationBarrierStore struct {
-	*db.DB
+	DB      *db.DB
 	mu      sync.Mutex
 	armed   bool
 	reads   int
@@ -1055,7 +1055,7 @@ func testLogicalConcurrentManagersAdmitOnlyOneOccurrence(t *testing.T, resumable
 	}
 	store := &logicalPublicationBarrierStore{DB: d, release: make(chan struct{})}
 	newManager := func() *Service {
-		return New(Options{Hub: f, Store: func() Store { return store }})
+		return New(Options{Hub: f, Store: func() Store { return overrideDB(store.DB, store) }})
 	}
 	managers := []*Service{newManager(), newManager()}
 	store.mu.Lock()

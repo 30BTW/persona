@@ -169,7 +169,7 @@ func TestForceArchiveCloseFailureAndHTTPRole(t *testing.T) {
 // Observe the durable record between the archive write and the final ClosedAt write.
 // A fresh manager has no in-memory fence to mask an unsafe persisted record.
 type forceArchiveWindowStore struct {
-	*db.DB
+	DB             *db.DB
 	afterArchive   func()
 	beforeFinalize func()
 }
@@ -224,7 +224,7 @@ func TestForceArchiveCloseWriteWindowDatabase(t *testing.T) {
 		t.Log("close succeeded and all three cards cancelled; reading stale blocked snapshot before final ClosedAt write")
 		checkRestart("restart after close before final ClosedAt write")
 	}
-	ft.s.setStore(func() Store { return window })
+	ft.s.setStore(func() Store { return overrideDB(window.DB, window) })
 	ft.d.machines["mac"].call = func(method string, raw json.RawMessage) (any, error) {
 		if method == "session.close" {
 			var records map[string]agentArchive

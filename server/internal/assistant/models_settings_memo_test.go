@@ -293,7 +293,7 @@ func TestSettingsMemoKeepsNoFailure(t *testing.T) {
 
 // dbSettingReads counts the settings rows read from Postgres (one SELECT each).
 type dbSettingReads struct {
-	*db.DB
+	DB    *db.DB
 	reads atomic.Int64
 }
 
@@ -321,7 +321,7 @@ func BenchmarkModelConfigRoute(b *testing.B) {
 	st := &dbSettingReads{DB: database}
 	f := newFakeHub().withMachine()
 	f.ownModels = true
-	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: func(string, ...any) {}})
+	s := New(Options{Hub: f, Store: func() Store { return overrideDB(st.DB, st) }, Logf: func(string, ...any) {}})
 	sealed, err := s.models().SealKey("sk-bench")
 	if err != nil {
 		b.Fatal(err)

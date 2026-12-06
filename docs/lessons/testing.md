@@ -501,6 +501,24 @@ limit also cut off that log (#8962, fixed by #8968).
 - A test cannot tell Go's cache about a file outside `server/` or about what a child process read, so a reader of
   `spec/`, `schema/`, `sdk/go/`, `docs/` or client sources stays correct only while it runs uncached.
 
+## A test type that embeds the database or the Service costs every compile of its package (2026-12-06, #24085)
+
+A struct that embeds a type gets a compiler-written wrapper for each method it promotes, for the struct and for its
+pointer, and its package compiles every one, used or not. A store fake `struct{ *db.DB }` that replaces one method adds
+about 1,900 functions; a fixture that embeds the assistant's `*Service` adds about 13,000. In the assistant root
+package's test archive they were 176,516 of its 282,274 functions. Measured there with no build cache for the package,
+each such store fake costs about 0.16 s and 50 MB of its test compile, and the two inbox fixtures that embedded
+`*Service` cost 2.8 s and 1.3 GiB.
+
+- A fake holds what it replaces methods of in a named field (`DB *db.DB`) and declares only those methods.
+  `platformtest.OverrideDB(base, fake)` (`OverrideRepos` for a `*repositorystore.Store`) makes it a store: one type,
+  compiled in `platformtest`, embeds the database and forwards each method it declares to the fake when the fake has
+  it. It panics on a fake method it would not forward; add the forwarding method in
+  `server/internal/assistant/platform/platformtest/override.go`.
+- A fixture or adapter holds the Service in a field (`Service *Service`, or `s` as the components' Host adapters do,
+  #23973) instead of embedding it.
+- `go tool nm` on the package's test archive counts the wrappers by type: a type with thousands of text symbols is one.
+
 ## Running the hosted CI lanes on a Mac (2026-11-09)
 
 The `scripts/ci/` lanes are written for the hosted runners; on a Mac developer machine:

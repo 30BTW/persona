@@ -815,7 +815,7 @@ func TestOutboundPromiseExplicitReceiptMustStayInItsTopic(t *testing.T) {
 }
 
 type outwardAttachmentFailStore struct {
-	*db.DB
+	DB           *db.DB
 	failure      atomic.Int32
 	ledgerWrites atomic.Int32
 }
@@ -846,7 +846,7 @@ func TestOutboundPromiseReceiptRetriesIncompleteAttachment(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			st := &outwardAttachmentFailStore{DB: todoTestDB(t)}
-			s, f := newQuietServiceOn(t, st)
+			s, f := newQuietServiceOn(t, overrideDB(st.DB, st))
 			holdDigest(s)
 			task, err := s.createTodo(ctx, "Example follow-up", "", "conv1", "")
 			if err != nil {
@@ -860,7 +860,7 @@ func TestOutboundPromiseReceiptRetriesIncompleteAttachment(t *testing.T) {
 			if err := outwardReviewRecord(t, s, task.ID, receipt); err == nil {
 				t.Fatal("fixture did not fail after persisting the sent receipt")
 			}
-			before := outwardReceipts(t, st)
+			before := outwardReceipts(t, overrideDB(st.DB, st))
 			if len(before) != 1 || !before[0].SentAt.Equal(at) {
 				t.Fatalf("failed attachment lost the sent receipt: %+v", before)
 			}
@@ -871,7 +871,7 @@ func TestOutboundPromiseReceiptRetriesIncompleteAttachment(t *testing.T) {
 			if err := outwardReviewRecord(t, s, task.ID, receipt); err != nil {
 				t.Fatal(err)
 			}
-			got := outwardReceipts(t, st)
+			got := outwardReceipts(t, overrideDB(st.DB, st))
 			task = todoNow(s, task.ID)
 			if len(got) != 1 || !got[0].SentAt.Equal(before[0].SentAt) || !got[0].DueAt.Equal(before[0].DueAt) ||
 				strings.Count(task.Notes, "<!-- outward-promise:") != 1 || !strings.Contains(task.Notes, receipt["text"].(string)) ||
@@ -945,7 +945,7 @@ func TestOutboundPromiseReceiptRetryDoesNotReopenCompletedTask(t *testing.T) {
 }
 
 type outwardLostUpdateReceiptStore struct {
-	*db.DB
+	DB          *db.DB
 	text        string
 	armed       bool
 	dropped     int
@@ -991,7 +991,7 @@ func TestOutboundPromiseReceiptWriteFailureCannotFulfillNewerPromise(t *testing.
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			st := &outwardLostUpdateReceiptStore{DB: taskRecoveryDatabase(t), text: "The earlier results are available."}
-			h := outwardReplayReviewHub(t, st, nil)
+			h := outwardReplayReviewHub(t, overrideDB(st.DB, st), nil)
 			c := &replyRacingConnector{inboxConnector: inboxConnector{things: []connector.InboxThing{thing("a", time.Now())}}}
 			h.addConnector(c, false)
 			h.collectInbox(ctx, roundPoll)
@@ -1008,18 +1008,18 @@ func TestOutboundPromiseReceiptWriteFailureCannotFulfillNewerPromise(t *testing.
 			if st.dropped != 1 {
 				t.Fatal("fixture did not lose exactly the old update's receipt")
 			}
-			entries := outwardReceipts(t, st)
+			entries := outwardReceipts(t, overrideDB(st.DB, st))
 			if len(entries) != 2 || !entries[1].SentAt.IsZero() || entries[1].Promise {
 				t.Fatalf("failed receipt did not leave a persisted non-promise intent: %+v", entries)
 			}
 			const newer = "I'll post an update within 3 hours."
 			send(newer, "newer-promise")
-			before := outwardReceipts(t, st)
+			before := outwardReceipts(t, overrideDB(st.DB, st))
 			if len(before) != 3 || !before[2].FulfilledAt.IsZero() || !st.deliveredAt.Before(before[2].SentAt) {
 				t.Fatalf("fixture did not establish old delivery before the newer promise: %+v", before)
 			}
 			if restart {
-				h = outwardReplayReviewHub(t, st, h.in)
+				h = outwardReplayReviewHub(t, overrideDB(st.DB, st), h.in)
 				if err := h.Service.inboxReady(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -1027,7 +1027,7 @@ func TestOutboundPromiseReceiptWriteFailureCannotFulfillNewerPromise(t *testing.
 			// The newer reply replaced the last-text local duplicate guard, so
 			// retrying the old ID reaches the provider's Already readback.
 			send(st.text, "old-update")
-			got := outwardReceipts(t, st)
+			got := outwardReceipts(t, overrideDB(st.DB, st))
 			if len(c.replies) != 3 || len(got) != 3 || got[1].SentAt.IsZero() || !got[2].FulfilledAt.IsZero() {
 				t.Fatalf("old provider readback fulfilled a newer promise or resent: sends=%d entries=%+v", len(c.replies), got)
 			}
@@ -1035,7 +1035,7 @@ func TestOutboundPromiseReceiptWriteFailureCannotFulfillNewerPromise(t *testing.
 				t.Fatal("known successful delivery was redated during bookkeeping retry")
 			}
 			send("Here are the current results.", "fresh-update")
-			got = outwardReceipts(t, st)
+			got = outwardReceipts(t, overrideDB(st.DB, st))
 			if len(c.replies) != 4 || got[2].FulfilledAt.IsZero() {
 				t.Fatal("a genuinely new provider send did not fulfill the newer promise")
 			}

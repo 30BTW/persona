@@ -166,15 +166,15 @@ func TestDrainFleetBackgroundStopsOrphanedInteractions(t *testing.T) {
 // delayedBackgroundStore lets a background database call finish only after its test has returned. A fixture that drains
 // the call before closing the database sees no error; without that drain, the closed-pool error logs through the ended T.
 type delayedBackgroundStore struct {
-	*db.DB
+	DB      *db.DB
 	release chan struct{}
 }
 
-func newDelayedBackgroundStore(t *testing.T) *delayedBackgroundStore {
+func newDelayedBackgroundStore(t *testing.T) Store {
 	t.Helper()
 	st := &delayedBackgroundStore{DB: taskRecoveryDatabase(t), release: make(chan struct{})}
 	time.AfterFunc(100*time.Millisecond, func() { close(st.release) })
-	return st
+	return overrideDB(st.DB, st)
 }
 
 func (s *delayedBackgroundStore) Setting(ctx context.Context, key string, out any) (bool, error) {
@@ -196,7 +196,7 @@ func (s *delayedBackgroundStore) AddWorkEvent(ctx context.Context, e db.WorkEven
 // acceptedSendStore pauses an accepted send record while it reads the conversation roles. The test can then stop new
 // scheduling before releasing the record, proving that the rest of that accepted operation still writes its event.
 type acceptedSendStore struct {
-	*db.DB
+	DB           *db.DB
 	rolesStarted chan struct{}
 	releaseRoles chan struct{}
 	startedOnce  sync.Once
@@ -217,7 +217,7 @@ func (s *acceptedSendStore) Setting(ctx context.Context, key string, out any) (b
 // digestLoadStore holds a digest in its todo restoration, before it takes the delivery lock. Draining still has to
 // wait for that callback; otherwise the database fixture can close while the callback is only getting started.
 type digestLoadStore struct {
-	*db.DB
+	DB      *db.DB
 	started chan struct{}
 	release chan struct{}
 	loaded  chan struct{}
@@ -260,7 +260,7 @@ func TestDrainFleetBackgroundDigestLifecycle(t *testing.T) {
 
 	t.Run("waits_for_callback_before_delivery_lock", func(t *testing.T) {
 		st := &digestLoadStore{DB: taskRecoveryDatabase(t), started: make(chan struct{}), release: make(chan struct{}), loaded: make(chan struct{})}
-		s := New(Options{Hub: newFakeHub(), Store: func() Store { return st }, Logf: t.Logf, Devices: newFleetDevs()})
+		s := New(Options{Hub: newFakeHub(), Store: func() Store { return overrideDB(st.DB, st) }, Logf: t.Logf, Devices: newFleetDevs()})
 		runCtx, cancel := context.WithCancel(context.Background())
 		s.running.Store(&runCtx)
 		done := make(chan struct{})
@@ -326,7 +326,7 @@ func TestFleetDatabaseFixtureDrainsBackgroundWork(t *testing.T) {
 			t.Fatal(err)
 		}
 		st := &acceptedSendStore{DB: database, rolesStarted: make(chan struct{}), releaseRoles: make(chan struct{})}
-		ft := newFleetTestOn(t, st)
+		ft := newFleetTestOn(t, overrideDB(st.DB, st))
 		ft.s.northStarOn.Store(true)
 		ft.s.recordSendAsync("mac", "s1", "resume", originManager, false, outcomeOK, "", "")
 		select {

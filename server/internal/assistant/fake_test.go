@@ -1220,6 +1220,8 @@ func (f *fakeHub) eventTypes() string {
 	return strings.Join(f.events, " ")
 }
 
+var overrideDB, overrideRepos = platformtest.OverrideDB, platformtest.OverrideRepos // store fakes' replacements (#24085)
+
 // memStore is platformtest.MemStore (settings kept as JSON, like Postgres does; no plans or feed, as a hub without a
 // database keeps those in memory, as Service does with no store) with the tables only the root package's tests need:
 // outside directions and channel admissions (testkit_channels_ext_test.go), written with the settings they come with.

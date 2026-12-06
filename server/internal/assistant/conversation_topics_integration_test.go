@@ -78,7 +78,7 @@ func (m *conversationTopicIntegrationModel) LastRequest() ai.Request {
 	return m.requests[len(m.requests)-1]
 }
 
-type conversationTopicReadFailureStore struct{ *db.DB }
+type conversationTopicReadFailureStore struct{ DB *db.DB }
 
 func (s *conversationTopicReadFailureStore) AssistantConversationTopics(context.Context, db.AssistantConversationTopicKey) (*db.AssistantConversationTopicSnapshot, error) {
 	return nil, errors.New("synthetic conversation topic read failure")
@@ -295,7 +295,7 @@ func TestConversationTopicsUserTitleIsNormalizedBeforePersistence(t *testing.T) 
 
 func TestConversationTopicsPatchReadFailureIsUnavailable(t *testing.T) {
 	s, _, d, _, _ := conversationTopicIntegrationFixture(t)
-	s.setStore(func() Store { return &conversationTopicReadFailureStore{DB: d} })
+	s.setStore(func() Store { return overrideDB(d, &conversationTopicReadFailureStore{DB: d}) })
 	w := conversationTopicHTTP(t, s, http.MethodPatch, "/api/v1/assistant/conversations/side-chat/topics/items/topic-a",
 		`{"expected_version":1,"title":"Must not be written"}`)
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "conversation_topics_unavailable") {

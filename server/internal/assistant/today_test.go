@@ -183,7 +183,7 @@ func TestTodayCardReadsNoPlans(t *testing.T) {
 		st.one.Store(0)
 		st.batch.Store(0)
 	}
-	e := newTodoEnv(t, st)
+	e := newTodoEnv(t, overrideDB(st.DB, st))
 	ctx := context.Background()
 	loc := e.s.location(ctx)
 	now := time.Now().In(loc)

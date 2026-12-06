@@ -16,7 +16,7 @@ import (
 
 // Fail only the final scheduler write, after the needs_user review and ask were saved.
 type scheduleEscalationWriteStore struct {
-	*db.DB
+	DB       *db.DB
 	mu       sync.Mutex
 	fail     bool
 	failures int
@@ -135,12 +135,12 @@ func TestScheduledTodoEscalationMarkerRecovery(t *testing.T) {
 			store := &scheduleEscalationWriteStore{DB: todoTestDB(t), fail: true}
 			ctx := t.Context()
 			seedTodos(t, store.DB, db.TodoRow{ID: "marker-recovery", Title: "Backfill", Origin: "conv1"})
-			if err := store.PutTodoSupervision(ctx, db.TodoSupervisionRow{
+			if err := store.DB.PutTodoSupervision(ctx, db.TodoSupervisionRow{
 				TodoID: "marker-recovery", Supervisor: "conv1", UpdatedAt: time.Now(),
 			}); err != nil {
 				t.Fatal(err)
 			}
-			s, _ := newQuietServiceOn(t, store)
+			s, _ := newQuietServiceOn(t, overrideDB(store.DB, store))
 			s.superviseTimes.gather = time.Hour
 			s.todoAskAfter = time.Nanosecond
 			task := todoProgressTask("marker-recovery")
@@ -170,7 +170,7 @@ func TestScheduledTodoEscalationMarkerRecovery(t *testing.T) {
 
 			if tc.legacy {
 				var stored []map[string]any
-				if _, err := store.Setting(ctx, schedule.TasksKey, &stored); err != nil {
+				if _, err := store.DB.Setting(ctx, schedule.TasksKey, &stored); err != nil {
 					t.Fatal(err)
 				}
 				for _, task := range stored {
@@ -191,7 +191,7 @@ func TestScheduledTodoEscalationMarkerRecovery(t *testing.T) {
 				}
 			}
 			if tc.restart {
-				s, _ = newQuietServiceTimed(t, store, heldSuperviseTimings())
+				s, _ = newQuietServiceTimed(t, overrideDB(store.DB, store), heldSuperviseTimings())
 				s.todoAskAfter = time.Nanosecond
 			}
 			retry := func() {
@@ -238,7 +238,7 @@ func TestScheduledTodoEscalationMarkerRecovery(t *testing.T) {
 				t.Fatal("marker recovery replaced its existing owner decision")
 			}
 			var stored []schedule.Task
-			if _, err := store.Setting(ctx, schedule.TasksKey, &stored); err != nil {
+			if _, err := store.DB.Setting(ctx, schedule.TasksKey, &stored); err != nil {
 				t.Fatal(err)
 			}
 			i := slices.IndexFunc(stored, func(t schedule.Task) bool { return t.ID == task.ID })

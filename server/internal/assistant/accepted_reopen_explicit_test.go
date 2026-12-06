@@ -708,7 +708,7 @@ func TestMoreForAnAcceptedTaskSurvivesARestartBeforeItsAnswer(t *testing.T) {
 // sendsKeepFails is a database whose next read, or next write, of the kept sends (sendsOutKey) fails once when armed;
 // everything else works as the database does.
 type sendsKeepFails struct {
-	*db.DB
+	DB                  *db.DB
 	mu                  sync.Mutex
 	failRead, failWrite bool
 }
@@ -763,7 +763,7 @@ func TestASendOfMoreThatCannotBeKeptIsNotSent(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				database := &sendsKeepFails{DB: taskRecoveryDatabase(t)}
-				s, f, accepted := acceptedPlanTask(t, database)
+				s, f, accepted := acceptedPlanTask(t, overrideDB(database.DB, database))
 				before := sessionSends(f)
 				database.arm(read, !read)
 				err := sendVia(t, s, via, "conv1", accepted.ID, "Please cover the landscape case too")
@@ -826,7 +826,7 @@ func TestARefusedSendIsForgottenWhenItsCleanupWriteFails(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				ctx := context.Background()
 				database := &sendsKeepFails{DB: taskRecoveryDatabase(t)}
-				s, f, accepted := acceptedPlanTask(t, database)
+				s, f, accepted := acceptedPlanTask(t, overrideDB(database.DB, database))
 				failSends(f, nodeRefused)
 				beforeSend(f, func() {
 					if meanwhile {
@@ -1115,7 +1115,7 @@ func TestAnAcceptanceAgainEndsTheSendsBeforeIt(t *testing.T) {
 			var keep *sendsKeepFails
 			if c.restart || c.readFails {
 				keep = &sendsKeepFails{DB: taskRecoveryDatabase(t)}
-				st = keep
+				st = overrideDB(keep.DB, keep)
 			}
 			s, f, accepted := acceptedPlanTask(t, st)
 			note, err := s.noteAgentSend(ctx, "conv1", "box", longAgent, "", "Please cover the landscape case too")
@@ -1130,7 +1130,7 @@ func TestAnAcceptanceAgainEndsTheSendsBeforeIt(t *testing.T) {
 			}
 			closedUnchanged(t, s, accepted)
 			if c.readFails {
-				s, f = newQuietServiceOn(t, keep)
+				s, f = newQuietServiceOn(t, overrideDB(keep.DB, keep))
 				f.judge = `{"verdict":"done","reason":"merged"}`
 				keep.arm(true, false)
 				s.recoverSendsOut(ctx) // as Run does when the manager starts: the read fails
@@ -1161,7 +1161,7 @@ func TestAnAcceptanceAgainEndsTheSendsBeforeIt(t *testing.T) {
 				if kept := keptSends(t, keep.DB); len(kept) != 0 {
 					t.Fatalf("still kept after the acceptance again: %+v", kept)
 				}
-				s, f = newQuietServiceOn(t, keep)
+				s, f = newQuietServiceOn(t, overrideDB(keep.DB, keep))
 				f.judge = `{"verdict":"done","reason":"merged"}`
 				s.recoverSendsOut(ctx) // as Run does when the manager starts
 				before = supervisionOf(s, f, accepted.ID)

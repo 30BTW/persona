@@ -21,7 +21,7 @@ type archiveGenerationWrite struct {
 
 // archiveGenerationStore records the durable order of one session's archive writes.
 type archiveGenerationStore struct {
-	*db.DB
+	DB  *db.DB
 	key string
 
 	mu     sync.Mutex
@@ -79,7 +79,7 @@ func archiveGenerationFixture(t *testing.T, row proto.Session) (*fleetTest, *db.
 	t.Cleanup(database.Close)
 	key := runtimeListID("mac", row.SessionID)
 	store := &archiveGenerationStore{DB: database, key: key}
-	ft := newFleetTestOn(t, store)
+	ft := newFleetTestOn(t, overrideDB(store.DB, store))
 	t.Cleanup(func() { archiveGenerationDrainNative(ft.s, row.SessionID) })
 	ft.f.mu.Lock()
 	ft.f.sessions["mac"] = nil
@@ -224,7 +224,7 @@ func TestAgentArchiveGenerationAutomaticConcurrentReadersRestart(t *testing.T) {
 	archiveGenerationPut(t, database, archived)
 
 	// Restart once so the automatic readers must use the marker ahead of the wall clock.
-	ft = newFleetTestOn(t, store)
+	ft = newFleetTestOn(t, overrideDB(store.DB, store))
 	active := row
 	active.UpdatedAt = time.Now().UTC()
 	ft.d.setSessions("mac", []proto.Session{active})

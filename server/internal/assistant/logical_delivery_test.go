@@ -12,7 +12,7 @@ import (
 )
 
 type historicalReceiptStore struct {
-	*db.DB
+	DB               *db.DB
 	historical       string
 	current          bool
 	currentOperation string
@@ -59,7 +59,7 @@ func TestCrossEpochReconcilerQueriesOriginalDispatchAndDoesNotAcceptNewSwitch(t 
 			active.ID, active.SessionID, active.State = "new-segment", "new-session", "active"
 			c := &db.LogicalConversation{MachineID: "server", SessionID: "side-chat", Epoch: 4, Segments: []conversationlog.Segment{active}, Switch: &db.ConversationSwitch{OperationID: "new-switch", Phase: "active"}}
 			input := db.ConversationInput{ClientMsgID: "lost-reply", Epoch: 3, State: "in_doubt", DispatchEpoch: 3, DispatchSegment: "old-segment", DispatchMachine: "server", DispatchSession: "original-session"}
-			if err := s.reconcileLogicalInput(ctx, st, c, active, input); err != nil {
+			if err := s.reconcileLogicalInput(ctx, overrideDB(st.DB, st), c, active, input); err != nil {
 				t.Fatal(err)
 			}
 			want := ""
@@ -122,7 +122,7 @@ func TestSourceReceiptDoesNotAcceptAnAlreadyPreparingUpgradeSwitch(t *testing.T)
 	active.ID, active.SessionID, active.State = "source", "original-session", "active"
 	c := &db.LogicalConversation{MachineID: "server", SessionID: "side-chat", Epoch: 3, Segments: []conversationlog.Segment{active}, Switch: &db.ConversationSwitch{OperationID: "pre-upgrade-prepared", ExpectedEpoch: 3, TargetSegment: "prepared-target", Phase: "prepared"}}
 	input := db.ConversationInput{ClientMsgID: "source-reply-lost", Epoch: 3, State: "in_doubt", DispatchEpoch: 3, DispatchSegment: "source", DispatchMachine: "server", DispatchSession: "original-session"}
-	if err := s.reconcileLogicalInput(t.Context(), st, c, active, input); err != nil {
+	if err := s.reconcileLogicalInput(t.Context(), overrideDB(st.DB, st), c, active, input); err != nil {
 		t.Fatal(err)
 	}
 	if !st.current || st.currentOperation != "" || st.historical != "" || c.Switch.Phase != "prepared" {

@@ -67,7 +67,7 @@ func BenchmarkFeedPlans(b *testing.B) {
 // they are the plans loadPlan reads; a card whose plan is gone has none, and when the read fails the cards still come.
 func TestFeedReadsPlansInOneQuery(t *testing.T) {
 	st := &countingPlans{DB: todoTestDB(t)}
-	s := newServiceOn(t, newFakeHub(), st)
+	s := newServiceOn(t, newFakeHub(), overrideDB(st.DB, st))
 	ctx := context.Background()
 	conversation, ids := seedFeedPlans(t, s, 20)
 	// The first plan's card once more, and a card whose plan is gone.

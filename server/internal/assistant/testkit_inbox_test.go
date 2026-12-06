@@ -1092,7 +1092,7 @@ func pageItems(t *testing.T, out map[string]any) []FeedItem {
 
 // countingPlans counts the plan reads that reach the database; with failBatch set, the batch read fails.
 type countingPlans struct {
-	*db.DB
+	DB         *db.DB
 	one, batch atomic.Int64
 	failBatch  atomic.Bool
 }
