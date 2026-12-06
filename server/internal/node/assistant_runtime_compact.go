@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -79,7 +81,44 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 	if n.state != nil {
 		st, _ = n.state.get(id)
 	}
-	isInbox := n.assistantOrigin(id) == originInbox && n.guestOf(id) == nil
+	resolvedCwd := st.Cwd
+	if resolvedCwd == "" && id != "" {
+		if row, _, ok := n.runtimes.rowOf(id); ok && row.Cwd != "" {
+			resolvedCwd = row.Cwd
+		}
+	}
+	stGuestKind := strings.TrimSpace(st.GuestKind)
+	isRoom := n.roomState(st) || (stGuestKind == "" && n.roomCwd(resolvedCwd))
+	guestKind := stGuestKind
+	if isRoom && guestKind == "" {
+		guestKind = guestMeeting
+	}
+	guestTools := canonicalGuestTools(st.Guest)
+	isGuest := st.Guest != nil || guestKind != "" || isRoom
+	if isGuest {
+		if host != nil && !n.runtimeSupportsGuest(host) {
+			return nil, errGuestAgent
+		}
+		if checkGuestTools(guestTools) != nil || (isRoom && guestKind != guestMeeting) || (guestKind != "" && !guestToolName.MatchString(guestKind)) {
+			if isRoom {
+				return nil, errRoomRecord
+			}
+			return nil, errGuestAgent
+		}
+		if resolvedCwd == "" || (isRoom && identity.IsAssistantDir(resolvedCwd)) {
+			if isRoom {
+				return nil, errRoomRecord
+			}
+			return nil, errGuestAgent
+		}
+	}
+	var cwd string
+	if isGuest {
+		cwd = resolvedCwd
+	} else {
+		cwd = n.runtimeAssistantCwd(id, "", st)
+	}
+	isInbox := n.assistantOrigin(id) == originInbox && !isGuest
 	if isInbox && host != nil && !n.runtimeSupportsInbox(host) {
 		return nil, refusal(
 			proto.CodeLauncherIncompatible,
@@ -102,14 +141,18 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		return nil, err
 	}
 	var agyCompaction *agyCompactionCursor
-	if (isAssistant || isInbox) && localAgyCompactionRuntime(host) {
+	if (isAssistant || isInbox) && !isGuest && localAgyCompactionRuntime(host) {
 		agyCompaction = n.observeAgyCompactionsLocked(id, false)
 		defer n.observeAgyCompactionsLocked(id, false)
 	}
 	n.publishSessionsSoon()
 	params := map[string]any{"session_id": id, "text": "/compact"}
-	cwd := n.runtimeAssistantCwd(id, "", st)
-	if isAssistant || isInbox {
+	if isGuest {
+		params["assistant"] = true
+		if env := n.guestEnvForRuntime(host); env != nil {
+			params["env"] = env
+		}
+	} else if isAssistant || isInbox {
 		params["assistant"] = true
 		if env := n.assistantEnvForRuntime(host, cwd, id); env != nil {
 			params["env"] = env
@@ -131,6 +174,24 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		params["origin_token"] = compactToken
 		params["inbox_policy"] = n.inboxRuntimePolicy(cwd)
 	}
+	var compactGuestToken string
+	if isGuest {
+		compactGuestToken = randHex(16)
+		n.runtimes.beginGuestStart(host, compactGuestToken, guestKind, guestTools, st.Launcher, cwd, st.GuestRoomID, id)
+		defer func() {
+			if compactGuestToken != "" {
+				n.runtimes.endGuestStart(compactGuestToken)
+			}
+		}()
+		params["guest_policy"] = guestRuntimePolicy{
+			Kind:              guestKind,
+			Tools:             slices.Clone(guestTools),
+			Cwd:               cwd,
+			StripBuiltinTools: true,
+			IsolateOwnerSetup: true,
+		}
+		params["guest_token"] = compactGuestToken
+	}
 	var reply struct {
 		Queued bool `json:"queued"`
 	}
@@ -142,6 +203,10 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		n.runtimes.releaseOriginStartForCall(compactToken, reply.Queued, err)
 		compactToken = ""
 	}
+	if compactGuestToken != "" {
+		n.runtimes.releaseGuestStartForCall(compactGuestToken, reply.Queued, err)
+		compactGuestToken = ""
+	}
 	if err != nil {
 		n.logRuntimeSendErr(host, "session.send", id, err)
 		n.finishRuntimeCompaction(id, compaction, err.Error())
@@ -150,7 +215,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 	if host.agent() == agyAgent && n.clearAgyStopped(id, sentAt) {
 		n.publishSessionsSoon()
 	}
-	if isAssistant || isInbox {
+	if (isAssistant || isInbox) && !isGuest {
 		n.explicitRuntimeContextCompacted(id, agyCompaction)
 	}
 	if reply.Queued {

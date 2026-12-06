@@ -3748,6 +3748,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		if n.runtimeAssistant(p.SessionID) { // the runtime keeps the conversation; a running turn stops, as a process would
 			n.runtimes.revokeOriginStartsForSession(nil, p.SessionID)
+			n.runtimes.revokeGuestStartsForSession(nil, p.SessionID)
 			if s, _, listed := n.runtimes.rowOf(p.SessionID); listed && s.Status == proto.StatusWorking {
 				_ = n.assistantInterruptRuntime(ctx, p.SessionID)
 			}

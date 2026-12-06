@@ -1533,40 +1533,68 @@ func (rh *RuntimeHost) attestSessionGuest(h *runtimeConn, params json.RawMessage
 			return nil, &rpc.Error{Code: "session_conflict", Message: "session_id already exists in session state"}
 		}
 	}
-	if err := rh.reg.bindAttestedAssistantWorker(h, p.SessionID, p.WorkerPID, requireFresh); err != nil {
+	if err := rh.reg.bindAttestedAssistantWorkerWithEpoch(h, p.SessionID, p.WorkerPID, requireFresh, !requireFresh, rec.epoch); err != nil {
+		if errors.Is(err, errOriginTokenRevoked) {
+			return nil, &rpc.Error{Code: "invalid_guest_token", Message: "guest attestation token was revoked"}
+		}
 		if errors.Is(err, errAttestedSessionConflict) {
 			return nil, &rpc.Error{Code: "session_conflict", Message: err.Error()}
 		}
 		return nil, &rpc.Error{Code: "invalid_worker_pid", Message: err.Error()}
 	}
 	if n.state != nil {
-		st, exists := n.state.get(p.SessionID)
-		if !exists {
-			st = sessionState{
+		if !requireFresh {
+			stateValid := false
+			found := n.state.update(p.SessionID, func(st *sessionState) bool {
+				if st.Guest == nil && strings.TrimSpace(st.GuestKind) == "" && !n.roomState(*st) {
+					return false
+				}
+				stateValid = true
+				changed := false
+				if st.Launcher == "" && rec.launcher != "" {
+					st.Launcher = rec.launcher
+					changed = true
+				}
+				if st.Cwd == "" && rec.cwd != "" {
+					st.Cwd = rec.cwd
+					changed = true
+				}
+				if st.StartedAt.IsZero() {
+					st.StartedAt = time.Now().UTC()
+					changed = true
+				}
+				if !st.RuntimeAssistant {
+					st.RuntimeAssistant = true
+					changed = true
+				}
+				if !slices.Equal(st.Guest, rec.tools) {
+					st.Guest = slices.Clone(rec.tools)
+					changed = true
+				}
+				if st.GuestKind != rec.kind {
+					st.GuestKind = rec.kind
+					changed = true
+				}
+				return changed
+			})
+			if !found || !stateValid || !rh.reg.originEpochMatches(p.SessionID, rec.epoch) {
+				rh.reg.clearAttestedWorkerPID(h, p.SessionID, p.WorkerPID)
+				return nil, &rpc.Error{Code: "invalid_guest_token", Message: "guest session was revoked or removed"}
+			}
+		} else {
+			n.state.put(p.SessionID, sessionState{
 				Launcher:         rec.launcher,
 				Cwd:              rec.cwd,
 				StartedAt:        time.Now().UTC(),
 				RuntimeAssistant: true,
+				Guest:            slices.Clone(rec.tools),
+				GuestKind:        rec.kind,
+			})
+			if rec.roomSessionID != "" {
+				// Keep the deterministic room mapping provisional in memory until assistantSendRuntime verifies
+				// session.start succeeded, so an aborted start never leaves a resurrectable guest_room_id in Postgres.
+				n.state.setProvisionalGuestRoom(p.SessionID, rec.roomSessionID)
 			}
-		} else {
-			if st.Launcher == "" {
-				st.Launcher = rec.launcher
-			}
-			if st.Cwd == "" {
-				st.Cwd = rec.cwd
-			}
-			if st.StartedAt.IsZero() {
-				st.StartedAt = time.Now().UTC()
-			}
-			st.RuntimeAssistant = true
-		}
-		st.Guest = slices.Clone(rec.tools)
-		st.GuestKind = rec.kind
-		n.state.put(p.SessionID, st)
-		if rec.roomSessionID != "" {
-			// Keep the deterministic room mapping provisional in memory until assistantSendRuntime verifies
-			// session.start succeeded, so an aborted start never leaves a resurrectable guest_room_id in Postgres.
-			n.state.setProvisionalGuestRoom(p.SessionID, rec.roomSessionID)
 		}
 	}
 	rh.reg.recordGuestAttested(rec, p.SessionID)

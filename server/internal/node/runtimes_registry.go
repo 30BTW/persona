@@ -125,6 +125,8 @@ type pendingGuestStart struct {
 	cwd               string
 	roomSessionID     string
 	expectedSessionID string
+	epoch             uint64
+	expiresAt         time.Time
 	consumed          bool
 	attestedSessionID string
 }
@@ -179,7 +181,8 @@ func newRuntimeRegistry() *runtimeRegistry {
 	return &runtimeRegistry{conns: map[int]*runtimeConn{}, owner: map[string]*runtimeConn{}, watching: map[string]int{},
 		lastHistory: map[string]string{}, watchParents: map[string]context.Context{}, known: map[string]knownSession{},
 		remoteSessions: map[string]struct{}{}, unclaimed: map[string]unclaimedID{}, warned: map[string]bool{},
-		lastInstance: map[string]string{}, originStarts: map[string]*pendingOriginStart{}}
+		lastInstance: map[string]string{}, originStarts: map[string]*pendingOriginStart{},
+		guestStarts: map[string]*pendingGuestStart{}}
 }
 
 // setHostOff replaces how launcher ownership excludes engine runtimes the serving node does not enable.
@@ -917,8 +920,13 @@ func (b *runtimeRegistry) pruneIdleOriginEpochsLocked() {
 	if len(b.originEpoch) <= maxOriginEpochs {
 		return
 	}
-	active := make(map[string]struct{}, len(b.originStarts)+len(b.owner))
+	active := make(map[string]struct{}, len(b.originStarts)+len(b.guestStarts)+len(b.owner))
 	for _, rec := range b.originStarts {
+		if rec != nil && rec.expectedSessionID != "" {
+			active[rec.expectedSessionID] = struct{}{}
+		}
+	}
+	for _, rec := range b.guestStarts {
 		if rec != nil && rec.expectedSessionID != "" {
 			active[rec.expectedSessionID] = struct{}{}
 		}
@@ -1121,21 +1129,97 @@ func (b *runtimeRegistry) attestedSessionOf(rec *pendingOriginStart) (string, bo
 	return rec.attestedSessionID, rec.consumed && rec.attestedSessionID != ""
 }
 
+// canonicalGuestTools trims, drops empty entries, sorts, and deduplicates guest tool allowlists so node
+// attestation matches the companion's normalized policy regardless of caller ordering.
+func canonicalGuestTools(tools []string) []string {
+	out := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		if s := strings.TrimSpace(tool); s != "" {
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func (b *runtimeRegistry) pruneExpiredGuestStartsLocked(now time.Time) {
+	for tok, rec := range b.guestStarts {
+		if rec == nil || (!rec.expiresAt.IsZero() && !now.Before(rec.expiresAt)) {
+			delete(b.guestStarts, tok)
+		}
+	}
+}
+
+func (b *runtimeRegistry) revokeGuestStartsForSessionLocked(h *runtimeConn, sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	for tok, rec := range b.guestStarts {
+		if rec != nil && rec.expectedSessionID == sessionID && (h == nil || rec.host == h) {
+			delete(b.guestStarts, tok)
+		}
+	}
+	if b.originEpoch == nil {
+		b.originEpoch = map[string]uint64{}
+	}
+	b.originRevokeSeq++
+	b.originEpoch[sessionID] = b.originRevokeSeq
+	b.pruneIdleOriginEpochsLocked()
+}
+
+func (b *runtimeRegistry) revokeGuestStartsForSession(h *runtimeConn, sessionID string) {
+	if b == nil || sessionID == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.revokeGuestStartsForSessionLocked(h, sessionID)
+}
+
 func (b *runtimeRegistry) beginGuestStart(h *runtimeConn, token, kind string, tools []string, launcher, cwd, roomSessionID, expectedSessionID string) *pendingGuestStart {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.nowOriginLocked()
+	if b.guestStarts == nil {
+		b.guestStarts = map[string]*pendingGuestStart{}
+	} else {
+		b.pruneExpiredGuestStartsLocked(now)
+	}
+	if _, exists := b.guestStarts[token]; !exists {
+		for len(b.guestStarts) >= maxPendingOriginStarts {
+			var oldestTok string
+			var oldestAt time.Time
+			for k, v := range b.guestStarts {
+				if v == nil || oldestTok == "" || v.expiresAt.Before(oldestAt) {
+					oldestTok = k
+					if v != nil {
+						oldestAt = v.expiresAt
+					} else {
+						oldestAt = time.Time{}
+					}
+				}
+			}
+			if oldestTok == "" {
+				break
+			}
+			delete(b.guestStarts, oldestTok)
+		}
+	}
+	var epoch uint64
+	if expectedSessionID != "" {
+		epoch = b.originEpoch[expectedSessionID]
+	}
 	rec := &pendingGuestStart{
 		host:              h,
 		token:             token,
-		kind:              kind,
-		tools:             slices.Clone(tools),
+		kind:              strings.TrimSpace(kind),
+		tools:             canonicalGuestTools(tools),
 		launcher:          launcher,
 		cwd:               cwd,
 		roomSessionID:     roomSessionID,
 		expectedSessionID: expectedSessionID,
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.guestStarts == nil {
-		b.guestStarts = map[string]*pendingGuestStart{}
+		epoch:             epoch,
+		expiresAt:         now.Add(b.originTTLLocked()),
 	}
 	b.guestStarts[token] = rec
 	return rec
@@ -1150,26 +1234,69 @@ func (b *runtimeRegistry) endGuestStart(token string) {
 	delete(b.guestStarts, token)
 }
 
+// releaseGuestStartForCall mirrors releaseOriginStartForCall: it deletes token immediately unless an unconsumed,
+// session-bound guest session.send was queued behind an active turn or its caller timed out while attestation is
+// still in flight, in which case it bounds the token with a finite TTL.
+func (b *runtimeRegistry) releaseGuestStartForCall(token string, queued bool, err error) {
+	if b == nil || token == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rec := b.guestStarts[token]
+	if rec == nil {
+		return
+	}
+	if rec.consumed || rec.expectedSessionID == "" {
+		delete(b.guestStarts, token)
+		return
+	}
+	var keepTTL time.Duration
+	switch {
+	case err == nil && queued:
+		keepTTL = b.originQueueTTLLocked()
+	case errors.Is(err, context.DeadlineExceeded):
+		keepTTL = b.originTTLLocked()
+	}
+	if keepTTL <= 0 {
+		delete(b.guestStarts, token)
+		return
+	}
+	rec.expiresAt = b.nowOriginLocked().Add(keepTTL)
+}
+
 func (b *runtimeRegistry) consumeGuestStart(h *runtimeConn, token, kind string, tools []string, sessionID string) (*pendingGuestStart, error) {
 	if b == nil || h == nil || token == "" {
 		return nil, fmt.Errorf("invalid guest_token")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	now := b.nowOriginLocked()
 	rec := b.guestStarts[token]
 	if rec == nil || rec.host != h || rec.consumed {
+		return nil, fmt.Errorf("invalid or expired guest_token")
+	}
+	if !rec.expiresAt.IsZero() && !now.Before(rec.expiresAt) {
+		delete(b.guestStarts, token)
 		return nil, fmt.Errorf("invalid or expired guest_token")
 	}
 	if rec.kind != kind {
 		return nil, fmt.Errorf("guest kind mismatch")
 	}
-	if len(tools) > 0 && !slices.Equal(rec.tools, tools) {
+	for _, t := range tools {
+		if strings.TrimSpace(t) != t {
+			return nil, fmt.Errorf("guest tools mismatch")
+		}
+	}
+	canonTools := canonicalGuestTools(tools)
+	if len(rec.tools) == 0 || len(canonTools) == 0 || len(canonTools) != len(tools) || !slices.Equal(rec.tools, canonTools) {
 		return nil, fmt.Errorf("guest tools mismatch")
 	}
 	if rec.expectedSessionID != "" && rec.expectedSessionID != sessionID {
 		return nil, fmt.Errorf("session_id mismatch")
 	}
 	rec.consumed = true
+	delete(b.guestStarts, token)
 	return rec, nil
 }
 
@@ -1288,6 +1415,7 @@ func (b *runtimeRegistry) clearAttestedWorker(h *runtimeConn, sessionID string) 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.revokeOriginStartsForSessionLocked(h, sessionID)
+	b.revokeGuestStartsForSessionLocked(h, sessionID)
 	if h != nil {
 		h.mu.Lock()
 		delete(h.attestedPIDs, sessionID)
@@ -1389,6 +1517,11 @@ func (b *runtimeRegistry) remove(h *runtimeConn) []string {
 	for tok, rec := range b.originStarts {
 		if rec.host == h {
 			delete(b.originStarts, tok)
+		}
+	}
+	for tok, rec := range b.guestStarts {
+		if rec.host == h {
+			delete(b.guestStarts, tok)
 		}
 	}
 	h.mu.Lock()

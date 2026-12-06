@@ -202,6 +202,7 @@ func (n *Node) assistantGuestDelete(params json.RawMessage) (any, error) {
 	n.cancelAssistantRecovery(a.SessionID)
 	if isRuntime {
 		if n.runtimes != nil {
+			n.runtimes.revokeGuestStartsForSession(nil, a.SessionID)
 			if h, _, _ := n.runtimes.belongs(a.SessionID); h != nil {
 				n.closeUnattestedRuntimeSession(context.Background(), h, a.SessionID)
 			}
