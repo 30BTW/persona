@@ -60,6 +60,10 @@ const (
 // ShareLogicalLimit bounds projected logical messages per assistant share.
 const ShareLogicalLimit = transcript.ShareLogicalLimit
 
+// FirstTurnReceiptKey identifies the initial user turn of a newly launched assistant
+// conversation when no client_msg_id is assigned at session start.
+const FirstTurnReceiptKey = "__first_turn__"
+
 // LedgerItem is one persisted Manager conversation_items row in canonical order.
 type LedgerItem struct {
 	itemID      string
@@ -516,6 +520,17 @@ func ExtractOwnerTypedText(raw string) (string, int, int, bool) {
 	return transcript.ShareDisplayText(strings.TrimSpace(clean)), snapshots, forwards, true
 }
 
+// PrepareOwnerTypedReceipt sanitizes raw owner input at message entry before
+// workspace/context wrapping. Returns ok=false when the input has unclosed
+// structural tags or no remaining owner-typed text (for example a pure forward).
+func PrepareOwnerTypedReceipt(raw string) (clean, digest string, ok bool) {
+	clean, _, _, valid := ExtractOwnerTypedText(raw)
+	if !valid || clean == "" {
+		return "", "", false
+	}
+	return clean, sha256Hex([]byte(clean)), true
+}
+
 func isApprovalOrCardUserItem(it proto.Item, parsedInjected *proto.Injected) bool {
 	if strings.Contains(it.Text, "<persona-approval-result") || strings.Contains(it.Text, "<persona-action") {
 		return true
@@ -776,7 +791,7 @@ func Project(input ConversationInput, previous *Frontier) Result {
 		})
 	}
 
-	receiptOf := func(it proto.Item) (string, bool) {
+	receiptOf := func(it proto.Item, isFirstUserTurn bool) (string, bool) {
 		if len(input.receipts) == 0 {
 			return "", false
 		}
@@ -787,6 +802,11 @@ func Project(input ConversationInput, previous *Frontier) Result {
 		}
 		if it.ID != "" {
 			if text, ok := input.receipts[it.ID]; ok {
+				return text, true
+			}
+		}
+		if isFirstUserTurn && it.ClientMsgID == "" && !isSpawnedOrigin && !isScheduledOrigin {
+			if text, ok := input.receipts[FirstTurnReceiptKey]; ok {
 				return text, true
 			}
 		}
@@ -828,7 +848,7 @@ func Project(input ConversationInput, previous *Frontier) Result {
 				isFirstUserTurn := !seenUserTurn
 				seenUserTurn = true
 
-				receiptText, hasReceipt := receiptOf(it)
+				receiptText, hasReceipt := receiptOf(it, isFirstUserTurn)
 
 				if (!row.complete || it.FullSize > 0) && !hasReceipt {
 					noteOmission(OmissionIncompleteOrUnclosed, 1)
@@ -883,6 +903,8 @@ func Project(input ConversationInput, previous *Frontier) Result {
 							noteOmission(OmissionContextSnapshot, rawSnaps)
 							noteOmission(OmissionForwardedContent, rawFwds)
 						}
+					} else if strings.Contains(it.Text, "<persona-context") {
+						noteOmission(OmissionContextSnapshot, 1)
 					}
 				}
 				clean, snapCount, fwdCount, ok := ExtractOwnerTypedText(sourceText)

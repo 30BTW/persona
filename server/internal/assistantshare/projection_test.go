@@ -366,6 +366,33 @@ func TestProjectPrefersOwnerTypedReceipt(t *testing.T) {
 	}
 }
 
+func TestProjectFirstTurnReceiptAndTruncatedContext(t *testing.T) {
+	// First turn launched without a client_msg_id whose wrapped ledger row exceeded 64 KB
+	// (complete=false) must still publish the recorded owner-typed text and disclose hidden context.
+	res := assistantshare.Project(
+		assistantshare.NewConversationInput("m1", "conv-first-receipt").
+			WithOrigin("user").
+			WithLogicalState(1, 0, false, false, true).
+			WithReceipts(map[string]string{"__first_turn__": "Plan our Q2 release"}).
+			WithSegments(baseSegment(
+				ledgerItem("u1", 1, 0, false, proto.Item{
+					Role:     "user",
+					Kind:     proto.KindText,
+					FullSize: 90000,
+					Text:     "<persona-context kind=\"workspace\">huge workspace snapshot truncated...",
+				}),
+				ledgerItem("a1", 2, 0, true, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Here is the Q2 plan."}),
+			)),
+		nil,
+	)
+	if !res.Complete() || len(res.Messages()) != 2 || res.Messages()[0].Message.Text != "Plan our Q2 release" {
+		t.Fatalf("first-turn receipt fallback failed: complete=%v msgs=%+v omissions=%+v", res.Complete(), res.Messages(), res.OmissionCounts())
+	}
+	if res.OmissionCounts()[assistantshare.OmissionContextSnapshot] == 0 {
+		t.Fatalf("expected context_snapshot omission recorded for truncated wrapped ledger item: %+v", res.OmissionCounts())
+	}
+}
+
 func TestFrontierCrossSegmentAndLifecyclePauses(t *testing.T) {
 	seg1Items := []assistantshare.LedgerItem{
 		ledgerItem("u1", 1, 0, true, proto.Item{Role: "user", Kind: proto.KindText, Text: "Turn 1"}),
