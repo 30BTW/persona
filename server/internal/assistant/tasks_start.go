@@ -513,6 +513,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		s.signalPlannedWriteConflicts(ctx, p)
 	}
 	s.broadcastEvent(ctx, assistantwire.TaskPlanEvent[*TaskPlan]{Type: assistantwire.TaskPlanChanged, Plan: s.planWithSpace(ctx, p)})
+	s.issuePlanShareGrants(ctx, p, ownerStarts(ctx) && automatic == nil)
 	// Pre-claim workspaces that have a later queued sibling in this same plan so deterministic FIFO order holds
 	// before goroutines reach admitTaskWorkspace.
 	for i := range p.Tasks {
@@ -1560,6 +1561,9 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	var lost startLinkLost
 	var quota *gatewayQuotaWaitError
 	var wsWait *workspaceBusyQueueError
+	if err != nil && !errors.As(err, &quota) && !errors.As(err, &wsWait) && !errors.As(err, &blocked) {
+		s.humanSent.planGrants.Drop(t.planID, t.planIndex, t.TodoID)
+	}
 	if !t.reconnectReplay && !t.startWithoutReplay() && errors.As(err, &lost) && lost.back {
 		// The link took the start's answer and the machine, back, does not show the agent: start it once more, with
 		// a whole start's time of its own (the first may have spent its own on the dead link). Not counted against

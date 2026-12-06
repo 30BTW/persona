@@ -923,3 +923,580 @@ func (r *recordingShareDevices) CallNode(ctx context.Context, id, method string,
 	}
 	return r.Devices.CallNode(ctx, id, method, params)
 }
+
+func TestSharePlanStartGrantHubAndPathBAndThreats(t *testing.T) {
+	ctx := context.Background()
+	h, store, issuer, subA, credA, rawA := setupDelegationHub(t)
+
+	subjB, err := store.CreateOwnerSubject(ctx, issuer, "Owner B", "admin", "plan test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	subB := subjB.Subject
+	rawB := "tok-owner-b-" + rand.Text()
+	credB := "dev-owner-b-" + rand.Text()
+	if err := store.CreateDeviceToken(ctx, db.DeviceToken{ID: credB, Name: "Phone B", Role: roleFull, Kind: "web"}, hashToken(rawB)); err != nil {
+		t.Fatal(err)
+	}
+	bBinding, err := store.EnrollOwner(ctx, issuer, credB, subB, "admin", "enroll", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	boxNew := "box-plan-new"
+	boxOld := "box-plan-old"
+	h.cfg.Machines = append(h.cfg.Machines,
+		MachineConfig{ID: boxNew, Name: "New Plan Box"},
+		MachineConfig{ID: boxOld, Name: "Old Plan Box"},
+	)
+	mNew := newMachine(h, MachineConfig{ID: boxNew, Name: "New Plan Box"})
+	mNew.online = true
+	mNew.info = proto.NodeInfo{Protocol: 1, Capabilities: []string{nodeproto.Sessions, devicewire.CreationCapability, nodeproto.TodoCreationID}}
+	registerMachine(h, mNew)
+	mOld := newMachine(h, MachineConfig{ID: boxOld, Name: "Old Plan Box"})
+	mOld.online = true
+	mOld.info = proto.NodeInfo{Protocol: 1, Capabilities: []string{nodeproto.Sessions, devicewire.CreationCapability}}
+	registerMachine(h, mOld)
+	h.devices.upOpen = map[string]bool{devicesOwner: true}
+	routeNew, err := store.ShareRouting(ctx, issuer, boxNew, devicesOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ShareRouting(ctx, issuer, boxOld, devicesOwner); err != nil {
+		t.Fatal(err)
+	}
+
+	callerA := devicewire.Caller{
+		Kind: devicewire.CallerKindDevice, Issuer: issuer, CredentialID: devicewire.CredentialID(credA),
+		OwnerSubject: subA, BindingRevision: 1, AdmissionID: "adm-plan-a",
+	}
+	bc := &busConn{ident: db.BusIdentity{ID: devicesOwner}}
+
+	// 1. Domain separation: a plan-start proof cannot be consumed by sharing.bind_conversation_turn,
+	//    and a turn-start proof cannot be consumed by sharing.issue_plan_grants.
+	turnProof := h.mintTurnStartProof(devicesOwner, hashToken(rawA), callerA)
+	resCross, err := h.busShareIssuePlanGrants(ctx, bc, assistantwire.ShareIssuePlanGrantsParams{
+		Proof: turnProof, PlanID: "plan-cross",
+		Items: []assistantwire.SharePlanStartItem{{TaskIndex: 0, TodoID: "todo_cross"}},
+	})
+	if err != nil || resCross.Issued {
+		t.Fatalf("turn-start proof must not be accepted by issue_plan_grants: res=%+v err=%v", resCross, err)
+	}
+	planProofSep := h.mintPlanStartProof(devicesOwner, "plan-sep", hashToken(rawA), callerA)
+	bindSep, err := h.busShareBindTurn(ctx, bc, assistantwire.ShareBindTurnParams{
+		Proof: planProofSep, ConversationMachine: wireids.MachineID(boxNew),
+		ConversationSession: "conv-sep", ClientMsgID: "msg-sep",
+	})
+	if err != nil || bindSep.Bound {
+		t.Fatalf("plan-start proof must not be accepted by bind_conversation_turn: res=%+v err=%v", bindSep, err)
+	}
+	h.deleteTurnStartProof(turnProof)
+	h.deletePlanStartProof(planProofSep)
+
+	// 2. Owner A issues Step 2 grants for plan-1 (2 items); proof is one-time and plan-bound.
+	proof1 := h.mintPlanStartProof(devicesOwner, "plan-1", hashToken(rawA), callerA)
+	// Wrong plan_id must fail without issuing.
+	if bad, _ := h.busShareIssuePlanGrants(ctx, bc, assistantwire.ShareIssuePlanGrantsParams{
+		Proof: proof1, PlanID: "plan-wrong",
+		Items: []assistantwire.SharePlanStartItem{{TaskIndex: 0, TodoID: "todo_p1"}},
+	}); bad.Issued {
+		t.Fatalf("wrong plan_id must not issue grants: %+v", bad)
+	}
+	issued, err := h.busShareIssuePlanGrants(ctx, bc, assistantwire.ShareIssuePlanGrantsParams{
+		Proof: proof1, PlanID: "plan-1", OriginIssuer: issuer, OriginOwnerSubject: subA,
+		Items: []assistantwire.SharePlanStartItem{
+			{TaskIndex: 0, TodoID: "todo_p1"},
+			{TaskIndex: 1, TodoID: "todo_p2"},
+		},
+	})
+	if err != nil || !issued.Issued || len(issued.Grants) != 2 {
+		t.Fatalf("busShareIssuePlanGrants = %+v, err=%v", issued, err)
+	}
+	// Replaying the same proof must fail.
+	if replay, _ := h.busShareIssuePlanGrants(ctx, bc, assistantwire.ShareIssuePlanGrantsParams{
+		Proof: proof1, PlanID: "plan-1",
+		Items: []assistantwire.SharePlanStartItem{{TaskIndex: 0, TodoID: "todo_p1"}},
+	}); replay.Issued {
+		t.Fatalf("replayed proof must not issue grants: %+v", replay)
+	}
+
+	// 3. Cross-owner B clicking A's plan card (origin=subA, clicker=subB) returns origin_mismatch and issues NO grant.
+	callerB := devicewire.Caller{
+		Kind: devicewire.CallerKindDevice, Issuer: issuer, CredentialID: devicewire.CredentialID(credB),
+		OwnerSubject: subB, BindingRevision: bBinding.Revision, AdmissionID: "adm-plan-b",
+	}
+	proofCross := h.mintPlanStartProof(devicesOwner, "plan-cross-owner", hashToken(rawB), callerB)
+	crossRes, err := h.busShareIssuePlanGrants(ctx, bc, assistantwire.ShareIssuePlanGrantsParams{
+		Proof: proofCross, PlanID: "plan-cross-owner", OriginIssuer: issuer, OriginOwnerSubject: subA,
+		Items: []assistantwire.SharePlanStartItem{{TaskIndex: 0, TodoID: "todo_b_click"}},
+	})
+	if err != nil || crossRes.Issued || crossRes.Reason != "origin_mismatch" || len(crossRes.Grants) != 0 {
+		t.Fatalf("cross-owner start must return origin_mismatch with 0 grants: res=%+v err=%v", crossRes, err)
+	}
+
+	// 4. Verify Path A (verifyShareDelegation -> ShareCreationDirect -> BeginSessionCreation -> direct ownership, 0 candidates, 0 submission receipts)
+	//    and replay rejection on item 0.
+	g0 := issued.Grants[0]
+	ver := h.verifyShareDelegation(ctx, devicesOwner, boxNew, devicewire.ShareDelegationRequest{
+		Kind:      devicewire.ShareDelegationPlanStart,
+		Token:     g0.Token,
+		PlanID:    "plan-1",
+		TaskIndex: g0.TaskIndex,
+		TodoID:    g0.TodoID,
+	})
+	if !ver.Verified || ver.Mode != devicewire.ShareCreationDirect || ver.Caller.OwnerSubject != subA || ver.Authority != routeNew.Authority {
+		t.Fatalf("verifyShareDelegation plan_start = %+v", ver)
+	}
+	// Replay of same plan item grant MUST fail immediately!
+	if verReplay := h.verifyShareDelegation(ctx, devicesOwner, boxNew, devicewire.ShareDelegationRequest{
+		Kind:      devicewire.ShareDelegationPlanStart,
+		Token:     g0.Token,
+		PlanID:    "plan-1",
+		TaskIndex: g0.TaskIndex,
+		TodoID:    g0.TodoID,
+	}); verReplay.Verified {
+		t.Fatalf("replayed plan_start grant must fail, got %+v", verReplay)
+	}
+	// End-to-end Path A direct ownership creation via BeginSessionCreation + receipt trigger:
+	intent, err := store.BeginSessionCreation(ctx, boxNew, ver.Caller, ver.Authority)
+	if err != nil {
+		t.Fatalf("BeginSessionCreation: %v", err)
+	}
+	if err := store.PutNodeSession(ctx, boxNew, "sess-plan-direct-1", db.NodeSession{
+		CreationID: intent.CreationID, Incarnation: intent.Incarnation,
+	}); err != nil {
+		t.Fatalf("PutNodeSession: %v", err)
+	}
+	owner, err := store.SessionShareOwner(ctx, boxNew, "sess-plan-direct-1")
+	if err != nil || owner == nil || owner.Subject != subA {
+		t.Fatalf("expected direct session_share_ownership for subA, got %+v (err=%v)", owner, err)
+	}
+	if cand, err := store.SessionShareClaimCandidate(ctx, boxNew, "sess-plan-direct-1"); err != nil || cand != nil {
+		t.Fatalf("direct plan-start session must NOT write candidate, got %+v (err=%v)", cand, err)
+	}
+
+	// 5. Verify Path B (hub deviceCallFrom) verifies plan_start grant -> ShareCreationDirect + AllowTodoCreationID,
+	//    and refuses member hub without consuming!
+	bctx, bcancel := context.WithCancel(context.Background())
+	hubIn, mgrOut := io.Pipe()
+	mgrIn, hubOut := io.Pipe()
+	hp, mp := rpc.New("hub", hubOut), rpc.New("mgr", mgrOut)
+	var pathBMu sync.Mutex
+	var capturedNC []devicewire.NodeCall
+	mp.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		var nc devicewire.NodeCall
+		if err := json.Unmarshal(params, &nc); err != nil {
+			return nil, err
+		}
+		pathBMu.Lock()
+		capturedNC = append(capturedNC, nc)
+		pathBMu.Unlock()
+		return json.RawMessage(`{"session":{"session_id":"sess-plan-pathb"}}`), nil
+	}
+	go hp.Serve(bctx, hubIn)
+	go mp.Serve(bctx, mgrIn)
+	t.Cleanup(func() {
+		bcancel()
+		hp.Close(io.EOF)
+		mp.Close(io.EOF)
+		_ = hubIn.Close()
+		_ = mgrIn.Close()
+		_ = hubOut.Close()
+		_ = mgrOut.Close()
+	})
+	h.bus.current = map[string]*busConn{devicesOwner: {peer: hp, presence: busPresence{Capabilities: []string{devicewire.SharingCapability}}}}
+	h.byID[boxNew].peer = &busNode{h: h, id: boxNew, done: make(chan struct{})}
+	h.byID[boxOld].peer = &busNode{h: h, id: boxOld, done: make(chan struct{})}
+
+	g1 := issued.Grants[1]
+	// First check member hub refuses grant verification without consuming!
+	h.mesh.running = true
+	h.mesh.group = meshGroup{Center: "other-center", Term: 1}
+	_, err = (assistantLink{h}).deviceCallFrom(ctx, devicesOwner, assistantwire.DeviceCall{
+		Device: boxNew,
+		Method: "session.start",
+		Params: json.RawMessage(`{"cwd":"/work","prompt":"assistant plan prompt","todo_creation_id":"todo_p2"}`),
+		ShareDelegation: &devicewire.ShareDelegationRequest{
+			Kind: devicewire.ShareDelegationPlanStart, Token: g1.Token,
+			PlanID: "plan-1", TaskIndex: g1.TaskIndex, TodoID: g1.TodoID,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Path B member hub call failed: %v", err)
+	}
+	pathBMu.Lock()
+	gotNC := capturedNC[len(capturedNC)-1]
+	pathBMu.Unlock()
+	if gotNC.Caller != nil && gotNC.Caller.Kind == devicewire.CallerKindDevice {
+		t.Fatalf("member hub must not verify plan_start grant, got caller=%+v", gotNC.Caller)
+	}
+	// Restore center hub -> Path B consumes g1 cleanly as ShareCreationDirect with Submission==nil!
+	h.mesh.running = false
+	h.mesh.group = meshGroup{}
+	_, err = (assistantLink{h}).deviceCallFrom(ctx, devicesOwner, assistantwire.DeviceCall{
+		Device: boxNew,
+		Method: "session.start",
+		Params: json.RawMessage(`{"cwd":"/work","prompt":"assistant plan prompt","todo_creation_id":"todo_p2"}`),
+		ShareDelegation: &devicewire.ShareDelegationRequest{
+			Kind: devicewire.ShareDelegationPlanStart, Token: g1.Token,
+			PlanID: "plan-1", TaskIndex: g1.TaskIndex, TodoID: g1.TodoID,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Path B center hub call failed: %v", err)
+	}
+	pathBMu.Lock()
+	gotNC = capturedNC[len(capturedNC)-1]
+	pathBMu.Unlock()
+	if gotNC.Caller == nil || gotNC.Caller.Kind != devicewire.CallerKindDevice || gotNC.Caller.OwnerSubject != subA ||
+		gotNC.ShareMode != devicewire.ShareCreationDirect || gotNC.Submission != nil || !gotNC.AllowTodoCreationID {
+		t.Fatalf("Path B plan_start unexpected NodeCall: %+v", gotNC)
+	}
+
+	// 6. Live device revocation between grant issuance and dispatch rejects grant!
+	proofRev := h.mintPlanStartProof(devicesOwner, "plan-rev", hashToken(rawA), callerA)
+	issuedRev, err := h.busShareIssuePlanGrants(ctx, bc, assistantwire.ShareIssuePlanGrantsParams{
+		Proof: proofRev, PlanID: "plan-rev",
+		Items: []assistantwire.SharePlanStartItem{{TaskIndex: 0, TodoID: "todo_rev"}},
+	})
+	if err != nil || !issuedRev.Issued || len(issuedRev.Grants) != 1 {
+		t.Fatalf("issue plan-rev = %+v, err=%v", issuedRev, err)
+	}
+	if _, err := store.WithdrawOwner(ctx, issuer, credA, "admin", "revoked before dispatch", 1); err != nil {
+		t.Fatalf("WithdrawOwner: %v", err)
+	}
+	if verRev := h.verifyShareDelegation(ctx, devicesOwner, boxNew, devicewire.ShareDelegationRequest{
+		Kind: devicewire.ShareDelegationPlanStart, Token: issuedRev.Grants[0].Token,
+		PlanID: "plan-rev", TaskIndex: 0, TodoID: "todo_rev",
+	}); verRev.Verified {
+		t.Fatalf("revoked device plan_start grant must fail live check, got %+v", verRev)
+	}
+}
+
+func TestAssistantPlanStartDirectOwnershipEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	h, store, issuer, subA, _, rawA := setupDelegationHub(t)
+
+	subjB, err := store.CreateOwnerSubject(ctx, issuer, "Owner B", "admin", "plan e2e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawB := "tok-owner-b-" + rand.Text()
+	credB := "dev-owner-b-" + rand.Text()
+	if err := store.CreateDeviceToken(ctx, db.DeviceToken{ID: credB, Name: "Phone B", Role: roleFull, Kind: "web"}, hashToken(rawB)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnrollOwner(ctx, issuer, credB, subjB.Subject, "admin", "enroll", 0); err != nil {
+		t.Fatal(err)
+	}
+	// Unenrolled full device (valid full token, no owner_bindings row):
+	unenrolledRaw := "unenrolled-tok-" + rand.Text()
+	if err := store.CreateDeviceToken(ctx, db.DeviceToken{
+		ID: "dev-unenrolled-" + rand.Text(), Name: "Unenrolled Laptop", Role: roleFull, Kind: "web",
+	}, hashToken(unenrolledRaw)); err != nil {
+		t.Fatalf("CreateDeviceToken unenrolled: %v", err)
+	}
+
+	boxNew := "e2e-plan-new"
+	boxOld := "e2e-plan-old"
+	convSessionID := "conv-plan-e2e"
+	h.cfg.Machines = []MachineConfig{
+		{ID: boxNew, Kind: "local"},
+		{ID: boxOld, Kind: "local"},
+	}
+
+	var mu sync.Mutex
+	var turnItems []proto.Item
+	failNextNewStart := false
+	startSeq := 0
+	makeNode := func(id string, caps []string) {
+		t.Helper()
+		m := newMachine(h, MachineConfig{ID: id, Name: id})
+		registerMachine(h, m)
+		hubIn, nodeOut := io.Pipe()
+		nodeIn, hubOut := io.Pipe()
+		hubPeer, nodePeer := rpc.New("h-"+id, hubOut), rpc.New("n-"+id, nodeOut)
+		nodePeer.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+			var p map[string]any
+			_ = json.Unmarshal(raw, &p)
+			switch method {
+			case "assistant.prepare":
+				return map[string]any{"dir": "/home/test/.persona/assistant"}, nil
+			case "assistant.send":
+				return map[string]any{"session_id": convSessionID, "cwd": "/home/test/.persona/assistant"}, nil
+			case "session.start":
+				mu.Lock()
+				if id == boxNew && failNextNewStart {
+					failNextNewStart = false
+					mu.Unlock()
+					return nil, &rpc.Error{Code: "temporary_error", Message: "transient failure"}
+				}
+				startSeq++
+				sid := "plan-agent-" + id + "-" + string(rune('0'+startSeq))
+				mu.Unlock()
+				cwd, _ := p["cwd"].(string)
+				out := map[string]any{"session": proto.Session{SessionID: sid, Cwd: cwd, Agent: "claude"}}
+				if cid, ok := p["creation_id"].(string); ok && cid != "" {
+					out["creation_id"] = cid
+				}
+				if inc, ok := p["incarnation"].(string); ok && inc != "" {
+					out["incarnation"] = inc
+				}
+				return out, nil
+			case "session.items":
+				mu.Lock()
+				items := append([]proto.Item(nil), turnItems...)
+				mu.Unlock()
+				return map[string]any{"items": items}, nil
+			case "sessions.list":
+				return map[string]any{"sessions": []proto.Session{
+					{SessionID: convSessionID, Assistant: true, Status: proto.StatusIdle, Cwd: "/home/test/.persona/assistant"},
+				}}, nil
+			case "launchers.check":
+				return proto.LauncherCheck{OK: true, Agent: "claude", Answer: "ok"}, nil
+			}
+			return map[string]any{}, nil
+		}
+		nctx, ncancel := context.WithCancel(context.Background())
+		t.Cleanup(func() {
+			ncancel()
+			hubPeer.Close(io.EOF)
+			nodePeer.Close(io.EOF)
+			_ = hubIn.Close()
+			_ = nodeIn.Close()
+			_ = hubOut.Close()
+			_ = nodeOut.Close()
+		})
+		go func() { _ = hubPeer.Serve(nctx, hubIn) }()
+		go func() { _ = nodePeer.Serve(nctx, nodeIn) }()
+		m.mu.Lock()
+		m.peer, m.online = hubPeer, true
+		m.info = proto.NodeInfo{Protocol: 1, Capabilities: caps, Home: "/home/test"}
+		m.sessions = []proto.Session{{SessionID: convSessionID, Assistant: true, Status: proto.StatusIdle, Cwd: "/home/test/.persona/assistant"}}
+		m.mu.Unlock()
+	}
+	makeNode(boxNew, []string{nodeproto.Sessions, devicewire.CreationCapability, nodeproto.TodoCreationID})
+	makeNode(boxOld, []string{nodeproto.Sessions, devicewire.CreationCapability})
+	if _, err := store.ShareRouting(ctx, issuer, boxNew, devicesOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ShareRouting(ctx, issuer, boxOld, devicesOwner); err != nil {
+		t.Fatal(err)
+	}
+
+	recDevs := recordingShareDevices{Devices: mirrorOf(h), h: h}
+	recDevs.onStart = func(ctx context.Context, machine string, params json.RawMessage) {
+		var p map[string]any
+		_ = json.Unmarshal(params, &p)
+		del, ok := devicewire.ShareDelegationOf(ctx)
+		mu.Lock()
+		var dp *devicewire.ShareDelegationRequest
+		if ok {
+			d := del
+			dp = &d
+		}
+		recDevs.captured = append(recDevs.captured, capturedDelegation{machine: machine, params: p, del: dp})
+		mu.Unlock()
+	}
+
+	mux := http.NewServeMux()
+	h.busRoutes(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	dialAssistantWithModulesOff(t, h, srv.URL, false, store, nil, func(o *assistant.BusOptions) {
+		o.Devices = &recDevs
+	})
+	routes := h.routes()
+
+	// Open conversation with Owner A so we can create A-originated plans.
+	reqOpen := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/assistant/conversations",
+		strings.NewReader(`{"prompt":"Plan my tasks","machine_id":"`+boxNew+`"}`))
+	reqOpen.Header.Set("Authorization", "Bearer "+rawA)
+	reqOpen.Header.Set("Content-Type", "application/json")
+	wOpen := httptest.NewRecorder()
+	routes.ServeHTTP(wOpen, reqOpen)
+	if wOpen.Code != http.StatusOK && wOpen.Code != http.StatusCreated {
+		t.Fatalf("open conversation = %d %s", wOpen.Code, wOpen.Body.String())
+	}
+
+	var seenPlans = map[string]bool{}
+	planCaseNum := 0
+	createOpenPlan := func(machine, title, cwd string, attended bool) string {
+		t.Helper()
+		planCaseNum++
+		msgID := "msg-plan-case-" + string(rune('0'+planCaseNum))
+		if attended {
+			reqMsg := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/sessions/"+boxNew+"/"+convSessionID+"/messages",
+				strings.NewReader(`{"text":"Create plan for `+title+`","client_msg_id":"`+msgID+`"}`))
+			reqMsg.Header.Set("Authorization", "Bearer "+rawA)
+			reqMsg.Header.Set("Content-Type", "application/json")
+			wMsg := httptest.NewRecorder()
+			routes.ServeHTTP(wMsg, reqMsg)
+			if wMsg.Code != http.StatusOK {
+				t.Fatalf("send attended turn %s = %d %s", msgID, wMsg.Code, wMsg.Body.String())
+			}
+			mu.Lock()
+			turnItems = []proto.Item{{ID: "line" + string(rune('0'+planCaseNum)) + "#0", Role: "user", Kind: proto.KindText, ClientMsgID: msgID, Text: "Create plan for " + title}}
+			mu.Unlock()
+		} else {
+			mu.Lock()
+			turnItems = []proto.Item{{ID: "line9" + string(rune('0'+planCaseNum)) + "#0", Role: "user", Kind: proto.KindText, From: "schedule", Text: "unattended " + title}}
+			mu.Unlock()
+		}
+		task := map[string]any{
+			"title": title, "prompt": "Execute " + title, "machine": machine, "cwd": cwd,
+			"role": "worker", "readonly": false, "why": "test", "permission": "bypassPermissions",
+			"goal": "done", "expect_minutes": 10, "done_when": []string{"done"},
+			"owner_step": "outward",
+		}
+		raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{task}})
+		res := h.asst().Tool(ctx, assistant.ToolCall{Name: "task_plan", Arguments: raw, MachineID: boxNew, SessionID: convSessionID})
+		if res.IsError {
+			t.Fatalf("task_plan %s failed: %s", title, res.Content[0].Text)
+		}
+		_, plans := feed(h, convSessionID)
+		for id, p := range plans {
+			if p.State == "open" && !seenPlans[id] {
+				seenPlans[id] = true
+				return id
+			}
+		}
+		t.Fatalf("open plan not found for %s", title)
+		return ""
+	}
+
+	clickStart := func(planID, bearer string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/task-plans/"+planID+"/start", strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	waitNewCapture := func(before int) capturedDelegation {
+		t.Helper()
+		waitFor(t, "captured session.start", func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(recDevs.captured) > before
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		return recDevs.captured[len(recDevs.captured)-1]
+	}
+
+	// Case 1: Owner A clicks Start on Owner A's plan -> Step 2 plan_start grant verified as ShareCreationDirect!
+	planA := createOpenPlan(boxNew, "Migrate billing ledger tables", "/code/billing-ledger", true)
+	mu.Lock()
+	before := len(recDevs.captured)
+	mu.Unlock()
+	if code := clickStart(planA, rawA); code != http.StatusOK {
+		t.Fatalf("Owner A clickStart = %d, want 200", code)
+	}
+	cA := waitNewCapture(before)
+	if cA.del == nil || cA.del.Kind != devicewire.ShareDelegationPlanStart || cA.del.PlanID != devicewire.SharePlanID(planA) {
+		t.Fatalf("Owner A start expected ShareDelegationPlanStart for %s, got %+v", planA, cA.del)
+	}
+	verA := h.verifyShareDelegation(ctx, devicesOwner, boxNew, *cA.del)
+	if !verA.Verified || verA.Mode != devicewire.ShareCreationDirect || verA.Caller.OwnerSubject != subA {
+		t.Fatalf("Owner A plan grant verification failed: %+v", verA)
+	}
+	// Replay of A's grant MUST fail!
+	if verAReplay := h.verifyShareDelegation(ctx, devicesOwner, boxNew, *cA.del); verAReplay.Verified {
+		t.Fatalf("Owner A grant replay must fail, got %+v", verAReplay)
+	}
+
+	// Case 2: Cross-owner B clicks Start on Owner A's plan -> Option B: HTTP 200, starts normally, NO grant, NO candidate!
+	planCross := createOpenPlan(boxNew, "Rotate webhook signing certificates", "/code/webhook-certs", true)
+	mu.Lock()
+	before = len(recDevs.captured)
+	mu.Unlock()
+	if code := clickStart(planCross, rawB); code != http.StatusOK {
+		t.Fatalf("Option B: Owner B clickStart must still return 200, got %d", code)
+	}
+	cCross := waitNewCapture(before)
+	if cCross.del != nil {
+		t.Fatalf("Option B: Owner B clicking Owner A's plan must receive NO grant and NO candidate, got %+v", cCross.del)
+	}
+
+	// Case 3: Unattended plan (no task_plan_share_origins row) clicked Start by enrolled Owner A -> DOES get Step 2 direct ownership!
+	planUnattended := createOpenPlan(boxNew, "Archive quarterly telemetry snapshots", "/code/telemetry-archive", false)
+	if orig, err := store.TaskPlanShareOrigin(ctx, planUnattended); err != nil || orig != nil {
+		t.Fatalf("unattended plan should have no origin row, got %+v (err=%v)", orig, err)
+	}
+	mu.Lock()
+	before = len(recDevs.captured)
+	mu.Unlock()
+	if code := clickStart(planUnattended, rawA); code != http.StatusOK {
+		t.Fatalf("Unattended plan clickStart by A = %d, want 200", code)
+	}
+	cUnatt := waitNewCapture(before)
+	if cUnatt.del == nil || cUnatt.del.Kind != devicewire.ShareDelegationPlanStart || cUnatt.del.PlanID != devicewire.SharePlanID(planUnattended) {
+		t.Fatalf("Unattended plan clicked by enrolled Owner A must get Step 2 grant, got %+v", cUnatt.del)
+	}
+	if verU := h.verifyShareDelegation(ctx, devicesOwner, boxNew, *cUnatt.del); !verU.Verified || verU.Mode != devicewire.ShareCreationDirect || verU.Caller.OwnerSubject != subA {
+		t.Fatalf("Unattended plan grant verification failed: %+v", verU)
+	}
+
+	// Case 4: Unenrolled device clicks Start -> starts normally (200), NO grant, NO candidate!
+	planUnenrolled := createOpenPlan(boxNew, "Compile mobile localization bundles", "/code/l10n-bundles", false)
+	mu.Lock()
+	before = len(recDevs.captured)
+	mu.Unlock()
+	if code := clickStart(planUnenrolled, unenrolledRaw); code != http.StatusOK {
+		t.Fatalf("Unenrolled clickStart = %d, want 200", code)
+	}
+	cUnenr := waitNewCapture(before)
+	if cUnenr.del != nil {
+		t.Fatalf("Unenrolled device start must receive NO grant/candidate, got %+v", cUnenr.del)
+	}
+
+	// Case 5: Old node (without todo_creation_id.v1) -> keeps legacy creation_id=todo_* and receives NO grant!
+	planOld := createOpenPlan(boxOld, "Audit firewall egress rules", "/code/firewall-egress", true)
+	mu.Lock()
+	before = len(recDevs.captured)
+	mu.Unlock()
+	if code := clickStart(planOld, rawA); code != http.StatusOK {
+		t.Fatalf("Old node clickStart = %d, want 200", code)
+	}
+	cOld := waitNewCapture(before)
+	if cOld.del != nil {
+		t.Fatalf("Old node must not receive ShareDelegation, got %+v", cOld.del)
+	}
+	if _, hasTodo := cOld.params["todo_creation_id"]; hasTodo {
+		t.Fatalf("Old node must not receive todo_creation_id, got %+v", cOld.params)
+	}
+
+	// Case 6: First dispatch fails -> retry (POST /api/v1/todos/{id}/retry) starts without grant and without Step 1 fallback!
+	planRetry := createOpenPlan(boxNew, "Reindex search shard catalog", "/code/search-catalog", true)
+	mu.Lock()
+	failNextNewStart = true
+	before = len(recDevs.captured)
+	mu.Unlock()
+	if code := clickStart(planRetry, rawA); code != http.StatusOK {
+		t.Fatalf("Retry plan clickStart = %d, want 200", code)
+	}
+	firstAttempt := waitNewCapture(before)
+	if firstAttempt.del == nil || firstAttempt.del.Kind != devicewire.ShareDelegationPlanStart {
+		t.Fatalf("first attempt should carry Step 2 plan_start grant, got %+v", firstAttempt.del)
+	}
+	retryTodoID := string(firstAttempt.del.TodoID)
+	if retryTodoID == "" {
+		t.Fatal("missing todo_id on failed first attempt")
+	}
+	// Wait until the failed start settles so retry actually launches a new attempt (with launcher set, retry returns 409 until started=true).
+	waitFor(t, "failed start recorded before retry", func() bool {
+		reqRetry := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/todos/"+retryTodoID+"/retry", strings.NewReader(`{"launcher":"claude"}`))
+		reqRetry.Header.Set("Authorization", "Bearer "+rawA)
+		reqRetry.Header.Set("Content-Type", "application/json")
+		wRetry := httptest.NewRecorder()
+		routes.ServeHTTP(wRetry, reqRetry)
+		return wRetry.Code == http.StatusOK
+	})
+	retryAttempt := waitNewCapture(before + 1)
+	if retryAttempt.del != nil {
+		t.Fatalf("retry after first dispatch failure MUST have nil ShareDelegation (no replay, no Step 1 fallback!), got %+v", retryAttempt.del)
+	}
+}

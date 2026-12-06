@@ -13,13 +13,13 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The hand-off of secret values to one Agent run (docs/extensions/secret-providers.md "The hand-off to one Agent run",
@@ -111,24 +111,16 @@ func (s *Service) handoffSecrets() handoffSecrets {
 // handoffPrepare checks a start's secret_env before anything is asked: env (variable → reference) to launcher on
 // machine, as the start's params have them once its model and computer are settled.
 func (s *Service) handoffPrepare(ctx context.Context, machine, machineName string, params map[string]any, env map[string]string) (*secretHandoff, error) {
-	if len(env) == 0 || len(env) > proto.SecretEnvMost {
-		return nil, fmt.Errorf("secret_env takes 1 to %d variables", proto.SecretEnvMost)
+	names, refs, err := sharedelegation.ParseSecretEnvVars(env, func(ref string) bool {
+		_, ok := extension.ReferenceScheme(ref)
+		return ok
+	})
+	if err != nil {
+		return nil, err
 	}
-	h := &secretHandoff{machine: machine, machineName: machineName}
-	names := make([]string, 0, len(env))
-	for name := range env {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		if why := compat.SecretEnvNameProblem(name); why != "" {
-			return nil, fmt.Errorf("secret_env %q: %s", name, why)
-		}
-		ref := strings.TrimSpace(env[name])
-		if _, ok := extension.ReferenceScheme(ref); !ok {
-			return nil, fmt.Errorf("secret_env %s: the value must be a reference such as op://vault/item/field, never a secret itself", name)
-		}
-		h.vars = append(h.vars, handoffVar{Name: name, Reference: ref})
+	h := &secretHandoff{machine: machine, machineName: machineName, vars: make([]handoffVar, len(names))}
+	for i := range names {
+		h.vars[i] = handoffVar{Name: names[i], Reference: refs[i]}
 	}
 	if !s.hello(ctx).SecretHandoffGate {
 		return nil, errors.New("the hub is older than secret hand-offs (it does not check who approves them): update the hub first")
@@ -260,23 +252,9 @@ func (s *Service) handoffApprove(ctx context.Context, convMachine, self string, 
 	if err != nil {
 		return "", "", err
 	}
-	results := func(status string) []handoffResult {
-		out := make([]handoffResult, 0, len(names))
-		for _, n := range names {
-			out = append(out, handoffResult{Name: n, Status: status})
-		}
-		return out
-	}
-	// The approval that claimed the card is the answer (whatever else reached the question): an explicit allow from a
-	// device the hub vouched for. Anything else declines, a no with "always" or other fields beside it included.
-	switch {
-	case vouched:
-	case r.Dismiss && (r.Outcome() == proto.OutcomeExpired || !time.Now().Before(expires.Add(-time.Second))):
-		return "", handoffAnswer(results(handoffExpired), handoffExpiredMessage(time.Since(now), push, pushed)), nil
-	case proto.SecretHandoffApproves(r): // not through the hub's gate: refused, as the hub would
-		return "", handoffAnswer(results(handoffDeclined), "The hand-off was not approved on iPhone or the web."), nil
-	default:
-		return "", handoffAnswer(results(handoffDeclined), "The user declined handing over the secrets."), nil
+	if !vouched {
+		expired := r.Dismiss && (r.Outcome() == proto.OutcomeExpired || !time.Now().Before(expires.Add(-time.Second)))
+		return "", sharedelegation.HandoffUnapprovedAnswer(names, expired, proto.SecretHandoffApproves(r), time.Since(now), push.err, push.res.Held, push.res.Reason, push.res.Devices, pushed), nil
 	}
 	approvedBy = "device:" + claim.approver.DeviceID
 	if claim.r.Always {
@@ -314,9 +292,10 @@ func (s *Service) handoffUserTurn(ctx context.Context, machine, self string) boo
 const handoffTurnMost = sharedelegation.HandoffTurnMost
 
 type humanSends struct {
-	mu    sync.Mutex
-	m     map[string]map[string]humanSend
-	share sharedelegation.Book
+	mu         sync.Mutex
+	m          map[string]map[string]humanSend
+	share      sharedelegation.Book
+	planGrants sharedelegation.PlanGrantBook
 }
 
 type humanSend struct {
@@ -341,14 +320,12 @@ const (
 func (h *humanSends) noteShareTurn(session, id string, tok sharedelegation.TurnToken) {
 	h.share.Set(session, id, tok)
 }
-
 func (h *humanSends) matchShareTurn(session, id, text string, picture bool, line string) (sharedelegation.TurnToken, bool) {
 	if !h.has(session, id, text, picture, line) {
 		return sharedelegation.TurnToken{}, false
 	}
 	return h.share.Get(session, id)
 }
-
 func (h *humanSends) matchFirstShareTurn(session, text, line string) (sharedelegation.TurnToken, bool) {
 	if !h.hasFirst(session, text, line) {
 		return sharedelegation.TurnToken{}, false
@@ -374,8 +351,7 @@ func (h shareTurnHost) FetchLastTurnItems(ctx context.Context, machine, session 
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := h.s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": 1, "lazy_images": true}, &res)
-	return res.Items, err
+	return res.Items, h.s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": 1, "lazy_images": true}, &res)
 }
 func (h shareTurnHost) MatchHumanSend(session, id, text string, picture bool, line string) (sharedelegation.TurnToken, bool) {
 	return h.s.humanSent.matchShareTurn(session, id, text, picture, line)
@@ -384,30 +360,41 @@ func (h shareTurnHost) MatchFirstHumanSend(session, text, line string) (sharedel
 	return h.s.humanSent.matchFirstShareTurn(session, text, line)
 }
 func (shareTurnHost) FirstReplySendID() string { return firstReplySendID }
-
 func (s *Service) verifiedShareTurn(ctx context.Context, machine, session string) (sharedelegation.VerifiedTurn, bool) {
 	return sharedelegation.VerifyTurn(ctx, shareTurnHost{s}, machine, session)
 }
-
 func (s *Service) bindConversationShareTurn(ctx context.Context, machine, session string) {
 	if b, ok := s.hub.(sharedelegation.TurnBinder); ok {
 		sharedelegation.BindConversationTurn(ctx, b, &s.humanSent.share, machine, session, firstReplySendID)
 	}
 }
-
 func (s *Service) recordTaskPlanShareOrigin(ctx context.Context, planID, issuer, subject string) {
 	if st, ok := s.store().(taskPlanShareOriginStore); ok && planID != "" && issuer != "" && subject != "" {
 		_ = st.PutTaskPlanShareOrigin(ctx, planID, issuer, subject)
 	}
 }
-
-func (h *humanSends) note(session, id, text string) {
-	h.record(session, id, text, false)
+func (s *Service) issuePlanShareGrants(ctx context.Context, p *TaskPlan, ownerClicked bool) {
+	if !ownerClicked || p == nil || p.ID == "" || assistantwire.SharePlanStartProofOf(ctx) == "" {
+		return
+	}
+	issuer, ok := s.hub.(sharedelegation.PlanGrantIssuer)
+	origins, ok2 := s.store().(sharedelegation.PlanOriginReader)
+	if !ok || !ok2 {
+		return
+	}
+	var items []assistantwire.SharePlanStartItem
+	for i, task := range p.Tasks {
+		if !task.Skipped && task.TodoID != "" && task.Error == "" && task.Continues == "" && task.ReuseTodo == "" {
+			items = append(items, assistantwire.SharePlanStartItem{TaskIndex: i, TodoID: wireids.TodoID(task.TodoID)})
+		}
+	}
+	if reason := sharedelegation.IssuePlanGrants(ctx, issuer, origins, &s.humanSent.planGrants, p.ID, items); reason != "" {
+		s.logf("plan %s: share direct grant skipped: %s", p.ID, reason)
+	}
 }
 
-func (h *humanSends) noteForReply(session, id, text string) {
-	h.record(session, id, text, true)
-}
+func (h *humanSends) note(session, id, text string)         { h.record(session, id, text, false) }
+func (h *humanSends) noteForReply(session, id, text string) { h.record(session, id, text, true) }
 
 func (h *humanSends) markReplyOnly(session, id string) {
 	if session == "" || id == "" {
@@ -770,18 +757,13 @@ func (v *handoffValues) wipe() {
 	v.env = nil
 }
 
-// granted is the answer's line for a start that took the values.
 func (h *secretHandoff) granted(approvedBy string) string {
 	results := make([]handoffResult, 0, len(h.vars))
 	for _, v := range h.vars {
 		results = append(results, handoffResult{Name: v.Name, Status: handoffGranted})
 	}
 	b, _ := json.Marshal(results)
-	by := "approved on the user's device"
-	if approvedBy == "rule" {
-		by = "by the user's Always rule"
-	}
-	return fmt.Sprintf(" Its environment has the secrets for this run only (%s); never print or log them. secret_env: %s", by, b)
+	return sharedelegation.FormatHandoffGranted(b, approvedBy)
 }
 
 func checkSecretEnvArg(args json.RawMessage) error { return sharedelegation.CheckSecretEnvArg(args) }

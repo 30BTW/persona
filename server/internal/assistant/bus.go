@@ -345,6 +345,10 @@ func (b *BusHub) BindShareTurn(ctx context.Context, p assistantwire.ShareBindTur
 	return buswire.Call(ctx, b.client, assistantwire.ShareBindTurnMethod, p)
 }
 
+func (b *BusHub) IssueSharePlanGrants(ctx context.Context, p assistantwire.ShareIssuePlanGrantsParams) (assistantwire.ShareIssuePlanGrantsResult, error) {
+	return buswire.Call(ctx, b.client, assistantwire.ShareIssuePlanGrantsMethod, p)
+}
+
 // onHello keeps the hub's answer to manager.hello. A new connection: the hub shows nothing of the assistant until it
 // reports the whole of it again.
 func (b *BusHub) onHello(res json.RawMessage) error {
@@ -1105,6 +1109,9 @@ func serveHTTP(ctx context.Context, s http.Handler, p assistantwire.HTTPRequest,
 	}
 	if p.ShareTurnStartProof != "" {
 		ctx = assistantwire.WithShareTurnStartProof(ctx, p.ShareTurnStartProof)
+	}
+	if p.SharePlanStartProof != "" {
+		ctx = assistantwire.WithSharePlanStartProof(ctx, p.SharePlanStartProof)
 	}
 	r, err := http.NewRequestWithContext(ctx, p.Method, target, bytes.NewReader(p.Body))
 	if err != nil {

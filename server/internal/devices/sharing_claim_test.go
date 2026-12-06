@@ -386,6 +386,44 @@ func TestCallNodePathAOldVsNewNodeDelegation(t *testing.T) {
 	if subs, _ := store.ShareSubmissions(ctx, machineNew, "sess-"+machineNew, inc); len(subs) != 0 {
 		t.Fatalf("Path A delegated prompt polluted share_submission_receipts: %+v", subs)
 	}
+
+	// 3. Step 2 plan_start via Path A on new node: Center Hub returns ShareCreationDirect -> BeginSessionCreation ->
+	//    direct session_share_ownership, zero candidates, zero share_submission_receipts!
+	hub.reply.Mode = devicewire.ShareCreationDirect
+	planDel := devicewire.ShareDelegationRequest{
+		Kind:      devicewire.ShareDelegationPlanStart,
+		Token:     "plan-grant-token-1",
+		PlanID:    "plan-direct-1",
+		TaskIndex: 0,
+		TodoID:    "todo_direct1",
+	}
+	if _, err := d.CallNode(devicewire.WithShareDelegation(ctx, planDel), machineNew, "session.start", json.RawMessage(`{"cwd":"/w","prompt":"plan prompt","todo_creation_id":"todo_direct1"}`)); err != nil {
+		t.Fatalf("CallNode direct plan_start: %v", err)
+	}
+	mu.Lock()
+	directP := seenParams[machineNew]
+	mu.Unlock()
+	cidDirect, _ := directP["creation_id"].(string)
+	incDirect, _ := directP["incarnation"].(string)
+	if cidDirect == "" || incDirect == "" || directP["todo_creation_id"] != "todo_direct1" {
+		t.Fatalf("Path A direct plan_start params = %+v", directP)
+	}
+	directSID := "sess-direct-" + machineNew
+	if err := store.PutNodeSession(ctx, machineNew, directSID, db.NodeSession{
+		Launcher: "claude", Cwd: "/w", StartedAt: time.Now().UTC(),
+		CreationID: cidDirect, Incarnation: incDirect, TodoCreationID: "todo_direct1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := store.SessionShareOwner(ctx, machineNew, directSID); o == nil || o.Subject != subjectA || o.Incarnation != incDirect {
+		t.Fatalf("Path A plan_start expected direct session_share_ownership for %s, got %+v", subjectA, o)
+	}
+	if c, _ := store.SessionShareClaimCandidate(ctx, machineNew, directSID); c != nil {
+		t.Fatalf("Path A direct plan_start must NOT write candidate, got %+v", c)
+	}
+	if subs, _ := store.ShareSubmissions(ctx, machineNew, directSID, incDirect); len(subs) != 0 {
+		t.Fatalf("Path A direct plan_start polluted share_submission_receipts: %+v", subs)
+	}
 }
 
 func TestOwnershipClaimHTTPFlowAndProtections(t *testing.T) {

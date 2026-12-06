@@ -290,6 +290,9 @@ type HTTPRequest struct {
 	// ShareTurnStartProof is the hub-issued one-time proof for a newly opened
 	// user conversation started from an enrolled device on the center hub.
 	ShareTurnStartProof string `json:"share_turn_start_proof,omitempty"`
+	// SharePlanStartProof is the hub-issued one-time proof for a task-plan
+	// Start click from an enrolled device on the center hub.
+	SharePlanStartProof string `json:"share_plan_start_proof,omitempty"`
 	// Human is the hub's word that a person's own app opens this conversation (POST /api/v1/assistant/conversations
 	// with a full device's credential, decided as for SendParams.Human): its first message counts as theirs
 	// (WithHumanStart). Set by the hub on that route only, never from the request; an older hub never sends it.

@@ -119,6 +119,10 @@ func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 			api.HandleFunc(pattern, h.startConversationOnce())
 			continue
 		}
+		if pattern == "POST /api/v1/task-plans/{id}/start" {
+			api.HandleFunc(pattern, h.startPlanRelayed())
+			continue
+		}
 		by := h.byRequest
 		switch {
 		case pattern == directionSessionFilingRoute:
@@ -211,6 +215,25 @@ func (h *Hub) startConversationOnce() http.HandlerFunc {
 			return
 		}
 		receipt(w, r)
+	}
+}
+
+func (h *Hub) startPlanRelayed() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := h.owner(w, r, h.byRequest)
+		if !ok {
+			return
+		}
+		if !h.isMember() && personSent(r.Context()) && !legacyAppOwner(r.Context()) {
+			if planID := strings.TrimSpace(r.PathValue("id")); planID != "" {
+				if caller, tokenHash, ok := h.admitOwnerDevice(r); ok {
+					proof := h.mintPlanStartProof(id, planID, tokenHash, caller)
+					defer h.deletePlanStartProof(proof)
+					r = withSharePlanStartProof(r, proof)
+				}
+			}
+		}
+		h.forwardHTTP(w, r, id)
 	}
 }
 

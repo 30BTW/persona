@@ -302,3 +302,100 @@ func TestShareDelegationTurnReplayExpiryRevocation(t *testing.T) {
 		t.Fatal("turn token accepted after device revocation")
 	}
 }
+
+func TestSharePlanStartGrantOneTimeExpiryAndRevocation(t *testing.T) {
+	store := openClaimsTestDB(t)
+	ctx := context.Background()
+	issuer := "hub-plan-" + rand.Text()
+
+	subj, err := store.CreateOwnerSubject(ctx, issuer, "Owner A", "admin", "test")
+	if err != nil {
+		t.Fatalf("CreateOwnerSubject: %v", err)
+	}
+	credID := "dev-" + rand.Text()
+	devRaw := "tok-" + rand.Text()
+	if err := store.CreateDeviceToken(ctx, DeviceToken{
+		ID: credID, Name: "Phone", Role: "full", Kind: "web",
+	}, hashTestToken(devRaw)); err != nil {
+		t.Fatalf("CreateDeviceToken: %v", err)
+	}
+	binding, err := store.EnrollOwner(ctx, issuer, credID, subj.Subject, "admin", "enroll", 0)
+	if err != nil {
+		t.Fatalf("EnrollOwner: %v", err)
+	}
+
+	// 1. One-time grant bound to (manager, plan, task_index, todo): succeeds once, replay fails.
+	tok0 := rand.Text() + rand.Text()
+	tok1 := rand.Text() + rand.Text()
+	err = store.PutSharePlanStartGrants(ctx, []SharePlanStartGrant{
+		{
+			RawToken: tok0, ManagerID: "assistant", PlanID: "plan-1", TaskIndex: 0, TodoID: "todo_a",
+			Issuer: issuer, CredentialID: credID, OwnerSubject: subj.Subject, BindingRevision: binding.Revision,
+			AdmissionID: "adm-p1", ExpiresAt: time.Now().UTC().Add(5 * time.Minute),
+		},
+		{
+			RawToken: tok1, ManagerID: "assistant", PlanID: "plan-1", TaskIndex: 1, TodoID: "todo_b",
+			Issuer: issuer, CredentialID: credID, OwnerSubject: subj.Subject, BindingRevision: binding.Revision,
+			AdmissionID: "adm-p1", ExpiresAt: time.Now().UTC().Add(5 * time.Minute),
+		},
+	})
+	if err != nil {
+		t.Fatalf("PutSharePlanStartGrants: %v", err)
+	}
+	// Duplicate (manager, plan, task_index, todo) must fail UNIQUE constraint.
+	if dupErr := store.PutSharePlanStartGrants(ctx, []SharePlanStartGrant{{
+		RawToken: rand.Text() + rand.Text(), ManagerID: "assistant", PlanID: "plan-1", TaskIndex: 0, TodoID: "todo_a",
+		Issuer: issuer, CredentialID: credID, OwnerSubject: subj.Subject, BindingRevision: binding.Revision,
+		AdmissionID: "adm-dup", ExpiresAt: time.Now().UTC().Add(5 * time.Minute),
+	}}); dupErr == nil {
+		t.Fatal("duplicate grant for same plan item succeeded; expected UNIQUE violation")
+	}
+
+	// Wrong manager / plan / index / todo / issuer must fail without consuming.
+	if _, ok, err := store.ConsumeSharePlanStartGrant(ctx, tok0, "other-mgr", "plan-1", 0, "todo_a", issuer, "m1"); err != nil || ok {
+		t.Fatalf("wrong manager accepted: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := store.ConsumeSharePlanStartGrant(ctx, tok0, "assistant", "plan-other", 0, "todo_a", issuer, "m1"); err != nil || ok {
+		t.Fatalf("wrong plan accepted: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := store.ConsumeSharePlanStartGrant(ctx, tok0, "assistant", "plan-1", 1, "todo_a", issuer, "m1"); err != nil || ok {
+		t.Fatalf("wrong task_index accepted: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := store.ConsumeSharePlanStartGrant(ctx, tok0, "assistant", "plan-1", 0, "todo_b", issuer, "m1"); err != nil || ok {
+		t.Fatalf("wrong todo_id accepted: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := store.ConsumeSharePlanStartGrant(ctx, tok0, "assistant", "plan-1", 0, "todo_a", "other-issuer", "m1"); err != nil || ok {
+		t.Fatalf("wrong issuer accepted: ok=%v err=%v", ok, err)
+	}
+
+	// Exact match succeeds once.
+	ident, ok, err := store.ConsumeSharePlanStartGrant(ctx, tok0, "assistant", "plan-1", 0, "todo_a", issuer, "m1")
+	if err != nil || !ok || ident.OwnerSubject != subj.Subject || ident.CredentialID != credID || ident.BindingRevision != binding.Revision {
+		t.Fatalf("ConsumeSharePlanStartGrant #1: ok=%v ident=%+v err=%v", ok, ident, err)
+	}
+	// Replay of same plan item token fails immediately.
+	if _, ok, err := store.ConsumeSharePlanStartGrant(ctx, tok0, "assistant", "plan-1", 0, "todo_a", issuer, "m1"); err != nil || ok {
+		t.Fatalf("replay of consumed grant succeeded: ok=%v err=%v", ok, err)
+	}
+
+	// 2. Expired grant rejected.
+	tokExp := rand.Text() + rand.Text()
+	if err := store.PutSharePlanStartGrants(ctx, []SharePlanStartGrant{{
+		RawToken: tokExp, ManagerID: "assistant", PlanID: "plan-exp", TaskIndex: 0, TodoID: "todo_exp",
+		Issuer: issuer, CredentialID: credID, OwnerSubject: subj.Subject, BindingRevision: binding.Revision,
+		AdmissionID: "adm-exp", ExpiresAt: time.Now().UTC().Add(-time.Second),
+	}}); err != nil {
+		t.Fatalf("PutSharePlanStartGrants expired: %v", err)
+	}
+	if _, ok, err := store.ConsumeSharePlanStartGrant(ctx, tokExp, "assistant", "plan-exp", 0, "todo_exp", issuer, "m1"); err != nil || ok {
+		t.Fatalf("expired grant accepted: ok=%v err=%v", ok, err)
+	}
+
+	// 3. Live revocation between Start click and dispatch rejects grant immediately.
+	if _, err := store.WithdrawOwner(ctx, issuer, credID, "admin", "lost device", binding.Revision); err != nil {
+		t.Fatalf("WithdrawOwner: %v", err)
+	}
+	if _, ok, err := store.ConsumeSharePlanStartGrant(ctx, tok1, "assistant", "plan-1", 1, "todo_b", issuer, "m1"); err != nil || ok {
+		t.Fatalf("grant accepted after device revocation: ok=%v err=%v", ok, err)
+	}
+}

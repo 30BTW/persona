@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launch"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
@@ -947,8 +948,8 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			}
 		}
 		bindCtx := context.WithValue(ctx, placementBindKey{}, p)
-		if !retry && !t.reconnectReplay && shareDel != nil && s.supportsTodoCreationID(m) {
-			bindCtx = devicewire.WithShareDelegation(bindCtx, *shareDel)
+		if req, ok := sharedelegation.ConsumeTaskDelegation(&shareDel, &s.humanSent.planGrants, t.planID, t.planIndex, t.TodoID, retry, t.reconnectReplay, s.supportsTodoCreationID(m)); ok {
+			bindCtx = devicewire.WithShareDelegation(bindCtx, req)
 		}
 		if !t.usesPreparedWorkspace() {
 			if t.launchAttempted != nil {

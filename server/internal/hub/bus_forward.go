@@ -377,6 +377,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 	req.Human = humanStartOf(ctx)                // only a new conversation's start sets it (assistant_link.go)
 	req.ReplyInput = assistantwire.ReplyInputOf(ctx)
 	req.ShareTurnStartProof = shareTurnStartProofOf(ctx)
+	req.SharePlanStartProof = sharePlanStartProofOf(ctx)
 	if _, ok := ctx.Deadline(); !ok && !direct {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, relayHTTPTimeout(r.Pattern))

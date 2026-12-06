@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -469,4 +470,59 @@ func HandoffWords(parts ...string) []string {
 		}
 	}
 	return out
+}
+
+// ParseSecretEnvVars validates secret_env names and references and returns parallel sorted slices.
+func ParseSecretEnvVars(env map[string]string, hasScheme func(string) bool) ([]string, []string, error) {
+	if len(env) == 0 || len(env) > proto.SecretEnvMost {
+		return nil, nil, fmt.Errorf("secret_env takes 1 to %d variables", proto.SecretEnvMost)
+	}
+	names := make([]string, 0, len(env))
+	for name := range env {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	refs := make([]string, 0, len(names))
+	for _, name := range names {
+		if why := compat.SecretEnvNameProblem(name); why != "" {
+			return nil, nil, fmt.Errorf("secret_env %q: %s", name, why)
+		}
+		ref := strings.TrimSpace(env[name])
+		if !hasScheme(ref) {
+			return nil, nil, fmt.Errorf("secret_env %s: the value must be a reference such as op://vault/item/field, never a secret itself", name)
+		}
+		refs = append(refs, ref)
+	}
+	return names, refs, nil
+}
+
+// FormatHandoffGranted formats the post-approval secret_env summary line.
+func FormatHandoffGranted(resultsJSON []byte, approvedBy string) string {
+	by := "approved on the user's device"
+	if approvedBy == "rule" {
+		by = "by the user's Always rule"
+	}
+	return fmt.Sprintf(" Its environment has the secrets for this run only (%s); never print or log them. secret_env: %s", by, resultsJSON)
+}
+
+// HandoffUnapprovedAnswer formats the declined/expired agent_start answer when a
+// secret hand-off card was not approved by a hub-vouched device.
+func HandoffUnapprovedAnswer(names []string, expired, approves bool, waited time.Duration, pushErr error, held bool, reason string, devices *int, pushed bool) string {
+	status, why := "declined", "The user declined handing over the secrets."
+	switch {
+	case expired:
+		status, why = "expired", HandoffExpiredMessage(waited, pushErr, held, reason, devices, pushed)
+	case approves:
+		why = "The hand-off was not approved on iPhone or the web."
+	}
+	type item struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	out := make([]item, len(names))
+	for i, n := range names {
+		out[i] = item{Name: n, Status: status}
+	}
+	b, _ := json.Marshal(out)
+	return why + " No agent was started. secret_env: " + string(b)
 }
