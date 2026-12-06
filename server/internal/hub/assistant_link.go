@@ -37,12 +37,13 @@ import (
 // assistantState is what one manager last reported and was told: h.assistant is the assistant the hub starts
 // (assistantwire.AssistantID), every other manager has its own (manager_state.go).
 type assistantState struct {
-	mu       sync.RWMutex
-	got      bool // a snapshot came in
-	epoch    string
-	seq      uint64
-	sessions map[string]assistantwire.SessionView // by session id; replaced, never written into
-	profile  *assistantwire.Profile               // its settings (assistant_profile.go); nil before it reported them
+	mu              sync.RWMutex
+	got             bool // a snapshot came in
+	profileReported bool // a snapshot carried a profile in this hub process
+	epoch           string
+	seq             uint64
+	sessions        map[string]assistantwire.SessionView // by session id; replaced, never written into
+	profile         *assistantwire.Profile               // its settings, possibly restored from the database (assistant_profile.go)
 
 	toolsMu sync.Mutex
 	tools   []proto.Tool // its MCP tools (assistant.tools), asked for when it connects
@@ -534,6 +535,7 @@ func (l assistantLink) keepSnapshot(c *busConn, s assistantwire.Snapshot) (assis
 	a.got, a.epoch, a.seq, a.sessions = true, s.Epoch, s.Seq, views
 	if s.Profile != nil {
 		a.profile = s.Profile
+		a.profileReported = true
 	}
 	c.extensionOwnerProfile.Store(s.Profile)
 	taskContractsChanged := h.updateManagerTasksKernel(c, s.TasksKernel)

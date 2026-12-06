@@ -778,3 +778,137 @@ func TestManagersRosterHasInboxNeedsYou(t *testing.T) {
 		t.Fatalf("the new connection's count pushed %d times", n)
 	}
 }
+
+func TestManagersRosterMainConversation(t *testing.T) {
+	h, srv, store := managersHub(t)
+	ctx := context.Background()
+	var previous json.RawMessage
+	found, err := store.Setting(ctx, assistantProfileKey, &previous)
+	requireNoError(t, err)
+	t.Cleanup(func() {
+		if found {
+			requireNoError(t, store.PutSetting(ctx, assistantProfileKey, previous))
+			return
+		}
+		var discarded json.RawMessage
+		_, err := store.TakeSetting(ctx, assistantProfileKey, &discarded)
+		requireNoError(t, err)
+	})
+
+	connect := func(id, name string) *rawBus {
+		t.Helper()
+		r := dialRawBus(t, srv, busToken(t, h, id, name))
+		requireNoError(t, r.call(assistantwire.MethodHello, map[string]any{"id": id}, nil))
+		return r
+	}
+	readManager := func(t *testing.T, id string) map[string]any {
+		t.Helper()
+		var list struct {
+			Managers []map[string]any `json:"managers"`
+		}
+		code := managersDo(t, h, srv, "GET", "/api/v1/managers", nil, &list)
+		requireEqual(t, code, http.StatusOK, "list managers")
+		for _, row := range list.Managers {
+			if row["id"] == id {
+				return row
+			}
+		}
+		t.Fatalf("no %s in %+v", id, list)
+		return nil
+	}
+	requireMain := func(t *testing.T, row map[string]any, main, machine string) {
+		t.Helper()
+		if row["main"] != main || row["main_machine_id"] != machine {
+			t.Fatalf("%s: main = %v, main_machine_id = %v, want %q on %q", row["id"], row["main"], row["main_machine_id"], main, machine)
+		}
+	}
+	requireNoMain := func(t *testing.T, row map[string]any) {
+		t.Helper()
+		for _, key := range []string{"main", "main_machine_id"} {
+			if value, present := row[key]; present {
+				t.Errorf("%s: %s = %v, want omitted", row["id"], key, value)
+			}
+		}
+	}
+
+	const builtin = assistantwire.AssistantID
+	saved := assistantwire.Profile{Main: "saved-main", MainMachineID: "saved-machine"}
+	requireNoError(t, store.PutSetting(ctx, assistantProfileKey, saved))
+	h.loadAssistantProfile(ctx)
+	assistant := connect(builtin, "Assistant")
+	t.Run("restored_profile", func(t *testing.T) {
+		requireEqual(t, h.assistantProfile().Main, saved.Main, "restored main")
+		row := readManager(t, builtin)
+		requireEqual(t, row["online"], any(true), "online")
+		requireNoMain(t, row)
+	})
+
+	t.Run("restored_profile_with_null_profile_snapshot", func(t *testing.T) {
+		requireNoError(t, assistant.call(assistantwire.MethodSnapshot, assistantwire.Snapshot{
+			Epoch: "assistant", Seq: 1, Profile: nil,
+		}, nil))
+		requireEqual(t, h.assistantProfile().Main, saved.Main, "restored main")
+		row := readManager(t, builtin)
+		requireEqual(t, row["online"], any(true), "online")
+		requireNoMain(t, row)
+	})
+
+	profile := assistantwire.Profile{Main: "live-main", MainMachineID: "main-machine", MachineID: "default-machine"}
+	requireNoError(t, assistant.call(assistantwire.MethodSnapshot, assistantwire.Snapshot{
+		Epoch: "assistant", Seq: 2, Profile: &profile,
+		Sessions: []assistantwire.SessionView{{SessionID: profile.Main, MachineID: "session-machine"}},
+	}, nil))
+	t.Run("online_snapshot", func(t *testing.T) {
+		row := readManager(t, builtin)
+		requireEqual(t, row["online"], any(true), "online")
+		requireMain(t, row, profile.Main, profile.MainMachineID)
+	})
+
+	const otherID = "m-abc123"
+	other := connect(otherID, "Other")
+	t.Run("other_manager_without_snapshot", func(t *testing.T) {
+		requireMain(t, readManager(t, builtin), profile.Main, profile.MainMachineID)
+		row := readManager(t, otherID)
+		requireEqual(t, row["online"], any(true), "online")
+		requireNoMain(t, row)
+	})
+
+	t.Run("offline_after_snapshot", func(t *testing.T) {
+		p := assistantwire.Profile{Main: "other-main", MainMachineID: "other-machine"}
+		requireNoError(t, other.call(assistantwire.MethodSnapshot, assistantwire.Snapshot{
+			Epoch: "other", Seq: 1, Profile: &p,
+		}, nil))
+		requireMain(t, readManager(t, otherID), p.Main, p.MainMachineID)
+		_ = other.ws.CloseNow()
+		eventually(t, 5*time.Second, "manager is offline", func() bool {
+			return readManager(t, otherID)["online"] == false
+		})
+		requireNoMain(t, readManager(t, otherID))
+	})
+
+	t.Run("legacy_profile", func(t *testing.T) {
+		for i, tc := range []struct {
+			name, main, defaultMachine, sessionMachine, wantMachine string
+		}{
+			{"default_machine", "legacy-main", "default-machine", "", "default-machine"},
+			{"session_machine", "legacy-main", "default-machine", "session-machine", "session-machine"},
+			{"no_routing_machine", "legacy-main", "", "", ""},
+			{"no_main", "", "default-machine", "", ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := assistantwire.Profile{Main: tc.main, MachineID: tc.defaultMachine}
+				snap := assistantwire.Snapshot{Epoch: "assistant", Seq: uint64(i + 3), Profile: &p}
+				if tc.sessionMachine != "" {
+					snap.Sessions = []assistantwire.SessionView{{SessionID: tc.main, MachineID: tc.sessionMachine}}
+				}
+				requireNoError(t, assistant.call(assistantwire.MethodSnapshot, snap, nil))
+				row := readManager(t, builtin)
+				if tc.wantMachine == "" {
+					requireNoMain(t, row)
+				} else {
+					requireMain(t, row, tc.main, tc.wantMachine)
+				}
+			})
+		}
+	})
+}

@@ -98,6 +98,11 @@ type managerInfo struct {
 	// (inbox.needs_you). Absent: not known (it is away or being installed, a build from before it reported one, or
 	// its stored items could not be read).
 	InboxNeedsYou *int `json:"inbox_needs_you,omitempty"`
+	// Main and MainMachineID identify the main conversation and its routing machine from the manager's latest
+	// manager.snapshot, which the hub keeps across reconnects by that manager until its next snapshot.
+	// These are cold-start hints. GET /api/v1/assistant is authoritative.
+	Main          string `json:"main,omitempty"`
+	MainMachineID string `json:"main_machine_id,omitempty"`
 	// CountsView: it is online and its manager.hello named the counts view (assistantwire.CapabilityCountsView), so
 	// the apps draw its counts from the view it tells (counts_view.go). Absent while it is offline: an app keeps the
 	// view it has (D13 of docs/plans/plan-derived-counts.md).
@@ -178,6 +183,7 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 			m.PendingRestart = p.PendingRestart
 			m.NeedsUpdate = !slices.Contains(p.Capabilities, assistantwire.CapabilityConfigOwn)
 			m.InboxNeedsYou = needsYou[b.ID]
+			m.Main, m.MainMachineID = h.rosterMainConversation(b.ID)
 			m.CountsView = slices.Contains(p.Capabilities, assistantwire.CapabilityCountsView)
 			m.IntegrationsProjectionV1 = slices.Contains(p.Capabilities, assistantwire.CapabilityIntegrationsProjection)
 			m.FeedTail = slices.Contains(p.Capabilities, assistantwire.CapabilityFeedTail)
