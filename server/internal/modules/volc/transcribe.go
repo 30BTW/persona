@@ -795,8 +795,8 @@ func (j *job) endCurrent() {
 func (j *job) pump() {
 	now := time.Now()
 	end := j.ring.end()
-	for _, ss := range j.sessions {
-		if ss.s == nil || ss.finish {
+	for _, ss := range slices.Clone(j.sessions) {
+		if ss.s == nil || ss.finish || ss.failed {
 			continue
 		}
 		stop := ss.end(end)
@@ -813,6 +813,7 @@ func (j *job) pump() {
 			}
 		}
 		pace := ss.paceSvc + j.speed*now.Sub(ss.paceT).Seconds() + paceAhead
+		writeFailed := false
 		for ss.sentTo < stop || ss.pad > 0 {
 			if ss.pad > 0 {
 				n := min(bytesToSec(packetBytes), ss.pad)
@@ -820,7 +821,11 @@ func (j *job) pump() {
 					break
 				}
 				if err := ss.s.send(j.ctx, make([]byte, secToBytes(n))); err != nil {
-					break
+					writeFailed = true
+					if j.ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+						j.sessionErr(ss, err)
+					}
+					break // otherwise the session's reader says how it ended
 				}
 				if ss.waitT.IsZero() {
 					ss.waitT = now
@@ -859,7 +864,11 @@ func (j *job) pump() {
 			pcm := j.ring.slice(ss.sentTo, next)
 			if len(pcm) > 0 {
 				if err := ss.s.send(j.ctx, pcm); err != nil {
-					break // the session's reader says how it ended
+					writeFailed = true
+					if j.ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+						j.sessionErr(ss, err)
+					}
+					break // otherwise the session's reader says how it ended
 				}
 				ss.sent = true
 				if ss.waitT.IsZero() {
@@ -867,6 +876,12 @@ func (j *job) pump() {
 				}
 			}
 			ss.moved(bytesToSec(int64(len(pcm))), next)
+		}
+		if j.fatal != nil {
+			return
+		}
+		if writeFailed {
+			continue
 		}
 		if ss.until >= 0 && ss.sentTo >= ss.until-0.0001 && ss.pad == 0 {
 			ss.finish = true
@@ -882,7 +897,12 @@ func (j *job) pump() {
 			if ss.ask.speakers {
 				ss.byT, ss.byMost = now.Add(speakerFinalWait), now.Add(speakerFinalMost)
 			}
-			_ = ss.s.finish(j.ctx)
+			if err := ss.s.finish(j.ctx); err != nil && j.ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+				j.sessionErr(ss, err)
+				if j.fatal != nil {
+					return
+				}
+			}
 		}
 	}
 	// ack: what the current session (or, with none, the last one) has been sent.
@@ -921,22 +941,7 @@ func (j *job) onEvent(e sessEv) {
 		return
 	}
 	if e.ev.err != nil {
-		if ss.failed { // already given up on (closed by the job): nothing more to say
-			return
-		}
-		ss.failed = true
-		ss.s.close()
-		if ss.finish && j.live() {
-			// The service dropped a session being finished: its last sentences are lost; the phone's text fills.
-			j.warn(extwire.TWSessionDropped, fmt.Sprintf("session %d dropped while finishing: %v", ss.n, e.ev.err))
-			return
-		}
-		switch kindOf(e.ev.err) {
-		case failForbidden, failNotEnabled, failVoice:
-			j.fail(extwire.TEUpstreamForbidden, e.ev.err.Error())
-			return
-		}
-		j.dropped(ss, e.ev.err)
+		j.sessionErr(ss, e.ev.err)
 		return
 	}
 	r := e.ev.res
@@ -945,10 +950,17 @@ func (j *job) onEvent(e sessEv) {
 	if e.ev.last {
 		ss.done = true
 	}
+	// A write timeout can overtake results already queued by the reader. When a replacement replays the audio, late text
+	// must stay with that retry. A finishing live session has no replacement, so its late text is still handed on below.
+	if ss.failed && !(ss.finish && j.live()) {
+		return
+	}
 	if ss.ask.speakers {
 		j.takeStream(ss, r, e.ev.last)
 	} else if j.live() {
-		j.fails = 0
+		if !ss.failed {
+			j.fails = 0
+		}
 		j.takeLive(ss, r, e.ev.last)
 	} else if e.ev.last {
 		ss.final = r
@@ -958,6 +970,26 @@ func (j *job) onEvent(e sessEv) {
 	if j.live() && ss == j.cur && time.Since(ss.paceT) >= liveRollover && j.q.run >= livePause {
 		j.endCurrent()
 	}
+}
+
+// sessionErr ends ss on a session-level error (from its reader or a timed-out write) and either warns or retries.
+func (j *job) sessionErr(ss *sess, err error) {
+	if ss.failed { // already given up on (closed by the job): nothing more to say
+		return
+	}
+	ss.failed = true
+	ss.s.close()
+	if ss.finish && j.live() {
+		// The service dropped a session being finished: its last sentences are lost; the phone's text fills.
+		j.warn(extwire.TWSessionDropped, fmt.Sprintf("session %d dropped while finishing: %v", ss.n, err))
+		return
+	}
+	switch kindOf(err) {
+	case failForbidden, failNotEnabled, failVoice:
+		j.fail(extwire.TEUpstreamForbidden, err.Error())
+		return
+	}
+	j.dropped(ss, err)
 }
 
 // dropped: ss failed on its way; its audio goes to a new session (again). ss stays in order, failed, so the sentences
@@ -1158,7 +1190,9 @@ func (j *job) release() {
 			j.emit(f)
 		}
 		head.queue = nil
-		if !head.closed && !head.failed {
+		// A failed live-finishing session has no replacement. Keep it until its reader has forwarded every queued result
+		// and closed, so late text and usage are not detached before they reach the manager.
+		if !head.closed && (!head.failed || (head.finish && j.live())) {
 			break
 		}
 		j.sessions = j.sessions[1:]

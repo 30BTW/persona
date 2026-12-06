@@ -38,10 +38,12 @@ const (
 	lastPacketMS = 100 // the silence the last packet carries (a last packet with no audio may be refused as empty)
 )
 
-// asrAnswerWait bounds the wait for the service's answer to the request, and asrFinalWait for its final result once
-// the last packet went (variables: tests shorten them).
+// asrAnswerWait bounds the wait for the service's answer to the request, asrWriteWait bounds one WebSocket frame write
+// to the service, and asrFinalWait bounds the wait for its final result once the last packet went (variables: tests
+// shorten them).
 var (
 	asrAnswerWait = 10 * time.Second
+	asrWriteWait  = 15 * time.Second
 	asrFinalWait  = 15 * time.Second
 )
 
@@ -142,11 +144,12 @@ type asrEvent struct {
 // asrSession is one recognition session. send and finish are the writer's (one goroutine); events is read by one
 // reader and closed once the session is over.
 type asrSession struct {
-	c      *websocket.Conn
-	logid  string
-	seq    int32
-	events chan asrEvent
-	quit   chan struct{} // closed by close: the reader stops handing on
+	c         *websocket.Conn
+	logid     string
+	seq       int32
+	writeWait time.Duration
+	events    chan asrEvent
+	quit      chan struct{} // closed by close: the reader stops handing on
 
 	mu       sync.Mutex
 	finished bool
@@ -188,7 +191,7 @@ func dialASRAt(ctx context.Context, base string, cred credentials, resource, end
 		return nil, f
 	}
 	c.SetReadLimit(frameMost + 64)
-	s := &asrSession{c: c, events: make(chan asrEvent, 64), quit: make(chan struct{})}
+	s := &asrSession{c: c, writeWait: asrWriteWait, events: make(chan asrEvent, 64), quit: make(chan struct{})}
 	if res != nil {
 		s.logid = res.Header.Get("X-Tt-Logid")
 	}
@@ -295,13 +298,36 @@ func (s *asrSession) emit(ev asrEvent) bool {
 	}
 }
 
-// send sends one packet of audio.
-func (s *asrSession) send(ctx context.Context, pcm []byte) error {
-	s.seq++
-	if err := s.c.Write(ctx, websocket.MessageBinary, clientFrame(msgAudioOnly, s.seq, pcm)); err != nil {
+func (s *asrSession) writeTimeout() time.Duration {
+	if s.writeWait > 0 {
+		return s.writeWait
+	}
+	return asrWriteWait
+}
+
+// write sends one binary frame bounded by s.writeTimeout(). If the write times out or ctx is cancelled, the socket is
+// closed immediately so subsequent frames cannot be sent out of order and the reader exits instead of hanging on a
+// half-open peer.
+func (s *asrSession) write(ctx context.Context, frame []byte) error {
+	if err := ctx.Err(); err != nil {
+		s.c.CloseNow()
+		return &failure{service: "asr", kind: failNetwork, err: err, logid: s.logid}
+	}
+	wctx, cancel := context.WithTimeout(ctx, s.writeTimeout())
+	defer cancel()
+	if err := s.c.Write(wctx, websocket.MessageBinary, frame); err != nil {
+		if wctx.Err() != nil {
+			s.c.CloseNow()
+		}
 		return &failure{service: "asr", kind: failNetwork, err: err, logid: s.logid}
 	}
 	return nil
+}
+
+// send sends one packet of audio.
+func (s *asrSession) send(ctx context.Context, pcm []byte) error {
+	s.seq++
+	return s.write(ctx, clientFrame(msgAudioOnly, s.seq, pcm))
 }
 
 // finish sends the last packet (a moment of silence): the service then sends its final result and ends the session.
@@ -315,10 +341,7 @@ func (s *asrSession) finish(ctx context.Context) error {
 	s.mu.Unlock()
 	s.seq++
 	silence := make([]byte, bytesPerSec*lastPacketMS/1000)
-	if err := s.c.Write(ctx, websocket.MessageBinary, clientFrame(msgAudioOnly, -s.seq, silence)); err != nil {
-		return &failure{service: "asr", kind: failNetwork, err: err, logid: s.logid}
-	}
-	return nil
+	return s.write(ctx, clientFrame(msgAudioOnly, -s.seq, silence))
 }
 
 // close ends the session at once (its results not waited for).
