@@ -1570,3 +1570,10 @@ string literal is not cheap because `JSON.parse` is fast: the 0.8 MB `client-res
 fetch from the Vitest process and compile before parsing, so the tests' catalogs are read from a file (#23152). To find
 such costs, time each step of the setup inside a worker and compare base, change, change, base on the same machine; the
 summary's `setup` / `environment` / `import` sums show where the time went.
+
+## A fake on PATH can skip the test that builds its fixture (2026-12-06, #24544)
+
+`fakeSSH` in `server/internal/devices` puts a directory holding only a fake `ssh` on `PATH`. A test that called it
+before `hubNodeBinary`, which builds a node with the go tool, skipped with "no go tool" on every machine, so its
+expectation went stale unnoticed (its node had since become a resident one, updated over the update protocol, not
+ssh). Build fixtures before replacing `PATH`, and read `-v` output for `SKIP` before counting a new test as run.

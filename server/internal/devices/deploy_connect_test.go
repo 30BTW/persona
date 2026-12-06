@@ -121,12 +121,13 @@ func sshCalls(t *testing.T, calls string) []string {
 // A machine that connects on another build is sent the hub's node, and the outcome is kept so the same build is not
 // sent again on every reconnect.
 func TestMachineBackOnAnotherBuildGetsTheHubsNode(t *testing.T) {
+	hubNodeBinary(t, "linux", "amd64", "hub-build") // before fakeSSH: building it needs the go tool on PATH
 	calls := fakeSSH(t)
-	hubNodeBinary(t, "linux", "amd64", "hub-build")
 	d := newTestDevices(t)
 	d.cfg.HubVersion = "hub-build"
 	d.cfg.AutoUpdateNodes = true
-	n := &buildNode{info: proto.NodeInfo{Hostname: "laptop", OS: "linux", Arch: "amd64", Version: "old-build", NodeUpdate: true}}
+	// a node the hub starts over ssh (`personad node --stdio`): a resident one would get the update protocol instead
+	n := &buildNode{info: proto.NodeInfo{Hostname: "laptop", OS: "linux", Arch: "amd64", Version: "old-build"}}
 	m := connectMachine(t, d, MachineConfig{ID: "laptop", Name: "laptop", Kind: "ssh", SSHHost: "laptop.invalid"}, n)
 	if s := m.snapshot(); !s.NodeMismatch {
 		t.Fatalf("connected on another build, no mismatch shown: %+v", s)

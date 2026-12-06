@@ -3584,3 +3584,6 @@ connect line says `resume=off` for a stdio node serving itself and `resume=on` f
 on the Mac `last` shows the boot and the console sign-in (LaunchAgents start at the latter). Waiting in Redeploy for
 the resident node would not have helped: it can start hours later. And a Redeploy while it is not running replaces
 `personad` only, so the resident node comes up on its older build and `node_mismatch` returns after the move.
+That record of a success then kept automatic updates away from the machine: `updateOnConnect` skipped any record
+for the hub's build, a succeeded one too, so the machine waited for a person. A record says what an update did,
+not what the machine runs now; since #24544 a succeeded build the machine no longer answers on is sent once more.

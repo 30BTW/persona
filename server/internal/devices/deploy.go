@@ -203,7 +203,7 @@ func (d *Devices) Redeploy(ctx context.Context, id string) error {
 	if m == nil {
 		return errUnknownMachine
 	}
-	run, err := m.startDeployOf(false)
+	run, err := m.startDeployOf(false, false)
 	if err != nil {
 		return err
 	}
@@ -248,7 +248,7 @@ func (m *Machine) endDeployLocked(err error) {
 // startDeploy checks a deploy can start and runs it in the background; the machine list shows its progress. It is the
 // explicit Redeploy: any build the node's platform resolves to goes, a fallback too.
 func (m *Machine) startDeploy() error {
-	_, err := m.startDeployOf(false)
+	_, err := m.startDeployOf(false, false)
 	return err
 }
 
@@ -256,11 +256,18 @@ func (m *Machine) startDeploy() error {
 // update after the hub's): only a build of the hub's own version goes, the hub's or its release's; a fallback build
 // is left to Redeploy (errFallbackOnRedeploy), as nobody chose to run another version than the hub's.
 func (m *Machine) startAutoDeploy() error {
-	_, err := m.startDeployOf(true)
+	_, err := m.startDeployOf(true, false)
 	return err
 }
 
-func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
+// startAutoResend is startAutoDeploy for a machine that answers on another build after the hub's had succeeded there
+// (updateOnConnect): its outcome is kept as the second automatic attempt (nodeDeployRecord.Resent), so there is no third.
+func (m *Machine) startAutoResend() error {
+	_, err := m.startDeployOf(true, true)
+	return err
+}
+
+func (m *Machine) startDeployOf(auto, resend bool) (*deployRun, error) {
 	if auto && !m.d.config().AutoUpdateNodes {
 		return nil, errAutoNodeUpdatesDisabled
 	}
@@ -307,7 +314,7 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 		return nil, i18n.Err("hub-machine.deploy_local")
 	}
 	if linked {
-		return m.startRPCDeploymentRun(pkg, nil)
+		return m.startRPCDeploymentRunOf(pkg, nil, resend)
 	}
 	m.mu.Lock()
 	if m.deploying {
@@ -376,7 +383,7 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 			m.d.logf("[%s] deployed build %s", m.cfg.ID, target)
 		}
 		if !deferred {
-			m.saveDeployOutcome(ctx, target, prevInstance, err)
+			m.saveDeployOutcome(ctx, target, prevInstance, resend, err)
 		}
 		m.d.changed()
 	}()
@@ -863,6 +870,11 @@ func (d *Devices) updateNodes(ctx context.Context) {
 // restart) and a build that failed (the machine unreachable, a node that cannot run it, one that rolled back after
 // a failed start) is not sent again on every reconnect. Redeploy still tries. When that record cannot be read it
 // does not deploy either: it could not record the outcome, so a flapping machine would get a transfer per reconnect.
+//
+// A build that succeeded and that the machine no longer answers on is sent once more (#24544): another node program
+// on the computer answers now, such as a resident node that started after the update and that the ssh relay hands
+// the connection to (#24268), or a build put back by hand. The record keeps that this was the second attempt, so a
+// machine back on another build again waits for Redeploy.
 func (m *Machine) updateOnConnect(ctx context.Context) {
 	if !m.d.config().AutoUpdateNodes {
 		return
@@ -893,6 +905,7 @@ func (m *Machine) updateOnConnect(ctx context.Context) {
 		m.d.logf("[%s] node %s is not build %s, a fallback (not the hub's version): sent only on Redeploy", m.cfg.ID, info.Version, version)
 		return
 	}
+	resend := false
 	if m.d.opts.Store != nil {
 		var record nodeDeployRecord
 		found, err := m.d.opts.Store.Setting(ctx, m.deployRecordKey(), &record)
@@ -900,12 +913,20 @@ func (m *Machine) updateOnConnect(ctx context.Context) {
 		case err != nil:
 			m.d.logf("[%s] read the last node update: %v", m.cfg.ID, err)
 			return
+		case found && record.Target == version && record.State == "succeeded" && !record.Resent:
+			resend = true
 		case found && record.Target == version:
 			return // this build was tried already: a queued one continues in nodeUpdateConnected, a failed one waits for Redeploy
 		}
 	}
-	m.d.logf("[%s] node %s is not build %s: send it that", m.cfg.ID, info.Version, version)
-	if err := m.startAutoDeploy(); errors.Is(err, errFallbackOnRedeploy) {
+	start := m.startAutoDeploy
+	if resend {
+		start = m.startAutoResend
+		m.d.logf("[%s] node %s is not build %s, which succeeded there before: send it that once more", m.cfg.ID, info.Version, version)
+	} else {
+		m.d.logf("[%s] node %s is not build %s: send it that", m.cfg.ID, info.Version, version)
+	}
+	if err := start(); errors.Is(err, errFallbackOnRedeploy) {
 		m.d.logf("[%s] build %s turned out a fallback: sent only on Redeploy", m.cfg.ID, version)
 	} else if err != nil {
 		m.d.logf("[%s] update: %v", m.cfg.ID, err)
@@ -919,17 +940,18 @@ func (m *Machine) updateOnConnect(ctx context.Context) {
 		m.deployFailedInstance = prevInstance
 		m.mu.Unlock()
 		m.d.changed()
-		m.saveDeployOutcome(ctx, version, prevInstance, err)
+		m.saveDeployOutcome(ctx, version, prevInstance, resend, err)
 	}
 }
 
 // saveDeployOutcome keeps what came of a deploy over ssh or tailcat (the update protocol saves its own,
-// deploy_rpc.go), so updateOnConnect does not send a machine the same build again on every reconnect.
-func (m *Machine) saveDeployOutcome(ctx context.Context, target string, prevInstance proto.NodeInstanceID, err error) {
+// deploy_rpc.go), so updateOnConnect does not send a machine the same build again on every reconnect; resent: it was
+// updateOnConnect's second attempt (nodeDeployRecord.Resent).
+func (m *Machine) saveDeployOutcome(ctx context.Context, target string, prevInstance proto.NodeInstanceID, resent bool, err error) {
 	if target == "" {
 		return
 	}
-	record := nodeDeployRecord{Target: target, State: "succeeded", At: time.Now().UTC(), PreviousInstance: prevInstance}
+	record := nodeDeployRecord{Target: target, State: "succeeded", At: time.Now().UTC(), PreviousInstance: prevInstance, Resent: resent}
 	m.mu.Lock()
 	if m.deployVersion == target {
 		record.Source = m.deploySource

@@ -263,6 +263,9 @@ type nodeDeployRecord struct {
 	// Fallback: the target is a fallback build (another version than the hub's), which only an explicit Redeploy
 	// sends; a record queued for the hub's own version never resumes as one.
 	Fallback bool `json:"fallback,omitempty"`
+	// Resent: an automatic update sent once more because the machine answered on another build after this target had
+	// succeeded (updateOnConnect); a machine back on another build after this one waits for Redeploy.
+	Resent bool `json:"resent,omitempty"`
 	// Legacy Claude-only hot-update state (isolated in deploy_legacy.go, removed in E2).
 	HotUpdate        bool                 `json:"hot_update,omitempty"`
 	PreviousInstance proto.NodeInstanceID `json:"previous_instance,omitempty"`
@@ -419,6 +422,12 @@ func (m *Machine) startRPCDeployment(pkg nodePackage, saved *nodeDeployRecord) e
 }
 
 func (m *Machine) startRPCDeploymentRun(pkg nodePackage, saved *nodeDeployRecord) (*deployRun, error) {
+	return m.startRPCDeploymentRunOf(pkg, saved, false)
+}
+
+// startRPCDeploymentRunOf is startRPCDeploymentRun; resent marks a new record as updateOnConnect's second automatic
+// attempt (nodeDeployRecord.Resent). A resumed record keeps its own.
+func (m *Machine) startRPCDeploymentRunOf(pkg nodePackage, saved *nodeDeployRecord, resent bool) (*deployRun, error) {
 	m.mu.Lock()
 	if m.deploying {
 		run := m.deployRun
@@ -457,6 +466,7 @@ func (m *Machine) startRPCDeploymentRun(pkg nodePackage, saved *nodeDeployRecord
 		Phase:              initialPhase,
 		At:                 time.Now().UTC(),
 		Fallback:           pkg.Fallback,
+		Resent:             resent,
 		PreviousInstance:   prevInstance,
 		SessionHost:        sessionHost,
 		PreviousGeneration: prevGen,
