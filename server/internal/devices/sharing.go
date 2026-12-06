@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -568,21 +569,106 @@ func (d *Devices) acknowledged(ctx context.Context, t *db.ShareTx, ack shareAck,
 	return v, nil
 }
 
+var reservedShareCallFields = []string{
+	"creation_id",
+	"incarnation",
+	"caller",
+	"submission",
+	"owner_subject",
+	"share_authority",
+}
+
+func isReservedShareCallField(k string) bool {
+	for _, r := range reservedShareCallFields {
+		if strings.EqualFold(k, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// decodeUniqueFoldedObject sequentially decodes a JSON object into map[string]json.RawMessage,
+// rejecting JSON null, non-objects, duplicate identical keys, and strings.EqualFold collisions
+// (including Unicode case-folding such as U+017F 'ſ' and U+212A 'K').
+func decodeUniqueFoldedObject(raw []byte) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return nil, errors.New("params must be a JSON object")
+	}
+	fields := map[string]json.RawMessage{}
+	seen := make([]string, 0, 8)
+	for dec.More() {
+		ktok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := ktok.(string)
+		if !ok {
+			return nil, errors.New("params must be a JSON object")
+		}
+		for _, prev := range seen {
+			if strings.EqualFold(key, prev) {
+				return nil, errors.New("duplicate case-folded JSON field")
+			}
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, err
+		}
+		seen = append(seen, key)
+		fields[key] = val
+	}
+	end, err := dec.Token()
+	if err != nil || end != json.Delim('}') {
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("params must be a JSON object")
+	}
+	return fields, nil
+}
+
+func jsonFieldFold(fields map[string]json.RawMessage, name string) (json.RawMessage, bool) {
+	if v, ok := fields[name]; ok {
+		return v, true
+	}
+	for k, v := range fields {
+		if strings.EqualFold(k, name) {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+func deleteFieldFold(fields map[string]json.RawMessage, name string) {
+	for k := range fields {
+		if strings.EqualFold(k, name) {
+			delete(fields, k)
+		}
+	}
+}
+
 // original input is sanitized before persistence; reserved creation fields are
 // always removed even for system callers. Nodes never accept owner UUIDs.
 func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, params json.RawMessage) (json.RawMessage, string, string, error) {
 	if !devicewire.IsSessionStart(p.Method) && p.Method != "session.send" {
 		return params, "", "", nil
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(params, &fields); err != nil {
-		return params, "", "prepare_error", err
+	fields, err := decodeUniqueFoldedObject(params)
+	if err != nil {
+		return nil, "", "prepare_error", err
 	}
-	delete(fields, "creation_id")
-	delete(fields, "incarnation")
-	delete(fields, "caller")
-	delete(fields, "submission")
-	delete(fields, "owner_subject")
+	isStart := devicewire.IsSessionStart(p.Method)
+	for k := range fields {
+		if isReservedShareCallField(k) || (isStart && strings.EqualFold(k, "skill_owner")) {
+			delete(fields, k)
+		}
+	}
 	store := d.shareDB()
 	result := ""
 	if devicewire.IsSessionStart(p.Method) {
@@ -599,7 +685,9 @@ func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, p
 	}
 	incarnation := ""
 	session := ""
-	_ = json.Unmarshal(fields["session_id"], &session)
+	if rawSession, ok := jsonFieldFold(fields, "session_id"); ok {
+		_ = json.Unmarshal(rawSession, &session)
+	}
 	if store != nil && p.Caller != nil && p.Authority != nil && p.Caller.Kind == devicewire.CallerKindDevice && p.Caller.OwnerSubject != "" {
 		if devicewire.IsSessionStart(p.Method) {
 			result = "authority_stale"
@@ -608,7 +696,9 @@ func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, p
 		if ok && current == *p.Authority {
 			if devicewire.IsSessionStart(p.Method) {
 				var resume string
-				_ = json.Unmarshal(fields["resume_session_id"], &resume)
+				if rawResume, ok := jsonFieldFold(fields, "resume_session_id"); ok {
+					_ = json.Unmarshal(rawResume, &resume)
+				}
 				creationCapable := false
 				if m := d.machineByID(p.MachineID); m != nil {
 					m.mu.Lock()
@@ -701,7 +791,7 @@ func (d *Devices) observeCreationCall(p devicewire.NodeCall, prepared, out json.
 	}
 	devicewire.ShareCreationLogWithReason(d.logf, response.Session.ID, "node_reply", reply, reason)
 }
-func (d *Devices) finishShareCall(ctx context.Context, p devicewire.NodeCall, id string, out json.RawMessage, callErr error) {
+func (d *Devices) finishShareCall(ctx context.Context, p devicewire.NodeCall, params json.RawMessage, id string, out json.RawMessage, callErr error) {
 	if id == "" || d.shareDB() == nil {
 		return
 	}
@@ -709,7 +799,11 @@ func (d *Devices) finishShareCall(ctx context.Context, p devicewire.NodeCall, id
 	var fields struct {
 		SessionID string `json:"session_id"`
 	}
-	_ = json.Unmarshal(p.Params, &fields)
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &fields)
+	} else {
+		_ = json.Unmarshal(p.Params, &fields)
+	}
 	session = fields.SessionID
 	if devicewire.IsSessionStart(p.Method) {
 		var res struct {

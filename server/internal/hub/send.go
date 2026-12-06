@@ -185,6 +185,19 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 			scopedPermissionDenied(w, extwire.ScopeAgentsPermissionMode)
 			return
 		}
+	} else if caller.Role == roleExtension {
+		if rawMode, hasMode := p["permission_mode"]; hasMode {
+			if rawMode == nil {
+				delete(p, "permission_mode")
+			} else if mode, ok := rawMode.(string); !ok || mode != "" {
+				if why := h.extensionModeRefused(caller, m.cfg.ID, sid, map[string]any{"permission_mode": rawMode}); why != "" {
+					h.refuseExtensionMode(w, r, caller, m.cfg.ID, sid, mode, why)
+					return
+				}
+			} else {
+				delete(p, "permission_mode")
+			}
+		}
 	}
 	if todoID, _ := p["todo_id"].(string); todoID != "" && principalOf(r.Context()).Role != roleFull {
 		writeErr(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
@@ -271,6 +284,31 @@ func (h *Hub) messageSendState(mid, sid, id string, status int, body []byte) pro
 	return state
 }
 
+var reservedSendFields = []string{
+	"creation_id",
+	"incarnation",
+	"caller",
+	"submission",
+	"share_authority",
+	"skill_owner",
+	"owner_subject",
+	"owner_approval_handled",
+	"launcher_note",
+}
+
+// stripReservedSendFields removes internal hub/manager/share metadata fields case-insensitively so
+// neither HTTP callers nor direct internal callers can spoof them into downstream Go struct unmarshals.
+func stripReservedSendFields(p map[string]any) {
+	for k := range p {
+		for _, reserved := range reservedSendFields {
+			if strings.EqualFold(k, reserved) {
+				delete(p, k)
+				break
+			}
+		}
+	}
+}
+
 func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine, p map[string]any) {
 	sid := r.PathValue("sid")
 	terminal := terminalAgentSend(r.Context())
@@ -298,9 +336,7 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 		r = h.captureHumanSubmission(r, text)
 	}
 	indirect := viaMarked(p["via"]) // Siri or the share sheet: delivered, but not the owner's own input for project review
-	for _, reserved := range []string{"creation_id", "incarnation", "caller", "submission", "share_authority", "skill_owner"} {
-		delete(p, reserved)
-	}
+	stripReservedSendFields(p)
 	var start freshStart
 	fresh := false
 	if isText && strings.TrimSpace(text) != "" && !answerOnly(r) {

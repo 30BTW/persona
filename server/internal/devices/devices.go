@@ -857,7 +857,7 @@ func (d *Devices) callNode(ctx context.Context, p devicewire.NodeCall) (json.Raw
 		}
 	}
 	if heldSettles(ctx, err) {
-		d.finishShareCall(ctx, p, receipt, out, err)
+		d.finishShareCall(ctx, p, params, receipt, out, err)
 	}
 	m.noteOpened(p.Method, params, err)
 	if err != nil {

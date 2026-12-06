@@ -102,8 +102,10 @@ func taskExecutionCall(method string, params any) bool {
 		return false
 	}
 	raw, _ := json.Marshal(params)
-	var fields map[string]json.RawMessage
-	return json.Unmarshal(raw, &fields) == nil && string(fields["task_execution"]) == "true"
+	var fields struct {
+		TaskExecution bool `json:"task_execution"`
+	}
+	return json.Unmarshal(raw, &fields) == nil && fields.TaskExecution
 }
 
 // callWithSnapshot leaves a successful call's actual RPC attempt in snapshot, including after a wait or retry.

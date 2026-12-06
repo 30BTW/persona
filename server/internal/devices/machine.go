@@ -924,30 +924,52 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 // The scheduler alone can attest that a task uses inherited, ordinary execution. The last result reports actual omission.
 func taskExecutionParams(params any, supported bool) (any, bool, bool) {
 	raw, _ := json.Marshal(params)
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
+	var probe any
+	if json.Unmarshal(raw, &probe) != nil {
 		return params, true, false
 	}
-	legacy, hinted := fields[devicewire.LegacyTaskExecution]
+	if _, isObj := probe.(map[string]any); !isObj {
+		return params, true, false
+	}
+	fields, err := decodeUniqueFoldedObject(raw)
+	if err != nil {
+		return nil, false, false
+	}
+	legacy, hinted := jsonFieldFold(fields, devicewire.LegacyTaskExecution)
 	fallback := false
-	if !supported && string(fields["task_execution"]) == "true" {
+	taskExecRaw, _ := jsonFieldFold(fields, "task_execution")
+	if !supported && strings.TrimSpace(string(taskExecRaw)) == "true" {
 		var id, origin string
-		_ = json.Unmarshal(fields["session_id"], &id)
-		_ = json.Unmarshal(fields["origin"], &origin)
-		resume := id != "" && string(fields["resume_only"]) == "true"
-		if string(legacy) != "true" || (origin != "task" && !(origin == "" && resume)) || string(fields["origin_known"]) != "true" ||
-			string(fields["is_main"]) == "true" || string(fields["public"]) == "true" ||
-			fields["guest"] != nil || fields["external"] != nil || fields["new_session_id"] != nil {
+		if rawID, ok := jsonFieldFold(fields, "session_id"); ok {
+			_ = json.Unmarshal(rawID, &id)
+		}
+		if rawOrigin, ok := jsonFieldFold(fields, "origin"); ok {
+			_ = json.Unmarshal(rawOrigin, &origin)
+		}
+		resumeOnlyRaw, _ := jsonFieldFold(fields, "resume_only")
+		originKnownRaw, _ := jsonFieldFold(fields, "origin_known")
+		isMainRaw, _ := jsonFieldFold(fields, "is_main")
+		publicRaw, _ := jsonFieldFold(fields, "public")
+		guestRaw, hasGuest := jsonFieldFold(fields, "guest")
+		externalRaw, hasExternal := jsonFieldFold(fields, "external")
+		newSIDRaw, hasNewSID := jsonFieldFold(fields, "new_session_id")
+		resume := id != "" && strings.TrimSpace(string(resumeOnlyRaw)) == "true"
+		if strings.TrimSpace(string(legacy)) != "true" || (origin != "task" && !(origin == "" && resume)) ||
+			strings.TrimSpace(string(originKnownRaw)) != "true" ||
+			strings.TrimSpace(string(isMainRaw)) == "true" || strings.TrimSpace(string(publicRaw)) == "true" ||
+			(hasGuest && strings.TrimSpace(string(guestRaw)) != "null") ||
+			(hasExternal && strings.TrimSpace(string(externalRaw)) != "null") ||
+			(hasNewSID && strings.TrimSpace(string(newSIDRaw)) != "null") {
 			return nil, false, false
 		}
-		delete(fields, "task_execution")
+		deleteFieldFold(fields, "task_execution")
 		if resume {
-			delete(fields, "cwd") // the traditional resume leaves the existing process's directory alone
+			deleteFieldFold(fields, "cwd") // the traditional resume leaves the existing process's directory alone
 		}
 		fallback = true
 	}
 	if hinted {
-		delete(fields, devicewire.LegacyTaskExecution)
+		deleteFieldFold(fields, devicewire.LegacyTaskExecution)
 		return fields, true, fallback
 	}
 	return params, true, fallback
