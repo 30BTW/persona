@@ -14,6 +14,8 @@ registerHooks({
       return { url: 'persona-todo:transport', shortCircuit: true };
     if (specifier === '../core/TodoScopeFilter' && context.parentURL?.endsWith('/TodoWorkspace.ets'))
       return { url: new URL('../core/TodoScopeFilter.ts', context.parentURL).href, shortCircuit: true };
+    if (specifier === '../core/TodoDueBuckets' && context.parentURL?.endsWith('/TodoWorkspace.ets'))
+      return { url: new URL('../core/TodoDueBuckets.ts', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.'))
       return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
     return next(specifier, context);

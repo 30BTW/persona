@@ -6514,7 +6514,7 @@
     },
     {
       "name": "phone_todo_section_shelved",
-      "value": "Shelved"
+      "value": "Inactive"
     },
     {
       "name": "phone_todo_section_done",

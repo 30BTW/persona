@@ -19,10 +19,13 @@ export interface BatchDomainItemMeta {
   readonly done?: boolean;
   readonly unread?: boolean;
   readonly working?: boolean;
+  readonly hasDue?: boolean;
   readonly canArchive?: boolean;
   readonly canMarkSeen?: boolean;
   readonly canInterrupt?: boolean;
   readonly canReschedule?: boolean;
+  readonly canClearDue?: boolean;
+  readonly canDelete?: boolean;
   readonly canHandoff?: boolean;
 }
 
@@ -36,6 +39,8 @@ export interface BatchActionEligibility {
   readonly canAddTodo: boolean;
   readonly canMerge: boolean;
   readonly canReschedule: boolean;
+  readonly canClearDue: boolean;
+  readonly canDelete: boolean;
   readonly canHandoff: boolean;
   readonly canMarkSeen: boolean;
   readonly canArchive: boolean;
@@ -47,6 +52,16 @@ export type TodoReschedulePreset = 'today' | 'tomorrow' | 'next_week';
 export interface BatchTodoDueTarget {
   readonly at: string;
   readonly day: string;
+  readonly clear?: boolean;
+}
+
+export type BatchExecutionSummaryKind = 'none' | 'all_succeeded' | 'partial' | 'all_failed';
+
+export interface BatchExecutionSummary {
+  readonly kind: BatchExecutionSummaryKind;
+  readonly total: number;
+  readonly succeeded: number;
+  readonly failed: number;
 }
 
 export function createBatchSelectionState(): BatchSelectionState {
@@ -186,6 +201,10 @@ export function computeBatchEligibility(
   const hasArchive = picked.some((item: BatchDomainItemMeta) => item.canArchive === true);
   const hasInterrupt = picked.some((item: BatchDomainItemMeta) => item.canInterrupt === true || item.working === true);
   const hasReschedule = picked.some((item: BatchDomainItemMeta) => item.canReschedule !== false);
+  const hasClearDue = picked.some(
+    (item: BatchDomainItemMeta) => item.canReschedule !== false && item.canClearDue !== false && item.hasDue === true
+  );
+  const hasDelete = picked.some((item: BatchDomainItemMeta) => item.canDelete !== false);
   const hasHandoff = picked.some((item: BatchDomainItemMeta) => item.canHandoff !== false);
 
   return {
@@ -198,11 +217,20 @@ export function computeBatchEligibility(
     canAddTodo: domain === 'inbox' && count > 0,
     canMerge: domain === 'inbox' && count >= 2,
     canReschedule: domain === 'todos' && count > 0 && hasReschedule,
+    canClearDue: domain === 'todos' && count > 0 && hasClearDue,
+    canDelete: domain === 'todos' && count > 0 && hasDelete,
     canHandoff: (domain === 'inbox' || domain === 'todos') && count > 0 && hasHandoff,
     canMarkSeen: (domain === 'agents' || domain === 'chats') && count > 0 && hasMarkSeen,
     canArchive: (domain === 'agents' || domain === 'chats') && count > 0 && hasArchive,
     canInterrupt: domain === 'agents' && count > 0 && hasInterrupt
   };
+}
+
+export function formatLocalDayKey(date: Date): string {
+  const year = String(date.getFullYear());
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return year + '-' + month + '-' + day;
 }
 
 /**
@@ -215,11 +243,80 @@ export function computeTodoRescheduleDue(
 ): BatchTodoDueTarget {
   const offsetDays = preset === 'today' ? 0 : preset === 'tomorrow' ? 1 : 7;
   const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays);
-  const year = String(target.getFullYear());
-  const month = String(target.getMonth() + 1).padStart(2, '0');
-  const day = String(target.getDate()).padStart(2, '0');
   return {
     at: '',
-    day: year + '-' + month + '-' + day
+    day: formatLocalDayKey(target)
+  };
+}
+
+/**
+ * Computes a reschedule target for an arbitrary picked calendar `date`, preserving the item's
+ * existing local `due_at` clock time when `existingDueAt` is valid, otherwise scheduling an all-day `YYYY-MM-DD`.
+ */
+export function computeTodoRescheduleForDate(
+  date: Date,
+  existingDueAt: string = ''
+): BatchTodoDueTarget {
+  const cleanAt = (existingDueAt || '').trim();
+  const parsedAt = cleanAt ? Date.parse(cleanAt) : Number.NaN;
+  if (Number.isFinite(parsedAt)) {
+    const previous = new Date(parsedAt);
+    const updated = new Date(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
+      previous.getHours(),
+      previous.getMinutes(),
+      previous.getSeconds(),
+      0
+    );
+    return {
+      at: updated.toISOString(),
+      day: ''
+    };
+  }
+  return {
+    at: '',
+    day: formatLocalDayKey(date)
+  };
+}
+
+/**
+ * Computes a reschedule target for `preset` while keeping `existingDueAt`'s clock time if set.
+ */
+export function computeTodoRescheduleDueForItem(
+  preset: TodoReschedulePreset,
+  existingDueAt: string = '',
+  now: Date = new Date()
+): BatchTodoDueTarget {
+  const offsetDays = preset === 'today' ? 0 : preset === 'tomorrow' ? 1 : 7;
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays);
+  return computeTodoRescheduleForDate(target, existingDueAt);
+}
+
+/** Computes a target that clears `due_at` / `due_date` via `PATCH /api/v1/todos/{id}`. */
+export function computeTodoClearDue(): BatchTodoDueTarget {
+  return {
+    at: '',
+    day: '',
+    clear: true
+  };
+}
+
+export function summarizeBatchExecution(succeeded: number, failed: number): BatchExecutionSummary {
+  const cleanSucceeded = Math.max(0, Math.floor(succeeded));
+  const cleanFailed = Math.max(0, Math.floor(failed));
+  const total = cleanSucceeded + cleanFailed;
+  let kind: BatchExecutionSummaryKind = 'none';
+  if (total > 0) {
+    if (cleanFailed === 0) kind = 'all_succeeded';
+    else if (cleanSucceeded === 0) kind = 'all_failed';
+    else kind = 'partial';
+  }
+  return {
+    kind,
+    total,
+    succeeded: cleanSucceeded,
+    failed: cleanFailed
   };
 }
