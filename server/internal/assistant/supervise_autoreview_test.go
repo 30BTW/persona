@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -543,25 +545,6 @@ func TestAutoReviewStartFailures(t *testing.T) {
 	}
 }
 
-// The reviewer's count line: the last one wins and is taken out of the report; none is no count.
-func TestParseReviewFindings(t *testing.T) {
-	for _, c := range []struct {
-		in, findings    string
-		count, blocking int
-		ok              bool
-	}{
-		{"A\n<review-findings count=\"2\" blocking=\"1\"/>", "A", 2, 1, true},
-		{"A <review-findings count=3 blocking = 0 />\nB\n<review-findings count=\"1\" blocking=\"1\"/>", "A \nB", 1, 1, true},
-		{"没有问题", "没有问题", 0, 0, false},
-		{"<review-findings count=\"0\" blocking=\"2\"/>", "", 2, 2, true}, // blocking ones are findings too
-	} {
-		f, n, b, ok := parseReviewFindings(c.in)
-		if f != c.findings || n != c.count || b != c.blocking || ok != c.ok {
-			t.Errorf("%q: %q %d %d %v", c.in, f, n, b, ok)
-		}
-	}
-}
-
 // The run is on the ledger in Postgres: a manager started again on the same database knows the running review, its
 // reviewer and copy, and its tick ends it from the reviewer's answer.
 func TestAutoReviewSurvivesRestart(t *testing.T) {
@@ -603,24 +586,14 @@ func TestAutoReviewSurvivesRestart(t *testing.T) {
 
 func TestGoldenSuperviseAutoReview(t *testing.T) {
 	golden(t, "agent_review.prompt", prompts.RenderAgentReview(prompts.AgentReview{Title: "修登录崩溃", Ask: "iPad 横屏时登录页崩溃，修好并补测试",
-		DoneWhen: []string{"PR 合并到 master", "浅色 / 深色截图贴进 PR"}, Scope: reviewScopeLine(reviewChangeOf()),
-		Diff: func() string { d, _ := reviewDiff(reviewChangeOf()); return d }(), Omitted: 2}))
+		DoneWhen: []string{"PR 合并到 master", "浅色 / 深色截图贴进 PR"}, Scope: codereview.ScopeLine(reviewChangeOf()),
+		Diff: func() string { d, _ := codereview.RenderDiff(reviewChangeOf()); return d }(), Omitted: 2}))
 	golden(t, "supervise.review_rework", prompts.RenderSuperviseReviewRework(prompts.SuperviseReviewRework{Round: 1, Max: 2, Count: 2, Blocking: 1,
 		Findings: "1. P0 login/view.swift:11 横屏仍会走旧路径 → 改成 layout()\n2. P2 命名"}))
 }
 
-func blockedTrackerCount(s *Service) int {
-	s.autoRuns.mu.Lock()
-	defer s.autoRuns.mu.Unlock()
-	return len(s.autoRuns.blockedSince)
-}
-
-func blockedTrackerHas(s *Service, runID string) bool {
-	s.autoRuns.mu.Lock()
-	defer s.autoRuns.mu.Unlock()
-	_, ok := s.autoRuns.blockedSince[runID]
-	return ok
-}
+func blockedTrackerCount(s *Service) int           { return s.codeReviewCoord().BlockedCount() }
+func blockedTrackerHas(s *Service, id string) bool { return s.codeReviewCoord().HasBlocked(id) }
 
 func TestAutoReviewBlockedFastFailAndCleanup(t *testing.T) {
 	t.Run("status blocked past threshold fails fast and cleans resources", func(t *testing.T) {
@@ -1164,9 +1137,7 @@ func TestAutoReviewBlockedTrackerCleanupAndConcurrency(t *testing.T) {
 		}
 
 		// Seed a stale orphan entry and verify autoReviewTick prunes it.
-		s.autoRuns.mu.Lock()
-		s.autoRuns.blockedSince["rv_stale_deleted"] = autoReviewBlocked{sessionID: "s-gone", since: t0}
-		s.autoRuns.mu.Unlock()
+		s.codeReviewCoord().NoteBlocked("rv_stale_deleted", "s-gone", t0)
 		s.autoReviewTick(ctx, t0.Add(time.Minute))
 		if blockedTrackerCount(s) != 0 {
 			t.Fatalf("stale orphan entry was not pruned: %d", blockedTrackerCount(s))
@@ -1230,5 +1201,101 @@ func TestAutoReviewBlockedTrackerCleanupAndConcurrency(t *testing.T) {
 		if blockedTrackerCount(s) != 0 {
 			t.Fatalf("concurrent transitions leaked %d tracker entries", blockedTrackerCount(s))
 		}
+	})
+}
+
+func TestAutoReviewGovernancePR2(t *testing.T) {
+	ctx := context.Background()
+	t.Run("serialization leader guard anti-skip and observability", func(t *testing.T) {
+		s, f, todo, n := supervisedReview(t)
+		cur := todoNow(s, todo.ID)
+		if !cur.Supervision.AutoReviewRunning || len(watchSignals(cur, nil, time.Now())) != 0 {
+			t.Fatalf("expected AutoReviewRunning=true and silent watchSignals: %+v", cur.Supervision)
+		}
+		if _, err := s.reportToSupervisor(ctx, "box", "s1", json.RawMessage(`{"kind":"done","text":"done","skip_review":true}`), time.Now()); err == nil {
+			t.Fatal("expected worker skip_review rejection")
+		}
+		if rep, err := s.reportToSupervisor(ctx, "box", "s1", json.RawMessage(`{"kind":"done","text":"finished"}`), time.Now()); err != nil || !strings.Contains(rep, "auto_review_running") {
+			t.Fatalf("reportToSupervisor(done) = (%q, %v)", rep, err)
+		}
+		if _, err := s.toolTaskReview(ctx, cur.Supervision.Supervisor, json.RawMessage(fmt.Sprintf(`{"todo_id":%q,"verdict":"accepted","note":"ok"}`, todo.ID))); err == nil || !strings.Contains(err.Error(), "auto-review is still running") {
+			t.Fatalf("expected accept refusal while auto-review running, got %v", err)
+		}
+		if got, err := s.toolTodoGet(ctx, "box", cur.Supervision.Supervisor, json.RawMessage(fmt.Sprintf(`{"id":%q}`, todo.ID))); err != nil || !strings.Contains(got, "auto_review_running: true") {
+			t.Fatalf("todo_get = (%q, %v)", got, err)
+		}
+		a := autoReviewOf(s, todo.ID)
+		n.answer(f, a.SessionID, "LGTM\n<review-findings count=\"0\" blocking=\"0\"/>")
+		s.autoReviewTurnEnded(ctx, "box", a.SessionID)
+		if v := todoNow(s, todo.ID).Supervision; v.AutoReviewRunning || v.State != reviewPending || v.AutoReview.Outcome != assistantwire.AutoReviewOutcomeClean {
+			t.Fatalf("expected clean pending_review: %+v", v.AutoReview)
+		}
+	})
+	t.Run("hard 2-round rework cap budget breach and direction policy", func(t *testing.T) {
+		s, f, todo, n := supervisedReview(t)
+		five := 5
+		_, _ = s.updateSettings(ctx, func(st *Settings) error { st.MaxReworkRounds = &five; return nil })
+		a := autoReviewOf(s, todo.ID)
+		_, _, _ = s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
+			now := time.Now().UTC()
+			v.Reviews, v.StalledReworkRounds = []TaskReview{{At: now, Verdict: reviewRework, By: reviewerBy, Round: 1}, {At: now, Verdict: reviewRework, ReworkKind: reworkSubstantiveNew, Round: 2}, {At: now, Verdict: reviewRework, By: reviewerBy, Round: 3}}, 0
+			return true
+		})
+		n.answer(f, a.SessionID, "P0 bug\n<review-findings count=\"1\" blocking=\"1\"/>")
+		s.autoReviewTurnEnded(ctx, "box", a.SessionID)
+		if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending || v.AutoReview.Outcome != assistantwire.AutoReviewOutcomeReworkCapReached || v.AutoReview.Blocking != 1 {
+			t.Fatalf("expected rework_cap_reached: state=%q review=%+v", v.State, v.AutoReview)
+		}
+		s2, f2, todo2, _ := supervisedReview(t)
+		a2 := autoReviewOf(s2, todo2.ID)
+		f2.mu.Lock()
+		f2.hello.Agents.Review.MaxToolCalls = 2
+		f2.nodes[DeviceSessionItems] = func(_ string, _ json.RawMessage) (any, error) {
+			return map[string]any{"items": []proto.Item{{Seq: 1, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Read"}, {Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Grep"}, {Seq: 3, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Read"}}}, nil
+		}
+		f2.mu.Unlock()
+		f2.setSessions("box", reviewWorker(proto.StatusIdle), proto.Session{SessionID: a2.SessionID, MachineID: "box", Cwd: reviewCopy, Agent: "claude", Status: proto.StatusWorking})
+		s2.autoReviewTick(ctx, a2.StartedAt.Add(30*time.Second))
+		if v := todoNow(s2, todo2.ID).Supervision; v.State != reviewPending || v.AutoReview.Outcome != assistantwire.AutoReviewOutcomeBudgetExceeded || v.AutoReview.ToolCalls != 3 {
+			t.Fatalf("expected budget_exceeded: state=%q review=%+v", v.State, v.AutoReview)
+		}
+		e := directionFilingEnv(t, nil)
+		if code, _ := doRoute(t, e.s, http.MethodPut, "/api/v1/assistant/directions/conv_lead_a/auto-review-policy", `{"auto_review_policy":"before_leader"}`, roleFull); code != http.StatusOK || e.s.directionOf("conv_lead_a").AutoReviewPolicy != assistantwire.AutoReviewPolicyBeforeLeader {
+			t.Fatalf("PUT policy failed: code=%d policy=%q", code, e.s.directionOf("conv_lead_a").AutoReviewPolicy)
+		}
+		if res := e.s.toolPersonaSettings(ctx, ToolCall{MachineID: "box", SessionID: "conv_lead_a"}, json.RawMessage(`{"action":"set","key":"direction.conv_lead_a.auto_review_policy","value":"off"}`)); !res.IsError {
+			t.Fatalf("direction lead must not set own auto_review_policy: %+v", res)
+		}
+		// P0-1 & P1-3 & P2-4: mid-RPC FlightResult fallback avoids whySilent on cross-path close, and human close cancels active auto-review + drops held done report.
+		s3, f3, todo3, _ := supervisedReview(t)
+		a3 := autoReviewOf(s3, todo3.ID)
+		fl3, _, ok3 := s3.codeReviewCoord().FlightOf(a3.ID)
+		if !ok3 {
+			t.Fatal("expected flight binding")
+		}
+		f3.mu.Lock()
+		f3.nodes[DeviceSessionItems] = func(_ string, _ json.RawMessage) (any, error) {
+			s3.codeReviewCoord().Flights().Complete(fl3, assistantwire.CodeReviewResult{Reply: "OK\n<review-findings count=\"0\" blocking=\"0\"/>", Outcome: assistantwire.AutoReviewOutcomeClean})
+			return nil, errors.New("session closed")
+		}
+		f3.mu.Unlock()
+		s3.autoReviewTurnEnded(ctx, "box", a3.SessionID)
+		if v := todoNow(s3, todo3.ID).Supervision; v.AutoReview.State != autoClean || v.AutoReview.Outcome != assistantwire.AutoReviewOutcomeClean {
+			t.Fatalf("expected post-ReadReplyAndBudget FlightResult clean fallback, got %+v", v.AutoReview)
+		}
+		s4, _, todo4, _ := supervisedReview(t)
+		_, _ = s4.reportToSupervisor(ctx, "box", "s1", json.RawMessage(`{"kind":"done","text":"done"}`), time.Now())
+		doneTrue := true
+		if _, err := s4.editTodo(ctx, todo4.ID, db.TodoEdit{Done: &doneTrue}); err != nil {
+			t.Fatalf("human editTodo close: %v", err)
+		}
+		waitFor(t, "human close cancels active auto_review", func() bool { return autoReviewOf(s4, todo4.ID).State == autoCancelled })
+		s4.supervise.mu.Lock()
+		for _, g := range s4.supervise.pending {
+			if g.Todo == todo4.ID && g.Kind == sigReport && g.Report == upReportDone {
+				t.Fatalf("cancelled auto-review left held done report pending: %+v", g)
+			}
+		}
+		s4.supervise.mu.Unlock()
 	})
 }

@@ -10,5 +10,12 @@
   "saved": "已保存「{name}」的说明",
   "save_failed": "保存说明失败：{error}",
   "count": "{count}/{max}",
-  "edited": "编辑于 {when}"
+  "edited": "编辑于 {when}",
+  "auto_review_policy": "自动代码评审",
+  "policy_inherit": "跟随全局设置",
+  "policy_off": "关闭",
+  "policy_on_demand": "仅手动触发",
+  "policy_before_leader": "主管验收前自动评审",
+  "policy_saved": "已保存「{name}」的自动评审策略",
+  "policy_save_failed": "保存自动评审策略失败：{error}"
 }

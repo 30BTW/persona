@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -16,6 +17,14 @@ import (
 func directionPromptSettingKey(id string) string { return settings.DirectionPromptKey(id) }
 
 func directionPromptSettingID(key string) (string, bool) { return settings.DirectionPromptID(key) }
+
+func directionAutoReviewPolicySettingKey(id string) string {
+	return settings.DirectionAutoReviewPolicyKey(id)
+}
+
+func directionAutoReviewPolicySettingID(key string) (string, bool) {
+	return settings.DirectionAutoReviewPolicyID(key)
+}
 
 // directionOwnSettings adds the current directions to the ordinary settings catalog. Reads stay available to every
 // assistant conversation; toolPersonaSettings enforces the main-only write boundary before dispatch.
@@ -54,6 +63,27 @@ func (s *Service) directionOwnSettings(ctx context.Context) []ownSetting {
 			},
 			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 				return s.setDirectionPromptSetting(ctx, id, name, raw)
+			},
+		}, ownSetting{Setting: Setting{
+			Key:   directionAutoReviewPolicySettingKey(id),
+			Title: "Direction auto-review policy: " + name,
+			About: "controls automatic independent code review for tasks in this direction: inherit (global review.code), off, on_demand, or before_leader; " +
+				"any assistant conversation may read it, but only the main conversation may propose a change",
+			Value:   `"inherit" (or ""), "off", "on_demand", or "before_leader"`,
+			Actions: []string{"get", "set"},
+		},
+			cardTitle: func(l i18n.Lang) string {
+				return i18n.T(l, "assistant-settings_tool.title_direction_auto_review_policy", i18n.Args{"name": name})
+			},
+			get: func(ctx context.Context) (string, error) {
+				d := s.directionOf(id)
+				if d == nil {
+					return "", errNoDirection
+				}
+				return codereview.DisplayDirectionPolicy(d.AutoReviewPolicy), nil
+			},
+			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+				return s.setDirectionAutoReviewPolicySetting(ctx, id, name, raw)
 			},
 		})
 	}
@@ -136,6 +166,45 @@ func (s *Service) setDirectionPromptSetting(ctx context.Context, id, name string
 				return "", err
 			}
 			return key + " updated; the lead takes it on its next idle send and new direction Agents receive it.", nil
+		},
+	}, nil
+}
+
+func (s *Service) setDirectionAutoReviewPolicySetting(ctx context.Context, id, name string, raw json.RawMessage) (*ownChange, error) {
+	d := s.directionOf(id)
+	if d == nil || !slices.Contains(s.settings(ctx).Leaders, id) {
+		return nil, errNoDirection
+	}
+	before := d.AutoReviewPolicy
+	after, err := codereview.ParseDirectionPolicy(raw)
+	if err != nil {
+		return nil, err
+	}
+	key := directionAutoReviewPolicySettingKey(id)
+	if after == before {
+		return &ownChange{summary: key + " is unchanged"}, nil
+	}
+	if s.store() == nil {
+		return nil, errors.New("no database on this hub")
+	}
+	shownBefore, shownAfter := codereview.DisplayDirectionPolicy(before), codereview.DisplayDirectionPolicy(after)
+	return &ownChange{
+		applyChecksProposal: true,
+		preview:             &settingChangePreview{before: shownBefore, after: shownAfter},
+		proposalDigest:      settingProposalDigest(key, "set", shownBefore, shownAfter),
+		cardText: func(l i18n.Lang) string {
+			return i18n.T(l, "assistant-settings_tool.change_direction_auto_review_policy", i18n.Args{
+				"name": name, "before": shownBefore, "after": shownAfter,
+			})
+		},
+		apply: func(ctx context.Context) (string, error) {
+			if _, err := s.setDirectionAutoReviewPolicy(ctx, id, after, &before, true); err != nil {
+				if errors.Is(err, errPolicyChanged) || errors.Is(err, errNoDirection) {
+					return "", fmt.Errorf("%w: %v", approvalops.ErrStale, err)
+				}
+				return "", err
+			}
+			return key + " updated to " + shownAfter + ".", nil
 		},
 	}, nil
 }

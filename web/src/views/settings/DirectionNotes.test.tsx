@@ -92,12 +92,44 @@ describe("DirectionNotes", () => {
     const calls: { path: string; init?: { method?: string; json?: unknown } }[] = [];
     const fake = (async (path: string, init?: { method?: string; json?: unknown }) => {
       calls.push({ path, init });
+      if (path.endsWith("/auto-review-policy")) return { auto_review_policy: "before_leader" };
       return path.endsWith("/notes") ? { notes: "kept" } : { leaders: LEADERS };
     }) as unknown as Parameters<typeof directionNotesDeps>[0];
     const deps = directionNotesDeps(fake);
     expect(await deps.list()).toHaveLength(3);
     expect(await deps.save("conv a", "x")).toBe("kept");
     expect(calls[1]).toMatchObject({ path: "/assistant/directions/conv%20a/notes", init: { method: "PUT", json: { notes: "x" } } });
+    expect(await deps.savePolicy!("conv a", "before_leader")).toBe("before_leader");
+    expect(calls[2]).toMatchObject({
+      path: "/assistant/directions/conv%20a/auto-review-policy",
+      init: { method: "PUT", json: { auto_review_policy: "before_leader" } },
+    });
+  });
+
+  it("changes and reverts direction auto_review_policy on save failure", async () => {
+    const savePolicy = vi.fn(async (_id: string, policy: "" | "off" | "on_demand" | "before_leader") => policy);
+    await mount({
+      list: async () => [{ ...LEADERS[0], auto_review_policy: "on_demand" }, LEADERS[1]],
+      save: vi.fn(),
+      savePolicy,
+    });
+    const sel = host.querySelector<HTMLSelectElement>('[data-direction="conv_a"] select')!;
+    expect(sel.value).toBe("on_demand");
+    await act(async () => {
+      sel.value = "before_leader";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(savePolicy).toHaveBeenCalledWith("conv_a", "before_leader");
+    expect(sel.value).toBe("before_leader");
+    expect(toast).toHaveBeenCalledWith(t("settings-directionnotes.policy_saved", { name: "Weather" }), "ok");
+
+    savePolicy.mockRejectedValueOnce(new Error("forbidden"));
+    await act(async () => {
+      sel.value = "off";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(sel.value).toBe("before_leader");
+    expect(toast.mock.calls.at(-1)?.[1]).toBe("error");
   });
 
   it("opens the shared new-conversation permission setting from a direction", async () => {

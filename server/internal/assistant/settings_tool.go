@@ -496,6 +496,9 @@ func (s *Service) checkPersonaSettingLocation(ctx context.Context, call ToolCall
 	if _, ok := directionPromptSettingID(a.Key); ok && a.Action == "set" && (call.SessionID == "" || call.SessionID != s.settings(ctx).Main) {
 		return errors.New("only the main conversation may change direction prompts")
 	}
+	if _, ok := directionAutoReviewPolicySettingID(a.Key); ok && a.Action == "set" && (call.SessionID == "" || call.SessionID != s.settings(ctx).Main) {
+		return errors.New("only the main conversation may change direction auto-review policies")
+	}
 	return nil
 }
 
@@ -551,6 +554,9 @@ func (s *Service) managedSettingTool(ctx context.Context, call ToolCall, a perso
 		return fail(fmt.Errorf("%s is no longer a managed built-in setting", a.Key))
 	}
 	if _, ok := directionPromptSettingID(a.Key); ok {
+		return proto.TextResult(errNoDirection.Error(), true), true
+	}
+	if _, ok := directionAutoReviewPolicySettingID(a.Key); ok {
 		return proto.TextResult(errNoDirection.Error(), true), true
 	}
 	// A disabled manager module still owns its stored setting. Its key does

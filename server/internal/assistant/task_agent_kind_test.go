@@ -212,6 +212,7 @@ func supervisedAgentKindReview(t *testing.T, st Store) (*Service, *fakeHub, Todo
 	s, f, todo, _ := autoReviewTask(t, st)
 	f.mu.Lock()
 	f.hello.Agents.Review = assistantwire.ReviewConfig{Launcher: "codex-review", Model: "review-model"}
+	f.hello.Models.Launchers["box"] = append(f.hello.Models.Launchers["box"], ConfiguredLauncher{Launcher: proto.Launcher{Name: "codex-review", Agent: "codex"}, AgentType: "codex"})
 	f.startReply = func(params map[string]any, sess *proto.Session) *proto.StartInstead {
 		if params["launcher"] == "codex-review" {
 			sess.Agent = "codex"

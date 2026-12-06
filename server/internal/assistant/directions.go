@@ -74,8 +74,9 @@ type direction struct {
 	// it idle (its leader's block, or "" once it is no leader) and, before any did, by the first notes save while it
 	// leads (the block of the notes before that save); nil while unknown. RoleInEffect is the role policy sent with it.
 	// A direction ended or made again keeps both until an idle send, so a working process never gets a new fingerprint.
-	NotesInEffect *string `json:"notes_in_effect,omitempty"`
-	RoleInEffect  string  `json:"role_in_effect,omitempty"`
+	NotesInEffect    *string                        `json:"notes_in_effect,omitempty"`
+	RoleInEffect     string                         `json:"role_in_effect,omitempty"`
+	AutoReviewPolicy assistantwire.AutoReviewPolicy `json:"auto_review_policy,omitempty"`
 }
 
 type leaderTold struct {
@@ -587,11 +588,12 @@ type leaderView struct {
 	Progress *leaderProgress `json:"progress,omitempty"`
 	// Notes: what the owner wrote for the direction (direction_notes.go), NotesAt when (null with no notes: the
 	// value a save sends back as notes_at, #11392); the leader and the direction's new Agents are given them.
-	Notes   string     `json:"notes,omitempty"`
-	NotesAt *time.Time `json:"notes_at"`
-	By      string     `json:"by"`
-	At      time.Time  `json:"at"`
-	EndedAt *time.Time `json:"ended_at,omitempty"`
+	Notes            string                         `json:"notes,omitempty"`
+	NotesAt          *time.Time                     `json:"notes_at"`
+	AutoReviewPolicy assistantwire.AutoReviewPolicy `json:"auto_review_policy,omitempty"`
+	By               string                         `json:"by"`
+	At               time.Time                      `json:"at"`
+	EndedAt          *time.Time                     `json:"ended_at,omitempty"`
 }
 
 // directionLeaderView is one direction's read model, shared by creation, progress writes and GET leaders.
@@ -602,7 +604,7 @@ func directionLeaderView(id string, d *direction, title string, pnames map[strin
 	}
 	v := leaderView{LeaderChangedEvent: assistantwire.LeaderChangedEvent{ID: id, Title: title, Name: name,
 		Project: d.Project, Ended: d.EndedAt != nil}, Progress: d.Progress, Notes: d.Notes, NotesAt: d.NotesAt,
-		By: d.By, At: d.At, EndedAt: d.EndedAt}
+		AutoReviewPolicy: d.AutoReviewPolicy, By: d.By, At: d.At, EndedAt: d.EndedAt}
 	if d.Outside != nil {
 		v.External, v.MachineID, v.SessionID = true, d.Outside.MachineID, d.Outside.SessionID
 	} else if d.MachineID != "" {
@@ -648,6 +650,34 @@ func (s *Service) directionList(ctx context.Context) ([]leaderView, error) {
 		return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID))
 	})
 	return list, nil
+}
+
+// todoDirectionPolicy returns the auto-review policy configured on the direction supervising t (or inherit "").
+func (s *Service) todoDirectionPolicy(_ context.Context, t Todo) assistantwire.AutoReviewPolicy {
+	if t.Supervision == nil {
+		return assistantwire.AutoReviewPolicyInherit
+	}
+	if sup := t.Supervision.Supervisor; sup != "" {
+		if d := s.directionOf(sup); d != nil {
+			return d.AutoReviewPolicy
+		}
+		if s.agentSupervised(t) {
+			if lt, _, _ := s.leaderAbove(t); lt.ID != "" {
+				if lt.Supervision != nil && lt.Supervision.Supervisor != "" {
+					if d := s.directionOf(lt.Supervision.Supervisor); d != nil {
+						return d.AutoReviewPolicy
+					}
+				} else if d := s.directionOf(lt.Origin); d != nil {
+					return d.AutoReviewPolicy
+				}
+			}
+		}
+		return assistantwire.AutoReviewPolicyInherit
+	}
+	if d := s.directionOf(t.Origin); d != nil {
+		return d.AutoReviewPolicy
+	}
+	return assistantwire.AutoReviewPolicyInherit
 }
 
 // conversationMachine is where conversation sid runs: machine when the app named one, the main conversation's

@@ -10,5 +10,12 @@
   "saved": "「{name}」のメモを保存しました",
   "save_failed": "メモを保存できませんでした：{error}",
   "count": "{count}/{max}",
-  "edited": "{when}に編集"
+  "edited": "{when}に編集",
+  "auto_review_policy": "自動コードレビュー",
+  "policy_inherit": "全体の既定に従う",
+  "policy_off": "オフ",
+  "policy_on_demand": "手動のみ",
+  "policy_before_leader": "リーダー確認前に自動レビュー",
+  "policy_saved": "「{name}」の自動レビュー方針を保存しました",
+  "policy_save_failed": "自動レビュー方針を保存できませんでした：{error}"
 }

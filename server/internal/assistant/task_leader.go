@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -827,6 +828,12 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	if t.DoneAt != nil && (a.Verdict == reviewRework || a.Verdict == reviewNeedsUser) {
 		return "", fmt.Errorf("task %s is done already (%s): hand out a new worker for what is left", t.ID, cmp.Or(t.DoneReason, "closed"))
 	}
+	reviewFallback := codereview.BudgetLimits(s.reviewConfig(ctx)).MaxDuration
+	if a.Verdict == reviewAccepted && t.Supervision != nil && t.Supervision.AutoReview != nil {
+		if err := codereview.RunningAcceptRefusal(t.Supervision.AutoReview.viewInput(t.ID, time.Now().UTC()), reviewFallback); err != nil {
+			return "", err
+		}
+	}
 	if a.Verdict == reviewAccepted {
 		if err := s.todoCloseDeclineError(ctx, t); err != nil {
 			return "", err
@@ -853,7 +860,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	}
 	verdict, note := a.Verdict, clip(a.Note, 2000)
 	over, overSafetyCap, overCount := false, false, 0
-	var criteriaErr, findingErr error
+	var criteriaErr, findingErr, autoReviewErr error
 	var closing *taskReviewClose
 	if verdict == reviewAccepted || verdict == reviewCancelled {
 		reason := cmp.Or(clip(oneLine(note), 80), "验收通过") // i18n-ignore: done_reason, as a conversation's review writes it
@@ -890,6 +897,11 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	modelLed := s.modelLedOrchestration(ctx)
 	reworkCap := s.maxReworkRounds(ctx)
 	v, _, err := s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
+		if verdict == reviewAccepted && v.AutoReview != nil {
+			if autoReviewErr = codereview.RunningAcceptRefusal(v.AutoReview.viewInput(t.ID, time.Now().UTC()), reviewFallback); autoReviewErr != nil {
+				return false
+			}
+		}
 		if verdict == reviewAccepted {
 			if modelLed {
 				criteriaErr = modelLedReviewCriteriaError(v.DoneWhen, note, a.Checks)
@@ -929,8 +941,14 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	if findingErr != nil {
 		return "", findingErr
 	}
+	if autoReviewErr != nil {
+		return "", autoReviewErr
+	}
 	if criteriaErr != nil {
 		return "", criteriaErr
+	}
+	if v.AutoReview != nil && v.AutoReview.State == autoRunning && (verdict != reviewAccepted || !v.AutoReview.StartedAt.IsZero()) {
+		s.endAutoReview(ctx, t.ID, v.AutoReview.ID, reviewEnd{cancelled: whyDecided})
 	}
 	if verdict == reviewNeedsUser && up == "" {
 		up = s.settings(ctx).Main // reworked too often with nobody above the leader: the main conversation

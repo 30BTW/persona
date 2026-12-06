@@ -192,24 +192,6 @@ func TestSessionReviewSeedContainsOnlyUserAsksAndRealDiff(t *testing.T) {
 	}
 }
 
-func TestSessionReviewFindingsCountParsing(t *testing.T) {
-	for _, tc := range []struct {
-		name, raw, displayed string
-		count                int
-	}{
-		{"quoted", "Finding\n<review-findings count=\"2\" blocking=\"1\"/>", "Finding", 2},
-		{"unquoted and whitespace", "Finding\n<review-findings count=3 blocking = 0 />", "Finding", 3},
-		{"last marker wins and all are hidden", "A <review-findings count=\"3\" blocking=\"1\"/>\nB\n<review-findings count=\"1\" blocking=\"0\"/>", "A \nB", 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			displayed, count, _, ok := parseReviewFindings(tc.raw)
-			if !ok || displayed != tc.displayed || count != tc.count {
-				t.Fatalf("parseReviewFindings(%q) = %q, %d, %v; want %q, %d, true", tc.raw, displayed, count, ok, tc.displayed, tc.count)
-			}
-		})
-	}
-}
-
 func TestSessionReviewRunningIsUniqueAndReviewerHidden(t *testing.T) {
 	fx := newSessionReviewFixture(t)
 	_, reviewer := fx.start(t)

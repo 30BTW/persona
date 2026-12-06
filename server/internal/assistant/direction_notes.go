@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -157,8 +159,68 @@ func (s *Service) setDirectionNotesMode(ctx context.Context, id, notes string, f
 	return notes, at, nil
 }
 
-// directionNotesRoutes: the owner writes a direction's notes. GET /api/v1/assistant/leaders reads them.
+var errPolicyChanged = errors.New("the direction's auto-review policy changed since it was read")
+
+// setDirectionAutoReviewPolicy updates direction id's auto-review policy (nil expected skips CAS).
+// Lock order mirrors setDirectionNotesMode: s.prefs.change -> s.directions.mu.
+func (s *Service) setDirectionAutoReviewPolicy(ctx context.Context, id string, policy assistantwire.AutoReviewPolicy, expected *assistantwire.AutoReviewPolicy, requireCurrent bool) (assistantwire.AutoReviewPolicy, error) {
+	if !policy.Valid() {
+		return "", fmt.Errorf("invalid auto_review_policy %q", policy)
+	}
+	if requireCurrent {
+		s.prefs.change.Lock()
+		defer s.prefs.change.Unlock()
+	}
+	b := &s.directions
+	b.mu.Lock()
+	if !s.directionsLocked(ctx) {
+		b.mu.Unlock()
+		return "", errors.New("the directions could not be read")
+	}
+	d := b.m[id]
+	if d == nil || (requireCurrent && !slices.Contains(s.settings(ctx).Leaders, id)) {
+		b.mu.Unlock()
+		return "", errNoDirection
+	}
+	if expected != nil && d.AutoReviewPolicy != *expected {
+		b.mu.Unlock()
+		return "", errPolicyChanged
+	}
+	if d.AutoReviewPolicy == policy {
+		b.mu.Unlock()
+		return policy, nil
+	}
+	prev := d.AutoReviewPolicy
+	d.AutoReviewPolicy = policy
+	if err := s.saveDirectionsCheckedLocked(ctx); err != nil {
+		d.AutoReviewPolicy = prev
+		b.mu.Unlock()
+		return "", err
+	}
+	b.mu.Unlock()
+	s.directionsSoon()
+	return policy, nil
+}
+
+// directionNotesRoutes: the owner writes a direction's notes or auto-review policy. GET /api/v1/assistant/leaders reads them.
 func (s *Service) directionNotesRoutes() {
+	s.handle("PUT /api/v1/assistant/directions/{id}/auto-review-policy", func(w http.ResponseWriter, r *http.Request) {
+		if !fullRole(r) {
+			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change directions"))
+			return
+		}
+		req, err := codereview.DecodeDirectionPolicyRequest(r)
+		if err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		policy, err := s.setDirectionAutoReviewPolicy(r.Context(), r.PathValue("id"), req.AutoReviewPolicy, nil, false)
+		if err != nil {
+			writeDirectionNotesError(w, err)
+			return
+		}
+		apierr.WriteJSON(w, assistantwire.DirectionAutoReviewPolicyResponse{AutoReviewPolicy: policy})
+	})
 	s.handle("PUT /api/v1/assistant/directions/{id}/notes", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change directions"))

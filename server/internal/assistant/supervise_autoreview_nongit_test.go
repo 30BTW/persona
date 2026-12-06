@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -24,9 +24,33 @@ import (
 )
 
 const (
-	nonGitWorkspace = "/workspace/project"
-	nonGitNotesDir  = "/workspace/ops-notes"
+	nonGitWorkspace              = "/workspace/project"
+	nonGitNotesDir               = "/workspace/ops-notes"
+	methodReviewFsTaskList       = "fs.task.list"
+	methodReviewFsList           = "fs.list"
+	methodReviewFsStat           = "fs.stat"
+	methodReviewWorkspaceResolve = "workspace.resolve"
 )
+
+type reviewDirEntry struct {
+	Name       string `json:"name"`
+	Dir        bool   `json:"dir"`
+	Symlink    bool   `json:"symlink,omitempty"`
+	LinkTarget string `json:"link_target,omitempty"`
+	LinkBroken bool   `json:"link_broken,omitempty"`
+}
+
+type reviewDirList struct {
+	Path      string           `json:"path"`
+	Entries   []reviewDirEntry `json:"entries"`
+	Truncated bool             `json:"truncated"`
+}
+
+func reviewDirListHandler(path string, entries ...reviewDirEntry) nodeAnswer {
+	return func(_ string, _ json.RawMessage) (any, error) {
+		return reviewDirList{Path: path, Entries: entries}, nil
+	}
+}
 
 func nonGitErr() error {
 	return &rpc.Error{Code: proto.CodeNotGit, Message: "not a Git repository"}
@@ -363,9 +387,7 @@ func TestAutoReviewNonGitParentBoundRepoCrossMachineIgnored(t *testing.T) {
 		probed = append(probed, req.Cwd)
 		return nil, nonGitErr()
 	}
-	f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-		return reviewDirList{Path: nonGitNotesDir, Entries: []reviewDirEntry{{Name: "notes.md", Dir: false}}}, nil
-	}
+	f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitNotesDir, reviewDirEntry{Name: "notes.md", Dir: false})
 	f.mu.Unlock()
 
 	s.superviseJudged(t.Context(), todo, time.Now(), taskDoneCheck{Verdict: verdictDone, Reason: "Done"}, nil)
@@ -388,9 +410,7 @@ func TestAutoReviewNonGitLinkedWorktreeAndDotGitSecurity(t *testing.T) {
 	t.Run("Priority 2 main checkout rejected as whyReviewMain", func(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceExisting, nil)
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{{Name: "service-a", Dir: true}}}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true})
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -457,21 +477,19 @@ func TestAutoReviewNonGitLinkedWorktreeAndDotGitSecurity(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceScratch, nil)
 		var probed []string
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{{Name: "service-a", Dir: true}}}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true})
 		f.nodes[methodReviewFsStat] = func(_ string, raw json.RawMessage) (any, error) {
-			var req reviewStatRequest
+			var req struct{ Paths []string }
 			_ = json.Unmarshal(raw, &req)
-			stats := make([]reviewPathStat, 0, len(req.Paths))
+			stats := make([]map[string]any, 0, len(req.Paths))
 			for _, p := range req.Paths {
 				if strings.HasSuffix(p, "/.git") {
-					stats = append(stats, reviewPathStat{Path: p, Entry: "dir", Symlink: true, LinkTarget: "/outside/secret/.git", LinkReal: "/outside/secret/.git"})
+					stats = append(stats, map[string]any{"path": p, "kind": "dir", "symlink": true, "link_target": "/outside/secret/.git", "link_real": "/outside/secret/.git"})
 				} else {
-					stats = append(stats, reviewPathStat{Path: p, Entry: "dir"})
+					stats = append(stats, map[string]any{"path": p, "kind": "dir"})
 				}
 			}
-			return reviewStatResponse{Stats: stats}, nil
+			return map[string]any{"stats": stats}, nil
 		}
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
@@ -500,9 +518,7 @@ func TestAutoReviewNonGitLinkedWorktreeAndDotGitSecurity(t *testing.T) {
 	t.Run("forged gitdir foreign worktree rejected on Priority 2", func(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceScratch, nil)
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{{Name: "service-a", Dir: true}}}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true})
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -535,9 +551,7 @@ func TestAutoReviewNonGitLinkedWorktreeAndDotGitSecurity(t *testing.T) {
 	t.Run("worktree.status RPC failure on candidate fails closed", func(t *testing.T) {
 		s, f, todo, _ := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceExisting, nil)
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{{Name: "service-a", Dir: true}}}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true})
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -566,9 +580,7 @@ func TestAutoReviewNonGitLinkedWorktreeAndDotGitSecurity(t *testing.T) {
 	t.Run("autoReviewSource re-verifies resolved repo worktree before rework", func(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceExisting, nil)
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{{Name: "service-a", Dir: true}}}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true})
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -693,19 +705,17 @@ func TestAutoReviewNonGitSymlinkedParentDir(t *testing.T) {
 	s, f, todo, n := nonGitAutoReviewTask(t, nil, logicalParent, workspaceScratch, nil)
 	f.mu.Lock()
 	f.nodes[methodReviewWorkspaceResolve] = func(_ string, raw json.RawMessage) (any, error) {
-		var in reviewResolveRequest
+		var in struct{ Path string }
 		_ = json.Unmarshal(raw, &in)
 		if proto.NodeKey(in.Path) == proto.NodeKey(logicalParent) {
 			return proto.Workspace{Cwd: realParent, Available: true}, nil
 		}
 		return proto.Workspace{Cwd: in.Path, Available: true}, nil
 	}
-	f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-		return reviewDirList{Path: logicalParent, Entries: []reviewDirEntry{
-			{Name: "service-a", Dir: true},
-			{Name: "escape", Dir: true, Symlink: true, LinkTarget: "/outside/secret"},
-		}}, nil
-	}
+	f.nodes[methodReviewFsTaskList] = reviewDirListHandler(logicalParent,
+		reviewDirEntry{Name: "service-a", Dir: true},
+		reviewDirEntry{Name: "escape", Dir: true, Symlink: true, LinkTarget: "/outside/secret"},
+	)
 	f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 		var req proto.GitReviewRequest
 		_ = json.Unmarshal(raw, &req)
@@ -751,12 +761,7 @@ func TestAutoReviewNonGitParentMultiRepoDeterministic(t *testing.T) {
 	t.Run("picks primary changed repo and notes sibling", func(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceExisting, nil)
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{
-				{Name: "service-a", Dir: true},
-				{Name: "service-b", Dir: true},
-			}}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true}, reviewDirEntry{Name: "service-b", Dir: true})
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -801,12 +806,7 @@ func TestAutoReviewNonGitParentMultiRepoDeterministic(t *testing.T) {
 	t.Run("equal file count tie-breaks lexicographically", func(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceExisting, nil)
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{
-				{Name: "service-b", Dir: true},
-				{Name: "service-a", Dir: true},
-			}}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-b", Dir: true}, reviewDirEntry{Name: "service-a", Dir: true})
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -852,9 +852,7 @@ func TestAutoReviewNonGitParentMultiRepoDeterministic(t *testing.T) {
 		targetPath := nonGitWorkspace + "/z-target"
 
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: entries}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, entries...)
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -879,9 +877,7 @@ func TestAutoReviewNonGitParentMultiRepoDeterministic(t *testing.T) {
 			entries = append(entries, reviewDirEntry{Name: fmt.Sprintf("repo-%02d", i), Dir: true})
 		}
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: entries}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, entries...)
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -895,8 +891,8 @@ func TestAutoReviewNonGitParentMultiRepoDeterministic(t *testing.T) {
 		s.superviseJudged(t.Context(), todo, time.Now(), taskDoneCheck{Verdict: verdictDone, Reason: "Updated 10 repos"}, nil)
 		waitFor(t, "reviewer started with capped OtherRepos", func() bool { return autoReviewOf(s, todo.ID).SessionID != "" })
 		a := autoReviewOf(s, todo.ID)
-		if len(a.OtherRepos) != maxReviewOtherRepos+1 {
-			t.Fatalf("len(OtherRepos) = %d (%v), want %d", len(a.OtherRepos), a.OtherRepos, maxReviewOtherRepos+1)
+		if len(a.OtherRepos) != codereview.MaxOtherRepos+1 {
+			t.Fatalf("len(OtherRepos) = %d (%v), want %d", len(a.OtherRepos), a.OtherRepos, codereview.MaxOtherRepos+1)
 		}
 		if !strings.Contains(a.OtherRepos[len(a.OtherRepos)-1], "3 个仓库") {
 			t.Fatalf("overflow summary = %q", a.OtherRepos[len(a.OtherRepos)-1])
@@ -915,12 +911,7 @@ func TestAutoReviewNonGitParentAllDiscoveredClean(t *testing.T) {
 	serviceB := nonGitWorkspace + "/service-b"
 	s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceExisting, nil)
 	f.mu.Lock()
-	f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-		return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{
-			{Name: "service-a", Dir: true},
-			{Name: "service-b", Dir: true},
-		}}, nil
-	}
+	f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true}, reviewDirEntry{Name: "service-b", Dir: true})
 	f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 		var req proto.GitReviewRequest
 		_ = json.Unmarshal(raw, &req)
@@ -951,13 +942,11 @@ func TestAutoReviewNonGitParentSymlinkEscapeRejected(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceScratch, nil)
 		var probed []string
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{
-				{Name: "escape-link", Dir: true, Symlink: true, LinkTarget: "/outside/secret-repo"},
-				{Name: "../outside", Dir: true},
-				{Name: "notes", Dir: true},
-			}}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace,
+			reviewDirEntry{Name: "escape-link", Dir: true, Symlink: true, LinkTarget: "/outside/secret-repo"},
+			reviewDirEntry{Name: "../outside", Dir: true},
+			reviewDirEntry{Name: "notes", Dir: true},
+		)
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -990,12 +979,7 @@ func TestAutoReviewNonGitParentSymlinkEscapeRejected(t *testing.T) {
 	t.Run("defense in depth rejects rev.Root outside run.Cwd", func(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceScratch, nil)
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			// Simulate a stale/TOCTOU listing where Symlink was false before the directory became a symlink.
-			return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{
-				{Name: "swapped", Dir: true},
-			}}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "swapped", Dir: true})
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -1064,12 +1048,7 @@ func TestAutoReviewNonGitParentSymlinkEscapeRejected(t *testing.T) {
 func TestAutoReviewPureNonCodeTaskSkipsGracefully(t *testing.T) {
 	s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitNotesDir, workspaceScratch, nil)
 	f.mu.Lock()
-	f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-		return reviewDirList{Path: nonGitNotesDir, Entries: []reviewDirEntry{
-			{Name: "notes", Dir: true},
-			{Name: "summary.md", Dir: false},
-		}}, nil
-	}
+	f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitNotesDir, reviewDirEntry{Name: "notes", Dir: true}, reviewDirEntry{Name: "summary.md", Dir: false})
 	f.nodes["git.review"] = func(_ string, _ json.RawMessage) (any, error) {
 		return nil, nonGitErr()
 	}
@@ -1225,11 +1204,7 @@ func TestAutoReviewRealErrorsStillFail(t *testing.T) {
 					}
 					return nil, context.DeadlineExceeded
 				}
-				f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-					return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{
-						{Name: "service-a", Dir: true},
-					}}, nil
-				}
+				f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true})
 			},
 			wantErr:  "deadline exceeded",
 			wantList: 1,
@@ -1260,12 +1235,7 @@ func TestAutoReviewRealErrorsStillFail(t *testing.T) {
 
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceExisting, nil)
 		f.mu.Lock()
-		f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-			return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{
-				{Name: "service-a", Dir: true},
-				{Name: "service-b", Dir: true},
-			}}, nil
-		}
+		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true}, reviewDirEntry{Name: "service-b", Dir: true})
 		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 			var req proto.GitReviewRequest
 			_ = json.Unmarshal(raw, &req)
@@ -1304,12 +1274,7 @@ func TestAutoReviewNonGitParentOccupiedChildSkipped(t *testing.T) {
 	peerInA := reviewPeer(serviceA)
 	f.setSessions("box", nonGitReviewWorker(nonGitWorkspace, proto.StatusDone), peerInA)
 	f.mu.Lock()
-	f.nodes[methodReviewFsTaskList] = func(_ string, _ json.RawMessage) (any, error) {
-		return reviewDirList{Path: nonGitWorkspace, Entries: []reviewDirEntry{
-			{Name: "service-a", Dir: true},
-			{Name: "service-b", Dir: true},
-		}}, nil
-	}
+	f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true}, reviewDirEntry{Name: "service-b", Dir: true})
 	f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
 		var req proto.GitReviewRequest
 		_ = json.Unmarshal(raw, &req)
@@ -1347,30 +1312,8 @@ func TestAutoReviewNonGitParentOccupiedChildSkipped(t *testing.T) {
 	}
 }
 
-// Unit tests for P2 helpers: OtherRepos truncation/findings preservation, Windows drive roots,
-// Supervision.clone() deep copy, and North Star weekly runs_started excluding autoSkipped.
+// Unit tests for Supervision.clone() deep copy and North Star weekly runs_started excluding autoSkipped.
 func TestAutoReviewRepoHelpersAndClone(t *testing.T) {
-	if got := nodeParentAndBase(`C:\service-a`); got != "service-a" {
-		t.Fatalf("Windows drive root leaked into label: %q", got)
-	}
-	if got := nodeParentAndBase(`C:\work\service-a`); got != "work/service-a" {
-		t.Fatalf("Windows parent/base = %q, want work/service-a", got)
-	}
-	longName := strings.Repeat("a", 100)
-	labels := reviewRepoLabels([]string{"/ws/" + longName})
-	if utf8.RuneCountInString(labels[0]) > maxReviewRepoLabelRunes {
-		t.Fatalf("label exceeded cap: %d > %d", utf8.RuneCountInString(labels[0]), maxReviewRepoLabelRunes)
-	}
-
-	hugeOthers := make([]string, 20)
-	for i := range hugeOthers {
-		hugeOthers[i] = strings.Repeat("r", 100)
-	}
-	gotFindings := appendOtherReposNote("P1 core/handler.go:42 important finding", hugeOthers)
-	if !strings.Contains(gotFindings, "P1 core/handler.go:42 important finding") {
-		t.Fatalf("appendOtherReposNote wiped findings: %q", gotFindings)
-	}
-
 	orig := &Supervision{
 		AutoReview: &AutoReview{ID: "rv_1", State: autoClean, OtherRepos: []string{"service-a", "service-b"}},
 	}

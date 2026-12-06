@@ -566,9 +566,9 @@ func (s *Service) collectSelfCheckAutoReviewBlocked(ctx context.Context, since, 
 	if s.hub == nil {
 		return 0, ""
 	}
-	cfg := s.reviewConfig(ctx)
-	mode := cfg.PermissionMode()
-	if !cfg.On() || mode == proto.ModeBypass {
+	target := s.autoReviewConfigTarget(ctx)
+	mode := target.Permission
+	if !target.Configured || mode == proto.ModeBypass {
 		return 0, ""
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {

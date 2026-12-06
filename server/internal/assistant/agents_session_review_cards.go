@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -73,6 +74,20 @@ func (s *Service) sessionReviewInteractions(ctx context.Context) ([]proto.Intera
 	return collectPendingReviewCards(reviews, nil, nil), true
 }
 
+func (s *Service) applySessionReviewResult(ctx context.Context, e sessionReview, res assistantwire.CodeReviewResult) {
+	if strings.TrimSpace(res.Reply) != "" && res.FailureText == "" && res.Cancelled == "" {
+		s.finishSessionReview(ctx, e, res.Reply)
+		return
+	}
+	why := cmp.Or(res.FailureText, res.Cancelled, "failed")
+	s.failSessionReview(ctx, e, why)
+}
+
+func (s *Service) followSessionReviewFlight(e sessionReview, fl *codereview.Flight) {
+	<-fl.Done()
+	s.applySessionReviewResult(context.Background(), e, fl.Result())
+}
+
 func (s *Service) sessionReviewTurnEnded(ctx context.Context, machine, sid string) {
 	reviews, err := s.sessionReviewRecords(ctx)
 	if err != nil {
@@ -104,12 +119,50 @@ func (s *Service) sessionReviewTurnEnded(ctx context.Context, machine, sid strin
 		delete(b.taking, run.ID)
 		b.mu.Unlock()
 	}()
-	reply := s.reviewerReply(ctx, machine, sid)
+	coord := s.codeReviewCoord()
+	if res, done := coord.FlightResult(run.ID); done {
+		s.applySessionReviewResult(ctx, run, res)
+		return
+	}
+	if s.hasPendingSessionInteraction(machine, sid) {
+		return
+	}
+	if c, ok := s.session(ctx, machine, sid); ok && s.isHiddenReviewerBlocked(machine, sid, c) {
+		return
+	}
+	reply, usage, readOK := coord.ReadReplyAndBudget(ctx, s.codeReviewHost(), machine, sid)
+	if !readOK || strings.TrimSpace(reply) == "" {
+		if res, done := coord.FlightResult(run.ID); done {
+			s.applySessionReviewResult(ctx, run, res)
+			return
+		}
+	}
+	if readOK {
+		if breached, _, _, code := codereview.EvalBudgetBreach(run.StartedAt, time.Now().UTC(), usage, codereview.BudgetLimits(s.reviewConfig(ctx))); breached {
+			s.failSessionReview(ctx, run, code)
+			return
+		}
+	}
 	if strings.TrimSpace(reply) == "" {
 		s.failSessionReview(ctx, run, "empty_answer")
 		return
 	}
 	s.finishSessionReview(ctx, run, reply)
+}
+
+func (s *Service) completeSessionReviewFlight(ctx context.Context, run sessionReview, res assistantwire.CodeReviewResult) {
+	attempted, cleaned := s.codeReviewCoord().CompleteAndClean(ctx, s.codeReviewHost(), run.ID, run.MachineID, run.ReviewerID, run.Worktree, res)
+	if cleaned {
+		now := time.Now().UTC()
+		_ = s.mutateSessionReview(context.Background(), run.ID, func(v *sessionReview) error {
+			v.CleanedAt = &now
+			return nil
+		})
+		return
+	}
+	if !attempted {
+		s.cleanSessionReview(ctx, run)
+	}
 }
 
 func (s *Service) failSessionReview(ctx context.Context, run sessionReview, why string) {
@@ -125,17 +178,26 @@ func (s *Service) failSessionReview(ctx context.Context, run sessionReview, why 
 	})
 	if changed {
 		s.publishSoon()
-		s.cleanSessionReview(ctx, run)
+		out := assistantwire.AutoReviewOutcomeFailed
+		if why == "timeout" {
+			out = assistantwire.AutoReviewOutcomeTimedOut
+		} else if why == "budget_exceeded" {
+			out = assistantwire.AutoReviewOutcomeBudgetExceeded
+		}
+		usage := s.codeReviewCoord().Budgets().Usage(run.MachineID, run.ReviewerID)
+		s.completeSessionReviewFlight(ctx, run, assistantwire.CodeReviewResult{
+			FailureText: why, Outcome: out, Turns: usage.Turns, ToolCalls: usage.ToolCalls,
+		})
 	}
 }
 
 func (s *Service) finishSessionReview(ctx context.Context, run sessionReview, reply string) {
-	findings, count, blocking, marked := parseReviewFindings(reply)
+	findings, count, blocking, marked := codereview.ParseFindings(reply)
 	if !marked || strings.TrimSpace(findings) == "" {
 		s.failSessionReview(ctx, run, "missing_findings_marker")
 		return
 	}
-	findings = clipMiddle(strings.TrimSpace(findings), reviewFindingMax)
+	findings = clipMiddle(strings.TrimSpace(findings), codereview.FindingMaxRunes)
 	now := time.Now().UTC()
 	changed := false
 	err := s.changeSessionReviews(ctx, func(doc *sessionReviewDocument) error {
@@ -166,7 +228,10 @@ func (s *Service) finishSessionReview(ctx context.Context, run sessionReview, re
 	}
 	if changed {
 		s.publishSoon()
-		s.cleanSessionReview(ctx, run)
+		usage := s.codeReviewCoord().Budgets().Usage(run.MachineID, run.ReviewerID)
+		s.completeSessionReviewFlight(ctx, run, assistantwire.CodeReviewResult{
+			Reply: reply, Turns: usage.Turns, ToolCalls: usage.ToolCalls,
+		})
 	}
 }
 
@@ -175,18 +240,40 @@ func (s *Service) sessionReviewTick(ctx context.Context, now time.Time) {
 	if err != nil {
 		return
 	}
+	coord, host := s.codeReviewCoord(), s.codeReviewHost()
+	limits := codereview.BudgetLimits(s.reviewConfig(ctx))
 	for _, e := range reviews {
 		switch e.State {
 		case sessionReviewRunning:
+			if res, done := coord.FlightResult(e.ID); done {
+				s.applySessionReviewResult(ctx, e, res)
+				continue
+			}
 			switch {
-			case now.Sub(e.StartedAt) > sessionReviewTimeout:
+			case now.Sub(e.StartedAt) > limits.MaxDuration:
 				s.failSessionReview(ctx, e, "timeout")
 			case e.ReviewerID != "":
 				c, ok := s.session(ctx, e.MachineID, e.ReviewerID)
-				if !ok || c.Starting || c.Status == proto.StatusWorking {
+				if !ok || c.Starting {
 					continue
 				}
-				if reply := s.reviewerReply(ctx, e.MachineID, e.ReviewerID); reply != "" {
+				if c.Status == proto.StatusWorking {
+					if usage, readOK := coord.SampleBudget(ctx, host, e.MachineID, e.ReviewerID); readOK {
+						if breached, _, _, code := codereview.EvalBudgetBreach(e.StartedAt, now, usage, limits); breached {
+							s.failSessionReview(ctx, e, code)
+						}
+					}
+					continue
+				}
+				reply, usage, readOK := coord.ReadReplyAndBudget(ctx, host, e.MachineID, e.ReviewerID)
+				if !readOK {
+					continue
+				}
+				if breached, _, _, code := codereview.EvalBudgetBreach(e.StartedAt, now, usage, limits); breached {
+					s.failSessionReview(ctx, e, code)
+					continue
+				}
+				if reply != "" {
 					s.finishSessionReview(ctx, e, reply)
 				}
 			}

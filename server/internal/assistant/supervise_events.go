@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -161,17 +163,25 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 	if err == nil && c.Verdict == verdictDone {
 		detail := c.Reason
 		guard := db.TodoSupervisionGuard{Run: c.run}
-		if s.reviewConfig(ctx).On() && t.Supervision != nil {
-			skip := whyReviewParked
-			if st != reviewParked {
-				var started bool
-				started, skip = s.autoReviewBegin(ctx, t, work, c.Reason, guard)
-				if started {
-					return // the independent review owns this judgment until it ends
+		var unavailReason string
+		if t.Supervision != nil {
+			target := s.autoReviewConfigTarget(ctx)
+			shouldRun, unavailable, reason := codereview.EvaluatePolicy(s.todoDirectionPolicy(ctx, t), target.Configured)
+			if shouldRun {
+				skip := whyReviewParked
+				if st != reviewParked {
+					var started bool
+					started, skip = s.autoReviewBegin(ctx, t, work, c.Reason, guard)
+					if started {
+						return // the independent review owns this judgment until it ends
+					}
 				}
-			}
-			if skip != "" {
-				detail = strings.TrimSpace(detail + "\n" + whyReviewSkip + skip)
+				if skip != "" {
+					detail = strings.TrimSpace(detail + "\n" + whyReviewSkip + skip)
+				}
+			} else if unavailable {
+				unavailReason = reason
+				detail = strings.TrimSpace(detail + "\n" + unavailReason)
 			}
 		}
 		closed := false
@@ -188,7 +198,14 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 				reviewHeld = true
 				return false // An owner check may have started while evaluating review eligibility.
 			}
-			if v.state(t) == reviewPending && v.Waits == nil {
+			if unavailReason != "" {
+				now := time.Now().UTC()
+				v.AutoReview = &AutoReview{
+					ID: "rv_" + randomHex(6), State: autoFailed, Work: key, Round: v.Round,
+					Judged: clip(oneLine(c.Reason), 300), StartedAt: now, EndedAt: &now,
+					Outcome: assistantwire.AutoReviewOutcomeUnavailable, Error: unavailReason,
+				}
+			} else if v.state(t) == reviewPending && v.Waits == nil {
 				return false
 			}
 			v.State, v.Waits = reviewPending, nil

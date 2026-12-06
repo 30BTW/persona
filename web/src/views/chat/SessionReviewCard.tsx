@@ -44,7 +44,7 @@ export function SessionReviewCard({ ix }: { ix: Interaction }) {
   const model = ix.reviewer_model?.trim() ?? "";
   const reviewer = launcher && model && model !== launcher ? `${launcher} (${model})` : launcher || model;
   if (reviewer) parts.push(reviewer);
-  const kicker = parts.length > 0 ? parts.join(" · ") : ix.summary?.trim() || q.header || t("chat-interactions.question");
+  const kicker = ix.summary?.trim() || (parts.length > 0 ? parts.join(" · ") : q.header || t("chat-interactions.question"));
   const title = q.question.split(/\r?\n/, 1)[0].trim() || q.header || t("chat-interactions.question");
   return (
     <Card

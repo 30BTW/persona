@@ -508,6 +508,15 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 	if cur.DoneAt == nil && row.DoneAt != nil {
 		// Done by the user: what the task came to goes in its decisions and its projects' timelines (#2820). cur
 		// still has the agents that were working on it.
+		var runningReviewID string
+		if out.Supervision != nil && out.Supervision.AutoReview != nil && out.Supervision.AutoReview.State == autoRunning {
+			runningReviewID = out.Supervision.AutoReview.ID
+		} else if cur.Supervision != nil && cur.Supervision.AutoReview != nil && cur.Supervision.AutoReview.State == autoRunning {
+			runningReviewID = cur.Supervision.AutoReview.ID
+		}
+		if runningReviewID != "" {
+			go s.endAutoReview(context.WithoutCancel(ctx), id, runningReviewID, reviewEnd{cancelled: whyTodoDone})
+		}
 		s.goRecordTaskOutcome(cur, *row.DoneAt)
 		s.todoPushOver(id)
 		s.clearDriftCheck(id)

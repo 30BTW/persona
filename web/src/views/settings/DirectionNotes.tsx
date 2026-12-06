@@ -8,11 +8,13 @@ import { t } from "../../i18n";
 import { api, enc, errorText } from "../../lib/api";
 import { ago } from "../../lib/format";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
-import { Group, Row } from "./SettingsParts";
+import { Group, Row, settingsFieldClass } from "./SettingsParts";
 import { textareaClass } from "../assistant/parts";
 
 /** The hub keeps at most this many characters (directionNotesMost). */
 export const DIRECTION_NOTES_MAX = 4000;
+
+export type DirectionAutoReviewPolicy = "" | "off" | "on_demand" | "before_leader";
 
 export interface DirectionNotesEntry {
   id: string;
@@ -22,18 +24,25 @@ export interface DirectionNotesEntry {
   ended?: boolean;
   notes?: string;
   notes_at?: string;
+  auto_review_policy?: DirectionAutoReviewPolicy;
 }
 
 /** The hub calls; tests swap them. */
 export interface DirectionNotesDeps {
   list: () => Promise<DirectionNotesEntry[]>;
   save: (id: string, notes: string) => Promise<string>;
+  savePolicy?: (id: string, policy: DirectionAutoReviewPolicy) => Promise<DirectionAutoReviewPolicy>;
 }
 
 export function directionNotesDeps(scoped: typeof api = api): DirectionNotesDeps {
   return {
     list: async () => (await scoped<{ leaders?: DirectionNotesEntry[] }>("/assistant/leaders")).leaders ?? [],
     save: async (id, notes) => (await scoped<{ notes?: string }>(`/assistant/directions/${enc(id)}/notes`, { method: "PUT", json: { notes } })).notes ?? "",
+    savePolicy: async (id, policy) =>
+      (await scoped<{ auto_review_policy?: DirectionAutoReviewPolicy }>(`/assistant/directions/${enc(id)}/auto-review-policy`, {
+        method: "PUT",
+        json: { auto_review_policy: policy },
+      })).auto_review_policy ?? "",
   };
 }
 
@@ -72,8 +81,26 @@ function DirectionNotesRow({ entry, deps }: { entry: DirectionNotesEntry; deps: 
   const [text, setText] = useState(entry.notes ?? "");
   const [at, setAt] = useState(entry.notes_at);
   const [busy, setBusy] = useState(false);
+  const [policy, setPolicy] = useState<DirectionAutoReviewPolicy>(entry.auto_review_policy ?? "");
+  const [policyBusy, setPolicyBusy] = useState(false);
   const changed = text !== base;
   const over = [...text].length > DIRECTION_NOTES_MAX;
+  const changePolicy = async (next: DirectionAutoReviewPolicy) => {
+    if (!deps.savePolicy || policyBusy || next === policy) return;
+    const prev = policy;
+    setPolicy(next);
+    setPolicyBusy(true);
+    try {
+      const kept = await deps.savePolicy(entry.id, next);
+      setPolicy(kept);
+      toast(t("settings-directionnotes.policy_saved", { name }), "ok");
+    } catch (e) {
+      setPolicy(prev);
+      toast(t("settings-directionnotes.policy_save_failed", { error: errorText(e) }), "error");
+    } finally {
+      setPolicyBusy(false);
+    }
+  };
   const save = async () => {
     setBusy(true);
     try {
@@ -111,6 +138,23 @@ function DirectionNotesRow({ entry, deps }: { entry: DirectionNotesEntry; deps: 
         {changed && <Button tone="quiet" disabled={busy} onClick={() => setText(base)}>{t("settings-assistantsettings.revert")}</Button>}
         <Button tone="primary" busy={busy} disabled={!changed || over} onClick={() => void save()}>{t("common.save")}</Button>
       </div>
+      {deps.savePolicy && (
+        <div className="mt-2 flex items-center gap-3">
+          <span className="min-w-0 flex-1 text-submeta text-ink-3">{t("settings-directionnotes.auto_review_policy")}</span>
+          <select
+            className={settingsFieldClass}
+            aria-label={t("settings-directionnotes.auto_review_policy") + " · " + name}
+            value={policy}
+            disabled={policyBusy}
+            onChange={(e) => void changePolicy(e.target.value as DirectionAutoReviewPolicy)}
+          >
+            <option value="">{t("settings-directionnotes.policy_inherit")}</option>
+            <option value="off">{t("settings-directionnotes.policy_off")}</option>
+            <option value="on_demand">{t("settings-directionnotes.policy_on_demand")}</option>
+            <option value="before_leader">{t("settings-directionnotes.policy_before_leader")}</option>
+          </select>
+        </div>
+      )}
     </div>
   );
 }

@@ -121,6 +121,8 @@ export interface Supervision {
   progress?: TaskProgress;
   /** The latest independent review of its change (#2173); absent when none ran (or on an older hub). */
   auto_review?: AutoReview;
+  /** Wire-only projection true while auto_review.state === "running"; keeps ReviewState closed. */
+  auto_review_running?: boolean;
 }
 
 export type { CriterionArtifact } from "./criterion-evidence-wire";
@@ -137,6 +139,18 @@ export interface CriterionStatus {
   by?: string;
 }
 
+export type AutoReviewOutcome =
+  | "clean"
+  | "blocking"
+  | "rework_cap_reached"
+  | "timed_out"
+  | "budget_exceeded"
+  | "permission_blocked"
+  | "unavailable"
+  | "skipped"
+  | "failed"
+  | "cancelled";
+
 /** An independent reviewer's run over a supervised task's change: its state, counts and report. */
 export interface AutoReview {
   id: string;
@@ -146,7 +160,17 @@ export interface AutoReview {
   blocking?: number;
   findings?: string;
   started_at?: string;
+  deadline_at?: string;
   ended_at?: string;
+  launcher?: string;
+  model?: string;
+  effort?: string;
+  outcome?: AutoReviewOutcome;
+  rework_round?: number;
+  turns?: number;
+  tool_calls?: number;
+  dedup_joined?: boolean;
+  error?: string;
 }
 
 /** The independent review in a line for the task's page ("Nothing blocking · 2 findings"); undefined when there is

@@ -107,6 +107,8 @@ type ReviewConfig struct {
 	Effort         string `json:"effort,omitempty"`
 	Permission     string `json:"permission,omitempty"`
 	TimeoutMinutes int    `json:"timeout_minutes,omitempty"`
+	MaxTurns       int    `json:"max_turns,omitempty"`
+	MaxToolCalls   int    `json:"max_tool_calls,omitempty"`
 }
 
 // On: a reviewer launcher is configured.

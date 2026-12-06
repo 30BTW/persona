@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
@@ -279,6 +280,9 @@ func (s *Service) toolTodoGet(ctx context.Context, machine, self string, args js
 	}
 	if t.Supervision != nil {
 		fmt.Fprintf(&b, "supervision.state: %s\n", t.Supervision.state(t))
+		if t.Supervision.AutoReview != nil {
+			b.WriteString(codereview.FormatTodoGetSection(t.Supervision.AutoReview.viewInput(t.ID, now.UTC()), loc, codereview.BudgetLimits(s.reviewConfig(ctx)).MaxDuration))
+		}
 		if parked := t.Supervision.parked(); parked != nil {
 			if raw, err := json.Marshal(parked); err == nil {
 				fmt.Fprintf(&b, "supervision.parked: %s\n", raw)
@@ -1017,6 +1021,9 @@ func todoLine(t Todo, now time.Time, loc *time.Location) string {
 	}
 	if t.ExternalRun != nil {
 		fmt.Fprintf(&b, " · external run %s/%s %s", t.ExternalRun.Source, clip(oneLine(string(t.ExternalRun.RunID)), 80), t.ExternalRun.Status)
+	}
+	if t.Supervision != nil && t.Supervision.AutoReview != nil {
+		b.WriteString(codereview.FormatTodoLineSuffix(t.Supervision.AutoReview.viewInput(t.ID, now.UTC()), codereview.DefaultMaxDuration))
 	}
 	return b.String()
 }

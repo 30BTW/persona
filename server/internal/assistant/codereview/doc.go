@@ -1,7 +1,7 @@
-// Package codereview owns the explicit independent code-review workflow helpers (#1808): decoding optional one-shot
-// reviewer overrides, resolving launcher/model/effort precedence against review.code model configuration, enforcing
-// read-only reviewer compatibility before worktree snapshots are created, listing read-only reviewers, extracting
-// genuine user asks, and formatting cross-client Markdown fallback cards and answer classification.
+// Package codereview owns the unified independent code-review helpers shared by #1808 explicit session reviews
+// and #2173 automated task reviews: reviewer target resolution and read-only validation, diff rendering and
+// deterministic diff digesting, cross-path Singleflight deduplication, server-side execution budgets and rework
+// caps, direction-level policy evaluation, anti-self-skip guards, and cross-client card/observability formatting.
 //
 //persona:layer application
 package codereview

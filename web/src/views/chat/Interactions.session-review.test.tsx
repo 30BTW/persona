@@ -254,4 +254,20 @@ describe("a finished independent session review", () => {
       for (const f of tc.forbid) expect(text, `${tc.name} unexpected ${f}`).not.toContain(f);
     }
   });
+
+  it("prefers server-formatted ix.summary over frontend kicker reconstruction", () => {
+    const withSummary: Interaction = {
+      ...review,
+      summary: "  Server summary · 2 findings · 1 blocking · codex (gpt-5)  ",
+      review_count: 9,
+      blocking_count: 4,
+      reviewer_launcher: "claude",
+      reviewer_model: "opus",
+    };
+    Object.assign(getState(), { interactions: [withSummary], answered: {} });
+    act(() => root.render(<Dock />));
+    const text = host.textContent ?? "";
+    expect(text).toContain("Server summary · 2 findings · 1 blocking · codex (gpt-5)");
+    expect(text).not.toContain("claude (opus)");
+  });
 });

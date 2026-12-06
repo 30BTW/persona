@@ -320,17 +320,78 @@ func (s *Service) startSessionReview(w http.ResponseWriter, r *http.Request) {
 		writeStartErr(err)
 		return
 	}
-	diff, omitted := reviewDiff(*rev)
-	ask := s.sessionReviewAsks(ctx, m.ID, c.SessionID)
+	diff, omitted := codereview.RenderDiff(*rev)
 	e.Scope = scope
 	e.Launcher = cmp.Or(resolved.LegacyLauncher, e.Launcher)
 	e.Model = cmp.Or(resolved.EffectiveModel(), e.Model)
 	e.Effort = cmp.Or(resolved.Effort, e.Effort)
+
+	coord, host := s.codeReviewCoord(), s.codeReviewHost()
+	sfKey := codereview.BuildKey(wireids.MachineID(m.ID), cmp.Or(rev.Root, cwd), *rev, e.Launcher, e.Model, e.Effort, proto.ModePlan)
+	fl, waiterID, isLeader := coord.Flights().Acquire(sfKey)
+	coord.BindFlight(e.ID, fl, waiterID)
+	if !isLeader {
+		select {
+		case <-fl.Started():
+		case <-ctx.Done():
+			coord.ReleaseOrClean(ctx, host, e.ID, m.ID, "", "")
+			s.abortSessionReview(context.WithoutCancel(ctx), e, "cancelled")
+			apierr.Write(w, http.StatusRequestTimeout, ctx.Err())
+			return
+		}
+		info := fl.StartInfo()
+		if info.FailureText != "" {
+			coord.UnbindFlight(e.ID)
+			s.abortSessionReview(ctx, e, "start")
+			writeStartErr(errors.New(info.FailureText))
+			return
+		}
+		e.ReviewerID, e.Worktree = string(info.ReviewerSessionID), info.Worktree
+		e.Launcher, e.Model, e.Effort = cmp.Or(info.Launcher, e.Launcher), cmp.Or(info.Model, e.Model), cmp.Or(info.Effort, e.Effort)
+		if err := s.mutateSessionReview(ctx, e.ID, func(v *sessionReview) error {
+			if v.State != sessionReviewRunning {
+				return errGone(v.ID)
+			}
+			v.ReviewerID, v.Worktree, v.Scope, v.Launcher, v.Model, v.Effort = e.ReviewerID, e.Worktree, e.Scope, e.Launcher, e.Model, e.Effort
+			return nil
+		}); err != nil {
+			coord.ReleaseOrClean(ctx, host, e.ID, m.ID, e.ReviewerID, e.Worktree)
+			s.abortSessionReview(ctx, e, "store")
+			apierr.Write(w, http.StatusServiceUnavailable, codereview.Err(lang, "store_failed"))
+			return
+		}
+		go s.followSessionReviewFlight(e, fl)
+		s.publishSoon()
+		apierr.WriteJSON(w, assistantwire.SessionReviewStartResponse{
+			Running: true, ReviewerSessionID: wireids.SessionID(e.ReviewerID), StartedAt: now.Format(time.RFC3339),
+		})
+		return
+	}
+	published := false
+	failFlight := func(wt, why string) {
+		published = true
+		info, clean := coord.Flights().PublishStart(fl, assistantwire.CodeReviewStartInfo{
+			MachineID: wireids.MachineID(m.ID), Worktree: wt, FailureText: why,
+			Outcome: assistantwire.AutoReviewOutcomeFailed, CloseAction: assistantwire.CodeReviewCloseSessionStop,
+		})
+		if clean {
+			coord.CleanResources(ctx, host, fl, info)
+		}
+		coord.UnbindFlight(e.ID)
+	}
+	defer func() {
+		if !published {
+			failFlight(e.Worktree, "review start aborted")
+		}
+	}()
+
+	ask := codereview.SessionReviewAsks(ctx, host, m.ID, c.SessionID)
 	var snap proto.WorktreeSnapshot
 	qctx, cancel := context.WithTimeout(ctx, sessionReviewStartWait)
 	err = s.call(qctx, m.ID, "worktree.snapshot", map[string]any{"cwd": cwd, "name_hint": c.Title}, &snap)
 	cancel()
 	if err != nil || snap.Path == "" {
+		failFlight("", errText(err))
 		s.abortSessionReview(ctx, e, "snapshot")
 		if err != nil {
 			apierr.Call(w, err)
@@ -340,6 +401,9 @@ func (s *Service) startSessionReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.Worktree = snap.Path
+	if info, clean := coord.Flights().SetWorktree(fl, wireids.MachineID(m.ID), snap.Path, assistantwire.CodeReviewCloseSessionStop); clean {
+		coord.CleanResources(ctx, host, fl, info)
+	}
 	if err := s.mutateSessionReview(ctx, e.ID, func(v *sessionReview) error {
 		if v.State != sessionReviewRunning {
 			return errGone(v.ID)
@@ -347,6 +411,7 @@ func (s *Service) startSessionReview(w http.ResponseWriter, r *http.Request) {
 		v.Worktree, v.Scope, v.Launcher, v.Model, v.Effort = e.Worktree, e.Scope, e.Launcher, e.Model, e.Effort
 		return nil
 	}); err != nil {
+		failFlight(snap.Path, err.Error())
 		s.abortSessionReview(ctx, e, "store")
 		apierr.Write(w, http.StatusServiceUnavailable, codereview.Err(lang, "store_failed"))
 		return
@@ -369,11 +434,19 @@ func (s *Service) startSessionReview(w http.ResponseWriter, r *http.Request) {
 		err = errors.New(cmp.Or(started.StartError, "no session"))
 	}
 	if err != nil {
+		failFlight(snap.Path, err.Error())
 		s.abortSessionReview(ctx, e, "start")
 		writeStartErr(err)
 		return
 	}
 	e.ReviewerID = started.SessionID // a node that assigned its own id is correlated by this acknowledged answer
+	published = true
+	if info, clean := coord.Flights().PublishStart(fl, assistantwire.CodeReviewStartInfo{
+		MachineID: wireids.MachineID(m.ID), ReviewerSessionID: wireids.SessionID(e.ReviewerID), Worktree: snap.Path,
+		Launcher: e.Launcher, Model: e.Model, Effort: e.Effort, CloseAction: assistantwire.CodeReviewCloseSessionStop,
+	}); clean {
+		coord.CleanResources(ctx, host, fl, info)
+	}
 	if err := s.mutateSessionReview(ctx, e.ID, func(v *sessionReview) error {
 		if v.State != sessionReviewRunning {
 			return errGone(v.ID)
@@ -381,6 +454,7 @@ func (s *Service) startSessionReview(w http.ResponseWriter, r *http.Request) {
 		v.ReviewerID = e.ReviewerID
 		return nil
 	}); err != nil {
+		coord.ReleaseOrClean(ctx, host, e.ID, m.ID, e.ReviewerID, e.Worktree)
 		s.abortSessionReview(ctx, e, "store")
 		apierr.Write(w, http.StatusServiceUnavailable, codereview.Err(lang, "store_failed"))
 		return
@@ -453,19 +527,6 @@ func (s *Service) sessionReviewState(w http.ResponseWriter, r *http.Request) {
 	apierr.WriteJSON(w, out)
 }
 
-func (s *Service) sessionReviewAsks(ctx context.Context, machine, sid string) string {
-	var res struct {
-		Items []proto.Item `json:"items"`
-	}
-	qctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	if err := s.call(qctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "turns": codereview.AskTurns, "lazy_images": true}, &res); err != nil {
-		s.logf("session review %s/%s: user asks could not be read: %v", machine, short(sid), err)
-		return ""
-	}
-	return codereview.ExtractUserAsks(res.Items)
-}
-
 func (s *Service) abortSessionReview(ctx context.Context, e sessionReview, why string) {
 	now := time.Now().UTC()
 	_ = s.mutateSessionReview(ctx, e.ID, func(v *sessionReview) error {
@@ -483,29 +544,11 @@ func (s *Service) cleanSessionReview(ctx context.Context, e sessionReview) {
 	if e.State == sessionReviewRunning || e.CleanedAt != nil {
 		return
 	}
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	defer cancel()
-	stopFailed := false
-	if e.ReviewerID != "" {
-		if err := s.call(cctx, e.MachineID, deviceSessionStop, map[string]any{"session_id": e.ReviewerID}, nil); err != nil {
-			stopFailed = true
-			s.logf("session review %s: stop reviewer: %v", e.ID, err)
-		}
+	if s.codeReviewCoord().CleanEnded(ctx, s.codeReviewHost(), e.ID, e.MachineID, e.ReviewerID, e.Worktree, assistantwire.CodeReviewCloseSessionStop, "") {
+		now := time.Now().UTC()
+		_ = s.mutateSessionReview(context.Background(), e.ID, func(v *sessionReview) error {
+			v.CleanedAt = &now
+			return nil
+		})
 	}
-	if e.Worktree != "" {
-		err := s.call(cctx, e.MachineID, "worktree.remove", map[string]any{"path": e.Worktree, "force": true}, nil)
-		var re *rpc.Error
-		if err != nil && !(errors.As(err, &re) && re.Code == "not_our_worktree") {
-			s.logf("session review %s: remove snapshot: %v", e.ID, err)
-			return
-		}
-	}
-	if stopFailed {
-		return
-	}
-	now := time.Now().UTC()
-	_ = s.mutateSessionReview(context.Background(), e.ID, func(v *sessionReview) error {
-		v.CleanedAt = &now
-		return nil
-	})
 }

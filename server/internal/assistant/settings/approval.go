@@ -58,6 +58,9 @@ func SensitiveKey(key string) bool {
 	if _, ok := DirectionPromptID(key); ok {
 		return false
 	}
+	if _, ok := DirectionAutoReviewPolicyID(key); ok {
+		return false
+	}
 	if proto.SecretKey(key) {
 		return true
 	}
