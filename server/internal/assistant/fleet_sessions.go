@@ -386,27 +386,15 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 	// A deleted conversation's row is the assistant's, never an archived one: it goes with the rows the apps see.
 	list = s.deletionRows(context.Background(), machine, list, true)
 	// A review's reviewer is no agent of the user's (supervise_autoreview.go): its result is on the task it reviewed.
-	// Forked background supervisor round branches are also internal and must not flood the ordinary Agents list (#12650).
+	// Forked background supervisor round branches and shadowed cross-machine copies are hidden from the published list.
+	pubCtx := context.Background()
+	pubCfg := s.settings(pubCtx)
 	hide := s.reviewerSessions()
-	if roundForks := s.hiddenBackgroundRoundForks(context.Background(), machine, list); len(roundForks) > 0 {
-		if hide == nil {
-			hide = roundForks
-		} else {
-			for k := range roundForks {
-				hide[k] = true
-			}
-		}
-	}
+	hide = logicalrow.MergeHiddenKeys(hide, s.hiddenBackgroundRoundForks(pubCtx, machine, list))
+	hide = logicalrow.MergeHiddenKeys(hide, s.shadowedAssistantKeys(pubCfg, machine, list))
 	if apart {
-		if roundForks := s.hiddenBackgroundRoundForks(context.Background(), machine, archived.rows); len(roundForks) > 0 {
-			if hide == nil {
-				hide = roundForks
-			} else {
-				for k := range roundForks {
-					hide[k] = true
-				}
-			}
-		}
+		hide = logicalrow.MergeHiddenKeys(hide, s.hiddenBackgroundRoundForks(pubCtx, machine, archived.rows))
+		hide = logicalrow.MergeHiddenKeys(hide, s.shadowedAssistantKeys(pubCfg, machine, archived.rows))
 	}
 	reviewWorktrees := map[string]bool{}
 	for _, e := range mustSessionReviews(s) {

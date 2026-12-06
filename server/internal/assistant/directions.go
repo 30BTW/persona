@@ -694,26 +694,32 @@ func (s *Service) conversationMachine(ctx context.Context, sid, machine string) 
 	if cfg.Main != "" && cfg.Main == sid {
 		return cfg.mainRouteMachine()
 	}
+	var found []proto.Session
 	if s.devs != nil {
 		for _, m := range s.fleetMachines() {
 			if sess, ok := s.devs.Session(m.ID, sid); ok && (m.isAssistant(sess) || sess.LogicalPlaceholder && sess.Assistant) {
-				return m.ID
+				sess.MachineID = m.ID
+				found = append(found, sess)
 			}
 		}
 	} else {
 		if cfg.MachineID != "" {
 			if sess, ok := s.session(ctx, cfg.MachineID, sid); ok && sess.Assistant {
-				return cfg.MachineID
+				sess.MachineID = cfg.MachineID
+				found = append(found, sess)
 			}
 		}
 		for _, d := range s.devices(ctx) {
-			if d.ID == "" || d.ID == cfg.MachineID {
-				continue
-			}
-			if sess, ok := s.session(ctx, d.ID, sid); ok && sess.Assistant {
-				return d.ID
+			if d.ID != "" && d.ID != cfg.MachineID {
+				if sess, ok := s.session(ctx, d.ID, sid); ok && sess.Assistant {
+					sess.MachineID = d.ID
+					found = append(found, sess)
+				}
 			}
 		}
+	}
+	if best := s.dedupeAssistantConversations(cfg, found); len(best) > 0 {
+		return best[0].MachineID
 	}
 	if d := s.directionOf(sid); d != nil && d.Outside == nil && d.MachineID != "" {
 		return d.MachineID

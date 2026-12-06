@@ -135,21 +135,15 @@ func (s *Service) ownConversations(ctx context.Context, archived bool) ([]proto.
 	if err != nil {
 		return nil, "", conversationsCallError(err)
 	}
-	seen := map[[2]string]bool{}
 	var out []proto.Session
 	addList := func(machine string, list []proto.Session) {
 		for _, c := range list {
 			mid := cmp.Or(c.MachineID, machine)
-			key := [2]string{s.canonical(mid), c.SessionID}
-			if seen[key] {
-				continue
-			}
 			if !c.Assistant || c.IsDeleted() || c.Archived && !archived || s.isGuest(ctx, mid, c.SessionID) ||
 				s.extensionHidesConversation(ctx, c) {
 				continue
 			}
 			c.MachineID = mid
-			seen[key] = true
 			out = append(out, c)
 		}
 	}
@@ -164,7 +158,7 @@ func (s *Service) ownConversations(ctx context.Context, archived bool) ([]proto.
 			addList(mid, extra)
 		}
 	}
-	return out, here.Main, nil
+	return s.dedupeAssistantConversations(here, out), here.Main, nil
 }
 
 func conversationsCallError(err error) error {

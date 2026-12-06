@@ -334,55 +334,22 @@ func (s *Service) logicalConversationSpace(ctx context.Context, c *db.LogicalCon
 	if c == nil {
 		return "", false
 	}
-	ids := make([]string, 0, 1+len(c.Segments))
-	seen := make(map[string]struct{}, 1+len(c.Segments))
-	add := func(id string) {
-		if id == "" {
-			return
-		}
-		if _, dup := seen[id]; dup {
-			return
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	add(c.SessionID)
-	for _, seg := range c.Segments {
-		add(seg.SessionID)
-	}
-	return s.notedSpaceForIDs(ctx, ids, "")
+	return s.notedSpaceForIDs(ctx, logicalrow.ConversationSpaceIDs(c), "")
 }
 
 // logicalRowSpace recovers the authoritative space of a LogicalPlaceholder row, consulting both the
 // logical conversation's segment ids (when present in the logical index) and any explicit non-empty Space
 // already carried on the row. Returns known=false when the space cannot be determined or the store fails.
 func (s *Service) logicalRowSpace(ctx context.Context, row proto.Session) (string, bool) {
-	ids := make([]string, 0, 2)
-	seen := make(map[string]struct{}, 2)
-	add := func(id string) {
-		if id == "" {
-			return
-		}
-		if _, dup := seen[id]; dup {
-			return
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	add(row.SessionID)
 	_, index, err := s.logicalIndex()
 	if err != nil {
 		return "", false
 	}
+	var c *db.LogicalConversation
 	if index != nil && row.SessionID != "" {
-		if c := index[[2]string{row.MachineID, row.SessionID}]; c != nil {
-			add(c.SessionID)
-			for _, seg := range c.Segments {
-				add(seg.SessionID)
-			}
-		}
+		c = index[[2]string{row.MachineID, row.SessionID}]
 	}
-	return s.notedSpaceForIDs(ctx, ids, row.Space)
+	return s.notedSpaceForIDs(ctx, logicalrow.ConversationSpaceIDs(c, row.SessionID), row.Space)
 }
 
 // isLogicalOfflineRow reports whether row represents an offline logical placeholder with no physical Cwd/Space,
@@ -497,13 +464,21 @@ func (d *logicalDevices) Sessions(machine string) ([]proto.Session, bool) {
 	if err != nil {
 		return nil, false
 	}
-	physical, known := d.Devices.Sessions(machine)
-	out := make([]proto.Session, 0, len(physical))
-	for _, row := range physical {
-		c, err := d.s.physicalLogicalIndex(index, machine, row.SessionID)
-		if err == nil && c == nil {
-			out = append(out, row)
+	var out []proto.Session
+	known := false
+	// When machine aliases another physical machine (Canonical != machine), that host already lists
+	// its own non-logical sessions; only project logical conversations rooted on machine here.
+	if d.Devices.Canonical(machine) == machine {
+		var physical []proto.Session
+		physical, known = d.Devices.Sessions(machine)
+		out = make([]proto.Session, 0, len(physical))
+		for _, row := range physical {
+			if c, err := d.s.physicalLogicalIndex(index, machine, row.SessionID); err == nil && c == nil {
+				out = append(out, row)
+			}
 		}
+	} else if d.Devices.Has(machine) {
+		known = true
 	}
 	for i := range rows {
 		c := &rows[i]

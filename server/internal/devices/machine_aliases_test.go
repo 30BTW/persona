@@ -99,3 +99,26 @@ func TestCallNodeAliasResolvesLegacyID(t *testing.T) {
 		t.Fatalf("aliased call still failed at machine resolution: %v", err)
 	}
 }
+
+func TestPhysicalAliasesIncludesConfiguredMachineAliases(t *testing.T) {
+	d := aliasTestDevices(t, map[string]string{
+		"MacMiniWork1": "mini3",
+		"legacy-hop":   "MacMiniWork1",
+		"dangling":     "missing-box",
+	})
+	want := []string{"MacMiniWork1", "legacy-hop", "mini3", "other"}
+	for _, query := range []string{"mini3", "MacMiniWork1", "legacy-hop", "other"} {
+		got := d.PhysicalAliases(query)
+		if len(got) != len(want) {
+			t.Fatalf("PhysicalAliases(%q) = %v, want %v", query, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("PhysicalAliases(%q) = %v, want %v", query, got, want)
+			}
+		}
+	}
+	if got := d.PhysicalAliases("dangling"); len(got) != 1 || got[0] != "dangling" {
+		t.Fatalf("PhysicalAliases(dangling) = %v, want [dangling]", got)
+	}
+}

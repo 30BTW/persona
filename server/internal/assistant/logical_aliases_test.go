@@ -47,7 +47,7 @@ func absorbedPair(t *testing.T) (*Service, *fakeHub, *db.DB, *logicalAbsorbedDev
 	activatePair(t, st)
 	raw := &logicalAbsorbedDevices{&aliasDevs{fleetDevs: newFleetDevs(), alias: map[string]string{"server": "connected"}}}
 	raw.add("connected", "Computer")
-	raw.setSessions("connected", []proto.Session{{SessionID: "side-chat", Cwd: "/home/u/.persona/assistant", Assistant: true, Agent: "claude", Rev: 100}, {SessionID: "target-chat", Cwd: "/home/u/.persona/assistant", Assistant: true, Agent: "codex", Rev: 100}})
+	raw.setSessions("connected", []proto.Session{{SessionID: "side-chat", Cwd: "/home/u/.persona/assistant", Assistant: true, Agent: "claude", Rev: 100}, {SessionID: "target-chat", Cwd: "/home/u/.persona/assistant", Assistant: true, Agent: "codex", Rev: 100}, {SessionID: "coding-only", Cwd: "/code/repo", Agent: "claude", Rev: 1}})
 	s.devs = &logicalDevices{Devices: raw, s: s}
 	s.logicalChanged() // direct test DB activation precedes the installed physical fleet
 	return s, f, st, raw
@@ -66,11 +66,11 @@ func TestLogicalAbsorptionPreservesAuthorityAndLiveProjection(t *testing.T) {
 	if _, handled, err := s.logicalCall(ctx, "connected", DeviceSessionItems, json.RawMessage(`{"session_id":"target-chat"}`)); !handled || err == nil {
 		t.Fatal("physical alias exposed private segment")
 	}
-	if list, ok := s.devs.Sessions("connected"); !ok || len(list) != 0 {
-		t.Fatalf("physical list leaked segments: %+v %v", list, ok)
+	if list, ok := s.devs.Sessions("connected"); !ok || len(list) != 1 || list[0].SessionID != "coding-only" {
+		t.Fatalf("physical list leaked segments or dropped ordinary session: %+v %v", list, ok)
 	}
 	if list, ok := s.devs.Sessions("server"); !ok || len(list) != 1 || list[0].SessionID != "side-chat" {
-		t.Fatalf("stable public list: %+v %v", list, ok)
+		t.Fatalf("stable public list (must not duplicate ordinary session onto alias): %+v %v", list, ok)
 	}
 	summary, ok := s.devs.Summary("server")
 	if !ok || summary.ID != "server" {

@@ -377,3 +377,51 @@ func TestConversationSendUnarchives(t *testing.T) {
 		t.Fatalf("%s", out)
 	}
 }
+
+func TestCrossMachineAssistantConversationsDeduped(t *testing.T) {
+	h, n := conversationsHub(t)
+	remote := newMachine(h, MachineConfig{ID: "remote-old", Name: "OldBox", Kind: "link"})
+	remote.info.Home = "/home/me"
+	h.fleet.mu.Lock()
+	h.machines = append(h.machines, remote)
+	h.byID["remote-old"] = remote
+	h.fleet.mu.Unlock()
+	now := time.Now().UTC()
+	editSessions(remote, func([]proto.Session) []proto.Session {
+		return []proto.Session{
+			{SessionID: "main-0001", Cwd: "/home/me/.jarvis/assistant", Assistant: true, Title: "stale main", UpdatedAt: now.Add(time.Minute)},
+			{SessionID: "trip-0002", Cwd: "/home/me/.jarvis/assistant", Assistant: true, Title: "stale trip", UpdatedAt: now.Add(time.Minute)},
+			{SessionID: "remote-only-0009", Cwd: "/home/me/.jarvis/assistant", Assistant: true, Title: "only on remote", UpdatedAt: now.Add(-time.Hour)},
+		}
+	})
+	mux := http.NewServeMux()
+	h.assistantRoutes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	res, err := http.Get(srv.URL + "/api/v1/assistant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var v assistantView
+	if err := json.NewDecoder(res.Body).Decode(&v); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, c := range v.Conversations {
+		if prev, dup := seen[c.SessionID]; dup {
+			t.Fatalf("duplicate session_id %s across machines %q and %q", c.SessionID, prev, c.MachineID)
+		}
+		seen[c.SessionID] = c.MachineID
+	}
+	if seen["main-0001"] != "server" || seen["trip-0002"] != "server" {
+		t.Fatalf("expected primary host server to win duplicates, got %+v", seen)
+	}
+	if seen["remote-only-0009"] != "remote-old" {
+		t.Fatalf("expected single-machine remote conversation to stay listed, got %+v", seen)
+	}
+	out, isErr := tool(t, h, n, "trip-0002", "conversations_list", `{}`)
+	if isErr || strings.Count(out, "main-0001") != 1 || strings.Count(out, "trip-0002") != 1 || !strings.Contains(out, "remote-only-0009") {
+		t.Fatalf("conversations_list did not dedupe cleanly:\n%s", out)
+	}
+}

@@ -276,10 +276,13 @@ func (s *Service) historyEligible(ctx context.Context, machine, sid string) bool
 	if sid == "" || s.conversationAvailable(ctx, machine, sid) != nil {
 		return false
 	}
+	cfg := s.settings(ctx)
+	if s.isShadowedAssistant(cfg, machine, sid) {
+		return false
+	}
 	if c, ok := s.historySession(ctx, machine, sid); ok {
 		return c.Assistant && c.PaneID == ""
 	}
-	cfg := s.settings(ctx)
 	return sid == cfg.Main && machine == cfg.mainRouteMachine()
 }
 
@@ -1138,6 +1141,7 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 	if s.history.pressure.Holding(s.historyNow()) {
 		return // durable reads keep timing out: the sweep's reads and writes wait (histguard.Pressure)
 	}
+	cfg := s.settings(ctx)
 	for _, machine := range s.devices(ctx) {
 		if !machine.Online && !machine.Reachable {
 			continue
@@ -1166,7 +1170,7 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 			if ctx.Err() != nil {
 				return
 			}
-			if !c.Assistant || c.PaneID != "" || c.IsDeleted() {
+			if !c.Assistant || c.PaneID != "" || c.IsDeleted() || s.isShadowedAssistant(cfg, machine.ID, c.SessionID) {
 				continue
 			}
 			listed := searchKey{machine.ID, c.SessionID}

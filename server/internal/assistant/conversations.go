@@ -1595,7 +1595,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 		// turned off (supervise_switch.go); the switch applies to them as soon as they are listed again.
 		go s.cancelNodeSupervision(context.Background(), machine, slices.Clone(list))
 	}
-	leads := s.queueLeads(context.Background())
+	ctx := context.Background()
+	cfg := s.settings(ctx)
+	leads := s.queueLeads(ctx)
 	placeholders := make([]bool, len(list))
 	undeliveredWaiting := make([]bool, len(list))
 	for i := range list {
@@ -1604,7 +1606,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 		} else if list[i].Assistant && list[i].Cwd == "" && list[i].Space == "" {
 			placeholders[i] = s.isLogicalOfflineRow(list[i])
 		}
-		undeliveredWaiting[i] = s.hasWaitingUndelivered(list[i].SessionID) || s.directionClearInProgress(context.Background(), machine, list[i].SessionID)
+		undeliveredWaiting[i] = s.hasWaitingUndelivered(list[i].SessionID) || s.directionClearInProgress(ctx, machine, list[i].SessionID) || s.isShadowedAssistant(cfg, machine, list[i].SessionID)
 	}
 	b := &s.relays
 	b.mu.Lock()
@@ -2142,6 +2144,7 @@ func (s *Service) lookupConversationOnMachines(ctx context.Context, machines []s
 			return c, nil
 		}
 	}
+	found = s.dedupeAssistantConversations(s.settings(ctx), found)
 	switch len(found) {
 	case 1:
 		return found[0], nil
@@ -2159,28 +2162,24 @@ func (s *Service) conversations(ctx context.Context, withArchived bool, space st
 // computers, excluding spaces denied to cross-space readers (DenyMainRead).
 func (s *Service) conversationsInScope(ctx context.Context, withArchived bool, callerSpace string, scope spaceprofile.ListScope) (list []proto.Session, main string) {
 	here := s.settings(ctx)
-	seen := map[[2]string]bool{}
 	for _, machine := range s.assistantMachines(ctx, here) {
 		if machine == "" {
 			continue
 		}
 		all, _ := s.sessions(ctx, machine)
 		for _, c := range all {
-			mid := cmp.Or(c.MachineID, machine)
-			key := [2]string{s.canonical(mid), c.SessionID}
-			if seen[key] || !c.Assistant || c.IsDeleted() || (!withArchived && c.Archived) {
+			if !c.Assistant || c.IsDeleted() || (!withArchived && c.Archived) {
 				continue
 			}
 			targetSpace := spaceOf(c)
 			if s.crossSpaceDenied(ctx, callerSpace, targetSpace) || !listScopeIncludes(scope, targetSpace) {
 				continue
 			}
-			c.MachineID = mid
-			seen[key] = true
+			c.MachineID = cmp.Or(c.MachineID, machine)
 			list = append(list, c)
 		}
 	}
-	return list, here.Main
+	return s.dedupeAssistantConversations(here, list), here.Main
 }
 
 func listScopeIncludes(scope spaceprofile.ListScope, raw string) bool {

@@ -1416,9 +1416,6 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	if d, ok := s.device(ctx, v.MachineID); ok {
 		out.Cwd = s.spaceCwd(ctx, d, sp)
 		list := s.viewMachineConversations(ctx, d)
-		if s.fleetOn() && len(list) > 0 {
-			out.Conversations = make([]proto.Session, 0, len(list))
-		}
 		if len(list) > 0 {
 			out.Conversations = make([]proto.Session, 0, len(list))
 		}
@@ -1464,7 +1461,6 @@ func (s *Service) viewMachineConversations(ctx context.Context, d Device) []prot
 }
 
 func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, withArchived bool, convs []proto.Session) []proto.Session {
-	var seen map[[2]string]bool
 	appendConv := func(machine string, c proto.Session) {
 		if !c.Assistant || c.IsDeleted() || !(withArchived || !c.Archived) {
 			return
@@ -1473,19 +1469,7 @@ func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, 
 		if !known || rowSpace != "" {
 			return
 		}
-		mid := cmp.Or(c.MachineID, machine)
-		if seen == nil {
-			seen = make(map[[2]string]bool, len(convs)+4)
-			for _, prev := range convs {
-				seen[[2]string{s.canonical(cmp.Or(prev.MachineID, v.MachineID)), prev.SessionID}] = true
-			}
-		}
-		key := [2]string{s.canonical(mid), c.SessionID}
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		c.MachineID = mid
+		c.MachineID = cmp.Or(c.MachineID, machine)
 		c.Space = rowSpace
 		convs = append(convs, c)
 	}
@@ -1505,7 +1489,7 @@ func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, 
 			}
 		}
 	}
-	return convs
+	return s.dedupeAssistantConversations(v, convs)
 }
 
 func (s *Service) profileRoutes() {

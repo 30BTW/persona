@@ -1387,6 +1387,11 @@ func (d *Devices) PhysicalAliases(id string) []string {
 		}
 	}
 	d.fleet.mu.Unlock()
+	for from := range d.opts.MachineAliases {
+		if d.machineByID(from) == m {
+			out = append(out, from)
+		}
+	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
