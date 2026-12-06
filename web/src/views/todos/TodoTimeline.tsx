@@ -52,6 +52,8 @@ function entryText(entry: TodoTimelineEntry): string {
       if (args.kind === "done") return t("todo-timeline.report_done");
       return t("todo-timeline.entry_report");
     case "answered_by_persona": return args.answer || t("todo-timeline.answered_by_persona");
+    case "superseded":
+      return args.todo_title ? t("todos.covered_by_todo", { title: args.todo_title }) : t("todos.covered_by_other");
   }
   if (entry.choice) return entry.choice;
   return t(`todo-timeline.entry_${entry.type}`);

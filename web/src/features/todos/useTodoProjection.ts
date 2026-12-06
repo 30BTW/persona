@@ -10,10 +10,11 @@ import type { TodoBoardProjection } from "../../lib/todo-board-wire";
 import { projectNames, useTodoProjects } from "../../lib/todo-projects";
 import { reorganizeDirectionOptions } from "../../lib/todo-reorganize";
 import { useRestoredTodos } from "../../lib/todo-restore";
-import { countsAsOpen, supersededFailedStarts, triage, TRIAGE_SECTIONS, triageTodos, type Triage } from "../../lib/todo-triage";
+import { countsAsOpen, supersededFailedStartTargets, triage, TRIAGE_SECTIONS, triageTodos, type Triage } from "../../lib/todo-triage";
 import {
   fetchTodoMergeTrain,
   isCancelled,
+  isSupersededFailedStart,
   normalizedPR,
   sortTodos,
   type MergeTrainTodoBadge,
@@ -71,9 +72,20 @@ export function useTodoProjection({
   // badge's clock, so the sections and the badge's marks move together
   const tick = useTodoMinute();
   const [restored, restoreTodo] = useRestoredTodos();
-  // whether a failed start was superseded by finished work (#3713) is decided on every to-do: a search or a filter that
-  // leaves the finished one out must not put it back in Needs you
-  const superseded = useMemo(() => serverBoard ? new Set<string>() : supersededFailedStarts(todos), [serverBoard, todos]);
+  // whether a failed start was superseded by active or finished work (#3713, #21809) is decided on every to-do: a
+  // search or a filter that leaves the covering one out must not put it back in Needs you
+  const supersededTargets = useMemo(() => supersededFailedStartTargets(todos, Date.now()), [todos, tick]);
+  // One authoritative set for the page: the to-dos a related one covers, plus every failed start the hub itself marks
+  // superseded. The hub's mark must be read here too: its covering to-do can sit outside the loaded window (an older
+  // closed one `loadOlderClosed` has not paged in yet), and then only the mark says a row the section and its own
+  // checkbox already read as Done is not still waiting. sectionOf, the List, the Progress board and the hidden-waiting
+  // line all read this one set (#21809).
+  const superseded = useMemo(() => {
+    if (serverBoard) return new Set<string>();
+    const set = new Set(supersededTargets.keys());
+    for (const td of todos) if (isSupersededFailedStart(td)) set.add(td.id);
+    return set;
+  }, [serverBoard, supersededTargets, todos]);
   const foldChildren = todosV2 && assistant?.todos_v2_fold_children !== false;
   const todosById = useMemo(() => new Map(todos.map((td) => [td.id, td])), [todos]);
   const olderClosed = useStore((s) => s.olderClosedTodos);
@@ -200,7 +212,7 @@ export function useTodoProjection({
   }, [boardOn, serverBoard, sectionOf, todosById, todos, lookup, restored, superseded, tick, fromView]);
 
   return {
-    tick, restored, restoreTodo, superseded, foldChildren, todosById, windowTodos, historyTodos, sectionOf,
+    tick, restored, restoreTodo, superseded, supersededTargets, foldChildren, todosById, windowTodos, historyTodos, sectionOf,
     serverBoard, projectedNeeds, needs, projectName, directionTree, leaderTitles, reorganizeDirections,
     directionLabel, resolveDirection, mergeTrainByTodo, fromView, boardProjection,
   };

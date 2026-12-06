@@ -91,7 +91,7 @@ export function useTodoList({
   categorySettings?: TodoCategorySettings;
 }) {
   const {
-    tick, restored, restoreTodo, superseded, foldChildren, todosById, windowTodos, historyTodos,
+    tick, restored, restoreTodo, superseded, supersededTargets, foldChildren, todosById, windowTodos, historyTodos,
     sectionOf, serverBoard, projectedNeeds, needs, projectName, directionTree, leaderTitles,
     directionLabel, resolveDirection, fromView,
   } = projection;
@@ -109,8 +109,8 @@ export function useTodoList({
   // the same row views below), so the rows and sections it did not touch skip their render.
   const views = useSteady(
     useMemo(
-      () => todoRowViews(todos, lookup, interactions, sectionOf, needs, todosV2 ? projectName : undefined, resolveDirection, !!serverBoard),
-      [todos, lookup, interactions, sectionOf, needs, todosV2, projectName, resolveDirection, serverBoard],
+      () => todoRowViews(todos, lookup, interactions, sectionOf, needs, todosV2 ? projectName : undefined, resolveDirection, !!serverBoard, supersededTargets),
+      [todos, lookup, interactions, sectionOf, needs, todosV2, projectName, resolveDirection, serverBoard, supersededTargets],
     ),
     steadyViews,
   );

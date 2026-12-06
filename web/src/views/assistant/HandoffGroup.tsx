@@ -2,7 +2,8 @@
 // Loaded with task feed entries, keeping the grouping and its copy off the cold first screen.
 import { Fragment, memo, useContext, useId, useMemo, useState } from "react";
 import { field, itemPlan, useFeed, type FeedItem, type TaskPlan } from "../../lib/feed";
-import { interruption, todoStatus } from "../../lib/todos";
+import { interruption, isSupersededFailedStart, todoStatus } from "../../lib/todos";
+import { supersededFailedStarts, supersededFailedStartTargets, type SupersededTarget } from "../../lib/todo-triage";
 import { stateOf } from "../../lib/format";
 import { stateCount } from "../../lib/state-labels";
 import { taskPlacementWait } from "../../lib/start-retry";
@@ -28,9 +29,9 @@ import {
 export const HANDOFF_MAX_SURFACED = 2;
 
 /** Live summary bucket of a single hand-off card, mirroring HandoffCard's own precedence. */
-export type HandoffBucket = "failed" | "interrupted" | "needs_you" | "starting" | "working" | "done";
+export type HandoffBucket = "failed" | "interrupted" | "needs_you" | "starting" | "working" | "done" | "covered";
 
-export function handoffLiveBucket(h: Handoff, s: State): HandoffBucket {
+export function handoffLiveBucket(h: Handoff, s: State, superseded?: ReadonlySet<string>): HandoffBucket {
   if (h.mid && h.sid) {
     const session = sessionIn(s, h.mid, h.sid);
     const closed = Boolean(h.todo && s.todos.find((x) => x.id === h.todo)?.done_at);
@@ -42,9 +43,15 @@ export function handoffLiveBucket(h: Handoff, s: State): HandoffBucket {
     if (phase === "working") return "working";
     return "done";
   }
-  if (h.failure) return "failed";
+  if (h.covered) return "covered";
+  const todoItem = h.todo ? s.todos.find((x) => x.id === h.todo) : undefined;
+  if (todoItem && isSupersededFailedStart(todoItem)) return "covered";
+  if (h.failure) {
+    if (h.todo && (superseded ?? supersededFailedStarts(s.todos, Date.now())).has(h.todo)) return "covered";
+    return "failed";
+  }
   if (h.ended) return "done";
-  if (h.todo && s.todos.find((x) => x.id === h.todo)?.done_at) return "done";
+  if (todoItem?.done_at) return "done";
   return "starting";
 }
 
@@ -55,7 +62,7 @@ export interface HandoffSummarySegment {
   tone: "danger" | "attention" | "muted";
 }
 
-const BUCKET_ORDER: readonly HandoffBucket[] = ["failed", "interrupted", "needs_you", "starting", "working", "done"];
+const BUCKET_ORDER: readonly HandoffBucket[] = ["failed", "interrupted", "needs_you", "starting", "working", "done", "covered"];
 
 function summarySegment(bucket: HandoffBucket, count: number): HandoffSummarySegment {
   switch (bucket) {
@@ -71,12 +78,14 @@ function summarySegment(bucket: HandoffBucket, count: number): HandoffSummarySeg
       return { bucket, count, label: stateCount("working", count), tone: "muted" };
     case "done":
       return { bucket, count, label: stateCount("done", count), tone: "muted" };
+    case "covered":
+      return { bucket, count, label: t("assistant-tasks.multi_handoff_covered", { count }), tone: "muted" };
   }
 }
 
 /** Ordered non-zero live status breakdown segments for a collapsed hand-off group, urgent states first. */
 export function handoffStatusSummary(buckets: readonly HandoffBucket[]): HandoffSummarySegment[] {
-  const counts: Record<HandoffBucket, number> = { failed: 0, interrupted: 0, needs_you: 0, starting: 0, working: 0, done: 0 };
+  const counts: Record<HandoffBucket, number> = { failed: 0, interrupted: 0, needs_you: 0, starting: 0, working: 0, done: 0, covered: 0 };
   for (const b of buckets) counts[b]++;
   const out: HandoffSummarySegment[] = [];
   for (const bucket of BUCKET_ORDER) {
@@ -103,9 +112,16 @@ function HandoffGroup({ handoffs, groupKey, carriedOver }: { handoffs: Handoff[]
   const [expanded, setExpanded] = useState(() => groupState?.get(groupKey) ?? false);
   const listId = useId();
   // Primitive string selector so unrelated store pushes never re-render the summary group.
-  const bucketKey = useStore((s) => carriedOver ? "" : handoffs.map((h) => handoffLiveBucket(h, s)).join(","));
+  const bucketKey = useStore((s) => {
+    if (carriedOver) return "";
+    const needSup = handoffs.some((h) => !h.covered && Boolean(h.failure) && Boolean(h.todo));
+    const sup = needSup ? supersededFailedStarts(s.todos, Date.now()) : undefined;
+    return handoffs.map((h) => handoffLiveBucket(h, s, sup)).join(",");
+  });
   const buckets = bucketKey ? (bucketKey.split(",") as HandoffBucket[]) : [];
   const segments = handoffStatusSummary(buckets);
+  const dispatchedCount = handoffs.filter((h) => !h.planSkipped).length;
+  const showSummary = !carriedOver && (dispatchedCount > 0 || segments.length > 1 || segments[0]?.bucket !== "covered");
   const surfaced = expanded ? [] : surfacedAttentionHandoffs(handoffs, buckets);
   const toggle = () => {
     setExpanded((prev) => {
@@ -134,10 +150,12 @@ function HandoffGroup({ handoffs, groupKey, carriedOver }: { handoffs: Handoff[]
           <span className="min-w-0 truncate text-sm leading-5 font-semibold text-ink tabular-nums">
             {carriedOver
               ? t("assistant-tasks.carried_over_tasks", { count: handoffs.length })
-              : t("assistant-tasks.multi_handoff_title", { count: handoffs.length })}
+              : dispatchedCount > 0
+                ? t("assistant-tasks.multi_handoff_title", { count: dispatchedCount })
+                : t("assistant-tasks.multi_handoff_covered", { count: handoffs.length })}
           </span>
           {/* tabular figures: a proportional 1 is half a 2's width, so "1 个" read as unspaced beside "2 个" */}
-          {!carriedOver && (
+          {showSummary && (
             <span data-handoff-group-summary className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4 tabular-nums">
               {segments.map((seg, i) => (
                 <Fragment key={seg.bucket}>
@@ -173,13 +191,41 @@ function HandoffGroup({ handoffs, groupKey, carriedOver }: { handoffs: Handoff[]
   );
 }
 
-function planHandoffs(plan: TaskPlan, plans: Record<string, TaskPlan>, state: State, since?: string): Handoff[] {
+function planHandoffs(plan: TaskPlan, plans: Record<string, TaskPlan>, state: State, since?: string, supersededTargets?: ReadonlyMap<string, SupersededTarget>): Handoff[] {
+  const targets = supersededTargets ?? supersededFailedStartTargets(state.todos, Date.now());
   return plan.tasks.flatMap((task, i) => {
-    if (task.skipped) return [];
+    if (task.covered_by) {
+      const targetId = String(task.covered_by.todo_id ?? "").trim() || undefined;
+      const targetTitle = task.covered_by.todo_title?.trim()
+        || (targetId ? state.todos.find((todo) => todo.id === targetId)?.title?.trim() : undefined)
+        || undefined;
+      return [{
+        key: `${plan.id}/${i}`,
+        title: task.title,
+        wake: task.continues ? "continuation" : "created",
+        covered: true,
+        planSkipped: true,
+        coveredTodoId: targetId,
+        coveredTodoTitle: targetTitle,
+      }];
+    }
+    if (task.skipped) {
+      return [{
+        key: `${plan.id}/${i}`,
+        title: task.title,
+        wake: task.continues ? "continuation" : "created",
+        covered: true,
+        skipped: true,
+        planSkipped: true,
+      }];
+    }
     const id = planTaskTodo(plan, i, state.todos);
+    const todo = id ? state.todos.find((x) => x.id === id) : undefined;
     const superseded = Boolean(id && !task.todo_id && Object.values(plans).some((p) => p.id !== plan.id && p.tasks.some((x) => x.todo_id === id)));
-    return taskHandoffs(id ? state.todos.find((todo) => todo.id === id) : undefined, {
+    const coveredBy = todo ? targets.get(todo.id) : undefined;
+    return taskHandoffs(todo, {
       key: `${plan.id}/${i}`, title: task.title, error: task.error, todoId: id, superseded,
+      coveredBy,
       placementWait: taskPlacementWait(task), quotaNote: task.dispatch?.quota_note,
     }, task.continues ? "continuation" : "started", plans, state.todosLoaded, since);
   });
@@ -209,6 +255,7 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
     const seen = new Set<string>();
     const out: Handoff[] = [];
     const lookup = carriedOver ? taskSessionLookup(s) : undefined;
+    const supersededTargets = carriedOver ? undefined : supersededFailedStartTargets(s.todos, Date.now());
     for (const item of items) {
       if (carriedOver) {
         const id = item.ref;
@@ -224,7 +271,7 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
       if (item.kind === "plan") {
         const plan = (item.ref ? plans[item.ref] : undefined) ?? itemPlan(item);
         if (!plan || plan.state !== "started") continue;
-        for (const h of planHandoffs(plan, plans, s, item.at)) {
+        for (const h of planHandoffs(plan, plans, s, item.at, supersededTargets)) {
           const key = seen.has(h.key) ? `${item.id}:${h.key}` : h.key;
           seen.add(key);
           out.push(key === h.key ? h : { ...h, key });
@@ -233,7 +280,8 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
         const planned = Object.values(plans).some((p) => p.conversation === item.conversation && p.tasks.some((task) => task.todo_id === item.ref));
         if (planned) continue;
         const wake = feedWake(field(item, "wake"));
-        for (const h of taskHandoffs(s.todos.find((x) => x.id === item.ref), { key: item.id, title: "", todoId: item.ref }, wake, plans, s.todosLoaded, item.at, TASK_LINE_SLACK_MS)) {
+        const todo = s.todos.find((x) => x.id === item.ref);
+        for (const h of taskHandoffs(todo, { key: item.id, title: "", todoId: item.ref, coveredBy: todo ? supersededTargets?.get(todo.id) : undefined }, wake, plans, s.todosLoaded, item.at, TASK_LINE_SLACK_MS)) {
           const key = seen.has(h.key) ? `${item.id}:${h.key}` : h.key;
           seen.add(key);
           out.push(key === h.key ? h : { ...h, key });

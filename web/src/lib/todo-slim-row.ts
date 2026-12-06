@@ -6,7 +6,7 @@ import { primaryWaitMatchesPR } from "../features/todos/primary-wait";
 import { shouldShowRowRepoGate } from "../features/todos/repo-gate";
 import { serverWaitReason, waitName, waitSummary } from "./state-labels";
 import { parkedLine } from "./supervision";
-import { cancellationReason } from "./todo-details";
+import { cancellationReason, supersededSummary } from "./todo-details";
 import { isAgentTask } from "./todo-list-filter";
 import { isRawTodoId } from "./todo-shared-blockers";
 import { openMergePRs, type OwnerNeed, type TriageSection } from "./todo-triage";
@@ -327,6 +327,9 @@ export function slimSecondaryCue(
     now?: number;
     line1PrURL?: string;
     todosById?: ReadonlyMap<string, Pick<Todo, "id" | "title">>;
+    superseded?: boolean;
+    supersededById?: string;
+    supersededByTitle?: string;
   },
 ): SlimSecondaryCue | null {
   if (isDeliveredUnseen(todo)) {
@@ -338,6 +341,16 @@ export function slimSecondaryCue(
       text: t("todos.start_failed", { error: todo.start_error ?? "" }),
       testId: "todo-start-failed",
     };
+  }
+  const sup = supersededSummary(todo, {
+    superseded: options.superseded,
+    target: options.supersededById || options.supersededByTitle
+      ? { id: options.supersededById, title: options.supersededByTitle }
+      : undefined,
+    todosById: options.todosById,
+  });
+  if (sup) {
+    return { tone: "muted", text: sup.text, testId: "todo-superseded" };
   }
 
   const ask = openAsk(todo);

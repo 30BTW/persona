@@ -347,7 +347,7 @@ function TodosWorkspace({
     },
   });
   const toggleDone = useTodoCompletion(owner, dialogs.setReportingConcern);
-  const { sectionOf, todosById, resolveDirection, reorganizeDirections, mergeTrainByTodo } = projection;
+  const { sectionOf, todosById, supersededTargets, resolveDirection, reorganizeDirections, mergeTrainByTodo } = projection;
   // Several to-dos picked and acted on at once (2026-12-01): each through its own call, as a row or the detail sends it
   const { reorganizeMode, exitReorganizeMode } = reorganize;
   const bulk = useTodoBulk({
@@ -407,6 +407,7 @@ function TodosWorkspace({
         onReorganizeDirection={todosV2 ? applyDetailReorganize : undefined}
         onUnseen={todosV2 ? seen.markDecidedUnseen : undefined}
         mergeTrainBadge={mergeTrainByTodo?.[todo.id]}
+        supersededTarget={supersededTargets.get(todo.id)}
       />
     );
   }

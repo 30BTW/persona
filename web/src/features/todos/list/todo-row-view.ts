@@ -5,9 +5,10 @@ import { plainMarkdown } from "../../../lib/plain-markdown";
 import { parkedLine, progressLine } from "../../../lib/supervision";
 import type { EffectiveDirection } from "../../../lib/todo-effective-direction";
 import { serverWaitReason } from "../../../lib/state-labels";
-import { lastActivity, type OwnerNeed, type TriageSection } from "../../../lib/todo-triage";
+import { lastActivity, type OwnerNeed, type SupersededTarget, type TriageSection } from "../../../lib/todo-triage";
 import { waitOf, type WaitReason } from "../../../lib/todo-wait-reason";
 import {
+  isSupersededFailedStart,
   mostUrgentAgent,
   orphanedLine,
   shownStatus,
@@ -55,6 +56,10 @@ export type TodoRowView = {
   projectLabel?: string;
   /** Under todos_v2 (#14830), the resolved direction name when assigned; undefined when unset or todos_v2 is off. */
   directionLabel?: string;
+  /** Whether a failed start is superseded by an active or finished to-do (#21809), kept flat for steadyViews. */
+  superseded?: boolean;
+  supersededById?: string;
+  supersededByTitle?: string;
 };
 
 const DOT_STATE: Record<TodoStatus, StatusMarkState> = {
@@ -138,17 +143,30 @@ export function todoRowViews(
   projectLabel?: (slug: string) => string,
   resolveDirection?: (todo: Todo) => EffectiveDirection | undefined,
   projected = false,
+  supersededTargets?: ReadonlyMap<string, SupersededTarget>,
 ): ReadonlyMap<string, TodoRowView> {
   return new Map(
-    todos.map((td) => [
-      td.id,
-      {
-        ...todoRowView(td, lookup, interactions, projected ? boardRowStatus(td, sections.get(td.id)) : undefined),
-        section: sections.get(td.id),
-        owner: needs.get(td.id),
-        projectLabel: projectLabel && td.project ? projectLabel(td.project) : undefined,
-        directionLabel: resolveDirection ? resolveDirection(td)?.label : undefined,
-      },
-    ]),
+    todos.map((td) => {
+      const target = supersededTargets?.get(td.id);
+      const superseded = isSupersededFailedStart(td) || Boolean(target);
+      const projectedStatus = projected
+        ? boardRowStatus(td, sections.get(td.id))
+        : superseded
+          ? "done"
+          : undefined;
+      return [
+        td.id,
+        {
+          ...todoRowView(td, lookup, interactions, projectedStatus),
+          section: sections.get(td.id),
+          owner: needs.get(td.id),
+          projectLabel: projectLabel && td.project ? projectLabel(td.project) : undefined,
+          directionLabel: resolveDirection ? resolveDirection(td)?.label : undefined,
+          superseded: superseded || undefined,
+          supersededById: target?.id,
+          supersededByTitle: target?.title,
+        },
+      ];
+    }),
   );
 }

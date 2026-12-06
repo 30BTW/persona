@@ -18,13 +18,13 @@ import { getState, putTodo, refresh, refreshTodos, useStore } from "../../../lib
 import { reviewState } from "../../../lib/supervision";
 import { timeMs } from "../../../lib/times";
 import { classifyTodoDetailTemplate, resolveWorkGoalActions } from "../../../lib/todo-detail-template";
-import { cancellationReason, formatAgentSource } from "../../../lib/todo-details";
+import { cancellationReason, formatAgentSource, supersededSummary } from "../../../lib/todo-details";
 import type { EffectiveDirection } from "../../../lib/todo-effective-direction";
 import { eligibleParentTargets, type ReorganizeDirectionOption, type TodoReorganizeRequest } from "../../../lib/todo-reorganize";
 import { repoCountOf } from "../../../lib/todo-slim-row";
 import { stepsWords } from "../../../lib/todo-steps";
 import { boundThread, todoThreadsOn } from "../../../lib/todo-thread";
-import { checksAsOpen, openMergePRs, triage, type TriageSection } from "../../../lib/todo-triage";
+import { checksAsOpen, openMergePRs, triage, type SupersededTarget, type TriageSection } from "../../../lib/todo-triage";
 import { todoLook, waitOf } from "../../../lib/todo-wait-reason";
 import {
   isAutoDone,
@@ -126,6 +126,7 @@ export function TodoDetail({
   onReorganizeDirection,
   onUnseen,
   mergeTrainBadge,
+  supersededTarget,
 }: {
   todo: Todo;
   notesReady?: boolean;
@@ -163,6 +164,7 @@ export function TodoDetail({
   onReorganizeDirection?: (req: TodoReorganizeRequest) => Promise<void>;
   onUnseen?: (id: string) => void;
   mergeTrainBadge?: MergeTrainTodoBadge;
+  supersededTarget?: SupersededTarget;
 }) {
   const detailLayout = useSyncExternalStore(subscribeTodoDetailLayout, todoDetailLayout);
   const fieldKey = JSON.stringify([owner, todo.manager, todo.id]);
@@ -438,7 +440,18 @@ export function TodoDetail({
   const retrying = useFeed((s) => Boolean(s.busy[retryKey(todo.id)]));
   const retry = (launcher?: string) =>
     (launcher ? retryOnLauncher(todo, launcher) : retryTask(todo)).catch((e) => toast(t("todos.action_failed", { error: errorText(e) }), "error"));
-  const projectedStatus = boardRowStatus(todo, section);
+  const allTodosById = useMemo(
+    () => new Map(allTodos.map((td) => [td.id, td] as const)),
+    [allTodos],
+  );
+  const supersededInfo = !failedStart
+    ? supersededSummary(todo, {
+      superseded: Boolean(supersededTarget),
+      target: supersededTarget,
+      todosById: allTodosById,
+    })
+    : null;
+  const projectedStatus = supersededInfo ? "done" : boardRowStatus(todo, section);
   const status = projectedStatus ?? todoStatus(todo, lookup);
   // its state word and tone; a waiting one's say what it waits on, attention only on the owner (#11090)
   const waitRow = todosV2 && todo.primary_wait ? { ...todo, wait: todo.primary_wait } : todo;
@@ -482,10 +495,6 @@ export function TodoDetail({
             ? "idle"
             : "offline";
 
-  const allTodosById = useMemo(
-    () => new Map(allTodos.map((td) => [td.id, td] as const)),
-    [allTodos],
-  );
   const hasLinkedAgents = activeAgents.length > 0 || releasedAgents.length > 0;
   // Agents: on v1 a chip while none was ever linked (D-6): Hand to agent while it is open, else the section that says why not
   const agentsShown = todosV2 === true ? !isPersonalV2 || activeAgents.length > 0 : hasLinkedAgents || agentsOpen;
@@ -1014,6 +1023,21 @@ export function TodoDetail({
       {failedStart && (
         <p className="mt-2 text-meta leading-[1.6] text-red" data-testid="todo-detail-start-failed">
           {t("todos.start_failed", { error: todo.start_error ?? "" })}
+        </p>
+      )}
+      {!failedStart && supersededInfo && (
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-meta leading-[1.6] text-ink-3" data-testid="todo-detail-superseded">
+          <span>{supersededInfo.text}</span>
+          {supersededInfo.todoId && (
+            <button
+              type="button"
+              data-testid="todo-detail-superseded-open"
+              onClick={() => onOpenTodo(supersededInfo.todoId!)}
+              className="whitespace-nowrap font-medium text-ink underline underline-offset-2 hover:opacity-80"
+            >
+              {t("todos.open_covering_todo")}
+            </button>
+          )}
         </p>
       )}
       {failedTask?.error_code === "shell_waiting" && <Suspense fallback={null}><ShellQuestion todo={todo} task={failedTask} className="mt-3" /></Suspense>}

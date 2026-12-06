@@ -34,6 +34,8 @@ import {
   shortSessionId,
   TASK_LINE_SLACK_MS,
 } from "./Handoff";
+import { handoffLiveBucket } from "./HandoffGroup";
+import { todoID } from "../../lib/ids-wire";
 import { AssistantActionBar, FeedLineView } from "./Tasks";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -916,4 +918,146 @@ it("shows the hub's selected account and recovery time on the dispatched task ca
     [linked("quota-task", "Quota task", [agent])], [agent]);
   expect(cards()).toHaveLength(1);
   expect(cards()[0]!.textContent).toContain(note);
+});
+
+describe("covered and superseded hand-offs (#21809)", () => {
+  const mkSession = (id: string, title: string, state: Session["state"]): Session => ({
+    ...agent,
+    session_id: id,
+    title,
+    state,
+    status: state === "working" ? "working" : "idle",
+  } as Session);
+  const toggleBtn = () => host.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]");
+  const summaryEl = () => host.querySelector<HTMLElement>("[data-handoff-group-summary]");
+
+  it("renders superseded failed starts and skipped/covered plan items calmly without red failure counts or stuck starting", async () => {
+    const sWork = mkSession("s-work", "Active Worker", "working");
+    const sCover = mkSession("s-cover", "Cover Worker", "working");
+    const plan: TaskPlan = {
+      id: "plan-mixed-covered",
+      conversation,
+      state: "started",
+      created_at: at,
+      tasks: [
+        { title: "Run lint pass", prompt: "a", cwd: "/example", machine: "example-computer", todo_id: "t-work" },
+        {
+          title: "Duplicate check",
+          prompt: "b",
+          cwd: "/example",
+          machine: "example-computer",
+          skipped: true,
+          covered_by: { todo_id: todoID("t-existing"), todo_title: "Existing check", todo_url: "/todos/t-existing" },
+        },
+        { title: "Retry #412 fix", prompt: "c", cwd: "/example", machine: "example-computer", todo_id: "t-superseded", error: "machine offline" },
+        { title: "Real failed sibling", prompt: "d", cwd: "/example", machine: "example-computer", todo_id: "t-real-fail", error: "launcher missing" },
+      ],
+    };
+    getFeedState().plans[plan.id] = plan;
+    const todos: Todo[] = [
+      linked("t-work", "Run lint pass", [sWork], { plan_id: plan.id }),
+      linked("t-existing", "Existing check", [sCover]),
+      linked("t-active-412", "Fix #412 root cause", [sCover]),
+      linked("t-superseded", "Retry #412 fix", [], {
+        plan_id: plan.id,
+        start_error: "machine offline",
+        done_at: at,
+        view: {
+          phase: "done",
+          section: "done",
+          reason: "superseded",
+          rank: 8,
+          line: { key: "superseded", args: { todo_id: "t-active-412", todo_title: "Fix #412 root cause" } },
+        },
+      }),
+      linked("t-real-fail", "Real failed sibling", [], { plan_id: plan.id, start_error: "launcher missing", done_at: at }),
+    ];
+
+    await show({ id: "plan-mixed-ev", conversation, at, kind: "plan", ref: plan.id }, todos, [sWork, sCover]);
+
+    // 3 dispatched tasks (1 pre-skipped does not inflate dispatched header count), 4 total rows in group.
+    expect(toggleBtn()?.textContent).toContain(t("assistant-tasks.multi_handoff_title", { count: 3 }));
+    // Only the 1 real uncovered failure counts as red failed; covered items count calmly in muted covered; zero starting.
+    expect(summaryEl()?.querySelector('[data-handoff-summary-state="failed"]')?.textContent).toBe(t("assistant-tasks.multi_handoff_failed", { count: 1 }));
+    expect(summaryEl()?.querySelector('[data-handoff-summary-state="working"]')?.textContent).toBe(stateCount("working", 1));
+    expect(summaryEl()?.querySelector('[data-handoff-summary-state="covered"]')?.textContent).toBe(t("assistant-tasks.multi_handoff_covered", { count: 2 }));
+    expect(summaryEl()?.querySelector('[data-handoff-summary-state="starting"]')).toBeNull();
+
+    // Only the genuine uncovered failure surfaces beneath the collapsed summary bar.
+    const surfaced = [...host.querySelectorAll<HTMLElement>("[data-handoff-surfaced] [data-handoff-card]")];
+    expect(surfaced.map((el) => el.dataset.handoffCard)).toEqual(["todo:t-real-fail"]);
+
+    // Expanding shows calm covered rows with target titles and click navigation to the covering to-dos.
+    act(() => toggleBtn()!.click());
+    const allCards = cards();
+    expect(allCards).toHaveLength(4);
+    const coveredSkipped = allCards[1]!;
+    expect(coveredSkipped.querySelector('[data-handoff-state="covered"]')?.textContent).toContain(
+      t("assistant-tasks.handoff_covered_by", { title: "Existing check" }),
+    );
+    expect(coveredSkipped.querySelector("[data-handoff-failure]")).toBeNull();
+    expect(coveredSkipped.textContent).not.toContain(t("assistant-tasks.starting_agent"));
+    act(() => coveredSkipped.click());
+    expect(getPanel()).toEqual({ kind: "task", todo: "t-existing" });
+    act(() => closePanel());
+
+    const coveredSuperseded = allCards[2]!;
+    expect(coveredSuperseded.querySelector('[data-handoff-state="covered"]')?.textContent).toContain(
+      t("assistant-tasks.handoff_covered_by", { title: "Fix #412 root cause" }),
+    );
+    expect(coveredSuperseded.querySelector("[data-handoff-failure]")).toBeNull();
+    act(() => coveredSuperseded.click());
+    expect(getPanel()).toEqual({ kind: "task", todo: "t-active-412" });
+  });
+
+  it("handles older hubs without server view via client supersededFailedStartTargets on plans and standalone tasks", async () => {
+    const sCover = mkSession("s-old-cover", "Active Cover", "working");
+    const todos: Todo[] = [
+      linked("t-cover", "Fix #555 memory leak", [sCover]),
+      linked("t-old-fail", "Investigate #555 memory leak", [], { start_error: "machine offline", done_at: at }),
+    ];
+    await show({ id: "task-old-ev", conversation, at, kind: "task", ref: "t-old-fail" }, todos, [sCover]);
+    const [card] = cards();
+    expect(card).toBeDefined();
+    expect(card!.querySelector('[data-handoff-state="covered"]')?.textContent).toContain(
+      t("assistant-tasks.handoff_covered_by", { title: "Fix #555 memory leak" }),
+    );
+    expect(card!.querySelector("[data-handoff-failure]")).toBeNull();
+    act(() => card!.click());
+    expect(getPanel()).toEqual({ kind: "task", todo: "t-cover" });
+  });
+
+  it("shows a calm all-covered header when every task in a 3-task plan was skipped/covered and renders bare skipped items cleanly", async () => {
+    const plan: TaskPlan = {
+      id: "plan-all-covered",
+      conversation,
+      state: "started",
+      created_at: at,
+      tasks: [
+        { title: "Task A", prompt: "a", cwd: "/example", machine: "example-computer", skipped: true, covered_by: { todo_id: todoID("c-a"), todo_title: "Cover A" } },
+        { title: "Task B", prompt: "b", cwd: "/example", machine: "example-computer", skipped: true, covered_by: { todo_id: todoID("c-b"), todo_title: "Cover B" } },
+        { title: "Task C", prompt: "c", cwd: "/example", machine: "example-computer", skipped: true },
+      ],
+    };
+    getFeedState().plans[plan.id] = plan;
+    await show({ id: "plan-all-cov-ev", conversation, at, kind: "plan", ref: plan.id }, [], []);
+
+    expect(toggleBtn()?.textContent).toContain(t("assistant-tasks.multi_handoff_covered", { count: 3 }));
+    expect(summaryEl()).toBeNull();
+    expect(host.querySelector("[data-handoff-surfaced]")).toBeNull();
+
+    act(() => toggleBtn()!.click());
+    const allCards = cards();
+    expect(allCards).toHaveLength(3);
+    expect(allCards[2]!.tagName).toBe("DIV");
+    expect(allCards[2]!.querySelector('[data-handoff-state="covered"]')?.textContent).toContain(t("assistant-tasks.handoff_skipped"));
+    expect(allCards[2]!.textContent).not.toContain(t("assistant-tasks.starting_agent"));
+  });
+
+  it("classifies covered handoffs into the calm covered bucket ahead of failed or starting", () => {
+    const state = getState();
+    expect(handoffLiveBucket({ key: "k1", title: "Covered", wake: "created", covered: true }, state)).toBe("covered");
+    expect(handoffLiveBucket({ key: "k2", title: "Superseded", wake: "created", todo: "sup-1", failure: "offline" }, state, new Set(["sup-1"]))).toBe("covered");
+    expect(handoffLiveBucket({ key: "k3", title: "Real fail", wake: "created", todo: "fail-1", failure: "offline" }, state, new Set())).toBe("failed");
+  });
 });

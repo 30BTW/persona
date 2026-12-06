@@ -284,9 +284,14 @@ export function isCancelled(todo: Pick<Todo, "cancelled_at" | "done_at" | "done_
   return Boolean(todo.cancelled_at) || todo.done_by === "cancelled" || (todo.done_by === "review" && reviewState(todo) === "cancelled");
 }
 
-/** Match the hub's closed cursor window, where a failed start is still open for retry. */
+/** Whether the hub's view marks this failed start as superseded by another to-do (#21809). */
+export function isSupersededFailedStart(todo: Pick<Todo, "view">): boolean {
+  return todo.view?.reason === "superseded" || todo.view?.line?.key === "superseded";
+}
+
+/** Match the hub's closed cursor window, where a failed start is still open for retry unless superseded. */
 export function isClosedForHistory(todo: Todo): boolean {
-  return Boolean(todo.done_at) && (!todo.start_error || isCancelled(todo));
+  return (Boolean(todo.done_at) && (!todo.start_error || isCancelled(todo))) || isSupersededFailedStart(todo);
 }
 
 /** "Nobody is working on this" and why ("closed after an error"), for an open to-do the hub found orphaned; undefined

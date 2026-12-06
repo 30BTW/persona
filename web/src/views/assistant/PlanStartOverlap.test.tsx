@@ -370,6 +370,72 @@ describe("plan start overlap notice", () => {
     expect(btn1.textContent).toBe("Upstream SSTD-001");
     expect(btn2.textContent).toBe("Upstream SSTD-002");
   });
+
+  it("renders superseded failed starts calmly on a started plan card while keeping genuine failures in red (#21809)", async () => {
+    const prevTodos = getState().todos;
+    try {
+      Object.assign(getState(), {
+        todos: [
+          {
+            id: "todo_cover_live",
+            title: "Fix #610 cache race",
+            created_at: "2026-11-30T10:00:00Z",
+            updated_at: "2026-11-30T10:05:00Z",
+            agents: [],
+          },
+          {
+            id: "todo_sup_1",
+            title: "Retry #610 cache race",
+            plan_id: "plan-started-sup",
+            created_at: "2026-11-30T10:00:00Z",
+            updated_at: "2026-11-30T10:01:00Z",
+            done_at: "2026-11-30T10:01:00Z",
+            start_error: "machine offline",
+            view: {
+              phase: "done",
+              section: "done",
+              reason: "superseded",
+              rank: 8,
+              line: { key: "superseded", args: { todo_id: "todo_cover_live", todo_title: "Fix #610 cache race" } },
+            },
+          },
+          {
+            id: "todo_fail_real",
+            title: "Unrelated cleanup task",
+            plan_id: "plan-started-sup",
+            created_at: "2026-11-30T10:00:00Z",
+            updated_at: "2026-11-30T10:01:00Z",
+            done_at: "2026-11-30T10:01:00Z",
+            start_error: "launcher missing",
+          },
+        ] as Todo[],
+      });
+      const plan: TaskPlan = {
+        id: "plan-started-sup",
+        state: "started",
+        conversation: "conv-1",
+        tasks: [
+          { title: "Retry #610 cache race", prompt: "a", machine: "box", cwd: "/code/app", todo_id: "todo_sup_1", error: "machine offline" },
+          { title: "Unrelated cleanup task", prompt: "b", machine: "box", cwd: "/code/app", todo_id: "todo_fail_real", error: "launcher missing" },
+        ],
+      };
+      await act(async () => { root.render(<PlanCard plan={plan} />); });
+      await flush();
+
+      const redErrors = [...host.querySelectorAll(".text-red")].map((el) => el.textContent);
+      expect(redErrors).toHaveLength(1);
+      expect(redErrors[0]).toContain("Unrelated cleanup task");
+      expect(redErrors[0]).not.toContain("Retry #610 cache race");
+
+      const coveredRow = host.querySelector('[data-plan-task-covered="0"]');
+      expect(coveredRow?.textContent).toContain(t("assistant-tasks.plan_covered_by_title", { title: "Fix #610 cache race" }));
+      const openBtn = host.querySelector<HTMLButtonElement>('[data-plan-overlap-open="0"]')!;
+      await act(async () => { openBtn.click(); });
+      expect(openTask).toHaveBeenCalledWith("todo_cover_live");
+    } finally {
+      Object.assign(getState(), { todos: prevTodos });
+    }
+  });
 });
 
 describe("parent to-do with running subtasks", () => {

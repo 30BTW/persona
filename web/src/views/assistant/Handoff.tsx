@@ -7,7 +7,7 @@ import { createContext, lazy, Suspense } from "react";
 import { openAgent, openTask } from "../../lib/handoff";
 import { field, sentByPersona, startFailure, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { startFailureCardLine } from "../../lib/start-failure";
-import { interruption, todoStatusLabel, TODO_STATUS_INFO, type Todo, type TodoAgent, type TodoStatus } from "../../lib/todos";
+import { interruption, isSupersededFailedStart, todoStatusLabel, TODO_STATUS_INFO, type Todo, type TodoAgent, type TodoStatus } from "../../lib/todos";
 import { stateOf, when } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
 import { taskSessionLookup, useStore, type State } from "../../lib/store";
@@ -99,20 +99,44 @@ export interface Handoff {
   quotaNote?: string;
   /** The task has no Agent and never will: closed before one started, or removed since (no `todo`). */
   ended?: boolean;
+  /** Covered by an existing or replacement to-do (superseded failed start or plan overlap), or skipped in a plan. */
+  covered?: boolean;
+  /** Plan task was skipped without a covering to-do target. */
+  skipped?: boolean;
+  /** Plan task was skipped/covered before dispatch rather than started. */
+  planSkipped?: boolean;
+  /** Covering to-do id to open when clicked. */
+  coveredTodoId?: string;
+  /** Covering to-do title, when known. */
+  coveredTodoTitle?: string;
   taskStatus?: TodoStatus;
 }
 
 /** A task's cards: one per Agent the hand-off went to (handoffAgents), or one for the task while it has none: starting,
- *  why it did not start, or gone (removed since). `planned`: the plan's task, for its title and error before the to-do
+ *  why it did not start, covered by another task, or gone (removed since). `planned`: the plan's task, for its title and error before the to-do
  *  arrives (or after it was removed); `superseded`: a later plan continues its to-do, so with no Agent of its own the
  *  card shows the to-do's latest rather than starting for ever. `loaded`: the to-do list is in, so a to-do it lacks is
  *  gone rather than on its way. `since`: the card's feed line's time; `slack`: how long before it its Agents may be linked
  *  (TASK_LINE_SLACK_MS for a standalone task line, none for a plan's). */
-export function taskHandoffs(todo: Todo | undefined, planned: { key: string; title: string; error?: string; todoId?: string; superseded?: boolean; placementWait?: string; quotaNote?: string } | undefined, wake: HandoffWake, plans: Record<string, TaskPlan>, loaded = true, since?: string, slack = 0): Handoff[] {
+export function taskHandoffs(todo: Todo | undefined, planned: { key: string; title: string; error?: string; todoId?: string; superseded?: boolean; coveredBy?: { id?: string; title?: string }; placementWait?: string; quotaNote?: string } | undefined, wake: HandoffWake, plans: Record<string, TaskPlan>, loaded = true, since?: string, slack = 0): Handoff[] {
   // a task made of a running Agent, or resumed: its Agent may be linked before the line; one a plan started never is
   const shown = handoffAgents(todo?.agents ?? [], since, wake === "active" || wake === "resumed" || Boolean(planned?.superseded), slack);
   if (todo && shown.length > 0) {
     return shown.map((a) => ({ key: `${a.machine_id}/${a.session_id}`, title: todo.title, wake, mid: a.machine_id, sid: a.session_id, agentTitle: a.title, todo: todo.id, quotaNote: planned?.quotaNote }));
+  }
+  const viewSuperseded = Boolean(todo && isSupersededFailedStart(todo));
+  if (viewSuperseded || planned?.coveredBy) {
+    const targetId = todo?.view?.line?.args?.todo_id?.trim() || planned?.coveredBy?.id?.trim() || undefined;
+    const targetTitle = todo?.view?.line?.args?.todo_title?.trim() || planned?.coveredBy?.title?.trim() || undefined;
+    return [{
+      key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"),
+      title: todo?.title ?? planned?.title ?? "",
+      wake: wake === "started" ? "created" : wake,
+      todo: todo?.id,
+      covered: true,
+      coveredTodoId: targetId,
+      coveredTodoTitle: targetTitle,
+    }];
   }
   const failure = ((todo ? whyNotStarted(todo, plans) : undefined) ?? planned?.error)?.trim();
   const ended = !failure && (todo ? Boolean(todo.done_at) : Boolean(planned?.todoId) && loaded);
@@ -148,17 +172,28 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   const agent = mid && sid ? { mid, sid } : undefined;
   const session = useStore((s) => (agent ? sessionIn(s, agent.mid, agent.sid) : undefined));
   const todoItem = useStore((s) => (todo ? s.todos.find((x) => x.id === todo) : undefined));
+  const covered = !agent && Boolean(handoff.covered || (todoItem && isSupersededFailedStart(todoItem)));
+  const coveredTargetId = covered ? (handoff.coveredTodoId || todoItem?.view?.line?.args?.todo_id?.trim() || undefined) : undefined;
+  const coveredFallbackTitle = useStore((s) =>
+    covered && coveredTargetId && !handoff.coveredTodoTitle && !todoItem?.view?.line?.args?.todo_title
+      ? s.todos.find((x) => x.id === coveredTargetId)?.title
+      : undefined,
+  );
+  const coveredTargetTitle = covered
+    ? (handoff.coveredTodoTitle || todoItem?.view?.line?.args?.todo_title?.trim() || coveredFallbackTitle?.trim() || undefined)
+    : undefined;
   const result = todoItem?.result_report;
   const closed = Boolean(todoItem?.done_at);
   const linkedAgent = agent ? todoItem?.agents?.find((a) => a.machine_id === agent.mid && a.session_id === agent.sid) : undefined;
   useNow(60_000, Boolean(agent)); // "last active" moves on by the minute
   const title = session?.title?.trim() || handoff.agentTitle?.trim() || handoff.title || t("assistant-tasks.task_fallback");
-  const interactive = Boolean(agent || todo);
-  const badge = carriedOver || failure && !interactive && (wake === "created" || wake === "started")
+  const interactive = Boolean(agent || (covered ? (coveredTargetId || todo) : todo));
+  const badge = carriedOver || covered || (failure && !interactive && (wake === "created" || wake === "started"))
     ? undefined
     : t(`assistant-tasks.handoff_wake_${wake}`);
   const open = () => {
     if (agent) openAgent(agent.mid, agent.sid);
+    else if (covered && coveredTargetId) openTask(coveredTargetId);
     else if (todo) openTask(todo);
   };
   const state = session ? stateOf(session) : undefined;
@@ -206,6 +241,17 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
         </span>
       )}
     </>
+  ) : covered ? (
+    <span data-handoff-state="covered" className="inline-flex min-w-0 items-center gap-1 text-xs leading-4 text-ink-2">
+      <Icon name="check" size={12} className="shrink-0 text-ink-3" />
+      <span className="truncate">
+        {handoff.skipped && !coveredTargetId && !coveredTargetTitle
+          ? t("assistant-tasks.handoff_skipped")
+          : coveredTargetTitle
+            ? t("assistant-tasks.handoff_covered_by", { title: coveredTargetTitle })
+            : t("assistant-tasks.handoff_covered")}
+      </span>
+    </span>
   ) : failure ? (
     <span data-handoff-failure className="min-w-0 break-words text-[12px] leading-4 text-red">
       {startFailureCardLine(failure, interactive)}

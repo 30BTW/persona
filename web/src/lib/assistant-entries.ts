@@ -5,7 +5,7 @@ import { cardBucket, taskCardSlots, type TaskCardMetadata } from "./task-cards";
 import { decisionDismissed, linkedParkInteraction, reviewState, withoutParkInteraction } from "./supervision";
 import { isFinishedCleared } from "./finished-cleared";
 import { finishedAt, hubNeedsYou, JUST_DONE_MS, openByView, supersededFailedStarts, triage } from "./todo-triage";
-import { activeSubtaskStatus, awaitsReview, dockAgents, heldDelivery, heldForSupervisor, isAgentTask, isCancelled, isClosedForHistory, makeSessionLookup, openAsk, taskReviewDecisionAsk, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
+import { activeSubtaskStatus, awaitsReview, dockAgents, heldDelivery, heldForSupervisor, isAgentTask, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, taskReviewDecisionAsk, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
 import { byTime } from "./times";
 import { homeKey } from "./folded-rows";
 import { sameManager } from "./manager-choice";
@@ -290,8 +290,8 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
   const conversationMachine = input.conversationMachine ?? sessions.find((session) => session.session_id === conversation)?.machine_id;
   const isMain = !!main && main === conversation;
   const byTodo = new Map(todos.map((todo) => [todo.id, todo]));
-  // failed starts whose work finished in a related to-do: closed, as the To-dos page has them (#3713)
-  const superseded = supersededFailedStarts(todos);
+  // failed starts whose work is covered by a related active or finished to-do: closed, as the To-dos page has them (#3713, #21809)
+  const superseded = supersededFailedStarts(todos, now);
   const asking: NeedsYouTask[] = [];
   const deciding: RankedTask[] = [];
   const verify: { item: Extract<NeedsYouItem, { kind: "task" }>; rank: number; at: string }[] = [];
@@ -333,7 +333,8 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
       if (rolled) status = rolled;
     }
     const key = `task:${todo.id}`;
-    const ownBucket = cardBucket(card, todo, plans, lookup, now, input.restored?.get(todo.id) ?? 0, superseded.has(todo.id));
+    const isSuperseded = superseded.has(todo.id) || isSupersededFailedStart(todo);
+    const ownBucket = cardBucket(card, todo, plans, lookup, now, input.restored?.get(todo.id) ?? 0, isSuperseded);
     // A parent's own timestamp can be stale while one of its children is working.
     const bucket = ownBucket === "shelved" && status === "working" ? "open" : ownBucket;
     const countsOpen = bucket === "open";
@@ -387,13 +388,13 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     // on the PR) the PR rule below files it
     else if (underReview(todo, status)) review.push({ item: { kind: "task", key, card, todo, status, countsOpen }, rank: todoRank(todo, status), at: card.at });
     // Use the To-dos page's wait classification. Live work and owner decisions outrank a hold or an open PR.
-    else if (reviewState(todo) !== "pending_review" && !isInternalPrerequisiteHandoff(todo, byTodo) && triage(todo, lookup, now, input.restored?.get(todo.id) ?? 0, superseded.has(todo.id)).section === "parked") parked.push({ item: { kind: "task", key, card, todo, status, countsOpen }, at: card.at });
+    else if (reviewState(todo) !== "pending_review" && !isInternalPrerequisiteHandoff(todo, byTodo) && triage(todo, lookup, now, input.restored?.get(todo.id) ?? 0, isSuperseded).section === "parked") parked.push({ item: { kind: "task", key, card, todo, status, countsOpen }, at: card.at });
     else if (bucket === "open" || reviewState(todo) === "pending_review") open.push({ item: { kind: "task", key, card, todo, status, activity: taskBackgroundWork(todo, lookup), countsOpen }, rank: todoRank(todo, status), at: card.at });
     else if (bucket === "shelved") shelved.push({ item: { kind: "task", key, card, todo, status, countsOpen: false }, at: card.at });
     else {
       // finished work a conversation handed out, for a day after it finished, seen or not (#10922); a failed start a
-      // related to-do finished is history, not news
-      const tr = triage(todo, lookup, now, input.restored?.get(todo.id) ?? 0, superseded.has(todo.id));
+      // related to-do covered is history, not news
+      const tr = triage(todo, lookup, now, input.restored?.get(todo.id) ?? 0, isSuperseded);
       const ended = finishedAt(todo, tr);
       const seenAt = Date.parse(todo.seen_at ?? "");
       if ((tr.section === "just_done" || tr.section === "done") && status !== "failed" && todo.origin && ended > 0 && now - ended < JUST_DONE_MS &&

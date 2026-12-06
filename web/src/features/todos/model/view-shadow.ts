@@ -147,7 +147,7 @@ export function startViewShadow(deps: ShadowDeps): () => void {
     const rows = s.todos.filter((td) => td.view);
     const lookup = taskSessionLookup(s);
     const before = listLookup;
-    const superseded = supersededFailedStarts(s.todos);
+    const superseded = supersededFailedStarts(s.todos, at);
     const local = restores();
     const tally = {
       compared: 0,

@@ -17,6 +17,41 @@ export function cancellationReason(todo: Todo): string {
   return isCancelled(todo) ? (todo.cancelled_reason || todo.done_reason || "") : "";
 }
 
+export interface SupersededInfo {
+  todoId?: string;
+  todoTitle?: string;
+  text: string;
+}
+
+/**
+ * Calm status text and optional covering target for a failed start superseded by another to-do (#21809).
+ * Reads `view.line` (`key === "superseded"`, `args.todo_id` / `args.todo_title`) first, falling back to
+ * `todosById` when only `todo_id` was sent, or to a locally matched replacement on older hubs.
+ * Returns null when the to-do is not superseded.
+ */
+export function supersededSummary(
+  todo: Pick<Todo, "id" | "start_error" | "view">,
+  options: {
+    superseded?: boolean;
+    target?: { id?: string; title?: string };
+    todosById?: ReadonlyMap<string, Pick<Todo, "id" | "title">>;
+  } = {},
+): SupersededInfo | null {
+  const line = todo.view?.line?.key === "superseded" ? todo.view.line : undefined;
+  const isSuperseded = Boolean(line || todo.view?.reason === "superseded" || options.superseded || options.target);
+  if (!isSuperseded) return null;
+  const todoId = line?.args?.todo_id?.trim() || options.target?.id?.trim() || undefined;
+  const todoTitle =
+    line?.args?.todo_title?.trim() ||
+    (todoId ? options.todosById?.get(todoId)?.title?.trim() : undefined) ||
+    options.target?.title?.trim() ||
+    undefined;
+  const text = todoTitle
+    ? t("todos.covered_by_todo", { title: todoTitle })
+    : t("todos.covered_by_other");
+  return { todoId, todoTitle, text };
+}
+
 /**
  * The format when handing it to an agent (the same as the inbox's)
  * `<persona-context kind="context" title="To-do · <title>" url="">notes</persona-context>`

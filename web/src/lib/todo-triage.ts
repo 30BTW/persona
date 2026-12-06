@@ -3,7 +3,7 @@
 // never from what an agent says about itself. The rules are the SOP's table, in its order; the first that holds wins.
 
 import { acceptanceStands, decisionDismissed, latestReview, reviewState } from "./supervision";
-import { heldDelivery, isCancelled, isClosedForHistory, normalizedPR, openAsk, openMergePRs, PR_STATUS_FRESH_MS, todoDueBy, todoStatus, waitsForOwner, type PRFacts, type SessionLookup, type Todo, type TodoStatus } from "./todos";
+import { heldDelivery, isCancelled, isClosedForHistory, isSupersededFailedStart, normalizedPR, openAsk, openMergePRs, PR_STATUS_FRESH_MS, todoDueBy, todoStatus, waitsForOwner, type PRFacts, type SessionLookup, type Todo, type TodoStatus } from "./todos";
 export { normalizedPR, openMergePRs, PR_STATUS_FRESH_MS };
 import { TODO_LIST_SECTIONS, TODO_REASONS } from "./todo-view-wire";
 
@@ -385,7 +385,7 @@ export function openByView(todos: readonly Todo[]): (id: string) => boolean {
  */
 export function ownerNeeds(todos: Todo[], lookup: SessionLookup | undefined, now: number, restored: ReadonlyMap<string, number> = new Map()): ReadonlyMap<string, OwnerNeed> {
   // decided on every to-do, as the page decides it (quiet ones too: their Agents and asks still carry a request)
-  const superseded = supersededFailedStarts(todos);
+  const superseded = supersededFailedStarts(todos, now);
   const placed = new Map(todos.map((td) => [td.id, triage(td, lookup, now, restored.get(td.id) ?? 0, superseded.has(td.id))]));
   const waits = (td: Todo, t: Triage): OwnerWait | null => {
     const v = viewWaitsOnOwner(td);
@@ -451,6 +451,8 @@ export function ownerBadge(todos: Todo[], lookup: SessionLookup | undefined, now
  *  the hub closed itself and the page counts as open (#3713). Ticking an open one closes it (`done: true`: for a failed
  *  start the hub clears its start error, so it moves to Just finished); unticking a closed one reopens it. */
 export function checksAsOpen(todo: Todo, section?: TriageSection): boolean {
+  if (isSupersededFailedStart(todo)) return false;
+  if (todo.start_error && section === "done") return false;
   if (!todo.done_at) return true;
   return Boolean(todo.start_error) && section === "waiting";
 }
@@ -459,9 +461,10 @@ export function checksAsOpen(todo: Todo, section?: TriageSection): boolean {
 
 const ISSUE_REF = /#(\d{2,7})\b/;
 
-/** The keys that make two to-dos the same piece of work: the same PR, the same issue number in the title, the same
- *  title once case, spaces and punctuation are dropped, or the same plan (its subtasks under one request). */
-export function relatedKeys(todo: Todo): string[] {
+/** Keys that identify the same piece of work across plans: the same PR, the same issue number in the title, or the
+ *  same normalized title (six characters or more). Unlike relatedKeys, this omits plan_id so an active sibling in a
+ *  multi-task plan never masks an unrelated failed task in the same plan (#21809). */
+export function workIdentityKeys(todo: Todo): string[] {
   const keys: string[] = [];
   const pr = (todo.pr_url ?? "").trim().replace(/[#?].*$/, "").replace(/\/+$/, "").toLowerCase();
   if (pr) keys.push("pr:" + pr);
@@ -470,14 +473,21 @@ export function relatedKeys(todo: Todo): string[] {
   const title = todo.title.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
   // long enough that two short generic titles ("test it") do not merge
   if ([...title].length >= 6) keys.push("title:" + title);
+  return keys;
+}
+
+/** The keys that make two to-dos the same piece of work: the same PR, the same issue number in the title, the same
+ *  title once case, spaces and punctuation are dropped, or the same plan (its subtasks under one request). */
+export function relatedKeys(todo: Todo): string[] {
+  const keys = workIdentityKeys(todo);
   if (todo.plan_id) keys.push("plan:" + todo.plan_id);
   return keys;
 }
 
 /** The row each to-do is in: the root of its related to-dos (union of shared keys). Closed to-dos and open ones never
  *  share a row: a closed one is history, not part of the open work. An open concern always has a row of its own; a closed
- *  concern groups like any closed to-do. */
-function relatedRoots(list: Todo[]): (id: string) => string {
+ *  concern groups like any closed to-do. An unsuperseded waiting failed start stays separate from closed/superseded rows. */
+function relatedRoots(list: Todo[], placed?: ReadonlyMap<string, Triage>): (id: string) => string {
   const parent = new Map(list.map((td) => [td.id, td.id]));
   const find = (id: string): string => {
     let r = id;
@@ -488,7 +498,14 @@ function relatedRoots(list: Todo[]): (id: string) => string {
   const owner = new Map<string, string>();
   for (const td of list) {
     if (!td.done_at && td.kind === "concern") continue;
-    const side = isCancelled(td) ? "x" : td.done_at ? "c" : "o";
+    const tr = placed?.get(td.id);
+    const side = isCancelled(td)
+      ? "x"
+      : td.start_error
+        ? (tr ? (countsAsOpen(td, tr) ? "f" : "c") : (td.done_at ? "c" : "f"))
+        : td.done_at
+          ? "c"
+          : "o";
     for (const k of relatedKeys(td)) {
       const key = side + "|" + k;
       const other = owner.get(key);
@@ -499,15 +516,121 @@ function relatedRoots(list: Todo[]): (id: string) => string {
   return find;
 }
 
+export interface SupersededTarget {
+  id: string;
+  title: string;
+}
+
+function isCancelledForSupersede(td: Todo): boolean {
+  return isCancelled(td) || td.view?.reason === "canceled";
+}
+
+function isFailedStartForSupersede(td: Todo): boolean {
+  return Boolean(td.start_error) || td.view?.reason === "failed_start" || isSupersededFailedStart(td);
+}
+
+function isFinishedReplacement(td: Todo): boolean {
+  return !isCancelledForSupersede(td) && !isFailedStartForSupersede(td) && (Boolean(td.done_at) || td.view?.phase === "done");
+}
+
+function isSomedayForSupersede(td: Todo, now: number): boolean {
+  if (td.view?.section === "someday") return true;
+  const until = ms(td.someday_until);
+  return until > 0 && (!now || now < until);
+}
+
+function isOpenReplacement(td: Todo, now: number): boolean {
+  if (isCancelledForSupersede(td) || isFailedStartForSupersede(td) || td.kind === "concern" || isSomedayForSupersede(td, now)) {
+    return false;
+  }
+  return !td.done_at && td.view?.phase !== "done";
+}
+
+function betterSuperseding(a: Todo, b: Todo): boolean {
+  const ua = ms(a.updated_at);
+  const ub = ms(b.updated_at);
+  if (ua !== ub) return ua > ub;
+  const aDone = isFinishedReplacement(a);
+  const bDone = isFinishedReplacement(b);
+  if (aDone !== bDone) return aDone;
+  return a.id < b.id;
+}
+
 /**
- * Failed starts (rule 1) whose row has a to-do that really finished: closed without a start error, so done by the user,
- * a review or the hub's completion check (#3713). The work got done another way; the failed start is history, not the
- * owner's to retry: it goes to Just finished / Done and counts as closed, on the page, the badge and Progress alike.
+ * Maps each superseded failed start's ID to its covering to-do's `{ id, title }` (mirroring server
+ * `projection.SupersededTargetsAt`, #3713, #21809):
+ *  1. a related non-cancelled, non-failed-start, non-someday to-do (active/open or finished, never an open concern)
+ *     matches on work identity (`pr:`, `issue:`, or normalized `title:`, omitting `plan_id` so an active sibling in a
+ *     multi-task plan never masks an unrelated failed sibling), or
+ *  2. a closed, non-cancelled, non-failed-start to-do matches on `relatedKeys` (including `plan_id`) in the closed side.
  */
-export function supersededFailedStarts(todos: Todo[]): Set<string> {
-  const root = relatedRoots(todos);
-  const finishedRows = new Set(todos.filter((td) => td.done_at && !td.start_error && !isCancelled(td)).map((td) => root(td.id)));
-  return new Set(todos.filter((td) => td.start_error && finishedRows.has(root(td.id))).map((td) => td.id));
+export function supersededFailedStartTargets(todos: readonly Todo[], now = 0): Map<string, SupersededTarget> {
+  const buildUnion = (keysOf: (td: Todo) => string[], include: (td: Todo) => boolean) => {
+    const parent = new Map(todos.map((td) => [td.id, td.id]));
+    const find = (id: string): string => {
+      let r = id;
+      while (parent.get(r) !== r) r = parent.get(r)!;
+      parent.set(id, r);
+      return r;
+    };
+    const owner = new Map<string, string>();
+    for (const td of todos) {
+      if (!include(td)) continue;
+      for (const k of keysOf(td)) {
+        const other = owner.get(k);
+        if (other === undefined) owner.set(k, td.id);
+        else parent.set(find(td.id), find(other));
+      }
+    }
+    return find;
+  };
+  const bestByRoot = (find: (id: string) => string, qualifies: (td: Todo) => boolean) => {
+    const best = new Map<string, Todo>();
+    for (const td of todos) {
+      if (!qualifies(td)) continue;
+      const root = find(td.id);
+      const prev = best.get(root);
+      if (!prev || betterSuperseding(td, prev)) best.set(root, td);
+    }
+    return best;
+  };
+
+  // Pass 1: work-identity keys across open and finished replacements (omits plan_id and non-failed someday rows).
+  const findWork = buildUnion(
+    workIdentityKeys,
+    (td) => !isCancelledForSupersede(td) && !(!td.done_at && td.kind === "concern") && (isFailedStartForSupersede(td) || !isSomedayForSupersede(td, now)),
+  );
+  const workCover = bestByRoot(findWork, (td) => isOpenReplacement(td, now) || isFinishedReplacement(td));
+
+  // Pass 2: closed-side relatedKeys (including plan_id) against finished replacements.
+  const findClosed = buildUnion(
+    relatedKeys,
+    (td) => !isCancelledForSupersede(td) && (Boolean(td.done_at) || isFinishedReplacement(td)),
+  );
+  const closedCover = bestByRoot(findClosed, isFinishedReplacement);
+
+  const out = new Map<string, SupersededTarget>();
+  for (const td of todos) {
+    if (!isFailedStartForSupersede(td) || isCancelledForSupersede(td)) continue;
+    const work = workCover.get(findWork(td.id));
+    if (work) {
+      out.set(td.id, { id: work.id, title: work.title });
+      continue;
+    }
+    if (td.done_at) {
+      const closed = closedCover.get(findClosed(td.id));
+      if (closed) out.set(td.id, { id: closed.id, title: closed.title });
+    }
+  }
+  return out;
+}
+
+/**
+ * Failed starts (rule 1) whose work is covered by a related active or finished to-do (`supersededFailedStartTargets`,
+ * #3713, #21809): history, nothing left to retry — goes to Done and counts as closed on the page, badge and Progress.
+ */
+export function supersededFailedStarts(todos: readonly Todo[], now = 0): Set<string> {
+  return new Set(supersededFailedStartTargets(todos, now).keys());
 }
 
 /** Canonical stable key for a cluster of related to-dos: its lexicographically smallest member id, independent of
@@ -563,9 +686,9 @@ export function triageTodos(
 ): TriageResult {
   const list = quiet ? todos : todos.filter((td) => !td.quiet);
   // a caller that narrows the list (search, a filter) passes the set decided on every to-do
-  const superseded = known ?? supersededFailedStarts(list);
+  const superseded = known ?? supersededFailedStarts(list, now);
   const placed = new Map(list.map((td) => [td.id, triage(td, lookup, now, restored.get(td.id) ?? 0, superseded.has(td.id))]));
-  const find = relatedRoots(list);
+  const find = relatedRoots(list, placed);
   const byRoot = new Map<string, Todo[]>();
   for (const td of list) {
     const r = find(td.id);

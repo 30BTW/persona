@@ -1,11 +1,16 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { DECISIONS_FIRST, shownDecisions } from "../features/todos/detail/todo-history";
 import { describe, expect, it } from "vitest";
+import { currentLanguage, initI18n, t } from "../i18n";
 import { repoGatePRLook } from "../features/todos/repo-gate";
 import { hasRequestPieces } from "./request-pieces";
 import type { Interaction, Machine, Session } from "./types";
 import {
   heldDelivery,
   isCancelled,
+  isClosedForHistory,
+  isSupersededFailedStart,
   isAutoDone,
   isRemovable,
   TODO_STATUS_INFO,
@@ -36,7 +41,7 @@ import {
   type TodoAgent,
   type TodoSpace,
 } from "./todos";
-import { cancellationReason, formatAgentSource, formatTodoContext, resolveLinkCurrentTodoId } from "./todo-details";
+import { cancellationReason, formatAgentSource, formatTodoContext, resolveLinkCurrentTodoId, supersededSummary } from "./todo-details";
 import type { AgentMutes } from "./agent-groups";
 import { machineSessionOrder } from "./herdr-tree";
 import { BOARD_ORDER, boardSectionOf } from "./task-board";
@@ -1313,5 +1318,113 @@ describe("open PR, parked, and concern status labels when no active agent runs",
       supervision: { supervisor: "main", state: "parked", parked: { reason: "Waiting on release", until: "2026-11-27T00:00:00Z", waiting_on: "external_event", count: 1 } },
     };
     expect(todoStatusLabel(parked, "not_started", now)).toBe("等待中");
+  });
+});
+
+describe("superseded failed-start helpers and TodoLineKeySuperseded formatting (#21809)", () => {
+  const baseFailed: Todo = {
+    id: "todo_failed",
+    title: "Deploy release check",
+    created_at: "2026-11-26T09:00:00Z",
+    updated_at: "2026-11-26T09:05:00Z",
+    done_at: "2026-11-26T09:05:00Z",
+    start_error: "machine offline",
+    agents: [],
+  };
+
+  it("identifies superseded failed starts from server view and treats them as closed history", () => {
+    expect(isSupersededFailedStart(baseFailed)).toBe(false);
+    expect(isClosedForHistory(baseFailed)).toBe(false);
+
+    const serverSuperseded: Todo = {
+      ...baseFailed,
+      done_at: null,
+      view: {
+        phase: "done",
+        section: "done",
+        reason: "superseded",
+        rank: 8,
+        line: { key: "superseded", args: { todo_id: "todo_active", todo_title: "Deploy release check (retry)" } },
+      },
+    };
+    expect(isSupersededFailedStart(serverSuperseded)).toBe(true);
+    expect(isClosedForHistory(serverSuperseded)).toBe(true);
+  });
+
+  it.each(["en", "zh-Hans", "ja"] as const)("formats superseded line with todo_title and degrades cleanly on parameterless fixture in %s", async (lang) => {
+    const prev = currentLanguage();
+    await initI18n(lang);
+    try {
+      // Load the shared spec fixture (spec/fixtures/todo-view/todo_view.json) for parameterless old-hub / standalone coverage.
+      const fixturePath = resolve(import.meta.dirname, "../../../spec/fixtures/todo-view/todo_view.json");
+      const raw = JSON.parse(readFileSync(fixturePath, "utf8")) as { cases: Array<{ name: string; expected?: { view?: Todo["view"] } }> };
+      const supersededCase = raw.cases.find((c) => c.name === "superseded_failed_start");
+      expect(supersededCase?.expected?.view?.reason).toBe("superseded");
+      expect(supersededCase?.expected?.view?.line?.key).toBe("superseded");
+
+      const legacyFixtureTodo: Todo = { ...baseFailed, view: supersededCase!.expected!.view };
+      const fallbackInfo = supersededSummary(legacyFixtureTodo);
+      expect(fallbackInfo).toEqual({ text: t("todos.covered_by_other"), todoId: undefined, todoTitle: undefined });
+
+      const withArgs: Todo = {
+        ...baseFailed,
+        view: {
+          phase: "done",
+          section: "done",
+          reason: "superseded",
+          rank: 8,
+          line: { key: "superseded", args: { todo_id: "todo_cover", todo_title: "Fix release pipeline" } },
+        },
+      };
+      const titledInfo = supersededSummary(withArgs);
+      expect(titledInfo).toEqual({
+        text: t("todos.covered_by_todo", { title: "Fix release pipeline" }),
+        todoId: "todo_cover",
+        todoTitle: "Fix release pipeline",
+      });
+      expect(titledInfo?.text).toContain("Fix release pipeline");
+      expect(titledInfo?.text).not.toContain("todo_cover");
+
+      // todo_id without todo_title resolves via todosById, or degrades without leaking the raw ID.
+      const idOnly: Todo = {
+        ...baseFailed,
+        view: {
+          phase: "done",
+          section: "done",
+          reason: "superseded",
+          rank: 8,
+          line: { key: "superseded", args: { todo_id: "todo_cover" } },
+        },
+      };
+      const coverTodo: Todo = { id: "todo_cover", title: "Active pipeline run", created_at: baseFailed.created_at, updated_at: baseFailed.updated_at };
+      expect(supersededSummary(idOnly, { todosById: new Map([[coverTodo.id, coverTodo]]) })).toEqual({
+        text: t("todos.covered_by_todo", { title: "Active pipeline run" }),
+        todoId: "todo_cover",
+        todoTitle: "Active pipeline run",
+      });
+      const unresolved = supersededSummary(idOnly);
+      expect(unresolved).toEqual({ text: t("todos.covered_by_other"), todoId: "todo_cover", todoTitle: undefined });
+      expect(unresolved?.text).not.toContain("todo_cover");
+
+      // Older hub without server view: falls back to client-computed target (both with and without explicit superseded flag).
+      expect(supersededSummary(baseFailed, { superseded: true, target: { id: "todo_cover", title: "Active pipeline run" } })).toEqual({
+        text: t("todos.covered_by_todo", { title: "Active pipeline run" }),
+        todoId: "todo_cover",
+        todoTitle: "Active pipeline run",
+      });
+      expect(supersededSummary(baseFailed, { target: { id: "todo_cover", title: "Active pipeline run" } })).toEqual({
+        text: t("todos.covered_by_todo", { title: "Active pipeline run" }),
+        todoId: "todo_cover",
+        todoTitle: "Active pipeline run",
+      });
+      expect(supersededSummary(baseFailed, { target: { id: "todo_cover" }, todosById: new Map([[coverTodo.id, coverTodo]]) })).toEqual({
+        text: t("todos.covered_by_todo", { title: "Active pipeline run" }),
+        todoId: "todo_cover",
+        todoTitle: "Active pipeline run",
+      });
+      expect(supersededSummary(baseFailed)).toBeNull();
+    } finally {
+      await initI18n(prev);
+    }
   });
 });

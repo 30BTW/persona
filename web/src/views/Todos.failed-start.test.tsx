@@ -246,4 +246,204 @@ describe("the page of a to-do whose agent never started (audit item 13)", () => 
     expect(button(t("todos.reopen"))).toBeTruthy();
     expect(button(t("todos.hand_over"))).toBeUndefined();
   });
+
+  it("moves a failed start covered by an active replacement to Done with calm covering copy while keeping unrelated plan siblings failing (#21809)", async () => {
+    const cover: Todo = {
+      id: "active-cover",
+      title: "Fix #412 login timeout",
+      origin: "conv",
+      created_at: iso(1_800_000),
+      updated_at: iso(600_000),
+      done_at: null,
+      agents: [{ machine_id: "m1", session_id: "s-run", linked_at: iso(1_800_000) }],
+    } as Todo;
+    // Older hub path (no todo.view): client supersededFailedStartTargets matches active cover by #412.
+    const clientCoveredFailed = failed("client-covered-fail", "Investigate #412 login timeout", "batch-412");
+    const siblingFailed = failed("sibling-fail", "Migrate audit log index", "batch-412");
+    seed({
+      features: [],
+      todos: [cover, clientCoveredFailed, siblingFailed],
+      sessions: { m1: [{ machine_id: "m1", session_id: "s-run", state: "working", status: "working", updated_at: iso(60_000) }] },
+    });
+    await act(async () => root.render(<TodosView />));
+    await flush();
+
+    expect(section("waiting")?.querySelector("[data-id=sibling-fail]")).not.toBeNull();
+    expect(section("waiting")?.querySelector("[data-id=client-covered-fail]")).toBeNull();
+    const clientDone = section("done")!;
+    const clientDoneToggle = clientDone.querySelector<HTMLButtonElement>("button");
+    if (clientDoneToggle && !row("client-covered-fail")) {
+      await act(async () => clientDoneToggle.click());
+      await flush();
+    }
+    const clientCoveredRow = row("client-covered-fail")!;
+    expect(clientDone.contains(clientCoveredRow)).toBe(true);
+    expect(clientCoveredRow.querySelector("[data-testid=todo-start-failed]")).toBeNull();
+    expect(clientCoveredRow.querySelector("[data-testid=todo-superseded]")?.textContent).toBe(
+      t("todos.covered_by_todo", { title: "Fix #412 login timeout" }),
+    );
+
+    // Modern hub path (todo_view feature enabled): both args.todo_title and parameterless old-hub view.line degrade cleanly.
+    const coveredFailed: Todo = {
+      ...failed("covered-fail", "Retry #412 login timeout", "batch-412"),
+      view: {
+        phase: "done",
+        section: "done",
+        reason: "superseded",
+        rank: 8,
+        line: { key: "superseded", args: { todo_id: "active-cover", todo_title: "Fix #412 login timeout" } },
+      },
+    } as Todo;
+    const legacyFallback: Todo = {
+      ...failed("legacy-sup", "Check release checksum"),
+      view: {
+        phase: "done",
+        section: "done",
+        reason: "superseded",
+        rank: 8,
+        line: { key: "superseded" },
+      },
+    } as Todo;
+
+    seed({
+      features: ["todo_view"],
+      todos: [cover, coveredFailed, siblingFailed, legacyFallback],
+      sessions: { m1: [{ machine_id: "m1", session_id: "s-run", state: "working", status: "working", updated_at: iso(60_000) }] },
+    });
+    await act(async () => root.render(<TodosView />));
+    await flush();
+
+    // Unrelated failed sibling stays red in Waiting on you; covered ones leave Waiting on you.
+    expect(section("waiting")?.querySelector("[data-id=sibling-fail]")).not.toBeNull();
+    expect(section("waiting")?.querySelector("[data-id=covered-fail]")).toBeNull();
+    expect(section("waiting")?.querySelector("[data-id=legacy-sup]")).toBeNull();
+
+    // Expand Done if folded and inspect calm superseded cues.
+    const done = section("done")!;
+    const doneToggle = done.querySelector<HTMLButtonElement>("button");
+    if (doneToggle && !row("covered-fail")) {
+      await act(async () => doneToggle.click());
+      await flush();
+    }
+    const coveredRow = row("covered-fail")!;
+    expect(done.contains(coveredRow)).toBe(true);
+    expect(coveredRow.querySelector("[data-testid=todo-start-failed]")).toBeNull();
+    expect(coveredRow.querySelector("[data-testid=todo-superseded]")?.textContent).toBe(
+      t("todos.covered_by_todo", { title: "Fix #412 login timeout" }),
+    );
+    const legacyRow = row("legacy-sup")!;
+    expect(legacyRow.querySelector("[data-testid=todo-start-failed]")).toBeNull();
+    expect(legacyRow.querySelector("[data-testid=todo-superseded]")?.textContent).toBe(
+      t("todos.covered_by_other"),
+    );
+
+    // Detail pane shows calm superseded note + jump action to covering task, no red error or Retry.
+    await show("covered-fail");
+    const detail = host.querySelector("[data-testid=todos-detail-column]")!;
+    expect(detail.querySelector("[data-testid=todo-detail-start-failed]")).toBeNull();
+    expect(button(t("todos.retry"))).toBeUndefined();
+    const detailSuperseded = detail.querySelector("[data-testid=todo-detail-superseded]");
+    expect(detailSuperseded?.textContent).toContain(t("todos.covered_by_todo", { title: "Fix #412 login timeout" }));
+    const openCoverBtn = detail.querySelector<HTMLButtonElement>("[data-testid=todo-detail-superseded-open]");
+    expect(openCoverBtn).not.toBeNull();
+
+    // Also verify todos_v2 slimSecondaryCue surfaces the calm superseded cue without red failure copy.
+    const { slimSecondaryCue } = await import("../lib/todo-slim-row");
+    expect(slimSecondaryCue(
+      coveredFailed,
+      { urgentLead: "", urgentText: "", orphaned: false },
+      {
+        effectiveSection: "done",
+        failedOpen: false,
+        held: null,
+        overdue: false,
+        superseded: true,
+        supersededById: "active-cover",
+        supersededByTitle: "Fix #412 login timeout",
+      },
+    )).toEqual({
+      text: t("todos.covered_by_todo", { title: "Fix #412 login timeout" }),
+      tone: "muted",
+      testId: "todo-superseded",
+    });
+  });
+
+  // #24349 review: the hub marks a failed start superseded, but the to-do that covers it sits outside the loaded
+  // window (an older closed one not paged in yet). Only the hub's mark says it is history then, so every projection that
+  // reads the superseded set must include it: the status sections, the Progress board and the "more waiting" line.
+  it("files a hub-marked superseded failed start under Done when its covering to-do is outside the window, and never counts it as waiting", async () => {
+    const outOfWindowCover: Todo = {
+      id: "older-closed-cover",
+      title: "Older finished cover",
+      origin: "conv",
+      created_at: iso(9 * 3_600_000),
+      updated_at: iso(5 * 3_600_000),
+      done_at: iso(5 * 3_600_000),
+      agents: [],
+    } as Todo;
+    const hubMarked: Todo = {
+      ...failed("hub-marked", "Ship the migration guide"),
+      view: {
+        phase: "done",
+        section: "done",
+        reason: "superseded",
+        rank: 8,
+        line: { key: "superseded", args: { todo_id: outOfWindowCover.id, todo_title: outOfWindowCover.title } },
+      },
+    } as Todo;
+    const openLater: Todo = {
+      id: "open-later",
+      title: "Plan the offsite",
+      origin: "conv",
+      created_at: iso(1_800_000),
+      updated_at: iso(1_800_000),
+      due_date: "2999-01-01",
+      done_at: null,
+      agents: [],
+    } as Todo;
+    // the covering to-do is deliberately not in the window: only the hub's mark covers the failed start
+    seed({ features: [], todos: [hubMarked, openLater], todosLoaded: true, sessions: {}, interactions: [], answered: {}, machines: [] });
+    localStorage.setItem("persona.todos.viewDraw", "0");
+    try {
+      await act(async () => root.render(<TodosView />));
+      await flush();
+
+      // Needs you does not hold it (with nothing else waiting, that section may not render at all), and Done does,
+      // with the calm covering copy named from the hub's mark
+      expect(section("waiting")?.querySelector("[data-id=hub-marked]") ?? null).toBeNull();
+      const done = section("done")!;
+      const toggle = done.querySelector<HTMLButtonElement>("button");
+      if (toggle && !row("hub-marked")) {
+        await act(async () => toggle.click());
+        await flush();
+      }
+      const covered = row("hub-marked")!;
+      expect(done.contains(covered)).toBe(true);
+      expect(covered.querySelector("[data-testid=todo-start-failed]")).toBeNull();
+      expect(covered.querySelector("[data-testid=todo-superseded]")?.textContent).toBe(
+        t("todos.covered_by_todo", { title: outOfWindowCover.title }),
+      );
+
+      // A filter that leaves it out says nothing extra waits: the "more waiting" line stays away. The filter is read
+      // when the page mounts, so remount with it set.
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      localStorage.setItem("persona.todos.filter", "week");
+      await act(async () => root.render(<TodosView />));
+      await flush();
+      expect(row("hub-marked")).toBeNull();
+      expect(host.querySelector("[data-testid=todos-hidden-waiting]")).toBeNull();
+
+      // The Progress board lists open work only: it is not one of them
+      localStorage.removeItem("persona.todos.filter");
+      await act(async () => root.render(<TodosView view="board" />));
+      await flush();
+      const boardView = host.querySelector<HTMLElement>("[data-testid=todos-board]")!;
+      expect(boardView).toBeTruthy();
+      expect(boardView.querySelector("[data-todo=hub-marked]")).toBeNull();
+    } finally {
+      localStorage.removeItem("persona.todos.viewDraw");
+      localStorage.removeItem("persona.todos.filter");
+    }
+  });
 });

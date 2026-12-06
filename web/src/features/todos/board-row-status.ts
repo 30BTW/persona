@@ -1,5 +1,5 @@
 import type { TriageSection } from "../../lib/todo-triage";
-import type { Todo, TodoStatus } from "../../lib/todos";
+import { isSupersededFailedStart, type Todo, type TodoStatus } from "../../lib/todos";
 
 /** Maps a server `board.status_groups[*].key` to the Web To-dos section identifier. */
 export function boardSectionToTriageSection(key: string): TriageSection {
@@ -26,6 +26,7 @@ export function boardSectionToTriageSection(key: string): TriageSection {
 
 /** Translate the server's placement to the status used by the existing row and detail controls. */
 export function boardRowStatus(todo: Todo, section?: TriageSection): TodoStatus | undefined {
+  if (isSupersededFailedStart(todo)) return "done";
   if (todo.view?.reason === "queued") return "queued";
   switch (section) {
     case "waiting":

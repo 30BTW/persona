@@ -8,11 +8,12 @@ import { taskCardSlots, type TaskCardMetadata } from "../../lib/task-cards";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { getState, useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
-import { dockAgents, isRemovable, mostUrgentAgent, openAsk, todoSupervisorLabel, type Todo, type TodoStatus } from "../../lib/todos";
+import { dockAgents, isRemovable, isSupersededFailedStart, mostUrgentAgent, openAsk, todoSupervisorLabel, type Todo, type TodoStatus } from "../../lib/todos";
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { sessionTitle } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
-import { openByView, openMergePRs, triage } from "../../lib/todo-triage";
+import { openByView, openMergePRs, supersededFailedStartTargets, triage } from "../../lib/todo-triage";
+import { supersededSummary } from "../../lib/todo-details";
 import { t } from "../../i18n";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 import { Dialog, IconButton, Menu } from "../../ui/atoms";
@@ -68,31 +69,53 @@ export function TaskBoard({ open, conversation, onClose }: { open: boolean; conv
   const interactions = useStore((s) => s.interactions);
   const answered = useStore((s) => s.answered);
   const [menuFor, setMenuFor] = useState<{ todo: Todo; el: HTMLElement } | null>(null);
+  const scopedTodos = useMemo(
+    () => (open ? todos.filter((td) => sameManager(td.manager, manager)) : []),
+    [open, todos, manager],
+  );
+  const todosById = useMemo(
+    () => new Map(scopedTodos.map((td) => [td.id, td] as const)),
+    [scopedTodos],
+  );
+  const supersededTargets = useMemo(
+    () => (open ? supersededFailedStartTargets(scopedTodos, Date.now()) : new Map()),
+    [open, scopedTodos],
+  );
   const sections = useMemo(() => {
     if (!open) return [];
     const now = Date.now();
-    const scopedTodos = todos.filter((td) => sameManager(td.manager, manager));
     const scopedSessions = Object.values(sessions).flat().filter((s) => sameManager(s.manager, manager));
     const scopedInteractions = interactions.filter((ix) => sameManager(ix.manager, manager));
     const scopedPlans = Object.fromEntries(Object.entries(plans).filter(([, plan]) => sameManager(plan.manager, manager)));
     const slots = taskCardSlots(conversation, cards, feed, scopedPlans, scopedTodos, main === conversation);
     const ids = new Set(slots.map((card) => card.todo_id));
-    const byTodo = new Map(scopedTodos.map((todo) => [todo.id, todo]));
     const openOf = openByView(scopedTodos);
-    const carried = scopedTodos.filter((step) => visibleWaitingParent(step, ids, byTodo, openOf));
+    const carried = scopedTodos.filter((step) => visibleWaitingParent(step, ids, todosById, openOf));
     for (const step of carried) ids.add(step.id);
-    const rows = scopedTodos.filter((td) => ids.has(td.id)).map((todo) => ({ todo, status: statusOf(todo, lookup, plans), parked: triage(todo, lookup, now).section === "parked" }));
+    const rows = scopedTodos.filter((td) => ids.has(td.id)).map((todo) => {
+      const superseded = isSupersededFailedStart(todo) || supersededTargets.has(todo.id);
+      return {
+        todo,
+        status: superseded ? ("done" as TodoStatus) : statusOf(todo, lookup, plans),
+        parked: !superseded && triage(todo, lookup, now, 0, false).section === "parked",
+      };
+    });
     return boardSections(rows, dockAgents(answeredSessions(scopedSessions, scopedInteractions, answered), scopedTodos, conversation, main));
-  }, [open, manager, todos, sessions, conversation, main, lookup, plans, feed, cards, interactions, answered]);
+  }, [open, manager, scopedTodos, todosById, sessions, conversation, main, lookup, plans, feed, cards, interactions, answered, supersededTargets]);
   const subtitle = (todo: Todo, status: TodoStatus) => {
     const lead = mostUrgentAgent(todo, lookup)?.session;
     const where = place(todo, lead);
-    const failure = status === "failed" ? startFailure(todo, plans) : undefined;
+    const sup = supersededSummary(todo, {
+      superseded: supersededTargets.has(todo.id),
+      target: supersededTargets.get(todo.id),
+      todosById,
+    });
+    const failure = !sup && status === "failed" ? startFailure(todo, plans) : undefined;
     const ask = status === "needs_you" ? taskAsk(taskInteraction(todo, interactions, lead)) : undefined;
     const limit = status === "usage_limit" ? (usageLimitLabel(lead) ?? t("lib-usage-limit.short")) : undefined;
     // what its result waits on from the user (#2056), before its agent's last step
     const verdict = openAsk(todo)?.verdict;
-    const now = failure ?? ask ?? limit ?? todoSupervisorLabel(todo, status, lookup) ?? verdict ?? progressOf(lead)?.text;
+    const now = sup?.text ?? failure ?? ask ?? limit ?? todoSupervisorLabel(todo, status, lookup) ?? verdict ?? progressOf(lead)?.text;
     return [where, now].filter(Boolean).join(" · ");
   };
   return (
