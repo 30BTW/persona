@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -386,12 +387,14 @@ func TestCrossMachineAssistantConversationsDeduped(t *testing.T) {
 	h.machines = append(h.machines, remote)
 	h.byID["remote-old"] = remote
 	h.fleet.mu.Unlock()
+	// The former host is an older node: its assistant lives under the former state directory.
+	legacyDir := "/home/me/" + compat.StateDir + "/assistant"
 	now := time.Now().UTC()
 	editSessions(remote, func([]proto.Session) []proto.Session {
 		return []proto.Session{
-			{SessionID: "main-0001", Cwd: "/home/me/.jarvis/assistant", Assistant: true, Title: "stale main", UpdatedAt: now.Add(time.Minute)},
-			{SessionID: "trip-0002", Cwd: "/home/me/.jarvis/assistant", Assistant: true, Title: "stale trip", UpdatedAt: now.Add(time.Minute)},
-			{SessionID: "remote-only-0009", Cwd: "/home/me/.jarvis/assistant", Assistant: true, Title: "only on remote", UpdatedAt: now.Add(-time.Hour)},
+			{SessionID: "main-0001", Cwd: legacyDir, Assistant: true, Title: "stale main", UpdatedAt: now.Add(time.Minute)},
+			{SessionID: "trip-0002", Cwd: legacyDir, Assistant: true, Title: "stale trip", UpdatedAt: now.Add(time.Minute)},
+			{SessionID: "remote-only-0009", Cwd: legacyDir, Assistant: true, Title: "only on remote", UpdatedAt: now.Add(-time.Hour)},
 		}
 	})
 	mux := http.NewServeMux()

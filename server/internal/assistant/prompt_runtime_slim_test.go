@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -79,7 +80,7 @@ func TestPromptRuntimeSlim(t *testing.T) {
 				}
 			}
 			for _, text := range []string{claude, variant.nonClaude} {
-				for _, alias := range []string{"mcp__jarvis", "jarvis_settings"} {
+				for _, alias := range []string{"mcp__" + compat.MCPServer, compat.SettingsTool} {
 					if !strings.Contains(before, alias) || strings.Contains(text+policy, alias) {
 						t.Errorf("legacy alias %q should appear only with the switch off", alias)
 					}

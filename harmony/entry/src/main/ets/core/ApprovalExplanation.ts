@@ -6,6 +6,7 @@
  * Zero ArkUI dependencies so host `node --test` suites can import directly.
  */
 import { supportedInterfaceLocale } from './ClientLocale';
+import { legacyProduct } from './WireCompatibility';
 
 export type ApprovalImpact =
   | 'push'
@@ -43,7 +44,7 @@ const UNKNOWN_ACTION: ActionEntry = effect('unknown', 'unknown');
 
 const SHELL_TOOLS: readonly string[] = ['Bash', 'exec_command', 'shell'];
 const SHELLS: readonly string[] = ['sh', 'bash', 'zsh'];
-const PERSONA_SERVERS: ReadonlySet<string> = new Set<string>(['persona', 'jarvis']);
+const PERSONA_SERVERS: ReadonlySet<string> = new Set<string>(['persona', legacyProduct]);
 
 const IMPACT_RANK: readonly ApprovalImpact[] = [
   'irreversible',
