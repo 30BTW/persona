@@ -124,10 +124,10 @@ describe("Accept all in the main conversation's To verify tray (#21863)", () => 
     const verify = host.querySelector<HTMLButtonElement>('[data-tray-entry="verify"]')!;
     expect(needs.textContent).toBe(`${t("lib-state-labels.needs_you")}1`);
     expect(verify.textContent).toBe(`${t("assistant-tasks.tray_verify")}3`);
-    expect(section().querySelector("h2")?.textContent).toBe(t("assistant-tasks.tray_verify"));
+    expect(section().querySelector("h2")?.firstChild?.textContent).toBe(t("assistant-tasks.tray_verify"));
     expect(section().querySelector("[data-tray-decisions]")).toBeNull();
     act(() => needs.click());
-    expect(section().querySelector("h2")?.textContent).toBe(t("lib-state-labels.needs_you"));
+    expect(section().querySelector("h2")?.firstChild?.textContent).toBe(t("lib-state-labels.needs_you"));
     expect(section().textContent).toContain(decision.title);
     expect(section().querySelector("[data-tray-verify]")).toBeNull();
     expect(acceptAll()).toBeNull();

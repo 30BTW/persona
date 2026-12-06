@@ -487,14 +487,15 @@ export function MessageCard({ item }: { item: FeedItem }) {
 // from the store and the feed themselves, so an item that changes nothing they show renders none of them.
 
 /** The dock's capsule: "All", the task pills and the Assistant's Pending / Progress / Agents entries share one height,
- *  radius, padding and type size, like iOS DockPillLabel (#2999). */
-export const DOCK_CAPSULE = "inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-[12.5px]";
+ *  radius, padding and type size, like iOS DockPillLabel (#2999), and a 44 px touch area (#24551). */
+export const DOCK_CAPSULE = "touch-hit inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-tree-row";
 
 export type AssistantTray = "needs" | "verify" | "running" | "parked" | "review" | "finished";
-/** Each entry's mark: Needs you waits on the user, In progress is work under way; To verify (`user_check`) is calm
- *  orange apart from red Needs you; Persona reviewing is neutral, since nothing in it is the user's (#8678); Finished
- *  is the green of a finished row's check (#10922). */
-const TRAY_DOT: Record<AssistantTray, string> = { needs: "bg-status-needs", verify: "bg-orange", running: "bg-accent", parked: "bg-ink-3", review: "bg-ink-3", finished: "bg-green" };
+/** Each entry's mark: Needs you waits on the user, In progress is work under way (drawn as the Working mark itself);
+ *  To verify (`user_check`) is calm orange apart from red Needs you; Persona reviewing is neutral, since nothing in it
+ *  is the user's (#8678); Finished is the green of a finished row's check (#10922). An open entry keeps its mark
+ *  (#24551). */
+const TRAY_DOT: Record<AssistantTray, string> = { needs: "bg-status-needs", verify: "bg-orange", running: "bg-orange", parked: "bg-ink-3", review: "bg-ink-3", finished: "bg-green" };
 const EMPTY_FEED: FeedItem[] = [];
 const EMPTY_CARDS: TaskCardMetadata[] = [];
 
@@ -622,7 +623,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const entryKeys: AssistantTray[] = ["needs", "running", ...(entries.verify.length > 0 || tray === "verify" ? ["verify" as const] : []), ...(entries.parked.length > 0 || tray === "parked" ? ["parked" as const] : []), ...(entries.review.length > 0 || tray === "review" ? ["review" as const] : []), ...(entries.finished.length > 0 || tray === "finished" ? ["finished" as const] : [])];
   const trayPanel = tray && (
     <Suspense fallback={<Loading />}>
-      <LazyAssistantTray tray={tray} id={trayId} label={labels[tray]}
+      <LazyAssistantTray tray={tray} id={trayId} label={labels[tray]} count={counts[tray]}
         openBoard={() => setBoard(true)} close={clearTray}
         conversation={conversation} entries={entries} waiting={waiting} directWaiting={directWaiting}
         needsCount={counts.needs} ownAsks={direct?.ownAsks ?? countedOwnAsks} openRows={openRows} toggleRow={toggleRow}
@@ -650,13 +651,14 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
             aria-expanded={open}
             aria-controls={open ? trayId : undefined}
             onClick={() => setTray(open ? null : key)}
-            // what waits on you stands out while anything does: the neutral raised surface, never a status tint
-            className={cx(DOCK_CAPSULE, "gap-2 font-medium", open ? "bg-ink text-surface" : quiet ? "bg-field text-ink-3 hover:bg-hover" : key === "needs" ? "bg-surface text-ink shadow-hairline hover:bg-hover" : key === "verify" || key === "review" || key === "parked" || key === "finished" ? "bg-field text-ink-2 hover:bg-hover" : "bg-field text-ink hover:bg-hover")}
+            // the open entry is the selected segment of the site's segmented control (the raised surface and its
+            // hairline, #24551); what waits on you stands out by its mark and its count, on the same field as the rest
+            className={cx(DOCK_CAPSULE, "gap-2 font-medium", open ? "bg-surface text-ink shadow-btn" : quiet ? "bg-field text-ink-3 hover:bg-hover" : key === "verify" || key === "review" || key === "parked" || key === "finished" ? "bg-field text-ink-2 hover:bg-hover" : "bg-field text-ink hover:bg-hover")}
           >
             {/* In progress is the sidebar's Working mark (shape and color), so the same state reads the same in both */}
-            {key === "running" && !quiet && !open ? <StatusMark state="working" size="sm" label={false} /> : <span aria-hidden className={cx("size-2 shrink-0 rounded-full", quiet ? "bg-ink-3" : TRAY_DOT[key])} />}
+            {key === "running" && !quiet ? <StatusMark state="working" size="sm" label={false} /> : <span aria-hidden className={cx("size-2 shrink-0 rounded-full", quiet ? "bg-ink-3" : TRAY_DOT[key])} />}
             <span>{labels[key]}</span>
-            {counts[key] > 0 && <span className={cx("tabular-nums", !open && "text-ink-2")}>{counts[key]}</span>}
+            {counts[key] > 0 && <span data-tray-entry-count className={cx("tabular-nums", key === "needs" ? "font-semibold text-status-needs-ink" : "text-ink-2")}>{counts[key]}</span>}
           </button>
         );
       })}
@@ -688,10 +690,11 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       )}
       {trayPanel}
       {/* The entries are the dock's old "All" / task capsules (DOCK_CAPSULE), content-wide at the leading edge; the
-          open tray is the selected capsule. The scroller pads by the focus ring's width and takes it back, as the
-          dock's did, so a large font scrolls sideways instead of clipping the ring. */}
+          open tray is the selected capsule. The scroller pads by a capsule's touch area beyond it (6 px, #24551) and
+          takes it back, as the dock's did for the focus ring, so a large font scrolls sideways instead of clipping
+          either. */}
       <div className="flex shrink-0 items-center gap-2">
-        <div className="scrollbar-none -my-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
+        <div className="scrollbar-none -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5">
           <span ref={setEntrySlot} className="contents" />
           {capsules}
         </div>

@@ -4,9 +4,9 @@ import { TaskGoal, GoalReturn } from "./TaskGoal";
 // chat no longer draws (their tests still do). The chat reaches views/assistant/Tasks.tsx from the first screen, so
 // these live here and load with the trays, the side panel and the board instead (startup-preload's budget). Only lazy
 // modules and tests import this file: Tasks.tsx must not, or all of it comes back to the first screen.
-import { memo, Suspense, useRef, useState, type ReactNode } from "react";
+import { memo, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
-import { sanitizeOneLine } from "../../lib/assistant-overview";
+import { sanitizeOneLine, type RowSteps } from "../../lib/assistant-overview";
 import { taskMeter, taskSubtaskMeter, type TaskCardMetadata, type TaskMeter } from "../../lib/task-cards";
 import { agentRowKey, agentRowLabel, agentRowMark, agentRowTone, todoChipLabel, todoChipState } from "../../lib/task-row-status";
 import type { NeedsYouItem, RunningTask } from "../../lib/assistant-entries";
@@ -43,6 +43,9 @@ import { DOCK_CAPSULE, MessageCard, NeedsYouPart, PlanCard, progressOf, statusOf
 import { taskPlacementWait } from "../../lib/start-retry";
 import { VerifyDrawerLayout } from "./VerifyDrawerLayout";
 import { CriterionReviewActions } from "./CriterionReviewActions";
+import { RowStepsBody } from "./RowSteps";
+import { DisclosureBody } from "../../ui/DisclosureSection";
+import { DisclosureChevron } from "../../ui/Disclosure";
 
 const TaskDeliverables = lazyPage(() => import("./TaskDeliverables").then((m) => m.default));
 const TaskActivityDetail = lazyPage(() => import("./TaskActivityDetail").then((m) => m.TaskActivityDetail));
@@ -103,8 +106,29 @@ export function AssistantReviewRow({ item: { card, todo, countsOpen }, waitingFo
 }
 
 /** One slot, one row: live task/session state wins over historical feed metadata. `fresh`: a Finished row the owner has
- *  not opened since it finished (#10922), drawn as new with Just finished's mark and word, as the To-dos page names it. */
-export function ProgressTaskRow({ card, conversation, activity, countsOpen, subtasks, supervisorReview, inFinished, fresh = false, onOpen }: { card: TaskCardMetadata; conversation: string; activity?: BackgroundWork; countsOpen: boolean; subtasks?: readonly Todo[]; supervisorReview?: boolean; inFinished?: boolean; fresh?: boolean; onOpen?: () => void }) {
+ *  not opened since it finished (#10922), drawn as new with Just finished's mark and word, as the To-dos page names it.
+ *  `steps`: the In progress tray's row (#24551), which opens in place onto its steps (lib/assistant-overview
+ *  `buildRowSteps`) and the Agent's own words, which its folded line leaves out; without it a click opens the task. */
+export function ProgressTaskRow({ card, conversation, activity, countsOpen, subtasks, supervisorReview, inFinished, fresh = false, onOpen, steps }: { card: TaskCardMetadata; conversation: string; activity?: BackgroundWork; countsOpen: boolean; subtasks?: readonly Todo[]; supervisorReview?: boolean; inFinished?: boolean; fresh?: boolean; onOpen?: () => void; steps?: RowSteps }) {
+  const [open, setOpen] = useState(false);
+  const stepsId = useId();
+  const opened = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = opened.current;
+    if (!open || !box) return;
+    // as the tray's Needs you rows do: an opened row comes into the tray's view, its top first when it is taller than
+    // the list, and keeps aligning while its steps unfold
+    const reveal = () => {
+      const list = box.closest("[data-tray-list]");
+      box.scrollIntoView?.({ block: list && box.offsetHeight > list.clientHeight ? "start" : "nearest" });
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const growing = new ResizeObserver(reveal);
+    growing.observe(box);
+    const stop = window.setTimeout(() => growing.disconnect(), 1000);
+    return () => { window.clearTimeout(stop); growing.disconnect(); };
+  }, [open]);
   const todo = useTodo(card.todo_id);
   const task = useTaskNow(todo);
   const plans = useFeed((s) => s.plans);
@@ -186,17 +210,39 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, subt
   const conclusion = explicitConclusion || (!reportBeatsReply ? lastReply : undefined);
   const finishedDetail = explicitConclusion || lastReply;
   const todoFinished = Boolean((inFinished || finished) && (!todo || todo.done_at || accepted));
+  const settled = state === "cancelled" || todoFinished;
+  // what Persona and the hub say about the task, in the owner's language; after it come only the Agent's own words
+  // (its checklist's step, what it runs, what it last said) and the conversation's report
+  const said = settled ? undefined : conclusion ?? limit ?? subtaskLine ?? liveLine ?? parked ?? waits ?? nobody ?? stopped ?? progressText ?? ask;
+  const agentWords = settled || said !== undefined ? undefined : task?.lead?.plan?.current?.trim() || progressOf(task?.lead)?.text?.trim() || undefined;
+  // Q4 (#24551): a row that opens keeps the Agent's own words for its opened part, as the original, and its folded
+  // line says only the step it is at, until the hub sends a line in the owner's language for it
+  const original = steps && todo ? agentWords : undefined;
   const detail = state === "cancelled" ? review?.note ?? todo?.done_reason ?? (receipt && field(receipt, "summary"))
     : todoFinished ? finishedDetail
-    : conclusion ?? limit ?? subtaskLine ?? liveLine ?? parked ?? waits ?? nobody ?? stopped ?? progressText ?? ask ?? task?.lead?.plan?.current ?? progressOf(task?.lead)?.text ?? (report && field(report, "text"));
+    : original ? said : said ?? agentWords ?? (report && field(report, "text"));
+  const shownMeter = !finished && state !== "cancelled" ? meter : undefined;
+  // the count is said once, on this line (#24551): a report that already leads with its step ("Step 2/4 · …",
+  // lib/supervision reportLine) keeps its own; otherwise the count leads what the line says
+  const meterLabel = shownMeter ? taskMeterLabel(shownMeter.source, shownMeter.value, shownMeter.total) : undefined;
+  const lineHasCount = !!shownMeter && detail === progressText && !!progress?.step && !!progress?.steps;
+  const line = meterLabel && !lineHasCount ? [meterLabel, detail].filter(Boolean).join(" · ") : detail;
   const sourceTodo = todo && taskSourceId(todo, conversation) ? todo : undefined;
-  const subtitle = !reporting && (todo?.wait == null || liveWork || activeSubtask) && <Suspense fallback={null}><TaskActivityDetail activity={liveWork} detail={detail} pr={prNumber ? t("assistant-tasks.progress_pr", { number: prNumber }) : undefined} todo={todo?.wait == null && active && todo?.supervision?.parked?.waiting_on === "date" ? todo : undefined} /></Suspense>;
+  const subtitle = !reporting && (todo?.wait == null || liveWork || activeSubtask) && <Suspense fallback={null}><TaskActivityDetail activity={liveWork} detail={line} pr={prNumber ? t("assistant-tasks.progress_pr", { number: prNumber }) : undefined} todo={todo?.wait == null && active && todo?.supervision?.parked?.waiting_on === "date" ? todo : undefined} /></Suspense>;
   const stateLabel = isNew ? stateName("just_finished") : rowIsFinished
     ? accepted ? t("assistant-tasks.review_accepted") : state === "cancelled" ? t("assistant-tasks.review_cancelled") : stateName("done")
     : reporting ? stateName("waiting") : reviewing ? t("assistant-tasks.review_supervisor") : task?.supervisorLabel ??
       (placementWait && agentKey === "waiting" ? stateName("waiting") : agentKey === "not_started" && todo ? todoLook(todo, "not_started", task?.wait).label : agentRowLabel(agentKey, task?.wait));
+  const usageLimitMark = !rowIsFinished && state === "usage_limit";
+  // the In progress tray's row opens in place where it has steps or keeps the Agent's words for its opened part
+  // (#24551); a usage limit's row keeps its ⓘ end and opens the task, where the limit is explained
+  const opens = !!steps && !!todo && !usageLimitMark && (steps.steps.length > 0 || (steps.planItems?.length ?? 0) > 0 || !!original);
   const row = (
-    <button type="button" data-task-slot={card.id} data-counts-open={countsOpen ? "true" : "false"} disabled={!todo && !card.plan_id} onClick={() => {
+    <button type="button" data-task-slot={card.id} data-counts-open={countsOpen ? "true" : "false"} aria-expanded={opens ? open : undefined} aria-controls={opens && open ? stepsId : undefined} disabled={!todo && !card.plan_id} onClick={() => {
+      if (opens) {
+        setOpen((shown) => !shown);
+        return;
+      }
       onOpen?.();
       if (card.todo_id) openTask(card.todo_id);
       else window.dispatchEvent(new CustomEvent("persona:task-start", { detail: conversation }));
@@ -215,26 +261,36 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, subt
           <Suspense fallback={null}><TaskSourceLabel todo={sourceTodo} conversation={conversation} className={SOURCE_NARROW} /></Suspense>
           <div className="min-w-0 flex-1">{subtitle}</div>
         </div> : subtitle}
-        {!finished && state !== "cancelled" && meter && <TaskProgressMeter meter={meter} blocked={blocked} title={title} />}
+        {shownMeter && <TaskProgressMeter meter={shownMeter} blocked={blocked} title={title} labelled={!subtitle} />}
       </div>
       {/* the status in its own right-aligned column (the rows' states scan down it), then the row's end: › where it opens
-          something, ⓘ for a usage limit (#5569) */}
+          something (turning down once a row that opens in place is open), ⓘ for a usage limit (#5569) */}
       <span data-task-status={isNew ? "just_finished" : rowIsFinished ? "done" : reviewing ? "review" : agentKey} data-task-wait={!isNew && agentKey === "waiting" ? task?.wait ?? "unknown" : undefined} className={cx("max-w-[40%] shrink-0 truncate text-right text-xs", isNew ? "text-green" : rowIsFinished || reviewing ? "text-ink-2" : agentRowTone(agentKey, task?.wait))}>
         {stateLabel}
       </span>
       <span className="flex w-4 shrink-0 justify-center">
-        {!rowIsFinished && state === "usage_limit" ? <Icon name="info" className="text-orange" /> : <Icon name="chevronRight" className="text-ink-3" />}
+        {usageLimitMark ? <Icon name="info" className="text-orange" />
+          : opens ? <DisclosureChevron open={open} size={15} className="text-ink-3" />
+          : <Icon name="chevronRight" className="text-ink-3" />}
       </span>
     </button>
   );
-  if (todo?.wait == null && !todo?.result_report) return row;
+  const waitInfo = todo && (todo.wait != null || todo.result_report) ? (
+    <div className="px-3 pb-2.5">
+      {todo.result_report && <div className="pl-7"><TaskResultStatus todo={todo} /></div>}
+      {!reporting && (todo.wait != null || todo.supervision?.state === "parked") && <Suspense fallback={null}><TaskWaitInfo todo={todo} /></Suspense>}
+    </div>
+  ) : null;
+  if (!waitInfo && !opens) return row;
   return (
-    <div>
+    <div ref={opened} className="scroll-m-2">
       {row}
-      <div className="px-3 pb-2.5">
-        {todo.result_report && <div className="pl-7"><TaskResultStatus todo={todo} /></div>}
-        {!reporting && (todo.wait != null || todo.supervision?.state === "parked") && <Suspense fallback={null}><TaskWaitInfo todo={todo} /></Suspense>}
-      </div>
+      {waitInfo}
+      {opens && todo && (
+        <DisclosureBody open={open} lazy id={stepsId}>
+          <RowStepsBody todoId={todo.id} steps={steps} original={original} />
+        </DisclosureBody>
+      )}
     </div>
   );
 }
@@ -245,15 +301,16 @@ export function taskMeterLabel(source: TaskMeter["source"], value: number, total
     : t("assistant-tasks.progress_steps", { value, total });
 }
 
-/** A readable count and a larger hover target on the task row. */
-function TaskProgressMeter({ meter: { value, total, source }, blocked, title }: { meter: TaskMeter; blocked: boolean | undefined; title: string }) {
+/** The task row's bar, with a larger hover target. Its count is said once, on the row's line above it (#24551), so
+ *  the bar keeps it for hover and screen readers; `labelled`: a row with no such line says it beside the bar. */
+function TaskProgressMeter({ meter: { value, total, source }, blocked, title, labelled }: { meter: TaskMeter; blocked: boolean | undefined; title: string; labelled: boolean }) {
   const label = taskMeterLabel(source, value, total);
   return (
     <div className="mt-1.5 flex items-center gap-2" title={label}>
       <div role="progressbar" aria-label={title} aria-valuemin={0} aria-valuemax={total} aria-valuenow={value} aria-valuetext={label} className="task-count-meter min-w-0 flex-1 overflow-hidden rounded-full bg-field">
         <span className={cx("block h-full origin-left rounded-full", blocked ? "bg-orange" : "bg-accent")} style={{ width: `${value / total * 100}%` }} />
       </div>
-      <span className="shrink-0 text-xs text-ink-2 tabular-nums">{label}</span>
+      {labelled && <span className="shrink-0 text-xs text-ink-2 tabular-nums">{label}</span>}
     </div>
   );
 }

@@ -312,6 +312,14 @@ retaining its existing turn-source presentation. Apple's independent client work
 The older card-oriented descriptions below document
 the legacy presentation and the retained detail actions; they do not require duplicate cards in the simplified chat.
 
+**A row opens onto its steps; the Agent's own words stay there (web, #24551).** The web's In progress tray is one list
+(the Overview / Details switch of #18327 is gone). A row with subtasks or an Agent checklist, or with the Agent's own words
+(its checklist's current step, what its session is running, what it last said), opens in place onto them, marked as the
+original, with Open task and the row's Agent; the folded row's second line says only the step count ("Step 2/4", once,
+the bar keeping no label of its own) until the hub sends a line in the owner's language for the Agent's step. Persona's
+own words (the report line, a wait, a limit, a stop reason) stay on the line as before. Steps: `buildRowSteps` in
+`web/src/lib/assistant-overview.ts`; the opened part: `web/src/views/assistant/RowSteps.tsx`.
+
 **A stopped task says why it is still open (#3180).** When a task's Agents all stop, the hub's completion check keeps its
 verdict and reason on the to-do (`check`, [To-dos](todos.md#automatic-completion)). While the task is neither working nor
 done and that check is current with a verdict other than `done` / `unsure`, the web (`ProgressTaskRow`) and Android
