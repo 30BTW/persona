@@ -1,26 +1,10 @@
-import PersonaWire
-
-#if os(iOS)
 import Foundation
-import Observation
-import OSLog
-import UserNotifications
-
-// Stopping a meeting from anywhere and the reminders while it records, on the iPhone (#22604; the contract is
-// docs/assistant/meeting-minutes.md「Stopping a meeting from anywhere」and「Reminders while a meeting records」, the
-// phone's side docs/apple/recording.md「Stopping from the hub (#22604)」).
-//
-// - The hub stops the meeting this phone records in three ways: the audio socket's `stop` (the owner ended it on another
-//   device), the socket's fatal `recording_stopped` (the hub ended it itself: its recorder was out of reach, or the
-//   quiet reminder ended it) and an upload `200` with `"stop": true` (a device-mode meeting, or a socket that missed the
-//   frame). Each ends it here as the page's End does (`MeetingRecorder.stopFromHub`), and the Live Activity goes with it.
-// - The hub's reminder on the socket (`MeetingGuardReminder`) shows on the meeting page with End and Keep Recording; the
-//   reminder's push carries End (`MeetingGuardPush`).
-// - Meetings other devices record now (`MeetingElsewhere`) are listed on the Recordings page, each with End.
+import PersonaWire
 
 /// A reminder the hub sent while this phone records a hub-transcribed meeting (#22603): nobody has spoken for `minutes`
 /// (`quiet`), or the meeting has recorded `minutes` (`long`). The hub reminds once per reason; Keep Recording
-/// (`MeetingTranscription.keep`) silences that reason for an hour.
+/// (`MeetingTranscription.keep`) silences that reason for an hour. Outside `#if os(iOS)`: the audio socket's frames
+/// (`MeetingAudioWire`) carry it, and every platform that builds the app's sources (visionOS too) compiles those.
 nonisolated struct MeetingGuardReminder: Equatable, Sendable {
     nonisolated enum Reason: String, Equatable, Sendable { case quiet, long }
     var reason: Reason
@@ -41,6 +25,23 @@ nonisolated struct MeetingGuardReminder: Equatable, Sendable {
         Duration.seconds(max(0, minutes) * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide).locale(locale))
     }
 }
+
+#if os(iOS)
+import Observation
+import OSLog
+import UserNotifications
+
+// Stopping a meeting from anywhere and the reminders while it records, on the iPhone (#22604; the contract is
+// docs/assistant/meeting-minutes.md「Stopping a meeting from anywhere」and「Reminders while a meeting records」, the
+// phone's side docs/apple/recording.md「Stopping from the hub (#22604)」).
+//
+// - The hub stops the meeting this phone records in three ways: the audio socket's `stop` (the owner ended it on another
+//   device), the socket's fatal `recording_stopped` (the hub ended it itself: its recorder was out of reach, or the
+//   quiet reminder ended it) and an upload `200` with `"stop": true` (a device-mode meeting, or a socket that missed the
+//   frame). Each ends it here as the page's End does (`MeetingRecorder.stopFromHub`), and the Live Activity goes with it.
+// - The hub's reminder on the socket (`MeetingGuardReminder`) shows on the meeting page with End and Keep Recording; the
+//   reminder's push carries End (`MeetingGuardPush`).
+// - Meetings other devices record now (`MeetingElsewhere`) are listed on the Recordings page, each with End.
 
 /// Whether the hub's stop of a meeting ends what this phone records (pure, for the tests).
 nonisolated enum MeetingHubStopRule {
