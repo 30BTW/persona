@@ -2383,6 +2383,8 @@ LN = {"on": bool(os.environ.get("MOCK_LN"))}
 # Delete conversation (DELETE /api/v1/sessions/{mid}/{sid}): what was taken out, so /mock/reset puts it back.
 SESSION_DELETED = []
 PINS = {"spaces": ["macbook/weather"], "sessions": []}  # GET / PUT /api/v1/pins: what the Agents list keeps on top
+# GET / PUT /api/v1/read-settings (#7356, hub/read_settings.go): Manual mark as read; MOCK_MANUAL_READ=1 starts it on.
+READ_SETTINGS = {"manual": os.environ.get("MOCK_MANUAL_READ") == "1"}
 # GET / PUT /api/v1/agents/display-settings (server/internal/assistant/agents_display.go): both new switches are off by default
 AGENTS_DISPLAY = {"show_botmux": True, "configured": False, "use_herdr_tab_name": False, "sort_by_activity": False, "show_filter": False,
                   "botmux_owner_union_id": "", "grouping": "", "sort": "", "row_style": ""}
@@ -2402,7 +2404,10 @@ if os.environ.get("MOCK_AGENTS_SORT") in AGENTS_SORTS:
 BOTMUX_OWNER_CANDIDATES = [{"union_id": "on_0123456789abcdef0123456789abcdef", "bots": 3, "sole": 3, "machines": 1}]
 
 
-def mark_seen(sid):
+def mark_seen(sid, manual=False):
+    # Manual mark as read: only the user's Mark as read counts, as the manager records it
+    if READ_SETTINGS["manual"] and not manual:
+        return False
     SEEN.append(sid)
     changed = None
     for s in SESSIONS + ASSISTANT:
@@ -2418,6 +2423,7 @@ def mark_seen(sid):
     # socket landed (SeenOutbox, #1588). Without it the app sends every one again over HTTP 5 s later (#2061).
     if changed:
         push_machine(changed)
+    return True
 
 
 HITS = {}  # "GET /api/v1/machines" -> how many (GET /mock/hits): pull to refresh and reloads
@@ -26796,6 +26802,7 @@ MOCK_HELP = [
     "MOCK_SIDE_SESSIONS=1  Three Claude desktop side sessions of the PR review (parent_agent_id, #5935): one waiting for you with its card, one a stopped side of a side; the hub folds them into the review's chat (sessions_side_fold, #7944) unless MOCK_SIDE_FOLD=0",
     "MOCK_SESSIONS_CATALOG=1  With MOCK_SESSIONS_LIST=1: catalog=1, place= and space= on the paged list, a Windows PC, one repository on two computers and a plain notes folder on two",
     "MOCK_MANUAL_HERDR=1  没挂待办的 herdr Agent 算手动开的（started_by_persona 为假），Agents「按待办」里出「手动开的」一段（#2917）",
+    "MOCK_MANUAL_READ=1  Manual mark as read starts on (#7356): opening a chat leaves it Unread; only its Mark as read clears it",
     "MOCK_ORCA_CHILDREN=1  MacBook 上一个 Orca 工作区带三个子工作区（其中一个还有子项，parent_space_id，#2073）",
     "MOCK_CHILD_SESSIONS=1  The Paseo computer (MOCK_PASEO) with its agent's four created agents (one waiting for you, one working with a Codex subagent of its own, one done, one failed) and an agent whose creator is not listed: the hub folds them (folded_under / children) and the lead's chat draws a card for each (#5120)",
     "MOCK_PASEO=1  A computer that enables Paseo beside herdr: a project with its main checkout, two titled worktree workspaces and one with no agent, all in the workspace catalog (New worktree… makes one in Paseo's folder, #6295; Rename, Delete worktree and Rename space as the node answers them, the login flow's worktree with two uncommitted changes, #6297), an agent with the two agents it created (one waiting for you), and a Codex agent whose thread has a subagent",
@@ -27841,6 +27848,7 @@ class H(BaseHTTPRequestHandler):
             if PREFS_FAIL[0]: return self.send_json({"error": "mock: prefs unavailable"}, 503)  # #1860
             return self.send_json(PREFS)
         if p == "/api/v1/pins": return self.send_json(PINS)
+        if p == "/api/v1/read-settings": return self.send_json({**READ_SETTINGS, "can_write": True})
         if p == "/api/v1/agents/display-settings": return self.send_json(AGENTS_DISPLAY)
         if p == "/api/v1/agents/botmux-owner-candidates": return self.send_json({"candidates": BOTMUX_OWNER_CANDIDATES})
         if p == "/api/v1/mutes": return self.send_json({"spaces": [], "sessions": TREE_MUTED, "allowed": []})
@@ -29893,8 +29901,16 @@ class H(BaseHTTPRequestHandler):
                 if s["session_id"] == sid and body.get("title"): s["title"] = body["title"]
             return self.send_json({"ok": True})
         if p.startswith("/api/v1/sessions/") and p.endswith("/seen"):
-            mark_seen(p.split("/")[5])
-            return self.send_json({"ok": True})
+            body = json.loads(self.last_body or b"{}")
+            return self.send_json({"ok": True, "recorded": mark_seen(p.split("/")[5], bool(body.get("manual")))})
+        if p == "/api/v1/read-settings" and self.command == "PUT":
+            body = json.loads(self.last_body or b"{}")
+            if not isinstance(body.get("manual"), bool): return self.send_json({"error": "manual is required"}, 400)
+            READ_SETTINGS["manual"] = body["manual"]
+            for send, _ in list(LIVE):
+                try: send({"type": "read_settings", "manual": body["manual"]})
+                except Exception: pass
+            return self.send_json({**READ_SETTINGS, "can_write": True})
         if p.startswith("/api/v1/assistant/directions/") and p.endswith("/notes") and self.command == "PUT":  # #10086
             lead = p.split("/")[5]
             if lead not in MOCK_LEADERS: return self.send_json({"error": "no such direction"}, 404)
@@ -30753,7 +30769,7 @@ class H(BaseHTTPRequestHandler):
                         TOOL_RESULTS.append(msg)
                     continue
                 if msg.get("type") == "seen":
-                    mark_seen(msg.get("session_id"))
+                    mark_seen(msg.get("session_id"), bool(msg.get("manual")))
                     continue
                 if TERMINAL_FULL and herdr_message(msg, send, full_views):
                     continue

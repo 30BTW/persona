@@ -769,11 +769,13 @@ func (h *Hub) fleetClientsRefresh() {
 	h.fleetClientsChanged()
 }
 
-// markSeen tells the manager the user looked at a session (an app's WebSocket seen).
-func (h *Hub) markSeen(machine, session string) {
+// markSeen tells the manager the user looked at a session (an app's WebSocket seen); manual when they pressed Mark as
+// read (#7356).
+func (h *Hub) markSeen(machine, session string, manual bool) {
 	_ = h.notifyBus(h.sessionOwner(machine, session), assistantwire.EventSeen, assistantwire.FleetSeen{
 		MachineID: wireids.MachineID(machine),
 		SessionID: wireids.SessionID(session),
+		Manual:    manual,
 	})
 }
 
@@ -1176,9 +1178,8 @@ func (h *Hub) fleetRoutesRelayed(api *http.ServeMux) {
 		}
 		h.forwardOwned(w, r, h.byRequest)
 	})
-	api.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/seen", h.extensionControllable(h.withMachine(func(w http.ResponseWriter, r *http.Request, _ *Machine) {
-		h.forwardOwned(w, r, h.bySession)
-	})))
+	// Manual mark as read (#7356): the hub drops an automatic seen before it reaches the session's owner (read_settings.go)
+	api.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/seen", h.extensionControllable(h.withMachine(h.postSeen)))
 }
 
 // ---- what the manager asks of the hub for the nodes ----

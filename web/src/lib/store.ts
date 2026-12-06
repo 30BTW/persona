@@ -21,7 +21,8 @@ import { SESSIONS_LIST_CHANGES_FEATURE, SESSIONS_LIST_FEATURE, type ListCounts }
 import { SESSIONS_CROSS_MACHINE_HIERARCHY_FEATURE, SESSIONS_HIERARCHY_FEATURE } from "./child-sessions";
 import { SESSIONS_SIDE_FOLD_FEATURE, setSideFold } from "./side-fold";
 import { applySessionDelta, SESSIONS_DELTA_FEATURE, sessionRefreshed, sessionSnapshot } from "./sessions-delta";
-import { dueMarks, heldRows, liveMarks, newMark, nextDue, seenCopy, settleMarks, unansweredMarks, unseen, type SeenMark, type SeenMarks } from "./seen-outbox";
+import { dueMarks, heldRows, liveMarks, markOver, newMark, nextDue, seenCopy, settleMarks, unansweredMarks, unseen, type SeenMark, type SeenMarks } from "./seen-outbox";
+import { manualRead, onManualReadChange } from "./manual-read";
 import { probeEdge } from "./edge-auth";
 import { api, ApiError, CLIENT_FEATURES, CLIENT_PONG_TIMEOUT, CLIENT_PLATFORM, CLIENT_VERSION, errorText, getToken, isTemporaryViewSession, notifyUnauthorized, credentialOwner, invalidateInFlightGets, onCredentialChange, sessionPath } from "./api";
 import { takeEarlyAssistant } from "./early-reads";
@@ -1197,6 +1198,8 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
     case "hello": {
       receiptOwner = msg.message_send_state === 1 ? credentialOwner() : undefined;
       setPublishedImageLimits(msg.image_limits);
+      // Manual mark as read (#7356): read the hub's switch again (another hub, or one that came back, may say otherwise)
+      void import("./read-setting").then((m) => m.refreshReadSetting(), () => {});
       setCompatibilityFeatures(Array.isArray(msg.features) ? msg.features as string[] : []);
       const mesh = (msg.mesh as { hubs?: MeshHub[] } | undefined)?.hubs;
       // a hub that folds side sessions into their parent's chat (#7944): set before the features, which redraw the lists
@@ -1546,7 +1549,7 @@ export function markRowSeen(shown: Session) {
   const cached = state.sessions[s.machine_id]?.find((row) => row.session_id === s.session_id);
   // A newer list summary updates only an existing detail's list fields. Keep paged-only summaries off the detail cache.
   const updated = cached && (cached === s ? cached : { ...listedOver(cached, s), waiting: cached.waiting });
-  markSingleSeen(s, updated);
+  markSingleSeen(s, updated, true); // the row's Mark as seen: the user's own, counts in manual mode (#7356)
 }
 
 /** "Mark all as seen": every finished one of these nobody has seen (Unread, Just finished) is seen now, in one update of the list (iOS AppModel.markSeen). The
@@ -1569,7 +1572,7 @@ export function markSeen(list: Session[]) {
     const s = current && seenRowTime(current) >= seenRowTime(given) ? current : given;
     const mark = newMark(s, Date.now(), now);
     if (!mark) continue;
-    marks[id] = deliverSeen(s.machine_id, s.session_id, mark);
+    marks[id] = deliverSeen(s.machine_id, s.session_id, { ...mark, manual: true }); // the user's own: counts in manual mode
     changed.push({ ...seenCopy(s), seen_at: now });
   }
   if (!changed.length) return;
@@ -2485,12 +2488,15 @@ onDefaultManager((was) => {
  *  being Unread here at once, and on the hub so every client agrees (docs/protocol/agent-states.md "Seen"). An agent
  *  already seen is told again anyway (cheap, and the hub may not have the page's last mark): only an unread one waits
  *  in the outbox. */
-export function markSeenLocally(mid: string, sid: string) {
+export function markSeenLocally(mid: string, sid: string, manual = false) {
+  // Manual mark as read (#7356): looking is not reading, only markRead is
+  if (!manual && manualRead()) return;
   const s = getSession(mid, sid);
-  if (!s || !markSingleSeen(s)) send({ type: "seen", machine_id: mid, session_id: sid });
+  if (!s || !markSingleSeen(s, undefined, manual)) send({ type: "seen", machine_id: mid, session_id: sid, ...(manual ? { manual: true } : {}) });
 }
 
-function markSingleSeen(s: Session, updatedDetail?: Session): boolean {
+/** `manual`: the user's own Mark as read, which counts while Manual mark as read is on (#7356). */
+function markSingleSeen(s: Session, updatedDetail?: Session, manual = false): boolean {
   const now = Date.now();
   const localSeenAt = updatedDetail ? new Date(now).toISOString() : undefined;
   const mark = newMark(s, now, localSeenAt);
@@ -2499,12 +2505,50 @@ function markSingleSeen(s: Session, updatedDetail?: Session): boolean {
   if (activityOf(s) === "unread" || justFinished(s, state.mutes)) {
     recordMarkedSeen(s, activityOf(s) === "idle" ? "just_finished" : "unread", viewed.has(id));
   }
-  const seen = { ...state.seen, [id]: deliverSeen(s.machine_id, s.session_id, mark) };
+  const seen = { ...state.seen, [id]: deliverSeen(s.machine_id, s.session_id, { ...mark, manual }) };
   if (updatedDetail) applyCompleteSessions([{ ...seenCopy(updatedDetail), seen_at: localSeenAt }], [], { seen });
   else set({ seen });
   scheduleSeenCheck();
   return true;
 }
+
+/** The user's Mark as read on one conversation or Agent: what opening it does with the switch off, and the only way
+ *  to clear Unread with it on. Pressing it again is harmless. */
+export function markRead(mid: string, sid: string) {
+  markSeenLocally(mid, sid, true);
+}
+
+// The switch turned on: what this page marked by looking, and the hub may not have recorded yet, no longer holds its
+// rows seen (the hub ignores such a mark now). Turned off: the chats on screen are seen, as opening them would.
+onManualReadChange((on) => {
+  if (!on) {
+    seeViewed(true);
+    return;
+  }
+  // A look the hub already recorded stays (its read is real); one it has not recorded will not be, now.
+  const looked = new Set(Object.keys(state.seen).filter((id) => !state.seen[id].manual && state.seen[id].recordedAt === undefined));
+  if (!looked.size) return;
+  const now = Date.now();
+  const seen = { ...state.seen };
+  for (const id of looked) delete seen[id];
+  // the rows only those marks held seen are shown as the hub has them again (seenCopy undone), unless the hub's own row
+  // says the mark is over (recorded, a new turn, working or needs you): then the row is the hub's already
+  const unhold = (rows: Session[]) => {
+    let out = rows;
+    rows.forEach((s, i) => {
+      const m = state.seen[runtimeIdentity(s)];
+      if (!m || !looked.has(runtimeIdentity(s)) || markOver(s, m, now)) return;
+      if (out === rows) out = [...rows];
+      out[i] = s.view ? { ...s, locallySeen: false } : { ...s, state: "unread" };
+    });
+    return out;
+  };
+  const sessions = Object.fromEntries(Object.entries(state.sessions).map(([mid, rows]) => [mid, unhold(rows)]));
+  const assistant = state.assistant && { ...state.assistant, conversations: unhold(state.assistant.conversations) };
+  set({ seen, sessions, sessionSummaries: unhold(state.sessionSummaries), ...(assistant ? { assistant } : {}) });
+  // and the hub's lists are read again for what the held copies cannot tell (a Just finished mark, a paged count)
+  if (isOpen()) refresh();
+});
 
 // ── chats on screen ─────────────────────────────────────
 // The agent conversations shown on this page, by runtimeIdentity, with how many views show each (the page and a side
@@ -2553,11 +2597,11 @@ if (typeof document !== "undefined") {
 function deliverSeen(mid: string, sid: string, mark: SeenMark, overHTTP = false): SeenMark {
   const at = Date.now();
   if (!overHTTP && isOpen()) {
-    send({ type: "seen", machine_id: mid, session_id: sid });
+    send({ type: "seen", machine_id: mid, session_id: sid, ...(mark.manual ? { manual: true } : {}) });
     return { ...mark, sentAt: at, route: "socket", answered: false };
   }
   const id = runtimeIdentity({ machine_id: mid, session_id: sid } as Session);
-  void api(`${sessionPath(mid, sid)}/seen`, { method: "POST" }).then(
+  void api(`${sessionPath(mid, sid)}/seen`, { method: "POST", ...(mark.manual ? { json: { manual: true } } : {}) }).then(
     () => {
       const m = state.seen[id];
       if (m && m.sentAt === at) set({ seen: { ...state.seen, [id]: { ...m, answered: true } } });

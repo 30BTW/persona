@@ -54,6 +54,7 @@ var hubMessageTypes = map[string]bool{
 	"fleet": true, "liveactivity": true, "look": true, "personas": true, "managers": true, "hub_update": true,
 	"mutes": true, "pins": true,
 	"hub_restarting":                           true,
+	"read_settings":                            true, // Manual mark as read (#7356): the hub's own switch (read_settings.go)
 	"extension_ui_stream":                      true, // reserved targeted transport; never a manager broadcast
 	"assistant_surface_stream":                 true, // hub-validated stream protocol 2 relay (surface_stream.go)
 	string(extwire.EventWebBundleGrantRevoked): true,

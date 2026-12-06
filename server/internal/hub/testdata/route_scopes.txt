@@ -530,6 +530,7 @@ notify               GET /api/v1/push/ln-mode
 notify               GET /api/v1/push/stats/daily
 -                    GET /api/v1/push/web
 -                    GET /api/v1/push/web/{device}
+-                    GET /api/v1/read-settings
 -                    GET /api/v1/ready
 -                    GET /api/v1/recordings
 -                    GET /api/v1/recordings/{id}/audio
@@ -1238,6 +1239,7 @@ kb.write             PUT /api/v1/kb/{kind}/{id}
 push.grading         PUT /api/v1/push/grading/layer
 -                    PUT /api/v1/push/ln-mode
 -                    PUT /api/v1/push/web/{device}
+-                    PUT /api/v1/read-settings
 -                    PUT /api/v1/recordings/{id}
 -                    PUT /api/v1/recordings/{id}/audio
 -                    PUT /api/v1/recordings/{id}/private

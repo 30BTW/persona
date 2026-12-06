@@ -44,6 +44,7 @@ object PairingModule {
         digitalAssistantModel: persona.android.assist.AssistModelRuntime,
         attempts: PairingAttempts, application: Application, readiness: AssistantReadinessSource, feishuBot: FeishuBotSettings,
         standing: StandingAuthorizationsSource, extensionTrust: ExtensionTrustSource, stacks: GroupStacks,
+        preferences: persona.core.contracts.api.HubPreferences,
     ) = SettingsServices(pairing, connection, sessions, updates, diagnostics, binding = devices.binding,
         // Explicit: the runtime cannot be a ConnectionEndpoints itself (its HubConnection.state has another type).
         disconnect = { pairing.unpair() }, endpoints = runtime.endpoints, machines = machines, models = models, execution = execution, extensions = extensions, providers = providers,
@@ -54,7 +55,7 @@ object PairingModule {
         standing = standing, extensionTrust = extensionTrust, developing = (application as PersonaApp).developingPersona,
         appUpdateStore = persona.feature.settings.AppUpdateStore(application, updates, devices.binding),
         desktops = (application as PersonaApp).desktops, clearCacheFiles = { files -> persona.core.data.CacheClearing.delete(files) },
-        assistantManagement = SelectedGroupAssistantSettings(stacks))
+        assistantManagement = SelectedGroupAssistantSettings(stacks), readSettings = preferences)
 }
 
 /** Selected-group fallback [AssistantManagement] for standalone Settings entries outside [persona.android.ui.PersonaShell]. */

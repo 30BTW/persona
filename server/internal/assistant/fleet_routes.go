@@ -172,7 +172,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 			return
 		}
 		s.markSeen(r.Context(), m.ID, r.PathValue("sid"))
-		apierr.WriteJSON(w, map[string]any{"ok": true})
+		apierr.WriteJSON(w, map[string]any{"ok": true, "recorded": true})
 	})
 	mux.Handle("/", next)
 	return mux

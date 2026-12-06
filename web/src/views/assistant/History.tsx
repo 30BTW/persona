@@ -15,7 +15,8 @@ import { plainMarkdown } from "../../lib/plain-markdown";
 import { conversationPage } from "../../lib/conversation-page";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../lib/mesh";
 import { href, navigate, onLinkClick, type Route } from "../../lib/router";
-import { onHubEvent, refreshAssistant, useStore } from "../../lib/store";
+import { markRead, onHubEvent, refreshAssistant, useStore } from "../../lib/store";
+import { manualRead } from "../../lib/manual-read";
 import { isResumed } from "../../lib/reconnect";
 import type { AssistantInfo, Session } from "../../lib/types";
 import { ConversationDeleteConfirmation, leaderItem } from "../ConversationMenuItems";
@@ -564,6 +565,8 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
     : undefined;
   const [deleting, setDeleting] = useState(false);
   const items: MenuItem[] = [
+    // Manual mark as read (#7356): an Unread conversation is read from its row, as from its chat's header
+    ...(manualRead() && st === "unread" ? [{ key: "mark-read", label: t("mark-read.action"), icon: "check" as const, onSelect: () => markRead(s.machine_id, s.session_id) }] : []),
     ...(own && !s.archived ? [leaderItem(s, leader)] : []),
     ...(own ? [{ key: "rename", label: t("assistant-history.rename_ellipsis"), icon: "pencil" as const, onSelect: () => onRename(s) }] : []),
     // tags are user labels the main chat carries too; only the built-in supervisor keeps its copy-id-only menu

@@ -188,6 +188,28 @@
       },
       "extractionState": "manual"
     },
+    "A read-only device can't change this.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A read-only device can't change this."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取り専用のデバイスでは変更できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只读设备不能修改这个设置。"
+          }
+        }
+      }
+    },
     "Accepted [History]": {
       "comment": "Inbox History: answered cards and decisions (#23025)",
       "localizations": {
@@ -2013,6 +2035,28 @@
         }
       }
     },
+    "Manual Mark as Read": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual Mark as Read"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動で既読にする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动标记已读"
+          }
+        }
+      }
+    },
     "Mark a to-do done [Permission Title]": {
       "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
       "localizations": {
@@ -2036,6 +2080,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Mark as Read": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as Read"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既読にする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标记已读"
+          }
+        }
+      }
     },
     "Next Step": {
       "localizations": {
@@ -2272,6 +2338,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Opening a conversation or an Agent no longer clears Unread; use Mark as Read in the chat's More menu or the row's menu. Off by default. Saved on the hub, so every device matches.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening a conversation or an Agent no longer clears Unread; use Mark as Read in the chat's More menu or the row's menu. Off by default. Saved on the hub, so every device matches."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話や Agent を開いても未読は消えません。チャットの「その他」メニューまたは行のメニューの「既読にする」を使います。既定はオフ。hub に保存され、すべてのデバイスで共通です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开会话或 Agent 时不再自动清除未读，需在聊天的“更多”菜单或行菜单里点“标记已读”。默认关闭。保存在 hub 上，所有设备保持一致。"
+          }
+        }
+      }
     },
     "Original Model [Model Fallback Card]": {
       "extractionState": "manual",
@@ -4791,6 +4879,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "This hub doesn't support it yet. Update the hub to use it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub doesn't support it yet. Update the hub to use it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この hub はまだ対応していません。hub を更新すると使えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 hub 还不支持此设置，更新 hub 后可用。"
+          }
+        }
+      }
     },
     "This iPhone isn't allowed to end meetings.": {
       "localizations": {

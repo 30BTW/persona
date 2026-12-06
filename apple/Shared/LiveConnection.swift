@@ -140,6 +140,9 @@ nonisolated enum ServerEvent: Sendable {
     /// How a send stands at the hub (`message_send_state`, `todo_send_state`): only passed on while this socket's hello
     /// vouches for its kind (`LiveConnection.receiptTrust`).
     case sendReceipt(SendReceipt)
+    /// Manual mark as read was turned on or off (#7356, `ReadSettings`), on this or another device. `manager`: the
+    /// manager that sent it, when one did (the hub's own has none, #7703): only the hub's and the default's count.
+    case readSettings(manual: Bool, manager: String?)
     case error(SessionKey?, String)
 
     private struct EventType: Decodable { var type: String }
@@ -248,13 +251,15 @@ nonisolated enum ServerEvent: Sendable {
         var version: JSONValue?
         /// `push_grading` switch state; raw so another event's `enabled` cannot break envelope decoding.
         var enabled: JSONValue?
+        /// read_settings'; raw, so another message's `manual` of another shape cannot break the envelope.
+        var manual: JSONValue?
 
         enum CodingKeys: String, CodingKey {
             case clearFloorSeq = "clear_floor_seq"
             case type, machines, sessions, live, upsert, remove, revision, items, backlog, fallback, text, status, interaction, id, name, args, event, message, error, revs, fleet, history
             case features, epoch, seq, full, cols, rows, data, unsupported, state, desktops, mesh, channel, build, update, item, action, key, conversation, plan
             case plugin, badge, invalidate, cwd, dirs, git, operation, auth, source, conversations, account, reason, answers, resolution, manager
-            case effective, changed, since, version, enabled
+            case effective, changed, since, version, enabled, manual
             case spaceOrder = "space_order"
             case answeredBy = "answered_by", createdAt = "created_at", recordingID = "recording_id"
             case extensionID = "extension"
@@ -302,6 +307,7 @@ nonisolated enum ServerEvent: Sendable {
         case CountsViewMessage.messageType: return (try? JSON.decoder.decode(CountsViewMessage.self, from: data)).map { .counts($0) }
         case SendReceipt.messageType, SendReceipt.todoType: return SendReceipt.decode(type: e.type, data).map { .sendReceipt($0) }
         case "hub_update": return e.update.map { .hubUpdate($0) }
+        case "read_settings": return e.manual?.bool.map { .readSettings(manual: $0, manager: e.manager?.string) }
         case "extension_operation", "plugin_operation": return e.operation.map { .extensionOperation($0, manager: e.manager?.string) }
         case "extension_auth": return e.extensionID.map { .extensionAuth(extension: $0, e.auth?.value, manager: e.manager?.string) }
         case "machines": return e.machines.map { .machines($0) }
@@ -467,7 +473,7 @@ nonisolated extension ServerEvent {
         case .sessionsList, .hello, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
              .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings,
-             .conversationTopics, .textLookupChanged, .navigation: return self
+             .conversationTopics, .textLookupChanged, .navigation, .readSettings: return self
         }
     }
 }

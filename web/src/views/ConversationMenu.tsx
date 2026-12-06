@@ -27,6 +27,8 @@ export interface ConversationMenuDeps {
   clearMain?: (s: Session) => Promise<unknown>;
   copy: (text: string) => unknown;
   notify: (text: string, tone: "ok" | "error", action?: ToastAction) => void;
+  /** The user's Mark as read (#7356); the store's when not given. */
+  markRead?: (s: Session) => void;
 }
 
 export const conversationMenuDeps: ConversationMenuDeps = {

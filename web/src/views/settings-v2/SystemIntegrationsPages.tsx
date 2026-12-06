@@ -23,6 +23,7 @@ import { Icon } from "../../ui/icons";
 import { HubList } from "../Hubs";
 import { About, Devices } from "../SettingsLegacy";
 import { AgentGroup } from "../settings/AgentGroup";
+import { ReadGroup } from "../settings/ReadGroup";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { DesktopSettings } from "../settings/DesktopSettings";
 import { DevModeRows } from "../settings/DevModeSettings";
@@ -823,6 +824,7 @@ export function HubPage({
       <HubSettings onOpenRecovery={onOpenRecovery} />
       <HubList />
       <AgentGroup />
+      <ReadGroup />
       <Group title={t("settings.about_persona")} anchor="about-persona">
         <Row label={t("settings.source_code")} stackOnNarrow>
           <a

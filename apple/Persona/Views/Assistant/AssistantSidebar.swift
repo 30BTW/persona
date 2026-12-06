@@ -1644,6 +1644,10 @@ extension AssistantSidebar {
         .disabled(key == nil && model.assistantConfig == nil)
         .contextMenu {
             if let key {
+                // Manual mark as read (#7356): an Unread conversation is read from its row, as from its chat's More menu
+                if model.manualRead(in: key.group), main?.state == .unread {
+                    Button { model.markSeen(key) } label: { Label("Mark as Read", systemImage: Theme.Icon.success) }
+                }
                 MainConversationMenu(key: key) // Compact context, New Main Chat… (#1762)
                 Button {
                     UIPasteboard.general.string = key.sessionID
@@ -2092,6 +2096,9 @@ extension AssistantSidebar {
         .background { if !kept { SwipeRowMark() } } // the drawer leaves a drag to the left on it to the row
         .moveDisabled(kept) // the main conversation and the background supervisor keep their places (#23285)
         .modifier(SidebarRowMenu(arranges: among != nil, menu: {
+            if model.manualRead(in: s.key.group), s.state == .unread {
+                Button { model.markSeen(s.key) } label: { Label("Mark as Read", systemImage: Theme.Icon.success) }
+            }
             if isMain { MainConversationMenu(key: s.key) } // Compact context, New Main Chat… (#1762)
             if !kept {
                 // A direction is the hub's, for every device (#4331): the long press makes a conversation one, or ends

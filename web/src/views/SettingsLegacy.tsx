@@ -53,6 +53,7 @@ import { SidebarPagesGroup } from "./settings/SidebarPages";
 import { StartPageGroup } from "./settings/StartPage";
 import { AgentsDisplayRow } from "./settings/AgentsDisplayRow";
 import { AgentGroup } from "./settings/AgentGroup";
+import { ReadGroup } from "./settings/ReadGroup";
 import { AssistantSettings } from "./settings/AssistantSettings";
 import { PersonaPicker } from "./assistant/PersonaPicker";
 import { TriageSettings } from "./settings/TriageSettings";
@@ -634,6 +635,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                 <HubSettings onOpenRecovery={() => pick("hub", "recovery")} />
                 <SettingsChapter id="hub-agents" title={t("workspace-board.setting_group")} showHeading={false}>
                   <AgentGroup />
+                  <ReadGroup />
                 </SettingsChapter>
               </>)}
               {k === "managers" && <ManagersSettings />}

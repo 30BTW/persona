@@ -1,7 +1,9 @@
 import { lazy, Suspense } from "react";
 // Conversation-row actions load with the sidebar menu or History, not with the first screen.
 import { errorText } from "../lib/api";
-import { sessionTitle } from "../lib/format";
+import { activityOf, sessionTitle } from "../lib/format";
+import { manualRead } from "../lib/manual-read";
+import { markRead } from "../lib/store";
 import type { Session } from "../lib/types";
 import { Dialog, Loading, type MenuItem } from "../ui/atoms";
 import { t } from "../i18n";
@@ -50,7 +52,11 @@ export function leaderItem(s: Session, leader: boolean, deps: ConversationMenuDe
  *  listed and running: no leader toggle, Rename, Archive, main actions, or End. */
 export function conversationMenuItems(s: Session, o: ConversationMenuOptions, deps: ConversationMenuDeps = conversationMenuDeps): MenuItem[] {
   const copyBase: MenuItem = { key: "copy", label: t("conversation-menu.copy_id"), icon: "copy", accel: "c", onSelect: () => void deps.copy(s.session_id) };
-  if (o.builtIn) return [copyBase];
+  // Manual mark as read (#7356): an Unread conversation is read from its row, as from its chat's header
+  const read: MenuItem[] = manualRead() && activityOf(s) === "unread"
+    ? [{ key: "mark-read", label: t("mark-read.action"), icon: "check", onSelect: () => (deps.markRead ?? ((x: Session) => markRead(x.machine_id, x.session_id)))(s) }]
+    : [];
+  if (o.builtIn) return [...read, copyBase];
   const own: MenuItem[] = o.main
     ? assistantContextItems(s, o, true, deps)
     : [
@@ -84,6 +90,7 @@ export function conversationMenuItems(s: Session, o: ConversationMenuOptions, de
       ];
   const copy: MenuItem = o.main && own.length > 0 ? { ...copyBase, divider: true } : copyBase;
   return [
+    ...read,
     ...own,
     copy,
     ...(!o.main && o.canDelete && o.onDelete ? [{ key: "delete", label: t("conversation-menu.delete"), icon: "trash" as const, danger: true, divider: true, keepOpen: true, onSelect: o.onDelete }] : []),

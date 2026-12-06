@@ -44,6 +44,8 @@ export interface SeenMark {
   /** When a list from the hub first showed it recorded (page clock): nothing more to send; it holds only the rows of
    *  lists that have not read since, for SEEN_SETTLE_MS. */
   recordedAt?: number;
+  /** The user's Mark as read, not a chat being looked at: only these count while Manual mark as read is on (#7356). */
+  manual?: boolean;
 }
 
 /** By the agent's runtimeIdentity (lib/runtime-list.ts). */

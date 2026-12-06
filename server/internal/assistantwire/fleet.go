@@ -250,6 +250,9 @@ type Clients struct {
 type FleetSeen struct {
 	MachineID wireids.MachineID `json:"machine_id"`
 	SessionID wireids.SessionID `json:"session_id"`
+	// Manual: the user pressed Mark as read, not an app that marks what it opens (#7356); only these count while
+	// Manual mark as read is on.
+	Manual bool `json:"manual,omitempty"`
 }
 
 // FleetInteractionSeen is EventInteractionSeen's params.

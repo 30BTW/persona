@@ -96,7 +96,7 @@ func (h *Hub) routes() http.Handler {
 	api.HandleFunc("GET /api/v1/ops/{id}", h.getClientOp)
 	register(h.fleetRoutesRelayed, h.phoneWriteRoutes, h.phonePrimaryRoutes, h.deviceRoutes)
 	register(h.pushRoutes, h.webPushRoutes, h.live.routes, h.metricsRoutesRelayed, h.lockTestRoutes)
-	register(h.assistantRoutes, h.pinRoutes, h.notifyRoutes, h.pushGradingRoutes, h.accountLanguageRoutes)
+	register(h.assistantRoutes, h.readSettingsRoutes, h.pinRoutes, h.notifyRoutes, h.pushGradingRoutes, h.accountLanguageRoutes)
 	register(h.personaRoutes, h.lookRoutes, h.lookUploadRoutes)
 	register(h.usageRoutesRelayed, h.transferRoutesRelayed, h.inboxRoutesRelayed, h.extensionRoutesRelayed)
 	api.HandleFunc("GET /api/v1/ws", h.serveWS)
@@ -2534,6 +2534,7 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		IsError       bool            `json:"is_error"`
 		Epoch         string          `json:"epoch"`
 		AfterSeq      int             `json:"after_seq"`
+		Manual        bool            `json:"manual"` // seen: the user pressed Mark as read (#7356)
 		// terminal_subscribe, terminal_input: the grid the app drives the terminal at (docs/integrations/terminal.md)
 		Control  *termCtl `json:"control"`
 		Takeover bool     `json:"takeover"`
@@ -2711,8 +2712,8 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 	case "unregister_desktop":
 		h.unregisterDesktop(c)
 	case "seen":
-		if m := h.localMachine(msg.MachineID); m != nil && msg.SessionID != "" {
-			h.markSeen(m.cfg.ID, msg.SessionID)
+		if m := h.localMachine(msg.MachineID); m != nil && msg.SessionID != "" && h.allowSeen(ctx, msg.Manual) {
+			h.markSeen(m.cfg.ID, msg.SessionID, msg.Manual)
 		}
 	case "interaction_seen":
 		if c.role == roleFull && !c.runtimeCLI && msg.InteractionID != "" {

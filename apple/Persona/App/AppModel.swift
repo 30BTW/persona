@@ -3230,6 +3230,63 @@ final class AppModel {
         }
     }
     @ObservationIgnored private var hubRestartTimeout: Task<Void, Never>?
+
+    /// Manual mark as read (#7356, `ReadSettings`): each paired hub's switch as last known, by group, kept for the next
+    /// launch so a chat reopened before its hub answers is not marked seen. Read on each group's connect, then the
+    /// `read_settings` events. A session is gated by its own group's value (`manualRead(in:)`).
+    private(set) var readSwitch = ReadSwitchSync(
+        values: UserDefaults.standard.dictionary(forKey: AppModel.manualReadKey) as? [String: Bool] ?? [:]) {
+        didSet {
+            guard readSwitch.values != oldValue.values else { return }
+            UserDefaults.standard.set(readSwitch.values, forKey: Self.manualReadKey)
+            for group in Set(readSwitch.values.keys).union(oldValue.values.keys)
+            where readSwitch.manual(in: group) != oldValue.manual(in: group) {
+                manualReadChanged(group)
+            }
+        }
+    }
+    static let manualReadKey = "persona.manualRead.byGroup"
+    /// The switch of the hub Settings shows (the hub-level pages' group).
+    var manualRead: Bool { manualRead(in: hub?.group ?? "") }
+    func manualRead(in group: String) -> Bool { readSwitch.manual(in: group) }
+    /// The hub's answer about its switch, for Settings (the hub-level group's): nil until it answered.
+    private(set) var readSettingsState: ReadSettingsState?
+
+    /// Reads `group`'s switch (the hub-level group's when nil). The hub's own route: no assistant pick.
+    func refreshReadSettings(_ group: String? = nil) async {
+        guard let group = group ?? hub?.group, let api = link(group)?.api,
+              let token = readSwitch.startRead(group) else { return }
+        let answer: ReadSettings?
+        do { answer = try await api.readSettings() } catch { return } // the next connect asks again
+        guard readSwitch.finishRead(group, token: token, manual: answer?.manual) else { return }
+        if group == hub?.group {
+            readSettingsState = ReadSettingsState(supported: answer != nil, canWrite: answer?.canWrite ?? false)
+        }
+    }
+
+    /// Settings' switch (the hub-level group's): shown at once, put back (and the error shown) when the hub refuses.
+    func setManualRead(_ on: Bool) async {
+        guard let group = hub?.group, let api = link(group)?.api else { return }
+        let before = manualRead(in: group)
+        let token = readSwitch.startWrite(group, manual: on)
+        var answer: Bool?
+        do { answer = try await api.setManualRead(on).manual } catch { show(error) }
+        if readSwitch.finishWrite(group, token: token, manual: answer, before: before) {
+            await refreshReadSettings(group)
+        }
+    }
+
+    /// On: what this app marked by looking in that group, and its hub has not recorded yet, no longer counts (the hub
+    /// ignores such a mark now); rows keep the hub's state, so a read the hub recorded stays read. Off: the chat on
+    /// screen is seen, as opening it would.
+    private func manualReadChanged(_ group: String) {
+        guard manualRead(in: group) else {
+            if let key = visibleSession, key.group == group { sawChat(key) }
+            return
+        }
+        if !seenOutbox.dropLooks(group: group).isEmpty { seenRevision &+= 1 }
+    }
+
     /// This app's build (CFBundleVersion).
     static let appBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
     var hubCompat: HubCompat { HubCompat.of(hubHello, appBuild: Self.appBuild) }
@@ -3814,6 +3871,8 @@ final class AppModel {
         // The hub resumed its broadcasts (docs/operations/hub-restart.md): what this app missed follows the hello, and the
         // connection's snapshot (machines, sessions, pending interactions) is whole: nothing to fetch again, no Updating….
         let plan = ReconnectPlan(resumed: link.live.resumed)
+        // Manual mark as read (#7356): each hub's own switch, read again on every connect (another device may have flipped it)
+        Task { await refreshReadSettings(group) }
         if group == hub?.group {
             #if os(iOS)
             refreshStarred()
@@ -4570,6 +4629,9 @@ final class AppModel {
             LiveActivityController.shared.apply(mergedFleet())
         case .hubUpdate(let status):
             if isHub, hubUpdate != status { hubUpdate = status }
+        case .readSettings(let manual, let manager):
+            // The hub's own switch (#7703) has no manager; a manager's would be one only the default may set.
+            if manager == nil || (isHub && pushedBy(manager) == nil) { readSwitch.pushed(group, manual: manual) }
         case .desktops(let list):
             link(group)?.desktops = DesktopDevice.shown(list)
         case .extensionOperation(var op, let manager):
@@ -4793,6 +4855,7 @@ final class AppModel {
         case .taskPlan: "task_plan"
         case .fleet: "fleet"
         case .hubUpdate: "hub_update"
+        case .readSettings: "read_settings"
         case .extensionOperation: "extension_operation"
         case .extensionAuth: "extension_auth"
         case .desktops: "desktops"
@@ -4812,7 +4875,7 @@ final class AppModel {
     private func notifyTransitions(old: [Session], new: [Session]) {
         let before = Dictionary(old.map { ($0.sessionID, $0.status) }, uniquingKeysWith: { a, _ in a })
         for s in new where before[s.sessionID] == .working && (s.status == .idle || s.status == .done) {
-            if visibleSession == s.key { markSeen(s.key) }
+            if visibleSession == s.key { sawChat(s.key) }
             if visibleSession == s.key { Haptics.success() }
         }
     }
@@ -5460,9 +5523,19 @@ final class AppModel {
 
     func seenMark(_ key: SessionKey) -> SeenOutbox.Mark? { seenOutbox.marks[key] }
 
-    /// The user looked at this session: finished work stops being "unread" (docs/protocol/agent-states.md).
-    func markSeen(_ key: SessionKey) {
-        sendSeen(key)
+    /// The user's Mark as read (swipe, menus, the chat's button): finished work stops being "unread"
+    /// (docs/protocol/agent-states.md), whether Manual mark as read is on or not, and the hub hears it was the user's.
+    func markSeen(_ key: SessionKey) { seen(key, manual: true) }
+
+    /// The user looked at this session (its chat appeared, or a turn ended while it was shown): seen, unless Manual mark
+    /// as read is on for the session's hub (#7356), when only `markSeen` clears Unread.
+    func sawChat(_ key: SessionKey) {
+        guard !manualRead(in: key.group) else { return }
+        seen(key, manual: false)
+    }
+
+    private func seen(_ key: SessionKey, manual: Bool) {
+        sendSeen(key, manual: manual)
         // The rows keep the state the hub gave them until its next list says they are seen: an optimistic update never
         // invents a state (docs/plans/plan-typed-core.md 2.4). Only the place a row was shown in is held here.
         if let list = sessionsByMachine[key.machineRef], let i = list.firstIndex(where: { $0.sessionID == key.sessionID }),
@@ -5538,6 +5611,7 @@ final class AppModel {
     /// Retire marks and their held row when their pairing is forgotten. Reconnecting keeps both.
     func forgetSeen(in groups: Set<String>? = nil) {
         seenOutbox.forget(groups: groups)
+        for group in groups ?? Set(readSwitch.values.keys) { readSwitch.forget(group) }
         batchSeenPending = batchSeenPending.filter { !(groups?.contains($0.group) ?? true) }
         seenRevision &+= 1
         if let heldInList, groups?.contains(heldInList.group) ?? true {
@@ -5547,20 +5621,24 @@ final class AppModel {
         releaseSeen((Array(seenThisVisit.keys) + shownThisVisit.keys).filter { groups?.contains($0.group) ?? true })
     }
 
-    private func sendSeen(_ key: SessionKey) {
-        if let s = sessionIndex[key] { seenOutbox.mark(key, s, at: Date()) }
-        deliverSeen(key)
+    private func sendSeen(_ key: SessionKey, manual: Bool) {
+        if let s = sessionIndex[key] { seenOutbox.mark(key, s, at: Date(), manual: manual) }
+        deliverSeen(key, manual: manual)
     }
 
     /// Over the socket while it answers its pings, else over HTTP. Nothing says whether the socket's went through: an
     /// unread one not taken within `SeenOutbox.confirmWithin` goes again over HTTP (#1588).
-    private func deliverSeen(_ key: SessionKey, overHTTP: Bool = false) {
+    /// `manual`: the user's Mark as read; a resend reads it from the outbox's mark.
+    private func deliverSeen(_ key: SessionKey, overHTTP: Bool = false, manual: Bool? = nil) {
+        let manual = manual ?? seenOutbox.isManual(key)
         // A recorded mark is settling for other lists, not waiting to be sent again (#12770). With no mark, an
         // already-seen chat keeps the existing direct send on return.
         guard seenOutbox.marks[key]?.recordedAt == nil else { return }
         if !overHTTP, let socket = socket(key.group), socket.state == .connected, !socket.stalled {
             seenOutbox.sent(key, .socket, at: Date())
-            socket.send(["type": "seen", "machine_id": key.machineID, "session_id": key.sessionID])
+            var msg: [String: Any] = ["type": "seen", "machine_id": key.machineID, "session_id": key.sessionID]
+            if manual { msg["manual"] = true }
+            socket.send(msg)
             scheduleSeenCheck()
         } else if let api = api(key.group) {
             let owner = link(key.group)
@@ -5568,7 +5646,8 @@ final class AppModel {
             Task {
                 guard link(key.group) === owner else { return }
                 // A failed one waits for the socket to come back (`hello`).
-                if (try? await api.post("/api/v1/sessions/\(key.machineID)/\(key.sessionID)/seen")) != nil {
+                let body: [String: Bool] = manual ? ["manual": true] : [:]
+                if (try? await api.post("/api/v1/sessions/\(key.machineID)/\(key.sessionID)/seen", body: body)) != nil {
                     seenOutbox.answered(key, markID: markID)
                 }
             }
@@ -5593,7 +5672,7 @@ final class AppModel {
         let unread = keys.filter { key in sessionIndex[key].map { $0.needsSeen(muted: isMuted($0)) } == true }
         guard !unread.isEmpty else { return }
         batchSeenPending.formUnion(unread)
-        for key in unread { sendSeen(key) }
+        for key in unread { sendSeen(key, manual: true) }
         seenRevision &+= 1
         Haptics.success()
     }

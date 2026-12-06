@@ -315,6 +315,18 @@ List order (the same for all three groupings): Needs you → Unread → Awaiting
   has the behavior before it, **Leave When the Chat Closes**: only the open row keeps its place (`AppModel.heldInList`,
   #2213), and leaving its chat moves it to Seen. Android (#12584) and HarmonyOS (#12583) keep that
   behavior until then (`docs/design/DESIGN_SYSTEM.md` 3.4, "Rows read during a visit").
+- **Manual mark as read** (#7356, off by default; web Settings › Hub › Unread, iOS Settings › Agent, Android Settings › Agents): for people who keep Unread as a to-do mark.
+  On, looking is not reading: opening a conversation or an Agent, watching its turn end, the page coming back to the front and the watch send no seen
+  (or one the hub ignores), and only the user's **Mark as read** (the chat's header / More menu, a row's menu, Mark All as Seen, the swipe) clears Unread.
+  Those carry `manual: true` (WS `seen`, or `POST …/seen` with `{"manual":true}`); the hub forwards any other seen to the session owner only while the switch is off, so an
+  older app, Android's scroll-based seen and the watch cannot clear Unread behind the user's back. The switch is one value per hub (`GET/PUT /api/v1/read-settings`,
+  WS `read_settings`); the apps keep the last value of each paired hub (iOS by hub group, the web by path prefix) so a chat reopened before
+  its hub answers is not marked, and turning it on lets go of the marks made by looking that the hub had not recorded yet (their rows show the hub's
+  state again; a look it already recorded stays read). A read started while a write of the switch is out is not taken: the switch is read again once
+  the write settles. The rule above is unchanged, so a new turn after Mark as read is Unread again.
+  The same preference applies to sessions on every manager connected to the hub (#7703).
+  Android (Settings › Agents) keeps the user's own marks (`HubPreferences.markSeen`) apart from looks (`markLooked`: the
+  capsule's shown reply), which it drops while the switch is on, and a look the hub answers `recorded: false` is not kept as read.
 
 ### Ordering
 
