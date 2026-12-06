@@ -172,7 +172,7 @@ func TestCanonicalIdleKeepsExternalRunPresentation(t *testing.T) {
 		boardSection string
 	}{
 		{assistantwire.TodoExternalRunStatusRunning, assistantwire.TodoPhaseWorking, "working"},
-		{assistantwire.TodoExternalRunStatusWaiting, assistantwire.TodoPhaseWorking, "working"},
+		{assistantwire.TodoExternalRunStatusWaiting, assistantwire.TodoPhaseNeedsYou, "needs_you"},
 		{assistantwire.TodoExternalRunStatusDone, assistantwire.TodoPhaseReady, "pending_review"},
 		{assistantwire.TodoExternalRunStatusFailed, assistantwire.TodoPhaseTodo, "todo"},
 	} {

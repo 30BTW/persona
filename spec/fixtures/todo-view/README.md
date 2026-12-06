@@ -216,7 +216,7 @@ strings, and a time is absolute RFC 3339. The keys are stable identifiers: never
 | Key | Reason | Args |
 | --- | --- | --- |
 | `failed_start` | `failed_start` | `error`: the to-do's `start_error`, the hub's text (see "Judgement calls") |
-| `agent_asks` | `agent_asks` | `run`: the asking run's title; `text`: what it asks (as its ask's `text`), absent when nothing says |
+| `agent_asks` | `agent_asks` | `run`: the asking run's title; `text`: what it asks (as its ask's `text`), absent when nothing says. A waiting generic external run (#16160): `run` is its `source`, `text` its `summary`, else its status |
 | `interrupted` | `interrupted` | `run` |
 | `stopped_unfinished` | `stopped_unfinished` | `run`, optional `text` |
 | `decision` | `owner_decides` or `can_wait`, for a decision | `text`: the question (a `needs_user` review's when no ask is listed); `recommend`, absent when none is recommended |
@@ -228,7 +228,7 @@ strings, and a time is absolute RFC 3339. The keys are stable identifiers: never
 | `starting` | `starting` | `run` |
 | `background` | `background` | `run` |
 | `parked` | `parked`, `someone_else` | `reason`: the park's reason; `until`: the park's end |
-| `finished` | `finished_unseen`, `finished_recent` | `run`: the run whose turn finished; absent when a review not done yet or the ask says it finished |
+| `finished` | `finished_unseen`, `finished_recent`; `rest`, for a failed or cancelled generic external run (#16160) | `run`: the run whose turn finished (an external run's `source`); absent when a review not done yet or the ask says it finished; `reason`: a failed or cancelled external run's `summary`, absent when none |
 | `accepted` | `finished_unseen`, `finished_recent`, for accepted work | none |
 | `deployed` | `finished_unseen`, `finished_recent`, for deployed work | none |
 | `pr_open` | `pr_open` | none: a row never names a PR |

@@ -36,6 +36,8 @@ func (r *reading) canonicalPlace() placement {
 	externalDone := external && f.ExternalRun.Status == assistantwire.TodoExternalRunStatusDone
 	externalSeen := externalDone && r.seenSince(f.ExternalRun.UpdatedAt)
 	switch {
+	case external && externalRunWaits(f):
+		section = "needs_you"
 	case external && externalRunActive(f):
 		section = "working"
 	case externalDone:
@@ -96,7 +98,11 @@ func (r *reading) canonicalPlace() placement {
 		}
 		p.Since, p.wake = p.wait.Since, p.wait.WakeAt
 	case "needs_you", "can_wait":
-		r.canonicalAttention(&p)
+		if external && externalRunWaits(f) {
+			r.externalRunAsk(&p)
+		} else {
+			r.canonicalAttention(&p)
+		}
 	case "working":
 		r.canonicalWork(&p)
 	case "pending_review":

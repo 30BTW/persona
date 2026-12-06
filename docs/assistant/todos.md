@@ -430,7 +430,7 @@ write envelopes.
 | DELETE | `/api/v1/todos/{id}/spaces/{mid}/{space...}` | Unlink the project (physically delete this project's space-linked Agents under the to-do) → `{"ok": true}`; missing 404; read-only role 403 |
 | PUT | `/api/v1/todos/{id}/agents/{mid}/{sid}` | Link an existing Agent (no message) → `{"ok": true}`; clears `dismissed_at`; completed to-do cannot be linked (409); missing 404; read-only role 403; an extension's token gets, for an Agent its computer does not list, 404 `machine_not_found` when the computer is not one of the hub's, 503 `machine_offline` with `Retry-After` when it is off, and 409 `agent_not_listed` with `Retry-After` when it is on (#10941, #12216) |
 | DELETE | `/api/v1/todos/{id}/agents/{mid}/{sid}` | Remove Agent (soft removal: sets `released_at` and `dismissed_at`, excluded from API and never automatically relinked) → `{"ok": true}`; missing 404; read-only role 403 |
-| PUT | `/api/v1/todos/{id}/external-run` | Link or update the generic external workflow run under `todos_v2` → `{"todo": Todo, "changed": bool}`. Body `{"source", "run_id", "status", "summary"?, "url"?, "updated_at"}` (`TodoExternalRun` in `schema/wire/todo-external-run.schema.json`). `running`/`waiting` count as working; `done` moves a supervised task to review; `failed`/`cancelled` wake its supervisor for follow-up. An identical repeat is a 200 no-op. A different run already linked is 409 `external_run_linked`; an older time is 409 `external_run_stale`; the same time with different fields is 409 `external_run_conflict`; a terminal run cannot change again (409 `external_run_terminal`), and a later attempt uses a new `run_id`. A closed to-do 409 `todo_closed`; missing 404; read-only role 403; `todos_v2` off 409 `todos_v2_required` |
+| PUT | `/api/v1/todos/{id}/external-run` | Link or update the generic external workflow run under `todos_v2` → `{"todo": Todo, "changed": bool}`. Body `{"source", "run_id", "status", "summary"?, "url"?, "updated_at"}` (`TodoExternalRun` in `schema/wire/todo-external-run.schema.json`). `running`/`waiting` are active (`waiting` reads as Needs you · `agent_asks` on an idle to-do; see Generic external runs); `done` moves a supervised task to review; `failed`/`cancelled` wake its supervisor for follow-up. An identical repeat is a 200 no-op. A different run already linked is 409 `external_run_linked`; an older time is 409 `external_run_stale`; the same time with different fields is 409 `external_run_conflict`; a terminal run cannot change again (409 `external_run_terminal`), and a later attempt uses a new `run_id`. A closed to-do 409 `todo_closed`; missing 404; read-only role 403; `todos_v2` off 409 `todos_v2_required` |
 | DELETE | `/api/v1/todos/{id}/external-run` | Unlink the external run without deleting the to-do → `{"todo": Todo, "changed": bool}`; no binding is an idempotent 200 with `changed: false`; missing 404; read-only role 403; `todos_v2` off 409 `todos_v2_required` |
 | PUT / DELETE | `/api/v1/todos/{id}/seen` | The owner saw it in Just finished (`PUT`: Got it, or opening it, #5707) or not (`DELETE`: Undo) → `{"todo": Todo}` with `seen_at` set or gone; `updated_at` does not move; `{"type":"todos"}` is broadcast; missing 404; read-only role 403 (`docs/assistant/todo-status-sop.md` "Seen") |
 | PUT | `/api/v1/todos/{id}/restored` | The owner brought an inactive to-do back (Restore, #10226) → `{"todo": Todo}` with `restored_at` now; `updated_at` does not move; `{"type":"todos"}` is broadcast; missing 404 `todo_not_found`; read-only role 403; to-dos not loaded yet 503 ("Restores and Someday") |
@@ -481,8 +481,16 @@ edge still names its prerequisite after a Labs rollback. The `GET /api/v1/todos/
 workflow, job or vendor-specific fields. An extension or runtime adapter owns the translation from its own API.
 
 The binding is opt-in and gated by `todos_v2`. A to-do without one keeps its existing JSON, counts and wording.
-`running` and `waiting` project as working and keep the to-do out of idle and inactive states. `done` is finished work
-awaiting review; `failed` and `cancelled` remain open for follow-up. For a supervised task, an active-to-terminal
+`running` and `waiting` keep the to-do out of idle and inactive states. On an open to-do with idle local execution,
+`running` projects as working (`agent_running`, line `working` with the summary as `text`), while `waiting` means the
+outside Agent waits on the owner (a choice or permission card in its runner) and projects under Needs you with reason
+and line `agent_asks`: `run` is the `source`, `text` the `summary`, else the status. It lists no `asks` of its own (the card is
+answered in the runner) but keeps the to-do's own open decision, as every Needs-you row does. Without materialized
+state (the legacy reading) the same idle rule holds: a local run that works, starts or runs in the background keeps
+the to-do in Working. Clients that know `agent_asks` already treat it as an Agent asking. `done` is finished
+work awaiting review; `failed` and `cancelled` remain open for follow-up, and their `finished` line carries the
+`summary` (why it stopped, such as a usage limit, an expired sign-in or an offline computer) as `reason` when the
+runner gave one; clients that ignore unknown line arguments are unaffected. For a supervised task, an active-to-terminal
 update also wakes the existing supervisor path (`review` for `done`, `idle` for a failed or cancelled run), so the
 supervisor and the list agree. A terminal run is final; a retry or later attempt links a new `run_id`.
 
