@@ -271,6 +271,7 @@ func (h *Hub) serveHTTP(ctx context.Context) error {
 		h.shutdown = newShutdownBudget(h.cfg)
 		defer h.shutdown.close()
 	}
+	h.tunnel.graceful.Store(true)
 	var servers []*http.Server
 	var listeners []net.Listener
 	if h.public.listener != nil {
@@ -287,6 +288,7 @@ func (h *Hub) serveHTTP(ctx context.Context) error {
 	defer func() {
 		h.shutdown.start()
 		// Close both listeners before draining any clients, including pending upgrades.
+		h.closeLinkTunnelListener()
 		for _, ln := range listeners {
 			_ = ln.Close()
 		}
@@ -304,6 +306,11 @@ func (h *Hub) serveHTTP(ctx context.Context) error {
 					}
 				}()
 			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				h.shutdownLinkTunnel(sctx)
+			}()
 			wg.Wait()
 			return sctx.Err()
 		})

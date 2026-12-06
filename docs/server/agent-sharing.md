@@ -195,6 +195,22 @@ sharing routes for a mesh-member-carried machine fails closed with
 or unavailable) without leaking session existence to unauthorized callers.
 This does not change the separate handover of actual machine configuration.
 
+A computer that reaches the primary hub only through a mesh member ("entry hub")
+can instead pair directly with the primary hub over an opaque HTTP `CONNECT`
+raw-TLS link tunnel ([mesh.md](mesh.md) ("Link tunnel through a member"),
+[link.md](../operations/link.md) ("Outbound proxy")). In that mode the computer
+is a standard direct known computer on the primary hub: the primary hub issues
+and verifies its `role=link` credential in real time, terminates the inner
+pinned TLS session itself, issues `ShareAuthority`, and stores all session
+ownership and claim records centrally. The entry hub accepts `CONNECT` only for
+the primary hub's synthetic tunnel target, relays opaque TLS ciphertext over the
+existing primary-dialed mesh link without opening an inbound port on the primary
+hub, and cannot read or tamper with credentials or shared session content (a
+substituted certificate fails `persona-link`'s `fp` pin check with
+`pin_mismatch`). Deleting the computer on the primary hub immediately revokes
+its link credential and retires its `ShareAuthority`, causing old public share
+links to return 404.
+
 The manager persists a creation intent and sends opaque creation/incarnation IDs
 only to nodes advertising `creation_receipt.v1`. Terminal, asynchronous, runtime
 launcher and engine-runtime start returns record those IDs in node state. The
@@ -398,7 +414,7 @@ guidance without collapsing every failure into "unavailable":
 | `source_changed` | 409 | Source history changed while preparing inspection or projection. |
 | `node_outdated` | 409 (or denied catalog `reason`) | Persona on the target computer is too old to implement `session.share_projection` (missing `share_projection.v1`, legacy protocol, or RPC unknown-method error). |
 | `machine_offline` | 503 (or denied catalog `reason`) | The target computer is offline, disconnected, restarting, or timed out while projecting the session. |
-| `mesh_machine_unsupported` | 409 (or denied catalog `reason`) | The target computer connects through a mesh member hub (derived machine), where sharing authority is not issued yet. |
+| `mesh_machine_unsupported` | 409 (or denied catalog `reason`) | The target computer is carried by a mesh member hub (derived machine), where sharing authority is not issued; re-pair it directly with the primary hub over the member link tunnel to enable sharing. |
 | `manager_unsupported` | 409 (or denied catalog `reason`) | The connected manager lacks `agent_sharing.v1` or is too old for the node's sharing projection. |
 | `authority_unavailable` | 409 / 503 (or denied catalog `reason`) | Sharing authority is stale/missing for a non-derived machine, or the responsible manager/store is unreachable. |
 | `ownership_unbound`, `not_owner`, `owner_enrollment_required` | 403 / 409 (or denied catalog `reason`) | Ownership or device-enrollment preconditions are not met. |

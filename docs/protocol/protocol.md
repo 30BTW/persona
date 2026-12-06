@@ -482,7 +482,7 @@ This shows the structure; actual parameter values are each URL-encoded, and orde
 | `hub` | hub UUID |
 | `fp` | SHA-256(SubjectPublicKeyInfo DER), base64url without padding, 43 characters; not a hash of the whole certificate |
 | `tls` | TLS listen port, decimal |
-| `alt` | Full HTTPS URL, repeatable; at most two, excluding `lan`. When both literal address families are available, the first IPv6 and first IPv4 candidates, IPv6 first; otherwise the first two eligible candidates in candidate order |
+| `alt` | Full HTTPS URL, repeatable; at most two, excluding `lan`. When both literal address families are available, the first IPv6 and first IPv4 candidates, IPv6 first; otherwise the first two eligible candidates in candidate order. For computer pairing (`persona://link`) on a primary hub with mesh members and TLS enabled, an additional synthetic tunnel candidate `https://<hub_id>.persona.invalid:<tls_port>` is appended for member HTTP `CONNECT` tunneling ([mesh.md](../server/mesh.md) ("Link tunnel through a member")) |
 | `via` | Full public HTTPS URL of an online linked-hub member, repeatable; at most 2 per member (domain names first, then public IPv6, then public IPv4) and 4 total in ascending `hub_id` order. Omitted when standalone, when no online member advertises a public HTTPS endpoint, or for computer pairing (`persona://link`). `alt` keeps its meaning and two-entry cap. Older apps and Android (until per-member certificate pins such as `via_fp=` land) ignore `via` and keep their existing behavior |
 
 For an app pairing request made over loopback, a native HTTP-only Hub using its own bare hostname and listener port can use a

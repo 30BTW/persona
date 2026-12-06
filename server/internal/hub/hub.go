@@ -213,8 +213,9 @@ type Hub struct {
 
 	apiMux *http.ServeMux // the API's routes: the one a request goes to decides what an extension's token may do
 
-	mesh  meshState // the other hubs of the mesh group (mesh.go)
-	fleet fleet     // guards machines and byID (machines.go)
+	mesh   meshState       // the other hubs of the mesh group (mesh.go)
+	tunnel linkTunnelState // raw-TLS Persona Link tunnels over the mesh (peer_tunnel.go)
+	fleet  fleet           // guards machines and byID (machines.go)
 	// historyReads are the history rows an extension's or scoped token was given lately, which it may read though
 	// the live list does not have them (sessions_history.go).
 	historyReads historyReads

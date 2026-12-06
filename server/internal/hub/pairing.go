@@ -304,6 +304,11 @@ func (h *Hub) newPairCodeAt(ctx context.Context, machine, primary string) (*pair
 	default:
 		p.Alt = append(p.Alt, h.pairCandidates()...)
 	}
+	if machine != "" && p.FP != "" && h.hasMeshMembers() {
+		if tunnelURL := h.linkTunnelURL(); tunnelURL != "" && tunnelURL != p.URL && !slices.Contains(p.Alt, tunnelURL) {
+			p.Alt = append(p.Alt, tunnelURL)
+		}
+	}
 	if err := h.store.CreatePairToken(ctx, hashToken(p.Token), p.ExpiresAt, p.Machine); err != nil {
 		return nil, err
 	}

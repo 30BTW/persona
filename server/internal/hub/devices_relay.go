@@ -603,6 +603,20 @@ func (h *Hub) linkEndpoints() link.Message {
 			msg.Endpoints = append(msg.Endpoints, link.Endpoint{URL: e.URL, Kind: e.Kind})
 		}
 	}
+	if h.hasMeshMembers() {
+		if tunnelURL := h.linkTunnelURL(); tunnelURL != "" {
+			has := false
+			for _, e := range msg.Endpoints {
+				if e.URL == tunnelURL {
+					has = true
+					break
+				}
+			}
+			if !has {
+				msg.Endpoints = append(msg.Endpoints, link.Endpoint{URL: tunnelURL, Kind: "name"})
+			}
+		}
+	}
 	return msg
 }
 

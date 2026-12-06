@@ -113,7 +113,10 @@ func (h *Hub) routes() http.Handler {
 	h.managerInstallRoutes(mux) // GET /i/<code>: the install script (managers_install.go)
 	mux.Handle("/api/", appAPI)
 	mux.Handle("/", h.adminRoutes(mux, appAPI, h.webHandler(filepath.Join(h.cfg.dir, "web"))))
-	return h.previewDispatcher(h.outerLayers(h.privateNetworkOnly(h.sharingDispatcher(h.plaintextLoopbackOnly(jsonRouteErrors(mux))))))
+	root := h.previewDispatcher(h.outerLayers(h.privateNetworkOnly(h.sharingDispatcher(h.plaintextLoopbackOnly(h.linkTunnelDispatcher(jsonRouteErrors(mux)))))))
+	tunnelBase := idleBodies(root)
+	h.tunnel.handler.Store(&tunnelBase)
+	return root
 }
 
 func (h *Hub) outerLayers(routes http.Handler) http.Handler {
@@ -491,6 +494,9 @@ func requestLogPath(p string) (path string, hideQuery bool) {
 }
 
 func longLived(r *http.Request) bool {
+	if r.Method == http.MethodConnect {
+		return true
+	}
 	path := r.URL.Path
 	return path == "/api/v1/ws" || path == link.Path || path == link.StreamPath || path == bus.Path ||
 		strings.HasPrefix(path, "/api/v1/plugins/") || strings.HasPrefix(path, "/api/v1/extensions/") || strings.HasSuffix(path, "/connect") ||

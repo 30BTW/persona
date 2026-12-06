@@ -26,6 +26,8 @@ const (
 	hdrPeerTTL    = "X-Persona-Peer-Ttl"
 	hdrPeerSource = "X-Persona-Peer-Source" // a forwarded app request: "<lan|public> <client address> <tls|plain>"
 	hdrPeerNode   = "X-Persona-Peer-Node"   // a node stream: "<hub_id>/<machine id>", asked by hdrPeerFrom
+	hdrPeerTunnel = "X-Persona-Peer-Tunnel" // a raw-TLS Persona Link tunnel: "<primary hub_id>", asked by hdrPeerFrom
+	hdrPeerClient = "X-Persona-Peer-Client" // the observed client IP for a tunneled Persona Link connection
 	hdrPeerFrom   = "X-Persona-Peer-From"
 )
 
@@ -195,7 +197,7 @@ func meshTTLOf(ctx context.Context) int {
 
 // Only the authenticated peer listener accepts these forwarding headers.
 func (h *Hub) servePeerHTTP(w http.ResponseWriter, r *http.Request) {
-	for _, header := range [...]string{hdrPeerTTL, hdrPeerSource, hdrPeerNode, hdrPeerFrom, hdrPeerLocal, hdrPeerAuth} {
+	for _, header := range [...]string{hdrPeerTTL, hdrPeerSource, hdrPeerNode, hdrPeerTunnel, hdrPeerClient, hdrPeerFrom, hdrPeerLocal, hdrPeerAuth} {
 		if compat.HeaderConflict(r.Header, header) {
 			writeErr(w, http.StatusBadRequest, errors.New("conflicting peer headers"))
 			return
@@ -226,6 +228,20 @@ func (h *Hub) servePeerHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.serveNodeOpen(w, r, compat.Header(r.Header, hdrPeerFrom), mid)
+		return
+	}
+	if target := compat.Header(r.Header, hdrPeerTunnel); target != "" {
+		if compat.Header(r.Header, hdrPeerFrom) == h.hubID() {
+			h.meshLoopError(w, r)
+			return
+		}
+		if target != h.hubID() {
+			if !h.meshForwardTo(w, r, target) {
+				writeCode(w, http.StatusServiceUnavailable, "hub_unreachable", i18n.T(h.requestLang(r), "hub-peer_http.unreachable"), nil)
+			}
+			return
+		}
+		h.serveTunnelOpen(w, r, compat.Header(r.Header, hdrPeerFrom))
 		return
 	}
 	fs, ok := parseForwardedSource(compat.Header(r.Header, hdrPeerSource))
@@ -363,6 +379,8 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 		// Replace whole header entries before any proxy sees them. The proxy clones their values before writing.
 		forward.Header = maps.Clone(r.Header)
 		compat.DelHeader(forward.Header, hdrPeerNode)
+		compat.DelHeader(forward.Header, hdrPeerTunnel)
+		compat.DelHeader(forward.Header, hdrPeerClient)
 		compat.DelHeader(forward.Header, hdrPeerFrom)
 		compat.DelHeader(forward.Header, hdrPeerLocal)
 		compat.DelHeader(forward.Header, hdrPeerAuth)

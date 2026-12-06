@@ -166,6 +166,7 @@ func (h *Hub) loadPeers(ctx context.Context) {
 // startMesh starts what needs the hub's TLS identity and addresses: the dialers, discovery and the record loop.
 func (h *Hub) startMesh(ctx context.Context) {
 	h.startPeerServer(ctx)
+	h.startLinkTunnelServer(ctx)
 	ms := &h.mesh
 	ms.mu.Lock()
 	peers := slices.AppendSeq(make([]db.Peer, 0, len(ms.peers)), maps.Values(ms.peers))
