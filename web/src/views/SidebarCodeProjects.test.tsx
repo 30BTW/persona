@@ -244,6 +244,8 @@ it("keeps press-and-hold ordering in project and Other containers and counts unr
   await vi.waitFor(() => expect(repoChats()).toHaveLength(2));
 
   const projectList = repoChats()[0]!;
+  const repoHeading = projectList.closest("[data-sidebar-group]")!.querySelector("[data-sidebar-group-heading]")!;
+  expect(repoHeading.textContent).toBe("app");
   const otherList = other()!;
   act(() => projectList.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
   expect(arrange.preload).toHaveBeenCalledTimes(1);

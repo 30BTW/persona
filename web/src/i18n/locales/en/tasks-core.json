@@ -45,7 +45,7 @@
   "phase_working": "Working",
   "phase_waiting": "Waiting",
   "phase_needs_you": "Needs you",
-  "phase_pending_review": "Review",
+  "phase_pending_review": "Awaiting review",
   "phase_done": "Done",
   "phase_cancelled": "Cancelled",
   "phase_unknown": "Active",

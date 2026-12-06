@@ -318,8 +318,8 @@ describe("Controlled SidebarDirectionsSection and pure sidebar direction helpers
 
     // Expanding a direction reveals its controlled task and agent without calling global stores or fetch.
     const toggle = host.querySelector<HTMLButtonElement>('[data-direction="dir-1"] button[aria-expanded]')!;
-    act(() => toggle.click());
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => { toggle.click(); });
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(host.querySelector('a[href="/todos?id=todo-1"]')?.textContent).toContain("Synthetic task");
     expect(fetcher).not.toHaveBeenCalled();
   });

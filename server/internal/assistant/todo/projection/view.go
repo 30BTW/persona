@@ -662,6 +662,7 @@ func (r *reading) working() (placement, bool) {
 	}
 	if r.pendingReviewWaiting() {
 		p := r.at(assistantwire.TodoPhaseWorking, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonPersonaWorking)
+		p.boardSection = string(assistantwire.TodoBoardSectionKeyPendingReview)
 		p.Line, p.Since = line(assistantwire.TodoLineKeyPersonaWorking), utc(pendingReviewSince(r.f))
 		return p, true
 	}

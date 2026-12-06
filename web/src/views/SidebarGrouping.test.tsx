@@ -355,7 +355,7 @@ describe("按待办's 最近（未运行）", () => {
     await refresh();
     await render();
     expect(recent()).toBeNull();
-    expect(agentsBlock().querySelector('[data-tree-branch="todo:none"] [data-tree-branch-row]')?.textContent).toMatch(/^未关联待办.*1 个 Agent/);
+    expect(agentsBlock().querySelector('[data-tree-branch="todo:none"] [data-tree-branch-row]')?.textContent).toMatch(/^未关联待办进行中$/);
   });
 });
 

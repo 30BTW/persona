@@ -45,7 +45,7 @@
   "phase_working": "进行中",
   "phase_waiting": "等待中",
   "phase_needs_you": "需要你",
-  "phase_pending_review": "验收中",
+  "phase_pending_review": "待验收",
   "phase_done": "已完成",
   "phase_cancelled": "已取消",
   "phase_unknown": "进行中",

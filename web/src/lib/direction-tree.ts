@@ -205,6 +205,7 @@ export function directionTitle(d: Direction, fallback?: string): string {
   return d.name || fallback || d.id;
 }
 
+/** Use the same review label as To-do detail and the shared working state name. */
 export function directionStateName(s: DirectionTaskState): string {
   switch (s) {
     case "review":

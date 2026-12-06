@@ -4,6 +4,15 @@ import { agentRef, type DirectionAgent, type DirectionTask, type DirectionTaskSt
 import { agentTreeState, type TreeAgent, type TreeState, type TreeTodo } from "./todo-tree";
 import type { AgentState, Session } from "./types";
 import { splitSubagentLink } from "./subagent-link";
+import { t } from "../i18n";
+import { baseName } from "./format";
+
+/** In a task's tree, keep a distinct human title; never fall back to the checkout's name. */
+export function taskAgentLabel(s: Session, task: string, position: number): string {
+  const title = s.title?.trim();
+  if (title && title !== task.trim() && title !== baseName(s.cwd) && title !== baseName(s.worktree) && !/[/\\]|^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test(title)) return title;
+  return t("sidebar.task_agent_number", { n: position });
+}
 
 /** The Agents tree's one-word state for a task's state: needs you, working, and waiting for stuck and review. */
 const TREE_STATE: Record<DirectionTaskState, TreeState> = { needs_you: "needs_you", working: "working", stuck: "waiting", review: "waiting", planned: "waiting", queued: "waiting" };

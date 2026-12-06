@@ -1,5 +1,4 @@
-// Lazy sidebar section under an expanded direction row (#11516, #22441): renders live filed sessions
-// (separate from TreeTodoRows) and a "View all ›" link to the direction detail page.
+// Content below a direction’s disclosure, loaded only when opened.
 import { memo, useMemo } from "react";
 import { t } from "../i18n";
 import {
@@ -8,7 +7,8 @@ import {
   filedSessionTitle,
   orderFiledSessions,
 } from "../lib/direction-sessions";
-import type { DirectionFiledSession } from "../lib/direction-tree";
+import { directionTaskNode } from "../lib/direction-agent-tree";
+import type { Direction, DirectionFiledSession } from "../lib/direction-tree";
 import { href, type Route } from "../lib/router";
 import { stateName } from "../lib/state-labels";
 import { useStore } from "../lib/store";
@@ -17,8 +17,9 @@ import { cx } from "../ui/atoms";
 import { StatusMark } from "../ui/StatusMark";
 import type { GoFn, RegFn } from "./SidebarParts";
 import { SidebarFooterLink } from "./SidebarRows";
+import { TreeTodoRows } from "./SidebarTree";
 
-export interface SidebarDirectionFiledProps {
+interface SidebarDirectionFiledProps {
   directionId: string;
   directionName: string;
   hasTasks: boolean;
@@ -31,7 +32,7 @@ export interface SidebarDirectionFiledProps {
 
 const NO_CONVERSATIONS: readonly Session[] = [];
 
-export const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
+const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
   directionId,
   directionName,
   hasTasks,
@@ -78,7 +79,7 @@ export const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
                 onMouseEnter={() => hover(rowK)}
                 data-direction-filed={key}
                 aria-label={word ? `${title}, ${word}` : title}
-                className="relative z-10 flex min-h-[var(--sidebar-row)] items-center gap-2 rounded-[7px] px-2 py-1 text-tree-row text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                className="relative z-10 flex min-h-[var(--sidebar-row)] items-center gap-2 rounded-control px-2 py-1 text-tree-row text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <StatusMark state={standing.dot} size="sm" label={false} />
                 <span className="min-w-0 flex-1 truncate">{title}</span>
@@ -104,3 +105,17 @@ export const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
     </>
   );
 });
+
+export default function SidebarDirectionContents({ node, name, agentSessions, showFiled, reg, hover, go, onNavigate }: Pick<SidebarDirectionFiledProps, "agentSessions" | "reg" | "hover" | "go"> & { node: Direction; name: string; showFiled: boolean; onNavigate?: () => void }) {
+  const todos = useMemo(() => {
+    const sessions = new Map(agentSessions.map((s) => [`${s.machine_id}/${s.session_id}`, s]));
+    const placed = new Set<string>();
+    return (node.tasks ?? []).map((td) => directionTaskNode(td, sessions, placed, { keyPrefix: "direction:task:", folded: true, standIns: true }));
+  }, [agentSessions, node.tasks]);
+  return <>
+    {todos.map((td) => (
+      <TreeTodoRows key={td.key} td={td} keyPrefix={`d:${node.id}:`} reg={reg} hover={hover} activeKey="" go={go} onNavigate={onNavigate} />
+    ))}
+    {showFiled && <SidebarDirectionFiled directionId={node.id} directionName={name} hasTasks={todos.length > 0} sessions={node.sessions ?? []} agentSessions={agentSessions} reg={reg} hover={hover} go={go} />}
+  </>;
+}

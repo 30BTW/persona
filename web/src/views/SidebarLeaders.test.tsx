@@ -254,6 +254,7 @@ describe("the leader conversations in the sidebar", () => {
     await flush();
     expect(localStorage.getItem("fold:direction:direction-outside")).toBe("0");
     expect(localStorage.getItem("fold:direction:agent-7")).toBeNull();
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(outside.querySelector('a[href="/todos?id=todo-outside"]')).not.toBeNull();
     act(() => outsideLink.click());
     await flush();
@@ -423,7 +424,7 @@ describe("the leader conversations in the sidebar", () => {
       expect(historyLink()).toBeNull();
       expect(recentHelp()).toBeNull();
       const countLabel = t("sidebar.unarchived_chat_count", { count: conversations.length });
-      expect(heading.parentElement!.parentElement!.querySelector(`[title="${countLabel}"]`)).not.toBeNull();
+      expect(heading.parentElement!.parentElement!.querySelector(`[title="${countLabel}"]`)).toBeNull();
       act(() => root.unmount());
       root = createRoot(host);
       await renderSidebar();

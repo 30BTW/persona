@@ -133,6 +133,7 @@ describe("the 常驻 rows' disclosure", () => {
     expect(disclosure("lead-a").getAttribute("aria-label")).toBe(t("sidebar.direction_tasks_collapse", { name: "Product" }));
     expect(localStorage.getItem("fold:direction:lead-a")).toBe("0");
     const open = direction("lead-a")!;
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect([...open.querySelectorAll('a[href^="/todos?id="]')].map((a) => a.getAttribute("href"))).toEqual(["/todos?id=t-ask", "/todos?id=t-run"]);
     expect([...open.querySelectorAll("[data-task-state]")].map((el) => el.textContent)).toEqual(["需要你", "进行中"]);
     // the task's fold says it opens the agents, apart from the link to the to-do of the same name
@@ -303,7 +304,7 @@ describe("the main chat's task disclosure in Labs (#22401)", () => {
     expect(mainChatMarkup()).toBe(original);
   });
 
-  it("opens the secretary's tasks and their Agents with the shared labels and saved fold", async () => {
+  it("opens the secretary's single Agent directly without a second fold", async () => {
     localStorage.setItem(SIDEBAR_MAIN_TASKS_KEY, "1");
     leaders = undefined;
     tree = { directions: [SECRETARY] };
@@ -323,13 +324,11 @@ describe("the main chat's task disclosure in Labs (#22401)", () => {
     const main = direction("main")!;
     expect(main.querySelector('a[href="/todos?id=t-own"]')?.textContent).toContain("Own task");
     expect(main.querySelector("[data-task-state]")?.textContent).toBe(t("lib-state-labels.direction_stuck"));
-    const agent = 'a[href="/s/mac/main-worker"]';
-    expect(main.querySelector(agent)).toBeNull();
-    const task = main.querySelector<HTMLButtonElement>(`button[aria-label="${t("sidebar.task_agents", { name: "Own task" })}"]`)!;
-    expect(task.getAttribute("aria-expanded")).toBe("false");
-    act(() => task.click());
-    await flush();
-    expect(main.querySelector(agent)?.textContent).toContain("Own task Agent");
+    const agent = main.querySelector<HTMLAnchorElement>('a[href="/s/mac/main-worker"]');
+    expect(agent?.getAttribute("aria-label")).toBe(t("sidebar.open_task_agent", { name: "Own task" }));
+    expect(main.querySelector(`[aria-label="${t("sidebar.task_agents", { name: "Own task" })}"]`)).toBeNull();
+    act(() => agent!.click());
+    expect(location.pathname).toBe("/s/mac/main-worker");
   });
 
   it("uses the plain row when the enabled lab has an empty or unavailable tree", async () => {

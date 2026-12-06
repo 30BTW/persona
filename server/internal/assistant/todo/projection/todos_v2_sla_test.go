@@ -45,6 +45,14 @@ func TestProjectionPendingReviewSLAGatedByTodosV2(t *testing.T) {
 	v2.TodosV2 = true
 	wantEscalateAt := since.Add(24 * time.Hour).UTC()
 
+	running := v2
+	running.Sessions = []proto.Session{{MachineID: "m1", SessionID: "s1", State: proto.StateWorking, UpdatedAt: since}}
+	VisitRows([]Facts{v2, running}, since.Add(time.Hour), func(i int, v assistantwire.TodoSummary, _ *assistantwire.TodoWait, board string, _ assistantwire.TodoBlockerID) {
+		if got, want := board, []string{string(assistantwire.TodoBoardSectionKeyPendingReview), ""}[i]; got != want || v.Section != assistantwire.TodoListSectionWorking {
+			t.Errorf("row %d: board=%q (want %q), compatibility section=%q (want working)", i, got, want, v.Section)
+		}
+	})
+
 	for _, tc := range []struct {
 		name string
 		at   time.Time

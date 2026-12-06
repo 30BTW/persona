@@ -15,7 +15,9 @@ import { paneRoute, tabRowKeys, type ChildStates, type HerdrMachine, type HerdrS
 import { machineWithHub } from "../lib/mesh";
 import { agentLabel } from "../lib/mentions";
 import { href, navigate, type Route } from "../lib/router";
-import { useStore } from "../lib/store";
+import { rememberSessionRow, useStore } from "../lib/store";
+import { taskAgentLabel } from "../lib/direction-agent-tree";
+import { SectionAddView } from "./SectionAdd";
 import { useAgentRowStyle, type AgentRowStyle } from "../lib/agents-display";
 import { treeStateLabel, type LooseGroup, type TodoTree, type TreeProject, type TreeAgent, type TreeState, type TreeTodo } from "../lib/todo-tree";
 import { findTodoForSpace, openTodoFromTag } from "../lib/todos";
@@ -33,7 +35,7 @@ import { useFolded } from "../lib/use-folded";
 import { stateCount, type WaitReason } from "../lib/state-labels";
 import { neverConnected } from "../lib/add-computer";
 import { type GoFn, GroupCount, holdsRow, type NodeMenuFn, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup } from "./SidebarParts";
-import { InGroupFill, SessionRow, ShellRow, unreadShown } from "./SidebarRows";
+import { InGroupFill, SessionRow, ShellRow, UnreadTally, unreadShown } from "./SidebarRows";
 import { WindowedRows } from "./WindowedRows";
 import { workspacePin, type WorkspaceTarget } from "../lib/workspace-catalog";
 import { selectWorkspace, useWorkspaceSelection } from "../lib/workspace-selection";
@@ -111,7 +113,7 @@ function BranchChevron({ folded, size = 9 }: { folded: boolean; size?: number })
 function BranchEnd({ n, state, label }: { n: number; state?: TreeState; label?: string }) {
   return (
     <>
-      <GroupCount n={n} label={t("sidebar.agent_count", { count: n })} className="shrink-0" />
+      {n !== 1 && <GroupCount n={n} label={t("sidebar.agent_count", { count: n })} />}
       {state && <TreeStateText state={state} label={label} />}
     </>
   );
@@ -209,8 +211,9 @@ const LooseBranch = memo(function LooseBranch({ g, section, ...p }: { g: LooseGr
  *  task (#4352) says its task state. */
 export const TreeTodoRows = memo(function TreeTodoRows({ td, top, ...p }: { td: TreeTodo; top?: boolean } & TreeRowProps) {
   const [folded, toggle] = useFolded(td.key, td.folded, { follow: true, holds: holdsRow(td.sessions, p.activeKey) });
-  // a direction's task no agent is on yet (#4352): nothing to unfold, and no bare 0 beside its state
-  const unfolds = td.agents.length > 0 || !td.taskState;
+  const count = td.sessions.length;
+  const single = td.taskState && count === 1 ? td.sessions[0] : undefined;
+  const unfolds = !single && (td.agents.length > 0 || !td.taskState);
   // the link takes the touch row's height (touch-hit; the words truncate inside it, which would clip its square), so a
   // finger just off the words opens the to-do rather than folding it
   const title = td.todoId ? (
@@ -234,12 +237,22 @@ export const TreeTodoRows = memo(function TreeTodoRows({ td, top, ...p }: { td: 
       toggleLabel={t("sidebar.task_agents", { name: td.name })}
       icon={td.todoId ? "todo" : undefined}
       title={title}
-      end={<>{td.goalProgress && <GroupCount n={`${td.goalProgress.done}/${td.goalProgress.total}`} label={`${td.goalProgress.done}/${td.goalProgress.total}`} dataGoalProgress={`${td.goalProgress.done}/${td.goalProgress.total}`} className="shrink-0" />}{(td.sessions.length > 0 || !td.taskState) && <GroupCount n={td.sessions.length} label={t("sidebar.agent_count", { count: td.sessions.length })} className="shrink-0" />}{state}</>}
+      end={<>
+        {single && <TaskAgentLink s={single} task={td.name} go={p.go} />}
+        {td.goalProgress && <GroupCount n={`${td.goalProgress.done}/${td.goalProgress.total}`} label={`${td.goalProgress.done}/${td.goalProgress.total}`} dataGoalProgress={`${td.goalProgress.done}/${td.goalProgress.total}`} />}
+        {count > 1 && <span className="min-w-0 truncate text-submeta text-ink-3">{t("sidebar.agent_count", { count })}</span>}
+        {state}
+      </>}
     >
-      <WindowedRows items={td.agents} holds={(a) => withinAgent(a, p.activeKey) !== ""} render={(a) => <TreeAgentRows key={a.key} a={a} depth={0} {...p} activeKey={withinAgent(a, p.activeKey)} />} />
+      {unfolds && <WindowedRows items={td.agents} holds={(a) => withinAgent(a, p.activeKey) !== ""} render={(a, i) => <TreeAgentRows key={a.key} a={a} depth={0} {...p} taskTitle={td.name} position={i + 1} activeKey={withinAgent(a, p.activeKey)} />} />}
     </TreeBranch>
   );
 });
+
+function TaskAgentLink({ s, task, go }: { s: Session; task: string; go: GoFn }) {
+  const to = { name: "session" as const, mid: s.machine_id, sid: s.session_id };
+  return <SectionAddView icon="chat" href={href(to)} label={t("sidebar.open_task_agent", { name: task })} onClick={(e) => { rememberSessionRow(s); keepPlaceGo(go, s)(to)(e); }} />;
+}
 
 /** A to-do group's copy of an Agent row (a key prefix): with Labs › "Keep the sidebar in place" on, opening it leaves the
  *  sidebar's scroll where it is instead of revealing its row in the Agents section (#21604). Off, `go` as it was. */
@@ -254,7 +267,7 @@ function keepPlaceGo(go: GoFn, s: Session): GoFn {
 }
 
 /** An agent and, folded under it, the agents it spawned for the same todo. */
-const TreeAgentRows = memo(function TreeAgentRows({ a, depth, showHost, keyPrefix = "", reg, hover, activeKey, go, onRowMenu }: { a: TreeAgent; depth: number } & TreeRowProps) {
+const TreeAgentRows = memo(function TreeAgentRows({ a, depth, showHost, keyPrefix = "", reg, hover, activeKey, go, onRowMenu, taskTitle, position = 1 }: { a: TreeAgent; depth: number; taskTitle?: string; position?: number } & TreeRowProps) {
   const subtree = (n: TreeAgent): Session[] => n.children.flatMap((c) => [c.session, ...subtree(c)]);
   const [folded, toggle] = useFolded(keyPrefix + a.key + ":children", a.folded, { follow: true, holds: holdsRow(subtree(a), activeKey) });
   const s = a.session;
@@ -268,13 +281,13 @@ const TreeAgentRows = memo(function TreeAgentRows({ a, depth, showHost, keyPrefi
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <SessionRow s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={{ name: "session", mid: s.machine_id, sid: s.session_id }} go={keyPrefix ? keepPlaceGo(go, s) : go} host={showHost && sessionHost(s) !== "herdr" && sessionHost(s) !== "botmux" ? engineName(sessionHost(s)) : undefined} onMenu={onRowMenu} />
+          <SessionRow s={s} label={taskTitle === undefined ? undefined : taskAgentLabel(s, taskTitle, position)} hideTitleDetail={taskTitle !== undefined} k={key} reg={reg} hover={hover} active={activeKey === key} to={{ name: "session", mid: s.machine_id, sid: s.session_id }} go={keyPrefix ? keepPlaceGo(go, s) : go} host={showHost && sessionHost(s) !== "herdr" && sessionHost(s) !== "botmux" ? engineName(sessionHost(s)) : undefined} onMenu={onRowMenu} />
         </div>
       </div>
       {a.children.length > 0 && (
         <Collapse open={!folded} sidebarFold>
           <div className="flex flex-col gap-px border-l border-line ml-2" inert={folded || undefined}>
-            {a.children.map((c) => <SpawnedAgentRows key={c.key} a={c} depth={depth + 1} showHost={showHost} keyPrefix={keyPrefix} reg={reg} hover={hover} activeKey={withinAgent(c, activeKey)} go={go} onRowMenu={onRowMenu} />)}
+            {a.children.map((c, i) => <SpawnedAgentRows key={c.key} a={c} depth={depth + 1} taskTitle={taskTitle} position={i + 1} showHost={showHost} keyPrefix={keyPrefix} reg={reg} hover={hover} activeKey={withinAgent(c, activeKey)} go={go} onRowMenu={onRowMenu} />)}
           </div>
         </Collapse>
       )}
@@ -308,17 +321,9 @@ function conversationArrangeProps(props: ConversationArrangeProps) {
 
 /** A separate chat tally keeps the existing Agent count and its definitions unchanged when a machine or the whole
  *  Agents block is folded. Only unread conversations hidden by that fold are added. */
-function HiddenConversationUnread({ conversations, show }: { conversations: readonly Session[]; show: boolean }) {
-  const unread = show ? conversations.filter(unreadShown).length : 0;
-  return unread > 0 ? <StateTally chats counts={{ needs_you: 0, working: 0, bg_waiting: 0, unread }} /> : null;
-}
-
-/** Conversations use the same unread summary as Persona Recent when their containing group is folded. */
-function ConversationCount({ conversations, folded }: { conversations: readonly Session[] | undefined; folded: boolean }) {
-  if (!conversations?.length) return null;
-  const unread = folded ? conversations.filter(unreadShown).length : 0;
-  if (unread > 0) return <StateTally chats counts={{ needs_you: 0, working: 0, bg_waiting: 0, unread }} />;
-  return <GroupCount n={conversations.length} label={t("sidebar.code_project_chat_count", { count: conversations.length })} />;
+function HiddenConversationUnread({ conversations, show }: { conversations?: readonly Session[]; show: boolean }) {
+  const unread = show ? conversations?.filter(unreadShown).length ?? 0 : 0;
+  return <UnreadTally n={unread} />;
 }
 
 /** One computer in the repository tree (#2108 / #2126): header folds the whole computer; flat when only one computer has agents. */
@@ -372,11 +377,8 @@ function RepoSection({ tree, reg, hover, activeKey, go, onRowMenu, selected, con
   const flat = !showsWorktreeLevel(tree);
   const lone = flat ? tree.worktrees[0]! : undefined;
   const target = lone?.target && actions.onWorkspaceMenu ? lone.target : undefined;
-  const count = <GroupCount n={tree.count} label={t("sidebar.agent_count", { count: tree.count })} />;
-  const chatCount = <ConversationCount conversations={conversations} folded={folded} />;
-  const right = target
-    ? <><span className={cx("flex items-center gap-1", MENU_HIDES, MENU_TOUCH_ROOM)}>{count}{chatCount}</span><HeadingMenuButton label={t("workspace-tree.actions", { name: tree.name })} onOpen={(el) => actions.onWorkspaceMenu!(target, el)} /></>
-    : <span className="flex items-center gap-1">{count}{chatCount}</span>;
+  const unread = <HiddenConversationUnread conversations={conversations} show={folded} />;
+  const right = <>{target ? <span className={cx(MENU_HIDES, MENU_TOUCH_ROOM)}>{unread}</span> : unread}{target && <HeadingMenuButton label={t("workspace-tree.actions", { name: tree.name })} onOpen={(el) => actions.onWorkspaceMenu!(target, el)} />}</>;
   const conversationRows = conversations?.length && renderConversation ? (
     <div data-code-project-chats={tree.key} {...conversationArrangeProps({ arrangeConversationDown, preloadConversationArrange })} className={cx("flex flex-col gap-px", !flat && "ml-2 mt-1 border-l border-line pl-2")}>
       <WindowedRows items={conversations} holds={(c) => activeKey === `j:${c.session_id}`} render={renderConversation} />
@@ -407,7 +409,7 @@ function RepoSection({ tree, reg, hover, activeKey, go, onRowMenu, selected, con
 export function OtherConversationsSection({ conversations, renderConversation, activeKey, arrangeConversationDown, preloadConversationArrange }: { conversations: readonly Session[]; renderConversation: (s: Session) => React.ReactElement; activeKey: string } & ConversationArrangeProps) {
   const [folded, toggle] = useFolded("code-projects-other", false, { holds: conversations.some((c) => activeKey === `j:${c.session_id}`) });
   if (!conversations.length) return null;
-  const count = <ConversationCount conversations={conversations} folded={folded} />;
+  const count = <HiddenConversationUnread conversations={conversations} show={folded} />;
   return (
     <Section
       title={<span className="flex min-w-0 items-center gap-1.5"><Icon name="chat" size={12} stroke={2} className="shrink-0 text-ink-3" /><span className="truncate">{t("sidebar.code_project_other")}</span></span>}
@@ -577,7 +579,7 @@ export function ShellSpaceSection({ mid, online, sp, machineName, reg, hover, ac
           {machineName && <span className="truncate normal-case tracking-normal text-submeta font-normal text-ink-3">{machineName}</span>}
         </span>
       }
-      right={<GroupCount n={count} label={t("sidebar.pane_count", { count })} />}
+      right={count > 1 && <GroupCount n={count} label={t("sidebar.pane_count", { count })} />}
     >
       <ShellPaneRows mid={mid} online={online} spaces={[sp]} reg={reg} hover={hover} activeKey={activeKey} go={go} onNodeMenu={onNodeMenu} />
     </Section>
@@ -1169,7 +1171,7 @@ export function LooseSection({ sessions, reg, hover, activeKey, go, onRowMenu }:
 // that wants a look (needs you first, #3559), then the others as a grey one; a group where none does says its count.
 export function SessionTally({ sessions }: { sessions: Session[]; folded?: boolean }) {
   const counts = foldedCounts(sessions);
-  if (!hasFoldedCounts(counts)) return <GroupCount n={sessions.length} label={t("sidebar.agent_count", { count: sessions.length })} />;
+  if (!hasFoldedCounts(counts)) return sessions.length > 1 ? <GroupCount n={sessions.length} label={t("sidebar.agent_count", { count: sessions.length })} /> : null;
   const rest = sessions.length - counts.needs_you - counts.working - counts.bg_waiting - counts.unread;
   return <StateTally counts={counts} rest={rest} />;
 }

@@ -672,6 +672,7 @@ type treeBuild struct {
 	todos         map[string]listedTodo
 	placed        map[string]todoTriage
 	views         map[string]assistantwire.TodoSummary
+	reviewing     map[string]bool    // pending review in the To-dos board projection
 	carried       map[string]bool    // open PartOf steps already rolled up onto an open top-level parent
 	heldOnly      map[[2]string]bool // canonical (machine, session) waiting only on Delegating cards
 	open          []string           // the ids the To-dos page counts open, by id
@@ -751,15 +752,22 @@ func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lis
 		}
 		facts[i] = f
 	}
-	projViews := projection.Views(facts, now)
+	projection.VisitRows(facts, now, func(i int, v assistantwire.TodoSummary, _ *assistantwire.TodoWait, section string, _ assistantwire.TodoBlockerID) {
+		tb.views[all[i].ID] = v
+		if section == string(assistantwire.TodoBoardSectionKeyPendingReview) {
+			if tb.reviewing == nil {
+				tb.reviewing = make(map[string]bool)
+			}
+			tb.reviewing[all[i].ID] = true
+		}
+	})
 	if cfg.todosV2On() {
 		tb.placed = make(map[string]todoTriage, len(all))
 	} else {
 		tb.placed = triagePlace(all, look, now, loc)
 	}
-	for i, t := range all {
-		v := projViews[i]
-		tb.views[t.ID] = v
+	for _, t := range all {
+		v := tb.views[t.ID]
 		tb.index(t)
 		if cfg.todosV2On() {
 			tb.placed[t.ID] = todoTriageFromProjectionView(t, v, look)
@@ -927,7 +935,9 @@ func (tb *treeBuild) state(t listedTodo) string {
 		return treeReview
 	case v.Reason == assistantwire.TodoReasonQueued:
 		return treePlanned
-	case tr.Section != triageWorking && (t.Supervision.state(t.Todo) == reviewPending || verifyAsk):
+	// The board's review bucket can still project to Working for older To-dos clients during its quiet window.
+	case tb.reviewing[t.ID] || (v.Section == assistantwire.TodoListSectionJustFinished || tr.Section != triageWorking) &&
+		(t.Supervision.state(t.Todo) == reviewPending || verifyAsk):
 		return treeReview
 	case notStarted(t.Todo) && !(hasView && v.Section == assistantwire.TodoListSectionWorking):
 		return treePlanned

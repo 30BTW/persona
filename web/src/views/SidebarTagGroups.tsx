@@ -49,7 +49,7 @@ export function SidebarTagGroups({
                 </button>
               </div>
               {foldedCounts && hasFoldedCounts(foldedCounts) && <StateTally chats counts={foldedCounts} />}
-              <GroupCount n={group.items.length} label={t("conversation-tag-filters.tag_group_count", { tag: group.tag, count: group.items.length })} className="shrink-0" />
+              {group.items.length !== 1 && <GroupCount n={group.items.length} label={t("conversation-tag-filters.tag_group_count", { tag: group.tag, count: group.items.length })} className="shrink-0" />}
             </div>
             <Collapse open={!folded} sidebarFold>
               <div className="sidebar-indent" inert={folded || undefined}>

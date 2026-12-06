@@ -26,7 +26,7 @@ export const DirectionCountsText = memo(function DirectionCountsText({ direction
   );
 });
 
-/** A task's state word in its tone: 等你 / 待验收 / 卡住 / 在做. */
+/** The task's projected state, in the same words as To-dos. */
 export const DirectionStateText = memo(function DirectionStateText({ state }: { state: DirectionTaskState }) {
   return <span data-task-state={state} className={cx("shrink-0 text-[11px] font-semibold whitespace-nowrap", DIRECTION_STATE_TONE[state])}>{directionStateName(state)}</span>;
 });

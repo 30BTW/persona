@@ -14,6 +14,7 @@ vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
+import { t } from "../i18n";
 import { buildTodoTree } from "../lib/todo-tree";
 import type { Todo } from "../lib/todos";
 import type { Machine, Session } from "../lib/types";
@@ -77,8 +78,23 @@ describe("a group's row", () => {
 });
 
 describe("a to-do's row", () => {
+  it("keeps a single Agent directly reachable without a child row or a static count", () => {
+    const tree = buildTodoTree([s("a", "working")], machines, todos, { spaces: [], sessions: [] });
+    tree.todos[0]!.taskState = "review";
+    const go = vi.fn(stable.go);
+    act(() => root.render(<TodoTreeView tree={tree} activeKey="" {...stable} go={go} />));
+    expect(chevron("todo:ship")).toBeNull();
+    expect(row("todo:ship").textContent).toBe(`Ship 1.3${t("assistant-tasks.review_pending")}`);
+    const agentLink = row("todo:ship").querySelector<HTMLAnchorElement>('a[href*="/m1/a"]')!;
+    expect(agentLink.getAttribute("aria-label")).toBe(t("sidebar.open_task_agent", { name: "Ship 1.3" }));
+    expect(row("todo:ship").querySelector("[data-task-state]")?.textContent).toBe(t("assistant-tasks.review_pending"));
+    act(() => agentLink.click());
+    expect(go).toHaveBeenCalledWith({ name: "session", mid: "m1", sid: "a" }, undefined);
+    expect(host.textContent).not.toContain("agent a");
+  });
   const show = () => {
-    const tree = buildTodoTree([s("a", "working")], machines, todos, { spaces: [], sessions: [] }, Date.now(), { keepEmpty: true });
+    const sessions = [s("a", "working"), { ...s("b", "idle"), title: "weather-build" }];
+    const tree = buildTodoTree(sessions, machines, [{ ...todos[0]!, agents: sessions.map(({ machine_id, session_id }) => ({ machine_id, session_id, linked_at: at })) }], { spaces: [], sessions: [] }, Date.now(), { keepEmpty: true });
     act(() => root.render(<TodoTreeView tree={tree} activeKey="" {...stable} />));
   };
 
@@ -92,6 +108,14 @@ describe("a to-do's row", () => {
     expect(classes(link.firstElementChild)).toContain("truncate");
     expect(link.textContent).toBe("Ship 1.3");
     expect(chevron("todo:ship").compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows a semantic count and substitutes a contextual name for a checkout slug", () => {
+    show();
+    expect(row("todo:ship").textContent).toContain(t("sidebar.agent_count", { count: 2 }));
+    expect(host.textContent).toContain("agent a");
+    expect(host.textContent).toContain(t("sidebar.task_agent_number", { n: 2 }));
+    expect(host.textContent).not.toContain("weather-build");
   });
 
   it("opens the to-do from its title, without folding", () => {

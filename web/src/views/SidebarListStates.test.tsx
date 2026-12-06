@@ -294,7 +294,7 @@ describe("By to-do's groups say what their rows say (audit item 48)", () => {
     await render();
     expect(await checked()).toBe("按待办");
     const end = (key: string) => host.querySelector(`[data-tree-branch="${key}"] [data-tree-branch-row]`)?.textContent;
-    expect(end("recent")).toMatch(/1 个 Agent未运行$/);
-    expect(end("todo:none")).toMatch(/1 个 Agent完成未看$/);
+    expect(end("recent")).toMatch(/最近（未运行）未运行$/);
+    expect(end("todo:none")).toMatch(/^未关联待办完成未看$/);
   });
 });

@@ -129,10 +129,8 @@ function SidebarSpaceItem({ space, route, reg, hover, go, defaultFolded, onEditM
           <span className="min-w-0 flex-1 truncate text-meta font-medium text-ink">{title}</span>
         </button>
         <div className="flex shrink-0 items-center gap-0.5">
-          {list !== null && (
-            <span className="px-1">
-              <GroupCount n={list.length} label={t("spaces.chat_count", { count: list.length })} />
-            </span>
+          {list !== null && list.length !== 1 && (
+            <span className="px-1"><GroupCount n={list.length} label={t("spaces.chat_count", { count: list.length })} /></span>
           )}
           <div
             className={cx(
