@@ -370,10 +370,10 @@ func TestAssistantShareIncludeFutureAcrossSegmentsMachinesAndArchivePause(t *tes
 		{ID: "a2", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Segment 2 reply on new engine", TS: time.Unix(711, 0)},
 	})
 
-	d.opts.AssistantShareLoader = func(ctx context.Context, machine, session string) (AssistantConversationSnapshot, error) {
+	d.opts.assistantShareLoader = func(ctx context.Context, machine, session string) (assistantConversationSnapshot, error) {
 		rows1, err := store.ConversationItemsForShare(ctx, logicalMachine, logicalSession, "gen-s1", 0, 2)
 		if err != nil {
-			return AssistantConversationSnapshot{}, err
+			return assistantConversationSnapshot{}, err
 		}
 		items1 := make([]assistantshare.LedgerItem, 0, len(rows1))
 		for _, r := range rows1 {
@@ -391,7 +391,7 @@ func TestAssistantShareIncludeFutureAcrossSegmentsMachinesAndArchivePause(t *tes
 		if seg2Active {
 			rows2, err := store.ConversationItemsForShare(ctx, seg2Machine, seg2Session, "gen-s2", 0, 2)
 			if err != nil {
-				return AssistantConversationSnapshot{}, err
+				return assistantConversationSnapshot{}, err
 			}
 			items2 := make([]assistantshare.LedgerItem, 0, len(rows2))
 			for _, r := range rows2 {
@@ -403,7 +403,7 @@ func TestAssistantShareIncludeFutureAcrossSegmentsMachinesAndArchivePause(t *tes
 			WithOrigin("user").
 			WithLogicalState(epoch, 0, false, archived, true).
 			WithSegments(segs...)
-		return AssistantConversationSnapshot{
+		return assistantConversationSnapshot{
 			Input:            input,
 			ConversationRole: "direction",
 			Title:            "Cross-machine direction",

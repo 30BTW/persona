@@ -25,9 +25,9 @@ import (
 // does not exist or has been deleted.
 var ErrAssistantConversationNotFound = errors.New("assistant conversation not found")
 
-// AssistantConversationSnapshot holds the authoritative Manager ledger inputs for one
+// assistantConversationSnapshot holds the authoritative Manager ledger inputs for one
 // assistant conversation prior to structural projection.
-type AssistantConversationSnapshot struct {
+type assistantConversationSnapshot struct {
 	Input            assistantshare.ConversationInput
 	ConversationRole string
 	Title            string
@@ -196,31 +196,31 @@ func LoadAssistantSegmentsFromDB(ctx context.Context, database *db.DB, machine, 
 	return []assistantshare.SegmentInput{seg}, receipts, nil
 }
 
-func (d *Devices) loadAssistantConversation(ctx context.Context, machine, session string) (AssistantConversationSnapshot, error) {
-	if d.opts.AssistantShareLoader != nil {
-		return d.opts.AssistantShareLoader(ctx, machine, session)
+func (d *Devices) loadAssistantConversation(ctx context.Context, machine, session string) (assistantConversationSnapshot, error) {
+	if d.opts.assistantShareLoader != nil {
+		return d.opts.assistantShareLoader(ctx, machine, session)
 	}
 	return d.loadAssistantConversationFromDB(ctx, machine, session)
 }
 
-func (d *Devices) loadAssistantConversationFromDB(ctx context.Context, machine, session string) (AssistantConversationSnapshot, error) {
+func (d *Devices) loadAssistantConversationFromDB(ctx context.Context, machine, session string) (assistantConversationSnapshot, error) {
 	database := d.shareDB()
 	if database == nil {
-		return AssistantConversationSnapshot{}, shareFail("authority_unavailable")
+		return assistantConversationSnapshot{}, shareFail("authority_unavailable")
 	}
 	deleted, err := database.ConversationDeletedID(ctx, session)
 	if err != nil {
-		return AssistantConversationSnapshot{}, err
+		return assistantConversationSnapshot{}, err
 	}
 	if deleted {
-		return AssistantConversationSnapshot{Deleted: true}, ErrAssistantConversationNotFound
+		return assistantConversationSnapshot{Deleted: true}, ErrAssistantConversationNotFound
 	}
 	lc, err := database.LogicalConversation(ctx, machine, session)
 	if err != nil {
-		return AssistantConversationSnapshot{}, err
+		return assistantConversationSnapshot{}, err
 	}
 	if lc != nil && lc.Deleted {
-		return AssistantConversationSnapshot{Deleted: true}, ErrAssistantConversationNotFound
+		return assistantConversationSnapshot{Deleted: true}, ErrAssistantConversationNotFound
 	}
 	var asstCfg struct {
 		Main                 string   `json:"main"`
@@ -232,17 +232,17 @@ func (d *Devices) loadAssistantConversationFromDB(ctx context.Context, machine, 
 	live, listed := d.Session(machine, session)
 	if lc == nil {
 		if listed && !d.isAssistantSession(machine, session) && asstCfg.Main != session {
-			return AssistantConversationSnapshot{}, ErrAssistantConversationNotFound
+			return assistantConversationSnapshot{}, ErrAssistantConversationNotFound
 		}
 		if d.opts.SyncAssistantHistory != nil {
 			d.opts.SyncAssistantHistory(ctx, machine, session)
 		}
 		h, err := database.ConversationHistory(ctx, machine, session)
 		if err != nil {
-			return AssistantConversationSnapshot{}, err
+			return assistantConversationSnapshot{}, err
 		}
 		if h == nil && !listed {
-			return AssistantConversationSnapshot{}, ErrAssistantConversationNotFound
+			return assistantConversationSnapshot{}, ErrAssistantConversationNotFound
 		}
 	} else {
 		if active, ok := lc.Active(); ok {
@@ -259,7 +259,7 @@ func (d *Devices) loadAssistantConversationFromDB(ctx context.Context, machine, 
 	}
 	segs, receipts, err := LoadAssistantSegmentsFromDB(ctx, database, machine, session, lc)
 	if err != nil {
-		return AssistantConversationSnapshot{}, err
+		return assistantConversationSnapshot{}, err
 	}
 	space := ""
 	if spaces, err := database.ConversationSpaces(ctx, []string{session}); err == nil {
@@ -335,7 +335,7 @@ func (d *Devices) loadAssistantConversationFromDB(ctx context.Context, machine, 
 		WithLogicalState(epoch, clearFloor, switchInProgress, archived, activeTurnClosed).
 		WithReceipts(receipts).
 		WithSegments(segs...)
-	return AssistantConversationSnapshot{
+	return assistantConversationSnapshot{
 		Input:            input,
 		ConversationRole: role,
 		Title:            title,
@@ -343,7 +343,7 @@ func (d *Devices) loadAssistantConversationFromDB(ctx context.Context, machine, 
 	}, nil
 }
 
-func (d *Devices) projectAssistantConversation(ctx context.Context, machine, session string, previous *assistantshare.Frontier) (AssistantConversationSnapshot, assistantshare.Result, error) {
+func (d *Devices) projectAssistantConversation(ctx context.Context, machine, session string, previous *assistantshare.Frontier) (assistantConversationSnapshot, assistantshare.Result, error) {
 	snap, err := d.loadAssistantConversation(ctx, machine, session)
 	if err != nil {
 		if errors.Is(err, ErrAssistantConversationNotFound) {
