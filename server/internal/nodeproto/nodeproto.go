@@ -213,10 +213,11 @@ const (
 	// PaneNewSpace: panes.new with cwd on a computer whose engine opens tabs but has no workspace opens a new workspace
 	// there (#6362). The hub answers node_outdated to a request that asks for this (new_space) when the node lacks it.
 	PaneNewSpace = "pane_new_space"
-	// NodeUpdateIdle: node.update.commit waits only for what the restart would interrupt, the conversations the node
-	// runs headless and launches still starting; terminal Agents and their background work do not hold it back
-	// (docs/operations/node-update.md "Usage"). sessions.list answers update_busy, that check, and the hub waits on it;
-	// for a node without it (or a list without the field) it waits on the old rule, every Agent idle.
+	// NodeUpdateIdle is the legacy "wait for the restart not to cut work" handshake: older nodes answer
+	// sessions.list with update_busy for busy headless conversations and launches still starting, and the hub's
+	// retained legacy deployment path (devices/deploy_legacy.go) waits on it. Current session_host_v1 nodes hand
+	// busy sessions over at the exit and no longer emit update_busy; the capability stays in Announced so older
+	// managers and the legacy path keep recognizing the protocol.
 	NodeUpdateIdle = "node_update_idle"
 	// NodeUpdateDrain: a resident node reports node.update.draining and node.info's update_draining while draining
 	// active work after node.update.commit, and announces node.restarting when handover begins so the hub can anchor
@@ -413,17 +414,18 @@ var Announced = []string{MarkdownCloseout, TaskWorkspace, ScratchWorkspace, Task
 // process starts, an in-place exec included). Older nodes leave both the capability and the field out.
 const NodeInstance = "node_instance_v1"
 
-// Hot-update capability names (docs/operations/node-update.md "Hot update"): NodeRunner, headless conversations
-// hosted by runner processes outside the node's process tree; NodeHotUpdate, a node that switches its control plane
-// without waiting for those conversations to go idle and hands them to the new image. They are never in Announced: a
-// resident node adds them only while PERSONA_NODE_RUNNER_HOST=1 is set (node/runner_handover.go), so a node with the
-// switch off announces neither. A manager must not read their absence as an error.
+// Legacy hot-update capability names (docs/operations/node-update.md "Hot update"): NodeRunner marks headless
+// conversations hosted by runner processes outside the node's process tree; NodeHotUpdate marks a node that switches
+// its control plane and hands those conversations to the new image. Current nodes announce only SessionHost
+// ("session_host_v1", see session_host.go); these two names stay defined and in Reserved so older nodes and the hub's
+// retained legacy deployment path (devices/deploy_legacy.go, removed by the E2 cleanup) keep negotiating them. They
+// are never in Announced or Required, and a manager must not read their absence from a current node as an error.
 const (
 	NodeRunner    = "node_runner_v1"
 	NodeHotUpdate = "node_hot_update_v1"
 )
 
-// Reserved are the capability names a node announces only behind its local switch, never in Announced.
+// Reserved are the legacy hot-update capability names, pinned by tests and never in Announced or Required.
 var Reserved = []string{NodeRunner, NodeHotUpdate}
 
 // ShareProjection is the bounded complete-source sharing projection, not light Items.

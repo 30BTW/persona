@@ -27,31 +27,25 @@ func TestHandoverPlatformMatchesThisPlatform(t *testing.T) {
 	}
 }
 
-// The exit handover has one gate, and everything that tells the hub about it follows it: runner hosting on, a platform
-// that hands over at the exit, and a supervisor that lets runners break away (fail-closed). Open, the node announces
-// node_hot_update_v1 and session_host_v1 together and reports node.info.handover; closed by any of the three, it
-// announces neither and reports nothing, so the hub keeps the legacy deployment.
+// The exit handover has one gate, and everything that tells the hub about it follows it: a platform that hands
+// sessions over at the exit and a supervisor that lets runners break away (fail-closed). Open, the node announces
+// session_host_v1 only and reports node.info.handover; closed by either condition, it announces no handover
+// capability and reports nothing, so the hub keeps the legacy deployment. The legacy node_runner_v1 /
+// node_hot_update_v1 names are wire identifiers for older nodes and are never announced by the current node.
 func TestRunnerHandoverGateAnnouncesSessionHost(t *testing.T) {
 	refused := errors.New("job object forbids breakaway")
 	cases := []struct {
 		name      string
-		switchOn  bool
 		platform  bool
 		breakaway error
 		open      bool
 	}{
-		{name: "open", switchOn: true, platform: true, open: true},
-		{name: "switch off", switchOn: false, platform: true},
-		{name: "no exit handover on this platform", switchOn: true, platform: false},
-		{name: "supervisor forbids breakaway", switchOn: true, platform: true, breakaway: refused},
+		{name: "open", platform: true, open: true},
+		{name: "no exit handover on this platform", platform: false},
+		{name: "supervisor forbids breakaway", platform: true, breakaway: refused},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if c.switchOn {
-				t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
-			} else {
-				t.Setenv("PERSONA_NODE_RUNNER_HOST", "")
-			}
 			oldPlatform, oldBreakaway := handoverPlatformSupported, runnerBreakaway
 			handoverPlatformSupported = c.platform
 			runnerBreakaway = func() error { return c.breakaway }
@@ -67,12 +61,13 @@ func TestRunnerHandoverGateAnnouncesSessionHost(t *testing.T) {
 				t.Fatalf("runnerHandoverPossible = %v, want %v", got, c.open)
 			}
 			caps := n.capabilities()
-			if got := slices.Contains(caps, nodeproto.NodeRunner); got != c.switchOn {
-				t.Fatalf("node_runner_v1 announced %v, want %v: %v", got, c.switchOn, caps)
+			if got := slices.Contains(caps, nodeproto.SessionHost); got != c.open {
+				t.Fatalf("session_host_v1 announced %v, want %v: %v", got, c.open, caps)
 			}
-			hot, host := slices.Contains(caps, nodeproto.NodeHotUpdate), slices.Contains(caps, nodeproto.SessionHost)
-			if hot != c.open || host != c.open {
-				t.Fatalf("node_hot_update_v1 %v, session_host_v1 %v, want both %v: %v", hot, host, c.open, caps)
+			for _, legacy := range []string{nodeproto.NodeRunner, nodeproto.NodeHotUpdate} {
+				if slices.Contains(caps, legacy) {
+					t.Fatalf("the current node announced the legacy capability %q: %v", legacy, caps)
+				}
 			}
 			r := n.handoverReport()
 			if (r != nil) != c.open {
@@ -85,10 +80,9 @@ func TestRunnerHandoverGateAnnouncesSessionHost(t *testing.T) {
 	}
 }
 
-// A node that hands over but cannot take updates (no updater: a node serving one connection) announces neither name
-// and reports no handover: the hub must never wait for a handover it cannot deploy.
+// A node that hands over but cannot take updates (no updater: a node serving one connection) announces no
+// session_host_v1 and reports no handover: the hub must never wait for a handover it cannot deploy.
 func TestSessionHostNeedsAnUpdater(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	oldPlatform, oldBreakaway := handoverPlatformSupported, runnerBreakaway
 	handoverPlatformSupported, runnerBreakaway = true, func() error { return nil }
 	t.Cleanup(func() { handoverPlatformSupported, runnerBreakaway = oldPlatform, oldBreakaway })
@@ -96,8 +90,9 @@ func TestSessionHostNeedsAnUpdater(t *testing.T) {
 
 	for name, n := range map[string]*Node{"no updater": {keeper: newAssistantKeeper()}, "not resident": {}} {
 		caps := n.capabilities()
-		if slices.Contains(caps, nodeproto.NodeHotUpdate) || slices.Contains(caps, nodeproto.SessionHost) {
-			t.Fatalf("%s: hot handover announced: %v", name, caps)
+		if slices.Contains(caps, nodeproto.SessionHost) || slices.Contains(caps, nodeproto.NodeHotUpdate) ||
+			slices.Contains(caps, nodeproto.NodeRunner) {
+			t.Fatalf("%s: handover capability announced: %v", name, caps)
 		}
 		if r := n.handoverReport(); r != nil {
 			t.Fatalf("%s: node.info.handover %+v", name, r)
@@ -107,7 +102,6 @@ func TestSessionHostNeedsAnUpdater(t *testing.T) {
 
 // The report handed out is a copy: node.info is encoded later, while the next takeover may replace the kept one.
 func TestHandoverReportIsACopy(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	oldPlatform, oldBreakaway := handoverPlatformSupported, runnerBreakaway
 	handoverPlatformSupported, runnerBreakaway = true, func() error { return nil }
 	t.Cleanup(func() { handoverPlatformSupported, runnerBreakaway = oldPlatform, oldBreakaway })

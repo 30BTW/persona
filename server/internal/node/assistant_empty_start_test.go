@@ -316,7 +316,7 @@ func TestAssistantEmptyRuntimeStartWaitsForFirstMessage(t *testing.T) {
 					t.Fatal(err)
 				}
 				next, nextHub := runtimeNode(t)
-				next.home = n.home
+				next.home, next.dir = n.home, n.dir // the same computer: the same home and data directory
 				next.state.merge(map[string]sessionState{id: restored})
 				assistantHub(nextHub)
 				n, host = next, dialRuntime(t, next, assistantRuntimeHello())

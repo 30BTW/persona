@@ -165,7 +165,7 @@ func TestOneShotRunsListedWhileStateLoads(t *testing.T) {
 
 // Persona's state directory where PERSONA_HOME puts it, and reached through a link: what is started under it is listed.
 func TestOneShotRunsUnderAMovedOrLinkedStateDirectoryAreListed(t *testing.T) {
-	n, home := testNode(t)
+	n, home := testNodeBeforePrepareHome(t)
 	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
 	custom := filepath.Join(home, "elsewhere", "persona-state")
 	t.Setenv("PERSONA_HOME", custom)

@@ -184,7 +184,6 @@ func TestRunnerSessionHostListsCompanionsByTheirRuntime(t *testing.T) {
 // instance. Before the stdio host reported the role, the companion was found "held by the stdio host but not in the
 // snapshot", the take back rolled back and the companion was released and launched again.
 func TestAgyCompanionHotHandoverVerifiesBesideAnotherSession(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
 	co := startHostedAgyCompanion(t)
 	pane := &stubPaneHost{}
@@ -271,7 +270,6 @@ func TestAgyCompanionHotHandoverVerifiesBesideAnotherSession(t *testing.T) {
 // restarted node finds the companion's record, keeps its runner instead of reclaiming it, and takes the same process
 // over under the same instance through the state machine; when it later releases the companion its record goes too.
 func TestAgyCompanionSurvivesANodeKilledOutright(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
 	co := startHostedAgyCompanion(t)
 	savedNode := handoverNode.Load()
@@ -366,7 +364,6 @@ func TestAgyCompanionSurvivesANodeKilledOutright(t *testing.T) {
 // A companion record that names no live runner, another runtime or another name is dropped at startup, and its runner
 // name is reclaimed as before.
 func TestCompanionRecordsWithoutTheirRunnerAreDropped(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
 	data := agyCompanionTestDir(t)
 	write := func(name string, rec companionRecord) {

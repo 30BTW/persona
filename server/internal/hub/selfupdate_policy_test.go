@@ -218,7 +218,10 @@ func TestHubOnlySlotKeepsRemoteOrcaAgentsIndependent(t *testing.T) {
 }
 
 func TestUpdateBusyRunnerCapabilityMatrix(t *testing.T) {
-	for _, capability := range []bool{false, true} {
+	// The hosted-session signal is either the legacy node_runner_v1 capability (older nodes with the opt-in
+	// switch) or session_host_v1 (current nodes, which announce only that name after the E1 cleanup).
+	for _, capName := range []string{"", nodeproto.NodeRunner, nodeproto.SessionHost} {
+		hosted := capName != ""
 		for _, resident := range []bool{false, true} {
 			for _, local := range []bool{false, true} {
 				for _, slots := range []bool{false, true} {
@@ -236,19 +239,46 @@ func TestUpdateBusyRunnerCapabilityMatrix(t *testing.T) {
 						}
 						m.info.NodeUpdate = resident
 						m.info.Protocol = nodeproto.Version
-						if capability {
-							m.info.Capabilities = []string{nodeproto.NodeRunner}
+						if hosted {
+							m.info.Capabilities = []string{capName}
 						}
 						setSessions(m, proto.Session{SessionID: "conversation", Status: proto.StatusWorking}, proto.Session{SessionID: "approval", State: proto.StateNeedsYou})
-						wantBusy := !(slots && !local && resident && (capability || !auto))
+						wantBusy := !(slots && !local && resident && (hosted || !auto))
 						got := h.updateBusy()
 						if (len(got) > 0) != wantBusy {
-							t.Fatalf("runner=%v resident=%v local=%v slot=%v auto=%v busy=%+v", capability, resident, local, slots, auto, got)
+							t.Fatalf("cap=%q hosted=%v resident=%v local=%v slot=%v auto=%v busy=%+v", capName, hosted, resident, local, slots, auto, got)
 						}
 					}
 				}
 			}
 		}
+	}
+}
+
+// A current node announces only session_host_v1 (the E1 cleanup stops appending node_runner_v1). Its runner-hosted
+// working sessions must still be excluded from the Hub self-update busy list on a remote resident machine, exactly
+// like the legacy node_runner_v1 signal; without either capability the session blocks the update.
+func TestUpdateBusySessionHostCapabilitySkipsHostedSessions(t *testing.T) {
+	p := newPublisher(t, "v2-202611021700", 202611021700)
+	h, m, _, _ := updatingHub(t, p, "release")
+	h.cfg.AutoUpdateNodes = true
+	h.slot = &hubedge.Slot{}
+	setSessions(m, proto.Session{SessionID: "conversation", Status: proto.StatusWorking})
+
+	m.mu.Lock()
+	m.info.NodeUpdate = true
+	m.info.Protocol = nodeproto.Version
+	m.info.Capabilities = []string{nodeproto.SessionHost}
+	m.mu.Unlock()
+	if busy := h.updateBusy(); len(busy) != 0 {
+		t.Fatalf("session_host_v1 remote resident sessions must outlive the Hub switch: %+v", busy)
+	}
+
+	m.mu.Lock()
+	m.info.Capabilities = nil
+	m.mu.Unlock()
+	if busy := h.updateBusy(); len(busy) != 1 || busy[0].SessionID != "conversation" {
+		t.Fatalf("a remote working session without a hosted capability must block the Hub update: %+v", busy)
 	}
 }
 

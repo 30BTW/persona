@@ -1,12 +1,8 @@
 package node
 
 import (
-	"cmp"
-	"fmt"
 	"log"
 	"maps"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -25,7 +21,7 @@ import (
 // liveAssistants is every headless assistant this process runs, whichever Node it reports to (AssistantsBusy).
 var liveAssistants sync.Map // *assistantProc -> struct{}
 
-// busyAssistant describes one live headless assistant blocking a resident reload or update.
+// busyAssistant describes one live headless assistant that is answering, compacting or waiting on background work.
 type busyAssistant struct {
 	id         string
 	busy       bool
@@ -33,23 +29,13 @@ type busyAssistant struct {
 	tasks      int
 }
 
-func busyAssistants() []busyAssistant { return busyAssistantsFor(false) }
-
-// blockingAssistants is busyAssistants as a restart sees it: with runner hosting on, a runner-hosted conversation the
-// exit hands to the next node process (handoverCapable) does not block it; everything else does, as before.
-func blockingAssistants() []busyAssistant { return busyAssistantsFor(runnerHandoverPossible()) }
-
-// AssistantsBlockRestart: a conversation that a resident restart would cut is answering or waiting on its background
-// work (blockingAssistants).
-func AssistantsBlockRestart() bool { return len(blockingAssistants()) > 0 }
-
-func busyAssistantsFor(handover bool) []busyAssistant {
+// busyAssistants lists the live headless assistants whose turn, compaction or background work is active. It is a
+// read-only activity inventory: the session-host handover never waits for these to clear before an update, because
+// the conversations live in detached hosts and are handed over at the exit.
+func busyAssistants() []busyAssistant {
 	var out []busyAssistant
 	liveAssistants.Range(func(k, _ any) bool {
 		p := k.(*assistantProc)
-		if handover && p.handoverCapable() && p.registered() {
-			return true
-		}
 		p.mu.Lock()
 		if p.alive() && (p.busy || p.compacting || len(p.tasks) > 0) {
 			out = append(out, busyAssistant{
@@ -65,80 +51,9 @@ func busyAssistantsFor(handover bool) []busyAssistant {
 	return out
 }
 
-func hasBusyBackgroundTasks(busy []busyAssistant) bool {
-	for _, b := range busy {
-		if b.tasks > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func busyIDSet(busy []busyAssistant) map[string]struct{} {
-	ids := make(map[string]struct{}, len(busy))
-	for _, b := range busy {
-		ids[b.id] = struct{}{}
-	}
-	return ids
-}
-
-func anyIDBusy(busy []busyAssistant, ids map[string]struct{}) bool {
-	for _, b := range busy {
-		if _, ok := ids[b.id]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-// formatBusyAssistants returns a deterministic, privacy-safe summary of blocking conversations
-// (truncated conversation id and reason/task count only, never task descriptions or prompt text).
-func formatBusyAssistants(busy []busyAssistant) string {
-	sorted := append([]busyAssistant(nil), busy...)
-	slices.SortFunc(sorted, func(a, b busyAssistant) int {
-		if c := cmp.Compare(a.id, b.id); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.tasks, b.tasks); c != 0 {
-			return c
-		}
-		if a.busy != b.busy {
-			if a.busy {
-				return -1
-			}
-			return 1
-		}
-		if a.compacting != b.compacting {
-			if a.compacting {
-				return -1
-			}
-			return 1
-		}
-		return 0
-	})
-	parts := make([]string, 0, len(sorted))
-	for _, b := range sorted {
-		var reasons []string
-		if b.busy {
-			reasons = append(reasons, "busy")
-		}
-		if b.compacting {
-			reasons = append(reasons, "compacting")
-		}
-		if b.tasks > 0 {
-			reasons = append(reasons, fmt.Sprintf("tasks=%d", b.tasks))
-		}
-		label := short(b.id)
-		if label == "" {
-			label = "unknown"
-		}
-		parts = append(parts, fmt.Sprintf("conv=%s (%s)", label, strings.Join(reasons, ", ")))
-	}
-	return strings.Join(parts, ", ")
-}
-
-// AssistantsBusy: a conversation is answering or waiting on its background tasks or monitors; a resident node asked
-// to restart (SIGHUP, a deploy) waits until none is (cmd/personad runResident). Idle ones resume on the next message.
+// AssistantsBusy reports whether any live headless assistant is answering or waiting on its background tasks or
+// monitors. It is a read-only activity signal for diagnostics and tests; the update and reload paths no longer block
+// on it because runner-hosted conversations are handed over instead of being stopped.
 func AssistantsBusy() bool {
 	return len(busyAssistants()) > 0
 }

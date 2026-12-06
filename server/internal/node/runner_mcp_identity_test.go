@@ -70,7 +70,6 @@ func TestAdoptedRunnerPreservesMCPAssistantIdentity(t *testing.T) {
 	if procStartMark(os.Getpid()) == "" {
 		t.Skip("platform reports no process start mark")
 	}
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
 	dir, err := os.MkdirTemp("", "nho-mcp-")
 	if err != nil {
@@ -179,7 +178,6 @@ func TestAdoptedRunnerLegacyAndInvalidChildStartTime(t *testing.T) {
 	if procStartMark(os.Getpid()) == "" {
 		t.Skip("platform reports no process start mark")
 	}
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
 	dir, err := os.MkdirTemp("", "nho-leg-")
 	if err != nil {

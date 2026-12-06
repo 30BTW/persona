@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -23,8 +21,6 @@ import (
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
-	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 	"github.com/nwverse/persona/server/internal/sessionhost/handover"
 )
@@ -91,7 +87,6 @@ func deltaHellos(f *cliFixture) int {
 // refused until the takeover and the counts match. Then B dies without handing over (the watchdog's rollback) and the
 // restored image C takes the runner back from B's periodic record (importLegacyRunnerRecords, generation 2).
 func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
 	dir, err := os.MkdirTemp("", "nho-")
 	if err != nil {
@@ -123,9 +118,11 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	}
 	cliWait(t, "first turn answered on A", func() bool { return deltaHellos(a) >= 1 })
 	info := a.n.info(ctx)
-	if !slices.Contains(info.Capabilities, nodeproto.NodeRunner) || !slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) ||
-		!slices.Contains(info.Capabilities, nodeproto.SessionHost) {
-		t.Fatalf("capabilities with the switch on: %v", info.Capabilities)
+	if !slices.Contains(info.Capabilities, nodeproto.SessionHost) {
+		t.Fatalf("capabilities with the unconditional session host: %v", info.Capabilities)
+	}
+	if slices.Contains(info.Capabilities, nodeproto.NodeRunner) || slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) {
+		t.Fatalf("the current node must not announce the legacy runner/hot-update names: %v", info.Capabilities)
 	}
 	if info.Handover != nil {
 		t.Fatalf("a handover reported before any: %+v", info.Handover)
@@ -136,12 +133,13 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	if info.RunnersBefore != nil || info.RunnersReattached != nil {
 		t.Fatal("counts reported without a handover")
 	}
-	// A busy runner-hosted conversation blocks neither the restart nor the commit; it is still a busy assistant.
+	// A busy runner-hosted conversation is still counted as busy activity, but nothing blocks the hot restart:
+	// the exit handover carries it mid-turn.
 	p.mu.Lock()
 	p.busy = true
 	p.mu.Unlock()
-	if AssistantsBlockRestart() || !AssistantsBusy() {
-		t.Fatal("a handover-capable busy conversation blocks the hot restart")
+	if !AssistantsBusy() {
+		t.Fatal("a busy conversation must still be reported by the read-only busy inventory")
 	}
 	runnerHandover.Lock()
 	runnerHandover.dataDir = dir
@@ -331,65 +329,6 @@ func killNodeOf(f *cliFixture, q *assistantProc) {
 	runnerRecords.Unlock()
 }
 
-// With the switch off the starting node reclaims every runner and drops every record, as before adoption existed,
-// and announces nothing.
-func TestRunnerHandoverSwitchOffReclaims(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
-	resetRunnerHandover(t)
-	dir, err := os.MkdirTemp("", "nho-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-	defer cancel()
-	a := residentFixture(t, dir, "v1")
-	writeScript(t, filepath.Join(os.Getenv("HOME"), "bin", "claude"), "#!/bin/sh\n"+fakeCLI, 0700)
-	id := newUUID()
-	p, err := a.n.spawnClaude(id, t.TempDir(), "claude", false, false, cliExec())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.n.mu.Lock()
-	a.n.procs[id] = p
-	a.n.mu.Unlock()
-	if err := p.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
-		t.Fatal(err)
-	}
-	meta := p.runner.meta
-	exitHot(t, a, "")
-	if _, err := os.Stat(runnerRecordPath(dir, id)); err != nil {
-		t.Fatal("no record after the hot exit")
-	}
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "")
-	b := residentFixture(t, dir, "v1")
-	adoptOrReclaimRunnersIn(ctx, dir, "v1", func(string, ...any) {})
-	if (osproc.ProcIdentity{Start: meta.StartTime}).StillIs(meta.PID) {
-		t.Fatal("runner still running with the switch off")
-	}
-	if _, err := os.Stat(runnerRecordPath(dir, id)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("record kept with the switch off")
-	}
-	b.n.installRunnerAdoptions()
-	if got := b.n.keeper.adopt(b.n); len(got) != 0 {
-		t.Fatal("adopted with the switch off")
-	}
-	info := b.n.info(ctx)
-	for _, c := range nodeproto.Reserved {
-		if slices.Contains(info.Capabilities, c) {
-			t.Errorf("announces %q with the switch off", c)
-		}
-	}
-	if info.Runners != nil || info.RunnersBefore != nil || info.RunnersReattached != nil {
-		t.Fatal("runner fields with the switch off")
-	}
-	// Off, the hot exit is an ordinary one: nothing is armed, so the keeper stops what it holds.
-	ArmRunnerHandover("u")
-	if armed, _, _ := runnerHandoverArmed(); armed {
-		t.Fatal("armed with the switch off")
-	}
-}
-
 // A conversation the old image counted but cut, or that it handed over and the new one failed to take over, keeps
 // the update unconfirmed; one that finished before the exit is accounted for.
 func TestRunnerHandoverConfirmGate(t *testing.T) {
@@ -429,7 +368,6 @@ func TestRunnerHandoverConfirmGate(t *testing.T) {
 // the image the watchdog restores and refuses confirmation, with the loss in its report; the restored image takes it
 // back as far as it can (the lost session released, the rest written again and taken back) and closes it.
 func TestRunnerHandoverResumeFailureLeavesGeneration(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -597,40 +535,6 @@ func TestRunnerGateLeasesRestoreRemoteLatch(t *testing.T) {
 	}
 }
 
-// The hot commit waits a bounded time for starting work and admitted RPCs, then refuses as busy.
-func TestHotCommitBounds(t *testing.T) {
-	n := &Node{reload: &ResidentReload{}, logger: log.New(io.Discard, "", 0)}
-	oldS, oldR := hotCommitStarting, hotCommitRPCs
-	hotCommitStarting, hotCommitRPCs = 150*time.Millisecond, 150*time.Millisecond
-	t.Cleanup(func() { hotCommitStarting, hotCommitRPCs = oldS, oldR })
-	busyErr := errors.New("busy")
-	ctx := context.Background()
-	if err := n.awaitHotCommit(ctx, func() error { return busyErr }); !errors.Is(err, busyErr) {
-		t.Fatalf("starting work never finishing: %v", err)
-	}
-	calls := 0
-	if err := n.awaitHotCommit(ctx, func() error {
-		if calls++; calls < 2 {
-			return busyErr
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("starting work that finishes: %v", err)
-	}
-	commit, _ := n.reload.enter()
-	defer commit()
-	if err := n.awaitHotCommit(ctx, func() error { return nil }); err != nil {
-		t.Fatalf("the commit alone: %v", err)
-	}
-	other, _ := n.reload.enter()
-	var rpcErr *rpc.Error
-	err := n.awaitHotCommit(ctx, func() error { return nil })
-	if err == nil || !errors.As(err, &rpcErr) || rpcErr.Code != proto.CodeNodeUpdateBusy {
-		t.Fatalf("an RPC that never drains: %v", err)
-	}
-	other()
-}
-
 // TestRunnerHandoverNodeProcessA is node A of TestRunnerHandoverAcrossRealNodeProcesses, in a process of its own: it
 // starts a runner-hosted conversation, answers a turn, commits an update, exits hot and ends the process (os.Exit:
 // nothing of it is cleaned up, as for a real exec).
@@ -639,7 +543,6 @@ func TestRunnerHandoverNodeProcessA(t *testing.T) {
 	if dir == "" {
 		return
 	}
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	a := residentFixture(t, dir, "v1")
@@ -681,7 +584,6 @@ func TestRunnerHandoverNodeProcessA(t *testing.T) {
 // exit, and B, which shares nothing with it but the data directory, takes the runner over, replays nothing A applied,
 // serves the gate socket again and carries a new turn to the same CLI.
 func TestRunnerHandoverAcrossRealNodeProcesses(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
 	dir, err := os.MkdirTemp("", "nhp-")
 	if err != nil {
@@ -752,11 +654,11 @@ func TestRunnerHandoverAcrossRealNodeProcesses(t *testing.T) {
 	}
 }
 
-// When this process cannot hand sessions over at an update's exit, runner hosting still hosts headless Claude
-// conversations and announces node_runner_v1, while hot handover stays off: neither node_hot_update_v1 nor
-// session_host_v1 is announced and node.info.handover stays empty (so the hub keeps the legacy deployment), busy
-// runners still block restarts and commits, ArmRunnerHandover is a no-op (so stopAll stops the runner), and startup
-// reclaims orphaned runners and drops leftover handover records. Two causes close the gate the same way.
+// When this process cannot hand sessions over at an update's exit, runner hosting still runs every headless
+// Claude conversation in a detached runner, but the node announces no session-host capability (and no legacy
+// runner/hot-update names), reports no node.info.handover (so the hub keeps the legacy deployment), the read-only
+// busy inventory still sees busy conversations, ArmRunnerHandover is a no-op (so stopAll stops the runner), and
+// startup reclaims orphaned runners and drops leftover handover records. Two causes close the gate the same way.
 
 // A platform with neither in-place exec nor a supervisor's Spawn restart.
 func TestRunnerHandoverGatedByPlatformHandover(t *testing.T) {
@@ -778,7 +680,6 @@ func TestRunnerHandoverFailsClosedWithoutBreakaway(t *testing.T) {
 
 func runnerHandoverGatedOff(t *testing.T) {
 	t.Helper()
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
 
 	dir, err := os.MkdirTemp("", "nho-nohandover-")
@@ -802,7 +703,7 @@ func runnerHandoverGatedOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.runner == nil {
-		t.Fatal("expected runner-hosted conversation with PERSONA_NODE_RUNNER_HOST=1")
+		t.Fatal("expected the conversation to run in a runner with unconditional session hosting")
 	}
 	a.n.mu.Lock()
 	a.n.procs[id] = p
@@ -819,11 +720,9 @@ func runnerHandoverGatedOff(t *testing.T) {
 		t.Fatal("runnerHandoverPossible must be false without an exit handover")
 	}
 	info := a.n.info(ctx)
-	if !slices.Contains(info.Capabilities, nodeproto.NodeRunner) {
-		t.Fatalf("node_runner_v1 missing without an exit handover: %v", info.Capabilities)
-	}
-	if slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) || slices.Contains(info.Capabilities, nodeproto.SessionHost) {
-		t.Fatalf("hot handover announced without an exit handover: %v", info.Capabilities)
+	if slices.Contains(info.Capabilities, nodeproto.SessionHost) ||
+		slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) || slices.Contains(info.Capabilities, nodeproto.NodeRunner) {
+		t.Fatalf("a gate-closed node must announce no handover capability: %v", info.Capabilities)
 	}
 	if info.Handover != nil {
 		t.Fatalf("node.info.handover reported without an exit handover: %+v", info.Handover)
@@ -835,12 +734,13 @@ func runnerHandoverGatedOff(t *testing.T) {
 		t.Fatalf("unexpected handover counts: %v %v", info.RunnersBefore, info.RunnersReattached)
 	}
 
-	// Busy runner-hosted conversations still block restart/update when handover is unsupported.
+	// The busy conversation is still visible to the read-only inventory; there is no restart-blocking predicate
+	// any more, and the exit below stops the runner because the handover is not armed.
 	p.mu.Lock()
 	p.busy = true
 	p.mu.Unlock()
-	if !AssistantsBlockRestart() || !AssistantsBusy() {
-		t.Fatal("busy runner-hosted conversation must block restart without an exit handover")
+	if !AssistantsBusy() {
+		t.Fatal("a busy runner-hosted conversation must still be counted by AssistantsBusy")
 	}
 
 	// ArmRunnerHandover must be a no-op, so exitHot stops the runner instead of handing it off.
@@ -901,7 +801,6 @@ func runnerHandoverGatedOff(t *testing.T) {
 // session_host_v1 deployment (devices/deploy_rpc.go), so the exit writes an empty generation for the update and the
 // new image commits and reports it, rather than the hub waiting for a report that never comes and rolling back.
 func TestSessionHostReportsAnEmptyHandover(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
 	dir, err := os.MkdirTemp("", "nho-empty-")
 	if err != nil {
@@ -916,8 +815,11 @@ func TestSessionHostReportsAnEmptyHandover(t *testing.T) {
 	adoptOrReclaimRunnersIn(ctx, dir, "v1", quiet)
 	a.n.installRunnerAdoptions()
 	info := a.n.info(ctx)
-	if !slices.Contains(info.Capabilities, nodeproto.SessionHost) || !slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) {
-		t.Fatalf("an idle node with the switch on announces %v", info.Capabilities)
+	if !slices.Contains(info.Capabilities, nodeproto.SessionHost) {
+		t.Fatalf("an idle resident node announces session_host_v1: %v", info.Capabilities)
+	}
+	if slices.Contains(info.Capabilities, nodeproto.NodeHotUpdate) || slices.Contains(info.Capabilities, nodeproto.NodeRunner) {
+		t.Fatalf("the current node must not announce the legacy names: %v", info.Capabilities)
 	}
 	if info.Handover != nil {
 		t.Fatalf("a handover reported before any: %+v", info.Handover)

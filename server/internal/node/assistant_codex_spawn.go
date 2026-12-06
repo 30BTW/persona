@@ -210,18 +210,16 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 			releaseGates()
 		}
 	}()
-	// With runner hosting on, the app-server runs in a runner named by its process key (sessionhost_codex.go): it
-	// outlives this node process, and a hot update hands it to the next one instead of stopping it.
+	// The app-server runs in a runner named by its process key (sessionhost_codex.go): it outlives this node
+	// process, and a hot update hands it to the next one instead of stopping it.
 	var runner *runnerProcess
 	var proc atomic.Pointer[assistantProc]
-	if runnerHostingEnabled() {
-		if runner, err = n.prepareCodexRunner(key, agent); err != nil {
-			return nil, err
-		}
-		defer runner.abort()
-		runner.retire = codexRunnerRetire(n.dir, &proc)
-		gateEnv = runnerGateEnv(gateEnv, runner.endpoints().GateBase, n.gateProxyAddr())
+	if runner, err = n.prepareCodexRunner(key, agent); err != nil {
+		return nil, err
 	}
+	defer runner.abort()
+	runner.retire = codexRunnerRetire(n.dir, &proc)
+	gateEnv = runnerGateEnv(gateEnv, runner.endpoints().GateBase, n.gateProxyAddr())
 	cmd.Env = identity.Environment(cmd.Env, gateEnv...)
 	cmd.Env = identity.Environment(cmd.Env, modelSourceEnvironment(sourceSession(assistantModelSource(execution), id), n.bin)...)
 	cmd.SysProcAttr = osproc.SessionGroupAttr()
@@ -229,31 +227,15 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	instructions := instructionsDigest(cwd)
 	var stdin io.WriteCloser
 	var stdout, stderr io.ReadCloser
-	wait := cmd.Wait
-	if runner != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err = runner.start(ctx, noderunner.CommandSpec(cmd))
-		cancel()
-		if err != nil {
-			return nil, fmt.Errorf("start %s: %w", launcher, err)
-		}
-		stdin, stdout, stderr = runner, runner.stdout, runner.stderr
-		cmd.Process, _ = os.FindProcess(runner.childPID)
-		wait = runner.wait
-	} else {
-		if stdin, err = cmd.StdinPipe(); err != nil {
-			return nil, err
-		}
-		if stdout, err = cmd.StdoutPipe(); err != nil {
-			return nil, err
-		}
-		if stderr, err = cmd.StderrPipe(); err != nil {
-			return nil, err
-		}
-		if err := cmd.Start(); err != nil {
-			return nil, fmt.Errorf("start %s: %w", launcher, err)
-		}
+	wait := runner.wait
+	launchCtx, launchCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if err = runner.start(launchCtx, noderunner.CommandSpec(cmd)); err != nil {
+		launchCancel()
+		return nil, fmt.Errorf("start %s: %w", launcher, err)
 	}
+	launchCancel()
+	stdin, stdout, stderr = runner, runner.stdout, runner.stderr
+	cmd.Process, _ = os.FindProcess(runner.childPID)
 	started = true
 	p := &assistantProc{runner: runner, id: id, agent: agent, launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}),
 		stderrDone: make(chan struct{}),

@@ -2,12 +2,10 @@ package node
 
 import (
 	"context"
-	"io"
 	"os/exec"
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/noderunner"
-	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -119,28 +117,6 @@ func (n *Node) startExternalHosted(ctx context.Context, runner *runnerProcess, i
 		err = ctx.Err()
 	} else {
 		err = launch()
-	}
-	return externalAdapterError(ctx, err)
-}
-
-// startExternalCommand starts an external adapter as this node's own child: the path of a node without runner
-// hosting only, which E1 of the session host plan removes with runnerHostingEnabled.
-func startExternalCommand(ctx context.Context, cmd *exec.Cmd, stdin io.Closer) error {
-	kill := func() {
-		if stdin != nil {
-			_ = stdin.Close()
-		}
-		if cmd.Process != nil {
-			_ = osproc.StopGroup(cmd.Process.Pid, true)
-		}
-	}
-	var err error
-	if startup := externalStartupOf(ctx); startup != nil {
-		err = startup.launch(cmd.Start, kill)
-	} else if ctx.Err() != nil {
-		err = ctx.Err()
-	} else {
-		err = cmd.Start()
 	}
 	return externalAdapterError(ctx, err)
 }

@@ -112,7 +112,6 @@ func TestFakeCodexHandoverAppServer(t *testing.T) {
 // under the same interaction id, its answer reaches the app-server exactly once, the turn the app-server completes then
 // ends on B, and B's own requests are numbered above every id A used.
 func TestCodexRunnerHandoverAcrossNodes(t *testing.T) {
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	fakeCodexHome(t, codexHandoverTestThread)
 	wire := t.TempDir()
 	t.Setenv("PERSONA_FAKE_CODEX_HANDOVER", wire)

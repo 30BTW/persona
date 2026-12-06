@@ -101,7 +101,7 @@ func TestAssistantPreparePerDirectory(t *testing.T) {
 func TestAssistantPrepareSymlinkDirectory(t *testing.T) {
 	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	n, _ := testNode(t)
+	n, _ := testNodeBeforePrepareHome(t)
 	n.dir, n.bin, n.logger = filepath.Join(n.home, "state"), "/opt/example/personad", log.New(io.Discard, "", 0)
 	if err := os.MkdirAll(n.dir, 0o700); err != nil {
 		t.Fatal(err)

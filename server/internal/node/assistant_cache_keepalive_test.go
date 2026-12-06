@@ -160,19 +160,17 @@ func TestAssistantCacheProxyScopeAndLauncherPrecedence(t *testing.T) {
 				t.Fatalf("refresh emitted UI output or interactions: deltas %q, interactions %d -> %d", newDeltas, interactions, afterInteractions)
 			}
 			if want == 1 {
-				if runnerHostingEnabled() {
-					// Idle reaping releases the CLI, but its Runner still owns the snapshot.
-					p.stop()
-					select {
-					case <-p.exited:
-					case <-time.After(10 * time.Second):
-						t.Fatal("hosted CLI did not release")
-					}
-					select {
-					case <-p.runner.done:
-						t.Fatal("idle release discarded the warm cache")
-					default:
-					}
+				// Idle reaping releases the CLI, but its Runner still owns the snapshot.
+				p.stop()
+				select {
+				case <-p.exited:
+				case <-time.After(10 * time.Second):
+					t.Fatal("hosted CLI did not release")
+				}
+				select {
+				case <-p.runner.done:
+					t.Fatal("idle release discarded the warm cache")
+				default:
 				}
 				f.fh.mu.Lock()
 				f.fh.model = map[string]any{"launcher": launcher, "model": e.Model, "model_fingerprint": e.Fingerprint, "is_main": e.IsMain, "cache_keepalive": policy}
@@ -182,23 +180,21 @@ func TestAssistantCacheProxyScopeAndLauncherPrecedence(t *testing.T) {
 				if marked.Load() != 2 {
 					t.Fatal("authorized reaper did not refresh")
 				}
-				if runnerHostingEnabled() {
-					old := p.runner
-					next, err := f.n.spawnClaude(p.id, p.cwd, launcher, true, false, e)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if next.runner == old {
-						t.Fatal("resume reused the released CLI")
-					}
-					select {
-					case <-old.done:
-					default:
-						t.Fatal("old cache runner was not retired before resume")
-					}
-					cliWait(t, "cached conversation resumes", func() bool { return strings.Contains(f.file("cli-argv"), "--resume "+p.id) })
-					p = next
+				old := p.runner
+				next, err := f.n.spawnClaude(p.id, p.cwd, launcher, true, false, e)
+				if err != nil {
+					t.Fatal(err)
 				}
+				if next.runner == old {
+					t.Fatal("resume reused the released CLI")
+				}
+				select {
+				case <-old.done:
+				default:
+					t.Fatal("old cache runner was not retired before resume")
+				}
+				cliWait(t, "cached conversation resumes", func() bool { return strings.Contains(f.file("cli-argv"), "--resume "+p.id) })
+				p = next
 
 				f.fh.mu.Lock()
 				delete(f.fh.model, "cache_keepalive")
@@ -1009,10 +1005,16 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 				}
 				_, _ = io.Copy(io.Discard, resp.Body)
 				_ = resp.Body.Close()
-				if resp.StatusCode != http.StatusBadGateway || first.cacheProxy.Tripped() != (i == 1) {
-					t.Fatalf("failure %d: status %d, tripped %t", i+1, resp.StatusCode, first.cacheProxy.Tripped())
+				if resp.StatusCode != http.StatusBadGateway {
+					t.Fatalf("failure %d: status %d", i+1, resp.StatusCode)
+				}
+				if i == 0 && first.cacheProxy.Tripped() {
+					t.Fatal("one failure tripped the cache proxy")
 				}
 			}
+			// The proxy runs in the conversation's runner, which reports the trip to the node as an event of its own:
+			// the node knows it once that event is read, not when the CLI's request is answered.
+			cliWait(t, "the node learns the second failure tripped the proxy", first.cacheProxy.Tripped)
 			switch stage {
 			case "result":
 				f.n.readAssistant(first, strings.NewReader("{\"type\":\"result\",\"is_error\":true,\"result\":\"502 upstream request failed\"}\n"))

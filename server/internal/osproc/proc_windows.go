@@ -29,6 +29,9 @@ func HiddenGroupAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW, HideWindow: true}
 }
 
+// HostedChildAttr is how a runner, which has no console, starts the conversation it hosts: HiddenGroupAttr.
+func HostedChildAttr() *syscall.SysProcAttr { return HiddenGroupAttr() }
+
 // DetachedAttr starts a child without this process's console, so it outlives this process.
 func DetachedAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS}

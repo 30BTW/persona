@@ -87,15 +87,14 @@ func cliTestHome(t *testing.T, home func(*testing.T, string)) *cliFixture {
 	dir := t.TempDir()
 	t.Setenv("CLI_FAKE_DIR", dir)
 	n := codexTestNode(t)
-	n.dir = t.TempDir()
-	if runnerHostingEnabled() {
-		dir, err := os.MkdirTemp("", "pr4-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { os.RemoveAll(dir) })
-		n.dir = dir
+	// Every conversation runs in a runner under the node data dir; use a short private directory so the runner's
+	// unix socket paths fit (the default t.TempDir() name is long, #23124).
+	nodeDir, err := os.MkdirTemp("", "pr4-")
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { os.RemoveAll(nodeDir) })
+	n.dir = nodeDir
 	buf := &syncBuffer{}
 	n.logger = log.New(buf, "", 0)
 	fh := withFakeHub(t, n)

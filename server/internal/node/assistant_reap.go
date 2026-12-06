@@ -143,6 +143,27 @@ func (n *Node) stopAssistantProcessAndForgetTasks(id string) {
 	n.rememberTasks(id, nil)
 }
 
+// waitRunnerRetiredForRestart waits for a runner-hosted process replaced in-process to finish reaping so its
+// ownedRunners slot — released by the runner event loop's cleanup — is free before the replacement spawns for the
+// same conversation id. Direct child processes have no per-id launch guard; runner hosting does (prepareRunnerProcess),
+// and p.stop is asynchronous. The stop path's own SIGKILL fallback bounds how long the old runner can linger.
+func waitRunnerRetiredForRestart(p *assistantProc) {
+	if p == nil || p.runner == nil {
+		return
+	}
+	done := p.exitDone
+	if done == nil {
+		done = p.exited
+	}
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+	}
+}
+
 // takeAssistant removes id's process from this Node's and returns it (nil for none).
 func (n *Node) takeAssistant(id string) *assistantProc {
 	n.mu.Lock()

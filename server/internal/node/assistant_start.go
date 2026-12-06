@@ -421,21 +421,13 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	var runner *runnerProcess
 	var cacheProxy assistantCacheProxy
 	var cacheNoProxyUpper, cacheNoProxyLower string
-	if runnerHostingEnabled() {
-		runner, cacheProxy, cacheNoProxyUpper, cacheNoProxyLower, err = n.prepareClaudeRunner(startCtx, id, launcher, cwd, settings, configPath, compaction, execution, spare || guest || round.anchor != "")
-		if err != nil {
-			return nil, err
-		}
-		defer func() {
-			runner.abort()
-		}()
-	} else {
-		local, upper, lower := n.startCacheWarmWith(id, launcher, cwd, settings, configPath, compaction, execution, spare || guest || round.anchor != "")
-		if local != nil {
-			cacheProxy = local
-		}
-		cacheNoProxyUpper, cacheNoProxyLower = upper, lower
+	runner, cacheProxy, cacheNoProxyUpper, cacheNoProxyLower, err = n.prepareClaudeRunner(startCtx, id, launcher, cwd, settings, configPath, compaction, execution, spare || guest || round.anchor != "")
+	if err != nil {
+		return nil, err
 	}
+	defer func() {
+		runner.abort()
+	}()
 	if cacheProxy != nil {
 		compaction.cacheProxyBase = cacheProxy.BaseURL()
 		compaction.cacheProxyNoProxyUpper = cacheNoProxyUpper
@@ -616,34 +608,6 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		}
 		stdin, stdout, stderr = runner, runner.stdout, runner.stderr
 		cmd.Process, _ = os.FindProcess(runner.childPID)
-	} else {
-		stdin, err = cmd.StdinPipe()
-		if err != nil {
-			return nil, err
-		}
-		stdout, err = cmd.StdoutPipe()
-		if err != nil {
-			return nil, err
-		}
-		var closeStderrWriter func()
-		stderr, closeStderrWriter, err = assistantStderrPipe(cmd)
-		if err != nil {
-			return nil, err
-		}
-		var startErr error
-		if proto.IsExternalLauncher(launcher) {
-			startErr = startExternalCommand(startCtx, cmd, stdin)
-		} else {
-			startErr = cmd.Start()
-		}
-		closeStderrWriter()
-		if startErr != nil {
-			_ = stderr.Close()
-			if proto.IsExternalLauncher(launcher) {
-				return nil, externalAdapterError(startCtx, startErr)
-			}
-			return nil, fmt.Errorf("start %s: %w", launcher, startErr)
-		}
 	}
 	started = true
 	if tuiLine != nil {

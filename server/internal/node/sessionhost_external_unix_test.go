@@ -10,12 +10,11 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// With runner hosting, an external adapter conversation runs in the stdio session host under its adapter's runtime,
-// which hands it over with the target it was started on; the target goes when the conversation ends.
+// An external adapter conversation runs in the stdio session host under its adapter's runtime, which hands it over
+// with the target it was started on; the target goes when the conversation ends.
 func TestExternalAdapterRunsInTheSessionHost(t *testing.T) {
-	// Before the fixture: with runner hosting on, it gives the node a short data dir, where the runner's gate socket
-	// (run/runners/<id>.gate) fits a unix socket address; t.TempDir() under this test's long name does not (#23124).
-	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
+	// The fixture gives the node a short data dir under /tmp, where the runner's gate socket
+	// (run/runners/<id>.gate) fits a unix socket address; a long t.TempDir() name does not (#23124).
 	f, launcher, execution, _ := externalAssistantFixture(t)
 	id := execution.External.SessionID
 	cwd := t.TempDir()

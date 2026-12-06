@@ -1527,7 +1527,12 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 				p.stop()
 				n.rememberTasks(id, nil)
 			} else {
+				old := p
 				n.stopAssistantProcessAndForgetTasks(id)
+				// Runner hosting guards one launch per conversation in this process; the old runner releases that
+				// slot only once its event loop has reaped it, so wait before the replacement spawns (window,
+				// permission, tool-set, instruction or category restarts all go through this branch).
+				waitRunnerRetiredForRestart(old)
 			}
 			p = nil
 			if proto.IsExternalLauncher(launcher) {

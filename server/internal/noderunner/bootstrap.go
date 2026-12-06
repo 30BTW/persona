@@ -111,6 +111,12 @@ func Prepare(ctx context.Context, binary, dir, logs, conv string, resources runn
 	close(acceptDone)
 	<-watchDone
 	if err != nil {
+		select {
+		case <-done:
+			// The runner ended before it connected: say how, not only that the listener was closed under Accept.
+			return nil, fmt.Errorf("runner bootstrap: the runner exited before connecting (%s): %w", cmd.ProcessState, err)
+		default:
+		}
 		abort()
 		return nil, fmt.Errorf("runner bootstrap: %w", err)
 	}
@@ -296,16 +302,17 @@ func (p *Prepared) Wait() {
 	if m.PID < 2 || (osproc.ProcIdentity{Start: m.StartTime}).StillIs(m.PID) {
 		return
 	}
-	socket, meta, err := paths(filepath.Dir(filepath.Dir(filepath.Dir(m.Socket))), m.Conv)
-	if err != nil || socket != m.Socket {
-		return
-	}
+	// Names share the socket's directory (conventional run/runners root or the deterministic short mirror).
+	root := filepath.Dir(m.Socket)
+	meta := filepath.Join(root, m.Conv+".json")
 	current, err := ReadMetadata(meta)
 	if err != nil || current.PID != m.PID || current.StartTime != m.StartTime {
 		return
 	}
-	_ = os.Remove(socket)
+	_ = os.Remove(m.Socket)
 	_ = os.Remove(meta)
-	_ = os.RemoveAll(filepath.Join(filepath.Dir(socket), m.Conv+".events"))
-	_ = os.Remove(filepath.Join(filepath.Dir(socket), m.Conv+".ended"))
+	_ = os.RemoveAll(filepath.Join(root, m.Conv+".events"))
+	_ = os.Remove(filepath.Join(root, m.Conv+".ended"))
+	_ = os.Remove(filepath.Join(root, m.Conv+".gate"))
+	_ = os.Remove(m.Socket + ".boot")
 }

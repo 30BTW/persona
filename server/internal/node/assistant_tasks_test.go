@@ -980,7 +980,7 @@ func TestCodexCloseAndDisconnectHaveDifferentTaskRecovery(t *testing.T) {
 				t.Fatal("process was not stopped")
 			}
 			next := assistantNode(t)
-			next.home = n.home
+			next.home, next.dir = n.home, n.dir // the same computer: the same home and data directory
 			next.state.merge(hub)
 			var woken []string
 			next.recoverAssistantTasks(func(id, text string) error {
@@ -1021,8 +1021,8 @@ func TestRecoverAssistantTasksKeptWhenTheTellFails(t *testing.T) {
 		t.Fatalf("after a failed tell the hub keeps %v", got)
 	}
 
-	next := assistantNode(t) // the next connection loads what the hub kept
-	next.home = n.home
+	next := assistantNode(t)            // the next connection loads what the hub kept
+	next.home, next.dir = n.home, n.dir // the same computer: the same home and data directory
 	tasksHub(t, next, hub)
 	next.state.merge(hub)
 	told := map[string]int{}

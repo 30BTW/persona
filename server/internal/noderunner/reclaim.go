@@ -104,23 +104,24 @@ func ReclaimAll(ctx context.Context, dataDir string) (map[string]string, error) 
 // ReclaimAllExcept is ReclaimAll leaving the conversations in keep alone: the runners a starting node is about to
 // adopt (adopt.go). Only the starting node, which owns no other runner yet, may call it.
 func ReclaimAllExcept(ctx context.Context, dataDir string, keep map[string]bool) (map[string]string, error) {
-	root := filepath.Join(dataDir, "run", "runners")
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	convs := map[string]bool{}
-	for _, e := range entries {
-		name := e.Name()
-		for _, suffix := range []string{".sock.boot", ".sock", ".json", ".events", ".ended", ".gate"} {
-			if conv, ok := strings.CutSuffix(name, suffix); ok {
-				if validID.MatchString(conv) && !keep[conv] {
-					convs[conv] = true
+	for _, root := range runnerRoots(dataDir) {
+		entries, err := os.ReadDir(root)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			name := e.Name()
+			for _, suffix := range []string{".sock.boot", ".sock", ".json", ".events", ".ended", ".gate"} {
+				if conv, ok := strings.CutSuffix(name, suffix); ok {
+					if validID.MatchString(conv) && !keep[conv] {
+						convs[conv] = true
+					}
+					break
 				}
-				break
 			}
 		}
 	}

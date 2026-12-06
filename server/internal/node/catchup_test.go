@@ -73,10 +73,27 @@ func withHub(t *testing.T, n *Node) *hubEnd {
 	return end
 }
 
+// testNode is a Node as New leaves it: identity.PrepareHome has made its private data directory, <home>/.persona,
+// before anything runs. Every Claude and Codex conversation is hosted by a runner launched with --data-dir (the
+// runner refuses an empty one), and tests derive the expected layout from home, so the fixture keeps the default
+// layout rather than a separate temporary directory (which would make it a custom data directory). Long socket paths
+// are handled by noderunner's deterministic short-socket mirror.
 func testNode(t testing.TB) (*Node, string) {
 	t.Helper()
+	n, home := testNodeBeforePrepareHome(t)
+	if err := os.MkdirAll(n.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return n, home
+}
+
+// testNodeBeforePrepareHome is testNode with no state directory made in home yet: its data directory is the one
+// identity.DataDir names, <home>/.persona, but nothing is there. Tests that lay out the state directory themselves (a
+// custom PERSONA_HOME, the former name with or without an alias, a link, none at all) start from it.
+func testNodeBeforePrepareHome(t testing.TB) (*Node, string) {
+	t.Helper()
 	home := t.TempDir()
-	n := &Node{home: home, paths: map[string]string{}, files: map[string]*transcript.File{}, procs: map[string]*assistantProc{},
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), paths: map[string]string{}, files: map[string]*transcript.File{}, procs: map[string]*assistantProc{},
 		agents: map[string]host.Agent{}, watches: map[string]*watch{}, state: &stateFile{Sessions: map[string]sessionState{}},
 		// The scripted shell is ready as soon as the fake creates it. Tests of shell readiness opt back into
 		// observation with watchShell (shellsettle_test.go).

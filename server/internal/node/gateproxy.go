@@ -28,6 +28,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -1374,11 +1375,15 @@ func gateRefuse(w http.ResponseWriter, status int, msg string) {
 // runnerGateSocket serves the existing credential-owning policy proxy over a
 // private local socket. Runner retries dialing it, never a dispatched API call.
 func (n *Node) runnerGateSocket(id string) (string, func(), error) {
-	root := filepath.Join(n.dir, "run", "runners")
-	if err := os.MkdirAll(root, 0700); err != nil {
+	// The path goes through noderunner's AF_UNIX length resolution, so an over-long data directory maps to the
+	// same deterministic short root the runner and cleanup use.
+	socket, err := noderunner.GatePath(n.dir, id)
+	if err != nil {
 		return "", nil, err
 	}
-	socket := filepath.Join(root, id+".gate")
+	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+		return "", nil, err
+	}
 	ln, err := osproc.Listen("unix", socket)
 	if err != nil {
 		return "", nil, err

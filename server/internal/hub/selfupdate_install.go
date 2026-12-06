@@ -653,7 +653,11 @@ func (h *Hub) updateBusy() []busyItem {
 		}
 		m.mu.Lock()
 		resident := m.info.NodeUpdate // advertised only by a resident supervisor
-		runner := m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.NodeRunner)
+		// Runner-hosted conversations outlive a node restart: the legacy node_runner_v1 capability marks the
+		// opt-in runner hosting of older nodes, and session_host_v1 marks the unconditional session host of
+		// current nodes. Both must keep these sessions out of the Hub self-update busy list.
+		runnerHosted := m.info.Protocol > 0 && (slices.Contains(m.info.Capabilities, nodeproto.NodeRunner) ||
+			slices.Contains(m.info.Capabilities, nodeproto.SessionHost))
 		m.mu.Unlock()
 		// Only read, and no copies of them: the manager stamp is not read here. The archived rows told apart
 		// (Machine.archived) as well, as when they were in the list.
@@ -664,7 +668,7 @@ func (h *Hub) updateBusy() []busyItem {
 				// Terminal-host sessions outlive the node transport: herdr's and the Herdr App's panes, and Orca's
 				// terminals and chats, belong to that app's own process. Unknown hosts and direct assistant
 				// processes still wait: an ephemeral SSH node may own them.
-				if h.slot != nil && resident && runner && m.cfg.Kind != "local" {
+				if h.slot != nil && resident && runnerHosted && m.cfg.Kind != "local" {
 					continue
 				}
 				if h.slot != nil && !h.upd.nodesEnabled() && m.cfg.Kind != "local" &&

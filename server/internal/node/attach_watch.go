@@ -5,9 +5,11 @@ import (
 	"errors"
 	"net"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -29,10 +31,15 @@ const residentBarrierWait = 30 * time.Second
 // errMovedToResident is a stdio connection's end when it was handed to a resident node (serveStdio returns nil).
 var errMovedToResident = errors.New("a resident node listens now: the connection moves to it")
 
-// connectionWouldCut says whether ending this connection would cut work: the rule a node update waits on (a busy
-// assistant conversation, an Agent still starting). A variable so tests decide.
+// connectionWouldCut says whether ending a self-served stdio connection would cut work (a busy headless assistant or
+// an Agent still starting). A variable so tests decide.
 var connectionWouldCut = func(ctx context.Context, n *Node) bool {
-	return updateWouldCut(AssistantsBlockRestart(), n.sessionList(ctx, true), n.starts.listed(nil))
+	if AssistantsBusy() {
+		return true
+	}
+	isStarting := func(s proto.Session) bool { return s.Starting }
+	return slices.ContainsFunc(n.sessionList(ctx, true), isStarting) ||
+		slices.ContainsFunc(n.starts.listed(nil), isStarting)
 }
 
 // residentListening says whether a resident node accepts on path. The dial is closed before anything is written: a

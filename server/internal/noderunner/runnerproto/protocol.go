@@ -6,11 +6,6 @@ package runnerproto
 
 const Protocol = "runner_v1"
 
-// Config is the node-local hosting option. Its zero value preserves legacy spawning.
-type Config struct {
-	RunnerHost bool `json:"runner_host"`
-}
-
 type Metadata struct {
 	Conv           string `json:"conv"`
 	PID            int    `json:"pid"`

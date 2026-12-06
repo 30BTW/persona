@@ -377,7 +377,15 @@ func TestScheduledRunInALinkedDataDirectoryKeepsItsSelections(t *testing.T) {
 		launcherCache.codex, launcherCache.codexAliases, launcherCache.settings, launcherCache.scripts = codex, aliases, settings, scripts
 		launcherCache.Unlock()
 	})
-	linked := filepath.Join(t.TempDir(), "linked-data")
+	// The linked data path must stay short enough for the runner's AF_UNIX sockets
+	// (<dataDir>/run/runners/<conv>.gate is 108 chars max on Linux). t.TempDir() embeds the long test name and
+	// would push the unconditional runner gate socket past the limit once every conversation is runner-hosted.
+	linkRoot, err := os.MkdirTemp("/tmp", "sched-link-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(linkRoot) })
+	linked := filepath.Join(linkRoot, "linked-data")
 	if err := os.Symlink(f.n.dir, linked); err != nil {
 		t.Fatal(err)
 	}

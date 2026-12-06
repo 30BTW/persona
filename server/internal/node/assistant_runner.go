@@ -26,14 +26,6 @@ import (
 // process). Reclaim never touches one of these.
 var ownedRunners sync.Map // conversation id -> struct{}
 
-// runner_host remains opt-in and local to the node. Only with it on does a resident node announce node_runner_v1 and
-// node_hot_update_v1 and hand its runners over on an update (runner_handover.go).
-func runnerHostingEnabled() bool {
-	// Local opt-in binding of node.runner_host. No hub/protocol setting is added.
-	config := runnerproto.Config{RunnerHost: os.Getenv("PERSONA_NODE_RUNNER_HOST") == "1"}
-	return config.RunnerHost
-}
-
 type assistantCacheProxy interface {
 	BaseURL() string
 	Input()

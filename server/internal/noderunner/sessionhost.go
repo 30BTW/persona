@@ -26,18 +26,20 @@ import (
 // finished once its child exited), and a runner that ended after its child with only its exit evidence left
 // (finished). A name whose owner is gone without evidence is not listed; Reclaim removes it.
 func List(ctx context.Context, dataDir string) ([]sessionhost.Hosted, error) {
-	entries, err := os.ReadDir(filepath.Join(dataDir, "run", "runners"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	convs := map[string]bool{}
-	for _, e := range entries {
-		for _, suffix := range []string{".json", ".ended"} {
-			if conv, ok := strings.CutSuffix(e.Name(), suffix); ok && validID.MatchString(conv) {
-				convs[conv] = true
+	for _, root := range runnerRoots(dataDir) {
+		entries, err := os.ReadDir(root)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			for _, suffix := range []string{".json", ".ended"} {
+				if conv, ok := strings.CutSuffix(e.Name(), suffix); ok && validID.MatchString(conv) {
+					convs[conv] = true
+				}
 			}
 		}
 	}
@@ -120,7 +122,11 @@ func childGone(m runnerproto.Metadata) bool {
 
 // readEnded is conv's exit evidence, its child start mark in procinfo's canonical form as ReadMetadata gives it.
 func readEnded(dataDir, conv string) (runnerproto.Ended, bool) {
-	b, err := os.ReadFile(filepath.Join(dataDir, "run", "runners", conv+".ended"))
+	_, metaPath, err := paths(dataDir, conv)
+	if err != nil {
+		return runnerproto.Ended{}, false
+	}
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(metaPath), conv+".ended"))
 	if err != nil {
 		return runnerproto.Ended{}, false
 	}
