@@ -2,12 +2,12 @@ import { sessionDisplayTitle } from '../core/SessionNaming';
 import { agentFamilySummary, runningSubagents } from '../core/AgentRowPreview';
 import { Colors } from '../design/Colors';
 import { tr } from '../design/Strings';
-import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { AgentWorkspace } from '../models/AgentWorkspace';
 import { ResourceRow } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
+import { Disclosure } from './Disclosure';
 
 @ComponentV2
 export struct FamilyDisclosureButton {
@@ -20,18 +20,20 @@ export struct FamilyDisclosureButton {
   @Event toggle: () => void = () => {};
 
   build() {
-    Button({ type:ButtonType.Normal, buttonStyle:ButtonStyleMode.TEXTUAL }) {
-      Row({ space:Tokens.fine }) {
-        Text(this.label + ' ' + this.count).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontFeature(Tokens.tabularNumerals)
-          .fontWeight(FontWeight.Medium).fontColor(Colors.secondary).maxLines(1)
-          .textOverflow({overflow:TextOverflow.Ellipsis}).flexShrink(1)
-        SymbolGlyph(this.expanded ? Symbols.down : Symbols.expand).fontSize('10vp').fontColor([Colors.secondary])
-      }.padding({left:Tokens.fine,top:Tokens.fine,bottom:Tokens.fine})
-    }.padding(0).backgroundColor(Color.Transparent)
-      .constraintSize({minHeight:Tokens.touch,minWidth:Tokens.touch})
-      .margin({right:Tokens.inset})
-      .accessibilityText([this.owner,this.summary,tr(this.expanded ? 'agent_collapse' : 'agent_expand')].join(' · '))
-      .onClick(() => this.toggle()).id('agents.family.' + this.identity)
+    Row() {
+      Disclosure({
+        open: this.expanded,
+        label: this.label + ' ' + this.count,
+        accessibleLabel: [this.owner, this.summary, tr(this.expanded ? 'agent_collapse' : 'agent_expand')].join(' · '),
+        tint: Colors.secondary,
+        compact: true,
+        chevronSize: '10vp',
+        horizontalPadding: Tokens.fine,
+        viewId: 'agents.family.' + this.identity,
+        onToggle: () => this.toggle()
+      })
+    }
+    .margin({ right: Tokens.inset })
   }
 }
 

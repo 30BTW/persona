@@ -47,7 +47,7 @@ export struct ShellOverlayHost {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Column() {
-        if (this.clipboardOffer.activeOffer) {
+        if (this.clipboardOffer.activeOffer && !this.clipboardOffer.inlineComposerFocused) {
           Column() {
             ClipboardOfferBanner({
               offer: this.clipboardOffer.activeOffer!,

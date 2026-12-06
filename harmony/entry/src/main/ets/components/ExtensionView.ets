@@ -293,6 +293,7 @@ export struct ExtensionView {
   @Param active: boolean = true;
   @Param showTitle: boolean = true;
   @Param unified: boolean = false;
+  @Param stripLeadingStatus: boolean = false;
   @Event onLink: (address: string) => void = (_address: string): void => {};
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private paneWidth: number = 0;
@@ -379,7 +380,13 @@ export struct ExtensionView {
     else if (this.tabDirty) { if (tabValue === this.tabDraft) this.tabDirty = false; }
     else this.tabDraft = tabValue;
   }
-  private sections(): ExtensionViewRecord[] { return records(this.renderView()['sections']); }
+  private sections(): ExtensionViewRecord[] {
+    const raw = records(this.renderView()['sections']);
+    if (this.stripLeadingStatus && raw.length > 0 && Wire.text(raw[0], 'key') === 'status') {
+      return raw.slice(1);
+    }
+    return raw;
+  }
   private itemKey(section: ExtensionViewRecord, sectionIndex: number, item: ExtensionViewRecord, itemIndex: number): string {
     return Wire.text(item, 'key', '@item:' + String(sectionIndex) + ':' + String(itemIndex));
   }

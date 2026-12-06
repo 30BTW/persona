@@ -14,6 +14,7 @@ import { NativeImageInspectorSheet } from './NativeImageInspectorSheet';
 @ComponentV2
 export struct TranscriptImage {
   @Require @Param model: ClientModel;
+  @Param compactSlab: boolean = false;
   @Param active: boolean = true;
   @Param itemId: string = '';
   @Param remotePath: string = '';
@@ -24,6 +25,11 @@ export struct TranscriptImage {
   @Param thumbnailEdge: number = 384;
   @Param maximumThumbnailWidth: number = 0;
   @Param maximumThumbnailHeight: number = 0;
+  @Param fillTile: boolean = false;
+  @Param tileRadius: number = -1;
+  @Param moreOverlayCount: number = 0;
+  @Param hideCornerBadge: boolean = false;
+  @Event onAspectKnown: (aspect: number) => void = (_aspect: number): void => {};
   private thumbnailVisible: boolean = false;
   @Event onPreview: (request: ConversationPhotoRequest) => void = () => {};
   @Event onEdit: (image: LoadedMessageImage) => void = (_image: LoadedMessageImage): void => {};
@@ -145,6 +151,7 @@ export struct TranscriptImage {
       if (!valid()) { await pixels.release(); return false; }
       const previous = this.pixels;
       this.pixels = pixels; this.ratio = info.size.width / info.size.height;
+      this.onAspectKnown(this.ratio);
       previous?.release();
       return true;
     } finally { await source.release(); }
@@ -280,13 +287,35 @@ export struct TranscriptImage {
   build() {
     Column() {
       if (this.pixels) {
-        Stack({ alignContent: Alignment.BottomEnd }) {
-          Image(this.pixels).width(this.maximumThumbnailWidth > 0 ? this.thumbnailSize[0] : '100%')
-            .aspectRatio(this.ratio).objectFit(ImageFit.Contain).borderRadius(this.maximumThumbnailWidth > 0 ? Tokens.gap : 0)
-          SymbolGlyph($r('sys.symbol.picture')).fontSize('13vp').fontColor([Color.White])
-            .padding(4).backgroundColor(Colors.mediaBadge).borderRadius(5).margin(5)
-            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-        }.width('100%').height(this.maximumThumbnailWidth > 0 ? '100%' : undefined)
+        Stack({ alignContent: this.moreOverlayCount > 0 ? Alignment.Center : Alignment.BottomEnd }) {
+          Image(this.pixels)
+            .width(this.fillTile ? '100%' : (this.maximumThumbnailWidth > 0 ? this.thumbnailSize[0] : '100%'))
+            .height(this.fillTile ? '100%' : undefined)
+            .aspectRatio(this.fillTile ? undefined : this.ratio)
+            .objectFit(this.fillTile ? ImageFit.Cover : ImageFit.Contain)
+            .borderRadius(this.tileRadius >= 0 ? this.tileRadius : (this.maximumThumbnailWidth > 0 ? Tokens.gap : 0))
+          if (this.moreOverlayCount > 0) {
+            Stack({ alignContent: Alignment.Center }) {
+              Text('+' + String(this.moreOverlayCount))
+                .fontSize(Tokens.typeSize('pageTitle', this.compactSlab))
+                .minFontScale(Tokens.typeMinScale('pageTitle'))
+                .maxFontScale(Tokens.typeMaxScale('pageTitle'))
+                .fontWeight(FontWeight.Medium)
+                .fontFeature(Tokens.tabularNumerals)
+                .fontColor(Color.White)
+                .maxLines(1)
+            }
+            .width('100%')
+            .height('100%')
+            .backgroundColor(Colors.subtleScrim)
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
+          } else if (!this.hideCornerBadge) {
+            SymbolGlyph($r('sys.symbol.picture')).fontSize('13vp').fontColor([Color.White])
+              .padding(4).backgroundColor(Colors.mediaBadge).borderRadius(5).margin(5)
+              .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+          }
+        }.width('100%').height(this.fillTile || this.maximumThumbnailWidth > 0 ? '100%' : undefined)
           .onClick(() => this.preview()).bindContextMenu(this.imageMenu, ResponseType.LongPress)
           .accessibilityText(this.label || tr('image')).id('chat.image.thumbnail')
       } else if (this.busy) {
@@ -304,13 +333,13 @@ export struct TranscriptImage {
           .enabled(this.model.connected).accessibilityText(tr(!this.model.connected ? 'chat_photo_offline' : this.failed ? 'retry' : 'image'))
           .onClick(() => { void this.load(true); }).id('chat.image.placeholder')
       }
-    }.width(this.maximumThumbnailWidth > 0 ? Math.max(Math.min(Tokens.touch, this.maximumThumbnailWidth), this.thumbnailSize[0]) : '100%')
-      .height(this.maximumThumbnailWidth > 0 ? Math.max(Math.min(Tokens.touch, this.maximumThumbnailHeight), this.thumbnailSize[1]) : undefined)
+    }.width(this.fillTile && this.maximumThumbnailWidth > 0 ? this.maximumThumbnailWidth : (this.maximumThumbnailWidth > 0 ? Math.max(Math.min(Tokens.touch, this.maximumThumbnailWidth), this.thumbnailSize[0]) : '100%'))
+      .height(this.fillTile && this.maximumThumbnailHeight > 0 ? this.maximumThumbnailHeight : (this.maximumThumbnailWidth > 0 ? Math.max(Math.min(Tokens.touch, this.maximumThumbnailHeight), this.thumbnailSize[1]) : undefined))
       .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
-      .backgroundColor(this.maximumThumbnailWidth > 0 && !this.pixels ? Colors.grouped : Color.Transparent)
-      .borderRadius(this.maximumThumbnailWidth > 0 ? Tokens.gap : 0)
-      .border({ width:this.maximumThumbnailWidth > 0 ? Tokens.hairline : 0, color:Colors.divider, radius:Tokens.gap })
-      .clip(this.maximumThumbnailWidth > 0)
+      .backgroundColor((this.fillTile || this.maximumThumbnailWidth > 0) && !this.pixels ? Colors.grouped : Color.Transparent)
+      .borderRadius(this.tileRadius >= 0 ? this.tileRadius : (this.maximumThumbnailWidth > 0 ? Tokens.gap : 0))
+      .border({ width: !this.fillTile && this.maximumThumbnailWidth > 0 ? Tokens.hairline : 0, color:Colors.divider, radius: this.tileRadius >= 0 ? this.tileRadius : Tokens.gap })
+      .clip(this.fillTile || this.maximumThumbnailWidth > 0)
       .onVisibleAreaChange([0, 0.01, 1], (_increasing: boolean, ratio: number) => {
         this.thumbnailVisible = ratio > 0;
         if (this.thumbnailVisible && !this.failed) this.load();

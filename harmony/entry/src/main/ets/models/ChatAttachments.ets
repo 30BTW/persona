@@ -1389,6 +1389,23 @@ export class ChatAttachments {
     await this.queueDraftWrite(target, raw, storage, epoch, admit);
   }
 
+  /** Pack a pasted PixelMap from the system pasteboard as PNG and attach it cleanly inside sandbox storage. */
+  async attachPastedPixelMap(pixelMap: Object): Promise<boolean> {
+    const pm = pixelMap as image.PixelMap;
+    if (!pm) return false;
+    const packer = image.createImagePacker();
+    try {
+      const pngBytes = await packer.packToData(pm, { format: 'image/png', quality: 92 });
+      const attached = await this.attachAnnotatedImageBytes(pngBytes, 'image/png', 'pasted.png');
+      return !!attached;
+    } catch (error) {
+      this.errorKey = this.errorKeyFor(error as Object, 'chat_attachment_image_unsupported');
+      return false;
+    } finally {
+      try { await packer.release(); } catch (_) {}
+    }
+  }
+
   private decodeDraft(raw: string, target: string): AttachmentDraft {
     const draft = new AttachmentDraft(); draft.target = target;
     if (!raw) return draft;

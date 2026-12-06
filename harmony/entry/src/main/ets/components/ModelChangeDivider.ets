@@ -13,6 +13,8 @@ export struct ModelChangeDivider {
   @Require @Param rawFrom: string;
   @Require @Param rawTo: string;
   @Param identity: string = '';
+  @Param reason: string = '';
+  @Param standaloneRefusal: boolean = false;
 
   private fromLabel(): string {
     return replyModelName(this.rawFrom) || this.rawFrom;
@@ -23,15 +25,23 @@ export struct ModelChangeDivider {
   }
 
   private compactLabel(): string {
-    return tr('model_change_divider')
+    if (this.standaloneRefusal || (!this.rawFrom && !this.rawTo && this.reason)) {
+      return this.reason || tr('model_refusal_standalone_line');
+    }
+    const base = tr('model_change_divider')
       .replace('{from}', this.fromLabel())
       .replace('{to}', this.toLabel());
+    return this.reason ? base + ' · ' + this.reason : base;
   }
 
   private spokenLabel(): string {
-    return tr('chat_model_change')
+    if (this.standaloneRefusal || (!this.rawFrom && !this.rawTo && this.reason)) {
+      return this.reason || tr('model_refusal_standalone_line');
+    }
+    const base = tr('chat_model_change')
       .replace('{from}', this.fromLabel())
       .replace('{to}', this.toLabel());
+    return this.reason ? base + ' · ' + this.reason : base;
   }
 
   build() {
@@ -42,7 +52,7 @@ export struct ModelChangeDivider {
           .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
+          .fontColor(this.reason ? Colors.working : Colors.secondary)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center)
@@ -51,6 +61,7 @@ export struct ModelChangeDivider {
       .backgroundColor(Colors.subtle)
       .border({ width: Tokens.divider, color: Colors.divider, radius: Tokens.radiusCapsule })
       .constraintSize({ maxWidth: '82%' })
+      .id(this.identity ? 'chat.model_change.pill.' + this.identity : 'chat.model_change.pill')
       Row().layoutWeight(1).constraintSize({ minWidth: Tokens.spaceL }).height(Tokens.divider).backgroundColor(Colors.divider)
     }
     .width('100%')

@@ -48,7 +48,7 @@ import { MarkdownDiagramView } from './MarkdownDiagramView';
 import { TranscriptImage } from './TranscriptImage';
 import { conversationImageKey, messageImageGalleryWindow } from '../core/MessageImageGallery';
 import type { ConversationPhotoRequest, LoadedMessageImage, MessageImageGalleryEntry } from '../core/MessageImageGallery';
-import { MarkdownBlock, MarkdownInline, MarkdownProseRun, MarkdownTableRow, agentReplyBodySize, hasHanProse, markdownProseRuns, parseInlines, parseMarkdown, recapGlyphSize, markdownProseText, markdownCodeSelection, ConversationMarkdownCache, chatImagePath, markdownLinkProvider, markdownMediaRuns, MarkdownMediaRun, markdownImagePaths, chatFilePath, markdownInlineText, markdownVisibleText, markdownTableWidths } from '../core/Markdown';
+import { MarkdownBlock, MarkdownInline, MarkdownProseRun, MarkdownTableRow, agentReplyBodySize, hasHanProse, markdownProseRuns, parseInlines, parseMarkdown, recapGlyphSize, markdownProseText, markdownCodeSelection, ConversationMarkdownCache, chatImagePath, markdownLinkProvider, markdownMediaRuns, MarkdownMediaRun, markdownImagePaths, chatFilePath, markdownInlineText, markdownVisibleText, markdownTableWidths, collectMessageShortFileLabels, shortenedFileLinkLabel } from '../core/Markdown';
 import { Tokens } from '../design/Tokens';
 import { Colors } from '../design/Colors';
 import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
@@ -409,6 +409,8 @@ export struct MarkdownText {
   private detachTranslation: (() => void) | undefined = undefined;
   private codeMetricsCache: Map<string, CodeBlockMetrics> = new Map();
   private codeRunsCache: Map<string, CodeRun[]> = new Map();
+  private shortFileLabels: Map<string, string> = new Map();
+  @Local private shortFileRevision: number = 0;
   @Local private inlineMathRevision: number = 0;
   private inlineMathSlots: Map<string, InlineMathSlot> = new Map();
   private inlineMathPending: Map<string, MarkdownRenderRequestHandle> = new Map();
@@ -478,6 +480,11 @@ export struct MarkdownText {
   @Monitor('environment.fontScale') fontScaleChanged(): void {
     if (!this.ownMessage && !this.compact && this.blocks.length > 0) {
       this.prefetchInlineMath(this.blocks.map((b: BoundRow<MarkdownBlock>) => b.value));
+    }
+  }
+  @Monitor('streaming', 'workspaceRoot') fileLinkScopeChanged(): void {
+    if (this.blocks.length > 0) {
+      this.refreshShortFileLabels(this.blocks.map((b: BoundRow<MarkdownBlock>) => b.value));
     }
   }
   @Monitor('text', 'messageId', 'extractTranslationSlots') textChanged(): void {
@@ -561,6 +568,18 @@ export struct MarkdownText {
     // The smaller display face loses 5 vp of intrinsic first-line ascent at the largest reading size.
     return Math.max(0, this.readingPoints(Tokens.body) - Tokens.body) * 5 / (48 - Tokens.body);
   }
+  private refreshShortFileLabels(parsed: readonly MarkdownBlock[]): void {
+    this.shortFileLabels = collectMessageShortFileLabels(parsed, this.workspaceRoot, this.streaming);
+    this.shortFileRevision++;
+  }
+
+  private displayFileLabel(node: MarkdownInline): string {
+    // Keep reference to reactive revision so streaming -> complete recomputes inline Spans cleanly.
+    const _rev = this.shortFileRevision;
+    void _rev;
+    return shortenedFileLinkLabel(node, this.shortFileLabels, this.workspaceRoot, this.streaming);
+  }
+
   private parseBlocks(): void {
     const rawSource = this.original || this.text;
     const extractSlots = this.extractTranslationSlots;
@@ -568,6 +587,7 @@ export struct MarkdownText {
     const entries = this.streaming && !extractSlots ? this.cache.update(source, true) : undefined;
     const parsed = entries ? entries.map((entry: KeyedMarkdownBlock) => entry.block) :
       this.documents ? this.documents.parse(source, extractSlots) : parseMarkdown(source, extractSlots);
+    this.refreshShortFileLabels(parsed);
     const keys = new Map<MarkdownBlock, string>();
     parsed.forEach((block: MarkdownBlock, index: number) => {
       const value = this.ownMessage || block.kind === 'table' ? block.kind : block.source;
@@ -1393,7 +1413,7 @@ export struct MarkdownText {
       onCreateMenu: (items: TextMenuItem[]): TextMenuItem[] => items,
       onMenuItemClick: (item: TextMenuItem, range: TextRange): boolean => {
         if (!this.transcript || !item.id.equals(TextMenuItemId.COPY) || range.start === undefined || range.end === undefined) return false;
-        const text = markdownCodeSelection(nodes,range.start,range.end,this.transcript,this.workspaceRoot,this.hasMediaOwner);
+        const text = markdownCodeSelection(nodes,range.start,range.end,this.transcript,this.workspaceRoot,this.hasMediaOwner,this.shortFileLabels,this.streaming);
         if (text === undefined) return false;
         pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN,text)).catch(() => {});
         return true;
@@ -1448,7 +1468,7 @@ export struct MarkdownText {
         .onClick(() => this.openImage(chatImagePath(node.url, this.workspaceRoot)))
     } else if (node.kind === 'file') {
       if (chatFilePath(node.url, this.workspaceRoot)) {
-        Span(markdownInlineText(node.children)).fontSize(size).fontColor(this.linkInk).fontWeight(bold ? FontWeight.Bold : FontWeight.Medium)
+        Span(this.displayFileLabel(node)).fontSize(size).fontColor(this.linkInk).fontWeight(bold ? FontWeight.Bold : FontWeight.Medium)
           .decoration({ type: this.transcript ? TextDecorationType.None : TextDecorationType.Underline, color: this.linkInk })
           .onClick(() => this.onOpenFile(chatFilePath(node.url, this.workspaceRoot)))
       } else {
@@ -1658,6 +1678,23 @@ export struct MarkdownText {
           color: this.effectiveInlineCodeBg(),
           radius: Tokens.radiusBadge - 1
         })
+    } else if (node.kind === 'image') {
+      Span(markdownInlineText(node.children) || tr('image')).fontColor(quiet ? this.effectiveSecondary() : this.effectiveInk()).fontWeight(weight)
+        .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+    } else if (node.kind === 'file') {
+      if (chatFilePath(node.url, this.workspaceRoot)) {
+        Span(this.displayFileLabel(node))
+          .fontColor(this.emphasize)
+          .fontWeight(weight === FontWeight.Bold || weight === 600 ? weight : FontWeight.Medium)
+          .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+          .decoration({ type: this.transcript ? TextDecorationType.None : TextDecorationType.Underline, color: this.emphasize })
+          .onClick(() => this.onOpenFile(chatFilePath(node.url, this.workspaceRoot)))
+      } else {
+        Span(markdownInlineText(node.children)).fontFamily('monospace').fontSize(this.inlineCodeFontSize())
+          .fontWeight(weight).fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+          .fontColor(this.effectiveInlineCodeInk())
+          .textBackgroundStyle({ color: this.effectiveInlineCodeBg(), radius: Tokens.radiusBadge - 1 })
+      }
     } else if (readingBody && (this.scaleAgentProse || this.recapProse)) {
       ForEach(markdownProseRuns(node.text), (run: MarkdownProseRun) => {
         Span(run.text).fontSize(this.proseFont(run.han))

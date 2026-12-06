@@ -17,6 +17,8 @@ import {
   selectClipboardTarget,
   shouldOfferClipboard
 } from '../core/ClipboardOffer';
+import { inferInlinePasteKindFromMimeTypes } from '../core/ComposerPastePrompt';
+import type { InlinePasteKind } from '../core/ComposerPastePrompt';
 
 function safePasteboardCapable(): boolean {
   try {
@@ -60,11 +62,31 @@ function extractClipboardMachines(rows: ResourceRow[]): ClipboardMachineTarget[]
   return out;
 }
 
+export interface RawInlinePastePayload {
+  readonly text: string;
+  readonly uri: string;
+  readonly pixelMap: Object | undefined;
+}
+
+interface PasteboardMetadataBridge {
+  hasDataSync?: () => boolean;
+  getMimeTypes?: () => string[];
+}
+
+interface PasteDataImageBridge {
+  getPrimaryPixelMap?: () => Object | undefined;
+  getPrimaryUri?: () => string;
+}
+
 @ObservedV2
 export class NativeClipboardOfferWatcher {
   @Trace enabled: boolean = false;
   @Trace activeOffer: ClipboardOfferBannerState | undefined = undefined;
   @Trace busy: boolean = false;
+  @Trace inlineComposerFocused: boolean = false;
+  @Trace inlineKind: InlinePasteKind | undefined = undefined;
+  @Trace inlineChangeCount: number = -1;
+  @Trace inlineConsumedCount: number = -1;
   private context: common.Context | undefined = undefined;
   private seenChangeCount: number | undefined = undefined;
   private lastMachinePath: string = '';
@@ -170,6 +192,9 @@ export class NativeClipboardOfferWatcher {
     const wasAway = this.away;
     this.away = false;
     await this.persistSeen(nowCount);
+    if (this.inlineComposerFocused) {
+      void this.refreshInlineMetadata();
+    }
 
     if (!this.enabled || !wasAway || previousSeen === undefined || previousSeen === nowCount) {
       if (!this.enabled || (this.activeOffer && this.activeOffer.changeCount !== nowCount)) {
@@ -278,6 +303,110 @@ export class NativeClipboardOfferWatcher {
     }
   }
 
+  setInlineComposerFocus(focused: boolean): void {
+    this.inlineComposerFocused = focused;
+    if (focused) {
+      void this.refreshInlineMetadata();
+    }
+  }
+
+  /**
+   * Prompt-free passive metadata inspection for empty focused composer paste placeholder.
+   * Uses only `getChangeCount`, `hasDataSync`, `getMimeTypes`, and `detectPatterns` without calling `getData()`.
+   */
+  async refreshInlineMetadata(): Promise<void> {
+    if (!safePasteboardCapable()) {
+      this.inlineKind = undefined;
+      return;
+    }
+    try {
+      const board = pasteboard.getSystemPasteboard();
+      const count = board.getChangeCount();
+      this.inlineChangeCount = count;
+      if (count === this.inlineConsumedCount) {
+        this.inlineKind = undefined;
+        return;
+      }
+      const bridge = board as Object as PasteboardMetadataBridge;
+      if (typeof bridge.hasDataSync === 'function' && !bridge.hasDataSync()) {
+        this.inlineKind = undefined;
+        return;
+      }
+      let nextKind: InlinePasteKind | undefined = undefined;
+      if (typeof bridge.getMimeTypes === 'function') {
+        try {
+          const mimes = bridge.getMimeTypes();
+          if (Array.isArray(mimes)) {
+            nextKind = inferInlinePasteKindFromMimeTypes(mimes);
+          }
+        } catch (_) {}
+      }
+      if (!nextKind && typeof board.detectPatterns === 'function') {
+        try {
+          const matched = await board.detectPatterns([
+            pasteboard.Pattern.URL,
+            pasteboard.Pattern.HTTP_URL,
+            pasteboard.Pattern.EMAIL_ADDRESS,
+            pasteboard.Pattern.NUMBER,
+            pasteboard.Pattern.FLIGHT_NUMBER
+          ]);
+          if (Array.isArray(matched) && matched.length > 0) {
+            nextKind = 'text';
+          }
+        } catch (_) {}
+      }
+      if (!nextKind && this.activeOffer && this.activeOffer.changeCount === count) {
+        nextKind = 'text';
+      }
+      if (!nextKind && typeof bridge.hasDataSync === 'function' && bridge.hasDataSync()) {
+        nextKind = 'text';
+      }
+      this.inlineKind = nextKind;
+    } catch (_) {
+      this.inlineKind = undefined;
+    }
+  }
+
+  consumeInlineOffer(): void {
+    if (this.inlineChangeCount >= 0) {
+      this.inlineConsumedCount = this.inlineChangeCount;
+    }
+    this.inlineKind = undefined;
+    this.activeOffer = undefined;
+  }
+
+  /** Consent-bearing read executed strictly when the user explicitly taps the inline paste prompt. */
+  async readInlinePasteOnTap(): Promise<RawInlinePastePayload> {
+    const empty: RawInlinePastePayload = { text: '', uri: '', pixelMap: undefined };
+    if (!safePasteboardCapable()) return empty;
+    try {
+      const board = pasteboard.getSystemPasteboard();
+      const currentCount = board.getChangeCount();
+      this.inlineConsumedCount = currentCount;
+      this.inlineKind = undefined;
+      this.activeOffer = undefined;
+      const data = await board.getData();
+      const bridge = data as Object as PasteDataImageBridge;
+      const mime = (data.getPrimaryMimeType() || '').toLowerCase();
+      if (typeof bridge.getPrimaryPixelMap === 'function') {
+        try {
+          const pm = bridge.getPrimaryPixelMap();
+          if (pm) return { text: '', uri: '', pixelMap: pm };
+        } catch (_) {}
+      }
+      if ((mime.includes('image') || mime.includes('uri')) && typeof bridge.getPrimaryUri === 'function') {
+        try {
+          const uri = (bridge.getPrimaryUri() || '').trim();
+          if (uri) return { text: '', uri: uri, pixelMap: undefined };
+        } catch (_) {}
+      }
+      const primaryText = (data.getPrimaryText() || '').trim();
+      return { text: primaryText, uri: '', pixelMap: undefined };
+    } catch (_) {
+      return empty;
+    }
+  }
+
   resetForTests(): void {
     this.enabled = false;
     this.activeOffer = undefined;
@@ -287,6 +416,10 @@ export class NativeClipboardOfferWatcher {
     this.away = true;
     this.loaded = false;
     this.checkGeneration = 0;
+    this.inlineComposerFocused = false;
+    this.inlineKind = undefined;
+    this.inlineChangeCount = -1;
+    this.inlineConsumedCount = -1;
   }
 }
 

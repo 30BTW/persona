@@ -181,6 +181,7 @@ export class AssistantFeedModel {
   private sendersCache: OutboundSendersCache;
   private uncertainMessageClientIds: Map<string, string> = new Map();
   private messageClientIdSeq: number = 0;
+  private pinnedOpenedSeq: number = 0;
 
   constructor(now: () => number = (): number => Date.now()) {
     this.sendersCache = new OutboundSendersCache(now);
@@ -279,6 +280,47 @@ export class AssistantFeedModel {
   }
 
   private mergeViews(views: Record<string, Object>): void {
+    const sectionOrder = (section: Record<string, Object>, index: number): number => {
+      const explicitKey = Wire.text(section, 'key').toLowerCase();
+      if (index === 0 && explicitKey === 'status') return -1;
+      const candidates = [
+        Wire.text(section, 'id').toLowerCase(),
+        explicitKey,
+        Wire.text(section, 'state').toLowerCase(),
+        Wire.text(section, 'status').toLowerCase(),
+        Wire.text(section, 'kind').toLowerCase()
+      ];
+      for (const k of candidates) {
+        if (k === 'needs_you' || k === 'your_call' || k === 'decisions') return 0;
+        if (k === 'no_reply' || k === 'waiting' || k === 'unsure') return 1;
+        if (k === 'in_progress' || k === 'working' || k === 'running') return 2;
+        if (k === 'to_sort' || k === 'confirm') return 3;
+        if (k === 'done' || k === 'completed') return 5;
+      }
+      const color = Wire.text(section, 'color').toLowerCase();
+      const icon = Wire.text(section, 'icon').toLowerCase();
+      if (color === 'accent' || icon === 'bell' || icon === 'questionmark') return 0;
+      if (color === 'caution') return 1;
+      if (color === 'progress' || icon === 'bolt' || icon === 'play') return 2;
+      if (color === 'positive' || icon === 'check' || icon === 'checkmark') return 5;
+      return 4;
+    };
+    const normalizedRecord = (incoming: Record<string, Object>): Record<string, Object> => {
+      const rawSections = incoming['sections'];
+      if (!Array.isArray(rawSections) || rawSections.length <= 1) return incoming;
+      const items = rawSections as Object[];
+      const orderedIndexes: number[] = items.map((_raw: Object, idx: number) => idx);
+      orderedIndexes.sort((ia: number, ib: number): number => {
+        const ra = sectionOrder(Wire.record(items[ia]), ia);
+        const rb = sectionOrder(Wire.record(items[ib]), ib);
+        return ra !== rb ? ra - rb : ia - ib;
+      });
+      const ordered: Record<string, Object>[] = orderedIndexes.map((idx: number) => Wire.record(items[idx]));
+      const copy: Record<string, Object> = {};
+      for (const f of Object.keys(incoming)) copy[f] = incoming[f];
+      copy['sections'] = ordered as Object;
+      return copy;
+    };
     const next: Record<string, Object> = {};
     for (const key of Object.keys(this.views)) next[key] = this.views[key];
     for (const key of Object.keys(views)) {
@@ -286,7 +328,25 @@ export class AssistantFeedModel {
       if (Wire.text(incoming, 'id') !== key || conversation && conversation !== this.conversationId ||
         typeof version !== 'number' || !Number.isSafeInteger(version) || version <= 0) continue;
       const previous = Wire.record(next[key]);
-      if (!Object.keys(previous).length || Wire.number(previous, 'version') < version) next[key] = incoming;
+      const prevVersion = Wire.number(previous, 'version');
+      const pinOrLookChanged = Object.keys(previous).length > 0 && prevVersion === version &&
+        (Wire.text(previous, 'pin') !== Wire.text(incoming, 'pin') || Wire.bool(previous, 'needs_look') !== Wire.bool(incoming, 'needs_look'));
+      if (!Object.keys(previous).length || prevVersion < version || pinOrLookChanged) {
+        if (Wire.text(incoming, 'pin') === 'top') {
+          for (const otherKey of Object.keys(next)) {
+            if (otherKey === key) continue;
+            const other = Wire.record(next[otherKey]);
+            if (Wire.text(other, 'pin') === 'top') {
+              const retired: Record<string, Object> = {};
+              for (const f of Object.keys(other)) {
+                if (f !== 'pin') retired[f] = other[f];
+              }
+              next[otherKey] = retired;
+            }
+          }
+        }
+        next[key] = normalizedRecord(incoming);
+      }
     }
     this.views = next;
   }
@@ -1706,10 +1766,59 @@ export class AssistantFeedModel {
     return rows.sort((left: Record<string, Object>, right: Record<string, Object>) => timestamp(Wire.text(left, 'at')) - timestamp(Wire.text(right, 'at')));
   }
 
+  pinnedTopView(): Record<string, Object> | undefined {
+    let picked: Record<string, Object> | undefined = undefined;
+    let pickedVersion = -1;
+    for (const key of Object.keys(this.views)) {
+      if (this.viewBlocks.includes(key)) continue;
+      const rec = Wire.record(this.views[key]);
+      if (Wire.text(rec, 'pin') !== 'top') continue;
+      const conv = Wire.text(rec, 'conversation');
+      if (conv && this.conversationId && conv !== this.conversationId) continue;
+      const version = Wire.number(rec, 'version');
+      if (!picked || version >= pickedVersion) {
+        picked = rec;
+        pickedVersion = version;
+      }
+    }
+    return picked;
+  }
+
+  async markPinnedCardOpened(viewKey: string): Promise<void> {
+    const run = this.generation;
+    const key = (viewKey || '').trim();
+    if (!key || !this.conversationId || !this.current(run) || !this.repository) return;
+    const existing = Wire.record(this.views[key]);
+    if (Wire.bool(existing, 'needs_look')) {
+      const updated: Record<string, Object> = {};
+      for (const f of Object.keys(existing)) updated[f] = existing[f];
+      updated['needs_look'] = false as Object;
+      const nextViews: Record<string, Object> = {};
+      for (const k of Object.keys(this.views)) nextViews[k] = k === key ? updated : this.views[k];
+      this.views = nextViews;
+    }
+    const repository = this.repository, route = this.routeSnapshot();
+    const path = '/api/v1/assistant/conversations/' + segment(this.conversationId) + '/views/' + segment(key) +
+      '/actions' + (this.owner ? '?manager=' + segment(this.owner) : '');
+    const clientMsgId = ('pin-open-' + String(Date.now()) + '-' + String(++this.pinnedOpenedSeq) + '-' + key).slice(0, 128);
+    const admit = (): boolean => this.current(run) && this.repository === repository && this.routeIsCurrent(route);
+    try {
+      await repository.call(path, 'POST', Wire.payload(['action', 'client_msg_id'], ['opened', clientMsgId]), '', admit);
+    } catch (_) {}
+  }
+
   openTodo(id: string): ResourceRow | undefined {
     if (!this.current(this.generation)) return undefined;
-    const todo = this.todo(id);
-    if (!Object.keys(todo).length || Wire.text(todo, 'origin') !== this.conversationId || Wire.text(todo, 'manager', this.owner) !== this.owner) return undefined;
+    const owned = this.todo(id);
+    const todo = Object.keys(owned).length
+      ? owned
+      : (this.directoryTodos.find((value: Record<string, Object>) => Wire.text(value, 'id') === id) || {});
+    if (!Object.keys(todo).length || Wire.text(todo, 'manager', this.owner) !== this.owner) return undefined;
+    const originMatches = Wire.text(todo, 'origin') === this.conversationId;
+    const supervisor = Wire.text(Wire.object(todo, 'supervision'), 'supervisor');
+    const supervisedMatch = Wire.bool(todo, 'supervised') === true && (!supervisor || supervisor === this.conversationId);
+    const supervisorMatches = supervisor === this.conversationId;
+    if (!originMatches && !supervisedMatch && !supervisorMatches) return undefined;
     const row = ResourceRow.from(todo, 'todo'); row.manager = this.owner; return row;
   }
 

@@ -687,3 +687,43 @@ export class HTMLExecutionBudget {
     }
   }
 }
+
+export interface BareHTMLSurfaceInput {
+  readonly view: Record<string, Object> | undefined;
+  readonly intelligentUIV1: boolean;
+  readonly density: string;
+  readonly onSubPage: boolean;
+  readonly hasRecord: boolean;
+  readonly hasAttempt: boolean;
+  readonly valid?: boolean;
+  readonly complete?: boolean;
+}
+
+/**
+ * Returns true when an AssistantViewCard renders a standalone seamless HTML item without outer
+ * chrome (`intelligentUIV1` active, root page, no record/attempt/text-only/density-collapse chrome,
+ * and `sections` flattened to a single `html` item).
+ */
+export function usesBareHTMLSurface(input: BareHTMLSurfaceInput): boolean {
+  if (!input.intelligentUIV1 || input.onSubPage || input.hasRecord || input.hasAttempt) return false;
+  if (input.density === 'text_only') return false;
+  if (input.valid === false || input.complete === false) return false;
+  const view = input.view;
+  if (!view || typeof view !== 'object') return false;
+  const rawSections = (view as Record<string, Object>)['sections'];
+  if (!Array.isArray(rawSections)) return false;
+  let itemCount = 0;
+  let singleType = '';
+  for (let i = 0; i < rawSections.length; i++) {
+    const sec = rawSections[i] as Record<string, Object> | undefined;
+    const rawItems = sec && typeof sec === 'object' ? (sec['items'] as Object | undefined) : undefined;
+    if (!Array.isArray(rawItems)) continue;
+    for (let j = 0; j < rawItems.length; j++) {
+      const item = rawItems[j] as Record<string, Object> | undefined;
+      itemCount++;
+      if (itemCount > 1) return false;
+      singleType = item && typeof item === 'object' && typeof item['type'] === 'string' ? (item['type'] as string) : '';
+    }
+  }
+  return itemCount === 1 && singleType === 'html';
+}

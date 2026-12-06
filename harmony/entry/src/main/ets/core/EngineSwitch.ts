@@ -51,6 +51,15 @@ export interface StretchSlice {
   beforeMs: number | undefined;
 }
 
+export interface RefusalFallbackMeta {
+  readonly originalModel: string;
+  readonly fallbackModel: string;
+  readonly category?: string;
+  readonly subtype?: string;
+  readonly explanation?: string;
+  readonly text?: string;
+}
+
 export interface ModelChangePoint {
   lineIndex: number;
   before: boolean;
@@ -59,6 +68,10 @@ export interface ModelChangePoint {
   to: string;
   fromLabel: string;
   toLabel: string;
+  hasRefusal?: boolean;
+  refusalCategory?: string;
+  mergedNoticeLineId?: string;
+  standaloneRefusalOnly?: boolean;
 }
 
 export interface ModelChangeCandidateLine {
@@ -70,6 +83,7 @@ export interface ModelChangeCandidateLine {
   isUserNoticeOrImages: boolean;
   replyModel: string;
   replySeq: number;
+  refusalFallback?: RefusalFallbackMeta;
 }
 
 export interface SessionHistoryLookupRow {
@@ -292,22 +306,26 @@ export function liveStretch(
 }
 
 export function bareModel(raw: string): string {
-  const id = (raw || '').trim();
-  const slash = id.lastIndexOf('/');
-  const withoutProvider = slash >= 0 ? id.slice(slash + 1) : id;
-  return withoutProvider.replace(/-\d{8}$/, '').replace(/\[1m\]$/i, '');
+  const trimmed = (raw || '').trim();
+  const slash = trimmed.lastIndexOf('/');
+  let s = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+  s = s.replace(/^(?:[a-z]+\.)?anthropic\./i, '');
+  s = s.replace(/@[^@]*$/, '');
+  s = s.replace(/-v\d+:\d+(?=(?:\[[^\]]*\])?$)/i, '');
+  s = s.replace(/-\d{8}(?=(?:\[[^\]]*\])?$)/, '');
+  return s || trimmed;
 }
 
 export function replyModelName(raw: string): string {
   const id = (raw || '').trim();
   if (!id || id === '<synthetic>') return '';
   const base = bareModel(id);
-  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/i.exec(base);
+  const claude = /^claude-([a-z]+)((?:-\d{1,2})*)(?:\[1m\])?$/i.exec(base);
   if (claude) {
     const family = claude[1].charAt(0).toUpperCase() + claude[1].slice(1).toLowerCase();
-    const version = claude[3] ? claude[2] + '.' + claude[3] : claude[2];
-    const suffix = /\[1m\]$/i.test(id) ? ' (1M)' : '';
-    return family + ' ' + version + suffix;
+    const version = claude[2].split('-').filter((p: string) => !!p).join('.');
+    const suffix = /\[1m\]$/i.test(base) ? ' (1M)' : '';
+    return [family, version].filter((p: string) => !!p).join(' ') + suffix;
   }
   if (/^gpt-/i.test(base)) {
     return 'GPT-' + base.slice(4);
@@ -332,17 +350,62 @@ function modelEquals(aId: string, bId: string): boolean {
   return replyModelName(aId) === replyModelName(bId);
 }
 
-/** Identifies exchange boundaries where consecutive assistant replies use different canonical models (`ModelChangeDivider`). */
+interface PendingExchangeRefusal {
+  original: string;
+  to: string;
+  category: string;
+  noticeLineId: string;
+  noticeIndex: number;
+}
+
+/** Identifies exchange boundaries where consecutive assistant replies use different canonical models (`ModelChangeDivider`),
+ *  merging matching `model_refusal` / `model_refusal_fallback` notices onto the exchange divider or emitting a standalone
+ *  quiet divider when no matching exchange boundary preceded it (`f7844dd2e8`). */
 export function markModelChanges(lines: readonly ModelChangeCandidateLine[]): ModelChangePoint[] {
   let previousId = '';
   const marks: ModelChangePoint[] = [];
   let start = 0;
   let boundary = -1;
   let before = false;
+  let lastMarkIdx = -1;
+  let hasReplyInExchange = false;
+  let pendingRefusal: PendingExchangeRefusal | undefined = undefined;
+
+  const pushRefusalPoint = (
+    lineIndex: number,
+    placeBefore: boolean,
+    fromId: string,
+    toId: string,
+    category: string,
+    noticeLineId: string,
+    standaloneOnly: boolean
+  ): void => {
+    marks.push({
+      lineIndex,
+      before: placeBefore,
+      id: 'mc-' + noticeLineId,
+      from: fromId,
+      to: toId,
+      fromLabel: fromId ? replyModelName(fromId) : '',
+      toLabel: toId ? replyModelName(toId) : '',
+      hasRefusal: true,
+      refusalCategory: category || undefined,
+      mergedNoticeLineId: noticeLineId,
+      standaloneRefusalOnly: standaloneOnly || undefined
+    });
+    lastMarkIdx = marks.length - 1;
+    if (toId) previousId = toId;
+  };
 
   const finish = (end: number): void => {
     if (end <= start) {
       start = end;
+      if (pendingRefusal) {
+        const ref = pendingRefusal;
+        pendingRefusal = undefined;
+        pushRefusalPoint(ref.noticeIndex, true, ref.original || previousId || ref.to, ref.to, ref.category, ref.noticeLineId, false);
+      }
+      hasReplyInExchange = false;
       return;
     }
     let latestModel = '';
@@ -357,30 +420,111 @@ export function markModelChanges(lines: readonly ModelChangeCandidateLine[]): Mo
         latestSeq = line.replySeq;
       }
     }
+    const refusal = pendingRefusal;
+    pendingRefusal = undefined;
+    hasReplyInExchange = false;
     start = end;
-    if (!latestModel) return;
+    if (!latestModel) {
+      if (refusal) {
+        pushRefusalPoint(
+          refusal.noticeIndex,
+          true,
+          refusal.original || previousId || refusal.to,
+          refusal.to,
+          refusal.category,
+          refusal.noticeLineId,
+          false
+        );
+      }
+      return;
+    }
     const prev = previousId;
     previousId = latestModel;
-    if (!prev || modelEquals(prev, latestModel) || boundary < 0) return;
-    marks.push({
-      lineIndex: boundary,
-      before,
-      id: 'mc-' + lines[boundary].id,
-      from: prev,
-      to: latestModel,
-      fromLabel: replyModelName(prev),
-      toLabel: replyModelName(latestModel)
-    });
+    if (boundary >= 0 && refusal && modelEquals(refusal.to, latestModel)) {
+      const fromModel = prev && !modelEquals(prev, latestModel) ? prev : (refusal.original || prev || latestModel);
+      marks.push({
+        lineIndex: boundary,
+        before,
+        id: 'mc-' + lines[boundary].id,
+        from: fromModel,
+        to: latestModel,
+        fromLabel: replyModelName(fromModel),
+        toLabel: replyModelName(latestModel),
+        hasRefusal: true,
+        refusalCategory: refusal.category || undefined,
+        mergedNoticeLineId: refusal.noticeLineId
+      });
+      lastMarkIdx = marks.length - 1;
+      return;
+    }
+    if (prev && !modelEquals(prev, latestModel) && boundary >= 0) {
+      marks.push({
+        lineIndex: boundary,
+        before,
+        id: 'mc-' + lines[boundary].id,
+        from: prev,
+        to: latestModel,
+        fromLabel: replyModelName(prev),
+        toLabel: replyModelName(latestModel)
+      });
+      lastMarkIdx = marks.length - 1;
+    }
+    if (refusal) {
+      pushRefusalPoint(
+        refusal.noticeIndex,
+        true,
+        refusal.original || prev || refusal.to,
+        refusal.to,
+        refusal.category,
+        refusal.noticeLineId,
+        false
+      );
+    }
   };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (line.inFoldedRound) continue;
+    if (line.refusalFallback) {
+      const ref = line.refusalFallback;
+      const fallbackTarget = normalizeReplyModel(ref.fallbackModel);
+      const originalTarget = normalizeReplyModel(ref.originalModel) || previousId;
+      if (fallbackTarget && boundary >= start && !hasReplyInExchange) {
+        // Notice arrived inside an open exchange after its user prompt and before the fallback reply:
+        // attach to that exchange once its fallback reply arrives rather than splitting inside the exchange.
+        pendingRefusal = {
+          original: originalTarget,
+          to: fallbackTarget,
+          category: ref.category || '',
+          noticeLineId: line.id,
+          noticeIndex: i
+        };
+        continue;
+      }
+      finish(i);
+      if (fallbackTarget && lastMarkIdx >= 0 && modelEquals(marks[lastMarkIdx].to, fallbackTarget)) {
+        marks[lastMarkIdx].hasRefusal = true;
+        if (ref.category) marks[lastMarkIdx].refusalCategory = ref.category;
+        marks[lastMarkIdx].mergedNoticeLineId = line.id;
+      } else if (fallbackTarget) {
+        const fromId = originalTarget || previousId || fallbackTarget;
+        pushRefusalPoint(i, true, fromId, fallbackTarget, ref.category || '', line.id, false);
+      } else {
+        pushRefusalPoint(i, true, '', '', ref.category || '', line.id, true);
+      }
+      boundary = -1;
+      before = false;
+      start = i + 1;
+      continue;
+    }
     const opening = line.role === 'user';
     if (opening || line.startsExchange) {
       finish(i);
       boundary = i;
       before = opening ? false : !line.isUserNoticeOrImages;
+    }
+    if (!line.isSupervisionOrRecap && normalizeReplyModel(line.replyModel)) {
+      hasReplyInExchange = true;
     }
   }
   finish(lines.length);

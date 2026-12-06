@@ -2,6 +2,7 @@ import { IconActions } from '../design/IconActions';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import type { AssistantActionDisplayEntry } from '../core/ExtensionPresentation';
+import { usesBareHTMLSurface } from '../core/AssistantHTMLCard';
 import { ClientModel } from '../models/ClientModel';
 import { AssistantFeedModel } from '../models/AssistantFeed';
 import { AssistantViewModel } from '../models/AssistantView';
@@ -20,6 +21,7 @@ export struct AssistantViewCard {
   @Require @Param cardKey: string;
   @Param active: boolean = false;
   @Param showTitle: boolean = true;
+  @Param stripLeadingStatus: boolean = false;
   @Event onLink: (address: string) => void = (_address: string): void => {};
   @Event onOpenResource: (address: string) => void = (_address: string): void => {};
   @Local presentation: AssistantViewModel | undefined = undefined;
@@ -161,109 +163,140 @@ export struct AssistantViewCard {
     return this.presentation?.intelligentUIV1 === true;
   }
 
-  build() {
-    Column({ space: 18 }) {
-      if (!this.presentation) {
-        Text(tr('assistant_feed_view_unavailable'))
-          .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyUi'))
-          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-          .fontColor(Colors.v35InkSecondary)
-      } else {
-        if (this.showTitle && this.presentation.pageTitle) Row({ space: Tokens.gap }) {
-          if (this.presentation.pageStack.length > 0) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('back')).fontSize(Tokens.symbolFont).fontColor([Colors.v35Ink]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('back')).bindTips(tr('back')).onClick(() => this.presentation?.back())
-          Text(this.presentation.pageTitle)
-            .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('cardTitle'))
-            .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Colors.v35Ink)
-            .layoutWeight(1).accessibilityLevel('yes')
-        }.width('100%')
-        if (this.presentation.error) Text(tr(this.presentation.error))
-          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(Colors.v35InkSecondary).width('100%')
-        if (this.presentation.selectedSummaryKey) Text(tr(this.presentation.selectedSummaryKey))
-          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(Colors.v35InkSecondary).width('100%')
-        if (this.presentation.actionRecordText) Text(this.presentation.actionRecordText)
-          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(Colors.v35Ink).width('100%')
-          .copyOption(CopyOptions.LocalDevice)
-        if (this.presentation.actionRecordEntries.length > 0) Column({ space: Tokens.fine }) {
-          ForEach(this.presentation.actionRecordEntries, (entry: AssistantActionDisplayEntry) => {
-            Text(entry.label + ': ' + entry.value)
+  private usesBareSurface(): boolean {
+    const p = this.presentation;
+    if (!p) return false;
+    const hasTitleChrome = this.showTitle && !!p.pageTitle;
+    const hasRecord = !!(p.actionRecordText || p.actionRecordEntries.length > 0 || p.selectedSummaryKey);
+    const hasAttempt = !!(p.canRetryOriginal || p.actionError || p.error || p.acknowledged);
+    return !hasTitleChrome && !this.densityCollapsed() && usesBareHTMLSurface({
+      view: p.view,
+      intelligentUIV1: p.intelligentUIV1,
+      density: p.visualAnswersDensity,
+      onSubPage: p.pageStack.length > 0,
+      hasRecord: hasRecord,
+      hasAttempt: hasAttempt,
+      valid: p.valid,
+      complete: p.complete
+    });
+  }
+
+  @Builder private cardInnerContent() {
+    if (!this.presentation) {
+      Text(tr('assistant_feed_view_unavailable'))
+        .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('bodyUi'))
+        .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+        .fontColor(Colors.v35InkSecondary)
+    } else {
+      if (this.showTitle && this.presentation.pageTitle) Row({ space: Tokens.gap }) {
+        if (this.presentation.pageStack.length > 0) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('back')).fontSize(Tokens.symbolFont).fontColor([Colors.v35Ink]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('back')).bindTips(tr('back')).onClick(() => this.presentation?.back())
+        Text(this.presentation.pageTitle)
+          .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('cardTitle'))
+          .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Colors.v35Ink)
+          .layoutWeight(1).accessibilityLevel('yes')
+      }.width('100%')
+      if (this.presentation.error) Text(tr(this.presentation.error))
+        .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('secondary'))
+        .maxFontScale(Tokens.typeMaxScale('secondary'))
+        .fontColor(Colors.v35InkSecondary).width('100%')
+      if (this.presentation.selectedSummaryKey) Text(tr(this.presentation.selectedSummaryKey))
+        .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('secondary'))
+        .maxFontScale(Tokens.typeMaxScale('secondary'))
+        .fontColor(Colors.v35InkSecondary).width('100%')
+      if (this.presentation.actionRecordText) Text(this.presentation.actionRecordText)
+        .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('secondary'))
+        .maxFontScale(Tokens.typeMaxScale('secondary'))
+        .fontColor(Colors.v35Ink).width('100%')
+        .copyOption(CopyOptions.LocalDevice)
+      if (this.presentation.actionRecordEntries.length > 0) Column({ space: Tokens.fine }) {
+        ForEach(this.presentation.actionRecordEntries, (entry: AssistantActionDisplayEntry) => {
+          Text(entry.label + ': ' + entry.value)
+            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontColor(Colors.v35InkSecondary).width('100%')
+        }, (entry: AssistantActionDisplayEntry) => entry.label + ':' + entry.value)
+      }.width('100%').alignItems(HorizontalAlign.Start)
+      if (this.presentation.actionError) Text(tr('assistant_view_submit_failed'))
+        .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('secondary'))
+        .maxFontScale(Tokens.typeMaxScale('secondary'))
+        .fontColor(Colors.v35Terracotta).width('100%')
+      if (this.presentation.canRetryOriginal) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_view_retry_original')).fontSize(Tokens.symbolFont).fontColor([Colors.v35Ink]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('assistant_view_retry_original')).bindTips(tr('assistant_view_retry_original'))
+        .enabled(this.effectiveActive() && !this.presentation.busy)
+        .onClick(() => this.presentation?.retryOriginal().catch(() => {}))
+      if (!this.presentation.valid || !this.presentation.complete || this.densityTextOnly()) {
+        Text(this.presentation.fallbackText || tr('assistant_feed_view_unavailable'))
+          .fontSize(Tokens.typeSize('bodyReading', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('bodyReading'))
+          .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+          .fontColor(Colors.v35Ink)
+          .width('100%')
+      } else if (this.densityCollapsed()) {
+        Column({ space: 10 }) {
+          if (this.presentation.fallbackText) {
+            Text(this.presentation.fallbackText)
               .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('secondary'))
               .maxFontScale(Tokens.typeMaxScale('secondary'))
-              .fontColor(Colors.v35InkSecondary).width('100%')
-          }, (entry: AssistantActionDisplayEntry) => entry.label + ':' + entry.value)
+              .fontColor(Colors.v35InkSecondary)
+              .maxLines(3)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+          Button(tr('html_card_expand'), { type: ButtonType.Capsule, stateEffect: true })
+            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Colors.v35Ink)
+            .backgroundColor(Colors.v35ButtonBg)
+            .constraintSize({ minHeight: 36 })
+            .responseRegion(ButtonStyles.barTouchRegion(36))
+            .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+            .onClick((): void => {
+              this.compactExpanded = true;
+            })
+            .id('assistant.view.density_expand')
         }.width('100%').alignItems(HorizontalAlign.Start)
-        if (this.presentation.actionError) Text(tr('assistant_view_submit_failed'))
-          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(Colors.v35Terracotta).width('100%')
-        if (this.presentation.canRetryOriginal) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_view_retry_original')).fontSize(Tokens.symbolFont).fontColor([Colors.v35Ink]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('assistant_view_retry_original')).bindTips(tr('assistant_view_retry_original'))
-          .enabled(this.effectiveActive() && !this.presentation.busy)
-          .onClick(() => this.presentation?.retryOriginal().catch(() => {}))
-        if (!this.presentation.valid || !this.presentation.complete || this.densityTextOnly()) {
-          Text(this.presentation.fallbackText || tr('assistant_feed_view_unavailable'))
+      } else {
+        ExtensionView({ model: this.presentation, compact: true, active: this.effectiveActive(), showTitle: false,
+          unified: true, stripLeadingStatus: this.stripLeadingStatus && this.presentation.pageStack.length === 0,
+          onLink: (address: string) => this.onLink(address) })
+        if (!this.hasContent(this.presentation.view) && this.presentation.fallbackText) {
+          Text(this.presentation.fallbackText)
             .fontSize(Tokens.typeSize('bodyReading', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('bodyReading'))
             .maxFontScale(Tokens.typeMaxScale('bodyReading'))
             .fontColor(Colors.v35Ink)
             .width('100%')
-        } else if (this.densityCollapsed()) {
-          Column({ space: 10 }) {
-            if (this.presentation.fallbackText) {
-              Text(this.presentation.fallbackText)
-                .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('secondary'))
-                .maxFontScale(Tokens.typeMaxScale('secondary'))
-                .fontColor(Colors.v35InkSecondary)
-                .maxLines(3)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-            }
-            Button(tr('html_card_expand'), { type: ButtonType.Capsule, stateEffect: true })
-              .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-              .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Colors.v35Ink)
-              .backgroundColor(Colors.v35ButtonBg)
-              .constraintSize({ minHeight: 36 })
-              .responseRegion(ButtonStyles.barTouchRegion(36))
-              .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-              .onClick((): void => {
-                this.compactExpanded = true;
-              })
-              .id('assistant.view.density_expand')
-          }.width('100%').alignItems(HorizontalAlign.Start)
-        } else {
-          ExtensionView({ model: this.presentation, compact: true, active: this.effectiveActive(), showTitle: false,
-            unified: true, onLink: (address: string) => this.onLink(address) })
-          if (!this.hasContent(this.presentation.view) && this.presentation.fallbackText) {
-            Text(this.presentation.fallbackText)
-              .fontSize(Tokens.typeSize('bodyReading', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('bodyReading'))
-              .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-              .fontColor(Colors.v35Ink)
-              .width('100%')
-          }
         }
       }
-    }.width('100%').alignItems(HorizontalAlign.Start)
-      .padding(this.isDenoised() ? (this.env.isCompactSlab ? 16 : 22) : (this.env.isCompactSlab ? 16 : 20))
-      .backgroundColor(Colors.v35Card)
-      .borderRadius(Tokens.radiusSheetCard)
-      .onVisibleAreaChange([0, 1], (visible: boolean, ratio: number) => this.visibleAreaChanged(visible, ratio))
+    }
+  }
+
+  build() {
+    if (this.usesBareSurface()) {
+      Column({ space: 0 }) {
+        this.cardInnerContent()
+      }.width('100%').alignItems(HorizontalAlign.Start)
+        .onVisibleAreaChange([0, 1], (visible: boolean, ratio: number) => this.visibleAreaChanged(visible, ratio))
+        .id('assistant.view.bare_html')
+    } else {
+      Column({ space: 18 }) {
+        this.cardInnerContent()
+      }.width('100%').alignItems(HorizontalAlign.Start)
+        .padding(this.isDenoised() ? (this.env.isCompactSlab ? 16 : 22) : (this.env.isCompactSlab ? 16 : 20))
+        .backgroundColor(Colors.v35Card)
+        .borderRadius(Tokens.radiusSheetCard)
+        .onVisibleAreaChange([0, 1], (visible: boolean, ratio: number) => this.visibleAreaChanged(visible, ratio))
+    }
   }
 }
