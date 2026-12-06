@@ -1125,6 +1125,9 @@ xcrun simctl launch --terminate-running-process $SIM <bundle id> \
   (`macbook/a1f3c2d4-0000-4000-8000-000000000006`) idle on Opus 5.5 with a 320k context whose hour's cache expired
   twenty minutes ago, so its chat shows the line with the extra cost; `=noprice` puts it on a model the catalog has no
   price for (tokens only), `=five` and `=unreported` change the lifetime (`scripts/mock/prompt_cache_mock.py`).
+  `=soon` keeps the cache warm until `MOCK_PROMPT_CACHE_IN` seconds (default 120) after the mock starts: the open chat
+  shows no line first and the line by itself at that time. `PersonaTests/PromptCacheNoteTests` hosts the note and checks
+  the same timing (nothing before the expiry, the line at it, a newer reply hiding it until the new expiry).
 - Dark: `xcrun simctl ui $SIM appearance dark`.
 - A background task that reports back after a newer answer (#9140): `MOCK_WAKE_AFTER_ANSWER=1` makes Persona's main conversation one where three background checks were started, another question was asked and answered in full, and each check's notification then woke the assistant (three `wake` notices with no message of the user's). The answer to the second question stays on screen and each woken turn follows under its notice, with its own work line.
 - `MOCK_TOPBAR=1|3|long`: sub-Agents of the weather-widget session for the chat header's status line (`docs/archive/apple/plan-chat-topbar.md`): `1` one running and one ended (`-openAgent tb1` reads it, with a conversation); `3` three running (`tb3` newest); `long` a sub-Agent title of about 40 characters and a very long tab name (truncation). Add `-holdChromeOpen YES` so the header does not fold before the screenshot.
