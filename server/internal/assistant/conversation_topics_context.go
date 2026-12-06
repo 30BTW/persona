@@ -103,8 +103,11 @@ func (s *Service) conversationTopicsForContext(ctx context.Context, machine, ses
 }
 
 // conversationTopicsSection renders the current conversation's bounded <persona-context> topics section, or "" when
-// no active topics exist or the store is unavailable.
+// the setting is off, no active topics exist or the store is unavailable. Off reads nothing from the topic store.
 func (s *Service) conversationTopicsSection(ctx context.Context, machine, session, expectedSpace string) string {
+	if !s.conversationTopicsContextOn(ctx) {
+		return ""
+	}
 	snap, _ := s.conversationTopicsForContext(ctx, machine, session, expectedSpace)
 	if snap == nil {
 		return ""
@@ -150,7 +153,7 @@ func (s *Service) conversationTopicsRecoverySpace(ctx context.Context, p Context
 // mid-turn compaction hooks (where no live <persona-context> snapshot accompanies the hook). Normal post-compaction
 // turns receive the live topics section directly via Context and omit this entry to avoid duplication.
 func (s *Service) conversationTopicsRecoveryEntry(ctx context.Context, p ContextParams) (prompts.RecoveryEntry, bool) {
-	if p.MachineID == "" || !validSessionID(p.SessionID) || s.isGuest(ctx, p.MachineID, p.SessionID) || s.isBackgroundSession(ctx, p.SessionID) {
+	if !s.conversationTopicsContextOn(ctx) || p.MachineID == "" || !validSessionID(p.SessionID) || s.isGuest(ctx, p.MachineID, p.SessionID) || s.isBackgroundSession(ctx, p.SessionID) {
 		return prompts.RecoveryEntry{}, false
 	}
 	expectedSpace, ok := s.conversationTopicsRecoverySpace(ctx, p)

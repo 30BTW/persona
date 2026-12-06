@@ -195,6 +195,12 @@ func (s *Service) allOwnSettings() []ownSetting {
 			get:       func(ctx context.Context) (string, error) { return fmt.Sprint(s.promptRuntimeSlimOn(ctx)), nil },
 			set:       s.setPromptRuntimeSlim,
 			cardTitle: func(l i18n.Lang) string { return i18n.T(l, "assistant-settings_tool.title_prompt_runtime_slim") }},
+		{Setting: settings.ManagerEntry(conversationTopicsContextKey, getSet),
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.conversationTopicsContextOn(ctx)), nil },
+			set: s.setConversationTopicsContext,
+			cardTitle: func(l i18n.Lang) string {
+				return i18n.T(l, "assistant-settings_tool.title_conversation_topics_context")
+			}},
 		{Setting: settings.ManagerEntry("assistant.main_tasks_quiet", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.mainTasksQuiet(ctx)), nil },
 			set: s.setMainTasksQuiet},
@@ -1117,6 +1123,22 @@ func (s *Service) setPromptRuntimeSlim(ctx context.Context, raw json.RawMessage)
 	return s.setBoolSetting(ctx, raw, s.promptRuntimeSlimOn, promptRuntimeSlimKey+" is unchanged", func(l i18n.Lang, before, after string) string {
 		return i18n.T(l, "assistant-settings_tool.change_prompt_runtime_slim", i18n.Args{"before": before, "after": after})
 	}, func(v *Settings) **bool { return &v.PromptRuntimeSlim }, promptRuntimeSlimKey+" is %v.")
+}
+
+const conversationTopicsContextKey = "assistant.conversation_topics_context"
+
+// conversationTopicsContextOn reports whether open conversation topics are added to the model's context (#24589).
+func (s *Service) conversationTopicsContextOn(ctx context.Context) bool {
+	return settings.BoolOn(s.settings(ctx).ConversationTopicsContext)
+}
+
+func (s *Service) setConversationTopicsContext(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, errors.New("value must be true or false")
+	}
+	return s.setBoolSetting(ctx, raw, s.conversationTopicsContextOn, conversationTopicsContextKey+" is unchanged", func(l i18n.Lang, before, after string) string {
+		return i18n.T(l, "assistant-settings_tool.change_conversation_topics_context", i18n.Args{"before": before, "after": after})
+	}, func(v *Settings) **bool { return &v.ConversationTopicsContext }, conversationTopicsContextKey+" is %v.")
 }
 
 const approvalPlainExplainKey = "assistant.approval_plain_explain"

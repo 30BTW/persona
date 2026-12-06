@@ -55,6 +55,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "off by default; enable shorter Assistant instructions tailored to the active runtime. Applies when the conversation loads its instructions again",
 			Value: "true or false",
 		},
+		"assistant.conversation_topics_context": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_conversation_topics_context"),
+			About: "off by default; when on, each turn's context and compaction recovery list the conversation's open topics. " +
+				"The topics bar and topic organization work either way. Applies from the next turn",
+			Value: "true or false",
+		},
 		"assistant.main_tasks_quiet": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_main_tasks_quiet"),
 			About: "on (the default): tasks the main conversation opens (task_plan, agent_start) send no pushes, stay off the Live Activity and " +
