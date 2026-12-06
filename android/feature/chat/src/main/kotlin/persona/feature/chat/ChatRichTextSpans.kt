@@ -136,6 +136,10 @@ private fun ASTNode.containsComplexInline(): Boolean =
 private fun ASTNode.linkTextInner(): List<ASTNode> =
     if (children.size >= 2) children.subList(1, children.size - 1) else emptyList()
 
+/** Whether [content] holds this node's whole range, so its text can be read from it. */
+internal fun ASTNode.fitsIn(content: CharSequence): Boolean =
+    startOffset in 0..endOffset && endOffset <= content.length
+
 /** Scans a parsed Markdown [root] for `persona-path:` file chips and external `http(s)://` links. */
 internal fun scanRichTextInlines(root: ASTNode?, content: String): RichTextInlineScan {
     if (root == null || content.isEmpty()) return RichTextInlineScan(content.length, emptyMap(), emptyMap())
@@ -143,6 +147,9 @@ internal fun scanRichTextInlines(root: ASTNode?, content: String): RichTextInlin
     val external = LinkedHashMap<Int, ExternalLinkInlineSpec>()
 
     fun walk(node: ASTNode, role: BlockTextRole) {
+        // A node whose range does not fit [content] was parsed from other text (an older streamed delta, or the
+        // rewritten Markdown the parse ran on): reading it would throw, so it and its children stay plain text.
+        if (!node.fitsIn(content)) return
         val nextRole = when (node.type) {
             MarkdownElementTypes.ATX_1, MarkdownElementTypes.SETEXT_1 -> BlockTextRole.H1
             MarkdownElementTypes.ATX_2, MarkdownElementTypes.SETEXT_2 -> BlockTextRole.H2

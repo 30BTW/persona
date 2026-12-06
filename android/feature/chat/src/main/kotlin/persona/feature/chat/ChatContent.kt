@@ -198,7 +198,8 @@ private fun ChatMarkdownBody(text: String, id: String, bodyStyle: TextStyle, col
     val root = (parsed as? MarkdownResult.Success)?.node
     val richInlines = rememberPreparedRichTextInlines(
         root = root,
-        source = source,
+        // The node offsets index the text the parse ran on (links and formulas rewritten, possibly an older delta).
+        source = (parsed as? MarkdownResult.Success)?.content ?: source,
         bodyStyle = bodyStyle,
         type = type,
         palette = palette,
