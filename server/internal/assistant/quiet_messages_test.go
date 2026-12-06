@@ -587,54 +587,53 @@ func TestQuietMessagesConcurrentWritesAndDrainRace(t *testing.T) {
 	wg.Wait()
 }
 
-// #22428: a kept conversation_send has a look-by and counts as a waiting hand-off; unread past it, main (the custodian)
-// is told once, not the receiver, and a carry copied before that mark still settles it as taken.
+// #22428: watched kept conversation_send has look-by/handoff tracking; explicit wake:false (NoWake) is skipped.
 func TestKeptSendIsWatchedPastItsLookBy(t *testing.T) {
 	s, f := newQuietService(t)
 	now, ctx := time.Now(), context.Background()
 	s.keepRelayLater("lead1", relayMsg{From: "worker", FromTitle: "Patrol", Tool: "conversation_send", Text: "Component X is behind.", At: now.UTC()})
+	s.keepRelayLater("lead1", relayMsg{From: "worker", FromTitle: "Patrol", Tool: "conversation_send", Text: "Quiet FYI.", At: now.UTC(), NoWake: true})
+	s.keepRelayLater("lead1", relayMsg{From: "worker", FromTitle: "Patrol", Tool: "conversation_send", Text: "Quiet forced lookby.", At: now.UTC(), NoWake: true, LookBy: now.Add(keptwatch.LookBy).UTC()})
 	s.keepRelayLater("lead1", relayMsg{From: "todo_1", Tool: prFollowupTool, Text: "A PR follow-up.", At: now.UTC()})
-	if kept := keptFor(s, "lead1"); len(kept) != 2 || kept[0].LookBy.Sub(kept[0].QueuedAt) != keptwatch.LookBy || !kept[1].LookBy.IsZero() {
+	if kept := keptFor(s, "lead1"); len(kept) != 4 || kept[0].LookBy.Sub(kept[0].QueuedAt) != keptwatch.LookBy || !kept[1].LookBy.IsZero() || !kept[3].LookBy.IsZero() {
 		t.Fatalf("look-bys: %+v", kept)
 	}
 	rec, req := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/assistant/handoff-latency", nil)
 	req.Header.Set(RoleHeader, "readonly")
-	if s.ServeHTTP(rec, req); !strings.Contains(rec.Body.String(), `"kind":"kept","samples":0,"median_seconds":0,"p90_seconds":0,"max_seconds":0,"pending":1`) ||
-		strings.Contains(rec.Body.String(), "Component X") || strings.Contains(rec.Body.String(), "lead1") {
+	if s.ServeHTTP(rec, req); !strings.Contains(rec.Body.String(), `"kind":"kept","samples":0,"median_seconds":0,"p90_seconds":0,"max_seconds":0,"pending":1`) || strings.Contains(rec.Body.String(), "Component X") || strings.Contains(rec.Body.String(), "lead1") {
 		t.Fatalf("hand-off read: %d %s", rec.Code, rec.Body.String())
 	}
 	for _, at := range []time.Duration{0, keptwatch.LookBy + time.Minute, keptwatch.LookBy + time.Hour} {
 		s.sweepKeptRelays(ctx, now.Add(at))
 		waitFor(t, "the look-by notice to main", func() bool { return at == 0 || len(assistantSendsTo(f, "conv1")) == 1 })
 	}
-	if text, _ := lastSendTo(f, "conv1")["text"].(string); len(assistantSendsTo(f, "conv1")) != 1 || !strings.Contains(text, "lead1") ||
-		!strings.Contains(text, "Component X is behind.") || len(assistantSendsTo(f, "lead1")) != 0 {
+	if text, _ := lastSendTo(f, "conv1")["text"].(string); len(assistantSendsTo(f, "conv1")) != 1 || !strings.Contains(text, "lead1") || !strings.Contains(text, "Component X is behind.") || strings.Contains(text, "Quiet FYI.") || strings.Contains(text, "Quiet forced lookby.") || len(assistantSendsTo(f, "lead1")) != 0 {
 		t.Fatalf("notices: main %d, receiver %d:\n%s", len(assistantSendsTo(f, "conv1")), len(assistantSendsTo(f, "lead1")), text)
 	}
 	carry := keptFor(s, "lead1")[0]
-	if !carry.LookByTold || workEvents(s, "kept_unread") != 1 {
+	if !carry.LookByTold || keptFor(s, "lead1")[2].LookByTold || workEvents(s, "kept_unread") != 1 {
 		t.Fatalf("not marked told: %+v", carry)
 	}
-	if carry.LookByTold = false; !s.dropRelayLater(ctx, "lead1", []relayMsg{carry}) || len(keptFor(s, "lead1")) != 1 || workEvents(s, handoffstats.TakenEvent) != 1 {
+	if carry.LookByTold = false; !s.dropRelayLater(ctx, "lead1", []relayMsg{carry}) || len(keptFor(s, "lead1")) != 3 || workEvents(s, handoffstats.TakenEvent) != 1 {
 		t.Fatal("a carry copied before the look-by mark did not settle the message as taken")
 	}
 }
 
-// #22428: a kept message that leaves unread, expired or past relayLaterMax, is told to its sender, not dropped
-// silently, and counts as a dropped hand-off.
+// #22428: a watched kept message leaving unread is told to its sender; explicit NoWake messages leave silently.
 func TestKeptSendLeavingUnreadIsToldToItsSender(t *testing.T) {
 	s, f := newQuietService(t)
 	s.keepRelayLater("lead1", relayMsg{From: "conv1", Tool: "conversation_send", Text: "Please look at the release notes.", At: time.Now().UTC()})
+	s.keepRelayLater("lead1", relayMsg{From: "conv1", Tool: "conversation_send", Text: "Silent expired FYI.", At: time.Now().UTC(), NoWake: true})
 	for i := range relayLaterMax + 1 {
 		s.keepRelayLater("lead2", relayMsg{From: "conv1", Tool: "conversation_send", Text: []string{"The oldest update.", "Update."}[min(i, 1)], At: time.Now().UTC()})
 	}
 	s.relays.mu.Lock()
-	s.relays.st.Later["lead1"][0].QueuedAt = time.Now().Add(-relayLaterKeep - time.Hour)
+	expired := time.Now().Add(-relayLaterKeep - time.Hour)
+	s.relays.st.Later["lead1"][0].QueuedAt, s.relays.st.Later["lead1"][1].QueuedAt = expired, expired
 	s.relays.mu.Unlock()
 	s.sweepKeptRelays(context.Background(), time.Now())
 	waitFor(t, "the notice to the sender", func() bool { return len(assistantSendsTo(f, "conv1")) == 1 })
-	if text, _ := lastSendTo(f, "conv1")["text"].(string); !strings.Contains(text, "lead1") || !strings.Contains(text, "The oldest update.") ||
-		len(keptFor(s, "lead1")) != 0 || len(keptFor(s, "lead2")) != relayLaterMax || workEvents(s, handoffstats.DroppedEvent) != 2 {
+	if text, _ := lastSendTo(f, "conv1")["text"].(string); !strings.Contains(text, "lead1") || !strings.Contains(text, "The oldest update.") || strings.Contains(text, "Silent expired FYI.") || len(keptFor(s, "lead1")) != 0 || len(keptFor(s, "lead2")) != relayLaterMax || workEvents(s, handoffstats.DroppedEvent) != 2 {
 		t.Fatalf("kept %d, dropped %d:\n%s", len(keptFor(s, "lead2")), workEvents(s, handoffstats.DroppedEvent), text)
 	}
 }

@@ -2285,16 +2285,19 @@ operation then read as accepted and the bubble waited for the transcript and wen
   kept messages, the deferred wake is dropped so it never double-wakes. Messages sent with explicit `wake: false` keep
   `DeferredWake: false` and are never woken later.
 - **Kept messages are watched** (#22428, `server/internal/assistant/keptwatch`; the sweep is `sweepKeptRelays` in
-  `server/internal/assistant/relay_later.go`). A kept message is part of custody, not a side buffer. Each one
-  `conversation_send` keeps (`wake: false`, or a deferred wake) carries a look-by time, 24 hours after it was kept
-  (`keptwatch.LookBy`). Still unread then, the conversation that answers for its receiver (the lead of the receiver's
-  space, else main; `custody.ResolveConversation`) is told once, in one notice per sweep for everything that came due
+  `server/internal/assistant/relay_later.go`). A wake-intended kept message is part of custody, not a side buffer. Each
+  wake-intended message `conversation_send` keeps (held back by the per-sender wake cap, including one whose deferred
+  wake was later refused permanently) carries a look-by time, 24 hours after it was kept (`keptwatch.LookBy`). Still
+  unread then, the conversation that answers for its receiver (the lead of the receiver's space, else main;
+  `custody.ResolveConversation`) is told once, in one notice per sweep for everything that came due
   (`prompts/assistant/relay_kept.md`); the receiver itself is not woken and the message stays kept. A receiver nobody
   answers for above it (main) has its sender told instead. A deferred wake the relay refuses for good (a hop cap, a
   round-trip cut) is told to its sender, who had been told no resend was needed; the message stays kept with its
-  look-by. A kept message that leaves unread, because it expired (7 days) or more than 20 waited, is told to its sender
-  instead of dropped silently. Those notes are saved in `relayState.KeptNotes` in the same write that marks or drops the
-  message, and the supervision loop's 30-second sweep tells them, so a restart in between loses none.
+  look-by. A watched kept message that leaves unread, because it expired (7 days) or more than 20 waited, is told to its
+  sender instead of dropped silently. Explicit `wake: false` sends are persisted with `no_wake: true` and zero `LookBy`,
+  and are skipped by `keptwatch`/`relay_kept` so silent FYIs never trigger 24-hour unread or drop wake-ups. Watch notes
+  are saved in `relayState.KeptNotes` in the same write that marks or drops the message, and the supervision loop's
+  30-second sweep tells them, so a restart in between loses none.
 - **Between conversations.** `conversation_send` to a conversation that cannot take the message now no longer fails:
   the message goes into its relay queue and is tried again under the same `once_id`. A conversation that failed to
   take a relayed message is tried again after `relayRetryGap` (30 s), not on every session list.

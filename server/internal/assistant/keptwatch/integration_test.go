@@ -1112,3 +1112,90 @@ func TestServiceRelayLaterStartupMigrationCASConflict(t *testing.T) {
 		t.Fatalf("settings['assistant.relay'] not clean after startup CAS conflict: %s", string(raw))
 	}
 }
+
+func TestServiceConversationSendWakeFalsePersistsNoWakeAndZeroLookBy(t *testing.T) {
+	ctx := context.Background()
+	st := newInstrumentedLaterStore()
+	sessions := []proto.Session{
+		{SessionID: "main", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Main"},
+		{SessionID: "lead-1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Lead One"},
+		{SessionID: "lead-2", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Lead Two"},
+		{SessionID: "lead-3", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Lead Three"},
+	}
+	svc, hub := newTestService(st, sessions...)
+
+	// 1. Explicit wake: false persists no_wake: true with zero LookBy and does not promise a 24h unread escalation.
+	res := svc.Tool(ctx, assistant.ToolCall{
+		MachineID: "server", SessionID: "main", Name: "conversation_send",
+		Arguments: json.RawMessage(`{"id":"lead-1","text":"Quiet FYI update.","wake":false}`),
+	})
+	if res.IsError || len(res.Content) == 0 {
+		t.Fatalf("wake:false send failed: %+v", res)
+	}
+	resText := res.Content[0].Text
+	if !strings.Contains(resText, "without waking it") || strings.Contains(resText, "Still unread in") {
+		t.Fatalf("unexpected wake:false tool response: %q", resText)
+	}
+	rows := st.itemsForConv("lead-1")
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 persisted row for lead-1, got %d", len(rows))
+	}
+	if !rows[0].LookBy.IsZero() || rows[0].DeferredWake {
+		t.Fatalf("wake:false row must have zero LookBy and DeferredWake=false: %+v", rows[0])
+	}
+	if !strings.Contains(string(rows[0].Payload), `"no_wake":true`) {
+		t.Fatalf("wake:false row payload must persist no_wake:true: %s", string(rows[0].Payload))
+	}
+
+	// 2. Overflow of wake: false messages (>20) must not emit kept_notes into settings['assistant.relay'].
+	var wg sync.WaitGroup
+	for i := range 22 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			r := svc.Tool(ctx, assistant.ToolCall{
+				MachineID: "server", SessionID: "main", Name: "conversation_send",
+				Arguments: json.RawMessage(fmt.Sprintf(`{"id":"lead-2","text":"Quiet note %d","wake":false}`, idx)),
+			})
+			if r.IsError {
+				t.Errorf("concurrent wake:false send %d failed: %+v", idx, r)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if raw := st.relaySettingRaw(); strings.Contains(string(raw), `"kept_notes"`) {
+		t.Fatalf("wake:false overflow must not record kept_notes: %s", string(raw))
+	}
+
+	// 3. Restart preserves wake:false message and delivers it piggybacked on the next wake:true send.
+	restarted, hub2 := newTestService(st, sessions...)
+	if r := restarted.Tool(ctx, assistant.ToolCall{
+		MachineID: "server", SessionID: "main", Name: "conversation_send",
+		Arguments: json.RawMessage(`{"id":"lead-1","text":"Follow-up action","wake":true}`),
+	}); r.IsError {
+		t.Fatalf("wake:true follow-up failed: %+v", r)
+	}
+	if !strings.Contains(hub2.lastSent("lead-1"), "Quiet FYI update.") || !strings.Contains(hub2.lastSent("lead-1"), "Follow-up action") {
+		t.Fatalf("restarted follow-up did not carry wake:false note:\n%s", hub2.lastSent("lead-1"))
+	}
+	if hub.lastSent("lead-1") != "" {
+		t.Fatalf("wake:false must never have woken lead-1 before follow-up: %q", hub.lastSent("lead-1"))
+	}
+
+	// 4. Wake-intended send held by per-sender fanout cap (lead-3 is the 3rd distinct target in window) keeps LookBy.
+	for _, id := range []string{"lead-2", "lead-3"} {
+		if r := restarted.Tool(ctx, assistant.ToolCall{
+			MachineID: "server", SessionID: "main", Name: "conversation_send",
+			Arguments: json.RawMessage(fmt.Sprintf(`{"id":%q,"text":"Wake-intended %s","wake":true}`, id, id)),
+		}); r.IsError {
+			t.Fatalf("wake:true send to %s failed: %+v", id, r)
+		}
+	}
+	lead3Rows := st.itemsForConv("lead-3")
+	if len(lead3Rows) != 1 || !lead3Rows[0].DeferredWake || lead3Rows[0].LookBy.Sub(lead3Rows[0].QueuedAt) != keptwatch.LookBy {
+		t.Fatalf("fanout-deferred wake:true row must keep DeferredWake=true and 24h LookBy: %+v", lead3Rows)
+	}
+	if strings.Contains(string(lead3Rows[0].Payload), `"no_wake":true`) {
+		t.Fatalf("wake:true row must not set no_wake: %s", string(lead3Rows[0].Payload))
+	}
+}

@@ -382,13 +382,11 @@ type relayMsg struct {
 	// as before, its hand-over stays queued until it expires, and the one it answers stays delivered.
 	Handover string `json:"handover,omitempty"`
 	Answers  string `json:"answers,omitempty"`
-	// DeferredWake marks a message in relayState.Later that was meant to wake its receiver and was held back by the
-	// per-sender wake cap (conversation_fanout.go, #14352). Explicit wake: false messages keep this false and are never
-	// woken on their own. A version that does not know it drops it on its next save: the message stays quiet until the
-	// receiver's next message, as before.
+	// DeferredWake marks a message in relayState.Later held back by the per-sender wake cap (conversation_fanout.go, #14352).
+	// NoWake marks an explicit wake: false silent send, skipped by keptwatch/relay_kept; older versions ignore it and see zero LookBy.
 	DeferredWake bool `json:"deferred_wake,omitempty"`
-	// LookBy: when a message conversation_send kept (relayState.Later) is to have been read; LookByTold: its receiver's
-	// custodian was told it was not (keptwatch, #22428). An older version drops them: the message waits unwatched.
+	NoWake       bool `json:"no_wake,omitempty"`
+	// LookBy/LookByTold track 24h unread notices for watched kept sends (keptwatch, #22428); older versions drop them.
 	LookBy     time.Time `json:"look_by,omitzero"`
 	LookByTold bool      `json:"look_by_told,omitempty"`
 	// laterID is the row id in assistant_relay_later when dedicated persistence is active; unexported so JSON and sameRelayValue ignore it.
@@ -2618,15 +2616,15 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		return "", err
 	}
 	if later {
-		// Explicit wake: false: kept for the receiver, never woken on its own (relay_later.go, #11614).
-		n, ok := s.keepRelayLater(c.SessionID, relayMsg{From: self, FromTitle: from, Tool: "conversation_send", Text: a.Text, At: time.Now().UTC()})
+		// Explicit wake: false: kept silently for the receiver, never woken on its own and unwatched by relay_kept (#11614).
+		n, ok := s.keepRelayLater(c.SessionID, relayMsg{From: self, FromTitle: from, Tool: "conversation_send", Text: a.Text, At: time.Now().UTC(), NoWake: true})
 		if !ok {
 			return "", errors.New("not kept: the relay state could not be read or saved; try again shortly")
 		}
 		s.spawnReported(self, c.SessionID) // a quiet report still answers the conversation that opened this one
 		s.publish(ctx)                     // the receiver shows it waiting above its composer
-		return fmt.Sprintf("Kept for %q without waking it (%d kept there): it goes in with the next message that conversation gets for anything else. No reply will come from it; no need to send it again. Still unread in %d hours, the conversation that answers for it is told.",
-			conversationName(c, s.settings(ctx).Main), n, int(keptwatch.LookBy.Hours())), nil
+		return fmt.Sprintf("Kept for %q without waking it (%d kept there): it goes in with the next message that conversation gets for anything else. No reply will come from it; no need to send it again.",
+			conversationName(c, s.settings(ctx).Main), n), nil
 	}
 	fanoutChecked, fanoutAccepted := false, false
 	var fanoutPrev time.Time

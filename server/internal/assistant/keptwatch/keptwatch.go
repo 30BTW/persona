@@ -1,7 +1,9 @@
-// Package keptwatch watches the messages conversation_send keeps for a receiver without waking it (#22428; the
-// follow-up stalls audit, section 6). Such a message (wake: false, or a wake the per-sender cap deferred) goes in with
-// the next message its receiver gets for anything else, so a receiver nothing else wakes never reads it: a kept
-// message is part of custody, not a side buffer.
+// Package keptwatch watches the wake-intended messages conversation_send keeps for a receiver without waking it
+// immediately (#22428; the follow-up stalls audit, section 6). A wake-intended message held back by the per-sender
+// fanout cap (DeferredWake, including one whose deferred wake was later refused permanently) goes in with the next
+// message its receiver gets for anything else, so a receiver nothing else wakes never reads it: a kept wake-intended
+// message is part of custody, not a side buffer. Explicit wake: false messages (NoWake) are silent FYIs and are
+// intentionally unwatched so they never trigger 24-hour unread or drop notices.
 //
 //   - Each one carries a look-by time (LookBy after it was kept). Still unread then, the conversation that answers for
 //     its receiver (the lead of the receiver's space, or main: the first level above it on its custody chain) is told
@@ -49,6 +51,18 @@ const (
 	Expired     = "expired"
 	Overflow    = "overflow"
 )
+
+// WatchedSend reports whether a kept relay message is watched by keptwatch (24-hour look-by unread notice,
+// expiry/overflow sender notices, and kept hand-off tracking). Explicit wake: false sends (noWake == true)
+// are silent FYIs and are skipped; wake-intended conversation_send messages remain watched.
+func WatchedSend(tool, from string, noWake bool) bool {
+	return tool == "conversation_send" && from != "" && !noWake
+}
+
+// ShouldNotifyUnread reports whether a kept message is due for a look-by unread notice at now.
+func ShouldNotifyUnread(tool, from string, noWake bool, lookBy time.Time, lookByTold bool, now time.Time) bool {
+	return WatchedSend(tool, from, noWake) && !lookBy.IsZero() && !lookByTold && !now.Before(lookBy)
+}
 
 // Note is one kept message someone is to be told about: why, its receiver, its sender and the sender's title, when it
 // was sent, its look-by time, the relay's reason for a refused wake, and how its words began.

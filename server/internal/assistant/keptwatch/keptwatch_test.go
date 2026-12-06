@@ -73,3 +73,34 @@ func TestTellRoutesOneNoticePerConversation(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchedSendAndShouldNotifyUnread(t *testing.T) {
+	due := sent.Add(LookBy)
+	if WatchedSend("conversation_send", "conv-a", true) {
+		t.Fatal("explicit wake:false (noWake) message must not be watched")
+	}
+	if ShouldNotifyUnread("conversation_send", "conv-a", true, due, false, due.Add(time.Minute)) {
+		t.Fatal("explicit wake:false message must not notify unread even if lookBy is set and elapsed")
+	}
+	if !WatchedSend("conversation_send", "conv-a", false) {
+		t.Fatal("wake-intended conversation_send must be watched")
+	}
+	if WatchedSend("external_quiet_note", "conv-a", false) || WatchedSend("conversation_send", "", false) {
+		t.Fatal("non-conversation_send or empty-sender message must not be watched")
+	}
+	if ShouldNotifyUnread("conversation_send", "conv-a", false, due, false, due.Add(-time.Second)) {
+		t.Fatal("must not notify before lookBy")
+	}
+	if !ShouldNotifyUnread("conversation_send", "conv-a", false, due, false, due) {
+		t.Fatal("must notify at exact lookBy boundary for wake-intended message")
+	}
+	if !ShouldNotifyUnread("conversation_send", "conv-a", false, due, false, due.Add(time.Hour)) {
+		t.Fatal("must notify past lookBy for wake-intended message")
+	}
+	if ShouldNotifyUnread("conversation_send", "conv-a", false, due, true, due.Add(time.Hour)) {
+		t.Fatal("must not notify again after lookByTold is true")
+	}
+	if ShouldNotifyUnread("conversation_send", "conv-a", false, time.Time{}, false, due.Add(time.Hour)) {
+		t.Fatal("must not notify when lookBy is zero")
+	}
+}

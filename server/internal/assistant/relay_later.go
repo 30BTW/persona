@@ -226,11 +226,11 @@ func (s *Service) keepRelayLaterWithStatus(to string, msg relayMsg, now time.Tim
 		}
 	}
 	msg.QueuedAt = now
-	if msg.conversationSend() && msg.LookBy.IsZero() {
+	if msg.watchedKeptSend() && msg.LookBy.IsZero() {
 		msg.LookBy = msg.QueuedAt.Add(keptwatch.LookBy)
 	}
 	next, evictIDs, full := keptwatch.ApplyQuota(q, msg, relayLaterMax, relayLaterExternalMax, isExternalQuietMsg, relayMsgLaterID, func(dropped relayMsg) {
-		if dropped.conversationSend() && dropped.From != to {
+		if dropped.watchedKeptSend() && dropped.From != to {
 			noted = true
 		}
 		s.noteKeptLocked(keptwatch.Overflow, to, dropped, "")
@@ -449,7 +449,7 @@ func (s *Service) settleRelayLaterLocked(to, dropKey string, items []relayMsg) (
 		return laterChanged, nil
 	}
 	for _, m := range taken {
-		if m.conversationSend() {
+		if m.watchedKeptSend() {
 			s.handoffEvent(to, handoffstats.TakenEvent, handoffstats.Kept, m.At)
 		}
 	}
@@ -624,7 +624,7 @@ func (s *Service) budgetQuietRelays(ctx context.Context, machine, session, once,
 func (s *Service) pruneRelayLaterConvLocked(to string, now time.Time) ([]int64, bool) {
 	return keptwatch.PruneConv(s.relays.st.Later, to, now, relayLaterKeep, relayMsgQueuedAt, relayMsgLaterID, func(m relayMsg) bool {
 		s.noteKeptLocked(keptwatch.Expired, to, m, "")
-		return m.conversationSend() && m.From != to
+		return m.watchedKeptSend() && m.From != to
 	})
 }
 
@@ -632,7 +632,7 @@ func (s *Service) pruneRelayLaterAllLocked(now time.Time) ([]int64, []string, bo
 	return keptwatch.PruneAll(s.relays.st.Later, s.relays.st.LaterSends, now, relayLaterKeep, ownerLaterKeep, relayLaterKeep,
 		relayMsgQueuedAt, relayMsgLaterID, relayLaterSendAt, func(conv string, m relayMsg) bool {
 			s.noteKeptLocked(keptwatch.Expired, conv, m, "")
-			return m.conversationSend() && m.From != conv
+			return m.watchedKeptSend() && m.From != conv
 		})
 }
 
@@ -641,6 +641,7 @@ func (s *Service) pruneRelayLaterLocked(now time.Time) {
 }
 
 func (m relayMsg) conversationSend() bool { return m.Tool == "conversation_send" && m.From != "" }
+func (m relayMsg) watchedKeptSend() bool  { return keptwatch.WatchedSend(m.Tool, m.From, m.NoWake) }
 
 func sameKept(a, b relayMsg) bool {
 	a.LookByTold = b.LookByTold
@@ -648,7 +649,7 @@ func sameKept(a, b relayMsg) bool {
 }
 
 func (s *Service) noteKeptLocked(why, to string, m relayMsg, reason string) {
-	if !m.conversationSend() || m.From == to {
+	if !m.watchedKeptSend() || m.From == to {
 		return
 	}
 	n := keptwatch.NewNote(why, to, m.From, m.FromTitle, m.At, m.LookBy, reason, m.Text)
@@ -671,7 +672,7 @@ func (s *Service) sweepKeptRelays(ctx context.Context, now time.Time) {
 	var updatedRows []db.RelayLaterRow
 	for to, q := range b.st.Later {
 		for i := range q {
-			if m := &q[i]; m.conversationSend() && !m.LookBy.IsZero() && !m.LookByTold && !now.Before(m.LookBy) {
+			if m := &q[i]; keptwatch.ShouldNotifyUnread(m.Tool, m.From, m.NoWake, m.LookBy, m.LookByTold, now) {
 				m.LookByTold = true
 				due = append(due, keptwatch.NewNote(keptwatch.Unread, to, m.From, m.FromTitle, m.At, m.LookBy, "", m.Text))
 				if ls != nil && m.laterID > 0 {
@@ -762,7 +763,7 @@ func (s *Service) handoffsPending(ctx context.Context) []handoffstats.Pending {
 	for kind, queues := range map[string]map[string][]relayMsg{handoffstats.Send: s.relays.st.Queue, handoffstats.Kept: s.relays.st.Later} {
 		for _, q := range queues {
 			for _, m := range q {
-				if m.conversationSend() {
+				if m.conversationSend() && (kind != handoffstats.Kept || !m.NoWake) {
 					out = append(out, handoffstats.NewPending(kind, m.At))
 				}
 			}
